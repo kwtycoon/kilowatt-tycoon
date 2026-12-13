@@ -1,0 +1,296 @@
+//! Only the lead in the current close-up makes handling sounds. Key off
+//! actual mechanism motion so freezing, opening an inspector, switching
+//! customers or scrubbing backwards never replays a stale click.
+mod mechanism;
+
+use super::{Handling, HandlingPose, VisitStep};
+use crate::live::{
+    ViewMode,
+    workshop::{View, Workshop},
+};
+use bevy::{
+    audio::{AudioPlayer, AudioSource, PlaybackSettings},
+    prelude::*,
+};
+use kilowatt_tycoon::{audio::SoundEnabled, resources::GameClock, states::AppState};
+use std::{io::Write, path::Path};
+
+const RATE: usize = 48000;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+enum Cue {
+    Click,
+    Seat,
+    Withdraw,
+    Bind,
+    Reel,
+    Cover,
+}
+
+#[derive(Default, Resource)]
+struct Bank {
+    sources: std::collections::HashMap<(Cue, bool), Handle<AudioSource>>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Subject {
+    Visit(Entity),
+    Bench(Entity, usize, View),
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Mechanism {
+    Pressed,
+    Locked,
+    Moving,
+    Stored,
+}
+
+#[derive(Clone, Copy)]
+struct Sample {
+    subject: Subject,
+    state: Mechanism,
+    heavy: bool,
+    effort: bool,
+    lid: bool,
+    paying_out: bool,
+}
+
+impl Sample {
+    fn visit(id: Entity, p: &HandlingPose) -> Self {
+        use VisitStep::*;
+        Self {
+            subject: Subject::Visit(id),
+            heavy: p.action.model != 1,
+            state: if p.latch > 0.42 {
+                Mechanism::Pressed
+            } else if p.stationed() || p.step == Insert {
+                // The spring catches in the final part of Insert, before
+                // the driver steps away and the station starts metering.
+                Mechanism::Locked
+            } else if matches!(p.step, Exit | Approach | BackToDoor | Board | Dock | Lift) {
+                Mechanism::Stored
+            } else {
+                Mechanism::Moving
+            },
+            effort: p.action.effort.abs() > 0.47,
+            lid: p.lid > 0.18,
+            paying_out: matches!(p.step, Carry | ReturnLead),
+        }
+    }
+
+    fn bench(w: &Workshop) -> Option<Self> {
+        if !w.playing || !w.has_motion() {
+            return None;
+        }
+        let (pressed, seated, ac) = w.mechanism();
+        Some(Self {
+            subject: Subject::Bench(w.unit, w.head, w.view),
+            heavy: !ac,
+            state: if pressed {
+                Mechanism::Pressed
+            } else if seated {
+                Mechanism::Locked
+            } else {
+                Mechanism::Moving
+            },
+            effort: false,
+            lid: false,
+            paying_out: false,
+        })
+    }
+
+    fn events(self, before: Self, mut emit: impl FnMut(Cue)) {
+        use Mechanism::*;
+        if self.subject != before.subject {
+            return;
+        }
+        if self.state != before.state {
+            match (before.state, self.state) {
+                (_, Pressed) => emit(Cue::Click),
+                (Pressed, Locked | Stored) => emit(Cue::Seat),
+                (Pressed, Moving) => emit(Cue::Withdraw),
+                _ => {}
+            }
+        }
+        if self.effort && !before.effort {
+            emit(Cue::Bind);
+        }
+        if self.lid != before.lid {
+            emit(Cue::Cover);
+        }
+        if self.heavy && self.paying_out && !before.paying_out {
+            emit(Cue::Reel);
+        }
+    }
+}
+
+pub(super) fn install(app: &mut App) {
+    if std::env::args().any(|s| s.starts_with("--verify-")) {
+        // A native verification run must not play sound on the user's speakers.
+        if std::env::var_os("KW_CONNECTOR_AUDIO").is_none() {
+            return;
+        }
+    } else {
+        app.init_resource::<Bank>();
+    }
+    app.add_systems(PostUpdate, play.after(super::Stage));
+}
+
+#[allow(clippy::too_many_arguments)]
+fn play(
+    mut commands: Commands,
+    mut before: Local<Option<Sample>>,
+    work: Res<Handling>,
+    mode: Res<ViewMode>,
+    clock: Res<GameClock>,
+    sound: Res<SoundEnabled>,
+    state: Res<State<AppState>>,
+    inspection: Query<&Workshop>,
+    mut bank: Option<ResMut<Bank>>,
+    mut assets: Option<ResMut<Assets<AudioSource>>>,
+    mut film: Option<ResMut<Track>>,
+) {
+    if let Some(track) = &mut film {
+        track.gap += 1;
+        if track.gap > 2 {
+            track.voices.clear();
+        }
+    }
+    let now = if !sound.0 || mode.flat || *state.get() != AppState::Playing {
+        None
+    } else if let Ok(w) = inspection.single() {
+        Sample::bench(w)
+    } else if mode.follow.enabled && !clock.is_paused() {
+        mode.follow
+            .target
+            .and_then(|id| Some(Sample::visit(id, work.get(id)?)))
+    } else {
+        None
+    };
+    let prev = std::mem::replace(&mut *before, now);
+    let Some((current, last)) = now.zip(prev) else {
+        return;
+    };
+    current.events(last, |cue| {
+        let light = !current.heavy;
+        if let Some(track) = &mut film {
+            track.voices.push((mechanism::samples(cue, light), 0));
+        } else if let (Some(bank), Some(assets)) = (&mut bank, &mut assets) {
+            let sample = bank.sources.entry((cue, light)).or_insert_with(|| {
+                let bytes = mechanism::wav(&mechanism::samples(cue, light));
+                assets.add(AudioSource {
+                    bytes: bytes.into(),
+                })
+            });
+            commands.spawn((AudioPlayer::new(sample.clone()), PlaybackSettings::DESPAWN));
+        }
+    });
+}
+
+// During a fixed-rate export, mix one block per *captured* frame. Neither
+// GPU readback duration nor the speed of the sound device affects the result.
+#[derive(Resource)]
+pub(in crate::live) struct Track {
+    output: std::fs::File,
+    voices: Vec<(Vec<f32>, usize)>,
+    gap: usize,
+}
+
+impl Track {
+    pub(in crate::live) fn open(dir: &Path) -> Self {
+        Self {
+            output: std::fs::File::create_new(dir.join("lead.pcm")).expect("new audio track"),
+            voices: vec![],
+            gap: 0,
+        }
+    }
+
+    pub(in crate::live) fn frame(world: &mut World) {
+        if let Some(mut track) = world.get_resource_mut::<Self>() {
+            const BLOCK: usize = RATE / 30;
+            let mut mix = [0.; BLOCK];
+            track.voices.retain_mut(|(samples, pos)| {
+                for (dst, src) in mix.iter_mut().zip(&samples[*pos..]) {
+                    *dst += *src;
+                }
+                *pos += BLOCK;
+                *pos < samples.len()
+            });
+            track
+                .output
+                .write_all(&mechanism::pcm(&mix))
+                .expect("sound export");
+            track.gap = 0;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn latch_and_reel_are_driven_by_the_pose_without_retriggering_on_a_hold() {
+        use crate::live::handling::plan::Plan;
+        use kilowatt_tycoon::components::VehicleType;
+        for model in [1, 3] {
+            let mut plan = Plan::new(
+                Transform::from_xyz(0., 0., 4.),
+                VehicleType::Compact,
+                Some(0),
+                model,
+                Transform::from_xyz(0., 0.055, 0.),
+                None,
+            );
+            plan.set_condition(1.);
+            let mut sound = Vec::new();
+            let mut last = Sample::visit(Entity::PLACEHOLDER, &plan.sample(0., false));
+            for returning in [false, true] {
+                if returning {
+                    let mut end = plan.end;
+                    plan.catch_latch(&mut end);
+                }
+                let frames = (plan.end * 60.).ceil() as usize;
+                for frame in 0..=frames {
+                    let t = if returning { frames - frame } else { frame };
+                    let now =
+                        Sample::visit(Entity::PLACEHOLDER, &plan.sample(t as f32 / 60., returning));
+                    now.events(last, |c| sound.push(c));
+                    now.events(now, |_| panic!("duplicate cue on pause"));
+                    last = now;
+                }
+            }
+            let count = |c: Cue| sound.iter().filter(|&&k| k == c).count();
+            assert_eq!(count(Cue::Seat), 2);
+            assert_eq!(count(Cue::Click), 4);
+            assert_eq!(count(Cue::Bind), 4);
+            assert_eq!(count(Cue::Reel), if model == 1 { 0 } else { 2 });
+            assert_eq!(count(Cue::Withdraw), 2);
+            assert_eq!(count(Cue::Cover), 2);
+        }
+    }
+
+    #[test]
+    fn all_original_cues_have_bounded_peaks_clean_tails_and_valid_pcm_sizes() {
+        for cue in [
+            Cue::Click,
+            Cue::Seat,
+            Cue::Withdraw,
+            Cue::Bind,
+            Cue::Reel,
+            Cue::Cover,
+        ] {
+            for light in [true, false] {
+                let samples = mechanism::samples(cue, light);
+                let peak = samples.iter().fold(0_f32, |p, v| p.max(v.abs()));
+                assert!((0.025..0.87).contains(&peak), "{cue:?} {light} {peak}");
+                assert_eq!(samples[0], 0.);
+                assert!(samples.last().unwrap().abs() < 0.0005);
+                let wave = mechanism::wav(&samples);
+                assert_eq!(&wave[..4], b"RIFF");
+                assert_eq!(wave.len(), 44 + 2 * samples.len());
+            }
+        }
+    }
+}

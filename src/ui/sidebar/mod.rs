@@ -457,6 +457,7 @@ impl Plugin for SidebarPlugin {
     fn build(&self, app: &mut App) {
         // Initialize resources
         app.init_resource::<NavigationState>();
+        app.init_resource::<PlacementGuide>();
         app.init_resource::<ActivePanel>(); // Legacy - will be removed
 
         // Update systems run when game is visible
@@ -508,10 +509,11 @@ impl Plugin for SidebarPlugin {
                 handle_amenity_info_clicks,
                 update_build_tool_button_colors,
                 update_utility_max_label,
+                update_placement_guide,
                 // Operations panel updates
-                update_operations_panel,
                 handle_fault_row_clicks,
                 operations_panel::handle_view_ledger_button,
+                update_operations_panel,
                 // Rent panel updates
                 update_rent_panel,
                 // Start Day

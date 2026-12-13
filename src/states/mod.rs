@@ -119,10 +119,13 @@ impl Plugin for StatesPlugin {
                     handle_character_selection,
                     handle_character_card_hover,
                     handle_next_button,
-                    handle_name_input,
+                    (
+                        handle_name_input,
+                        cycle_placeholder_names,
+                        handle_start_button,
+                    )
+                        .chain(),
                     animate_cursor,
-                    cycle_placeholder_names,
-                    handle_start_button,
                 )
                     .run_if(in_state(AppState::Playing).and(resource_exists::<SetupStep>)),
             )
@@ -167,7 +170,9 @@ impl Plugin for StatesPlugin {
             // Pause toggle works in both Playing and Paused states
             .add_systems(
                 Update,
-                toggle_pause.run_if(in_state(AppState::Playing).or(in_state(AppState::Paused))),
+                toggle_pause
+                    .run_if(in_state(AppState::Playing).or(in_state(AppState::Paused)))
+                    .run_if(not(resource_exists::<SetupStep>)),
             );
     }
 }
@@ -273,7 +278,7 @@ fn cleanup_hacker_entities_on_day_end(
         commands.entity(entity).try_despawn();
     }
 
-    for (_site_id, site_state) in multi_site.owned_sites.iter_mut() {
+    for site_state in multi_site.owned_sites.values_mut() {
         site_state.hacker_overload_remaining_secs = 0.0;
         site_state.service_strategy.pricing.hacker_price_override = None;
         site_state

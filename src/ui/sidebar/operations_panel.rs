@@ -22,6 +22,9 @@ pub struct OperationsContent;
 #[derive(Component)]
 pub struct ViewLedgerButton;
 
+#[derive(Component)]
+pub struct FaultRow(pub Entity);
+
 // ============ Spawn Functions ============
 
 /// Spawn the operations panel
@@ -77,17 +80,29 @@ pub fn update_operations_panel(
     }
 
     // Collect faulted chargers
-    let mut faulted: Vec<(Entity, &Charger)> = chargers
+    let mut faulted: Vec<(Entity, &Charger, Option<&str>)> = chargers
         .iter()
         .filter(|(_, c, _)| c.current_fault.is_some())
-        .map(|(e, c, _)| (e, c))
+        .map(|(e, c, owner)| {
+            let other = (Some(owner.site_id) != multi_site.viewed_site_id).then(|| {
+                multi_site
+                    .get_site(owner.site_id)
+                    .map_or("Other site", |s| s.name.as_str())
+            });
+            (e, c, other)
+        })
         .collect();
 
-    // Sort by fault severity (offline first, then warning)
-    faulted.sort_by_key(|(_, c)| match c.state() {
-        ChargerState::Offline => 0,
-        ChargerState::Warning => 1,
-        _ => 2,
+    // Show local faults first, then the rest of the network.
+    faulted.sort_by_key(|(_, c, other)| {
+        (
+            other.is_some(),
+            match c.state() {
+                ChargerState::Offline => 0,
+                ChargerState::Warning => 1,
+                _ => 2,
+            },
+        )
     });
 
     let fault_count = faulted.len();
@@ -114,6 +129,10 @@ pub fn update_operations_panel(
         // Section 1: Technician Status
         spawn_technician_section(parent, &tech_state, &multi_site, &image_assets);
 
+        // Keep actionable faults in reach above the detailed statistics.
+        if !faulted.is_empty() {
+            spawn_faults_section(parent, &faulted, &tech_state, &image_assets);
+        }
         // Section 2: O&M Statistics
         spawn_om_stats_section(
             parent,
@@ -128,8 +147,9 @@ pub fn update_operations_panel(
         // Section 2.5: RF Environment
         spawn_rf_stats_section(parent, &multi_site);
 
-        // Section 3: Active Faults (if any)
-        spawn_faults_section(parent, &faulted, &tech_state, &image_assets);
+        if faulted.is_empty() {
+            spawn_faults_section(parent, &faulted, &tech_state, &image_assets);
+        }
     });
 }
 
@@ -446,7 +466,7 @@ fn spawn_om_stats_section(
 
 fn spawn_faults_section(
     parent: &mut ChildSpawnerCommands,
-    faulted: &[(Entity, &Charger)],
+    faulted: &[(Entity, &Charger, Option<&str>)],
     tech_state: &TechnicianState,
     image_assets: &ImageAssets,
 ) {
@@ -520,8 +540,15 @@ fn spawn_faults_section(
                     });
             } else {
                 // Show compact fault list
-                for (charger_entity, charger) in faulted.iter() {
-                    spawn_fault_row(section, *charger_entity, charger, tech_state, image_assets);
+                for (charger_entity, charger, other_site) in faulted.iter() {
+                    spawn_fault_row(
+                        section,
+                        *charger_entity,
+                        charger,
+                        *other_site,
+                        tech_state,
+                        image_assets,
+                    );
                 }
             }
         });
@@ -680,6 +707,7 @@ fn spawn_fault_row(
     parent: &mut ChildSpawnerCommands,
     charger_entity: Entity,
     charger: &Charger,
+    other_site: Option<&str>,
     tech_state: &TechnicianState,
     image_assets: &ImageAssets,
 ) {
@@ -695,51 +723,75 @@ fn spawn_fault_row(
 
     let is_being_serviced = Some(charger_entity) == tech_state.active_charger();
 
-    parent
-        .spawn((
-            Node {
-                width: Val::Percent(100.0),
-                padding: UiRect::new(Val::Px(8.0), Val::Px(8.0), Val::Px(6.0), Val::Px(6.0)),
-                flex_direction: FlexDirection::Row,
-                justify_content: JustifyContent::SpaceBetween,
-                align_items: AlignItems::Center,
+    let mut button = parent.spawn((
+        Node {
+            width: Val::Percent(100.0),
+            padding: UiRect::new(Val::Px(8.0), Val::Px(8.0), Val::Px(6.0), Val::Px(6.0)),
+            flex_direction: FlexDirection::Row,
+            justify_content: JustifyContent::SpaceBetween,
+            align_items: AlignItems::Center,
+            ..default()
+        },
+        BackgroundColor(Color::srgb(0.18, 0.12, 0.12)),
+        BorderRadius::all(Val::Px(4.0)),
+    ));
+    if other_site.is_none() {
+        button.insert((Button, FaultRow(charger_entity)));
+    }
+    button.with_children(|row| {
+        // Charger ID and fault name
+        row.spawn((
+            Text::new(match other_site {
+                Some(name) => format!("{name} · {} · {}", charger.id, fault.display_name()),
+                None => format!("{} · {}", charger.id, fault.display_name()),
+            }),
+            TextFont {
+                font_size: 12.0,
                 ..default()
             },
-            BackgroundColor(Color::srgb(0.18, 0.12, 0.12)),
-            BorderRadius::all(Val::Px(4.0)),
-        ))
-        .with_children(|row| {
-            // Charger ID and fault name
+            TextColor(status_color),
+        ));
+
+        if other_site.is_none() {
             row.spawn((
-                Text::new(format!("{}: {}", charger.id, fault.display_name())),
+                Text::new("Inspect"),
                 TextFont {
-                    font_size: 12.0,
+                    font_size: 12.,
                     ..default()
                 },
-                TextColor(status_color),
+                TextColor(colors::TEXT_PRIMARY),
             ));
-
-            // Service indicator icon (technician is working on this charger)
-            if is_being_serviced {
-                row.spawn((
-                    ImageNode::new(image_assets.icon_technician.clone()),
-                    Node {
-                        width: Val::Px(14.0),
-                        height: Val::Px(14.0),
-                        ..default()
-                    },
-                ));
-            }
-        });
+        }
+        // Service indicator icon (technician is working on this charger)
+        if is_being_serviced {
+            row.spawn((
+                ImageNode::new(image_assets.icon_technician.clone()),
+                Node {
+                    width: Val::Px(14.0),
+                    height: Val::Px(14.0),
+                    ..default()
+                },
+            ));
+        }
+    });
 }
 
-/// Handle clicking on fault rows to select charger (placeholder)
+/// Read before the operations contents are rebuilt for the current frame.
 pub fn handle_fault_row_clicks(
-    _selected: ResMut<SelectedChargerEntity>,
-    _interaction_query: Query<&Interaction, (Changed<Interaction>, With<Button>)>,
+    mut selected: ResMut<SelectedChargerEntity>,
+    rows: Query<(&Interaction, &FaultRow), Changed<Interaction>>,
+    chargers: Query<(&Charger, &BelongsToSite)>,
+    sites: Res<MultiSiteManager>,
 ) {
-    // TODO: Implement charger selection from fault rows
-    // This would require adding a component to fault row buttons with the charger entity
+    for (interaction, row) in &rows {
+        if *interaction == Interaction::Pressed
+            && let Ok((charger, owner)) = chargers.get(row.0)
+            && Some(owner.site_id) == sites.viewed_site_id
+            && charger.current_fault.is_some()
+        {
+            selected.0 = Some(row.0);
+        }
+    }
 }
 
 /// Open ledger modal when the "View Ledger" button is clicked.

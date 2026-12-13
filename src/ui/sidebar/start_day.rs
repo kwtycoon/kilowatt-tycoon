@@ -1,7 +1,9 @@
 //! Start Day floating button
 
 use super::colors;
-use crate::resources::{BuildState, BuildTool, GameClock, ImageAssets, MultiSiteManager};
+use crate::resources::{
+    BuildState, BuildTool, GameClock, GameState, ImageAssets, MultiSiteManager,
+};
 use bevy::prelude::*;
 
 // ============ Components ============
@@ -78,6 +80,7 @@ pub fn spawn_start_day_button(
 pub fn handle_start_day_button(
     mut build_state: ResMut<BuildState>,
     mut game_clock: ResMut<GameClock>,
+    mut game: ResMut<GameState>,
     multi_site: Res<MultiSiteManager>,
     mut interaction_query: Query<&Interaction, (Changed<Interaction>, With<StartDayButton>)>,
 ) {
@@ -106,6 +109,9 @@ pub fn handle_start_day_button(
                 // Day hasn't started - start it if validation passes
                 let validation = grid.validate_for_open();
                 if validation.can_open {
+                    // The player can rent or switch lots after the overnight reset.
+                    // Attribute today's receipts to the station that actually opens.
+                    game.daily_history.current_day.site_id = Some(site.id);
                     build_state.is_open = true;
                     info!("Day started!");
                 }

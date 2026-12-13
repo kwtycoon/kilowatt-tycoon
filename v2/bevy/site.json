@@ -1,0 +1,9 @@
+{
+  "spacing": 3.9,
+  "parking_depth": 6.20,
+  "charger_offset": 1.53,
+  "charger_depth": 7.35,
+  "turn_radius": 4.40,
+  "canopy_center": -7.55,
+  "camera": { "yaw": -0.32, "pitch": 0.515, "radius": 30.75, "target": [0.0, 0.45, 0.90] }
+}

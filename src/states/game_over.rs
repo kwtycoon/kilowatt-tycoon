@@ -40,7 +40,14 @@ pub fn game_over_system(
 }
 
 /// Setup game over UI.
-pub fn setup_game_over(mut commands: Commands, game_state: Res<crate::resources::GameState>) {
+pub fn setup_game_over(
+    mut commands: Commands,
+    game_state: Res<crate::resources::GameState>,
+    custom: Option<Res<super::day_end::CustomSummaryUi>>,
+) {
+    if custom.is_some() {
+        return;
+    }
     let (title, color) = match game_state.result {
         crate::resources::GameResult::Won => ("YOU WIN!", Color::srgb(0.2, 0.8, 0.2)),
         crate::resources::GameResult::LostBankruptcy => ("BANKRUPT!", Color::srgb(0.8, 0.2, 0.2)),

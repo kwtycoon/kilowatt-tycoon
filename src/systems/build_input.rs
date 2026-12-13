@@ -3,12 +3,11 @@
 //! Uses PNG assets for the placement cursor (generated from SVG source files).
 
 use crate::components::power::Transformer;
-use crate::helpers::{GamePointer, canopy_layout, canopy_scale};
+use crate::helpers::{GamePointer, WorldProjection, canopy_layout, canopy_scale};
 use crate::resources::{
     AmenityType, BuildState, BuildTool, ChargerPadType, GameState, ImageAssets, MultiSiteManager,
-    SellResult, SiteGrid, TileContent,
+    SellResult, SiteGrid, SiteState, TileContent,
 };
-use crate::systems::WorldCamera;
 use bevy::prelude::*;
 use bevy::sprite::Anchor;
 
@@ -111,16 +110,54 @@ fn canopy_placement_cost(grid: &SiteGrid, x: i32, y: i32) -> Option<i32> {
         .map(|preview| BuildTool::canopy_cost_for_span(preview.span_chargers))
 }
 
+/// Use the same ray for placement, selling and cursor previews. Clicking the top
+/// of a cabinet should sell the pad beneath it, not an object behind it.
+pub fn build_target(
+    camera: &crate::helpers::WorldView,
+    cursor: Vec2,
+    tool: BuildTool,
+    site: &SiteState,
+) -> Option<Vec2> {
+    let grid = &site.grid;
+    let offset = site.world_offset();
+    if tool == BuildTool::Sell && camera.site.is_some() {
+        let pads = grid
+            .iter_tiles()
+            .filter(|(_, tile)| tile.charger_type.is_some())
+            .map(|((x, y), _)| {
+                let center = SiteGrid::grid_to_world(x, y) + offset;
+                (center, center)
+            });
+        if let Some(center) = camera.charger_at(cursor, pads) {
+            return Some(center);
+        }
+    }
+    let point = camera.world_at(cursor)?;
+    if camera.site.is_some()
+        && tool.is_charger()
+        && let Some((x, y)) = crate::helpers::parking::pad_at(grid, site.archetype, point - offset)
+    {
+        return Some(SiteGrid::grid_to_world(x, y) + offset);
+    }
+    Some(point)
+}
+
 /// System to handle mouse clicks for tile placement
 pub fn build_placement_system(
     mut build_state: ResMut<BuildState>,
     mut game_state: ResMut<GameState>,
     mut multi_site: ResMut<MultiSiteManager>,
     pointer: Res<GamePointer>,
-    camera_query: Query<(&Camera, &GlobalTransform), With<WorldCamera>>,
+    camera_query: WorldProjection,
     ui_interactions: Query<&Interaction>,
     transformers: Query<&Transformer>,
+    mut sold_at: Local<Option<Vec2>>,
 ) {
+    if pointer.just_released && !pointer.just_pressed {
+        build_state.is_dragging = false;
+        build_state.last_placed_tile = None;
+        return;
+    }
     // Block placement when pointer is over any UI element (buttons, panels, etc.)
     if pointer.just_pressed || pointer.pressed {
         for interaction in &ui_interactions {
@@ -130,26 +167,16 @@ pub fn build_placement_system(
         }
     }
 
-    // Get active site's world offset first (before mutable borrow)
-    let world_offset = {
-        let Some(site) = multi_site.active_site() else {
-            return;
-        };
-        site.world_offset()
-    };
-
-    // Get active site grid and pending video ad chargers or return early
     let Some(site) = multi_site.active_site_mut() else {
         return;
     };
+    let world_offset = site.world_offset();
     let site_id = site.id;
-    let grid = &mut site.grid;
-    let pending_video_ad_chargers = &mut site.pending_video_ad_chargers;
 
     // Building is allowed anytime in Playing state
 
     // Get camera
-    let Ok((camera, camera_transform)) = camera_query.single() else {
+    let Some(camera) = camera_query.active() else {
         return;
     };
 
@@ -157,8 +184,17 @@ pub fn build_placement_system(
         return;
     };
 
+    // A removed cabinet exposes the ground behind it. Holding the same click
+    // must not also sell that tile. Dragging to another spot still works.
+    if camera.site.is_some() && build_state.selected_tool == BuildTool::Sell && pointer.pressed {
+        if !pointer.just_pressed && sold_at.is_some_and(|p| p.distance_squared(cursor_pos) < 16.) {
+            return;
+        }
+        *sold_at = Some(cursor_pos);
+    }
+
     // Convert to world coordinates
-    let Ok(world_pos) = camera.viewport_to_world_2d(camera_transform, cursor_pos) else {
+    let Some(world_pos) = build_target(&camera, cursor_pos, build_state.selected_tool, site) else {
         return;
     };
 
@@ -166,6 +202,8 @@ pub fn build_placement_system(
     let grid_relative_pos = world_pos - world_offset;
     let (grid_x, grid_y) = SiteGrid::world_to_grid(grid_relative_pos);
 
+    let grid = &mut site.grid;
+    let pending_video_ad_chargers = &mut site.pending_video_ad_chargers;
     // Check if valid grid position
     if !grid.is_valid(grid_x, grid_y) {
         return;
@@ -173,7 +211,7 @@ pub fn build_placement_system(
 
     // Handle press
     if pointer.just_pressed {
-        build_state.is_dragging = true;
+        build_state.is_dragging = !pointer.just_released;
         build_state.last_placed_tile = None;
         try_place_tile(
             &mut build_state,
@@ -203,12 +241,6 @@ pub fn build_placement_system(
             );
         }
     }
-
-    // Handle release
-    if pointer.just_released {
-        build_state.is_dragging = false;
-        build_state.last_placed_tile = None;
-    }
 }
 
 /// Try to place the currently selected tool at the given grid position
@@ -233,16 +265,7 @@ fn try_place_tile(
         | BuildTool::ChargerDCFC100
         | BuildTool::ChargerDCFC150
         | BuildTool::ChargerDCFC350 => {
-            // User clicked on pad position - find the adjacent parking bay
-            let bay_pos = if grid.get_content(x, y - 1) == TileContent::ParkingBaySouth {
-                Some((x, y - 1))
-            } else if grid.get_content(x, y + 1) == TileContent::ParkingBayNorth {
-                Some((x, y + 1))
-            } else {
-                None
-            };
-
-            if let Some((bay_x, bay_y)) = bay_pos {
+            if let Some((bay_x, bay_y)) = grid.charger_bay_for_pad(x, y) {
                 let charger_type = match tool {
                     BuildTool::ChargerL2 => ChargerPadType::L2,
                     BuildTool::ChargerDCFC50 => ChargerPadType::DCFC50,
@@ -395,6 +418,7 @@ fn try_place_tile(
                 }
             };
 
+            let charger_pad = grid.charger_for_sale(x, y).map(|(pos, _)| pos);
             if let Ok(sold) = grid.sell(x, y) {
                 // Refund based on what was sold
                 let refund = match sold {
@@ -402,6 +426,11 @@ fn try_place_tile(
                         BuildTool::canopy_cost_for_span(span)
                     }
                     SellResult::SoldCharger(charger_type) => {
+                        // Selling before the entity sync cancels any ad roll
+                        // reserved for this cabinet, including via its bay.
+                        if let Some(pos) = charger_pad {
+                            pending_video_ad_chargers.remove(&pos);
+                        }
                         // Refund charger costs (50% via refund function)
                         match charger_type {
                             ChargerPadType::L2 => 3000,
@@ -450,16 +479,15 @@ pub fn update_placement_cursor(
     image_assets: Res<ImageAssets>,
     images: Res<Assets<Image>>,
     pointer: Res<GamePointer>,
-    camera_query: Query<(&Camera, &GlobalTransform), With<WorldCamera>>,
+    camera_query: WorldProjection,
     mut cursor_query: Query<(Entity, &mut Transform, &mut Sprite), With<PlacementCursor>>,
 ) {
     // Get active site grid and world offset
-    let (world_offset, grid) = {
-        let Some(site) = multi_site.active_site() else {
-            return;
-        };
-        (site.world_offset(), &site.grid)
+    let Some(site) = multi_site.active_site() else {
+        return;
     };
+    let world_offset = site.world_offset();
+    let grid = &site.grid;
 
     let tool = build_state.selected_tool;
 
@@ -473,7 +501,7 @@ pub fn update_placement_cursor(
     };
 
     // Get camera
-    let Ok((camera, camera_transform)) = camera_query.single() else {
+    let Some(camera) = camera_query.active() else {
         return;
     };
 
@@ -486,7 +514,7 @@ pub fn update_placement_cursor(
     };
 
     // Convert to world coordinates
-    let Ok(world_pos) = camera.viewport_to_world_2d(camera_transform, cursor_pos) else {
+    let Some(world_pos) = build_target(&camera, cursor_pos, build_state.selected_tool, site) else {
         return;
     };
 
@@ -569,7 +597,7 @@ pub fn update_placement_cursor(
 }
 
 /// Validate if a tool can be placed at the given position
-fn validate_placement(
+pub fn validate_placement(
     tool: &BuildTool,
     grid: &SiteGrid,
     game_state: &crate::resources::GameState,
@@ -597,50 +625,7 @@ fn validate_placement(
         | BuildTool::ChargerDCFC50
         | BuildTool::ChargerDCFC100
         | BuildTool::ChargerDCFC150
-        | BuildTool::ChargerDCFC350 => {
-            // User clicks on the ChargerPad location (Lot/Grass/Empty tile)
-            // We need to find the adjacent parking bay that uses this spot
-            let pad_content = grid.get_content(x, y);
-
-            // Check if this is a valid charger pad location
-            // ChargerPad tiles from TMX are the primary placement spots
-            if !matches!(
-                pad_content,
-                TileContent::ChargerPad
-                    | TileContent::Lot
-                    | TileContent::Grass
-                    | TileContent::Empty
-                    | TileContent::WheelStop
-            ) {
-                return false;
-            }
-
-            // Find adjacent parking bay that would use this position as its charger pad
-            // ParkingBaySouth at y-1 has charger at y (current position)
-            // ParkingBayNorth at y+1 has charger at y (current position)
-            let bay_pos = if grid.get_content(x, y - 1) == TileContent::ParkingBaySouth {
-                Some((x, y - 1))
-            } else if grid.get_content(x, y + 1) == TileContent::ParkingBayNorth {
-                Some((x, y + 1))
-            } else {
-                None
-            };
-
-            let Some((bay_x, bay_y)) = bay_pos else {
-                return false; // No adjacent parking bay
-            };
-
-            // Check bay doesn't already have a charger
-            if let Some(tile) = grid.get_tile(bay_x, bay_y) {
-                if tile.linked_charger_pad.is_some() || tile.has_adjacent_charger {
-                    return false;
-                }
-            } else {
-                return false;
-            }
-
-            true
-        }
+        | BuildTool::ChargerDCFC350 => grid.charger_bay_for_pad(x, y).is_some(),
         BuildTool::Transformer100kVA
         | BuildTool::Transformer500kVA
         | BuildTool::Transformer1000kVA
@@ -681,16 +666,15 @@ pub fn update_sell_cursor(
     build_state: Res<BuildState>,
     multi_site: Res<MultiSiteManager>,
     pointer: Res<GamePointer>,
-    camera_query: Query<(&Camera, &GlobalTransform), With<WorldCamera>>,
+    camera_query: WorldProjection,
     mut cursor_query: Query<(Entity, &mut Transform, &mut Sprite), With<SellCursor>>,
 ) {
     // Get active site grid and world offset
-    let (world_offset, grid) = {
-        let Some(site) = multi_site.active_site() else {
-            return;
-        };
-        (site.world_offset(), &site.grid)
+    let Some(site) = multi_site.active_site() else {
+        return;
     };
+    let world_offset = site.world_offset();
+    let grid = &site.grid;
 
     let tool = build_state.selected_tool;
 
@@ -704,7 +688,7 @@ pub fn update_sell_cursor(
     }
 
     // Get camera
-    let Ok((camera, camera_transform)) = camera_query.single() else {
+    let Some(camera) = camera_query.active() else {
         return;
     };
 
@@ -717,7 +701,7 @@ pub fn update_sell_cursor(
     };
 
     // Convert to world coordinates
-    let Ok(world_pos) = camera.viewport_to_world_2d(camera_transform, cursor_pos) else {
+    let Some(world_pos) = build_target(&camera, cursor_pos, build_state.selected_tool, site) else {
         return;
     };
 
@@ -794,7 +778,7 @@ pub fn update_sell_cursor(
 
 /// Determine what's being targeted for selling and if it can be sold
 /// Returns (Some(can_sell), size, position) or (None, _, _) if nothing to highlight
-fn determine_sell_target(
+pub fn determine_sell_target(
     grid: &SiteGrid,
     x: i32,
     y: i32,
@@ -809,18 +793,13 @@ fn determine_sell_target(
         return (Some(true), (width, height), (center.x, center.y));
     }
 
-    // Check if there's a charger on this tile
-    if let Some(tile) = grid.get_tile(x, y) {
-        if let Some((pad_x, pad_y)) = tile.linked_charger_pad {
-            // Highlight charger at ChargerPad position
-            let charger_pad_pos = SiteGrid::grid_to_world(pad_x, pad_y);
-            return (Some(true), (1, 1), (charger_pad_pos.x, charger_pad_pos.y));
-        } else if tile.has_adjacent_charger {
-            // Legacy: old style charger on bay (backward compat)
-            let world_pos = SiteGrid::grid_to_world(x, y);
-            let charger_y = world_pos.y + crate::resources::TILE_SIZE / 2.0 - 8.0;
-            return (Some(true), (1, 1), (world_pos.x, charger_y));
+    if let Some(((pad_x, pad_y), _)) = grid.charger_for_sale(x, y) {
+        let mut center = SiteGrid::grid_to_world(pad_x, pad_y);
+        if grid.get_content(pad_x, pad_y).is_parking() {
+            // Legacy layouts rendered the unit on the upper edge of the bay.
+            center.y += crate::resources::TILE_SIZE / 2.0 - 8.0;
         }
+        return (Some(true), (1, 1), (center.x, center.y));
     }
 
     // Check various content types
@@ -1005,5 +984,103 @@ pub fn build_keyboard_shortcuts(
     }
     if keyboard.just_pressed(KeyCode::Escape) {
         build_state.selected_tool = BuildTool::Select;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::data::tiled_loader::{build_site_grid_from_map, extract_template_from_map};
+    use crate::resources::{SiteId, create_northstar_grid};
+    use bevy::ecs::system::SystemState;
+    use bevy_ecs_tiled::prelude::tiled;
+    use std::collections::HashSet;
+
+    #[test]
+    fn charger_sales_keep_all_authored_islands_intact_and_out_of_traffic() {
+        let mut world = World::new();
+        let mut state = SystemState::<Query<&Transformer>>::new(&mut world);
+        let transformers = state.get(&world);
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/maps");
+        for (file, count) in [
+            ("01_first_street.tmx", 8),
+            ("02_quick_charge_express.tmx", 2),
+            ("03_central_fleet_plaza.tmx", 24),
+            ("04_scooter_alley.tmx", 36),
+        ] {
+            let map = tiled::Loader::new().load_tmx_map(root.join(file)).unwrap();
+            let layout = extract_template_from_map(&map)
+                .unwrap()
+                .initial_layout
+                .unwrap();
+            let mut grid =
+                build_site_grid_from_map(&map, layout.entry_pos.unwrap(), layout.exit_pos.unwrap());
+            let bays = grid.get_parking_bays();
+            assert_eq!(bays.len(), count, "{file}");
+            for &(x, y) in &bays {
+                let (_, dy) = grid.get_content(x, y).charger_offset().unwrap();
+                let pad = (x, y + dy);
+                let center = SiteGrid::grid_to_world(pad.0, pad.1);
+                let mut game = GameState::default();
+                let mut build = BuildState::default();
+                let mut ads = HashSet::new();
+                let tool = BuildTool::ChargerDCFC100;
+                for target in [(x, y), pad] {
+                    let cash = game.cash;
+                    assert!(validate_placement(&tool, &grid, &game, pad.0, pad.1));
+                    build.selected_tool = tool;
+                    try_place_tile(
+                        &mut build,
+                        &mut game,
+                        &mut grid,
+                        &mut ads,
+                        SiteId(1),
+                        &transformers,
+                        pad.0,
+                        pad.1,
+                    );
+                    assert!(ads.contains(&pad));
+                    assert!(!validate_placement(&tool, &grid, &game, pad.0, pad.1));
+                    let content = grid.get_content(target.0, target.1);
+                    assert_eq!(
+                        determine_sell_target(&grid, target.0, target.1, content),
+                        (Some(true), (1, 1), (center.x, center.y))
+                    );
+                    build.selected_tool = BuildTool::Sell;
+                    try_place_tile(
+                        &mut build,
+                        &mut game,
+                        &mut grid,
+                        &mut ads,
+                        SiteId(1),
+                        &transformers,
+                        target.0,
+                        target.1,
+                    );
+                    assert_eq!(game.cash, cash - (tool.cost() / 2) as f32);
+                    assert!(ads.is_empty());
+                    assert_eq!(grid.get_content(pad.0, pad.1), TileContent::ChargerPad);
+                    assert_eq!(
+                        determine_sell_target(&grid, pad.0, pad.1, TileContent::ChargerPad).0,
+                        None
+                    );
+                    assert!(validate_placement(&tool, &grid, &game, pad.0, pad.1));
+                    assert!(!validate_placement(
+                        &BuildTool::RfBooster,
+                        &grid,
+                        &game,
+                        pad.0,
+                        pad.1
+                    ));
+                }
+            }
+            assert!(grid.get_charger_bays().is_empty());
+            let routes = create_northstar_grid(&grid);
+            for (x, y) in bays {
+                let (_, dy) = grid.get_content(x, y).charger_offset().unwrap();
+                assert!(routes.is_passable(UVec3::new(x as u32, y as u32, 0)));
+                assert!(!routes.is_passable(UVec3::new(x as u32, (y + dy) as u32, 0)));
+            }
+        }
     }
 }

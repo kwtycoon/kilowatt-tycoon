@@ -18,6 +18,7 @@ pub enum TechnicianPhase {
 
 /// Technician entity component (spawned when on-site)
 #[derive(Component, Debug, Clone)]
+#[require(Visibility)]
 pub struct Technician {
     /// Entity of the charger being repaired
     pub target_charger: Entity,

@@ -33,6 +33,7 @@ pub mod ticket;
 pub mod tiled_maps;
 pub mod time;
 pub mod utility_billing;
+mod walking;
 pub mod win_lose;
 
 #[cfg(target_arch = "wasm32")]
@@ -104,6 +105,83 @@ pub enum GameSystemSet {
     UiUpdate,
 }
 
+/// Random incident generation, separate from responding to incidents. A
+/// scripted playtest can supply its own faults and actors at known times.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct RandomIncidents;
+
+/// Detailed service view of the selected connector.
+#[derive(Component)]
+pub struct ConnectorInspection;
+
+/// Full-screen dialogs that exist only while shown. Their non-button areas
+/// don't carry Interaction but still cover the world underneath.
+pub type BlockingModal = Or<(
+    With<ConnectorInspection>,
+    With<crate::ui::LedgerModalUI>,
+    With<crate::ui::LeaderboardModalUI>,
+    With<crate::ui::AchievementModalUI>,
+    With<crate::resources::FleetOfferBanner>,
+)>;
+
+pub fn world_input_enabled(
+    setup: Option<Res<crate::states::SetupStep>>,
+    tutorial: Option<Res<crate::resources::TutorialState>>,
+    dialogs: Query<(), BlockingModal>,
+) -> bool {
+    dialogs.is_empty() && crate::states::gameplay_shortcuts_enabled(setup, tutorial)
+}
+
+fn cancel_placement_preview(
+    mut commands: Commands,
+    mut build: ResMut<crate::resources::BuildState>,
+    previews: Query<Entity, Or<(With<PlacementCursor>, With<SellCursor>)>>,
+) {
+    if build.is_dragging {
+        build.is_dragging = false;
+        build.last_placed_tile = None;
+    }
+    for entity in &previews {
+        commands.entity(entity).try_despawn();
+    }
+}
+
+#[test]
+fn dialogs_block_the_lot_but_tutorial_instructions_allow_building() {
+    use crate::resources::{FleetOfferBanner, TutorialState, TutorialStep};
+    use bevy::ecs::system::RunSystemOnce;
+
+    let mut world = World::new();
+    let allowed = |world: &mut World| world.run_system_once(world_input_enabled).unwrap();
+    world.init_resource::<crate::states::SetupStep>();
+    assert!(!allowed(&mut world));
+    world.remove_resource::<crate::states::SetupStep>();
+    world.init_resource::<TutorialState>();
+    for step in [
+        TutorialStep::Welcome,
+        TutorialStep::PlaceCharger,
+        TutorialStep::PlaceTransformer,
+        TutorialStep::StartDay,
+        TutorialStep::FixCharger,
+        TutorialStep::SwitchSite,
+    ] {
+        world.resource_mut::<TutorialState>().advance_to(step);
+        assert_eq!(allowed(&mut world), !step.shows_modal(), "{step:?}");
+    }
+    world.resource_mut::<TutorialState>().skip();
+    assert!(allowed(&mut world));
+    let offer = world
+        .spawn(FleetOfferBanner {
+            contract_id: "fleet".into(),
+        })
+        .id();
+    assert!(!allowed(&mut world));
+    world.despawn(offer);
+    assert!(allowed(&mut world));
+    world.spawn(crate::ui::LedgerModalUI);
+    assert!(!allowed(&mut world));
+}
+
 /// Plugin that registers all game systems
 pub struct SystemsPlugin;
 
@@ -148,6 +226,22 @@ impl Plugin for SystemsPlugin {
                 .run_if(in_state(AppState::Playing)),
         );
 
+        app.add_systems(
+            Update,
+            northstar_movement::vehicle_lane_preferences
+                .after(GameSystemSet::DriverSpawn)
+                .before(bevy_northstar::prelude::PathingSet),
+        );
+        // Always reserve the next cell before a vehicle takes its step.
+        // Otherwise scheduler order can insert a stationary frame at every
+        // tile, particularly visible on the long routes around a depot.
+        app.configure_sets(
+            Update,
+            bevy_northstar::prelude::PathingSet
+                .after(GameSystemSet::DriverSpawn)
+                .before(GameSystemSet::MovementUpdate),
+        );
+
         // Input, Sprite, and UI sets run when game is visible (Playing, Paused, or GameOver)
         // This allows speed buttons and pause controls to work during pause
         app.configure_sets(
@@ -165,7 +259,9 @@ impl Plugin for SystemsPlugin {
         // Add systems to their sets (all gated by Playing state via set config)
         app.add_systems(
             Update,
-            (time_system, tick_demand_boosts).in_set(GameSystemSet::TimeUpdate),
+            (time_system, tick_demand_boosts)
+                .chain()
+                .in_set(GameSystemSet::TimeUpdate),
         );
 
         // Environment systems
@@ -183,10 +279,14 @@ impl Plugin for SystemsPlugin {
         app.add_systems(
             Update,
             (
-                build_placement_system,
-                update_placement_cursor,
-                update_sell_cursor,
-                build_keyboard_shortcuts,
+                (
+                    build_placement_system,
+                    update_placement_cursor,
+                    update_sell_cursor,
+                    build_keyboard_shortcuts,
+                )
+                    .run_if(world_input_enabled),
+                cancel_placement_preview.run_if(not(world_input_enabled)),
                 crate::resources::strategy::sync_amenity_from_grid,
             )
                 .in_set(GameSystemSet::BuildInput),
@@ -195,17 +295,26 @@ impl Plugin for SystemsPlugin {
         // Input systems
         app.add_systems(
             Update,
-            (click_to_select_charger, keyboard_shortcuts).in_set(GameSystemSet::Input),
+            (
+                click_to_select_charger.run_if(world_input_enabled),
+                keyboard_shortcuts.run_if(crate::states::gameplay_shortcuts_enabled),
+            )
+                .in_set(GameSystemSet::Input),
         );
 
         // Spawn systems (driver/transformer spawning requires station to be open)
         app.add_systems(
             Update,
             (
-                driver_spawn_system,
+                // Apply each arrival before the next source selects a bay.
+                // Fleet arrivals have a fixed window. Retail drivers can retry.
+                (
+                    fleet::fleet_spawn_system,
+                    driver_spawn_system,
+                    ambient_to_customer_system,
+                )
+                    .chain(),
                 driver_arrival_system,
-                ambient_to_customer_system,
-                fleet::fleet_spawn_system,
             )
                 .in_set(GameSystemSet::DriverSpawn),
         );
@@ -301,20 +410,23 @@ impl Plugin for SystemsPlugin {
         app.add_systems(
             Update,
             (
-                spawn_ambient_traffic,
-                update_interested_vehicles,
+                spawn_ambient_traffic
+                    .after(GameSystemSet::DriverSpawn)
+                    .before(bevy_northstar::prelude::PathingSet),
                 update_ambient_sprite_positions,
             )
                 .run_if(in_state(AppState::Playing).and(is_station_open)),
         );
 
-        // Fleet contract offer banner (non-blocking accept/decline prompt)
+        // Match the contract offer to the current site after a switch.
         app.add_systems(
             Update,
             (
-                fleet::spawn_fleet_offer_banner,
                 fleet::fleet_offer_interaction_system,
+                fleet::spawn_fleet_offer_banner,
             )
+                .chain()
+                .after(handle_site_switch)
                 .run_if(in_state(AppState::Playing)),
         );
 
@@ -331,13 +443,13 @@ impl Plugin for SystemsPlugin {
                 charger_state_system,
                 charger_cooldown_system,
                 scripted_fault_system,
-                stochastic_fault_system,
+                stochastic_fault_system.in_set(RandomIncidents),
                 guaranteed_day1_technician_fault_system,
                 // Cable theft system - random robber spawns (higher at night)
-                robber::cable_theft_system,
+                robber::cable_theft_system.in_set(RandomIncidents),
                 // Hacker spawn system - random cyber-attacks (higher at night)
-                hacker::hacker_spawn_system,
-                hacker::debug_spawn_hacker,
+                hacker::hacker_spawn_system.in_set(RandomIncidents),
+                hacker::debug_spawn_hacker.run_if(crate::states::gameplay_shortcuts_enabled),
                 // Hacker effect tick - countdown overload and price slash timers
                 hacker::hacker_effect_tick_system,
                 // Fault detection runs after faults are injected - handles detection delay

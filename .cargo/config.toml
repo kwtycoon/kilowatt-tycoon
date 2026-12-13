@@ -1,3 +1,7 @@
 [alias]
 # Run native build with dynamic linking for faster iteration
 run-native = "run --features native"
+# Two renderers on the original game. F6 switches views during play.
+v2 = "run --locked --features v2 --bin kilowatt_tycoon -- --3d"
+# Isolated Quick Charge Express art and motion reference.
+v2-showcase = "run --locked --features v2 --example v2 --"

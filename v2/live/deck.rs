@@ -1,0 +1,795 @@
+//! Floating controls for the 3D site. The drawer hosts the original sidebar,
+//! so every tab, transaction and time control uses the simulation's handlers.
+use super::ViewMode;
+use bevy::{
+    prelude::*,
+    ui::{FocusPolicy, UiSystems},
+};
+use kilowatt_tycoon::{
+    components::{BelongsToSite, Charger, ChargerState},
+    resources::*,
+    states::{AppState, SetupStep},
+    systems::GameSystemSet,
+    ui::{self, SecondaryNav as Tab},
+};
+
+#[derive(Component, PartialEq, Clone, Copy)]
+pub(super) enum Action {
+    Open(Tab),
+    Sites,
+    Locations,
+    Cash,
+    Demand,
+    Rating,
+    Leaders,
+    Close,
+    Guide,
+    Activity,
+    Weather,
+    Start,
+    Speed(GameSpeed),
+}
+
+#[derive(Component, Clone, Copy)]
+enum Label {
+    Site,
+    Cash,
+    Load,
+    Rating,
+    Bays,
+    Weather,
+    Time,
+    Start,
+    Hint,
+}
+
+#[derive(Component)]
+pub(super) struct Bar;
+#[derive(Component)]
+pub(super) struct Hint;
+
+const MINT: Color = Color::srgb_u8(116, 233, 176);
+const WARN: Color = Color::srgb_u8(255, 153, 123);
+const GOLD: Color = Color::srgb_u8(255, 202, 79);
+const PAPER: Color = Color::srgb_u8(234, 242, 251);
+
+pub(super) fn install(app: &mut App) {
+    app.add_systems(Startup, spawn)
+        .add_systems(
+            Update,
+            navigate
+                .in_set(GameSystemSet::UiUpdate)
+                .before(ui::handle_build_tool_buttons)
+                .before(ui::handle_secondary_tab_clicks),
+        )
+        .add_systems(
+            PostUpdate,
+            (layout, readings)
+                .chain()
+                .after(super::lens_controls)
+                .before(super::sync_camera)
+                .before(UiSystems::Prepare),
+        );
+}
+
+fn panel(node: Node) -> impl Bundle {
+    (
+        Bar,
+        // The spaces between controls are still HUD, never build targets.
+        FocusPolicy::Block,
+        Interaction::None,
+        Node {
+            display: Display::None,
+            position_type: PositionType::Absolute,
+            align_items: AlignItems::Center,
+            column_gap: px(6),
+            padding: UiRect::all(px(6)),
+            border: UiRect::all(px(1)),
+            ..node
+        },
+        BackgroundColor(Color::srgba(0.032, 0.065, 0.103, 0.945)),
+        BorderColor::all(Color::srgba(0.72, 0.82, 0.93, 0.24)),
+        BorderRadius::all(px(15)),
+    )
+}
+
+fn spawn(mut commands: Commands, assets: Res<AssetServer>) {
+    let font = assets.load("kw://v2/art/Lato-Bold.ttf");
+    let text = |s: &str, size, color| {
+        (
+            Text::new(s),
+            TextFont {
+                font: font.clone(),
+                font_size: size,
+                ..default()
+            },
+            TextColor(color),
+            Pickable::IGNORE,
+        )
+    };
+    let icon = |name: &str, color| {
+        (
+            ImageNode::new(assets.load(format!("kw://v2/art/icons/{name}.png"))).with_color(color),
+            Node {
+                width: px(20),
+                height: px(20),
+                ..default()
+            },
+            Pickable::IGNORE,
+        )
+    };
+    let button = |action| {
+        (
+            Button,
+            action,
+            Node {
+                height: px(40),
+                column_gap: px(9),
+                align_items: AlignItems::Center,
+                justify_content: JustifyContent::Center,
+                padding: UiRect::horizontal(px(13)),
+                ..default()
+            },
+            BorderRadius::all(px(9)),
+        )
+    };
+    commands
+        .spawn(panel(Node {
+            top: px(16),
+            left: px(16),
+            ..default()
+        }))
+        .with_children(|row| {
+            row.spawn(button(Action::Sites)).with_children(|b| {
+                b.spawn(icon("pin", GOLD));
+                b.spawn((text("", 18., PAPER), Label::Site));
+                b.spawn(icon("down", PAPER));
+            });
+            for (key, name, color, action) in [
+                (Label::Cash, "coins", MINT, Action::Cash),
+                (Label::Load, "zap", GOLD, Action::Demand),
+                (Label::Rating, "star", GOLD, Action::Rating),
+            ] {
+                let mut metric = row.spawn((
+                    Button,
+                    action,
+                    Node {
+                        height: px(40),
+                        align_items: AlignItems::Center,
+                        column_gap: px(6),
+                        padding: UiRect::horizontal(px(9)),
+                        ..default()
+                    },
+                    BorderRadius::all(px(9)),
+                    BackgroundColor(Color::NONE),
+                ));
+                match action {
+                    Action::Cash => {
+                        metric.insert((ui::LedgerButton, Name::new("Open ledger")));
+                    }
+                    Action::Rating => {
+                        metric.insert((ui::AchievementBadgeButton, Name::new("Achievements")));
+                    }
+                    _ => {
+                        metric.insert(Name::new("Show energy use"));
+                    }
+                }
+                metric.with_children(|m| {
+                    m.spawn(icon(name, color));
+                    m.spawn((text("", 17., PAPER), key));
+                });
+            }
+            row.spawn((button(Action::Activity), Name::new("Station operations")))
+                .with_child((text("", 16., PAPER), Label::Bays));
+        });
+    commands
+        .spawn(panel(Node {
+            top: px(16),
+            right: px(16),
+            ..default()
+        }))
+        .with_children(|row| {
+            row.spawn((button(Action::Weather), ui::UnitToggleButton))
+                .with_child((text("", 15., PAPER), Label::Weather));
+            row.spawn((
+                text("", 17., PAPER),
+                Label::Time,
+                Node {
+                    margin: UiRect::horizontal(px(12)),
+                    ..default()
+                },
+            ));
+            row.spawn((button(Action::Start), ui::StartDayButton))
+                .with_child((text("", 16., PAPER), Label::Start));
+            for speed in [GameSpeed::Normal, GameSpeed::Fast] {
+                row.spawn((button(Action::Speed(speed)), ui::SpeedButton(speed)))
+                    .with_child(text(speed.display_name(), 16., PAPER));
+            }
+        });
+    commands
+        .spawn(panel(Node {
+            bottom: px(16),
+            left: px(16),
+            ..default()
+        }))
+        .with_children(|row| {
+            for (tab, name, glyph) in [
+                (Tab::BuildChargers, "Build", "hammer"),
+                (Tab::StrategyPricing, "Pricing", "coins"),
+                (Tab::StatsOperations, "Operations", "wrench"),
+                (Tab::StatsSummary, "Reports", "reports"),
+            ] {
+                row.spawn(button(Action::Open(tab))).with_children(|b| {
+                    b.spawn(icon(glyph, GOLD));
+                    b.spawn(text(name, 16., PAPER));
+                });
+            }
+            row.spawn(button(Action::Locations)).with_children(|b| {
+                b.spawn(icon("pin", GOLD));
+                b.spawn(text("Sites", 16., PAPER));
+            });
+        });
+    commands
+        .spawn((
+            panel(Node {
+                bottom: px(80),
+                left: px(16),
+                max_width: px(520),
+                ..default()
+            }),
+            Hint,
+        ))
+        .with_children(|hint| {
+            hint.spawn(button(Action::Guide)).with_children(|b| {
+                b.spawn(icon("hammer", GOLD));
+                b.spawn((text("", 16., GOLD), Label::Hint));
+                b.spawn(text("›", 22., GOLD));
+            });
+        });
+}
+
+fn active(tab: Tab, nav: &ui::NavigationState) -> bool {
+    match tab {
+        Tab::StatsOperations => nav.secondary == tab,
+        Tab::StatsSummary => {
+            nav.primary == ui::PrimaryNav::Stats && nav.secondary != Tab::StatsOperations
+        }
+        _ => tab.primary() == nav.primary,
+    }
+}
+
+/// Leaving a tool also ends its placement gesture. A held mouse button must
+/// never continue a sale or purchase on another page.
+pub(super) fn cancel_tool(build: &mut BuildState) {
+    build.selected_tool = BuildTool::Select;
+    build.is_dragging = false;
+    build.last_placed_tile = None;
+}
+
+#[allow(clippy::type_complexity)]
+fn navigate(
+    mut mode: ResMut<ViewMode>,
+    mut nav: ResMut<ui::NavigationState>,
+    sites: Res<MultiSiteManager>,
+    mut build: ResMut<BuildState>,
+    actions: Query<
+        (
+            &Interaction,
+            Option<&Action>,
+            Has<super::management::PowerControls>,
+            Option<&ui::SecondaryTabButton>,
+        ),
+        Changed<Interaction>,
+    >,
+) {
+    if !mode.compact || mode.photo.is_some() {
+        return;
+    }
+    for (interaction, action, power, tab) in &actions {
+        if *interaction != Interaction::Pressed {
+            continue;
+        }
+        if power || action.is_some() || tab.is_some() {
+            mode.view_controls = false;
+        }
+        if power || tab.is_some_and(|button| button.tab != nav.secondary) {
+            cancel_tool(&mut build);
+        }
+        if power {
+            mode.locations = false;
+            mode.drawer = true;
+        }
+        // There is nothing to inspect on a new lot. The empty status
+        // opens the charger catalog just like the first-build prompt.
+        let action = match action.copied() {
+            Some(Action::Activity)
+                if sites
+                    .active_site()
+                    .is_some_and(|s| s.grid.get_charger_bays().is_empty()) =>
+            {
+                Some(Action::Open(Tab::BuildChargers))
+            }
+            Some(Action::Activity) => Some(Action::Open(Tab::StatsOperations)),
+            other => other,
+        };
+        match action {
+            Some(Action::Open(tab)) => {
+                mode.locations = false;
+                mode.drawer = !(mode.drawer && active(tab, &nav));
+                cancel_tool(&mut build);
+                if mode.drawer {
+                    nav.set_secondary(tab);
+                }
+            }
+            Some(Action::Close) => {
+                cancel_tool(&mut build);
+                mode.drawer = false;
+            }
+            Some(Action::Sites | Action::Locations) => {
+                cancel_tool(&mut build);
+                mode.locations = !mode.locations;
+                mode.confirm_rental = None;
+                mode.drawer = false;
+            }
+            Some(Action::Guide | Action::Start) => {
+                cancel_tool(&mut build);
+                mode.locations = false;
+                // The shared StartDayButton handler still owns opening and
+                // pausing. A failed check should take you to the missing item.
+                if !build.is_open
+                    && let Some((tab, _)) = sites.active_site().and_then(guide)
+                {
+                    nav.set_secondary(tab);
+                    mode.drawer = true;
+                } else {
+                    mode.drawer = false;
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn layout(
+    mut mode: ResMut<ViewMode>,
+    sites: Res<MultiSiteManager>,
+    state: Res<State<AppState>>,
+    setup: Option<Res<SetupStep>>,
+    tutorial: Res<TutorialState>,
+    roots: Query<(Entity, &Children), With<ui::HudRoot>>,
+    bars: Query<Entity, (With<Bar>, Without<Hint>)>,
+    mut nodes: Query<(
+        &mut Node,
+        Has<ui::MiddleAreaRoot>,
+        Has<ui::TicketListContainer>,
+    )>,
+    mut build: ResMut<BuildState>,
+) {
+    let was = mode.compact;
+    let in_game = *state.get() == AppState::Playing
+        && setup.is_none()
+        && !tutorial.current_step.is_some_and(|s| s.shows_modal())
+        && sites.active_site().is_some();
+    mode.compact = !mode.flat && in_game;
+    if !mode.compact {
+        mode.locations = false;
+    } else if !was && !mode.drawer {
+        // The original sidebar starts with L2 selected. With the sidebar
+        // hidden, a first tap must be safe to use for inspection.
+        cancel_tool(&mut build);
+    }
+    let show = |yes| if yes { Display::Flex } else { Display::None };
+    for (root, children) in &roots {
+        if let Ok((mut node, ..)) = nodes.get_mut(root) {
+            node.display = show(in_game);
+        }
+        if !in_game || (!mode.compact && !was) {
+            continue;
+        }
+        for child in children.iter() {
+            let Ok((mut node, middle, tickets)) = nodes.get_mut(child) else {
+                continue;
+            };
+            if tickets {
+                continue;
+            }
+            node.display = show(!mode.compact || (middle && mode.drawer));
+            if middle {
+                node.width = if mode.compact { px(380) } else { percent(100) };
+                node.margin = if mode.compact {
+                    UiRect {
+                        left: px(16),
+                        top: px(84),
+                        bottom: px(84),
+                        ..default()
+                    }
+                } else {
+                    UiRect::ZERO
+                };
+            }
+        }
+    }
+    for entity in &bars {
+        nodes.get_mut(entity).unwrap().0.display = show(mode.compact);
+    }
+}
+
+// Base the shortcut on the same validation that starts the day. The
+// secondary drawer explains placement and pricing for each type of lot.
+fn guide(site: &SiteState) -> Option<(Tab, String)> {
+    let grid = &site.grid;
+    let check = grid.validate_for_open();
+    if check.can_open {
+        return None;
+    }
+    let pads = grid.get_charger_bays();
+    if pads.is_empty() {
+        let prompt = match site.archetype {
+            SiteArchetype::ScooterHub => "Build a Level 2 charger for two-wheelers",
+            SiteArchetype::FleetDepot => "Build a DC charger for heavy vehicles",
+            _ => "Build your first charger",
+        };
+        Some((Tab::BuildChargers, prompt.into()))
+    } else if !grid.has_transformer() && pads.iter().any(|(_, _, pad)| pad.is_dcfc()) {
+        Some((Tab::BuildInfra, "Add a transformer for DC charging".into()))
+    } else {
+        Some((Tab::BuildInfra, check.issues.into_iter().next()?))
+    }
+}
+
+/// Site-level counts use the exact same state as dispatch. In particular a
+/// disabled unit is neither a free charger nor a technician fault.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) struct Bays {
+    charging: usize,
+    ready: usize,
+    faults: usize,
+    worn: usize,
+    disabled: usize,
+}
+impl Bays {
+    pub(super) fn at(id: SiteId, chargers: &Query<(&Charger, &BelongsToSite)>) -> Self {
+        let mut b = Self::default();
+        for (charger, owner) in chargers {
+            if owner.site_id != id {
+                continue;
+            }
+            if charger.current_fault.is_none() {
+                b.worn += charger.worn_leads().count();
+            }
+            match charger.state() {
+                ChargerState::Available => b.ready += 1,
+                ChargerState::Charging => b.charging += 1,
+                ChargerState::Warning | ChargerState::Offline => b.faults += 1,
+                ChargerState::Disabled => b.disabled += 1,
+            }
+        }
+        b
+    }
+
+    pub(super) fn status(self) -> (String, Color) {
+        if self == Self::default() {
+            return ("No chargers".into(), GOLD);
+        }
+        let mut info = format!("{} charging  ·  {} ready", self.charging, self.ready);
+        if self.disabled > 0 {
+            info.push_str(&format!("  ·  {} disabled", self.disabled));
+        }
+        if self.faults > 0 {
+            let suffix = if self.faults == 1 { "" } else { "s" };
+            info.push_str(&format!("  ·  {} fault{suffix}", self.faults));
+            (info, WARN)
+        } else if self.worn > 0 {
+            info.push_str(&format!("  ·  {} worn", self.worn));
+            (info, GOLD)
+        } else if self.disabled > 0 {
+            (info, GOLD)
+        } else {
+            (info, MINT)
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn readings(
+    mode: Res<ViewMode>,
+    clock: Res<GameClock>,
+    tutorial: Res<TutorialState>,
+    weather: Res<EnvironmentState>,
+    units: Res<UnitSystem>,
+    sites: Res<MultiSiteManager>,
+    game: Res<GameState>,
+    build: Res<BuildState>,
+    nav: Res<ui::NavigationState>,
+    chargers: Query<(&Charger, &BelongsToSite)>,
+    mut hint: Single<&mut Node, With<Hint>>,
+    mut fields: Query<(&mut Text, &mut TextColor, &Label)>,
+    mut buttons: Query<(&Action, &Interaction, &mut BackgroundColor)>,
+) {
+    let opening = sites
+        .active_site()
+        .filter(|_| mode.compact && !build.is_open)
+        .and_then(guide);
+    hint.display = if opening.is_some() && !mode.drawer && !mode.locations && !tutorial.is_active()
+    {
+        Display::Flex
+    } else {
+        Display::None
+    };
+    if !mode.compact {
+        return;
+    }
+    let Some(site) = sites.active_site() else {
+        return;
+    };
+    let (summary, tint) = Bays::at(site.id, &chargers).status();
+    for (mut text, mut color, label) in &mut fields {
+        let value = match label {
+            Label::Site => site.name.clone(),
+            Label::Cash => money(game.cash),
+            Label::Load => format!("{:.0} kVA", site.phase_loads.total_load()),
+            Label::Rating => format!("{}/100", game.reputation),
+            Label::Bays => {
+                color.set_if_neq(TextColor(tint));
+                summary.clone()
+            }
+            Label::Weather => {
+                let temperature = weather.temperature_for_site(site.archetype);
+                let name = match weather.current_weather {
+                    WeatherType::Rainy if temperature <= 32. => "Snow",
+                    WeatherType::Rainy => "Rain",
+                    WeatherType::Cold if temperature <= 32. => "Flurries",
+                    WeatherType::Cold => "Cold",
+                    WeatherType::Heatwave => "Heatwave",
+                    WeatherType::Sunny => "Sunny",
+                    WeatherType::Overcast => "Cloudy",
+                };
+                let local = units.format_temp(temperature).replace(' ', "°");
+                let limit = site
+                    .archetype
+                    .cold_charging_multiplier(weather.temperature_f)
+                    * weather.current_weather.charger_health_multiplier();
+                if limit < 0.995 {
+                    color.set_if_neq(TextColor(GOLD));
+                    format!("{name}  {local}   ·   {:.0}% power", 100. * limit)
+                } else {
+                    color.set_if_neq(TextColor(PAPER));
+                    format!("{name}  {local}")
+                }
+            }
+            Label::Time if clock.day_ending => format!("Day {}     Closing", clock.day),
+            Label::Time => format!("Day {}     {}", clock.day, clock.time_of_day_12h()),
+            Label::Start => {
+                color.set_if_neq(TextColor(if !build.is_open || clock.is_paused() {
+                    Color::srgb_u8(9, 26, 35)
+                } else {
+                    PAPER
+                }));
+                if !build.is_open {
+                    "Start day"
+                } else if clock.is_paused() {
+                    "Resume"
+                } else {
+                    "Pause"
+                }
+                .to_string()
+            }
+            Label::Hint => match &opening {
+                Some((_, hint)) => hint.clone(),
+                None => continue,
+            },
+        };
+        if text.0 != value {
+            text.0 = value;
+        }
+    }
+    for (action, interaction, mut bg) in &mut buttons {
+        let on = match action {
+            Action::Open(tab) => mode.drawer && active(*tab, &nav),
+            Action::Speed(speed) => clock.speed == *speed,
+            Action::Start => !build.is_open || clock.is_paused(),
+            Action::Sites | Action::Locations => mode.locations,
+            Action::Close | Action::Cash | Action::Demand | Action::Rating | Action::Leaders => {
+                false
+            }
+            Action::Guide | Action::Weather => false,
+            Action::Activity => mode.drawer && nav.secondary == Tab::StatsOperations,
+        };
+        let color = if *action == Action::Start && on {
+            match (opening.is_some(), *interaction == Interaction::None) {
+                (true, true) => GOLD,
+                (false, true) => MINT,
+                (true, false) => Color::srgb_u8(255, 222, 141),
+                _ => Color::srgb_u8(166, 250, 210),
+            }
+        } else if *interaction != Interaction::None {
+            Color::srgb_u8(58, 79, 102)
+        } else if matches!(action, Action::Cash | Action::Rating | Action::Demand) {
+            Color::NONE
+        } else if *action == Action::Guide {
+            Color::srgb_u8(87, 65, 27)
+        } else if on {
+            Color::srgb_u8(23, 98, 87)
+        } else {
+            Color::WHITE.with_alpha(0.055)
+        };
+        bg.set_if_neq(BackgroundColor(color));
+    }
+}
+
+/// Keep dollar amounts aligned with the original HUD's whole-dollar cash.
+pub(super) fn money(value: f32) -> String {
+    let amount = value as i64;
+    let digits = amount.unsigned_abs().to_string();
+    let mut out = String::from(if amount < 0 { "-$" } else { "$" });
+    for (i, digit) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(digit);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn leaving_a_build_tab_cancels_placement_and_drag_but_retapping_keeps_the_tool() {
+        let mut app = App::new();
+        app.insert_resource(ViewMode {
+            compact: true,
+            drawer: true,
+            ..default()
+        })
+        .init_resource::<ui::NavigationState>()
+        .init_resource::<MultiSiteManager>()
+        .add_systems(Update, (navigate, ui::handle_secondary_tab_clicks).chain());
+        let tab = |app: &mut App, tab| {
+            let button = app
+                .world_mut()
+                .spawn((ui::SecondaryTabButton { tab }, Interaction::Pressed))
+                .id();
+            app.update();
+            app.world_mut().despawn(button);
+        };
+        for (tool, page, next) in [
+            (BuildTool::Sell, Tab::BuildChargers, Tab::BuildInfra),
+            (
+                BuildTool::BatteryStorage,
+                Tab::BuildInfra,
+                Tab::BuildAmenities,
+            ),
+            (
+                BuildTool::AmenityWifiRestrooms,
+                Tab::BuildAmenities,
+                Tab::BuildUpgrades,
+            ),
+        ] {
+            app.insert_resource(BuildState {
+                selected_tool: tool,
+                is_open: true,
+                is_dragging: true,
+                last_placed_tile: Some((2, 3)),
+            });
+            app.world_mut()
+                .resource_mut::<ui::NavigationState>()
+                .set_secondary(page);
+            tab(&mut app, page);
+            assert_eq!(app.world().resource::<BuildState>().selected_tool, tool);
+            tab(&mut app, next);
+            let build = app.world().resource::<BuildState>();
+            assert_eq!(build.selected_tool, BuildTool::Select);
+            assert!(build.is_open && !build.is_dragging && build.last_placed_tile.is_none());
+            assert_eq!(
+                app.world().resource::<ui::NavigationState>().secondary,
+                next
+            );
+            assert!(app.world().resource::<ViewMode>().drawer);
+        }
+    }
+
+    #[test]
+    fn blocked_start_opens_the_missing_build_step_until_the_site_can_open() {
+        let mut app = App::new();
+        app.insert_resource(ViewMode {
+            compact: true,
+            ..default()
+        })
+        .init_resource::<ui::NavigationState>()
+        .init_resource::<MultiSiteManager>()
+        .init_resource::<BuildState>()
+        .init_resource::<GameClock>()
+        .init_resource::<GameState>()
+        .add_systems(Update, (navigate, ui::handle_start_day_button).chain());
+        let id = SiteId(12);
+        let mut site = SiteState::new(
+            id,
+            SiteArchetype::ParkingLot,
+            "Starter".into(),
+            500.,
+            50.,
+            1,
+            (16, 12),
+        );
+        site.grid
+            .set_tile_content(5, 5, TileContent::ParkingBaySouth);
+        site.grid.set_tile_content(5, 6, TileContent::Lot);
+        let mut sites = app.world_mut().resource_mut::<MultiSiteManager>();
+        sites.viewed_site_id = Some(id);
+        sites.owned_sites.insert(id, site);
+        let press = |app: &mut App| {
+            let e = app
+                .world_mut()
+                .spawn((Action::Start, ui::StartDayButton, Interaction::Pressed))
+                .id();
+            app.update();
+            app.world_mut().despawn(e);
+        };
+        press(&mut app);
+        assert!(!app.world().resource::<BuildState>().is_open);
+        assert!(app.world().resource::<ViewMode>().drawer);
+        assert_eq!(
+            app.world().resource::<ui::NavigationState>().secondary,
+            Tab::BuildChargers
+        );
+        app.world_mut()
+            .resource_mut::<MultiSiteManager>()
+            .active_site_mut()
+            .unwrap()
+            .grid
+            .place_charger(5, 5, ChargerPadType::DCFC150)
+            .unwrap();
+        press(&mut app);
+        assert!(!app.world().resource::<BuildState>().is_open);
+        assert_eq!(
+            app.world().resource::<ui::NavigationState>().secondary,
+            Tab::BuildInfra
+        );
+        app.world_mut()
+            .resource_mut::<MultiSiteManager>()
+            .active_site_mut()
+            .unwrap()
+            .grid
+            .place_transformer(1, 1, 500.)
+            .unwrap();
+        press(&mut app);
+        assert!(app.world().resource::<BuildState>().is_open);
+        assert_eq!(
+            app.world()
+                .resource::<GameState>()
+                .daily_history
+                .current_day
+                .site_id,
+            Some(id)
+        );
+        assert!(!app.world().resource::<ViewMode>().drawer);
+    }
+
+    #[test]
+    fn activity_uses_only_this_station_and_excludes_disabled_units_from_ready() {
+        let mut app = App::new();
+        for (site, charging, disabled) in [
+            (1, true, false),
+            (1, false, true),
+            (1, false, false),
+            (2, true, false),
+        ] {
+            app.world_mut().spawn((
+                Charger {
+                    is_charging: charging,
+                    is_disabled: disabled,
+                    ..default()
+                },
+                BelongsToSite::new(SiteId(site)),
+            ));
+        }
+        app.add_systems(Update, |chargers: Query<(&Charger, &BelongsToSite)>| {
+            let counts = Bays::at(SiteId(1), &chargers);
+            assert_eq!((counts.charging, counts.ready, counts.disabled), (1, 1, 1));
+        });
+        app.update();
+    }
+}

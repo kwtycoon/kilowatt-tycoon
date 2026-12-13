@@ -6,14 +6,25 @@
 
 use bevy::prelude::*;
 
-use crate::components::BelongsToSite;
 use crate::components::charger::{Charger, ChargerState};
+use crate::components::{BelongsToSite, Driver, DriverState};
 use crate::resources::SiteId;
 use crate::resources::{
     EnvironmentState, GameClock, GameState, MultiSiteManager, SiteConfig, SolarExportPolicy,
     TouPeriod,
 };
 use crate::systems::hacker::HACKER_OVERLOAD_POWER_DENSITY;
+
+/// Average demand for this simulation step, including the fraction of
+/// a final step actually needed to finish a customer's session.
+fn session_demand(kw: f32, remaining_kwh: Option<f32>, seconds: f32) -> f32 {
+    if seconds > 0.
+        && let Some(remaining) = remaining_kwh
+    {
+        return kw.min(remaining.max(0.) * 3600. / seconds);
+    }
+    kw
+}
 
 /// Power dispatch system - allocates power to chargers within site constraints
 /// Now respects ServiceStrategy.target_power_density, EnvironmentState, and per-site grid capacity
@@ -25,8 +36,10 @@ pub fn power_dispatch_system(
     game_clock: Res<GameClock>,
     time: Res<Time>,
     environment: Res<EnvironmentState>,
+    drivers: Query<&Driver>,
+    mut remaining: Local<std::collections::HashMap<Entity, f32>>,
 ) {
-    if game_clock.is_paused() {
+    if game_clock.is_paused() || game_clock.day_ending {
         return;
     }
 
@@ -94,7 +107,20 @@ pub fn power_dispatch_system(
     // Heat generation factor: base_heat * (power_density ^ 1.3)
     // This creates non-linear heat buildup at high power densities
 
-    for (entity, charger, belongs) in &chargers {
+    // Limit demand before grid, solar and storage dispatch so energy sold
+    // and purchased are based on the same final interval, even at fast speed.
+    remaining.clear();
+    for driver in &drivers {
+        if driver.state == DriverState::Charging
+            && let Some(id) = driver.assigned_charger
+        {
+            remaining.insert(id, driver.charge_needed_kwh - driver.charge_received_kwh);
+        }
+    }
+    for (entity, mut charger, belongs) in &mut chargers {
+        if belongs.site_id == *site_id && charger.allocated_power_kw != 0. {
+            charger.allocated_power_kw = 0.;
+        }
         // Only include chargers that:
         // 1. Belong to this site
         // 2. Have an active charging session
@@ -103,7 +129,11 @@ pub fn power_dispatch_system(
             let start_time = charger.session_start_game_time.unwrap_or(0.0);
             // Apply strategy and environment multipliers to requested power
             let base_requested = charger.requested_power_kw;
-            let requested_kw = base_requested * effective_mult;
+            let requested_kw = session_demand(
+                base_requested * effective_mult,
+                remaining.get(&entity).copied(),
+                delta_game_seconds,
+            );
             // Calculate apparent power (kVA) for infrastructure limits
             let requested_kva = charger.input_kva(requested_kw);
             if requested_kw > 0.0 {
@@ -335,10 +365,9 @@ pub fn power_dispatch_system(
         }
     }
 
-    // Zero out allocation for non-charging chargers at this site
+    // Clear stale requests for non-charging chargers at this site
     for (_, mut charger, belongs) in &mut chargers {
         if belongs.site_id == *site_id && !charger.is_charging {
-            charger.allocated_power_kw = 0.0;
             charger.requested_power_kw = 0.0;
         }
     }
@@ -393,5 +422,22 @@ pub fn charger_utilization(
         0.0
     } else {
         occupied as f32 / total as f32
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn final_interval_draws_only_the_energy_the_car_can_take() {
+        assert_eq!(session_demand(150., Some(0.5), 60.), 30.);
+        assert_eq!(session_demand(150., Some(0.), 60.), 0.);
+        assert_eq!(session_demand(150., Some(10.), 60.), 150.);
+        assert_eq!(session_demand(150., None, 60.), 150.);
+        for seconds in [6., 24., 60., 144., 288.] {
+            let kwh = session_demand(350., Some(0.4), seconds) * seconds / 3600.;
+            assert!((kwh - 0.4).abs() < 0.00001);
+        }
     }
 }

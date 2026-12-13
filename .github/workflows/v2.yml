@@ -1,0 +1,50 @@
+name: Kilowatt Tycoon v2
+
+on:
+  push:
+    paths: ['v2/**', 'artwork/v2/ant-pilot.glb', 'assets/ui/apple-touch-icon.png', '.github/workflows/v2.yml']
+  pull_request:
+    paths: ['v2/**', 'artwork/v2/ant-pilot.glb', 'assets/ui/apple-touch-icon.png', '.github/workflows/v2.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  playtest:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: v2
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: v2/package-lock.json
+      - name: Check operator models
+        run: node tools/operators/check.mjs
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: v2/sim
+      - run: cargo install wasm-bindgen-cli --version 0.2.108 --locked
+      - run: npm ci
+      - run: node tools/vehicles.mjs
+      - run: npx playwright install --with-deps --only-shell chromium
+      - run: cargo fmt --manifest-path sim/Cargo.toml --check
+      - run: cargo clippy --manifest-path sim/Cargo.toml --locked --all-targets -- -D warnings
+      - run: npm test
+      - name: Verify the fixed camera renders repeatably
+        run: |
+          npm run capture -- baseline
+          npm run capture -- repeat --compare baseline --strict
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: v2-captures
+          path: v2/captures/*.png
+          if-no-files-found: ignore

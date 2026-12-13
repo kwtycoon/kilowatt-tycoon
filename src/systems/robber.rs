@@ -4,6 +4,7 @@
 //! map edge, walks directly to a charger (ignoring roads/pathfinding), steals
 //! the cable, then flees to a different random edge and despawns.
 
+use super::walking::{self, ARRIVAL_THRESHOLD};
 use bevy::prelude::*;
 use rand::Rng;
 
@@ -26,16 +27,10 @@ const BASE_THEFT_CHANCE_PER_HOUR: f32 = 0.008;
 /// Night-time multiplier (10 PM - 5 AM) — 4x higher chance at night.
 const NIGHT_MULTIPLIER: f32 = 4.0;
 
-/// Speed at which the robber walks (pixels per second, faster than technician).
-const ROBBER_SPEED: f32 = 80.0;
-
 /// Minimum stealing duration in game seconds (30 minutes).
 const STEAL_DURATION_MIN: f32 = 1800.0;
 /// Maximum stealing duration in game seconds (1 hour 15 minutes).
 const STEAL_DURATION_MAX: f32 = 4500.0;
-
-/// How close (in pixels) the robber must be to its target to count as "arrived".
-const ARRIVAL_THRESHOLD: f32 = 8.0;
 
 /// Legacy tracker — kept as a resource for compatibility but no longer drives
 /// guaranteed daily robberies. Robbery is now purely probabilistic.
@@ -272,11 +267,6 @@ pub fn robber_movement_system(
     let dt = time.delta_secs();
     let speed_multiplier = game_clock.speed.visual_multiplier();
 
-    // Walk animation parameters (similar approach to SecurityCameraHead swivel)
-    let bob_speed = 10.0; // oscillation frequency (rad/s)
-    let bob_amplitude = 2.5; // pixels of vertical bounce
-    let sway_amplitude = 0.06; // radians (~3.4°) of body tilt
-
     for (mut robber, mut transform) in query.iter_mut() {
         // Only move during walking / fleeing phases
         if robber.phase != RobberPhase::WalkingToCharger && robber.phase != RobberPhase::Fleeing {
@@ -285,48 +275,15 @@ pub fn robber_movement_system(
             continue;
         }
 
-        let current = transform.translation.truncate();
-        let target = robber.move_target;
-        let distance = current.distance(target);
-
-        if distance < ARRIVAL_THRESHOLD {
-            // Snap to target
-            transform.translation.x = target.x;
-            transform.translation.y = target.y;
-            // Reset animation when arrived
-            transform.rotation = Quat::IDENTITY;
-            continue;
-        }
-
-        // Advance animation timer
-        robber.anim_timer += dt;
-
-        let speed = ROBBER_SPEED * speed_multiplier;
-        let step = speed * dt;
-        let direction = (target - current).normalize();
-
-        // Move toward target
-        transform.translation.x += direction.x * step;
-        transform.translation.y += direction.y * step;
-
-        // Update base_y to track the linear path (without bob offset)
-        robber.base_y = transform.translation.y;
-
-        // Walking bob: sinusoidal bounce using abs(sin) for a "step" feel
-        let bob_offset = bevy::math::ops::sin(robber.anim_timer * bob_speed).abs() * bob_amplitude;
-        transform.translation.y += bob_offset;
-
-        // Body sway: slight tilt left/right synchronized to steps
-        let sway = bevy::math::ops::sin(robber.anim_timer * bob_speed) * sway_amplitude;
-        transform.rotation = Quat::from_rotation_z(sway);
-
-        // Flip sprite to face movement direction (negative scale.x = face left)
-        let abs_scale = transform.scale.x.abs();
-        if direction.x < -0.1 {
-            transform.scale.x = -abs_scale; // face left
-        } else if direction.x > 0.1 {
-            transform.scale.x = abs_scale; // face right
-        }
+        let actor = &mut *robber;
+        walking::step(
+            &mut transform,
+            &mut actor.base_y,
+            &mut actor.anim_timer,
+            actor.move_target,
+            dt,
+            speed_multiplier,
+        );
     }
 }
 

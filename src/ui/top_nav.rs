@@ -1,6 +1,7 @@
 //! Top navigation bar - Lemonade Tycoon style icon-based panel switcher
 
 use crate::audio::SoundEnabled;
+use crate::components::{BelongsToSite, Charger, ChargerState};
 use crate::events::SiteSwitchEvent;
 use crate::resources::{
     BuildState, EnvironmentState, ImageAssets, MultiSiteManager, UnitSystem, WeatherType,
@@ -794,6 +795,7 @@ pub fn update_news_ticker(
     environment: Res<EnvironmentState>,
     build_state: Res<BuildState>,
     multi_site: Res<crate::resources::MultiSiteManager>,
+    chargers: Query<(&Charger, &BelongsToSite)>,
     mut ticker_query: Query<(&mut Text, &mut TextColor), With<NewsTickerText>>,
 ) {
     // Get active site grid for validation
@@ -813,8 +815,27 @@ pub fn update_news_ticker(
                     Color::srgb(0.3, 0.9, 0.3), // Green for ready
                 ))
             }
+        } else if environment.active_news.is_none() {
+            let faults = chargers
+                .iter()
+                .filter(|(c, owner)| {
+                    owner.site_id == site.id
+                        && matches!(c.state(), ChargerState::Warning | ChargerState::Offline)
+                })
+                .count();
+            match faults {
+                0 => None,
+                1 => Some((
+                    "1 charger needs attention.".into(),
+                    Color::srgb(1., 0.65, 0.32),
+                )),
+                n => Some((
+                    format!("{n} chargers need attention."),
+                    Color::srgb(1., 0.65, 0.32),
+                )),
+            }
         } else {
-            None // Day is running, show normal news
+            None
         }
     } else {
         None

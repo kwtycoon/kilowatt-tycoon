@@ -34,7 +34,7 @@ pub fn grid_event_system(
     toast_container: Single<Entity, With<crate::ui::toast::ToastContainer>>,
     existing_grid_event_toasts: Query<Entity, With<crate::ui::toast::GridEventToast>>,
 ) {
-    if game_clock.is_paused() {
+    if game_clock.is_paused() || game_clock.day_ending {
         return;
     }
 
@@ -111,7 +111,7 @@ pub fn utility_billing_system(
     profile: Res<PlayerProfile>,
     chargers: Query<(&Charger, &BelongsToSite)>,
 ) {
-    if game_clock.is_paused() {
+    if game_clock.is_paused() || game_clock.day_ending {
         return;
     }
 
@@ -219,5 +219,88 @@ pub fn utility_billing_system(
     let warranty_this_tick = warranty_hourly * (delta_game_seconds / 3600.0);
     if warranty_this_tick > 0.0 {
         site_state.pending_warranty += warranty_this_tick;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::resources::{GameSpeed, GameState, SiteArchetype, SiteConfig, SiteId, SiteState};
+    use crate::systems::{power_dispatch_system, tick_demand_boosts};
+    use std::time::Duration;
+
+    #[test]
+    fn clearing_the_lot_after_midnight_cannot_change_the_electric_bill() {
+        let id = SiteId(1);
+        let mut sites = MultiSiteManager::default();
+        let mut site = SiteState::new(
+            id,
+            SiteArchetype::ParkingLot,
+            "Test".into(),
+            500.,
+            1.,
+            1,
+            (16, 13),
+        );
+        site.grid_import.current_kw = 70.;
+        site.grid_import.export_kw = 2.;
+        site.solar_state.installed_kw_peak = 40.;
+        site.bess_state.soc_kwh = 8.;
+        site.site_upgrades.demand_boost_remaining_secs = 1600.;
+        sites.owned_sites.insert(id, site);
+        sites.viewed_site_id = Some(id);
+        let mut time = Time::<()>::default();
+        time.advance_by(Duration::from_millis(100));
+        let mut clock = GameClock::default();
+        clock.set_speed(GameSpeed::Fast);
+        clock.game_time = 86340.;
+        clock.day_ending = true;
+        let mut app = App::new();
+        app.insert_resource(sites)
+            .insert_resource(time)
+            .insert_resource(clock)
+            .init_resource::<EnvironmentState>()
+            .init_resource::<SiteConfig>()
+            .init_resource::<GameState>()
+            .init_resource::<PlayerProfile>()
+            .add_systems(
+                Update,
+                (
+                    utility_billing_system,
+                    power_dispatch_system,
+                    tick_demand_boosts,
+                )
+                    .chain(),
+            );
+        // The last cars can take several real seconds to leave the map.
+        for _ in 0..50 {
+            app.update();
+        }
+        let site = app
+            .world()
+            .resource::<MultiSiteManager>()
+            .active_site()
+            .unwrap();
+        let meter = &site.utility_meter;
+        assert_eq!(meter.total_imported_kwh(), 0.);
+        assert_eq!(meter.total_exported_kwh, 0.);
+        assert_eq!(meter.demand_charge, 0.);
+        assert_eq!(meter.total_energy_cost, 0.);
+        assert_eq!(site.pending_maintenance, 0.);
+        assert_eq!(site.solar_state.installed_kw_peak, 40.);
+        assert_eq!(site.bess_state.soc_kwh, 8.);
+        assert_eq!(site.site_upgrades.demand_boost_remaining_secs, 1600.);
+        app.world_mut().resource_mut::<GameClock>().start_new_day();
+        app.world_mut()
+            .resource_mut::<GameClock>()
+            .set_speed(GameSpeed::Normal);
+        app.update();
+        let site = app
+            .world()
+            .resource::<MultiSiteManager>()
+            .active_site()
+            .unwrap();
+        assert!(site.utility_meter.total_imported_kwh() > 0.);
+        assert!(site.utility_meter.total_energy_cost > 0.);
     }
 }

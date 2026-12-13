@@ -271,7 +271,8 @@ impl Plugin for UiPlugin {
                 (
                     ledger_modal::handle_ledger_close_button,
                     ledger_modal::handle_ledger_tab_buttons,
-                    ledger_modal::handle_ledger_keyboard,
+                    ledger_modal::handle_ledger_keyboard
+                        .run_if(crate::states::gameplay_shortcuts_enabled),
                 ),
                 (
                     ledger_modal::spawn_ledger_modal,

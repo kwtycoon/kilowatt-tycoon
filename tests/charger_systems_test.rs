@@ -17,7 +17,7 @@ use kilowatt_tycoon::components::{
     Technician, TechnicianEmotion, TechnicianMovement, TechnicianPhase,
 };
 use kilowatt_tycoon::events::{RepairCompleteEvent, RepairFailedEvent, TechnicianDispatchEvent};
-use kilowatt_tycoon::hooks::ChargerIndex;
+use kilowatt_tycoon::hooks::HooksPlugin;
 use kilowatt_tycoon::resources::{
     GameClock, GameSpeed, MultiSiteManager, OemTier, QueuedDispatch, RepairRequestRegistry,
     RepairRequestStatus, RepairResolution, SiteArchetype, SiteId, TechStatus, TechnicianState,
@@ -1153,7 +1153,7 @@ fn test_detect_tier_auto_remediates_software_fault_after_delay() {
 fn test_detect_tier_driver_discovered_software_fault_still_auto_remediates() {
     let mut app = create_test_app();
     app.init_resource::<TechnicianState>();
-    app.init_resource::<ChargerIndex>();
+    app.add_plugins(HooksPlugin);
 
     let site_id = SiteId(1);
     {
@@ -1196,11 +1196,6 @@ fn test_detect_tier_driver_discovered_software_fault_still_auto_remediates() {
             BelongsToSite::new(site_id),
         ))
         .id();
-
-    {
-        let mut index = app.world_mut().resource_mut::<ChargerIndex>();
-        index.by_id.insert("CHG-001".to_string(), charger_entity);
-    }
 
     let mut driver = create_test_driver("DRV-001");
     driver.state = DriverState::Arriving;
@@ -1361,7 +1356,7 @@ fn test_fault_detection_without_om_software_driver_discovery() {
     // Instead, they're only discovered when a driver tries to use the charger and fails.
     let mut app = create_test_app();
     app.init_resource::<TechnicianState>();
-    app.init_resource::<ChargerIndex>(); // Needed by driver_arrival_system
+    app.add_plugins(HooksPlugin);
     app.add_message::<TechnicianDispatchEvent>();
 
     // Create a site WITHOUT O&M Software
@@ -1431,12 +1426,6 @@ fn test_fault_detection_without_om_software_driver_discovery() {
         );
     }
 
-    // Manually register the charger in the ChargerIndex (since we're not using HooksPlugin)
-    {
-        let mut index = app.world_mut().resource_mut::<ChargerIndex>();
-        index.by_id.insert("CHG-001".to_string(), charger_entity);
-    }
-
     // Now create a driver that arrives at this broken charger
     let mut driver = create_test_driver("DRV-001");
     driver.state = DriverState::Arriving;
@@ -1495,7 +1484,7 @@ fn test_fault_discovered_flag_prevents_duplicate_events() {
     // fault events when multiple drivers encounter the same broken charger.
     let mut app = create_test_app();
     app.init_resource::<TechnicianState>();
-    app.init_resource::<ChargerIndex>(); // Needed by driver_arrival_system
+    app.add_plugins(HooksPlugin);
 
     // Create a site WITHOUT O&M Software
     let site_id = SiteId(1);
@@ -1531,12 +1520,6 @@ fn test_fault_discovered_flag_prevents_duplicate_events() {
             BelongsToSite::new(site_id),
         ))
         .id();
-
-    // Manually register the charger in the ChargerIndex (since we're not using HooksPlugin)
-    {
-        let mut index = app.world_mut().resource_mut::<ChargerIndex>();
-        index.by_id.insert("CHG-001".to_string(), charger_entity);
-    }
 
     // Create first driver
     let mut driver1 = create_test_driver("DRV-001");
@@ -2418,7 +2401,7 @@ fn test_reconcile_creates_repair_request_for_hardware_fault() {
 fn test_driver_discovery_reuses_existing_repair_request() {
     let mut app = create_test_app();
     app.init_resource::<TechnicianState>();
-    app.init_resource::<ChargerIndex>();
+    app.add_plugins(HooksPlugin);
 
     let site_id = SiteId(1);
     {
@@ -2449,13 +2432,6 @@ fn test_driver_discovery_reuses_existing_repair_request() {
             BelongsToSite::new(site_id),
         ))
         .id();
-
-    {
-        let mut index = app.world_mut().resource_mut::<ChargerIndex>();
-        index
-            .by_id
-            .insert("CHG-DISCOVER".to_string(), charger_entity);
-    }
 
     let driver = Driver {
         state: DriverState::Arriving,

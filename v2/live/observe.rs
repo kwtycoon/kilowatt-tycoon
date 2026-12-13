@@ -1,0 +1,691 @@
+//! Inspect a real visitor, member of staff or incident from the world view.
+//! A close view of connector handling plays at walking speed.
+use super::{
+    Orbit, Scene, ViewMode,
+    management::{BlockingModal, EnergyView},
+    people::Actors,
+    traffic::{self, Poses},
+};
+use bevy::{
+    ecs::system::SystemParam,
+    math::bounding::{Aabb3d, RayCast3d},
+    prelude::*,
+    ui::FocusPolicy,
+};
+use kilowatt_tycoon::{
+    components::{
+        BelongsToSite, Charger, Driver, DriverState, Hacker, HackerPhase, LeadWear, Robber,
+        RobberPhase, Technician, TechnicianPhase, VehicleType,
+    },
+    helpers::{GamePointer, WorldProjection},
+    resources::{
+        BuildState, BuildTool, FleetContractManager, FleetVehicle, GameClock, MultiSiteManager,
+        SelectedChargerEntity,
+    },
+    states::{AppState, SetupStep},
+    systems::{
+        GameSystemSet,
+        ambient_traffic::AmbientVehicle,
+        click_to_select_charger,
+        power::{EmergencyFiretruck, FiretruckPhase},
+    },
+    ui,
+};
+
+#[derive(Component)]
+pub(super) struct Caption;
+
+#[derive(Default)]
+pub(super) struct Follow {
+    pub enabled: bool,
+    pub next: bool,
+    pub target: Option<Entity>,
+    restore: Option<Orbit>,
+    framed: Option<Framing>,
+    pub person: bool,
+    pub manual: bool,
+    meter: Option<Meter>,
+}
+
+/// A single cut to the live display on a paid visit. Slow the same virtual
+/// clock as the handoff, once, and leave longer sessions at normal speed.
+struct Meter {
+    id: Entity,
+    elapsed: f32,
+    rate: f32,
+}
+
+impl Meter {
+    fn active(&self) -> bool {
+        (0.32..2.96).contains(&self.elapsed)
+    }
+}
+
+impl Follow {
+    pub(super) fn dwell_rate(&self, id: Entity) -> f32 {
+        if self.manual {
+            return 1.;
+        }
+        self.meter
+            .as_ref()
+            .filter(|m| m.id == id)
+            .map_or(1. / super::handling::ACTION_RATE, |m| {
+                let u = ((m.elapsed - 3.15) / 0.30).clamp(0., 1.);
+                m.rate.lerp(1., u * u * (3. - 2. * u))
+            })
+    }
+
+    fn metering(&mut self, id: Entity, subjects: &Subjects, dt: f32) {
+        use super::handling::VisitStep;
+        if self.manual
+            || self.person
+            || !subjects
+                .handling
+                .get(id)
+                .is_some_and(|p| p.step == VisitStep::Waiting)
+        {
+            self.meter = None;
+            return;
+        }
+        let powered = || {
+            let (driver, _) = subjects.drivers.get(id).ok()?;
+            let charger = subjects.chargers.get(driver.assigned_charger?).ok()?;
+            let kw = charger.current_power_kw;
+            let kwh = driver.charge_needed_kwh - driver.charge_received_kwh;
+            (charger.is_charging && kw > 0. && kwh > 0.).then_some((kw, kwh))
+        };
+        if self.meter.as_ref().is_none_or(|m| m.id != id) {
+            let rate = powered().map_or(1., |(kw, kwh)| {
+                let seconds =
+                    kwh * 3600. / (kw * kilowatt_tycoon::resources::GameSpeed::Normal.multiplier());
+                (seconds / 3.6).clamp(0.012, 1.)
+            });
+            self.meter = Some(Meter {
+                id,
+                elapsed: 0.,
+                rate,
+            });
+        }
+        if let Some(meter) = &mut self.meter {
+            meter.elapsed += dt * subjects.clock.speed.drama_multiplier();
+        }
+    }
+}
+
+#[derive(PartialEq)]
+struct Framing {
+    id: Entity,
+    person: bool,
+    stationed: bool,
+    handling: bool,
+}
+
+pub(super) fn caption(commands: &mut Commands, server: &AssetServer) {
+    commands
+        .spawn((
+            Caption,
+            BackgroundColor(Color::srgba(0.035, 0.075, 0.116, 0.96)),
+            BorderRadius::all(px(8)),
+            Node {
+                position_type: PositionType::Absolute,
+                bottom: px(84),
+                right: px(16),
+                display: Display::None,
+                padding: UiRect::axes(px(16), px(10)),
+                max_width: percent(62),
+                ..default()
+            },
+            FocusPolicy::Pass,
+            Pickable::IGNORE,
+        ))
+        .with_child((
+            Caption,
+            Text::default(),
+            TextFont {
+                font: server.load("kw://v2/art/Lato-Bold.ttf"),
+                font_size: 16.,
+                ..default()
+            },
+            TextColor(Color::srgb(0.94, 0.97, 1.)),
+            FocusPolicy::Pass,
+            Pickable::IGNORE,
+        ));
+}
+
+/// Reuse the previous rendered frame's actor and vehicle transforms. Sources
+/// are indexed by gameplay entity, so a rider can park, dismount and leave
+/// without transferring the camera to a new game entity.
+#[derive(SystemParam)]
+pub(super) struct Subjects<'w, 's> {
+    actors: Res<'w, Actors>,
+    handling: Res<'w, super::handling::Handling>,
+    contracts: Res<'w, FleetContractManager>,
+    bookings: Query<'w, 's, &'static FleetVehicle>,
+    clock: Res<'w, GameClock>,
+    poses: Res<'w, Poses>,
+    drivers: Query<'w, 's, (&'static Driver, &'static BelongsToSite)>,
+    technicians: Query<'w, 's, &'static Technician>,
+    thieves: Query<'w, 's, &'static Robber>,
+    hackers: Query<'w, 's, &'static Hacker>,
+    traffic: Query<'w, 's, &'static AmbientVehicle>,
+    response: Query<'w, 's, &'static EmergencyFiretruck>,
+    chargers: Query<'w, 's, &'static Charger>,
+}
+
+fn body(kind: VehicleType) -> (Vec3, Vec3) {
+    use VehicleType::*;
+    let (nose, tail, width) = traffic::bounds(kind);
+    // Mirrors extend beyond the body. Do not let their swept volume
+    // swallow taps on someone standing next to the cab.
+    let (width, height) = match kind {
+        Compact => (width, 1.25),
+        Sedan => (width, 1.15),
+        Suv => (width, 1.41),
+        Crossover => (width, 1.14),
+        Pickup => (width, 1.69),
+        Scooter | Motorcycle => (width, 1.21),
+        Semi => (2.25, 3.45),
+        Bus => (2.25, 3.02),
+        Firetruck => (2.25, 2.76),
+        Tractor => (width, 2.50),
+    };
+    (
+        vec3(0., height * 0.5, (nose + tail) * 0.5),
+        vec3(width, height, tail - nose) * 0.5,
+    )
+}
+
+// The measurements already include the model's scale. A long vehicle is
+// rooted on its leading cell, not the center of the trailer.
+fn depth(ray: Ray3d, pose: &Transform, (center, half): (Vec3, Vec3)) -> Option<f32> {
+    let rotation = pose.rotation.inverse();
+    let local = Ray3d::new(
+        rotation * (ray.origin - pose.translation),
+        rotation * ray.direction,
+    );
+    RayCast3d::from_ray(local, f32::INFINITY).aabb_intersection_at(&Aabb3d::new(center, half))
+}
+
+impl Subjects<'_, '_> {
+    fn kind(&self, id: Entity) -> Option<VehicleType> {
+        self.drivers
+            .get(id)
+            .map(|(d, _)| d.vehicle_type)
+            .ok()
+            .or_else(|| self.traffic.get(id).ok().map(|v| v.vehicle_type))
+            .or_else(|| self.response.contains(id).then_some(VehicleType::Firetruck))
+    }
+
+    fn pick(&self, ray: Ray3d) -> Option<(Entity, bool)> {
+        let people = self.actors.exterior.iter().filter_map(|(&id, pose)| {
+            depth(ray, pose, (Vec3::Y * 0.94, vec3(0.36, 0.94, 0.36))).map(|d| (d, id, true))
+        });
+        let vehicles = self.poses.body.iter().filter_map(|(&id, pose)| {
+            let kind = self.kind(id)?;
+            let hit = if let Some(trailer) = self.poses.trailers.get(&id) {
+                // Test the articulated volumes separately. The space swept
+                // by the outside of a turning trailer remains selectable.
+                let (nose, tail, _) = traffic::bounds(kind);
+                let box_for = |front: f32, rear: f32, bottom: f32, top: f32| {
+                    (
+                        vec3(0., (top + bottom) * 0.5, (front + rear) * 0.5),
+                        vec3(1.12, (top - bottom) * 0.5, (rear - front) * 0.5),
+                    )
+                };
+                [
+                    depth(ray, pose, box_for(nose, 0.59, 0., 3.26)),
+                    depth(ray, pose, box_for(0.59, traffic::TRACTOR_END, 0., 0.97)),
+                    depth(
+                        ray,
+                        trailer,
+                        box_for(traffic::TRAILER_FRONT, tail, 0.22, 3.45),
+                    ),
+                ]
+                .into_iter()
+                .flatten()
+                .min_by(f32::total_cmp)
+            } else {
+                depth(ray, pose, body(kind))
+            };
+            hit.map(|d| (d, id, false))
+        });
+        people
+            .chain(vehicles)
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, id, person)| (id, person))
+    }
+
+    fn status(&self, id: Entity, person: bool) -> String {
+        if let Ok((driver, _)) = self.drivers.get(id) {
+            let status = match driver.state {
+                DriverState::Arriving => "Arriving",
+                DriverState::Leaving => "Departing",
+                DriverState::Complete => "Charged",
+                DriverState::LeftAngry => "Left unserved",
+                DriverState::WaitingForCharger | DriverState::Queued => "Waiting",
+                DriverState::Frustrated => "Charger unavailable",
+                DriverState::Charging => "Charging",
+            };
+            let name = if person {
+                "Driver"
+            } else {
+                vehicle_name(driver.vehicle_type)
+            };
+            let frame = self.handling.get(id);
+            let status = frame.map_or(status, |f| f.step.label());
+            let mut line = format!("{name}    /    {status}");
+            if let Some((unit, index)) = self.handling.lead(id)
+                && let Ok(c) = self.chargers.get(unit)
+            {
+                let plug = c.connector_name();
+                let side = if c.lead_count() == 2 {
+                    [" A", " B"][index]
+                } else {
+                    ""
+                };
+                let wear = c.connectors.heads[index].wear();
+                if c.connectors.jammed {
+                    line = format!("{name}    /    Freeing a jammed connector");
+                }
+                line.push_str(&format!("    ·    {plug}{side}  [I]"));
+                if wear >= LeadWear::WORN {
+                    line.push_str(&format!("    {}% wear", LeadWear::display_percent(wear)));
+                } else if frame.is_some_and(|f| f.step != super::handling::VisitStep::Waiting) {
+                    line.push_str("   /   Slow motion");
+                }
+            }
+            if let Ok(booking) = self.bookings.get(id) {
+                if self.clock.game_time < booking.service_from
+                    && driver.state == DriverState::Arriving
+                {
+                    let mut appointment = (*self.clock).clone();
+                    appointment.game_time = booking.service_from;
+                    line = format!(
+                        "{name}    /    Booked for {}",
+                        appointment.time_of_day_12h()
+                    );
+                }
+                if let Some(agreement) = self
+                    .contracts
+                    .active
+                    .iter()
+                    .find(|agreement| agreement.def.id == booking.contract_id)
+                {
+                    line = format!("{}    ·    {line}", agreement.def.company_name);
+                }
+            }
+            if driver.state == DriverState::Charging
+                && let Some(c) = driver
+                    .assigned_charger
+                    .and_then(|e| self.chargers.get(e).ok())
+            {
+                line.push_str(&format!("    {:.1} kW", c.current_power_kw));
+            }
+            if driver.charge_received_kwh > 0. {
+                line.push_str(&format!(
+                    "    {:.1} / {:.1} kWh",
+                    driver.charge_received_kwh, driver.charge_needed_kwh
+                ));
+            }
+            line
+        } else if let Ok(worker) = self.technicians.get(id) {
+            let phase = match worker.phase {
+                TechnicianPhase::WalkingToCharger => "On the way to the charger",
+                TechnicianPhase::Working => "Repair in progress",
+                TechnicianPhase::WalkingToExit | TechnicianPhase::Exited => "Job complete",
+            };
+            format!("Technician    /    {phase}")
+        } else if let Ok(thief) = self.thieves.get(id) {
+            let phase = match thief.phase {
+                RobberPhase::WalkingToCharger => "Approaching the charger",
+                RobberPhase::Stealing => "Cable theft in progress",
+                RobberPhase::Fleeing | RobberPhase::Gone => "Leaving the site",
+            };
+            format!("{}    /    {phase}", thief.name)
+        } else if let Ok(hacker) = self.hackers.get(id) {
+            let phase = match hacker.phase {
+                HackerPhase::Infiltrating => "Entering the site",
+                HackerPhase::Hacking => "Hack in progress",
+                HackerPhase::Fleeing | HackerPhase::Gone => "Leaving the site",
+            };
+            format!("{}    /    {phase}", hacker.name)
+        } else if let Ok(engine) = self.response.get(id) {
+            let phase = match engine.phase {
+                FiretruckPhase::Responding => "Responding to a fire",
+                FiretruckPhase::Spraying => "Extinguishing the fire",
+                FiretruckPhase::Returning => "Returning to base",
+            };
+            format!("Fire engine    /    {phase}")
+        } else if let Ok(vehicle) = self.traffic.get(id) {
+            format!(
+                "{}    /    Passing traffic",
+                vehicle_name(vehicle.vehicle_type)
+            )
+        } else {
+            String::new()
+        }
+    }
+}
+fn vehicle_name(kind: VehicleType) -> &'static str {
+    use VehicleType::*;
+    match kind {
+        Compact => "Compact",
+        Sedan => "Sedan",
+        Suv => "SUV",
+        Crossover => "Crossover",
+        Pickup => "Pickup",
+        Bus => "Bus",
+        Firetruck => "Fire engine",
+        Semi => "Semi truck",
+        Tractor => "Tractor",
+        Scooter => "Scooter",
+        Motorcycle => "Motorcycle",
+    }
+}
+
+pub(super) fn install(app: &mut App) {
+    app.add_systems(
+        Update,
+        select
+            .in_set(GameSystemSet::Input)
+            .after(click_to_select_charger)
+            .run_if(in_state(AppState::Playing)),
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn select(
+    mut mode: ResMut<ViewMode>,
+    subjects: Subjects,
+    mut selection: ResMut<SelectedChargerEntity>,
+    spaces: super::equipment::BayPicker,
+    projection: WorldProjection,
+    input: Res<GamePointer>,
+    build: Res<BuildState>,
+    energy: Res<EnergyView>,
+    setup: Option<Res<SetupStep>>,
+    tutorial: Res<kilowatt_tycoon::resources::TutorialState>,
+    modals: Query<(), BlockingModal>,
+    controls: Query<&Interaction, Without<ui::RadialMenuDismissLayer>>,
+) {
+    if !input.just_pressed
+        || mode.flat
+        || mode.photo.is_some()
+        || mode.locations
+        || energy.open
+        || setup.is_some()
+        || tutorial.current_step.is_some_and(|s| s.shows_modal())
+        || !modals.is_empty()
+        || build.selected_tool != BuildTool::Select
+        || controls.iter().any(|v| *v != Interaction::None)
+    {
+        return;
+    }
+    let Some(ray) = input
+        .screen_position
+        .and_then(|p| projection.active()?.ray(p))
+    else {
+        return;
+    };
+    if selection.0.is_none()
+        && let Some((id, person)) = subjects.pick(ray)
+    {
+        mode.follow.enabled = true;
+        mode.follow.target = Some(id);
+        mode.follow.manual = false;
+        mode.follow.person = person;
+        mode.focus = None;
+    } else {
+        mode.follow.enabled = false;
+        if selection.0.is_none()
+            && let Some(id) = spaces.pick(ray)
+        {
+            selection.0 = Some(id);
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn track(
+    mut mode: ResMut<ViewMode>,
+    mut orbit: Single<&mut Orbit>,
+    mut caption: Single<&mut Text, With<Caption>>,
+    mut panel: Single<&mut Node, (With<Caption>, Without<Text>)>,
+    scene: Res<Scene>,
+    sites: Res<MultiSiteManager>,
+    subjects: Subjects,
+    selected: Res<SelectedChargerEntity>,
+    keys: Res<ButtonInput<KeyCode>>,
+    state: Res<State<AppState>>,
+    setup: Option<Res<SetupStep>>,
+    tutorial: Res<kilowatt_tycoon::resources::TutorialState>,
+    time: Res<Time<Real>>,
+) {
+    let visible = !mode.flat
+        && scene.active
+        && setup.is_none()
+        && *state.get() == AppState::Playing
+        && !tutorial.current_step.is_some_and(|s| s.shows_modal());
+    let reset =
+        mode.reset || keys.just_pressed(KeyCode::Home) || sites.viewed_site_id != scene.site;
+    let pan = keys.any_pressed([
+        KeyCode::KeyW,
+        KeyCode::KeyS,
+        KeyCode::KeyA,
+        KeyCode::KeyD,
+        KeyCode::ArrowLeft,
+        KeyCode::ArrowRight,
+        KeyCode::ArrowUp,
+        KeyCode::ArrowDown,
+    ]);
+    let ViewMode { follow, focus, .. } = &mut *mode;
+    if visible && keys.just_pressed(KeyCode::KeyF) {
+        follow.enabled = !follow.enabled;
+    }
+    if reset || !visible || pan {
+        follow.enabled = false;
+    }
+    let mut line = String::new();
+    if follow.enabled {
+        let next = std::mem::take(&mut follow.next) || keys.just_pressed(KeyCode::KeyN);
+        if follow.target.is_none() || next {
+            let mut candidates: Vec<_> = subjects
+                .poses
+                .body
+                .keys()
+                .copied()
+                .filter_map(|id| {
+                    let (d, owner) = subjects.drivers.get(id).ok()?;
+                    if Some(owner.site_id) != scene.site {
+                        return None;
+                    }
+                    Some((
+                        (
+                            selected.0.is_none() || selected.0 != d.assigned_charger,
+                            d.state != DriverState::Arriving,
+                            id.index(),
+                        ),
+                        id,
+                    ))
+                })
+                .collect();
+            candidates.sort_unstable_by_key(|(key, _)| *key);
+            let index = candidates
+                .iter()
+                .position(|(_, id)| Some(*id) == follow.target)
+                .map_or(0, |i| (i + 1) % candidates.len());
+            follow.person = false;
+            follow.manual = false;
+            follow.target = candidates.get(index).map(|(_, id)| *id);
+        }
+        if let Some(id) = follow.target {
+            // Stay with the same customer when they get back into their car.
+            let person = follow.person && subjects.actors.exterior.contains_key(&id);
+            let pose = if person {
+                subjects.actors.exterior.get(&id)
+            } else {
+                subjects.poses.body.get(&id)
+            };
+            if let Some(pose) = pose {
+                let prior = follow.meter.as_ref().is_some_and(Meter::active);
+                follow.metering(id, &subjects, time.delta_secs());
+                let meter = follow.meter.as_ref().filter(|m| m.active());
+                let stationed = subjects.actors.stationed.contains(&id);
+                // During the manoeuvre keep the wheel stop and cabinet in
+                // frame. A car-relative heading would rotate the camera
+                // twice while a driver makes a single reverse turn.
+                let display = meter.and_then(|m| subjects.handling.meter(id, m.elapsed, orbit.fit));
+                let detail = display
+                    .or_else(|| subjects.handling.close(id, orbit.fit))
+                    .or_else(|| {
+                        let bay = subjects.poses.parking.get(&id)?;
+                        let (_, half) = body(subjects.kind(id)?);
+                        let weight = ((12. - bay.distance) / 8.).clamp(0., 1.);
+                        let targets = bay.center - bay.lane * 1.38;
+                        let focus = pose.translation.lerp(targets, weight * 0.61);
+                        let eye = bay.lane * 0.74 + Vec3::X * (bay.lane.z * 0.95);
+                        let long = half.z > 3.;
+                        let mut row = Orbit {
+                            focus: focus
+                                + Vec3::Y * half.y
+                                + if long { bay.lane * 2. } else { Vec3::ZERO },
+                            distance: if long { 17.8 } else { 12.4 - weight * 2.05 },
+                            pitch: 0.40 - 0.18 * weight,
+                            yaw: eye.x.atan2(eye.z),
+                            fit: orbit.fit,
+                        };
+                        // Ride the last few metres down to the driver's side.
+                        // Keep the tyre and kerb visible as the suspension settles.
+                        if !long {
+                            let u = (1. - bay.distance / 3.18).clamp(0., 1.);
+                            let t = u * u * (3. - 2. * u);
+                            let side = *pose.left();
+                            let back = *pose.back();
+                            let eye = side + 0.29 * back;
+                            let angle = (eye.x.atan2(eye.z) - row.yaw + std::f32::consts::PI)
+                                .rem_euclid(std::f32::consts::TAU)
+                                - std::f32::consts::PI;
+                            row.yaw += angle * t;
+                            row.pitch = row.pitch.lerp(0.155, t);
+                            row.distance = row.distance.lerp(4.74, t);
+                            row.focus = row.focus.lerp(
+                                pose.translation + side * 0.42 - bay.lane * 0.70 + Vec3::Y * 0.60,
+                                t,
+                            );
+                        }
+                        Some(row)
+                    });
+                let framing = Framing {
+                    id,
+                    person,
+                    stationed,
+                    handling: detail.is_some(),
+                };
+                let (center, distance, pitch, direction) = if person {
+                    let side = subjects
+                        .poses
+                        .body
+                        .get(&id)
+                        .and_then(|t| (pose.translation - t.translation).try_normalize());
+                    let face = pose.rotation * Vec3::Z;
+                    let look = side.map_or_else(
+                        || Quat::from_rotation_y(if stationed { 1.36 } else { 1.05 }) * face,
+                        |out| out + 0.64 * face,
+                    );
+                    // At the panel include both hands and the service face.
+                    if stationed && side.is_none() {
+                        (Vec3::Y * 1.05 + Vec3::Z * 0.30, 5.6, 0.19, look)
+                    } else {
+                        (Vec3::Y * 0.98, 6.25, 0.24, look)
+                    }
+                } else {
+                    let kind = subjects.kind(id).unwrap_or_default();
+                    let (center, half) = body(kind);
+                    // Aim across the driver's shoulder rather than putting
+                    // the entire trailer between the camera and its owner.
+                    let mut side = if half.z > 3. { 1.06 } else { 0.86 };
+                    if stationed && let Some(guest) = subjects.actors.exterior.get(&id) {
+                        let local =
+                            pose.rotation.inverse() * (guest.translation - pose.translation);
+                        side *= -local.x.signum();
+                    }
+                    let direction = pose.rotation * Quat::from_rotation_y(side) * Vec3::NEG_Z;
+                    (center, 5.7 + 2.55 * half.z, 0.385, direction)
+                };
+                let mut p = pose.translation + pose.rotation * center;
+                if !person && let Some(trailer) = subjects.poses.trailers.get(&id) {
+                    let tail = Vec3::Z * traffic::bounds(VehicleType::Semi).1;
+                    p += 0.5 * (trailer.transform_point(tail) - pose.transform_point(tail));
+                }
+                if let Some(detail) = detail {
+                    p = detail.focus;
+                }
+                if let Some(detail) = detail.filter(|_| !follow.manual) {
+                    follow.restore.get_or_insert(**orbit);
+                    // Do not fly through the vehicle to get to a display.
+                    if prior != display.is_some() {
+                        **orbit = detail;
+                    }
+                    follow.framed = Some(framing);
+                    *focus = Some(detail);
+                } else if follow.framed.as_ref() != Some(&framing)
+                    && (!follow.manual || detail.is_none())
+                {
+                    follow.restore.get_or_insert(**orbit);
+                    follow.framed = Some(framing);
+                    *focus = Some(Orbit {
+                        focus: p,
+                        distance,
+                        pitch,
+                        yaw: direction.x.atan2(direction.z),
+                        fit: orbit.fit,
+                    });
+                }
+                if let Some(destination) = focus {
+                    destination.focus = p;
+                } else {
+                    let blend = 1. - (-time.delta_secs() * 18.).exp();
+                    orbit.focus = if orbit.focus.distance_squared(p) > 12. * 12. {
+                        p
+                    } else {
+                        orbit.focus.lerp(p, blend)
+                    };
+                }
+                line = subjects.status(id, person);
+                // Transforms represent the last presented frame. Release
+                // immediately if gameplay just removed the source entity.
+                if line.is_empty() {
+                    follow.enabled = false;
+                }
+            } else {
+                follow.enabled = false;
+            }
+        } else {
+            line = "Waiting for the next customer".into();
+        }
+    }
+    if !follow.enabled {
+        if let Some(home) = follow.restore {
+            if !pan && !reset {
+                // A new charger focus or a map change takes precedence over restoring.
+                if selected.0.is_none() && visible {
+                    *focus = Some(home);
+                } else if !visible {
+                    **orbit = home;
+                    *focus = None;
+                }
+            } else {
+                *focus = None;
+            }
+        }
+        *follow = Follow::default();
+    }
+    panel.display = if line.is_empty() {
+        Display::None
+    } else {
+        Display::Flex
+    };
+    if caption.0 != line {
+        caption.0 = line;
+    }
+}

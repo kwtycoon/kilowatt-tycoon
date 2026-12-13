@@ -1,0 +1,530 @@
+//! Navigate the 3D game with real UI hit testing, then restart during a
+//! running shift. All mouse events are scoped to the hidden Bevy window.
+use super::super::{
+    Orbit, ViewMode,
+    deck::Action,
+    management::EnergyView,
+    menu::{Choice, Page},
+    view_bar::Lens,
+};
+use bevy::{
+    input::{
+        ButtonState, InputSystems,
+        keyboard::{Key, KeyboardInput},
+        mouse::{MouseButtonInput, MouseScrollUnit, MouseWheel},
+    },
+    prelude::*,
+    render::view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk},
+    time::TimeUpdateStrategy,
+    ui::UiGlobalTransform,
+    window::PrimaryWindow,
+};
+use kilowatt_tycoon::{
+    audio::SoundEnabled,
+    components::{Charger, Driver, SiteRoot},
+    helpers::WorldProjection,
+    resources::*,
+    states::{self, AppState, SetupStep},
+    ui::{self, SecondaryNav as Tab},
+};
+use std::{path::PathBuf, time::Duration};
+
+pub(super) fn install(app: &mut App) {
+    app.init_resource::<Probe>()
+        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
+            1. / 24.,
+        )))
+        // Only the first launch skips the picker. Restart must recreate it.
+        .add_systems(Startup, super::profile)
+        .add_systems(PreUpdate, click.before(InputSystems))
+        .add_systems(Last, check);
+}
+
+#[derive(Resource, Default)]
+struct Probe {
+    frame: usize,
+    ticks: usize,
+    mouse_down: bool,
+    shots: usize,
+    pending: usize,
+    paused_at: f32,
+    price: f32,
+    cash: f32,
+    sound: bool,
+    units: UnitPreference,
+    camera: Option<Orbit>,
+    finished: bool,
+}
+
+fn capture(commands: &mut Commands, test: &mut Probe, name: &str) {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("v2/captures");
+    std::fs::create_dir_all(&path).unwrap();
+    test.shots += 1;
+    test.pending += 1;
+    commands
+        .spawn(Screenshot::primary_window())
+        .observe(save_to_disk(path.join(format!("menu-{name}.png"))))
+        .observe(|_: On<ScreenshotCaptured>, mut test: ResMut<Probe>| test.pending -= 1);
+}
+
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
+fn click(
+    mut test: ResMut<Probe>,
+    state: Res<State<AppState>>,
+    window: Single<(Entity, &mut Window), With<PrimaryWindow>>,
+    mut mouse: MessageWriter<MouseButtonInput>,
+    mut keys: MessageWriter<KeyboardInput>,
+    mut wheel: MessageWriter<MouseWheel>,
+    layout: Query<
+        (
+            Entity,
+            &ComputedNode,
+            &UiGlobalTransform,
+            &InheritedVisibility,
+        ),
+        With<Button>,
+    >,
+    controls: Query<(
+        Option<&Action>,
+        Option<&Lens>,
+        Option<&Choice>,
+        Option<&ui::BuildToolButton>,
+        Option<&ui::StrategyControl>,
+        Has<ui::PlusButton>,
+        Has<ui::LeaderboardCloseButton>,
+        Has<ui::AchievementCloseButton>,
+        Has<ui::LedgerCloseButton>,
+        Option<&states::CharacterCard>,
+        Has<states::NextButton>,
+        Has<states::StartButton>,
+        Has<ui::TutorialSkipButton>,
+        Option<&ui::SecondaryTabButton>,
+        Option<&states::GameOverButton>,
+    )>,
+    figure: Query<(&ComputedNode, &UiGlobalTransform), With<super::super::operators::FullLength>>,
+    projection: WorldProjection,
+    sites: Res<MultiSiteManager>,
+) {
+    test.ticks += 1;
+    assert!(
+        test.ticks < 850,
+        "menu navigation stalled at {}",
+        test.frame
+    );
+    let (id, mut window) = window.into_inner();
+    let up = std::mem::take(&mut test.mouse_down);
+    if up {
+        mouse.write(MouseButtonInput {
+            button: MouseButton::Left,
+            state: ButtonState::Released,
+            window: id,
+        });
+    }
+    if *state.get() == AppState::Loading {
+        return;
+    }
+    test.frame += 1;
+    let frame = test.frame;
+    if up {
+        return;
+    }
+    if matches!(frame, 137 | 149) {
+        let (node, pose) = figure.single().expect("pause turntable");
+        let pos = (pose.translation + node.size() * vec2(0., 0.488)) / window.scale_factor();
+        window
+            .bypass_change_detection()
+            .set_cursor_position(Some(pos));
+        wheel.write(MouseWheel {
+            window: id,
+            unit: MouseScrollUnit::Line,
+            x: 0.,
+            y: if frame == 137 { 7. } else { -7. },
+        });
+        return;
+    }
+    if frame == 188 {
+        let center = window.size() * 0.5;
+        window
+            .bypass_change_detection()
+            .set_cursor_position(Some(center));
+        wheel.write(MouseWheel {
+            window: id,
+            unit: MouseScrollUnit::Line,
+            x: 0.,
+            y: 4.,
+        });
+    }
+    let mut send_key = |key_code: KeyCode, logical_key: Key, down: bool| {
+        keys.write(KeyboardInput {
+            key_code,
+            logical_key,
+            repeat: false,
+            state: if down {
+                ButtonState::Pressed
+            } else {
+                ButtonState::Released
+            },
+            window: id,
+            text: None,
+        });
+    };
+    if matches!(frame, 188 | 189) {
+        for (code, key) in [
+            (KeyCode::KeyW, Key::Character("w".into())),
+            (KeyCode::KeyE, Key::Character("e".into())),
+            (KeyCode::KeyF, Key::Character("f".into())),
+            (KeyCode::KeyO, Key::Character("o".into())),
+            (KeyCode::KeyV, Key::Character("v".into())),
+            (KeyCode::KeyC, Key::Character("c".into())),
+            (KeyCode::F8, Key::F8),
+        ] {
+            send_key(code, key, frame == 188);
+        }
+        return;
+    }
+    if matches!(frame, 354 | 355) {
+        send_key(KeyCode::Home, Key::Home, frame == 354);
+        return;
+    }
+    for start in [25, 64, 102, 126, 153, 171, 175, 213, 300, 320, 324] {
+        if frame == start || frame == start + 1 {
+            send_key(KeyCode::Escape, Key::Escape, frame == start);
+            return;
+        }
+    }
+    for (start, code, key) in [
+        (304, KeyCode::Digit3, "3"),
+        (308, KeyCode::Digit5, "5"),
+        (316, KeyCode::KeyX, "x"),
+    ] {
+        if frame == start || frame == start + 1 {
+            send_key(code, Key::Character(key.into()), frame == start);
+            return;
+        }
+    }
+    let point = if frame == 20 {
+        let site = sites.active_site().unwrap();
+        let pos = SiteGrid::grid_to_world(8, 5) + site.world_offset();
+        projection
+            .active()
+            .unwrap()
+            .screen(pos.extend(0.), 0.)
+            .expect("build pad")
+    } else {
+        let mut target = None;
+        for (entity, node, pose, visible) in &layout {
+            if !visible.get() || node.size().min_element() <= 0. {
+                continue;
+            }
+            let (
+                action,
+                lens,
+                choice,
+                tool,
+                pricing,
+                plus,
+                board_x,
+                achievement_x,
+                ledger_x,
+                card,
+                next,
+                start,
+                skip,
+                tab,
+                replay,
+            ) = controls.get(entity).unwrap();
+            let matches = match frame {
+                8 | 180 => action == Some(&Action::Start),
+                13 => tool.is_some_and(|b| b.tool == BuildTool::ChargerL2),
+                30 | 55 | 207 => action == Some(&Action::Close),
+                35 => action == Some(&Action::Open(Tab::StrategyPricing)),
+                40 => plus && pricing == Some(&ui::StrategyControl::EnergyPrice),
+                46 => action == Some(&Action::Open(Tab::StatsOperations)),
+                50 | 196 => action == Some(&Action::Open(Tab::StatsSummary)),
+                60 => action == Some(&Action::Demand),
+                70 | 91 | 108 | 329 => lens == Some(&Lens::Camera),
+                333 => lens == Some(&Lens::Row),
+                76 => lens == Some(&Lens::Right),
+                81 => lens == Some(&Lens::Closer),
+                86 => lens == Some(&Lens::Fit),
+                96 => lens == Some(&Lens::Photo),
+                112 => lens == Some(&Lens::Toggle),
+                117 => lens == Some(&Lens::Return),
+                122 | 288 => action == Some(&Action::Locations),
+                132 | 230 => lens == Some(&Lens::Menu),
+                138 => choice == Some(&Choice::Sound),
+                142 => choice == Some(&Choice::Units),
+                147 => choice == Some(&Choice::Controls),
+                158 | 235 => choice == Some(&Choice::Restart),
+                162 => choice == Some(&Choice::Cancel),
+                167 => choice == Some(&Choice::Resume),
+                185 => action == Some(&Action::Cash),
+                191 => ledger_x,
+                200 => action == Some(&Action::Leaders),
+                204 => board_x,
+                210 | 216 => action == Some(&Action::Rating),
+                221 => achievement_x,
+                240 => choice == Some(&Choice::Confirm),
+                258 => card.is_some_and(|c| c.kind == CharacterKind::Ant),
+                264 => next,
+                270 => start,
+                277 => skip,
+                281 => action == Some(&Action::Open(Tab::BuildChargers)),
+                285 => tab.is_some_and(|b| b.tab == Tab::BuildInfra),
+                312 => tab.is_some_and(|b| b.tab == Tab::BuildAmenities),
+                372 => matches!(replay, Some(states::GameOverButton::PlayAgain)),
+                _ => return,
+            };
+            if matches {
+                assert!(target.is_none(), "ambiguous menu button at {frame}");
+                target = Some(pose.translation / window.scale_factor());
+            }
+        }
+        target.unwrap_or_else(|| panic!("missing visible control at {frame} in {:?}", state.get()))
+    };
+    assert!(
+        Rect::from_corners(Vec2::ZERO, window.size()).contains(point),
+        "menu button off screen at {frame}"
+    );
+    window
+        .bypass_change_detection()
+        .set_cursor_position(Some(point));
+    mouse.write(MouseButtonInput {
+        button: MouseButton::Left,
+        state: ButtonState::Pressed,
+        window: id,
+    });
+    test.mouse_down = true;
+}
+
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+fn check(
+    mut commands: Commands,
+    mut test: ResMut<Probe>,
+    state: Res<State<AppState>>,
+    (mode, page, energy): (Res<ViewMode>, Res<Page>, Res<EnergyView>),
+    (mut game, build, clock): (ResMut<GameState>, Res<BuildState>, Res<GameClock>),
+    camera: Single<&Orbit>,
+    studio: Query<&Transform, With<super::super::operators::StudioLens>>,
+    legacy: Query<(), With<ui::OverlayRoot>>,
+    sites: Res<MultiSiteManager>,
+    nav: Res<ui::NavigationState>,
+    (sound, units): (Res<SoundEnabled>, Res<UnitSystem>),
+    (ledger, achievements, board): (
+        Res<ui::LedgerModalState>,
+        Res<ui::AchievementModalState>,
+        Res<ui::LeaderboardModalState>,
+    ),
+    (setup, profile): (Option<Res<SetupStep>>, Res<PlayerProfile>),
+    (chargers, roots, drivers): (
+        Query<Entity, With<Charger>>,
+        Query<Entity, With<SiteRoot>>,
+        Query<Entity, With<Driver>>,
+    ),
+    mut exit: MessageWriter<AppExit>,
+) {
+    if *state.get() == AppState::Loading || test.frame == 0 {
+        return;
+    }
+    let site = sites
+        .active_site()
+        .expect("station lost during menu transition");
+    let frame = test.frame;
+    let in_pause = matches!(frame,134..=167|173..=175|232..=240);
+    if in_pause {
+        assert_eq!(*state.get(), AppState::Paused, "pause frame {frame}");
+    }
+    match frame {
+        6 => {
+            test.price = site.service_strategy.pricing.flat.price_kwh;
+            test.sound = sound.0;
+            test.units = units.0;
+            assert!(mode.compact && !mode.drawer);
+        }
+        11 => assert!(mode.drawer && !build.is_open),
+        17 => {
+            assert_eq!(build.selected_tool, BuildTool::ChargerL2);
+            capture(&mut commands, &mut test, "build");
+        }
+        24 => {
+            assert_eq!(site.grid.get_charger_bays().len(), 1);
+            assert!(site.grid.validate_for_open().can_open);
+            test.cash = game.cash;
+        }
+        28 => {
+            assert!(mode.drawer, "Escape should put down the tool first");
+            assert_eq!(build.selected_tool, BuildTool::Select);
+        }
+        33 => assert!(!mode.drawer),
+        44 => {
+            assert!(mode.drawer && nav.secondary == Tab::StrategyPricing);
+            assert!(site.service_strategy.pricing.flat.price_kwh > test.price);
+            capture(&mut commands, &mut test, "pricing");
+        }
+        48 => {
+            assert_eq!(nav.secondary, Tab::StatsOperations);
+            capture(&mut commands, &mut test, "operations");
+        }
+        53 => {
+            assert_eq!(nav.secondary, Tab::StatsSummary);
+            capture(&mut commands, &mut test, "reports");
+        }
+        62 => assert!(energy.open),
+        67 => assert!(!energy.open),
+        74 => {
+            assert!(mode.view_controls);
+            capture(&mut commands, &mut test, "camera");
+        }
+        88 => assert!(!mode.view_controls),
+        100 => {
+            assert!(mode.photo.is_some());
+            capture(&mut commands, &mut test, "photo");
+        }
+        105 => assert!(mode.photo.is_none()),
+        115 => assert!(mode.flat),
+        120 => assert!(mode.compact && !mode.flat),
+        124 => assert!(mode.locations),
+        129 => assert!(!mode.locations),
+        136 => {
+            assert!(!mode.compact);
+            assert_eq!(game.cash, test.cash);
+            capture(&mut commands, &mut test, "pause");
+        }
+        145 => {
+            let eye = studio.single().expect("pause lens").translation;
+            assert!(eye.z < 1.7 && eye.y < 0.72, "could not inspect boots");
+            capture(&mut commands, &mut test, "boots");
+            assert_ne!(test.units, units.0);
+            assert_ne!(test.sound, sound.0);
+        }
+        151 => {
+            assert!(*page == Page::Controls);
+            capture(&mut commands, &mut test, "controls");
+        }
+        156 => {
+            assert!(*page == Page::Main);
+            assert!(studio.single().unwrap().translation.z > 5.48);
+        }
+        160 => {
+            assert!(*page == Page::Restart);
+            capture(&mut commands, &mut test, "restart");
+        }
+        165 => assert!(*page == Page::Main),
+        170 | 178 => {
+            assert!(mode.compact && !build.is_open);
+            assert_eq!(game.cash, test.cash);
+            assert_eq!(site.grid.get_charger_bays().len(), 1);
+            assert!(site.service_strategy.pricing.flat.price_kwh > test.price);
+        }
+        183 => assert!(build.is_open),
+        187 => test.camera = Some(**camera),
+        189 => {
+            assert!(ledger.is_open);
+            let before = test.camera.unwrap();
+            assert_eq!(
+                camera.focus, before.focus,
+                "camera panned behind the ledger"
+            );
+            assert_eq!(camera.yaw, before.yaw, "camera rotated behind the ledger");
+            assert_eq!(
+                camera.distance, before.distance,
+                "camera zoomed behind the ledger"
+            );
+            assert!(!mode.follow.enabled && mode.photo.is_none());
+            capture(&mut commands, &mut test, "ledger");
+        }
+        194 => assert!(!ledger.is_open),
+        202 => {
+            assert!(board.is_open);
+            capture(&mut commands, &mut test, "leaderboard");
+        }
+        206 => assert!(!board.is_open),
+        215 => assert!(!achievements.is_open && mode.compact),
+        219 => {
+            assert!(achievements.is_open);
+            capture(&mut commands, &mut test, "achievements");
+        }
+        226 => assert!(!achievements.is_open),
+        233 => test.paused_at = clock.game_time,
+        238 => {
+            assert!(test.paused_at > 0.);
+            assert_eq!(test.paused_at, clock.game_time);
+        }
+        255 => {
+            assert_eq!(setup.as_deref(), Some(&SetupStep::CharacterSelection));
+            assert_eq!(sites.owned_sites.len(), 1);
+            assert_eq!(sites.available_sites_list().len(), 4);
+            assert_eq!(roots.iter().count(), 1);
+            assert_eq!(clock.day, 1);
+            assert_eq!(clock.game_time, 0.);
+            assert!(!build.is_open && drivers.is_empty() && chargers.is_empty());
+            assert_eq!(site.grid.get_parking_bays().len(), 8);
+            assert!(site.grid.get_charger_bays().is_empty());
+            assert_eq!(site.service_strategy.pricing.flat.price_kwh, test.price);
+            assert_eq!(game.cash, LotTemplate::Large.starting_budget() as f32);
+            assert_ne!(test.units, units.0);
+            assert_ne!(test.sound, sound.0);
+            game.ledger.verify_cash(game.cash).unwrap();
+            capture(&mut commands, &mut test, "new-game");
+        }
+        262 => assert_eq!(profile.character, Some(CharacterKind::Ant)),
+        279 => assert!(mode.compact && setup.is_none()),
+        287 => assert_eq!(nav.secondary, Tab::BuildInfra),
+        296 => {
+            assert!(mode.locations && !mode.drawer);
+            capture(&mut commands, &mut test, "fresh-sites");
+        }
+        303 | 327 => assert!(!mode.drawer && !mode.locations),
+        306 => {
+            assert!(mode.drawer);
+            assert_eq!(nav.secondary, Tab::BuildChargers);
+            assert_eq!(build.selected_tool, BuildTool::ChargerDCFC150);
+        }
+        310 => {
+            assert_eq!(nav.secondary, Tab::BuildInfra);
+            assert_eq!(build.selected_tool, BuildTool::Transformer500kVA);
+        }
+        314 => {
+            assert_eq!(nav.secondary, Tab::BuildAmenities);
+            assert_eq!(build.selected_tool, BuildTool::Select);
+            assert!(!build.is_dragging && build.last_placed_tile.is_none());
+        }
+        318 => {
+            assert_eq!(nav.secondary, Tab::BuildChargers);
+            assert_eq!(build.selected_tool, BuildTool::Sell);
+        }
+        322 => {
+            assert!(mode.drawer);
+            assert_eq!(build.selected_tool, BuildTool::Select);
+        }
+        350 => {
+            assert!(!mode.view_controls && camera.distance < camera.fit * 0.55);
+            capture(&mut commands, &mut test, "empty-row");
+        }
+        357 => assert!((camera.distance - camera.fit).abs() < 0.01),
+        // The shared simulation is open-ended. Inject an end condition only
+        // here, letting the normal transition and replay button handle it.
+        360 => game.result = GameResult::LostReputation,
+        368 => {
+            assert_eq!(*state.get(), AppState::GameOver);
+            assert!(legacy.is_empty(), "two end-of-run screens were spawned");
+            capture(&mut commands, &mut test, "end");
+        }
+        385.. if test.pending == 0 && !test.finished => {
+            assert_eq!(setup.as_deref(), Some(&SetupStep::CharacterSelection));
+            assert_eq!(*state.get(), AppState::Playing);
+            assert_eq!(game.result, GameResult::InProgress);
+            assert_eq!(sites.owned_sites.len(), 1);
+            assert_eq!(sites.available_sites_list().len(), 4);
+            assert_eq!(roots.iter().count(), 1);
+            assert_eq!(clock.day, 1);
+            test.finished = true;
+            println!(
+                "Verified station menus, shortcuts, records, camera, pause, restart and replay with four maps and {} captures.",
+                test.shots
+            );
+            exit.write(AppExit::Success);
+        }
+        _ => {}
+    }
+}

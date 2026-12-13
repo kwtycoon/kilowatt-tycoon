@@ -6,6 +6,10 @@ description = "A 2D top-down simulation/tycoon game where the player operates an
 license = "MIT"
 
 [features]
+v2 = [
+    "bevy/bevy_pbr", "bevy/bevy_light", "bevy/tonemapping_luts", "bevy/zstd_rust",
+    "bevy/bevy_gltf", "bevy/jpeg", "bevy/bevy_post_process", "bevy/bevy_anti_alias",
+]
 default = ["ocpp", "openadr", "ocpi"]
 # Use dynamic linking for faster native compilation (not supported for WASM)
 native = ["bevy/dynamic_linking"]
@@ -75,6 +79,12 @@ futures-util = { version = "0.3", optional = true }
 webbrowser = "1"
 
 [dev-dependencies]
+kwtycoon_sim = { path = "v2/sim" }
+
+[[example]]
+name = "v2"
+path = "v2/bevy/main.rs"
+required-features = ["v2"]
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 wiremock = "0.6"

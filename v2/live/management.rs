@@ -1,0 +1,381 @@
+//! Bridge native management views to the original selection, tabs and camera.
+//! The core owns charger action eligibility, payment and repair dispatch.
+use super::{Orbit, Scene, ViewMode, equipment, inspect};
+use bevy::{prelude::*, ui::UiSystems};
+use kilowatt_tycoon::{
+    components::{BelongsToSite, Charger},
+    helpers::WorldView,
+    resources::{BuildState, BuildTool, MultiSiteManager, SelectedChargerEntity, SiteGrid},
+    states::{self, AppState, SetupStep},
+    systems::GameSystemSet,
+    ui::{self, SecondaryNav},
+};
+
+#[derive(Resource, Default)]
+pub(super) struct EnergyView {
+    pub open: bool,
+}
+
+#[derive(Component)]
+pub(super) struct EnergyButton;
+
+#[derive(Component)]
+pub(super) struct PowerControls;
+
+pub(super) use kilowatt_tycoon::systems::BlockingModal;
+
+pub(super) fn playable_rect(view: &WorldView, ui_scale: f32) -> Option<Rect> {
+    let rect = view.playable_rect()?;
+    Some(Rect::from_corners(rect.min / ui_scale, rect.max / ui_scale))
+}
+
+pub(super) fn install(app: &mut App) {
+    app.init_resource::<EnergyView>()
+        .add_systems(
+            Update,
+            escape
+                .in_set(GameSystemSet::Input)
+                .before(kilowatt_tycoon::systems::build_keyboard_shortcuts)
+                .before(states::toggle_pause)
+                .before(ui::close_radial_menu_on_deselect),
+        )
+        .add_systems(
+            Update,
+            commands
+                .in_set(GameSystemSet::UiUpdate)
+                .after(ui::handle_fault_row_clicks)
+                .before(ui::update_operations_panel)
+                .before(ui::handle_radial_menu_buttons),
+        )
+        .add_systems(
+            PostUpdate,
+            reserve_panel
+                .after(super::observe::track)
+                .before(super::sync_camera)
+                .run_if(not(any_match_filter::<BlockingModal>))
+                .before(UiSystems::Prepare),
+        );
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn escape(
+    mut mode: ResMut<ViewMode>,
+    mut build: ResMut<BuildState>,
+    mut input: ResMut<ButtonInput<KeyCode>>,
+    mut energy: ResMut<EnergyView>,
+    mut selected: ResMut<SelectedChargerEntity>,
+    scene: Res<Scene>,
+    state: Res<State<AppState>>,
+    modals: Query<(), BlockingModal>,
+) {
+    if scene.active
+        && *state.get() == AppState::Playing
+        && input.just_pressed(KeyCode::Escape)
+        && modals.is_empty()
+    {
+        if mode.view_controls {
+            mode.view_controls = false;
+        } else if mode.locations {
+            if mode.confirm_rental.take().is_none() {
+                mode.locations = false;
+            }
+        } else if energy.open || selected.0.is_some() {
+            energy.open = false;
+            selected.0 = None;
+        } else if mode.compact && build.selected_tool != BuildTool::Select {
+            super::deck::cancel_tool(&mut build);
+        } else if mode.follow.enabled {
+            mode.follow.enabled = false;
+        } else if mode.compact && mode.drawer {
+            mode.drawer = false;
+            super::deck::cancel_tool(&mut build);
+        } else {
+            return;
+        }
+        input.clear_just_pressed(KeyCode::Escape);
+    }
+}
+
+fn cycle(list: &[(u32, Entity)], current: Entity, reverse: bool) -> Option<Entity> {
+    let i = list.iter().position(|(_, id)| *id == current)?;
+    let n = list.len();
+    Some(
+        list[if reverse {
+            (i + n - 1) % n
+        } else {
+            (i + 1) % n
+        }]
+        .1,
+    )
+}
+
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+fn commands(
+    mut energy: ResMut<EnergyView>,
+    mut mode: ResMut<ViewMode>,
+    mut selected: ResMut<SelectedChargerEntity>,
+    build: Res<BuildState>,
+    scene: Res<Scene>,
+    state: Res<State<AppState>>,
+    setup: Option<Res<SetupStep>>,
+    tutorial: Res<kilowatt_tycoon::resources::TutorialState>,
+    sites: Res<MultiSiteManager>,
+    keys: Res<ButtonInput<KeyCode>>,
+    chargers: Query<(Entity, &Charger, &BelongsToSite)>,
+    mut navigation: ResMut<ui::NavigationState>,
+    mut orbit: Single<&mut Orbit>,
+    pressed: Query<
+        (
+            &Interaction,
+            Option<&inspect::Command>,
+            Has<EnergyButton>,
+            Option<&super::deck::Action>,
+            Has<PowerControls>,
+            Option<&ui::SecondaryTabButton>,
+            Option<&super::meters::ChargerBadge>,
+            Option<&ui::FaultRow>,
+        ),
+        Changed<Interaction>,
+    >,
+    modals: Query<(), BlockingModal>,
+) {
+    if !scene.active
+        || *state.get() != AppState::Playing
+        || setup.is_some()
+        || tutorial.current_step.is_some_and(|s| s.shows_modal())
+    {
+        energy.open = false;
+        return;
+    }
+    let Some(site) = sites.active_site() else {
+        return;
+    };
+    if let Some(id) = selected.0
+        && (!chargers.get(id).is_ok_and(|(_, _, b)| b.site_id == site.id)
+            || (build.selected_tool != BuildTool::Select && !selected.is_changed()))
+    {
+        selected.0 = None;
+    }
+    if !modals.is_empty() {
+        return;
+    }
+    use inspect::Command::*;
+    let mut action = if keys.just_pressed(KeyCode::BracketLeft) {
+        Some(Previous)
+    } else if keys.just_pressed(KeyCode::BracketRight) {
+        Some(Next)
+    } else if keys.just_pressed(KeyCode::KeyZ) {
+        Some(Focus)
+    } else if keys.just_pressed(KeyCode::KeyM) && mode.photo.is_none() {
+        Some(Meter)
+    } else {
+        None
+    };
+    let mut toggle = keys.just_pressed(KeyCode::KeyP);
+    let mut power_tab = false;
+    for (press, cmd, button, metric, controls, tab, badge, fault) in &pressed {
+        if *press != Interaction::Pressed {
+            continue;
+        }
+        if cmd.is_some() {
+            action = cmd.copied();
+        }
+        if fault.is_some_and(|row| Some(row.0) == selected.0) {
+            action = Some(Focus);
+        }
+        if let Some(badge) = badge
+            && energy.open
+            && build.selected_tool == BuildTool::Select
+            && chargers
+                .get(badge.0)
+                .is_ok_and(|(_, _, b)| b.site_id == site.id)
+        {
+            selected.0 = Some(badge.0);
+            action = Some(Focus);
+        }
+        toggle |= button || metric == Some(&super::deck::Action::Demand);
+        if controls && energy.open {
+            navigation.set_secondary(SecondaryNav::StrategyPower);
+        }
+        power_tab |= tab.is_some_and(|t| {
+            matches!(
+                t.tab,
+                SecondaryNav::StatsPower | SecondaryNav::StrategyPower
+            )
+        });
+    }
+    if toggle || power_tab {
+        energy.open = power_tab || !energy.open;
+        if energy.open {
+            selected.0 = None;
+            mode.follow.enabled = false;
+        }
+        return;
+    }
+    let Some(id) = selected.0 else {
+        return;
+    };
+    energy.open = false;
+    if action == Some(Close) {
+        selected.0 = None;
+        return;
+    }
+    if matches!(action, Some(Previous | Next)) {
+        let mut list: Vec<_> = chargers
+            .iter()
+            .filter(|(_, c, owner)| owner.site_id == site.id && c.grid_position.is_some())
+            .map(|(id, c, _)| {
+                (
+                    c.id.strip_prefix("chg_")
+                        .and_then(|n| n.parse().ok())
+                        .unwrap_or(u32::MAX),
+                    id,
+                )
+            })
+            .collect();
+        list.sort_unstable();
+        selected.0 = cycle(&list, id, action == Some(Previous));
+    }
+    if action.is_some()
+        && let Some((unit, c, _)) = selected.0.and_then(|id| chargers.get(id).ok())
+        && let Some((x, y)) = c.grid_position
+    {
+        mode.follow.enabled = false;
+        if action == Some(Meter)
+            && let Some((_, prior)) = mode.meter.take()
+        {
+            **orbit = prior;
+            mode.focus = None;
+            return;
+        }
+        if action == Some(Meter)
+            || (mode.meter.is_some() && matches!(action, Some(Previous | Next)))
+        {
+            // Cut inside the bay rather than sweeping through a parked car
+            // when switching between two dispensers on opposite rows.
+            let mut prior = mode
+                .meter
+                .map_or_else(|| mode.focus.unwrap_or(**orbit), |(_, p)| p);
+            prior.fit = orbit.fit;
+            mode.meter = Some((unit, prior));
+            let base = equipment::mounting(&scene, site, (x, y));
+            let model = equipment::model_for(c);
+            **orbit = equipment::meter_view(base, model, -1., 0., orbit.fit);
+            mode.focus = Some(equipment::meter_view(base, model, -1., 0.48, orbit.fit));
+            return;
+        }
+        mode.meter = None;
+        let grid = &site.grid;
+        let p = scene.map(site.world_offset() + SiteGrid::grid_to_world(x, y));
+        let bay = grid
+            .get_tile(x, y)
+            .and_then(|t| t.linked_parking_bay)
+            .map_or(p + Vec3::Z * 4., |(x, y)| {
+                scene.map(site.world_offset() + SiteGrid::grid_to_world(x, y))
+            });
+        let side = (bay.z - p.z).signum();
+        mode.focus = Some(Orbit {
+            focus: p.lerp(bay, 0.45) + Vec3::Y * 1.04,
+            yaw: if side < 0. {
+                std::f32::consts::PI - 0.73
+            } else {
+                -0.73
+            },
+            pitch: if grid.canopy_covering_tile(x, y).is_some() {
+                0.235
+            } else {
+                0.36
+            },
+            distance: 11.4,
+            fit: 0.,
+        });
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn reserve_panel(
+    mut mode: ResMut<ViewMode>,
+    mut energy: ResMut<EnergyView>,
+    mut orbit: Single<&mut Orbit>,
+    scale: Res<UiScale>,
+    window: Single<&Window>,
+    selected: Res<SelectedChargerEntity>,
+    keys: Res<ButtonInput<KeyCode>>,
+    sites: Res<MultiSiteManager>,
+    scene: Res<Scene>,
+    mut notifications: Query<&mut Node, With<ui::ToastContainer>>,
+    mut prior_selection: Local<Option<Entity>>,
+) {
+    if mode.flat || mode.follow.enabled {
+        energy.open = false;
+    }
+    let inset = if mode.flat {
+        0.
+    } else if energy.open {
+        398.
+    } else if selected.0.is_some() {
+        384.
+    } else {
+        0.
+    };
+    mode.inset = (inset * scale.0 * window.scale_factor()).round() as u32;
+    for mut node in &mut notifications {
+        let right = px(inset + 20.);
+        if node.right != right {
+            node.right = right;
+        }
+    }
+    if let Some((unit, prior)) = mode.meter
+        && (selected.0 != Some(unit)
+            || mode.flat
+            || mode.follow.enabled
+            || scene.site != sites.viewed_site_id)
+    {
+        if !mode.follow.enabled && scene.site == sites.viewed_site_id {
+            **orbit = prior;
+            mode.focus = None;
+        }
+        mode.meter = None;
+    }
+    if scene.site != sites.viewed_site_id {
+        mode.before_energy = None;
+        mode.focus = None;
+    } else if energy.open {
+        if mode.before_energy.is_none() {
+            mode.before_energy = Some(**orbit);
+            mode.reset = true;
+        }
+    } else if let Some(prior) = mode.before_energy.take()
+        && !mode.reset
+        && !mode.follow.enabled
+        && selected.0.is_none()
+    {
+        **orbit = prior;
+    }
+    // Only dismiss a charger move on deselection. Tracking and returning
+    // from a customer use the same lens while no charger is selected.
+    let dismissed = prior_selection.is_some() && selected.0.is_none();
+    *prior_selection = selected.0;
+    if (dismissed && !mode.follow.enabled)
+        || mode.flat
+        || mode.reset
+        || keys.just_pressed(KeyCode::Home)
+    {
+        mode.focus = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn keyboard_inspection_wraps_and_ignores_stale_selection() {
+        let a = Entity::from_raw_u32(5).unwrap();
+        let b = Entity::from_raw_u32(7).unwrap();
+        let list = [(2, a), (11, b)];
+        assert_eq!(cycle(&list, a, true), Some(b));
+        assert_eq!(cycle(&list, b, false), Some(a));
+        assert_eq!(cycle(&list[..1], a, false), Some(a));
+        assert_eq!(cycle(&list, Entity::PLACEHOLDER, false), None);
+    }
+}

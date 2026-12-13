@@ -428,9 +428,9 @@ fn setup_site_with_two_chargers(app: &mut App) -> (SiteId, Entity, (i32, i32), (
 }
 
 /// Get the charger entity at a specific grid position from ChargerIndex.
-fn get_charger_at_position(app: &App, pos: (i32, i32)) -> Option<Entity> {
+fn get_charger_at_position(app: &App, site: SiteId, pos: (i32, i32)) -> Option<Entity> {
     let charger_index = app.world().resource::<ChargerIndex>();
-    charger_index.get_by_position(pos.0, pos.1)
+    charger_index.get_by_position(site, pos.0, pos.1)
 }
 
 /// Count chargers in the world.
@@ -465,10 +465,10 @@ fn test_driver_assigned_to_correct_charger_by_bay_position() {
     );
 
     // Get the charger entities from the ChargerIndex
-    let charger1_entity =
-        get_charger_at_position(&app, charger1_pos).expect("Charger 1 should be in ChargerIndex");
-    let charger2_entity =
-        get_charger_at_position(&app, charger2_pos).expect("Charger 2 should be in ChargerIndex");
+    let charger1_entity = get_charger_at_position(&app, site_id, charger1_pos)
+        .expect("Charger 1 should be in ChargerIndex");
+    let charger2_entity = get_charger_at_position(&app, site_id, charger2_pos)
+        .expect("Charger 2 should be in ChargerIndex");
 
     // Verify they are different entities
     assert_ne!(
@@ -525,4 +525,149 @@ fn test_driver_assigned_to_correct_charger_by_bay_position() {
         DriverState::Charging,
         "Driver should be in Charging state after arrival"
     );
+}
+
+#[test]
+fn arrivals_use_the_drivers_site_even_when_another_site_has_the_same_pad_and_id() {
+    let mut app = create_driver_arrival_test_app();
+    app.add_systems(
+        Update,
+        (sync_chargers_with_grid, driver_arrival_system).chain(),
+    );
+    let (first, _, _, pad) = setup_site_with_two_chargers(&mut app);
+    app.update();
+    let first_unit = get_charger_at_position(&app, first, pad).unwrap();
+
+    let (second, _, _, _) = setup_site_with_two_chargers(&mut app);
+    app.update();
+    let second_unit = get_charger_at_position(&app, second, pad).unwrap();
+    assert_ne!(first_unit, second_unit);
+    assert_eq!(
+        app.world().get::<Charger>(first_unit).unwrap().id,
+        app.world().get::<Charger>(second_unit).unwrap().id,
+    );
+
+    let mut driver = create_test_driver("DRV-A");
+    driver.assigned_bay = Some((7, 5));
+    driver.assigned_charger = Some(second_unit);
+    let entity = app
+        .world_mut()
+        .spawn((
+            driver,
+            VehicleMovement {
+                phase: MovementPhase::Parked,
+                ..default()
+            },
+            BelongsToSite::new(first),
+        ))
+        .id();
+    app.update();
+    let driver = app.world().get::<Driver>(entity).unwrap();
+    assert_eq!(driver.assigned_charger, Some(first_unit));
+    assert_eq!(driver.state, DriverState::Charging);
+    assert!(app.world().get::<Charger>(first_unit).unwrap().is_charging);
+    assert!(!app.world().get::<Charger>(second_unit).unwrap().is_charging);
+
+    app.world_mut()
+        .resource_mut::<MultiSiteManager>()
+        .get_site_mut(second)
+        .unwrap()
+        .grid
+        .sell(pad.0, pad.1)
+        .unwrap();
+    app.update();
+    assert_eq!(get_charger_at_position(&app, first, pad), Some(first_unit));
+    assert_eq!(get_charger_at_position(&app, second, pad), None);
+}
+
+#[test]
+fn selling_a_live_charger_preserves_partial_charge_and_recovers_on_rebuild() {
+    use kilowatt_tycoon::events::{ChargingCompleteEvent, DriverLeftEvent};
+    use kilowatt_tycoon::systems::{charging_system, frustrated_driver_system};
+
+    let mut app = create_driver_arrival_test_app();
+    let (site, _, other, pad) = setup_site_with_two_chargers(&mut app);
+    // Leave just one unit so no other bay can accept the displaced driver.
+    app.world_mut()
+        .resource_mut::<MultiSiteManager>()
+        .get_site_mut(site)
+        .unwrap()
+        .grid
+        .sell(other.0, other.1)
+        .unwrap();
+    app.init_resource::<GameState>()
+        .add_message::<ChargingCompleteEvent>()
+        .add_message::<DriverLeftEvent>()
+        .add_systems(
+            Update,
+            (
+                sync_chargers_with_grid,
+                driver_arrival_system,
+                charging_system,
+                frustrated_driver_system,
+            )
+                .chain(),
+        );
+    let mut driver = create_test_driver("DRV-REBUILD");
+    driver.vehicle_type = VehicleType::Bus;
+    driver.assigned_bay = Some((7, 5));
+    driver.charge_received_kwh = 12.;
+    let entity = app
+        .world_mut()
+        .spawn((
+            driver,
+            VehicleMovement {
+                phase: MovementPhase::Parked,
+                ..default()
+            },
+            BelongsToSite::new(site),
+        ))
+        .id();
+    app.update();
+    let original = get_charger_at_position(&app, site, pad).unwrap();
+    assert_eq!(
+        app.world().get::<Driver>(entity).unwrap().state,
+        DriverState::Charging
+    );
+
+    app.world_mut()
+        .resource_mut::<MultiSiteManager>()
+        .get_site_mut(site)
+        .unwrap()
+        .grid
+        .sell(pad.0, pad.1)
+        .unwrap();
+    app.update();
+    let driver = app.world().get::<Driver>(entity).unwrap();
+    assert_eq!(driver.state, DriverState::WaitingForCharger);
+    assert_eq!(driver.assigned_charger, None);
+    assert_eq!(driver.charge_received_kwh, 12.);
+
+    // An L2 replacement in the same bay cannot charge a DC-only bus.
+    app.world_mut()
+        .resource_mut::<MultiSiteManager>()
+        .get_site_mut(site)
+        .unwrap()
+        .grid
+        .place_charger(7, 5, ChargerPadType::L2)
+        .unwrap();
+    app.update();
+    let driver = app.world().get::<Driver>(entity).unwrap();
+    assert_eq!(driver.state, DriverState::WaitingForCharger);
+    assert_eq!(driver.assigned_charger, None);
+
+    {
+        let mut sites = app.world_mut().resource_mut::<MultiSiteManager>();
+        let grid = &mut sites.get_site_mut(site).unwrap().grid;
+        grid.sell(pad.0, pad.1).unwrap();
+        grid.place_charger(7, 5, ChargerPadType::DCFC50).unwrap();
+    }
+    app.update();
+    let replacement = get_charger_at_position(&app, site, pad).unwrap();
+    assert_ne!(original, replacement);
+    let driver = app.world().get::<Driver>(entity).unwrap();
+    assert_eq!(driver.state, DriverState::Charging);
+    assert_eq!(driver.assigned_charger, Some(replacement));
+    assert_eq!(driver.charge_received_kwh, 12.);
+    assert!(app.world().get::<Charger>(replacement).unwrap().is_charging);
 }

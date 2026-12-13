@@ -46,15 +46,18 @@ net loss.
 
 ## Player Interaction
 
-1. **Day start**: A non-blocking banner offers available contracts. Accept or decline.
-2. **During gameplay**: Fleet vehicles spawn during contracted time windows with company
-   color tint and floating badge. They use the standard driver pipeline.
-3. **Breach tracking**: When a fleet vehicle leaves angry, a penalty is applied immediately.
+1. At **80 reputation** or above, visit Central Fleet Plaza or Scooter Alley to see the local
+   offer. The 3D dialog shows delivery windows, prices, the retainer and penalties. Accept the
+   offer or decline for today. Declining one company leaves the other company's offer available.
+2. During service, fleet vehicles use the active station's normal routing, charging and payment
+   systems. For a window ending at midnight, vehicles can approach early to allow for the
+   length of the route and its turns. Charging waits until the window opens.
+3. A vehicle leaving angry or closing its visit without receiving energy incurs a single miss.
    Breaches accumulate across days.
-4. **Day end**: Fleet contract summary shows vehicles charged vs. expected, penalties
-   incurred, retainer earned, and contract health.
-5. **Termination**: If cumulative breaches exceed the threshold, the contract is terminated
-   permanently.
+4. The **Fleet contracts** tab in the daily report shows dispatch and charging results, penalties, retainers
+   and contract health. Active contracts keep paying retainers on days spent at another station.
+5. Reaching the cumulative miss limit terminates the contract, cancels its retainer and incurs
+   a one-time termination fine.
 
 ## Cross-Day Persistence
 
@@ -76,13 +79,13 @@ net loss.
 
 - 8 buses/day: 5-7 AM (4), 10 PM-midnight (4)
 - $0.25/kWh, **$8,000/day retainer**
-- $500 + 5 rep per miss, terminated after 10 breaches
+- $500 and 5 reputation per miss. The tenth miss ends the contract and adds a $1,000 fine.
 
 ### GrabFood Saigon (Level 4)
 
 - 25 scooters/day: 5-7 AM (10), 2-4 PM (8), 10 PM-midnight (7)
 - $0.10/kWh, **$2,000/day retainer**
-- $40 + 2 rep per miss, terminated after 15 breaches
+- $40 and 2 reputation per miss. The fifteenth miss ends the contract and adds a $500 fine.
 
 ## OCPI 2.3.0 Integration
 

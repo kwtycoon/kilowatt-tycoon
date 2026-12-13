@@ -17,7 +17,12 @@ pub struct PointerPlugin;
 impl Plugin for PointerPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<GamePointer>()
-            .add_systems(PreUpdate, update_pointer_state);
+            // Keep taps in the same frame as UI Interaction. A deferred tap
+            // can otherwise land on a tile after its dialog has closed.
+            .add_systems(
+                PreUpdate,
+                update_pointer_state.after(bevy::input::InputSystems),
+            );
     }
 }
 

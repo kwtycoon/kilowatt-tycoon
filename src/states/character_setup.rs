@@ -1,6 +1,7 @@
 //! Character selection and name input state systems and UI
 
 use bevy::ecs::hierarchy::ChildSpawnerCommands;
+use bevy::input::keyboard::KeyboardInput;
 use bevy::prelude::*;
 use rand::Rng;
 
@@ -14,6 +15,18 @@ pub enum SetupStep {
     #[default]
     CharacterSelection,
     NameInput,
+}
+
+/// Setup overlays live in Playing. Their keys belong to the overlay, as do
+/// Space and Enter while a tutorial dialog is awaiting confirmation.
+pub(crate) fn gameplay_shortcuts_enabled(
+    setup: Option<Res<SetupStep>>,
+    tutorial: Option<Res<TutorialState>>,
+) -> bool {
+    setup.is_none()
+        && tutorial
+            .and_then(|state| state.current_step)
+            .is_none_or(|step| !step.shows_modal())
 }
 
 /// Marker component for character selection cards
@@ -717,143 +730,52 @@ fn spawn_name_input_ui(
         });
 }
 
-/// Handle keyboard input for name entry
+/// Read text in the order it was typed, using the user's keyboard layout.
 pub fn handle_name_input(
-    keyboard: Res<ButtonInput<KeyCode>>,
+    mut keyboard: MessageReader<KeyboardInput>,
     mut profile: ResMut<PlayerProfile>,
     mut text_query: Query<(&mut Text, &mut TextColor, &mut PlaceholderCycler), With<NameInputText>>,
     mut start_button_query: Query<&mut BackgroundColor, With<StartButton>>,
     mut cursor_color_query: Query<&mut TextColor, (With<BlinkingCursor>, Without<NameInputText>)>,
 ) {
-    // Simple keyboard-based text input using common keys
+    let Ok((mut text, mut text_color, mut cycler)) = text_query.single_mut() else {
+        // Don't carry keys from the character cards into the name field.
+        keyboard.clear();
+        return;
+    };
     let mut changed = false;
-    let shift_held = keyboard.pressed(KeyCode::ShiftLeft) || keyboard.pressed(KeyCode::ShiftRight);
-
-    // Handle letter input (A-Z / a-z depending on shift)
-    let letter_keys = [
-        (KeyCode::KeyA, 'a'),
-        (KeyCode::KeyB, 'b'),
-        (KeyCode::KeyC, 'c'),
-        (KeyCode::KeyD, 'd'),
-        (KeyCode::KeyE, 'e'),
-        (KeyCode::KeyF, 'f'),
-        (KeyCode::KeyG, 'g'),
-        (KeyCode::KeyH, 'h'),
-        (KeyCode::KeyI, 'i'),
-        (KeyCode::KeyJ, 'j'),
-        (KeyCode::KeyK, 'k'),
-        (KeyCode::KeyL, 'l'),
-        (KeyCode::KeyM, 'm'),
-        (KeyCode::KeyN, 'n'),
-        (KeyCode::KeyO, 'o'),
-        (KeyCode::KeyP, 'p'),
-        (KeyCode::KeyQ, 'q'),
-        (KeyCode::KeyR, 'r'),
-        (KeyCode::KeyS, 's'),
-        (KeyCode::KeyT, 't'),
-        (KeyCode::KeyU, 'u'),
-        (KeyCode::KeyV, 'v'),
-        (KeyCode::KeyW, 'w'),
-        (KeyCode::KeyX, 'x'),
-        (KeyCode::KeyY, 'y'),
-        (KeyCode::KeyZ, 'z'),
-    ];
-
-    for (key, lower) in letter_keys {
-        if keyboard.just_pressed(key) && profile.name.len() < 20 {
-            let ch = if shift_held {
-                lower.to_ascii_uppercase()
-            } else {
-                lower
-            };
-            profile.name.push(ch);
-            changed = true;
+    for key in keyboard.read().filter(|event| event.state.is_pressed()) {
+        let backspace = key.key_code == KeyCode::Backspace;
+        let typed = key.text.as_deref().unwrap_or_default();
+        if !backspace && !typed.chars().any(|ch| !ch.is_control()) {
+            continue;
         }
-    }
-
-    // Handle digit input (0-9) — shift produces common symbols
-    let digit_keys = [
-        (KeyCode::Digit0, '0', ')'),
-        (KeyCode::Digit1, '1', '!'),
-        (KeyCode::Digit2, '2', '@'),
-        (KeyCode::Digit3, '3', '#'),
-        (KeyCode::Digit4, '4', '$'),
-        (KeyCode::Digit5, '5', '%'),
-        (KeyCode::Digit6, '6', '^'),
-        (KeyCode::Digit7, '7', '&'),
-        (KeyCode::Digit8, '8', '*'),
-        (KeyCode::Digit9, '9', '('),
-    ];
-
-    for (key, normal, shifted) in digit_keys {
-        if keyboard.just_pressed(key) && profile.name.len() < 20 {
-            let ch = if shift_held { shifted } else { normal };
-            profile.name.push(ch);
-            changed = true;
+        if cycler.active {
+            cycler.active = false;
+            profile.name.clear();
         }
-    }
-
-    // Handle punctuation and symbol keys
-    let symbol_keys: &[(KeyCode, char, char)] = &[
-        (KeyCode::Minus, '-', '_'),
-        (KeyCode::Equal, '=', '+'),
-        (KeyCode::Period, '.', '>'),
-        (KeyCode::Comma, ',', '<'),
-        (KeyCode::Slash, '/', '?'),
-        (KeyCode::Semicolon, ';', ':'),
-        (KeyCode::Quote, '\'', '"'),
-    ];
-
-    for &(key, normal, shifted) in symbol_keys {
-        if keyboard.just_pressed(key) && profile.name.len() < 20 {
-            let ch = if shift_held { shifted } else { normal };
-            profile.name.push(ch);
-            changed = true;
+        if backspace {
+            profile.name.pop();
+        } else {
+            let remaining = 20usize.saturating_sub(profile.name.chars().count());
+            profile
+                .name
+                .extend(typed.chars().filter(|ch| !ch.is_control()).take(remaining));
         }
-    }
-
-    // Handle space
-    if keyboard.just_pressed(KeyCode::Space) && profile.name.len() < 20 {
-        profile.name.push(' ');
         changed = true;
     }
-
-    // Handle backspace
-    if keyboard.just_pressed(KeyCode::Backspace) {
-        profile.name.pop();
-        changed = true;
-    }
-
     if !changed {
         return;
     }
 
-    // On first keypress, clear the default "Player" name and deactivate placeholder
-    if let Ok((mut text, mut text_color, mut cycler)) = text_query.single_mut() {
-        if cycler.active {
-            // First real keypress: clear default name, switch to typed input
-            cycler.active = false;
-            profile.name = profile
-                .name
-                .chars()
-                .last()
-                .map_or_else(String::new, String::from);
-            let input_green = Color::srgb(0.1, 0.4, 0.1);
-            *text_color = TextColor(input_green);
-
-            // Also update cursor color to match
-            if let Ok(mut cursor_color) = cursor_color_query.single_mut() {
-                *cursor_color = TextColor(input_green);
-            }
-        }
-
-        // Update text display
-        **text = profile.name.clone();
+    let green = Color::srgb(0.1, 0.4, 0.1);
+    *text_color = TextColor(green);
+    if let Ok(mut cursor_color) = cursor_color_query.single_mut() {
+        *cursor_color = TextColor(green);
     }
-
-    // Update Start Mission button appearance based on whether name is empty
+    **text = profile.name.clone();
     if let Ok(mut bg_color) = start_button_query.single_mut() {
-        *bg_color = BackgroundColor(if profile.name.is_empty() {
+        *bg_color = BackgroundColor(if profile.name.trim().is_empty() {
             colors::BUTTON_DISABLED
         } else {
             colors::BUTTON_GOLD
@@ -909,83 +831,43 @@ pub fn handle_start_button(
         (Changed<Interaction>, With<StartButton>),
     >,
     mut profile: ResMut<PlayerProfile>,
-    keyboard: Res<ButtonInput<KeyCode>>,
+    mut keyboard: ResMut<ButtonInput<KeyCode>>,
     mut commands: Commands,
     setup_ui: Query<Entity, With<CharacterSetupUI>>,
     mut tutorial_state: ResMut<TutorialState>,
     cycler_query: Query<&PlaceholderCycler, With<NameInputText>>,
 ) {
-    let finish_setup =
-        |profile: &mut ResMut<PlayerProfile>,
-         commands: &mut Commands,
-         setup_ui: &Query<Entity, With<CharacterSetupUI>>,
-         tutorial_state: &mut ResMut<TutorialState>,
-         cycler_query: &Query<&PlaceholderCycler, With<NameInputText>>| {
-            // If the user never typed anything, adopt the currently displayed placeholder name
-            if profile.name == "Player"
-                && let Ok(cycler) = cycler_query.single()
-            {
-                profile.name = PLACEHOLDER_NAMES[cycler.index].to_string();
-            }
-
-            info!(
-                "Starting game with character {:?} and name '{}'",
-                profile.character, profile.name
-            );
-
-            // Despawn character setup UI
-            for entity in setup_ui {
-                commands.entity(entity).try_despawn();
-            }
-
-            // Remove SetupStep so character setup systems stop running
-            commands.remove_resource::<SetupStep>();
-
-            // Start tutorial if not already completed/skipped
-            if !tutorial_state.completed && !tutorial_state.skipped {
-                tutorial_state.start();
-            }
+    let Ok(cycler) = cycler_query.single() else {
+        return;
+    };
+    let valid = !profile.name.trim().is_empty();
+    let mut submit = keyboard.any_just_pressed([KeyCode::Enter, KeyCode::NumpadEnter]);
+    for (interaction, mut bg) in &mut interaction_query {
+        submit |= *interaction == Interaction::Pressed;
+        bg.0 = if !valid {
+            colors::BUTTON_DISABLED
+        } else if *interaction == Interaction::Hovered {
+            colors::BUTTON_GOLD_HOVER
+        } else {
+            colors::BUTTON_GOLD
         };
-
-    // Check for Enter key press
-    if keyboard.just_pressed(KeyCode::Enter) && !profile.name.is_empty() {
-        finish_setup(
-            &mut profile,
-            &mut commands,
-            &setup_ui,
-            &mut tutorial_state,
-            &cycler_query,
-        );
+    }
+    if !valid || !submit {
         return;
     }
-
-    // Handle button click
-    for (interaction, mut bg_color) in &mut interaction_query {
-        match *interaction {
-            Interaction::Pressed => {
-                if !profile.name.is_empty() {
-                    finish_setup(
-                        &mut profile,
-                        &mut commands,
-                        &setup_ui,
-                        &mut tutorial_state,
-                        &cycler_query,
-                    );
-                }
-            }
-            Interaction::Hovered => {
-                if !profile.name.is_empty() {
-                    *bg_color = BackgroundColor(colors::BUTTON_GOLD_HOVER);
-                }
-            }
-            Interaction::None => {
-                *bg_color = BackgroundColor(if profile.name.is_empty() {
-                    colors::BUTTON_DISABLED
-                } else {
-                    colors::BUTTON_GOLD
-                });
-            }
-        }
+    // Don't use the same Enter press to skip the welcome dialog.
+    keyboard.clear_just_pressed(KeyCode::Enter);
+    profile.name = if cycler.active {
+        PLACEHOLDER_NAMES[cycler.index].to_string()
+    } else {
+        profile.name.trim().to_string()
+    };
+    for entity in &setup_ui {
+        commands.entity(entity).try_despawn();
+    }
+    commands.remove_resource::<SetupStep>();
+    if !tutorial_state.completed && !tutorial_state.skipped {
+        tutorial_state.start();
     }
 }
 
@@ -998,4 +880,91 @@ pub fn cleanup_character_setup(
         commands.entity(entity).try_despawn();
     }
     commands.remove_resource::<SetupStep>();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::resources::{BuildState, BuildTool, GameClock};
+    use crate::ui::LedgerModalState;
+    use bevy::input::{ButtonState, InputPlugin, keyboard::Key};
+
+    fn type_key(app: &mut App, key_code: KeyCode, text: Option<&str>) {
+        app.world_mut().write_message(KeyboardInput {
+            key_code,
+            logical_key: Key::Character(text.unwrap_or_default().into()),
+            state: ButtonState::Pressed,
+            text: text.map(Into::into),
+            repeat: false,
+            window: Entity::PLACEHOLDER,
+        });
+    }
+
+    #[test]
+    fn setup_isolates_name_typing_from_gameplay_shortcuts() {
+        let mut app = App::new();
+        app.add_plugins(InputPlugin)
+            .insert_resource(PlayerProfile::new())
+            .init_resource::<SetupStep>()
+            .init_resource::<GameClock>()
+            .init_resource::<BuildState>()
+            .init_resource::<LedgerModalState>()
+            .init_resource::<TutorialState>()
+            .add_systems(Update, (handle_name_input, handle_start_button).chain())
+            .add_systems(
+                Update,
+                (
+                    crate::systems::build_keyboard_shortcuts,
+                    crate::systems::keyboard_shortcuts,
+                    crate::ui::handle_ledger_keyboard,
+                )
+                    .run_if(gameplay_shortcuts_enabled),
+            );
+        // A key on the character cards must not submit the default name.
+        type_key(&mut app, KeyCode::Enter, Some("\r"));
+        type_key(&mut app, KeyCode::KeyL, Some("l"));
+        app.update();
+        assert_eq!(app.world().resource::<PlayerProfile>().name, "Player");
+        assert!(!app.world().resource::<TutorialState>().is_active());
+
+        app.insert_resource(SetupStep::NameInput);
+        app.world_mut().spawn((
+            NameInputText,
+            Text::default(),
+            TextColor::default(),
+            PlaceholderCycler {
+                timer: Timer::from_seconds(2., TimerMode::Repeating),
+                index: 0,
+                active: true,
+            },
+        ));
+        type_key(&mut app, KeyCode::Backspace, None);
+        app.update();
+        assert!(app.world().resource::<PlayerProfile>().name.is_empty());
+        for (key, text) in [
+            (KeyCode::KeyL, "L"),
+            (KeyCode::KeyE, "é"),
+            (KeyCode::KeyA, "a"),
+            (KeyCode::Space, " "),
+            (KeyCode::KeyX, "X"),
+            (KeyCode::Digit1, "1"),
+        ] {
+            type_key(&mut app, key, Some(text));
+        }
+        app.update();
+        assert_eq!(app.world().resource::<PlayerProfile>().name, "Léa X1");
+        assert!(!app.world().resource::<LedgerModalState>().is_open);
+        assert!(!app.world().resource::<GameClock>().is_paused());
+        assert_eq!(
+            app.world().resource::<BuildState>().selected_tool,
+            BuildTool::ChargerL2
+        );
+        type_key(&mut app, KeyCode::NumpadEnter, Some("\r"));
+        app.update();
+        assert!(!app.world().contains_resource::<SetupStep>());
+        assert_eq!(
+            app.world().resource::<TutorialState>().current_step,
+            Some(crate::resources::TutorialStep::Welcome)
+        );
+    }
 }

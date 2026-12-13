@@ -57,10 +57,10 @@ impl TutorialStep {
     pub fn title(&self) -> &'static str {
         match self {
             TutorialStep::Welcome => "Welcome to Kilowatt Tycoon!",
-            TutorialStep::PlaceCharger => "Step 1: Place a Charger",
-            TutorialStep::PlaceTransformer => "Step 2: Add Power",
-            TutorialStep::StartDay => "Step 3: Open for Business",
-            TutorialStep::FixCharger => "Step 4: Handle Problems",
+            TutorialStep::PlaceCharger => "Place a charger",
+            TutorialStep::PlaceTransformer => "Connect fast chargers",
+            TutorialStep::StartDay => "Open for business",
+            TutorialStep::FixCharger => "Repair a charger",
             TutorialStep::SwitchSite => "Expand Your Empire",
         }
     }
@@ -72,19 +72,19 @@ impl TutorialStep {
                 "Your goal is to build and operate a profitable EV charging network. Let's walk through the basics."
             }
             TutorialStep::PlaceCharger => {
-                "Click a charger from the BUILD menu, then click a green spot on the parking lot to place it."
+                "Choose a charger in Build, then click a marked pad. Level 2 works without a transformer."
             }
             TutorialStep::PlaceTransformer => {
-                "Chargers need electricity! Select a Transformer from INFRASTRUCTURE and place it on the grass."
+                "DC fast chargers need a transformer. In Build, open Infra and place one on a free 2 × 2 area."
             }
             TutorialStep::StartDay => {
-                "Click START DAY to begin operations. Vehicles will arrive and charge at your station."
+                "Click Start Day to let drivers in. You can still build while the station is open."
             }
             TutorialStep::FixCharger => {
-                "Chargers sometimes fail! Click the broken charger, then press REBOOT to fix it remotely."
+                "Select the charger with the communication fault and use Reboot to restore it remotely."
             }
             TutorialStep::SwitchSite => {
-                "Ready for more? Use the location tabs at the top to switch between sites or rent new ones."
+                "Between days, use the station name or location tabs at the top to rent or visit another station. Only the selected station takes new drivers."
             }
         }
     }

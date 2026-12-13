@@ -12,11 +12,11 @@ use bevy::prelude::*;
 
 use crate::components::charger::{Charger, ChargerState, ChargerType, FaultType, RemoteAction};
 use crate::events::{RemoteActionRequestEvent, TechnicianDispatchEvent};
+use crate::helpers::WorldProjection;
 use crate::resources::{
     BuildState, BuildTool, GameState, ImageAssets, RepairRequestRegistry, RepairRequestSource,
     SelectedChargerEntity, TechnicianState,
 };
-use crate::systems::WorldCamera;
 use crate::systems::build_input::PlacementCursor;
 
 // ============ Constants ============
@@ -53,6 +53,11 @@ const LABEL_BG: Color = Color::srgba(0.1, 0.1, 0.12, 0.85);
 pub struct RadialMenu {
     pub charger_entity: Entity,
 }
+
+/// The perspective renderer supplies the contents of this persistent menu.
+/// Its buttons use the same RadialMenuAction handlers as the overhead menu.
+#[derive(Component)]
+pub struct DockedInspector;
 
 #[derive(Component)]
 pub struct RadialMenuButton {
@@ -157,9 +162,9 @@ pub fn spawn_radial_menu(
     mut commands: Commands,
     selected: Res<SelectedChargerEntity>,
     chargers: Query<(&Charger, &GlobalTransform)>,
-    existing_menus: Query<Entity, With<RadialMenu>>,
+    existing_menus: Query<(Entity, &RadialMenu, Has<DockedInspector>)>,
     existing_dismiss_layers: Query<Entity, With<RadialMenuDismissLayer>>,
-    cameras: Query<(&Camera, &GlobalTransform), With<WorldCamera>>,
+    cameras: WorldProjection,
     windows: Query<&Window>,
     images: Res<ImageAssets>,
     mut build_state: ResMut<BuildState>,
@@ -172,9 +177,22 @@ pub fn spawn_radial_menu(
         return;
     };
 
+    let Some(camera) = cameras.active() else {
+        return;
+    };
+    let docked = camera.site.is_some();
+    if docked
+        && existing_menus
+            .iter()
+            .any(|(_, menu, dock)| dock && menu.charger_entity == charger_entity)
+    {
+        // Keep UI focus, scroll position and button interactions across frames.
+        return;
+    }
+
     // Despawn existing menus and dismiss layers before spawning new one
     // (close_radial_menu_on_deselect handles the deselection case)
-    for menu in &existing_menus {
+    for (menu, _, _) in &existing_menus {
         commands.entity(menu).try_despawn();
     }
     for layer in &existing_dismiss_layers {
@@ -191,10 +209,16 @@ pub fn spawn_radial_menu(
         return;
     };
 
-    // Convert world position to screen position
-    let Ok((camera, camera_transform)) = cameras.single() else {
+    if docked {
+        commands.spawn((
+            RadialMenu { charger_entity },
+            DockedInspector,
+            Node::default(),
+        ));
         return;
-    };
+    }
+
+    // Convert world position to screen position
     let Ok(_window) = windows.single() else {
         return;
     };
@@ -202,10 +226,7 @@ pub fn spawn_radial_menu(
     // Use GlobalTransform for correct world position (chargers are children of site root)
     let world_pos = global_transform.translation().truncate();
 
-    let Some(screen_pos) = camera
-        .world_to_viewport(camera_transform, world_pos.extend(0.0))
-        .ok()
-    else {
+    let Some(screen_pos) = camera.charger_menu(world_pos, BACKDROP_DIAMETER / 2. + 20.) else {
         return;
     };
 
@@ -763,7 +784,7 @@ fn get_status_color(state: ChargerState) -> Color {
     }
 }
 
-fn is_action_enabled(
+pub fn is_action_enabled(
     action: RadialMenuAction,
     charger: &Charger,
     charger_entity: Entity,
@@ -801,7 +822,7 @@ fn is_action_enabled(
     }
 }
 
-fn is_action_recommended(action: RadialMenuAction, charger: &Charger) -> bool {
+pub fn is_action_recommended(action: RadialMenuAction, charger: &Charger) -> bool {
     match action {
         RadialMenuAction::Reboot => {
             charger.state() == ChargerState::Warning

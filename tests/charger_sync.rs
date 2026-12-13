@@ -313,3 +313,75 @@ fn sync_chargers_belongs_to_site_marker() {
         "Charger should have correct site_id"
     );
 }
+
+#[test]
+fn rebuilding_a_middle_charger_preserves_surviving_ids_and_entity_lookups() {
+    use kilowatt_tycoon::hooks::{ChargerIndex, HooksPlugin};
+
+    let mut app = create_charger_sync_test_app();
+    app.add_plugins(HooksPlugin);
+    let (site, _) = setup_site_with_parking_bay(&mut app);
+    {
+        let mut sites = app.world_mut().resource_mut::<MultiSiteManager>();
+        let grid = &mut sites.get_site_mut(site).unwrap().grid;
+        for x in [7, 3, 5] {
+            grid.set_tile_content(x, 5, TileContent::ParkingBaySouth);
+            grid.set_tile_content(x, 6, TileContent::Lot);
+            grid.place_charger(x, 5, ChargerPadType::DCFC50).unwrap();
+        }
+    }
+    app.add_systems(Update, sync_chargers_with_grid);
+    app.update();
+    let index = app.world().resource::<ChargerIndex>();
+    let first = index.get_by_id(site, "chg_01").unwrap();
+    let middle = index.get_by_id(site, "chg_02").unwrap();
+    let last = index.get_by_id(site, "chg_03").unwrap();
+    assert_eq!(index.get_by_position(site, 5, 6), Some(middle));
+
+    app.world_mut()
+        .resource_mut::<MultiSiteManager>()
+        .get_site_mut(site)
+        .unwrap()
+        .grid
+        .sell(5, 6)
+        .unwrap();
+    app.update();
+    assert!(app.world().get::<Charger>(middle).is_none());
+
+    app.world_mut()
+        .resource_mut::<MultiSiteManager>()
+        .get_site_mut(site)
+        .unwrap()
+        .grid
+        .place_charger(5, 5, ChargerPadType::DCFC150)
+        .unwrap();
+    app.update();
+    let index = app.world().resource::<ChargerIndex>();
+    let rebuilt = index.get_by_position(site, 5, 6).unwrap();
+    assert_eq!(index.count(), 3);
+    assert_eq!(index.get_by_id(site, "chg_01"), Some(first));
+    assert_eq!(index.get_by_id(site, "chg_03"), Some(last));
+    assert_eq!(index.get_by_id(site, "chg_04"), Some(rebuilt));
+    assert_eq!(
+        app.world().get::<Charger>(rebuilt).unwrap().name,
+        "Charger 4"
+    );
+
+    // A second change is coalesced into a single grid revision check.
+    {
+        let mut sites = app.world_mut().resource_mut::<MultiSiteManager>();
+        let grid = &mut sites.get_site_mut(site).unwrap().grid;
+        grid.sell(5, 6).unwrap();
+        grid.place_charger(5, 5, ChargerPadType::L2).unwrap();
+    }
+    app.update();
+    let index = app.world().resource::<ChargerIndex>();
+    let new_unit = index.get_by_position(site, 5, 6).unwrap();
+    assert_ne!(new_unit, rebuilt);
+    assert_eq!(index.count(), 3);
+    assert_eq!(index.get_by_id(site, "chg_03"), Some(last));
+    assert_eq!(
+        app.world().get::<Charger>(new_unit).unwrap().rated_power_kw,
+        ChargerPadType::L2.power_kw()
+    );
+}

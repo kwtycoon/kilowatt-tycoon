@@ -61,7 +61,7 @@ impl SiteArchetype {
                 "Converted fuel station in the Northeast. Cold winters may slow charging during cold snaps."
             }
             SiteArchetype::FleetDepot => {
-                "Commercial fleet depot. Endgame scale with 50+ bays, multiple vehicle types, 3 MW power."
+                "Commercial fleet depot with 24 bays for buses and trucks and a 3,000 kVA connection."
             }
             SiteArchetype::ScooterHub => {
                 "Ho Chi Minh City-inspired scooter charging alley. Dense L2 traffic and rapid turnover."

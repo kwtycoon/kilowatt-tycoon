@@ -177,14 +177,7 @@ fn poll_task<T>(task: &mut Task<T>) -> Option<T> {
     use std::pin::Pin;
     use std::task::{Context, Poll, Waker};
 
-    struct NoopWaker;
-
-    impl std::task::Wake for NoopWaker {
-        fn wake(self: std::sync::Arc<Self>) {}
-    }
-
-    let waker = Waker::from(std::sync::Arc::new(NoopWaker));
-    let mut context = Context::from_waker(&waker);
+    let mut context = Context::from_waker(Waker::noop());
 
     match Pin::new(task).poll(&mut context) {
         Poll::Ready(result) => Some(result),

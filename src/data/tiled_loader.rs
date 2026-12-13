@@ -273,23 +273,19 @@ fn extract_initial_layout(map: &tiled::Map) -> InitialLayout {
     // Find the tile layer named "tiles"
     for layer in map.layers() {
         match layer.layer_type() {
-            tiled::LayerType::Tiles(tile_layer) => {
-                if layer.name == "tiles" {
-                    // Extract locked tiles from tile data
-                    extract_locked_tiles_from_layer(tile_layer, map, map_height, &mut locked_tiles);
-                }
+            tiled::LayerType::Tiles(tile_layer) if layer.name == "tiles" => {
+                // Extract locked tiles from tile data
+                extract_locked_tiles_from_layer(tile_layer, map, map_height, &mut locked_tiles);
             }
-            tiled::LayerType::Objects(object_layer) => {
-                if layer.name == "zones" {
-                    // Extract zones from object layer
-                    extract_zones_from_layer(
-                        &object_layer,
-                        map_height,
-                        &mut suggested_zones,
-                        &mut entry_pos,
-                        &mut exit_pos,
-                    );
-                }
+            tiled::LayerType::Objects(object_layer) if layer.name == "zones" => {
+                // Extract zones from object layer
+                extract_zones_from_layer(
+                    &object_layer,
+                    map_height,
+                    &mut suggested_zones,
+                    &mut entry_pos,
+                    &mut exit_pos,
+                );
             }
             _ => {}
         }
@@ -510,6 +506,23 @@ pub fn build_site_grid_from_map(
 
     // Find the tile layer named "tiles"
     for layer in map.layers() {
+        if let tiled::LayerType::Objects(objects) = layer.layer_type()
+            && layer.name == "zones"
+        {
+            // A waiting space is one tile, in priority order in Tiled.
+            grid.waiting_spaces.extend(
+                objects
+                    .objects()
+                    .filter(|object| object.user_type == "waiting_space")
+                    .map(|object| {
+                        (
+                            (object.x / map.tile_width as f32) as i32,
+                            height - 1 - (object.y / map.tile_height as f32) as i32,
+                        )
+                    })
+                    .filter(|&(x, y)| (0..width).contains(&x) && (0..height).contains(&y)),
+            );
+        }
         if let tiled::LayerType::Tiles(tile_layer) = layer.layer_type()
             && layer.name == "tiles"
         {

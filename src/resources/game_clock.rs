@@ -1,22 +1,28 @@
 //! Game clock resource for time management
 //!
 //! Time is measured in "game seconds" where 86400 game seconds = 1 day.
-//! At Fast speed, 1 day takes 15 real seconds.
+//! At Fast speed, 1 day takes 30 real seconds.
 
 use bevy::prelude::*;
+use chrono::{Days, NaiveDate};
+
+const DAYS_PER_MONTH: u32 = 30;
+const MONTHS_PER_YEAR: u32 = 12;
+pub(crate) const LEDGER_EPOCH: NaiveDate =
+    NaiveDate::from_ymd_opt(2026, 1, 1).expect("valid opening date");
 
 /// Seconds in a game day (24 hours)
 pub const DAY_LENGTH_SECONDS: f32 = 86400.0;
 
 /// Speed multiplier options
-/// Fast mode: 15 real seconds = 1 day (86400 game seconds)
-/// Normal mode: 150 real seconds = 1 day
+/// Fast mode: 30 real seconds = 1 day (86400 game seconds)
+/// Normal mode: 60 real seconds = 1 day
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub enum GameSpeed {
     Paused,
-    Normal, // 576x (150s per day)
+    Normal,
     #[default]
-    Fast, // 5760x (15s per day)
+    Fast,
 }
 
 impl GameSpeed {
@@ -29,7 +35,7 @@ impl GameSpeed {
     }
 
     /// Speed factor for dramatic real-time events (fire, thermal model, firetruck).
-    /// At 10x game speed, fires progress 2x faster in wall-clock time so the
+    /// At fast speed, fires progress 2x faster in wall-clock time so the
     /// player has less time to react — but the event is still human-perceivable.
     pub fn drama_multiplier(&self) -> f32 {
         match self {
@@ -65,7 +71,7 @@ impl GameSpeed {
         match self {
             GameSpeed::Paused => "Paused",
             GameSpeed::Normal => "1x",
-            GameSpeed::Fast => "10x",
+            GameSpeed::Fast => "2x",
         }
     }
 }
@@ -204,6 +210,23 @@ impl GameClock {
         )
     }
 
+    /// The simulation has twelve 30-day months. Use consecutive dates for
+    /// ledger keys so even month 2 days 29 and 30 get separate balances.
+    pub fn ledger_date(&self) -> NaiveDate {
+        let elapsed_months = (self.year - 1) * MONTHS_PER_YEAR + self.month - 1;
+        let elapsed_days = elapsed_months * DAYS_PER_MONTH + self.day - 1;
+        LEDGER_EPOCH + Days::new(u64::from(elapsed_days))
+    }
+
+    /// Show the simulation date in the journal, not the storage key.
+    pub fn ledger_date_label(date: NaiveDate) -> String {
+        let day = (date - LEDGER_EPOCH)
+            .num_days()
+            .rem_euclid(i64::from(MONTHS_PER_YEAR * DAYS_PER_MONTH));
+        let length = i64::from(DAYS_PER_MONTH);
+        format!("{:02}/{:02}", day / length + 1, day % length + 1)
+    }
+
     /// Advance time by delta (real seconds)
     pub fn tick(&mut self, delta: f32) {
         if !self.is_paused() {
@@ -229,12 +252,12 @@ impl GameClock {
         self.day += 1;
 
         // Check if month should advance (after day 30)
-        if self.day > 30 {
+        if self.day > DAYS_PER_MONTH {
             self.day = 1;
             self.month += 1;
 
             // Check if year should advance (after month 12)
-            if self.month > 12 {
+            if self.month > MONTHS_PER_YEAR {
                 self.month = 1;
                 self.year += 1;
             }
@@ -261,5 +284,49 @@ impl GameClock {
         self.year = 1;
         self.day_ending = false;
         self.day_ending_since = 0.0;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn displayed_speed_matches_elapsed_time() {
+        for (speed, seconds, label) in
+            [(GameSpeed::Normal, 60., "1x"), (GameSpeed::Fast, 30., "2x")]
+        {
+            let mut clock = GameClock::default();
+            clock.set_speed(speed);
+            clock.tick(seconds);
+            assert_eq!(clock.game_time, DAY_LENGTH_SECONDS);
+            assert_eq!(speed.display_name(), label);
+        }
+    }
+
+    #[test]
+    fn ledger_days_stay_distinct_across_short_months_and_year_end() {
+        let mut clock = GameClock::default();
+        let mut game = crate::resources::GameState::default();
+        assert_eq!(game.ledger.current_date, clock.ledger_date());
+        for _ in 0..360 {
+            let date = clock.ledger_date();
+            assert_eq!(
+                GameClock::ledger_date_label(date),
+                format!("{:02}/{:02}", clock.month, clock.day)
+            );
+            game.ledger.current_date = date;
+            game.add_charging_revenue(2.);
+            assert_eq!(game.ledger.daily_totals(date).charging_revenue, 2.);
+            clock.start_new_day();
+            assert_eq!(date.succ_opt(), Some(clock.ledger_date()));
+        }
+        assert_eq!((clock.year, clock.month, clock.day), (2, 1, 1));
+        assert_eq!(GameClock::ledger_date_label(clock.ledger_date()), "01/01");
+        assert_eq!(
+            game.ledger
+                .daily_totals(clock.ledger_date())
+                .charging_revenue,
+            0.
+        );
     }
 }

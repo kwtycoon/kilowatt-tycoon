@@ -86,6 +86,16 @@ impl VehicleType {
         }
     }
 
+    /// Required leading-cell spacing on a moving lane. A scooter is two
+    /// metres long, so a four-metre cell already includes a buffer. Its
+    /// entire cell still remains reserved when parked.
+    pub fn following_gap_tiles(&self) -> f32 {
+        match self {
+            VehicleType::Scooter | VehicleType::Motorcycle => 1.,
+            _ => f32::from(self.footprint_length_tiles()) + 0.5,
+        }
+    }
+
     /// Returns which charger types this vehicle can use.
     ///
     /// - Scooters/Motorcycles: L2 only (small batteries, typically no CCS port)
@@ -125,6 +135,22 @@ pub enum DriverState {
     Complete,
     Leaving,
     LeftAngry,
+}
+
+/// The vehicle still occupies its bay while the driver handles the lead.
+/// A controller that supports physical handoffs owns this component until
+/// the driver has stowed the plug and returned to the vehicle.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ConnectorOperation {
+    pub charger: Entity,
+    pub phase: PlugPhase,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlugPhase {
+    Fitting,
+    Seated,
+    Returning,
 }
 
 /// Driver mood for sprite selection
@@ -205,6 +231,14 @@ impl Default for Driver {
 }
 
 impl Driver {
+    pub fn reserves_bay(&self, handling: bool) -> bool {
+        handling
+            || !matches!(
+                self.state,
+                DriverState::Leaving | DriverState::LeftAngry | DriverState::Complete
+            )
+    }
+
     pub fn update_mood(&mut self) {
         let patience_pct = (self.patience / self.patience_level.initial_patience()) * 100.0;
         self.mood = match patience_pct {
@@ -262,8 +296,8 @@ pub enum MovementPhase {
 ///
 /// ## Customer Vehicles (Drivers)
 /// Pathfinding is handled by bevy_northstar (`AgentPos`, `Pathfind`, `NextPos`).
-/// Only `phase`, `speed`, and `target_rotation` are actively used.
-/// The waypoint fields are set for backward compatibility but not used for movement.
+/// Each arrival at a cell records a completed step. Steering and speed
+/// control use that history when a new route starts in reverse.
 ///
 /// ## Ambient Traffic
 /// Uses manual waypoint interpolation. All fields are actively used:
@@ -276,10 +310,14 @@ pub struct VehicleMovement {
     pub waypoints: Vec<Vec2>,
     /// Current waypoint index - used by ambient traffic only
     pub current_waypoint: usize,
-    /// Progress toward current waypoint (0.0 - 1.0) - used by ambient traffic only
+    /// Waypoint progress. Northstar records 1 after the first complete step.
     pub progress: f32,
     /// Movement speed (pixels per second)
     pub speed: f32,
+    /// Current speed before clock scaling. Used to accelerate out of bends.
+    pub rolling_speed: f32,
+    /// Stay at manoeuvring speed through the first forward cell after backing up.
+    pub backing_out: bool,
     /// Target rotation (radians)
     pub target_rotation: f32,
 }
@@ -292,6 +330,8 @@ impl Default for VehicleMovement {
             current_waypoint: 0,
             progress: 0.0,
             speed: 150.0, // Default driving speed
+            rolling_speed: 0.0,
+            backing_out: false,
             target_rotation: 0.0,
         }
     }

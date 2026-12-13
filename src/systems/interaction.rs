@@ -4,9 +4,8 @@ use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 
 use crate::components::charger::{Charger, ChargerSprite};
-use crate::helpers::GamePointer;
+use crate::helpers::{ChargerHitTarget, GamePointer, WorldProjection};
 use crate::resources::{BuildState, BuildTool, SelectedChargerEntity};
-use crate::systems::WorldCamera;
 use crate::systems::sprite::BrokenChargerIcon;
 use crate::ui::radial_menu::RadialMenuDismissLayer;
 
@@ -16,10 +15,11 @@ use crate::ui::radial_menu::RadialMenuDismissLayer;
 pub fn click_to_select_charger(
     mouse: Res<ButtonInput<MouseButton>>,
     pointer: Res<GamePointer>,
-    cameras: Query<(&Camera, &GlobalTransform), With<WorldCamera>>,
+    cameras: WorldProjection,
+    markers: Query<(&ChargerHitTarget, &GlobalTransform)>,
     broken_icons: Query<(&BrokenChargerIcon, &GlobalTransform, &Sprite)>,
     charger_sprites: Query<(&ChargerSprite, &GlobalTransform, &Sprite)>,
-    chargers: Query<Entity, With<Charger>>,
+    chargers: Query<(Entity, &GlobalTransform), With<Charger>>,
     mut selected: ResMut<SelectedChargerEntity>,
     mut build_state: ResMut<BuildState>,
     // Exclude radial menu dismiss layer - it handles its own click-to-deselect
@@ -66,12 +66,30 @@ pub fn click_to_select_charger(
         return;
     };
 
-    let Ok((camera, camera_transform)) = cameras.single() else {
+    let Some(camera) = cameras.active() else {
         return;
     };
 
+    if camera.site.is_some() {
+        if build_state.selected_tool == BuildTool::Select {
+            let clicked = camera
+                .indicator_at(cursor_position, markers.iter())
+                .filter(|id| chargers.contains(*id))
+                .or_else(|| {
+                    camera.charger_at(
+                        cursor_position,
+                        chargers.iter().map(|(entity, transform)| {
+                            (entity, transform.translation().truncate())
+                        }),
+                    )
+                });
+            selected.0 = clicked.filter(|&entity| selected.0 != Some(entity));
+        }
+        return;
+    }
+
     // Convert screen position to world position
-    let Ok(world_position) = camera.viewport_to_world_2d(camera_transform, cursor_position) else {
+    let Some(world_position) = camera.world_at(cursor_position) else {
         return;
     };
 

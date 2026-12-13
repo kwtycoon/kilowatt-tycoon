@@ -5,6 +5,7 @@
 
 use bevy::prelude::*;
 use serde::Deserialize;
+use std::collections::HashSet;
 
 use crate::components::driver::VehicleType;
 use crate::resources::multi_site::SiteArchetype;
@@ -15,6 +16,35 @@ pub struct FleetTimeWindow {
     pub start_hour: u32,
     pub end_hour: u32,
     pub vehicle_count: u32,
+}
+
+impl FleetTimeWindow {
+    /// Divide [start,end) into equal slots, with a vehicle due at the start
+    /// of each. The previous floor(count * progress) only reached count
+    /// *after* the window had closed. Count today's slots, even if a window
+    /// wraps past midnight and the daily counters were reset in the middle.
+    pub fn vehicles_due(&self, seconds: f32) -> u32 {
+        let start = self.start_hour as f32 * 3600.;
+        let end = self.end_hour as f32 * 3600.;
+        let day = crate::resources::game_clock::DAY_LENGTH_SECONDS;
+        let inside = if start <= end {
+            (start..end).contains(&seconds)
+        } else {
+            (start..day).contains(&seconds) || (0.0..end).contains(&seconds)
+        };
+        if !inside || self.vehicle_count == 0 {
+            return 0;
+        }
+        let duration = if end > start {
+            end - start
+        } else {
+            day - start + end
+        };
+        let spacing = duration / self.vehicle_count as f32;
+        (0..self.vehicle_count)
+            .filter(|&n| (start + n as f32 * spacing).rem_euclid(day) <= seconds)
+            .count() as u32
+    }
 }
 
 /// Serialisable color for JSON data files.
@@ -86,9 +116,7 @@ impl ActiveFleetContract {
         self.vehicles_spawned_today = 0;
         self.vehicles_charged_today = 0;
         self.vehicles_missed_today = 0;
-        for count in &mut self.window_spawned {
-            *count = 0;
-        }
+        self.window_spawned.fill(0);
     }
 
     /// Returns `true` if this breach caused contract termination.
@@ -120,7 +148,12 @@ impl ActiveFleetContract {
     }
 
     pub fn penalties_today(&self) -> f32 {
-        self.vehicles_missed_today as f32 * self.def.penalty_per_miss
+        let fine = if self.terminated && self.vehicles_missed_today > 0 {
+            self.def.termination_fine
+        } else {
+            0.0
+        };
+        self.vehicles_missed_today as f32 * self.def.penalty_per_miss + fine
     }
 
     pub fn company_color(&self) -> Color {
@@ -135,7 +168,8 @@ impl ActiveFleetContract {
 pub struct FleetContractManager {
     pub available: Vec<FleetContractDef>,
     pub active: Vec<ActiveFleetContract>,
-    pub offer_shown_today: bool,
+    /// Declining one operator should not silence a different site's offer.
+    pub declined_today: HashSet<String>,
 }
 
 impl FleetContractManager {
@@ -149,6 +183,12 @@ impl FleetContractManager {
         }
     }
 
+    pub fn offer_for(&self, archetype: SiteArchetype) -> Option<&FleetContractDef> {
+        self.available
+            .iter()
+            .find(|def| def.site_archetype == archetype && !self.declined_today.contains(&def.id))
+    }
+
     pub fn accept_contract(&mut self, contract_id: &str, day: u32) -> bool {
         if let Some(idx) = self.available.iter().position(|d| d.id == contract_id) {
             let def = self.available.remove(idx);
@@ -160,14 +200,16 @@ impl FleetContractManager {
     }
 
     pub fn reset_daily(&mut self) {
-        self.offer_shown_today = false;
+        self.declined_today.clear();
         for contract in &mut self.active {
             contract.reset_daily();
         }
     }
 
     pub fn has_offers(&self) -> bool {
-        !self.available.is_empty()
+        self.available
+            .iter()
+            .any(|def| !self.declined_today.contains(&def.id))
     }
 
     pub fn has_active_contracts(&self) -> bool {
@@ -188,6 +230,22 @@ impl FleetContractManager {
 pub struct FleetVehicle {
     pub contract_id: String,
     pub company_color: Color,
+    /// The price agreed on dispatch, including for partial sessions at midnight.
+    pub contracted_price_per_kwh: f32,
+    /// A night-shift vehicle can stage at the depot before its booked
+    /// window, but may never claim energy or a session before it opens.
+    pub service_from: f32,
+    pub outcome_recorded: bool,
+}
+
+/// Fleet sessions use the dispatch price even if retail pricing or the
+/// operator's contract status changes before the session ends.
+pub(crate) fn session_revenue(
+    fleet: Option<&FleetVehicle>,
+    energy_kwh: f32,
+    retail_price: f32,
+) -> f32 {
+    energy_kwh * fleet.map_or(retail_price, |vehicle| vehicle.contracted_price_per_kwh)
 }
 
 /// Marker for the fleet glow overlay children attached to a vehicle.
@@ -232,7 +290,9 @@ pub struct FleetContractTerminatedEvent {
 
 /// Marker for the fleet contract offer banner UI.
 #[derive(Component, Debug)]
-pub struct FleetOfferBanner;
+pub struct FleetOfferBanner {
+    pub contract_id: String,
+}
 
 /// Marker for the accept button on the fleet offer banner.
 #[derive(Component, Debug)]
@@ -314,6 +374,9 @@ mod tests {
 
         assert!(contract.record_breach());
         assert!(contract.terminated);
+        assert_eq!(contract.penalties_today(), 1500.);
+        contract.reset_daily();
+        assert_eq!(contract.penalties_today(), 0.);
     }
 
     #[test]
@@ -322,6 +385,56 @@ mod tests {
         assert_eq!(contract.retainer_earned(), 8000.0);
         contract.terminated = true;
         assert_eq!(contract.retainer_earned(), 0.0);
+    }
+
+    #[test]
+    fn builtin_fleet_windows_dispatch_every_slot_before_closing() {
+        for contract in builtin_fleet_contracts() {
+            let mut total = 0;
+            for window in contract.time_windows {
+                let open = window.start_hour as f32 * 3600.;
+                let close = window.end_hour as f32 * 3600.;
+                assert_eq!(window.vehicles_due(open - 1.), 0);
+                assert_eq!(window.vehicles_due(open), 1);
+                assert_eq!(window.vehicles_due(close), 0);
+                let mut dispatched = 0;
+                for minute in 0..1440 {
+                    if window.vehicles_due((minute * 60) as f32) > dispatched {
+                        dispatched += 1;
+                    }
+                }
+                assert_eq!(dispatched, window.vehicle_count);
+                total += dispatched;
+            }
+            assert_eq!(total, contract.vehicles_per_day);
+        }
+    }
+
+    #[test]
+    fn overnight_fleet_schedule_respects_midnight_reset() {
+        let window = FleetTimeWindow {
+            start_hour: 22,
+            end_hour: 2,
+            vehicle_count: 4,
+        };
+        for (hour, due) in [(0, 1), (1, 2), (2, 0), (21, 0), (22, 3), (23, 4)] {
+            assert_eq!(window.vehicles_due((hour * 3600) as f32), due);
+        }
+    }
+
+    #[test]
+    fn fleet_sessions_honor_each_contracted_rate() {
+        assert_eq!(session_revenue(None, 10., 0.50), 5.);
+        for (def, expected) in builtin_fleet_contracts().into_iter().zip([2.50, 1.]) {
+            let marker = FleetVehicle {
+                contract_id: def.id,
+                company_color: def.company_color.to_bevy_color(),
+                contracted_price_per_kwh: def.contracted_price_per_kwh,
+                service_from: 0.,
+                outcome_recorded: false,
+            };
+            assert_eq!(session_revenue(Some(&marker), 10., 0.50), expected);
+        }
     }
 
     #[test]

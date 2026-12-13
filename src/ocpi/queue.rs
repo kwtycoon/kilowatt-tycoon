@@ -101,6 +101,8 @@ pub struct OcpiMessageQueue {
     next_session_id: i32,
     /// Last emitted tariff per site (content-aware change detection).
     pub last_emitted_tariff: HashMap<crate::resources::SiteId, LastEmittedTariff>,
+    /// Fleet operators have independent tariffs, even when signed on the same day.
+    pub last_emitted_fleet_tariff: HashMap<String, LastEmittedTariff>,
 }
 
 impl Default for OcpiMessageQueue {
@@ -120,6 +122,7 @@ impl Default for OcpiMessageQueue {
             charger_state: HashMap::new(),
             next_session_id: 1,
             last_emitted_tariff: HashMap::new(),
+            last_emitted_fleet_tariff: HashMap::new(),
         }
     }
 }

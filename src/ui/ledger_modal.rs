@@ -28,6 +28,11 @@ pub struct LedgerEntryRow;
 
 // ============ Resource ============
 
+/// Hosts can present their own record sheets while using the shared
+/// accounting, achievements, leaderboard and button handlers.
+#[derive(Resource)]
+pub struct CustomRecordsUi;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LedgerTab {
     Journal,
@@ -82,8 +87,9 @@ pub fn spawn_ledger_modal(
     mut commands: Commands,
     modal_state: Res<LedgerModalState>,
     existing: Query<Entity, With<LedgerModalUI>>,
+    custom: Option<Res<CustomRecordsUi>>,
 ) {
-    if !modal_state.is_open || !existing.is_empty() {
+    if custom.is_some() || !modal_state.is_open || !existing.is_empty() {
         return;
     }
 
@@ -275,8 +281,9 @@ pub fn handle_ledger_tab_buttons(
 pub fn update_tab_visuals(
     modal_state: Res<LedgerModalState>,
     mut tabs: Query<(&LedgerTabButton, &mut BackgroundColor)>,
+    custom: Option<Res<CustomRecordsUi>>,
 ) {
-    if !modal_state.is_open {
+    if custom.is_some() || !modal_state.is_open {
         return;
     }
     for (tab_btn, mut bg) in &mut tabs {
@@ -308,7 +315,7 @@ pub fn update_ledger_content(
     container: Query<Entity, With<LedgerContentContainer>>,
     old_rows: Query<Entity, With<LedgerEntryRow>>,
 ) {
-    if !modal_state.is_open {
+    if !modal_state.is_open || container.is_empty() {
         return;
     }
 
@@ -399,7 +406,7 @@ fn build_journal_view(commands: &mut Commands, container: Entity, game_state: &G
         }
         running_balance += cash_delta;
         rows.push(TxnRow {
-            date: txn.date.format("%m/%d").to_string(),
+            date: crate::resources::GameClock::ledger_date_label(txn.date),
             narration: txn.narration.as_str().to_string(),
             cash_amount: cash_delta,
             balance_after: running_balance,

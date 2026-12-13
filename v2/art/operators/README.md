@@ -1,0 +1,65 @@
+# Operator models
+
+The character picker, pause menu and station use the same three articulated models. The shipped GLBs are self-contained. Blender is only needed to change them or render separate studio previews.
+
+| Operator | Design | Source | Model |
+| --- | --- | --- | --- |
+| Optimus Ant | A fleet dispatcher in a powered service suit. Her raised shield exposes her face while she holds the connector with both hands. | [Suit](../../tools/operators/ant.py) · [Pilot](../../tools/operators/pilot.py) · [CCS1 plug](../../tools/operators/ccs.py) · [Original portrait](../../../assets/characters/Main/Ant.png) | [ant.glb](ant.glb) |
+| Mallard McCharge | A drake in a tailored suit, with leather gloves, a takeaway cup, briefcase and welted lace-up shoes. | [Sculpt](../../tools/operators/mallard.py) · [Original portrait](../../../assets/characters/Main/Mallard.png) | [mallard.glb](mallard.glb) |
+| Doc Volt Raccoon | A raccoon in a work coat, with a field meter, a thumb tucked in his pocket and treaded boots. | [Sculpt](../../tools/operators/doc.py) · [Original portrait](../../../assets/characters/Main/Raccoon.png) | [doc.glb](doc.glb) |
+
+Ant’s head, hair and face textures adapt the [Business Woman](https://grab3d.com/models/characters/business-woman/) model by Grab3D, published under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). The builder reads the [full-detail head and neck](../../../artwork/v2/ant-pilot.glb) from disk. This preserves the original geometry around the eyes and lips before the [crowd model](../people/README.md) is simplified. The Blender script reshapes the face and hair, adds the eyes and eyelids, and fits the headset and collar. The suit, props, clothing and animal figures are generated in Blender from the sources above.
+
+## Inspect in the game
+
+Start with `cargo v2`. In the picker, use **Rotate models** to see the full figures. Scroll over the area you want to inspect. The model holds its angle until you zoom back out. Drag sideways to turn it or vertically to adjust the framing while zoomed. Right-click over the figure to reset the zoom. **Show portraits** returns all three to their opening views. The pause menu has the same drag and zoom controls on the selected operator.
+
+During play, select your operator on the sidewalk or press **O** with the selection tool active. Press **F8** for a solo portrait. Use **C** to cycle through the face, hands, equipment, shoes and full figure. The third press frames Ant’s connector face. Scroll to zoom and drag with the middle mouse button to turn around the selected detail. Press **Esc** to leave the photo.
+
+For a group photo, press **G** during the visit. The guests only appear during the photo and do not grant additional perks. Press **Esc** to leave the photo, then **O** or **Esc** to return to your previous camera.
+
+## Check the bundled models
+
+From the repository root, run these checks with Node.js 24 and a GPU-capable desktop.
+
+```sh
+node v2/tools/operators/check.mjs
+v2/tools/verify-live.sh operators menus host
+```
+
+The [offline file check](../../tools/operators/check.mjs) reads the GLB buffers, triangle indices, normals, tangents, texture references, vertex shading, joint hierarchy, eyelid shapes and sole contacts. The native checks drive the picker with mouse events, capture the actual Bevy render targets in `v2/captures/details/`, zoom into the pause card and check the portraits and group shots at all four entrances. The in-world images are named `host-*.png`, `host-photo-*.png` and `group-photo-*.png` in `v2/captures/`.
+
+## Edit and export
+
+The checked-in models were built using Python 3.13, Blender’s `bpy` 5.3.1 and NumPy. Start each model in a fresh process from the repository root.
+
+```sh
+python3.13 -m venv "$HOME/.venvs/kw-operators"
+. "$HOME/.venvs/kw-operators/bin/activate"
+python -m pip install bpy==5.3.1 numpy==2.5.5
+python v2/tools/operators/studio.py ant --draft --preview --close --yaw 16 --pitch 6
+```
+
+Ant’s source geometry is included for offline builds. To restore it from the original Grab3D download, run `python v2/tools/operators/extract_head.py /path/to/cache/business-woman.glb`. The [extractor](../../tools/operators/extract_head.py) checks the SHA-256 hash and keeps the embedded JPEGs and UV coordinates intact.
+
+Use `ant`, `mallard` or `doc`. **The default export replaces the named game GLB** after baking. Use `--out /tmp/variant.glb` to keep an experiment separate. The faster `--draft` skips the contact bake and procedural maps, and defaults to `/tmp/<name>.glb`. The release checks expect the full bake.
+
+Add `--preview` to render a 900 × 900 Cycles image after export. The default image is `/tmp/kw-<name>.png`. Add `--preview-out` to choose another path or `--close` for a portrait. Yaw and pitch are in degrees, with yaw zero facing the character head-on.
+
+```sh
+for model in ant mallard doc
+do
+  python v2/tools/operators/studio.py "$model" || exit 1
+done
+node v2/tools/operators/check.mjs
+```
+
+## Assembly and motion
+
+- Each module builds in metres, facing Blender −Y with +Z up. Soles start at Z = 0. The exporter converts to glTF +Y up and +Z forward.
+- [Studio helpers](../../tools/operators/studio.py) evaluate modifiers and join geometry by joint, keeping one primitive per material on each joint. [Surface tools](../../tools/operators/surfaces.py) generate tileable colour, normal and metallic-roughness maps. Cycles bakes close contact shading into vertex colours within 6.8 cm. The game lights and shadows the whole figure, and [filters the maps](../../live/operators/finishes.rs) as the camera pulls back.
+- Each `part(name, pivot)` uses an absolute pivot. The root `Base` holds both legs and the footwear. `Chest` pivots at the waist, with `Head`, `ArmL` and `ArmR` as children. Left means the operator’s left, on the viewer’s right.
+- Ant's `Lids` mesh sits under `Head`. It contains two glTF morph targets, `HalfBlink` and `Blink`. The intermediate shape follows the bulge of the cornea. The lashes turn down with the lids. Both weights default to zero and the game times each blink.
+- Her demonstration plug shares the contact layout of the live CCS1 lead. It has three upper sockets, two empty recesses, a pair of segmented DC contacts and a keyed seal. The offline check casts rays through all seven openings in the exported model, checks for springs only at the five active positions and verifies the raised DC+ mark on the left of the cable face. Wear belongs to the installed charging leads. Inspect those with **I** while following a customer or with a charger selected.
+- Mallard’s `WristL` and `WristR` counter-rotate to keep the case and drink upright. Doc’s `WristR` moves the meter, and his `Tail` pivots from `Base`. Ant’s hands rotate with the connector about one common axis. The fingers are sculpted around each grip. Gestures use rigid joint transforms in [operators.rs](../../live/operators.rs).
+- If you reposition a foot, update the sole centres and shadow in [host.rs](../../live/host.rs), the geometry checks and the affected model export together.

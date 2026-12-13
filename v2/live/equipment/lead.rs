@@ -1,0 +1,376 @@
+//! Charging leads are keyed by cabinet, independent of changing UI state
+//! or screen graphics. The two hands and the nose follow the same rigid pose.
+use super::charger;
+use bevy::prelude::*;
+use std::collections::HashMap;
+
+type Wear = ([u8; 7], u8);
+
+#[derive(Clone, Copy)]
+pub(crate) struct Station {
+    pub entity: Entity,
+    pub model: usize,
+    pub base: Transform,
+    pub active: Option<Deployment>,
+    pub wear: [Wear; 2],
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct Deployment {
+    pub side: f32,
+    pub plug: Transform,
+    /// World pose and (minimum Z, maximum Z, width) in metres.
+    pub vehicle: Option<(Transform, (f32, f32, f32))>,
+    pub actor: Option<Vec3>,
+    /// World hip, knee, ankle and toe on each side.
+    pub legs: Option<[[Vec3; 4]; 2]>,
+    pub latch: f32,
+    pub engaged: bool,
+}
+
+mod dynamics;
+use bevy::camera::visibility::NoFrustumCulling;
+use dynamics::Cable;
+
+struct Stock {
+    body: [Mesh3d; 3],
+    lamp: Mesh3d,
+    trigger: Mesh3d,
+    lights: [MeshMaterial3d<StandardMaterial>; 3],
+    finishes: [MeshMaterial3d<StandardMaterial>; 3],
+    parked: [Mesh3d; 2],
+}
+
+impl Stock {
+    fn build(
+        model: usize,
+        meshes: &mut Assets<Mesh>,
+        materials: &mut Assets<StandardMaterial>,
+    ) -> Self {
+        let parked = |side| charger::wire(model, side, &charger::retracted(model, side));
+        let right = Mesh3d(meshes.add(parked(1.)));
+        let left = if charger::dual(model) {
+            Mesh3d(meshes.add(parked(-1.)))
+        } else {
+            right.clone()
+        };
+        Self {
+            body: charger::plug(model).map(|mesh| Mesh3d(meshes.add(mesh))),
+            lamp: Mesh3d(meshes.add(charger::lamp(model))),
+            trigger: Mesh3d(meshes.add(charger::rocker(model))),
+            lights: charger::lamps().map(|m| MeshMaterial3d(materials.add(m))),
+            finishes: charger::finishes().map(|finish| MeshMaterial3d(materials.add(finish))),
+            parked: [right, left],
+        }
+    }
+}
+
+struct Moving {
+    mesh: Handle<Mesh>,
+    cable: Cable,
+    last: Deployment,
+    settled: f32,
+}
+
+struct Reel {
+    plug: [Entity; 3],
+    wear: Wear,
+    lamp: Entity,
+    trigger: Entity,
+    signal: usize,
+    returned: f32,
+    pressed: f32,
+    mount: GlobalTransform,
+    wire: Entity,
+    stored: Mesh3d,
+    side: f32,
+    moving: Option<Box<Moving>>,
+}
+
+struct Rig {
+    root: Entity,
+    base: Transform,
+    model: usize,
+    reels: Vec<Reel>,
+    visited: bool,
+}
+
+impl Rig {
+    fn new(commands: &mut Commands, station: Station, stock: &Stock) -> Self {
+        let model = station.model;
+        let mount = GlobalTransform::from(station.base);
+        let mut reels = Vec::with_capacity(2);
+        let root = commands
+            .spawn((
+                station.base,
+                mount,
+                Visibility::Inherited,
+                Name::new("Lead rack"),
+            ))
+            .with_children(|rack| {
+                for (index, side) in [1., -1.].into_iter().enumerate() {
+                    if side < 0. && !charger::dual(model) {
+                        continue;
+                    }
+                    let seat = charger::holster(model, side);
+                    let plug = std::array::from_fn(|i| {
+                        rack.spawn((
+                            seat,
+                            mount.mul_transform(seat),
+                            stock.body[i].clone(),
+                            stock.finishes[i].clone(),
+                            Pickable::IGNORE,
+                            Name::new("Connector"),
+                        ))
+                        .id()
+                    });
+                    let stored = stock.parked[index].clone();
+                    let lamp = rack
+                        .spawn((
+                            seat,
+                            mount.mul_transform(seat),
+                            stock.lamp.clone(),
+                            stock.lights[0].clone(),
+                            Pickable::IGNORE,
+                            Name::new("Connector status"),
+                        ))
+                        .id();
+                    let latch = seat.mul_transform(charger::latch(model, 0.));
+                    let trigger = rack
+                        .spawn((
+                            latch,
+                            mount.mul_transform(latch),
+                            stock.trigger.clone(),
+                            stock.finishes[1].clone(),
+                            Pickable::IGNORE,
+                            Name::new("Thumb latch"),
+                        ))
+                        .id();
+                    let wire = rack
+                        .spawn((
+                            stored.clone(),
+                            stock.finishes[0].clone(),
+                            mount,
+                            Pickable::IGNORE,
+                            Name::new("Lead and retractor"),
+                        ))
+                        .id();
+                    reels.push(Reel {
+                        plug,
+                        wear: default(),
+                        lamp,
+                        trigger,
+                        pressed: 0.,
+                        returned: 0.,
+                        signal: 0,
+                        mount,
+                        wire,
+                        stored,
+                        side,
+                        moving: None,
+                    });
+                }
+            })
+            .id();
+        Self {
+            root,
+            base: station.base,
+            model,
+            reels,
+            visited: true,
+        }
+    }
+}
+
+impl Reel {
+    fn place(&self, commands: &mut Commands, pose: Transform) {
+        // Handling samples after transform propagation. Write both transforms
+        // so that the hand, boot and moving wire all use this frame's pose.
+        let world = self.mount.mul_transform(pose);
+        for part in self.plug.into_iter().chain([self.lamp]) {
+            commands.entity(part).insert((pose, world));
+        }
+    }
+
+    fn sync(
+        &mut self,
+        commands: &mut Commands,
+        meshes: &mut Assets<Mesh>,
+        model: usize,
+        stock: &Stock,
+        active: Option<Deployment>,
+        dt: f32,
+    ) {
+        let rest = charger::holster(model, self.side);
+        // Return to the shared parked mesh at the latch, even while the
+        // visit remains active as the driver walks back to the vehicle.
+        let active = active.filter(|d| d.side == self.side);
+        let target = active.filter(|d| {
+            rest.translation.distance_squared(d.plug.translation) > 1e-9
+                || rest.rotation.dot(d.plug.rotation).abs() < 0.999999
+        });
+        let pose = target.map_or(rest, |d| d.plug);
+        let changed = self.moving.as_ref().map(|m| m.last.plug) != target.map(|d| d.plug);
+        if changed {
+            self.place(commands, pose);
+        }
+        let pressed = active.map_or(0., |d| d.latch);
+        if changed || self.pressed != pressed {
+            let latch = pose.mul_transform(charger::latch(model, pressed));
+            commands
+                .entity(self.trigger)
+                .insert((latch, self.mount.mul_transform(latch)));
+            self.pressed = pressed;
+        }
+        // Confirm a successful return on the connector itself. All lights
+        // reuse three immutable materials shared by the entire product line.
+        self.returned = if changed && target.is_none() && active.is_some() {
+            0.57
+        } else {
+            (self.returned - dt).max(0.)
+        };
+        let signal = if pressed > 0.1 {
+            1
+        } else if self.returned > 0. || active.is_some_and(|d| d.engaged) {
+            2
+        } else {
+            0
+        };
+        if self.signal != signal {
+            commands
+                .entity(self.lamp)
+                .insert(stock.lights[signal].clone());
+            self.signal = signal;
+        }
+        let Some(target) = target else {
+            if self.moving.take().is_some() {
+                commands
+                    .entity(self.wire)
+                    .insert(self.stored.clone())
+                    .remove::<NoFrustumCulling>();
+            }
+            return;
+        };
+        if let Some(moving) = self.moving.as_mut() {
+            if moving.last == target {
+                if dt <= 0. || moving.settled >= 1.65 {
+                    return;
+                }
+                moving.settled += dt;
+            } else {
+                moving.settled = 0.;
+                moving.last = target;
+            }
+            moving.cable.advance(target, dt);
+            if let Some(mesh) = meshes.get_mut(&moving.mesh) {
+                *mesh = charger::wire(model, self.side, &moving.cable.points);
+            }
+        } else {
+            let cable = Cable::new(model, target);
+            let mesh = meshes.add(charger::wire(model, self.side, &cable.points));
+            // The stretched cord can leave its parked AABB. Only deployed
+            // leads bypass that small static box; they settle to one mesh.
+            commands
+                .entity(self.wire)
+                .insert((Mesh3d(mesh.clone()), NoFrustumCulling));
+            self.moving = Some(Box::new(Moving {
+                mesh,
+                cable,
+                last: target,
+                settled: 0.,
+            }));
+        }
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Leads {
+    stock: HashMap<usize, Stock>,
+    // Keep one mesh set per currently visible wear pattern. A condition
+    // change swaps the three existing drawables without touching physics.
+    worn: HashMap<(usize, Wear), ([Mesh3d; 3], bool)>,
+    rigs: HashMap<Entity, Rig>,
+}
+
+impl Leads {
+    pub(crate) fn sync(
+        &mut self,
+        commands: &mut Commands,
+        meshes: &mut Assets<Mesh>,
+        materials: &mut Assets<StandardMaterial>,
+        dt: f32,
+        stations: impl IntoIterator<Item = Station>,
+    ) {
+        for station in stations {
+            let model = station.model;
+            let stock = self
+                .stock
+                .entry(model)
+                .or_insert_with(|| Stock::build(model, meshes, materials));
+            let rig = self
+                .rigs
+                .entry(station.entity)
+                .or_insert_with(|| Rig::new(commands, station, stock));
+            if rig.model != model || rig.base != station.base {
+                commands.entity(rig.root).try_despawn();
+                *rig = Rig::new(commands, station, stock);
+            }
+            rig.visited = true;
+            let active = station.active.map(|d| {
+                let inv = station.base.rotation.inverse();
+                let point = |p: Vec3| inv * (p - station.base.translation);
+                let local = |pose: Transform| {
+                    Transform::from_translation(point(pose.translation))
+                        .with_rotation(inv * pose.rotation)
+                };
+                // A waiting visitor stands beyond the inlet. Their idle
+                // animation shouldn't continually rebuild a settled lead.
+                let actor = d.actor.filter(|p| {
+                    !d.engaged || p.xz().distance_squared(d.plug.translation.xz()) < 0.84 * 0.84
+                });
+                Deployment {
+                    side: if charger::dual(model) && d.side < 0. {
+                        -1.
+                    } else {
+                        1.
+                    },
+                    plug: local(d.plug),
+                    vehicle: d.vehicle.map(|(pose, bounds)| (local(pose), bounds)),
+                    actor: actor.map(point),
+                    legs: actor.and(d.legs).map(|legs| legs.map(|leg| leg.map(point))),
+                    latch: d.latch,
+                    engaged: d.engaged,
+                }
+            });
+            for (index, reel) in rig.reels.iter_mut().enumerate() {
+                let wear = station.wear[index];
+                let body = if wear == Wear::default() {
+                    &stock.body
+                } else {
+                    let (parts, used) = self.worn.entry((model, wear)).or_insert_with(|| {
+                        let body = charger::live_plug(model, wear.0, wear.1);
+                        (body.map(|mesh| Mesh3d(meshes.add(mesh))), true)
+                    });
+                    *used = true;
+                    &*parts
+                };
+                if reel.wear != wear {
+                    for (part, mesh) in reel.plug.into_iter().zip(body) {
+                        commands.entity(part).insert(mesh.clone());
+                    }
+                    reel.wear = wear;
+                }
+                reel.sync(commands, meshes, model, stock, active, dt);
+            }
+        }
+        self.worn.retain(|_, (_, used)| std::mem::take(used));
+        self.rigs.retain(|_, rig| {
+            if std::mem::take(&mut rig.visited) {
+                true
+            } else {
+                commands.entity(rig.root).try_despawn();
+                false
+            }
+        });
+    }
+}

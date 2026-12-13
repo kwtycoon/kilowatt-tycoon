@@ -230,6 +230,61 @@ fn inject_fault(charger: &mut Charger, fault_type: FaultType, game_time: f32) {
     charger.session_start_game_time = None;
 }
 
+/// Mechanical release happens after the energy ledger has closed. A head
+/// at its wear limit uses the existing cable fault and service workflow.
+pub fn release_connector(charger: &mut Charger, game_time: f32) {
+    let Some(i) = charger.connectors.engaged.take() else {
+        return;
+    };
+    charger.connectors.jammed = false;
+    if charger.connectors.heads[i].wear() >= 1.
+        && charger.current_fault.is_none()
+        && !charger.is_charging
+    {
+        inject_fault(charger, FaultType::CableDamage, game_time);
+    }
+}
+
+/// Quote and payment use identical conditions. A service request or customer
+/// still handling a lead blocks preventive work on that dispenser.
+pub fn connector_quote(
+    charger: &Charger,
+    head: usize,
+    busy: bool,
+    game: &GameState,
+) -> Result<i32, &'static str> {
+    if head >= charger.lead_count() {
+        return Err("Lead unavailable");
+    }
+    if charger.current_fault.is_some() {
+        return Err("Repair the charger first");
+    }
+    if busy || charger.is_charging || charger.connectors.engaged.is_some() {
+        return Err("In use");
+    }
+    if charger.connectors.heads[head].cycles == 0 {
+        return Err("New connector");
+    }
+    let cost = charger.connector_price();
+    if !game.can_afford_build(cost) {
+        return Err("Insufficient cash");
+    }
+    Ok(cost)
+}
+
+pub fn replace_connector(
+    charger: &mut Charger,
+    head: usize,
+    busy: bool,
+    game: &mut GameState,
+) -> Result<i32, &'static str> {
+    let cost = connector_quote(charger, head, busy, game)?;
+    game.add_repair_parts(cost as f32);
+    charger.total_repair_opex += cost as f32;
+    charger.connectors.heads[head] = default();
+    Ok(cost)
+}
+
 /// Check for scripted fault triggers
 pub fn scripted_fault_system(
     mut chargers: Query<(Entity, &mut Charger, &crate::components::BelongsToSite)>,
@@ -321,6 +376,7 @@ pub fn check_connector_jam(
     if effective_chance > 0.0 {
         let mut rng = rand::rng();
         if rng.random::<f32>() < effective_chance {
+            charger.connectors.jammed = charger.connectors.engaged.is_some();
             inject_fault(charger, FaultType::CableDamage, game_time);
             return true;
         }

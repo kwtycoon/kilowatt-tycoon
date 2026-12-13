@@ -14,6 +14,9 @@ pub fn tick_demand_boosts(
     game_clock: Res<GameClock>,
     mut multi_site: ResMut<MultiSiteManager>,
 ) {
+    if game_clock.day_ending {
+        return;
+    }
     let delta_game_secs = time.delta_secs() * game_clock.speed.multiplier();
     if delta_game_secs <= 0.0 {
         return;
@@ -48,10 +51,11 @@ pub fn time_system(time: Res<Time>, mut game_clock: ResMut<GameClock>, game_stat
     }
 }
 
-/// Maximum real-time seconds the 11:59 PM wind-down can last before we give up
-/// waiting on departures/fire cleanup and force-transition to the DayEnd report.
-/// This keeps the game moving even if a driver or emergency sequence gets stuck.
-const MAX_WIND_DOWN_SECS: f32 = 5.0;
+/// At 1x a bus can still be leaving the far side of the depot after
+/// five seconds. Give moving traffic time to clear without ever extending
+/// the billing day. A blocked road keeps the original five-second timeout.
+const STALLED_SECS: f32 = 5.;
+const MAX_WIND_DOWN_SECS: f32 = 30.;
 
 /// Manages the end-of-day wind-down phase.
 ///
@@ -59,7 +63,7 @@ const MAX_WIND_DOWN_SECS: f32 = 5.0;
 /// 1. Ends all active charging sessions immediately, crediting partial revenue.
 /// 2. Kicks non-charging drivers (queued, waiting, frustrated, arrived) so they depart.
 /// 3. Monitors remaining drivers — once all have exited (or none remain), transitions to `DayEnd`.
-/// 4. Force-transitions after [`MAX_WIND_DOWN_SECS`] real seconds if anything is still stuck.
+/// 4. Retains a hard time limit even if a broken route keeps moving.
 pub fn day_ending_system(
     mut commands: Commands,
     game_clock: Res<GameClock>,
@@ -68,23 +72,40 @@ pub fn day_ending_system(
         &mut Driver,
         &VehicleMovement,
         &crate::components::BelongsToSite,
+        Option<&crate::resources::FleetVehicle>,
     )>,
     mut chargers: Query<&mut crate::components::charger::Charger>,
     mut multi_site: ResMut<MultiSiteManager>,
     mut game_state: ResMut<GameState>,
     mut transformers: Query<&mut Transformer>,
     firetrucks: Query<Entity, With<EmergencyFiretruck>>,
+    moving: Query<(), (With<Driver>, Changed<Transform>)>,
+    mut last_movement: Local<f32>,
+    mut travel: Local<f32>,
+    mut previous_elapsed: Local<f32>,
 ) {
     if !game_clock.day_ending {
+        *last_movement = 0.;
+        *travel = 0.;
+        *previous_elapsed = 0.;
         return;
     }
 
     let wind_down_elapsed = game_clock.total_real_time - game_clock.day_ending_since;
-    let force_end = wind_down_elapsed >= MAX_WIND_DOWN_SECS;
+    if !moving.is_empty() {
+        *last_movement = wind_down_elapsed;
+    }
+    // Budget the same distance at 1x or 2x, even if the player changes
+    // speed while the last customers leave. Pausing consumes no budget.
+    *travel +=
+        (wind_down_elapsed - *previous_elapsed).max(0.) * game_clock.speed.drama_multiplier();
+    *previous_elapsed = wind_down_elapsed;
+    let force_end =
+        *travel >= MAX_WIND_DOWN_SECS || wind_down_elapsed - *last_movement >= STALLED_SECS;
 
     let mut any_remaining = false;
 
-    for (mut driver, movement, belongs) in &mut drivers {
+    for (mut driver, movement, belongs, fleet) in &mut drivers {
         match driver.state {
             // End active charging sessions — credit partial revenue and depart
             DriverState::Charging => {
@@ -107,7 +128,11 @@ pub fn day_ending_system(
                         .map(|s| s.site_upgrades.oem_tier.reliability_recovery_multiplier())
                         .unwrap_or(1.0);
 
-                    let revenue = driver.charge_received_kwh * price_per_kwh;
+                    let revenue = crate::resources::fleet::session_revenue(
+                        fleet,
+                        driver.charge_received_kwh,
+                        price_per_kwh,
+                    );
 
                     // Credit partial revenue
                     if revenue > 0.0 {

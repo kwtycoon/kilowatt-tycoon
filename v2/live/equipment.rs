@@ -1,0 +1,511 @@
+//! The cabinet lives on the linked pad. Never infer charging from proximity:
+//! the actual driver session determines which lead should be connected.
+use super::{Scene, Status, charger, handling};
+use charger::instruments::{Instrument, Readout, Stock};
+mod lead;
+mod selection;
+use bevy::{light::NotShadowCaster, prelude::*};
+use kilowatt_tycoon::{
+    components::{
+        BelongsToSite, Charger, ChargerType, ConnectorOperation, Driver, DriverState, PlugPhase,
+    },
+    resources::{MultiSiteManager, SelectedChargerEntity, SiteGrid, SiteState},
+    systems::AdScreenOverlay,
+};
+pub(super) use selection::{BayPicker, Footprint as BayFootprint};
+use std::collections::HashMap;
+
+pub(super) fn catalog(
+    tool: kilowatt_tycoon::resources::BuildTool,
+) -> Option<(usize, &'static str)> {
+    use kilowatt_tycoon::resources::BuildTool::*;
+    Some(match tool {
+        ChargerL2 => (1, "Cars and two-wheelers"),
+        ChargerDCFC50 => (2, "Entry-level fast charging"),
+        ChargerDCFC100 => (5, "Includes an ad display"),
+        ChargerDCFC150 => (3, "Fast charging for busy sites"),
+        ChargerDCFC350 => (4, "High-power fleet charging"),
+        _ => return None,
+    })
+}
+
+pub(super) fn model_for(charger: &Charger) -> usize {
+    // The same power rating can occur on either connector family. Use
+    // the station's electrical type and physical lead count before sizing
+    // the enclosure, including when loading the original 22 kW AC units.
+    match charger.charger_type {
+        ChargerType::AcLevel2 => 1,
+        ChargerType::DcFast if charger.lead_count() == 1 => 5,
+        ChargerType::DcFast if charger.rated_power_kw <= 50. => 2,
+        ChargerType::DcFast if charger.rated_power_kw <= 150. => 3,
+        ChargerType::DcFast => 4,
+    }
+}
+
+#[derive(PartialEq, Clone, Copy)]
+struct Cabinet {
+    model: usize,
+    rating: f32,
+    number: usize,
+    position: Vec3,
+    rotation: Quat,
+}
+#[derive(Default)]
+pub(super) struct Cabinets {
+    units: HashMap<Entity, (Entity, Cabinet, Instrument)>,
+    stock: Stock,
+    highlight: selection::Highlight,
+    visits: HashMap<Entity, Visit>,
+}
+
+#[derive(Clone, Copy)]
+struct Visit {
+    phase: Option<PlugPhase>,
+    state: DriverState,
+    delivered: f32,
+    request: f32,
+}
+
+/// A physical connection owns the screen even if a new arrival has
+/// already reserved the dispenser or the driver has been rerouted.
+fn index_visit(table: &mut HashMap<Entity, Visit>, d: &Driver, op: Option<&ConnectorOperation>) {
+    let mut insert = |id, phase| {
+        let visit = Visit {
+            phase,
+            state: d.state,
+            delivered: d.charge_received_kwh,
+            request: d.charge_needed_kwh,
+        };
+        let priority = |v: &Visit| {
+            (
+                v.phase.is_some(),
+                v.state == DriverState::Charging,
+                v.state == DriverState::Arriving,
+            )
+        };
+        table
+            .entry(id)
+            .and_modify(|old| {
+                if priority(&visit) > priority(old) {
+                    *old = visit;
+                }
+            })
+            .or_insert(visit);
+    };
+    if let Some(op) = op {
+        insert(op.charger, Some(op.phase));
+    }
+    if let Some(id) = d.assigned_charger
+        && op.is_none_or(|op| op.charger != id)
+    {
+        insert(id, None);
+    }
+}
+
+fn readout(c: &Charger, visit: Option<&Visit>) -> Readout {
+    let phase = visit.and_then(|v| v.phase);
+    let status = if c.current_fault.is_some() {
+        Status::Fault
+    } else if c.is_disabled {
+        Status::Disabled
+    } else if phase == Some(PlugPhase::Returning) {
+        Status::Returning
+    } else if c.is_charging && c.current_power_kw > 0. {
+        Status::Charging
+    } else if c.is_charging || phase == Some(PlugPhase::Seated) {
+        Status::Held
+    } else if phase == Some(PlugPhase::Fitting) {
+        Status::Connecting
+    } else if visit.is_some_and(|v| v.state == DriverState::Arriving) {
+        Status::Reserved
+    } else {
+        Status::Available
+    };
+    let (power, energy, total) = if status == Status::Charging {
+        let (delivered, target) = visit.map_or((0., 0.), |v| (v.delivered, v.request));
+        (c.current_power_kw, delivered, target)
+    } else {
+        (0., 0., 0.)
+    };
+    Readout {
+        status,
+        deci_kw: (power * 10.).round() as u16,
+        deci_kwh: (energy * 10.).round() as u16,
+        progress: if total > 0. {
+            (energy / total * 100.).clamp(0., 100.).round() as u8
+        } else {
+            0
+        },
+    }
+}
+
+#[derive(Component)]
+pub(super) struct Monitor(Entity);
+
+/// Place the lens inside the clear area between the slab and the tyre
+/// stop. The compact AC head has a lower, narrower console.
+pub(super) fn meter_view(
+    base: Transform,
+    model: usize,
+    side: f32,
+    t: f32,
+    fit: f32,
+) -> super::Orbit {
+    let ac = model == 1;
+    let view = base.rotation * vec3(side * (0.43 - t * 0.16), 0., 1.);
+    super::Orbit {
+        focus: base.transform_point(vec3(
+            0.,
+            if ac { 1.089 } else { 1.30 },
+            charger::size(model).depth * 0.5 + 0.034,
+        )),
+        distance: (1.32 - t * 0.28) * if ac { 0.79 } else { 1. },
+        pitch: 0.056,
+        yaw: view.x.atan2(view.z),
+        fit,
+    }
+}
+
+/// The cabinet, retractor and cable holsters share this foundation and yaw.
+pub(super) fn mounting(scene: &Scene, site: &SiteState, (x, y): (i32, i32)) -> Transform {
+    let base =
+        scene.map(site.world_offset() + SiteGrid::grid_to_world(x, y)) + Vec3::Y * super::bay::DECK;
+    let flip = site
+        .grid
+        .get_tile(x, y)
+        .and_then(|t| t.linked_parking_bay)
+        .or_else(|| site.grid.charger_bay_for_pad(x, y))
+        .is_some_and(|(_, bay_y)| bay_y > y);
+    Transform::from_translation(base).with_rotation(Quat::from_rotation_y(if flip {
+        std::f32::consts::PI
+    } else {
+        0.
+    }))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn sync(
+    mut commands: Commands,
+    scene: Res<Scene>,
+    sites: Res<MultiSiteManager>,
+    server: Res<AssetServer>,
+    chargers: Query<(Entity, &Charger, &BelongsToSite)>,
+    customers: Query<(&Driver, Option<&ConnectorOperation>)>,
+    frames: Query<(&ChildOf, &Sprite), With<AdScreenOverlay>>,
+    monitors: Query<(&Monitor, &MeshMaterial3d<StandardMaterial>)>,
+    selected: Res<SelectedChargerEntity>,
+    mode: Res<super::ViewMode>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut cache: Local<Cabinets>,
+) {
+    let Cabinets {
+        units,
+        stock,
+        highlight,
+        visits,
+    } = &mut *cache;
+    let target = selected
+        .0
+        .filter(|_| scene.active && mode.photo.is_none())
+        .and_then(|id| chargers.get(id).ok())
+        .and_then(|(_, charger, owner)| {
+            let site = sites.active_site().filter(|s| s.id == owner.site_id)?;
+            Some((site, charger.grid_position?))
+        });
+    highlight.update(target, &scene, &mut commands, &mut meshes, &mut materials);
+    units.retain(|key, (entity, _, _)| {
+        if chargers
+            .get(*key)
+            .is_ok_and(|(_, _, owner)| Some(owner.site_id) == scene.site)
+        {
+            true
+        } else {
+            commands.entity(*entity).try_despawn();
+            false
+        }
+    });
+    let Some(site) = sites.active_site() else {
+        return;
+    };
+    // Use the original screen's current frame. Animation, purchase checks
+    // and playback lifetime remain entirely with the simulation.
+    for (monitor, panel) in &monitors {
+        let next = frames
+            .iter()
+            .find(|(owner, _)| owner.parent() == monitor.0)
+            .map(|(_, sprite)| &sprite.image);
+        if materials
+            .get(&panel.0)
+            .is_some_and(|m| m.base_color_texture.as_ref() != next)
+            && let Some(material) = materials.get_mut(&panel.0)
+        {
+            material.base_color = if next.is_some() {
+                Color::WHITE
+            } else {
+                Color::NONE
+            };
+            material.base_color_texture = next.cloned();
+        }
+    }
+    visits.clear();
+    for (driver, op) in &customers {
+        index_visit(visits, driver, op);
+    }
+    for (entity, c, owner) in &chargers {
+        if owner.site_id != site.id {
+            continue;
+        }
+        let Some((x, y)) = c.grid_position else {
+            continue;
+        };
+        let model = model_for(c);
+        let state = readout(c, visits.get(&entity));
+        let Transform {
+            translation: position,
+            rotation,
+            ..
+        } = mounting(&scene, site, (x, y));
+        let number =
+            c.id.strip_prefix("chg_")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(1)
+                .max(1);
+        let cabinet = Cabinet {
+            model,
+            rating: c.rated_power_kw,
+            position,
+            rotation,
+            number,
+        };
+        if let Some((old, prior, instrument)) = units.get_mut(&entity) {
+            if *prior == cabinet {
+                stock.update(
+                    instrument,
+                    state,
+                    &mut meshes,
+                    &mut materials,
+                    &mut commands,
+                );
+                continue;
+            }
+            commands.entity(*old).try_despawn();
+        }
+        let mut meter = None;
+        let root = commands
+            .spawn((
+                Transform::from_translation(position).with_rotation(rotation),
+                Visibility::default(),
+            ))
+            .with_children(|parent| {
+                meter = Some(stock.mount(
+                    parent,
+                    &mut meshes,
+                    &mut materials,
+                    model,
+                    number,
+                    c.rated_power_kw,
+                    state,
+                    server.load("kw://v2/art/charger/atlas.png"),
+                ));
+                let contact = if model == 1 {
+                    vec2(0.86, 0.72)
+                } else {
+                    vec2(1.72, 1.34)
+                };
+                parent.spawn((
+                    Mesh3d(meshes.add(Plane3d::default().mesh().size(contact.x, contact.y))),
+                    MeshMaterial3d(materials.add(StandardMaterial {
+                        base_color_texture: Some(server.load("kw://v2/art/contact.png")),
+                        alpha_mode: AlphaMode::Blend,
+                        unlit: true,
+                        ..default()
+                    })),
+                    Transform::from_xyz(0., 0.004, 0.),
+                    NotShadowCaster,
+                ));
+                if model == 5 {
+                    parent.spawn((
+                        Monitor(entity),
+                        Mesh3d(meshes.add(Rectangle::new(0.417, 0.411))),
+                        MeshMaterial3d(materials.add(StandardMaterial {
+                            base_color: Color::NONE,
+                            alpha_mode: AlphaMode::Blend,
+                            unlit: true,
+                            ..default()
+                        })),
+                        Transform::from_translation(charger::DISPLAY),
+                        NotShadowCaster,
+                    ));
+                }
+            })
+            .id();
+        units.insert(entity, (root, cabinet, meter.expect("mounted instrument")));
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn leads(
+    mut commands: Commands,
+    chargers: Query<(Entity, &Charger, &BelongsToSite)>,
+    sites: Res<MultiSiteManager>,
+    scene: Res<Scene>,
+    work: Res<handling::Handling>,
+    people: Res<super::people::Actors>,
+    mut cache: Local<lead::Leads>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    let stations = chargers.iter().filter_map(|(entity, c, owner)| {
+        let site = sites.active_site()?;
+        if site.id != owner.site_id || !scene.active {
+            return None;
+        }
+        let base = mounting(&scene, site, c.grid_position?);
+        let active = work
+            .deployment(entity)
+            .map(|(id, motion)| lead::Deployment {
+                legs: people.legs.get(&id).copied(),
+                engaged: motion.stationed(),
+                latch: motion.latch,
+                side: motion.side,
+                plug: motion.plug,
+                vehicle: Some((motion.body, motion.bounds)),
+                actor: motion.board.is_none().then_some(motion.root.translation),
+            });
+        Some(lead::Station {
+            wear: c.connectors.heads.map(|head| head.finishes()),
+            entity,
+            model: model_for(c),
+            base,
+            active,
+        })
+    });
+    cache.sync(
+        &mut commands,
+        &mut meshes,
+        &mut materials,
+        work.delta,
+        stations,
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ChargerType::{AcLevel2, DcFast};
+
+    #[test]
+    fn the_connected_driver_owns_the_meter_in_either_query_order() {
+        let id = Entity::from_raw_u32(1).unwrap();
+        let next = Entity::from_raw_u32(2).unwrap();
+        let inbound = Driver {
+            state: DriverState::Arriving,
+            assigned_charger: Some(id),
+            ..default()
+        };
+        let connected = Driver {
+            state: DriverState::Charging,
+            assigned_charger: Some(next),
+            charge_received_kwh: 8.33,
+            charge_needed_kwh: 35.,
+            ..default()
+        };
+        let op = ConnectorOperation {
+            charger: id,
+            phase: PlugPhase::Seated,
+        };
+        let c = Charger {
+            is_charging: true,
+            current_power_kw: 138.04,
+            ..default()
+        };
+        for reverse in [true, false] {
+            let mut entries = [(&inbound, None), (&connected, Some(&op))];
+            if reverse {
+                entries.reverse()
+            }
+            let mut table = HashMap::new();
+            for (d, op) in entries {
+                index_visit(&mut table, d, op);
+            }
+            assert_eq!(
+                readout(&c, table.get(&id)),
+                Readout {
+                    status: Status::Charging,
+                    deci_kw: 1380,
+                    deci_kwh: 83,
+                    progress: 24,
+                }
+            );
+            assert_eq!(table[&next].phase, None);
+        }
+    }
+
+    #[test]
+    fn held_damaged_and_returned_leads_show_no_stale_power() {
+        let mut c = Charger::default();
+        let mut visit = Visit {
+            state: DriverState::Arriving,
+            phase: None,
+            request: 40.,
+            delivered: 43.,
+        };
+        assert_eq!(readout(&c, None).status, Status::Available);
+        assert_eq!(readout(&c, Some(&visit)).status, Status::Reserved);
+        visit.phase = Some(PlugPhase::Fitting);
+        assert_eq!(readout(&c, Some(&visit)).status, Status::Connecting);
+        visit.phase = Some(PlugPhase::Seated);
+        c.is_charging = true;
+        c.current_power_kw = 0.;
+        assert_eq!(readout(&c, Some(&visit)).status, Status::Held);
+        c.current_power_kw = 143.;
+        assert_eq!(readout(&c, Some(&visit)).progress, 100);
+        visit.phase = Some(PlugPhase::Returning);
+        assert_eq!(readout(&c, Some(&visit)).status, Status::Returning);
+        c.is_disabled = true;
+        assert_eq!(readout(&c, Some(&visit)).status, Status::Disabled);
+        c.current_fault = Some(kilowatt_tycoon::components::FaultType::CableDamage);
+        assert_eq!(
+            readout(&c, Some(&visit)),
+            Readout {
+                status: Status::Fault,
+                deci_kw: 0,
+                deci_kwh: 0,
+                progress: 0,
+            }
+        );
+    }
+
+    #[test]
+    fn hardware_matches_the_simulated_contacts_even_for_equal_ratings() {
+        for (charger_type, rated_power_kw, expected) in [
+            (AcLevel2, 7., 1),
+            (AcLevel2, 11.5, 1),
+            (AcLevel2, 22., 1),
+            (DcFast, 20., 5),
+            (DcFast, 22., 2),
+            (DcFast, 50., 2),
+            (DcFast, 100., 5),
+            (DcFast, 150., 3),
+            (DcFast, 350., 4),
+        ] {
+            let mut unit = Charger {
+                charger_type,
+                rated_power_kw,
+                ..default()
+            };
+            let model = model_for(&unit);
+            assert_eq!(model, expected);
+            assert_eq!(charger::dual(model), unit.lead_count() == 2);
+            for head in 0..unit.lead_count() {
+                unit.mate_connector(head, 10.);
+                let lead = unit.connectors.heads[head];
+                kilowatt_tycoon::systems::release_connector(&mut unit, 10.);
+                for (i, wear) in lead.contacts.into_iter().enumerate() {
+                    assert_eq!(wear > 0., charger::used_pins(model).contains(&i));
+                }
+            }
+        }
+    }
+}

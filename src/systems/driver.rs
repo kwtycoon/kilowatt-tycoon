@@ -37,14 +37,15 @@ use bevy_northstar::prelude::*;
 use crate::components::VehicleFootprint;
 use crate::components::charger::{Charger, ChargerState, ChargerType};
 use crate::components::driver::{
-    ChargingSession, Driver, DriverMood, DriverState, MovementPhase, VehicleMovement, VehicleType,
+    ChargingSession, ConnectorOperation, Driver, DriverMood, DriverState, MovementPhase, PlugPhase,
+    VehicleMovement, VehicleType,
 };
 use crate::events::{
     ChargerFaultEvent, ChargingCompleteEvent, DriverArrivedEvent, DriverLeftEvent,
 };
 use crate::resources::{
-    BuildState, EnvironmentState, GameClock, GameState, ReputationSource, SiteGrid,
-    TechnicianState, TutorialState, TutorialStep, generate_evcc_mac,
+    BuildState, EnvironmentState, GameClock, GameState, ReputationSource, SiteGrid, SiteId,
+    SiteState, TechnicianState, TutorialState, TutorialStep, generate_evcc_mac,
     generate_procedural_driver_for_site,
 };
 use crate::systems::charger::check_connector_jam;
@@ -53,6 +54,39 @@ use crate::systems::sprite::spawn_floating_money;
 /// How long (in game-seconds) a driver tolerates receiving 0 kW before seeking
 /// an alternative charger or leaving the site. Two game-minutes.
 pub const ZERO_POWER_TOLERANCE_GAME_SECONDS: f32 = 120.0;
+
+/// Opt in only when a system will drive each plug operation to completion.
+/// The normal 2D game and headless simulator have instantaneous handoffs.
+#[derive(Resource)]
+pub struct PhysicalConnections;
+
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct Connections<'w, 's> {
+    physical: Option<Res<'w, PhysicalConnections>>,
+    active: Query<'w, 's, &'static ConnectorOperation>,
+}
+
+impl Connections<'_, '_> {
+    fn ready(&self, commands: &mut Commands, driver: Entity, charger: Entity) -> bool {
+        if self.physical.is_none() {
+            return true;
+        }
+        if let Ok(operation) = self.active.get(driver) {
+            return operation.charger == charger && operation.phase == PlugPhase::Seated;
+        }
+        commands.entity(driver).try_insert(ConnectorOperation {
+            charger,
+            phase: PlugPhase::Fitting,
+        });
+        false
+    }
+
+    fn busy(&self, driver: Entity) -> bool {
+        self.active
+            .get(driver)
+            .is_ok_and(|op| op.phase != PlugPhase::Seated)
+    }
+}
 
 /// Check if technician is currently working on this charger
 fn is_technician_active_on_charger(tech_state: &TechnicianState, charger_entity: Entity) -> bool {
@@ -66,6 +100,17 @@ fn is_technician_active_on_charger(tech_state: &TechnicianState, charger_entity:
 /// `reliability`, and `get_derated_power()` are intentionally excluded.
 fn score_charger_ocpi(charger: &Charger) -> f32 {
     charger.rated_power_kw
+}
+
+/// Both ends of a bay-to-pad link are local to the same property. The tile
+/// owns the link, while the index owns the live entity at its destination.
+pub(super) fn charger_at_bay(
+    index: &crate::hooks::ChargerIndex,
+    site: &SiteState,
+    bay: (i32, i32),
+) -> Option<Entity> {
+    let (x, y) = site.grid.get_tile(bay.0, bay.1)?.linked_charger_pad?;
+    index.get_by_position(site.id, x, y)
 }
 
 /// Charger candidate snapshot for [`find_best_alternative_charger`].
@@ -97,7 +142,7 @@ fn find_best_alternative_charger(
     compatible_types: &[ChargerType],
     exclude_entity: Option<Entity>,
     tech_state: &TechnicianState,
-    occupied_bays: &[(i32, i32)],
+    occupied_bays: &[(SiteId, (i32, i32))],
     grid: &SiteGrid,
 ) -> Option<(Entity, (i32, i32))> {
     let mut best: Option<(Entity, (i32, i32), f32)> = None;
@@ -129,7 +174,7 @@ fn find_best_alternative_charger(
             continue;
         };
 
-        if occupied_bays.contains(&bay_pos) {
+        if occupied_bays.contains(&(site_id, bay_pos)) {
             continue;
         }
 
@@ -161,6 +206,36 @@ fn collect_charger_candidates(
         .collect()
 }
 
+/// Northstar rebuilds its blocking map once per pathfinding tick. A fleet
+/// arrival can already be at the entrance before that map is refreshed.
+pub(super) type RoadTraffic<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static AgentPos,
+        &'static VehicleFootprint,
+        &'static crate::components::BelongsToSite,
+        Option<&'static Driver>,
+    ),
+>;
+
+pub(super) fn entry_is_blocked(
+    site: &crate::resources::SiteState,
+    blocking: &BlockingMap,
+    vehicles: &RoadTraffic,
+) -> bool {
+    let (x, y) = site.grid.entry_pos;
+    let entry = UVec3::new(x as u32, y as u32, 0);
+    blocking.0.contains_key(&entry)
+        || vehicles.iter().any(|(pos, footprint, owner, driver)| {
+            let d = pos.0.x.abs_diff(entry.x) + pos.0.y.abs_diff(entry.y);
+            let gap = driver.map_or(f32::from(footprint.length_tiles) + 0.5, |d| {
+                d.vehicle_type.following_gap_tiles()
+            });
+            owner.site_id == site.id && (d as f32) < gap
+        })
+}
+
 /// Spawn drivers according to schedule (only when station is open)
 ///
 /// Uses bevy_northstar for pathfinding - spawns vehicles with AgentPos and Pathfind
@@ -171,15 +246,24 @@ pub fn driver_spawn_system(
     mut multi_site: ResMut<crate::resources::MultiSiteManager>,
     game_clock: Res<GameClock>,
     time: Res<Time>,
-    existing_drivers: Query<(&Driver, &crate::components::BelongsToSite, &AgentPos)>,
+    existing_drivers: Query<
+        (
+            &Driver,
+            &crate::components::BelongsToSite,
+            Has<ConnectorOperation>,
+        ),
+        With<AgentPos>,
+    >,
     chargers: Query<(Entity, &Charger, &crate::components::BelongsToSite), Without<Driver>>,
     mut arrived_events: MessageWriter<DriverArrivedEvent>,
     game_state: Res<GameState>,
     environment: Res<EnvironmentState>,
     blocking_map: Res<BlockingMap>,
+    entrance: RoadTraffic,
     profile: Res<crate::resources::PlayerProfile>,
     transformers: Query<&crate::components::power::Transformer>,
     charger_index: Res<crate::hooks::ChargerIndex>,
+    mut traffic: Option<ResMut<super::ambient_traffic::AmbientTrafficTimer>>,
 ) {
     // Only spawn drivers when station is open
     if !build_state.is_open {
@@ -228,22 +312,7 @@ pub fn driver_spawn_system(
         return;
     }
 
-    // Check if entry is occupied using BlockingMap
-    // This checks both the entry tile and adjacent tiles that vehicles path through
-    let entry_pos = site_state.grid.entry_pos;
-    let entry_uvec = UVec3::new(entry_pos.0 as u32, entry_pos.1 as u32, 0);
-
-    let entry_blocked = blocking_map.0.contains_key(&entry_uvec)
-        || [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|&(dx, dy)| {
-            let nx = entry_pos.0 + dx;
-            let ny = entry_pos.1 + dy;
-            site_state.grid.get_content(nx, ny).is_public_road()
-                && blocking_map
-                    .0
-                    .contains_key(&UVec3::new(nx as u32, ny as u32, 0))
-        });
-
-    if entry_blocked {
+    if entry_is_blocked(site_state, &blocking_map, &entrance) {
         return;
     }
 
@@ -251,12 +320,7 @@ pub fn driver_spawn_system(
     let mut occupied_bays: Vec<(i32, i32)> = existing_drivers
         .iter()
         .filter(|(_, b, _)| b.site_id == *site_id)
-        .filter(|(d, _, _)| {
-            !matches!(
-                d.state,
-                DriverState::Leaving | DriverState::LeftAngry | DriverState::Complete
-            )
-        })
+        .filter(|(d, _, handling)| d.reserves_bay(*handling))
         .filter_map(|(d, _, _)| d.assigned_bay)
         .collect();
 
@@ -316,7 +380,8 @@ pub fn driver_spawn_system(
             // Get site root entity
             let Some(root_entity) = site_state.root_entity else {
                 warn!("Site {:?} has no root entity, cannot spawn driver", site_id);
-                continue;
+                // Leave the schedule untouched and retry once the site root exists.
+                return;
             };
 
             let entry_pos = site_state.grid.entry_pos;
@@ -370,7 +435,7 @@ pub fn driver_spawn_system(
 
                     let driver_id = driver.id.clone();
                     let agent_pos = AgentPos(UVec3::new(entry_pos.0 as u32, entry_pos.1 as u32, 0));
-                    let pathfind = Pathfind::new_2d(wx as u32, wy as u32);
+                    let pathfind = Pathfind::new_2d(wx as u32, wy as u32).mode(PathfindMode::AStar);
 
                     let mut entity = Entity::PLACEHOLDER;
                     commands.entity(root_entity).with_children(|parent| {
@@ -450,7 +515,8 @@ pub fn driver_spawn_system(
 
                 let driver_id = driver.id.clone();
                 let agent_pos = AgentPos(UVec3::new(entry_pos.0 as u32, entry_pos.1 as u32, 0));
-                let pathfind = Pathfind::new_2d(exit_pos.0 as u32, exit_pos.1 as u32);
+                let pathfind = Pathfind::new_2d(exit_pos.0 as u32, exit_pos.1 as u32)
+                    .mode(PathfindMode::AStar);
 
                 commands.entity(root_entity).with_children(|parent| {
                     parent.spawn((
@@ -477,22 +543,29 @@ pub fn driver_spawn_system(
                 break;
             }
 
-            // Pick the bay with the highest OCPI-advertised charger power (Rule 1).
-            // Small random jitter breaks ties when chargers have equal power.
+            // A scheduled visit can request a specific advertised charger.
+            // If it is missing, incompatible or occupied, use normal OCPI
+            // ranking. Never reserve a bay on a different property.
             let selected_bay = {
                 let mut best: Option<(
                     &(i32, i32, crate::resources::site_grid::ChargerPadType),
                     f32,
                 )> = None;
+                let requested = driver_data
+                    .target_charger
+                    .as_deref()
+                    .and_then(|id| charger_index.get_by_id(*site_id, id));
                 for bay in &available_compatible {
-                    let score = site_state
-                        .grid
-                        .get_tile(bay.0, bay.1)
-                        .and_then(|t| t.linked_charger_pad)
-                        .and_then(|(px, py)| charger_index.get_by_position(px, py))
+                    let charger = charger_at_bay(&charger_index, site_state, (bay.0, bay.1))
                         .and_then(|e| chargers.get(e).ok())
-                        .map(|(_, c, _)| score_charger_ocpi(c))
-                        .unwrap_or(0.0)
+                        .filter(|(_, _, owner)| owner.site_id == *site_id);
+                    if let Some((entity, c, _)) = charger
+                        && requested == Some(entity)
+                    {
+                        best = Some((bay, score_charger_ocpi(c)));
+                        break;
+                    }
+                    let score = charger.map_or(0., |(_, c, _)| score_charger_ocpi(c))
                         + rand::random::<f32>() * 0.01;
                     if best.is_none_or(|(_, s)| score > s) {
                         best = Some((bay, score));
@@ -543,7 +616,7 @@ pub fn driver_spawn_system(
 
             // bevy_northstar components for pathfinding
             let agent_pos = AgentPos(UVec3::new(entry_pos.0 as u32, entry_pos.1 as u32, 0));
-            let pathfind = Pathfind::new_2d(bay_x as u32, bay_y as u32);
+            let pathfind = Pathfind::new_2d(bay_x as u32, bay_y as u32).mode(PathfindMode::AStar);
 
             let mut entity = Entity::PLACEHOLDER;
             commands.entity(root_entity).with_children(|parent| {
@@ -554,7 +627,7 @@ pub fn driver_spawn_system(
                         footprint,
                         agent_pos,
                         pathfind,
-                        Blocking, // Enable collision avoidance from spawn
+                        Blocking,
                         Transform::from_translation(pos),
                         GlobalTransform::default(),
                         Visibility::default(),
@@ -597,6 +670,14 @@ pub fn driver_spawn_system(
         // If we already spawned a scheduled driver this frame, don't also spawn
         // a procedural driver onto the same entry tile.
         if !spawned_vehicle_this_frame && site_state.demand_state.should_spawn() {
+            // Fleet and scheduled arrivals already had first choice. Leave a
+            // gap for a waiting drive-by, keeping this customer due.
+            if traffic
+                .as_ref()
+                .is_some_and(|timer| timer.reserve_entry(*site_id, game_clock.day))
+            {
+                return;
+            }
             let hour = game_clock.hour();
             let effective_price = site_state.service_strategy.pricing.effective_price(
                 game_clock.game_time,
@@ -680,6 +761,12 @@ pub fn driver_spawn_system(
                 return;
             };
 
+            // Every branch below puts a vehicle on the road, including
+            // customers sent to a waiting tile or on to the exit.
+            if let Some(timer) = traffic.as_mut() {
+                timer.retail_arrived(*site_id, game_clock.day);
+            }
+
             let entry_pos = site_state.grid.entry_pos;
             let exit_pos = site_state.grid.exit_pos;
             let world_pos = SiteGrid::grid_to_world(entry_pos.0, entry_pos.1);
@@ -731,7 +818,7 @@ pub fn driver_spawn_system(
 
                     let driver_id = driver.id.clone();
                     let agent_pos = AgentPos(UVec3::new(entry_pos.0 as u32, entry_pos.1 as u32, 0));
-                    let pathfind = Pathfind::new_2d(wx as u32, wy as u32);
+                    let pathfind = Pathfind::new_2d(wx as u32, wy as u32).mode(PathfindMode::AStar);
 
                     let mut entity = Entity::PLACEHOLDER;
                     commands.entity(root_entity).with_children(|parent| {
@@ -809,7 +896,8 @@ pub fn driver_spawn_system(
 
                 let driver_id = driver.id.clone();
                 let agent_pos = AgentPos(UVec3::new(entry_pos.0 as u32, entry_pos.1 as u32, 0));
-                let pathfind = Pathfind::new_2d(exit_pos.0 as u32, exit_pos.1 as u32);
+                let pathfind = Pathfind::new_2d(exit_pos.0 as u32, exit_pos.1 as u32)
+                    .mode(PathfindMode::AStar);
 
                 commands.entity(root_entity).with_children(|parent| {
                     parent.spawn((
@@ -842,11 +930,7 @@ pub fn driver_spawn_system(
                     f32,
                 )> = None;
                 for bay in &available_compatible {
-                    let score = site_state
-                        .grid
-                        .get_tile(bay.0, bay.1)
-                        .and_then(|t| t.linked_charger_pad)
-                        .and_then(|(px, py)| charger_index.get_by_position(px, py))
+                    let score = charger_at_bay(&charger_index, site_state, (bay.0, bay.1))
                         .and_then(|e| chargers.get(e).ok())
                         .map(|(_, c, _)| score_charger_ocpi(c))
                         .unwrap_or(0.0)
@@ -898,7 +982,7 @@ pub fn driver_spawn_system(
 
             let driver_id = driver.id.clone();
             let agent_pos = AgentPos(UVec3::new(entry_pos.0 as u32, entry_pos.1 as u32, 0));
-            let pathfind = Pathfind::new_2d(bay_x as u32, bay_y as u32);
+            let pathfind = Pathfind::new_2d(bay_x as u32, bay_y as u32).mode(PathfindMode::AStar);
 
             let mut entity = Entity::PLACEHOLDER;
             commands.entity(root_entity).with_children(|parent| {
@@ -909,7 +993,7 @@ pub fn driver_spawn_system(
                         footprint,
                         agent_pos,
                         pathfind,
-                        Blocking, // Enable collision avoidance from spawn
+                        Blocking,
                         Transform::from_translation(pos),
                         GlobalTransform::default(),
                         Visibility::default(),
@@ -941,6 +1025,8 @@ pub fn driver_spawn_system(
 /// System to transition drivers from Arriving to Charging when they reach their bay
 pub fn driver_arrival_system(
     mut commands: Commands,
+    connections: Connections,
+    fleet: Query<&crate::resources::FleetVehicle>,
     mut drivers: Query<(
         Entity,
         &mut Driver,
@@ -960,20 +1046,24 @@ pub fn driver_arrival_system(
         return;
     }
 
-    let occupied_bays: Vec<(i32, i32)> = drivers
+    let occupied_bays: Vec<_> = drivers
         .iter()
-        .filter(|(_, d, _, _)| {
-            !matches!(
-                d.state,
-                DriverState::Leaving | DriverState::LeftAngry | DriverState::Complete
-            )
-        })
-        .filter_map(|(_, d, _, _)| d.assigned_bay)
+        .filter(|(id, d, _, _)| d.reserves_bay(connections.active.contains(*id)))
+        .filter_map(|(_, d, _, owner)| d.assigned_bay.map(|bay| (owner.site_id, bay)))
         .collect();
 
     for (driver_entity, mut driver, mut movement, belongs) in &mut drivers {
         // Check if driver just arrived (movement complete and still in Arriving state)
         if driver.state == DriverState::Arriving && movement.phase == MovementPhase::Parked {
+            if connections.busy(driver_entity) {
+                continue;
+            }
+            if fleet
+                .get(driver_entity)
+                .is_ok_and(|booking| game_clock.game_time < booking.service_from)
+            {
+                continue;
+            }
             // Get the site's charger queue
             let Some(site_state) = multi_site.get_site_mut(belongs.site_id) else {
                 continue;
@@ -996,23 +1086,22 @@ pub fn driver_arrival_system(
                 continue;
             }
 
-            // Resolve assigned charger (prefer existing assignment, otherwise derive from bay->pad link).
-            // Uses ChargerIndex for reliable lookup - tile.charger_entity was never populated.
-            let bay_charger = driver.assigned_bay.and_then(|(bay_x, bay_y)| {
-                let bay_tile = site_state.grid.get_tile(bay_x, bay_y)?;
-                if let Some((pad_x, pad_y)) = bay_tile.linked_charger_pad {
-                    // Use ChargerIndex for reliable entity lookup by grid position
-                    charger_index.get_by_position(pad_x, pad_y)
-                } else {
-                    None
-                }
+            // A sale during the approach can invalidate the reservation. Prefer
+            // the unit now on the linked pad, never a stale or foreign entity.
+            let resolved_charger = match driver.assigned_bay {
+                Some(bay) => charger_at_bay(&charger_index, site_state, bay),
+                None => driver.assigned_charger,
+            }
+            .filter(|&e| {
+                chargers.get(e).is_ok_and(|(_, charger, owner)| {
+                    owner.site_id == belongs.site_id
+                        && driver.vehicle_type.is_compatible_with(charger.charger_type)
+                })
             });
-
-            let resolved_charger = bay_charger.or(driver.assigned_charger);
+            driver.assigned_charger = resolved_charger;
 
             // Transition to charging if we have an assigned charger
             if let Some(charger_entity) = resolved_charger {
-                driver.assigned_charger = Some(charger_entity);
                 if let Ok((_, mut charger, _)) = chargers.get_mut(charger_entity) {
                     // Check if technician is working on this charger
                     if is_technician_active_on_charger(&tech_state, charger_entity) {
@@ -1025,6 +1114,9 @@ pub fn driver_arrival_system(
                             driver.id, charger.id
                         );
                     } else if charger.can_accept_driver() {
+                        if !connections.ready(&mut commands, driver_entity, charger_entity) {
+                            continue;
+                        }
                         // Charger is available and working
                         driver.state = DriverState::Charging;
                         charger.is_charging = true;
@@ -1082,9 +1174,10 @@ pub fn driver_arrival_system(
                             driver.state = DriverState::Arriving;
                             driver.just_switched_charger = true;
                             movement.phase = MovementPhase::Arriving;
-                            commands
-                                .entity(driver_entity)
-                                .try_insert(Pathfind::new_2d(alt_bay.0 as u32, alt_bay.1 as u32));
+                            commands.entity(driver_entity).try_insert(
+                                Pathfind::new_2d(alt_bay.0 as u32, alt_bay.1 as u32)
+                                    .mode(PathfindMode::AStar),
+                            );
                             info!(
                                 "Driver {} moving to alternative bay ({},{}) for charger {} (original was busy)",
                                 driver.id, alt_bay.0, alt_bay.1, alt_charger.id
@@ -1110,6 +1203,10 @@ pub fn driver_arrival_system(
                         }
                     }
                 }
+            } else if driver.assigned_bay.is_some() {
+                // A sale or incompatible rebuild during the drive removed
+                // this option. Use the same retry path as a lost session.
+                driver.state = DriverState::WaitingForCharger;
             } else {
                 // No charger assigned, join queues for all compatible types
                 driver.state = DriverState::Queued;
@@ -1136,6 +1233,7 @@ pub fn driver_arrival_system(
 /// - Driver at a waiting tile (new): resolve bay from charger, pathfind to bay.
 pub fn queue_assignment_system(
     mut commands: Commands,
+    connections: Connections,
     mut drivers: Query<(
         Entity,
         &mut Driver,
@@ -1163,12 +1261,7 @@ pub fn queue_assignment_system(
     let mut occupied_bays: Vec<(i32, i32)> = drivers
         .iter()
         .filter(|(_, _, _, b)| b.site_id == *site_id)
-        .filter(|(_, d, _, _)| {
-            !matches!(
-                d.state,
-                DriverState::Leaving | DriverState::LeftAngry | DriverState::Complete
-            )
-        })
+        .filter(|(id, d, _, _)| d.reserves_bay(connections.active.contains(*id)))
         .filter_map(|(_, d, _, _)| d.assigned_bay)
         .collect();
 
@@ -1238,7 +1331,7 @@ pub fn queue_assignment_system(
 
                 commands
                     .entity(driver_entity)
-                    .try_insert(Pathfind::new_2d(bx as u32, by as u32));
+                    .try_insert(Pathfind::new_2d(bx as u32, by as u32).mode(PathfindMode::AStar));
 
                 site_state.charger_queue.leave_all_queues(driver_entity);
                 occupied_bays.push((bx, by));
@@ -1260,6 +1353,9 @@ pub fn queue_assignment_system(
             }
 
             driver.assigned_charger = Some(charger_entity);
+            if !connections.ready(&mut commands, driver_entity, charger_entity) {
+                continue;
+            }
             driver.state = DriverState::Charging;
             charger.is_charging = true;
             charger.session_start_game_time = Some(game_clock.game_time);
@@ -1278,8 +1374,17 @@ pub fn queue_assignment_system(
 /// Handle charging sessions - deliver energy and complete
 pub fn charging_system(
     mut commands: Commands,
-    mut drivers: Query<(Entity, &mut Driver, &crate::components::BelongsToSite)>,
-    mut chargers: Query<(&mut Charger, &GlobalTransform)>,
+    mut drivers: Query<(
+        Entity,
+        &mut Driver,
+        &crate::components::BelongsToSite,
+        Option<&crate::resources::FleetVehicle>,
+    )>,
+    mut chargers: Query<(
+        &mut Charger,
+        &GlobalTransform,
+        &crate::components::BelongsToSite,
+    )>,
     game_clock: Res<GameClock>,
     time: Res<Time>,
     mut multi_site: ResMut<crate::resources::MultiSiteManager>,
@@ -1309,16 +1414,21 @@ pub fn charging_system(
 
     let delta_game_seconds = time.delta_secs() * game_clock.speed.multiplier();
 
-    for (driver_entity, mut driver, belongs) in &mut drivers {
+    for (driver_entity, mut driver, belongs, fleet) in &mut drivers {
         if driver.state != DriverState::Charging {
             continue;
         }
 
-        let Some(charger_entity) = driver.assigned_charger else {
-            continue;
-        };
-
-        let Ok((mut charger, global_transform)) = chargers.get_mut(charger_entity) else {
+        let Some((charger_entity, mut charger, global_transform)) =
+            driver.assigned_charger.and_then(|entity| {
+                let (charger, transform, owner) = chargers.get_mut(entity).ok()?;
+                (owner.site_id == belongs.site_id).then_some((entity, charger, transform))
+            })
+        else {
+            // The unit was sold mid-session. Keep delivered energy and let
+            // the normal recovery system find a replacement or another bay.
+            driver.assigned_charger = None;
+            driver.state = DriverState::WaitingForCharger;
             continue;
         };
 
@@ -1361,7 +1471,17 @@ pub fn charging_system(
         let energy_kwh = power_kw * (delta_game_seconds / 3600.0);
 
         charger.current_power_kw = power_kw;
-        driver.charge_received_kwh += energy_kwh;
+        let before = driver.charge_received_kwh;
+        let received = before + energy_kwh;
+        // Avoid an extra frame (or extra revenue) from f32 roundoff when
+        // converting the final partial kWh to average kW and back.
+        driver.charge_received_kwh = if received >= driver.charge_needed_kwh - 0.00001 {
+            driver.charge_needed_kwh
+        } else {
+            received
+        };
+
+        charger.apply_contact_load(driver.charge_received_kwh - before, power_kw);
 
         // Track zero-power duration (Rule 2: driver sees 0 kW on dashboard).
         if power_kw > 0.0 {
@@ -1502,18 +1622,23 @@ pub fn charging_system(
                 &site_state.site_energy_config,
                 site_state.charger_utilization,
             );
-            let revenue = driver.charge_received_kwh * price_per_kwh;
-
-            // Check for connector jam (post-session)
-            let rf_jam_post = site_state.rf_environment.jam_multiplier;
-            let jammed = check_connector_jam(
-                &mut charger,
-                game_clock.total_game_time,
-                tutorial_fix_active,
-                rf_jam_post,
+            let revenue = crate::resources::fleet::session_revenue(
+                fleet,
+                driver.charge_received_kwh,
+                price_per_kwh,
             );
 
-            if jammed {
+            // Physical handling has a single release and already made
+            // its jam roll above. Preserve the classic post-session event
+            // for stations without the physical connection controller.
+            if charger.connectors.engaged.is_none()
+                && check_connector_jam(
+                    &mut charger,
+                    game_clock.total_game_time,
+                    tutorial_fix_active,
+                    site_state.rf_environment.jam_multiplier,
+                )
+            {
                 info!(
                     "Connector jammed on {} after {} session",
                     charger.id, driver.id
@@ -1619,6 +1744,7 @@ pub fn charging_system(
 /// Update driver patience while waiting or queued
 /// Now includes satisfaction evaluation based on ServiceStrategy, EnvironmentState, and SiteUpgrades
 pub fn patience_system(
+    connections: Connections,
     mut drivers: Query<(
         Entity,
         &mut Driver,
@@ -1646,6 +1772,9 @@ pub fn patience_system(
     let delta_game_minutes = time.delta_secs() * game_clock.speed.multiplier() / 60.0;
 
     for (entity, mut driver, mut movement, session, belongs) in &mut drivers {
+        if connections.busy(entity) {
+            continue;
+        }
         // Get site-specific resources
         let Some(site_state) = multi_site.get_site_mut(belongs.site_id) else {
             continue;
@@ -1717,7 +1846,9 @@ pub fn patience_system(
             )
         {
             driver.state = DriverState::LeftAngry;
-            movement.phase = MovementPhase::DepartingAngry;
+            if !connections.active.contains(entity) {
+                movement.phase = MovementPhase::DepartingAngry;
+            }
             movement.speed = 280.0;
             driver.waiting_tile = None;
 
@@ -1776,6 +1907,8 @@ pub fn patience_system(
 /// 3. If no alternatives, drain patience and eventually leave angry.
 pub fn frustrated_driver_system(
     mut commands: Commands,
+    connections: Connections,
+    charger_index: Res<crate::hooks::ChargerIndex>,
     mut drivers: Query<(
         Entity,
         &mut Driver,
@@ -1804,22 +1937,17 @@ pub fn frustrated_driver_system(
     // Snapshot charger state for the alternative-charger search (avoids borrow conflicts).
     let candidates = collect_charger_candidates(&chargers);
 
-    let occupied_bays: Vec<(i32, i32)> = drivers
+    let occupied_bays: Vec<_> = drivers
         .iter()
-        .filter(|(_, d, _, _)| {
-            !matches!(
-                d.state,
-                DriverState::Leaving | DriverState::LeftAngry | DriverState::Complete
-            )
-        })
-        .filter_map(|(_, d, _, _)| d.assigned_bay)
+        .filter(|(id, d, _, _)| d.reserves_bay(connections.active.contains(*id)))
+        .filter_map(|(_, d, _, owner)| d.assigned_bay.map(|bay| (owner.site_id, bay)))
         .collect();
 
     for (driver_entity, mut driver, mut movement, belongs) in &mut drivers {
         let is_frustrated = driver.state == DriverState::Frustrated;
         let is_waiting_for_charger = driver.state == DriverState::WaitingForCharger;
 
-        if !is_frustrated && !is_waiting_for_charger {
+        if (!is_frustrated && !is_waiting_for_charger) || connections.busy(driver_entity) {
             continue;
         }
 
@@ -1829,6 +1957,23 @@ pub fn frustrated_driver_system(
         }
         // WaitingForCharger patience drain is handled by patience_system
 
+        // A replacement at our own bay is safe to resume, even though the
+        // old entity has gone and this bay is (correctly) marked occupied.
+        if driver.assigned_charger.is_none_or(|entity| {
+            !chargers
+                .get(entity)
+                .is_ok_and(|(_, _, owner)| owner.site_id == belongs.site_id)
+        }) {
+            driver.assigned_charger = driver.assigned_bay.and_then(|bay| {
+                let site = multi_site.get_site(belongs.site_id)?;
+                let entity = charger_at_bay(&charger_index, site, bay)?;
+                let (_, charger, owner) = chargers.get(entity).ok()?;
+                (owner.site_id == belongs.site_id
+                    && driver.vehicle_type.is_compatible_with(charger.charger_type))
+                .then_some(entity)
+            });
+        }
+
         // 1) Check if their own charger was repaired
         if let Some(charger_entity) = driver.assigned_charger
             && let Ok((_, mut charger, _)) = chargers.get_mut(charger_entity)
@@ -1836,6 +1981,9 @@ pub fn frustrated_driver_system(
             && !charger.is_disabled
         {
             if charger.can_accept_driver() {
+                if !connections.ready(&mut commands, driver_entity, charger_entity) {
+                    continue;
+                }
                 driver.state = DriverState::Charging;
                 driver.zero_power_seconds = 0.0;
                 if is_frustrated {
@@ -1852,6 +2000,10 @@ pub fn frustrated_driver_system(
             continue;
         }
 
+        // Return the old lead before routing the vehicle to a different bay.
+        if connections.active.contains(driver_entity) {
+            continue;
+        }
         // 2) Look for an alternative charger whose bay is unoccupied (Rule 3)
         let compatible_types = driver.vehicle_type.compatible_charger_types();
         let grid = multi_site
@@ -1895,9 +2047,9 @@ pub fn frustrated_driver_system(
                 driver.patience += 5.0;
             }
             movement.phase = MovementPhase::Arriving;
-            commands
-                .entity(driver_entity)
-                .try_insert(Pathfind::new_2d(alt_bay.0 as u32, alt_bay.1 as u32));
+            commands.entity(driver_entity).try_insert(
+                Pathfind::new_2d(alt_bay.0 as u32, alt_bay.1 as u32).mode(PathfindMode::AStar),
+            );
             info!(
                 "Driver {} moving to alternative bay ({},{}) for charger {} (original broken/faulted)",
                 driver.id, alt_bay.0, alt_bay.1, alt_id
@@ -2001,7 +2153,7 @@ mod tests {
         ];
         let tech = TechnicianState::default();
 
-        let occupied = vec![(5, 10)];
+        let occupied = vec![(site, (5, 10)), (SiteId(2), (8, 10))];
         let result = find_best_alternative_charger(
             &candidates,
             site,
@@ -2013,7 +2165,7 @@ mod tests {
         );
         assert_eq!(result.map(|(e, _)| e), Some(Entity::from_bits(20)));
 
-        let occupied_both = vec![(5, 10), (8, 10)];
+        let occupied_both = vec![(site, (5, 10)), (site, (8, 10))];
         let result = find_best_alternative_charger(
             &candidates,
             site,

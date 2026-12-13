@@ -1,0 +1,385 @@
+//! Serviceable parts of a charging lead. A cycle is charged to the head
+//! that actually entered the vehicle, including interrupted sessions. Heat
+//! exposure is integrated from delivered energy, independent of frame rate.
+//! These are compressed gameplay values, not maintenance specifications.
+use super::{Charger, ChargerTier, ChargerType, FaultType};
+
+/// Front view of a North American vehicle inlet. The matching plug face is
+/// mirrored when turned towards the viewer. The DC head has clearance for
+/// the two unused upper AC pins, with no metal terminals in those positions.
+/// Use CS (the Type 1 connection switch) for the proximity circuit.
+pub const CONTACTS: [&str; 7] = ["L2/N", "L1", "PE", "CP", "CS", "DC−", "DC+"];
+pub const CONTACT_NAMES: [&str; 7] = [
+    "Line 2 / neutral",
+    "Line 1",
+    "Protective earth",
+    "Control pilot",
+    "Connection switch",
+    "DC negative",
+    "DC positive",
+];
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct LeadWear {
+    pub cycles: u32,
+    pub delivered_kwh: f64,
+    pub contacts: [f32; 7],
+    pub latch: f32,
+    pub shell: f32,
+}
+
+impl LeadWear {
+    /// Service thresholds shared by the inspection and the operations list.
+    pub const WORN: f32 = 0.55;
+    pub const URGENT: f32 = 0.80;
+
+    pub fn display_percent(value: f32) -> u8 {
+        // A lead just below a maintenance threshold should never appear
+        // to have reached it in the list, inspection or follow camera.
+        (value * 100.).floor().clamp(0., 100.) as u8
+    }
+
+    /// A badly worn socket or latch limits the assembly. Cosmetic marks on
+    /// the moulding never directly reduce the charging rate.
+    pub fn wear(&self) -> f32 {
+        self.contacts.iter().copied().fold(self.latch, f32::max)
+    }
+
+    pub fn condition(&self) -> &'static str {
+        match self.wear() {
+            w if w >= 1. => "Worn out",
+            w if w >= Self::URGENT => "Replace soon",
+            w if w >= Self::WORN => "Worn",
+            w if w >= 0.25 => "Used",
+            _ if self.cycles > 0 => "Good",
+            _ => "New",
+        }
+    }
+
+    /// Forecast the cycle on which the first functional part reaches
+    /// its limit, at this lead's average wear per visit. A different load
+    /// mix or change to maintenance spending will change the forecast.
+    pub fn cycles_left(&self) -> Option<u32> {
+        let wear = self.wear();
+        if wear >= 1. {
+            Some(0)
+        } else if self.cycles < 3 || wear <= 0. {
+            None
+        } else {
+            Some(((1. - wear) * self.cycles as f32 / wear).ceil() as u32)
+        }
+    }
+
+    fn load_contacts(&self, dc: bool) -> f32 {
+        let i = if dc { 5 } else { 0 };
+        self.contacts[i].max(self.contacts[i + 1])
+    }
+
+    pub fn power_factor(&self, dc: bool) -> f32 {
+        let scale = ((self.load_contacts(dc) - Self::WORN) / (1. - Self::WORN)).clamp(0., 1.);
+        1. - 0.28 * scale
+    }
+
+    pub fn jam_multiplier(&self) -> f32 {
+        let scale = ((self.wear() - 0.36) / 0.64).clamp(0., 1.);
+        1. + 3. * scale * scale
+    }
+
+    /// Share the same small set of surface finishes between the installed
+    /// plug and the close inspection. Keep the continuous values for play.
+    pub fn finishes(&self) -> ([u8; 7], u8) {
+        let band = |x: f32| {
+            [0.012, 0.25, Self::WORN, Self::URGENT]
+                .into_iter()
+                .filter(|b| x >= *b)
+                .count() as u8
+        };
+        (self.contacts.map(band), band(self.shell.max(self.latch)))
+    }
+
+    fn mate(&mut self, dc: bool, stress: f32) {
+        self.cycles = self.cycles.saturating_add(1);
+        self.latch = (self.latch + 0.016 * stress).min(1.);
+        self.shell = (self.shell + 0.020 * stress).min(1.);
+        // Mating scuffs pilot and proximity contacts even in a session
+        // that never receives power. Spare cavities stay completely clean.
+        let rates = if dc {
+            [0., 0., 0.010, 0.012, 0.013, 0.014, 0.015]
+        } else {
+            [0.014, 0.015, 0.010, 0.012, 0.013, 0., 0.]
+        };
+        for (wear, rate) in self.contacts.iter_mut().zip(rates) {
+            *wear = (*wear + rate * stress).min(1.);
+        }
+    }
+
+    fn deliver(&mut self, dc: bool, kwh: f32, load: f32, stress: f32) {
+        if kwh <= 0. {
+            return;
+        }
+        self.delivered_kwh += kwh as f64;
+        let thermal =
+            kwh * (0.33 + load.clamp(0., 1.) * 0.67) * stress / if dc { 3000. } else { 1800. };
+        let i = if dc { 5 } else { 0 };
+        self.contacts[i] = (self.contacts[i] + thermal * 0.96).min(1.);
+        self.contacts[i + 1] = (self.contacts[i + 1] + thermal).min(1.);
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Connectors {
+    /// A is on the right when facing the screen. B is the second lead on
+    /// dual cabinets. Both are served by the same original power channel.
+    pub heads: [LeadWear; 2],
+    pub engaged: Option<usize>,
+    /// A failed disconnect holds the nose while the driver retries. A
+    /// generic cable fault or theft does not put the latch in this state.
+    pub jammed: bool,
+    last: usize,
+    load_factor: f32,
+}
+
+impl Charger {
+    pub fn lead_count(&self) -> usize {
+        if self.charger_type == ChargerType::DcFast
+            && self.rated_power_kw as u32 != 100
+            && self.rated_power_kw > 20.
+        {
+            2
+        } else {
+            1
+        }
+    }
+
+    pub fn worn_leads(&self) -> impl Iterator<Item = usize> + '_ {
+        (0..self.lead_count()).filter(|&i| self.connectors.heads[i].wear() >= LeadWear::WORN)
+    }
+
+    pub fn connector_name(&self) -> &'static str {
+        if self.charger_type == ChargerType::DcFast {
+            "CCS1"
+        } else {
+            "J1772"
+        }
+    }
+
+    pub fn inspection_head(&self) -> usize {
+        self.connectors.engaged.unwrap_or_else(|| {
+            let [a, b] = self.connectors.heads;
+            usize::from(self.lead_count() == 2 && b.wear() > a.wear())
+        })
+    }
+
+    pub fn engaged_head(&self) -> Option<&LeadWear> {
+        self.connectors
+            .engaged
+            .map(|head| &self.connectors.heads[head])
+    }
+
+    pub fn mate_connector(&mut self, head: usize, maintenance: f32) {
+        if head >= self.lead_count() || self.connectors.engaged.is_some() {
+            return;
+        }
+        let quality = match self.tier {
+            ChargerTier::Value => 1.24,
+            ChargerTier::Standard => 1.,
+            ChargerTier::Premium => 0.76,
+        };
+        let care = 1.20 - 0.02 * maintenance.clamp(0., 30.);
+        self.connectors.load_factor = quality * care;
+        self.connectors.last = head;
+        self.connectors.engaged = Some(head);
+        self.connectors.jammed = false;
+        self.connectors.heads[head].mate(
+            self.charger_type == ChargerType::DcFast,
+            self.connectors.load_factor,
+        );
+    }
+
+    pub fn apply_contact_load(&mut self, kwh: f32, kw: f32) {
+        if let Some(i) = self.connectors.engaged {
+            self.connectors.heads[i].deliver(
+                self.charger_type == ChargerType::DcFast,
+                kwh,
+                kw / self.rated_power_kw.max(1.),
+                self.connectors.load_factor,
+            );
+        }
+    }
+
+    pub fn repair_connector(&mut self, fault: FaultType) {
+        if matches!(fault, FaultType::CableDamage | FaultType::CableTheft) {
+            let i = self.connectors.last;
+            self.connectors.heads[i] = LeadWear::default();
+        }
+    }
+
+    pub fn connector_price(&self) -> i32 {
+        if self.charger_type == ChargerType::AcLevel2 {
+            55
+        } else if self.rated_power_kw > 150. {
+            220
+        } else {
+            145
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        resources::GameState,
+        systems::{connector_quote, release_connector, replace_connector},
+    };
+
+    #[test]
+    fn displayed_wear_agrees_with_service_thresholds() {
+        for (threshold, percent) in [
+            (0.25, 25),
+            (LeadWear::WORN, 55),
+            (LeadWear::URGENT, 80),
+            (1., 100),
+        ] {
+            assert_eq!(LeadWear::display_percent(threshold - 0.0001), percent - 1);
+            assert_eq!(LeadWear::display_percent(threshold), percent);
+        }
+    }
+
+    #[test]
+    fn physical_cycles_and_energy_only_age_the_mated_contacts() {
+        let mut c = Charger::default();
+        c.apply_contact_load(45., 50.);
+        assert_eq!(c.connectors.heads, [LeadWear::default(); 2]);
+        c.mate_connector(1, 10.);
+        let once = c.connectors;
+        c.mate_connector(1, 10.);
+        c.mate_connector(0, 10.);
+        assert_eq!(c.connectors, once);
+        c.apply_contact_load(44., 46.);
+        let lead = c.connectors.heads[1];
+        assert_eq!(c.connectors.heads[0], LeadWear::default());
+        assert_eq!(lead.cycles, 1);
+        assert_eq!(lead.delivered_kwh, 44.);
+        assert_eq!(lead.contacts[..2], [0., 0.]);
+        assert_eq!(lead.contacts[2..5], once.heads[1].contacts[2..5]);
+        assert!(lead.contacts[5] > once.heads[1].contacts[5]);
+        assert!(lead.contacts[6] > lead.contacts[5]);
+        release_connector(&mut c, 10.);
+        c.mate_connector(0, 10.);
+        assert_eq!(c.connectors.heads[1], lead);
+
+        let mut ac = Charger {
+            charger_type: ChargerType::AcLevel2,
+            rated_power_kw: 11.,
+            ..Default::default()
+        };
+        ac.mate_connector(0, 10.);
+        let pins = ac.connectors.heads[0].contacts;
+        ac.apply_contact_load(16., 11.);
+        let lead = ac.connectors.heads[0];
+        assert_eq!(lead.contacts[5..], [0., 0.]);
+        assert!(lead.contacts[0] > pins[0] && lead.contacts[1] > pins[1]);
+        assert_eq!(lead.contacts[2..], pins[2..]);
+    }
+
+    #[test]
+    fn load_is_independent_of_time_step_and_responds_to_maintenance() {
+        let run = |ticks: usize, maintenance: f32| {
+            let mut c = Charger::default();
+            c.mate_connector(0, maintenance);
+            for _ in 0..ticks {
+                c.apply_contact_load(30. / ticks as f32, 40.);
+            }
+            c.connectors.heads[0]
+        };
+        let one = run(1, 10.);
+        assert!((run(900, 10.).wear() - one.wear()).abs() < 0.000005);
+        assert!(run(1, 30.).wear() < one.wear());
+        assert!(run(1, 0.).wear() > one.wear());
+    }
+
+    #[test]
+    fn service_estimate_uses_this_leads_actual_history_and_survives_a_change_in_load() {
+        let mut c = Charger::default();
+        let visit = |c: &mut Charger, kwh| {
+            c.mate_connector(1, 10.);
+            c.apply_contact_load(kwh, 46.);
+            release_connector(c, 100.);
+        };
+        for _ in 0..2 {
+            visit(&mut c, 40.);
+            assert_eq!(c.connectors.heads[1].cycles_left(), None);
+        }
+        visit(&mut c, 40.);
+        let forecast = c.connectors.heads[1].cycles_left().unwrap();
+        for _ in 0..10 {
+            visit(&mut c, 40.);
+        }
+        assert_eq!(c.connectors.heads[1].cycles_left(), Some(forecast - 10));
+        visit(&mut c, 160.);
+        assert!(c.connectors.heads[1].cycles_left().unwrap() < forecast - 11);
+        visit(&mut c, 4000.);
+        assert_eq!(c.connectors.heads[1].cycles_left(), Some(0));
+        assert_eq!(c.connectors.heads[0].cycles_left(), None);
+        c.repair_connector(FaultType::CableDamage);
+        assert_eq!(c.connectors.heads[1].cycles_left(), None);
+    }
+
+    #[test]
+    fn a_worn_lead_derates_only_its_own_session_and_enters_existing_fault_repair() {
+        let mut c = Charger {
+            connector_jam_chance: 0.03,
+            ..Default::default()
+        };
+        let (kw, jam) = (c.get_derated_power(), c.effective_jam_chance());
+        for _ in 0..24 {
+            c.mate_connector(1, 10.);
+            c.apply_contact_load(44., 46.);
+            release_connector(&mut c, 100.);
+        }
+        c.mate_connector(0, 10.);
+        assert_eq!(c.get_derated_power(), kw);
+        assert_eq!(c.effective_jam_chance(), jam);
+        release_connector(&mut c, 200.);
+        c.mate_connector(1, 10.);
+        assert!(c.get_derated_power() < kw);
+        assert!(c.effective_jam_chance() > jam);
+        c.apply_contact_load(2000., 46.);
+        assert_eq!(c.current_fault, None);
+        release_connector(&mut c, 301.);
+        assert_eq!(c.current_fault, Some(FaultType::CableDamage));
+        assert_eq!(c.fault_occurred_at, Some(301.));
+        c.repair_connector(FaultType::GroundFault);
+        assert_eq!(c.connectors.heads[1].wear(), 1.);
+        c.repair_connector(FaultType::CableDamage);
+        assert_eq!(c.connectors.heads[1], LeadWear::default());
+        assert_eq!(c.connectors.heads[0].cycles, 1);
+    }
+
+    #[test]
+    fn preventive_replacement_cannot_double_charge_or_reset_the_other_head() {
+        let mut game = GameState::default();
+        game.reset_with_cash(400.);
+        let mut c = Charger::default();
+        c.mate_connector(1, 10.);
+        assert!(connector_quote(&c, 1, false, &game).is_err());
+        release_connector(&mut c, 10.);
+        c.mate_connector(0, 10.);
+        release_connector(&mut c, 20.);
+        let spare = c.connectors.heads[0];
+        assert!(replace_connector(&mut c, 1, true, &mut game).is_err());
+        assert_eq!(game.cash, 400.);
+        let paid = replace_connector(&mut c, 1, false, &mut game).unwrap();
+        assert_eq!(c.total_repair_opex, paid as f32);
+        assert_eq!(game.cash, 400. - paid as f32);
+        assert!(replace_connector(&mut c, 1, false, &mut game).is_err());
+        assert_eq!(c.connectors.heads[0], spare);
+        assert_eq!(c.connectors.heads[1], LeadWear::default());
+        assert!(game.ledger.is_balanced());
+        assert!(game.ledger.verify_cash(game.cash).is_ok());
+        game.reset_with_cash(1.);
+        assert!(replace_connector(&mut c, 0, false, &mut game).is_err());
+        assert_eq!(c.connectors.heads[0], spare);
+    }
+}

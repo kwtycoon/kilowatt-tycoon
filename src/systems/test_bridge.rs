@@ -14,12 +14,12 @@ use bevy::ui::UiGlobalTransform;
 use serde::Serialize;
 use wasm_bindgen::JsValue;
 
+use crate::helpers::WorldProjection;
 use crate::resources::{
     BuildState, BuildTool, GameClock, GameState, MultiSiteManager, SiteGrid, TileContent,
     TutorialState,
 };
 use crate::states::{AppState, DayEndScrollBody, KpiToggleButton};
-use crate::systems::WorldCamera;
 use crate::ui::hud::SpeedButton;
 use crate::ui::sidebar::rent_panel::{CarouselButton, RentCarouselState, RentSiteButton};
 use crate::ui::sidebar::{BuildToolButton, PrimaryNav, SecondaryTabButton, StartDayButton};
@@ -217,12 +217,11 @@ pub fn update_test_bridge(
     carousel: Res<RentCarouselState>,
     mut bridge: ResMut<TestBridgeState>,
     ui: UiElementQueries,
-    world_camera: Query<(&Camera, &GlobalTransform), With<WorldCamera>>,
+    world_camera: WorldProjection,
 ) {
     let dpr = world_camera
-        .iter()
-        .next()
-        .and_then(|(cam, _)| cam.target_scaling_factor())
+        .active()
+        .and_then(|view| view.camera.target_scaling_factor())
         .unwrap_or(1.0);
     let mut snapshot = BridgeSnapshot {
         app_state: format!("{:?}", *app_state.get()),
@@ -359,14 +358,13 @@ pub fn update_test_bridge(
     // Grid placement hints: expose valid charger/transformer positions as
     // screen-space rects in CSS pixels so Playwright can click them.
     // `world_to_viewport` already returns logical (CSS) window coordinates.
-    if let Ok((camera, camera_gt)) = world_camera.single() {
+    if let Some(camera) = world_camera.active() {
         if let Some(site) = multi_site.active_site() {
             add_placement_hints(
                 &mut snapshot.elements,
                 &site.grid,
                 site.world_offset(),
-                camera,
-                camera_gt,
+                &camera,
             );
         }
     }
@@ -385,8 +383,7 @@ fn add_placement_hints(
     elements: &mut HashMap<String, ElementRect>,
     grid: &SiteGrid,
     site_offset: Vec2,
-    camera: &Camera,
-    camera_gt: &GlobalTransform,
+    camera: &crate::helpers::WorldView,
 ) {
     let hint_size = 20.0;
     let mut charger_idx: usize = 0;
@@ -411,7 +408,7 @@ fn add_placement_hints(
             let bay_free = tile.linked_charger_pad.is_none() && !tile.has_adjacent_charger;
             if pad_free && bay_free {
                 let world = SiteGrid::grid_to_world(pad_x, pad_y) + site_offset;
-                if let Ok(css) = camera.world_to_viewport(camera_gt, world.extend(0.0)) {
+                if let Some(css) = camera.screen(world.extend(0.0), 0.) {
                     let name = format!("PlacementHint_Charger_{charger_idx}");
                     elements.insert(
                         name,
@@ -436,7 +433,7 @@ fn add_placement_hints(
                 let center = SiteGrid::grid_to_world(x, y)
                     + Vec2::new(tile_size / 2.0, tile_size / 2.0)
                     + site_offset;
-                if let Ok(css) = camera.world_to_viewport(camera_gt, center.extend(0.0)) {
+                if let Some(css) = camera.screen(center.extend(0.0), 0.) {
                     let name = format!("PlacementHint_Transformer_{transformer_idx}");
                     elements.insert(
                         name,

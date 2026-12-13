@@ -8,7 +8,7 @@ use std::collections::HashSet;
 use bevy::prelude::*;
 
 use crate::resources::game_state::GameState;
-use crate::resources::multi_site::MultiSiteManager;
+use crate::resources::multi_site::{MultiSiteManager, SiteArchetype};
 use crate::resources::site_upgrades::OemTier;
 
 /// Tier grouping for achievements
@@ -114,23 +114,21 @@ impl AchievementKind {
 
     pub fn description(&self) -> &'static str {
         match self {
-            AchievementKind::PlugAndPlay => "Build your very first charging station.",
-            AchievementKind::LemonadeStand => "Earn your first $100 from charging fees.",
-            AchievementKind::DinosaurTears => "Too much customer complaint.",
-            AchievementKind::TheGoldenBean => "Build your first coffee shop next to a charger.",
-            AchievementKind::PowerBaron => "Have 10 stations running simultaneously.",
-            AchievementKind::OnePointTwentyOneGigawatts => {
-                "Deliver a total of 1,000kWh across your network."
-            }
-            AchievementKind::MadScientist => "Upgrade a site to the ultimate O&M platform.",
+            AchievementKind::PlugAndPlay => "Complete your first charging session.",
+            AchievementKind::LemonadeStand => "Earn $100 in gross revenue.",
+            AchievementKind::DinosaurTears => "Let your reputation fall to 10 or below.",
+            AchievementKind::TheGoldenBean => "Build your first amenity.",
+            AchievementKind::PowerBaron => "Own one of every station type at the same time.",
+            AchievementKind::OnePointTwentyOneGigawatts => "Deliver 1,000 kWh across your network.",
+            AchievementKind::MadScientist => "Upgrade a station to the Optimize O&M tier.",
             AchievementKind::FleetPerfection => {
-                "Complete 50 commercial fleet charges without a single delay."
+                "Complete 50 commercial vehicle charges at the fleet depot without a charger fault."
             }
             AchievementKind::OopsTooManyPlugs => {
-                "Crash the local city grid by building too many fast chargers at once."
+                "Exceed a station’s grid limit with charging demand."
             }
             AchievementKind::HamsterWheelTech => {
-                "Power a site entirely from solar + battery for a full day."
+                "Deliver energy at a station with no grid imports for the day."
             }
         }
     }
@@ -182,7 +180,9 @@ impl AchievementKind {
                 .any(|site| !site.grid.amenities.is_empty()),
 
             // Silver
-            AchievementKind::PowerBaron => ctx.multi_site.owned_sites.len() >= 5,
+            AchievementKind::PowerBaron => SiteArchetype::all_variants()
+                .iter()
+                .all(|&kind| ctx.multi_site.owns_archetype(kind)),
             AchievementKind::OnePointTwentyOneGigawatts => {
                 ctx.game_state.total_energy_delivered_kwh >= 1000.0
             }
@@ -431,6 +431,44 @@ mod tests {
         };
         let ctx = ctx_with_gs(&gs);
         assert!(AchievementKind::DinosaurTears.is_met(&ctx));
+    }
+
+    #[test]
+    fn power_baron_requires_one_of_each_station_type() {
+        use crate::resources::{SiteId, SiteState};
+
+        let game = GameState::default();
+        let mut sites = MultiSiteManager::default();
+        let earned = |multi_site: &MultiSiteManager| {
+            AchievementKind::PowerBaron.is_met(&AchievementContext {
+                game_state: &game,
+                multi_site,
+            })
+        };
+        let types = SiteArchetype::all_variants();
+        for (i, &kind) in types.iter().enumerate() {
+            assert!(!earned(&sites));
+            let id = SiteId(i as u32 + 1);
+            sites.owned_sites.insert(
+                id,
+                SiteState::new(
+                    id,
+                    kind,
+                    kind.display_name().into(),
+                    1000.,
+                    50.,
+                    1,
+                    (16, 13),
+                ),
+            );
+        }
+        assert!(earned(&sites));
+        sites.owned_sites.get_mut(&SiteId(1)).unwrap().archetype = types[1];
+        assert_eq!(sites.owned_sites.len(), types.len());
+        assert!(
+            !earned(&sites),
+            "a duplicate does not replace a missing map"
+        );
     }
 
     #[test]

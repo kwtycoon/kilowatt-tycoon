@@ -322,7 +322,7 @@ pub(crate) fn generate_pro_tip(
     format!("{char_name}'s Pro-Tip: \"{tip}\"")
 }
 
-pub(crate) fn energy_margin_insight(charging_revenue: f32, energy_cost: f32) -> &'static str {
+pub fn energy_margin_insight(charging_revenue: f32, energy_cost: f32) -> &'static str {
     if energy_cost < 0.01 {
         "No energy consumed today. Solar power for the win?"
     } else if charging_revenue < energy_cost {
@@ -334,7 +334,7 @@ pub(crate) fn energy_margin_insight(charging_revenue: f32, energy_cost: f32) -> 
     }
 }
 
-pub(crate) fn operations_insight(
+pub fn operations_insight(
     opex: f32,
     cable_theft_cost: f32,
     dispatches: i32,
@@ -355,7 +355,7 @@ pub(crate) fn operations_insight(
     }
 }
 
-pub(crate) fn reputation_insight(
+pub fn reputation_insight(
     reputation_delta: i32,
     sessions: i32,
     sessions_failed: i32,
@@ -379,7 +379,7 @@ pub(crate) fn reputation_insight(
     }
 }
 
-pub(crate) fn fleet_insight(
+pub fn fleet_insight(
     vehicles_missed: u32,
     breaches_remaining: u32,
     terminated: bool,
@@ -395,7 +395,7 @@ pub(crate) fn fleet_insight(
     }
 }
 
-pub(crate) fn unit_economy_verdict(revenue_per_session: f32, cost_per_session: f32) -> String {
+pub fn unit_economy_verdict(revenue_per_session: f32, cost_per_session: f32) -> String {
     let margin = revenue_per_session - cost_per_session;
     if margin < 0.0 {
         format!(

@@ -465,7 +465,7 @@ pub fn update_power_panel_basic(
 /// Update capacity information (site limit, charger capacity)
 pub fn update_power_panel_capacity(
     multi_site: Res<crate::resources::MultiSiteManager>,
-    chargers: Query<&Charger>,
+    chargers: Query<(&Charger, &crate::components::BelongsToSite)>,
     mut site_capacity: Query<&mut Text, With<PowerSiteCapacityLabel>>,
     mut charger_capacity: Query<
         &mut Text,
@@ -489,7 +489,11 @@ pub fn update_power_panel_capacity(
     }
 
     // Charger capacity (sum of all charger max output power - stays in kW)
-    let total_charger_capacity: f32 = chargers.iter().map(|c| c.max_power_kw).sum();
+    let total_charger_capacity: f32 = chargers
+        .iter()
+        .filter(|(_, owner)| Some(owner.site_id) == multi_site.viewed_site_id)
+        .map(|(c, _)| c.max_power_kw)
+        .sum();
     for mut text in &mut charger_capacity {
         if site_limit_kva > 0.0 && total_charger_capacity > site_limit_kva {
             **text = format!("{total_charger_capacity:.0} kW (limited)");

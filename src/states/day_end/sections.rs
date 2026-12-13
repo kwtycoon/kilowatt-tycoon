@@ -419,16 +419,19 @@ fn spawn_kpi_expanded_view(parent: &mut ChildSpawnerCommands, report: &DayEndRep
             }
 
             // E. Fleet Contract
-            if report.fleet_active {
+            for contract in &report.fleet_contracts {
+                let retainer = contract.retainer_earned();
+                let penalties = contract.penalties_today();
+                let remaining = contract.breaches_remaining();
                 let fleet_color = Color::srgb(0.4, 0.8, 1.0);
-                spawn_section_header(section, "Fleet Contract", "[F]", fleet_color);
+                spawn_section_header(section, &contract.def.company_name, "[F]", fleet_color);
 
-                let status_text = if report.fleet_terminated {
+                let status_text = if contract.terminated {
                     "TERMINATED"
                 } else {
-                    report.fleet_company_name.as_str()
+                    "Active"
                 };
-                let status_color = if report.fleet_terminated {
+                let status_color = if contract.terminated {
                     Color::srgb(0.9, 0.3, 0.3)
                 } else {
                     fleet_color
@@ -439,37 +442,37 @@ fn spawn_kpi_expanded_view(parent: &mut ChildSpawnerCommands, report: &DayEndRep
                     "  Vehicles Charged",
                     &format!(
                         "{}/{}",
-                        report.fleet_vehicles_charged, report.fleet_vehicles_expected
+                        contract.vehicles_charged_today, contract.def.vehicles_per_day
                     ),
                     Color::WHITE,
                 );
-                if report.fleet_vehicles_missed > 0 {
+                if contract.vehicles_missed_today > 0 {
                     spawn_indented_row(
                         section,
                         "  Vehicles Missed",
-                        &format!("{}", report.fleet_vehicles_missed),
+                        &format!("{}", contract.vehicles_missed_today),
                         Color::srgb(0.9, 0.4, 0.4),
                     );
                 }
-                if report.fleet_retainer > 0.0 {
+                if retainer > 0.0 {
                     spawn_indented_row(
                         section,
                         "  Retainer Earned",
-                        &format!("+${:.0}", report.fleet_retainer),
+                        &format!("+${:.0}", retainer),
                         Color::srgb(0.4, 0.9, 0.4),
                     );
                 }
-                if report.fleet_penalties > 0.0 {
+                if penalties > 0.0 {
                     spawn_indented_row(
                         section,
                         "  Fleet Penalties",
-                        &format!("-${:.0}", report.fleet_penalties),
+                        &format!("-${:.0}", penalties),
                         Color::srgb(0.9, 0.4, 0.4),
                     );
                 }
                 spawn_section_divider(section, fleet_color);
-                if !report.fleet_terminated {
-                    let health_color = if report.fleet_breaches_remaining <= 3 {
+                if !contract.terminated {
+                    let health_color = if remaining <= 3 {
                         Color::srgb(0.9, 0.4, 0.4)
                     } else {
                         Color::srgb(0.6, 0.6, 0.6)
@@ -477,16 +480,16 @@ fn spawn_kpi_expanded_view(parent: &mut ChildSpawnerCommands, report: &DayEndRep
                     spawn_indented_row(
                         section,
                         "  Breaches Remaining",
-                        &format!("{}", report.fleet_breaches_remaining),
+                        &format!("{}", remaining),
                         health_color,
                     );
                 }
                 spawn_insight_row(
                     section,
                     fleet_insight(
-                        report.fleet_vehicles_missed,
-                        report.fleet_breaches_remaining,
-                        report.fleet_terminated,
+                        contract.vehicles_missed_today,
+                        remaining,
+                        contract.terminated,
                     ),
                 );
             }

@@ -950,11 +950,12 @@ pub fn ocpi_tariff_system(
             price_cents,
         };
 
-        let dummy_site_id = SiteId(9000 + contract.day_accepted);
-        if queue.last_emitted_tariff.get(&dummy_site_id) == Some(&fingerprint) {
+        if queue.last_emitted_fleet_tariff.get(&contract.def.id) == Some(&fingerprint) {
             continue;
         }
-        queue.last_emitted_tariff.insert(dummy_site_id, fingerprint);
+        queue
+            .last_emitted_fleet_tariff
+            .insert(contract.def.id.clone(), fingerprint);
 
         let ts_iso = queue
             .game_time_to_utc(game_clock.total_game_time)
@@ -1055,6 +1056,34 @@ pub fn ocpi_hacker_event_system(
             "Incident",
             "CyberAttackMitigated",
             serde_json::to_string_pretty(&payload).unwrap_or_default(),
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::resources::{FleetContractManager, builtin_fleet_contracts};
+
+    #[test]
+    fn fleet_tariffs_signed_on_same_day_emit_once_per_operator() {
+        let mut mgr = FleetContractManager {
+            available: builtin_fleet_contracts(),
+            ..default()
+        };
+        assert!(mgr.accept_contract("metro_transit", 1));
+        assert!(mgr.accept_contract("grabfood_saigon", 1));
+        let mut app = App::new();
+        app.insert_resource(mgr)
+            .init_resource::<MultiSiteManager>()
+            .init_resource::<GameClock>()
+            .init_resource::<OcpiMessageQueue>()
+            .add_systems(Update, ocpi_tariff_system);
+        app.update();
+        app.update();
+        assert_eq!(
+            app.world().resource::<OcpiMessageQueue>().event_log.len(),
+            2
         );
     }
 }

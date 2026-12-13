@@ -3,6 +3,8 @@
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+mod connector;
+pub use connector::{CONTACT_NAMES, CONTACTS, Connectors, LeadWear};
 
 /// Charger type enum
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
@@ -274,6 +276,7 @@ pub struct Charger {
     pub scripted_fault_type: Option<FaultType>,
     /// Connector jam chance (0.0 - 1.0)
     pub connector_jam_chance: f32,
+    pub connectors: Connectors,
     /// Connector type string
     pub connector_type: String,
     /// Grid position if placed from build mode
@@ -348,6 +351,7 @@ impl Default for Charger {
             scripted_fault_time: None,
             scripted_fault_type: None,
             connector_jam_chance: 0.0,
+            connectors: Connectors::default(),
             connector_type: "CCS".to_string(),
             grid_position: None,
             requested_power_kw: 0.0,
@@ -422,12 +426,16 @@ impl Charger {
 
     pub fn get_derated_power(&self) -> f32 {
         // Apply health-based derating and tier efficiency
-        self.rated_power_kw * self.health * self.tier.efficiency()
+        let lead = self.engaged_head().map_or(1., |head| {
+            head.power_factor(self.charger_type == ChargerType::DcFast)
+        });
+        self.rated_power_kw * self.health * self.tier.efficiency() * lead
     }
 
     /// Get the effective connector jam chance (base * tier multiplier)
     pub fn effective_jam_chance(&self) -> f32 {
-        (self.connector_jam_chance * self.tier.jam_multiplier()).clamp(0.0, 1.0)
+        let wear = self.engaged_head().map_or(1., LeadWear::jam_multiplier);
+        (self.connector_jam_chance * self.tier.jam_multiplier() * wear).clamp(0.0, 1.0)
     }
 
     /// Get effective action success rate (base + tier bonus)

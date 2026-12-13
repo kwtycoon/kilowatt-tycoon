@@ -7,6 +7,11 @@ use crate::states::AppState;
 #[derive(Component)]
 pub struct PauseMenuUI;
 
+/// A renderer may provide its own pause surface while retaining the
+/// standard pause inputs and state transitions.
+#[derive(Resource)]
+pub struct CustomPauseUi;
+
 /// Types of buttons in the pause menu.
 #[derive(Component, Debug, Clone, Copy)]
 pub enum PauseMenuButton {
@@ -61,7 +66,10 @@ pub fn pause_menu_system(
 }
 
 /// Called when entering the paused state.
-pub fn on_enter_paused(mut commands: Commands) {
+pub fn on_enter_paused(mut commands: Commands, custom: Option<Res<CustomPauseUi>>) {
+    if custom.is_some() {
+        return;
+    }
     commands
         .spawn((
             PauseMenuUI,

@@ -1,0 +1,379 @@
+//! One place to resume, learn the controls, set preferences or start again.
+//! Navigating inside this surface never leaves AppState::Paused.
+use super::operators::{FullLength, Portrait};
+use bevy::{
+    ecs::hierarchy::ChildSpawnerCommands,
+    prelude::*,
+    ui::{FocusPolicy, UiSystems},
+};
+use kilowatt_tycoon::{
+    audio::SoundEnabled,
+    resources::*,
+    states::{self, AppState, PauseMenuButton, PauseMenuUI},
+    ui,
+};
+
+const INK: Color = Color::srgb_u8(10, 22, 36);
+const RAISED: Color = Color::srgb_u8(24, 40, 58);
+const LINE: Color = Color::srgb_u8(54, 74, 93);
+const PAPER: Color = Color::srgb_u8(245, 248, 245);
+const BODY: Color = Color::srgb_u8(180, 201, 222);
+const MINT: Color = Color::srgb_u8(116, 233, 176);
+const GOLD: Color = Color::srgb_u8(255, 202, 79);
+const CORAL: Color = Color::srgb_u8(255, 148, 130);
+
+#[derive(Resource, Component, Default, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Page {
+    #[default]
+    Main,
+    Controls,
+    Restart,
+}
+
+#[derive(Component, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Choice {
+    Resume,
+    Controls,
+    Sound,
+    Units,
+    Restart,
+    Cancel,
+    Back,
+    Confirm,
+}
+
+pub(super) fn install(app: &mut App) {
+    app.insert_resource(states::CustomPauseUi)
+        .init_resource::<Page>()
+        .add_systems(OnEnter(AppState::Paused), spawn)
+        .add_systems(
+            Update,
+            navigate
+                .before(states::toggle_pause)
+                .before(states::pause_menu_system)
+                .run_if(in_state(AppState::Paused)),
+        )
+        .add_systems(
+            PostUpdate,
+            style
+                .before(UiSystems::Prepare)
+                .run_if(in_state(AppState::Paused)),
+        );
+}
+
+struct Skin<'a> {
+    font: Handle<Font>,
+    assets: &'a AssetServer,
+}
+
+impl Skin<'_> {
+    fn label<S: Into<String>>(&self, value: S, size: f32, color: Color) -> impl Bundle + use<S> {
+        (
+            Text::new(value),
+            TextFont {
+                font: self.font.clone(),
+                font_size: size,
+                ..default()
+            },
+            TextColor(color),
+            Pickable::IGNORE,
+        )
+    }
+    fn icon(&self, name: &str, size: f32, color: Color) -> impl Bundle + use<> {
+        (
+            ImageNode::new(self.assets.load(format!("kw://v2/art/icons/{name}.png")))
+                .with_color(color),
+            Node {
+                width: px(size),
+                height: px(size),
+                flex_shrink: 0.,
+                ..default()
+            },
+            Pickable::IGNORE,
+        )
+    }
+    fn button(
+        &self,
+        parent: &mut ChildSpawnerCommands,
+        action: Choice,
+        title: &str,
+        glyph: &str,
+        hint: &str,
+    ) {
+        let (bg, fg) = colors(action, false);
+        let mut row = parent.spawn((
+            Button,
+            action,
+            Name::new(title.to_owned()),
+            Node {
+                width: percent(100),
+                height: px(49),
+                align_items: AlignItems::Center,
+                padding: UiRect::horizontal(px(16)),
+                column_gap: px(12),
+                ..default()
+            },
+            BackgroundColor(bg),
+            BorderRadius::all(px(10)),
+        ));
+        match action {
+            Choice::Resume => {
+                row.insert(PauseMenuButton::Resume);
+            }
+            Choice::Confirm => {
+                row.insert(PauseMenuButton::MainMenu);
+            }
+            Choice::Sound => {
+                row.insert(ui::SoundToggleButton);
+            }
+            Choice::Units => {
+                row.insert(ui::UnitToggleButton);
+            }
+            _ => {}
+        }
+        row.with_children(|b| {
+            b.spawn(self.icon(glyph, 22., fg));
+            b.spawn(self.label(title, 18., fg));
+            let mut suffix = b.spawn((
+                self.label(hint, 15.5, if fg == PAPER { BODY } else { fg }),
+                Node {
+                    margin: UiRect::left(Val::Auto),
+                    ..default()
+                },
+            ));
+            match action {
+                Choice::Sound => {
+                    suffix.insert(ui::SoundToggleLabel);
+                }
+                Choice::Units => {
+                    suffix.insert(ui::UnitToggleLabel);
+                }
+                _ => {}
+            }
+        });
+    }
+}
+
+fn colors(action: Choice, over: bool) -> (Color, Color) {
+    match action {
+        Choice::Resume | Choice::Cancel => (
+            if over {
+                Color::srgb_u8(162, 247, 207)
+            } else {
+                MINT
+            },
+            INK,
+        ),
+        Choice::Confirm => (
+            if over {
+                Color::srgb_u8(255, 181, 158)
+            } else {
+                CORAL
+            },
+            INK,
+        ),
+        Choice::Restart => (
+            if over {
+                Color::srgb_u8(75, 43, 47)
+            } else {
+                Color::srgb_u8(46, 34, 43)
+            },
+            CORAL,
+        ),
+        _ => (
+            if over {
+                Color::srgb_u8(40, 63, 86)
+            } else {
+                RAISED
+            },
+            PAPER,
+        ),
+    }
+}
+fn column(gap: f32) -> Node {
+    Node {
+        flex_direction: FlexDirection::Column,
+        row_gap: px(gap),
+        ..default()
+    }
+}
+fn spread() -> Node {
+    Node {
+        width: percent(100),
+        justify_content: JustifyContent::SpaceBetween,
+        align_items: AlignItems::Center,
+        ..default()
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn spawn(
+    mut commands: Commands,
+    mut page: ResMut<Page>,
+    profile: Res<PlayerProfile>,
+    sound: Res<SoundEnabled>,
+    units: Res<UnitSystem>,
+    clock: Res<GameClock>,
+    sites: Res<MultiSiteManager>,
+    game: Res<GameState>,
+    assets: Res<AssetServer>,
+) {
+    *page = Page::Main;
+    let skin = Skin {
+        font: assets.load("kw://v2/art/Lato-Bold.ttf"),
+        assets: &assets,
+    };
+    let kind = profile.character.unwrap_or(CharacterKind::Raccoon);
+    let site = sites
+        .active_site()
+        .map(|s| s.name.as_str())
+        .unwrap_or("Station");
+    commands.spawn((
+        PauseMenuUI,Interaction::None, FocusPolicy::Block, GlobalZIndex(1500),
+        Node {position_type:PositionType::Absolute,width:percent(100),height:percent(100),
+            align_items:AlignItems::Center,justify_content:JustifyContent::Center,..default()},
+        BackgroundColor(Color::srgba(0.012,0.027,0.047,0.69))
+    )).with_children(|root|{
+        root.spawn((
+            Node {padding:UiRect::all(px(26)),column_gap:px(30),border:UiRect::all(px(1)),..default()},
+            BorderColor::all(LINE),BorderRadius::all(px(22)),BackgroundColor(INK)
+        )).with_children(|sheet|{
+            // The profile view remains mounted as the right-hand pages change.
+            sheet.spawn((Node {width:px(410),..column(0.)},BorderRadius::all(px(15)),BackgroundColor(RAISED)))
+                .with_children(|card|{
+                    card.spawn((
+                        ImageNode::default(),Portrait(kind),FullLength,Interaction::None,
+                        bevy::ui::RelativeCursorPosition::default(),
+                        Node{width:px(410),height:px(410),..default()}, BorderRadius::top(px(15)),
+                    )).with_children(|stage|{
+                        stage.spawn((
+                            super::operators::Hint,
+                            Node{position_type:PositionType::Absolute,left:px(14),bottom:px(14),
+                                padding:UiRect::axes(px(10),px(6)),..column(2.)},
+                            BorderRadius::all(px(8)), BackgroundColor(INK.with_alpha(0.81)), Pickable::IGNORE,
+                        )).with_children(|hint|{
+                            hint.spawn(skin.label("Drag to turn",14.,PAPER));
+                            hint.spawn(skin.label("Scroll to zoom",14.,BODY));
+                        });
+                    });
+                    card.spawn(Node{padding:UiRect::all(px(18)),..column(6.)}).with_children(|identity|{
+                        identity.spawn(spread()).with_children(|r|{
+                            r.spawn(skin.label(kind.display_name(),21.,PAPER));
+                            r.spawn(skin.label("OPERATOR",13.,MINT));
+                        });
+                        identity.spawn(skin.label(match kind{
+                            CharacterKind::Ant=>"30% less charger downtime",
+                            CharacterKind::Mallard=>"20% more walk-in customers",
+                            CharacterKind::Raccoon=>"15% lower demand charges",
+                        },16.,BODY));
+                    });
+                });
+            for page in [Page::Main,Page::Controls,Page::Restart] {
+                sheet.spawn((
+                    page,Node{display:if page==Page::Main{Display::Flex}else{Display::None},
+                    width:px(440),justify_content:JustifyContent::SpaceBetween,..column(12.)}
+                )).with_children(|panel|match page {
+                    Page::Main=>{
+                        panel.spawn(column(8.)).with_children(|top|{
+                            top.spawn(skin.label(format!("DAY {}    /    {}",clock.day,clock.time_of_day_12h()),15.,GOLD));
+                            top.spawn(skin.label("Game paused",34.,PAPER));
+                            top.spawn(spread()).with_children(|r|{
+                                r.spawn(skin.label(site,17.,BODY));
+                                r.spawn(skin.label(super::deck::money(game.cash),17.,MINT));
+                            });
+                        });
+                        panel.spawn(column(9.)).with_children(|buttons|{
+                            skin.button(buttons,Choice::Resume,"Resume","play","Esc");
+                            skin.button(buttons,Choice::Controls,"Controls","help","›");
+                            skin.button(buttons,Choice::Sound,"Audio","sound",sound.label());
+                            skin.button(buttons,Choice::Units,"Units","tune",units.label());
+                        });
+                        skin.button(panel,Choice::Restart,"Start a new game","left","›");
+                    }
+                    Page::Controls=> {
+                        panel.spawn(skin.label("Controls",31.,PAPER));
+                        panel.spawn(column(6.)).with_children(|list|{
+                            for (command,keys) in [
+                                ("Pan","WASD  /  arrows"),("Orbit","Middle drag  /  Q  E"),
+                                ("Zoom","Scroll  /  pinch"),("Fit station","Home"),
+                                ("Charging row  /  neighborhood","V  /  C"),
+                                ("Follow  /  next visitor","F  /  N"),("Meet operator  /  group photo","O  /  G"),("Focus selected charger","Z"),
+                                ("Previous  /  next charger","[  /  ]"),("Inspect connector","I"),("Energy view","P"),
+                                ("Pause or resume time","Space"),("Photo mode","F8"),
+                                ("Switch 2D and 3D","F6"),("Cancel tool  /  back","Esc"),
+                            ]{
+                                list.spawn(spread()).with_children(|line|{
+                                    line.spawn(skin.label(command,16.,BODY));
+                                    line.spawn(skin.label(keys,16.,PAPER));
+                                });
+                            }
+                        });
+                        skin.button(panel,Choice::Back,"Back","prev","Esc");
+                    }
+                    Page::Restart=>{
+                        panel.spawn(column(18.)).with_children(|top|{
+                            top.spawn(skin.icon("warning",38.,CORAL));
+                            top.spawn(skin.label("Start a new game?",32.,PAPER));
+                            top.spawn(skin.label(format!("This ends {}’s current run on day {}. You’ll lose the stations, equipment, contracts and cash from this run.",profile.name,clock.day),19.,BODY));
+                            top.spawn(skin.label("Your achievements and preferences will carry over.",17.,MINT));
+                        });
+                        panel.spawn(column(10.)).with_children(|actions|{
+                            skin.button(actions,Choice::Cancel,"Keep this game","prev","Esc");
+                            skin.button(actions,Choice::Confirm,"End run and start over","left","");
+                        });
+                    }
+                });
+            }
+        });
+    });
+}
+
+fn navigate(
+    mut page: ResMut<Page>,
+    mut keys: ResMut<ButtonInput<KeyCode>>,
+    choices: Query<(&Interaction, &Choice), Changed<Interaction>>,
+    mut next: ResMut<NextState<AppState>>,
+) {
+    let back = keys.clear_just_pressed(KeyCode::Escape);
+    if *page != Page::Main {
+        keys.clear_just_pressed(KeyCode::KeyR);
+    }
+    if back {
+        if *page == Page::Main {
+            next.set(AppState::Playing);
+        } else {
+            *page = Page::Main;
+        }
+        return;
+    }
+    for (state, action) in &choices {
+        if *state != Interaction::Pressed {
+            continue;
+        }
+        match action {
+            Choice::Restart => *page = Page::Restart,
+            Choice::Controls => *page = Page::Controls,
+            Choice::Cancel | Choice::Back => *page = Page::Main,
+            _ => {}
+        }
+    }
+}
+
+fn style(
+    page: Res<Page>,
+    mut pages: Query<(&Page, &mut Node)>,
+    mut choices: Query<(&Choice, &Interaction, &mut BackgroundColor)>,
+) {
+    for (p, mut node) in &mut pages {
+        node.display = if *p == *page {
+            Display::Flex
+        } else {
+            Display::None
+        };
+    }
+    for (action, interaction, mut bg) in &mut choices {
+        bg.set_if_neq(BackgroundColor(
+            colors(*action, *interaction != Interaction::None).0,
+        ));
+    }
+}

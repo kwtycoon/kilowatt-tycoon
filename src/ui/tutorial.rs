@@ -561,8 +561,12 @@ pub fn position_tutorial_pointer(
         ),
     >,
     // Query real UI positions
-    start_day_btn_q: Query<&GlobalTransform, With<crate::ui::sidebar::StartDayButton>>,
+    start_day_btn_q: Query<
+        (&bevy::ui::UiGlobalTransform, &ComputedNode),
+        With<crate::ui::sidebar::StartDayButton>,
+    >,
     window_q: Query<&Window, With<PrimaryWindow>>,
+    scale: Res<UiScale>,
 ) {
     let Some(current_step) = tutorial_state.current_step else {
         return;
@@ -586,45 +590,24 @@ pub fn position_tutorial_pointer(
     let Ok(window) = window_q.single() else {
         return;
     };
-    let window_width = window.width();
-    let window_height = window.height();
-
-    // Position pointer with offset to account for box width (450px)
+    let width = window.width() / scale.0.max(0.01);
+    // Both HUDs own a Start Day button. The hidden one has a zero-sized
+    // layout. UI transforms are in physical pixels, unlike Val::Px.
+    let center = if current_step == TutorialStep::StartDay {
+        start_day_btn_q
+            .iter()
+            .find(|(_, node)| node.size().x > 0.)
+            .map(|(pos, node)| {
+                (pos.translation + Vec2::Y * node.size().y / 2.) * node.inverse_scale_factor()
+                    + Vec2::Y * 8.
+            })
+            .unwrap_or(vec2(width * 0.8, 70.))
+    } else {
+        vec2(width * 0.60, 148.)
+    };
     for mut node in &mut pointer_root_q {
-        let target_pos = match current_step {
-            TutorialStep::PlaceCharger => {
-                // Position above a charger spot, moved up one tile (64px)
-                (650.0, 116.0) // Was 180, moved up 64px
-            }
-            TutorialStep::PlaceTransformer => {
-                // Position above grass area (left side)
-                (350.0, 150.0)
-            }
-            TutorialStep::StartDay => {
-                // Query actual button position for perfect alignment
-                if let Ok(transform) = start_day_btn_q.single() {
-                    let world_pos = transform.translation();
-                    // Convert world coordinates to screen coordinates
-                    let screen_x = world_pos.x + window_width / 2.0;
-                    let screen_y = window_height / 2.0 - world_pos.y;
-
-                    // Position pointer below button
-                    // Offset: -225px to center the 450px box, +70px below button
-                    (screen_x - 225.0, screen_y + 70.0)
-                } else {
-                    // Fallback position
-                    (950.0, 90.0)
-                }
-            }
-            TutorialStep::FixCharger => {
-                // Position above center charger area
-                (650.0, 120.0)
-            }
-            _ => (0.0, 0.0),
-        };
-
-        node.left = Val::Px(target_pos.0);
-        node.top = Val::Px(target_pos.1);
+        node.left = Val::Px((center.x - 225.).clamp(0., (width - 450.).max(0.)));
+        node.top = Val::Px(center.y);
     }
 }
 
@@ -808,63 +791,49 @@ pub fn check_tutorial_progress(
     mut tutorial_state: ResMut<TutorialState>,
     multi_site: Res<MultiSiteManager>,
     build_state: Res<BuildState>,
-    charger_q: Query<&crate::components::Charger>,
-    tutorial_fault: Option<Res<TutorialFaultInjected>>,
+    charger_q: Query<(
+        &crate::components::Charger,
+        &crate::components::BelongsToSite,
+    )>,
+    tutorial_fault: Res<TutorialFaultInjected>,
 ) {
-    if !tutorial_state.is_active() {
-        return;
-    }
-
-    let Some(current_step) = tutorial_state.current_step else {
+    let Some(current) = tutorial_state.current_step else {
         return;
     };
-
-    // Only check auto-advancing steps
-    if !current_step.auto_advances() {
+    let Some(site) = multi_site.active_site() else {
         return;
-    }
-
-    let should_advance = match current_step {
-        TutorialStep::PlaceCharger => {
-            // Check if player has placed any charger (check if any Charger components exist)
-            !charger_q.is_empty()
-        }
-        TutorialStep::PlaceTransformer => {
-            // Check if player has placed any transformer on the active site
-            if let Some(active_site) = multi_site.active_site() {
-                !active_site.grid.transformers.is_empty()
+    };
+    let next = match current {
+        // Re-evaluate when the player swaps stations, adds a DC charger,
+        // or sells the last charger before opening.
+        TutorialStep::PlaceCharger | TutorialStep::PlaceTransformer | TutorialStep::StartDay => {
+            let bays = site.grid.get_charger_bays();
+            if build_state.is_open {
+                TutorialStep::FixCharger
+            } else if bays.is_empty() {
+                TutorialStep::PlaceCharger
+            } else if !site.grid.has_transformer() && bays.iter().any(|(_, _, pad)| pad.is_dcfc()) {
+                TutorialStep::PlaceTransformer
             } else {
-                false
+                TutorialStep::StartDay
             }
         }
-        TutorialStep::StartDay => {
-            // Check if day has started (build mode is open)
-            build_state.is_open
-        }
         TutorialStep::FixCharger => {
-            // Only check the specific charger that received the tutorial fault,
-            // rather than requiring ALL chargers to be fault-free (which races
-            // with scripted/stochastic fault injection).
-            let tutorial_charger_fixed = tutorial_fault
-                .as_ref()
-                .and_then(|tf| tf.charger_id.as_ref())
-                .map(|target_id| {
-                    charger_q
-                        .iter()
-                        .any(|c| c.id == *target_id && c.current_fault.is_none())
-                })
-                .unwrap_or(false);
-            build_state.is_open && tutorial_charger_fixed
+            let fixed = tutorial_fault
+                .target
+                .and_then(|id| charger_q.get(id).ok())
+                .is_some_and(|(charger, owner)| {
+                    owner.site_id == site.id && charger.current_fault.is_none()
+                });
+            if !fixed {
+                return;
+            }
+            TutorialStep::SwitchSite
         }
-        _ => false,
+        _ => return,
     };
-
-    if should_advance && let Some(next_step) = current_step.next() {
-        tutorial_state.advance_to(next_step);
-        info!(
-            "Tutorial: Auto-advanced from {:?} to {:?}",
-            current_step, next_step
-        );
+    if current != next {
+        tutorial_state.advance_to(next);
     }
 }
 
@@ -945,43 +914,132 @@ pub fn manage_tutorial_highlights(
 /// Tracks which charger received the fault so advancement only checks that charger.
 #[derive(Resource, Default)]
 pub struct TutorialFaultInjected {
-    pub injected: bool,
-    /// The ID of the charger that received the tutorial fault
-    pub charger_id: Option<String>,
+    // Charger names restart at each property. Track the exact entity.
+    pub target: Option<Entity>,
 }
 
 pub fn inject_tutorial_fault(
     mut injected: ResMut<TutorialFaultInjected>,
     tutorial_state: Res<TutorialState>,
     build_state: Res<BuildState>,
-    mut charger_q: Query<&mut crate::components::Charger>,
+    sites: Res<MultiSiteManager>,
+    mut charger_q: Query<(
+        Entity,
+        &mut crate::components::Charger,
+        &crate::components::BelongsToSite,
+    )>,
 ) {
-    // Only inject once per tutorial run
-    if injected.injected {
+    if tutorial_state.current_step != Some(TutorialStep::FixCharger) || !build_state.is_open {
         return;
     }
-
-    // Only inject when on the FixCharger step and day is running
-    if !matches!(tutorial_state.current_step, Some(TutorialStep::FixCharger)) {
+    let Some(site) = sites.viewed_site_id else {
+        return;
+    };
+    if let Some(target) = injected.target
+        && let Ok((_, _, owner)) = charger_q.get(target)
+        && owner.site_id == site
+    {
         return;
     }
-
-    if !build_state.is_open {
-        return;
-    }
-
-    // Find first available charger without a fault
-    for mut charger in &mut charger_q {
-        if charger.current_fault.is_none() && !charger.is_disabled {
-            // Inject a communication error fault (instant fix via remote)
+    for (entity, mut charger, owner) in &mut charger_q {
+        if owner.site_id == site && charger.current_fault.is_none() && !charger.is_disabled {
             charger.current_fault = Some(crate::components::FaultType::CommunicationError);
-            injected.injected = true;
-            injected.charger_id = Some(charger.id.clone());
+            injected.target = Some(entity);
             info!(
                 "Tutorial: Injected communication error fault on charger {}",
                 charger.id
             );
             break;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::components::{BelongsToSite, Charger, FaultType};
+    use crate::resources::{ChargerPadType, SiteArchetype, SiteId, SiteState, TileContent};
+
+    #[test]
+    fn tutorial_follows_local_chargers_and_only_requires_power_for_dc() {
+        let mut app = App::new();
+        let mut sites = MultiSiteManager::default();
+        for (id, pad) in [
+            (SiteId(1), ChargerPadType::L2),
+            (SiteId(2), ChargerPadType::DCFC150),
+        ] {
+            let mut site = SiteState::new(
+                id,
+                SiteArchetype::ParkingLot,
+                "Test".into(),
+                1000.,
+                60.,
+                1,
+                (16, 12),
+            );
+            site.grid
+                .set_tile_content(5, 5, TileContent::ParkingBaySouth);
+            site.grid.set_tile_content(5, 6, TileContent::Lot);
+            site.grid.place_charger(5, 5, pad).unwrap();
+            sites.owned_sites.insert(id, site);
+        }
+        sites.switch_to_site(SiteId(2)).unwrap();
+        app.insert_resource(sites)
+            .insert_resource(TutorialState {
+                current_step: Some(TutorialStep::PlaceCharger),
+                ..default()
+            })
+            .init_resource::<TutorialFaultInjected>()
+            .init_resource::<BuildState>()
+            .add_systems(
+                Update,
+                (check_tutorial_progress, inject_tutorial_fault).chain(),
+            );
+        let offsite = app
+            .world_mut()
+            .spawn((Charger::default(), BelongsToSite::new(SiteId(2))))
+            .id();
+        let local = app
+            .world_mut()
+            .spawn((Charger::default(), BelongsToSite::new(SiteId(1))))
+            .id();
+        app.update();
+        assert_eq!(
+            app.world().resource::<TutorialState>().current_step,
+            Some(TutorialStep::PlaceTransformer)
+        );
+        app.world_mut()
+            .resource_mut::<MultiSiteManager>()
+            .switch_to_site(SiteId(1))
+            .unwrap();
+        app.update();
+        assert_eq!(
+            app.world().resource::<TutorialState>().current_step,
+            Some(TutorialStep::StartDay)
+        );
+        app.world_mut().resource_mut::<BuildState>().is_open = true;
+        app.update();
+        app.update();
+        assert_eq!(
+            app.world().resource::<TutorialState>().current_step,
+            Some(TutorialStep::FixCharger)
+        );
+        assert_eq!(
+            app.world().get::<Charger>(local).unwrap().current_fault,
+            Some(FaultType::CommunicationError)
+        );
+        assert_eq!(
+            app.world().get::<Charger>(offsite).unwrap().current_fault,
+            None
+        );
+        app.world_mut()
+            .get_mut::<Charger>(local)
+            .unwrap()
+            .current_fault = None;
+        app.update();
+        assert_eq!(
+            app.world().resource::<TutorialState>().current_step,
+            Some(TutorialStep::SwitchSite)
+        );
     }
 }

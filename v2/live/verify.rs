@@ -1,0 +1,557 @@
+//! Offline native acceptance test. Use --3d --verify-3d on the main binary.
+//! Inputs go through the same camera, placement, selection, dispatch and
+//! revenue systems as a normal game. Network score submission is disabled.
+use super::{record, traffic, vehicle};
+use bevy::{
+    prelude::*,
+    render::view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk},
+    time::TimeUpdateStrategy,
+};
+use kilowatt_tycoon::{
+    components::{BelongsToSite, Charger, Driver, MovementPhase, VehicleMovement, VehicleType},
+    helpers::{GamePointer, WorldProjection},
+    resources::*,
+    states::AppState,
+    systems::GameSystemSet,
+};
+use std::{path::PathBuf, time::Duration};
+
+#[path = "cast_test.rs"]
+mod cast_test;
+
+#[path = "fleet_test.rs"]
+mod fleet_test;
+
+#[path = "incidents_test.rs"]
+mod incidents_test;
+
+#[path = "management_test.rs"]
+mod management_test;
+
+#[path = "menu_test.rs"]
+mod menu_test;
+
+#[path = "onboarding_test.rs"]
+mod onboarding_test;
+
+#[path = "operator_test.rs"]
+mod operator_test;
+
+#[path = "open_days.rs"]
+mod open_days;
+
+#[path = "sites_test.rs"]
+mod sites_test;
+
+#[path = "route_test.rs"]
+mod route_test;
+
+#[path = "parking_test.rs"]
+mod parking_test;
+
+#[path = "wear_test.rs"]
+mod wear_test;
+
+#[path = "service_test.rs"]
+mod service_test;
+
+// At the large budget used by the full-lot test, two adjacent display
+// balances can be a quarter dollar apart. Check every cent in the same
+// decimal journal that actually paid for the property and equipment.
+fn verify_purchase(opening: rust_decimal::Decimal, game: &GameState, rent: f32, spent: i32) {
+    use rust_decimal::Decimal;
+    let expected = Decimal::from_f32_retain(rent).unwrap().round_dp(2) + Decimal::from(spent);
+    assert_eq!(
+        opening - game.ledger.cash_balance(),
+        expected,
+        "construction and rental debits"
+    );
+    game.ledger.verify_cash(game.cash).unwrap();
+}
+
+pub(super) fn install(app: &mut App) {
+    let routes = std::env::args().any(|s| s == "--verify-traffic");
+    if !routes && !std::env::args().any(|s| s == "--verify-3d") {
+        return;
+    }
+    parking_test::trace_if_requested(app);
+    app.world_mut()
+        .remove_resource::<kilowatt_tycoon::api::SupabaseConfig>();
+    // Supply incidents explicitly. A random cable theft during a route
+    // changes the assigned bay and cannot be used to test its clearance.
+    app.configure_sets(
+        Update,
+        kilowatt_tycoon::systems::RandomIncidents.run_if(|| false),
+    );
+    if std::env::args().any(|s| s == "--verify-host") {
+        return;
+    }
+    if std::env::args().any(|s| s == "--verify-operators") {
+        operator_test::install(app);
+        return;
+    }
+    if std::env::args().any(|s| s == "--verify-onboarding") {
+        onboarding_test::install(app);
+        return;
+    }
+    if std::env::args().any(|s| s == "--verify-menus") {
+        menu_test::install(app);
+        return;
+    }
+    app.add_systems(OnEnter(AppState::Loading), profile);
+    if std::env::args().any(|s| s == "--verify-open-days") {
+        open_days::install(app);
+        return;
+    }
+    if std::env::args().any(|s| s == "--verify-fleet") {
+        fleet_test::install(app);
+        return;
+    }
+    if !routes {
+        record::Recording::install(app);
+    }
+    let every_bay = std::env::args().any(|s| s == "--verify-bays");
+    if every_bay || std::env::args().any(|s| s == "--verify-sites" || s == "--verify-connectors") {
+        sites_test::install(app, every_bay);
+        return;
+    }
+    app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
+        1. / 60.,
+    )))
+    .init_resource::<Run>()
+    .add_systems(
+        Update,
+        drive
+            .before(GameSystemSet::BuildInput)
+            .before(GameSystemSet::Input)
+            .run_if(in_state(AppState::Playing)),
+    );
+    if std::env::args().any(|s| s == "--verify-wear") {
+        wear_test::install(app);
+    } else if std::env::args().any(|s| s == "--verify-service" || s == "--verify-jam") {
+        service_test::install(app);
+    } else if std::env::args().any(|s| s == "--verify-incidents") {
+        incidents_test::install(app);
+    } else if routes {
+        route_test::install(app);
+    } else {
+        if std::env::args().any(|s| s == "--verify-cast") {
+            app.world_mut().resource_mut::<Run>().cast = true;
+            cast_test::install(app);
+        }
+        if std::env::args().any(|s| s == "--verify-management") {
+            app.world_mut().resource_mut::<Run>().management = true;
+            management_test::install(app);
+        }
+        if std::env::args().any(|s| s == "--verify-parking") {
+            parking_test::install(app);
+        } else if std::env::args().any(|s| s == "--verify-lighting") {
+            app.world_mut().resource_mut::<Run>().lighting = true;
+            app.add_systems(
+                Update,
+                light_study.after(drive).before(super::photo::toggle),
+            );
+        }
+        app.add_systems(Last, check);
+    }
+}
+
+fn profile(mut profile: ResMut<PlayerProfile>, mut tutorial: ResMut<TutorialState>) {
+    tutorial.skip();
+    profile.character = Some(CharacterKind::Raccoon);
+    profile.name = "Local playtest".into();
+}
+
+#[derive(Resource, Default)]
+struct Run {
+    frame: usize,
+    elapsed: usize,
+    initial_cash: f32,
+    visible_frames: usize,
+    powered: bool,
+    capture: bool,
+    management: bool,
+    lighting: bool,
+    cast: bool,
+}
+
+const PLAN: &[(BuildTool, i32, i32)] = &[
+    (BuildTool::Transformer1000kVA, 1, 6),
+    (BuildTool::SolarCanopy, 13, 7),
+    (BuildTool::BatteryStorage, 13, 4),
+    (BuildTool::AmenityWifiRestrooms, 1, 0),
+    (BuildTool::ChargerDCFC150, 4, 9),
+    (BuildTool::ChargerDCFC350, 6, 9),
+    (BuildTool::ChargerDCFC150, 8, 9),
+    (BuildTool::ChargerDCFC50, 10, 9),
+    (BuildTool::ChargerL2, 4, 5),
+    (BuildTool::ChargerDCFC50, 6, 5),
+    (BuildTool::ChargerDCFC150, 8, 5),
+    (BuildTool::ChargerDCFC350, 10, 5),
+];
+
+#[allow(clippy::too_many_arguments)]
+fn drive(
+    mut run: ResMut<Run>,
+    mut build: ResMut<BuildState>,
+    mut pointer: ResMut<GamePointer>,
+    projection: WorldProjection,
+    sites: Res<MultiSiteManager>,
+    game: Res<GameState>,
+    mut keys: ResMut<ButtonInput<KeyCode>>,
+    mut ui: Query<&mut Interaction>,
+    selected: Res<SelectedChargerEntity>,
+    chargers: Query<&Charger>,
+) {
+    let site = sites.active_site().expect("rented site");
+    if site.root_entity.is_none() {
+        return;
+    }
+    let frame = run.frame;
+    run.frame += 1;
+    *pointer = GamePointer::default();
+    for mut interaction in &mut ui {
+        interaction.set_if_neq(Interaction::None);
+    }
+    if frame < 8 {
+        return;
+    }
+    let view = projection.active().expect("active site camera");
+    match frame {
+        8 | 11 => keys.press(KeyCode::F6),
+        9 | 12 => keys.release(KeyCode::F6),
+        10 => assert!(view.site.is_none(), "F6 should return to 2D"),
+        13 => {
+            assert!(view.site.is_some(), "F6 should restore 3D");
+            run.initial_cash = game.cash;
+        }
+        _ => {}
+    }
+    let Some(i) = frame.checked_sub(16) else {
+        return;
+    };
+    let (tool, x, y, height) = if let Some(&(tool, x, y)) = PLAN.get(i) {
+        (tool, x, y, 0.)
+    } else if i == PLAN.len() + 3 {
+        let spent = PLAN.iter().map(|(tool, _, _)| tool.cost()).sum::<i32>();
+        assert_eq!(
+            game.cash,
+            run.initial_cash - spent as f32,
+            "construction debits"
+        );
+        assert_eq!(site.grid.get_charger_bays().len(), 8);
+        assert_eq!(site.grid.total_transformer_capacity(), 1000.);
+        assert_eq!(site.grid.total_solar_kw, 25.);
+        assert_eq!(site.grid.total_battery_kwh, 200.);
+        assert!(site.grid.validate_for_open().can_open);
+        (BuildTool::Select, 6, 9, 1.25)
+    } else if run.lighting && (PLAN.len() + 5..=PLAN.len() + 7).contains(&i) {
+        (
+            BuildTool::PhotovoltaicCanopy,
+            4 + 2 * (i - PLAN.len() - 5) as i32,
+            9,
+            0.,
+        )
+    } else {
+        if i == PLAN.len() + 4 {
+            let target = selected.0.expect("camera picked charger");
+            assert_eq!(chargers.get(target).unwrap().grid_position, Some((6, 9)));
+        }
+        build.selected_tool = BuildTool::Select;
+        return;
+    };
+    build.selected_tool = tool;
+    let world = SiteGrid::grid_to_world(x, y) + site.world_offset();
+    let screen = view
+        .screen(world.extend(0.), height)
+        .expect("project tile to screen");
+    if height == 0. {
+        assert!(
+            view.world_at(screen)
+                .expect("construction ray")
+                .distance(world)
+                < 0.1
+        );
+    }
+    pointer.screen_position = Some(screen);
+    pointer.just_pressed = true;
+}
+
+const PRICE: f32 = 0.48;
+
+#[allow(clippy::too_many_arguments)]
+fn check(
+    mut commands: Commands,
+    mut run: ResMut<Run>,
+    state: Res<State<AppState>>,
+    mut next: ResMut<NextState<AppState>>,
+    mut sites: ResMut<MultiSiteManager>,
+    mut game: ResMut<GameState>,
+    mut clock: ResMut<GameClock>,
+    mut build: ResMut<BuildState>,
+    mut chargers: Query<(Entity, &mut Charger)>,
+    mut selected: ResMut<SelectedChargerEntity>,
+    ports: Res<traffic::Ports>,
+    vehicles: Res<vehicle::Library>,
+    assets: Res<AssetServer>,
+    mut orbit: Single<&mut super::Orbit>,
+    mut time_strategy: ResMut<TimeUpdateStrategy>,
+) {
+    run.elapsed += 1;
+    assert!(
+        run.elapsed < 1800,
+        "playtest stalled in {:?} at frame {}",
+        state.get(),
+        run.frame
+    );
+    if *state.get() == AppState::MainMenu {
+        next.set(AppState::Loading);
+    }
+    if *state.get() != AppState::Playing || run.capture {
+        return;
+    }
+    let start = PLAN.len() + 24;
+    if run.frame < start {
+        return;
+    }
+    let site = sites.active_site_mut().expect("active First Street");
+    if run.frame == start {
+        if run.lighting {
+            assert_eq!(site.grid.photovoltaic_canopies.len(), 3);
+            assert_eq!(
+                site.grid.total_solar_kw,
+                25. + BuildTool::canopy_capacity_for_span(3)
+            );
+        }
+        assert_eq!(chargers.iter().count(), 8);
+        selected.0 = None;
+        site.service_strategy.pricing.mode = PricingMode::Flat;
+        site.service_strategy.pricing.flat.price_kwh = PRICE;
+        site.demand_state.enabled = false;
+        site.bess_state.soc_kwh = 100.;
+        site.bess_state.mode = BessMode::TouArbitrage;
+        game.first_technician_fault_injected = true;
+        clock.game_time = 15. * 3600.;
+        clock.total_game_time = clock.game_time;
+        clock.set_speed(GameSpeed::Normal);
+        // Place deterministic customers at the arrival boundary. The real
+        // driver_arrival_system must adopt them and request power.
+        for (entity, mut charger) in &mut chargers {
+            let (x, y) = charger.grid_position.unwrap();
+            let bay = site
+                .grid
+                .get_tile(x, y)
+                .unwrap()
+                .linked_parking_bay
+                .unwrap();
+            let p = SiteGrid::grid_to_world(bay.0, bay.1);
+            charger.connector_jam_chance = 0.;
+            commands.spawn((
+                Driver {
+                    id: format!("local-{x}-{y}"),
+                    vehicle_type: match x {
+                        4 => VehicleType::Compact,
+                        6 => VehicleType::Sedan,
+                        8 => VehicleType::Suv,
+                        _ => VehicleType::Crossover,
+                    },
+                    assigned_charger: Some(entity),
+                    assigned_bay: Some(bay),
+                    charge_needed_kwh: if (x, y) == (4, 9) { 1.5 } else { 130. },
+                    ..default()
+                },
+                VehicleMovement {
+                    phase: MovementPhase::Parked,
+                    ..default()
+                },
+                BelongsToSite::new(site.id),
+                ChildOf(site.root_entity.unwrap()),
+                Transform::from_translation(p.extend(2.5))
+                    .with_rotation(Quat::from_rotation_z(std::f32::consts::PI)),
+                Visibility::Inherited,
+            ));
+        }
+        build.start_day();
+        return;
+    }
+    assert!(!clock.day_ending);
+    // The first customers reach their plugs at different times. Assert
+    // actual delivery and a full set of physical cycles before freezing
+    // the lot for UI and camera checks. A fixed twenty frames used to
+    // assume that merely parking could start a charge.
+    if !run.powered {
+        let active = chargers
+            .iter()
+            .filter(|(_, c)| c.current_power_kw > 0.)
+            .count();
+        let connected = chargers
+            .iter()
+            .filter(|(_, c)| c.connectors.heads.iter().map(|h| h.cycles).sum::<u32>() == 1)
+            .count();
+        assert!(
+            run.frame < start + 230,
+            "charge did not settle with {active} powered, {connected} mated, {} paid",
+            game.sessions_completed
+        );
+        if game.sessions_completed == 0 || active != 7 || connected != 8 {
+            return;
+        }
+        assert_eq!(game.sessions_completed, 1, "expected one paid charge");
+        assert!(site.energy_delivered_kwh_today >= 1.5);
+        assert!(
+            (site.total_revenue - site.energy_delivered_kwh_today * PRICE).abs() < 0.01,
+            "tariff settlement"
+        );
+        assert!(
+            chargers.iter().any(|(_, c)| c.current_power_kw > 0.),
+            "power dispatch"
+        );
+        let meter = &site.utility_meter;
+        assert!(meter.total_imported_kwh() > 0.);
+        assert!(meter.total_energy_cost > 0. && meter.demand_charge > 0.);
+        assert!(meter.peak_demand_kw > 0.);
+        let tariff = site.site_energy_config.current_rate(clock.game_time);
+        assert!((meter.total_energy_cost - meter.total_imported_kwh() * tariff).abs() < 0.05);
+        assert!(site.bess_state.total_discharged_kwh > 0.);
+        assert!(game.ledger.is_balanced());
+        assert!(game.ledger.verify_cash(game.cash).is_ok());
+        run.powered = true;
+        clock.pause();
+        *time_strategy = TimeUpdateStrategy::ManualDuration(Duration::from_millis(220));
+    }
+    if !vehicles.ready(&assets) || ports.0.len() < 7 {
+        return;
+    }
+    // A GLB can become available after the first simulation frames. Leave
+    // time for the new hierarchy, pipelines and temporal AA to settle.
+    run.visible_frames += 1;
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("v2/captures");
+    if (run.management || run.lighting || run.cast) && run.visible_frames == 18 {
+        run.capture = true;
+        return;
+    }
+    if run.visible_frames == 18 {
+        std::fs::create_dir_all(&dir).expect("capture directory");
+        commands
+            .spawn(Screenshot::primary_window())
+            .observe(save_to_disk(dir.join("live.png")));
+    }
+    if run.visible_frames == 23 {
+        orbit.focus = vec3(-3., 0.95, 5.8);
+        orbit.yaw = -0.62;
+        orbit.pitch = 0.34;
+        orbit.distance = 18.6;
+    }
+    if run.visible_frames < 50 {
+        return;
+    }
+    // Post the real meter to the journal exactly once, without triggering
+    // the day-end flow or submitting a score from the test profile.
+    let bill = site.utility_meter.total_energy_cost + site.utility_meter.demand_charge
+        - site.utility_meter.total_export_revenue
+        + site.pending_maintenance
+        + site.pending_amenity
+        + site.pending_warranty;
+    let before = game.cash;
+    game.flush_site_costs(&mut sites.owned_sites);
+    assert!(
+        (before - game.cash - bill).abs() < 0.05,
+        "utility settlement"
+    );
+    assert!(game.ledger.account_balance(Account::Energy) > rust_decimal::Decimal::ZERO);
+    assert!(game.ledger.account_balance(Account::DemandCharge) > rust_decimal::Decimal::ZERO);
+    assert!(game.ledger.is_balanced());
+    assert!(game.ledger.verify_cash(game.cash).is_ok());
+    run.capture = true;
+    let path = dir.join("live-close.png");
+    commands
+        .spawn(Screenshot::primary_window())
+        .observe(save_to_disk(path))
+        .observe(
+            |_: On<ScreenshotCaptured>, mut exit: MessageWriter<AppExit>| {
+                println!("Verified 3D construction, picking, F6, storage, utility billing, paid sessions and journal settlement");
+                exit.write(AppExit::Success);
+            },
+        );
+}
+
+// Exercise the same full-window view players can open from the toolbar.
+// Sample multiple light conditions without advancing billing or demand.
+#[derive(Default)]
+struct Study {
+    frame: usize,
+    home: Option<super::Orbit>,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn light_study(
+    run: Res<Run>,
+    mut study: Local<Study>,
+    mut clock: ResMut<GameClock>,
+    mut weather: ResMut<EnvironmentState>,
+    mut actions: Single<&mut Interaction, With<super::photo::PhotoButton>>,
+    mut keys: ResMut<ButtonInput<KeyCode>>,
+    mode: Res<super::ViewMode>,
+    mut orbit: Single<&mut super::Orbit>,
+    hud: Single<&Camera, With<IsDefaultUiCamera>>,
+    mut commands: Commands,
+    mut exit: MessageWriter<AppExit>,
+) {
+    if !run.capture {
+        return;
+    }
+    study.frame += 1;
+    let mut capture = |name: &str| {
+        assert!(mode.photo.is_some() && !hud.is_active);
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("v2/captures");
+        std::fs::create_dir_all(&path).unwrap();
+        commands
+            .spawn(Screenshot::primary_window())
+            .observe(save_to_disk(path.join(format!("{name}.png"))));
+    };
+    match study.frame {
+        1 => {
+            study.home = Some(**orbit);
+            **actions = Interaction::Pressed;
+            weather.current_weather = WeatherType::Sunny;
+        }
+        17 => capture("forecourt"),
+        18 => clock.game_time = 17.9 * 3600.,
+        34 => capture("sunset"),
+        35 => {
+            orbit.focus = vec3(-5.5, 1.42, 5.85);
+            orbit.distance = 15.8;
+            orbit.pitch = 0.315;
+            orbit.yaw = -0.36;
+        }
+        52 => capture("golden-hour"),
+        53 => clock.game_time = 21. * 3600.,
+        70 => capture("after-dark"),
+        71 => {
+            clock.game_time = 15.45 * 3600.;
+            weather.current_weather = WeatherType::Rainy;
+            weather.temperature_f = 60.;
+        }
+        92 => capture("rain"),
+        93 => {
+            weather.current_weather = WeatherType::Cold;
+            weather.temperature_f = 20.;
+        }
+        114 => capture("flurries"),
+        115 => keys.press(KeyCode::Escape),
+        116 => keys.release(KeyCode::Escape),
+        125 => {
+            let home = study.home.unwrap();
+            assert!(hud.is_active && mode.photo.is_none());
+            assert!(
+                orbit.focus.distance(home.focus) < 0.01
+                    && (orbit.distance - home.distance).abs() < 0.01
+            );
+            println!(
+                "Verified Photo view, day, sunset, night, rain, cold weather and restored HUD and camera."
+            );
+            exit.write(AppExit::Success);
+        }
+        _ => {}
+    }
+}

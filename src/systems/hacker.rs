@@ -4,6 +4,7 @@
 //! map edge, walks directly to infrastructure, hacks for a duration, then
 //! either executes the attack (overload or price slash) or fails (firewalled).
 
+use super::walking::{self, ARRIVAL_THRESHOLD};
 use bevy::prelude::*;
 use rand::Rng;
 use rand::prelude::IndexedRandom;
@@ -26,16 +27,10 @@ const BASE_HACK_CHANCE_PER_HOUR: f32 = 0.005;
 /// Night-time multiplier (10 PM – 5 AM).
 const NIGHT_MULTIPLIER: f32 = 3.0;
 
-/// Speed at which the hacker walks (pixels per second).
-const HACKER_SPEED: f32 = 80.0;
-
 /// Minimum hacking duration in game seconds (15 minutes).
 const HACK_DURATION_MIN: f32 = 900.0;
 /// Maximum hacking duration in game seconds (45 minutes).
 const HACK_DURATION_MAX: f32 = 2700.0;
-
-/// How close (in pixels) the hacker must be to its target to count as "arrived".
-const ARRIVAL_THRESHOLD: f32 = 8.0;
 
 /// Duration of the overload effect in game seconds (30 minutes).
 /// Intentionally longer than the price slash so the boosted power density has
@@ -336,50 +331,21 @@ pub fn hacker_movement_system(
     let dt = time.delta_secs();
     let speed_multiplier = game_clock.speed.visual_multiplier();
 
-    let bob_speed = 10.0;
-    let bob_amplitude = 2.5;
-    let sway_amplitude = 0.06;
-
     for (mut hacker, mut transform) in query.iter_mut() {
         if hacker.phase != HackerPhase::Infiltrating && hacker.phase != HackerPhase::Fleeing {
             transform.rotation = Quat::IDENTITY;
             continue;
         }
 
-        let current = transform.translation.truncate();
-        let target = hacker.move_target;
-        let distance = current.distance(target);
-
-        if distance < ARRIVAL_THRESHOLD {
-            transform.translation.x = target.x;
-            transform.translation.y = target.y;
-            transform.rotation = Quat::IDENTITY;
-            continue;
-        }
-
-        hacker.anim_timer += dt;
-
-        let speed = HACKER_SPEED * speed_multiplier;
-        let step = speed * dt;
-        let direction = (target - current).normalize();
-
-        transform.translation.x += direction.x * step;
-        transform.translation.y += direction.y * step;
-
-        hacker.base_y = transform.translation.y;
-
-        let bob_offset = bevy::math::ops::sin(hacker.anim_timer * bob_speed).abs() * bob_amplitude;
-        transform.translation.y += bob_offset;
-
-        let sway = bevy::math::ops::sin(hacker.anim_timer * bob_speed) * sway_amplitude;
-        transform.rotation = Quat::from_rotation_z(sway);
-
-        let abs_scale = transform.scale.x.abs();
-        if direction.x < -0.1 {
-            transform.scale.x = -abs_scale;
-        } else if direction.x > 0.1 {
-            transform.scale.x = abs_scale;
-        }
+        let actor = &mut *hacker;
+        walking::step(
+            &mut transform,
+            &mut actor.base_y,
+            &mut actor.anim_timer,
+            actor.move_target,
+            dt,
+            speed_multiplier,
+        );
     }
 }
 
@@ -663,7 +629,7 @@ pub fn hacker_effect_tick_system(
 
     let delta = time.delta_secs() * game_clock.speed.hack_multiplier();
 
-    for (_site_id, site_state) in multi_site.owned_sites.iter_mut() {
+    for site_state in multi_site.owned_sites.values_mut() {
         // Tick overload timer
         if site_state.hacker_overload_remaining_secs > 0.0 {
             site_state.hacker_overload_remaining_secs =

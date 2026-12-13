@@ -3,8 +3,8 @@
 use crate::components::driver::Driver;
 use crate::components::emotion::{DriverEmotion, EmotionReason, TechnicianEmotion};
 use crate::components::technician::Technician;
+use crate::helpers::WorldProjection;
 use crate::resources::GameClock;
-use crate::systems::WorldCamera;
 use bevy::prelude::*;
 
 /// Marker for speech bubble UI
@@ -51,9 +51,9 @@ pub fn spawn_speech_bubbles(
     mut existing_bubbles: Query<(Entity, &mut SpeechBubble, &Children)>,
     mut text_query: Query<&mut Text, With<SpeechBubbleText>>,
     game_clock: Res<GameClock>,
-    camera_query: Query<(&Camera, &GlobalTransform), With<WorldCamera>>,
+    camera_query: WorldProjection,
 ) {
-    let Ok((camera, camera_transform)) = camera_query.single() else {
+    let Some(camera) = camera_query.active() else {
         return;
     };
 
@@ -89,12 +89,7 @@ pub fn spawn_speech_bubbles(
             continue;
         }
 
-        // Get world position above driver (use GlobalTransform for hierarchy-aware position)
-        // Y offset = 100.0 to appear above SoC bar (60) and frustration indicator (80)
-        let world_pos = global_transform.translation() + Vec3::new(0.0, 100.0, 0.0);
-
-        // Convert to screen position
-        let Ok(screen_pos) = camera.world_to_viewport(camera_transform, world_pos) else {
+        let Some(screen_pos) = camera.overlay(global_transform.translation(), 100.0, 2.8) else {
             continue;
         };
 
@@ -139,20 +134,22 @@ pub fn spawn_speech_bubbles(
 pub fn update_speech_bubble_positions(
     drivers: Query<(Entity, &GlobalTransform), With<Driver>>,
     mut bubbles: Query<(&SpeechBubble, &mut Node)>,
-    camera_query: Query<(&Camera, &GlobalTransform), With<WorldCamera>>,
+    camera_query: WorldProjection,
 ) {
-    let Ok((camera, camera_transform)) = camera_query.single() else {
+    let Some(camera) = camera_query.active() else {
         return;
     };
 
     for (bubble, mut node) in &mut bubbles {
         if let Ok((_, driver_global_transform)) = drivers.get(bubble.driver_entity) {
-            // Y offset = 100.0 to match spawn offset
-            let world_pos = driver_global_transform.translation() + Vec3::new(0.0, 100.0, 0.0);
-
-            if let Ok(screen_pos) = camera.world_to_viewport(camera_transform, world_pos) {
+            if let Some(screen_pos) =
+                camera.overlay(driver_global_transform.translation(), 100.0, 2.8)
+            {
                 node.left = Val::Px(screen_pos.x - 60.0);
                 node.top = Val::Px(screen_pos.y - 15.0);
+                node.display = Display::Flex;
+            } else if camera.site.is_some() {
+                node.display = Display::None;
             }
         }
     }
@@ -208,9 +205,9 @@ pub fn spawn_technician_speech_bubbles(
     mut existing_bubbles: Query<(Entity, &mut TechnicianSpeechBubble, &Children)>,
     mut text_query: Query<&mut Text, With<TechnicianSpeechBubbleText>>,
     game_clock: Res<GameClock>,
-    camera_query: Query<(&Camera, &GlobalTransform), With<WorldCamera>>,
+    camera_query: WorldProjection,
 ) {
-    let Ok((camera, camera_transform)) = camera_query.single() else {
+    let Some(camera) = camera_query.active() else {
         return;
     };
 
@@ -245,12 +242,7 @@ pub fn spawn_technician_speech_bubbles(
             continue;
         }
 
-        // Get world position above technician
-        // Y offset = 60.0 to appear above technician sprite
-        let world_pos = global_transform.translation() + Vec3::new(0.0, 60.0, 0.0);
-
-        // Convert to screen position
-        let Ok(screen_pos) = camera.world_to_viewport(camera_transform, world_pos) else {
+        let Some(screen_pos) = camera.overlay(global_transform.translation(), 60.0, 2.4) else {
             continue;
         };
 
@@ -294,20 +286,21 @@ pub fn spawn_technician_speech_bubbles(
 pub fn update_technician_speech_bubble_positions(
     technicians: Query<(Entity, &GlobalTransform), With<Technician>>,
     mut bubbles: Query<(&TechnicianSpeechBubble, &mut Node)>,
-    camera_query: Query<(&Camera, &GlobalTransform), With<WorldCamera>>,
+    camera_query: WorldProjection,
 ) {
-    let Ok((camera, camera_transform)) = camera_query.single() else {
+    let Some(camera) = camera_query.active() else {
         return;
     };
 
     for (bubble, mut node) in &mut bubbles {
         if let Ok((_, tech_global_transform)) = technicians.get(bubble.technician_entity) {
-            // Y offset = 60.0 to match spawn offset
-            let world_pos = tech_global_transform.translation() + Vec3::new(0.0, 60.0, 0.0);
-
-            if let Ok(screen_pos) = camera.world_to_viewport(camera_transform, world_pos) {
+            if let Some(screen_pos) = camera.overlay(tech_global_transform.translation(), 60.0, 2.4)
+            {
                 node.left = Val::Px(screen_pos.x - 60.0);
                 node.top = Val::Px(screen_pos.y - 15.0);
+                node.display = Display::Flex;
+            } else if camera.site.is_some() {
+                node.display = Display::None;
             }
         }
     }

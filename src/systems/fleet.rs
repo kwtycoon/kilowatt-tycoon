@@ -8,7 +8,8 @@ use rand::Rng;
 use crate::components::VehicleFootprint;
 use crate::components::charger::Charger;
 use crate::components::driver::{
-    Driver, DriverMood, DriverState, MovementPhase, PatienceLevel, VehicleMovement,
+    ConnectorOperation, Driver, DriverMood, DriverState, MovementPhase, PatienceLevel,
+    VehicleMovement,
 };
 use crate::events::DriverArrivedEvent;
 use crate::helpers::ui_builders::colors;
@@ -17,6 +18,55 @@ use crate::resources::fleet::{
     FleetHaloTexture, FleetOverlay, FleetVehicle,
 };
 use crate::resources::{BuildState, FleetContractManager, GameClock, GameState, SiteGrid};
+
+// A convoy is already travelling at road speed as it crosses the map edge.
+// Use the regular driver cruise speed, then brake and queue through the
+// same movement systems as retail traffic.
+const APPROACH_SPEED: f32 = 150.;
+
+/// Last shift vehicles need to reach their booked bays before power is
+/// cut at midnight. Allow for the approach across this particular site.
+/// The day and vehicle clocks scale together (480 game seconds per
+/// unscaled movement second), so changing speed does not change the manifest.
+fn closing_approach(grid: &SiteGrid) -> f32 {
+    let (x, y) = grid.entry_pos;
+    let longest = grid
+        .get_charger_bays()
+        .into_iter()
+        .map(|(i, j, _)| i.abs_diff(x) + j.abs_diff(y))
+        .max()
+        .unwrap_or(0);
+    let seconds_per_tile = crate::resources::TILE_SIZE / APPROACH_SPEED
+        * crate::resources::GameSpeed::Normal.multiplier()
+        / crate::resources::GameSpeed::Normal.visual_multiplier();
+    // Allow extra distance for the two bends off the public road, braking,
+    // and the queue through the single entrance. A reservation never extends
+    // the operating day or changes the contracted price.
+    (longest as f32 * 1.35 + 12.) * seconds_per_tile
+}
+
+/// Fill the nearest equally rated spaces from the far end. A convoy
+/// following the same route can peel off in sequence without stacking up
+/// behind a rider braking at the first slot. The final booking takes the
+/// shortest approach. Only reserve the one bay being assigned now.
+fn convoy_bay(
+    entry: (i32, i32),
+    remaining: u32,
+    candidates: impl Iterator<Item = (i32, i32, f32)>,
+) -> Option<(i32, i32)> {
+    let mut bays: Vec<_> = candidates.collect();
+    let distance = |x: i32, y: i32| entry.0.abs_diff(x) + entry.1.abs_diff(y);
+    bays.sort_unstable_by(|&(x, y, a), &(u, v, b)| {
+        b.total_cmp(&a)
+            .then_with(|| (distance(x, y), y, x).cmp(&(distance(u, v), v, u)))
+    });
+    let rating = bays.first()?.2;
+    bays.into_iter()
+        .take(remaining as usize)
+        .take_while(|&(_, _, kw)| kw == rating)
+        .last()
+        .map(|(x, y, _)| (x, y))
+}
 
 /// Spawn fleet vehicles based on active contracts and current game time.
 ///
@@ -28,11 +78,20 @@ pub fn fleet_spawn_system(
     multi_site: Res<crate::resources::MultiSiteManager>,
     game_clock: Res<GameClock>,
     mut fleet_mgr: ResMut<FleetContractManager>,
-    existing_drivers: Query<(&Driver, &crate::components::BelongsToSite, &AgentPos)>,
+    existing_drivers: Query<
+        (
+            &Driver,
+            &crate::components::BelongsToSite,
+            Has<ConnectorOperation>,
+        ),
+        With<AgentPos>,
+    >,
     chargers: Query<(Entity, &Charger, &crate::components::BelongsToSite), Without<Driver>>,
     mut arrived_events: MessageWriter<DriverArrivedEvent>,
     blocking_map: Res<BlockingMap>,
+    entrance: super::driver::RoadTraffic,
     charger_index: Res<crate::hooks::ChargerIndex>,
+    transformers: Query<&crate::components::power::Transformer>,
 ) {
     if !build_state.is_open || game_clock.is_paused() || game_clock.day_ending {
         return;
@@ -48,7 +107,6 @@ pub fn fleet_spawn_system(
         return;
     }
 
-    let hour = game_clock.hour();
     if fleet_mgr.active.is_empty() {
         return;
     }
@@ -62,33 +120,18 @@ pub fn fleet_spawn_system(
             continue;
         }
         for (wi, window) in contract.def.time_windows.iter().enumerate() {
-            let in_window = if window.start_hour <= window.end_hour {
-                hour >= window.start_hour && hour < window.end_hour
-            } else {
-                hour >= window.start_hour || hour < window.end_hour
-            };
-            if !in_window {
-                continue;
-            }
-            let already_spawned = contract.window_spawned.get(wi).copied().unwrap_or(0);
+            let already_spawned = contract.window_spawned[wi];
             if already_spawned >= window.vehicle_count {
                 continue;
             }
-
-            let window_duration_hours = if window.end_hour > window.start_hour {
-                window.end_hour - window.start_hour
+            let now = game_clock.game_time;
+            let dispatch_time = if window.end_hour == 24 {
+                (now + closing_approach(&site_state.grid))
+                    .min(crate::resources::game_clock::DAY_LENGTH_SECONDS - 1.)
             } else {
-                24 - window.start_hour + window.end_hour
+                now
             };
-            let window_duration_secs = window_duration_hours as f32 * 3600.0;
-            let secs_into_window = if hour >= window.start_hour {
-                (hour - window.start_hour) as f32 * 3600.0 + (game_clock.game_time % 3600.0)
-            } else {
-                (24 - window.start_hour + hour) as f32 * 3600.0 + (game_clock.game_time % 3600.0)
-            };
-            let progress = (secs_into_window / window_duration_secs).clamp(0.0, 1.0);
-            let expected = ((window.vehicle_count as f32) * progress).floor() as u32;
-
+            let expected = window.vehicles_due(dispatch_time);
             if already_spawned < expected {
                 let mut rng = rand::rng();
                 let vt = if contract.def.vehicle_types.is_empty() {
@@ -127,20 +170,18 @@ pub fn fleet_spawn_system(
     }
 
     let entry_pos = site_state.grid.entry_pos;
-    let entry_uvec = UVec3::new(entry_pos.0 as u32, entry_pos.1 as u32, 0);
-    if blocking_map.0.contains_key(&entry_uvec) {
+    if super::driver::entry_is_blocked(site_state, &blocking_map, &entrance)
+        || transformers
+            .iter()
+            .any(|t| t.site_id == viewed_id && (t.on_fire || t.destroyed))
+    {
         return;
     }
 
     let occupied_bays: Vec<(i32, i32)> = existing_drivers
         .iter()
         .filter(|(_, b, _)| b.site_id == viewed_id)
-        .filter(|(d, _, _)| {
-            !matches!(
-                d.state,
-                DriverState::Leaving | DriverState::LeftAngry | DriverState::Complete
-            )
-        })
+        .filter(|(d, _, handling)| d.reserves_bay(*handling))
         .filter_map(|(d, _, _)| d.assigned_bay)
         .collect();
 
@@ -180,6 +221,13 @@ pub fn fleet_spawn_system(
     let fleet_marker = FleetVehicle {
         contract_id: contract_id.clone(),
         company_color,
+        contracted_price_per_kwh: contract.def.contracted_price_per_kwh,
+        service_from: if contract.def.time_windows[window_idx].end_hour == 24 {
+            contract.def.time_windows[window_idx].start_hour as f32 * 3600.
+        } else {
+            0.
+        },
+        outcome_recorded: false,
     };
 
     if available_compatible.is_empty() {
@@ -214,7 +262,8 @@ pub fn fleet_spawn_system(
                 ..default()
             };
             let movement = VehicleMovement {
-                speed: 100.0,
+                speed: APPROACH_SPEED,
+                rolling_speed: APPROACH_SPEED,
                 phase: MovementPhase::Arriving,
                 waypoints: vec![world_pos],
                 ..default()
@@ -223,7 +272,7 @@ pub fn fleet_spawn_system(
                 length_tiles: vehicle_type.footprint_length_tiles(),
             };
             let agent_pos = AgentPos(UVec3::new(entry_pos.0 as u32, entry_pos.1 as u32, 0));
-            let pathfind = Pathfind::new_2d(wx as u32, wy as u32);
+            let pathfind = Pathfind::new_2d(wx as u32, wy as u32).mode(PathfindMode::AStar);
 
             let mut entity = Entity::PLACEHOLDER;
             commands.entity(root_entity).with_children(|parent| {
@@ -263,7 +312,8 @@ pub fn fleet_spawn_system(
                 ..default()
             };
             let movement = VehicleMovement {
-                speed: 100.0,
+                speed: APPROACH_SPEED,
+                rolling_speed: APPROACH_SPEED,
                 phase: MovementPhase::DepartingAngry,
                 waypoints: vec![world_pos],
                 ..default()
@@ -272,7 +322,8 @@ pub fn fleet_spawn_system(
                 length_tiles: vehicle_type.footprint_length_tiles(),
             };
             let agent_pos = AgentPos(UVec3::new(entry_pos.0 as u32, entry_pos.1 as u32, 0));
-            let pathfind = Pathfind::new_2d(exit_pos.0 as u32, exit_pos.1 as u32);
+            let pathfind =
+                Pathfind::new_2d(exit_pos.0 as u32, exit_pos.1 as u32).mode(PathfindMode::AStar);
 
             commands.entity(root_entity).with_children(|parent| {
                 parent.spawn((
@@ -290,30 +341,16 @@ pub fn fleet_spawn_system(
             });
         }
     } else {
-        // Pick best available bay
-        let selected_bay = {
-            let mut best: Option<(
-                &(i32, i32, crate::resources::site_grid::ChargerPadType),
-                f32,
-            )> = None;
-            for bay in &available_compatible {
-                let score = site_state
-                    .grid
-                    .get_tile(bay.0, bay.1)
-                    .and_then(|t| t.linked_charger_pad)
-                    .and_then(|(px, py)| charger_index.get_by_position(px, py))
-                    .and_then(|e| chargers.get(e).ok())
-                    .map(|(_, c, _)| c.rated_power_kw)
-                    .unwrap_or(0.0)
-                    + rand::random::<f32>() * 0.01;
-                if best.is_none_or(|(_, s)| score > s) {
-                    best = Some((bay, score));
-                }
-            }
-            best.map(|(b, _)| b)
-        };
-
-        let Some(&(bay_x, bay_y, _)) = selected_bay else {
+        let remaining = contract.def.time_windows[window_idx].vehicle_count
+            - contract.window_spawned[window_idx];
+        let candidates = available_compatible.iter().map(|bay| {
+            let power = super::driver::charger_at_bay(&charger_index, site_state, (bay.0, bay.1))
+                .and_then(|e| chargers.get(e).ok())
+                .filter(|(_, c, _)| c.can_accept_driver())
+                .map_or(0., |(_, c, _)| c.rated_power_kw);
+            (bay.0, bay.1, power)
+        });
+        let Some((bay_x, bay_y)) = convoy_bay(entry_pos, remaining, candidates) else {
             return;
         };
 
@@ -330,7 +367,8 @@ pub fn fleet_spawn_system(
             ..default()
         };
         let movement = VehicleMovement {
-            speed: 100.0,
+            speed: APPROACH_SPEED,
+            rolling_speed: APPROACH_SPEED,
             phase: MovementPhase::Arriving,
             waypoints: vec![world_pos],
             ..default()
@@ -339,7 +377,7 @@ pub fn fleet_spawn_system(
             length_tiles: vehicle_type.footprint_length_tiles(),
         };
         let agent_pos = AgentPos(UVec3::new(entry_pos.0 as u32, entry_pos.1 as u32, 0));
-        let pathfind = Pathfind::new_2d(bay_x as u32, bay_y as u32);
+        let pathfind = Pathfind::new_2d(bay_x as u32, bay_y as u32).mode(PathfindMode::AStar);
 
         let mut entity = Entity::PLACEHOLDER;
         commands.entity(root_entity).with_children(|parent| {
@@ -381,14 +419,25 @@ pub fn fleet_spawn_system(
 
 /// Track fleet vehicle outcomes and apply SLA penalties.
 pub fn fleet_sla_system(
-    fleet_drivers: Query<(&Driver, &FleetVehicle), Changed<Driver>>,
+    clock: Res<GameClock>,
+    mut fleet_drivers: Query<(&Driver, &mut FleetVehicle)>,
     mut fleet_mgr: ResMut<FleetContractManager>,
     mut game_state: ResMut<GameState>,
     mut terminated_events: MessageWriter<FleetContractTerminatedEvent>,
 ) {
-    for (driver, fleet_vehicle) in &fleet_drivers {
+    for (driver, mut fleet_vehicle) in &mut fleet_drivers {
+        // Departure, emotion and movement updates may write Driver multiple
+        // times while the same vehicle is driving toward the exit.
+        if fleet_vehicle.outcome_recorded {
+            continue;
+        }
+        // Cut-off can precede the end of a route and the driver may still
+        // be in transit when the report opens. Record that miss exactly
+        // once, even when the route was unchanged on the closing frame.
+        let unserved = clock.day_ending && driver.charge_received_kwh <= 0.;
         match driver.state {
-            DriverState::LeftAngry => {
+            state if state == DriverState::LeftAngry || unserved => {
+                fleet_vehicle.outcome_recorded = true;
                 if let Some(contract) = fleet_mgr
                     .active
                     .iter_mut()
@@ -431,7 +480,8 @@ pub fn fleet_sla_system(
                     }
                 }
             }
-            DriverState::Complete | DriverState::Leaving => {
+            DriverState::Complete | DriverState::Leaving if driver.charge_received_kwh > 0. => {
+                fleet_vehicle.outcome_recorded = true;
                 if let Some(contract) = fleet_mgr
                     .active
                     .iter_mut()
@@ -808,6 +858,8 @@ pub fn fleet_offer_interaction_system(
     mut commands: Commands,
     mut fleet_mgr: ResMut<FleetContractManager>,
     game_clock: Res<GameClock>,
+    multi_site: Res<crate::resources::MultiSiteManager>,
+    game_state: Res<GameState>,
     accept_query: Query<
         (
             &Interaction,
@@ -822,31 +874,36 @@ pub fn fleet_offer_interaction_system(
             With<crate::resources::fleet::FleetOfferDeclineButton>,
         ),
     >,
-    banner_query: Query<Entity, With<crate::resources::fleet::FleetOfferBanner>>,
+    banner_query: Query<(Entity, &crate::resources::fleet::FleetOfferBanner)>,
 ) {
-    let mut dismiss = false;
-
-    for (interaction, accept_btn) in &accept_query {
-        if *interaction == Interaction::Pressed {
-            fleet_mgr.accept_contract(&accept_btn.contract_id, game_clock.day);
-            info!("[Fleet] Contract '{}' accepted", accept_btn.contract_id);
-            dismiss = true;
-        }
+    let Ok((entity, banner)) = banner_query.single() else {
+        return;
+    };
+    let Some(site) = multi_site.active_site() else {
+        return;
+    };
+    if game_state.reputation < FLEET_OFFER_MIN_REPUTATION
+        || !fleet_mgr
+            .offer_for(site.archetype)
+            .is_some_and(|offer| offer.id == banner.contract_id)
+    {
+        return;
     }
-
-    for interaction in &decline_query {
-        if *interaction == Interaction::Pressed {
-            info!("[Fleet] Contract offer declined");
-            dismiss = true;
-        }
+    if accept_query.iter().any(|(action, button)| {
+        *action == Interaction::Pressed && button.contract_id == banner.contract_id
+    }) {
+        fleet_mgr.accept_contract(&banner.contract_id, game_clock.day);
+        info!("[Fleet] Contract '{}' accepted", banner.contract_id);
+    } else if decline_query
+        .iter()
+        .any(|action| *action == Interaction::Pressed)
+    {
+        fleet_mgr.declined_today.insert(banner.contract_id.clone());
+        info!("[Fleet] Contract '{}' declined", banner.contract_id);
+    } else {
+        return;
     }
-
-    if dismiss {
-        fleet_mgr.offer_shown_today = true;
-        for entity in &banner_query {
-            commands.entity(entity).try_despawn();
-        }
-    }
+    commands.entity(entity).try_despawn();
 }
 
 /// Minimum reputation required for fleet companies to approach the player.
@@ -859,25 +916,19 @@ pub fn spawn_fleet_offer_banner(
     fleet_mgr: Res<FleetContractManager>,
     game_state: Res<GameState>,
     multi_site: Res<crate::resources::MultiSiteManager>,
-    existing_banners: Query<&crate::resources::fleet::FleetOfferBanner>,
+    existing_banners: Query<(Entity, &crate::resources::fleet::FleetOfferBanner)>,
 ) {
-    if fleet_mgr.offer_shown_today || !fleet_mgr.has_offers() || !existing_banners.is_empty() {
-        return;
+    let offer = multi_site
+        .active_site()
+        .filter(|_| game_state.reputation >= FLEET_OFFER_MIN_REPUTATION)
+        .and_then(|site| fleet_mgr.offer_for(site.archetype));
+    for (entity, banner) in &existing_banners {
+        if offer.is_some_and(|def| def.id == banner.contract_id) {
+            return;
+        }
+        commands.entity(entity).try_despawn();
     }
-
-    if game_state.reputation < FLEET_OFFER_MIN_REPUTATION {
-        return;
-    }
-
-    let Some(site) = multi_site.active_site() else {
-        return;
-    };
-
-    let Some(offer) = fleet_mgr
-        .available
-        .iter()
-        .find(|d| d.site_archetype == site.archetype)
-    else {
+    let Some(offer) = offer else {
         return;
     };
 
@@ -917,7 +968,10 @@ pub fn spawn_fleet_offer_banner(
     // Full-screen dim overlay with centered modal (matches day-end style)
     commands
         .spawn((
-            crate::resources::fleet::FleetOfferBanner,
+            crate::resources::fleet::FleetOfferBanner {
+                contract_id: contract_id.clone(),
+            },
+            DespawnOnExit(crate::states::AppState::Playing),
             Node {
                 width: Val::Percent(100.0),
                 height: Val::Percent(100.0),
@@ -1029,7 +1083,7 @@ pub fn spawn_fleet_offer_banner(
                     spawn_offer_row(
                         modal,
                         "Penalty/Miss",
-                        &format!("${penalty:.0} + {rep_penalty} rep"),
+                        &format!("-${penalty:.0} / -{rep_penalty} rep"),
                         Color::srgb(0.9, 0.5, 0.3),
                     );
                     spawn_offer_row(
@@ -1143,4 +1197,330 @@ fn spawn_offer_row(
                 TextColor(value_color),
             ));
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::events::SiteSwitchEvent;
+    use crate::resources::{
+        FleetOfferAcceptButton, FleetOfferBanner, FleetOfferDeclineButton, GameDataAssets,
+        MultiSiteManager, SiteArchetype, SiteId, SiteListingInfo, SiteTemplateCache,
+        achievements::AchievementState, builtin_fleet_contracts,
+    };
+    use crate::states::playing::on_enter_playing;
+    use crate::ui::{NavigationState, RentSiteButton, handle_rent_button};
+
+    fn banner_id(app: &mut App) -> Option<String> {
+        let world = app.world_mut();
+        world
+            .query::<&FleetOfferBanner>()
+            .single(world)
+            .ok()
+            .map(|banner| banner.contract_id.clone())
+    }
+
+    fn press<T: Component>(app: &mut App) {
+        let world = app.world_mut();
+        let button = world
+            .query_filtered::<Entity, With<T>>()
+            .single(world)
+            .unwrap();
+        world.entity_mut(button).insert(Interaction::Pressed);
+    }
+
+    #[test]
+    fn fleet_offers_follow_build_phase_rentals_and_ignore_stale_clicks() {
+        let mut app = App::new();
+        let mut sites = MultiSiteManager::default();
+        for archetype in [SiteArchetype::FleetDepot, SiteArchetype::ScooterHub] {
+            sites.available_sites.push(SiteListingInfo {
+                archetype,
+                name: format!("{archetype:?}"),
+                description: String::new(),
+                rent_cost: 500.,
+                grid_capacity_kva: 1000.,
+                popularity: 60.,
+                challenge_level: 1,
+                grid_size: (30, 21),
+            });
+        }
+        app.insert_resource(sites)
+            .init_resource::<BuildState>()
+            .init_resource::<GameState>()
+            .init_resource::<GameClock>()
+            .init_resource::<FleetContractManager>()
+            .init_resource::<AchievementState>()
+            .init_resource::<NavigationState>()
+            .init_resource::<GameDataAssets>()
+            .init_resource::<SiteTemplateCache>()
+            .init_resource::<Assets<bevy_ecs_tiled::prelude::TiledMapAsset>>()
+            .add_message::<SiteSwitchEvent>()
+            .add_systems(Startup, on_enter_playing)
+            .add_systems(
+                Update,
+                (
+                    handle_rent_button,
+                    crate::systems::handle_site_switch,
+                    fleet_offer_interaction_system,
+                    spawn_fleet_offer_banner,
+                )
+                    .chain(),
+            );
+        let initial_cash = app.world().resource::<GameState>().cash;
+        app.world_mut().resource_mut::<GameState>().reputation = 79;
+        app.world_mut().spawn((
+            Button,
+            Interaction::Pressed,
+            RentSiteButton { listing_index: 0 },
+        ));
+        app.update();
+        assert_eq!(banner_id(&mut app), None);
+        app.world_mut().resource_mut::<GameState>().reputation = 80;
+        app.update();
+        assert_eq!(banner_id(&mut app).as_deref(), Some("metro_transit"));
+
+        // A pending click on the old site's offer cannot accept the new one.
+        press::<FleetOfferAcceptButton>(&mut app);
+        app.world_mut().spawn((
+            Button,
+            Interaction::Pressed,
+            RentSiteButton { listing_index: 1 },
+        ));
+        app.update();
+        assert_eq!(
+            app.world().resource::<GameState>().cash,
+            initial_cash - 1000.
+        );
+        assert_eq!(banner_id(&mut app).as_deref(), Some("grabfood_saigon"));
+        assert!(
+            app.world()
+                .resource::<FleetContractManager>()
+                .active
+                .is_empty()
+        );
+        press::<FleetOfferDeclineButton>(&mut app);
+        app.update();
+        assert_eq!(banner_id(&mut app), None);
+
+        app.world_mut().write_message(SiteSwitchEvent {
+            target_site_id: SiteId(1),
+        });
+        app.update();
+        assert_eq!(banner_id(&mut app).as_deref(), Some("metro_transit"));
+        press::<FleetOfferAcceptButton>(&mut app);
+        app.update();
+        assert_eq!(banner_id(&mut app), None);
+        assert_eq!(
+            app.world().resource::<FleetContractManager>().active[0]
+                .def
+                .id,
+            "metro_transit"
+        );
+
+        app.world_mut().resource_mut::<BuildState>().is_open = true;
+        app.world_mut().write_message(SiteSwitchEvent {
+            target_site_id: SiteId(2),
+        });
+        app.update();
+        assert_eq!(
+            app.world().resource::<MultiSiteManager>().viewed_site_id,
+            Some(SiteId(1))
+        );
+        app.world_mut().resource_mut::<BuildState>().is_open = false;
+        app.world_mut().write_message(SiteSwitchEvent {
+            target_site_id: SiteId(2),
+        });
+        app.update();
+        assert_eq!(banner_id(&mut app), None, "declined until tomorrow");
+        app.world_mut()
+            .resource_mut::<FleetContractManager>()
+            .reset_daily();
+        app.update();
+        assert_eq!(banner_id(&mut app).as_deref(), Some("grabfood_saigon"));
+    }
+
+    #[test]
+    fn fleet_sla_counts_each_departure_once_and_survives_resume() {
+        let mut mgr = FleetContractManager {
+            available: builtin_fleet_contracts(),
+            ..default()
+        };
+        assert!(mgr.accept_contract("metro_transit", 1));
+        let marker = FleetVehicle {
+            contract_id: "metro_transit".into(),
+            company_color: Color::WHITE,
+            contracted_price_per_kwh: 0.25,
+            service_from: 0.,
+            outcome_recorded: false,
+        };
+        let mut app = App::new();
+        app.insert_resource(mgr)
+            .init_resource::<GameState>()
+            .init_resource::<GameClock>()
+            .init_resource::<MultiSiteManager>()
+            .init_resource::<AchievementState>()
+            .add_message::<FleetContractTerminatedEvent>()
+            .add_systems(Update, (on_enter_playing, fleet_sla_system).chain());
+        let initial_cash = app.world().resource::<GameState>().cash;
+        let mut vehicles = Vec::new();
+        for (state, kwh) in [
+            (DriverState::LeftAngry, 0.),
+            (DriverState::Complete, 2.),
+            (DriverState::Leaving, 0.),
+        ] {
+            vehicles.push(
+                app.world_mut()
+                    .spawn((
+                        Driver {
+                            state,
+                            charge_received_kwh: kwh,
+                            ..default()
+                        },
+                        marker.clone(),
+                    ))
+                    .id(),
+            );
+        }
+        app.update();
+        for id in vehicles {
+            app.world_mut().get_mut::<Driver>(id).unwrap().set_changed();
+        }
+        app.update();
+        let operator = &app.world().resource::<FleetContractManager>().active[0];
+        assert_eq!(operator.vehicles_charged_today, 1);
+        assert_eq!(operator.vehicles_missed_today, 1);
+        assert_eq!(operator.breaches_total, 1);
+        assert_eq!(
+            app.world().resource::<GameState>().cash,
+            initial_cash - 500.
+        );
+        // The third driver was sent home without power. Closing records
+        // one miss even if nothing else touches this driver before cleanup.
+        app.world_mut().resource_mut::<GameClock>().day_ending = true;
+        app.update();
+        app.update();
+        let operator = &app.world().resource::<FleetContractManager>().active[0];
+        assert_eq!(operator.vehicles_missed_today, 2);
+        assert_eq!(operator.vehicles_charged_today, 1);
+        assert_eq!(
+            app.world().resource::<GameState>().cash,
+            initial_cash - 1000.
+        );
+    }
+
+    #[test]
+    fn fleet_and_scheduled_arrivals_share_one_entry_and_reserve_distinct_bays() {
+        use crate::components::driver::VehicleType;
+        use crate::resources::{
+            ChargerPadType, DriverData, EnvironmentState, PlayerProfile, SiteState, TileContent,
+        };
+        let mut app = App::new();
+        let mut sites = MultiSiteManager::default();
+        let id = SiteId(1);
+        let mut site = SiteState::new(
+            id,
+            SiteArchetype::FleetDepot,
+            "Transit".into(),
+            1000.,
+            60.,
+            1,
+            (16, 12),
+        );
+        site.root_entity = Some(app.world_mut().spawn_empty().id());
+        for x in [4, 6] {
+            site.grid
+                .set_tile_content(x, 5, TileContent::ParkingBaySouth);
+            site.grid.set_tile_content(x, 6, TileContent::Lot);
+            site.grid
+                .place_charger(x, 5, ChargerPadType::DCFC150)
+                .unwrap();
+        }
+        site.demand_state.enabled = false;
+        site.driver_schedule.drivers.push(DriverData {
+            id: "scheduled".into(),
+            vehicle: VehicleType::Sedan,
+            arrival_time: 5. * 3600.,
+            evcc_id: None,
+            vehicle_name: "Sedan".into(),
+            target_charger: None,
+            patience: default(),
+            charge_needed_kwh: 30.,
+            notes: String::new(),
+        });
+        sites.owned_sites.insert(id, site);
+        sites.switch_to_site(id).unwrap();
+        let mut mgr = FleetContractManager {
+            available: builtin_fleet_contracts(),
+            ..default()
+        };
+        assert!(mgr.accept_contract("metro_transit", 1));
+        assert!(mgr.accept_contract("grabfood_saigon", 1));
+        app.insert_resource(sites)
+            .insert_resource(mgr)
+            .init_resource::<Time>()
+            .init_resource::<GameState>()
+            .init_resource::<EnvironmentState>()
+            .init_resource::<BlockingMap>()
+            .init_resource::<PlayerProfile>()
+            .init_resource::<crate::hooks::ChargerIndex>()
+            .init_resource::<GameClock>()
+            .init_resource::<BuildState>()
+            .add_message::<DriverArrivedEvent>()
+            .add_systems(
+                Update,
+                (fleet_spawn_system, crate::systems::driver_spawn_system).chain(),
+            );
+        app.world_mut().resource_mut::<GameClock>().game_time = 5. * 3600.;
+        app.world_mut().resource_mut::<BuildState>().is_open = true;
+        app.update();
+        {
+            let world = app.world_mut();
+            let mut drivers = world.query::<(&Driver, &mut AgentPos)>();
+            let (driver, mut pos) = drivers.single_mut(world).unwrap();
+            assert_eq!(driver.vehicle_type, VehicleType::Bus);
+            pos.0 = UVec3::new(3, 8, 0);
+        }
+        app.update();
+        let world = app.world_mut();
+        let bays = world
+            .query::<&Driver>()
+            .iter(world)
+            .map(|d| d.assigned_bay.unwrap())
+            .collect::<std::collections::HashSet<_>>();
+        assert_eq!(bays.len(), 2);
+        assert_eq!(
+            world
+                .resource::<MultiSiteManager>()
+                .active_site()
+                .unwrap()
+                .driver_schedule
+                .next_driver_index,
+            1
+        );
+        let mgr = world.resource::<FleetContractManager>();
+        assert_eq!(mgr.active[0].vehicles_spawned_today, 1);
+        assert_eq!(mgr.active[1].vehicles_spawned_today, 0);
+    }
+
+    #[test]
+    fn last_shift_reserves_the_shortest_approach_for_the_last_booking() {
+        let mut bays = [3, 5, 7, 9, 11, 13, 16, 18, 20, 22]
+            .map(|x| (x, 6, 11.5))
+            .to_vec();
+        bays.reverse();
+        for (slot, x) in [16, 13, 11, 9, 7, 5, 3].into_iter().enumerate() {
+            let pick = convoy_bay((0, 2), 7 - slot as u32, bays.iter().copied());
+            assert_eq!(pick, Some((x, 6)));
+            bays.retain(|&(i, _, _)| i != x);
+        }
+        assert_eq!(
+            convoy_bay(
+                (9, 6),
+                4,
+                [(8, 6, 0.), (6, 6, 50.), (2, 6, 150.)].into_iter()
+            ),
+            Some((2, 6))
+        );
+    }
 }

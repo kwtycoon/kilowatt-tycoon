@@ -1,0 +1,527 @@
+use super::*;
+use std::{fs::File, io::Read, path::Path};
+use traffic::access::door;
+
+// Load just the JSON chunk of the packed meshes. Hand length, shoulder
+// height and sole pivots vary considerably between the four customers.
+fn skin(look: u8) -> Skin {
+    let name = [
+        "man-in-t-shirt",
+        "woman-in-sweater",
+        "business-woman",
+        "teacher",
+        "woman-in-sweater",
+        "man-in-t-shirt",
+        "business-woman",
+        "teacher",
+    ][look as usize];
+    skin_asset(name)
+}
+
+fn skin_asset(name: &str) -> Skin {
+    let mut file =
+        File::open(Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("v2/art/people/{name}.glb")))
+            .unwrap();
+    let mut header = [0; 20];
+    file.read_exact(&mut header).unwrap();
+    let mut bytes = vec![0; u32::from_le_bytes(header[12..16].try_into().unwrap()) as usize];
+    file.read_exact(&mut bytes).unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    let bind = std::array::from_fn(|j| {
+        let node = json["skins"][0]["joints"][j].as_u64().unwrap() as usize;
+        let xyz = &json["nodes"][node]["translation"];
+        Vec3::from_array(std::array::from_fn(|k| xyz[k].as_f64().unwrap() as f32))
+    });
+    Skin {
+        bind,
+        joints: [Entity::PLACEHOLDER; N],
+        body: Entity::PLACEHOLDER,
+    }
+}
+
+fn finger_contact(root: Transform, pose: &Pose, hand: Side, slot: Transform, radius: f32) {
+    let point = |k: usize| local(slot, root.transform_point(pose.joints[k].translation)).xz();
+    let a = point(hand.knuckle);
+    let d = point(hand.knuckle + 1) - a;
+    // Closest point on the proximal finger segment to the cylinder axis.
+    let t = -a.dot(d) / d.length_squared();
+    assert!((0.0..1.0).contains(&t));
+    let pad = (a + d * t).length() - radius;
+    assert!((pad - 0.0105 * root.scale.x).abs() < 0.0001, "pad {pad}");
+}
+
+#[test]
+fn fingers_and_helper_hand_hold_the_plug_at_every_height_and_during_carry() {
+    let motion = Motion::new(Vec3::ZERO, 0.);
+    for look in 0..4 {
+        let customer = skin(look);
+        for model in 1..=5 {
+            for left in [true, false] {
+                let (main, other) = if left { (LEFT, RIGHT) } else { (RIGHT, LEFT) };
+                let root = Transform::from_xyz(-2., 0.013, 8.)
+                    .with_rotation(Quat::from_rotation_y(1.765))
+                    .with_scale(Vec3::splat(0.967 + 0.018 * f32::from(look)));
+                for (height, walk, pitch) in [(0.48, 0., -0.28), (1.04, 1., 0.), (1.22, 0., 0.131)]
+                {
+                    let plug = placed(
+                        root.transform_point(vec3(main.s * 0.073, height + 0.121, 0.54)),
+                        root.rotation
+                            * Quat::from_rotation_y(TAU * 0.5)
+                            * Quat::from_rotation_x(pitch),
+                    );
+                    let grip = plug.mul_transform(charger::grip(model));
+                    let support = plug.mul_transform(charger::brace(model));
+                    let sample = Action {
+                        grip: Some(grip),
+                        support: Some(support),
+                        reach: 1.,
+                        assist: 1.,
+                        model,
+                        left,
+                        metres: 1.105,
+                        walk,
+                        gaze: Some(plug.translation),
+                        ..default()
+                    };
+                    for effort in [-1., 0., 1.] {
+                        let sample = Action { effort, ..sample };
+                        let pose = attend(&customer, look, root, &motion, sample);
+                        assert!(pose.joints.iter().all(Transform::is_finite));
+                        finger_contact(root, &pose, main, grip, charger::handle_radius(model));
+                        finger_contact(root, &pose, other, support, charger::barrel_radius(model));
+                        if walk == 0. {
+                            for leg in [3, 7] {
+                                assert!(
+                                    (pose.joints[leg].translation.y - customer.bind[leg].y).abs()
+                                        < 1e-5
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn free_fingertips_follow_flap_without_releasing_the_other_hand() {
+    let motion = Motion::new(Vec3::ZERO, 0.);
+    let root = placed(vec3(2., 0., 3.), Quat::from_rotation_y(-0.81));
+    for look in 0..4 {
+        let customer = skin(look);
+        for left in [true, false] {
+            let (main, free) = if left { (LEFT, RIGHT) } else { (RIGHT, LEFT) };
+            let grip = root.mul_transform(placed(
+                vec3(main.s * 0.27, 0.92, 0.25),
+                Quat::from_rotation_y(TAU * 0.5),
+            ));
+            for height in [0.54, 0.83, 1.21] {
+                let point = root.transform_point(vec3(free.s * 0.13, height, 0.53));
+                let pose = attend(
+                    &customer,
+                    look,
+                    root,
+                    &motion,
+                    Action {
+                        grip: Some(grip),
+                        reach: 1.,
+                        left,
+                        model: 4,
+                        hatch: Some((point, 1.)),
+                        ..default()
+                    },
+                );
+                finger_contact(root, &pose, main, grip, charger::handle_radius(4));
+                let end = pose.joints[free.knuckle + 1];
+                let pad = end.transform_point(rig::fingertip(look, !left));
+                assert!(point.distance(root.transform_point(pad)) < 0.0001);
+            }
+        }
+    }
+}
+
+#[test]
+fn phone_moves_from_pocket_to_reading_pose_while_other_customers_rest() {
+    let motion = Motion::new(Vec3::ZERO, 2.1);
+    for look in 0..4 {
+        let customer = skin(look);
+        let at = |wait| {
+            attend(
+                &customer,
+                look,
+                Transform::IDENTITY,
+                &motion,
+                Action { wait, ..default() },
+            )
+        };
+        if matches!(look, 1 | 3) {
+            assert_eq!(at(1.).prop, Transform::IDENTITY);
+            continue;
+        }
+        let mut last = at(0.28);
+        assert!(last.prop.translation.distance(last.joints[5].translation) < 0.06);
+        for sample in 29..=100 {
+            let pose = at(sample as f32 * 0.01);
+            let phone = pose.prop.translation;
+            assert!(phone.distance(last.prop.translation) < 0.023);
+            assert!(phone.distance(pose.joints[RIGHT.knuckle].translation) < 0.09);
+            last = pose;
+        }
+        let reading = motion.solve(Role::Customer(look), &customer.bind);
+        assert_eq!(last.prop, reading.prop);
+        assert_eq!(last.joints, reading.joints);
+    }
+}
+
+#[test]
+fn hands_wrap_the_back_of_each_handheld_without_crossing() {
+    let mut motion = Motion::new(Vec3::ZERO, 2.1);
+    motion.working = 1.;
+    for (role, name, width, back) in [
+        (Role::Customer(0), "man-in-t-shirt", 0.0385, 0.006),
+        (Role::Customer(2), "business-woman", 0.0385, 0.006),
+        (
+            Role::Hacker(HackerVariant::Green),
+            "hoodie-teen",
+            0.134,
+            0.008,
+        ),
+        (
+            Role::Technician(TechnicianGender::Female),
+            "female-mechanic",
+            0.052,
+            0.031,
+        ),
+        (
+            Role::Technician(TechnicianGender::Male),
+            "construction-worker",
+            0.052,
+            0.031,
+        ),
+    ] {
+        let cast = skin_asset(name);
+        let pose = motion.solve(role, &cast.bind);
+        for side in [LEFT, RIGHT] {
+            if side.s > 0. && matches!(role, Role::Technician(_)) {
+                continue;
+            }
+            let knuckle = relative(pose.prop, pose.joints[side.knuckle]).translation;
+            let finger = relative(pose.prop, pose.joints[side.knuckle + 1]).translation;
+            assert!((0.005..0.017).contains(&(side.s * knuckle.x - width)));
+            assert!(finger.x.abs() < width);
+            assert!(
+                (0.006..0.017).contains(&(finger.z - back)),
+                "{name} {finger}"
+            );
+        }
+        if matches!(role, Role::Customer(_)) {
+            assert!(
+                pose.joints[25]
+                    .translation
+                    .distance(pose.joints[27].translation)
+                    > 0.051
+            );
+        }
+    }
+}
+
+#[test]
+fn idle_gestures_keep_both_shoes_fixed_and_rider_hands_free() {
+    for look in 0..8 {
+        let customer = skin(look);
+        for helmet in [true, false] {
+            if helmet && !matches!(look, 0 | 5) {
+                continue;
+            }
+            let mut motion = Motion::new(Vec3::ZERO, 0.);
+            motion.helmet = helmet;
+            let mut x = f32::INFINITY;
+            let mut max_x = f32::NEG_INFINITY;
+            let mut last = None::<Vec3>;
+            for k in 0..=285 {
+                motion.time = k as f32 * 0.05;
+                let pose = attend(
+                    &customer,
+                    look,
+                    Transform::IDENTITY,
+                    &motion,
+                    Action {
+                        wait: 1.,
+                        ..default()
+                    },
+                );
+                let hip = pose.joints[0].translation;
+                x = x.min(hip.x);
+                max_x = max_x.max(hip.x);
+                if helmet {
+                    assert_eq!(pose.prop, Transform::IDENTITY);
+                }
+                if let Some(p) = last {
+                    assert!(hip.distance(p) < 0.034);
+                }
+                last = Some(hip);
+                for i in [3, 7] {
+                    let expected =
+                        customer.bind[i] + vec3(-0.024, 0., 0.066) * if i == 3 { 1. } else { -1. };
+                    assert!(pose.joints[i].translation.distance(expected) < 0.0001);
+                }
+                assert!(pose.joints.iter().all(Transform::is_finite));
+            }
+            assert!(max_x - x > 0.075);
+        }
+    }
+}
+
+#[test]
+fn boarding_preserves_driving_pose_and_boot_contact_on_steps() {
+    use VehicleType::*;
+    let motion = Motion::new(Vec3::ZERO, 0.);
+    let id = Entity::PLACEHOLDER;
+    for look in 0..4 {
+        let customer = skin(look);
+        for kind in [
+            Compact, Sedan, Crossover, Suv, Pickup, Semi, Tractor, Firetruck, Bus, Motorcycle,
+            Scooter,
+        ] {
+            let variant = traffic::passenger(kind, id);
+            let body = Transform::from_xyz(9., 0., 6.)
+                .with_rotation(Quat::from_rotation_y(1.4))
+                .with_scale(Vec3::splat(if variant.is_some() { 0.83 } else { 1. }));
+            let door = door(kind, variant);
+            let stand = placed(
+                body.transform_point(door.ground),
+                body.rotation * Quat::from_rotation_y(-door.ground.x.signum() * TAU * 0.25),
+            );
+            let at = |t| board(&customer, look, kind, id, body, stand, t, &motion);
+            let (root, pose) = at(0.);
+            let mut start = Motion::new(root.translation, motion.time);
+            let role = if let Some((seat, controls)) = cabin::driver(kind, id, body) {
+                assert_eq!(root, seat);
+                start.cabin = Some(controls);
+                Role::Cabin(look)
+            } else {
+                Role::Rider(kind)
+            };
+            assert_eq!(pose.joints, start.solve(role, &customer.bind).joints);
+            let (root, pose) = at(1.);
+            assert_eq!(stand, root);
+            assert_eq!(
+                pose.joints,
+                attend(&customer, look, stand, &motion, default()).joints
+            );
+            for frame in 1..100 {
+                let (root, pose) = at(frame as f32 / 100.);
+                assert!(
+                    root.is_finite() && pose.joints.iter().all(Transform::is_finite),
+                    "{kind:?} {frame}"
+                );
+            }
+            if let Some(step) = door.step {
+                let (root, pose) = at(if kind == Bus { 0.734 } else { 0.60 });
+                let sole =
+                    root.transform_point(pose.joints[3].translation - Vec3::Y * customer.bind[3].y);
+                assert!(
+                    sole.distance(body.transform_point(step)) < 0.0001,
+                    "step {kind:?}"
+                );
+            }
+            if kind == Motorcycle {
+                let (root, pose) = at(0.489);
+                let boot =
+                    root.transform_point(pose.joints[7].translation - Vec3::Y * customer.bind[7].y);
+                assert!(local(body, boot).y > door.seat.y + 0.16);
+            }
+        }
+    }
+    assert_eq!(door_open(0.), 0.);
+    assert_eq!(door_open(0.5), 1.);
+    assert_eq!(door_open(1.), 0.);
+}
+
+#[test]
+fn flat_shoes_hold_world_positions_on_curves_and_lateral_steps() {
+    let motion = Motion::new(Vec3::ZERO, 0.);
+    let frame = |m: f32| {
+        let yaw = m / 0.55;
+        placed(
+            vec3(0.55 * (1. - yaw.cos()), 0., 0.55 * yaw.sin()),
+            Quat::from_rotation_y(yaw),
+        )
+    };
+    for look in 0..4 {
+        let customer = skin(look);
+        let (stride, _) = rig::sidewalk_clip(look);
+        // Heel strike can fall between authored samples. Check the actual
+        // outsole patches after solving a two-handed loaded walk on a bend.
+        for sample in 0..200 {
+            let metres = sample as f32 * stride / 200.;
+            let root = frame(metres);
+            let plug = root.mul_transform(placed(
+                vec3(0.04, 1.16, 0.56),
+                Quat::from_rotation_y(TAU * 0.5),
+            ));
+            let pose = attend(
+                &customer,
+                look,
+                root,
+                &motion,
+                Action {
+                    metres,
+                    walk: 1.,
+                    neighbors: Some([frame(metres - 0.36), frame(metres + 0.36)]),
+                    grip: Some(plug.mul_transform(charger::grip(4))),
+                    support: Some(plug.mul_transform(charger::brace(4))),
+                    reach: 1.,
+                    assist: 1.,
+                    model: 4,
+                    ..default()
+                },
+            );
+            let [left, right] = rig::sole_centers(look, &pose.joints);
+            assert!(
+                left.y.min(right.y).abs() < 0.0001,
+                "outsole {look} at {sample}"
+            );
+        }
+        for (foot, start) in [(3, 8), (7, 20)] {
+            let forward = |sample: i32, exact: bool| {
+                let metres = sample as f32 * stride / 25.;
+                let root = frame(metres);
+                let action = Action {
+                    metres,
+                    walk: 1.,
+                    neighbors: Some([frame(metres - 0.36), frame(metres + 0.36)]),
+                    ..default()
+                };
+                let pose = visit(
+                    &customer,
+                    look,
+                    root,
+                    &motion,
+                    action,
+                    |m| exact.then(|| (frame(m), 1., m)),
+                    |_| 0.,
+                );
+                root.transform_point(pose.joints[foot].translation)
+            };
+            for exact in [true, false] {
+                let fixed = forward(start, exact);
+                for sample in start + 1..=start + 7 {
+                    assert!(
+                        forward(sample, exact).distance(fixed) < 0.009,
+                        "stance of {look} at {sample}, exact path = {exact}"
+                    );
+                }
+            }
+        }
+        let from = Transform::IDENTITY;
+        let to = placed(vec3(0.67, 0., -0.074), Quat::from_rotation_y(-0.78));
+        let step = |t: f32| {
+            let root = blend(from, to, t);
+            let action = Action {
+                shuffle: Some((from, to, t)),
+                ..default()
+            };
+            let pose = attend(&customer, look, root, &motion, action);
+            [3, 7].map(|i| root.transform_point(pose.joints[i].translation))
+        };
+        let [left, right] = step(0.5);
+        for n in 0..40 {
+            let t = n as f32 / 80.;
+            assert!(step(t)[1].distance(right) < 0.0001);
+            assert!(step(t + 0.5)[0].distance(left) < 0.0001);
+        }
+    }
+}
+
+#[test]
+fn a_crouching_rider_supports_the_free_palm_on_the_bent_knee() {
+    let motion = Motion::new(Vec3::ZERO, 0.);
+    for look in 0..4 {
+        let customer = skin(look);
+        for left in [true, false] {
+            let (main, free) = if left { (LEFT, RIGHT) } else { (RIGHT, LEFT) };
+            for vehicle in [VehicleType::Scooter, VehicleType::Motorcycle] {
+                let inlet = traffic::access::inlet(vehicle, None);
+                let pitch = -(inlet.rotation * Vec3::Z).y.asin();
+                let plug = charger::seated(placed(
+                    vec3(main.s * 0.087, inlet.translation.y, 0.545),
+                    Quat::from_rotation_y(TAU * 0.5) * Quat::from_rotation_x(pitch),
+                ));
+                let grip = plug.mul_transform(charger::grip(1));
+                let sample = Action {
+                    grip: Some(grip),
+                    reach: 1.,
+                    model: 1,
+                    left,
+                    gaze: Some(plug.translation),
+                    ..default()
+                };
+                for effort in [-1., 0., 1.] {
+                    let action = Action { effort, ..sample };
+                    let pose = attend(&customer, look, Transform::IDENTITY, &motion, action);
+                    finger_contact(
+                        Transform::IDENTITY,
+                        &pose,
+                        main,
+                        grip,
+                        charger::handle_radius(1),
+                    );
+                    let pad = pose.joints[free.knuckle].translation
+                        - pose.joints[free.leg + 1].translation;
+                    assert!(
+                        (0.07..0.107).contains(&pad.y) && pad.xz().length() < 0.04,
+                        "unbraced hand of {look} on {vehicle:?} knee {left} at {pad:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn independent_shoes_step_between_pavement_and_the_raised_island() {
+    let motion = Motion::new(Vec3::ZERO, 0.);
+    for look in 0..4 {
+        let customer = skin(look);
+        for reverse in [true, false] {
+            let frame = |m: f32| {
+                let z = if reverse { 3. - m } else { m };
+                let h = 0.055 * ease(z, 1.40, 1.65);
+                let rot = if reverse { TAU * 0.5 } else { 0. };
+                placed(vec3(0., h, z), Quat::from_rotation_y(rot))
+            };
+            let floor = |p: Vec3| if p.z > 1.51 { 0.055 } else { 0. };
+            for k in 0..=180 {
+                let metres = 0.6 + k as f32 * 0.01;
+                let root = frame(metres);
+                let pose = visit(
+                    &customer,
+                    look,
+                    root,
+                    &motion,
+                    Action {
+                        metres,
+                        walk: 1.,
+                        ..default()
+                    },
+                    |m| Some((frame(m), 1., m)),
+                    floor,
+                );
+                let clearance = rig::treads(look, &pose.joints)
+                    .into_iter()
+                    .flatten()
+                    .map(|point| {
+                        let p = root.transform_point(point);
+                        p.y - floor(p)
+                    })
+                    .fold(f32::INFINITY, f32::min);
+                assert!(
+                    clearance.abs() < 0.0001,
+                    "shoe {look} at {metres}: {clearance}"
+                );
+            }
+        }
+    }
+}

@@ -1,0 +1,8 @@
+/node_modules/
+/pkg/
+/dist/
+/captures/
+/sim/target/
+/public/art/
+/public/mark.png
+/saves/

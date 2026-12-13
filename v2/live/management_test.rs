@@ -1,0 +1,438 @@
+//! Exercise the shipped inspector and power dashboard using the real menu
+//! buttons, keyboard shortcuts and shared UI systems, in a disposable game.
+use super::super::{
+    energy::EnergyPanel,
+    inspect,
+    management::{EnergyButton, EnergyView, PowerControls},
+    meters::ChargerBadge,
+    power_map,
+};
+use super::{Run, drive};
+use bevy::{
+    prelude::*,
+    render::view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk},
+    time::TimeUpdateStrategy,
+};
+use kilowatt_tycoon::{
+    components::{Charger, FaultType, RemoteAction},
+    events::{RemoteActionRequestEvent, TechnicianDispatchEvent},
+    helpers::{GamePointer, WorldProjection},
+    resources::*,
+    systems::GameSystemSet,
+    ui::{self, RadialMenuAction as Action},
+};
+use std::path::PathBuf;
+
+#[derive(Resource, Default)]
+struct Probe {
+    frame: usize,
+    charger: Option<Entity>,
+    faulty: Option<Entity>,
+    before: f32,
+    price: f32,
+    shots: usize,
+}
+
+pub(super) fn install(app: &mut App) {
+    app.init_resource::<Probe>()
+        .add_systems(Update, input.after(drive).before(GameSystemSet::Input))
+        .add_systems(Last, (inspect_result, verify_readings));
+}
+
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+fn input(
+    run: Res<Run>,
+    mut test: ResMut<Probe>,
+    mut keys: ResMut<ButtonInput<KeyCode>>,
+    mut clock: ResMut<GameClock>,
+    mut time: ResMut<TimeUpdateStrategy>,
+    mut pointer: ResMut<GamePointer>,
+    view: WorldProjection,
+    sites: Res<MultiSiteManager>,
+    mut selected: ResMut<SelectedChargerEntity>,
+    mut chargers: Query<(Entity, &mut Charger)>,
+    mut buttons: Query<(
+        &mut Interaction,
+        Option<&inspect::Command>,
+        Option<&ui::RadialMenuButton>,
+        Has<EnergyButton>,
+        Option<&super::super::deck::Action>,
+        Option<&ui::SecondaryTabButton>,
+        Option<&super::super::view_bar::Lens>,
+        Option<&ChargerBadge>,
+        Has<PowerControls>,
+        Option<&ui::StrategyControl>,
+        Has<ui::PlusButton>,
+        Option<&ui::UpgradeButton>,
+        Option<&ui::FaultRow>,
+    )>,
+) {
+    if !run.capture {
+        return;
+    }
+    test.frame += 1;
+    let frame = test.frame;
+    assert!(frame < 170, "management acceptance stalled");
+    let site = sites.active_site().unwrap();
+    let pick = |x, y| {
+        view.active()
+            .unwrap()
+            .screen(
+                (SiteGrid::grid_to_world(x, y) + site.world_offset()).extend(0.),
+                1.2,
+            )
+            .unwrap()
+    };
+    match frame {
+        1 => {
+            pointer.screen_position = Some(pick(8, 5));
+            pointer.just_pressed = true;
+            test.charger = chargers
+                .iter()
+                .find(|(_, c)| c.grid_position == Some((8, 5)))
+                .map(|(id, _)| id);
+        }
+        13 => keys.press(KeyCode::KeyM),
+        14 => keys.release(KeyCode::KeyM),
+        22 | 26 => keys.press(KeyCode::F6),
+        23 | 27 => keys.release(KeyCode::F6),
+        34 => {
+            // Select the same live unit via the exposed corner of its
+            // parking space, outside both the cabinet and the vehicle.
+            let point = site.world_offset()
+                + SiteGrid::grid_to_world(8, 4)
+                + vec2(-1.59, -1.77) * (TILE_SIZE / crate::live::bay::PITCH);
+            pointer.screen_position = view.active().unwrap().screen(point.extend(0.), 0.);
+            pointer.just_pressed = true;
+        }
+        56 => keys.press(KeyCode::KeyP),
+        57 => keys.release(KeyCode::KeyP),
+        65 => keys.press(KeyCode::Escape),
+        66 => keys.release(KeyCode::Escape),
+        // The long timestep is for paused camera transitions only. Restore
+        // the live timestep before comparing dispatch with the next reading.
+        122 => {
+            *time = TimeUpdateStrategy::ManualDuration(std::time::Duration::from_secs_f64(1. / 60.))
+        }
+        124 => clock.set_speed(GameSpeed::Normal),
+        76 | 81 | 87 => {
+            let (id, mut c) = chargers
+                .iter_mut()
+                .find(|(_, c)| c.grid_position == Some((4, 9)))
+                .unwrap();
+            c.current_fault = Some(match frame {
+                76 => FaultType::CommunicationError,
+                81 => FaultType::FirmwareFault,
+                _ => FaultType::CableDamage,
+            });
+            c.fault_discovered = true;
+            c.fault_is_detected = true;
+            if frame == 87 {
+                test.faulty = Some(id);
+            } else {
+                selected.0 = Some(id);
+            }
+        }
+        _ => {}
+    }
+    use inspect::Command::*;
+    let mut fired = 0;
+    for (
+        mut interaction,
+        command,
+        action,
+        energy,
+        primary,
+        secondary,
+        lens,
+        badge,
+        controls,
+        policy,
+        plus,
+        upgrade,
+        fault,
+    ) in &mut buttons
+    {
+        let press = match frame {
+            3 => command == Some(&Focus),
+            5 => command == Some(&Meter),
+            7 => command == Some(&Next),
+            9 => command == Some(&Previous),
+            86 => secondary.is_some_and(|p| p.tab == ui::SecondaryNav::StatsOperations),
+            89 => fault.is_some_and(|r| Some(r.0) == test.faulty),
+            17 => command == Some(&Next),
+            19 => command == Some(&Previous),
+            30 | 78 | 83 => action.is_some_and(|a| a.action == Action::Reboot),
+            31 | 101 => action.is_some_and(|a| a.action == Action::Dispatch),
+            32 | 36 => action.is_some_and(|a| a.action == Action::UpgradeAntiTheft),
+            38 | 69 | 105 => energy && lens.is_some(),
+            72 => badge.is_some_and(|b| Some(b.0) == test.charger),
+            58 | 84 => {
+                primary
+                    == Some(&super::super::deck::Action::Open(
+                        ui::SecondaryNav::StatsSummary,
+                    ))
+            }
+            61 => secondary.is_some_and(|p| p.tab == ui::SecondaryNav::StatsPower),
+            68 | 112 => {
+                primary
+                    == Some(&super::super::deck::Action::Open(
+                        ui::SecondaryNav::BuildChargers,
+                    ))
+            }
+            74 => command == Some(&Close),
+            107 | 120 => controls,
+            110 | 123 => plus && policy == Some(&ui::StrategyControl::BessMode),
+            114 => secondary.is_some_and(|p| p.tab == ui::SecondaryNav::BuildUpgrades),
+            117 => upgrade.is_some_and(|u| u.upgrade_id == UpgradeId::AdvancedPowerManagement),
+            130 => energy && lens.is_none(),
+            _ => return,
+        };
+        if press {
+            *interaction = Interaction::Pressed;
+            fired += 1;
+        }
+    }
+    assert_eq!(fired, 1, "control at {frame}");
+}
+
+// Check the actual UI descendants, including layout, independently of the
+// projection model. A mounted panel with stale or empty text must fail.
+#[allow(clippy::too_many_arguments)]
+fn verify_readings(
+    test: Res<Probe>,
+    sites: Res<MultiSiteManager>,
+    chargers: Query<&Charger>,
+    inspector: Query<Entity, With<ui::DockedInspector>>,
+    dashboard: Single<Entity, With<EnergyPanel>>,
+    children: Query<&Children>,
+    fields: Query<(&Text, &ComputedNode)>,
+    total: Single<&Text, With<ui::PowerTotalLabel>>,
+    ticker: Single<&Text, With<ui::NewsTickerText>>,
+    environment: Res<EnvironmentState>,
+) {
+    if !matches!(test.frame, 15 | 52 | 64 | 73 | 98) {
+        return;
+    }
+    let site = sites.active_site().unwrap();
+    let shows = |root, value: &str| {
+        children.iter_descendants(root).any(|child| {
+            fields.get(child).is_ok_and(|(text, layout)| {
+                text.0.contains(value) && layout.size().min_element() > 0.
+            })
+        })
+    };
+    match test.frame {
+        15 | 73 => {
+            let c = chargers.get(test.charger.unwrap()).unwrap();
+            let kw = format!("{:.1}", c.current_power_kw);
+            let label = format!("{} / {:.0} kW", kw.trim_end_matches(".0"), c.rated_power_kw);
+            assert!(shows(inspector.single().unwrap(), &label), "{label}");
+        }
+        52 | 64 => {
+            let meter = &site.utility_meter;
+            let net = meter.total_cost() - meter.total_export_revenue;
+            assert_eq!(total.0, format!("{:.0} kVA", site.phase_loads.total_load()));
+            assert!(shows(
+                *dashboard,
+                &format!("{:.1}", site.grid_import.current_kw)
+            ));
+            assert!(shows(
+                *dashboard,
+                &format!("{:.1} kW", meter.peak_demand_kw)
+            ));
+            assert!(shows(*dashboard, &format!("${net:.2}")));
+        }
+        98 => {
+            assert!(shows(inspector.single().unwrap(), "Cable Damage"));
+            if let Some(news) = &environment.active_news {
+                assert_eq!(&ticker.0, news);
+            } else {
+                assert!(ticker.0.contains("attention"), "{}", ticker.0);
+            }
+        }
+        _ => unreachable!(),
+    }
+}
+
+fn snap(commands: &mut Commands, name: &str) {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("v2/captures");
+    std::fs::create_dir_all(&path).unwrap();
+    commands
+        .spawn(Screenshot::primary_window())
+        .observe(save_to_disk(path.join(format!("{name}.png"))))
+        .observe(|_: On<ScreenshotCaptured>, mut test: ResMut<Probe>| test.shots += 1);
+}
+
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+fn inspect_result(
+    mut test: ResMut<Probe>,
+    mut commands: Commands,
+    mut exit: MessageWriter<AppExit>,
+    selected: Res<SelectedChargerEntity>,
+    game: Res<GameState>,
+    sites: Res<MultiSiteManager>,
+    chargers: Query<&Charger>,
+    menu: Query<(&ui::RadialMenu, Has<ui::DockedInspector>)>,
+    actions: Query<&ui::RadialMenuButton>,
+    (view, mode, orbit): (
+        WorldProjection,
+        Res<crate::live::ViewMode>,
+        Single<&crate::live::Orbit>,
+    ),
+    energy: Res<EnergyView>,
+    labels: Res<power_map::Readouts>,
+    tabs: Res<ui::NavigationState>,
+    mut remote: MessageReader<RemoteActionRequestEvent>,
+    mut dispatch: MessageReader<TechnicianDispatchEvent>,
+    requests: Res<RepairRequestRegistry>,
+) {
+    if test.frame == 0 {
+        return;
+    }
+    let id = test.charger.unwrap();
+    let c = chargers.get(id).unwrap();
+    let site = sites.active_site().unwrap();
+    let frame = test.frame;
+    let reboots: Vec<_> = remote.read().collect();
+    let jobs: Vec<_> = dispatch.read().collect();
+    match frame {
+        6 | 8 | 12 => {
+            let (unit, _) = mode.meter.expect("reading the actual cabinet");
+            assert_eq!(Some(unit), selected.0);
+            assert_eq!(unit == id, frame != 8);
+            assert!(orbit.distance < 1.4);
+            if frame == 12 {
+                snap(&mut commands, "inspector-meter");
+            }
+        }
+        2 | 15 | 21 | 28 | 35 | 73 => {
+            assert!(!energy.open);
+            let (m, docked) = menu.single().unwrap();
+            assert_eq!(m.charger_entity, id);
+            assert!(docked && c.is_charging && c.current_power_kw > 0.);
+            assert_eq!(actions.iter().count(), 3);
+            if frame == 15 {
+                assert!(mode.meter.is_none() && (orbit.distance - 11.4).abs() < 0.02);
+                let camera = view.active().unwrap();
+                let rect = camera.playable_rect().unwrap();
+                let p = camera
+                    .screen(
+                        (site.world_offset() + SiteGrid::grid_to_world(8, 5)).extend(0.),
+                        1.05,
+                    )
+                    .unwrap();
+                assert!(
+                    p.distance(rect.center()) < rect.height() * 0.25,
+                    "focused cabinet {p} vs {rect:?}"
+                );
+                snap(&mut commands, "inspector");
+            }
+        }
+        18 => assert_ne!(selected.0.unwrap(), id),
+        24 => {
+            assert!(view.active().unwrap().site.is_none());
+            let (m, docked) = menu.single().unwrap();
+            assert!(!docked && m.charger_entity == id);
+            assert_eq!(actions.iter().count(), 3, "original menu actions");
+        }
+        30 | 31 => {
+            assert_eq!(selected.0, Some(id));
+            assert!(reboots.is_empty() && jobs.is_empty());
+            test.before = game.cash;
+            test.price = c.anti_theft_cable_price() as f32;
+        }
+        33 => {
+            assert!(selected.0.is_none() && c.anti_theft_cable);
+            assert!((test.before - game.cash - test.price).abs() < 0.05);
+        }
+        37 => {
+            assert!(!c.anti_theft_cable);
+            assert!((test.before - game.cash - test.price * 0.5).abs() < 0.05);
+        }
+        52 => {
+            assert!(energy.open && selected.0.is_none() && labels.0.len() >= 7);
+            let g = &site.grid_import;
+            assert!(g.bess_kw > 0. && g.solar_kw > 0. && g.current_kw > 0.);
+            assert!(
+                (g.current_kw + g.solar_kw + g.bess_kw - g.gross_load_kw - g.export_kw).abs()
+                    < 0.05
+            );
+            snap(&mut commands, "energy");
+        }
+        57 | 67 => assert!(
+            !energy.open && labels.0.is_empty(),
+            "frame {frame} open {} labels {}",
+            energy.open,
+            labels.0.len()
+        ),
+        64 => {
+            assert!(energy.open && !labels.0.is_empty());
+            assert_eq!(tabs.secondary, ui::SecondaryNav::StatsPower);
+        }
+        75 => assert!(selected.0.is_none() && menu.is_empty()),
+        78 | 83 => {
+            assert_eq!(reboots.len(), 1);
+            let action = if frame == 78 {
+                RemoteAction::SoftReboot
+            } else {
+                RemoteAction::HardReboot
+            };
+            assert_eq!(reboots[0].action, action);
+        }
+        80 | 85 => {
+            let unit = chargers
+                .iter()
+                .find(|c| c.grid_position == Some((4, 9)))
+                .unwrap();
+            assert!(unit.current_fault.is_none(), "remote reboot failed");
+        }
+        98 => {
+            assert_eq!(tabs.secondary, ui::SecondaryNav::StatsOperations);
+            assert_eq!(selected.0, test.faulty);
+            snap(&mut commands, "service");
+        }
+        101 => {
+            assert_eq!(jobs.len(), 1);
+            assert_eq!(
+                requests.active_request_id_for_charger(jobs[0].charger_entity),
+                Some(jobs[0].request_id)
+            );
+        }
+        109 | 122 => {
+            assert!(energy.open);
+            assert_eq!(tabs.secondary, ui::SecondaryNav::StrategyPower);
+        }
+        111 => {
+            assert!(!site.site_upgrades.has_power_management());
+            assert_eq!(
+                site.bess_state.mode,
+                BessMode::TouArbitrage,
+                "locked control"
+            );
+            test.before = game.cash;
+        }
+        119 => {
+            assert!(site.site_upgrades.has_power_management());
+            let price = SiteUpgrades::get_cost(UpgradeId::AdvancedPowerManagement);
+            assert!((test.before - game.cash - price).abs() < 0.05);
+        }
+        127 => {
+            assert_eq!(site.bess_state.mode, BessMode::TouArbitrage.next());
+            assert_eq!(
+                site.grid_import.bess_kw, 0.,
+                "expected idle battery after changing strategy"
+            );
+            snap(&mut commands, "strategy");
+        }
+        132.. if test.shots == 5 => {
+            assert!(!energy.open && labels.0.is_empty());
+            assert!(game.ledger.is_balanced() && game.ledger.verify_cash(game.cash).is_ok());
+            println!(
+                "Verified charger focus, navigation, 2D parity, cable purchase/refund, remote actions, dispatch, meter readings, power upgrade, battery controls and billing."
+            );
+            exit.write(AppExit::Success);
+        }
+        _ => {}
+    }
+}

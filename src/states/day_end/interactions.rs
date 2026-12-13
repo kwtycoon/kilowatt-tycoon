@@ -213,6 +213,7 @@ pub(crate) fn on_exit_day_end(
     mut build_state: ResMut<crate::resources::BuildState>,
     mut environment: ResMut<crate::resources::EnvironmentState>,
     mut carbon_market: ResMut<crate::resources::site_energy::CarbonCreditMarket>,
+    mut fleet_mgr: ResMut<crate::resources::FleetContractManager>,
 ) {
     for entity in &query {
         commands.entity(entity).try_despawn();
@@ -251,12 +252,9 @@ pub(crate) fn on_exit_day_end(
     };
 
     game_clock.start_new_day();
+    fleet_mgr.reset_daily();
 
-    if let Some(date) =
-        chrono::NaiveDate::from_ymd_opt(game_clock.year as i32, game_clock.month, game_clock.day)
-    {
-        game_state.ledger.current_date = date;
-    }
+    game_state.ledger.current_date = game_clock.ledger_date();
 
     environment.reset_for_new_day();
 

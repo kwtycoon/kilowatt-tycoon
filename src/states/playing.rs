@@ -64,24 +64,17 @@ pub fn on_enter_playing(
         *fleet_mgr = crate::resources::FleetContractManager::default();
     }
 
-    if let Some(date) =
-        chrono::NaiveDate::from_ymd_opt(game_clock.year as i32, game_clock.month, game_clock.day)
-    {
-        game_state.ledger.current_date = date;
-    }
+    game_state.ledger.current_date = game_clock.ledger_date();
 
     commands.insert_resource(crate::resources::achievements::AchievementSnapshot {
         unlocked_at_day_start: achievement_state.snapshot(),
     });
 
-    // Fleet: reset per-day counters and load contracts for the active site
-    fleet_mgr.reset_daily();
-    if let Some(site) = multi_site.active_site() {
-        let archetype = site.archetype;
-        fleet_mgr.load_for_archetype(
-            crate::resources::fleet::builtin_fleet_contracts(),
-            archetype,
-        );
+    // Rentals and station switches happen within Playing. Keep the catalog
+    // ready for either site, and filter it at display time. Resuming from
+    // Paused must not reset the schedule or re-offer declined contracts.
+    if fleet_mgr.active.is_empty() && fleet_mgr.available.is_empty() {
+        fleet_mgr.available = crate::resources::fleet::builtin_fleet_contracts();
     }
 }
 

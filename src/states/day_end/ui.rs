@@ -12,7 +12,14 @@ use crate::states::{DayEndContinueButton, DayEndScrollBody, DayEndUI};
 ///
 /// Reads the precomputed [`DayEndReport`] resource and delegates to
 /// per-section spawner functions so each section is independently testable.
-pub(crate) fn spawn_day_end_ui(mut commands: Commands, report: Res<DayEndReport>) {
+pub(crate) fn spawn_day_end_ui(
+    mut commands: Commands,
+    report: Res<DayEndReport>,
+    custom: Option<Res<super::CustomSummaryUi>>,
+) {
+    if custom.is_some() {
+        return;
+    }
     commands
         .spawn((
             DayEndUI,

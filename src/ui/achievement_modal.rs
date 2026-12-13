@@ -60,9 +60,10 @@ pub fn spawn_achievement_modal(
     modal_state: Res<AchievementModalState>,
     achievement_state: Res<AchievementState>,
     existing_modal: Query<Entity, With<AchievementModalUI>>,
+    custom: Option<Res<super::CustomRecordsUi>>,
 ) {
     // Only spawn if open and doesn't already exist
-    if !modal_state.is_open || !existing_modal.is_empty() {
+    if custom.is_some() || !modal_state.is_open || !existing_modal.is_empty() {
         return;
     }
 

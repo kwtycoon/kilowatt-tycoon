@@ -5,10 +5,10 @@
 use bevy::prelude::*;
 use bevy_northstar::prelude::*;
 
-use crate::components::BelongsToSite;
 use crate::components::charger::Charger;
 use crate::components::emotion::{TechnicianEmotion, TechnicianEmotionReason};
 use crate::components::technician::{Technician, TechnicianMovement, TechnicianPhase};
+use crate::components::{BelongsToSite, ConnectorOperation};
 use crate::events::{
     ChargerFaultEvent, ChargerFaultResolvedEvent, RepairCompleteEvent, RepairFailedEvent,
     SiteSoldEvent, TechnicianDispatchEvent,
@@ -1292,6 +1292,7 @@ pub fn technician_repair_system(
         Query<(&mut Charger, &GlobalTransform, &BelongsToSite)>,
         Query<(&Charger, &GlobalTransform, &BelongsToSite)>,
         Query<(&Charger, &BelongsToSite)>,
+        Query<&ConnectorOperation>,
     )>,
     mut technicians: Query<(
         Entity,
@@ -1349,6 +1350,16 @@ pub fn technician_repair_system(
     }
 
     if !technician_is_visibly_ready_to_repair(&tech_state, &multi_site, &mut technicians) {
+        return;
+    }
+
+    // Auto dispatch can put a technician on the pad while a driver is
+    // still freeing a jam. Never replace parts in the customer's hands
+    // or accrue repair time until the driver has finished stowing them.
+    if tech_state
+        .active_charger()
+        .is_some_and(|id| charger_queries.p3().iter().any(|op| op.charger == id))
+    {
         return;
     }
 
@@ -1476,6 +1487,7 @@ pub fn technician_repair_system(
             }
         } else {
             // Repair succeeded — clear fault
+            let repaired_hardware = charger.current_fault;
 
             // Recover reliability based on how fast the fix was
             let oem_recovery = multi_site
@@ -1494,6 +1506,9 @@ pub fn technician_repair_system(
             charger.fault_detected_at = None;
             charger.fault_is_detected = true; // Reset for next fault
 
+            if let Some(fault) = repaired_hardware {
+                charger.repair_connector(fault);
+            }
             // Reset operating hours (wear) after technician repair
             charger.operating_hours = 0.0;
 

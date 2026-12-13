@@ -1,10 +1,12 @@
 //! Kilowatt Tycoon - Main entry point
 //!
-//! A 2D top-down simulation/tycoon game where the player operates
+//! A charging network simulation where the player operates
 //! an EV charging network.
 //!
 //! ## Command-line Options
 //!
+//! - `--3d` with the v2 feature enables the perspective renderer (F6 toggles).
+//! - `--verify-3d` exercises placement and charging on the original game.
 //! - `--screenshot`: Capture screenshots of all levels to `spec/levels/`
 
 use bevy::asset::AssetMetaCheck;
@@ -12,6 +14,10 @@ use bevy::prelude::*;
 use bevy::winit::WinitSettings;
 use kilowatt_tycoon::ChargeOpsPlugin;
 use kilowatt_tycoon::systems::ScreenshotMode;
+
+#[cfg(all(feature = "v2", not(target_arch = "wasm32")))]
+#[path = "../v2/live/mod.rs"]
+mod live;
 
 fn main() {
     // WASM: install panic hook so panics show in the browser console
@@ -27,6 +33,12 @@ fn main() {
     }
 
     let mut app = App::new();
+    #[cfg(all(feature = "v2", not(target_arch = "wasm32")))]
+    let live = args.iter().any(|a| a == "--3d" || a == "--verify-3d");
+    #[cfg(all(feature = "v2", not(target_arch = "wasm32")))]
+    if live {
+        live::register_assets(&mut app);
+    }
 
     app.add_plugins(
         DefaultPlugins
@@ -35,6 +47,9 @@ fn main() {
                     title: "Kilowatt Tycoon".to_string(),
                     resolution: (1600_u32, 900_u32).into(),
                     fit_canvas_to_parent: true,
+                    #[cfg(all(feature = "v2", not(target_arch = "wasm32")))]
+                    visible: !(live
+                        && (screenshot_mode || args.iter().any(|a| a == "--verify-3d"))),
                     ..default()
                 }),
                 ..default()
@@ -45,6 +60,10 @@ fn main() {
             }),
     )
     .add_plugins(ChargeOpsPlugin);
+    #[cfg(all(feature = "v2", not(target_arch = "wasm32")))]
+    if live {
+        live::install(&mut app);
+    }
 
     // WASM: use reactive update mode to avoid spinning the event loop far beyond
     // the browser's ~60 Hz refresh rate, which wastes CPU for no visual benefit.

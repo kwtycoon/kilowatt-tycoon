@@ -23,8 +23,14 @@ pub struct ContinueButton;
 
 // ============ Setup ============
 
-pub fn setup_overlay(mut commands: Commands, existing: Query<Entity, With<OverlayRoot>>) {
-    if !existing.is_empty() {
+pub fn setup_overlay(
+    mut commands: Commands,
+    existing: Query<Entity, With<OverlayRoot>>,
+    custom: Option<Res<crate::states::day_end::CustomSummaryUi>>,
+) {
+    // A custom summary owns the whole end-of-run flow, including replay.
+    // The legacy overlay has its own interactive, partial reset buttons.
+    if custom.is_some() || !existing.is_empty() {
         return;
     }
 

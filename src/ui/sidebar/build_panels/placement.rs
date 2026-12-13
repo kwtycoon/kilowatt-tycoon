@@ -1,0 +1,395 @@
+//! Placement advice shared by the sidebar and the 3D ground preview.
+//! Leave the build buttons selectable even if a site has no legal footprint.
+use super::ActivePanel;
+use crate::resources::{
+    BuildState, BuildTool, GameState, MultiSiteManager, SiteArchetype, SiteId, SiteState,
+    StructureSize,
+};
+use crate::systems::validate_placement;
+use bevy::prelude::*;
+
+#[derive(Component)]
+pub(crate) struct PlacementHint(ActivePanel);
+
+pub(super) fn spawn(panel: &mut ChildSpawnerCommands, section: ActivePanel) {
+    panel.spawn((
+        PlacementHint(section),
+        Text::default(),
+        TextFont {
+            font_size: 12.,
+            ..default()
+        },
+        TextColor(Color::WHITE),
+        Node {
+            width: percent(100),
+            flex_shrink: 0.,
+            ..default()
+        },
+        Pickable::IGNORE,
+    ));
+}
+
+#[derive(Resource, Default)]
+pub struct PlacementGuide {
+    key: Option<(SiteId, u64, BuildTool, bool)>,
+    anchors: Vec<(i32, i32)>,
+}
+
+impl PlacementGuide {
+    /// Legal click targets in row order, so adjacent tiles can share one decal.
+    pub fn anchors(&self, site: &SiteState, tool: BuildTool) -> &[(i32, i32)] {
+        if self.key == Some((site.id, site.grid.revision, tool, true)) {
+            &self.anchors
+        } else {
+            &[]
+        }
+    }
+
+    fn refresh(&mut self, site: &SiteState, tool: BuildTool, game: &GameState) {
+        let affordable = game.can_afford_build(tool.cost());
+        self.key = Some((site.id, site.grid.revision, tool, affordable));
+        self.anchors.clear();
+        if !affordable || matches!(tool, BuildTool::Select | BuildTool::Sell) {
+            return;
+        }
+        self.anchors
+            .extend(site.grid.iter_tiles().filter_map(|((x, y), _)| {
+                validate_placement(&tool, &site.grid, game, x, y).then_some((x, y))
+            }));
+        self.anchors.sort_unstable_by_key(|&(x, y)| (y, x));
+    }
+}
+
+/// The default panel hint distinguishes no space, one last space and several.
+fn count_up_to_two(site: &SiteState, size: StructureSize) -> usize {
+    site.grid
+        .iter_tiles()
+        .filter(|((x, y), _)| site.grid.can_place_footprint(*x, *y, size).is_ok())
+        .take(2)
+        .count()
+}
+
+fn advice(
+    site: &SiteState,
+    panel: ActivePanel,
+    tool: BuildTool,
+    guide: &PlacementGuide,
+) -> (String, bool) {
+    let grid = &site.grid;
+    let has_power = grid.has_transformer();
+    let selected = match panel {
+        ActivePanel::BuildChargers => tool.is_charger() || tool == BuildTool::Sell,
+        ActivePanel::BuildAmenities => tool.is_amenity(),
+        _ => {
+            tool.is_transformer()
+                || matches!(
+                    tool,
+                    BuildTool::BatteryStorage
+                        | BuildTool::SecuritySystem
+                        | BuildTool::SolarCanopy
+                        | BuildTool::PhotovoltaicCanopy
+                        | BuildTool::RfBooster
+                )
+        }
+    };
+    if tool == BuildTool::Sell && selected {
+        return (
+            "Select equipment to sell it for half its purchase price.".into(),
+            false,
+        );
+    }
+    if selected && guide.key.is_some_and(|(_, _, _, affordable)| !affordable) {
+        return ("Insufficient funds for this tool.".into(), true);
+    }
+    if panel == ActivePanel::BuildChargers {
+        let free = grid
+            .get_parking_bays()
+            .len()
+            .saturating_sub(grid.get_charger_bays().len());
+        if free == 0 || selected && guide.anchors.is_empty() {
+            return (
+                "No free charger pads. Sell a charger to reuse its bay.".into(),
+                true,
+            );
+        }
+        if !has_power && tool.is_dcfc() {
+            return match count_up_to_two(site, StructureSize::TwoByTwo) {
+                0 => (
+                    "No 2 × 2 space for a transformer. Free space or use Level 2.".into(),
+                    true,
+                ),
+                1 => (
+                    "DC needs a transformer. Reserve the only free 2 × 2 spot for it.".into(),
+                    true,
+                ),
+                _ => (
+                    "Choose a marked pad. Add a transformer before opening.".into(),
+                    false,
+                ),
+            };
+        }
+        let help = match site.archetype {
+            SiteArchetype::ScooterHub => "Scooters and motorcycles use Level 2.",
+            SiteArchetype::FleetDepot => "Buses and semis need DC fast charging.",
+            _ => "Choose a charger and click a marked pad.",
+        };
+        return (format!("Free pads  {free}   ·   {help}"), false);
+    }
+    if !selected && panel == ActivePanel::BuildAmenities {
+        return if count_up_to_two(site, StructureSize::ThreeByThree) == 0 {
+            (
+                "No room for amenities. The smallest needs a free 3 × 3 area.".into(),
+                true,
+            )
+        } else {
+            (
+                "Choose an amenity to check its footprint and operating cost.".into(),
+                false,
+            )
+        };
+    }
+    if tool == BuildTool::PhotovoltaicCanopy {
+        return if guide.anchors.is_empty() {
+            (
+                "No space for a PV canopy. It needs an uncovered charger.".into(),
+                true,
+            )
+        } else {
+            (
+                "Select an uncovered charger or its bay to install a PV canopy.".into(),
+                false,
+            )
+        };
+    }
+    if tool == BuildTool::RfBooster {
+        return if guide.anchors.is_empty() {
+            ("No free lot tile for an RF booster.".into(), true)
+        } else {
+            ("Place the RF booster on an open lot tile.".into(), false)
+        };
+    }
+    let size = if selected {
+        tool.footprint_size()
+    } else {
+        StructureSize::TwoByTwo
+    };
+    let (w, h) = size.dimensions();
+    let count = if selected {
+        guide.anchors.len()
+    } else {
+        count_up_to_two(site, size)
+    };
+    match count {
+        0 if size == StructureSize::TwoByTwo && !has_power => (
+            "No 2 × 2 space. Free a spot for a transformer to enable DC.".into(),
+            true,
+        ),
+        0 if tool == BuildTool::SolarCanopy => (
+            "No room for a 3 × 2 ground array. Try a PV canopy over a charger.".into(),
+            true,
+        ),
+        0 => (
+            format!("No room here. This equipment needs a free {w} × {h} area."),
+            true,
+        ),
+        1 if size == StructureSize::TwoByTwo && !has_power => (
+            "One 2 × 2 spot remains. Reserve it for a transformer if you want DC charging.".into(),
+            true,
+        ),
+        1 => (
+            format!("Only one free {w} × {h} area fits this equipment."),
+            false,
+        ),
+        _ if selected => (
+            format!("Place on a free {w} × {h} area. Check the green preview before clicking."),
+            false,
+        ),
+        _ => (
+            "Transformers, batteries and security systems each need a free 2 × 2 area.".into(),
+            false,
+        ),
+    }
+}
+
+pub(crate) fn update_placement_guide(
+    sites: Res<MultiSiteManager>,
+    build: Res<BuildState>,
+    game: Res<GameState>,
+    mut guide: ResMut<PlacementGuide>,
+    mut hints: Query<(Ref<PlacementHint>, &mut Text, &mut TextColor)>,
+) {
+    let Some(site) = sites.active_site() else {
+        return;
+    };
+    let tool = build.selected_tool;
+    let key = (
+        site.id,
+        site.grid.revision,
+        tool,
+        game.can_afford_build(tool.cost()),
+    );
+    let changed = guide.key != Some(key);
+    if changed {
+        guide.refresh(site, tool, &game);
+    }
+    for (hint, mut text, mut color) in &mut hints {
+        if !changed && !hint.is_added() {
+            continue;
+        }
+        let (message, warning) = advice(site, hint.0, tool, &guide);
+        **text = message;
+        color.0 = if warning {
+            Color::srgb(0.9, 0.7, 0.4)
+        } else {
+            Color::srgb(0.69, 0.81, 0.88)
+        };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        data::tiled_loader::{build_site_grid_from_map, extract_template_from_map},
+        resources::ChargerPadType,
+    };
+    use bevy_ecs_tiled::prelude::tiled;
+
+    fn authored_site(file: &str, kind: SiteArchetype) -> SiteState {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/maps");
+        let map = tiled::Loader::new().load_tmx_map(root.join(file)).unwrap();
+        let template = extract_template_from_map(&map).unwrap();
+        let layout = template.initial_layout.unwrap();
+        let mut site = SiteState::new(
+            SiteId(1),
+            kind,
+            template.name,
+            template.grid_capacity_kva,
+            template.popularity,
+            template.challenge_level,
+            (map.width as i32, map.height as i32),
+        );
+        site.grid =
+            build_site_grid_from_map(&map, layout.entry_pos.unwrap(), layout.exit_pos.unwrap());
+        site
+    }
+
+    #[test]
+    fn placement_guide_matches_the_four_authored_lots() {
+        use SiteArchetype::*;
+        let game = GameState::default();
+        let mut guide = PlacementGuide::default();
+        for (file, kind, pads, transformer_sites, ground_solar, booster) in [
+            ("01_first_street.tmx", ParkingLot, 8, 73, true, true),
+            ("02_quick_charge_express.tmx", GasStation, 2, 1, false, true),
+            (
+                "03_central_fleet_plaza.tmx",
+                FleetDepot,
+                24,
+                261,
+                true,
+                true,
+            ),
+            ("04_scooter_alley.tmx", ScooterHub, 36, 36, true, true),
+        ] {
+            let site = authored_site(file, kind);
+            guide.refresh(&site, BuildTool::ChargerL2, &game);
+            assert_eq!(guide.anchors.len(), pads, "{file}");
+            guide.refresh(&site, BuildTool::Transformer500kVA, &game);
+            assert_eq!(guide.anchors.len(), transformer_sites, "{file}");
+            for (tool, panel, possible) in [
+                (
+                    BuildTool::SolarCanopy,
+                    ActivePanel::BuildInfra,
+                    ground_solar,
+                ),
+                (
+                    BuildTool::AmenityWifiRestrooms,
+                    ActivePanel::BuildAmenities,
+                    ground_solar,
+                ),
+                (BuildTool::RfBooster, ActivePanel::BuildInfra, booster),
+            ] {
+                guide.refresh(&site, tool, &game);
+                assert_eq!(!guide.anchors.is_empty(), possible, "{file} {tool:?}");
+                assert_eq!(
+                    advice(&site, panel, tool, &guide).1,
+                    !possible,
+                    "{file} {tool:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn an_affordable_tool_with_no_space_still_selects_and_explains_why() {
+        use super::super::{BuildToolButton, handle_build_tool_buttons};
+        let mut app = App::new();
+        let site = authored_site("02_quick_charge_express.tmx", SiteArchetype::GasStation);
+        let mut sites = MultiSiteManager::default();
+        let id = site.id;
+        sites.owned_sites.insert(site.id, site);
+        sites.switch_to_site(id).unwrap();
+        app.insert_resource(sites)
+            .init_resource::<BuildState>()
+            .init_resource::<GameState>()
+            .init_resource::<PlacementGuide>()
+            .add_systems(
+                Update,
+                (handle_build_tool_buttons, update_placement_guide).chain(),
+            );
+        let tool = BuildTool::SolarCanopy;
+        app.world_mut()
+            .spawn((BuildToolButton { tool }, Interaction::Pressed));
+        let hint = app
+            .world_mut()
+            .spawn((
+                PlacementHint(ActivePanel::BuildInfra),
+                Text::default(),
+                TextColor::default(),
+            ))
+            .id();
+        app.update();
+        assert_eq!(app.world().resource::<BuildState>().selected_tool, tool);
+        assert!(app.world().get::<Text>(hint).unwrap().0.contains("No room"));
+    }
+
+    #[test]
+    fn reserve_the_single_transformer_space_and_refresh_after_a_sale() {
+        let mut site = authored_site("02_quick_charge_express.tmx", SiteArchetype::GasStation);
+        let mut guide = PlacementGuide::default();
+        let game = GameState::default();
+        let tool = BuildTool::BatteryStorage;
+        guide.refresh(&site, tool, &game);
+        assert_eq!(guide.anchors(&site, tool), &[(14, 1)]);
+        assert!(
+            advice(&site, ActivePanel::BuildInfra, tool, &guide)
+                .0
+                .contains("Reserve")
+        );
+        site.grid.place_battery(14, 1).unwrap();
+        assert!(
+            guide.anchors(&site, tool).is_empty(),
+            "stale guides should disappear"
+        );
+        let transformer = BuildTool::Transformer500kVA;
+        guide.refresh(&site, transformer, &game);
+        assert!(guide.anchors.is_empty());
+        assert!(
+            advice(&site, ActivePanel::BuildInfra, transformer, &guide)
+                .0
+                .contains("No 2 × 2")
+        );
+        site.grid.sell(14, 1).unwrap();
+        guide.refresh(&site, transformer, &game);
+        assert_eq!(guide.anchors(&site, transformer), &[(14, 1)]);
+        site.grid
+            .place_charger(2, 2, ChargerPadType::DCFC150)
+            .unwrap();
+        guide.refresh(&site, BuildTool::PhotovoltaicCanopy, &game);
+        assert!(
+            guide.anchors.contains(&(2, 2)),
+            "charger canopy fits even where ground solar cannot"
+        );
+    }
+}

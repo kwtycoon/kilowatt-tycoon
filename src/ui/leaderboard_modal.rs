@@ -144,9 +144,10 @@ pub fn spawn_leaderboard_modal(
     modal_state: Res<LeaderboardModalState>,
     existing_modal: Query<Entity, With<LeaderboardModalUI>>,
     game_state: Res<GameState>,
+    custom: Option<Res<super::CustomRecordsUi>>,
 ) {
     // Only spawn if open and doesn't already exist
-    if !modal_state.is_open || !existing_modal.is_empty() {
+    if custom.is_some() || !modal_state.is_open || !existing_modal.is_empty() {
         return;
     }
 
@@ -461,6 +462,9 @@ pub fn update_leaderboard_modal_content(
     asset_server: Res<AssetServer>,
     capsule_assets: Option<Res<CapsuleAssets>>,
 ) {
+    if container_query.is_empty() {
+        return;
+    }
     let now = time.elapsed_secs_f64();
 
     // Update loading/error display (use Display::None/Flex to avoid reserving layout space)
@@ -840,7 +844,7 @@ fn spawn_score_track(
         });
 }
 
-fn leaderboard_progress_fraction(score: i64, top_score: i64, min_score: i64) -> f32 {
+pub fn leaderboard_progress_fraction(score: i64, top_score: i64, min_score: i64) -> f32 {
     if top_score == min_score {
         return if score == top_score { 1.0 } else { 0.0 };
     }

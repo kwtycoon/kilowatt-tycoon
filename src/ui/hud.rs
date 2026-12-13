@@ -82,7 +82,7 @@ pub struct MiddleAreaRoot;
 pub struct BottomBarRoot;
 
 const TOP_BAR_COLUMN_GAP: f32 = 12.0;
-const POWER_TOTAL_GROUP_WIDTH: f32 = 104.0;
+const POWER_TOTAL_GROUP_WIDTH: f32 = 120.0;
 const GRID_EVENT_BADGE_VIEWPORT_WIDTH: f32 = 190.0;
 const GRID_EVENT_BADGE_SCROLL_SPEED: f32 = 36.0;
 const GRID_EVENT_BADGE_HOLD_SECS: f32 = 1.2;
@@ -437,7 +437,7 @@ pub fn setup_hud(
                         TimeLabel,
                     ));
 
-                    // 3. Speed buttons (1x and 10x)
+                    // 3. Speed buttons (1x and 2x)
                     right
                         .spawn((
                             Button,
@@ -451,7 +451,7 @@ pub fn setup_hud(
                             SpeedButton(GameSpeed::Normal),
                         ))
                         .with_child((
-                            Text::new("1x"),
+                            Text::new(GameSpeed::Normal.display_name()),
                             TextFont {
                                 font_size: 14.0,
                                 ..default()
@@ -472,7 +472,7 @@ pub fn setup_hud(
                             SpeedButton(GameSpeed::Fast),
                         ))
                         .with_child((
-                            Text::new("10x"),
+                            Text::new(GameSpeed::Fast.display_name()),
                             TextFont {
                                 font_size: 14.0,
                                 ..default()
@@ -631,14 +631,14 @@ pub fn update_hud(
         **text = format!("${}", format_with_commas(game_state.cash as i64));
     }
 
-    // Power (Total load across all sites)
+    // power_system accumulates charger input per phase as apparent power.
     let total_load: f32 = multi_site
         .owned_sites
         .values()
         .map(|s| s.phase_loads.total_load())
         .sum();
     for mut text in &mut power_q {
-        **text = format!("{total_load:.0} kW");
+        **text = format!("{total_load:.0} kVA");
     }
 
     // Reputation
@@ -678,7 +678,7 @@ pub fn handle_speed_buttons(
     mut game_clock: ResMut<GameClock>,
     speed_buttons: Query<(&Interaction, &SpeedButton), Changed<Interaction>>,
 ) {
-    // Speed buttons (1x and 10x)
+    // Speed buttons (1x and 2x)
     for (interaction, speed_btn) in &speed_buttons {
         if *interaction == Interaction::Pressed {
             game_clock.set_speed(speed_btn.0);

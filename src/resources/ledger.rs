@@ -317,7 +317,7 @@ impl Default for Ledger {
     fn default() -> Self {
         Self {
             journal: Vec::new(),
-            current_date: NaiveDate::from_ymd_opt(2026, 1, 1).expect("valid date"),
+            current_date: super::game_clock::LEDGER_EPOCH,
             cache_cash: Decimal::ZERO,
             cache_gross_revenue: Decimal::ZERO,
             cache_total_expenses: Decimal::ZERO,
@@ -584,6 +584,12 @@ impl Ledger {
 
     /// Verify the ledger cash balance matches the game state cash (within f32 tolerance).
     pub fn verify_cash(&self, game_state_cash: f32) -> Result<(), LedgerError> {
+        // At large balances adjacent f32 values can be $0.25 or more
+        // apart. A correctly synchronized display is still an exact match
+        // for the projection of the authoritative decimal balance.
+        if game_state_cash == self.cash_balance_f32() {
+            return Ok(());
+        }
         let gs_dec = to_decimal(game_state_cash);
         let delta = (self.cache_cash - gs_dec).abs();
         // Cash is synced from the ledger at each checkpoint; only tiny
@@ -732,6 +738,18 @@ mod tests {
         ledger.record_revenue(100.0, Account::Charging, "Session");
         ledger.record_expense(50.0, Account::Energy, "Energy");
         assert!(ledger.verify_cash(1050.0).is_ok());
+    }
+
+    #[test]
+    fn verify_cash_accepts_the_displayed_value_of_a_large_balance_only() {
+        let mut ledger = Ledger::with_opening_balance(3_600_000.);
+        ledger.record_revenue(0.12, Account::Charging, "Partial kWh");
+        assert_eq!(ledger.cash_balance(), Decimal::new(360000012, 2));
+        let display = ledger.cash_balance_f32();
+        assert_eq!(display, 3_600_000.);
+        assert!(ledger.verify_cash(display).is_ok());
+        assert!(ledger.verify_cash(display + 0.25).is_err());
+        assert!(ledger.is_balanced());
     }
 
     #[test]

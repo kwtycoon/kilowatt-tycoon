@@ -7,11 +7,14 @@
 use bevy::prelude::*;
 use bevy_northstar::prelude::*;
 
+mod junction;
+mod sweep;
+
 use crate::components::BelongsToSite;
 use crate::components::driver::{Driver, DriverState, MovementPhase, VehicleMovement};
-use crate::resources::MultiSiteManager;
 use crate::resources::game_clock::GameClock;
 use crate::resources::site_grid::SiteGrid;
+use crate::resources::{MultiSiteManager, TILE_SIZE};
 
 /// Cooldown timer for vehicles that failed to reroute.
 /// This prevents rapid retry loops that can cause stuttering and stuck vehicles.
@@ -51,23 +54,409 @@ impl Default for PathfindCooldown {
     }
 }
 
+/// A moving truck is a leader to follow, not a wall. Keep parked vehicles
+/// blocking and let the shared motion step maintain a rolling gap in transit.
+/// At a two-sided depot prefer entering the rear apron from the entry end of
+/// the lot and returning via the exit end. The opposite gate remains usable.
+pub fn vehicle_lane_preferences(
+    mut commands: Commands,
+    sites: Res<MultiSiteManager>,
+    grid: Query<&CardinalGrid>,
+    vehicles: Query<
+        (Entity, &Driver, &BelongsToSite, &VehicleMovement, &AgentPos),
+        Changed<Pathfind>,
+    >,
+) {
+    let Ok(grid) = grid.single() else { return };
+    use crate::resources::SiteArchetype;
+    for (e, driver, owner, motion, pos) in &vehicles {
+        commands.entity(e).try_remove::<Blocking>();
+        let Some(site) = sites.get_site(owner.site_id) else {
+            continue;
+        };
+        let mut mask = NavMask::new();
+        let inbound = motion.phase == MovementPhase::Arriving;
+        // A queue space needs the same access rules as a charging bay.
+        // Patience and day-end release the space before requesting an exit.
+        let destination = if inbound {
+            driver.assigned_bay.or(driver.waiting_tile)
+        } else {
+            Some((pos.0.x as i32, pos.0.y as i32))
+        };
+        if let Some((x, y)) = destination {
+            let barrier = NavMaskLayer::new();
+            let discourage = |x: i32, y: i32| {
+                if site.grid.get_content(x, y).is_driveable() {
+                    barrier
+                        .insert_mask(
+                            grid,
+                            UVec3::new(x as u32, y as u32, 0),
+                            NavCellMask::ModifyCost(192),
+                        )
+                        .expect("fresh navigation layer");
+                }
+            };
+            // A customer called forward from a waiting space (or moving
+            // to another charger) should circulate inside the site. A*
+            // otherwise shortcuts via the cheap public road, travelling
+            // against the flow of arrivals on its way to an earlier bay.
+            let circulating = inbound && pos.0.y as i32 != site.grid.entry_pos.1;
+            if circulating {
+                for lane in 0..site.grid.width {
+                    discourage(lane, site.grid.entry_pos.1);
+                }
+                // Move along a parallel aisle before turning into the
+                // stall. Crossing through a line of pull-offs can pin a
+                // customer between two others called forward at once.
+                let road = site.grid.entry_pos.1;
+                let from = pos.0.x as i32;
+                let far_side = site.grid.get_content(x, y).charger_offset() == Some((0, -1));
+                let aisle = match site.archetype {
+                    SiteArchetype::FleetDepot => Some(if far_side || x < from {
+                        road + 1
+                    } else {
+                        road + 2
+                    }),
+                    SiteArchetype::ScooterHub => Some(if x < from { road + 1 } else { road + 3 }),
+                    SiteArchetype::ParkingLot => Some(if x < from { road - 4 } else { road - 5 }),
+                    _ => None,
+                };
+                if let Some(aisle) = aisle {
+                    let approach = match site.archetype {
+                        SiteArchetype::FleetDepot if far_side => site.grid.entry_pos.0,
+                        SiteArchetype::ParkingLot if y < aisle => x - 1,
+                        _ => x,
+                    };
+                    for lane in from.min(approach) + 1..from.max(approach) {
+                        for row in road.min(aisle).min(pos.0.y as i32).min(y)
+                            ..=road.max(aisle).max(pos.0.y as i32).max(y)
+                        {
+                            if row != aisle {
+                                discourage(lane, row);
+                            }
+                        }
+                    }
+                }
+            }
+            if site.archetype == SiteArchetype::FleetDepot {
+                if let Some((_, dy)) = site.grid.get_content(x, y).charger_offset()
+                    && (y - site.grid.entry_pos.1) * dy < 0
+                {
+                    let gate = if inbound {
+                        site.grid.entry_pos.0
+                    } else {
+                        site.grid.exit_pos.0
+                    };
+                    for lane in 0..site.grid.width {
+                        if (lane - gate).abs() > 2 {
+                            discourage(lane, y + dy);
+                        }
+                    }
+                }
+            } else if site.archetype == SiteArchetype::GasStation {
+                // The two curbside chargers at Express face the same
+                // narrow approach. Arrive along the waiting strip, leave
+                // past the shop. A queueing car can pull off at any point.
+                if let Some((curb, stop)) = site.grid.waiting_spaces.first().copied() {
+                    for lane in 0..site.grid.width {
+                        if (inbound && lane != curb + 1) || (!inbound && lane <= curb + 2) {
+                            discourage(lane, stop - 1);
+                            discourage(lane, site.grid.entry_pos.1 - 1);
+                        }
+                    }
+                    // Do not drive through the waiting spaces to get
+                    // to another one. Pull in from the adjacent lane.
+                    for &(sx, sy) in &site.grid.waiting_spaces {
+                        if (sx, sy) != (x, y) {
+                            discourage(sx, sy);
+                        }
+                    }
+                }
+            } else {
+                // Enter from the road's upstream side and leave downstream.
+                // Keep a soft preference so obstacles can still be bypassed.
+                let divider = x
+                    + (site.grid.exit_pos.0 - site.grid.entry_pos.0).signum()
+                        * if inbound { 1 } else { -1 };
+                if !circulating {
+                    for row in 0..site.grid.height {
+                        discourage(divider, row);
+                    }
+                }
+                // The forecourt in Scooter Alley has a continuous apron.
+                // Use different gaps between the road and the front row
+                // to approach and leave. Otherwise even the *same bay*
+                // sends its incoming and outgoing riders head to head.
+                if site.archetype == SiteArchetype::ScooterHub
+                    && !circulating
+                    && y > site.grid.entry_pos.1 + 1
+                {
+                    for lane in 0..site.grid.width {
+                        if (lane % 2 == 0) != inbound {
+                            discourage(lane, site.grid.entry_pos.1 + 1);
+                        }
+                    }
+                }
+            }
+            mask.add_layer(barrier).expect("fresh navigation mask");
+            mask.flatten().expect("independent navigation mask");
+        }
+        commands.entity(e).try_insert(AgentMask(mask));
+    }
+}
+
+#[derive(Clone, Copy)]
+struct TrafficPosition {
+    entity: Entity,
+    site: crate::resources::SiteId,
+    cells: [Option<UVec3>; 10],
+    gap: f32,
+    progress: f32,
+    // NextPos points home during a reversing detour, but until the
+    // vehicle is back at its origin it still occupies the approach.
+    backing_from: Option<UVec3>,
+    sweep: Option<sweep::Sweep>,
+    tail: [Option<UVec3>; 2],
+}
+
+impl TrafficPosition {
+    fn reserved(&self) -> Option<UVec3> {
+        self.backing_from
+            .or_else(|| self.cells[1].filter(|_| self.progress > 0.))
+    }
+
+    #[cfg(test)]
+    fn step_limit(&self, traffic: &[Self]) -> f32 {
+        self.clearance(traffic, Some(&vec![true; traffic.len()]))
+    }
+
+    /// Reserve occupied lanes before giving way at new junctions. A
+    /// stopped driver cannot claim priority on a crossing they cannot
+    /// enter. Otherwise the outgoing car that would free up the aisle
+    /// can spend the day waiting for its own queue.
+    fn allowed_to_merge(traffic: &[Self]) -> Vec<bool> {
+        traffic
+            .iter()
+            .map(|car| car.clearance(traffic, None) > 0.)
+            .collect()
+    }
+
+    fn clearance(&self, traffic: &[Self], merging: Option<&[bool]>) -> f32 {
+        let mut limit = f32::INFINITY;
+        for (id, other) in traffic.iter().enumerate() {
+            if self.site != other.site || self.entity == other.entity {
+                continue;
+            }
+            if let Some(room) = self.occupied_turn(other) {
+                limit = limit.min(room * TILE_SIZE);
+            }
+            // The lead cell has turned into a stall, so the two routes no
+            // longer intersect. Its rear wheels are still in our lane.
+            for tail in other.tail.into_iter().flatten() {
+                if let Some(i) = self.cells.iter().position(|&p| p == Some(tail))
+                    && i > 0
+                    && let (Some(a), Some(b)) = (self.cells[i - 1], other.cells[0])
+                    && (a.x == tail.x) != (b.x == tail.x)
+                {
+                    limit = limit.min((i as f32 - 1. - self.progress).max(0.) * TILE_SIZE);
+                }
+            }
+            // An immediate crossing takes precedence over a later visit
+            // to our origin in the other vehicle's forecast. Respect a
+            // committed driver even while they are braking or backing out.
+            // At a simultaneous start, only a car that can actually enter
+            // may win the tie. Use the same rule for cycle detection.
+            if let Some(next) = self.cells[1]
+                && Some(next) != self.cells[0]
+                && (other.reserved() == Some(next)
+                    || (self.progress == 0.
+                        && other.cells[1] == Some(next)
+                        && self.merge_room(other, 1, 1).is_none()
+                        && other.entity < self.entity
+                        && merging.is_some_and(|able| able[id])))
+            {
+                return 0.;
+            }
+            // Northstar tracks the leading cell. Reserve the rest of a
+            // truck and half a tile for the swing as it clears the merge.
+            let gap = other.gap;
+            for i in 0..self.cells.len() {
+                let Some(tile) = self.cells[i] else { break };
+                if let Some(j) = other.cells.iter().position(|c| *c == Some(tile)) {
+                    // Two drivers can approach opposite ends of a narrow
+                    // aisle. Compare distance to *their own entrance* to
+                    // the shared section. Otherwise each sees the other's
+                    // exit as empty, drives in, and they jam nose to nose.
+                    let mut entrance = j;
+                    while entrance > 0
+                        && i + j - entrance + 1 < self.cells.len()
+                        && self.cells[i + j - entrance + 1].is_some()
+                        && self.cells[i + j - entrance + 1] == other.cells[entrance - 1]
+                    {
+                        entrance -= 1;
+                    }
+                    // Releasing a queue space can create a new route into
+                    // an already occupied one-lane section. Both ends are
+                    // held. Neither car may drive through the other. The
+                    // junction will find a detour for one of them.
+                    if i == 0 && entrance == 0 && j > 0 {
+                        return 0.;
+                    }
+                    // Braking after committing to a junction does not
+                    // release it. Only yield the turn while still behind
+                    // its stop line.
+                    let entering = entrance == 1 && other.progress > 0.;
+                    if entrance > 0 && !entering && !merging.is_some_and(|may_enter| may_enter[id])
+                    {
+                        break;
+                    }
+                    let mine = i as f32 - self.progress;
+                    // Reversing makes the gap behind the lead vehicle
+                    // smaller. Keep its home tile clear until it returns.
+                    let theirs = entrance as f32
+                        - if other.backing_from.is_some() {
+                            0.
+                        } else {
+                            other.progress
+                        };
+                    if entrance == j
+                        && let Some(room) = self.merge_room(other, i, j)
+                    {
+                        limit = limit.min(room * TILE_SIZE);
+                        break;
+                    }
+                    if (mine, self.entity) > (theirs, other.entity) {
+                        let room = if entrance < j {
+                            mine - 1.
+                        } else if i > 0 && j > 0 {
+                            // Approaching from different directions. Keep
+                            // the junction clear, but don't halt both queues
+                            // several bends away from a distant merge.
+                            (mine - 1.).max(mine - theirs - gap)
+                        } else {
+                            // Follow a leader through a shared turn with
+                            // room for its rear wheels to clear the merge.
+                            mine - theirs - gap
+                        };
+                        limit = limit.min(room.max(0.) * TILE_SIZE);
+                    }
+                    break;
+                }
+            }
+        }
+        // World transforms are stored in pixels. A sub-pixel rounding
+        // remainder can be positive yet too small to change the transform
+        // at this coordinate. Treat it as stopped for right-of-way too.
+        if limit < 0.001 { 0. } else { limit }
+    }
+}
+
+/// Brake ahead of a turn or a parking stop. Use the same time scale for
+/// acceleration and travel, so speeding up the clock preserves the line.
+fn driving_speed(
+    movement: &VehicleMovement,
+    driver: &Driver,
+    start: UVec3,
+    next: UVec3,
+    distance: f32,
+    path: &[UVec3],
+    dt: f32,
+) -> f32 {
+    let long = driver.vehicle_type.footprint_length_tiles() > 1;
+    let (cruise, corner, acceleration): (f32, f32, f32) = if long {
+        (155., 40., 94.)
+    } else {
+        (180., 36., 112.)
+    };
+    let departure = matches!(
+        movement.phase,
+        MovementPhase::DepartingHappy | MovementPhase::DepartingAngry
+    );
+    let travel = next.as_ivec3() - start.as_ivec3();
+    let mut from = next;
+    let straight = path
+        .iter()
+        .take(3)
+        .take_while(|&&p| {
+            let aligned = p.as_ivec3() - from.as_ivec3() == travel;
+            from = p;
+            aligned
+        })
+        .count();
+    let mut limit = movement.speed.min(cruise);
+    // A side-entry bay takes an extra pull-ahead and gear change. Keep
+    // the manoeuvring limit through *both* cells, including the second
+    // leg of the return to the aisle. Accelerating halfway through the
+    // turn would also release the cell behind the rear axle too early.
+    if !long && let Some((x, y)) = driver.assigned_bay {
+        let bay = IVec2::new(x, y);
+        let first = start.xy().as_ivec2();
+        let last = next.xy().as_ivec2();
+        let beside = |at: IVec2| at.y == y && at.x.abs_diff(x) == 1;
+        let side_turn = if departure {
+            (first == bay && beside(last)) || (beside(first) && first.x == last.x)
+        } else {
+            (last == bay && beside(first))
+                || (beside(last) && path.first().is_some_and(|p| p.xy().as_ivec2() == bay))
+        };
+        if side_turn {
+            limit = limit.min(22.);
+        }
+    }
+    // The first turn out of a perpendicular bay includes a gear change.
+    // The first turn can be in the next aisle when exiting a side-entry
+    // space. Hold manoeuvring speed until the rear axle clears the bay.
+    if movement.backing_out
+        || (departure
+            && start.x != next.x
+            && driver
+                .assigned_bay
+                .is_some_and(|(x, y)| (start.x as i32).abs_diff(x) <= 1 && start.y as i32 != y))
+    {
+        limit = limit.min(corner);
+    }
+    if straight < path.len() || !departure {
+        let ahead = distance + straight as f32 * TILE_SIZE;
+        let parking = straight == path.len() && !departure;
+        let margin = if parking || long {
+            TILE_SIZE
+        } else {
+            TILE_SIZE * 0.65
+        };
+        let end_speed = if parking { 26. } else { corner };
+        // v² = u² + 2as, in unscaled world pixels.
+        let safe = (end_speed * end_speed + 2. * 118. * (ahead - margin).max(0.)).sqrt();
+        limit = limit.min(safe);
+    }
+    limit.min(movement.rolling_speed + acceleration * dt)
+}
+
 /// System that moves vehicles smoothly towards their NextPos.
 ///
 /// This system:
 /// 1. Reads the NextPos component inserted by bevy_northstar
 /// 2. Smoothly interpolates the vehicle's Transform towards the target
 /// 3. Updates AgentPos when the vehicle reaches the target
-/// 4. Removes NextPos to signal readiness for the next step
+/// 4. Carries travel through a clear straight join, or releases NextPos
+///    to request another step from the planner.
 pub fn northstar_move_vehicles(
     mut commands: Commands,
+    grid: Query<&CardinalGrid>,
+    plans: Query<&Pathfind>,
+    parked: Option<Res<BlockingMap>>,
+    mut junction: Local<junction::Junction>,
     time: Res<Time>,
     game_clock: Res<GameClock>,
     mut query: Query<(
         Entity,
         &mut AgentPos,
-        &NextPos,
+        Option<&NextPos>,
         &mut Transform,
         &mut VehicleMovement,
+        Option<&BelongsToSite>,
+        Option<&mut Path>,
+        Option<&mut Driver>,
+        Option<&crate::components::VehicleFootprint>,
     )>,
 ) {
     if game_clock.is_paused() {
@@ -76,27 +465,151 @@ pub fn northstar_move_vehicles(
 
     let speed_multiplier = game_clock.speed.visual_multiplier();
 
-    for (entity, mut agent_pos, next_pos, mut transform, mut movement) in query.iter_mut() {
+    let traffic: Vec<_> = query
+        .iter()
+        .filter_map(
+            |(entity, pos, next, transform, movement, owner, path, driver, footprint)| {
+                if movement.phase == MovementPhase::Exited {
+                    return None;
+                }
+                let start = SiteGrid::grid_to_world(pos.0.x as i32, pos.0.y as i32);
+                let progress = (transform.translation.truncate().distance(start)
+                    / crate::resources::TILE_SIZE)
+                    .min(1.);
+                let backing_from = next.filter(|n| n.0 == pos.0 && progress > 0.).map(|_| {
+                    let direction = (transform.translation.truncate() - start).normalize_or_zero();
+                    let (x, y) = SiteGrid::world_to_grid(start + direction * TILE_SIZE);
+                    UVec3::new(x as u32, y as u32, pos.0.z)
+                });
+                // Occupy the cell even between two plans. A stationary
+                // queued driver must still be visible to through traffic.
+                // NextPos is empty for the frame between two waypoints.
+                // The remaining path still approaches the same junction.
+                // Dropping it here can admit another vehicle into a turn
+                // while a through driver is already inside the swept area.
+                let route = path.map_or(&[][..], |p| p.path());
+                let mut ahead = std::iter::once(pos.0)
+                    .chain(next.map(|n| n.0))
+                    .chain(route.iter().copied());
+                let cells = std::array::from_fn(|_| ahead.next());
+                Some(TrafficPosition {
+                    entity,
+                    site: owner?.site_id,
+                    cells,
+                    gap: driver.map_or_else(
+                        || footprint.map_or(1.5, |v| f32::from(v.length_tiles) + 0.5),
+                        |d| d.vehicle_type.following_gap_tiles(),
+                    ),
+                    progress,
+                    backing_from,
+                    sweep: driver.and_then(|d| sweep::Sweep::upcoming(movement, d, &cells)),
+                    tail: sweep::tail(driver, movement, transform, pos.0, progress),
+                })
+            },
+        )
+        .collect();
+
+    let limits = junction.limits(
+        &traffic,
+        speed_multiplier * time.delta_secs(),
+        grid.single().ok(),
+        parked.as_deref(),
+        &plans,
+        &mut commands,
+    );
+    for (entity, mut agent_pos, next_pos, mut transform, mut movement, _, path, mut driver, _) in
+        query.iter_mut()
+    {
+        // At closing, a new arrival cannot start a session. Finish the
+        // current segment and drive straight out instead of visiting an
+        // unusable charger first. Never turn halfway between grid cells.
+        if game_clock.day_ending
+            && movement.phase == MovementPhase::Arriving
+            && let Some(d) = driver.as_deref_mut()
+            && d.state == DriverState::Arriving
+            && transform.translation.truncate()
+                == SiteGrid::grid_to_world(agent_pos.0.x as i32, agent_pos.0.y as i32)
+        {
+            d.state = DriverState::Leaving;
+            d.waiting_tile = None;
+            d.assigned_bay = None;
+            d.assigned_charger = None;
+            commands
+                .entity(entity)
+                .try_remove::<(Pathfind, Path, NextPos, PathfindingFailed, PathfindCooldown)>();
+            continue;
+        }
+        let Some(next_pos) = next_pos else { continue };
         // Calculate world position from grid position
         let target_world = SiteGrid::grid_to_world(next_pos.0.x as i32, next_pos.0.y as i32);
         let current = transform.translation.truncate();
 
-        // Use the vehicle's speed for smooth movement
-        let speed = movement.speed * speed_multiplier;
-        let step = speed * time.delta_secs();
-
         let distance = current.distance(target_world);
-
-        if distance <= step || distance < 1.0 {
-            // Arrived at next position
-            transform.translation.x = target_world.x;
-            transform.translation.y = target_world.y;
-
-            // Update agent position to match
+        // A detour may send an arriving driver back down the lane they
+        // entered. Keep the nose facing forward while backing, including
+        // when the driver pauses or needs more than one cell in reverse.
+        let retreat = next_pos.0 == agent_pos.0;
+        let direction = (target_world - current).normalize_or_zero();
+        let backwards = driver.is_some()
+            && movement.progress > 0.
+            && direction.dot((transform.rotation * Vec3::Y).truncate()) < -0.75;
+        if backwards {
+            movement.backing_out = true;
+        }
+        let dt = speed_multiplier * time.delta_secs();
+        let speed = driver.as_deref().map_or(movement.speed, |d| {
+            driving_speed(
+                &movement,
+                d,
+                agent_pos.0,
+                next_pos.0,
+                distance,
+                path.as_deref().map_or(&[], Path::path),
+                dt,
+            )
+        });
+        // Never consume more than one leading cell per traffic snapshot.
+        let mut step = (speed * dt).min(TILE_SIZE);
+        if retreat {
+            step = step.min(40. * dt);
+        } else if traffic.len() > 1
+            && let Some(i) = traffic.iter().position(|car| car.entity == entity)
+        {
+            step = step.min(limits[i]);
+        }
+        if step <= 0. {
+            movement.rolling_speed = 0.;
+            continue;
+        }
+        movement.rolling_speed = speed.min(step / dt);
+        if distance <= step || distance < 0.001 {
+            // A frame can straddle a tile boundary. Carry only the part
+            // already cleared by the same junction snapshot and only on
+            // a collinear leg. Keep bends, parking, reroutes and last-day
+            // turnarounds on the exact cell centre. At 2x on a slow GPU
+            // dropping this remainder can halve the speed of a convoy.
+            let before = agent_pos.0;
             agent_pos.0 = next_pos.0;
-
-            // Remove NextPos to signal we're ready for the next step
-            commands.entity(entity).try_remove::<NextPos>();
+            let mut at = target_world;
+            if step > distance + 0.001
+                && distance > 0.001
+                && !retreat
+                && !backwards
+                && !movement.backing_out
+                && !(game_clock.day_ending && movement.phase == MovementPhase::Arriving)
+                && let Some(mut route) = path
+                && let Some(ahead) = route.next()
+                && ahead.as_ivec3() - agent_pos.0.as_ivec3()
+                    == agent_pos.0.as_ivec3() - before.as_ivec3()
+            {
+                at += direction * (step - distance);
+                route.pop();
+                commands.entity(entity).try_insert(NextPos(ahead));
+            } else {
+                commands.entity(entity).try_remove::<NextPos>();
+            }
+            transform.translation.x = at.x;
+            transform.translation.y = at.y;
 
             // Update waypoints for debug overlay compatibility
             // (VehicleMovement waypoint fields are not used for actual pathfinding -
@@ -104,16 +617,17 @@ pub fn northstar_move_vehicles(
             movement.waypoints = vec![target_world];
             movement.current_waypoint = 0;
             movement.progress = 1.0;
+            if !backwards && !retreat {
+                movement.backing_out = false;
+            }
         } else {
             // Move towards target
-            let direction = (target_world - current).normalize();
             transform.translation.x += direction.x * step;
             transform.translation.y += direction.y * step;
         }
 
         // Update rotation to face movement direction
-        if distance > 1.0 {
-            let direction = (target_world - current).normalize();
+        if distance > 1.0 && !retreat && !backwards {
             // Snap to cardinal direction (0, 90, 180, 270 degrees)
             let angle = snap_to_cardinal_angle(direction);
             movement.target_rotation = angle;
@@ -154,25 +668,38 @@ fn snap_to_cardinal_angle(direction: Vec2) -> f32 {
 ///
 /// When a vehicle reaches its destination (no more path), update its movement phase.
 pub fn northstar_arrival_detection(
+    mut commands: Commands,
     mut query: Query<
-        (&AgentPos, &Driver, &mut VehicleMovement, &BelongsToSite),
+        (
+            Entity,
+            &AgentPos,
+            &Driver,
+            &mut VehicleMovement,
+            &BelongsToSite,
+        ),
         (Without<NextPos>, Without<Pathfind>, Without<Path>),
     >,
     multi_site: Res<MultiSiteManager>,
 ) {
-    for (agent_pos, driver, mut movement, belongs) in query.iter_mut() {
+    for (entity, agent_pos, driver, mut movement, belongs) in query.iter_mut() {
         match movement.phase {
             MovementPhase::Arriving => {
                 if let Some((bay_x, bay_y)) = driver.assigned_bay {
                     let at_bay = agent_pos.0.x == bay_x as u32 && agent_pos.0.y == bay_y as u32;
                     if at_bay {
                         movement.phase = MovementPhase::Parked;
+                        movement.rolling_speed = 0.;
+                        movement.backing_out = false;
+                        commands.entity(entity).try_insert(Blocking);
                         info!("Vehicle {} arrived at bay and parked", driver.id);
                     }
                 } else if let Some((wx, wy)) = driver.waiting_tile {
                     let at_wait = agent_pos.0.x == wx as u32 && agent_pos.0.y == wy as u32;
                     if at_wait {
                         movement.phase = MovementPhase::Parked;
+                        movement.rolling_speed = 0.;
+                        movement.backing_out = false;
+                        commands.entity(entity).try_insert(Blocking);
                         info!(
                             "Vehicle {} arrived at waiting tile ({}, {})",
                             driver.id, wx, wy
@@ -214,7 +741,11 @@ pub fn northstar_trigger_departure(
             &mut VehicleMovement,
             &BelongsToSite,
         ),
-        (Without<Pathfind>, Without<Path>),
+        (
+            Without<Pathfind>,
+            Without<Path>,
+            Without<crate::components::ConnectorOperation>,
+        ),
     >,
     multi_site: Res<MultiSiteManager>,
 ) {
@@ -528,6 +1059,391 @@ mod tests {
     use super::*;
     use crate::resources::{MultiSiteManager, SiteArchetype, SiteId, SiteState};
 
+    fn forecast(tiles: &[UVec3]) -> [Option<UVec3>; 10] {
+        std::array::from_fn(|i| tiles.get(i).copied())
+    }
+
+    #[test]
+    fn first_street_leaves_the_narrow_aisle_free_for_an_oncoming_driver() {
+        let north = UVec3::new(7, 5, 0);
+        let south = north - UVec3::Y;
+        let inbound = TrafficPosition {
+            entity: Entity::from_raw_u32(2).unwrap(),
+            site: SiteId(1),
+            gap: 1.5,
+            progress: 0.05,
+            backing_from: None,
+            sweep: None,
+            tail: [None; 2],
+            cells: forecast(&[north, south, south + UVec3::X]),
+        };
+        let outbound = TrafficPosition {
+            entity: Entity::from_raw_u32(1).unwrap(),
+            cells: forecast(&[south - UVec3::X, south, north, north + UVec3::Y]),
+            progress: 0.,
+            ..inbound
+        };
+        assert!(inbound.step_limit(&[outbound]).is_infinite());
+        assert_eq!(outbound.step_limit(&[inbound]), 0.);
+        let turning = TrafficPosition {
+            cells: forecast(&[south, south + UVec3::X]),
+            progress: 0.9,
+            ..inbound
+        };
+        assert!(turning.step_limit(&[outbound]).is_infinite());
+        assert!(outbound.step_limit(&[turning]) > 0.);
+    }
+
+    #[test]
+    fn scooter_crossing_is_reserved_through_the_end_of_a_retreat() {
+        let crossing = UVec3::new(5, 3, 0);
+        let east = crossing + UVec3::X;
+        let north = crossing + UVec3::Y;
+        let arrival = TrafficPosition {
+            entity: Entity::from_raw_u32(1).unwrap(),
+            site: SiteId(1),
+            cells: forecast(&[east, crossing, north, north - UVec3::X]),
+            gap: 1.,
+            progress: 0.95,
+            backing_from: None,
+            sweep: None,
+            tail: [None; 2],
+        };
+        let departure = TrafficPosition {
+            entity: Entity::from_raw_u32(2).unwrap(),
+            cells: forecast(&[north, crossing, crossing - UVec3::Y]),
+            progress: 0.,
+            ..arrival
+        };
+        let limit = |car: TrafficPosition, other: TrafficPosition| {
+            let pair = [car, other];
+            car.clearance(&pair, Some(&TrafficPosition::allowed_to_merge(&pair)))
+        };
+        // The path to the exit opens just as a customer turns toward the
+        // occupied staging space. Both must wait for a detour.
+        assert_eq!(limit(arrival, departure), 0.);
+        assert_eq!(limit(departure, arrival), 0.);
+        let retreat = TrafficPosition {
+            cells: forecast(&[east, east, east + UVec3::Y]),
+            backing_from: Some(crossing),
+            ..arrival
+        };
+        assert_eq!(limit(departure, retreat), 0.);
+        let following = TrafficPosition {
+            cells: forecast(&[east + UVec3::X, east, crossing]),
+            ..departure
+        };
+        assert_eq!(limit(following, retreat), 0.);
+        assert!(
+            limit(
+                departure,
+                TrafficPosition {
+                    cells: forecast(&[east, east + UVec3::Y]),
+                    progress: 0.,
+                    ..arrival
+                }
+            )
+            .is_infinite()
+        );
+        // Before the arrival commits, the vehicle already inside this
+        // one-lane section is the only one that can enter the crossing.
+        assert!(
+            limit(
+                departure,
+                TrafficPosition {
+                    progress: 0.,
+                    ..arrival
+                }
+            )
+            .is_infinite()
+        );
+    }
+
+    #[test]
+    fn near_turn_precedes_a_later_intersection_of_the_same_routes() {
+        let x = UVec3::new(5, 3, 0);
+        let arrival = TrafficPosition {
+            entity: Entity::from_raw_u32(1).unwrap(),
+            site: SiteId(1),
+            cells: forecast(&[
+                x + UVec3::X,
+                x,
+                x - UVec3::X,
+                x - UVec3::X + UVec3::Y,
+                x + UVec3::Y,
+            ]),
+            gap: 1.,
+            progress: 0.,
+            backing_from: None,
+            sweep: None,
+            tail: [None; 2],
+        };
+        let departure = TrafficPosition {
+            entity: Entity::from_raw_u32(2).unwrap(),
+            cells: forecast(&[x + UVec3::Y, x, x - UVec3::Y]),
+            ..arrival
+        };
+        for pair in [[arrival, departure], [departure, arrival]] {
+            let eligible = TrafficPosition::allowed_to_merge(&pair);
+            let limits = pair.map(|c| c.clearance(&pair, Some(&eligible)));
+            assert_eq!(limits.iter().filter(|&&v| v > 0.).count(), 1);
+            assert_eq!(limits[0] > 0., pair[0].entity < pair[1].entity);
+        }
+    }
+
+    #[test]
+    fn merging_departures_yield_without_blocking_the_leader() {
+        let junction = UVec3::new(5, 5, 0);
+        let first = TrafficPosition {
+            entity: Entity::from_raw_u32(1).unwrap(),
+            site: SiteId(1),
+            gap: 1.5,
+            cells: forecast(&[junction - UVec3::X, junction, junction + UVec3::X]),
+            progress: 0.,
+            backing_from: None,
+            sweep: None,
+            tail: [None; 2],
+        };
+        let second = TrafficPosition {
+            entity: Entity::from_raw_u32(2).unwrap(),
+            cells: forecast(&[junction - UVec3::Y, junction, junction + UVec3::X]),
+            ..first
+        };
+        let pair = [first, second];
+        let limits = pair.map(|car| car.step_limit(&pair));
+        assert_eq!(limits.iter().filter(|s| s.is_infinite()).count(), 1);
+        assert_eq!(limits.iter().filter(|s| **s == 0.).count(), 1);
+        let leader = TrafficPosition {
+            cells: forecast(&[junction, junction + UVec3::X]),
+            progress: 0.75,
+            ..first
+        };
+        assert_eq!(
+            second.step_limit(&[leader]),
+            crate::resources::TILE_SIZE * 0.25
+        );
+        assert_eq!(
+            second.step_limit(&[TrafficPosition { gap: 3.5, ..leader }]),
+            0.
+        );
+        assert!(
+            second
+                .step_limit(&[TrafficPosition {
+                    site: SiteId(2),
+                    ..first
+                }])
+                .is_infinite()
+        );
+    }
+
+    #[test]
+    fn a_straight_cruise_keeps_its_speed_across_cells_but_respects_a_queue() {
+        use crate::resources::GameSpeed;
+        for queued in [false, true] {
+            let mut app = App::new();
+            let mut time = Time::<()>::default();
+            time.advance_by(std::time::Duration::from_secs_f64(1. / 18.));
+            app.insert_resource(time)
+                .init_resource::<GameClock>()
+                .add_systems(Update, northstar_move_vehicles);
+            app.world_mut()
+                .resource_mut::<GameClock>()
+                .set_speed(GameSpeed::Fast);
+            let tile = |x| UVec3::new(x, 1, 0);
+            let world = |x| SiteGrid::grid_to_world(x, 1).extend(0.);
+            let speed = 150.;
+            let id = app
+                .world_mut()
+                .spawn((
+                    Driver::default(),
+                    AgentPos(tile(0)),
+                    NextPos(tile(1)),
+                    Path::new((2..=10).map(tile).collect(), 9),
+                    BelongsToSite::new(SiteId(1)),
+                    VehicleMovement {
+                        speed,
+                        rolling_speed: speed,
+                        ..default()
+                    },
+                    Transform::from_translation(world(0)),
+                ))
+                .id();
+            if queued {
+                app.world_mut().spawn((
+                    Driver::default(),
+                    AgentPos(tile(3)),
+                    BelongsToSite::new(SiteId(1)),
+                    VehicleMovement::default(),
+                    Transform::from_translation(world(3)),
+                ));
+            }
+            for frame in 1..=6 {
+                app.update();
+                let car = app.world().entity(id);
+                let mut travel = frame as f32 * speed * GameSpeed::Fast.visual_multiplier() / 18.;
+                if queued {
+                    travel = travel.min(1.5 * TILE_SIZE);
+                }
+                let x = (travel / TILE_SIZE) as u32;
+                assert_eq!(car.get::<AgentPos>().unwrap().0, tile(x));
+                assert_eq!(car.get::<NextPos>().unwrap().0, tile(x + 1));
+                assert_eq!(car.get::<Path>().unwrap().next(), Some(tile(x + 2)));
+                let pos = car.get::<Transform>().unwrap().translation;
+                assert!(
+                    (pos.x - world(0).x - travel).abs() < 0.001,
+                    "step {frame} at {pos:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn rerouted_sedan_backs_up_then_clears_the_turn_before_accelerating() {
+        use crate::resources::GameSpeed;
+        let mut app = App::new();
+        let mut time = Time::<()>::default();
+        time.advance_by(std::time::Duration::from_secs_f64(1. / 24.));
+        app.insert_resource(time)
+            .init_resource::<GameClock>()
+            .add_systems(Update, northstar_move_vehicles);
+        app.world_mut()
+            .resource_mut::<GameClock>()
+            .set_speed(GameSpeed::Normal);
+
+        // First Street, headed south toward (8, 4). Another driver blocks
+        // the entrance. Retreat north and cross to the next approach.
+        let start = UVec3::new(7, 5, 0);
+        let corner = start + UVec3::Y;
+        let next = corner + UVec3::X;
+        let far = next + UVec3::X;
+        let sedan = app
+            .world_mut()
+            .spawn((
+                Driver {
+                    vehicle_type: crate::components::VehicleType::Sedan,
+                    assigned_bay: Some((8, 4)),
+                    ..default()
+                },
+                AgentPos(start),
+                BelongsToSite::new(SiteId(1)),
+                VehicleMovement {
+                    progress: 1.,
+                    target_rotation: std::f32::consts::PI,
+                    ..default()
+                },
+                Transform::from_translation(SiteGrid::grid_to_world(7, 5).extend(0.))
+                    .with_rotation(Quat::from_rotation_z(std::f32::consts::PI)),
+            ))
+            .id();
+        for (to, path) in [
+            (corner, vec![next, far, far - UVec3::Y]),
+            (next, vec![far, far - UVec3::Y]),
+        ] {
+            app.world_mut()
+                .entity_mut(sedan)
+                .insert((NextPos(to), Path::new(path, 3)));
+            for _ in 0..24 {
+                app.update();
+                let car = app.world().entity(sedan);
+                let m = car.get::<VehicleMovement>().unwrap();
+                assert!(m.rolling_speed <= 36.);
+                let nose = car.get::<Transform>().unwrap().rotation * Vec3::Y;
+                assert!(nose.dot(if to == corner { Vec3::NEG_Y } else { Vec3::X }) > 0.99);
+                if car.get::<NextPos>().is_none() {
+                    break;
+                }
+            }
+            let car = app.world().entity(sedan);
+            assert_eq!(car.get::<AgentPos>().unwrap().0, to);
+            assert_eq!(
+                car.get::<VehicleMovement>().unwrap().backing_out,
+                to == corner
+            );
+        }
+        app.world_mut()
+            .entity_mut(sedan)
+            .insert((NextPos(far), Path::new(vec![far - UVec3::Y], 1)));
+        app.update();
+        assert!(
+            app.world()
+                .get::<VehicleMovement>(sedan)
+                .unwrap()
+                .rolling_speed
+                > 36.
+        );
+    }
+
+    #[test]
+    fn hold_side_entry_speed_until_clear_of_the_charger() {
+        let driver = Driver {
+            assigned_bay: Some((4, 4)),
+            ..default()
+        };
+        let bay = UVec3::new(4, 4, 0);
+        for curb in [bay - UVec3::X, bay + UVec3::X] {
+            let lane = curb + UVec3::Y;
+            let mut movement = VehicleMovement {
+                speed: 150.,
+                rolling_speed: 150.,
+                phase: MovementPhase::Arriving,
+                ..default()
+            };
+            for (a, b, rest) in [(lane, curb, vec![bay]), (curb, bay, vec![])] {
+                assert_eq!(
+                    driving_speed(&movement, &driver, a, b, 64., &rest, 0.05),
+                    22.
+                );
+            }
+            movement.phase = MovementPhase::DepartingHappy;
+            for (a, b) in [(bay, curb), (curb, lane)] {
+                assert_eq!(
+                    driving_speed(&movement, &driver, a, b, 64., &[lane + UVec3::Y], 0.05),
+                    22.
+                );
+            }
+            assert!(driving_speed(&movement, &driver, lane, lane + UVec3::Y, 64., &[], 0.05) > 22.);
+        }
+    }
+
+    #[test]
+    fn slow_at_bends_and_stops_and_accelerate_out_of_the_lane() {
+        let moving = VehicleMovement {
+            speed: 150.,
+            rolling_speed: 150.,
+            ..default()
+        };
+        let (x, y) = (UVec3::X, UVec3::Y);
+        let straight = [2 * x, 3 * x, 4 * x, 5 * x];
+        let truck = Driver {
+            vehicle_type: crate::components::VehicleType::Semi,
+            assigned_bay: Some((0, 3)),
+            ..default()
+        };
+        let speed = |m: &VehicleMovement, path: &[UVec3]| {
+            driving_speed(m, &truck, UVec3::ZERO, x, 40., path, 0.05)
+        };
+        let cruise = speed(&moving, &straight);
+        let corner = speed(&moving, &[x + y, x + 2 * y]);
+        let approach = speed(&moving, &[2 * x, 2 * x + y]);
+        let parking = speed(&moving, &[]);
+        assert!(cruise > approach && approach > corner && corner > parking);
+        let departing = VehicleMovement {
+            phase: MovementPhase::DepartingHappy,
+            ..moving.clone()
+        };
+        assert_eq!(speed(&departing, &straight), corner);
+        assert_eq!(
+            driving_speed(&departing, &truck, 2 * x, 3 * x, 40., &[4 * x, 5 * x], 0.05),
+            cruise
+        );
+        let stopped = VehicleMovement {
+            rolling_speed: 0.,
+            ..moving
+        };
+        let roll = speed(&stopped, &straight);
+        assert!(roll > 0. && roll < parking);
+    }
+
     #[test]
     fn left_angry_arriving_driver_gets_exit_path() {
         let site_id = SiteId(2);
@@ -586,3 +1502,8 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod queue_test;
+#[cfg(test)]
+mod traffic_test;

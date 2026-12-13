@@ -6,6 +6,10 @@ A tycoon game and full-stack EV charging network simulator. Place chargers, bala
 
 Built with [Bevy](https://bevyengine.org/) 0.17+ in Rust. Runs native (macOS, Windows, Linux) and in the browser via WASM.
 
+**Play the native game in 3D** with `cargo v2`. Pick an [operator](v2/art/operators/README.md), place your first charger and open First Street Station. Use **Sites** to expand across all four maps. Press **O** to meet your operator, **C** to tour the neighborhood, **F** to follow a customer, **P** to trace power and **F8** to hide the interface. **F6** switches to the overhead view in the same run. Both views share Bevy’s simulation, routing, power dispatch and ledger. The [v2 guide](v2/README.md) covers menus, controls, playtests and recordings. Regular `cargo run` starts in 2D.
+
+**Inspect a connector** with **I** while following a charging visit or after selecting a dispenser. In **Pinout**, select a contact to match the cable socket with the vehicle pin. Scrub through the [cutaway](v2/README.md#connectors-and-wear) or try **Wear test** on a sample. Each installed lead ages separately. Operations flags worn leads for preventive replacement before they jam or need a technician.
+
 ## Why This Exists
 
 **Play it as a game.** Kilowatt Tycoon is a management sim where depth comes from interacting systems, not tutorials. Chargers fault, transformers overheat, cables get stolen, drivers lose patience, and weather swings demand -- all at the same time. You are constantly spinning plates, triaging problems, and making imperfect decisions under pressure.

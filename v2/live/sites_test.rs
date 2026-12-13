@@ -1,0 +1,985 @@
+//! Native four-day campaign smoke test. Time and arrivals are scripted.
+//! The optional full lot stress test also supplies enough starting cash to
+//! buy all 70 chargers. It requests a distinct installed ID for every visit.
+//! The loaded game owns site rental, construction, day transitions, routing,
+//! charging, utility settlement, and the same account across all four sites.
+use super::super::{
+    Orbit, Scene, ViewMode,
+    deck::Action,
+    locations::Destination,
+    people::Actors,
+    traffic::{self, Ports, Poses},
+};
+use super::record::Recording;
+use bevy::{
+    prelude::*,
+    render::view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk},
+    time::TimeUpdateStrategy,
+};
+use bevy_northstar::prelude::{CardinalGrid, PathfindArgs};
+use kilowatt_tycoon::{
+    components::{
+        BelongsToSite, Charger, Driver, DriverState, MovementPhase, PatienceLevel, VehicleMovement,
+        VehicleType,
+    },
+    helpers::{GamePointer, WorldProjection, WorldView},
+    resources::*,
+    states::{AppState, DayEndContinueButton},
+    systems::{AmbientTrafficTimer, GameSystemSet, validate_placement},
+    ui::{self, SecondaryNav as Tab},
+};
+use std::{collections::HashMap, path::PathBuf, time::Duration};
+
+#[path = "connector_test.rs"]
+mod connectors;
+
+#[derive(Resource, Default)]
+struct Campaign {
+    every_bay: bool,
+    study: bool,
+    watched: usize,
+    filming: bool,
+    neighborhoods: bool,
+    pads: Vec<(i32, i32)>,
+    charged_at: Vec<(i32, i32)>,
+    frame: usize,
+    day: usize,
+    elapsed: usize,
+    opening_balance: rust_decimal::Decimal,
+    served: Vec<Entity>,
+    inspecting: usize,
+    arrived: Vec<Entity>,
+    shots: usize,
+    written: usize,
+    settled: bool,
+}
+
+impl Campaign {
+    // Each cut has a short preroll for TAA, shadows and history buffers.
+    const START: usize = 4;
+    const PREROLL: usize = 12;
+    const TAKE: usize = 78;
+    const SHOT: usize = Self::PREROLL + Self::TAKE;
+    const END: usize = Self::START + 3 * Self::SHOT;
+
+    fn neighborhood_frame(&self) -> Option<usize> {
+        let t = self.frame.checked_sub(self.opening_frame())?;
+        (self.neighborhoods && (Self::START..Self::END).contains(&t)).then(|| t - Self::START)
+    }
+
+    fn neighborhood_lens(&self, kind: SiteArchetype, fit: f32) -> Option<Orbit> {
+        let f = self.neighborhood_frame()?;
+        let mut lens = super::super::neighborhood::views(kind, fit)[f / Self::SHOT];
+        let phase =
+            ((f % Self::SHOT) as f32 - Self::PREROLL as f32) / (Self::TAKE - 1) as f32 - 0.5;
+        let slide = if f / Self::SHOT == 1 { -phase } else { phase };
+        let right = Quat::from_rotation_y(lens.yaw) * Vec3::X;
+        lens.focus += right * slide * (lens.distance * 0.048).min(1.7);
+        lens.yaw += slide * if lens.distance < 30. { 0.064 } else { 0.115 };
+        lens.distance *= 1. - phase * 0.076;
+        Some(lens)
+    }
+
+    fn opening_frame(&self) -> usize {
+        50 + self.pads.len().saturating_sub(4)
+    }
+    fn expected_visits(&self, stop: &Stop) -> usize {
+        if self.every_bay {
+            stop.bays
+        } else {
+            stop.visitors.len()
+        }
+    }
+}
+
+struct Stop {
+    kind: SiteArchetype,
+    bays: usize,
+    transformer: Option<(BuildTool, i32, i32)>,
+    pads: &'static [(i32, i32)],
+    visitors: &'static [VehicleType],
+}
+
+const ROUTE: [Stop; 4] = {
+    use BuildTool::*;
+    use SiteArchetype::*;
+    use VehicleType::*;
+    [
+        Stop {
+            kind: ParkingLot,
+            bays: 8,
+            transformer: Some((Transformer500kVA, 13, 1)),
+            pads: &[(4, 5), (8, 9), (10, 5)],
+            visitors: &[Compact, Sedan, Suv],
+        },
+        Stop {
+            kind: GasStation,
+            bays: 2,
+            transformer: Some((Transformer500kVA, 14, 1)),
+            pads: &[(2, 1), (4, 1)],
+            visitors: &[Crossover, Pickup],
+        },
+        Stop {
+            kind: FleetDepot,
+            bays: 24,
+            transformer: Some((Transformer1000kVA, 4, 6)),
+            pads: &[(6, 16), (17, 17), (21, 16), (10, 17)],
+            visitors: &[Semi, Bus, Tractor, Firetruck],
+        },
+        Stop {
+            kind: ScooterHub,
+            bays: 36,
+            transformer: None,
+            pads: &[(5, 7), (11, 11), (20, 16)],
+            visitors: &[Scooter, Motorcycle],
+        },
+    ]
+};
+
+impl Stop {
+    fn tool(&self) -> BuildTool {
+        if self.kind == SiteArchetype::ScooterHub {
+            BuildTool::ChargerL2
+        } else {
+            BuildTool::ChargerDCFC150
+        }
+    }
+}
+
+pub(super) fn install(app: &mut App, every_bay: bool) {
+    let filming = app.world().resource::<Recording>().active();
+    app.insert_resource(Campaign {
+        every_bay,
+        study: std::env::args().any(|s| s == "--verify-connectors"),
+        filming,
+        neighborhoods: filming
+            && !every_bay
+            && std::env::args().any(|s| s == "--record-neighborhoods"),
+        ..default()
+    })
+    .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
+        if filming { 1. / 30. } else { 1. / 24. },
+    )))
+    .add_systems(
+        Update,
+        drive
+            .before(super::super::photo::toggle)
+            .before(GameSystemSet::TimeUpdate)
+            .before(GameSystemSet::BuildInput)
+            .before(GameSystemSet::Input),
+    )
+    .add_systems(
+        Last,
+        (observe, audit_motion, connectors::check.before(observe)),
+    );
+}
+
+fn audit_motion(
+    test: Res<Campaign>,
+    poses: Res<Poses>,
+    drivers: Query<(Entity, &Driver, &VehicleMovement)>,
+    mut last: Local<HashMap<Entity, (Transform, bool)>>,
+) {
+    last.retain(|e, _| poses.body.contains_key(e));
+    for (e, d, m) in &drivers {
+        let Some(&current) = poses.body.get(&e) else {
+            continue;
+        };
+        let Some((before, started)) = last.get_mut(&e) else {
+            last.insert(e, (current, false));
+            continue;
+        };
+        let delta = current.translation - before.translation;
+        let yaw = current.rotation.angle_between(before.rotation).to_degrees();
+        // These runs use fixed time at 24 or 30 fps. The maximum straight
+        // step at 1x is 1.41 m. Allow small rounding at cell boundaries,
+        // but catch a trailer swinging a full lane, a reversal spinning
+        // through 180 degrees, or a car snapping sideways as it docks.
+        if *started {
+            let max_yaw = if d.vehicle_type.footprint_length_tiles() > 1 {
+                16.
+            } else {
+                25.
+            };
+            assert!(
+                yaw <= max_yaw && delta.length() <= 1.58,
+                "Motion discontinuity on frame {} for {} {:?} {:?} at {:?}, yaw {:.1}°, moved {:.2} m",
+                test.frame,
+                d.id,
+                d.vehicle_type,
+                m.phase,
+                d.assigned_bay,
+                yaw,
+                delta.length()
+            );
+        }
+        *started |= delta.length() > 0.001;
+        *before = current;
+    }
+}
+
+fn snap(commands: &mut Commands, test: &mut Campaign, name: &str) {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("v2/captures")
+        .join(if test.study {
+            "charging"
+        } else if test.every_bay {
+            "full-lots"
+        } else {
+            "campaign"
+        });
+    std::fs::create_dir_all(&dir).unwrap();
+    test.shots += 1;
+    commands
+        .spawn(Screenshot::primary_window())
+        .observe(save_to_disk(dir.join(format!("{name}.png"))))
+        .observe(|_: On<ScreenshotCaptured>, mut campaign: ResMut<Campaign>| campaign.written += 1);
+}
+
+fn point(view: &WorldView, site: &SiteState, x: i32, y: i32) -> Vec2 {
+    let p = SiteGrid::grid_to_world(x, y) + site.world_offset();
+    let screen = view.screen(p.extend(0.), 0.).unwrap();
+    assert!(
+        view.world_at(screen).is_some_and(|w| w.distance(p) < 0.2),
+        "{} ({x}, {y}) unreachable from the build view at {screen:?}",
+        site.name
+    );
+    screen
+}
+
+fn check_pads(
+    stop: &Stop,
+    site: &SiteState,
+    game: &GameState,
+    view: &WorldView,
+    nav: &CardinalGrid,
+) {
+    let grid = &site.grid;
+    let bays = grid.get_parking_bays();
+    assert_eq!(bays.len(), stop.bays);
+    let mut copy = grid.clone();
+    for (x, y) in bays {
+        let (dx, dy) = grid.get_content(x, y).charger_offset().unwrap();
+        let (a, b) = (x + dx, y + dy);
+        point(view, site, a, b);
+        assert!(validate_placement(&stop.tool(), grid, game, a, b));
+        let pad = if stop.tool() == BuildTool::ChargerL2 {
+            ChargerPadType::L2
+        } else {
+            ChargerPadType::DCFC150
+        };
+        copy.place_charger(x, y, pad).unwrap();
+        assert_eq!(
+            copy.get_tile(a, b).unwrap().linked_parking_bay,
+            Some((x, y))
+        );
+        let tile = |(x, y): (i32, i32)| UVec3::new(x as u32, y as u32, 0);
+        for (from, to) in [(grid.entry_pos, (x, y)), ((x, y), grid.exit_pos)] {
+            assert!(
+                nav.pathfind(&mut PathfindArgs::new(tile(from), tile(to)))
+                    .is_some(),
+                "{} no path {from:?} -> {to:?}",
+                site.name
+            );
+        }
+    }
+    assert_eq!(copy.get_charger_bays().len(), stop.bays);
+    println!(
+        "{} checked {} projected pads and their inbound/outbound paths",
+        site.name, stop.bays
+    );
+}
+
+#[derive(Copy, Clone, Debug)]
+enum Click {
+    Switch(SiteArchetype),
+    Sites,
+    Build,
+    Tab(Tab),
+    Tool(BuildTool),
+    Start,
+    Continue,
+}
+
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+fn drive(
+    mut test: ResMut<Campaign>,
+    state: Res<State<AppState>>,
+    mut commands: Commands,
+    mut mode: ResMut<ViewMode>,
+    projection: WorldProjection,
+    poses: Res<Poses>,
+    people: Res<Actors>,
+    mut keys: ResMut<ButtonInput<KeyCode>>,
+    mut orbit: Single<&mut super::super::Orbit>,
+    mut pointer: ResMut<GamePointer>,
+    mut sites: ResMut<MultiSiteManager>,
+    nav: Query<&CardinalGrid>,
+    (mut game, mut clock, build, mut ambient, mut weather): (
+        ResMut<GameState>,
+        ResMut<GameClock>,
+        Res<BuildState>,
+        ResMut<AmbientTrafficTimer>,
+        ResMut<EnvironmentState>,
+    ),
+    mut chargers: Query<(&mut Charger, &BelongsToSite)>,
+    mut buttons: Query<(
+        &mut Interaction,
+        &ComputedNode,
+        Option<&Action>,
+        Option<&Destination>,
+        Option<&ui::SecondaryTabButton>,
+        Option<&ui::BuildToolButton>,
+        Has<DayEndContinueButton>,
+        Has<FleetOfferDeclineButton>,
+    )>,
+) {
+    if !matches!(state.get(), AppState::Playing | AppState::DayEnd) {
+        return;
+    }
+    *pointer = GamePointer::default();
+    // Decline optional offers using the actual button so neither a modal
+    // nor unscheduled contract traffic can cover the route under test.
+    for (mut interaction, layout, .., decline) in &mut buttons {
+        let pressed = decline && layout.size().min_element() > 0.;
+        interaction.set_if_neq(if pressed {
+            Interaction::Pressed
+        } else {
+            Interaction::None
+        });
+    }
+    let report_ready = buttons
+        .iter()
+        .any(|(_, layout, _, _, _, _, end, _)| end && layout.size().x > 0.);
+    let locations_open = mode.locations;
+    let mut click = |c: Click| {
+        let mut count = 0;
+        for (mut interaction, layout, action, destination, tab, tool, continue_button, _) in
+            &mut buttons
+        {
+            let target = match c {
+                Click::Sites => {
+                    action == Some(&Action::Sites) && destination.is_none() && !locations_open
+                }
+                Click::Build => action == Some(&Action::Open(Tab::BuildChargers)),
+                Click::Switch(kind) => destination.is_some_and(|d| d.0 == kind),
+                Click::Tab(t) => tab.is_some_and(|b| b.tab == t),
+                Click::Tool(t) => tool.is_some_and(|b| b.tool == t),
+                Click::Start => action == Some(&Action::Start),
+                Click::Continue => continue_button,
+            };
+            if target && layout.size().min_element() > 0. {
+                *interaction = Interaction::Pressed;
+                count += 1;
+            }
+        }
+        assert_eq!(count, 1, "visible control {c:?} on day {}", clock.day);
+    };
+    if *state.get() == AppState::DayEnd {
+        assert!(
+            test.settled,
+            "station closed before settlement on day {}, {} of {} charged at frame {}",
+            test.day,
+            test.served.len(),
+            test.arrived.len(),
+            test.frame
+        );
+        // Let Bevy lay out the real report before pressing its Continue button.
+        if report_ready {
+            click(Click::Continue);
+        }
+        return;
+    }
+    if test.day != clock.day as usize {
+        test.day = clock.day as usize;
+        test.frame = 0;
+        if test.day == 1 && test.every_bay {
+            game.reset_with_cash(3_600_000.);
+        }
+        test.pads.clear();
+        test.charged_at.clear();
+        test.opening_balance = game.ledger.cash_balance();
+        test.arrived.clear();
+        test.served.clear();
+        test.inspecting = 0;
+        test.watched = 0;
+        test.settled = false;
+    }
+    test.frame += 1;
+    let frame = test.frame;
+    if frame < 8 {
+        return;
+    }
+    if test.day > ROUTE.len() {
+        match frame {
+            8 => click(Click::Sites),
+            12 => click(Click::Switch(SiteArchetype::ParkingLot)),
+            _ => {}
+        }
+        return;
+    }
+    let stop = &ROUTE[test.day - 1];
+    assert!(mode.compact && !mode.flat);
+    let view = projection.active().unwrap();
+    if test.day > 1 {
+        match frame {
+            8 => click(Click::Sites),
+            11 | 15 => click(Click::Switch(stop.kind)),
+            10 if test.day == 3 => snap(&mut commands, &mut test, "locations"),
+            14 if test.day == 3 => snap(&mut commands, &mut test, "stations"),
+            _ => {}
+        }
+    }
+    if frame < 21 {
+        return;
+    }
+    assert_eq!(sites.owned_sites.len(), test.day);
+    let site = sites.active_site_mut().unwrap();
+    assert_eq!(site.archetype, stop.kind, "viewed site on day {}", test.day);
+    if frame == 21 {
+        if test.every_bay {
+            test.pads = site
+                .grid
+                .get_parking_bays()
+                .into_iter()
+                .map(|(x, y)| {
+                    let (dx, dy) = site.grid.get_content(x, y).charger_offset().unwrap();
+                    (x + dx, y + dy)
+                })
+                .collect();
+            test.pads.sort_unstable();
+            assert_eq!(test.pads.len(), stop.bays);
+        } else {
+            test.pads.extend_from_slice(stop.pads);
+        }
+    }
+    if test.neighborhoods {
+        let t = frame.saturating_sub(test.opening_frame());
+        if t == 2 || t == Campaign::END {
+            keys.press(KeyCode::F8);
+        } else if t == 3 || t == Campaign::END + 1 {
+            keys.release(KeyCode::F8);
+        }
+        if t == 2 {
+            weather.current_weather = WeatherType::Sunny;
+            weather.temperature_f = 70.;
+        }
+        if let Some(lens) = test.neighborhood_lens(stop.kind, orbit.fit) {
+            assert!(mode.photo.is_some());
+            mode.focus = None;
+            **orbit = lens;
+        }
+    } else if test.study {
+        // Each shoot follows a single driver. Long depot approaches must
+        // finish before the next requested visitor is called to the lot.
+        if frame > test.opening_frame()
+            && test.watched == test.arrived.len()
+            && let Some(next) = site.driver_schedule.drivers.get_mut(test.watched)
+        {
+            next.arrival_time = next.arrival_time.min(clock.game_time);
+        }
+        if frame == test.opening_frame() + 2 {
+            keys.press(KeyCode::F8);
+            weather.current_weather = WeatherType::Sunny;
+            weather.temperature_f = 70.;
+        } else if frame == test.opening_frame() + 3 {
+            keys.release(KeyCode::F8);
+        }
+        if let Some(&id) = test.arrived.last()
+            && poses.body.contains_key(&id)
+            && mode.follow.target != Some(id)
+        {
+            mode.follow.enabled = true;
+            mode.follow.target = Some(id);
+            mode.follow.person = false;
+            mode.follow.manual = false;
+        }
+    } else if test.filming {
+        // The other export follows the first uninterrupted visit.
+        // The normal run checks both world picks and the return lens.
+        if frame == test.opening_frame() + 5 {
+            keys.press(KeyCode::KeyF);
+        } else if frame == test.opening_frame() + 6 {
+            keys.release(KeyCode::KeyF);
+        }
+    } else if let Some(&id) = test.served.first()
+        && test.inspecting < if test.every_bay { 100 } else { 180 }
+    {
+        // Freeze only the clock. The tap, lens, caption and Escape path
+        // still run inside the same schedules as the player controls.
+        test.inspecting += 1;
+        let frame = test.inspecting;
+        if matches!(frame, 1 | 37) {
+            assert!(!mode.follow.enabled);
+            clock.pause();
+            let person = frame == 37;
+            let (pose, height) = if person {
+                (people.exterior[&id], 1.23)
+            } else {
+                (poses.body[&id], 0.82)
+            };
+            let p = view.site.unwrap().world(pose.translation);
+            pointer.screen_position = Some(view.screen(p.extend(0.), height).unwrap());
+            pointer.just_pressed = true;
+            pointer.just_released = true;
+        } else if matches!(frame, 19 | 55) {
+            assert_eq!(
+                mode.follow.target,
+                Some(id),
+                "failed tap on day {}, frame {}",
+                test.day,
+                frame
+            );
+            assert_eq!(mode.follow.person, frame == 55);
+            let subject = if frame == 55 {
+                people.exterior[&id]
+            } else {
+                poses.body[&id]
+            };
+            assert!(
+                orbit.distance < 19. && orbit.focus.distance(subject.translation) < 3.6,
+                "lens missed subject on day {} ({} m)",
+                test.day,
+                orbit.distance
+            );
+            let subject = if frame == 19 { "vehicle" } else { "customer" };
+            snap(
+                &mut commands,
+                &mut test,
+                &format!("{subject}-{}", clock.day),
+            );
+        } else if matches!(frame, 20 | 56) {
+            keys.press(KeyCode::Escape);
+        } else if matches!(frame, 21 | 57) {
+            keys.release(KeyCode::Escape);
+            assert!(!mode.follow.enabled);
+        } else if frame == 35 {
+            // Rotate to the driver's side to avoid tapping through a trailer.
+            assert!((orbit.fit - orbit.distance).abs() < 0.35);
+            let out = people.exterior[&id].translation - poses.body[&id].translation;
+            // A manual orbit (like a middle-button drag) cancels the
+            // remaining ease back to the fit view.
+            mode.focus = None;
+            orbit.yaw = 0.94 * out.x.signum();
+        } else if frame == 72 {
+            assert!((orbit.fit - orbit.distance).abs() < 0.35);
+            keys.press(KeyCode::KeyV);
+        } else if frame == 73 {
+            keys.release(KeyCode::KeyV);
+        } else if frame == 94 {
+            assert!(!mode.follow.enabled && orbit.distance < orbit.fit * 0.55 && orbit.pitch < 0.4);
+            snap(&mut commands, &mut test, &format!("row-{}", clock.day));
+        } else if frame == 95 {
+            keys.press(KeyCode::Home);
+        } else if frame == 96 {
+            keys.release(KeyCode::Home);
+            assert!((orbit.fit - orbit.distance).abs() < 0.01);
+        } else if !test.every_bay && frame < 180 {
+            // Enter photo mode after composing the first view. Cycle the
+            // same landmarks with the HUD hidden, then restore and fit.
+            match frame {
+                97 | 122 | 147 => keys.press(KeyCode::KeyC),
+                98 | 123 | 148 => keys.release(KeyCode::KeyC),
+                117 | 172 => keys.press(KeyCode::F8),
+                118 | 173 => keys.release(KeyCode::F8),
+                121 | 146 | 171 => {
+                    assert!(mode.photo.is_some());
+                    let i = (frame - 121) / 25;
+                    let target = super::super::neighborhood::views(site.archetype, orbit.fit)[i];
+                    assert!(orbit.focus.distance(target.focus) < 0.02);
+                    assert!((orbit.distance - target.distance).abs() < 0.04);
+                    snap(
+                        &mut commands,
+                        &mut test,
+                        &format!("district-{}-{}", clock.day, i + 1),
+                    );
+                }
+                174 => {
+                    assert!(mode.photo.is_none());
+                    let first = super::super::neighborhood::views(site.archetype, orbit.fit)[0];
+                    assert!(orbit.focus.distance(first.focus) < 0.02);
+                    keys.press(KeyCode::Home);
+                }
+                175 => keys.release(KeyCode::Home),
+                _ => {}
+            }
+        } else if frame == 100 || frame == 180 {
+            assert!((orbit.fit - orbit.distance).abs() < 0.01);
+            clock.resume();
+            println!(
+                "{} selected a charging vehicle, its driver, a charging row and restored the overview",
+                site.name
+            );
+        }
+        return;
+    }
+    let mut place = |tool, x, y| {
+        assert_eq!(build.selected_tool, tool);
+        assert!(
+            validate_placement(&tool, &site.grid, &game, x, y),
+            "{} {tool:?} ({x}, {y})",
+            site.name
+        );
+        pointer.screen_position = Some(point(&view, site, x, y));
+        pointer.just_pressed = true;
+        pointer.just_released = true;
+    };
+    match frame {
+        21 => {
+            assert_eq!(build.selected_tool, BuildTool::Select);
+            assert!(!mode.drawer && !mode.locations && !build.is_open);
+            click(Click::Build);
+        }
+        24 => {
+            assert!(mode.drawer);
+            check_pads(stop, site, &game, &view, nav.single().unwrap());
+            if stop.transformer.is_some() {
+                click(Click::Tab(Tab::BuildInfra));
+            }
+        }
+        27 => {
+            if let Some((tool, ..)) = stop.transformer {
+                click(Click::Tool(tool));
+            }
+        }
+        30 => {
+            if let Some((tool, x, y)) = stop.transformer {
+                place(tool, x, y);
+            }
+        }
+        33 => {
+            if stop.transformer.is_some() {
+                click(Click::Tab(Tab::BuildChargers));
+            }
+        }
+        36 => click(Click::Tool(stop.tool())),
+        f if f >= 39 && f < 39 + test.pads.len() => {
+            let (x, y) = test.pads[f - 39];
+            place(stop.tool(), x, y);
+        }
+        f if f + 3 == test.opening_frame() => {
+            assert!(site.grid.validate_for_open().can_open);
+            let n = test.pads.len();
+            assert_eq!(site.grid.get_charger_bays().len(), n);
+            assert_eq!(
+                chargers
+                    .iter()
+                    .filter(|(_, b)| b.site_id == site.id)
+                    .count(),
+                n
+            );
+            let spent =
+                stop.transformer.map_or(0, |(t, _, _)| t.cost()) + n as i32 * stop.tool().cost();
+            let rent = sites
+                .available_sites_list()
+                .iter()
+                .find(|l| l.archetype == stop.kind)
+                .unwrap()
+                .rent_cost;
+            super::verify_purchase(test.opening_balance, &game, rent, spent);
+        }
+        f if f == test.opening_frame() => {
+            click(Click::Start);
+            game.first_technician_fault_injected = true;
+            // Use the ordinary midnight opening for the dense schedules.
+            // The short daytime tour starts at lunch for even daylight.
+            clock.game_time = if test.study {
+                [9.6, 10.5, 7.1, 11.2][test.day - 1] * 3600.
+            } else if test.neighborhoods {
+                [7.2, 10.9, 13., 13.72][test.day - 1] * 3600.
+            } else if test.every_bay && stop.bays > 8 {
+                0.
+            } else {
+                12.5 * 3600.
+            };
+            clock.total_game_time = DAY_LENGTH_SECONDS * (test.day - 1) as f32 + clock.game_time;
+            clock.set_speed(GameSpeed::Normal);
+            ambient.timer.pause();
+            site.demand_state.enabled = false;
+            site.service_strategy.pricing.mode = PricingMode::Flat;
+            site.service_strategy.pricing.flat.price_kwh = super::PRICE;
+            let n = test.expected_visits(stop);
+            let gap = if test.every_bay && stop.kind == SiteArchetype::ScooterHub {
+                1410.
+            } else {
+                2150.
+            };
+            site.driver_schedule = DriverSchedule {
+                drivers: (0..n)
+                    .map(|i| {
+                        let vehicle = stop.visitors[i % stop.visitors.len()];
+                        let target = Some({
+                            chargers
+                                .iter()
+                                .find(|(c, owner)| {
+                                    owner.site_id == site.id
+                                        && c.grid_position == Some(test.pads[i])
+                                })
+                                .expect("purchased pad missing from ECS")
+                                .0
+                                .id
+                                .clone()
+                        });
+                        DriverData {
+                            id: format!("Visit-{}-{i}", test.day),
+                            evcc_id: Some(format!("AC{:010}", test.day * 100 + i)),
+                            vehicle,
+                            vehicle_name: format!("{vehicle:?}"),
+                            target_charger: target,
+                            patience: PatienceLevel::High,
+                            arrival_time: if test.study && i > 0 {
+                                DAY_LENGTH_SECONDS
+                            } else {
+                                clock.game_time + i as f32 * gap
+                            },
+                            charge_needed_kwh: if stop.kind == SiteArchetype::ScooterHub {
+                                3.
+                            } else {
+                                44.
+                            },
+                            notes: String::new(),
+                        }
+                    })
+                    .collect(),
+                ..default()
+            };
+            for (mut c, _) in &mut chargers {
+                c.connector_jam_chance = 0.;
+            }
+        }
+        _ => {}
+    }
+}
+
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+fn observe(
+    mut test: ResMut<Campaign>,
+    state: Res<State<AppState>>,
+    mut commands: Commands,
+    mut clock: ResMut<GameClock>,
+    build: Res<BuildState>,
+    game: Res<GameState>,
+    sites: Res<MultiSiteManager>,
+    scene: Res<Scene>,
+    mode: Res<ViewMode>,
+    poses: Res<Poses>,
+    ports: Res<Ports>,
+    people: Res<Actors>,
+    drivers: Query<(Entity, &Driver, &VehicleMovement, &BelongsToSite)>,
+    chargers: Query<(&Charger, &BelongsToSite)>,
+    mut exit: MessageWriter<AppExit>,
+    (obstacles, camera, mut recording): (
+        Query<(&super::super::terrain::Obstacle, &Visibility)>,
+        Single<(&Transform, &super::super::Orbit), With<Camera3d>>,
+        ResMut<Recording>,
+    ),
+) {
+    test.elapsed += 1;
+    assert!(
+        test.elapsed
+            < if test.study {
+                21000
+            } else if test.filming {
+                8600
+            } else {
+                5300
+            }
+            && test.frame
+                < if test.study {
+                    7200
+                } else if test.filming {
+                    2100
+                } else if test.every_bay {
+                    1800
+                } else {
+                    950
+                },
+        "campaign stalled on day {} frame {}, {} arrived, {} charged, state {:?}",
+        test.day,
+        test.frame,
+        test.arrived.len(),
+        test.served.len(),
+        state.get()
+    );
+    if *state.get() != AppState::Playing || test.day == 0 || test.frame < 15 || test.settled {
+        return;
+    }
+    let site = sites.active_site().unwrap();
+    if test.day > ROUTE.len() {
+        if test.neighborhoods {
+            assert_eq!(recording.frames(), ROUTE.len() * 3 * Campaign::TAKE);
+        }
+        assert_eq!(site.archetype, SiteArchetype::ParkingLot);
+        assert_eq!(
+            site.grid.get_charger_bays().len(),
+            if test.every_bay {
+                ROUTE[0].bays
+            } else {
+                ROUTE[0].pads.len()
+            }
+        );
+        assert_eq!(sites.owned_sites.len(), 4);
+        assert_eq!(
+            game.sessions_completed,
+            if test.every_bay { 70 } else { 11 }
+        );
+        assert_eq!(test.written, test.shots);
+        assert!(game.ledger.is_balanced());
+        game.ledger.verify_cash(game.cash).unwrap();
+        println!(
+            "Verified 4 days, 4 station layouts, 70 connected bays, {} paid visits, shared ledger, overnight cleanup and return to the first site.",
+            game.sessions_completed
+        );
+        exit.write(AppExit::Success);
+        return;
+    }
+    if test.frame <= test.opening_frame() {
+        return;
+    }
+    assert!(build.is_open && scene.active && scene.site == Some(site.id));
+    assert!(!mode.drawer && !mode.locations && build.selected_tool == BuildTool::Select);
+    let stop = &ROUTE[test.day - 1];
+    if matches!(test.inspecting, 19 | 55 | 94 | 121 | 146 | 171) {
+        let (eye, lens) = *camera;
+        for (block, visible) in &obstacles {
+            assert!(
+                *visible == Visibility::Hidden || !block.obscures(eye.translation, lens.focus),
+                "blocked view at {} on shot {}",
+                site.name,
+                test.inspecting
+            );
+        }
+    }
+    if test.study {
+        // Connector shots are sampled by the visit audit.
+    } else if test.neighborhoods {
+        if test
+            .neighborhood_frame()
+            .is_some_and(|f| f % Campaign::SHOT >= Campaign::PREROLL)
+        {
+            assert!(mode.photo.is_some());
+            recording.frame(&mut commands);
+        }
+    } else if recording.active() {
+        if test.frame >= test.opening_frame() + 6 && mode.follow.target.is_some() {
+            recording.frame(&mut commands);
+        }
+    } else if test.frame
+        == test.opening_frame()
+            + if test.every_bay && stop.bays > 8 {
+                660
+            } else {
+                18
+            }
+    {
+        snap(&mut commands, &mut test, &format!("site-{}", clock.day));
+    }
+    for (e, d, m, owner) in &drivers {
+        assert_eq!(owner.site_id, site.id);
+        if !test.arrived.contains(&e) {
+            println!(
+                "{}  {:?} assigned {:?}",
+                site.name, d.vehicle_type, d.assigned_bay
+            );
+            test.arrived.push(e);
+        }
+        assert_ne!(
+            m.phase,
+            MovementPhase::DepartingAngry,
+            "{} failed to charge",
+            d.id
+        );
+        if m.phase == MovementPhase::Parked
+            && d.state == DriverState::Charging
+            && d.charge_received_kwh > 0.
+            && !test.served.contains(&e)
+        {
+            let (c, b) = chargers.get(d.assigned_charger.unwrap()).unwrap();
+            assert_eq!(b.site_id, site.id);
+            assert!(c.is_charging && c.current_power_kw > 0.);
+            let (x, y) = d.assigned_bay.unwrap();
+            let pad = site
+                .grid
+                .get_tile(x, y)
+                .unwrap()
+                .linked_charger_pad
+                .unwrap();
+            assert_eq!(c.grid_position, Some(pad));
+            if test.every_bay {
+                assert_eq!(
+                    d.target_charger_id.as_ref(),
+                    Some(&c.id),
+                    "wrong charger for {}",
+                    d.id
+                );
+                assert!(!test.charged_at.contains(&pad), "two sessions at {pad:?}");
+                test.charged_at.push(pad);
+            }
+            let position = |x, y| scene.map(SiteGrid::grid_to_world(x, y) + site.world_offset());
+            let center = position(x, y);
+            let pose = poses.body[&e];
+            let supply = position(pad.0, pad.1);
+            super::parking_test::check_stop(e, d, pose, center, supply);
+            let local = pose.rotation.inverse() * (supply - pose.translation);
+            let (front, back, _) = traffic::bounds(d.vehicle_type);
+            assert!(
+                local.z < front - 0.5 || local.z > back + 0.5,
+                "{:?} intersects charger {local:?}",
+                d.vehicle_type
+            );
+            assert!(ports.0.contains_key(&e) && people.exterior.contains_key(&e));
+            test.served.push(e);
+            println!(
+                "{}  {:?} charging at {:.1} kW",
+                site.name, d.vehicle_type, c.current_power_kw
+            );
+        }
+    }
+    if test.served.len() == test.expected_visits(stop)
+        && (!test.neighborhoods || test.frame >= test.opening_frame() + Campaign::END + 2)
+        && drivers.is_empty()
+        && test.written == test.shots
+        && recording.complete()
+    {
+        assert_eq!(site.sessions_today as usize, test.expected_visits(stop));
+        if test.every_bay {
+            test.charged_at.sort_unstable();
+            assert_eq!(test.pads, test.charged_at);
+            println!(
+                "{} served a paid visit on each of its {} installed pads",
+                site.name, stop.bays
+            );
+        }
+        assert_eq!(test.arrived.len(), test.served.len());
+        for e in &test.arrived {
+            assert!(
+                !poses.body.contains_key(e)
+                    && !ports.0.contains_key(e)
+                    && !people.exterior.contains_key(e)
+                    && !people.cabin.contains_key(e)
+            );
+        }
+        assert!(
+            site.utility_meter.total_imported_kwh() > 0.
+                && site.utility_meter.total_energy_cost > 0.
+        );
+        let kwh = site.energy_delivered_kwh_today;
+        let cost_per_kwh = super::PRICE;
+        let sessions = test.served.len();
+        let requested = if stop.kind == SiteArchetype::ScooterHub {
+            3.
+        } else {
+            44.
+        };
+        assert_eq!(kwh, requested * sessions as f32);
+        assert!((site.total_revenue - kwh * cost_per_kwh).abs() < 0.03);
+        assert!(game.ledger.is_balanced());
+        game.ledger.verify_cash(game.cash).unwrap();
+        println!(
+            "Day {} settled {sessions} visits, {kwh:.2} kWh, ${:.2} collected",
+            clock.day, site.total_revenue
+        );
+        clock.game_time = DAY_LENGTH_SECONDS - 1.;
+        test.settled = true;
+    }
+}

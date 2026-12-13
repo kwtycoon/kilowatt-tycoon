@@ -324,6 +324,9 @@ pub struct Tile {
     pub charger_entity: Option<Entity>,
     /// Charger type if this is a charger pad
     pub charger_type: Option<ChargerPadType>,
+    /// Surface temporarily covered by installed hardware. An authored pad
+    /// remains a pad after sale. Locking and visual metadata stay on the tile.
+    pub charger_surface: Option<TileContent>,
     /// Whether this bay has a charger next to it (DEPRECATED - use linked_charger_pad)
     pub has_adjacent_charger: bool,
     /// Whether this tile is locked (cannot be sold)
@@ -343,6 +346,7 @@ impl Default for Tile {
             visual_entity: None,
             charger_entity: None,
             charger_type: None,
+            charger_surface: None,
             has_adjacent_charger: false,
             is_locked: false,
             anchor_pos: None,
@@ -552,6 +556,9 @@ pub struct SiteGrid {
     pub entry_pos: (i32, i32),
     /// Exit tile position
     pub exit_pos: (i32, i32),
+    /// Marked pull-offs for customers waiting for a charger. Older and
+    /// generated maps without markings use the nearest available lot tile.
+    pub waiting_spaces: Vec<(i32, i32)>,
     /// Whether grid visuals need refresh (legacy, use revision instead)
     pub needs_visual_refresh: bool,
     /// Monotonic revision counter - increments on any grid mutation.
@@ -595,6 +602,7 @@ impl SiteGrid {
             transformers: Vec::new(),
             entry_pos: (0, drive_lane),
             exit_pos: (width - 1, drive_lane),
+            waiting_spaces: Vec::new(),
             needs_visual_refresh: true,
             revision: 1,
             solar_positions: Vec::new(),
@@ -1078,69 +1086,99 @@ impl SiteGrid {
         Ok(())
     }
 
-    /// Place a charger adjacent to a parking bay
-    ///
-    /// Creates a ChargerPad tile based on the parking bay's orientation.
-    /// - ParkingBayNorth: ChargerPad at (bay_x, bay_y - 1)
-    /// - ParkingBaySouth: ChargerPad at (bay_x, bay_y + 1)
-    pub fn place_charger(
-        &mut self,
-        bay_x: i32,
-        bay_y: i32,
-        charger_type: ChargerPadType,
-    ) -> Result<(), String> {
-        // 1. Verify (bay_x, bay_y) is a parking bay and get its orientation
-        let content = self.get_content(bay_x, bay_y);
-        let offset = content
+    /// Resolve a free bay from the pad clicked by the player. Preview and
+    /// construction both use the same checks, including occupancy at both ends.
+    pub fn charger_bay_for_pad(&self, x: i32, y: i32) -> Option<(i32, i32)> {
+        if !self.is_valid(x, y) {
+            return None;
+        }
+        [(x, y - 1), (x, y + 1)]
+            .into_iter()
+            .find(|&(bx, by)| self.free_charger_pad(bx, by) == Ok((x, y)))
+    }
+
+    fn free_charger_pad(&self, bay_x: i32, bay_y: i32) -> Result<(i32, i32), &'static str> {
+        if !self.is_valid(bay_x, bay_y) {
+            return Err("Parking bay is out of bounds");
+        }
+        let bay = self
+            .get_tile(bay_x, bay_y)
+            .ok_or("Parking bay is out of bounds")?;
+        let (dx, dy) = bay
+            .content
             .charger_offset()
-            .ok_or_else(|| "Charger must be placed on a parking bay".to_string())?;
-
-        // 2. Check bay doesn't already have a charger
-        if let Some(tile) = self.get_tile(bay_x, bay_y)
-            && (tile.linked_charger_pad.is_some() || tile.has_adjacent_charger)
-        {
-            return Err("This bay already has a charger".to_string());
+            .ok_or("Charger must be placed on a parking bay")?;
+        if bay.linked_charger_pad.is_some() || bay.has_adjacent_charger {
+            return Err("This bay already has a charger");
         }
-
-        // 3. ChargerPad position based on bay orientation
-        let pad_x = bay_x + offset.0;
-        let pad_y = bay_y + offset.1;
-
-        // 4. Verify pad position is valid and within bounds
-        if !self.is_valid(pad_x, pad_y) {
-            return Err("Cannot place charger - position is out of bounds".to_string());
+        let pos = (bay_x + dx, bay_y + dy);
+        if !self.is_valid(pos.0, pos.1) {
+            return Err("Charger position is out of bounds");
         }
-
-        let pad_content = self.get_content(pad_x, pad_y);
-        // ChargerPad is allowed because TMX now pre-places these tiles to mark valid spots
+        let pad = self
+            .tiles
+            .get(&pos)
+            .ok_or("Charger position is out of bounds")?;
+        // Two facing bays can point at the same pad. Only one may claim it.
+        if pad.charger_type.is_some() || pad.linked_parking_bay.is_some() {
+            return Err("This pad already has a charger");
+        }
         if !matches!(
-            pad_content,
+            pad.content,
             TileContent::ChargerPad
                 | TileContent::Lot
                 | TileContent::Grass
                 | TileContent::Empty
                 | TileContent::WheelStop
         ) {
-            return Err(format!(
-                "Cannot place charger - tile at ({pad_x}, {pad_y}) is {pad_content:?}"
-            ));
+            return Err("Cannot place a charger on this surface");
         }
+        Ok(pos)
+    }
 
-        // 5. Set ChargerPad content and charger info
-        self.set_tile_content(pad_x, pad_y, TileContent::ChargerPad);
-        if let Some(tile) = self.get_tile_mut(pad_x, pad_y) {
-            tile.charger_type = Some(charger_type);
-            tile.linked_parking_bay = Some((bay_x, bay_y));
-        }
+    /// Install a charger on the pad indicated by the parking bay's orientation.
+    pub fn place_charger(
+        &mut self,
+        bay_x: i32,
+        bay_y: i32,
+        charger_type: ChargerPadType,
+    ) -> Result<(), String> {
+        let pos = self.free_charger_pad(bay_x, bay_y)?;
+        let pad = self.tiles.get_mut(&pos).expect("validated pad");
+        pad.charger_surface = Some(pad.content);
+        pad.content = TileContent::ChargerPad;
+        pad.charger_type = Some(charger_type);
+        pad.linked_parking_bay = Some((bay_x, bay_y));
 
-        // 6. Link bay to pad (also set has_adjacent_charger for backward compat)
-        if let Some(tile) = self.get_tile_mut(bay_x, bay_y) {
-            tile.linked_charger_pad = Some((pad_x, pad_y));
-            tile.has_adjacent_charger = true; // Keep for transition
-        }
-
+        let bay = self
+            .get_tile_mut(bay_x, bay_y)
+            .expect("validated parking bay");
+        bay.linked_charger_pad = Some(pos);
+        bay.has_adjacent_charger = true;
         self.mark_changed();
         Ok(())
+    }
+
+    /// Resolve the installed equipment selected via its pad or bay. Empty
+    /// service islands have no hardware to sell, even if they are unlocked.
+    pub(crate) fn charger_for_sale(&self, x: i32, y: i32) -> Option<((i32, i32), ChargerPadType)> {
+        let tile = self.get_tile(x, y)?;
+        if tile.content == TileContent::ChargerPad {
+            return Some(((x, y), tile.charger_type?));
+        }
+        if !tile.content.is_parking() {
+            return None;
+        }
+        if let Some(pos) = tile.linked_charger_pad {
+            let pad = self.tiles.get(&pos)?;
+            if pad.content == TileContent::ChargerPad && pad.linked_parking_bay == Some((x, y)) {
+                return Some((pos, pad.charger_type?));
+            }
+        } else if tile.has_adjacent_charger {
+            // Legacy layouts stored the hardware directly on the parking bay.
+            return Some(((x, y), tile.charger_type?));
+        }
+        None
     }
 
     /// Check whether a parking bay is already covered by a photovoltaic canopy.
@@ -1303,7 +1341,27 @@ impl SiteGrid {
             return Ok(SellResult::SoldPhotovoltaicCanopy(canopy.span_chargers));
         }
 
-        // Can't sell roads, parking bays, or lot surfaces
+        // Sell the overlay before checking whether the ground beneath it
+        // is protected. Validate the target before mutating either tile.
+        if let Some((pos, kind)) = self.charger_for_sale(x, y) {
+            let pad = self.tiles.get_mut(&pos).expect("validated charger");
+            if let Some(surface) = pad.charger_surface.take() {
+                pad.content = surface;
+            }
+            pad.charger_type = None;
+            pad.charger_entity = None;
+            pad.has_adjacent_charger = false;
+            if let Some(bay_pos) = pad.linked_parking_bay.take()
+                && let Some(bay) = self.tiles.get_mut(&bay_pos)
+                && bay.linked_charger_pad == Some(pos)
+            {
+                bay.linked_charger_pad = None;
+                bay.has_adjacent_charger = false;
+            }
+            self.mark_changed();
+            return Ok(SellResult::SoldCharger(kind));
+        }
+
         if matches!(
             content,
             TileContent::Road
@@ -1314,89 +1372,11 @@ impl SiteGrid {
             return Err("Can't sell roads, parking bays, or lot surfaces".to_string());
         }
 
-        // Can't sell grass (nothing to sell)
-        if matches!(content, TileContent::Grass | TileContent::Empty) {
+        if matches!(
+            content,
+            TileContent::ChargerPad | TileContent::Grass | TileContent::Empty
+        ) {
             return Err("Nothing to sell".to_string());
-        }
-
-        // PRIORITY 1: Remove charger if present (regardless of locked status)
-
-        // Check if this is a ChargerPad being sold directly
-        if content == TileContent::ChargerPad
-            && let Some(tile) = self.get_tile(x, y)
-        {
-            let charger_type = tile.charger_type;
-            let linked_bay = tile.linked_parking_bay;
-
-            // Revert ChargerPad to Lot
-            if let Some(tile_mut) = self.get_tile_mut(x, y) {
-                tile_mut.content = TileContent::Lot;
-                tile_mut.charger_type = None;
-                tile_mut.charger_entity = None;
-                tile_mut.linked_parking_bay = None;
-            }
-
-            // Unlink the bay
-            if let Some((bay_x, bay_y)) = linked_bay
-                && let Some(bay_tile) = self.get_tile_mut(bay_x, bay_y)
-            {
-                bay_tile.linked_charger_pad = None;
-                bay_tile.has_adjacent_charger = false;
-            }
-
-            self.mark_changed();
-            if let Some(ctype) = charger_type {
-                return Ok(SellResult::SoldCharger(ctype));
-            }
-        }
-
-        // Check if this is a ParkingBay with a linked charger
-        let linked_pad = self.get_tile(x, y).and_then(|t| t.linked_charger_pad);
-
-        if let Some((pad_x, pad_y)) = linked_pad
-            && let Some(pad_tile) = self.get_tile(pad_x, pad_y)
-        {
-            let charger_type = pad_tile.charger_type;
-
-            // Remove the ChargerPad
-            if let Some(pad_tile_mut) = self.get_tile_mut(pad_x, pad_y) {
-                pad_tile_mut.content = TileContent::Lot;
-                pad_tile_mut.charger_type = None;
-                pad_tile_mut.charger_entity = None;
-                pad_tile_mut.linked_parking_bay = None;
-            }
-
-            // Unlink the bay
-            if let Some(bay_tile) = self.get_tile_mut(x, y) {
-                bay_tile.linked_charger_pad = None;
-                bay_tile.has_adjacent_charger = false;
-            }
-
-            self.mark_changed();
-            if let Some(ctype) = charger_type {
-                return Ok(SellResult::SoldCharger(ctype));
-            }
-        }
-
-        // Legacy: Old style charger on bay (backward compat)
-        let has_charger = self
-            .get_tile(x, y)
-            .map(|t| t.has_adjacent_charger)
-            .unwrap_or(false);
-
-        if has_charger
-            && linked_pad.is_none()
-            && let Some(tile) = self.get_tile(x, y)
-            && let Some(ctype) = tile.charger_type
-        {
-            // Remove just the charger, keep the bay
-            if let Some(tile_mut) = self.get_tile_mut(x, y) {
-                tile_mut.has_adjacent_charger = false;
-                tile_mut.charger_type = None;
-                tile_mut.charger_entity = None;
-            }
-            self.mark_changed();
-            return Ok(SellResult::SoldCharger(ctype));
         }
 
         // PRIORITY 3: Check if tile is locked (can't remove locked tiles)
@@ -1545,7 +1525,11 @@ impl SiteGrid {
 
     /// Find a driveable tile near the charging area for a vehicle to wait on.
     ///
-    /// BFS outward from the supplied `charger_bay_positions` (only bays with
+    /// Use dedicated waiting spaces on authored sites. Once they're all
+    /// taken, the next driver continues along the road, keeping the exit
+    /// and the short aisle between opposing charger rows clear.
+    ///
+    /// Otherwise BFS outward from `charger_bay_positions` (only bays with
     /// linked chargers). Returns the best candidate by priority:
     /// `Lot` > other driveable > `Road`.
     /// Tiles in `occupied_waiting` or `occupied_bays` are excluded.
@@ -1556,6 +1540,17 @@ impl SiteGrid {
         charger_bay_positions: &[(i32, i32)],
     ) -> Option<(i32, i32)> {
         use std::collections::{HashSet, VecDeque};
+
+        if charger_bay_positions.is_empty() {
+            return None;
+        }
+        if !self.waiting_spaces.is_empty() {
+            return self.waiting_spaces.iter().copied().find(|&(x, y)| {
+                self.get_content(x, y).is_driveable()
+                    && !occupied_waiting.contains(&(x, y))
+                    && !occupied_bays.contains(&(x, y))
+            });
+        }
 
         const MAX_DEPTH: u32 = 5;
         const CARDINAL: [(i32, i32); 4] = [(0, 1), (0, -1), (1, 0), (-1, 0)];
@@ -1775,6 +1770,93 @@ mod tests {
             grid.revision > revision_before_sell,
             "Revision should increment after sell"
         );
+    }
+
+    #[test]
+    fn an_empty_service_pad_is_unsellable_and_remains_buildable() {
+        for locked in [false, true] {
+            let mut grid = create_test_grid_with_parking_bay();
+            grid.set_tile_content(5, 6, TileContent::ChargerPad);
+            if locked {
+                grid.lock_tile(5, 6);
+            }
+            let before = grid.revision;
+            grid.needs_visual_refresh = false;
+            assert!(grid.sell(5, 6).is_err());
+            assert!(grid.sell(5, 5).is_err());
+            assert_eq!(grid.revision, before);
+            assert!(!grid.needs_visual_refresh);
+            assert_eq!(grid.get_content(5, 6), TileContent::ChargerPad);
+            assert_eq!(grid.is_tile_locked(5, 6), locked);
+            assert_eq!(grid.charger_bay_for_pad(5, 6), Some((5, 5)));
+        }
+    }
+
+    #[test]
+    fn selling_by_bay_or_pad_restores_the_original_ground_and_lock() {
+        for surface in [
+            TileContent::ChargerPad,
+            TileContent::WheelStop,
+            TileContent::Lot,
+            TileContent::Grass,
+            TileContent::Empty,
+        ] {
+            for locked in [false, true] {
+                let mut grid = create_test_grid_with_parking_bay();
+                grid.set_tile_content(5, 6, surface);
+                grid.lock_tile(5, 5);
+                if locked {
+                    grid.lock_tile(5, 6);
+                }
+                let can_build = grid.can_place_footprint(5, 6, StructureSize::Single);
+                let visual = Entity::from_bits(42);
+                grid.get_tile_mut(5, 6).unwrap().visual_entity = Some(visual);
+
+                for y in [5, 6] {
+                    let kind = ChargerPadType::DCFC150;
+                    grid.place_charger(5, 5, kind).unwrap();
+                    grid.get_tile_mut(5, 6).unwrap().charger_entity = Some(Entity::from_bits(7));
+                    assert_eq!(grid.charger_bay_for_pad(5, 6), None);
+                    let revision = grid.revision;
+                    assert_eq!(grid.sell(5, y), Ok(SellResult::SoldCharger(kind)));
+                    assert_eq!(grid.revision, revision + 1);
+                    let bay = grid.get_tile(5, 5).unwrap();
+                    assert_eq!(bay.content, TileContent::ParkingBaySouth);
+                    assert!(bay.is_locked && !bay.has_adjacent_charger);
+                    assert_eq!(bay.linked_charger_pad, None);
+                    let pad = grid.get_tile(5, 6).unwrap();
+                    assert_eq!(pad.content, surface);
+                    assert_eq!(pad.is_locked, locked);
+                    assert_eq!(pad.visual_entity, Some(visual));
+                    assert_eq!(pad.charger_type, None);
+                    assert_eq!(pad.charger_entity, None);
+                    assert_eq!(pad.linked_parking_bay, None);
+                    assert_eq!(pad.charger_surface, None);
+                    assert_eq!(
+                        grid.can_place_footprint(5, 6, StructureSize::Single),
+                        can_build
+                    );
+                    assert_eq!(grid.charger_bay_for_pad(5, 6), Some((5, 5)));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn facing_bays_cannot_overwrite_each_others_charger() {
+        let mut grid = create_test_grid_with_parking_bay();
+        grid.set_tile_content(5, 7, TileContent::ParkingBayNorth);
+        grid.place_charger(5, 7, ChargerPadType::L2).unwrap();
+        let revision = grid.revision;
+        assert!(grid.place_charger(5, 5, ChargerPadType::DCFC50).is_err());
+        assert_eq!(grid.revision, revision);
+        assert_eq!(grid.charger_bay_for_pad(5, 6), None);
+        assert_eq!(grid.get_charger_bays(), [(5, 7, ChargerPadType::L2)]);
+        assert_eq!(
+            grid.sell(5, 7),
+            Ok(SellResult::SoldCharger(ChargerPadType::L2))
+        );
+        grid.place_charger(5, 5, ChargerPadType::DCFC50).unwrap();
     }
 
     #[test]

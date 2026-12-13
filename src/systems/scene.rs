@@ -1210,6 +1210,9 @@ pub fn compute_charger_diff(
         }
     }
 
+    // Simultaneous placements (e.g. a template) must advertise stable local
+    // IDs regardless of the random iteration order of the position set.
+    diff.to_spawn.sort_unstable_by_key(|&(x, y, _)| (y, x));
     diff
 }
 
@@ -1263,7 +1266,7 @@ pub fn sync_chargers_with_grid(
         root_entity,
         diff,
         advertiser_probability,
-        existing_charger_count,
+        mut next_charger_num,
     ) = {
         let Some(site) = multi_site.active_site() else {
             return;
@@ -1290,20 +1293,37 @@ pub fn sync_chargers_with_grid(
             return;
         };
 
-        // Collect existing charger positions for this site
+        // Count-based numbering aliases a surviving chg_03 after selling
+        // chg_02. Allocate above this property's highest existing suffix.
+        let mut next_number = 1_u64;
         let mut existing_positions: HashMap<(i32, i32), Entity> = HashMap::new();
+        let mut replacements = Vec::new();
         for (entity, charger, belongs) in &existing_chargers {
-            if belongs.site_id == site_id
-                && let Some(pos) = charger.grid_position
+            if belongs.site_id != site_id {
+                continue;
+            }
+            if let Some(number) = charger.id.strip_prefix("chg_")
+                && let Ok(number) = number.parse::<u32>()
             {
-                existing_positions.insert(pos, entity);
+                next_number = next_number.max(u64::from(number) + 1);
+            }
+            if let Some(pos) = charger.grid_position {
+                // A sale and rebuild can land between two grid syncs. A
+                // different model on the same pad still needs a fresh entity.
+                if grid
+                    .get_tile(pos.0, pos.1)
+                    .and_then(|tile| tile.charger_type)
+                    .is_some_and(|pad| pad.power_kw() != charger.rated_power_kw)
+                {
+                    replacements.push((pos, entity));
+                } else {
+                    existing_positions.insert(pos, entity);
+                }
             }
         }
 
-        // Compute diff using pure helper
-        let diff = compute_charger_diff(grid, &existing_positions);
-
-        let existing_charger_count = existing_positions.len();
+        let mut diff = compute_charger_diff(grid, &existing_positions);
+        diff.to_despawn.extend(replacements);
 
         (
             site_id,
@@ -1311,7 +1331,7 @@ pub fn sync_chargers_with_grid(
             root_entity,
             diff,
             advertiser_probability,
-            existing_charger_count,
+            next_number,
         )
     };
 
@@ -1323,11 +1343,6 @@ pub fn sync_chargers_with_grid(
             x, y, site_id
         );
     }
-
-    // Track how many existing chargers for numbering
-    // Count chargers that will remain (existing minus those being despawned)
-    let remaining_count = existing_charger_count - diff.to_despawn.len();
-    let mut next_charger_num = remaining_count + 1;
 
     // Collect positions to spawn so we can check pending_video_ad_chargers
     let spawn_positions: Vec<_> = diff.to_spawn.iter().map(|(x, y, _)| (*x, *y)).collect();

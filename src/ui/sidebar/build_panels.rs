@@ -1,5 +1,9 @@
 //! Build panels: Chargers, Infrastructure, Amenities, Upgrades
 
+mod placement;
+pub use placement::PlacementGuide;
+pub(crate) use placement::update_placement_guide;
+
 use super::{ActivePanel, colors, panel::*};
 use crate::resources::{
     BuildState, BuildTool, GameState, ImageAssets, MultiSiteManager, SiteUpgrades, UpgradeId,
@@ -128,6 +132,7 @@ fn spawn_build_chargers_panel(parent: &mut ChildSpawnerCommands, image_assets: &
                 ));
             });
 
+        placement::spawn(panel, ActivePanel::BuildChargers);
         spawn_build_tool_button(panel, BuildTool::ChargerL2);
         spawn_build_tool_button(panel, BuildTool::ChargerDCFC50);
         spawn_build_tool_button(panel, BuildTool::ChargerDCFC100);
@@ -145,15 +150,6 @@ fn spawn_build_chargers_panel(parent: &mut ChildSpawnerCommands, image_assets: &
             TextColor(colors::TEXT_SECONDARY),
         ));
         spawn_build_tool_button(panel, BuildTool::Sell);
-
-        panel.spawn((
-            Text::new("Click to select, then click on parking bays to place."),
-            TextFont {
-                font_size: 11.0,
-                ..default()
-            },
-            TextColor(colors::TEXT_SECONDARY),
-        ));
     });
 }
 
@@ -230,6 +226,7 @@ fn spawn_build_infra_panel(parent: &mut ChildSpawnerCommands, image_assets: &Ima
                     ));
                 });
 
+            placement::spawn(panel, ActivePanel::BuildInfra);
             spawn_build_tool_button(panel, BuildTool::Transformer100kVA);
             spawn_build_tool_button(panel, BuildTool::Transformer500kVA);
             spawn_build_tool_button(panel, BuildTool::Transformer1000kVA);
@@ -239,17 +236,6 @@ fn spawn_build_infra_panel(parent: &mut ChildSpawnerCommands, image_assets: &Ima
             spawn_build_tool_button(panel, BuildTool::BatteryStorage);
             spawn_build_tool_button(panel, BuildTool::SecuritySystem);
             spawn_build_tool_button(panel, BuildTool::RfBooster);
-
-            panel.spawn((
-                Text::new(
-                    "Add power infrastructure, security, and RF boosters to support your chargers.",
-                ),
-                TextFont {
-                    font_size: 11.0,
-                    ..default()
-                },
-                TextColor(colors::TEXT_SECONDARY),
-            ));
         },
     );
 }
@@ -289,19 +275,11 @@ fn spawn_build_amenities_panel(parent: &mut ChildSpawnerCommands, image_assets: 
                 ));
             });
 
+        placement::spawn(panel, ActivePanel::BuildAmenities);
         spawn_amenity_tool_button(panel, BuildTool::AmenityWifiRestrooms, image_assets);
         spawn_amenity_tool_button(panel, BuildTool::AmenityLoungeSnacks, image_assets);
         spawn_amenity_tool_button(panel, BuildTool::AmenityRestaurant, image_assets);
         spawn_amenity_tool_button(panel, BuildTool::AmenityDriverRestLounge, image_assets);
-
-        panel.spawn((
-            Text::new("Amenities attract more customers and improve satisfaction. Build more for greater effect."),
-            TextFont {
-                font_size: 11.0,
-                ..default()
-            },
-            TextColor(colors::TEXT_SECONDARY),
-        ));
     });
 }
 

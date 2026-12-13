@@ -1,0 +1,64 @@
+//! Framing landmarks from inside a site keeps panning, picking and Home
+//! identical to a manually composed view. Every preset remains a live orbit.
+use super::Orbit;
+use bevy::prelude::*;
+use kilowatt_tycoon::resources::SiteArchetype;
+
+pub(super) fn views(kind: SiteArchetype, fit: f32) -> [Orbit; 3] {
+    let frame = |x, z, yaw, pitch, distance| Orbit {
+        focus: vec3(x, 1.85, z),
+        yaw,
+        pitch,
+        distance,
+        fit,
+    };
+    use SiteArchetype::*;
+    match kind {
+        ParkingLot => [
+            frame(-1., -7., -0.45, 0.37, 66.),
+            frame(8., -24., 0.59, 0.093, 22.),
+            frame(-13., 17., 2.57, 0.245, 42.),
+        ],
+        GasStation => [
+            frame(-1., -21., -0.39, 0.413, 77.),
+            frame(-6.6, -26., 0.22, 0.19, 11.3),
+            frame(3., 25., 2.81, 0.112, 26.),
+        ],
+        FleetDepot => [
+            frame(1., -24., -0.34, 0.32, 82.),
+            frame(3., -41., -0.185, 0.097, 29.),
+            frame(-50., -9., 1.05, 0.22, 48.),
+        ],
+        ScooterHub => [
+            frame(0., -20., 0.42, 0.219, 76.),
+            frame(12., -41., 0.51, 0.098, 15.),
+            frame(-47., 9., 1.32, 0.208, 34.),
+        ],
+    }
+}
+
+pub(super) fn next(kind: SiteArchetype, current: &Orbit) -> Orbit {
+    let shots = views(kind, current.fit);
+    let index = shots
+        .iter()
+        .position(|s| s.focus.distance_squared(current.focus) < 0.25)
+        .map_or(0, |i| (i + 1) % shots.len());
+    shots[index]
+}
+
+#[cfg(test)]
+#[test]
+fn cycles_landmarks_then_restarts_after_panning_away() {
+    use SiteArchetype::*;
+    for kind in [ParkingLot, GasStation, FleetDepot, ScooterHub] {
+        let mut current = Orbit::default();
+        let views = views(kind, current.fit);
+        for expected in views.into_iter().chain([views[0]]) {
+            current = next(kind, &current);
+            assert_eq!(expected.focus, current.focus);
+            assert_eq!(expected.fit, current.fit);
+        }
+        current.focus.x += 2.;
+        assert_eq!(next(kind, &current).focus, views[0].focus);
+    }
+}

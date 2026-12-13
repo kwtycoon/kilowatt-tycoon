@@ -5,7 +5,9 @@ use bevy::prelude::*;
 
 use kilowatt_tycoon::components::charger::{ChargerType, FaultType};
 use kilowatt_tycoon::components::site::BelongsToSite;
-use kilowatt_tycoon::components::{Technician, TechnicianMovement, TechnicianPhase};
+use kilowatt_tycoon::components::{
+    ConnectorOperation, PlugPhase, Technician, TechnicianMovement, TechnicianPhase,
+};
 use kilowatt_tycoon::events::SiteSoldEvent;
 use kilowatt_tycoon::resources::{
     AchievementState, BuildState, CarbonCreditMarket, FleetContractManager, GameState, ImageAssets,
@@ -838,6 +840,23 @@ fn test_visible_arrival_stays_repairing_and_progresses_next_frame() {
         );
     }
 
+    // A driver is still stowing the lead when the technician arrives.
+    // Both the repair clock and billable time must wait for the handoff.
+    let elapsed = app.world().resource::<TechnicianState>().job_time_elapsed;
+    let driver = app
+        .world_mut()
+        .spawn(ConnectorOperation {
+            charger: charger_entity,
+            phase: PlugPhase::Returning,
+        })
+        .id();
+    app.update();
+    let tech_state = app.world().resource::<TechnicianState>();
+    assert_eq!(tech_state.repair_remaining(), Some(10.0));
+    assert_eq!(tech_state.job_time_elapsed, elapsed);
+    app.world_mut()
+        .entity_mut(driver)
+        .remove::<ConnectorOperation>();
     app.update();
 
     let tech_state = app.world().resource::<TechnicianState>();
@@ -846,6 +865,7 @@ fn test_visible_arrival_stays_repairing_and_progresses_next_frame() {
         kilowatt_tycoon::resources::TechStatus::Repairing
     );
     assert!(tech_state.repair_remaining().unwrap_or_default() < 10.0);
+    assert!(tech_state.job_time_elapsed > elapsed);
 
     let requests = app.world().resource::<RepairRequestRegistry>();
     assert_eq!(

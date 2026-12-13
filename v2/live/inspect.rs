@@ -1,0 +1,674 @@
+//! Docked presentation of the game's existing charger menu. No local
+//! selection, transactions, dispatch queue or action observers.
+use bevy::{
+    prelude::*,
+    ui::{FocusPolicy, UiSystems},
+};
+use kilowatt_tycoon::{
+    components::{
+        BelongsToSite, Charger, ChargerState, Driver, DriverState, FaultType, LeadWear, VehicleType,
+    },
+    resources::{GameClock, GameState, MultiSiteManager, TECHNICIAN_HOURLY_RATE, TechnicianState},
+    ui::{self, DockedInspector, RadialMenu, RadialMenuAction as Action, RadialMenuButton},
+};
+
+pub(super) const INK: Color = Color::srgb_u8(13, 22, 34);
+pub(super) const PANEL: Color = Color::srgb_u8(19, 31, 47);
+pub(super) const TILE: Color = Color::srgb_u8(28, 44, 63);
+pub(super) const BUTTON: Color = Color::srgb_u8(37, 55, 76);
+pub(super) const LINE: Color = Color::srgb_u8(51, 70, 93);
+pub(super) const PAPER: Color = Color::srgb_u8(239, 246, 254);
+pub(super) const DIM: Color = Color::srgb_u8(171, 190, 211);
+pub(super) const MUTED: Color = Color::srgb_u8(130, 147, 168);
+pub(super) const GOLD: Color = Color::srgb_u8(255, 196, 66);
+pub(super) const MINT: Color = Color::srgb_u8(108, 227, 178);
+pub(super) const WARNING: Color = Color::srgb_u8(255, 131, 115);
+
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Command {
+    Close,
+    Focus,
+    Meter,
+    Previous,
+    Next,
+}
+
+#[derive(Component)]
+struct InspectorButton;
+
+#[derive(Component, Clone, Copy)]
+enum Field {
+    Name,
+    Spec,
+    Status,
+    Power,
+    Health,
+    Reliability,
+    Connector,
+    SessionTitle,
+    Driver,
+    Progress,
+    Rate,
+    Today,
+    Lifetime,
+    Sessions,
+    Revenue,
+    Tech,
+    Guidance,
+}
+
+#[derive(Component)]
+enum Gauge {
+    Power,
+    Charge,
+}
+
+pub(super) fn install(app: &mut App) {
+    app.add_systems(
+        PostUpdate,
+        (mount, refresh, style_buttons)
+            .chain()
+            .before(UiSystems::Prepare),
+    );
+}
+
+fn row() -> Node {
+    Node {
+        width: percent(100.),
+        align_items: AlignItems::Center,
+        justify_content: JustifyContent::SpaceBetween,
+        column_gap: px(8.),
+        flex_shrink: 0.,
+        ..default()
+    }
+}
+
+fn column(gap: f32) -> Node {
+    Node {
+        flex_direction: FlexDirection::Column,
+        row_gap: px(gap),
+        flex_shrink: 0.,
+        ..default()
+    }
+}
+
+fn card() -> impl Bundle {
+    (
+        Node {
+            padding: UiRect::axes(px(14.), px(12.)),
+            ..column(9.)
+        },
+        BackgroundColor(TILE),
+        BorderRadius::all(px(10.)),
+    )
+}
+
+fn label(font: &Handle<Font>, value: &str, size: f32, color: Color) -> impl Bundle {
+    (
+        Text::new(value),
+        TextFont {
+            font: font.clone(),
+            font_size: size,
+            ..default()
+        },
+        TextColor(color),
+        Pickable::IGNORE,
+    )
+}
+
+fn field(font: &Handle<Font>, key: Field, size: f32) -> impl Bundle {
+    (key, label(font, "", size, PAPER))
+}
+
+fn reading(parent: &mut ChildSpawnerCommands, font: &Handle<Font>, name: &str, key: Field) {
+    parent.spawn(row()).with_children(|r| {
+        r.spawn(label(font, name, 14., DIM));
+        r.spawn(field(font, key, 15.));
+    });
+}
+
+fn track(parent: &mut ChildSpawnerCommands, gauge: Gauge, color: Color) {
+    parent
+        .spawn((
+            Node {
+                width: percent(100.),
+                height: px(6.),
+                flex_shrink: 0.,
+                ..default()
+            },
+            BackgroundColor(INK),
+            BorderRadius::all(px(3.)),
+        ))
+        .with_child((
+            gauge,
+            Node {
+                width: px(0.),
+                height: percent(100.),
+                ..default()
+            },
+            BackgroundColor(color),
+            BorderRadius::all(px(3.)),
+        ));
+}
+
+fn button(grow: bool, height: f32) -> impl Bundle {
+    (
+        Button,
+        InspectorButton,
+        Node {
+            height: px(height),
+            min_width: px(height),
+            flex_shrink: 0.,
+            flex_grow: if grow { 1. } else { 0. },
+            flex_basis: px(0.),
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
+            border: UiRect::all(px(1.)),
+            ..default()
+        },
+        BackgroundColor(BUTTON),
+        BorderColor::all(LINE),
+        BorderRadius::all(px(7.)),
+    )
+}
+
+fn mount(
+    mut commands: Commands,
+    roots: Query<Entity, Added<DockedInspector>>,
+    assets: Res<AssetServer>,
+) {
+    for root in &roots {
+        let font = &assets.load("kw://v2/art/Lato-Bold.ttf");
+        commands
+            .entity(root)
+            .insert((
+                Node {
+                    position_type: PositionType::Absolute,
+                    right: px(16.),
+                    top: px(112.),
+                    bottom: px(68.),
+                    width: px(352.),
+                    max_height: px(703.),
+                    padding: UiRect::all(px(16.)),
+                    border: UiRect::all(px(1.)),
+                    overflow: Overflow::scroll_y(),
+                    justify_content: JustifyContent::SpaceBetween,
+                    ..column(12.)
+                },
+                GlobalZIndex(400),
+                Interaction::None,
+                FocusPolicy::Block,
+                BackgroundColor(PANEL.with_alpha(0.985)),
+                BorderRadius::all(px(16.)),
+                BorderColor::all(LINE),
+                BoxShadow::new(
+                    Color::BLACK.with_alpha(0.28),
+                    px(0.),
+                    px(8.),
+                    px(0.),
+                    px(22.),
+                ),
+            ))
+            .with_children(|panel| {
+                panel.spawn(row()).with_children(|title| {
+                    title
+                        .spawn((
+                            Node {
+                                width: px(44.),
+                                height: px(44.),
+                                padding: UiRect::all(px(7.)),
+                                ..default()
+                            },
+                            BackgroundColor(GOLD.with_alpha(0.11)),
+                            BorderRadius::all(px(11.)),
+                        ))
+                        .with_child((
+                            ImageNode {
+                                color: GOLD,
+                                ..ImageNode::new(assets.load("kw://v2/art/icons/zap.png"))
+                            },
+                            Node {
+                                width: px(30.),
+                                height: px(30.),
+                                ..default()
+                            },
+                            Pickable::IGNORE,
+                        ));
+                    title
+                        .spawn(Node {
+                            flex_grow: 1.,
+                            ..column(2.)
+                        })
+                        .with_children(|id| {
+                            id.spawn(field(font, Field::Name, 23.));
+                            id.spawn(field(font, Field::Spec, 13.));
+                        });
+                    title
+                        .spawn((
+                            button(false, 32.),
+                            Command::Close,
+                            Name::new("Close inspector"),
+                        ))
+                        .with_child(label(font, "×", 23., PAPER));
+                });
+                panel.spawn(row()).with_children(|nav| {
+                    for (command, name) in [
+                        (Command::Previous, "‹  Prev"),
+                        (Command::Focus, "Focus"),
+                        (Command::Meter, "Meter"),
+                        (Command::Next, "Next  ›"),
+                    ] {
+                        nav.spawn((button(true, 35.), command))
+                            .with_child(label(font, name, 14., PAPER));
+                    }
+                });
+                panel.spawn(card()).with_children(|power| {
+                    power.spawn(row()).with_children(|r| {
+                        r.spawn(field(font, Field::Status, 16.));
+                        r.spawn(field(font, Field::Power, 18.));
+                    });
+                    track(power, Gauge::Power, GOLD);
+                    power.spawn(row()).with_children(|r| {
+                        r.spawn(field(font, Field::Health, 14.));
+                        r.spawn(field(font, Field::Reliability, 14.));
+                    });
+                    power
+                        .spawn((
+                            Button,
+                            InspectorButton,
+                            BorderRadius::all(px(7.)),
+                            BackgroundColor(BUTTON),
+                            BorderColor::all(LINE),
+                            super::workshop::Open,
+                            Name::new("Inspect connector"),
+                            Node {
+                                width: percent(100.),
+                                height: px(34.),
+                                flex_shrink: 0.,
+                                border: UiRect::all(px(1.)),
+                                justify_content: JustifyContent::Center,
+                                align_items: AlignItems::Center,
+                                ..default()
+                            },
+                        ))
+                        .with_child(field(font, Field::Connector, 14.));
+                });
+                panel.spawn(column(9.)).with_children(|session| {
+                    session.spawn(row()).with_children(|r| {
+                        r.spawn(field(font, Field::SessionTitle, 13.));
+                        r.spawn(field(font, Field::Rate, 14.));
+                    });
+                    session.spawn(row()).with_children(|r| {
+                        r.spawn(field(font, Field::Driver, 15.));
+                        r.spawn(field(font, Field::Progress, 14.));
+                    });
+                    track(session, Gauge::Charge, MINT);
+                });
+                panel.spawn(card()).with_children(|usage| {
+                    usage.spawn(row()).with_children(|r| {
+                        r.spawn(label(font, "COMPLETED SESSIONS", 13., DIM));
+                        r.spawn(field(font, Field::Sessions, 15.));
+                    });
+                    reading(usage, font, "Energy today", Field::Today);
+                    reading(usage, font, "Lifetime energy", Field::Lifetime);
+                    reading(usage, font, "Charging revenue", Field::Revenue);
+                });
+                panel.spawn(column(9.)).with_children(|service| {
+                    service.spawn(row()).with_children(|r| {
+                        r.spawn(label(font, "TECHNICIAN", 13., DIM));
+                        r.spawn(field(font, Field::Tech, 14.));
+                    });
+                    service.spawn(field(font, Field::Guidance, 14.));
+                    service.spawn(row()).with_children(|r| {
+                        for action in [Action::Reboot, Action::Dispatch] {
+                            r.spawn((button(true, 38.), RadialMenuButton { action }))
+                                .with_child(label(font, "", 14., PAPER));
+                        }
+                    });
+                    service.spawn(row()).with_children(|r| {
+                        r.spawn((
+                            button(true, 42.),
+                            RadialMenuButton {
+                                action: Action::UpgradeAntiTheft,
+                            },
+                        ))
+                        .with_child(label(font, "", 15., PAPER));
+                    });
+                });
+            });
+    }
+}
+
+pub(super) fn power(kw: f32) -> String {
+    format!("{kw:.1}").trim_end_matches(".0").to_owned()
+}
+
+fn progress(driver: &Driver) -> f32 {
+    if driver.charge_needed_kwh > 0. {
+        driver.charge_progress()
+    } else {
+        0.
+    }
+}
+
+fn finished(driver: &Driver) -> bool {
+    matches!(
+        driver.state,
+        DriverState::Complete | DriverState::LeftAngry | DriverState::Leaving
+    )
+}
+
+fn session(driver: &Driver) -> String {
+    let vehicle = match driver.vehicle_type {
+        VehicleType::Suv => "SUV".to_string(),
+        other => format!("{other:?}"),
+    };
+    let state = match driver.state {
+        DriverState::Arriving => "Arriving",
+        DriverState::Queued | DriverState::WaitingForCharger => "Waiting",
+        DriverState::Frustrated => "Frustrated",
+        DriverState::Charging => {
+            return format!("{vehicle}  ·  {:.0}%", progress(driver) * 100.);
+        }
+        DriverState::Complete => "Charged",
+        DriverState::Leaving => "Departing",
+        DriverState::LeftAngry => "Unserved",
+    };
+    format!("{vehicle}  ·  {state}")
+}
+
+fn guidance(c: &Charger, queued: bool) -> (String, Color) {
+    let Some(fault) = c.current_fault else {
+        return if c.is_disabled {
+            ("Charging is disabled.".into(), WARNING)
+        } else if c.anti_theft_cable {
+            ("Anti-theft cable installed.".into(), MINT)
+        } else {
+            ("No faults detected. Standard cable fitted.".into(), DIM)
+        };
+    };
+    let instruction = if queued {
+        "Service requested."
+    } else if ui::is_action_recommended(Action::Dispatch, c) {
+        return (
+            format!(
+                "{}. Dispatch a technician at ${TECHNICIAN_HOURLY_RATE:.0}/h before coverage.",
+                fault.display_name()
+            ),
+            WARNING,
+        );
+    } else {
+        "Restart the charger remotely."
+    };
+    (format!("{}. {instruction}", fault.display_name()), GOLD)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn refresh(
+    menu: Query<&RadialMenu, With<DockedInspector>>,
+    chargers: Query<(&Charger, &BelongsToSite)>,
+    drivers: Query<&Driver>,
+    sites: Res<MultiSiteManager>,
+    clock: Res<GameClock>,
+    tech: Res<TechnicianState>,
+    mut fields: Query<(&Field, &mut Text, &mut TextColor)>,
+    mut bars: Query<(&Gauge, &mut Node)>,
+) {
+    let Ok(menu) = menu.single() else { return };
+    let entity = menu.charger_entity;
+    let Ok((c, belongs)) = chargers.get(entity) else {
+        return;
+    };
+    let driver = drivers
+        .iter()
+        .filter(|d| d.assigned_charger == Some(entity))
+        .min_by_key(|d| match d.state {
+            DriverState::Charging => 0,
+            _ if finished(d) => 2,
+            _ => 1,
+        });
+    let queued = tech.is_charger_queued(entity);
+    for (field, mut text, mut color) in &mut fields {
+        let (value, tint) = match field {
+            Field::Name => (
+                c.id.strip_prefix("chg_")
+                    .map_or_else(|| c.name.clone(), |n| format!("Charger {n}")),
+                PAPER,
+            ),
+            Field::Spec => {
+                let ad = if c.video_ad_enabled { "  +  Ads" } else { "" };
+                (
+                    format!(
+                        "{}  ·  {} kW  ·  {}{ad}",
+                        c.charger_type.display_name(),
+                        power(c.rated_power_kw),
+                        c.tier.display_name()
+                    ),
+                    DIM,
+                )
+            }
+            Field::Status => (
+                c.state().display_name().to_string(),
+                match c.state() {
+                    ChargerState::Available | ChargerState::Charging => MINT,
+                    ChargerState::Warning => GOLD,
+                    ChargerState::Offline => WARNING,
+                    ChargerState::Disabled => DIM,
+                },
+            ),
+            Field::Power => (
+                format!(
+                    "{} / {} kW",
+                    power(c.current_power_kw),
+                    power(c.rated_power_kw)
+                ),
+                PAPER,
+            ),
+            Field::Health => (format!("Health  {:.0}%", c.health * 100.), DIM),
+            Field::Reliability => (format!("Reliability  {:.0}%", c.reliability * 100.), DIM),
+            Field::Connector => {
+                let i = c.inspection_head();
+                let wear = c.connectors.heads[i].wear();
+                let lead = if c.lead_count() == 2 {
+                    [" A", " B"][i]
+                } else {
+                    ""
+                };
+                (
+                    format!(
+                        "Inspect {}{lead}    ·    {}% wear       [I]",
+                        c.connector_name(),
+                        LeadWear::display_percent(wear)
+                    ),
+                    if wear >= LeadWear::URGENT {
+                        WARNING
+                    } else if wear >= LeadWear::WORN {
+                        GOLD
+                    } else {
+                        MINT
+                    },
+                )
+            }
+            Field::SessionTitle => (
+                if driver.is_some_and(finished) {
+                    "LAST SESSION"
+                } else {
+                    "LIVE SESSION"
+                }
+                .into(),
+                DIM,
+            ),
+            Field::Driver => (
+                driver.map_or_else(|| "No vehicle connected".to_string(), session),
+                if driver.is_some() { PAPER } else { DIM },
+            ),
+            Field::Progress => (
+                driver.map_or_else(String::new, |d| {
+                    if finished(d) {
+                        format!("{:.1} kWh delivered", d.charge_received_kwh)
+                    } else {
+                        format!(
+                            "{:.1} / {:.1} kWh",
+                            d.charge_received_kwh, d.charge_needed_kwh
+                        )
+                    }
+                }),
+                MINT,
+            ),
+            Field::Rate => {
+                let rate = sites
+                    .get_site(belongs.site_id)
+                    .map(|site| {
+                        let pricing = &site.service_strategy.pricing;
+                        let price = pricing.effective_price(
+                            clock.game_time,
+                            &site.site_energy_config,
+                            site.charger_utilization,
+                        );
+                        let rate_label = if driver.is_some_and(finished) {
+                            "Current rate"
+                        } else {
+                            pricing.mode.display_name()
+                        };
+                        format!("{rate_label}  ·  ${price:.2}/kWh")
+                    })
+                    .unwrap_or_default();
+                (rate, GOLD)
+            }
+            Field::Today => (format!("{:.1} kWh", c.energy_delivered_kwh_today), PAPER),
+            Field::Lifetime => (format!("{:.1} kWh", c.total_energy_delivered_kwh), PAPER),
+            Field::Sessions => (c.session_count.to_string(), PAPER),
+            Field::Revenue => (format!("${:.2}", c.total_revenue), MINT),
+            Field::Tech if tech.active_charger() == Some(entity) => (tech.eta_string(), GOLD),
+            Field::Tech if queued => ("Service queued".to_string(), GOLD),
+            Field::Tech if tech.is_available() => (tech.eta_string(), MINT),
+            Field::Tech => ("Busy on another job".to_string(), DIM),
+            Field::Guidance => guidance(c, queued),
+        };
+        text.set_if_neq(Text::new(value));
+        color.set_if_neq(TextColor(tint));
+    }
+    for (gauge, mut node) in &mut bars {
+        let value = match gauge {
+            Gauge::Power if c.rated_power_kw > 0. => c.current_power_kw / c.rated_power_kw,
+            Gauge::Power => 0.,
+            Gauge::Charge => driver.map_or(0., progress),
+        };
+        let width = percent(100. * value.clamp(0., 1.));
+        if node.width != width {
+            node.width = width;
+        }
+    }
+}
+
+fn action_text(action: Action, c: &Charger, queued: bool) -> String {
+    let dollars = |cost: i32| {
+        if cost >= 1000 {
+            format!("${},{:03}", cost / 1000, cost % 1000)
+        } else {
+            format!("${cost}")
+        }
+    };
+    match action {
+        Action::Reboot if c.current_fault == Some(FaultType::FirmwareFault) => "Hard reboot".into(),
+        Action::Reboot => "Soft reboot".into(),
+        Action::Dispatch if queued => "Dispatched".into(),
+        Action::Dispatch => "Dispatch tech".into(),
+        Action::UpgradeAntiTheft if c.anti_theft_cable => format!(
+            "Sell anti-theft cable     +{}",
+            dollars(c.anti_theft_cable_refund())
+        ),
+        Action::UpgradeAntiTheft => format!(
+            "Install anti-theft cable     {}",
+            dollars(c.anti_theft_cable_price())
+        ),
+    }
+}
+
+#[allow(clippy::type_complexity)]
+fn style_buttons(
+    menu: Query<&RadialMenu, With<DockedInspector>>,
+    chargers: Query<&Charger>,
+    tech: Res<TechnicianState>,
+    game: Res<GameState>,
+    mode: Res<super::ViewMode>,
+    mut buttons: Query<
+        (
+            &Interaction,
+            &Children,
+            Option<&Command>,
+            Has<super::workshop::Open>,
+            Option<&RadialMenuButton>,
+            Option<&ui::ButtonPressFlash>,
+            &mut BackgroundColor,
+            &mut BorderColor,
+        ),
+        With<InspectorButton>,
+    >,
+    mut labels: Query<(&mut Text, &mut TextColor)>,
+) {
+    let Ok(menu) = menu.single() else { return };
+    let entity = menu.charger_entity;
+    let Ok(c) = chargers.get(entity) else { return };
+    for (interaction, children, command, open, action, flash, mut bg, mut border) in &mut buttons {
+        let mut fill = BUTTON;
+        let mut tint = PAPER;
+        let mut stroke = LINE;
+        let mut enabled = true;
+        if let Some(button) = action {
+            enabled = ui::is_action_enabled(button.action, c, entity, &tech, Some(&game));
+            if !enabled {
+                fill = INK;
+                tint = MUTED;
+                stroke = TILE;
+            } else if ui::is_action_recommended(button.action, c) {
+                fill = GOLD;
+                tint = INK;
+                stroke = GOLD;
+            } else if button.action == Action::UpgradeAntiTheft {
+                tint = if c.anti_theft_cable { PAPER } else { MINT };
+            }
+        } else if command == Some(&Command::Focus) {
+            tint = GOLD;
+        } else if command == Some(&Command::Meter) {
+            if mode.meter.is_some() {
+                fill = MINT;
+                tint = INK;
+            } else {
+                tint = MINT;
+            }
+        }
+        if flash.is_some() {
+            stroke = WARNING;
+        } else if enabled && *interaction != Interaction::None {
+            fill = fill.mix(
+                &PAPER,
+                if *interaction == Interaction::Hovered {
+                    0.12
+                } else {
+                    0.22
+                },
+            );
+            stroke = DIM;
+        }
+        bg.set_if_neq(BackgroundColor(fill));
+        border.set_if_neq(BorderColor::all(stroke));
+        for child in children.iter() {
+            if let Ok((mut text, mut color)) = labels.get_mut(child) {
+                if let Some(button) = action {
+                    let title = action_text(button.action, c, tech.is_charger_queued(entity));
+                    text.set_if_neq(Text::new(title));
+                } else if command == Some(&Command::Meter) {
+                    text.set_if_neq(Text::new(if mode.meter.is_some() {
+                        "Back"
+                    } else {
+                        "Meter"
+                    }));
+                }
+                if !open {
+                    color.set_if_neq(TextColor(tint));
+                }
+            }
+        }
+    }
+}

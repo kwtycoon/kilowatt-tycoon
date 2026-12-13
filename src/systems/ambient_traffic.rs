@@ -12,7 +12,7 @@ use rand::prelude::IteratorRandom;
 use crate::components::VehicleFootprint;
 use crate::components::driver::{DriverMood, MovementPhase, VehicleMovement, VehicleType};
 use crate::resources::{
-    EnvironmentState, GameClock, ImageAssets, MultiSiteManager, SiteArchetype, SiteGrid,
+    EnvironmentState, GameClock, ImageAssets, MultiSiteManager, SiteArchetype, SiteGrid, SiteId,
 };
 use crate::systems::sprite::{DriverCharacterSprite, VehicleSprite, get_mood_image};
 
@@ -38,6 +38,9 @@ pub enum TrafficDirection {
 #[derive(Resource)]
 pub struct AmbientTrafficTimer {
     pub timer: Timer,
+    site_day: Option<(SiteId, u32)>,
+    pending: bool,
+    customers: u8,
 }
 
 impl Default for AmbientTrafficTimer {
@@ -45,7 +48,50 @@ impl Default for AmbientTrafficTimer {
         Self {
             // Reduced from 2.0s to 1.2s for more visual activity
             timer: Timer::from_seconds(1.2, TimerMode::Repeating),
+            site_day: None,
+            pending: false,
+            customers: 0,
         }
+    }
+}
+
+impl AmbientTrafficTimer {
+    // The approach has a single lane. Under continuous demand two retail
+    // drivers get through before a waiting drive-by takes the next gap.
+    const RETAIL_TURNS: u8 = 2;
+
+    fn sync(&mut self, site: SiteId, day: u32) {
+        if self.site_day != Some((site, day)) || self.timer.is_paused() {
+            self.site_day = Some((site, day));
+            self.pending = false;
+            self.customers = 0;
+        }
+    }
+
+    fn tick(&mut self, site: SiteId, day: u32, delta: std::time::Duration) -> bool {
+        self.sync(site, day);
+        if !self.timer.is_paused() {
+            // Multiple missed intervals still represent just one vehicle.
+            self.pending |= self.timer.tick(delta).just_finished();
+        }
+        self.pending
+    }
+
+    pub(super) fn retail_arrived(&mut self, site: SiteId, day: u32) {
+        self.sync(site, day);
+        self.customers = self.customers.saturating_add(1);
+    }
+
+    pub(super) fn reserve_entry(&self, site: SiteId, day: u32) -> bool {
+        self.site_day == Some((site, day))
+            && !self.timer.is_paused()
+            && self.pending
+            && self.customers >= Self::RETAIL_TURNS
+    }
+
+    fn drive_by_arrived(&mut self) {
+        self.pending = false;
+        self.customers = 0;
     }
 }
 
@@ -94,6 +140,11 @@ pub fn spawn_drive_by_vehicle(
     // Spawn at grid edge (not off-grid) for proper pathfinding
     let start_world = SiteGrid::grid_to_world(start_grid_x, road_y);
 
+    // Roll once at spawn. Interested vehicles approach more slowly and
+    // decide at the first cell boundary, independently of frame rate.
+    let interested =
+        matches!(direction, TrafficDirection::LeftToRight) && rand::rng().random_bool(0.2);
+    let approach = if interested { 0.65 * speed } else { speed };
     // Simple waypoints - just the start position, pathfinding handles the rest
     let waypoints = vec![start_world];
 
@@ -102,8 +153,9 @@ pub fn spawn_drive_by_vehicle(
         waypoints,
         current_waypoint: 0,
         progress: 0.0,
-        speed,
-        target_rotation: 0.0,
+        speed: approach,
+        rolling_speed: approach,
+        ..default()
     };
 
     let footprint_len = vehicle_type.footprint_length_tiles();
@@ -135,7 +187,7 @@ pub fn spawn_drive_by_vehicle(
                 vehicle_type,
                 direction,
                 mood,
-                is_interested: false,
+                is_interested: interested,
                 original_speed: speed,
             },
             movement,
@@ -152,6 +204,9 @@ pub fn spawn_drive_by_vehicle(
             crate::components::BelongsToSite::new(site_id),
         ));
 
+        if interested {
+            entity_commands.insert(InterestedVehicle);
+        }
         // Capture entity ID for use in child sprites
         ambient_entity = entity_commands.id();
 
@@ -203,7 +258,7 @@ pub fn spawn_ambient_traffic(
     images: Res<Assets<Image>>,
     environment: Res<EnvironmentState>,
     blocking_map: Res<BlockingMap>,
-    existing_ambient: Query<&AgentPos, With<AmbientVehicle>>,
+    entrance: super::driver::RoadTraffic,
 ) {
     if game_clock.is_paused() {
         return;
@@ -237,9 +292,9 @@ pub fn spawn_ambient_traffic(
     let scaled_delta = time
         .delta()
         .mul_f32(demand_multiplier * archetype_multiplier);
-    timer.timer.tick(scaled_delta);
-
-    if !timer.timer.just_finished() {
+    if !timer.tick(site_id, game_clock.day, scaled_delta)
+        || super::driver::entry_is_blocked(site_state, &blocking_map, &entrance)
+    {
         return;
     }
 
@@ -279,7 +334,7 @@ pub fn spawn_ambient_traffic(
         },
     };
 
-    // All ambient traffic goes left-to-right to avoid deadlocks on single-lane road
+    // Drive-through traffic shares the entry lane with customers.
     let direction = TrafficDirection::LeftToRight;
 
     // Random speed variation
@@ -300,26 +355,6 @@ pub fn spawn_ambient_traffic(
         return;
     };
 
-    // Check if spawn tile is blocked - don't spawn if something is there
-    let spawn_pos = match direction {
-        TrafficDirection::LeftToRight => site_state.grid.entry_pos,
-        TrafficDirection::RightToLeft => site_state.grid.exit_pos,
-    };
-    let spawn_uvec = UVec3::new(spawn_pos.0 as u32, spawn_pos.1 as u32, 0);
-    if blocking_map.0.contains_key(&spawn_uvec) {
-        // Spawn tile is blocked by a driver/parked vehicle, skip this spawn
-        return;
-    }
-
-    // Also check if an ambient vehicle is already at the spawn position
-    // (ambient vehicles don't have Blocking, so they're not in blocking_map)
-    let ambient_at_spawn = existing_ambient
-        .iter()
-        .any(|pos| pos.0.x == spawn_uvec.x && pos.0.y == spawn_uvec.y);
-    if ambient_at_spawn {
-        return;
-    }
-
     let entity = spawn_drive_by_vehicle(
         &mut commands,
         root_entity,
@@ -333,68 +368,14 @@ pub fn spawn_ambient_traffic(
         site_state.id,
     );
 
-    let Some(entity) = entity else {
-        return;
-    };
-
-    // 20% of left-to-right traffic is "interested" in the station
-    if matches!(direction, TrafficDirection::LeftToRight)
-        && rng.random::<f32>() < 0.2
-        && let Ok(mut entity_mut) = commands.get_entity(entity)
-    {
-        entity_mut.insert(InterestedVehicle);
+    if entity.is_some() {
+        timer.drive_by_arrived();
     }
 }
 
 /// Marker for vehicles that are interested in the station
 #[derive(Component)]
 pub struct InterestedVehicle;
-
-/// System to make interested vehicles slow down near the station entrance
-pub fn update_interested_vehicles(
-    mut commands: Commands,
-    mut query: Query<(
-        Entity,
-        &mut VehicleMovement,
-        &mut AmbientVehicle,
-        &InterestedVehicle,
-    )>,
-    multi_site: Res<MultiSiteManager>,
-) {
-    // Get active site grid or return early
-    let Some(site) = multi_site.active_site() else {
-        return;
-    };
-    let grid = &site.grid;
-
-    let entry_world = SiteGrid::grid_to_world(grid.entry_pos.0, grid.entry_pos.1);
-    let interest_zone_start = entry_world.x - 100.0;
-    let interest_zone_end = entry_world.x + 50.0;
-
-    for (entity, mut movement, mut ambient, _) in &mut query {
-        if let Some(current_pos) = movement.current_position() {
-            let in_interest_zone =
-                current_pos.x >= interest_zone_start && current_pos.x <= interest_zone_end;
-
-            if in_interest_zone && !ambient.is_interested {
-                // Entering interest zone - slow down
-                ambient.is_interested = true;
-                movement.speed *= 0.5; // Slow to half speed
-            } else if !in_interest_zone
-                && ambient.is_interested
-                && current_pos.x > interest_zone_end
-            {
-                // Leaving interest zone - speed back up (station was full or not appealing)
-                ambient.is_interested = false;
-                movement.speed = ambient.original_speed;
-                // Change mood to impatient (disappointed they couldn't stop)
-                ambient.mood = DriverMood::Impatient;
-                // Remove the interested marker
-                commands.entity(entity).try_remove::<InterestedVehicle>();
-            }
-        }
-    }
-}
 
 /// Update ambient vehicle movement
 pub fn update_ambient_traffic(
@@ -457,89 +438,90 @@ pub fn update_ambient_sprite_positions(
 // NOTE: cleanup_ambient_sprites was removed - cleanup is now handled by
 // cleanup_driver_sprites in sprite.rs which checks for both Driver and AmbientVehicle parents.
 
-/// System to convert some ambient traffic into customers after station opens
+fn diversion_bay(
+    bays: &[(i32, i32, crate::resources::ChargerPadType)],
+    occupied: &[(i32, i32)],
+    vehicle: VehicleType,
+    rng: &mut impl Rng,
+) -> Option<(i32, i32)> {
+    bays.iter()
+        .filter(|(x, y, pad)| {
+            vehicle.is_compatible_with(pad.to_charger_type()) && !occupied.contains(&(*x, *y))
+        })
+        .choose(rng)
+        .map(|&(x, y, _)| (x, y))
+}
+
+/// Interested traffic gets one chance to turn in, at the first cell
+/// after entry. Reuse the source entity, heading and rolling speed. Waiting
+/// for the cell boundary keeps the old lane reservation and the new path
+/// from disagreeing about which tile the car actually occupies.
 pub fn ambient_to_customer_system(
     mut commands: Commands,
     build_state: Res<crate::resources::BuildState>,
     multi_site: Res<MultiSiteManager>,
-    mut query: Query<(Entity, &AmbientVehicle, &VehicleMovement, &Transform)>,
-    existing_drivers: Query<&crate::components::driver::Driver>,
+    mut query: Query<
+        (
+            Entity,
+            &mut AmbientVehicle,
+            &mut VehicleMovement,
+            &AgentPos,
+            &crate::components::BelongsToSite,
+        ),
+        (With<InterestedVehicle>, Without<NextPos>),
+    >,
+    existing_drivers: Query<(
+        &crate::components::driver::Driver,
+        &crate::components::BelongsToSite,
+    )>,
+    transformers: Query<&crate::components::power::Transformer>,
     game_clock: Res<GameClock>,
 ) {
-    // Only divert traffic when station is open
-    if !build_state.is_open {
+    use crate::components::driver::{Driver, DriverState, PatienceLevel};
+    if !build_state.is_open || game_clock.day_ending || game_clock.is_paused() || query.is_empty() {
         return;
     }
-
-    // Don't convert ambient traffic into customers during end-of-day wind-down
-    if game_clock.day_ending {
-        return;
-    }
-
-    // Get active site grid or return early
     let Some(site) = multi_site.active_site() else {
         return;
     };
-    let grid = &site.grid;
-
+    let online = !transformers
+        .iter()
+        .any(|t| t.site_id == site.id && (t.on_fire || t.destroyed));
     let mut rng = rand::rng();
-
-    // Get available bays
-    let charger_bays = grid.get_charger_bays();
-    if charger_bays.is_empty() {
-        return;
-    }
-
-    let occupied_bays: Vec<(i32, i32)> = existing_drivers
+    let charger_bays = site.grid.get_charger_bays();
+    let mut occupied_bays: Vec<_> = existing_drivers
         .iter()
-        .filter_map(|d| d.assigned_bay)
+        .filter(|(_, belongs)| belongs.site_id == site.id)
+        .filter_map(|(d, _)| d.assigned_bay)
         .collect();
 
-    let available_bays: Vec<_> = charger_bays
-        .iter()
-        .filter(|(x, y, _)| !occupied_bays.contains(&(*x, *y)))
-        .collect();
-
-    if available_bays.is_empty() {
-        return; // No space
-    }
-
-    for (entity, ambient, _movement, transform) in &mut query {
-        // Only check cars driving left-to-right
-        if !matches!(ambient.direction, TrafficDirection::LeftToRight) {
+    for (entity, mut ambient, mut movement, cell, belongs) in &mut query {
+        if belongs.site_id != site.id || !matches!(ambient.direction, TrafficDirection::LeftToRight)
+        {
             continue;
         }
-
-        // Only check if car is in the "decision zone" (roughly 10-30% across the site road).
-        // NOTE: We do NOT use `movement.progress` here because movement is multi-waypoint (tile-based).
-        let entry_world = SiteGrid::grid_to_world(grid.entry_pos.0, grid.entry_pos.1);
-        let exit_world = SiteGrid::grid_to_world(grid.exit_pos.0, grid.exit_pos.1);
-        let road_len = (exit_world.x - entry_world.x).abs().max(1.0);
-        let t = ((transform.translation.x - entry_world.x) / road_len).clamp(0.0, 1.0);
-        if !(0.1..=0.3).contains(&t) {
+        if cell.0.x as i32 <= site.grid.entry_pos.0 {
             continue;
         }
-
-        // 20% chance to divert
-        if rng.random::<f32>() > 0.002 {
-            // Low per-frame chance = ~20% in decision zone
-            continue;
-        }
-
-        // Pick a random available bay
-        let Some(&(bay_x, bay_y, _charger_type)) = available_bays.iter().choose(&mut rng) else {
+        commands.entity(entity).try_remove::<InterestedVehicle>();
+        let bay = online
+            .then(|| {
+                diversion_bay(
+                    &charger_bays,
+                    &occupied_bays,
+                    ambient.vehicle_type,
+                    &mut rng,
+                )
+            })
+            .flatten();
+        let Some((bay_x, bay_y)) = bay else {
+            ambient.is_interested = false;
+            movement.speed = ambient.original_speed;
+            ambient.mood = DriverMood::Impatient;
             continue;
         };
-
-        // Create a driver from this ambient vehicle
-        use crate::components::driver::{Driver, DriverState, MovementPhase, PatienceLevel};
-        use bevy_northstar::prelude::*;
-
+        occupied_bays.push((bay_x, bay_y));
         let driver_id = format!("ambient_{}", entity.index());
-
-        // Get current grid position
-        let current_pos = transform.translation;
-        let current_grid = SiteGrid::world_to_grid(Vec2::new(current_pos.x, current_pos.y));
 
         let is_roaming = rng.random::<f32>() < 0.25;
         let driver = Driver {
@@ -549,11 +531,14 @@ pub fn ambient_to_customer_system(
             vehicle_type: ambient.vehicle_type,
             patience_level: PatienceLevel::Medium,
             patience: PatienceLevel::Medium.initial_patience(),
-            charge_needed_kwh: rng.random_range(15.0..40.0),
+            charge_needed_kwh: crate::resources::demand::charge_needed_for_vehicle(
+                &mut rng,
+                ambient.vehicle_type,
+            ),
             charge_received_kwh: 0.0,
             target_charger_id: None,
             assigned_charger: None,
-            assigned_bay: Some((*bay_x, *bay_y)),
+            assigned_bay: Some((bay_x, bay_y)),
             waiting_tile: None,
             state: DriverState::Arriving,
             mood: DriverMood::Neutral,
@@ -562,29 +547,129 @@ pub fn ambient_to_customer_system(
             just_switched_charger: false,
         };
 
-        // Update movement phase
-        let new_movement = VehicleMovement {
-            phase: MovementPhase::Arriving,
-            speed: 110.0,
-            ..default()
-        };
-
-        // bevy_northstar components for pathfinding
-        let agent_pos = AgentPos(UVec3::new(current_grid.0 as u32, current_grid.1 as u32, 0));
-        let pathfind = Pathfind::new_2d(*bay_x as u32, *bay_y as u32);
-
-        // Remove ambient component, add driver and pathfinding components
-        commands.entity(entity).try_remove::<AmbientVehicle>();
+        movement.phase = MovementPhase::Arriving;
+        movement.speed = 110.;
+        let pathfind = Pathfind::new_2d(bay_x as u32, bay_y as u32).mode(PathfindMode::AStar);
         commands
             .entity(entity)
-            .try_insert((driver, new_movement, agent_pos, pathfind));
+            .try_remove::<(AmbientVehicle, Path)>()
+            .try_insert((driver, pathfind));
 
         info!(
             "Ambient vehicle {} diverted to bay ({}, {})",
             driver_id, bay_x, bay_y
         );
+    }
+}
 
-        // Only convert one vehicle per frame
-        break;
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::resources::ChargerPadType;
+    use std::time::Duration;
+
+    #[test]
+    fn pending_traffic_never_bursts_or_crosses_days_sites_or_pauses() {
+        let mut timer = AmbientTrafficTimer::default();
+        let id = SiteId(1);
+        for _ in 0..5 {
+            assert!(timer.tick(id, 1, Duration::from_secs(2)));
+        }
+        assert!(timer.tick(id, 1, Duration::ZERO));
+        timer.drive_by_arrived();
+        assert!(!timer.tick(id, 1, Duration::ZERO));
+        assert!(timer.tick(id, 1, Duration::from_secs(2)));
+        assert!(!timer.tick(id, 2, Duration::ZERO));
+        assert!(timer.tick(id, 2, Duration::from_secs(2)));
+        assert!(!timer.tick(SiteId(2), 2, Duration::ZERO));
+        assert!(timer.tick(id, 2, Duration::from_secs(2)));
+        timer.retail_arrived(id, 2);
+        timer.retail_arrived(id, 2);
+        assert!(timer.reserve_entry(id, 2));
+        timer.timer.pause();
+        assert!(!timer.reserve_entry(id, 2));
+        assert!(!timer.tick(id, 2, Duration::from_secs(2)));
+    }
+
+    #[test]
+    fn busy_entrance_alternates_two_customers_and_one_drive_by() {
+        use crate::components::Driver;
+        use crate::resources::{BuildState, GameState, PlayerProfile, SiteState, TileContent};
+        let mut app = App::new();
+        let id = SiteId(1);
+        let mut site = SiteState::new(
+            id,
+            SiteArchetype::ScooterHub,
+            "Busy".into(),
+            1000.,
+            60.,
+            1,
+            (16, 12),
+        );
+        site.root_entity = Some(app.world_mut().spawn_empty().id());
+        for (x, kind) in [(4, ChargerPadType::L2), (6, ChargerPadType::DCFC150)] {
+            site.grid
+                .set_tile_content(x, 5, TileContent::ParkingBaySouth);
+            site.grid.set_tile_content(x, 6, TileContent::Lot);
+            site.grid.place_charger(x, 5, kind).unwrap();
+        }
+        let mut sites = MultiSiteManager::default();
+        sites.owned_sites.insert(id, site);
+        sites.switch_to_site(id).unwrap();
+        app.insert_resource(sites)
+            .init_resource::<Time>()
+            .init_resource::<GameState>()
+            .init_resource::<GameClock>()
+            .init_resource::<BuildState>()
+            .init_resource::<EnvironmentState>()
+            .init_resource::<BlockingMap>()
+            .init_resource::<PlayerProfile>()
+            .init_resource::<crate::hooks::ChargerIndex>()
+            .init_resource::<AmbientTrafficTimer>()
+            .init_resource::<Assets<Image>>()
+            .init_resource::<ImageAssets>()
+            .add_message::<crate::events::DriverArrivedEvent>()
+            .add_systems(
+                Update,
+                (crate::systems::driver_spawn_system, spawn_ambient_traffic).chain(),
+            );
+        app.world_mut().resource_mut::<BuildState>().is_open = true;
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(Duration::from_secs(2));
+        // Keep demand due on every frame. A new arrival gets one clear gap
+        // and then blocks the next two attempts while still at the entrance.
+        for turn in 0..12 {
+            app.world_mut()
+                .resource_mut::<MultiSiteManager>()
+                .active_site_mut()
+                .unwrap()
+                .demand_state
+                .time_until_next_spawn = 0.;
+            for _ in 0..3 {
+                app.update();
+            }
+            let world = app.world_mut();
+            let (entity, retail, ambient) = world
+                .query_filtered::<(Entity, Has<Driver>, Has<AmbientVehicle>), With<AgentPos>>()
+                .single(world)
+                .unwrap();
+            assert_eq!((retail, ambient), (turn % 3 != 2, turn % 3 == 2));
+            world.despawn(entity);
+        }
+    }
+
+    #[test]
+    fn ambient_diversions_require_a_free_compatible_bay() {
+        let bays = [(2, 3, ChargerPadType::L2), (5, 6, ChargerPadType::DCFC350)];
+        let mut rng = rand::rng();
+        for vehicle in [VehicleType::Bus, VehicleType::Semi, VehicleType::Firetruck] {
+            assert_eq!(diversion_bay(&bays, &[], vehicle, &mut rng), Some((5, 6)));
+            assert_eq!(diversion_bay(&bays, &[(5, 6)], vehicle, &mut rng), None);
+        }
+        for vehicle in [VehicleType::Scooter, VehicleType::Motorcycle] {
+            assert_eq!(diversion_bay(&bays, &[], vehicle, &mut rng), Some((2, 3)));
+            assert_eq!(diversion_bay(&bays, &[(2, 3)], vehicle, &mut rng), None);
+        }
     }
 }
