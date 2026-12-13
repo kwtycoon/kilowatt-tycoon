@@ -1,3 +1,4 @@
+use crate::ui::input::{Button, Interaction};
 use bevy::prelude::*;
 
 use crate::resources::SelectedChargerEntity;
@@ -7,11 +8,54 @@ use crate::states::AppState;
 #[derive(Component)]
 pub struct PauseMenuUI;
 
+/// A renderer may provide its own pause surface while retaining the
+/// standard pause inputs and state transitions.
+#[derive(Resource)]
+pub struct CustomPauseUi;
+
+/// The web launcher owns navigation. Game links and imported locations
+/// can have different URLs while displaying exactly the same canvas.
+#[cfg(target_arch = "wasm32")]
+pub fn landing_visible(doc: &web_sys::Document) -> bool {
+    doc.get_element_by_id("splash-page").is_some()
+        && doc.body().is_some_and(|b| {
+            !b.class_name()
+                .split_ascii_whitespace()
+                .any(|c| c == "game-mode")
+        })
+}
+
+/// Browser Back hides the canvas but leaves the same Bevy instance alive.
+/// Enter the usual pause menu before the next simulation tick, so Forward
+/// can resume the exact shift. Leave pages embedding just the canvas alone.
+#[cfg(target_arch = "wasm32")]
+pub(super) fn pause_behind_landing_page(
+    build: Res<crate::resources::BuildState>,
+    work: Query<(), With<crate::systems::garage::OnSite>>,
+    mut next: ResMut<NextState<AppState>>,
+) {
+    if work.is_empty()
+        && build.is_open
+        && matches!(*next, NextState::Unchanged)
+        && let Some(window) = web_sys::window()
+        && window.document().is_some_and(|doc| landing_visible(&doc))
+    {
+        next.set(AppState::Paused);
+    }
+}
+
 /// Types of buttons in the pause menu.
 #[derive(Component, Debug, Clone, Copy)]
 pub enum PauseMenuButton {
     Resume,
-    MainMenu,
+}
+
+/// A menu click and the final tick of a shift can happen in either order.
+/// A pending day report or company change always takes precedence.
+pub fn request_pause(next: &mut NextState<AppState>) {
+    if matches!(next, NextState::Unchanged) {
+        next.set(AppState::Paused);
+    }
 }
 
 /// Toggle pause state with Escape key.
@@ -30,7 +74,7 @@ pub fn toggle_pause(
             return;
         }
         match current_state.get() {
-            AppState::Playing => next_state.set(AppState::Paused),
+            AppState::Playing => request_pause(&mut next_state),
             AppState::Paused => next_state.set(AppState::Playing),
             _ => {}
         }
@@ -50,7 +94,6 @@ pub fn pause_menu_system(
         if *interaction == Interaction::Pressed {
             match button {
                 PauseMenuButton::Resume => next_state.set(AppState::Playing),
-                PauseMenuButton::MainMenu => next_state.set(AppState::Loading),
             }
         }
     }
@@ -60,87 +103,21 @@ pub fn pause_menu_system(
     }
 }
 
-/// Called when entering the paused state.
-pub fn on_enter_paused(mut commands: Commands) {
-    commands
-        .spawn((
-            PauseMenuUI,
-            Node {
-                width: Val::Percent(100.0),
-                height: Val::Percent(100.0),
-                position_type: PositionType::Absolute,
-                justify_content: JustifyContent::Center,
-                align_items: AlignItems::Center,
-                flex_direction: FlexDirection::Column,
-                row_gap: Val::Px(20.0),
-                ..default()
-            },
-            BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.7)),
-            GlobalZIndex(1000),
-        ))
-        .with_children(|parent| {
-            parent.spawn((
-                Text::new("PAUSED"),
-                TextFont {
-                    font_size: 48.0,
-                    ..default()
-                },
-                TextColor(Color::WHITE),
-            ));
-
-            parent
-                .spawn((
-                    Button,
-                    Node {
-                        width: Val::Px(200.0),
-                        height: Val::Px(50.0),
-                        justify_content: JustifyContent::Center,
-                        align_items: AlignItems::Center,
-                        ..default()
-                    },
-                    BackgroundColor(Color::srgb(0.2, 0.6, 0.2)),
-                    PauseMenuButton::Resume,
-                ))
-                .with_children(|btn| {
-                    btn.spawn((
-                        Text::new("Resume (R)"),
-                        TextFont {
-                            font_size: 20.0,
-                            ..default()
-                        },
-                        TextColor(Color::WHITE),
-                    ));
-                });
-
-            parent
-                .spawn((
-                    Button,
-                    Node {
-                        width: Val::Px(200.0),
-                        height: Val::Px(50.0),
-                        justify_content: JustifyContent::Center,
-                        align_items: AlignItems::Center,
-                        ..default()
-                    },
-                    BackgroundColor(Color::srgb(0.6, 0.2, 0.2)),
-                    PauseMenuButton::MainMenu,
-                ))
-                .with_children(|btn| {
-                    btn.spawn((
-                        Text::new("Main Menu"),
-                        TextFont {
-                            font_size: 20.0,
-                            ..default()
-                        },
-                        TextColor(Color::WHITE),
-                    ));
-                });
-        });
-}
-
 /// Called when exiting the paused state.
 pub fn on_exit_paused(mut commands: Commands, query: Query<Entity, With<PauseMenuUI>>) {
     for entity in &query {
         commands.entity(entity).try_despawn();
+    }
+}
+
+#[test]
+fn pause_does_not_replace_a_pending_transition() {
+    let mut next = NextState::Unchanged;
+    request_pause(&mut next);
+    assert!(matches!(next, NextState::Pending(AppState::Paused)));
+    for state in [AppState::DayEnd, AppState::GameOver, AppState::Loading] {
+        next.set(state);
+        request_pause(&mut next);
+        assert!(matches!(next, NextState::Pending(target) if target == state));
     }
 }

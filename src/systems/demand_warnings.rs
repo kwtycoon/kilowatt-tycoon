@@ -1,82 +1,59 @@
-//! Demand warning system - monitors demand charges and emits player-facing alerts.
-//!
-//! Key design constraint: **do not spam**. Players don't care about every incremental new peak;
-//! they care when demand charges become a meaningful slice of profit and what they can do about it.
-//!
-//! This system emits a `DemandBurdenEvent` (single alert surface) using **real-time** cooldowns
-//! so game speed doesn't make UI unreadable.
-
+//! Demand charges come from the site's highest metered interval. A sale
+//! changes the revenue denominator, but it does not set another peak.
 use bevy::prelude::*;
 
 use crate::events::DemandBurdenEvent;
-use crate::resources::{GameClock, MultiSiteManager};
+pub use crate::resources::DemandWarnings;
+#[cfg(test)]
+use crate::resources::SiteId;
+use crate::resources::{GameClock, GameState, MultiSiteManager};
 
-/// Demand share threshold (demand_charge / current_day_revenue) to warn the player.
-const DEMAND_SHARE_THRESHOLD: f32 = 0.15; // 15% of current day revenue
-
-/// Minimum projected daily demand charge ($) before warning (avoids early-session noise).
-const MIN_DEMAND_CHARGE: f32 = 500.0;
-
-/// Minimum real time between alerts.
-const ALERT_COOLDOWN_REAL: f32 = 60.0;
-
-/// Minimum change in share before emitting again.
-const MIN_SHARE_DELTA: f32 = 0.03; // 3 percentage points
-
-/// System to detect and emit demand-burden warnings (active site only).
 pub fn monitor_demand_warnings(
-    multi_site: Res<MultiSiteManager>,
-    game_state: Res<crate::resources::GameState>,
-    game_clock: Res<GameClock>,
-    time: Res<Time>,
-    mut demand_burden: MessageWriter<DemandBurdenEvent>,
-    mut last_alert_time_real: Local<f32>,
-    mut last_alert_share: Local<f32>,
+    sites: Res<MultiSiteManager>,
+    game: Res<GameState>,
+    clock: Res<GameClock>,
+    time: Res<Time<Real>>,
+    mut events: MessageWriter<DemandBurdenEvent>,
+    mut warnings: ResMut<DemandWarnings>,
 ) {
-    if game_clock.is_paused() {
+    if clock.is_paused() || clock.day_ending {
         return;
     }
-
-    let Some(site_state) = multi_site.active_site() else {
+    let Some(site) = sites.active_site() else {
         return;
     };
-
-    let now_real = time.elapsed_secs();
-    // Allow the very first alert immediately (Local<f32> defaults to 0.0).
-    if *last_alert_time_real > 0.0 && (now_real - *last_alert_time_real) < ALERT_COOLDOWN_REAL {
-        return;
-    }
-
-    let demand_charge = site_state.utility_meter.demand_charge;
-    if demand_charge < MIN_DEMAND_CHARGE {
-        return;
-    }
-
-    let energy_cost = site_state.utility_meter.total_energy_cost;
-    let revenue_today = game_state.daily_history.current_day.total_revenue();
-    // Use revenue as denominator to avoid nonsensical % when margin is ~0 or negative.
-    let revenue = revenue_today.max(1.0);
-    let demand_share = demand_charge / revenue;
-
-    if demand_share < DEMAND_SHARE_THRESHOLD {
-        return;
-    }
-    if (demand_share - *last_alert_share).abs() < MIN_SHARE_DELTA {
-        return;
-    }
-
-    demand_burden.write(DemandBurdenEvent {
-        site_id: site_state.id,
+    let demand_charge = site.utility_meter.demand_charge;
+    if warnings.due(
+        clock.day,
+        site.id,
         demand_charge,
-        energy_cost,
-        revenue_today,
-        margin: (revenue_today - energy_cost).max(1.0), // kept for potential future use
-        demand_share,
-        grid_kva: site_state.grid_import.current_kva,
-        peak_kw: site_state.utility_meter.peak_demand_kw,
-        demand_rate: site_state.site_energy_config.demand_rate_per_kw,
-    });
+        game.daily_history.current_day.total_revenue(),
+        time.elapsed_secs_f64(),
+    ) {
+        events.write(DemandBurdenEvent {
+            site_id: site.id,
+            demand_charge,
+            peak_kw: site.utility_meter.peak_demand_kw,
+        });
+    }
+}
 
-    *last_alert_share = demand_share;
-    *last_alert_time_real = now_real;
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn demand_is_quiet_until_a_material_new_peak_even_before_first_sale() {
+        let mut warnings = DemandWarnings::default();
+        let site = SiteId(1);
+        assert!(!warnings.due(1, site, 499., 0., 0.));
+        assert!(warnings.due(1, site, 500., 0., 0.));
+        assert!(!warnings.due(1, site, 800., 1., 1.));
+        assert!(!warnings.due(1, site, 500., 100., 70.));
+        assert!(!warnings.due(1, site, 549., 300., 80.));
+        assert!(!warnings.due(1, site, 600., 5000., 90.));
+        assert!(warnings.due(1, site, 800., 5000., 100.));
+        assert!(warnings.due(1, SiteId(2), 500., 0., 101.));
+        assert!(warnings.due(2, site, 500., 0., 102.));
+    }
 }

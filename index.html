@@ -2,18 +2,24 @@
 <html lang="en">
 <head>
     <!-- Trunk build directives -->
-    <link data-trunk rel="rust" data-wasm-opt="1"/>
+    <link data-trunk rel="rust" data-typescript data-cargo-features="v2" data-cargo-profile-dev="wasm-dev" data-wasm-opt="1"/>
     <link data-trunk rel="copy-dir" href="assets" data-target-path="assets"/>
-    <script src="assets/js/kwwhat_models.js" defer></script>
-    <script src="assets/js/kwwhat_analyze.js" defer></script>
-    <script src="assets/js/protocol_feed.js" defer></script>
+    <link data-trunk rel="tailwind-css" href="splash.css"/>
+    <link rel="stylesheet" href="assets/css/launch.css">
+    <link rel="stylesheet" href="assets/css/protocol_feed.css">
+    <script type="module">
+        // Only local games produce browser protocol feeds.
+        if (!networkOpening) {
+            import("./assets/js/protocol_feed.js");
+        }
+    </script>
     
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Kilowatt Tycoon - EV Charging Network Simulation Game</title>
-    <meta name="description" content="Run an EV charging network where nothing ever goes according to plan. Chargers fail, the grid pushes back. Keep uptime high, costs low, and the lights on.">
+    <meta name="description" content="Build an EV charging network from a downtown parking lot to a marina, a quarry and a ski resort. Set rates, repair chargers, and manage peak demand.">
     <meta name="robots" content="index, follow">
-    <meta name="theme-color" content="#0f172a">
+    <meta name="theme-color" content="#09111b">
     <link rel="canonical" href="https://kwtycoon.com/">
 
     <!-- Favicon -->
@@ -25,19 +31,19 @@
     <meta property="og:type" content="website">
     <meta property="og:url" content="https://kwtycoon.com/">
     <meta property="og:site_name" content="Kilowatt Tycoon">
-    <meta property="og:title" content="Kilowatt Tycoon – EV Charging Simulation Game">
-    <meta property="og:description" content="Run an EV charging network where nothing ever goes according to plan. Chargers fail, the grid pushes back. Keep uptime high, costs low, and the lights on.">
-    <meta property="og:image" content="https://kwtycoon.com/assets/ui/og_card.png">
+    <meta property="og:title" content="Kilowatt Tycoon – Electricity is your business now.">
+    <meta property="og:description" content="Build an EV charging network from a downtown parking lot to a marina, a quarry and a ski resort. Set rates, repair chargers, and manage peak demand.">
+    <meta property="og:image" content="https://kwtycoon.com/assets/ui/landing/social.jpg">
     <meta property="og:image:width" content="1200">
     <meta property="og:image:height" content="630">
-    <meta property="og:image:alt" content="Kilowatt Tycoon – EV Charging Simulation Game">
+    <meta property="og:image:alt" content="Kilowatt Tycoon – Electricity is your business now.">
     
     <!-- Twitter Card -->
     <meta name="twitter:card" content="summary_large_image">
-    <meta name="twitter:title" content="Kilowatt Tycoon – EV Charging Simulation Game">
-    <meta name="twitter:description" content="Run an EV charging network where nothing ever goes according to plan. Chargers fail, the grid pushes back. Keep uptime high, costs low, and the lights on.">
-    <meta name="twitter:image" content="https://kwtycoon.com/assets/ui/og_card.png">
-    <meta name="twitter:image:alt" content="Kilowatt Tycoon – EV Charging Simulation Game">
+    <meta name="twitter:title" content="Kilowatt Tycoon – Electricity is your business now.">
+    <meta name="twitter:description" content="Build an EV charging network from a downtown parking lot to a marina, a quarry and a ski resort. Set rates, repair chargers, and manage peak demand.">
+    <meta name="twitter:image" content="https://kwtycoon.com/assets/ui/landing/social.jpg">
+    <meta name="twitter:image:alt" content="Kilowatt Tycoon – Electricity is your business now.">
     
     <!-- Structured Data -->
     <script type="application/ld+json">
@@ -51,7 +57,7 @@
         "operatingSystem": "Web Browser",
         "gamePlatform": "Web Browser",
         "genre": ["Simulation", "Tycoon", "Management"],
-        "image": "https://kwtycoon.com/assets/ui/logo_full.png",
+        "image": "https://kwtycoon.com/assets/ui/landing/social.jpg",
         "thumbnailUrl": "https://kwtycoon.com/assets/ui/logo_mark_light.png",
         "offers": {
             "@type": "Offer",
@@ -61,11 +67,21 @@
     }
     </script>
 
+    <!-- The launcher needs the route even on previews with analytics removed. -->
+    <script>
+    const openingParams = new URLSearchParams(location.search);
+    const networkOpening = openingParams.has("network");
+    const siteOpening = !networkOpening && /^#(embed|site)=/.test(location.hash);
+    // Choose the tour art before the browser resolves any portrait URLs.
+    const classicOpening = !networkOpening && openingParams.get("view") === "2d";
+    if (classicOpening) document.documentElement.classList.add("classic-view");
+    </script>
+
     <!-- Google tag (gtag.js) — production only -->
     <script>
     window.dataLayer = window.dataLayer || [];
     function gtag(){dataLayer.push(arguments);}
-    if (location.hostname.endsWith('tycoon.com')) {
+    if (!networkOpening && !siteOpening && location.hostname.endsWith('tycoon.com')) {
       var s = document.createElement('script');
       s.async = true;
       s.src = 'https://www.googletagmanager.com/gtag/js?id=G-7HZ49YK3E6';
@@ -75,472 +91,274 @@
     }
     </script>
 
-    <!-- External resources -->
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-    <script src="https://cdn.tailwindcss.com"></script>
-    <script>window.FontAwesomeConfig = { autoReplaceSvg: 'nest' };</script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/js/all.min.js" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
-    <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700;900&family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-    
+    <link rel="stylesheet" href="assets/css/landing.css">
     <style>
-        ::-webkit-scrollbar { display: none; }
-        
-        html, body {
-            margin: 0;
-            padding: 0;
-            width: 100%;
-            height: 100%;
-            overflow: hidden;
-        }
-        
-        /* Game mode: fullscreen canvas when splash is removed */
-        body.game-mode {
-            background: #1a1a2e;
-        }
-        
-        /* Bevy canvas (created by WASM) - fill viewport in game mode */
+        html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; }
+        body { background: #09111b; color: white; }
         body.game-mode > canvas {
             display: block;
             width: 100% !important;
             height: 100% !important;
             touch-action: none;
         }
-        
-        /* Splash page overlays the game canvas */
-        #splash-page {
-            position: fixed;
-            top: 0;
-            left: 0;
-            width: 100%;
-            height: 100%;
-            z-index: 100;
-            overflow-y: auto;
-            background: linear-gradient(135deg, #0f172a 0%, #1e293b 25%, #334155 50%, #1e293b 75%, #0f172a 100%);
+        body.game-mode.low-quality > canvas {
+            width: calc(100% / var(--game-dpr)) !important;
+            height: calc(100% / var(--game-dpr)) !important;
+            transform-origin: top left;
+            transform: scale(var(--game-dpr));
         }
-        
-        .electric-glow {
-            box-shadow: 0 0 20px #00d4ff, 0 0 40px #00d4ff, 0 0 60px #00d4ff;
-        }
-        
-        .floating {
-            animation: float 6s ease-in-out infinite;
-        }
-        
-        @keyframes float {
-            0%, 100% { transform: translateY(0px); }
-            50% { transform: translateY(-20px); }
-        }
-        
-        .gradient-bg {
-            background: linear-gradient(135deg, #0f172a 0%, #1e293b 25%, #334155 50%, #1e293b 75%, #0f172a 100%);
-        }
-
-        /* Portrait mode warning - shown on phones/tablets held vertically */
-        #rotate-prompt {
-            display: none;
-            position: fixed;
-            top: 0;
-            left: 0;
-            width: 100%;
-            height: 100%;
-            z-index: 9999;
-            background: #0f172a;
-            justify-content: center;
-            align-items: center;
-            flex-direction: column;
-            gap: 12px;
-            text-align: center;
-            padding: 32px;
-            box-sizing: border-box;
-        }
-
-        @media (orientation: portrait) and (max-width: 1024px) {
-            #rotate-prompt { display: flex; }
-        }
-
-        /* Landscape mobile: compact header, tighter hero */
-        @media (orientation: landscape) and (max-height: 500px) {
-            #splash-page header { padding: 0.5rem 1rem; }
-            #splash-page .nav-link { display: none; }
-            #splash-page .nav-btn-label { display: none; }
-
-            #hero {
-                height: auto;
-                min-height: calc(100vh - 52px);
-                align-items: flex-start;
-                padding-top: 0.5rem;
-            }
-
-            #hero .floating { display: none; }
-
-            #hero .hero-logo { height: 7rem; }
-            #hero .hero-logo-wrap { margin-bottom: 0.5rem; }
-            #hero .hero-subtitle { font-size: 1.05rem; margin-bottom: 0.25rem; }
-            #hero .hero-desc { font-size: 0.875rem; margin-bottom: 0.75rem; }
-            #hero .hero-cta button,
-            #hero .hero-cta a { padding: 0.625rem 1.5rem; font-size: 1rem; }
-        }
+        body.game-mode #splash-page { display: none; }
     </style>
-    
+
     <script>
-        tailwind.config = {
-            theme: {
-                extend: {
-                    fontFamily: {
-                        'orbitron': ['Orbitron', 'monospace'],
-                        'inter': ['Inter', 'sans-serif'],
-                    }
-                }
+        let started = false;
+        function showGame() {
+            document.body.classList.add('game-mode');
+            kwAudio.visibility();
+            if (started) {
+                if (document.getElementById('game-launch').hidden) document.querySelector('canvas')?.focus();
+                return;
             }
+            started = true;
+            launchGame(loadGame, siteOpening);
         }
-        
+
         function startGame() {
             gtag('event', 'click_play');
-            const splash = document.getElementById('splash-page');
-            splash.style.display = 'none';
-            document.body.classList.remove('gradient-bg', 'font-inter', 'text-white', 'overflow-x-hidden');
-            document.body.classList.add('game-mode');
-            
-            // Push history state so back button can return to splash
             history.pushState({ view: 'game' }, '', '#play');
+            showGame();
         }
         
         function showSplash() {
             const splash = document.getElementById('splash-page');
             if (splash) {
-                splash.style.display = 'block';
-                splash.scrollTop = 0;
-                document.body.classList.add('gradient-bg', 'font-inter', 'text-white', 'overflow-x-hidden');
                 document.body.classList.remove('game-mode');
+                kwAudio.visibility();
+                splash.scrollTo({ top: 0, behavior: 'instant' });
+                if (started && document.getElementById('game-launch').hidden) {
+                    document.getElementById('play-label').textContent = 'RETURN TO GAME';
+                    document.querySelector('#hero .kicker').textContent = 'Game in progress';
+                    document.querySelector('#hero .hero-desc').textContent =
+                        'Pick up where you left off. Reloading the page ends the session and keeps only saved progress.';
+                }
             }
         }
         
         // Handle browser back/forward navigation
-        window.addEventListener('popstate', function(event) {
-            if (!event.state || event.state.view !== 'game') {
-                showSplash();
-            }
+        window.addEventListener('popstate', function() {
+            if (location.hash === '#play') showGame();
+            else showSplash();
         });
         
-        // If page loads with #play hash, start game automatically
+        // Keep explicit classic bookmarks and the model download recovery path.
         window.addEventListener('DOMContentLoaded', function() {
-            if (window.location.hash === '#play') {
-                // Replace current state so back goes to splash, not previous page
-                history.replaceState({ view: 'splash' }, '', window.location.pathname);
+            const alternate = new URL(location.href);
+            alternate.searchParams.set('view', classicOpening ? '3d' : '2d');
+            alternate.hash = 'play';
+            document.querySelector(classicOpening ? '#game-launch .alternate-view' : '#model-retry a').href = alternate;
+            document.getElementById('play-mode').textContent = classicOpening ? '2D' : '3D';
+            if (hasCompanyOnDevice()) {
+                document.getElementById('play-label').textContent = 'RETURN TO GAME';
+                document.querySelector('#hero .kicker').textContent = 'Welcome back';
+                document.querySelector('#hero .hero-desc').textContent =
+                    'Continue your company where you left off. No time passes while you’re away.';
             }
         });
     </script>
 </head>
-<body class="gradient-bg font-inter text-white overflow-x-hidden">
+<body>
 
-<!-- Portrait mode rotation prompt (hidden in landscape via CSS media query) -->
-<div id="rotate-prompt">
-    <div style="font-size: 56px; animation: float 3s ease-in-out infinite;">&#x1F4F1;</div>
-    <p style="font-family: 'Orbitron', monospace; font-size: 22px; font-weight: 700; color: #DCF251; margin: 0;">Rotate Your Device</p>
-    <p style="font-size: 16px; color: #94a3b8; margin: 0;">Kilowatt Tycoon plays best in landscape mode</p>
-</div>
+<section id="game-launch" aria-label="Starting Kilowatt Tycoon" data-engine-bytes="0" data-packed="" hidden>
+    <div class="launch-photos" aria-hidden="true"></div>
+    <div class="launch-header">
+        <img class="launch-logo" src="assets/ui/logo_full.png" alt="Kilowatt Tycoon">
+        <button id="launch-audio" type="button" aria-label="Game sound" aria-pressed="false" aria-keyshortcuts="F9" hidden><span>Sound off</span></button>
+        <a class="alternate-view" href="?view=3d#play" hidden>Play in 3D</a>
+    </div>
+    <form id="launch-choice" hidden>
+        <fieldset id="launch-new" hidden>
+            <legend>Choose your operator</legend>
+            <div class="launch-cards">
+                <label>
+                    <input id="launch-ant" type="radio" name="operator" value="Ant">
+                    <img data-portrait="ant" alt="">
+                    <span>Antonia Watts<small>30% less downtime</small></span>
+                </label>
+                <label>
+                    <input id="launch-mallard" type="radio" name="operator" value="Mallard">
+                    <img data-portrait="mallard" alt="">
+                    <span>Mallard McCharge<small>20% more walk-in customers</small></span>
+                </label>
+                <label>
+                    <input id="launch-doc" type="radio" name="operator" value="Doc" checked>
+                    <img data-portrait="doc" alt="">
+                    <span>Doc Volt Raccoon<small>15% lower demand charges</small></span>
+                </label>
+            </div>
+            <label class="launch-name">Operator name
+                <input id="launch-name" type="text" autocomplete="off" spellcheck="false" value="Joule Thief" required>
+            </label>
+        </fieldset>
+        <div id="launch-resume" hidden>
+            <h2>Welcome back</h2>
+            <p>Pick up from your last saved morning on this device.</p>
+        </div>
+        <div class="launch-actions">
+            <button type="button" id="launch-options">Full menu</button>
+            <button type="submit" id="launch-go">Start company</button>
+        </div>
+    </form>
+    <p id="launch-confirm" role="status" hidden></p>
+    <div class="launch-footer">
+        <div class="launch-readout">
+            <p id="launch-status" role="status">Starting the game</p>
+            <span id="launch-percent" aria-hidden="true">0%</span>
+            <button type="button" id="launch-retry" hidden>Try again</button>
+        </div>
+        <div id="launch-meter" role="progressbar" aria-label="Game loading progress"
+             aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+            <div class="launch-fill"></div>
+        </div>
+        <div class="launch-tips">
+            <p><strong>Tip</strong> <span id="launch-tip"></span></p>
+            <div class="launch-controls">
+                <button type="button" aria-label="Previous tip" id="launch-prev"></button>
+                <span id="launch-position"></span>
+                <button type="button" aria-label="Next tip" id="launch-next"></button>
+            </div>
+        </div>
+    </div>
+</section>
 
-<!-- Splash Page -->
+<aside id="station-entry" role="status" hidden>Opening station…</aside>
+
+<aside id="model-retry" role="status" hidden>
+    <span>Some 3D models couldn’t load.</span>
+    <button id="retry-models" type="button">Retry models</button>
+    <a class="alternate-view" href="?view=2d#play">Play in 2D</a>
+</aside>
+
+<!-- A direct play link starts before the landing page can flash on screen. -->
+<script src="assets/js/audio.js"></script>
+<script src="assets/js/launch.js"></script>
+<script>
+    if (siteOpening || networkOpening) {
+        showGame();
+    } else if (location.hash === '#play') {
+        history.replaceState({ view: 'splash' }, '', location.pathname + location.search);
+        startGame();
+    }
+</script>
+
 <div id="splash-page">
-    <header class="relative z-50 px-8 py-6">
-        <nav class="flex items-center justify-between max-w-7xl mx-auto">
-            <div class="flex items-center space-x-3">
-                <img src="assets/ui/logo_mark.png" alt="Kilowatt Tycoon" class="h-10 w-10 rounded-lg">
-                <span class="font-orbitron font-bold text-2xl bg-gradient-to-r from-[#DCF251] to-orange-500 bg-clip-text text-transparent">KILOWATT TYCOON</span>
-            </div>
-            <div class="flex items-center space-x-6">
-                <a href="#features" class="nav-link text-gray-300 hover:text-yellow-400 transition-colors duration-300">Features</a>
-                <a href="#about" class="nav-link text-gray-300 hover:text-yellow-400 transition-colors duration-300">About</a>
-                <a href="https://discord.gg/taT77Aupxz" target="_blank" class="flex items-center space-x-2 bg-[#5865F2] hover:bg-[#4752C4] px-4 py-2 rounded-lg transition-all duration-300">
-                    <i class="fab fa-discord"></i>
-                    <span class="nav-btn-label">Discord</span>
-                </a>
-                <a href="https://www.youtube.com/watch?v=jnxpR4Guf4g&list=PLh3Aojhy5c9WnAnbpqjluBRDsySL6IfTt" target="_blank" class="flex items-center space-x-2 bg-[#FF0000] hover:bg-[#CC0000] px-4 py-2 rounded-lg transition-all duration-300">
-                    <i class="fab fa-youtube"></i>
-                    <span class="nav-btn-label">YouTube</span>
-                </a>
-                <a href="https://github.com/kwtycoon/kilowatt-tycoon" target="_blank" class="flex items-center space-x-2 bg-gray-800 hover:bg-gray-700 px-4 py-2 rounded-lg transition-all duration-300">
-                    <i class="fab fa-github"></i>
-                    <span class="nav-btn-label">GitHub</span>
-                </a>
-                <div class="flex items-center space-x-2 text-gray-300 font-medium ml-4 border-l border-gray-600 pl-4">
-                    <span>made with</span>
-                    <i class="fas fa-heart text-red-500"></i>
-                    <span>by</span>
-                    <a href="https://www.relioncharging.com/?utm_campaign=kwtycoon" target="_blank" class="hover:opacity-80 transition-opacity">
-                        <img src="assets/ui/relion_logo.png" alt="Relion" class="h-8 inline-block">
-                    </a>
-                </div>
-            </div>
+    <header class="tour-header">
+        <div class="brand">
+            <img src="assets/ui/logo_full.png" alt="Kilowatt Tycoon">
+            <a href="https://www.relioncharging.com/?utm_campaign=kwtycoon" target="_blank" rel="noopener">
+                <span>Made with <svg viewBox="0 0 24 24" role="img" aria-label="love"><path d="M12 21 3.5 12.5C-3 6 6-2 12 5 18-2 27 6 20.5 12.5Z"/></svg> by</span>
+                <img src="assets/ui/relion_logo.png" width="3672" height="1330" alt="Relion">
+            </a>
+        </div>
+        <nav class="socials" aria-label="Community">
+            <a href="https://discord.gg/taT77Aupxz" target="_blank" rel="noopener" aria-label="Discord">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.32 4.37A19.8 19.8 0 0 0 15.42 3l-.61 1.3a18.6 18.6 0 0 0-5.62 0L8.58 3a19.8 19.8 0 0 0-4.9 1.37C.58 9.04-.27 13.58.15 18.05a20 20 0 0 0 6.01 3.02l1.26-2.02a12.6 12.6 0 0 1-1.94-.95l.48-.37a14.35 14.35 0 0 0 12.08 0l.48.37c-.63.37-1.28.7-1.94.95l1.26 2.02a20 20 0 0 0 6.01-3.02c.52-5.18-.93-9.67-3.53-13.68ZM8.05 15.37c-1.22 0-2.23-1.16-2.23-2.58s.99-2.58 2.23-2.58c1.25 0 2.26 1.17 2.24 2.58 0 1.42-.99 2.58-2.24 2.58Zm7.9 0c-1.22 0-2.23-1.16-2.23-2.58s.99-2.58 2.23-2.58c1.25 0 2.26 1.17 2.24 2.58 0 1.42-.99 2.58-2.24 2.58Z"/></svg>
+                <span>Discord</span>
+            </a>
+            <a href="https://www.youtube.com/watch?v=jnxpR4Guf4g&amp;list=PLh3Aojhy5c9WnAnbpqjluBRDsySL6IfTt" target="_blank" rel="noopener" aria-label="YouTube">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" d="M12 3.5c-2.5 0-8 .13-9.4.67C.6 4.9 0 6 0 12s.6 7.1 2.6 7.83c1.4.54 6.9.67 9.4.67s8-.13 9.4-.67C23.4 19.1 24 18 24 12s-.6-7.1-2.6-7.83C20 3.63 14.5 3.5 12 3.5Zm-2.4 5v7l6.35-3.5Z"/></svg>
+                <span>YouTube</span>
+            </a>
+            <a href="https://github.com/kwtycoon/kilowatt-tycoon" target="_blank" rel="noopener" aria-label="GitHub">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 .4A11.85 11.85 0 0 0 8.25 23.5c.6.1.81-.26.81-.58v-2.25c-3.3.72-4-1.4-4-1.4-.54-1.38-1.32-1.75-1.32-1.75-1.07-.73.08-.72.08-.72 1.19.08 1.81 1.22 1.81 1.22 1.06 1.81 2.77 1.29 3.45.99.11-.77.42-1.29.76-1.59-2.65-.3-5.43-1.33-5.43-5.87 0-1.3.46-2.36 1.23-3.19-.12-.3-.53-1.51.12-3.15 0 0 1-.32 3.27 1.22A11.4 11.4 0 0 1 12 6.03a11.4 11.4 0 0 1 2.97.4c2.27-1.54 3.27-1.22 3.27-1.22.65 1.64.24 2.85.12 3.15.77.83 1.23 1.89 1.23 3.19 0 4.55-2.79 5.56-5.44 5.86.43.37.81 1.09.81 2.2v3.31c0 .32.21.69.82.58A11.85 11.85 0 0 0 12 .4Z"/></svg>
+                <span>GitHub</span>
+            </a>
+            <button id="share-game" aria-label="Share game">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 8 5-5 5 5M12 3v12M5 12H3v9h18v-9h-2"/></svg>
+                <span>Share</span>
+            </button>
+            <output id="share-result"></output>
         </nav>
     </header>
 
-    <main>
-        <section id="hero" class="relative h-[700px] flex items-center justify-center overflow-hidden">
-            <div class="absolute inset-0 bg-gradient-to-b from-transparent via-slate-900/20 to-slate-900/40"></div>
-            
-            <!-- Floating icons -->
-            <div class="absolute top-20 left-20 floating">
-                <div class="w-16 h-16 bg-blue-500/20 rounded-full flex items-center justify-center">
-                    <i class="fas fa-charging-station text-blue-400 text-2xl"></i>
-                </div>
-            </div>
-            
-            <div class="absolute top-32 right-32 floating" style="animation-delay: -2s;">
-                <div class="w-20 h-20 bg-green-500/20 rounded-full flex items-center justify-center">
-                    <i class="fas fa-plug text-green-400 text-3xl"></i>
-                </div>
-            </div>
-            
-            <div class="absolute bottom-32 left-32 floating" style="animation-delay: -4s;">
-                <div class="w-12 h-12 bg-yellow-500/20 rounded-full flex items-center justify-center">
-                    <i class="fas fa-tools text-yellow-400 text-xl"></i>
-                </div>
-            </div>
-            
-            <div class="absolute bottom-40 right-20 floating" style="animation-delay: -1s;">
-                <div class="w-14 h-14 bg-purple-500/20 rounded-full flex items-center justify-center">
-                    <i class="fas fa-car text-purple-400 text-2xl"></i>
-                </div>
-            </div>
-
-            <div class="relative z-10 text-center max-w-4xl mx-auto px-8">
-                <div class="hero-logo-wrap mb-8">
-                    <img src="assets/ui/logo_full.png" alt="Kilowatt Tycoon" class="hero-logo mx-auto h-56">
-                </div>
-
-                <h1 class="sr-only">KILOWATT TYCOON</h1>
-                
-                <p class="hero-subtitle text-2xl text-gray-300 mb-4 max-w-3xl mx-auto leading-relaxed">
-                    Run an EV charging network where nothing ever goes according to plan.
-                </p>
-                
-                <p class="hero-desc text-xl text-gray-400 mb-8 max-w-3xl mx-auto leading-relaxed">
-                    Chargers fail. The grid pushes back.<br>
-                    Your job? Keep uptime high, costs low, and the lights on.
-                </p>
-                
-                <div class="hero-cta flex items-center justify-center space-x-6">
-                    <button onclick="startGame()" class="group relative bg-gradient-to-r from-yellow-500 to-orange-600 hover:from-[#DCF251] hover:to-orange-500 px-12 py-5 rounded-xl font-bold text-xl text-white transition-all duration-300 transform hover:scale-105 electric-glow">
-                        <div class="flex items-center space-x-3">
-                            <i class="fas fa-play text-2xl"></i>
-                            <span>PLAY NOW</span>
-                        </div>
-                        <div class="absolute inset-0 bg-white/20 rounded-xl opacity-0 group-hover:opacity-100 transition-opacity duration-300"></div>
-                    </button>
-                    
-                    <a href="https://github.com/kwtycoon/kilowatt-tycoon" target="_blank" class="group flex items-center space-x-3 bg-gray-800/50 hover:bg-gray-700/50 border border-gray-600 hover:border-gray-500 px-8 py-5 rounded-xl font-semibold text-lg transition-all duration-300 transform hover:scale-105">
-                        <i class="fab fa-github text-2xl"></i>
-                        <span>Contribute on GitHub</span>
-                    </a>
-                </div>
+    <main aria-label="Game tour">
+        <section class="stop" id="hero" aria-labelledby="station-title">
+            <div class="scene"></div>
+            <div class="pitch">
+                <p class="kicker">EV charging network simulator</p>
+                <h1 id="station-title">Electricity is your <em>business now.</em></h1>
+                <p class="hero-desc">Start with one charger. Set prices, fix breakdowns, and grow your own EV charging network.</p>
+                <button id="start-street" class="start" onclick="startGame()">
+                    <span id="play-label">PLAY NOW</span> <span id="play-mode">3D</span>
+                </button>
             </div>
         </section>
-
-        <section class="py-20 px-8 bg-slate-800/30">
-            <div class="max-w-4xl mx-auto text-center">
-                <h2 class="font-orbitron font-bold text-5xl mb-8 bg-gradient-to-r from-[#DCF251] to-orange-500 bg-clip-text text-transparent">The Game</h2>
-                <p class="text-xl text-gray-300 mb-6 leading-relaxed">
-                    Kilowatt Tycoon is a management simulation about the unsexy reality of EV charging.<br>
-                    You're not building cities or driving cars — you're running the infrastructure that makes electrification possible.
-                </p>
-                <p class="text-xl text-gray-300 mb-6 leading-relaxed">
-                    Every decision affects uptime, revenue, and reputation.<br>
-                    Ignore problems too long, and the system will remind you.
-                </p>
+        <section class="stop" id="features" aria-labelledby="marina-title">
+            <div class="scene"></div>
+            <div class="pitch">
+                <p class="kicker">Breakwater Marina</p>
+                <h2 id="marina-title">Boats plug <em>in, too.</em></h2>
+                <p class="hero-desc">Six docks, six RV bays, one power bill. Set your rates for the weekend rush and keep a technician ready for stuck plugs.</p>
+                <button id="start-marina" class="start" onclick="startGame()">Start playing</button>
             </div>
         </section>
-
-        <section id="features" class="py-20 px-8">
-            <div class="max-w-7xl mx-auto">
-                <div class="text-center mb-16">
-                    <h2 class="font-orbitron font-bold text-5xl mb-6 bg-gradient-to-r from-blue-400 to-purple-500 bg-clip-text text-transparent">Core Gameplay</h2>
-                </div>
-                
-                <div class="grid grid-cols-1 md:grid-cols-3 gap-8">
-                    <div class="bg-gradient-to-br from-slate-800/50 to-slate-900/50 border border-slate-700 rounded-2xl p-8 hover:border-blue-500/50 transition-all duration-300 group">
-                        <div class="w-16 h-16 bg-gradient-to-br from-blue-500 to-blue-600 rounded-xl flex items-center justify-center mb-6 group-hover:scale-110 transition-transform duration-300">
-                            <i class="fas fa-charging-station text-white text-2xl"></i>
-                        </div>
-                        <h3 class="font-orbitron font-bold text-2xl mb-4 text-blue-400">Charger Operations</h3>
-                        <p class="text-gray-400 leading-relaxed">Deploy and manage chargers across multiple sites. Perform remote resets and decide when a truck roll is worth the cost.</p>
-                    </div>
-                    
-                    <div class="bg-gradient-to-br from-slate-800/50 to-slate-900/50 border border-slate-700 rounded-2xl p-8 hover:border-green-500/50 transition-all duration-300 group">
-                        <div class="w-16 h-16 bg-gradient-to-br from-green-500 to-green-600 rounded-xl flex items-center justify-center mb-6 group-hover:scale-110 transition-transform duration-300">
-                            <i class="fas fa-bolt text-white text-2xl"></i>
-                        </div>
-                        <h3 class="font-orbitron font-bold text-2xl mb-4 text-green-400">Grid & Power Management</h3>
-                        <p class="text-gray-400 leading-relaxed">Balance three-phase power, manage demand charges, and avoid transformer overloads. The grid doesn't care about your roadmap.</p>
-                    </div>
-                    
-                    <div class="bg-gradient-to-br from-slate-800/50 to-slate-900/50 border border-slate-700 rounded-2xl p-8 hover:border-purple-500/50 transition-all duration-300 group">
-                        <div class="w-16 h-16 bg-gradient-to-br from-purple-500 to-purple-600 rounded-xl flex items-center justify-center mb-6 group-hover:scale-110 transition-transform duration-300">
-                            <i class="fas fa-coins text-white text-2xl"></i>
-                        </div>
-                        <h3 class="font-orbitron font-bold text-2xl mb-4 text-purple-400">Hustle & Revenue</h3>
-                        <p class="text-gray-400 leading-relaxed">Protect your copper from cable thieves. Monetize charger screens with video ads while drivers wait. Dial in the perfect lemonade recipe to squeeze every cent from ancillary sales.</p>
-                    </div>
-                </div>
+        <section class="stop" id="about" aria-labelledby="depot-title">
+            <div class="scene"></div>
+            <div class="pitch">
+                <p class="kicker">Dirtworks Depot</p>
+                <h2 id="depot-title">One truck. <em>One MW.</em></h2>
+                <p class="hero-desc">A haul truck can draw a megawatt on its own. Share power across the fleet or upgrade the transformer before the next shift.</p>
+                <button id="start-depot" class="start" onclick="startGame()">Start playing</button>
             </div>
         </section>
-
-        <section id="about" class="py-20 px-8">
-            <div class="max-w-7xl mx-auto text-center">
-                <h2 class="font-orbitron font-bold text-5xl mb-12 bg-gradient-to-r from-[#DCF251] to-orange-500 bg-clip-text text-transparent">Simulation Depth</h2>
-                
-                <!-- 3 cols × 5 rows (1 header + 4 content) on lg+; 1 column on mobile/tablet (DOM order = Power col, then Events, then Tech) -->
-                <div class="grid grid-cols-1 lg:grid-cols-3 gap-6 lg:gap-8 mb-12 text-left">
-                    <!-- Power & Charging (col 1) -->
-                    <h3 class="font-orbitron font-bold text-xl text-blue-400 border-b border-slate-600 pb-2 lg:col-start-1 lg:row-start-1">Power & Charging</h3>
-                    <div class="flex items-center space-x-4 bg-slate-800/30 p-6 rounded-xl border border-slate-700 lg:col-start-1 lg:row-start-2 h-full">
-                        <div class="w-12 h-12 bg-blue-500/20 rounded-full flex items-center justify-center flex-shrink-0">
-                            <i class="fas fa-bolt text-blue-400 text-xl"></i>
-                        </div>
-                        <span class="text-lg text-gray-300">Real-time power and thermal simulation</span>
-                    </div>
-                    <div class="flex items-center space-x-4 bg-slate-800/30 p-6 rounded-xl border border-slate-700 lg:col-start-1 lg:row-start-3 h-full">
-                        <div class="w-12 h-12 bg-green-500/20 rounded-full flex items-center justify-center flex-shrink-0">
-                            <i class="fas fa-dollar-sign text-green-400 text-xl"></i>
-                        </div>
-                        <span class="text-lg text-gray-300">Dynamic pricing and ad-screen revenue — optimize time-of-use rates and charger screen ads to maximize margins</span>
-                    </div>
-                    <div class="flex items-center space-x-4 bg-slate-800/30 p-6 rounded-xl border border-slate-700 lg:col-start-1 lg:row-start-4 h-full">
-                        <div class="w-12 h-12 bg-slate-500/20 rounded-full flex items-center justify-center flex-shrink-0">
-                            <i class="fas fa-chart-line text-slate-300 text-xl"></i>
-                        </div>
-                        <span class="text-lg text-gray-300">Demand charges, peak shaving, and transformer capacity limits</span>
-                    </div>
-                    <div class="flex items-center space-x-4 bg-slate-800/30 p-6 rounded-xl border border-slate-700 lg:col-start-1 lg:row-start-5 h-full">
-                        <div class="w-12 h-12 bg-yellow-500/20 rounded-full flex items-center justify-center flex-shrink-0">
-                            <i class="fas fa-solar-panel text-yellow-400 text-xl"></i>
-                        </div>
-                        <span class="text-lg text-gray-300">Sell excess solar generation back to the grid via net metering</span>
-                    </div>
-                    <!-- Events (col 2) -->
-                    <h3 class="font-orbitron font-bold text-xl text-red-400 border-b border-slate-600 pb-2 lg:col-start-2 lg:row-start-1">Events</h3>
-                    <div class="flex items-center space-x-4 bg-slate-800/30 p-6 rounded-xl border border-slate-700 lg:col-start-2 lg:row-start-2 h-full">
-                        <div class="w-12 h-12 bg-red-500/20 rounded-full flex items-center justify-center flex-shrink-0">
-                            <i class="fas fa-shield-alt text-red-400 text-xl"></i>
-                        </div>
-                        <span class="text-lg text-gray-300">Cable theft, vandalism, and site security events</span>
-                    </div>
-                    <div class="flex items-center space-x-4 bg-slate-800/30 p-6 rounded-xl border border-slate-700 lg:col-start-2 lg:row-start-3 h-full">
-                        <div class="w-12 h-12 bg-amber-500/20 rounded-full flex items-center justify-center flex-shrink-0">
-                            <i class="fas fa-user-secret text-amber-400 text-xl"></i>
-                        </div>
-                        <span class="text-lg text-gray-300">Hackers targeting charger networks and payment systems</span>
-                    </div>
-                    <div class="flex items-center space-x-4 bg-slate-800/30 p-6 rounded-xl border border-slate-700 lg:col-start-2 lg:row-start-4 h-full">
-                        <div class="w-12 h-12 bg-cyan-500/20 rounded-full flex items-center justify-center flex-shrink-0">
-                            <i class="fas fa-cloud-sun text-cyan-400 text-xl"></i>
-                        </div>
-                        <span class="text-lg text-gray-300">Weather and seasonal effects on driver demand</span>
-                    </div>
-                    <div class="flex items-center space-x-4 bg-slate-800/30 p-6 rounded-xl border border-slate-700 lg:col-start-2 lg:row-start-5 h-full">
-                        <div class="w-12 h-12 bg-orange-500/20 rounded-full flex items-center justify-center flex-shrink-0">
-                            <i class="fas fa-fire text-orange-400 text-xl"></i>
-                        </div>
-                        <span class="text-lg text-gray-300">Transformer fires from overloading — push the grid too hard and watch the smoke</span>
-                    </div>
-                    <!-- Tech & Proto (col 3) -->
-                    <h3 class="font-orbitron font-bold text-xl text-orange-400 border-b border-slate-600 pb-2 lg:col-start-3 lg:row-start-1">Tech & Proto</h3>
-                    <div class="flex items-center space-x-4 bg-slate-800/30 p-6 rounded-xl border border-slate-700 lg:col-start-3 lg:row-start-2 h-full">
-                        <div class="w-12 h-12 bg-green-500/20 rounded-full flex items-center justify-center flex-shrink-0">
-                            <i class="fas fa-map-marker-alt text-green-400 text-xl"></i>
-                        </div>
-                        <span class="text-lg text-gray-300">4 unique site types, each with different constraints</span>
-                    </div>
-                    <div class="flex items-center space-x-4 bg-slate-800/30 p-6 rounded-xl border border-slate-700 lg:col-start-3 lg:row-start-3 h-full">
-                        <div class="w-12 h-12 bg-orange-500/20 rounded-full flex items-center justify-center flex-shrink-0">
-                            <i class="fas fa-file-export text-orange-400 text-xl"></i>
-                        </div>
-                        <span class="text-lg text-gray-300">OCPP 1.6J, OpenADR 3.0, and OCPI 2.3 exports — real wire formats, real message flows. Take a peek under the hood.</span>
-                    </div>
-                    <div class="flex items-center space-x-4 bg-slate-800/30 p-6 rounded-xl border border-slate-700 lg:col-start-3 lg:row-start-4 h-full">
-                        <div class="w-12 h-12 bg-teal-500/20 rounded-full flex items-center justify-center flex-shrink-0">
-                            <i class="fas fa-book text-teal-400 text-xl"></i>
-                        </div>
-                        <span class="text-lg text-gray-300">Built-in double-entry accounting — every dollar is tracked from grid to ledger</span>
-                    </div>
-                    <div class="flex items-center space-x-4 bg-slate-800/30 p-6 rounded-xl border border-slate-700 lg:col-start-3 lg:row-start-5 h-full">
-                        <div class="w-12 h-12 bg-indigo-500/20 rounded-full flex items-center justify-center flex-shrink-0">
-                            <i class="fas fa-broadcast-tower text-indigo-400 text-xl"></i>
-                        </div>
-                        <span class="text-lg text-gray-300">RF environment simulation — noise floor, SNR, and communication reliability shaped by site conditions</span>
-                    </div>
-                </div>
-                
-                <p class="text-2xl text-gray-300 font-semibold italic">
-                    This isn't a puzzle game. It's controlled chaos.
-                </p>
+        <section class="stop" id="frostpeak" aria-labelledby="frostpeak-title">
+            <div class="scene"></div>
+            <div class="pitch">
+                <p class="kicker">Frostpeak Resort</p>
+                <h2 id="frostpeak-title">Peak <em>season.</em></h2>
+                <p class="hero-desc">The lifts just closed. Can you keep six car bays and four snowmobile lanes moving at the ski lodge?</p>
+                <button id="start-frostpeak" class="start" onclick="startGame()">Start playing</button>
             </div>
         </section>
-
-        <section id="cta" class="py-20 px-8 bg-slate-800/30">
-            <div class="max-w-4xl mx-auto text-center">
-                <h2 class="font-orbitron font-bold text-5xl mb-8 bg-gradient-to-r from-[#DCF251] to-orange-500 bg-clip-text text-transparent">Ready to Keep the Lights On?</h2>
-                <p class="text-xl text-gray-300 mb-12 max-w-2xl mx-auto leading-relaxed">
-                    Things will break.<br>
-                    Margins will be thin.<br>
-                    The grid won't wait.<br><br>
-                    Can you keep the network alive — and profitable?
-                </p>
-                
-                <div class="flex flex-col sm:flex-row items-center justify-center space-y-4 sm:space-y-0 sm:space-x-8">
-                    <button onclick="startGame()" class="group relative bg-gradient-to-r from-yellow-500 to-orange-600 hover:from-[#DCF251] hover:to-orange-500 px-16 py-6 rounded-2xl font-bold text-2xl text-white transition-all duration-300 transform hover:scale-105 electric-glow">
-                        <div class="flex items-center space-x-4">
-                            <i class="fas fa-play text-3xl"></i>
-                            <span>START PLAYING</span>
-                        </div>
-                    </button>
-                    
-                    <a href="https://github.com/kwtycoon/kilowatt-tycoon" target="_blank" class="group flex items-center space-x-4 bg-gray-800/50 hover:bg-gray-700/50 border border-gray-600 hover:border-gray-500 px-12 py-6 rounded-2xl font-semibold text-xl transition-all duration-300 transform hover:scale-105">
-                        <i class="fab fa-github text-3xl"></i>
-                        <span>Contribute on GitHub</span>
-                    </a>
-                </div>
+        <section class="stop" id="operators" aria-labelledby="operators-title">
+            <div class="pitch">
+                <p class="kicker">Meet the crew</p>
+                <h2 id="operators-title">Pick your <em>operator.</em></h2>
+                <p class="hero-desc">Cut downtime, attract more drivers or save on power. Your choice applies across the network.</p>
+                <button id="start-operators" class="start" onclick="startGame()">Start playing</button>
             </div>
+            <ul class="crew" aria-label="Operator advantages">
+                <li class="ant"><strong>Antonia<br> Watts</strong><span>30% less downtime</span></li>
+                <li class="mallard"><strong>Mallard<br> McCharge</strong><span>20% more walk-ins</span></li>
+                <li class="doc"><strong>Doc Volt<br> Raccoon</strong><span>15% lower demand charges</span></li>
+            </ul>
         </section>
     </main>
 
-    <footer class="bg-slate-900/50 border-t border-slate-800 py-12 px-8">
-        <div class="max-w-7xl mx-auto">
-            <div class="text-center mb-8">
-                <p class="text-gray-400 text-lg mb-2">Built with AI</p>
-                <p class="text-gray-500">The robots started it — join us to help finish it.</p>
+    <footer class="tour-footer">
+        <button id="next-stop" aria-label="Explore sites">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v17m-7-7 7 7 7-7"/></svg>
+            <span>Explore sites</span>
+        </button>
+        <nav class="stops" aria-label="Jump to a tour stop">
+            <div class="location">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.6"/></svg>
+                <span aria-live="polite">First Street</span>
             </div>
-            
-            <div class="flex flex-col md:flex-row items-center justify-between">
-                <div class="flex items-center space-x-3 mb-6 md:mb-0">
-                    <img src="assets/ui/logo_mark.png" alt="Kilowatt Tycoon" class="h-10 w-10 rounded-lg">
-                    <span class="font-orbitron font-bold text-xl bg-gradient-to-r from-[#DCF251] to-orange-500 bg-clip-text text-transparent">KILOWATT TYCOON</span>
-                </div>
-                
-                <div class="flex items-center justify-center space-x-2 text-gray-300 font-medium">
-                    <span>made with</span>
-                    <i class="fas fa-heart text-red-500"></i>
-                    <span>by</span>
-                    <a href="https://www.relioncharging.com/?utm_campaign=kwtycoon" target="_blank" class="hover:opacity-80 transition-opacity">
-                        <img src="assets/ui/relion_logo.png" alt="Relion" class="h-8 inline-block">
-                    </a>
-                </div>
-                
-                <div class="flex items-center space-x-8">
-                    <a href="https://discord.gg/taT77Aupxz" target="_blank" class="text-gray-400 hover:text-yellow-400 transition-colors duration-300">
-                        <i class="fab fa-discord text-2xl"></i>
-                    </a>
-                    <a href="https://www.youtube.com/watch?v=jnxpR4Guf4g&list=PLh3Aojhy5c9WnAnbpqjluBRDsySL6IfTt" target="_blank" class="text-gray-400 hover:text-yellow-400 transition-colors duration-300">
-                        <i class="fab fa-youtube text-2xl"></i>
-                    </a>
-                    <a href="https://github.com/kwtycoon/kilowatt-tycoon" target="_blank" class="text-gray-400 hover:text-yellow-400 transition-colors duration-300">
-                        <i class="fab fa-github text-2xl"></i>
-                    </a>
-                </div>
-            </div>
-        </div>
+            <button id="tour-street" aria-label="First Street" aria-controls="hero" aria-current="true"></button>
+            <button id="tour-marina" aria-label="Breakwater Marina" aria-controls="features"></button>
+            <button id="tour-depot" aria-label="Dirtworks Depot" aria-controls="about"></button>
+            <button id="tour-frostpeak" aria-label="Frostpeak Resort" aria-controls="frostpeak"></button>
+            <button id="tour-operators" aria-label="Operators" aria-controls="operators">
+                <span class="ant"></span><span class="mallard"></span><span class="doc"></span>
+            </button>
+        </nav>
     </footer>
 </div>
+<div id="rotate-prompt">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="8" width="20" height="12" rx="2"/><path d="M18 12v4M6 5V3m0 0h8m-8 0L4 5"/></svg>
+    <span>Rotate to play</span>
+</div>
+<script src="assets/js/landing.js"></script>
 
 <!-- Bridge watcher: poll __kwtycoon_bridge for state changes and fire GA events -->
 <script>

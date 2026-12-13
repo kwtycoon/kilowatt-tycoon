@@ -11,10 +11,13 @@
 //! - [`pointer`]: Unified mouse/touch pointer abstraction
 //! - [`ui_builders`]: Common UI widget construction utilities
 
+pub mod amenity;
 pub mod camera_controller;
 pub mod canopy_layout;
 pub mod debug_overlay;
+pub use kwt_company::helpers::{footpaths, parking};
 pub mod pointer;
+pub mod projection;
 pub mod ui_builders;
 
 use bevy::prelude::*;
@@ -24,6 +27,7 @@ pub use camera_controller::*;
 pub use canopy_layout::*;
 pub use debug_overlay::*;
 pub use pointer::{GamePointer, PointerPlugin};
+pub use projection::{ChargerHitTarget, SiteProjection, WorldProjection, WorldView};
 pub use ui_builders::*;
 
 /// Plugin that adds all helper systems

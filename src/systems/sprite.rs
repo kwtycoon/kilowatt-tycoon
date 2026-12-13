@@ -229,14 +229,19 @@ pub struct FloatingWrenchText;
 
 // ============ Charger Sprite Systems ============
 
-/// Get charger image handle based on type, power rating, and state
-pub fn get_charger_image(
-    assets: &ImageAssets,
-    charger_type: ChargerType,
-    rated_power_kw: f32,
-    state: ChargerState,
-) -> Handle<Image> {
-    match charger_type {
+/// Shared by placement, the live sprite and its radial menu.
+pub fn get_charger_image(assets: &ImageAssets, charger: &Charger) -> Handle<Image> {
+    let rated_power_kw = charger.rated_power_kw;
+    let state = charger.state();
+    if charger.lead_set().a == crate::components::ConnectorStandard::Mcs {
+        return match state {
+            ChargerState::Available => assets.charger_mcs_available.clone(),
+            ChargerState::Charging => assets.charger_mcs_charging.clone(),
+            ChargerState::Warning => assets.charger_mcs_warning.clone(),
+            ChargerState::Offline | ChargerState::Disabled => assets.charger_mcs_offline.clone(),
+        };
+    }
+    match charger.charger_type {
         ChargerType::DcFast => {
             // Select DCFC variant based on power rating
             if rated_power_kw <= 75.0 {
@@ -302,13 +307,7 @@ pub fn update_charger_sprites(
 ) {
     for (charger_sprite, mut sprite_component) in &mut charger_sprites {
         if let Ok((_, charger)) = chargers.get(charger_sprite.charger_entity) {
-            let new_image = get_charger_image(
-                &image_assets,
-                charger.charger_type,
-                charger.rated_power_kw,
-                charger.state(),
-            );
-            sprite_component.image = new_image;
+            sprite_component.image = get_charger_image(&image_assets, charger);
         }
     }
 }
@@ -329,6 +328,13 @@ pub fn vehicle_dimensions(vehicle_type: VehicleType) -> Vec2 {
         VehicleType::Firetruck => Vec2::new(55.0, 120.0),
         VehicleType::Scooter => Vec2::new(22.0, 45.0),
         VehicleType::Motorcycle => Vec2::new(26.0, 65.0),
+        VehicleType::Snowmobile => Vec2::new(22., 48.),
+        VehicleType::Speedboat => Vec2::new(40.0, 108.0),
+        VehicleType::CamperVan => Vec2::new(40.0, 100.0),
+        VehicleType::HaulTruck => Vec2::new(60., 158.),
+        VehicleType::WheelLoader => Vec2::new(55., 135.),
+        VehicleType::Excavator => Vec2::new(55., 144.),
+        VehicleType::Bulldozer => Vec2::new(60., 126.),
     }
 }
 
@@ -346,7 +352,48 @@ fn get_vehicle_image(assets: &ImageAssets, vehicle_type: VehicleType) -> Handle<
         VehicleType::Firetruck => assets.vehicle_firetruck.clone(),
         VehicleType::Scooter => assets.vehicle_scooter.clone(),
         VehicleType::Motorcycle => assets.vehicle_motorcycle.clone(),
+        VehicleType::Snowmobile => assets.vehicle_snowmobile.clone(),
+        VehicleType::Speedboat => assets.vehicle_speedboat.clone(),
+        VehicleType::CamperVan => assets.vehicle_camper_van.clone(),
+        VehicleType::HaulTruck => assets.vehicle_haul_truck.clone(),
+        VehicleType::WheelLoader => assets.vehicle_wheel_loader.clone(),
+        VehicleType::Excavator => assets.vehicle_excavator.clone(),
+        VehicleType::Bulldozer => assets.vehicle_bulldozer.clone(),
     }
+}
+
+/// Both customers and drive-by vehicles use the same drawing and pivot.
+/// Marina vehicles are six metres long. Their position is the leading
+/// cell, so the artwork extends aft into the second occupied cell as it
+/// turns, while the parent and interaction markers stay on the route.
+pub(super) fn vehicle_body(
+    assets: &ImageAssets,
+    images: &Assets<Image>,
+    kind: VehicleType,
+) -> (Sprite, Transform) {
+    let handle = get_vehicle_image(assets, kind);
+    let aft = match kind {
+        VehicleType::CamperVan => 1.15,
+        VehicleType::HaulTruck => 2.9,
+        VehicleType::WheelLoader => 2.22,
+        VehicleType::Excavator => 2.5,
+        VehicleType::Bulldozer => 1.93,
+        VehicleType::Speedboat => 1.40,
+        _ => 0.0,
+    };
+    let offset = -aft * crate::resources::TILE_SIZE / 4.;
+    let mut pose = Transform::from_xyz(0., offset, 2.);
+    let mut sprite = Sprite::from_image(handle);
+    if aft > 0. {
+        sprite.custom_size = Some(vehicle_dimensions(kind));
+    } else {
+        let size = sprite_metadata::vehicle_world_size(kind);
+        let scale = images
+            .get(&sprite.image)
+            .map_or(0.2, |image| size.scale_for_image(image));
+        pose.scale = Vec3::splat(scale);
+    }
+    (sprite, pose)
 }
 
 /// Get mood icon image handle
@@ -394,19 +441,6 @@ pub fn spawn_vehicle_sprites(
             .iter()
             .any(|vs| vs.driver_entity == driver_entity);
 
-        // Get vehicle image handle
-        let vehicle_image = get_vehicle_image(&image_assets, driver.vehicle_type);
-
-        // Calculate scale using intended world size and actual PNG dimensions
-        let intended_size =
-            crate::resources::sprite_metadata::vehicle_world_size(driver.vehicle_type);
-        let vehicle_scale = if let Some(image) = images.get(&vehicle_image) {
-            intended_size.scale_for_image(image)
-        } else {
-            // Fallback if image not loaded yet
-            0.2 // Reasonable default for most vehicles
-        };
-
         // Spawn all sprites as children of the driver entity (which is already a child of site root)
         // All child sprites use LOCAL coordinates (offsets from driver), NOT world coordinates.
         // The driver entity's position is updated by update_vehicle_positions; children inherit automatically.
@@ -414,15 +448,8 @@ pub fn spawn_vehicle_sprites(
             // Only spawn vehicle sprite if one doesn't already exist
             // (ambient vehicles converted to drivers already have their vehicle sprite)
             if !has_existing_sprite {
-                info!(
-                    "Spawning vehicle sprite for {}: type={:?}, scale={:.3}, local=(0, 0, 2)",
-                    driver.id, driver.vehicle_type, vehicle_scale
-                );
-
-                // Vehicle body sprite - Z = 2.0 to render above parking lines/decals (Z ~1.3)
                 parent.spawn((
-                    Sprite::from_image(vehicle_image),
-                    Transform::from_xyz(0.0, 0.0, 2.0).with_scale(Vec3::splat(vehicle_scale)),
+                    vehicle_body(&image_assets, &images, driver.vehicle_type),
                     VehicleSprite { driver_entity },
                     *belongs_to_site,
                 ));
@@ -709,7 +736,7 @@ pub fn spawn_floating_money(
             parent.spawn((
                 Text2d::new(format!("+${amount:.2}")),
                 TextFont {
-                    font_size: 24.0,
+                    font_size: FontSize::Px(24.0),
                     ..default()
                 },
                 TextColor(Color::srgb(1.0, 0.85, 0.2)),
@@ -1658,149 +1685,189 @@ pub fn sync_anti_theft_shield_indicators(
     }
 }
 
-// ============ In-World Ad Screen ============
+// ============ In-World Charger Screen ============
 
-/// Marker component for the physical screen panel next to a DCFC100 charger.
-/// Always present on DCFC100 chargers (built-in hardware). Spawned at charger
-/// creation time in `sync_chargers_with_grid` as a child of the `Charger` entity.
+/// One persistent screen per 100 kW pedestal. The 3D cabinet reads the same
+/// video frame, but has its own higher-resolution session and service pages.
 #[derive(Component)]
 pub struct AdScreenPanel {
     pub charger_entity: Entity,
+    playing_since: Option<f64>,
 }
 
-/// Marker component for the ad content displayed on the screen panel while
-/// charging with video ads enabled. Child of the `Charger` entity.
-#[derive(Component)]
-pub struct AdScreenOverlay;
+impl AdScreenPanel {
+    pub(crate) fn content(charger_entity: Entity) -> impl Bundle {
+        // The 64 × 128 pedestal artwork includes the stand. Its 44 × 68
+        // glass is centred at (32, 42). Inherit the pedestal's scale.
+        (
+            Self {
+                charger_entity,
+                playing_since: None,
+            },
+            Sprite {
+                custom_size: Some(Vec2::splat(42.)),
+                ..default()
+            },
+            Transform::from_xyz(0., 22., 0.05),
+            Visibility::Hidden,
+        )
+    }
 
-/// Sprite-based GIF animator for world-space sprites (as opposed to `GifAnimator`
-/// which targets `ImageNode` UI elements).
-#[derive(Component)]
-pub struct WorldGifAnimator {
-    pub frames: Vec<Handle<Image>>,
-    pub current_frame: usize,
-    pub timer: Timer,
+    pub fn playing(&self) -> bool {
+        self.playing_since.is_some()
+    }
+
+    fn image<'a>(
+        &mut self,
+        charger: &Charger,
+        assets: &'a ImageAssets,
+        frames: &'a [Handle<Image>],
+        now: f64,
+    ) -> Option<&'a Handle<Image>> {
+        const FRAME_SECONDS: f64 = 0.08;
+        let state = charger.state();
+        if charger.video_ad_enabled && state == ChargerState::Charging && !frames.is_empty() {
+            let elapsed = now - *self.playing_since.get_or_insert(now);
+            return Some(&frames[(elapsed / FRAME_SECONDS) as usize % frames.len()]);
+        }
+        self.playing_since = None;
+        if charger.isolated {
+            return None;
+        }
+        Some(match state {
+            ChargerState::Available => &assets.icon_plug,
+            ChargerState::Charging => &assets.icon_power,
+            ChargerState::Warning | ChargerState::Offline => &assets.icon_warning,
+            ChargerState::Disabled => &assets.icon_technician,
+        })
+    }
 }
 
-/// Frame duration for world-space ad GIF playback (seconds per frame).
-const WORLD_AD_GIF_FRAME_DURATION: f32 = 0.08;
-
-/// Spawn or despawn ad content on the screen panel of DCFC100 chargers.
-///
-/// The screen panel itself is always present (spawned in `sync_chargers_with_grid`).
-/// This system only controls the ad content that plays on the screen while charging.
-///
-/// When a charger is actively charging and has video ads enabled, ad content is
-/// spawned as a child of the charger overlaying the screen panel. When charging
-/// stops, the ad content is removed (leaving the dark screen panel visible).
-pub fn sync_ad_screen_overlays(
-    mut commands: Commands,
-    chargers: Query<(Entity, &Charger), Changed<Charger>>,
-    existing_overlays: Query<(Entity, &ChildOf), With<AdScreenOverlay>>,
-    screen_panels: Query<(&AdScreenPanel, &Transform), Without<AdScreenOverlay>>,
-    image_assets: Res<ImageAssets>,
-    images: Res<Assets<Image>>,
-    gif_frames: Res<crate::ui::radial_menu::GifAnimationFrames>,
+pub fn sync_charger_screens(
+    chargers: Query<&Charger>,
+    mut panels: Query<(&mut AdScreenPanel, &mut Sprite, &mut Visibility)>,
+    assets: Res<ImageAssets>,
+    gif: Res<crate::ui::radial_menu::GifAnimationFrames>,
+    server: Res<AssetServer>,
+    time: Res<Time>,
 ) {
-    for (charger_entity, charger) in &chargers {
-        let wants_overlay = charger.video_ad_enabled && charger.state() == ChargerState::Charging;
-
-        // Check if an overlay already exists as a child of this charger
-        let existing = existing_overlays
-            .iter()
-            .find(|(_, child_of)| child_of.parent() == charger_entity);
-
-        match (wants_overlay, existing) {
-            (true, None) => {
-                // Find the screen panel to get its position and dimensions
-                let Some((_panel, panel_transform)) = screen_panels
-                    .iter()
-                    .find(|(p, _)| p.charger_entity == charger_entity)
-                else {
-                    // No screen panel on this charger (not a DCFC100 with ads)
-                    continue;
-                };
-
-                // Get the screen panel image to determine its world-space size
-                let screen_image = &image_assets.charger_dcfc100_screen;
-                let (screen_w, screen_h) = if let Some(img) = images.get(screen_image) {
-                    let scale = panel_transform.scale.x;
-                    (img.width() as f32 * scale, img.height() as f32 * scale)
-                } else {
-                    // Fallback: use charger dimensions
-                    let charger_size = crate::resources::sprite_metadata::charger_world_size(
-                        charger.charger_type,
-                        charger.rated_power_kw,
-                    );
-                    (charger_size.width, charger_size.width * 2.0)
-                };
-
-                // Apply some inset so the ad content sits inside the screen bezel
-                let inset_x = screen_w * 0.15;
-                let inset_y = screen_h * 0.08;
-                let content_w = screen_w - inset_x * 2.0;
-                let content_h = screen_h - inset_y * 2.0;
-
-                // Determine ad image
-                let ad_image = if !gif_frames.dancing_banana.is_empty() {
-                    gif_frames.dancing_banana[0].clone()
-                } else {
-                    image_assets.ad_dancing_banana.clone()
-                };
-
-                // Spawn ad content at the same position as the screen panel,
-                // slightly in front (higher Z)
-                let panel_pos = panel_transform.translation;
-                commands.entity(charger_entity).with_children(|parent| {
-                    let mut overlay_cmd = parent.spawn((
-                        Sprite {
-                            image: ad_image,
-                            custom_size: Some(Vec2::new(content_w, content_h)),
-                            ..default()
-                        },
-                        Transform::from_xyz(panel_pos.x, panel_pos.y, panel_pos.z + 0.05),
-                        AdScreenOverlay,
-                    ));
-
-                    // Attach animated GIF if frames are loaded
-                    if gif_frames.dancing_banana.len() > 1 {
-                        overlay_cmd.insert(WorldGifAnimator {
-                            frames: gif_frames.dancing_banana.clone(),
-                            current_frame: 0,
-                            timer: Timer::from_seconds(
-                                WORLD_AD_GIF_FRAME_DURATION,
-                                TimerMode::Repeating,
-                            ),
-                        });
-                    }
-                });
+    // Decoded frames are GPU-only assets. Their strong handles stay valid
+    // after the render world takes the pixels out of Assets<Image>.
+    let frames = if gif.dancing_banana.is_empty() && server.is_loaded(&assets.ad_dancing_banana) {
+        std::slice::from_ref(&assets.ad_dancing_banana)
+    } else {
+        &gif.dancing_banana[..]
+    };
+    for (mut panel, mut sprite, mut visible) in &mut panels {
+        let Ok(charger) = chargers.get(panel.charger_entity) else {
+            continue;
+        };
+        if let Some(image) = panel.image(charger, &assets, frames, time.elapsed_secs_f64()) {
+            if sprite.image != *image {
+                sprite.image = image.clone();
             }
-            (false, Some((overlay_entity, _))) => {
-                // Charging stopped or ads disabled: remove ad content (screen panel stays)
-                commands.entity(overlay_entity).try_despawn();
-            }
-            _ => {
-                // Already showing ad or doesn't need one
-            }
+            visible.set_if_neq(Visibility::Inherited);
+        } else {
+            visible.set_if_neq(Visibility::Hidden);
         }
     }
 }
 
-/// Advance world-space GIF animations by cycling through sprite frames.
-pub fn update_world_gif_animations(
-    mut query: Query<(&mut Sprite, &mut WorldGifAnimator)>,
-    time: Res<Time>,
+#[cfg(test)]
+mod screen_tests {
+    use super::*;
+
+    #[test]
+    fn charging_kiosk_always_has_a_page_even_while_video_loads() {
+        let mut images = Assets::<Image>::default();
+        let mut image = || images.add(Image::default());
+        let assets = ImageAssets {
+            icon_plug: image(),
+            icon_power: image(),
+            icon_warning: image(),
+            icon_technician: image(),
+            ..default()
+        };
+        let frames = [image(), image()];
+        let mut panel = AdScreenPanel {
+            charger_entity: Entity::PLACEHOLDER,
+            playing_since: None,
+        };
+        let mut unit = Charger {
+            video_ad_enabled: true,
+            ..default()
+        };
+        assert_eq!(
+            panel.image(&unit, &assets, &frames, 0.),
+            Some(&assets.icon_plug)
+        );
+        unit.is_charging = true;
+        assert_eq!(
+            panel.image(&unit, &assets, &[], 1.),
+            Some(&assets.icon_power)
+        );
+        assert!(!panel.playing());
+        assert_eq!(panel.image(&unit, &assets, &frames, 2.), Some(&frames[0]));
+        assert_eq!(panel.image(&unit, &assets, &frames, 2.1), Some(&frames[1]));
+        assert!(panel.playing());
+        unit.isolated = true;
+        assert!(panel.image(&unit, &assets, &frames, 2.2).is_none());
+        assert!(!panel.playing());
+        unit.isolated = false;
+        unit.is_disabled = true;
+        assert_eq!(
+            panel.image(&unit, &assets, &frames, 3.),
+            Some(&assets.icon_technician)
+        );
+        unit.is_disabled = false;
+        unit.current_fault = Some(crate::components::FaultType::CableDamage);
+        assert_eq!(
+            panel.image(&unit, &assets, &frames, 4.),
+            Some(&assets.icon_warning)
+        );
+    }
+}
+
+/// A calm word under a charger for conditions that are not faults: a lost
+/// network link or a restart in progress. One charger going offline is
+/// never a pop-up.
+#[derive(Component)]
+pub struct ChargerBadge;
+
+pub fn sync_charger_badges(
+    mut commands: Commands,
+    chargers: Query<(Entity, &Charger, Option<&Children>)>,
+    mut badges: Query<&mut Text2d, With<ChargerBadge>>,
 ) {
-    for (mut sprite, mut animator) in &mut query {
-        if animator.frames.is_empty() {
-            continue;
-        }
-
-        animator.timer.tick(time.delta());
-
-        if animator.timer.just_finished() {
-            animator.current_frame = (animator.current_frame + 1) % animator.frames.len();
-            sprite.image = animator.frames[animator.current_frame].clone();
+    for (entity, charger, children) in &chargers {
+        let word = crate::ui::fault_text::condition(charger);
+        let badge = children
+            .into_iter()
+            .flatten()
+            .copied()
+            .find(|&child| badges.contains(child));
+        match (word, badge) {
+            (Some(word), Some(badge)) => {
+                if let Ok(mut text) = badges.get_mut(badge)
+                    && text.0 != word
+                {
+                    text.0 = word;
+                }
+            }
+            (Some(word), None) => {
+                commands.entity(entity).with_child((
+                    Text2d::new(word),
+                    TextFont {
+                        font_size: FontSize::Px(11.0),
+                        ..default()
+                    },
+                    TextColor(Color::srgb(0.7, 0.85, 1.0)),
+                    Transform::from_xyz(0.0, -42.0, 18.0),
+                    ChargerBadge,
+                ));
+            }
+            (None, Some(badge)) => commands.entity(badge).try_despawn(),
+            (None, None) => {}
         }
     }
 }

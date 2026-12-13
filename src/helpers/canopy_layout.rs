@@ -15,6 +15,23 @@ pub struct CanopyRenderLayout {
     pub sprite_scale_sign: Vec2,
 }
 
+impl CanopyRenderLayout {
+    /// The sprite's origin is at its foot. Most of the square around
+    /// the roof and post is transparent and must let clicks through.
+    pub(crate) fn hit(self, point: Vec2, image: &Image) -> bool {
+        let p =
+            (point - self.sprite_bottom_center_world) * self.sprite_scale_sign / self.sprite_size;
+        let uv = vec2(p.x + 0.5, 1. - p.y);
+        if !uv.cmpge(Vec2::ZERO).all() || !uv.cmplt(Vec2::ONE).all() {
+            return false;
+        }
+        let pixel = (uv * image.size().as_vec2()).as_uvec2();
+        image
+            .get_color_at(pixel.x, pixel.y)
+            .is_ok_and(|c| c.alpha() > 0.1)
+    }
+}
+
 pub fn canopy_sprite_size() -> Vec2 {
     let size = sprite_metadata::photovoltaic_canopy_world_size();
     Vec2::new(size.width, size.height.unwrap_or(size.width))
@@ -61,6 +78,25 @@ mod tests {
             orientation,
             span_chargers: 1,
             installed_kw_peak: 6.0,
+        }
+    }
+
+    #[test]
+    fn roof_hits_follow_the_flipped_art_and_ignore_clear_pixels() {
+        let mut image = Image::default();
+        image.texture_descriptor.size.height = 2;
+        image.data = Some(vec![255, 255, 255, 255, 0, 0, 0, 0]);
+        for direction in [
+            CanopyOrientation::ChargersNorthOfBay,
+            CanopyOrientation::ChargersSouthOfBay,
+        ] {
+            let layout = canopy_layout(&placement(direction));
+            let foot = layout.sprite_bottom_center_world;
+            let up = Vec2::Y * layout.sprite_scale_sign.y * layout.sprite_size.y;
+            assert!(layout.hit(foot + up * 0.75, &image));
+            assert!(!layout.hit(foot + up * 0.25, &image));
+            assert!(!layout.hit(foot - up * 0.75, &image));
+            assert!(!layout.hit(foot + up * 0.75 - Vec2::X * layout.sprite_size.x, &image));
         }
     }
 

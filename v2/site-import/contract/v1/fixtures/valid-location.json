@@ -1,0 +1,8 @@
+{
+  "country_code": "CA", "party_id": "ABC", "id": "L1", "name": "Canal Street",
+  "parking_type": "ON_STREET",
+  "evses": [{
+    "uid": "AC-01", "status": "AVAILABLE",
+    "connectors": [{ "id": "1", "standard": "IEC_62196_T1", "power_type": "AC_1_PHASE", "max_electric_power": 11000 }]
+  }]
+}

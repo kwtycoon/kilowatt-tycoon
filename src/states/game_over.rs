@@ -1,3 +1,4 @@
+use crate::ui::input::{Button, Interaction};
 use bevy::prelude::*;
 
 use crate::states::AppState;
@@ -40,7 +41,14 @@ pub fn game_over_system(
 }
 
 /// Setup game over UI.
-pub fn setup_game_over(mut commands: Commands, game_state: Res<crate::resources::GameState>) {
+pub fn setup_game_over(
+    mut commands: Commands,
+    game_state: Res<crate::resources::GameState>,
+    custom: Option<Res<super::day_end::CustomSummaryUi>>,
+) {
+    if custom.is_some() {
+        return;
+    }
     let (title, color) = match game_state.result {
         crate::resources::GameResult::Won => ("YOU WIN!", Color::srgb(0.2, 0.8, 0.2)),
         crate::resources::GameResult::LostBankruptcy => ("BANKRUPT!", Color::srgb(0.8, 0.2, 0.2)),
@@ -71,7 +79,7 @@ pub fn setup_game_over(mut commands: Commands, game_state: Res<crate::resources:
             parent.spawn((
                 Text::new(title),
                 TextFont {
-                    font_size: 64.0,
+                    font_size: FontSize::Px(64.0),
                     ..default()
                 },
                 TextColor(color),
@@ -94,7 +102,7 @@ pub fn setup_game_over(mut commands: Commands, game_state: Res<crate::resources:
                     game_state.sessions_completed
                 )),
                 TextFont {
-                    font_size: 24.0,
+                    font_size: FontSize::Px(24.0),
                     ..default()
                 },
                 TextColor(Color::WHITE),
@@ -107,7 +115,7 @@ pub fn setup_game_over(mut commands: Commands, game_state: Res<crate::resources:
                         total_cable_theft
                     )),
                     TextFont {
-                        font_size: 22.0,
+                        font_size: FontSize::Px(22.0),
                         ..default()
                     },
                     TextColor(Color::srgb(1.0, 0.2, 0.2)),
@@ -131,7 +139,7 @@ pub fn setup_game_over(mut commands: Commands, game_state: Res<crate::resources:
                     btn.spawn((
                         Text::new("Play Again (Space)"),
                         TextFont {
-                            font_size: 20.0,
+                            font_size: FontSize::Px(20.0),
                             ..default()
                         },
                         TextColor(Color::WHITE),
@@ -155,7 +163,7 @@ pub fn setup_game_over(mut commands: Commands, game_state: Res<crate::resources:
                     btn.spawn((
                         Text::new("Main Menu (Esc)"),
                         TextFont {
-                            font_size: 20.0,
+                            font_size: FontSize::Px(20.0),
                             ..default()
                         },
                         TextColor(Color::WHITE),

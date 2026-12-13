@@ -1,0 +1,22 @@
+{
+  "contract_version": 1, "layout": "fleet-depot", "traffic": "off",
+  "location": {
+    "country_code": "CA", "party_id": "ABC", "id": "L2", "name": "Depot",
+    "evses": [{
+      "uid": "DC-01", "status": "CHARGING",
+      "connectors": [{ "id": "1", "standard": "IEC_62196_T1_COMBO", "power_type": "DC", "max_electric_power": 350000 }]
+    }]
+  },
+  "sessions": [{
+    "country_code": "CA", "party_id": "ABC", "id": "s1", "location_id": "L2",
+    "evse_uid": "dc-01", "connector_id": "1", "status": "ACTIVE", "kwh": 12.5,
+    "start_date_time": "2026-12-17T20:15:00Z",
+    "charging_periods": [{
+      "start_date_time": "2026-12-17T20:30:00Z",
+      "dimensions": [{ "type": "STATE_OF_CHARGE", "volume": 41 }]
+    }]
+  }],
+  "limits_kw": { "dc-01": 120 },
+  "measurements": { "S1": { "power_kw": 85, "measured_at": "2026-12-17T20:30:00Z", "source": "instantaneous" } },
+  "vehicles": { "S1": { "type": "bus", "capacity_kwh": 420, "target_soc": 88 } }
+}

@@ -1,1270 +1,891 @@
-// Protocol Feed Overlay
-// Tabbed overlay showing OCPP, OpenADR, and OCPI message feeds.
-// Reads window.__kwtycoon_ocpp_feed, window.__kwtycoon_ocpp_ports,
-// window.__kwtycoon_openadr_feed, and window.__kwtycoon_ocpi_feed
-// set by Bevy feed systems.
-// Toggle visibility via the "nerds" side tab or F6.
+// Live protocol monitor for the WebAssembly game. This code only observes
+// the simulation. Pausing the display never pauses a charging visit.
+import {
+  Feed, protocols, inspect, summarize, parseMessage, filterRows, portColumns, csv, fmt, money,
+  latestRows, latestCells, transactionId, relatedVisit, visitCheck,
+} from "./protocol_model.js";
+import { renderReport } from "./kwwhat_report.js";
 
-(function () {
-  "use strict";
+const icons = {
+  terminal: "m5 6 6 6-6 6 M13 18h6",
+  activity: "M2 12h5l3-9 4 18 3-9h5",
+  ocpp: "M8 3v5m8-5v5M5 8h14v3a7 7 0 0 1-14 0ZM12 18v3",
+  openadr: "M14 2 4 14h7l-1 8 10-12h-7Z",
+  ocpi: "M9 5h6a4 4 0 0 1 0 8H9a3 3 0 0 0 0 6h7M7 5a2 2 0 1 1-4 0 2 2 0 0 1 4 0 M21 19a2 2 0 1 1-4 0 2 2 0 0 1 4 0",
+  close: "M6 6l12 12M18 6 6 18",
+  expand: "M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6",
+  collapse: "M10 4v6H4m16 0h-6V4M4 14h6v6m4 0v-6h6",
+  search: "M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0Zm-2 5 6 6",
+  pause: "M9 5v14m6-14v14", play: "M7 4v16l12-8Z",
+  download: "M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4",
+  copy: "M9 9h12v12H9zM5 15H3V3h12v2",
+  left: "m14 6-6 6 6 6", right: "m10 6 6 6-6 6", down: "m6 9 6 6 6-6",
+  chart: "M5 20V10m7 10V4m7 16v-7",
+  arrow: "M4 12h16m-6-6 6 6-6 6",
+  alert: "m12 3 10 18H2ZM12 10v4m0 3v.1",
+  check: "M4 12l5 5L20 6",
+};
+function icon(key) {
+  return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round"
+    stroke-linejoin="round" stroke-width="1.9" aria-hidden="true"><path d="${icons[key]}"/></svg>`;
+}
+function btn(id, glyph, text, label = text) {
+  return `<button type="button" data-do="${id}" title="${label}" aria-label="${label}">${icon(glyph)}${text}</button>`;
+}
+function el(tag, style, text) {
+  const node = document.createElement(tag);
+  if (style) node.className = style;
+  if (text != null) node.textContent = text;
+  return node;
+}
 
-  var MAX_MESSAGES = 200;
-  var MAX_BUFFER_BYTES = 16 * 1024 * 1024; // 16 MB circular buffer
-  var visible = false;
-  var container = null;
-  var sideTab = null;
-  var activeTab = "ocpp";
+const ids = Object.keys(protocols);
+const pageSize = 80;
+const launch = document.getElementById("game-launch");
+const tab = el("button");
+tab.id = "nerd-curtain-tab";
+tab.type = "button";
+tab.title = "Nerd curtain · F2";
+tab.setAttribute("aria-controls", "protocol-feed");
+tab.setAttribute("aria-label", "Open nerd curtain");
+tab.setAttribute("aria-keyshortcuts", "F2");
+tab.setAttribute("aria-expanded", "false");
+tab.innerHTML = `${icon("terminal")}<span>Nerds</span><i></i>`;
 
-  // Circular buffers for export/analysis (shared 16 MB cap each)
-  var buffers = {
-    ocpp: { messages: [], bytes: 0 },
-    openadr: { messages: [], bytes: 0 },
-    ocpi: { messages: [], bytes: 0 },
-  };
+const panel = el("section");
+panel.id = "protocol-feed";
+panel.hidden = true;
+panel.setAttribute("aria-label", "Nerd curtain");
+panel.tabIndex = -1;
+// Only static labels and icons are interpolated here. All feed strings,
+// including IDs, error messages and the JSON, are inserted as plain text.
+panel.innerHTML = `
+  <header class="pf-head">
+    <strong>${icon("terminal")} Nerd curtain</strong>
+    <kbd>F2</kbd>
+    <button type="button" class="pf-live" data-do="live" aria-label="Pause live feed"></button>
+    ${btn("expand", "expand", "", "Expand curtain")}
+    ${btn("close", "close", "", "Close nerd curtain")}
+  </header>
+  <nav aria-label="Protocol" class="pf-tabs">${ids.map(id => `
+    <button type="button" data-protocol="${id}" aria-label="${protocols[id].title}">
+      ${icon(id)}${protocols[id].title}<small>${protocols[id].version}</small>
+    </button>`).join("")}
+  </nav>
+  <div class="pf-body">
+    <div class="pf-main">
+      <div class="pf-overview">
+        <div class="pf-stats" aria-label="Live measurements"></div>
+        <button type="button" class="pf-plot" disabled>
+          <span class="pf-drawing"></span>
+          <span class="pf-axis"></span>
+          <span class="pf-cursor" hidden><span></span></span>
+        </button>
+      </div>
+      <div class="pf-views" role="group" aria-label="Event view">
+        <button type="button" data-do="messages">Messages</button>
+        <button type="button" data-do="latest"></button>
+        <span></span>
+      </div>
+      <div class="pf-controls">
+        <label class="pf-search">${icon("search")}<input type="search" autocomplete="off" spellcheck="false"
+          aria-label="Search messages" placeholder="Search messages"></label>
+        <select class="pf-group" aria-label="Message type"></select>
+        <select class="pf-scope" aria-label="Source"></select>
+      </div>
+      <div class="pf-trace" hidden></div>
+      <div class="pf-columns"><span></span><span></span><span></span><span></span></div>
+      <div class="pf-events" role="region" aria-label="Messages"></div>
+      <footer>
+        <span class="pf-counter"></span>
+        <div class="pf-pages">
+          ${btn("newer", "left", "", "Newer messages")}
+          ${btn("older", "right", "", "Older messages")}
+        </div>
+        ${btn("analyze", "chart", "kwwhat", "Analyze OCPP reliability with kwwhat")}
+        ${btn("export", "download", "Export")}
+        <div class="pf-export" hidden>
+          <strong>Export</strong>
+          <button type="button" data-do="csv">All messages · CSV</button>
+          <button type="button" data-do="matching">Matching messages · CSV</button>
+          <button type="button" data-do="jsonl">Matching messages · JSONL</button>
+          <button type="button" data-do="ports">Port registry · CSV</button>
+          <button type="button" data-do="bundle">kwwhat inputs · ZIP</button>
+        </div>
+      </footer>
+    </div>
+    <aside class="pf-side" hidden>
+      <div class="pf-detail-head">
+        <strong></strong>
+        ${btn("report", "chart", "kwwhat", "Return to kwwhat overview")}
+        ${btn("inputs", "download", "Inputs · ZIP", "Export all kwwhat inputs")}
+        ${btn("prev", "left", "", "Previous message")}
+        ${btn("next", "right", "", "Next message")}
+        ${btn("back", "close", "", "Close details")}
+      </div>
+      <div class="pf-detail"></div>
+    </aside>
+  </div>
+  <div class="pf-notice" role="status" hidden></div>`;
+document.body.append(tab, panel);
 
-  function bufferPush(buf, entry) {
-    var len = (entry.msg || "").length + (entry.timestamp || "").length + 100;
-    buf.messages.push(entry);
-    buf.bytes += len;
-    while (buf.bytes > MAX_BUFFER_BYTES && buf.messages.length > 0) {
-      var evicted = buf.messages.shift();
-      buf.bytes -= (evicted.msg || "").length + (evicted.timestamp || "").length + 100;
-    }
+const $ = selector => panel.querySelector(selector);
+const action = name => $(`[data-do="${name}"]`);
+const stream = $(".pf-events");
+const detail = $(".pf-detail");
+const groupPick = $(".pf-group");
+const scopePick = $(".pf-scope");
+const searchBox = $(".pf-search input");
+const makeMap = initialize => Object.fromEntries(ids.map(id => [id, initialize(id)]));
+const makeFilter = id => ({ scope: "", group: "", search: "", latest: false, chart: id === "openadr" ? 0 : 1 });
+let logs = makeMap(id => new Feed(id));
+let filters = makeMap(makeFilter);
+let kind = "ocpp";
+let currentPorts = [];
+let held = null;
+let page = 0;
+let matches = [];
+let selected = null;
+let wide = false;
+let analysis = null;
+let dirty = true;
+let noticeTimer;
+
+function notice(message) {
+  const box = $(".pf-notice");
+  box.textContent = message;
+  box.hidden = false;
+  clearTimeout(noticeTimer);
+  noticeTimer = setTimeout(() => { box.hidden = true; }, 2300);
+}
+
+const rows = (id = kind) => held ? held.rows[id] : logs[id].records;
+const ports = () => held ? held.ports : currentPorts;
+const count = () => ids.reduce((sum, id) => sum + logs[id].received, 0);
+const position = () => matches.indexOf(selected);
+
+function liveButton() {
+  const pending = held ? count() - held.count : 0;
+  const label = held ? "Resume live feed" : "Pause live feed";
+  const key = held ? "Resume" + (pending > 0 ? " · " + fmt(pending) : "") : "Live";
+  const control = action("live");
+  if (control.dataset.value === key) return;
+  control.dataset.value = key;
+  control.title = label + " · The game keeps running";
+  control.setAttribute("aria-label", label);
+  control.innerHTML = held ? icon("play") : '<i></i>' + icon("pause");
+  control.append(key);
+  panel.classList.toggle("pf-held", !!held);
+}
+
+function hold() {
+  if (held) return;
+  held = { rows: makeMap(id => logs[id].records.slice()), ports: currentPorts, count: count() };
+  liveButton();
+}
+
+function resetView() {
+  page = 0;
+  stream.scrollTop = 0;
+  selected = analysis = null;
+  $(".pf-export").hidden = true;
+  render();
+}
+
+function toggle(show) {
+  panel.hidden = !show;
+  tab.setAttribute("aria-expanded", String(show));
+  tab.setAttribute("aria-label", show ? "Close nerd curtain" : "Open nerd curtain");
+  if (show) {
+    render();
+    panel.focus({ preventScroll: true });
+  } else {
+    selected = analysis = held = null;
+    page = 0;
+    stream.scrollTop = 0;
+    $(".pf-export").hidden = true;
+    document.querySelector("body.game-mode > canvas")?.focus({ preventScroll: true });
   }
+}
 
-  var detailState = null; // { tabId, runIndex } when side panel is open
-  var detailPanel = null; // right-column DOM element (created once)
-  var detailTitle = null;
-  var detailPre = null;
-  var detailPrevBtn = null;
-  var detailNextBtn = null;
-  var detailCopyBtn = null;
-  var detailPosLabel = null;
-  var highlightedRunEl = null;
-  var leftCol = null;
+function changeTab(id, filter) {
+  kind = id;
+  if (filter) filters[kind] = { ...makeFilter(kind), ...filter };
+  searchBox.value = filters[kind].search;
+  resetView();
+}
 
-  var analysisRunning = false;
-  var analyzeBtn = null;
-  var resultsPanel = null;
-
-  // Per-tab state
-  var tabs = {
-    ocpp: { body: null, badge: null, msgCount: 0, runs: [] },
-    openadr: { body: null, badge: null, msgCount: 0, runs: [] },
-    ocpi: { body: null, badge: null, msgCount: 0, runs: [] },
-  };
-
-  // OCPP action colors
-  var OCPP_COLORS = {
-    Heartbeat: "#6b7280",
-    BootNotification: "#a78bfa",
-    StatusNotification: "#60a5fa",
-    StartTransaction: "#4ade80",
-    StopTransaction: "#fb923c",
-    MeterValues: "#22d3ee",
-    SetChargingProfile: "#f472b6",
-  };
-
-  // OpenADR action colors (by action label)
-  var OPENADR_COLORS = {
-    "Program Register": "#c084fc",
-    "Solar VEN Register": "#a78bfa",
-    "BESS VEN Register": "#a78bfa",
-    "Resource Register": "#818cf8",
-    "Solar Telemetry": "#fbbf24",
-    "BESS Telemetry": "#22d3ee",
-    "Grid Telemetry": "#60a5fa",
-    "Price Signal": "#fb923c",
-    "Demand Limit": "#f87171",
-    "BESS DR Response": "#4ade80",
-    "Dispatch Setpoint": "#34d399",
-    "Solar Export Price": "#fbbf24",
-    "Solar Export": "#facc15",
-    "Customer Price Signal": "#a3e635",
-    "GHG Signal": "#86efac",
-    "Grid Alert": "#ef4444",
-    "Grid Event Start": "#f97316",
-    "Transformer Fire": "#ef4444",
-    "Transformer Fire Capacity Loss": "#dc2626",
-    "Transformer Capacity Restored": "#4ade80",
-  };
-
-  // OCPI action colors
-  var OCPI_COLORS = {
-    "Location PUT": "#a78bfa",
-    "Session PUT": "#4ade80",
-    "Session PATCH": "#22d3ee",
-    "CDR POST": "#fb923c",
-    "EVSE Status": "#60a5fa",
-    "Tariff PUT": "#e879f9",
-  };
-
-  // ─── OCPP detail extraction (unchanged from original) ───
-
-  function extractOcppDetail(action, msg) {
-    try {
-      var arr = JSON.parse(msg);
-      var payload = arr[3] || arr[2] || {};
-      if (typeof payload === "string") payload = JSON.parse(payload);
-
-      switch (action) {
-        case "StatusNotification":
-          return payload.status || "";
-        case "StartTransaction":
-          return "idTag=" + (payload.id_tag || payload.idTag || "?");
-        case "StopTransaction":
-          return (
-            "txn=" + (payload.transaction_id || payload.transactionId || "?")
-          );
-        case "MeterValues":
-          var sv =
-            payload.meter_value &&
-            payload.meter_value[0] &&
-            payload.meter_value[0].sampled_value;
-          if (!sv) {
-            sv =
-              payload.meterValue &&
-              payload.meterValue[0] &&
-              payload.meterValue[0].sampledValue;
-          }
-          if (sv && sv[0])
-            return (
-              (sv[0].measurand || "energy") + "=" + (sv[0].value || "?")
-            );
-          return "";
-        case "BootNotification":
-          return payload.charge_point_model || payload.chargePointModel || "";
-        case "SetChargingProfile": {
-          var cp = payload.cs_charging_profiles || payload.csChargingProfiles || {};
-          var sched = cp.charging_schedule || cp.chargingSchedule || {};
-          var periods = sched.charging_schedule_period || sched.chargingSchedulePeriod || [];
-          if (periods[0] && periods[0].limit != null) {
-            var kw = (Number(periods[0].limit) / 1000).toFixed(0);
-            return "limit=" + kw + "kW";
-          }
-          return "";
-        }
-        default:
-          if (!action && arr[0] === 3) {
-            if (payload.transaction_id != null || payload.transactionId != null)
-              return (
-                "txnId=" +
-                (payload.transaction_id || payload.transactionId)
-              );
-            if (payload.status) return payload.status;
-            if (payload.current_time || payload.currentTime) return "ok";
-            return "ok";
-          }
-          return "";
-      }
-    } catch (_) {
-      return "";
-    }
+function options(picker, label, values, chosen) {
+  const ordered = Array.from(new Set(values.filter(Boolean))).sort();
+  if (chosen && !ordered.includes(chosen)) ordered.push(chosen);
+  const key = JSON.stringify([label, ...ordered]);
+  if (picker.dataset.key !== key) {
+    picker.replaceChildren(new Option(label, ""), ...ordered.map(s => new Option(s, s)));
+    picker.dataset.key = key;
   }
+  picker.value = chosen;
+  picker.classList.toggle("pf-filtered", !!chosen);
+}
 
-  // ─── Telemetry unit formatting ───
-
-  var TELEMETRY_UNITS = {
-    GENERATION_KW: " kW",
-    TOTAL_GENERATED_KWH: " kWh",
-    EXPORT_KW: " kW",
-    EXPORT_RATE: " $/kWh",
-    NET_IMPORT_KW: " kW",
-    NET_IMPORT_KVA: " kVA",
-    PEAK_DEMAND_KW: " kW",
-    SOC_PERCENT: "%",
-    POWER_KW: " kW",
-  };
-
-  function fmtVal(vt, v) {
-    if (v == null) return null;
-    if (typeof v === "string") return v;
-    var unit = TELEMETRY_UNITS[vt] || "";
-    if (vt === "EXPORT_RATE") return "$" + Number(v).toFixed(3) + unit;
-    if (vt === "SOC_PERCENT") return Number(v).toFixed(1) + unit;
-    return Number(v).toFixed(1) + unit;
+function controls(data, f) {
+  panel.classList.toggle("pf-latest", f.latest);
+  action("messages").setAttribute("aria-pressed", String(!f.latest));
+  action("latest").setAttribute("aria-pressed", String(f.latest));
+  action("latest").textContent = protocols[kind].view;
+  $(".pf-views span").textContent = fmt(data.length) + (data.length === 1 ? " message" : " messages");
+  const headings = f.latest ? protocols[kind].headings : ["UTC", "Message", "Source", "Reading"];
+  const columns = $(".pf-columns");
+  headings.forEach((heading, i) => { columns.children[i].textContent = heading; });
+  const groups = new Set(), sources = new Set();
+  let issues = false;
+  for (const r of data) {
+    if (r.request) continue;
+    groups.add(r.group);
+    sources.add(kind === "openadr" ? r.site : r.charger);
+    if (r.issue || r.reply?.issue) issues = true;
   }
-
-  function formatTelemetryDetail(action, byType) {
-    var parts = [];
-    if (action === "Grid Telemetry") {
-      var exportKw = Number(byType.EXPORT_KW || 0);
-      if (exportKw > 0.1) {
-        var ek = fmtVal("EXPORT_KW", byType.EXPORT_KW);
-        if (ek) parts.push(ek + " export");
-        var er = fmtVal("EXPORT_RATE", byType.EXPORT_RATE);
-        if (er) parts.push(er);
-      } else {
-        var ni = fmtVal("NET_IMPORT_KW", byType.NET_IMPORT_KW);
-        if (ni) parts.push(ni);
-        var pk = fmtVal("PEAK_DEMAND_KW", byType.PEAK_DEMAND_KW);
-        if (pk) parts.push(pk + " peak");
-      }
-    } else if (action === "Solar Telemetry") {
-      var gen = fmtVal("GENERATION_KW", byType.GENERATION_KW);
-      if (gen) parts.push(gen);
-      var solarExport = Number(byType.EXPORT_KW || 0);
-      if (solarExport > 0.1) {
-        var se = fmtVal("EXPORT_KW", byType.EXPORT_KW);
-        if (se) parts.push(se + " export");
-      } else {
-        var tot = fmtVal("TOTAL_GENERATED_KWH", byType.TOTAL_GENERATED_KWH);
-        if (tot) parts.push(tot + " total");
-      }
-    } else if (action === "BESS Telemetry") {
-      var soc = fmtVal("SOC_PERCENT", byType.SOC_PERCENT);
-      if (soc) parts.push(soc);
-      var pw = fmtVal("POWER_KW", byType.POWER_KW);
-      if (pw) parts.push(pw);
-    } else {
-      for (var key in byType) {
-        var fv = fmtVal(key, byType[key]);
-        if (fv) parts.push(fv);
-        if (parts.length >= 2) break;
-      }
-    }
-    return parts.join(" ");
+  if (issues) groups.add("Issues");
+  if (kind === "ocpp") for (const p of ports()) sources.add(p.charge_point_id);
+  options(groupPick, "All types", [...groups], f.group);
+  options(scopePick, protocols[kind].scope, [...sources], f.scope);
+  scopePick.setAttribute("aria-label", protocols[kind].label);
+  const trace = $(".pf-trace");
+  trace.hidden = !f.session && f.transaction == null && !f.signal && !f.period;
+  if (!trace.hidden) {
+    const clear = el("button", "", "Clear trace");
+    clear.dataset.do = "clear";
+    const title = f.period ? (kind === "ocpp" ? "Visit" : "Grid during " + f.period.id) + " · " + f.scope :
+      f.signal ? f.signal + " · " + f.origin :
+      f.session ? "Session · " + f.session : "Transaction · " + f.transaction;
+    trace.replaceChildren(el("span", "", title), clear);
   }
+}
 
-  // ─── OpenADR detail extraction ───
-
-  function extractOpenAdrDetail(entry) {
-    try {
-      var obj = JSON.parse(entry.msg);
-      var action = entry.action || "";
-
-      if (action.indexOf("Register") !== -1) {
-        return obj.ven_name || obj.venName || "";
-      }
-      if (action === "Price Signal") {
-        var intervals = obj.intervals;
-        if (intervals && intervals[0] && intervals[0].payloads) {
-          var vals = intervals[0].payloads[0];
-          if (vals && vals.values && vals.values[0] != null) {
-            return "$" + Number(vals.values[0]).toFixed(3) + "/kWh";
-          }
-        }
-        return obj.event_name || obj.eventName || "";
-      }
-      if (action === "Demand Limit") {
-        return obj.event_name || obj.eventName || "";
-      }
-      if (action.indexOf("Telemetry") !== -1) {
-        var resources = obj.resources;
-        if (resources && resources[0] && resources[0].intervals) {
-          var payloads = resources[0].intervals[0].payloads;
-          if (payloads) {
-            var byType = {};
-            for (var ti = 0; ti < payloads.length; ti++) {
-              var pvt = payloads[ti]["type"] || payloads[ti].value_type || payloads[ti].valueType || "";
-              var pv = payloads[ti].values && payloads[ti].values[0];
-              if (pvt) byType[pvt] = pv;
-            }
-            return formatTelemetryDetail(action, byType);
-          }
-        }
-        return "";
-      }
-      if (action === "BESS DR Response") {
-        var res = obj.resources;
-        if (res && res[0] && res[0].intervals) {
-          var p = res[0].intervals[0].payloads;
-          if (p && p[0] && p[0].values && p[0].values[0] != null) {
-            return Number(p[0].values[0]).toFixed(1) + " kW";
-          }
-        }
-        return "";
-      }
-      if (action === "Solar Export Price") {
-        var intervals = obj.intervals;
-        if (intervals && intervals[0] && intervals[0].payloads) {
-          var vals = intervals[0].payloads[0];
-          if (vals && vals.values && vals.values[0] != null) {
-            return "$" + Number(vals.values[0]).toFixed(3) + "/kWh";
-          }
-        }
-        return obj.event_name || obj.eventName || "";
-      }
-      if (action === "Solar Export") {
-        var intervals = obj.intervals;
-        if (intervals && intervals[0] && intervals[0].payloads) {
-          var vals = intervals[0].payloads[0];
-          if (vals && vals.values && vals.values[0] != null) {
-            return Number(vals.values[0]).toFixed(1) + " kW";
-          }
-        }
-        return obj.event_name || obj.eventName || "";
-      }
-      if (action === "Customer Price Signal") {
-        var name = obj.event_name || obj.eventName || "";
-        var intervals = obj.intervals;
-        if (intervals && intervals[0] && intervals[0].payloads) {
-          var vals = intervals[0].payloads[0];
-          if (vals && vals.values && vals.values[0] != null) {
-            var mode = name.replace("CustomerPrice-", "").replace(/-\d+$/, "");
-            return "$" + Number(vals.values[0]).toFixed(2) + "/kWh (" + mode + ")";
-          }
-        }
-        return name;
-      }
-      if (action === "Program Register") {
-        var pName = obj.program_name || obj.programName || "";
-        var pLong = obj.program_long_name || obj.programLongName || "";
-        return pLong || pName;
-      }
-      if (action === "Resource Register") {
-        var rName = obj.resource_name || obj.resourceName || "";
-        var attrs = obj.attributes;
-        if (attrs && attrs[0] && attrs[0].values && attrs[0].values[0] != null) {
-          var vt = attrs[0]["type"] || attrs[0].value_type || attrs[0].valueType || "";
-          return rName + " " + vt + "=" + Number(attrs[0].values[0]).toFixed(1);
-        }
-        return rName;
-      }
-      if (action === "GHG Signal") {
-        var intervals = obj.intervals;
-        if (intervals && intervals[0] && intervals[0].payloads) {
-          var vals = intervals[0].payloads[0];
-          if (vals && vals.values && vals.values[0] != null) {
-            return Number(vals.values[0]).toFixed(0) + " gCO2/kWh";
-          }
-        }
-        return "";
-      }
-      if (action === "Transformer Fire" || action === "Transformer Fire Capacity Loss" || action === "Transformer Capacity Restored") {
-        var name = obj.event_name || obj.eventName || "";
-        var intervals = obj.intervals;
-        if (intervals && intervals[0] && intervals[0].payloads) {
-          var vals = intervals[0].payloads[0];
-          if (vals && vals.values && vals.values[0] != null) {
-            return name + " " + Number(vals.values[0]).toFixed(0) + " kVA";
-          }
-        }
-        return name;
-      }
-      if (action === "Grid Alert") {
-        return obj.event_name || obj.eventName || "";
-      }
-      if (action === "Dispatch Setpoint") {
-        var intervals = obj.intervals;
-        if (intervals && intervals[0] && intervals[0].payloads) {
-          var parts = [];
-          for (var k = 0; k < intervals[0].payloads.length; k++) {
-            var p = intervals[0].payloads[k];
-            var vt = p["type"] || p.value_type || p.valueType || "";
-            if (p.values && p.values[0] != null) {
-              var label = vt.indexOf("ChargeState") !== -1 ? "SOC" : "kW";
-              parts.push(Number(p.values[0]).toFixed(1) + " " + label);
-            }
-          }
-          return parts.join(" ");
-        }
-        return "";
-      }
-      return "";
-    } catch (_) {
-      return "";
-    }
+let plot = [];
+let plotMetric;
+let peakPoint;
+function prettyValue(metric, n) {
+  if (metric.currency) return money(n, metric.currency, metric.digits) + (metric.unit || "");
+  return fmt(n, 2) + (metric.unit ? " " + metric.unit : "");
+}
+function drawPlot(metric) {
+  const target = $(".pf-plot");
+  const drawing = $(".pf-drawing");
+  const axis = $(".pf-axis");
+  plotMetric = metric;
+  plot = metric.series || [];
+  peakPoint = plot[0];
+  target.disabled = !plot.some(p => p.seq);
+  target.title = target.disabled ? "" : plot.length === 1 ? "Open source message" :
+    "Select a point to inspect its source message. Select Peak or press Enter to open the highest reading.";
+  $(".pf-cursor").hidden = true;
+  axis.replaceChildren();
+  drawing.replaceChildren();
+  if (plot.length < 2) {
+    const text = plot.length ? prettyValue(metric, plot[0].value) + " at " + plot[0].time + " UTC" : "No readings yet";
+    drawing.append(el("span", "pf-wait", text));
+    target.setAttribute("aria-label", (target.disabled ? "" : "Open reading · ") + metric.label + " · " + text);
+    return;
   }
-
-  // ─── OCPI detail extraction ───
-
-  function extractOcpiDetail(entry) {
-    try {
-      var obj = JSON.parse(entry.msg);
-      var action = entry.action || "";
-
-      if (action === "Location PUT") {
-        var name = obj.name || "";
-        var evseCount = (obj.evses && obj.evses.length) || 0;
-        return name + (evseCount ? " (" + evseCount + " EVSE)" : "");
-      }
-      if (action === "Session PUT") {
-        return "id=" + (obj.id || "?") + " evse=" + (obj.evse_uid || "?");
-      }
-      if (action === "Session PATCH") {
-        var kwh = obj.kwh != null ? Number(obj.kwh).toFixed(1) + "kWh" : "";
-        var cost = obj.total_cost && obj.total_cost.before_taxes != null
-          ? " $" + Number(obj.total_cost.before_taxes).toFixed(2)
-          : "";
-        return kwh + cost;
-      }
-      if (action === "CDR POST") {
-        var e = obj.total_energy != null ? Number(obj.total_energy).toFixed(1) + "kWh" : "";
-        var c = obj.total_cost && obj.total_cost.before_taxes != null
-          ? " $" + Number(obj.total_cost.before_taxes).toFixed(2)
-          : "";
-        var t = obj.total_time != null ? " " + Number(obj.total_time * 60).toFixed(0) + "min" : "";
-        return e + c + t;
-      }
-      if (action === "EVSE Status") {
-        return (obj.status || "") + " " + (obj.evse_uid || "");
-      }
-      if (action === "Tariff PUT") {
-        var altText = obj.tariff_alt_text || obj.tariffAltText;
-        if (altText && altText[0] && altText[0].text) {
-          return altText[0].text;
-        }
-        var elems = obj.elements;
-        if (elems && elems[0] && elems[0].price_components) {
-          var pc = elems[0].price_components[0];
-          if (pc) {
-            return "Energy: $" + Number(pc.price).toFixed(2) + "/kWh";
-          }
-        }
-        return obj.id || "";
-      }
-      return "";
-    } catch (_) {
-      return "";
-    }
+  let high = -Infinity, low = 0;
+  for (const point of plot) {
+    if (point.value > high) peakPoint = point;
+    high = Math.max(high, point.value);
+    low = Math.min(low, point.value);
   }
-
-  function formatTime(ts) {
-    try {
-      var d = new Date(ts);
-      return (
-        String(d.getHours()).padStart(2, "0") +
-        ":" +
-        String(d.getMinutes()).padStart(2, "0") +
-        ":" +
-        String(d.getSeconds()).padStart(2, "0")
-      );
-    } catch (_) {
-      return ts.substring(11, 19);
-    }
+  const first = plot[0].ms;
+  const duration = plot.at(-1).ms - first;
+  const byTime = duration > 0 && Number.isFinite(duration);
+  // Retain both extrema per pixel bucket, so a brief spike is visible
+  // even after hours of meter readings. Coordinates are numeric only.
+  const buckets = new Map();
+  for (const [i, point] of plot.entries()) {
+    const relative = byTime ? (point.ms - first) / duration : i / (plot.length - 1);
+    point.x = Math.min(1, Math.max(0, Number.isFinite(relative) ? relative : 0));
+    const x = Math.floor(point.x * 420);
+    const group = buckets.get(x);
+    if (!group) buckets.set(x, { min: i, max: i });
+    else if (point.value < plot[group.min].value) group.min = i;
+    else if (point.value > plot[group.max].value) group.max = i;
   }
-
-  // ─── JSON syntax highlighting ───
-
-  function escapeHtml(s) {
-    return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-  }
-
-  function highlightJson(obj) {
-    var raw = JSON.stringify(obj, null, 2);
-    if (!raw) return "";
-    return escapeHtml(raw).replace(
-      /("(?:\\.|[^"\\])*")\s*:/g,
-      '<span style="color:#22d3ee;">$1</span>:'
-    ).replace(
-      /:\s*("(?:\\.|[^"\\])*")/g,
-      function (m, val) { return ': <span style="color:#4ade80;">' + val + "</span>"; }
-    ).replace(
-      /:\s*(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)/g,
-      function (m, val) { return ': <span style="color:#c084fc;">' + val + "</span>"; }
-    ).replace(
-      /:\s*(true|false|null)/g,
-      function (m, val) { return ': <span style="color:#fb923c;">' + val + "</span>"; }
-    );
-  }
-
-  // ─── OCPP response matcher ───
-
-  function findOcppResponse(uniqueId) {
-    var msgs = buffers.ocpp.messages;
-    for (var i = msgs.length - 1; i >= 0; i--) {
-      try {
-        var arr = JSON.parse(msgs[i].msg);
-        if (arr[0] === 3 && arr[1] === uniqueId) {
-          return arr[2] || {};
-        }
-      } catch (_) { /* skip */ }
-    }
-    return null;
-  }
-
-  // ─── Payload extraction per protocol ───
-
-  function extractPayloadForDrawer(tabId, entry) {
-    try {
-      if (tabId === "ocpp") {
-        var arr = JSON.parse(entry.msg);
-        var uniqueId = arr[1];
-        var payload = arr[3] || arr[2] || {};
-        if (typeof payload === "string") payload = JSON.parse(payload);
-        var response = findOcppResponse(uniqueId);
-        return { request: payload, response: response };
-      }
-      return { request: JSON.parse(entry.msg), response: null };
-    } catch (_) {
-      return { request: entry.msg, response: null };
-    }
-  }
-
-  // ─── Detail side panel ───
-
-  function clearHighlight() {
-    if (highlightedRunEl) {
-      highlightedRunEl.style.borderLeft = "none";
-      highlightedRunEl.style.paddingLeft = "10px";
-      highlightedRunEl.style.background = "transparent";
-      highlightedRunEl = null;
-    }
-  }
-
-  function closeDetail() {
-    if (!detailState) return;
-    detailState = null;
-    clearHighlight();
-    if (detailPanel) detailPanel.style.display = "none";
-    if (container) container.style.width = "500px";
-  }
-
-  function populatePanel(tabId, run) {
-    if (!run.lastEntry || !detailPanel) return;
-    var data = extractPayloadForDrawer(tabId, run.lastEntry);
-
-    detailTitle.innerHTML =
-      '<span style="color:' + run.color + ';font-weight:bold;">' +
-      escapeHtml(run.label) + '</span> ' +
-      '<span style="color:#6b7280;">' + formatTime(run.lastTs) + '</span>';
-
-    var html = "";
-    if (data.response !== null) {
-      html += '<span style="color:#94a3b8;font-weight:bold;font-size:9px;text-transform:uppercase;letter-spacing:0.5px;">Request</span>\n';
-    }
-    if (typeof data.request === "object") {
-      html += highlightJson(data.request);
-    } else {
-      html += escapeHtml(String(data.request));
-    }
-    if (data.response !== null) {
-      html += '\n\n<span style="color:#94a3b8;font-weight:bold;font-size:9px;text-transform:uppercase;letter-spacing:0.5px;">Response</span>\n';
-      html += highlightJson(data.response);
-    }
-    detailPre.innerHTML = html;
-    detailPre.scrollTop = 0;
-
-    detailCopyBtn._data = data;
-  }
-
-  function openDetail(tabId, runIndex) {
-    var runs = tabs[tabId].runs;
-    if (runIndex < 0 || runIndex >= runs.length) return;
-
-    if (detailState && detailState.tabId === tabId && detailState.runIndex === runIndex) {
-      closeDetail();
-      return;
-    }
-
-    clearHighlight();
-    detailState = { tabId: tabId, runIndex: runIndex };
-    var run = runs[runIndex];
-
-    run.el.style.borderLeft = "3px solid " + run.color;
-    run.el.style.paddingLeft = "7px";
-    run.el.style.background = "rgba(255,255,255,0.04)";
-    highlightedRunEl = run.el;
-
-    populatePanel(tabId, run);
-
-    detailPrevBtn.disabled = runIndex <= 0;
-    detailPrevBtn.style.opacity = runIndex <= 0 ? "0.3" : "1";
-    detailNextBtn.disabled = runIndex >= runs.length - 1;
-    detailNextBtn.style.opacity = runIndex >= runs.length - 1 ? "0.3" : "1";
-    detailPosLabel.textContent = (runIndex + 1) + "/" + runs.length;
-
-    detailPanel.style.display = "flex";
-    if (container) container.style.width = "960px";
-  }
-
-  function navigateDetail(delta) {
-    if (!detailState) return;
-    var newIndex = detailState.runIndex + delta;
-    var runs = tabs[detailState.tabId].runs;
-    if (newIndex < 0 || newIndex >= runs.length) return;
-    openDetail(detailState.tabId, newIndex);
-  }
-
-  function doCopy() {
-    var data = detailCopyBtn._data;
-    if (!data) return;
-    var text = "";
-    if (data.response !== null) {
-      text = "// Request\n" + JSON.stringify(data.request, null, 2);
-      text += "\n\n// Response\n" + JSON.stringify(data.response, null, 2);
-    } else if (typeof data.request === "object") {
-      text = JSON.stringify(data.request, null, 2);
-    } else {
-      text = String(data.request);
-    }
-    navigator.clipboard.writeText(text).then(function () {
-      detailCopyBtn.textContent = "\u2714 Copied!";
-      detailCopyBtn.style.background = "#166534";
-      detailCopyBtn.style.color = "#4ade80";
-      setTimeout(function () {
-        detailCopyBtn.textContent = "\uD83D\uDCCB Copy";
-        detailCopyBtn.style.background = "#1e293b";
-        detailCopyBtn.style.color = "#94a3b8";
-      }, 1500);
-    });
-  }
-
-  // ─── Overlay construction ───
-
-  function createOverlay() {
-    // Side tab — always visible, 60% down the right edge
-    sideTab = document.createElement("div");
-    sideTab.id = "nerd-curtain-tab";
-    sideTab.style.cssText =
-      "position:fixed;right:0;bottom:80px;" +
-      "writing-mode:vertical-rl;text-orientation:mixed;" +
-      "padding:10px 5px;background:rgba(10,10,20,0.85);" +
-      "border:1px solid #334155;border-right:none;border-radius:8px 0 0 8px;" +
-      "color:#4ade80;font-family:'SF Mono','Fira Code',monospace;" +
-      "font-size:12px;font-weight:bold;cursor:pointer;z-index:51;" +
-      "letter-spacing:2px;pointer-events:auto;user-select:none;" +
-      "transition:background 0.2s,border-color 0.2s;";
-    sideTab.textContent = "\uD83E\uDD13 nerds";
-    sideTab.addEventListener("click", function () { toggle(); });
-    sideTab.addEventListener("mouseenter", function () {
-      sideTab.style.background = "rgba(10,10,20,0.95)";
-      sideTab.style.borderColor = "#4ade80";
-    });
-    sideTab.addEventListener("mouseleave", function () {
-      if (!visible) {
-        sideTab.style.background = "rgba(10,10,20,0.85)";
-        sideTab.style.borderColor = "#334155";
-      }
-    });
-    document.body.appendChild(sideTab);
-
-    container = document.createElement("div");
-    container.id = "protocol-feed";
-    container.style.cssText =
-      "position:fixed;bottom:12px;right:12px;width:500px;height:360px;" +
-      "z-index:50;background:rgba(10,10,20,0.92);border:1px solid #334155;" +
-      "border-radius:8px;font-family:'SF Mono','Fira Code',monospace;" +
-      "font-size:11px;color:#e0e0e0;display:flex;flex-direction:row;" +
-      "box-shadow:0 4px 24px rgba(0,0,0,0.5);pointer-events:auto;overflow:hidden;" +
-      "transition:transform 0.3s ease,opacity 0.3s ease,width 0.25s ease;" +
-      "transform:translateX(calc(100% + 24px));opacity:0;";
-
-    leftCol = document.createElement("div");
-    leftCol.style.cssText =
-      "width:500px;flex-shrink:0;display:flex;flex-direction:column;overflow:hidden;";
-
-    // Header
-    var header = document.createElement("div");
-    header.style.cssText =
-      "padding:6px 10px;border-bottom:1px solid #334155;display:flex;" +
-      "justify-content:space-between;align-items:center;flex-shrink:0;";
-    header.innerHTML =
-      '<span style="color:#4ade80;font-weight:bold;">Protocol Feed</span>';
-
-    // Tab bar
-    var tabBar = document.createElement("div");
-    tabBar.style.cssText =
-      "display:flex;border-bottom:1px solid #334155;flex-shrink:0;";
-
-    function makeTab(id, label) {
-      var btn = document.createElement("button");
-      btn.dataset.tab = id;
-      btn.style.cssText =
-        "flex:1;padding:5px 8px;background:none;border:none;color:#94a3b8;" +
-        "font-family:inherit;font-size:11px;cursor:pointer;border-bottom:2px solid transparent;" +
-        "display:flex;align-items:center;gap:6px;";
-      var lbl = document.createElement("span");
-      lbl.textContent = label;
-      btn.appendChild(lbl);
-      btn.addEventListener("click", function () {
-        switchTab(id);
-      });
-      return btn;
-    }
-
-    var ocppTab = makeTab("ocpp", "OCPP");
-    var openadrTab = makeTab("openadr", "OpenADR");
-    var ocpiTab = makeTab("ocpi", "OCPI");
-    tabBar.appendChild(ocppTab);
-    tabBar.appendChild(openadrTab);
-    tabBar.appendChild(ocpiTab);
-
-    // Badge containers inside tabs
-    tabs.ocpp.badge = document.createElement("span");
-    tabs.ocpp.badge.style.cssText =
-      "background:#1e293b;color:#94a3b8;padding:1px 6px;border-radius:4px;" +
-      "font-size:9px;";
-    tabs.ocpp.badge.textContent = "0 ports";
-    ocppTab.appendChild(tabs.ocpp.badge);
-
-    var exportBtn = document.createElement("button");
-    exportBtn.textContent = "\u2913";
-    exportBtn.title = "Export OCPP data (CSV)";
-    exportBtn.style.cssText =
-      "background:#1e293b;color:#94a3b8;border:1px solid #334155;padding:1px 6px;" +
-      "border-radius:4px;font-size:11px;cursor:pointer;margin-left:auto;";
-    exportBtn.addEventListener("click", function () { exportFeed("ocpp"); });
-    ocppTab.appendChild(exportBtn);
-
-    tabs.openadr.badge = document.createElement("span");
-    tabs.openadr.badge.style.cssText =
-      "background:#1e293b;color:#94a3b8;padding:1px 6px;border-radius:4px;" +
-      "font-size:9px;";
-    tabs.openadr.badge.textContent = "DER";
-    openadrTab.appendChild(tabs.openadr.badge);
-
-    var exportAdrBtn = document.createElement("button");
-    exportAdrBtn.textContent = "\u2913";
-    exportAdrBtn.title = "Export OpenADR data (CSV)";
-    exportAdrBtn.style.cssText =
-      "background:#1e293b;color:#94a3b8;border:1px solid #334155;padding:1px 6px;" +
-      "border-radius:4px;font-size:11px;cursor:pointer;margin-left:auto;";
-    exportAdrBtn.addEventListener("click", function () { exportFeed("openadr"); });
-    openadrTab.appendChild(exportAdrBtn);
-
-    tabs.ocpi.badge = document.createElement("span");
-    tabs.ocpi.badge.style.cssText =
-      "background:#1e293b;color:#94a3b8;padding:1px 6px;border-radius:4px;" +
-      "font-size:9px;";
-    tabs.ocpi.badge.textContent = "Roaming";
-    ocpiTab.appendChild(tabs.ocpi.badge);
-
-    var exportOcpiBtn = document.createElement("button");
-    exportOcpiBtn.textContent = "\u2913";
-    exportOcpiBtn.title = "Export OCPI data (CSV)";
-    exportOcpiBtn.style.cssText =
-      "background:#1e293b;color:#94a3b8;border:1px solid #334155;padding:1px 6px;" +
-      "border-radius:4px;font-size:11px;cursor:pointer;margin-left:auto;";
-    exportOcpiBtn.addEventListener("click", function () { exportFeed("ocpi"); });
-    ocpiTab.appendChild(exportOcpiBtn);
-
-    // kwwhat row (visible only on OCPP tab)
-    var kwwhatRow = document.createElement("div");
-    kwwhatRow.id = "kwwhat-row";
-    kwwhatRow.style.cssText =
-      "display:flex;align-items:center;padding:4px 10px;border-bottom:1px solid #334155;" +
-      "flex-shrink:0;gap:6px;font-size:10px;";
-
-    var kwwhatIcon = document.createElement("span");
-    kwwhatIcon.textContent = "\uD83D\uDCC8";
-    kwwhatIcon.style.cssText = "font-size:11px;";
-    kwwhatRow.appendChild(kwwhatIcon);
-
-    var kwwhatLabel = document.createElement("span");
-    kwwhatLabel.textContent = "kwwhat";
-    kwwhatLabel.style.cssText = "color:#94a3b8;font-weight:bold;letter-spacing:0.5px;";
-    kwwhatRow.appendChild(kwwhatLabel);
-
-    analyzeBtn = document.createElement("button");
-    analyzeBtn.textContent = "Run";
-    analyzeBtn.disabled = true;
-    analyzeBtn.style.cssText =
-      "background:linear-gradient(90deg,#4ade80,#22d3ee);color:#0a0a14;border:none;padding:2px 10px;" +
-      "border-radius:4px;font-family:inherit;font-size:9px;font-weight:bold;cursor:pointer;" +
-      "margin-left:auto;opacity:0.5;letter-spacing:0.5px;transition:transform 0.1s;";
-    analyzeBtn.addEventListener("mouseenter", function () { if (!analyzeBtn.disabled) analyzeBtn.style.transform = "scale(1.1)"; });
-    analyzeBtn.addEventListener("mouseleave", function () { analyzeBtn.style.transform = "scale(1)"; });
-    analyzeBtn.addEventListener("click", runAnalysis);
-    kwwhatRow.appendChild(analyzeBtn);
-
-    // Message bodies
-    function makeBody() {
-      var body = document.createElement("div");
-      body.style.cssText =
-        "flex:1;overflow-y:auto;padding:4px 0;scrollbar-width:thin;" +
-        "scrollbar-color:#334155 transparent;display:none;";
-      return body;
-    }
-
-    tabs.ocpp.body = makeBody();
-    tabs.openadr.body = makeBody();
-    tabs.ocpi.body = makeBody();
-
-    leftCol.appendChild(header);
-    leftCol.appendChild(tabBar);
-    leftCol.appendChild(kwwhatRow);
-    leftCol.appendChild(tabs.ocpp.body);
-    leftCol.appendChild(tabs.openadr.body);
-    leftCol.appendChild(tabs.ocpi.body);
-
-    // ─── Detail side panel (right column, hidden initially) ───
-    detailPanel = document.createElement("div");
-    detailPanel.style.cssText =
-      "width:460px;flex-shrink:0;display:none;flex-direction:column;" +
-      "border-left:1px solid #334155;background:rgba(15,15,30,0.95);";
-
-    var panelToolbar = document.createElement("div");
-    panelToolbar.style.cssText =
-      "display:flex;align-items:center;padding:6px 8px;border-bottom:1px solid #334155;" +
-      "flex-shrink:0;gap:4px;";
-
-    detailTitle = document.createElement("div");
-    detailTitle.style.cssText =
-      "flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:11px;";
-
-    var navBtnCss =
-      "background:#1e293b;color:#94a3b8;border:1px solid #334155;width:24px;height:22px;" +
-      "border-radius:4px;font-family:inherit;font-size:12px;cursor:pointer;display:flex;" +
-      "align-items:center;justify-content:center;flex-shrink:0;";
-
-    detailPrevBtn = document.createElement("button");
-    detailPrevBtn.innerHTML = "\u2039";
-    detailPrevBtn.title = "Previous message";
-    detailPrevBtn.style.cssText = navBtnCss;
-    detailPrevBtn.addEventListener("click", function () { navigateDetail(-1); });
-
-    detailPosLabel = document.createElement("span");
-    detailPosLabel.style.cssText =
-      "color:#6b7280;font-size:9px;min-width:36px;text-align:center;flex-shrink:0;";
-
-    detailNextBtn = document.createElement("button");
-    detailNextBtn.innerHTML = "\u203A";
-    detailNextBtn.title = "Next message";
-    detailNextBtn.style.cssText = navBtnCss;
-    detailNextBtn.addEventListener("click", function () { navigateDetail(1); });
-
-    detailCopyBtn = document.createElement("button");
-    detailCopyBtn.textContent = "\uD83D\uDCCB Copy";
-    detailCopyBtn._data = null;
-    detailCopyBtn.style.cssText =
-      "background:#1e293b;color:#94a3b8;border:1px solid #334155;padding:2px 8px;" +
-      "border-radius:4px;font-family:inherit;font-size:10px;cursor:pointer;flex-shrink:0;" +
-      "transition:background 0.15s,color 0.15s;";
-    detailCopyBtn.addEventListener("click", function (e) { e.stopPropagation(); doCopy(); });
-
-    var detailCloseBtn = document.createElement("button");
-    detailCloseBtn.innerHTML = "\u2715";
-    detailCloseBtn.title = "Close";
-    detailCloseBtn.style.cssText =
-      "background:none;color:#94a3b8;border:1px solid #334155;width:22px;height:22px;" +
-      "border-radius:4px;font-size:11px;cursor:pointer;display:flex;align-items:center;" +
-      "justify-content:center;flex-shrink:0;";
-    detailCloseBtn.addEventListener("click", function () { closeDetail(); });
-
-    panelToolbar.appendChild(detailTitle);
-    panelToolbar.appendChild(detailPrevBtn);
-    panelToolbar.appendChild(detailPosLabel);
-    panelToolbar.appendChild(detailNextBtn);
-    panelToolbar.appendChild(detailCopyBtn);
-    panelToolbar.appendChild(detailCloseBtn);
-
-    detailPre = document.createElement("pre");
-    detailPre.style.cssText =
-      "flex:1;margin:0;padding:8px 10px;overflow-y:auto;white-space:pre-wrap;" +
-      "word-break:break-all;font-size:10px;line-height:1.5;scrollbar-width:thin;" +
-      "scrollbar-color:#334155 transparent;";
-
-    detailPanel.appendChild(panelToolbar);
-    detailPanel.appendChild(detailPre);
-
-    container.appendChild(leftCol);
-    container.appendChild(detailPanel);
-    document.body.appendChild(container);
-
-    switchTab("ocpp");
-  }
-
-  function switchTab(id) {
-    closeDetail();
-    activeTab = id;
-    var btns = leftCol.querySelectorAll("button[data-tab]");
-    for (var i = 0; i < btns.length; i++) {
-      var isActive = btns[i].dataset.tab === id;
-      btns[i].style.color = isActive ? "#e0e0e0" : "#94a3b8";
-      btns[i].style.borderBottomColor = isActive ? "#4ade80" : "transparent";
-      btns[i].style.fontWeight = isActive ? "bold" : "normal";
-    }
-    tabs.ocpp.body.style.display = id === "ocpp" ? "block" : "none";
-    tabs.openadr.body.style.display = id === "openadr" ? "block" : "none";
-    tabs.ocpi.body.style.display = id === "ocpi" ? "block" : "none";
-
-    var kwr = leftCol && leftCol.querySelector("#kwwhat-row");
-    if (kwr) kwr.style.display = id === "ocpp" ? "flex" : "none";
-
-    var activeBody = tabs[id].body;
-    activeBody.scrollTop = activeBody.scrollHeight;
-  }
-
-  // ─── Run-length grouped rendering ───
-
-  function renderRunEl(run) {
-    var firstFmt = formatTime(run.firstTs);
-    var lastFmt = formatTime(run.lastTs);
-    var timeStr = firstFmt;
-    if (run.count > 1 && firstFmt !== lastFmt) {
-      timeStr = firstFmt + "\u2013" + lastFmt;
-    }
-
-    var countStr = run.count > 1
-      ? ' <span style="color:#94a3b8;font-size:10px;">\u00d7' + run.count + "</span>"
-      : "";
-
-    run.el.innerHTML =
-      '<span style="color:#6b7280;">' + timeStr + "</span> " +
-      '<span style="color:' + run.color + ";font-weight:" + run.fontWeight + ';">' +
-      run.label + "</span>" +
-      countStr +
-      (run.lastDetail
-        ? ' <span style="color:#cbd5e1;">' + run.lastDetail + "</span>"
-        : "");
-  }
-
-  function appendRun(tabId, key, label, color, fontWeight, detail, timestamp, entry) {
-    var tab = tabs[tabId];
-    var runs = tab.runs;
-    var lastRun = runs.length > 0 ? runs[runs.length - 1] : null;
-
-    if (lastRun && lastRun.key === key) {
-      lastRun.count++;
-      lastRun.lastTs = timestamp;
-      lastRun.color = color;
-      lastRun.fontWeight = fontWeight;
-      if (detail) lastRun.lastDetail = detail;
-      if (entry) lastRun.lastEntry = entry;
-      renderRunEl(lastRun);
-    } else {
-      var el = document.createElement("div");
-      el.style.cssText =
-        "padding:1px 10px;line-height:1.5;white-space:nowrap;overflow:hidden;" +
-        "text-overflow:ellipsis;cursor:pointer;transition:background 0.1s;";
-
-      var run = {
-        key: key,
-        label: label,
-        color: color,
-        fontWeight: fontWeight,
-        count: 1,
-        firstTs: timestamp,
-        lastTs: timestamp,
-        lastDetail: detail,
-        lastEntry: entry || null,
-        tabId: tabId,
-        el: el,
-      };
-
-      el.addEventListener("mouseenter", function () {
-        if (highlightedRunEl !== el) el.style.background = "rgba(255,255,255,0.03)";
-      });
-      el.addEventListener("mouseleave", function () {
-        if (highlightedRunEl !== el) el.style.background = "transparent";
-      });
-      el.addEventListener("click", function (e) {
-        e.stopPropagation();
-        var idx = tabs[tabId].runs.indexOf(run);
-        if (idx !== -1) openDetail(tabId, idx);
-      });
-
-      renderRunEl(run);
-      tab.body.appendChild(el);
-      runs.push(run);
-      tab.msgCount++;
-
-      while (tab.msgCount > MAX_MESSAGES) {
-        var evicted = runs.shift();
-        if (detailState && detailState.tabId === tabId) {
-          if (detailState.runIndex === 0) {
-            closeDetail();
-          } else {
-            detailState.runIndex--;
-          }
-        }
-        if (highlightedRunEl === evicted.el) clearHighlight();
-        if (tab.body.firstChild) tab.body.removeChild(tab.body.firstChild);
-        tab.msgCount--;
-      }
-    }
-  }
-
-  // ─── Message processing ───
-
-  function addOcppMessage(entry) {
-    var action = entry.action || "";
-    var isCallResult = !action && entry.msg && entry.msg.charAt(1) === "3";
-
-    if (isCallResult) return;
-
-    var color = OCPP_COLORS[action] || "#9ca3af";
-    var label = action || "???";
-    var detail = extractOcppDetail(action, entry.msg);
-    var isFaulted = action === "StatusNotification" && detail.indexOf("Faulted") !== -1;
-    if (isFaulted) color = "#f87171";
-
-    appendRun("ocpp", label, label, color, "bold", detail, entry.timestamp, entry);
-  }
-
-  function addOpenAdrMessage(entry) {
-    var action = entry.action || "";
-    var color = OPENADR_COLORS[action] || "#9ca3af";
-    var detail = extractOpenAdrDetail(entry);
-    var label = action;
-
-    if (action.indexOf("Transformer Fire") === 0) {
-      label = "\uD83D\uDD25 " + action;
-    } else if (action === "Transformer Capacity Restored") {
-      label = "\u2705 " + action;
-    }
-
-    appendRun("openadr", action, label, color, "bold", detail, entry.timestamp, entry);
-  }
-
-  function addOcpiMessage(entry) {
-    var action = entry.action || "";
-    var color = OCPI_COLORS[action] || "#9ca3af";
-    var detail = extractOcpiDetail(entry);
-
-    appendRun("ocpi", action, action, color, "bold", detail, entry.timestamp, entry);
-  }
-
-  // ─── Polling ───
-
-  function poll() {
-    // Lazily create the overlay DOM on the first poll tick so messages
-    // are captured from the very start.
-    if (!container) createOverlay();
-
-    // OCPP feed
-    var ocppFeed = window.__kwtycoon_ocpp_feed;
-    if (ocppFeed && Array.isArray(ocppFeed) && ocppFeed.length > 0) {
-      for (var i = 0; i < ocppFeed.length; i++) {
-        addOcppMessage(ocppFeed[i]);
-        bufferPush(buffers.ocpp, ocppFeed[i]);
-      }
-      window.__kwtycoon_ocpp_feed = null;
-
-      if (visible && activeTab === "ocpp") {
-        tabs.ocpp.body.scrollTop = tabs.ocpp.body.scrollHeight;
-      }
-      if (analyzeBtn) {
-        analyzeBtn.disabled = false;
-        analyzeBtn.style.opacity = "1";
-      }
-    }
-
-    // OCPP ports badge
-    var ports = window.__kwtycoon_ocpp_ports;
-    if (ports && Array.isArray(ports) && tabs.ocpp.badge) {
-      tabs.ocpp.badge.textContent =
-        ports.length + (ports.length === 1 ? " port" : " ports");
-    }
-
-    // OpenADR feed
-    var adrFeed = window.__kwtycoon_openadr_feed;
-    if (adrFeed && Array.isArray(adrFeed) && adrFeed.length > 0) {
-      for (var j = 0; j < adrFeed.length; j++) {
-        addOpenAdrMessage(adrFeed[j]);
-        bufferPush(buffers.openadr, adrFeed[j]);
-      }
-      window.__kwtycoon_openadr_feed = null;
-
-      if (visible && activeTab === "openadr") {
-        tabs.openadr.body.scrollTop = tabs.openadr.body.scrollHeight;
-      }
-    }
-
-    // OCPI feed
-    var ocpiFeed = window.__kwtycoon_ocpi_feed;
-    if (ocpiFeed && Array.isArray(ocpiFeed) && ocpiFeed.length > 0) {
-      for (var k = 0; k < ocpiFeed.length; k++) {
-        addOcpiMessage(ocpiFeed[k]);
-        bufferPush(buffers.ocpi, ocpiFeed[k]);
-      }
-      window.__kwtycoon_ocpi_feed = null;
-
-      if (visible && activeTab === "ocpi") {
-        tabs.ocpi.body.scrollTop = tabs.ocpi.body.scrollHeight;
-      }
-    }
-
-    requestAnimationFrame(poll);
-  }
-
-  function toggle() {
-    visible = !visible;
-    if (!visible) closeDetail();
-    if (container) {
-      container.style.transform = visible ? "translateX(0)" : "translateX(calc(100% + 24px))";
-      container.style.opacity = visible ? "1" : "0";
-      if (visible) {
-        var activeBody = tabs[activeTab].body;
-        activeBody.scrollTop = activeBody.scrollHeight;
-      }
-    }
-    if (sideTab) {
-      sideTab.style.borderColor = visible ? "#4ade80" : "#334155";
-      sideTab.style.background = visible ? "rgba(10,10,20,0.95)" : "rgba(10,10,20,0.85)";
-    }
-  }
-
-  document.addEventListener("keydown", function (e) {
-    if (e.key === "F6") {
-      e.preventDefault();
-      toggle();
-    }
-    if (e.key === "Escape" && detailState) {
-      e.preventDefault();
-      closeDetail();
-    }
-    if (detailState && e.key === "ArrowLeft") {
-      e.preventDefault();
-      navigateDetail(-1);
-    }
-    if (detailState && e.key === "ArrowRight") {
-      e.preventDefault();
-      navigateDetail(1);
-    }
+  const points = new Set([0, plot.length - 1]);
+  for (const { min, max } of buckets.values()) { points.add(min); points.add(max); }
+  const xy = [...points].sort((a, b) => a - b).map(i => {
+    const p = plot[i], y = 58 - 53 * (p.value - low) / (Math.max(0, high) - low || 1);
+    return [(p.x * 500).toFixed(1), y.toFixed(1)];
   });
+  const path = xy.map(([x, y], i) => {
+    if (!i) return "M" + x + " " + y;
+    return metric.step ? "H" + x + "V" + y : "L" + x + " " + y;
+  }).join("");
+  drawing.innerHTML = `<svg viewBox="0 0 500 62" preserveAspectRatio="none" aria-hidden="true">
+    <defs><linearGradient id="pf-area" x1="0" x2="0" y1="0" y2="1">
+      <stop offset="0" stop-color="currentColor" stop-opacity=".31"/>
+      <stop offset="1" stop-color="currentColor" stop-opacity=".015"/>
+    </linearGradient></defs>
+    <path d="${path}L500 62H0Z" fill="url(#pf-area)"/>
+    <path d="${path}" stroke="currentColor" vector-effect="non-scaling-stroke" stroke-width="1.8" fill="none"/>
+  </svg>`;
+  const peak = "Peak " + prettyValue(metric, high);
+  const days = Math.floor(plot.at(-1).ms / 86400000) - Math.floor(first / 86400000);
+  const end = plot.at(-1).time + (days > 0 ? " +" + days + "d" : "");
+  axis.append(el("span", "", plot[0].time), el("span", "pf-peak", peak), el("span", "", end));
+  target.setAttribute("aria-label", `${metric.label}, ${plot[0].time} to ${end} UTC. ${peak}. Open peak message`);
+}
 
-  // ─── kwwhat Analysis (delegates to kwwhat_analyze.js) ───
+function chartPoint(e) {
+  if (plot.length < 2 || e.target.closest(".pf-peak")) return peakPoint;
+  const box = e.currentTarget.getBoundingClientRect();
+  const x = (e.clientX - box.left) / box.width;
+  return plotMetric.step ? plot.findLast(point => point.x <= x) || plot[0] :
+    plot.reduce((a, b) => Math.abs(b.x - x) < Math.abs(a.x - x) ? b : a);
+}
 
-  function showResults(view) {
-    if (!resultsPanel) {
-      resultsPanel = document.createElement("div");
-      resultsPanel.style.cssText =
-        "position:absolute;top:0;left:0;right:0;bottom:0;background:rgba(10,10,20,0.97);" +
-        "border-radius:8px;display:flex;flex-direction:column;overflow:hidden;z-index:10;";
-      leftCol.style.position = "relative";
-      leftCol.appendChild(resultsPanel);
-    }
-    resultsPanel.innerHTML = "";
-    resultsPanel.style.display = "flex";
+$(".pf-plot").addEventListener("pointermove", e => {
+  if (plot.length < 2) return;
+  const p = chartPoint(e);
+  const cursor = $(".pf-cursor");
+  cursor.style.left = 100 * p.x + "%";
+  cursor.classList.toggle("pf-flip", p.x > .55);
+  cursor.firstElementChild.textContent = p.time + " · " + prettyValue(plotMetric, p.value);
+  cursor.hidden = false;
+});
+$(".pf-plot").addEventListener("pointerleave", () => { $(".pf-cursor").hidden = true; });
+$(".pf-plot").addEventListener("click", e => {
+  const point = e.detail === 0 ? peakPoint : chartPoint(e);
+  if (!point?.seq) return notice("This change comes from the port registry.");
+  const source = r => r.seq === point.seq;
+  if (!rows().some(source)) return notice("That reading has left the history.");
+  hold();
+  // A snapshot, search or message-type filter can hide the original
+  // sample. Keep the device, visit and time range when revealing it.
+  if (!matches.some(source)) changeTab(kind, { ...filters[kind], latest: false, group: "", search: "" });
+  moveTo(matches.find(source));
+});
 
-    var hdr = document.createElement("div");
-    hdr.style.cssText =
-      "padding:8px 12px;border-bottom:1px solid #334155;display:flex;" +
-      "justify-content:space-between;align-items:center;flex-shrink:0;";
-    hdr.innerHTML = '<span style="color:#4ade80;font-weight:bold;font-size:12px;">kwwhat Analysis</span>';
-
-    var closeBtn = document.createElement("button");
-    closeBtn.textContent = "Back to Feed";
-    closeBtn.style.cssText =
-      "background:none;border:1px solid #334155;color:#94a3b8;padding:2px 8px;" +
-      "border-radius:4px;font-family:inherit;font-size:10px;cursor:pointer;";
-    closeBtn.addEventListener("click", function () {
-      resultsPanel.style.display = "none";
-    });
-    hdr.appendChild(closeBtn);
-
-    var body = document.createElement("div");
-    body.style.cssText = "flex:1;overflow-y:auto;padding:8px 12px;";
-    body.innerHTML = view;
-
-    resultsPanel.appendChild(hdr);
-    resultsPanel.appendChild(body);
+function overview(data, filter) {
+  const { stats } = summarize(kind, data, ports(), filter);
+  if (!stats[filter.chart]) filter.chart = 0;
+  const cards = $(".pf-stats");
+  if (cards.childElementCount !== stats.length) {
+    cards.replaceChildren(...stats.map(() => {
+      const card = el("button");
+      card.append(el("span"), el("strong"), el("small"));
+      return card;
+    }));
   }
+  stats.forEach((m, i) => {
+    const card = cards.children[i];
+    const active = i === filter.chart;
+    card.dataset.chart = i;
+    card.title = "Plot " + m.label.toLowerCase() + (m.unit ? " (" + m.unit + ")" : "");
+    card.classList.toggle("pf-warn", !!m.alert);
+    card.setAttribute("aria-pressed", String(active));
+    card.children[0].textContent = m.label;
+    card.children[1].textContent = m.value;
+    card.children[2].textContent = m.unit ?? "";
+  });
+  drawPlot(stats[filter.chart]);
+}
 
-  function metricRow(label, value) {
-    return (
-      '<div style="display:flex;justify-content:space-between;padding:4px 0;border-bottom:1px solid #1e293b;">' +
-      '<span style="color:#94a3b8;font-size:11px;">' + label + "</span>" +
-      '<span style="color:#c084fc;font-weight:bold;font-size:12px;">' + value + "</span>" +
-      "</div>"
-    );
+function messageButton(row) {
+  const button = el("button", "pf-row");
+  button.dataset.seq = row.seq;
+  button.setAttribute("aria-pressed", String(selected === row));
+  const warning = row.issue || row.reply?.issue;
+  const latest = filters[kind].latest;
+  const [key, name, origin, note] = latest ? latestCells(row) :
+    [row.time, row.action, row.source, row.note || row.reply?.note];
+  const title = el("span", "pf-action", name);
+  const source = el("span", "pf-source", origin || "—");
+  const value = el("span", "pf-value", note || "—");
+  const tone = warning ? "issue" : /Telemetry|MeterValues|PATCH|Heartbeat/.test(row.action)
+    ? "reading" : /Boot|Start|Register|Session PUT|Price/.test(row.action)
+      ? "start" : /Stop|CDR/.test(row.action) ? "end" : "other";
+  button.dataset.tone = tone;
+  if (!latest && row.reply) {
+    const pair = el("small", "pf-pair", "↔");
+    pair.title = "Paired response";
+    title.append(pair);
   }
+  button.title = [row.entry.timestamp, row.action, row.source, row.note, row.reply?.note].filter(Boolean).join(" · ");
+  button.append(el("span", "pf-key", key), title, source, value);
+  return button;
+}
 
-  function renderMetrics(m) {
-    var html = "";
-    html += metricRow("Charge Attempt Success", m.attemptSuccessRate + " (" + m.attemptSuccess + "/" + m.attemptTotal + ")");
-    html += metricRow("Visit Success", m.visitSuccessRate + " (" + m.visitSuccess + "/" + m.visitTotal + ")");
-    for (var i = 0; i < m.downtime.length; i++) {
-      var d = m.downtime[i];
-      html += metricRow(d.type + " Downtime", d.minutes + " min (" + d.incidents + ")");
-    }
-    html += metricRow("Transactions", String(m.transactions));
-    html += metricRow("Status Changes", String(m.statusChanges));
-    html += '<div style="color:#6b7280;font-size:9px;margin-top:8px;text-align:center;">' +
-      m.messagesAnalyzed + " messages analyzed &middot; " + m.portsCount + " ports</div>";
-    showResults(html);
+function showMessages(data) {
+  const start = page * pageSize;
+  const visible = matches.slice(start, start + pageSize);
+  const focused = stream.contains(document.activeElement) && document.activeElement.dataset.seq;
+  if (visible.length) {
+    stream.replaceChildren(...visible.map(messageButton));
+    if (focused) stream.querySelector(`[data-seq="${focused}"]`)?.focus({ preventScroll: true });
+  } else {
+    const blank = el("div", "pf-empty");
+    const clear = el("button", "", "Clear filters");
+    clear.dataset.do = "clear";
+    const name = filters[kind].latest ? protocols[kind].view.toLowerCase() : "messages";
+    blank.append(el("strong", "", data.length ? "No matching " + name : "Listening for " + protocols[kind].title));
+    blank.append(data.length ? clear : el("p", "", protocols[kind].hint));
+    stream.replaceChildren(blank);
   }
+  const end = Math.min(matches.length, start + pageSize);
+  const count = $(".pf-counter");
+  const paginated = matches.length > pageSize;
+  const unit = filters[kind].latest ? protocols[kind].view.toLowerCase() : "events";
+  count.textContent = paginated
+    ? `${fmt(start + 1)}–${fmt(end)} of ${fmt(matches.length)}`
+    : fmt(matches.length) + " " + (matches.length === 1 ? unit.slice(0, -1) : unit);
+  count.title = `${fmt(data.length)} raw messages retained. Newest first. Matched OCPP replies share a row.`;
+  $(".pf-pages").hidden = !paginated;
+  action("newer").disabled = !page;
+  action("older").disabled = end >= matches.length;
+  action("analyze").hidden = kind !== "ocpp";
+  action("analyze").disabled = !data.length || analyzing || packing;
+  action("ports").hidden = kind !== "ocpp";
+  action("ports").disabled = !ports().length;
+  action("bundle").hidden = kind !== "ocpp";
+  action("bundle").disabled = !data.length || packing || analyzing;
+  action("export").disabled = !data.length && !(kind === "ocpp" && ports().length);
+  action("csv").disabled = !data.length;
+  action("matching").disabled = action("jsonl").disabled = !matches.length;
+}
 
-  async function runAnalysis() {
-    if (analysisRunning || buffers.ocpp.messages.length === 0) return;
-    if (typeof window.kwwhatAnalyze !== "function") {
-      showResults('<div style="color:#f87171;padding:20px 0;text-align:center;">kwwhat_analyze.js not loaded</div>');
-      return;
+function facts(parent, fields) {
+  const dl = el("dl");
+  for (const [name, value] of fields) dl.append(el("dt", "", name), el("dd", "", value));
+  parent.append(dl);
+}
+
+function payload(parent, title, row, open = true) {
+  const block = el("details", "pf-wire");
+  block.open = open;
+  const summary = el("summary", "", title);
+  const copy = el("button");
+  copy.innerHTML = icon("copy") + "Copy";
+  copy.setAttribute("aria-label", "Copy " + title.toLowerCase());
+  copy.addEventListener("click", e => {
+    e.preventDefault();
+    copyRaw(row.entry.msg);
+  });
+  summary.append(copy);
+  const obj = parseMessage(row.entry);
+  const code = el("pre", "", typeof obj === "string" ? obj : JSON.stringify(obj, null, 2));
+  code.tabIndex = 0;
+  block.append(summary, code);
+  parent.append(block);
+}
+
+function visitPanel(check) {
+  const box = el("div", "pf-check");
+  const mismatch = check.difference && !check.rounding;
+  const label = el("strong", mismatch ? "pf-mismatch" : "");
+  label.innerHTML = icon(mismatch ? "alert" : "check");
+  label.append(mismatch
+    ? "Meter and receipt differ by " + fmt(Math.abs(check.difference)) + " Wh"
+    : check.rounding ? "Meter and receipt agree within OCPP rounding" : "Meter and receipt agree");
+  box.append(label);
+  const line = (key, value, action) => {
+    const item = el(action ? "button" : "div", "pf-check-line");
+    const name = el("span", "pf-" + key);
+    name.innerHTML = icon(key);
+    name.append(protocols[key].title);
+    item.append(name, value);
+    if (action) {
+      item.insertAdjacentHTML("beforeend", icon("arrow"));
+      item.addEventListener("click", action);
     }
+    box.append(item);
+  };
+  const reason = { Local: "Local stop", PowerLoss: "Power loss" }[check.reason] || check.reason;
+  line("ocpp", check.metered + (reason ? " · " + reason : ""));
+  line("ocpi", check.reported + " · " + check.billed);
+  if (check.grid) {
+    const label = check.grid.signal === "Report" ? " highest reported average" : " site peak during visit";
+    line("openadr", check.peak + label, () => changeTab("openadr", check.grid));
+  }
+  detail.append(box);
+}
 
-    analysisRunning = true;
-    analyzeBtn.textContent = "Running\u2026";
-    analyzeBtn.disabled = true;
-    analyzeBtn.style.opacity = "0.6";
+function inspectMessage(row) {
+  const meta = inspect(row, ports(), rows("ocpi"));
+  const head = el("div", "pf-intro");
+  const tag = el("span", "pf-tag", row.group);
+  head.append(tag, el("time", "", String(row.entry.timestamp).slice(0, 10) + " · " + row.time + " UTC"));
+  detail.append(head, el("h3", "", row.action));
+  if (meta.text) detail.append(el("p", "", meta.text));
 
-    showResults(
-      '<div style="color:#94a3b8;padding:20px 0;text-align:center;">' +
-      '<div style="margin-bottom:8px;">Loading DuckDB-WASM...</div>' +
-      '<div style="font-size:10px;color:#6b7280;">First load fetches ~10MB from CDN</div></div>'
-    );
-
-    var result = await window.kwwhatAnalyze(buffers.ocpp.messages, window.__kwtycoon_ocpp_ports || []);
-
-    if (result.ok) {
-      renderMetrics(result.metrics);
-    } else {
-      showResults(
-        '<div style="color:#f87171;padding:12px 0;">' +
-        '<div style="font-weight:bold;margin-bottom:4px;">Analysis failed</div>' +
-        '<div style="font-size:10px;word-break:break-all;">' + result.error + "</div></div>"
-      );
+  const links = el("div", "pf-links");
+  function link(label, trigger) {
+    const b = el("button", "", label);
+    b.addEventListener("click", trigger);
+    links.append(b);
+  }
+  const related = relatedVisit(row, rows("ocpp"), rows("ocpi"));
+  const check = visitCheck(row, related, rows("ocpp"), rows("ocpi"), rows("openadr"));
+  if (check) visitPanel(check);
+  const session = row.session ?? related?.session;
+  const transaction = transactionId(kind === "ocpp" ? row : related);
+  if (session && !filters[kind].session) {
+    link("Trace " + session, () => changeTab("ocpi", { session }));
+  }
+  if (transaction != null && filters[kind].transaction == null) {
+    link("OCPP · Txn " + transaction, () => changeTab("ocpp", { scope: row.charger, transaction }));
+  }
+  if (row.charger) {
+    if (kind !== "ocpp" || filters[kind].latest || filters[kind].transaction != null) {
+      link("OCPP · " + row.charger, () => changeTab("ocpp", { scope: row.charger }));
     }
-
-    analysisRunning = false;
-    if (analyzeBtn) {
-      analyzeBtn.textContent = "Run";
-      analyzeBtn.disabled = buffers.ocpp.messages.length === 0;
-      analyzeBtn.style.opacity = buffers.ocpp.messages.length === 0 ? "0.5" : "1";
+    if (kind !== "ocpi" || filters[kind].session) {
+      link("OCPI · " + row.charger, () => changeTab("ocpi", { scope: row.charger }));
     }
   }
-
-  // ─── Data export ───
-
-  function downloadFile(filename, content, mime) {
-    var blob = new Blob([content], { type: mime || "text/plain" });
-    var a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = filename;
-    a.click();
-    URL.revokeObjectURL(a.href);
+  if (meta.site && kind !== "openadr") {
+    link("OpenADR · " + meta.site, () => changeTab("openadr", { scope: meta.site, latest: true }));
   }
-
-  function arrayToCsv(headers, rows, fieldGetter) {
-    var lines = [headers.join(",")];
-    for (var i = 0; i < rows.length; i++) {
-      var vals = fieldGetter(rows[i]);
-      for (var j = 0; j < vals.length; j++) {
-        var v = vals[j] || "";
-        if (v.indexOf(",") !== -1 || v.indexOf('"') !== -1 || v.indexOf("\n") !== -1) {
-          vals[j] = '"' + v.replace(/"/g, '""') + '"';
-        }
-      }
-      lines.push(vals.join(","));
-    }
-    return lines.join("\n");
+  if (kind === "openadr" && !filters.openadr.signal && ["Event", "Report"].includes(row.group)) {
+    link("Signal history", () => changeTab("openadr", {
+      scope: row.site || "", signal: row.action, origin: row.source,
+    }));
   }
-
-  function exportFeed(tabId) {
-    var buf = buffers[tabId];
-    if (!buf || buf.messages.length === 0) return;
-
-    if (tabId === "ocpp") {
-      downloadFile("ocpp_messages.csv", arrayToCsv(
-        ["timestamp", "id", "action", "msg"],
-        buf.messages,
-        function (m) { return [m.timestamp, m.id, m.action, m.msg]; }
-      ), "text/csv");
-
-      var ports = window.__kwtycoon_ocpp_ports || [];
-      if (ports.length > 0) {
-        downloadFile("ocpp_ports.csv", arrayToCsv(
-          ["charge_point_id", "location_id", "port_id", "connector_id", "connector_type", "commissioned_ts", "decommissioned_ts"],
-          ports,
-          function (p) { return [p.charge_point_id, p.location_id, p.port_id, p.connector_id, p.connector_type, p.commissioned_ts || "", ""]; }
-        ), "text/csv");
-      }
-    } else if (tabId === "openadr") {
-      downloadFile("openadr_messages.csv", arrayToCsv(
-        ["timestamp", "ven_id", "message_type", "action", "msg"],
-        buf.messages,
-        function (m) { return [m.timestamp, m.ven_id, m.message_type, m.action, m.msg]; }
-      ), "text/csv");
-    } else if (tabId === "ocpi") {
-      downloadFile("ocpi_messages.csv", arrayToCsv(
-        ["timestamp", "party_id", "object_type", "action", "msg"],
-        buf.messages,
-        function (m) { return [m.timestamp, m.party_id, m.object_type, m.action, m.msg]; }
-      ), "text/csv");
-    }
+  if ((kind === "openadr" || row.group === "Incident") && row.site && ports().length) {
+    const targets = new Set(ports().filter(p => p.location_id === row.site).map(p => p.charge_point_id));
+    for (const id of targets) link("OCPP · " + id, () => changeTab("ocpp", { scope: id }));
   }
+  if (links.childElementCount) detail.append(links);
+  facts(detail, meta.fields);
+  payload(detail, row.reply ? "Request" : "Payload", row);
+  if (row.reply) payload(detail, row.reply.type === 4 ? "Call error" : "Response", row.reply);
+  if (meta.tariff) payload(detail, "Published tariff", meta.tariff, false);
+}
 
+function showSide() {
+  const show = !!(analysis || selected || wide);
+  $(".pf-side").hidden = !show;
+  panel.classList.toggle("pf-split", show);
+  panel.classList.toggle("pf-report", !!analysis);
+  action("expand").innerHTML = icon(show ? "collapse" : "expand");
+  action("expand").title = show ? "Collapse curtain" : "Expand curtain";
+  action("expand").setAttribute("aria-label", action("expand").title);
+  const preview = wide && !selected && !analysis;
+  $(".pf-detail-head strong").textContent = analysis ? "kwwhat · Charging overview" : preview ? "Latest message" : "Message details";
+  action("report").hidden = !!analysis || !held?.report;
+  action("inputs").hidden = !analysis?.ok;
+  action("inputs").disabled = packing;
+  action("prev").hidden = action("next").hidden = !selected;
+  action("prev").disabled = position() <= 0;
+  action("next").disabled = position() >= matches.length - 1;
+  detail.replaceChildren();
+  if (!show) return;
+  if (analysis) renderAnalysis();
+  else if (selected || matches.length) inspectMessage(selected || matches[0]);
+  else detail.append(el("p", "", "Select a message to see its decoded fields and original payload."));
+  detail.scrollTop = analysis?.scroll || 0;
+}
+
+function render() {
+  if (panel.hidden) return;
+  const filter = filters[kind];
+  const data = rows();
+  panel.dataset.active = kind;
+  for (const b of panel.querySelectorAll("[data-protocol]")) {
+    b.setAttribute("aria-pressed", String(b.dataset.protocol === kind));
+  }
+  liveButton();
+  controls(data, filter);
+  overview(data, filter);
+  const filtered = filterRows(data, filter);
+  matches = filter.latest ? latestRows(kind, filtered, ports()) : filtered.reverse();
+  showMessages(data);
+  showSide();
+  dirty = false;
+}
+
+function moveTo(row) {
+  if (!row) return;
+  hold();
+  analysis = null;
+  selected = row;
+  const i = position();
+  page = Math.floor(i / pageSize);
+  showMessages(rows());
+  showSide();
+  stream.children[i % pageSize]?.scrollIntoView({ block: "nearest" });
+  action("back").focus({ preventScroll: true });
+}
+
+function back() {
+  wide = false;
+  analysis = selected = null;
+  showMessages(rows());
+  showSide();
+  panel.focus({ preventScroll: true });
+}
+
+async function copyRaw(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    notice("Payload copied");
+  } catch {
+    const area = el("textarea");
+    area.value = text;
+    panel.append(area);
+    area.select();
+    const copied = document.execCommand?.("copy");
+    area.remove();
+    notice(copied ? "Payload copied" : "Clipboard unavailable. Select the payload to copy it.");
+  }
+}
+
+function download(type) {
+  const ext = type === "jsonl" ? "jsonl" : "csv";
+  const registry = type === "ports";
+  const matching = type === "matching" || type === "jsonl";
+  const selected = new Set(matches);
+  const data = registry ? ports() : rows()
+    .filter(row => !matching || selected.has(row.request || row)).map(row => row.entry);
+  const text = type === "jsonl" ? data.map(r => JSON.stringify(r)).join("\n") :
+    csv(registry ? portColumns : protocols[kind].columns, data);
+  const blob = new Blob([text], { type: ext === "csv" ? "text/csv;charset=utf-8" : "application/x-ndjson" });
+  save(blob, registry ? "ocpp_ports.csv" : kind + (matching ? "_filtered." : "_messages.") + ext);
+  notice("Exported " + fmt(data.length) + (registry ? " ports" : " messages"));
+}
+
+function save(blob, filename) {
+  const link = el("a");
+  link.href = URL.createObjectURL(blob);
+  link.download = filename;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 5000);
+}
+
+let packing = false;
+async function exportInputs() {
+  if (packing || analyzing) return;
+  packing = action("bundle").disabled = action("inputs").disabled = true;
+  action("analyze").disabled = true;
+  notice("Preparing all OCPP messages and equipment files…");
+  try {
+    // Freeze the inputs at the click, even while the local module loads.
+    const messages = rows("ocpp").map(r => r.entry);
+    const registry = ports();
+    const { exportOcpp } = await import("./kwwhat_analyze.js");
+    const zip = await exportOcpp(messages, registry);
+    save(zip, "kwwhat.zip");
+    notice("Exported OCPP, chargers, ports and connectors");
+  } catch {
+    notice("Couldn’t build the ZIP. Check your connection or export the CSV files.");
+  } finally {
+    packing = action("inputs").disabled = false;
+    action("analyze").disabled = action("bundle").disabled = !rows("ocpp").length;
+  }
+}
+
+let analyzing = false;
+async function analyze() {
+  if (analyzing || packing || !rows("ocpp").length) return;
+  hold();
+  selected = null;
+  if (held.report) {
+    analysis = held.report;
+    showSide();
+    action("back").focus({ preventScroll: true });
+    return;
+  }
+  const snapshot = held;
+  analyzing = action("analyze").disabled = action("bundle").disabled = true;
+  const task = analysis = { loading: true, view: { limit: 8 } };
+  showSide();
+  action("back").focus({ preventScroll: true });
+  try {
+    const { analyzeOcpp } = await import("./kwwhat_analyze.js");
+    const result = await analyzeOcpp(snapshot.rows.ocpp.map(r => r.entry), snapshot.ports);
+    Object.assign(task, result);
+    if (task.ok) snapshot.report = task;
+  } catch (error) {
+    task.error = error.message;
+  } finally {
+    analyzing = task.loading = false;
+    action("analyze").disabled = action("bundle").disabled = !rows("ocpp").length;
+    if (analysis === task) showSide();
+  }
+}
+
+function renderAnalysis() {
+  if (analysis.loading) {
+    detail.append(el("p", "kw-loading", "Analyzing all retained OCPP messages on this device. The first run downloads DuckDB-Wasm."));
+    return;
+  }
+  if (!analysis.ok) {
+    const retry = el("button", "kw-more", "Try again");
+    retry.onclick = analyze;
+    detail.append(el("p", "", "Couldn’t run DuckDB. Check your connection or export the CSV files."),
+      el("pre", "", analysis.error), retry);
+    return;
+  }
+  const locations = new Map();
+  for (const r of rows("ocpi")) {
+    if (r.action === "Location PUT" && r.site) locations.set(r.site, parseMessage(r.entry)?.name);
+  }
+  const open = (charger, filter = {}) => {
+    analysis.scroll = detail.scrollTop;
+    changeTab("ocpp", { scope: charger, ...filter });
+    if (!matches.length) notice("No matching messages remain in the log.");
+  };
+  renderReport(detail, analysis.metrics, analysis.view, {
+    el, icon, locations,
+    openVisit(v) {
+      // A preparing attempt can fail before it has a transaction ID.
+      const filter = v.txn == null ? { period: { start: v.start_ms, end: v.end_ms ?? Infinity } }
+        : { transaction: Number(v.txn) };
+      open(v.charger, filter);
+      moveTo(matches.find(r => r.action === "StopTransaction") || matches[0]);
+    },
+    openOutage({ charger, type, start }) {
+      open(charger);
+      const fault = type === "FAULTED" && matches.find(r => r.ms === start && r.status === "Faulted");
+      moveTo(fault || matches.find(r => r.ms <= start) || matches.at(-1));
+    },
+    openPort(charger) {
+      open(charger);
+      moveTo(matches.find(r => r.action === "StatusNotification") || matches[0]);
+    },
+  });
+}
+
+tab.addEventListener("click", () => toggle(panel.hidden));
+groupPick.addEventListener("change", () => { filters[kind].group = groupPick.value; resetView(); });
+scopePick.addEventListener("change", () => {
+  Object.assign(filters[kind], { scope: scopePick.value, transaction: null, session: null, signal: null, period: null });
+  resetView();
+});
+searchBox.addEventListener("input", () => { filters[kind].search = searchBox.value; resetView(); });
+stream.addEventListener("pointerdown", event => { if (event.target.closest(".pf-row")) hold(); });
+stream.addEventListener("scroll", () => {
+  if (!panel.hidden && stream.scrollTop > 12) hold();
+});
+
+panel.addEventListener("click", event => {
+  const b = event.target.closest("button");
+  if (!b || b.disabled) return;
+  const d = b.dataset;
+  if (d.do !== "export") $(".pf-export").hidden = true;
+  if (d.protocol) return changeTab(d.protocol);
+  if (d.seq) return moveTo(matches.find(row => row.seq === Number(d.seq)));
+  if (d.chart) {
+    filters[kind].chart = Number(d.chart);
+    overview(rows(), filters[kind]);
+  }
+  switch (d.do) {
+    case "messages":
+    case "latest":
+      filters[kind].latest = d.do === "latest";
+      resetView();
+      break;
+    case "live":
+      if (!held) hold();
+      else { held = null; resetView(); }
+      break;
+    case "close": toggle(false); break;
+    case "expand":
+      if (wide || selected || analysis) back();
+      else { wide = true; showSide(); }
+      break;
+    case "back": back(); break;
+    case "prev": moveTo(matches[position() - 1]); break;
+    case "next": moveTo(matches[position() + 1]); break;
+    case "older":
+    case "newer":
+      hold();
+      page += d.do === "older" ? 1 : -1;
+      stream.scrollTop = 0;
+      back();
+      break;
+    case "clear":
+      filters[kind] = makeFilter(kind);
+      changeTab(kind);
+      break;
+    case "analyze": analyze(); break;
+    case "report": changeTab("ocpp"); analyze(); break;
+    case "inputs":
+    case "bundle": exportInputs(); break;
+    case "export": $(".pf-export").hidden = !$(".pf-export").hidden; break;
+    case "csv":
+    case "matching":
+    case "jsonl":
+    case "ports": download(d.do); break;
+  }
+});
+
+document.addEventListener("pointerdown", e => {
+  if (!e.target.closest(".pf-export, [data-do='export']")) $(".pf-export").hidden = true;
+});
+
+// Winit listens on the game canvas. Capture shortcuts before they reach the
+// game, but leave ordinary typing and camera controls outside the panel alone.
+window.addEventListener("keydown", e => {
+  if (tab.hidden || !document.body.classList.contains("game-mode") || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.key === "F2") {
+    if (!e.repeat) toggle(panel.hidden);
+  } else if (panel.hidden) {
+    return;
+  } else if (e.key === "Escape") {
+    if (!$(".pf-export").hidden) $(".pf-export").hidden = true;
+    else if (selected || analysis) back();
+    else if (e.target === searchBox && searchBox.value) {
+      searchBox.value = filters[kind].search = "";
+      resetView();
+    } else toggle(false);
+  } else if (e.target.matches?.("input, select, textarea")) {
+    return;
+  } else if (e.key === "/") {
+    searchBox.focus();
+  } else if (selected && ["ArrowLeft", "ArrowRight"].includes(e.key)) {
+    moveTo(matches[position() + (e.key === "ArrowLeft" ? -1 : 1)]);
+  } else {
+    return;
+  }
+  e.preventDefault();
+  e.stopPropagation();
+}, true);
+
+// Drain each batch on the next paint even with the curtain closed. Rebuild
+// only the active view, at most four times per second. Never touch the ECS.
+let lastRefresh = 0;
+let lastState;
+function poll(now) {
   requestAnimationFrame(poll);
-})();
+  const { app_state: state, hud_hidden, elements } = window.__kwtycoon_bridge ?? {};
+  const hidden = !!hud_hidden || launch?.hidden === false;
+  if (tab.hidden !== hidden) tab.hidden = hidden;
+  // Show charger opens the inspector on the right. Keep the technician
+  // and hero actions readable and tappable even on short landscape screens.
+  tab.classList.toggle("pf-left", !!elements?.["Button_Close inspector"]?.width);
+  if (state === "Loading" && lastState && lastState !== state) {
+    logs = makeMap(id => new Feed(id));
+    filters = makeMap(makeFilter);
+    held = selected = analysis = null;
+    searchBox.value = "";
+    page = 0;
+    dirty = true;
+  }
+  lastState = state;
+  if (!panel.hidden && (hidden || !document.body.classList.contains("game-mode"))) toggle(false);
+  for (const id of ids) {
+    const key = "__kwtycoon_" + id + "_feed";
+    const batch = window[key];
+    if (!Array.isArray(batch) || !batch.length) continue;
+    window[key] = null;
+    logs[id].append(batch);
+    if (kind === id) dirty = true;
+  }
+  if (Array.isArray(window.__kwtycoon_ocpp_ports) && currentPorts !== window.__kwtycoon_ocpp_ports) {
+    currentPorts = window.__kwtycoon_ocpp_ports;
+    dirty = true;
+  }
+  if (panel.hidden || now - lastRefresh < 250) return;
+  lastRefresh = now;
+  if (held) liveButton();
+  else if (dirty) render();
+}
+requestAnimationFrame(poll);

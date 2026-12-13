@@ -1,0 +1,557 @@
+//! Floating views of the core's player records. The host owns only drawing,
+//! page selection and Escape. The core retains its button handlers, live
+//! accounts, achievements, leaderboard retrieval and close lifecycle.
+use bevy::{ecs::hierarchy::ChildSpawnerCommands, prelude::*, ui::FocusPolicy};
+use kilowatt_tycoon::ui::input::{Button, Interaction};
+use kilowatt_tycoon::{
+    api::LeaderboardService,
+    resources::{
+        AchievementContext, AchievementKind, AchievementProgress, AchievementState,
+        AchievementTier, GameState, LeaderboardData, MultiSiteManager,
+    },
+    states::{self, AppState},
+    systems::GameSystemSet,
+    ui::{self, LedgerTab},
+};
+use rust_decimal::Decimal;
+use ui::{NoticeHistory, RecordsPage, statement_dollars as usd};
+
+mod awards;
+mod ledger;
+pub(super) use awards::bell;
+
+const INK: Color = Color::srgb_u8(10, 22, 36);
+const RAISED: Color = Color::srgb_u8(24, 40, 58);
+const LINE: Color = Color::srgb_u8(60, 80, 100);
+const PAPER: Color = Color::srgb_u8(250, 248, 238);
+const BODY: Color = Color::srgb_u8(192, 207, 222);
+const MINT: Color = Color::srgb_u8(116, 233, 176);
+const GOLD: Color = Color::srgb_u8(255, 202, 79);
+const RED: Color = Color::srgb_u8(255, 141, 127);
+
+pub(super) fn install(app: &mut App) {
+    app.insert_resource(ui::CustomRecordsUi)
+        .add_systems(
+            Update,
+            keys.before(GameSystemSet::TimeUpdate)
+                .before(GameSystemSet::BuildInput)
+                .before(GameSystemSet::Input)
+                .before(states::toggle_pause),
+        )
+        .add_systems(OnExit(AppState::Playing), close)
+        .add_systems(
+            Update,
+            (
+                awards::navigate,
+                render,
+                awards::update_progress,
+                hover,
+                awards::highlight,
+            )
+                .chain()
+                .after(GameSystemSet::UiUpdate)
+                .run_if(in_state(AppState::Playing)),
+        );
+}
+
+fn keys(
+    mut keys: ResMut<ButtonInput<KeyCode>>,
+    mut ledger: ResMut<ui::LedgerModalState>,
+    mut badges: ResMut<ui::AchievementModalState>,
+    mut leaders: ResMut<ui::LeaderboardModalState>,
+    state: Res<State<AppState>>,
+) {
+    let open = ledger.is_open || badges.is_open || leaders.is_open;
+    if *state.get() != AppState::Playing || badges.is_open || leaders.is_open {
+        keys.clear_just_pressed(KeyCode::KeyL);
+    }
+    if open && keys.clear_just_pressed(KeyCode::Escape) {
+        ledger.close();
+        badges.close();
+        leaders.close();
+        keys.clear_just_pressed(KeyCode::KeyL);
+    }
+}
+
+// A day can end while the player is reading the ledger.
+fn close(
+    mut commands: Commands,
+    mut ledger: ResMut<ui::LedgerModalState>,
+    mut badges: ResMut<ui::AchievementModalState>,
+    mut leaders: ResMut<ui::LeaderboardModalState>,
+    panels: Query<Entity, With<Sheet>>,
+) {
+    ledger.close();
+    badges.close();
+    leaders.close();
+    for e in &panels {
+        commands.entity(e).try_despawn();
+    }
+}
+
+#[derive(Component, PartialEq, Eq)]
+enum Sheet {
+    Ledger(ledger::Page),
+    Badges(RecordsPage, usize, u64),
+    Leaders(i64, u32),
+}
+
+#[derive(Component, Clone, Copy)]
+enum ButtonKind {
+    Close,
+    Newer,
+    Older,
+    Tab(bool),
+}
+
+fn hover(
+    mut buttons: Query<(&Interaction, &ButtonKind, &mut BackgroundColor), Changed<Interaction>>,
+) {
+    for (interaction, kind, mut bg) in &mut buttons {
+        bg.0 = match kind {
+            ButtonKind::Tab(true) => MINT,
+            _ if *interaction == Interaction::Pressed => LINE,
+            _ if *interaction == Interaction::Hovered => Color::srgb_u8(42, 67, 88),
+            _ => RAISED,
+        };
+    }
+}
+
+fn row(gap: f32) -> Node {
+    Node {
+        width: percent(100),
+        column_gap: px(gap),
+        align_items: AlignItems::Center,
+        flex_shrink: 0.,
+        ..default()
+    }
+}
+
+fn col(gap: f32) -> Node {
+    Node {
+        flex_direction: FlexDirection::Column,
+        row_gap: px(gap),
+        flex_shrink: 0.,
+        ..default()
+    }
+}
+
+fn fill() -> Node {
+    Node {
+        flex_grow: 1.,
+        min_width: px(0),
+        flex_basis: px(0),
+        ..default()
+    }
+}
+
+struct Face(Handle<Font>);
+
+impl Face {
+    fn text(&self, label: impl Into<String>, size: f32, color: Color) -> impl Bundle {
+        (
+            Text::new(label),
+            TextFont {
+                font: self.0.clone().into(),
+                font_size: FontSize::Px(size),
+                ..default()
+            },
+            TextColor(color),
+            Pickable::IGNORE,
+        )
+    }
+
+    fn button(
+        &self,
+        p: &mut ChildSpawnerCommands,
+        kind: ButtonKind,
+        label: &str,
+        marker: impl Bundle,
+    ) {
+        let active = matches!(kind, ButtonKind::Tab(true));
+        let close = matches!(kind, ButtonKind::Close);
+        p.spawn((
+            Button,
+            kind,
+            marker,
+            Node {
+                border_radius: BorderRadius::all(px(9)),
+                height: px(38),
+                min_width: px(40),
+                padding: UiRect::horizontal(px(if close { 10 } else { 18 })),
+                align_items: AlignItems::Center,
+                justify_content: JustifyContent::Center,
+                border: UiRect::all(px(1)),
+                ..default()
+            },
+            BackgroundColor(if active { MINT } else { RAISED }),
+            BorderColor::all(if active { MINT } else { LINE }),
+        ))
+        .with_child(self.text(
+            label,
+            if close { 23. } else { 16. },
+            if active { INK } else { PAPER },
+        ));
+    }
+
+    fn bar(&self, p: &mut ChildSpawnerCommands, progress: f32, color: Color, binding: impl Bundle) {
+        p.spawn((
+            Node {
+                border_radius: BorderRadius::MAX,
+                width: percent(100),
+                height: px(6),
+                ..default()
+            },
+            BackgroundColor(LINE),
+        ))
+        .with_child((
+            binding,
+            Node {
+                border_radius: BorderRadius::MAX,
+                width: percent(progress * 100.),
+                height: percent(100),
+                ..default()
+            },
+            BackgroundColor(color),
+        ));
+    }
+
+    fn heading(&self, p: &mut ChildSpawnerCommands, label: &str, stat: &str, tone: Color) {
+        p.spawn((
+            Node {
+                border_radius: BorderRadius::all(px(10)),
+                padding: UiRect::axes(px(17), px(12)),
+                justify_content: JustifyContent::SpaceBetween,
+                ..row(8.)
+            },
+            BackgroundColor(RAISED),
+        ))
+        .with_children(|p| {
+            p.spawn(self.text(label, 17., BODY));
+            p.spawn(self.text(stat, 22., tone));
+        });
+    }
+}
+
+fn scroll(p: &mut ChildSpawnerCommands, gap: f32, rows: impl FnOnce(&mut ChildSpawnerCommands)) {
+    p.spawn((
+        Node {
+            width: percent(100),
+            flex_direction: FlexDirection::Column,
+            min_height: px(0),
+            overflow: Overflow::scroll_y(),
+            ..default()
+        },
+        ScrollPosition::default(),
+    ))
+    .with_children(|p| {
+        p.spawn(Node {
+            width: percent(100),
+            ..col(gap)
+        })
+        .with_children(rows);
+    });
+}
+
+impl Sheet {
+    fn meta(&self) -> (&str, &str, Color, f32) {
+        match self {
+            Self::Ledger(..) => ("General ledger", "ledger", MINT, 844.),
+            Self::Badges(RecordsPage::Notifications, ..) => ("Notifications", "bell", MINT, 810.),
+            Self::Badges(..) => ("Achievements", "trophy", GOLD, 964.),
+            Self::Leaders(..) => ("Leaderboard", "trophy", GOLD, 694.),
+        }
+    }
+
+    fn frame(
+        self,
+        commands: &mut Commands,
+        server: &AssetServer,
+        body: impl FnOnce(&mut ChildSpawnerCommands, &Face),
+    ) {
+        let face = Face(server.load("kw://v2/art/Lato-Bold.ttf"));
+        let mut overlay = commands.spawn((
+            Node {
+                width: percent(100),
+                height: percent(100),
+                position_type: PositionType::Absolute,
+                align_items: AlignItems::Center,
+                justify_content: JustifyContent::Center,
+                ..default()
+            },
+            Interaction::None,
+            FocusPolicy::Block,
+            GlobalZIndex(2000),
+            BackgroundColor(Color::srgba(0.01, 0.03, 0.06, 0.60)),
+        ));
+        match self {
+            Self::Ledger(..) => overlay.insert(ui::LedgerModalUI),
+            Self::Badges(..) => overlay.insert(ui::AchievementModalUI),
+            Self::Leaders(..) => overlay.insert(ui::LeaderboardModalUI),
+        };
+        let (title, icon, tint, width) = self.meta();
+        overlay.with_children(|p| {
+            p.spawn((
+                Node {
+                    border_radius: BorderRadius::all(px(18)),
+                    width: px(width),
+                    max_width: percent(94),
+                    max_height: percent(91),
+                    padding: UiRect::all(px(28)),
+                    border: UiRect::all(px(1)),
+                    ..col(18.)
+                },
+                BorderColor::all(LINE),
+                BackgroundColor(INK),
+                BoxShadow::new(Color::BLACK.with_alpha(0.42), px(0), px(12), px(0), px(42)),
+            ))
+            .with_children(|p| {
+                p.spawn(Node {
+                    border: UiRect::bottom(px(1)),
+                    padding: UiRect::bottom(px(18)),
+                    ..row(14.)
+                })
+                .insert(BorderColor::all(LINE))
+                .with_children(|p| {
+                    p.spawn((
+                        ImageNode::new(server.load(format!("kw://v2/art/icons/{icon}.png")))
+                            .with_color(tint),
+                        Node {
+                            width: px(29),
+                            height: px(29),
+                            ..default()
+                        },
+                    ));
+                    p.spawn((face.text(title, 30., PAPER), fill()));
+                    if let Self::Badges(page, ..) = self {
+                        awards::switch_page(p, &face, server, page);
+                    }
+                    p.spawn(face.text("Esc", 14., BODY));
+                    let close = ButtonKind::Close;
+                    match self {
+                        Self::Ledger(..) => face.button(
+                            p,
+                            close,
+                            "×",
+                            (ui::LedgerCloseButton, Name::new("Close ledger")),
+                        ),
+                        Self::Badges(..) => face.button(p, close, "×", ui::AchievementCloseButton),
+                        Self::Leaders(..) => face.button(p, close, "×", ui::LeaderboardCloseButton),
+                    }
+                });
+                body(p, &face);
+            });
+        });
+        overlay.insert(self);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render(
+    mut commands: Commands,
+    server: Res<AssetServer>,
+    ledger: Res<ui::LedgerModalState>,
+    session: Option<Res<kilowatt_tycoon::network::Session>>,
+    badges: Res<ui::AchievementModalState>,
+    leaders: Res<ui::LeaderboardModalState>,
+    current: Query<(Entity, &Sheet)>,
+    buttons: Query<(&Interaction, &ButtonKind), Changed<Interaction>>,
+    game: Res<GameState>,
+    awards: Res<AchievementState>,
+    sites: Res<MultiSiteManager>,
+    history: Query<&NoticeHistory>,
+    data: Res<LeaderboardData>,
+    service: Option<Res<LeaderboardService>>,
+    time: Res<Time>,
+) {
+    let panel = current.iter().next();
+    let previous = panel.map(|(_, state)| state);
+    if ledger.is_open {
+        let mut page = ledger::Page::new(
+            ledger.active_tab,
+            game.ledger.transaction_count(),
+            session.as_deref().map_or(0, |s| s.generation()),
+            previous,
+        );
+        for (interaction, kind) in &buttons {
+            if *interaction == Interaction::Pressed {
+                page.navigate(*kind);
+            }
+        }
+        let view = Sheet::Ledger(page);
+        if previous == Some(&view) {
+            return;
+        }
+        if let Some((entity, _)) = panel {
+            commands.entity(entity).try_despawn();
+        }
+        view.frame(&mut commands, &server, |p, ui| {
+            page.draw(p, ui, &game.ledger)
+        });
+    } else if badges.is_open {
+        let history = history.single().ok();
+        let revision = history.map_or(0, NoticeHistory::revision);
+        let view = Sheet::Badges(badges.page, awards.unlocked_count(), revision);
+        if previous == Some(&view) {
+            return;
+        }
+        if let Some((entity, _)) = panel {
+            commands.entity(entity).try_despawn();
+        }
+        view.frame(&mut commands, &server, |p, ui| {
+            if badges.page == RecordsPage::Notifications {
+                awards::notifications(p, ui, &server, history);
+            } else {
+                let context = AchievementContext {
+                    game_state: &game,
+                    multi_site: &sites,
+                };
+                awards::collection(p, ui, &server, &awards, badges.page, history, &context);
+            }
+        });
+    } else if leaders.is_open {
+        let score = game.calculate_cumulative_score();
+        let retry = if service.is_some() {
+            data.retry_remaining_secs(time.elapsed_secs_f64()).ceil() as u32
+        } else {
+            0
+        };
+        let view = Sheet::Leaders(score, retry);
+        if previous == Some(&view) && !data.is_changed() {
+            return;
+        }
+        if let Some((entity, _)) = panel {
+            commands.entity(entity).try_despawn();
+        }
+        view.frame(&mut commands, &server, |p, ui| {
+            ranking(p, ui, &data, score, retry, service.is_some())
+        });
+    }
+}
+
+fn ranking(
+    p: &mut ChildSpawnerCommands,
+    ui: &Face,
+    data: &LeaderboardData,
+    score: i64,
+    retry: u32,
+    online: bool,
+) {
+    ui.heading(
+        p,
+        "Your score",
+        &usd(score.into()),
+        if score < 0 { RED } else { MINT },
+    );
+    let note = if !online {
+        "Online rankings are unavailable in this session. Your local score still updates at day end."
+    } else {
+        "Your score is the sum of daily operating profits, submitted at the end of each day."
+    };
+    p.spawn(ui.text(note, 15., BODY));
+    if online && data.is_loading {
+        p.spawn(ui.text("Loading rankings…", 16., BODY));
+    }
+    if online && let Some(message) = &data.error {
+        let retry_info = if retry > 0 {
+            format!("   ·   Retrying in {retry}s")
+        } else {
+            String::new()
+        };
+        p.spawn(ui.text(format!("{message}{retry_info}"), 15., GOLD));
+    }
+    let Some(leader) = data.entries.first() else {
+        if online && !data.is_loading && data.error.is_none() {
+            p.spawn(ui.text("No scores yet.", 16., BODY));
+        }
+        return;
+    };
+    let min = data
+        .entries
+        .iter()
+        .map(|entry| entry.score)
+        .min()
+        .unwrap_or(leader.score);
+    scroll(p, 6., |p| {
+        for (i, entry) in data.entries.iter().enumerate() {
+            let tone = match i {
+                0 => GOLD,
+                1 => PAPER,
+                2 => Color::srgb_u8(240, 170, 115),
+                _ => BODY,
+            };
+            let progress = ui::leaderboard_progress_fraction(entry.score, leader.score, min);
+            p.spawn((
+                Node {
+                    border_radius: BorderRadius::all(px(8)),
+                    padding: UiRect::axes(px(15), px(10)),
+                    ..row(16.)
+                },
+                BackgroundColor(RAISED),
+            ))
+            .with_children(|p| {
+                p.spawn((
+                    ui.text(format!("#{}", i + 1), 17., tone),
+                    Node {
+                        width: px(42),
+                        ..default()
+                    },
+                ));
+                p.spawn((ui.text(&entry.player_name, 17., PAPER), fill()));
+                p.spawn(Node {
+                    width: px(120),
+                    ..default()
+                })
+                .with_children(|p| ui.bar(p, progress, tone, ()));
+                p.spawn((
+                    ui.text(
+                        usd(entry.score.into()),
+                        17.,
+                        if entry.score < 0 { RED } else { MINT },
+                    ),
+                    Node {
+                        width: px(160),
+                        ..default()
+                    },
+                    TextLayout::default().with_justify(Justify::Right),
+                ));
+            });
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn escape_dismisses_an_open_sheet_once_then_reaches_pause() {
+        let mut app = App::new();
+        app.init_resource::<ui::LedgerModalState>()
+            .init_resource::<ui::LeaderboardModalState>()
+            .init_resource::<ui::AchievementModalState>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .insert_resource(State::new(AppState::Playing))
+            .add_systems(Update, keys);
+        for i in 0..4 {
+            let world = app.world_mut();
+            match i {
+                0 => world.resource_mut::<ui::LedgerModalState>().toggle(),
+                1 => world.resource_mut::<ui::AchievementModalState>().open(),
+                2 => world.resource_mut::<ui::LeaderboardModalState>().open(),
+                _ => (),
+            }
+            world
+                .resource_mut::<ButtonInput<KeyCode>>()
+                .press(KeyCode::Escape);
+            app.update();
+            let world = app.world_mut();
+            assert!(!world.resource::<ui::LedgerModalState>().is_open);
+            assert!(!world.resource::<ui::AchievementModalState>().is_open);
+            assert!(!world.resource::<ui::LeaderboardModalState>().is_open);
+            let mut keys = world.resource_mut::<ButtonInput<KeyCode>>();
+            assert_eq!(keys.just_pressed(KeyCode::Escape), i == 3);
+            keys.release(KeyCode::Escape);
+        }
+    }
+}

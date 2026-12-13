@@ -104,7 +104,7 @@ pub fn setup_loading_screen(mut commands: Commands) {
                     top.spawn((
                         Text::new("Kilowatt Tycoon"),
                         TextFont {
-                            font_size: 80.0,
+                            font_size: FontSize::Px(80.0),
                             ..default()
                         },
                         TextColor(Color::srgb(0.2, 0.8, 0.4)),
@@ -112,7 +112,7 @@ pub fn setup_loading_screen(mut commands: Commands) {
                     top.spawn((
                         Text::new("Your Charging Empire Awaits..."),
                         TextFont {
-                            font_size: 22.0,
+                            font_size: FontSize::Px(22.0),
                             ..default()
                         },
                         TextColor(Color::srgb(0.5, 0.6, 0.7)),
@@ -138,7 +138,7 @@ pub fn setup_loading_screen(mut commands: Commands) {
                         MinimalLoadingIndicator,
                         Text::new("Loading..."),
                         TextFont {
-                            font_size: 16.0,
+                            font_size: FontSize::Px(16.0),
                             ..default()
                         },
                         TextColor(Color::srgb(0.6, 0.65, 0.7)),
@@ -300,6 +300,11 @@ pub fn start_asset_loading(
         "chargers/dcfc350/charger_dcfc350_offline.png",
         "chargers/dcfc350/charger_dcfc350_warning.png",
         "chargers/dcfc350/charger_dcfc350_cable_stuck.png",
+        // Chargers - MCS
+        "chargers/mcs/charger_mcs_available.png",
+        "chargers/mcs/charger_mcs_charging.png",
+        "chargers/mcs/charger_mcs_offline.png",
+        "chargers/mcs/charger_mcs_warning.png",
         // Chargers - L2
         "chargers/l2/charger_l2_available.png",
         "chargers/l2/charger_l2_charging.png",
@@ -338,7 +343,8 @@ pub fn start_asset_loading(
         });
     }
 
-    // Load JSON data assets
+    let image_count = loading.tracked_assets.len();
+
     // Chargers configuration
     let chargers_path = "data/chargers/mvp_chargers.chargers.json";
     let chargers_handle: Handle<ChargersAsset> = asset_server.load(chargers_path);
@@ -361,18 +367,10 @@ pub fn start_asset_loading(
     game_data.driver_schedule = scenario_handle;
 
     // Tiled maps - load TMX files (single source of truth for level data)
-    let tiled_maps: Vec<(SiteArchetype, &str)> = vec![
-        (SiteArchetype::ParkingLot, "maps/01_first_street.tmx"),
-        (
-            SiteArchetype::GasStation,
-            "maps/02_quick_charge_express.tmx",
-        ),
-        (SiteArchetype::FleetDepot, "maps/03_central_fleet_plaza.tmx"),
-        (SiteArchetype::ScooterHub, "maps/04_scooter_alley.tmx"),
-    ];
-
+    let json_count = loading.tracked_assets.len() - image_count;
     let mut tiled_handles = HashMap::new();
-    for (archetype, path) in tiled_maps {
+    for &archetype in SiteArchetype::all_variants() {
+        let path = archetype.map_path();
         let handle: Handle<TiledMapAsset> = asset_server.load(path);
         loading.tracked_assets.push(TrackedAsset {
             path: path.to_string(),
@@ -385,9 +383,9 @@ pub fn start_asset_loading(
     info!(
         "Starting to load {} assets ({} images, {} JSON, {} TMX)",
         loading.tracked_assets.len(),
-        loading.tracked_assets.len() - 6, // 2 JSON + 4 TMX
-        2,
-        4
+        image_count,
+        json_count,
+        game_data.tiled_maps.len()
     );
     commands.insert_resource(loading);
 }

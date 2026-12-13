@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <title>Marina open water</title>
+  <rect width="64" height="64" fill="#185b70"/>
+  <g fill="none" stroke-linecap="round">
+    <path stroke="#2d8390" opacity=".32" stroke-width="4" d="M4 17q12-4 23-2t21-1M37 43q8-3 20-1M12 50q7 1 11-1"/>
+    <path stroke="#0a3c57" opacity=".31" stroke-width="3" d="M14 33q12-3 23-2M43 6q5 2 11 0M25 59q6-2 14 0"/>
+    <path stroke="#8ad2cc" opacity=".26" d="M10 14q6-1 13-1M30 19l9 1M32 39l6-1M42 40q5-2 13-1M6 45l5-1M28 53l4-1M17 27l3-1M52 32h4M13 56h4M58 8l2-1M28 4h3"/>
+  </g>
+</svg>

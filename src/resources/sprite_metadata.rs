@@ -64,7 +64,8 @@ pub fn charger_world_size(charger_type: ChargerType, power_kw: f32) -> SpriteSiz
         ChargerType::DcFast if power_kw <= 75.0 => SpriteSize::width(35.0), // DCFC 50kW
         ChargerType::DcFast if power_kw <= 125.0 => SpriteSize::width(38.0), // DCFC 100kW
         ChargerType::DcFast if power_kw <= 200.0 => SpriteSize::width(38.0), // DCFC 150kW
-        ChargerType::DcFast => SpriteSize::width(42.0),                     // DCFC 350kW
+        ChargerType::DcFast if power_kw > 350.0 => SpriteSize::width(52.0),
+        ChargerType::DcFast => SpriteSize::width(42.0), // DCFC 350kW
     }
 }
 
@@ -78,8 +79,8 @@ pub fn prop_world_size(tile_width: f32, tile_height: f32) -> SpriteSize {
 
 /// Get the intended footprint for a single photovoltaic canopy overlay.
 pub fn photovoltaic_canopy_world_size() -> SpriteSize {
-    let tile_size = crate::resources::TILE_SIZE;
-    SpriteSize::size(tile_size * 2.0, tile_size * 2.0)
+    let size = kwt_engine::grid::CANOPY_SIZE;
+    SpriteSize::size(size.x, size.y)
 }
 
 /// Get intended world size for vehicle sprites
@@ -101,6 +102,12 @@ pub fn vehicle_world_size(vehicle_type: crate::components::driver::VehicleType) 
         VehicleType::Tractor => SpriteSize::width(50.0),
         VehicleType::Scooter => SpriteSize::width(22.0),
         VehicleType::Motorcycle => SpriteSize::width(26.0),
+        VehicleType::Snowmobile => SpriteSize::width(22.0),
+        VehicleType::Speedboat | VehicleType::CamperVan => SpriteSize::width(40.0),
+        VehicleType::HaulTruck => SpriteSize::width(60.0),
+        VehicleType::WheelLoader => SpriteSize::width(55.0),
+        VehicleType::Excavator => SpriteSize::width(55.0),
+        VehicleType::Bulldozer => SpriteSize::width(60.0),
         VehicleType::Firetruck => SpriteSize::width(60.0),
     }
 }

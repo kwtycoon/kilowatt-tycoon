@@ -21,6 +21,7 @@
 //! }
 //! ```
 
+use crate::ui::input::Button;
 use bevy::prelude::*;
 
 /// Color palette for consistent UI styling
@@ -173,6 +174,7 @@ impl UiButton {
         (
             Button,
             Node {
+                border_radius: BorderRadius::all(Val::Px(6.0)),
                 width: self.width,
                 height: self.height,
                 justify_content: JustifyContent::Center,
@@ -180,7 +182,6 @@ impl UiButton {
                 ..default()
             },
             BackgroundColor(bg_color),
-            BorderRadius::all(Val::Px(6.0)),
         )
     }
 
@@ -196,7 +197,7 @@ impl UiButton {
                 parent.spawn((
                     Text::new(label),
                     TextFont {
-                        font_size,
+                        font_size: FontSize::Px(font_size),
                         ..default()
                     },
                     TextColor(if enabled {
@@ -266,6 +267,7 @@ impl UiPanel {
     pub fn build(self) -> impl Bundle {
         (
             Node {
+                border_radius: BorderRadius::all(Val::Px(8.0)),
                 width: self.width,
                 height: self.height,
                 flex_direction: FlexDirection::Column,
@@ -274,7 +276,6 @@ impl UiPanel {
                 ..default()
             },
             BackgroundColor(colors::PANEL_BG),
-            BorderRadius::all(Val::Px(8.0)),
         )
     }
 }
@@ -329,12 +330,12 @@ impl UiProgressBar {
     pub fn build_container(self) -> impl Bundle {
         (
             Node {
+                border_radius: BorderRadius::all(Val::Px(self.height / 4.0)),
                 width: Val::Px(self.width),
                 height: Val::Px(self.height),
                 ..default()
             },
             BackgroundColor(self.bg_color),
-            BorderRadius::all(Val::Px(self.height / 4.0)),
         )
     }
 
@@ -342,12 +343,12 @@ impl UiProgressBar {
     pub fn build_fill(&self) -> impl Bundle {
         (
             Node {
+                border_radius: BorderRadius::all(Val::Px(self.height / 4.0)),
                 width: Val::Percent(self.progress * 100.0),
                 height: Val::Percent(100.0),
                 ..default()
             },
             BackgroundColor(self.fill_color),
-            BorderRadius::all(Val::Px(self.height / 4.0)),
         )
     }
 }
@@ -365,7 +366,7 @@ pub fn spawn_labeled_value(commands: &mut ChildSpawner, label: &str, value: &str
             row.spawn((
                 Text::new(label),
                 TextFont {
-                    font_size: 14.0,
+                    font_size: FontSize::Px(14.0),
                     ..default()
                 },
                 TextColor(colors::TEXT_SECONDARY),
@@ -373,7 +374,7 @@ pub fn spawn_labeled_value(commands: &mut ChildSpawner, label: &str, value: &str
             row.spawn((
                 Text::new(value),
                 TextFont {
-                    font_size: 14.0,
+                    font_size: FontSize::Px(14.0),
                     ..default()
                 },
                 TextColor(colors::TEXT_PRIMARY),
@@ -394,7 +395,7 @@ pub fn spawn_section_header(commands: &mut ChildSpawner, title: &str) -> Entity 
             header.spawn((
                 Text::new(title),
                 TextFont {
-                    font_size: 16.0,
+                    font_size: FontSize::Px(16.0),
                     ..default()
                 },
                 TextColor(colors::TEXT_SUCCESS),

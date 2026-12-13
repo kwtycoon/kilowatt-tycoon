@@ -3,41 +3,31 @@
 //! All rendering uses PNG assets (generated from SVG source files).
 //! If assets are missing, the game will fail during the Loading state.
 
-use std::collections::HashMap;
+use kwt_engine::equipment::SiteInstallation;
+pub use kwt_engine::equipment::{
+    ChargerDiff, ChargerSyncRevision, InstalledPad, TransformerDiff, TransformerSyncRevision,
+    compute_charger_diff, compute_transformer_diff,
+};
 
 use bevy::prelude::*;
 use bevy::sprite::Anchor;
 
-use crate::components::charger::{Charger, ChargerSprite, ChargerState, ChargerTier, ChargerType};
+use crate::components::charger::{Charger, ChargerSprite};
 use crate::components::power::{Transformer, TransformerVisualTier};
 use crate::helpers::{canopy_layout, canopy_scale};
 use crate::resources::{
     AmenityType, ChargerPadType, GRID_HEIGHT, GRID_OFFSET_X, GRID_OFFSET_Y, GRID_WIDTH,
-    ImageAssets, SiteGrid, SiteId, StructureSize, TILE_SIZE, TileContent,
+    GROUND_SOLAR_ARRAY_KW_PEAK, ImageAssets, SiteGrid, StructureSize, TILE_SIZE, TileContent,
 };
 use crate::systems::sprite::get_charger_image;
 
-/// Resource tracking last processed grid revision per site for charger sync.
-/// Systems use this to detect when the grid has changed and needs re-sync.
-#[derive(Resource, Default)]
-pub struct ChargerSyncRevision(pub HashMap<SiteId, u64>);
+#[cfg(test)]
+mod tests;
 
-/// Resource tracking last processed grid revision per site for visual updates.
-#[derive(Resource, Default)]
-pub struct GridVisualRevision(pub HashMap<SiteId, u64>);
-
-/// Resource tracking last processed grid revision per site for transformer sync.
-#[derive(Resource, Default)]
-pub struct TransformerSyncRevision(pub HashMap<SiteId, u64>);
-
-/// Result of computing transformer diff between grid and existing entities.
-#[derive(Debug, Default)]
-pub struct TransformerDiff {
-    /// Transformer entities to despawn (no longer in grid)
-    pub to_despawn: Vec<((i32, i32), Entity)>,
-    /// Transformer placements to spawn (new in grid): (pos, kva)
-    pub to_spawn: Vec<((i32, i32), f32)>,
-}
+/// One overhead infrastructure layer, attached to the viewed root. Keep
+/// its revision on the actual layer so deleting a layer invalidates it.
+#[derive(Component)]
+pub struct GridVisualRevision(u64);
 
 /// Marker for grid tile visuals
 #[derive(Component)]
@@ -51,7 +41,9 @@ pub struct GridTileVisual {
 
 /// Marker for transformer visual
 #[derive(Component)]
-pub struct TransformerVisual;
+pub struct TransformerVisual {
+    pad: (i32, i32),
+}
 
 /// Marker for transformer load gauge bar fill
 #[derive(Component)]
@@ -186,76 +178,44 @@ pub fn spawn_grid_background(
     }
 }
 
-/// Update infrastructure overlays when grid changes.
-///
-/// **IMPORTANT**: Base tiles (grass, road, parking bays, walls, etc.) are rendered by
-/// bevy_ecs_tiled from TMX files. This system ONLY spawns entity overlays for
-/// interactive infrastructure:
-/// - Transformers (with gauge bars)
-/// - Solar arrays (with generation bars)
-/// - Batteries (with SOC bars)
-/// - Amenities (with custom state)
-///
-/// Uses revision-based change detection for robustness.
+/// Tiled renders the base map. Interactive props and gauges share a
+/// disposable parent so the whole layer follows the active site together.
 pub fn update_grid_visuals(
     mut commands: Commands,
     multi_site: Res<crate::resources::MultiSiteManager>,
     image_assets: Res<ImageAssets>,
     images: Res<Assets<Image>>,
-    existing_transformer: Query<Entity, With<TransformerVisual>>,
-    existing_solar: Query<Entity, With<SolarArrayVisual>>,
-    existing_canopy: Query<Entity, With<PhotovoltaicCanopyVisual>>,
-    existing_battery: Query<Entity, With<BatteryStorageVisual>>,
-    existing_security: Query<Entity, With<SecuritySystemVisual>>,
-    existing_booster: Query<Entity, With<RfBoosterVisual>>,
-    existing_amenity: Query<Entity, With<AmenityBuildingVisual>>,
-    mut visual_revision: ResMut<GridVisualRevision>,
+    layers: Query<(Entity, &ChildOf, &GridVisualRevision)>,
 ) {
-    // Get active site grid or return early
-    let Some(site) = multi_site.active_site() else {
+    let target = multi_site
+        .active_site()
+        .and_then(|site| Some((site.root_entity?, site)));
+    let mut current = false;
+    for (id, parent, revision) in &layers {
+        if !current
+            && target.is_some_and(|(root, site)| {
+                parent.parent() == root && revision.0 == site.grid.revision
+            })
+        {
+            current = true;
+        } else {
+            commands.entity(id).try_despawn();
+        }
+    }
+    let Some((root, site)) = target else { return };
+    if current {
         return;
-    };
+    }
+
     let grid = &site.grid;
-    let site_id = site.id;
-    let current_revision = grid.revision;
-
-    // Check if we've already processed this revision
-    let last_revision = visual_revision.0.get(&site_id).copied().unwrap_or(0);
-    if current_revision == last_revision {
-        return; // No changes since last update
-    }
-
-    // Get site root entity - required for spawning children
-    let Some(root_entity) = site.root_entity else {
-        warn!(
-            "Site {:?} has no root entity, skipping visual refresh",
-            site_id
-        );
-        return;
-    };
-
-    // Clear existing infrastructure visuals
-    for entity in &existing_transformer {
-        commands.entity(entity).try_despawn();
-    }
-    for entity in &existing_solar {
-        commands.entity(entity).try_despawn();
-    }
-    for entity in &existing_canopy {
-        commands.entity(entity).try_despawn();
-    }
-    for entity in &existing_battery {
-        commands.entity(entity).try_despawn();
-    }
-    for entity in &existing_security {
-        commands.entity(entity).try_despawn();
-    }
-    for entity in &existing_booster {
-        commands.entity(entity).try_despawn();
-    }
-    for entity in &existing_amenity {
-        commands.entity(entity).try_despawn();
-    }
+    let layer = commands
+        .spawn((
+            GridVisualRevision(grid.revision),
+            ChildOf(root),
+            Transform::default(),
+            Visibility::Inherited,
+        ))
+        .id();
 
     // Spawn entity overlays ONLY for infrastructure with dynamic state
     // All base tiles (grass, road, parking, walls, decorations) are rendered by Tiled
@@ -268,31 +228,23 @@ pub fn update_grid_visuals(
                     .get_transformer_at(x, y)
                     .map(|t| t.kva)
                     .unwrap_or(500.0);
-                spawn_transformer(
-                    &mut commands,
-                    root_entity,
-                    &image_assets,
-                    x,
-                    y,
-                    kva,
-                    site.id,
-                );
+                spawn_transformer(&mut commands, layer, &image_assets, x, y, kva, site.id);
             }
             TileContent::SolarPad => {
                 // Spawn solar array entity with generation bar overlay
-                spawn_solar_array(&mut commands, root_entity, &image_assets, x, y, site.id);
+                spawn_solar_array(&mut commands, layer, &image_assets, x, y, site.id);
             }
             TileContent::BatteryPad => {
                 // Spawn battery entity with SOC bar overlay
-                spawn_battery_storage(&mut commands, root_entity, &image_assets, x, y, site.id);
+                spawn_battery_storage(&mut commands, layer, &image_assets, x, y, site.id);
             }
             TileContent::SecurityPad => {
-                spawn_security_system(&mut commands, root_entity, &image_assets, x, y, site.id);
+                spawn_security_system(&mut commands, layer, &image_assets, x, y, site.id);
             }
             TileContent::BoosterPad => {
                 let world_pos = SiteGrid::grid_to_world(x, y);
                 let scale = TILE_SCALE * 0.25;
-                commands.entity(root_entity).with_children(|parent| {
+                commands.entity(layer).with_children(|parent| {
                     parent.spawn((
                         Sprite::from_image(image_assets.prop_rf_booster.clone()),
                         Transform::from_xyz(world_pos.x, world_pos.y, 2.0)
@@ -305,7 +257,7 @@ pub fn update_grid_visuals(
             TileContent::AmenityWifiRestrooms => {
                 spawn_amenity_building(
                     &mut commands,
-                    root_entity,
+                    layer,
                     &image_assets,
                     x,
                     y,
@@ -316,7 +268,7 @@ pub fn update_grid_visuals(
             TileContent::AmenityLoungeSnacks => {
                 spawn_amenity_building(
                     &mut commands,
-                    root_entity,
+                    layer,
                     &image_assets,
                     x,
                     y,
@@ -327,7 +279,7 @@ pub fn update_grid_visuals(
             TileContent::AmenityRestaurant => {
                 spawn_amenity_building(
                     &mut commands,
-                    root_entity,
+                    layer,
                     &image_assets,
                     x,
                     y,
@@ -338,7 +290,7 @@ pub fn update_grid_visuals(
             TileContent::AmenityDriverRestLounge => {
                 spawn_amenity_building(
                     &mut commands,
-                    root_entity,
+                    layer,
                     &image_assets,
                     x,
                     y,
@@ -354,16 +306,13 @@ pub fn update_grid_visuals(
     for canopy in &grid.photovoltaic_canopies {
         spawn_photovoltaic_canopy(
             &mut commands,
-            root_entity,
+            layer,
             &image_assets,
             &images,
             canopy,
             site.id,
         );
     }
-
-    // Update last processed revision
-    visual_revision.0.insert(site_id, current_revision);
 }
 
 // ============================================================================
@@ -406,7 +355,9 @@ fn spawn_transformer(
                 Sprite::from_image(assets.prop_transformer.clone()),
                 Transform::from_xyz(grid_center.x, grid_center.y, 2.0)
                     .with_scale(Vec3::splat(TILE_SCALE * 0.4)), // 2x2 footprint (256px PNG -> 128px)
-                TransformerVisual,
+                TransformerVisual {
+                    pad: (anchor_x, anchor_y),
+                },
                 crate::components::BelongsToSite::new(site_id),
             ))
             .with_children(|sprite_parent| {
@@ -418,7 +369,7 @@ fn spawn_transformer(
                 sprite_parent.spawn((
                     Text2d::new(format!("{} kVA", kva as i32)),
                     TextFont {
-                        font_size: 20.0,
+                        font_size: FontSize::Px(20.0),
                         ..default()
                     },
                     TextColor(Color::srgba(0.0, 0.0, 0.0, 0.8)),
@@ -430,7 +381,7 @@ fn spawn_transformer(
                 sprite_parent.spawn((
                     Text2d::new(format!("{} kVA", kva as i32)),
                     TextFont {
-                        font_size: 20.0,
+                        font_size: FontSize::Px(20.0),
                         ..default()
                     },
                     TextColor(Color::WHITE),
@@ -487,7 +438,6 @@ const TRANSFORMER_GAUGE_BAR_WIDTH: f32 = 60.0;
 const TRANSFORMER_GAUGE_BAR_HEIGHT: f32 = 8.0;
 
 /// Solar array overlay layout constants
-const GROUND_SOLAR_ARRAY_KW_PEAK: f32 = 25.0;
 const SOLAR_LABEL_TEXT_Y: f32 = 18.0; // Above center
 const SOLAR_BAR_Y: f32 = -25.0; // Below center
 const SOLAR_BAR_WIDTH: f32 = 70.0;
@@ -512,72 +462,58 @@ const BATTERY_BAR_HEIGHT: f32 = 8.0;
 
 /// Update transformer load gauge bar and sprite state based on current site state
 pub fn update_transformer_gauges(
-    multi_site: Res<crate::resources::MultiSiteManager>,
     assets: Res<ImageAssets>,
-    mut load_bars: Query<
-        (&mut Sprite, &mut Transform),
-        (With<TransformerLoadBar>, Without<TransformerVisual>),
+    mut load_bars: Query<&mut Sprite, With<TransformerLoadBar>>,
+    mut visuals: Query<
+        (
+            &crate::components::BelongsToSite,
+            &TransformerVisual,
+            &Children,
+            &mut Sprite,
+        ),
+        Without<TransformerLoadBar>,
     >,
-    mut visuals: Query<&mut Sprite, (With<TransformerVisual>, Without<TransformerLoadBar>)>,
     transformers: Query<&Transformer>,
 ) {
-    let Some(site_state) = multi_site.active_site() else {
-        return;
-    };
-
-    // Calculate load percentage
-    let total_load = site_state.phase_loads.total_load();
-    let capacity = site_state.effective_capacity_kva();
-    let load_pct = if capacity > 0.0 {
-        (total_load / capacity).clamp(0.0, 1.0)
-    } else {
-        0.0
-    };
-
-    let bar_width = TRANSFORMER_GAUGE_BAR_WIDTH;
-
-    // Determine bar color based on overload countdown progress
-    let overload_progress = transformers
-        .iter()
-        .next()
-        .map(|t| t.overload_seconds / 90.0)
-        .unwrap_or(0.0);
-
-    let bar_color = if overload_progress > 0.67 {
-        Color::srgba(1.0, 0.2, 0.1, 1.0)
-    } else if overload_progress > 0.33 {
-        Color::srgba(1.0, 0.6, 0.1, 1.0)
-    } else if overload_progress > 0.0 {
-        Color::srgba(1.0, 0.85, 0.2, 1.0)
-    } else {
-        Color::srgba(0.15, 0.7, 1.0, 1.0)
-    };
-
-    for (mut sprite, _transform) in &mut load_bars {
-        let target_width = bar_width * load_pct;
-        let current_width = sprite.custom_size.map(|s| s.x).unwrap_or(0.0);
-        let fill_width = current_width + (target_width - current_width) * 0.15;
-        sprite.custom_size = Some(Vec2::new(fill_width, TRANSFORMER_GAUGE_BAR_HEIGHT));
-        sprite.color = bar_color;
-    }
-
-    if let Some(transformer) = transformers.iter().next() {
-        let new_image = if transformer.destroyed {
-            assets.prop_transformer_destroyed.clone()
-        } else if transformer.on_fire {
-            assets.prop_transformer_critical.clone()
-        } else {
-            match transformer.visual_tier {
-                TransformerVisualTier::Critical => assets.prop_transformer_critical.clone(),
-                TransformerVisualTier::Warning => assets.prop_transformer_hot.clone(),
-                TransformerVisualTier::Normal => assets.prop_transformer.clone(),
-            }
+    for (owner, visual, children, mut sprite) in &mut visuals {
+        let Some(unit) = transformers
+            .iter()
+            .find(|t| t.site_id == owner.site_id && t.grid_pos == visual.pad)
+        else {
+            continue;
         };
+        let image = if unit.destroyed {
+            &assets.prop_transformer_destroyed
+        } else if unit.on_fire || unit.visual_tier == TransformerVisualTier::Critical {
+            &assets.prop_transformer_critical
+        } else if unit.visual_tier == TransformerVisualTier::Warning {
+            &assets.prop_transformer_hot
+        } else {
+            &assets.prop_transformer
+        };
+        if sprite.image != *image {
+            sprite.image = image.clone();
+        }
 
-        for mut sprite in &mut visuals {
-            if sprite.image != new_image {
-                sprite.image = new_image.clone();
-            }
+        // Read the same transformer's own kVA and warning thresholds.
+        let overload = unit.overload_progress();
+        let color = if overload >= 0.67 {
+            Color::srgba(1.0, 0.2, 0.1, 1.0)
+        } else if overload >= 0.33 {
+            Color::srgba(1.0, 0.6, 0.1, 1.0)
+        } else if overload > 0.0 {
+            Color::srgba(1.0, 0.85, 0.2, 1.0)
+        } else {
+            Color::srgba(0.15, 0.7, 1.0, 1.0)
+        };
+        let width = TRANSFORMER_GAUGE_BAR_WIDTH * (unit.load_percentage() / 100.).min(1.);
+        let mut gauges = load_bars.iter_many_mut(children.iter());
+        while let Some(result) = gauges.fetch_next() {
+            let Ok(mut bar) = result else { continue };
+            let current = bar.custom_size.map_or(0., |s| s.x);
+            let fill = current + (width - current) * 0.15;
+            bar.custom_size = Some(Vec2::new(fill, TRANSFORMER_GAUGE_BAR_HEIGHT));
+            bar.color = color;
         }
     }
 }
@@ -733,7 +669,7 @@ fn spawn_solar_array(
                 sprite_parent.spawn((
                     Text2d::new("0 kW"),
                     TextFont {
-                        font_size: 18.0,
+                        font_size: FontSize::Px(18.0),
                         ..default()
                     },
                     TextColor(Color::srgba(0.0, 0.0, 0.0, 0.8)),
@@ -745,7 +681,7 @@ fn spawn_solar_array(
                 sprite_parent.spawn((
                     Text2d::new("0 kW"),
                     TextFont {
-                        font_size: 18.0,
+                        font_size: FontSize::Px(18.0),
                         ..default()
                     },
                     TextColor(Color::srgb(1.0, 0.9, 0.3)), // Yellow for solar
@@ -849,7 +785,7 @@ fn spawn_photovoltaic_canopy(
                 sprite_parent.spawn((
                     Text2d::new("0"),
                     TextFont {
-                        font_size: CANOPY_TEXT_FONT_SIZE,
+                        font_size: FontSize::Px(CANOPY_TEXT_FONT_SIZE),
                         ..default()
                     },
                     TextColor(Color::srgba(0.0, 0.0, 0.0, 0.95)),
@@ -865,7 +801,7 @@ fn spawn_photovoltaic_canopy(
                 sprite_parent.spawn((
                     Text2d::new("0"),
                     TextFont {
-                        font_size: CANOPY_TEXT_FONT_SIZE,
+                        font_size: FontSize::Px(CANOPY_TEXT_FONT_SIZE),
                         ..default()
                     },
                     TextColor(Color::srgb(1.0, 1.0, 0.92)),
@@ -956,7 +892,7 @@ fn spawn_battery_storage(
                 sprite_parent.spawn((
                     Text2d::new("0%"),
                     TextFont {
-                        font_size: 18.0,
+                        font_size: FontSize::Px(18.0),
                         ..default()
                     },
                     TextColor(Color::srgba(0.0, 0.0, 0.0, 0.8)),
@@ -968,7 +904,7 @@ fn spawn_battery_storage(
                 sprite_parent.spawn((
                     Text2d::new("0%"),
                     TextFont {
-                        font_size: 18.0,
+                        font_size: FontSize::Px(18.0),
                         ..default()
                     },
                     TextColor(Color::srgb(0.4, 0.8, 1.0)), // Cyan/blue for battery
@@ -1140,397 +1076,143 @@ fn spawn_amenity_building(
     });
 }
 
-/// Mark grid as not needing refresh after visuals update
-pub fn clear_grid_refresh_flag(mut multi_site: ResMut<crate::resources::MultiSiteManager>) {
-    // Clear refresh flag for active site
-    if let Some(site) = multi_site.active_site_mut() {
-        site.grid.needs_visual_refresh = false;
-    }
-}
-
-/// Legacy function - charger entity management is now handled by sync_chargers_with_grid.
-/// Kept as no-op for backwards compatibility with system registration.
-#[allow(dead_code)]
-pub fn spawn_chargers_from_grid(
-    _commands: Commands,
-    _build_state: Res<crate::resources::BuildState>,
-    _multi_site: Res<crate::resources::MultiSiteManager>,
-    _existing_chargers: Query<(&Charger, &crate::components::BelongsToSite)>,
-) {
-    // No-op: charger entities are now managed by sync_chargers_with_grid
-    // which runs during Playing state regardless of is_open
-}
-
-/// Result of computing charger diff between grid and existing entities.
-/// This is a pure data structure for testability.
-#[derive(Debug, Default)]
-pub struct ChargerDiff {
-    /// Positions where chargers should be despawned (no longer in grid)
-    pub to_despawn: Vec<((i32, i32), Entity)>,
-    /// Positions where chargers should be spawned (new in grid)
-    pub to_spawn: Vec<(i32, i32, ChargerPadType)>,
-}
-
-/// Compute the diff between desired charger positions (from grid) and existing charger entities.
-/// Pure function - no ECS side effects, can be unit tested.
-pub fn compute_charger_diff(
-    grid: &SiteGrid,
-    existing_positions: &HashMap<(i32, i32), Entity>,
-) -> ChargerDiff {
-    use std::collections::HashSet;
-
-    // Collect desired charger positions from grid
-    let desired_chargers: HashSet<(i32, i32)> = grid
-        .iter_tiles()
-        .filter_map(|((x, y), tile)| {
-            if tile.content == TileContent::ChargerPad && tile.charger_type.is_some() {
-                Some((x, y))
-            } else {
-                None
-            }
-        })
-        .collect();
-
-    let mut diff = ChargerDiff::default();
-
-    // Find chargers to despawn (exist but no longer in grid)
-    for (&pos, &entity) in existing_positions {
-        if !desired_chargers.contains(&pos) {
-            diff.to_despawn.push((pos, entity));
-        }
-    }
-
-    // Find chargers to spawn (in grid but don't exist)
-    for &(x, y) in &desired_chargers {
-        if !existing_positions.contains_key(&(x, y))
-            && let Some(tile) = grid.get_tile(x, y)
-            && let Some(charger_type) = tile.charger_type
-        {
-            diff.to_spawn.push((x, y, charger_type));
-        }
-    }
-
-    diff
-}
-
-/// Compute the diff between desired transformer positions (from grid) and existing
-/// transformer entities. Pure function for testability.
-pub fn compute_transformer_diff(
-    grid: &SiteGrid,
-    existing_positions: &HashMap<(i32, i32), Entity>,
-) -> TransformerDiff {
-    use std::collections::HashSet;
-
-    let desired: HashSet<(i32, i32)> = grid.transformers.iter().map(|t| t.pos).collect();
-
-    let mut diff = TransformerDiff::default();
-
-    for (&pos, &entity) in existing_positions {
-        if !desired.contains(&pos) {
-            diff.to_despawn.push((pos, entity));
-        }
-    }
-
-    for tp in &grid.transformers {
-        if !existing_positions.contains_key(&tp.pos) {
-            diff.to_spawn.push((tp.pos, tp.kva));
-        }
-    }
-
-    diff
-}
-
-/// Sync charger entities with the grid.
-/// Runs in Playing state regardless of is_open, ensuring chargers exist as entities
-/// whenever they are placed on the grid (both build mode and during the day).
-///
-/// Uses revision-based change detection: only runs when grid.revision changes,
-/// eliminating race conditions from frame ordering.
-///
-/// Spawns both the Charger entity and its ChargerSprite in the same command chain.
+/// Apply campaign purchases to the shared installation plan once per grid revision.
 pub fn sync_chargers_with_grid(
     mut commands: Commands,
     mut multi_site: ResMut<crate::resources::MultiSiteManager>,
-    existing_chargers: Query<(Entity, &Charger, &crate::components::BelongsToSite)>,
-    image_assets: Res<ImageAssets>,
-    images: Res<Assets<Image>>,
+    existing: Query<(
+        Entity,
+        &Charger,
+        &crate::components::BelongsToSite,
+        Option<&InstalledPad>,
+    )>,
+    image_assets: Option<Res<ImageAssets>>,
+    images: Option<Res<Assets<Image>>>,
     mut sync_revision: ResMut<ChargerSyncRevision>,
 ) {
-    // Get active site info (read-only first pass)
-    let (
-        site_id,
-        current_revision,
-        root_entity,
-        diff,
-        advertiser_probability,
-        existing_charger_count,
-    ) = {
-        let Some(site) = multi_site.active_site() else {
-            return;
-        };
-
-        let grid = &site.grid;
-        let site_id = site.id;
-        let current_revision = grid.revision;
-        // Get advertiser interest probability for video ad rolls
-        let advertiser_probability = site.service_strategy.advertiser_interest_probability();
-
-        // Check if we've already processed this revision
-        let last_revision = sync_revision.0.get(&site_id).copied().unwrap_or(0);
-        if current_revision == last_revision {
-            return; // No changes since last sync
-        }
-
-        // Get site root entity
-        let Some(root_entity) = site.root_entity else {
-            warn!(
-                "Site {:?} has no root entity, cannot sync chargers",
-                site_id
-            );
-            return;
-        };
-
-        // Collect existing charger positions for this site
-        let mut existing_positions: HashMap<(i32, i32), Entity> = HashMap::new();
-        for (entity, charger, belongs) in &existing_chargers {
-            if belongs.site_id == site_id
-                && let Some(pos) = charger.grid_position
-            {
-                existing_positions.insert(pos, entity);
-            }
-        }
-
-        // Compute diff using pure helper
-        let diff = compute_charger_diff(grid, &existing_positions);
-
-        let existing_charger_count = existing_positions.len();
-
-        (
-            site_id,
-            current_revision,
-            root_entity,
-            diff,
-            advertiser_probability,
-            existing_charger_count,
-        )
+    let Some(site) = multi_site.active_site() else {
+        return;
     };
-
-    // Despawn chargers that are no longer in the grid
-    for ((x, y), entity) in diff.to_despawn.iter() {
-        commands.entity(*entity).try_despawn();
-        info!(
-            "Despawned charger at ({}, {}) for site {:?} - removed from grid",
-            x, y, site_id
-        );
+    let Some(root) = site.root_entity else { return };
+    let site_id = site.id;
+    let revision = site.grid.revision;
+    if sync_revision.0.get(&site_id) == Some(&revision) {
+        return;
     }
 
-    // Track how many existing chargers for numbering
-    // Count chargers that will remain (existing minus those being despawned)
-    let remaining_count = existing_charger_count - diff.to_despawn.len();
-    let mut next_charger_num = remaining_count + 1;
-
-    // Collect positions to spawn so we can check pending_video_ad_chargers
-    let spawn_positions: Vec<_> = diff.to_spawn.iter().map(|(x, y, _)| (*x, *y)).collect();
-
-    // Get pending video ad chargers for this site (mutable access)
-    let pending_video_ad: std::collections::HashSet<(i32, i32)> = {
-        if let Some(site) = multi_site.active_site_mut() {
-            // Take the positions that match what we're spawning
-            let matched: std::collections::HashSet<_> = spawn_positions
-                .iter()
-                .filter(|pos| site.pending_video_ad_chargers.contains(pos))
-                .copied()
-                .collect();
-            // Remove them from pending
-            for pos in &matched {
-                site.pending_video_ad_chargers.remove(pos);
-            }
-            matched
-        } else {
-            std::collections::HashSet::new()
+    let installation = SiteInstallation { site_id, root };
+    let site = multi_site.active_site_mut().unwrap();
+    let purchases = std::mem::take(&mut site.pending_charger_kits);
+    let units = installation.reconcile_chargers(&mut commands, &site.grid, &existing, |pos| {
+        purchases.iter().any(|p| p.pad == pos)
+    });
+    let probability = site.service_strategy.advertiser_interest_probability();
+    for (model, mut charger) in units {
+        let pad = charger.grid_position.unwrap();
+        charger.video_ad_enabled =
+            site.pending_video_ad_chargers.remove(&pad) && rand::random::<f32>() < probability;
+        if let Some(purchase) = purchases.iter().find(|p| p.pad == pad && p.model == model) {
+            purchase.kit.install(&mut charger);
         }
-    };
-
-    for (x, y, charger_pad_type) in diff.to_spawn.iter() {
-        let grid_pos = SiteGrid::grid_to_world(*x, *y);
-
-        let power_kw = charger_pad_type.power_kw();
-        let (bevy_charger_type, tier) = match charger_pad_type {
-            ChargerPadType::L2 => (ChargerType::AcLevel2, ChargerTier::Standard),
-            ChargerPadType::DCFC50 => (ChargerType::DcFast, ChargerTier::Value),
-            ChargerPadType::DCFC100 => (ChargerType::DcFast, ChargerTier::Standard),
-            ChargerPadType::DCFC150 => (ChargerType::DcFast, ChargerTier::Standard),
-            ChargerPadType::DCFC350 => (ChargerType::DcFast, ChargerTier::Premium),
-        };
-
-        // Check if this charger should have video ads enabled
-        // Player selected video ads for this charger AND an advertiser bought the space
-        let has_video_ad_selected = pending_video_ad.contains(&(*x, *y));
-        let video_ad_enabled = if has_video_ad_selected {
-            // Roll probability to see if an advertiser buys the space
-            let roll: f32 = rand::random();
-            roll < advertiser_probability
-        } else {
-            false
-        };
-
-        // Get image handle and calculate scale from actual PNG dimensions
-        let charger_image = get_charger_image(
-            &image_assets,
-            bevy_charger_type,
-            power_kw,
-            ChargerState::Available,
+        spawn_grid_charger(
+            &mut commands,
+            image_assets.as_deref().zip(images.as_deref()),
+            installation,
+            model,
+            charger,
         );
-
-        // Calculate scale using intended world size and actual PNG dimensions
-        let intended_size =
-            crate::resources::sprite_metadata::charger_world_size(bevy_charger_type, power_kw);
-        let charger_scale = if let Some(image) = images.get(&charger_image) {
-            intended_size.scale_for_image(image)
-        } else {
-            warn!(
-                "Charger image not loaded yet for {:?} at ({}, {}), using fallback scale",
-                charger_pad_type, x, y
-            );
-            // Fallback: use a reasonable default scale
-            0.125 // This matches 32px / 256px for typical charger
-        };
-
-        let charger = Charger {
-            id: format!("chg_{next_charger_num:02}"),
-            name: format!("Charger {next_charger_num}"),
-            charger_type: bevy_charger_type,
-            max_power_kw: power_kw,
-            rated_power_kw: power_kw,
-            grid_position: Some((*x, *y)),
-            tier,
-            connector_jam_chance: 0.02, // 2% base chance
-            video_ad_enabled,
-            ..default()
-        };
-
-        // Spawn Charger with ChargerSprite as child (so sprite is despawned with charger)
-        // For DCFC100 with video ads: the charger is offset left and a screen panel is on the right
-        let has_ad_screen = matches!(charger_pad_type, ChargerPadType::DCFC100);
-
-        // Calculate the horizontal offset for DCFC100 ad-screen layout
-        let charger_x_offset = if has_ad_screen {
-            -(intended_size.width / 2.0)
-        } else {
-            0.0
-        };
-
-        commands.entity(root_entity).with_children(|site_children| {
-            // Spawn Charger and get entity commands
-            let mut charger_commands = site_children.spawn((
-                charger,
-                Transform::from_xyz(grid_pos.x, grid_pos.y, 5.0),
-                Visibility::default(),
-                crate::components::BelongsToSite::new(site_id),
-            ));
-            let charger_entity = charger_commands.id();
-
-            // Spawn ChargerSprite as child (local coordinates relative to parent)
-            charger_commands.with_children(|charger_children| {
-                charger_children.spawn((
-                    Sprite::from_image(charger_image),
-                    Transform::from_xyz(charger_x_offset, 0.0, 0.1)
-                        .with_scale(Vec3::splat(charger_scale)),
-                    ChargerSprite { charger_entity },
-                ));
-
-                // For DCFC100 with ads: spawn the physical screen panel to the right
-                if has_ad_screen {
-                    let screen_image = image_assets.charger_dcfc100_screen.clone();
-                    // Screen panel uses the same scale as the charger so they match in size
-                    charger_children.spawn((
-                        Sprite::from_image(screen_image),
-                        Transform::from_xyz(intended_size.width / 2.0, 0.0, 0.1)
-                            .with_scale(Vec3::splat(charger_scale)),
-                        crate::systems::sprite::AdScreenPanel { charger_entity },
-                    ));
-                }
-            });
-        });
-
-        if has_video_ad_selected {
-            if video_ad_enabled {
-                info!(
-                    "Synced charger with video ads (sold to advertiser) at ChargerPad ({}, {}) for site {:?}",
-                    x, y, site_id
-                );
-            } else {
-                info!(
-                    "Synced charger with video ads (no advertiser at this price) at ChargerPad ({}, {}) for site {:?}",
-                    x, y, site_id
-                );
-            }
-        } else {
-            info!(
-                "Synced charger at ChargerPad ({}, {}) for site {:?}",
-                x, y, site_id
-            );
-        }
-        next_charger_num += 1;
     }
-
-    // Update last processed revision
-    sync_revision.0.insert(site_id, current_revision);
+    sync_revision.0.insert(site_id, revision);
 }
 
-/// Sync transformer logic entities with the grid.
-/// Mirrors `sync_chargers_with_grid`: uses revision-based change detection to despawn
-/// transformer entities that were sold and spawn new ones that were placed.
+/// Only the game adds artwork to the cabinet and its optional ad screen.
+pub(crate) fn spawn_grid_charger(
+    commands: &mut Commands,
+    art: Option<(&ImageAssets, &Assets<Image>)>,
+    installation: SiteInstallation,
+    model: ChargerPadType,
+    charger: Charger,
+) -> Entity {
+    let Some((image_assets, images)) = art else {
+        return installation.spawn_charger(commands, model, charger);
+    };
+    let power_kw = charger.rated_power_kw;
+    // Get image handle and calculate scale from actual PNG dimensions
+    let charger_image = get_charger_image(image_assets, &charger);
+
+    // Calculate scale using intended world size and actual PNG dimensions
+    let intended_size =
+        crate::resources::sprite_metadata::charger_world_size(charger.charger_type, power_kw);
+    let charger_scale = if let Some(image) = images.get(&charger_image) {
+        intended_size.scale_for_image(image)
+    } else {
+        warn!(
+            "Charger image not loaded yet for {:?} at {:?}, using fallback scale",
+            charger.charger_type, charger.grid_position
+        );
+        // Fallback: use a reasonable default scale
+        0.125 // This matches 32px / 256px for typical charger
+    };
+
+    // Spawn Charger with ChargerSprite as child (so sprite is despawned with charger)
+    // For DCFC100 with video ads: the charger is offset left and a screen panel is on the right
+    let has_ad_screen = power_kw == ChargerPadType::DCFC100.power_kw();
+
+    // Calculate the horizontal offset for DCFC100 ad-screen layout
+    let charger_x_offset = if has_ad_screen {
+        -(intended_size.width / 2.0)
+    } else {
+        0.0
+    };
+
+    let charger_entity = installation.spawn_charger(commands, model, charger);
+    let mut charger_commands = commands.entity(charger_entity);
+    charger_commands.insert(Visibility::default());
+    // Spawn ChargerSprite as child (local coordinates relative to parent)
+    charger_commands.with_children(|charger_children| {
+        charger_children.spawn((
+            Sprite::from_image(charger_image),
+            Transform::from_xyz(charger_x_offset, 0.0, 0.1).with_scale(Vec3::splat(charger_scale)),
+            ChargerSprite { charger_entity },
+        ));
+
+        // The 100 kW pedestal has its display even without an ad subscription.
+        if has_ad_screen {
+            let screen_image = image_assets.charger_dcfc100_screen.clone();
+            charger_children
+                .spawn((
+                    Sprite::from_image(screen_image),
+                    Transform::from_xyz(intended_size.width / 2.0, 0.0, 0.1)
+                        .with_scale(Vec3::splat(charger_scale)),
+                ))
+                .with_child(crate::systems::sprite::AdScreenPanel::content(
+                    charger_entity,
+                ));
+        }
+    });
+    charger_entity
+}
+
 pub fn sync_transformers_with_grid(
     mut commands: Commands,
-    multi_site: Res<crate::resources::MultiSiteManager>,
-    existing_transformers: Query<(Entity, &Transformer)>,
+    mut multi_site: ResMut<crate::resources::MultiSiteManager>,
+    existing: Query<(Entity, &Transformer)>,
     mut sync_revision: ResMut<TransformerSyncRevision>,
 ) {
     let Some(site) = multi_site.active_site() else {
         return;
     };
-
+    let Some(root) = site.root_entity else { return };
     let site_id = site.id;
-    let grid = &site.grid;
-    let current_revision = grid.revision;
-
-    let last_revision = sync_revision.0.get(&site_id).copied().unwrap_or(0);
-    if current_revision == last_revision {
+    let revision = site.grid.revision;
+    if sync_revision.0.get(&site_id) == Some(&revision) {
         return;
     }
-
-    let mut existing_positions: HashMap<(i32, i32), Entity> = HashMap::new();
-    for (entity, transformer) in &existing_transformers {
-        if transformer.site_id == site_id {
-            existing_positions.insert(transformer.grid_pos, entity);
-        }
-    }
-
-    let diff = compute_transformer_diff(grid, &existing_positions);
-
-    for ((x, y), entity) in &diff.to_despawn {
-        commands.entity(*entity).try_despawn();
-        info!(
-            "Despawned transformer at ({}, {}) for site {:?} - removed from grid",
-            x, y, site_id
-        );
-    }
-
-    for ((x, y), kva) in &diff.to_spawn {
-        let transformer = Transformer {
-            site_id,
-            grid_pos: (*x, *y),
-            rating_kva: *kva,
-            thermal_limit_c: 110.0,
-            ..default()
-        };
-        commands.spawn(transformer);
-        info!(
-            "Spawned transformer logic entity at ({}, {}) with {} kVA for site {:?}",
-            x, y, kva, site_id
-        );
-    }
-
-    sync_revision.0.insert(site_id, current_revision);
+    let site = multi_site.active_site_mut().unwrap();
+    SiteInstallation { site_id, root }.reconcile_transformers(
+        &mut commands,
+        &mut site.grid,
+        existing,
+    );
+    sync_revision.0.insert(site_id, revision);
 }

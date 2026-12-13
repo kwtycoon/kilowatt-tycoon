@@ -1,3 +1,4 @@
+use crate::ui::input::Button;
 use bevy::ecs::hierarchy::ChildSpawnerCommands;
 use bevy::prelude::*;
 
@@ -24,7 +25,7 @@ pub(crate) fn spawn_header_section(parent: &mut ChildSpawnerCommands, report: &D
             header.spawn((
                 Text::new(format!("DAY {} COMPLETE", report.day)),
                 TextFont {
-                    font_size: 28.0,
+                    font_size: FontSize::Px(28.0),
                     ..default()
                 },
                 TextColor(Color::srgb(0.4, 0.8, 1.0)),
@@ -32,7 +33,7 @@ pub(crate) fn spawn_header_section(parent: &mut ChildSpawnerCommands, report: &D
             header.spawn((
                 Text::new("\"Daily Operations Report\""),
                 TextFont {
-                    font_size: 14.0,
+                    font_size: FontSize::Px(14.0),
                     ..default()
                 },
                 TextColor(Color::srgb(0.6, 0.6, 0.6)),
@@ -54,13 +55,13 @@ pub(crate) fn spawn_avatar_section(parent: &mut ChildSpawnerCommands, report: &D
             avatar_row.spawn((
                 ImageNode::new(report.avatar_handle.clone()),
                 Node {
+                    border_radius: BorderRadius::all(Val::Px(4.0)),
                     width: Val::Px(64.0),
                     height: Val::Px(64.0),
                     border: UiRect::all(Val::Px(2.0)),
                     ..default()
                 },
                 BorderColor::all(Color::srgb(0.3, 0.6, 0.8)),
-                BorderRadius::all(Val::Px(4.0)),
             ));
 
             avatar_row
@@ -73,7 +74,7 @@ pub(crate) fn spawn_avatar_section(parent: &mut ChildSpawnerCommands, report: &D
                     info.spawn((
                         Text::new(&report.char_name),
                         TextFont {
-                            font_size: 20.0,
+                            font_size: FontSize::Px(20.0),
                             ..default()
                         },
                         TextColor(Color::WHITE),
@@ -81,7 +82,7 @@ pub(crate) fn spawn_avatar_section(parent: &mut ChildSpawnerCommands, report: &D
                     info.spawn((
                         Text::new(format!("Role: {}", report.char_role)),
                         TextFont {
-                            font_size: 14.0,
+                            font_size: FontSize::Px(14.0),
                             ..default()
                         },
                         TextColor(Color::srgb(0.5, 0.7, 0.5)),
@@ -104,7 +105,7 @@ pub(crate) fn spawn_kpi_header(parent: &mut ChildSpawnerCommands) {
             kpi_header.spawn((
                 Text::new("KPI SNAPSHOT"),
                 TextFont {
-                    font_size: 14.0,
+                    font_size: FontSize::Px(14.0),
                     ..default()
                 },
                 TextColor(Color::srgb(0.5, 0.5, 0.5)),
@@ -114,6 +115,7 @@ pub(crate) fn spawn_kpi_header(parent: &mut ChildSpawnerCommands) {
                 .spawn((
                     Button,
                     Node {
+                        border_radius: BorderRadius::all(Val::Px(4.0)),
                         padding: UiRect::new(
                             Val::Px(8.0),
                             Val::Px(8.0),
@@ -123,13 +125,12 @@ pub(crate) fn spawn_kpi_header(parent: &mut ChildSpawnerCommands) {
                         ..default()
                     },
                     BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.08)),
-                    BorderRadius::all(Val::Px(4.0)),
                     KpiToggleButton,
                 ))
                 .with_child((
                     Text::new("Expand v"),
                     TextFont {
-                        font_size: 12.0,
+                        font_size: FontSize::Px(12.0),
                         ..default()
                     },
                     TextColor(Color::srgb(0.5, 0.7, 0.9)),
@@ -265,10 +266,10 @@ fn spawn_kpi_expanded_view(parent: &mut ChildSpawnerCommands, report: &DayEndRep
             if report.pending_cable_thefts > 0 {
                 spawn_indented_row(
                     section,
-                    "  Cable Theft (pending)",
+                    "  Stolen cables (pending)",
                     &format!(
-                        "-${:.0} ({}x $2k)",
-                        report.pending_cable_cost, report.pending_cable_thefts
+                        "{} (${:.0} in parts)",
+                        report.pending_cable_thefts, report.pending_cable_cost
                     ),
                     Color::srgb(1.0, 0.4, 0.1),
                 );
@@ -419,16 +420,19 @@ fn spawn_kpi_expanded_view(parent: &mut ChildSpawnerCommands, report: &DayEndRep
             }
 
             // E. Fleet Contract
-            if report.fleet_active {
+            for contract in &report.fleet_contracts {
+                let retainer = contract.retainer_earned();
+                let penalties = contract.penalties_today();
+                let remaining = contract.breaches_remaining();
                 let fleet_color = Color::srgb(0.4, 0.8, 1.0);
-                spawn_section_header(section, "Fleet Contract", "[F]", fleet_color);
+                spawn_section_header(section, &contract.def.company_name, "[F]", fleet_color);
 
-                let status_text = if report.fleet_terminated {
+                let status_text = if contract.terminated {
                     "TERMINATED"
                 } else {
-                    report.fleet_company_name.as_str()
+                    "Active"
                 };
-                let status_color = if report.fleet_terminated {
+                let status_color = if contract.terminated {
                     Color::srgb(0.9, 0.3, 0.3)
                 } else {
                     fleet_color
@@ -439,37 +443,37 @@ fn spawn_kpi_expanded_view(parent: &mut ChildSpawnerCommands, report: &DayEndRep
                     "  Vehicles Charged",
                     &format!(
                         "{}/{}",
-                        report.fleet_vehicles_charged, report.fleet_vehicles_expected
+                        contract.vehicles_charged_today, contract.def.vehicles_per_day
                     ),
                     Color::WHITE,
                 );
-                if report.fleet_vehicles_missed > 0 {
+                if contract.vehicles_missed_today > 0 {
                     spawn_indented_row(
                         section,
                         "  Vehicles Missed",
-                        &format!("{}", report.fleet_vehicles_missed),
+                        &format!("{}", contract.vehicles_missed_today),
                         Color::srgb(0.9, 0.4, 0.4),
                     );
                 }
-                if report.fleet_retainer > 0.0 {
+                if retainer > 0.0 {
                     spawn_indented_row(
                         section,
                         "  Retainer Earned",
-                        &format!("+${:.0}", report.fleet_retainer),
+                        &format!("+${:.0}", retainer),
                         Color::srgb(0.4, 0.9, 0.4),
                     );
                 }
-                if report.fleet_penalties > 0.0 {
+                if penalties > 0.0 {
                     spawn_indented_row(
                         section,
                         "  Fleet Penalties",
-                        &format!("-${:.0}", report.fleet_penalties),
+                        &format!("-${:.0}", penalties),
                         Color::srgb(0.9, 0.4, 0.4),
                     );
                 }
                 spawn_section_divider(section, fleet_color);
-                if !report.fleet_terminated {
-                    let health_color = if report.fleet_breaches_remaining <= 3 {
+                if !contract.terminated {
+                    let health_color = if remaining <= 3 {
                         Color::srgb(0.9, 0.4, 0.4)
                     } else {
                         Color::srgb(0.6, 0.6, 0.6)
@@ -477,28 +481,36 @@ fn spawn_kpi_expanded_view(parent: &mut ChildSpawnerCommands, report: &DayEndRep
                     spawn_indented_row(
                         section,
                         "  Breaches Remaining",
-                        &format!("{}", report.fleet_breaches_remaining),
+                        &format!("{}", remaining),
                         health_color,
                     );
                 }
                 spawn_insight_row(
                     section,
                     fleet_insight(
-                        report.fleet_vehicles_missed,
-                        report.fleet_breaches_remaining,
-                        report.fleet_terminated,
+                        contract.vehicles_missed_today,
+                        remaining,
+                        contract.terminated,
                     ),
                 );
             }
 
             // F. Solar Export
-            if report.has_solar {
+            if report.has_solar || report.battery_export_revenue > 0. {
                 let solar_color = Color::srgb(1.0, 0.85, 0.1);
-                spawn_section_header(section, "Solar Export", "[>]", solar_color);
-                if report.solar_export_revenue > 0.01 {
+                spawn_section_header(section, "Grid Export", "[>]", solar_color);
+                if report.battery_export_revenue > 0. {
                     spawn_indented_row(
                         section,
-                        "  Grid Sellback",
+                        "  Battery export",
+                        &format!("+${:.2}", report.battery_export_revenue),
+                        Color::srgb(0.4, 0.9, 0.4),
+                    );
+                }
+                if report.solar_export_revenue + report.battery_export_revenue > 0. {
+                    spawn_indented_row(
+                        section,
+                        "  Solar export",
                         &format!("+${:.2}", report.solar_export_revenue),
                         Color::srgb(0.4, 0.9, 0.4),
                     );
@@ -533,7 +545,7 @@ fn spawn_kpi_expanded_view(parent: &mut ChildSpawnerCommands, report: &DayEndRep
                 } else {
                     spawn_indented_row(
                         section,
-                        "  Grid Sellback",
+                        "  Solar export",
                         "+$0.00",
                         Color::srgb(0.7, 0.7, 0.7),
                     );
@@ -561,7 +573,7 @@ fn spawn_kpi_collapsed_view(parent: &mut ChildSpawnerCommands, report: &DayEndRe
             section.spawn((
                 Text::new(format!("DAY {}: \"{}\"", report.day, report.title_text)),
                 TextFont {
-                    font_size: 20.0,
+                    font_size: FontSize::Px(20.0),
                     ..default()
                 },
                 TextColor(Color::srgb(0.4, 0.8, 1.0)),
@@ -569,7 +581,7 @@ fn spawn_kpi_collapsed_view(parent: &mut ChildSpawnerCommands, report: &DayEndRe
             section.spawn((
                 Text::new(&report.subtitle_text),
                 TextFont {
-                    font_size: 13.0,
+                    font_size: FontSize::Px(13.0),
                     ..default()
                 },
                 TextColor(Color::srgb(0.5, 0.5, 0.5)),
@@ -623,6 +635,7 @@ fn spawn_kpi_collapsed_view(parent: &mut ChildSpawnerCommands, report: &DayEndRe
             section
                 .spawn((
                     Node {
+                        border_radius: BorderRadius::all(Val::Px(4.0)),
                         width: Val::Percent(100.0),
                         flex_direction: FlexDirection::Column,
                         padding: UiRect::new(
@@ -637,12 +650,11 @@ fn spawn_kpi_collapsed_view(parent: &mut ChildSpawnerCommands, report: &DayEndRe
                     },
                     BackgroundColor(Color::srgba(0.2, 0.22, 0.28, 0.8)),
                     BorderColor::all(Color::srgb(0.4, 0.7, 0.9)),
-                    BorderRadius::all(Val::Px(4.0)),
                 ))
                 .with_child((
                     Text::new(&report.pro_tip_text),
                     TextFont {
-                        font_size: 13.0,
+                        font_size: FontSize::Px(13.0),
                         ..default()
                     },
                     TextColor(Color::srgb(0.7, 0.8, 0.9)),
@@ -676,7 +688,7 @@ pub(crate) fn spawn_badge_section(parent: &mut ChildSpawnerCommands, report: &Da
         .with_child((
             Text::new("BADGE UNLOCKED"),
             TextFont {
-                font_size: 14.0,
+                font_size: FontSize::Px(14.0),
                 ..default()
             },
             TextColor(Color::srgb(0.5, 0.5, 0.5)),
@@ -686,6 +698,7 @@ pub(crate) fn spawn_badge_section(parent: &mut ChildSpawnerCommands, report: &Da
     parent
         .spawn((
             Node {
+                border_radius: BorderRadius::all(Val::Px(6.0)),
                 width: Val::Percent(100.0),
                 flex_direction: FlexDirection::Row,
                 column_gap: Val::Px(12.0),
@@ -694,7 +707,6 @@ pub(crate) fn spawn_badge_section(parent: &mut ChildSpawnerCommands, report: &Da
                 ..default()
             },
             BackgroundColor(Color::srgba(0.2, 0.22, 0.28, 0.8)),
-            BorderRadius::all(Val::Px(6.0)),
         ))
         .with_children(|badge_row| {
             badge_row.spawn((
@@ -716,7 +728,7 @@ pub(crate) fn spawn_badge_section(parent: &mut ChildSpawnerCommands, report: &Da
                     badge_info.spawn((
                         Text::new(badge.name()),
                         TextFont {
-                            font_size: 18.0,
+                            font_size: FontSize::Px(18.0),
                             ..default()
                         },
                         TextColor(badge.tier().color()),
@@ -724,7 +736,7 @@ pub(crate) fn spawn_badge_section(parent: &mut ChildSpawnerCommands, report: &Da
                     badge_info.spawn((
                         Text::new(format!("({})", badge.tier().short_label())),
                         TextFont {
-                            font_size: 12.0,
+                            font_size: FontSize::Px(12.0),
                             ..default()
                         },
                         TextColor(Color::srgb(0.5, 0.5, 0.5)),

@@ -1,0 +1,23 @@
+{
+  "contract_version": 1, "layout": "quick-charge", "traffic": "off",
+  "location": {
+    "country_code": "CA", "party_id": "ABC", "id": "L3", "name": "Service plaza",
+    "evses": [
+      { "uid": "DC-01", "status": "OUTOFORDER", "connectors": [
+        { "id": "1", "standard": "IEC_62196_T1_COMBO", "power_type": "DC", "max_electric_power": 150000 },
+        { "id": "2", "standard": "SAE_J3400", "power_type": "DC", "max_electric_power": 150000 }
+      ] },
+      { "uid": "DC-02", "status": "FAULTED", "connectors": [
+        { "id": "1", "standard": "IEC_62196_T1_COMBO", "power_type": "DC", "max_electric_power": 350000 }
+      ] },
+      { "uid": "DC-03", "status": "OUT_OF_ORDER", "connectors": [
+        { "id": "A", "standard": "IEC_62196_T1_COMBO", "power_type": "DC", "max_electric_power": 150000 }
+      ] }
+    ]
+  },
+  "faults": {
+    "dc-01": { "type": "cable_damage", "connector_id": "2" },
+    "DC-02": { "type": "firmware_fault" },
+    "DC-03": { "type": "stuck_connector", "connector_id": "a" }
+  }
+}

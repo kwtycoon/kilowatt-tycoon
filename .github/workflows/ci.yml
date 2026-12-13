@@ -4,30 +4,55 @@ on:
   push:
     branches: ["**"]
   pull_request:
+  # A manual run builds one paired download and exercises the installed SDK.
+  workflow_dispatch:
+
+# Branches and pull requests have distinct refs. Each keeps its latest run.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   validate-manifest:
+    if: github.event_name != 'workflow_dispatch'
     name: Validate Asset Manifest
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: '3.11'
 
       - name: Validate asset manifest
         run: python tools/validate_manifest.py
 
+      - name: Check the Cloudflare deploy scripts
+        run: node --test tools/cloudflare/test.mjs
+
+  check-kwwhat:
+    if: github.event_name != 'workflow_dispatch'
+    name: Check browser analytics
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      # Match the engine shipped with DuckDB-Wasm 1.32.0.
+      - run: python -m pip install duckdb==1.4.3
+      - run: python tools/kwwhat/validate.py --smoke assets/analytics/kwwhat.sql
+
   check-asset-build:
+    if: github.event_name != 'workflow_dispatch'
     name: Check Asset Build is Valid
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: '3.11'
 
@@ -53,11 +78,14 @@ jobs:
 
 
   rust-checks:
+    if: github.event_name != 'workflow_dispatch'
     name: Rust Quality Checks
     runs-on: ubuntu-latest
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
     steps:
-      - uses: actions/checkout@v4
-      
+      - uses: actions/checkout@v7
+
       - name: Install Linux dependencies
         run: |
           sudo apt-get update
@@ -70,59 +98,74 @@ jobs:
             libxrandr-dev \
             libxi-dev \
             libwayland-dev
-      
+
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
-      
+
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@v2
         with:
           shared-key: native
           cache-targets: true
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      
+          save-if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v2') }}
+
       - name: Check formatting
         run: cargo fmt --all -- --check
-      
+
       - name: Run clippy
-        run: cargo clippy --all-targets --all-features --no-deps -- -D warnings
-
-      - name: Check compilation
-        run: cargo check --all-targets --all-features
-
-      - name: Run tests
-        run: cargo test --all-features
-
+        run: cargo clippy --locked --workspace --all-targets --all-features --no-deps -- -D warnings
 
   wasm-check:
-    name: WASM Compilation Check
+    if: github.event_name != 'workflow_dispatch'
+    name: Wasm builds and network runtime
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      
+      - uses: actions/checkout@v7
+
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-unknown-unknown
-      
+
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@v2
         with:
           shared-key: wasm
           cache-targets: true
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      
-      - name: Check WASM compilation
-        run: cargo check --target wasm32-unknown-unknown
+          save-if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v2') }}
+
+      - name: Check the shared simulation
+        run: |
+          cargo check --locked -p kwt-engine --target wasm32-unknown-unknown
+          cargo check --locked -p kwt-company --target wasm32-unknown-unknown
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Install the matching wasm-bindgen CLI
+        run: |
+          version=$(cargo tree --locked --target wasm32-unknown-unknown -p wasm-bindgen --depth 0 | awk 'NR == 1 {sub(/^v/, "", $2); print $2}')
+          cargo install --locked wasm-bindgen-cli --version "=$version"
+
+      - name: Run all network layouts and checkpoint recovery without a browser
+        run: sh tools/network/test-wasm.sh
+
+      - name: Run game commands and resume the company in a fresh Wasm guest
+        run: sh tools/network/test-company.sh
+
+      - name: Check the full browser game
+        run: cargo check --locked --target wasm32-unknown-unknown --features v2 --bin kilowatt_tycoon
 
 
   wasm-browser-tests:
+    if: github.event_name != 'workflow_dispatch'
     name: WASM Browser Tests
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
@@ -134,70 +177,385 @@ jobs:
         with:
           shared-key: wasm
           cache-targets: true
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v2') }}
 
-      - name: Install wasm-pack
-        run: curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh
+      - name: Install the test runner matching Cargo.lock
+        run: |
+          version=$(cargo tree --locked --target wasm32-unknown-unknown -p wasm-bindgen --depth 0 | awk 'NR == 1 {sub(/^v/, "", $2); print $2}')
+          cargo install --locked wasm-bindgen-cli --version "=$version" --bin wasm-bindgen-test-runner
 
       - name: Run wasm-bindgen-test in headless Chrome
-        run: wasm-pack test --headless --chrome
+        env:
+          CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER: wasm-bindgen-test-runner
+        run: cargo test --locked --target wasm32-unknown-unknown --profile wasm-dev --test wasm_integration
 
 
-  e2e-mobile:
-    name: Playwright Mobile E2E
-    runs-on: ubuntu-latest
+  # Build both archives once for this commit. The browser jobs verify the
+  # producers' digests before unpacking and testing the same release pair.
+  production-game:
+    name: Build production game
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      digest: ${{ steps.game.outputs.digest }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+      - name: Check browser coverage and the six-job branch limit
+        run: python3 -m unittest discover -s tools/network -p test_check_game.py
+      - id: plan
+        run: |
+          suite="$GITHUB_EVENT_NAME"
+          if [[ "$suite" == workflow_dispatch ]]; then
+            suite=integration
+          elif [[ "$GITHUB_REF" == refs/heads/main ]]; then
+            suite=main
+          fi
+          echo "matrix=$(python3 tools/network/check_game.py --matrix "$suite")" >> "$GITHUB_OUTPUT"
 
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: v2/package-lock.json
+      - run: npm ci --prefix v2 --no-audit --no-fund
+
+      - name: Check production models and the site import contract
+        run: npm test --prefix v2
+
+      - uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-unknown-unknown
 
-      - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: wasm
-          cache-targets: true
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          shared-key: production-game
+          save-if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v2') }}
 
       - name: Cache Trunk tools
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.cache/trunk
           key: trunk-tools-${{ runner.os }}
 
-      - name: Install Trunk
-        uses: jetli/trunk-action@v0.5.1
+      - name: Install Trunk 0.21.14
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL --retry 3 -o trunk.tar.gz https://github.com/trunk-rs/trunk/releases/download/v0.21.14/trunk-x86_64-unknown-linux-gnu.tar.gz
+          echo 'f2b4680cd239693a646a2795e4633c625328d7b2a044fbe749fa3a2fe9e7036b  trunk.tar.gz' | sha256sum -c -
+          tar -xzf trunk.tar.gz -C "$HOME/.cargo/bin" trunk
+          trunk --version
+
+      - name: Package the release game
+        id: game
+        run: |
+          make web-game
+          echo "digest=$(sha256sum target/kwt-game-web.tar.gz | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v7
         with:
-          version: 'v0.21.14'
+          name: production-game
+          path: target/kwt-game-web.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
 
-      - name: Build WASM
-        run: trunk build
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
+  production-host:
+    name: Build and test production hosts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+    outputs:
+      digest: ${{ steps.host.outputs.digest }}
+      native: ${{ steps.native.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
-          node-version: '20'
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: |
+            tests/e2e/package-lock.json
+            v2/package-lock.json
+      - run: npm ci --prefix v2 --ignore-scripts --no-audit --no-fund
 
-      - name: Install Playwright dependencies
+      - name: Check mobile types and audio tests
         working-directory: tests/e2e
         run: |
-          npm ci
-          npx playwright install --with-deps chromium
+          npm ci --no-audit --no-fund
+          npm run check
 
-      - name: Serve dist and run Playwright tests
-        working-directory: tests/e2e
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: production-host
+          save-if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v2') }}
+      - uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/trunk
+          key: trunk-tools-${{ runner.os }}
+
+      - name: Exercise OCPP, OCPI, installed host types and offline imports
+        id: host
         run: |
-          npx serve ../../dist -l 8080 &
-          npx playwright test
+          make web-host
+          sh tools/network/test-package.sh
+          echo "digest=$(sha256sum target/kwt-host.tar.gz | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+      - name: Replace a workerd isolate mid-charge with the installed host
+        run: |
+          npm install --prefix "$RUNNER_TEMP/runtime" --ignore-scripts --no-fund --no-audit workerd@1.20261217.1
+          export WORKERD="$RUNNER_TEMP/runtime/node_modules/@cloudflare/workerd-linux-64/bin/workerd"
+          python3 tools/network/workerd/test.py --report target/workerd-report.json
+
+      - name: Keep runtime measurements with the tested host digest
+        if: ${{ !cancelled() && hashFiles('target/workerd-report.json') != '' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: workerd-${{ github.sha }}-${{ github.run_attempt }}
+          path: target/workerd-report.json
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Compile the native Rust host
+        id: native
+        if: github.event_name == 'push'
+        run: |
+          cargo build --locked -p kwt-company --example game_host --config 'profile.dev.package."*".opt-level=0'
+          cp target/debug/examples/game_host target/game_host
+          echo "digest=$(sha256sum target/game_host | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: production-host
+          path: |
+            target/kwt-host.tar.gz
+            target/game_host
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  browser-checks:
+    name: Playwright ${{ matrix.browser }} / ${{ matrix.group }}
+    needs: [production-game, production-host]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.production-game.outputs.matrix) }}
+    env:
+      BROWSER: ${{ matrix.browser }}
+      GROUP: ${{ matrix.group }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: |
+            tests/e2e/package-lock.json
+            v2/package-lock.json
+
+      - name: Install the selected Playwright browser
+        run: |
+          options=()
+          if [[ $GROUP == mobile-* ]]; then
+            # Mobile projects all use the headless shell. Desktop DPR
+            # checks also launch the full Chromium browser.
+            options+=(--only-shell)
+            cd tests/e2e
+          else
+            cd v2
+          fi
+          npm ci --no-audit --no-fund
+          npx playwright install --with-deps "${options[@]}" "$BROWSER"
+          if [[ $GROUP != mobile-* ]]; then
+            sudo apt-get install -y xvfb xauth libgl1-mesa-dri
+          fi
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: production-*
+          path: target
+          merge-multiple: true
+
+      - name: Verify and unpack this run's release pair
         env:
-          BASE_URL: http://127.0.0.1:8080
+          GAME_SHA: ${{ needs.production-game.outputs.digest }}
+          HOST_SHA: ${{ needs.production-host.outputs.digest }}
+        run: |
+          echo "$GAME_SHA  target/kwt-game-web.tar.gz" | sha256sum -c -
+          echo "$HOST_SHA  target/kwt-host.tar.gz" | sha256sum -c -
+          mkdir -p target/kwt-game-web
+          tar -xzf target/kwt-game-web.tar.gz -C target/kwt-game-web
+          tar -xzf target/kwt-host.tar.gz -C target
+          test "$(node -p "require('./target/kwt-host/package.json').gitHead")" = "$GITHUB_SHA"
+          node tools/network/release.mjs pair target
 
-      - name: Upload Playwright test results
-        if: failure()
-        uses: actions/upload-artifact@v4
+      # One verified download, independent of the native executable and test logs.
+      - name: Prepare the verified web integration bundle
+        if: matrix.browser == 'chromium' && matrix.group == 'hosts' && github.event_name != 'pull_request'
+        run: |
+          git diff --exit-code HEAD
+          node tools/network/release.mjs verify target
+          mkdir target/integration
+          cp target/kwt-{host.tar.gz,game-web.tar.gz,web-release.json} target/integration/
+          cp tools/network/integration.md target/integration/README.md
+          cd target/integration
+          printf '\nBuilt from [%s](%s/%s/commit/%s).\n' "$GITHUB_SHA" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_SHA" >> README.md
+          sha256sum kwt-host.tar.gz kwt-game-web.tar.gz kwt-web-release.json README.md > SHA256SUMS
+
+      - name: Attach the game and embeddable SDK
+        id: integration
+        if: matrix.browser == 'chromium' && matrix.group == 'hosts' && github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v7
         with:
-          name: playwright-test-results
-          path: tests/e2e/test-results/
+          name: kwt-web-integration-${{ github.sha }}-${{ github.run_attempt }}
+          path: target/integration/
+          if-no-files-found: error
+          compression-level: 0
           retention-days: 14
+
+      - name: Link the integration download
+        if: steps.integration.outcome == 'success'
+        env:
+          DOWNLOAD: ${{ steps.integration.outputs.artifact-url }}
+        run: |
+          printf '### [Download the game and host SDK](%s)\n\nCommit `%s` · Unzip and follow `README.md`.\n\n' "$DOWNLOAD" "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+          sed 's/^/    /' target/integration/SHA256SUMS >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Run production browser tests
+        env:
+          NATIVE_SHA: ${{ needs.production-host.outputs.native }}
+        run: |
+          args=()
+          if [[ $GROUP == hosts && $GITHUB_EVENT_NAME == push ]]; then
+            echo "$NATIVE_SHA  target/game_host" | sha256sum -c -
+            chmod +x target/game_host
+            args+=(--native-host target/game_host)
+          fi
+          python3 tools/network/check_game.py --browser "$BROWSER" --group "$GROUP" "${args[@]}"
+
+      - name: Upload diagnostics and both successful HUD reviews
+        if: failure() || (success() && matrix.group == 'hud-review')
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-${{ matrix.browser }}-${{ matrix.group }}
+          path: target/browser-tests/
+          retention-days: 14
+
+  # Keep one stable required check. A failed build or skipped group must
+  # never be reported as a successful run of the production suite.
+  e2e-mobile:
+    name: Production game and mobile Playwright
+    needs: [production-game, production-host, browser-checks]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions:
+      actions: read
+    steps:
+      - name: Check both builds and every browser group
+        env:
+          GAME: ${{ needs.production-game.result }}
+          HOST: ${{ needs.production-host.result }}
+          BROWSERS: ${{ needs.browser-checks.result }}
+        run: |
+          echo "Game $GAME, hosts $HOST, browsers $BROWSERS" | tee -a "$GITHUB_STEP_SUMMARY"
+          [[ $GAME == success && $HOST == success && $BROWSERS == success ]]
+
+      # Use Actions timestamps, including queueing for the browser matrix.
+      # A partial rerun must not include the idle time between attempts.
+      - name: Report separate build and Playwright times
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          jobs="$RUNNER_TEMP/jobs.jsonl"
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" \
+            --jq '.jobs[]' > "$jobs"
+          elapsed() {
+            jq -s --arg pattern "$1" --arg start "$2" '
+              map(select(.name | test($pattern)) | select(.completed_at != null)) |
+              if length == 0 then 0
+              else (map(.completed_at | fromdateiso8601) | max) - (map(.[$start] | fromdateiso8601) | min)
+              end' "$jobs"
+          }
+          builds=$(elapsed '^Build (production game|and test production hosts)$' started_at)
+          browsers=$(elapsed '^Playwright ' created_at)
+          {
+            printf '\n| Stage | Wall time |\n| --- | ---: |\n'
+            if (( builds > 0 )); then
+              printf '| Game and hosts | %dm %02ds |\n' "$((builds/60))" "$((builds%60))"
+            fi
+            if (( browsers > 0 )); then
+              printf '| Playwright | %dm %02ds |\n' "$((browsers/60))" "$((browsers%60))"
+            fi
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          if (( browsers > 20*60 )); then
+            echo "::error::Playwright exceeded its 20-minute budget, including browser setup and queues."
+            exit 1
+          fi
+
+  # Publish v2 once everything above has passed on this commit. A newer push
+  # cancels this run, so only the last of a quick series goes live.
+  deploy-v2:
+    name: Deploy v2
+    needs: [validate-manifest, check-kwwhat, check-asset-build, rust-checks, wasm-check, wasm-browser-tests, production-game, e2e-mobile]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/v2'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment:
+      name: v2
+      url: https://v2.kwtycoon.com
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: tools/cloudflare/package-lock.json
+      - uses: actions/download-artifact@v8
+        with:
+          name: production-game
+          path: target
+
+      - name: Lay out the tested game for Cloudflare
+        env:
+          GAME_SHA: ${{ needs.production-game.outputs.digest }}
+        run: |
+          echo "$GAME_SHA  target/kwt-game-web.tar.gz" | sha256sum -c -
+          npm ci --prefix tools/cloudflare --no-audit --no-fund
+          bash tools/cloudflare/stage.sh target "$GITHUB_SHA"
+
+      # The same Worker and files, in Cloudflare's own runtime.
+      - name: Check it here before anyone else sees it
+        run: |
+          log=$RUNNER_TEMP/wrangler.log
+          (cd tools/cloudflare && exec npx wrangler dev --port 8080 > "$log" 2>&1) &
+          trap 'tail -n 60 "$log"' ERR
+          bash tools/cloudflare/check.sh target/cloudflare http://127.0.0.1:8080
+
+      # Cloudflare sometimes leaves a call unanswered for minutes. Stop early and
+      # try again. Files that already arrived are not sent twice.
+      - name: Deploy with Wrangler
+        working-directory: tools/cloudflare
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+        run: |
+          for limit in 3m 5m 10m; do
+            timeout "$limit" npx wrangler deploy --message "$GITHUB_SHA" && exit
+          done
+          exit 1
+
+      - name: Check every address
+        run: |
+          bash tools/cloudflare/check.sh target/cloudflare https://v2.kwtycoon.com \
+            https://v2.kilowatttycoon.com || {
+            echo '::error::This release is live. To undo it, open the kwtycoon Worker in Cloudflare, then Deployments and Rollback.'
+            exit 1
+          }

@@ -25,7 +25,9 @@ impl Plugin for CameraControllerPlugin {
         app.init_resource::<TouchCameraState>().add_systems(
             Update,
             (camera_pan_system, touch_camera_system)
-                .run_if(in_state(AppState::Playing).or(in_state(AppState::Paused))),
+                .chain()
+                .after(crate::systems::update_world_camera_layout)
+                .run_if(in_state(AppState::Playing).or_else(in_state(AppState::Paused))),
         );
     }
 }
@@ -110,13 +112,16 @@ impl CameraController {
 
 /// System to handle camera panning via keyboard.
 fn camera_pan_system(
-    mut cameras: Query<(&mut Transform, &CameraController)>,
+    mut cameras: Query<(&Camera, &mut Transform, &CameraController)>,
     keyboard: Res<ButtonInput<KeyCode>>,
     time: Res<Time>,
 ) {
     let delta_time = time.delta_secs();
 
-    for (mut transform, controller) in &mut cameras {
+    for (camera, mut transform, controller) in &mut cameras {
+        if !camera.is_active {
+            continue;
+        }
         let mut movement = Vec2::ZERO;
 
         // Keyboard panning
@@ -162,20 +167,19 @@ fn camera_pan_system(
 /// Only activates when exactly two fingers are on the screen.  The centroid
 /// delta drives camera translation; the distance ratio drives zoom.
 fn touch_camera_system(
-    mut cameras: Query<(&mut Transform, &mut CameraController)>,
+    mut cameras: Query<(&Camera, &mut Transform, &mut CameraController)>,
     touches: Res<Touches>,
     mut state: ResMut<TouchCameraState>,
 ) {
     let active: Vec<Vec2> = touches.iter().map(|t| t.position()).collect();
 
-    if active.len() < 2 {
-        // Reset tracking when fingers are lifted.
+    if active.len() != 2 || !cameras.iter().any(|(c, _, _)| c.is_active) {
+        // Start fresh after a handoff to the perspective camera.
         state.prev_centroid = None;
         state.prev_distance = None;
         return;
     }
 
-    // Use only the first two fingers.
     let a = active[0];
     let b = active[1];
 
@@ -190,7 +194,10 @@ fn touch_camera_system(
             1.0
         };
 
-        for (mut transform, mut controller) in &mut cameras {
+        for (camera, mut transform, mut controller) in &mut cameras {
+            if !camera.is_active {
+                continue;
+            }
             // Pan: move camera opposite to finger movement (drag the world).
             // Scale by current zoom so that the pan speed feels consistent.
             transform.translation.x -= centroid_delta.x * controller.current_scale;
@@ -215,4 +222,37 @@ fn touch_camera_system(
 
     state.prev_centroid = Some(centroid);
     state.prev_distance = Some(distance);
+}
+
+#[test]
+fn keyboard_input_leaves_the_hidden_overhead_camera_where_the_player_left_it() {
+    let mut app = App::new();
+    app.add_plugins(CameraControllerPlugin)
+        .insert_resource(State::new(AppState::Playing))
+        .init_resource::<ButtonInput<KeyCode>>()
+        .init_resource::<Time>()
+        .init_resource::<Touches>();
+    let w = app.world_mut();
+    let lens = w
+        .spawn((
+            Camera {
+                is_active: false,
+                ..default()
+            },
+            Transform::default(),
+            CameraController::default(),
+        ))
+        .id();
+    w.resource_mut::<ButtonInput<KeyCode>>()
+        .press(KeyCode::KeyD);
+    w.resource_mut::<Time>()
+        .advance_by(std::time::Duration::from_millis(16));
+    app.update();
+    assert_eq!(
+        app.world().get::<Transform>(lens).unwrap().translation.x,
+        0.
+    );
+    app.world_mut().get_mut::<Camera>(lens).unwrap().is_active = true;
+    app.update();
+    assert!(app.world().get::<Transform>(lens).unwrap().translation.x > 0.);
 }

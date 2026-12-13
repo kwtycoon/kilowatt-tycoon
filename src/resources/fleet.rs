@@ -5,137 +5,29 @@
 
 use bevy::prelude::*;
 use serde::Deserialize;
+use std::collections::HashSet;
 
+#[cfg(test)]
 use crate::components::driver::VehicleType;
 use crate::resources::multi_site::SiteArchetype;
 
-/// A time window during which fleet vehicles arrive.
-#[derive(Debug, Clone, Deserialize)]
-pub struct FleetTimeWindow {
-    pub start_hour: u32,
-    pub end_hour: u32,
-    pub vehicle_count: u32,
-}
+pub use kwt_engine::fleet::{FleetTimeWindow, SrgbColor};
+pub type FleetContractDef = kwt_engine::fleet::FleetContractDef<SiteArchetype>;
+pub type ActiveFleetContract = kwt_engine::fleet::ActiveFleetContract<SiteArchetype>;
 
-/// Serialisable color for JSON data files.
-#[derive(Debug, Clone, Deserialize)]
-pub struct SrgbColor {
-    pub r: f32,
-    pub g: f32,
-    pub b: f32,
-}
-
-impl SrgbColor {
-    pub fn to_bevy_color(&self) -> Color {
-        Color::srgb(self.r, self.g, self.b)
-    }
-}
-
-/// A fleet contract definition loaded from JSON.
-#[derive(Debug, Clone, Deserialize)]
-pub struct FleetContractDef {
-    pub id: String,
-    pub company_name: String,
-    pub company_color: SrgbColor,
-    pub vehicle_types: Vec<VehicleType>,
-    pub vehicles_per_day: u32,
-    pub time_windows: Vec<FleetTimeWindow>,
-    pub contracted_price_per_kwh: f32,
-    pub daily_payment: f32,
-    pub penalty_per_miss: f32,
-    pub reputation_penalty_per_miss: i32,
-    pub max_breaches_before_termination: u32,
-    pub termination_fine: f32,
-    pub site_archetype: SiteArchetype,
-}
-
-/// Runtime state for an accepted fleet contract.
-#[derive(Debug, Clone)]
-pub struct ActiveFleetContract {
-    pub def: FleetContractDef,
-
-    pub vehicles_spawned_today: u32,
-    pub vehicles_charged_today: u32,
-    pub vehicles_missed_today: u32,
-
-    /// Per-window spawn tracking for the current day.
-    pub window_spawned: Vec<u32>,
-
-    /// Cumulative breaches across ALL days.
-    pub breaches_total: u32,
-    pub terminated: bool,
-    pub day_accepted: u32,
-}
-
-impl ActiveFleetContract {
-    pub fn new(def: FleetContractDef, day: u32) -> Self {
-        let window_count = def.time_windows.len();
-        Self {
-            def,
-            vehicles_spawned_today: 0,
-            vehicles_charged_today: 0,
-            vehicles_missed_today: 0,
-            window_spawned: vec![0; window_count],
-            breaches_total: 0,
-            terminated: false,
-            day_accepted: day,
-        }
-    }
-
-    pub fn reset_daily(&mut self) {
-        self.vehicles_spawned_today = 0;
-        self.vehicles_charged_today = 0;
-        self.vehicles_missed_today = 0;
-        for count in &mut self.window_spawned {
-            *count = 0;
-        }
-    }
-
-    /// Returns `true` if this breach caused contract termination.
-    pub fn record_breach(&mut self) -> bool {
-        self.vehicles_missed_today += 1;
-        self.breaches_total += 1;
-        if self.breaches_total >= self.def.max_breaches_before_termination {
-            self.terminated = true;
-        }
-        self.terminated
-    }
-
-    pub fn record_charged(&mut self) {
-        self.vehicles_charged_today += 1;
-    }
-
-    pub fn breaches_remaining(&self) -> u32 {
-        self.def
-            .max_breaches_before_termination
-            .saturating_sub(self.breaches_total)
-    }
-
-    pub fn retainer_earned(&self) -> f32 {
-        if self.terminated {
-            0.0
-        } else {
-            self.def.daily_payment
-        }
-    }
-
-    pub fn penalties_today(&self) -> f32 {
-        self.vehicles_missed_today as f32 * self.def.penalty_per_miss
-    }
-
-    pub fn company_color(&self) -> Color {
-        self.def.company_color.to_bevy_color()
-    }
+pub fn fleet_color(color: &SrgbColor) -> Color {
+    Color::srgb(color.r, color.g, color.b)
 }
 
 /// Central resource managing all fleet contracts for the session.
 ///
 /// Persists across `DayEnd` -> `Playing` transitions.
-#[derive(Resource, Debug, Clone, Default)]
+#[derive(Resource, Debug, Clone, Default, serde::Serialize, Deserialize)]
 pub struct FleetContractManager {
     pub available: Vec<FleetContractDef>,
     pub active: Vec<ActiveFleetContract>,
-    pub offer_shown_today: bool,
+    /// Declining one operator should not silence a different site's offer.
+    pub declined_today: HashSet<String>,
 }
 
 impl FleetContractManager {
@@ -149,6 +41,12 @@ impl FleetContractManager {
         }
     }
 
+    pub fn offer_for(&self, archetype: SiteArchetype) -> Option<&FleetContractDef> {
+        self.available
+            .iter()
+            .find(|def| def.site_archetype == archetype && !self.declined_today.contains(&def.id))
+    }
+
     pub fn accept_contract(&mut self, contract_id: &str, day: u32) -> bool {
         if let Some(idx) = self.available.iter().position(|d| d.id == contract_id) {
             let def = self.available.remove(idx);
@@ -160,14 +58,16 @@ impl FleetContractManager {
     }
 
     pub fn reset_daily(&mut self) {
-        self.offer_shown_today = false;
+        self.declined_today.clear();
         for contract in &mut self.active {
             contract.reset_daily();
         }
     }
 
     pub fn has_offers(&self) -> bool {
-        !self.available.is_empty()
+        self.available
+            .iter()
+            .any(|def| !self.declined_today.contains(&def.id))
     }
 
     pub fn has_active_contracts(&self) -> bool {
@@ -188,6 +88,12 @@ impl FleetContractManager {
 pub struct FleetVehicle {
     pub contract_id: String,
     pub company_color: Color,
+    /// The price agreed on dispatch, including for partial sessions at midnight.
+    pub contracted_price_per_kwh: f32,
+    /// A night-shift vehicle can stage at the depot before its booked
+    /// window, but may never claim energy or a session before it opens.
+    pub service_from: f32,
+    pub outcome_recorded: bool,
 }
 
 /// Marker for the fleet glow overlay children attached to a vehicle.
@@ -232,7 +138,9 @@ pub struct FleetContractTerminatedEvent {
 
 /// Marker for the fleet contract offer banner UI.
 #[derive(Component, Debug)]
-pub struct FleetOfferBanner;
+pub struct FleetOfferBanner {
+    pub contract_id: String,
+}
 
 /// Marker for the accept button on the fleet offer banner.
 #[derive(Component, Debug)]
@@ -314,6 +222,9 @@ mod tests {
 
         assert!(contract.record_breach());
         assert!(contract.terminated);
+        assert_eq!(contract.penalties_today(), 1500.);
+        contract.reset_daily();
+        assert_eq!(contract.penalties_today(), 0.);
     }
 
     #[test]
@@ -322,6 +233,79 @@ mod tests {
         assert_eq!(contract.retainer_earned(), 8000.0);
         contract.terminated = true;
         assert_eq!(contract.retainer_earned(), 0.0);
+    }
+
+    #[test]
+    fn builtin_fleet_windows_dispatch_every_slot_before_closing() {
+        for contract in builtin_fleet_contracts() {
+            let mut total = 0;
+            for window in contract.time_windows {
+                let open = window.start_hour as f32 * 3600.;
+                let close = window.end_hour as f32 * 3600.;
+                assert_eq!(window.vehicles_due(open - 1.), 0);
+                assert_eq!(window.vehicles_due(open), 1);
+                assert_eq!(window.vehicles_due(close), 0);
+                let mut dispatched = 0;
+                for minute in 0..1440 {
+                    if window.vehicles_due((minute * 60) as f32) > dispatched {
+                        dispatched += 1;
+                    }
+                }
+                assert_eq!(dispatched, window.vehicle_count);
+                total += dispatched;
+            }
+            assert_eq!(total, contract.vehicles_per_day);
+        }
+    }
+
+    #[test]
+    fn overnight_fleet_schedule_respects_midnight_reset() {
+        let window = FleetTimeWindow {
+            start_hour: 22,
+            end_hour: 2,
+            vehicle_count: 4,
+        };
+        for (hour, due) in [(0, 1), (1, 2), (2, 0), (21, 0), (22, 3), (23, 4)] {
+            assert_eq!(window.vehicles_due((hour * 3600) as f32), due);
+        }
+    }
+
+    #[test]
+    fn fleet_sessions_honor_each_contracted_rate() {
+        use kwt_engine::session::ClosingReading;
+        let driver = crate::components::Driver {
+            charge_received_kwh: 10.,
+            ..Default::default()
+        };
+        let revenue = |contract: Option<(&str, f32)>| {
+            driver
+                .receipt(
+                    ClosingReading {
+                        previous_serial: 0,
+                        opened_at: 0.,
+                        opening_kwh: 0.,
+                        head: 0,
+                        interrupted: false,
+                    },
+                    0.50,
+                    contract,
+                )
+                .revenue
+        };
+        assert_eq!(revenue(None), 5.);
+        for (def, expected) in builtin_fleet_contracts().into_iter().zip([2.50, 1.]) {
+            let marker = FleetVehicle {
+                contract_id: def.id,
+                company_color: fleet_color(&def.company_color),
+                contracted_price_per_kwh: def.contracted_price_per_kwh,
+                service_from: 0.,
+                outcome_recorded: false,
+            };
+            assert_eq!(
+                revenue(Some((&marker.contract_id, marker.contracted_price_per_kwh))),
+                expected
+            );
+        }
     }
 
     #[test]

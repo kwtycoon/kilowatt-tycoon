@@ -1,0 +1,8 @@
+{
+  "name": "kwt-v2-site",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "wrangler": "4.176.0"
+  }
+}

@@ -1,128 +1,74 @@
-//! Charger component lifecycle hooks.
-//!
-//! These hooks maintain a charger index for quick lookups by ID.
-
-use bevy::ecs::lifecycle::HookContext;
-use bevy::ecs::world::DeferredWorld;
-use bevy::prelude::*;
-use std::collections::HashMap;
-
-use crate::components::charger::Charger;
-
-/// Resource that maintains an index of charger IDs to entities.
-///
-/// This index is automatically updated when chargers are added or removed.
-#[derive(Resource, Default, Debug)]
-pub struct ChargerIndex {
-    /// Map from charger ID to entity
-    pub by_id: HashMap<String, Entity>,
-    /// Map from grid position to entity (if set)
-    pub by_position: HashMap<(i32, i32), Entity>,
+//! Install the shared site-local index for chargers with campaign service history.
+use crate::resources::CharacterKind;
+use bevy::ecs::{lifecycle::HookContext, world::DeferredWorld};
+pub use kwt_engine::lifecycle::ChargerIndex;
+pub fn on_charger_added(world: DeferredWorld, context: HookContext) {
+    kwt_engine::lifecycle::on_charger_added::<CharacterKind>(world, context)
 }
-
-impl ChargerIndex {
-    /// Get a charger entity by its ID.
-    pub fn get_by_id(&self, id: &str) -> Option<Entity> {
-        self.by_id.get(id).copied()
-    }
-
-    /// Get a charger entity by its grid position.
-    pub fn get_by_position(&self, x: i32, y: i32) -> Option<Entity> {
-        self.by_position.get(&(x, y)).copied()
-    }
-
-    /// Get all charger entities.
-    pub fn all_entities(&self) -> impl Iterator<Item = Entity> + '_ {
-        self.by_id.values().copied()
-    }
-
-    /// Get the number of registered chargers.
-    pub fn count(&self) -> usize {
-        self.by_id.len()
-    }
-
-    /// Check if a charger ID exists.
-    pub fn contains_id(&self, id: &str) -> bool {
-        self.by_id.contains_key(id)
-    }
-
-    /// Check if a grid position has a charger.
-    pub fn contains_position(&self, x: i32, y: i32) -> bool {
-        self.by_position.contains_key(&(x, y))
-    }
-}
-
-/// Hook called when a Charger component is added to an entity.
-pub fn on_charger_added(mut world: DeferredWorld, HookContext { entity, .. }: HookContext) {
-    // Get the charger data
-    let charger = world.get::<Charger>(entity);
-    let charger_id = charger.map(|c| c.id.clone());
-    let grid_pos = charger.and_then(|c| c.grid_position);
-
-    // Update the index
-    if let Some(id) = charger_id
-        && let Some(mut index) = world.get_resource_mut::<ChargerIndex>()
-    {
-        if !id.is_empty() {
-            index.by_id.insert(id.clone(), entity);
-            debug!("Charger index: added {} -> {:?}", id, entity);
-        }
-
-        if let Some(pos) = grid_pos {
-            index.by_position.insert(pos, entity);
-            debug!("Charger index: position {:?} -> {:?}", pos, entity);
-        }
-    }
-}
-
-/// Hook called when a Charger component is removed from an entity.
-pub fn on_charger_removed(mut world: DeferredWorld, HookContext { entity, .. }: HookContext) {
-    // Get the charger data before it's removed
-    let charger = world.get::<Charger>(entity);
-    let charger_id = charger.map(|c| c.id.clone());
-    let grid_pos = charger.and_then(|c| c.grid_position);
-
-    // Update the index
-    if let Some(id) = charger_id
-        && let Some(mut index) = world.get_resource_mut::<ChargerIndex>()
-    {
-        if !id.is_empty() {
-            index.by_id.remove(&id);
-            debug!("Charger index: removed {}", id);
-        }
-
-        if let Some(pos) = grid_pos {
-            index.by_position.remove(&pos);
-            debug!("Charger index: removed position {:?}", pos);
-        }
-    }
+pub fn on_charger_removed(world: DeferredWorld, context: HookContext) {
+    kwt_engine::lifecycle::on_charger_removed::<CharacterKind>(world, context)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::hooks::HooksPlugin;
+    use crate::{
+        components::{BelongsToSite, Charger},
+        resources::SiteId,
+    };
+    use bevy::prelude::*;
+
+    fn add_charger(app: &mut App, site: SiteId) -> Entity {
+        app.world_mut()
+            .spawn((
+                Charger {
+                    id: "chg_01".into(),
+                    grid_position: Some((5, 10)),
+                    ..default()
+                },
+                BelongsToSite::new(site),
+            ))
+            .id()
+    }
 
     #[test]
-    fn test_charger_index_operations() {
-        let mut index = ChargerIndex::default();
+    fn identical_charger_keys_are_scoped_to_their_owner() {
+        let mut app = App::new();
+        app.add_plugins(HooksPlugin);
+        let a = SiteId(1);
+        let b = SiteId(2);
+        let first = add_charger(&mut app, a);
+        let second = add_charger(&mut app, b);
 
-        // Add entries - use from_bits to create a test entity
-        let entity = Entity::from_bits(1);
-        index.by_id.insert("CHG-001".to_string(), entity);
-        index.by_position.insert((5, 10), entity);
+        let index = app.world().resource::<ChargerIndex>();
+        assert_eq!(index.count(), 2);
+        assert_eq!(index.get_by_id(a, "chg_01"), Some(first));
+        assert_eq!(index.get_by_position(a, 5, 10), Some(first));
+        assert_eq!(index.get_by_id(b, "chg_01"), Some(second));
+        assert_eq!(index.get_by_position(b, 5, 10), Some(second));
 
-        // Test lookups
-        assert_eq!(index.get_by_id("CHG-001"), Some(entity));
-        assert_eq!(index.get_by_position(5, 10), Some(entity));
-        assert_eq!(index.get_by_id("CHG-999"), None);
+        app.world_mut().despawn(first);
+        let index = app.world().resource::<ChargerIndex>();
+        assert!(!index.contains_id(a, "chg_01"));
+        assert!(!index.contains_position(a, 5, 10));
+        assert_eq!(index.get_by_id(b, "chg_01"), Some(second));
+        assert_eq!(index.get_by_position(b, 5, 10), Some(second));
+        assert_eq!(index.all_entities().collect::<Vec<_>>(), [second]);
+    }
 
-        // Test contains
-        assert!(index.contains_id("CHG-001"));
-        assert!(!index.contains_id("CHG-999"));
-        assert!(index.contains_position(5, 10));
-        assert!(!index.contains_position(0, 0));
-
-        // Test count
-        assert_eq!(index.count(), 1);
+    #[test]
+    fn removing_an_old_entity_preserves_replacement_keys() {
+        let mut app = App::new();
+        app.add_plugins(HooksPlugin);
+        let site = SiteId(3);
+        let old = add_charger(&mut app, site);
+        let replacement = add_charger(&mut app, site);
+        app.world_mut().entity_mut(old).remove::<Charger>();
+        let index = app.world().resource::<ChargerIndex>();
+        assert_eq!(index.get_by_id(site, "chg_01"), Some(replacement));
+        assert_eq!(index.get_by_position(site, 5, 10), Some(replacement));
+        app.world_mut().despawn(replacement);
+        assert_eq!(app.world().resource::<ChargerIndex>().count(), 0);
     }
 }

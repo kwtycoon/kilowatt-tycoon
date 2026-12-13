@@ -1,0 +1,16 @@
+[package]
+name = "kwt-openadr"
+version.workspace = true
+edition = "2024"
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+kwt-server = { path = "../kwt-server" }
+openleadr-wire = { version = "0.2.9", default-features = false }
+# The wire type keeps its fields private. Read them to bound a peer's values.
+iso8601-duration = "0.2"
+chrono = { version = "0.4", default-features = false, features = ["alloc", "serde"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }

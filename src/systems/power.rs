@@ -7,15 +7,15 @@ use crate::components::charger::Charger;
 use crate::components::driver::VehicleType;
 use crate::components::power::Transformer;
 use crate::events::{
-    OverloadSeverity, TransformerFireEvent, TransformerOverloadWarningEvent,
-    TransformerWarningEvent,
+    TransformerFireEvent, TransformerOverloadWarningEvent, TransformerWarningEvent,
 };
-use crate::resources::{GameClock, GameState, ImageAssets, MultiSiteManager, SiteConfig, SiteGrid};
+use crate::resources::{
+    FIRE_SUPPRESSION_SECONDS, GameClock, GameState, ImageAssets, MultiSiteManager, SiteGrid,
+};
+use kwt_engine::power::ThermalStep;
 
-const FIRE_IGNITION_OVERLOAD_SECONDS: f32 = 30.0;
-const FIRE_INCIDENT_FINE: f32 = 5_000.0;
+use crate::resources::FIRE_INCIDENT_FINE;
 const FIRETRUCK_SPEED: f32 = 300.0;
-const FIRE_SUPPRESSION_SECONDS: f32 = 10.0;
 const WATER_SPRAY_SPAWN_SECONDS: f32 = 0.1;
 
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
@@ -111,138 +111,38 @@ pub fn power_system(
     mut transformers: Query<&mut Transformer>,
     game_clock: Res<GameClock>,
     time: Res<Time>,
-    _site_config: Res<SiteConfig>,
     mut warning_events: MessageWriter<TransformerWarningEvent>,
 ) {
     if game_clock.is_paused() {
         return;
     }
 
-    let Some(viewed_id) = multi_site.viewed_site_id else {
+    let Some(site) = multi_site.active_site_mut() else {
         return;
     };
-    let Some(site_state) = multi_site.owned_sites.get_mut(&viewed_id) else {
-        return;
+    let step = ThermalStep {
+        site: site.id,
+        service: kwt_engine::dispatch::Service {
+            grid: &site.grid,
+            kind: site.archetype.into(),
+            grid_capacity_kva: site.grid_capacity_kva,
+        },
+        closed: game_clock.energy_closed(),
+        seconds: time.delta_secs() * game_clock.speed.drama_multiplier(),
+        ambient_c: site.archetype.ambient_temp_c(),
+        shed_load: site.hacker_overload_remaining_secs <= 0.
+            && site.site_upgrades.has_smart_load_shedding(),
     };
-    let site_id = &viewed_id;
-
-    // Reset phase loads for this site
-    site_state.phase_loads.reset();
-
-    // Sum up apparent power (kVA) from all chargers at this site
-    // kVA = kW_output / (efficiency * power_factor)
-    for (charger, belongs) in &chargers {
-        if belongs.site_id == *site_id {
-            // Calculate apparent power drawn from grid for this charger's output
-            let apparent_power_kva = charger.input_kva(charger.current_power_kw);
-            site_state
-                .phase_loads
-                .add_load(charger.phase, apparent_power_kva);
+    if let Some(result) = step.apply(
+        &mut site.phase_loads,
+        &mut site.voltage_state,
+        &chargers,
+        &mut transformers,
+    ) {
+        site.thermal_throttle_factor = result.throttle;
+        if let Some(warning) = result.warning {
+            warning_events.write(warning);
         }
-    }
-
-    let total_load_kva = site_state.phase_loads.total_load();
-
-    // Drama delta: real-time scaled by drama_multiplier so higher game speed
-    // compresses fire events (2x faster at 10x speed) while staying perceivable.
-    let delta_drama = time.delta_secs() * game_clock.speed.drama_multiplier();
-
-    // Calculate total transformer capacity for this site (for proportional distribution)
-    let total_site_kva = site_state.grid.total_transformer_capacity();
-
-    // Track hottest transformer for warning events (only fire one warning per site)
-    let mut hottest_temp: f32 = 0.0;
-    let mut any_warning = false;
-    let mut any_critical = false;
-
-    // Get site-specific ambient temperature based on archetype/climate
-    let site_ambient_temp_c = site_state.archetype.ambient_temp_c();
-
-    // Track whether any transformer incident is active; this hard-stops charging throughput.
-    let mut any_active_fire = false;
-
-    // Update each transformer at this site with its proportional load (in kVA)
-    for mut transformer in &mut transformers {
-        // Only process transformers belonging to this site
-        if transformer.site_id != *site_id {
-            continue;
-        }
-
-        // Burning or destroyed transformers are out of service until replaced.
-        if transformer.on_fire || transformer.destroyed {
-            transformer.current_load_kva = 0.0;
-            any_active_fire = true;
-            continue;
-        }
-
-        // Update ambient temperature based on site climate
-        transformer.ambient_temp_c = site_ambient_temp_c;
-
-        // Proportional load distribution: load = total_load * (this_kva / total_kva)
-        let load_share = if total_site_kva > 0.0 {
-            total_load_kva * (transformer.rating_kva / total_site_kva)
-        } else {
-            0.0
-        };
-        transformer.current_load_kva = load_share;
-
-        transformer.update_temperature(delta_drama);
-        transformer.update_visual_tier();
-
-        // Track hottest transformer
-        if transformer.current_temp_c > hottest_temp {
-            hottest_temp = transformer.current_temp_c;
-        }
-
-        // Check for warnings on this transformer
-        if transformer.is_critical() {
-            any_critical = true;
-        } else if transformer.is_warning() {
-            any_warning = true;
-        }
-    }
-
-    // Thermal throttle: only active when Smart Load Shedding upgrade is purchased
-    // AND no hacker overload is in effect. While hacker overload is active, the
-    // load shedding is bypassed and chargers draw unrestricted power.
-    site_state.thermal_throttle_factor = if site_state.hacker_overload_remaining_secs > 0.0 {
-        1.0
-    } else if site_state.site_upgrades.has_smart_load_shedding() {
-        if hottest_temp >= 90.0 {
-            0.25
-        } else if hottest_temp >= 75.0 {
-            1.0 - 0.5 * ((hottest_temp - 75.0) / 15.0)
-        } else {
-            1.0
-        }
-    } else {
-        1.0
-    };
-
-    if any_active_fire {
-        site_state.thermal_throttle_factor = 0.0;
-    }
-
-    // Fire a single warning event for the site based on hottest transformer
-    if any_critical {
-        warning_events.write(TransformerWarningEvent {
-            temperature: hottest_temp,
-            is_critical: true,
-        });
-    } else if any_warning {
-        warning_events.write(TransformerWarningEvent {
-            temperature: hottest_temp,
-            is_critical: false,
-        });
-    }
-
-    // Calculate voltage sag based on load vs capacity (using kVA)
-    let capacity = site_state.effective_capacity_kva();
-    if capacity > 0.0 {
-        let load_ratio = total_load_kva / capacity;
-        // Simple voltage sag model: voltage drops under heavy load
-        let voltage_pct = (100.0 - load_ratio * 10.0).clamp(75.0, 100.0);
-        site_state.voltage_state.current_voltage_pct = voltage_pct;
     }
 }
 
@@ -255,71 +155,44 @@ pub fn update_transformer_overload_fire_state(
     mut overload_events: MessageWriter<TransformerOverloadWarningEvent>,
     mut fire_events: MessageWriter<TransformerFireEvent>,
 ) {
-    if game_clock.is_paused() {
+    // Once the meter closes, the last operating temperature is frozen.
+    // Crews can finish an existing call, but that sample cannot start a new one.
+    if game_clock.is_paused() || game_clock.energy_closed() {
         return;
     }
 
     let delta_drama = time.delta_secs() * game_clock.speed.drama_multiplier();
 
+    // Only the operating lot received a fresh load and temperature in
+    // power_system. Do not advance other lots from yesterday's last sample.
+    let Some(site) = multi_site.active_site() else {
+        return;
+    };
+    let has_apm = site.site_upgrades.has_power_management();
     for mut transformer in &mut transformers {
-        if transformer.on_fire || transformer.destroyed {
+        if transformer.site_id != site.id || transformer.on_fire || transformer.destroyed {
             continue;
         }
 
-        // Fire risk is temperature-driven, not load-threshold-driven.
-        // Sustained high utilization (even within rated capacity) heats the
-        // transformer over time. Once it crosses the critical temperature
-        // threshold (90 C), the fire countdown starts ticking — and the
-        // more excess load being pulled, the faster it accelerates.
-        if transformer.is_critical() {
-            transformer.overload_seconds += delta_drama * transformer.excess_pull_factor();
-        } else {
-            // Cool down when temperature drops below critical.
-            // Warning zone cools slowly; normal zone cools faster.
-            let cooldown_rate = if transformer.is_warning() { 1.0 } else { 2.0 };
-            transformer.overload_seconds =
-                (transformer.overload_seconds - delta_drama * cooldown_rate).max(0.0);
-            if transformer.overload_seconds <= 0.0 {
-                transformer.last_warning_level = 0;
-            }
-        }
-
-        let overload_pct = transformer.overload_seconds / FIRE_IGNITION_OVERLOAD_SECONDS;
-
-        let has_apm = multi_site
-            .get_site(transformer.site_id)
-            .map(|s| s.site_upgrades.has_power_management())
-            .unwrap_or(false);
-
-        if overload_pct >= 0.67 && transformer.last_warning_level < 2 {
-            transformer.last_warning_level = 2;
+        let update = transformer.advance_overload(delta_drama);
+        if let Some(severity) = update.warning {
             overload_events.write(TransformerOverloadWarningEvent {
-                severity: OverloadSeverity::Critical,
-                overload_pct,
-                has_power_management: has_apm,
-            });
-        } else if overload_pct >= 0.33 && transformer.last_warning_level < 1 {
-            transformer.last_warning_level = 1;
-            overload_events.write(TransformerOverloadWarningEvent {
-                severity: OverloadSeverity::Warning,
-                overload_pct,
+                site_id: transformer.site_id,
+                severity,
+                overload_pct: update.progress,
                 has_power_management: has_apm,
             });
         }
-
-        if transformer.overload_seconds >= FIRE_IGNITION_OVERLOAD_SECONDS {
-            transformer.on_fire = true;
-            transformer.firetruck_dispatched = false;
-            transformer.overload_seconds = FIRE_IGNITION_OVERLOAD_SECONDS;
-            transformer.last_warning_level = 0;
-            game_state.add_penalty(FIRE_INCIDENT_FINE);
-            game_state.record_reputation(crate::resources::ReputationSource::TransformerFire);
+        if update.ignited {
+            game_state.record_transformer_fire();
             fire_events.write(TransformerFireEvent {
                 grid_pos: transformer.grid_pos,
             });
             warn!(
-                "Transformer at {:?} ignited after overload. Fine: ${:.0}, Rep: -10",
-                transformer.grid_pos, FIRE_INCIDENT_FINE
+                "Transformer at {:?} ignited after overload. Fine: ${:.0}, Rep: {}",
+                transformer.grid_pos,
+                FIRE_INCIDENT_FINE,
+                crate::resources::ReputationSource::TransformerFire.delta()
             );
         }
     }
@@ -386,7 +259,7 @@ pub fn dispatch_firetrucks_to_transformer_fires(
                 target_world,
                 exit_world,
                 phase: FiretruckPhase::Responding,
-                spray_seconds_remaining: FIRE_SUPPRESSION_SECONDS,
+                spray_seconds_remaining: FIRE_SUPPRESSION_SECONDS as f32,
                 spray_spawn_cooldown: 0.0,
                 speed: FIRETRUCK_SPEED,
                 waypoints,
@@ -431,7 +304,7 @@ pub fn update_emergency_firetruck_response(
                         transform.rotation = Quat::from_rotation_z(heading);
                     }
                     firetruck.phase = FiretruckPhase::Spraying;
-                    firetruck.spray_seconds_remaining = FIRE_SUPPRESSION_SECONDS;
+                    firetruck.spray_seconds_remaining = FIRE_SUPPRESSION_SECONDS as f32;
                     firetruck.spray_spawn_cooldown = 0.0;
                 }
             }
@@ -482,11 +355,7 @@ pub fn update_emergency_firetruck_response(
                 if firetruck.spray_seconds_remaining <= 0.0 {
                     if let Ok(mut transformer) = transformers.get_mut(firetruck.transformer_entity)
                     {
-                        transformer.on_fire = false;
-                        transformer.destroyed = true;
-                        transformer.firetruck_dispatched = false;
-                        transformer.current_temp_c = transformer.ambient_temp_c + 10.0;
-                        transformer.overload_seconds = 0.0;
+                        transformer.extinguish();
                     }
                     // Build return waypoints by reversing approach path toward exit
                     let reverse: Vec<Vec2> = firetruck.waypoints.iter().copied().rev().collect();
@@ -644,7 +513,7 @@ pub fn animate_transformer_fire_vfx(
         }
 
         // Write pixel data into the Image (heat value IS the palette index)
-        let Some(image) = images.get_mut(&fire.image_handle) else {
+        let Some(mut image) = images.get_mut(&fire.image_handle) else {
             continue;
         };
         let Some(data) = image.data.as_mut() else {

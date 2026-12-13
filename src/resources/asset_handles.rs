@@ -1,4 +1,4 @@
-//! Asset handles for preloaded PNG sprites and audio
+//! Asset handles for preloaded PNG sprites
 //!
 //! Note: The original SVG files are the source assets. PNGs are generated
 //! using `python3 tools/convert_svgs_to_pngs.py` (requires Inkscape).
@@ -50,6 +50,13 @@ pub struct ImageAssets {
     pub vehicle_firetruck: Handle<Image>,
     pub vehicle_scooter: Handle<Image>,
     pub vehicle_motorcycle: Handle<Image>,
+    pub vehicle_snowmobile: Handle<Image>,
+    pub vehicle_speedboat: Handle<Image>,
+    pub vehicle_camper_van: Handle<Image>,
+    pub vehicle_haul_truck: Handle<Image>,
+    pub vehicle_wheel_loader: Handle<Image>,
+    pub vehicle_excavator: Handle<Image>,
+    pub vehicle_bulldozer: Handle<Image>,
 
     // Chargers - DCFC 50kW (compact, budget)
     pub charger_dcfc50_available: Handle<Image>,
@@ -79,6 +86,12 @@ pub struct ImageAssets {
     pub charger_dcfc350_offline: Handle<Image>,
     pub charger_dcfc350_warning: Handle<Image>,
     pub charger_dcfc350_cable_stuck: Handle<Image>,
+
+    // Chargers - MCS
+    pub charger_mcs_available: Handle<Image>,
+    pub charger_mcs_charging: Handle<Image>,
+    pub charger_mcs_offline: Handle<Image>,
+    pub charger_mcs_warning: Handle<Image>,
 
     // Chargers - L2
     pub charger_l2_available: Handle<Image>,
@@ -171,8 +184,6 @@ pub struct ImageAssets {
     pub icon_speed_1x: Handle<Image>,
     pub icon_arrow_left: Handle<Image>,
     pub icon_arrow_right: Handle<Image>,
-    pub icon_plus: Handle<Image>,
-    pub icon_minus: Handle<Image>,
     pub icon_star_filled: Handle<Image>,
     pub icon_star_empty: Handle<Image>,
     pub icon_medal_bronze: Handle<Image>,
@@ -228,20 +239,6 @@ impl ImageAssets {
     }
 }
 
-/// Resource holding all preloaded audio asset handles
-#[derive(Resource, Default)]
-pub struct AudioAssets {
-    pub alarm_theft: Handle<AudioSource>,
-}
-
-/// System to load all audio assets on startup
-pub fn load_audio_assets(mut commands: Commands, asset_server: Res<AssetServer>) {
-    let assets = AudioAssets {
-        alarm_theft: asset_server.load("sounds/alarm_theft.wav"),
-    };
-    commands.insert_resource(assets);
-}
-
 /// System to load all image assets on startup
 pub fn load_image_assets(mut commands: Commands, asset_server: Res<AssetServer>) {
     let assets = ImageAssets {
@@ -288,6 +285,13 @@ pub fn load_image_assets(mut commands: Commands, asset_server: Res<AssetServer>)
         vehicle_firetruck: asset_server.load("vehicles/vehicle_firetruck.png"),
         vehicle_scooter: asset_server.load("vehicles/vehicle_scooter.png"),
         vehicle_motorcycle: asset_server.load("vehicles/vehicle_motorcycle.png"),
+        vehicle_snowmobile: asset_server.load("vehicles/vehicle_snowmobile.png"),
+        vehicle_speedboat: asset_server.load("vehicles/vehicle_speedboat.png"),
+        vehicle_camper_van: asset_server.load("vehicles/vehicle_camper_van.png"),
+        vehicle_haul_truck: asset_server.load("vehicles/vehicle_haul_truck.png"),
+        vehicle_wheel_loader: asset_server.load("vehicles/vehicle_wheel_loader.png"),
+        vehicle_excavator: asset_server.load("vehicles/vehicle_excavator.png"),
+        vehicle_bulldozer: asset_server.load("vehicles/vehicle_bulldozer.png"),
 
         // Chargers - DCFC 50kW (compact, budget)
         charger_dcfc50_available: asset_server.load("chargers/dcfc50/charger_dcfc50_available.png"),
@@ -327,6 +331,12 @@ pub fn load_image_assets(mut commands: Commands, asset_server: Res<AssetServer>)
         charger_dcfc350_warning: asset_server.load("chargers/dcfc350/charger_dcfc350_warning.png"),
         charger_dcfc350_cable_stuck: asset_server
             .load("chargers/dcfc350/charger_dcfc350_cable_stuck.png"),
+
+        // Chargers - MCS
+        charger_mcs_available: asset_server.load("chargers/mcs/charger_mcs_available.png"),
+        charger_mcs_charging: asset_server.load("chargers/mcs/charger_mcs_charging.png"),
+        charger_mcs_offline: asset_server.load("chargers/mcs/charger_mcs_offline.png"),
+        charger_mcs_warning: asset_server.load("chargers/mcs/charger_mcs_warning.png"),
 
         // Chargers - L2
         charger_l2_available: asset_server.load("chargers/l2/charger_l2_available.png"),
@@ -429,8 +439,6 @@ pub fn load_image_assets(mut commands: Commands, asset_server: Res<AssetServer>)
         icon_speed_1x: asset_server.load("ui/icons/icon_speed_1x.png"),
         icon_arrow_left: asset_server.load("ui/icons/icon_arrow_left.png"),
         icon_arrow_right: asset_server.load("ui/icons/icon_arrow_right.png"),
-        icon_plus: asset_server.load("ui/icons/icon_plus.png"),
-        icon_minus: asset_server.load("ui/icons/icon_minus.png"),
         icon_star_filled: asset_server.load("ui/icons/icon_star_filled.png"),
         icon_star_empty: asset_server.load("ui/icons/icon_star_empty.png"),
         icon_medal_bronze: asset_server.load("ui/icons/icon_medal_bronze.png"),

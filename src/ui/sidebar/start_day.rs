@@ -1,7 +1,8 @@
 //! Start Day floating button
 
 use super::colors;
-use crate::resources::{BuildState, BuildTool, GameClock, ImageAssets, MultiSiteManager};
+use crate::resources::{BuildState, GameClock, GameState, ImageAssets, MultiSiteManager};
+use crate::ui::input::{Button, Interaction};
 use bevy::prelude::*;
 
 // ============ Components ============
@@ -63,7 +64,7 @@ pub fn spawn_start_day_button(
             btn.spawn((
                 Text::new("START DAY"),
                 TextFont {
-                    font_size: 16.0,
+                    font_size: FontSize::Px(16.0),
                     ..default()
                 },
                 TextColor(Color::WHITE),
@@ -78,39 +79,27 @@ pub fn spawn_start_day_button(
 pub fn handle_start_day_button(
     mut build_state: ResMut<BuildState>,
     mut game_clock: ResMut<GameClock>,
+    mut game: ResMut<GameState>,
     multi_site: Res<MultiSiteManager>,
-    mut interaction_query: Query<&Interaction, (Changed<Interaction>, With<StartDayButton>)>,
+    next: Res<NextState<crate::states::AppState>>,
+    buttons: Query<&Interaction, (Changed<Interaction>, With<StartDayButton>)>,
 ) {
-    // Get active site grid or return early
+    // The classic and 3D decks share this handler. A single input frame
+    // can open a station or toggle the clock at most once.
+    if !buttons.iter().any(|i| *i == Interaction::Pressed)
+        || !matches!(*next, NextState::Unchanged)
+        || game_clock.in_service()
+    {
+        return;
+    }
     let Some(site) = multi_site.active_site() else {
         return;
     };
-    let grid = &site.grid;
-
-    for interaction in &mut interaction_query {
-        if *interaction == Interaction::Pressed {
-            // Dismiss build tool selection (chargers/infra/amenities/sell) when starting day or toggling pause
-            build_state.selected_tool = BuildTool::Select;
-            if build_state.is_open {
-                // Day is running - toggle pause
-                game_clock.toggle_pause();
-                info!(
-                    "Game {}",
-                    if game_clock.is_paused() {
-                        "paused"
-                    } else {
-                        "resumed"
-                    }
-                );
-            } else {
-                // Day hasn't started - start it if validation passes
-                let validation = grid.validate_for_open();
-                if validation.can_open {
-                    build_state.is_open = true;
-                    info!("Day started!");
-                }
-            }
-        }
+    if build_state.is_open {
+        build_state.cancel_placement();
+        game_clock.toggle_pause();
+    } else {
+        crate::states::begin_shift(site, &mut build_state, &mut game);
     }
 }
 

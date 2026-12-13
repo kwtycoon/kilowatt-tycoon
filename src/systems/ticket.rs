@@ -26,16 +26,10 @@ pub fn ticket_sla_system(
             continue;
         }
 
-        // Update priority
-        ticket.update_priority(game_clock.game_time, false);
-
-        // Check for SLA breach
-        let is_breached = game_clock.game_time >= ticket.sla_deadline
-            && ticket
-                .sla_paused_until
-                .is_none_or(|paused| game_clock.game_time >= paused);
-
-        if is_breached {
+        // The site clock resets to midnight on both Continue and reload.
+        // A ticket raised at closing keeps only its remaining service time.
+        ticket.update_priority(game_clock.total_game_time, false);
+        if ticket.is_breached(game_clock.total_game_time) {
             ticket.status = TicketStatus::Escalated;
 
             // Calculate penalty
@@ -67,7 +61,7 @@ pub fn create_ticket(
     commands: &mut Commands,
     ticket_type: crate::components::ticket::TicketType,
     charger_id: String,
-    game_time: f32,
+    total_game_time: f32,
     session_value: f32,
     ticket_counter: &mut crate::resources::TicketCounter,
 ) -> Entity {
@@ -77,7 +71,7 @@ pub fn create_ticket(
         ticket_id.clone(),
         ticket_type,
         charger_id,
-        game_time,
+        total_game_time,
         session_value,
     );
 

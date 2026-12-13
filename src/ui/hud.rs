@@ -6,6 +6,7 @@
 //! - Middle area (strategy sidebar + game view + right toolbar)
 //! - Bottom bar (power/utility info)
 
+use crate::ui::input::{Button, Interaction};
 use bevy::prelude::*;
 
 use crate::resources::{
@@ -82,7 +83,7 @@ pub struct MiddleAreaRoot;
 pub struct BottomBarRoot;
 
 const TOP_BAR_COLUMN_GAP: f32 = 12.0;
-const POWER_TOTAL_GROUP_WIDTH: f32 = 104.0;
+const POWER_TOTAL_GROUP_WIDTH: f32 = 120.0;
 const GRID_EVENT_BADGE_VIEWPORT_WIDTH: f32 = 190.0;
 const GRID_EVENT_BADGE_SCROLL_SPEED: f32 = 36.0;
 const GRID_EVENT_BADGE_HOLD_SECS: f32 = 1.2;
@@ -91,6 +92,7 @@ const GRID_EVENT_BADGE_HOLD_SECS: f32 = 1.2;
 
 pub fn setup_hud(
     mut commands: Commands,
+    #[cfg(feature = "v2")] session: Option<Res<crate::network::Session>>,
     image_assets: Res<ImageAssets>,
     player_profile: Res<PlayerProfile>,
     existing_hud: Query<Entity, With<HudRoot>>,
@@ -179,7 +181,7 @@ pub fn setup_hud(
                             col.spawn((
                                 Text::new(player_profile.name.clone()),
                                 TextFont {
-                                    font_size: 16.0,
+                                    font_size: FontSize::Px(16.0),
                                     ..default()
                                 },
                                 TextColor(Color::WHITE),
@@ -190,7 +192,7 @@ pub fn setup_hud(
                             col.spawn((
                                 Text::new("$0"),
                                 TextFont {
-                                    font_size: 14.0,
+                                    font_size: FontSize::Px(14.0),
                                     ..default()
                                 },
                                 TextColor(Color::srgb(1.0, 1.0, 0.4)),
@@ -228,7 +230,7 @@ pub fn setup_hud(
                             btn.spawn((
                                 Text::new("0"),
                                 TextFont {
-                                    font_size: 16.0,
+                                    font_size: FontSize::Px(16.0),
                                     ..default()
                                 },
                                 TextColor(Color::WHITE),
@@ -261,7 +263,7 @@ pub fn setup_hud(
                     group.spawn((
                         Text::new("0"),
                         TextFont {
-                            font_size: 18.0,
+                            font_size: FontSize::Px(18.0),
                             ..default()
                         },
                         TextColor(Color::srgb(1.0, 1.0, 0.4)),
@@ -291,7 +293,7 @@ pub fn setup_hud(
                     group.spawn((
                         Text::new("0"),
                         TextFont {
-                            font_size: 18.0,
+                            font_size: FontSize::Px(18.0),
                             ..default()
                         },
                         TextColor(Color::srgb(1.0, 1.0, 0.4)),
@@ -312,7 +314,7 @@ pub fn setup_hud(
                     group.spawn((
                         Text::new("$0.45/kWh"),
                         TextFont {
-                            font_size: 14.0,
+                            font_size: FontSize::Px(14.0),
                             ..default()
                         },
                         TextColor(Color::srgb(0.3, 0.9, 0.3)),
@@ -346,10 +348,10 @@ pub fn setup_hud(
                     group.spawn((
                         Text::new("SPOT $0.06"),
                         TextFont {
-                            font_size: 14.0,
+                            font_size: FontSize::Px(14.0),
                             ..default()
                         },
-                        TextLayout::new_with_linebreak(bevy::text::LineBreak::NoWrap),
+                        TextLayout::default().with_linebreak(bevy::text::LineBreak::NoWrap),
                         TextColor(Color::srgb(0.4, 0.8, 1.0)),
                         GridEventBadge,
                     ));
@@ -374,7 +376,7 @@ pub fn setup_hud(
                     group.spawn((
                         Text::new("50/100"),
                         TextFont {
-                            font_size: 18.0,
+                            font_size: FontSize::Px(18.0),
                             ..default()
                         },
                         TextColor(Color::srgb(1.0, 1.0, 0.4)),
@@ -401,7 +403,7 @@ pub fn setup_hud(
                     group.spawn((
                         Text::new("0/0"),
                         TextFont {
-                            font_size: 18.0,
+                            font_size: FontSize::Px(18.0),
                             ..default()
                         },
                         TextColor(Color::srgb(1.0, 1.0, 0.4)),
@@ -430,14 +432,14 @@ pub fn setup_hud(
                     right.spawn((
                         Text::new("Year 1 - Day 1 00:00"),
                         TextFont {
-                            font_size: 16.0,
+                            font_size: FontSize::Px(16.0),
                             ..default()
                         },
                         TextColor(Color::WHITE),
                         TimeLabel,
                     ));
 
-                    // 3. Speed buttons (1x and 10x)
+                    // 3. Speed buttons (1x and 2x)
                     right
                         .spawn((
                             Button,
@@ -451,9 +453,9 @@ pub fn setup_hud(
                             SpeedButton(GameSpeed::Normal),
                         ))
                         .with_child((
-                            Text::new("1x"),
+                            Text::new(GameSpeed::Normal.display_name()),
                             TextFont {
-                                font_size: 14.0,
+                                font_size: FontSize::Px(14.0),
                                 ..default()
                             },
                             TextColor(Color::WHITE),
@@ -472,9 +474,9 @@ pub fn setup_hud(
                             SpeedButton(GameSpeed::Fast),
                         ))
                         .with_child((
-                            Text::new("10x"),
+                            Text::new(GameSpeed::Fast.display_name()),
                             TextFont {
-                                font_size: 14.0,
+                                font_size: FontSize::Px(14.0),
                                 ..default()
                             },
                             TextColor(Color::WHITE),
@@ -500,7 +502,11 @@ pub fn setup_hud(
             ))
             .with_children(|middle| {
                 // Left: Sidebar (strategy + build panels)
-                spawn_sidebar_content(middle, &image_assets);
+                #[cfg(feature = "v2")]
+                let connected = session.is_some();
+                #[cfg(not(feature = "v2"))]
+                let connected = false;
+                spawn_sidebar_content(middle, &image_assets, connected);
 
                 // Center: Game view spacer (transparent, allows clicking through to game world)
                 middle.spawn((
@@ -537,7 +543,7 @@ pub fn setup_hud(
                 list.spawn((
                     Text::new("TICKETS"),
                     TextFont {
-                        font_size: 16.0,
+                        font_size: FontSize::Px(16.0),
                         ..default()
                     },
                     TextColor(Color::srgb(0.7, 0.7, 0.7)),
@@ -618,7 +624,7 @@ pub fn update_hud(
 
     // Player Score (formatted with $ and commas, same as cash)
     for mut text in &mut player_score_q {
-        **text = format!("${}", format_with_commas(game_state.cash as i64));
+        **text = whole_dollars(game_state.cash);
     }
 
     // Achievement Count
@@ -628,17 +634,17 @@ pub fn update_hud(
 
     // Cash (formatted with $ and commas)
     for mut text in &mut cash_q {
-        **text = format!("${}", format_with_commas(game_state.cash as i64));
+        **text = whole_dollars(game_state.cash);
     }
 
-    // Power (Total load across all sites)
+    // power_system accumulates charger input per phase as apparent power.
     let total_load: f32 = multi_site
         .owned_sites
         .values()
         .map(|s| s.phase_loads.total_load())
         .sum();
     for mut text in &mut power_q {
-        **text = format!("{total_load:.0} kW");
+        **text = format!("{total_load:.0} kVA");
     }
 
     // Reputation
@@ -678,7 +684,7 @@ pub fn handle_speed_buttons(
     mut game_clock: ResMut<GameClock>,
     speed_buttons: Query<(&Interaction, &SpeedButton), Changed<Interaction>>,
 ) {
-    // Speed buttons (1x and 10x)
+    // Speed buttons (1x and 2x)
     for (interaction, speed_btn) in &speed_buttons {
         if *interaction == Interaction::Pressed {
             game_clock.set_speed(speed_btn.0);
@@ -687,27 +693,51 @@ pub fn handle_speed_buttons(
     }
 }
 
-/// Sync speed button colors to reflect current game speed
-/// Format a number with comma separators (e.g., 1234567 -> "1,234,567")
-fn format_with_commas(n: i64) -> String {
-    let is_negative = n < 0;
-    let n = n.abs();
-    let s = n.to_string();
-    let mut result = String::new();
-    for (i, c) in s.chars().rev().enumerate() {
-        if i > 0 && i % 3 == 0 {
-            result.push(',');
-        }
-        result.push(c);
-    }
-    let formatted: String = result.chars().rev().collect();
-    if is_negative {
-        format!("-{formatted}")
+/// Keep cents on statements, including balances too large to pass through f32.
+pub fn statement_dollars(n: rust_decimal::Decimal) -> String {
+    let sign = if n.is_sign_negative() && !n.is_zero() {
+        "-"
     } else {
-        formatted
+        ""
+    };
+    let raw = format!("{:.2}", n.abs());
+    let mut out = format!("{sign}$");
+    let stop = raw.find('.').unwrap_or(raw.len());
+    for (i, ch) in raw.chars().enumerate() {
+        if i > 0 && i < stop && (stop - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(ch);
     }
+    out
 }
 
+/// The cash bar and equipment offers show whole dollars in both views.
+pub fn whole_dollars(value: f32) -> String {
+    grouped_integer(value as i64, "$")
+}
+
+pub(crate) fn format_with_commas(value: i64) -> String {
+    grouped_integer(value, "")
+}
+
+fn grouped_integer(value: i64, prefix: &str) -> String {
+    let digits = value.unsigned_abs().to_string();
+    let mut out = String::with_capacity(digits.len() + prefix.len() + digits.len() / 3 + 1);
+    if value < 0 {
+        out.push('-');
+    }
+    out.push_str(prefix);
+    for (i, digit) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(digit);
+    }
+    out
+}
+
+/// Sync speed button colors to reflect current game speed
 pub fn sync_speed_button_colors(
     game_clock: Res<GameClock>,
     mut speed_btns: Query<(&SpeedButton, &mut BackgroundColor)>,
@@ -750,11 +780,7 @@ pub fn update_effective_price_badge(
             continue;
         }
 
-        let effective = site.service_strategy.pricing.effective_price(
-            game_clock.game_time,
-            &site.site_energy_config,
-            site.charger_utilization,
-        );
+        let effective = site.customer_price(game_clock.game_time);
         let utility_rate = site.site_energy_config.current_rate(game_clock.game_time);
         let margin = effective - utility_rate;
 

@@ -1,289 +1,94 @@
-//! Demand charge toast notifications - player-facing alerts for demand charge management.
-//!
-//! Design goals:
-//! - Single toast per type (no stacking spam)
-//! - Focus on *cost impact* and *what player can do*
-//! - Use existing `ImageAssets` icons only (no emoji)
-
+//! Explain what has already been metered and what a lower power setting can do.
+use super::toast::NoticeAction;
+use super::{NoticeKind, ToastContainer, ToastNotification, format_with_commas, whole_dollars};
+use crate::events::DemandBurdenEvent;
+use crate::resources::{MultiSiteManager, UpgradeId};
 use bevy::prelude::*;
 
-use crate::events::DemandBurdenEvent;
-use crate::resources::{GameClock, ImageAssets, MultiSiteManager};
-use crate::ui::toast::{ToastContainer, ToastNotification};
+pub(crate) const LIMIT: f32 = crate::resources::PowerOffer::LIMITED;
 
-// ============ Components ============
+fn window_detail(seconds: f32) -> String {
+    let minutes = seconds / 60.;
+    format!(
+        "Today’s highest {minutes:.0}-minute average sets the fee. Stagger sessions to limit new peaks."
+    )
+}
 
-/// Single-instance toast: demand charges are becoming a meaningful slice of margin.
-#[derive(Component)]
-pub struct DemandBurdenToast;
+pub(crate) fn demand_notice(
+    event: &DemandBurdenEvent,
+    can_reduce: bool,
+    window_seconds: f32,
+) -> ToastNotification {
+    let cost = whole_dollars(event.demand_charge.round());
+    let peak = format_with_commas(event.peak_kw.round() as i64);
+    let title = format!("{cost}/day at {peak} kW");
+    let detail = if can_reduce {
+        "Slower charging can prevent a higher peak. Today’s peak stays on the bill.".to_owned()
+    } else {
+        window_detail(window_seconds)
+    };
+    let notice = ToastNotification::new(NoticeKind::Demand, title, detail).at(event.site_id);
+    if can_reduce {
+        notice.with(NoticeAction::Limit(LIMIT))
+    } else {
+        notice
+    }
+}
 
-/// Button to reduce power density (quick action)
-#[derive(Component)]
-pub struct ReduceLoadButton;
-
-/// Button to dismiss warning
-#[derive(Component)]
-pub struct DismissWarningButton;
-
-/// Marker for toast action buttons (for styling)
-#[derive(Component)]
-pub struct ToastActionButton;
-
-// ============ Toast Spawning ============
-
-/// Spawn (or replace) the demand burden toast.
 pub fn spawn_demand_burden_toast(
     mut commands: Commands,
     mut events: MessageReader<DemandBurdenEvent>,
-    game_clock: Res<GameClock>,
-    time: Res<Time>,
-    image_assets: Res<ImageAssets>,
-    existing: Query<Entity, With<DemandBurdenToast>>,
+    sites: Res<MultiSiteManager>,
     container: Single<Entity, With<ToastContainer>>,
 ) {
-    let container = *container;
     for event in events.read() {
-        for entity in &existing {
-            commands.entity(entity).try_despawn();
-        }
-
-        let real_duration = 10.0;
-        let share_pct = (event.demand_share * 100.0).round() as i32;
-
-        let toast_entity = commands
-            .spawn((
-                Node {
-                    width: Val::Px(340.0),
-                    padding: UiRect::all(Val::Px(14.0)),
-                    flex_direction: FlexDirection::Column,
-                    row_gap: Val::Px(10.0),
-                    ..default()
-                },
-                BackgroundColor(Color::srgba(0.95, 0.4, 0.2, 0.95)),
-                BorderRadius::all(Val::Px(8.0)),
-                ToastNotification {
-                    created_at: game_clock.game_time,
-                    duration: 15.0,
-                },
-                crate::ui::toast::RealTimeToast {
-                    created_at_real: time.elapsed_secs(),
-                    duration_real: real_duration,
-                },
-                DemandBurdenToast,
-            ))
-            .with_children(|parent| {
-                // Header
-                parent
-                    .spawn(Node {
-                        flex_direction: FlexDirection::Row,
-                        column_gap: Val::Px(8.0),
-                        align_items: AlignItems::Center,
-                        ..default()
-                    })
-                    .with_children(|header| {
-                        header.spawn((
-                            ImageNode::new(image_assets.icon_warning.clone()),
-                            Node {
-                                width: Val::Px(20.0),
-                                height: Val::Px(20.0),
-                                ..default()
-                            },
-                        ));
-                        header.spawn((
-                            Text::new("DEMAND CHARGES HIGH"),
-                            TextFont {
-                                font_size: 16.0,
-                                ..default()
-                            },
-                            TextColor(Color::WHITE),
-                        ));
-                    });
-
-                // Line 1: money
-                parent
-                    .spawn(Node {
-                        flex_direction: FlexDirection::Row,
-                        column_gap: Val::Px(8.0),
-                        align_items: AlignItems::Center,
-                        ..default()
-                    })
-                    .with_children(|row| {
-                        row.spawn((
-                            ImageNode::new(image_assets.icon_cash.clone()),
-                            Node {
-                                width: Val::Px(18.0),
-                                height: Val::Px(18.0),
-                                ..default()
-                            },
-                        ));
-                        row.spawn((
-                            Text::new(format!(
-                                "Projected demand: ${:.0}/day  ({}% of revenue)",
-                                event.demand_charge, share_pct
-                            )),
-                            TextFont {
-                                font_size: 14.0,
-                                ..default()
-                            },
-                            TextColor(Color::WHITE),
-                        ));
-                    });
-
-                // Line 2: context
-                parent
-                    .spawn(Node {
-                        flex_direction: FlexDirection::Row,
-                        column_gap: Val::Px(8.0),
-                        align_items: AlignItems::Center,
-                        ..default()
-                    })
-                    .with_children(|row| {
-                        row.spawn((
-                            ImageNode::new(image_assets.icon_power.clone()),
-                            Node {
-                                width: Val::Px(18.0),
-                                height: Val::Px(18.0),
-                                ..default()
-                            },
-                        ));
-                        row.spawn((
-                            Text::new(format!(
-                                "Grid: {:.0} kVA  Peak: {:.0} kW  Rate: ${:.0}/kW",
-                                event.grid_kva, event.peak_kw, event.demand_rate
-                            )),
-                            TextFont {
-                                font_size: 12.0,
-                                ..default()
-                            },
-                            TextColor(Color::srgb(1.0, 0.9, 0.85)),
-                        ));
-                    });
-
-                // Actions
-                parent
-                    .spawn(Node {
-                        flex_direction: FlexDirection::Row,
-                        column_gap: Val::Px(8.0),
-                        margin: UiRect::top(Val::Px(2.0)),
-                        ..default()
-                    })
-                    .with_children(|actions| {
-                        actions
-                            .spawn((
-                                Button,
-                                Node {
-                                    padding: UiRect::axes(Val::Px(12.0), Val::Px(6.0)),
-                                    justify_content: JustifyContent::Center,
-                                    align_items: AlignItems::Center,
-                                    ..default()
-                                },
-                                BackgroundColor(Color::srgb(0.25, 0.55, 0.85)),
-                                BorderRadius::all(Val::Px(4.0)),
-                                ReduceLoadButton,
-                                ToastActionButton,
-                            ))
-                            .with_child((
-                                Text::new("Reduce Power"),
-                                TextFont {
-                                    font_size: 13.0,
-                                    ..default()
-                                },
-                                TextColor(Color::WHITE),
-                            ));
-
-                        actions
-                            .spawn((
-                                Button,
-                                Node {
-                                    padding: UiRect::axes(Val::Px(12.0), Val::Px(6.0)),
-                                    justify_content: JustifyContent::Center,
-                                    align_items: AlignItems::Center,
-                                    ..default()
-                                },
-                                BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.25)),
-                                BorderRadius::all(Val::Px(4.0)),
-                                DismissWarningButton,
-                                ToastActionButton,
-                            ))
-                            .with_child((
-                                Text::new("Dismiss"),
-                                TextFont {
-                                    font_size: 13.0,
-                                    ..default()
-                                },
-                                TextColor(Color::WHITE),
-                            ));
-                    });
-            })
-            .id();
-        commands.entity(container).add_child(toast_entity);
-    }
-}
-
-/// Keep toast action buttons visible and responsive.
-pub fn update_toast_action_button_styles(
-    mut buttons: Query<
-        (
-            &Interaction,
-            Option<&ReduceLoadButton>,
-            Option<&DismissWarningButton>,
-            &mut BackgroundColor,
-        ),
-        (Changed<Interaction>, With<ToastActionButton>),
-    >,
-) {
-    for (interaction, is_primary, is_secondary, mut bg) in &mut buttons {
-        let base = if is_primary.is_some() {
-            Color::srgb(0.25, 0.55, 0.85)
-        } else if is_secondary.is_some() {
-            Color::srgba(0.0, 0.0, 0.0, 0.25)
-        } else {
-            Color::srgba(1.0, 1.0, 1.0, 0.2)
-        };
-
-        *bg = match *interaction {
-            Interaction::None => BackgroundColor(base),
-            Interaction::Hovered => BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.35)),
-            Interaction::Pressed => BackgroundColor(Color::srgb(0.18, 0.18, 0.18)),
-        };
-    }
-}
-
-// ============ Button Handlers ============
-
-pub fn handle_reduce_load_button(
-    mut commands: Commands,
-    mut multi_site: ResMut<MultiSiteManager>,
-    interactions: Query<&Interaction, (Changed<Interaction>, With<ReduceLoadButton>)>,
-    mut toast_query: Query<Entity, With<DemandBurdenToast>>,
-) {
-    for interaction in &interactions {
-        if *interaction != Interaction::Pressed {
+        let Some(site) = sites.get_site(event.site_id) else {
             continue;
-        }
-
-        if let Some(site_state) = multi_site.active_site_mut() {
-            site_state.service_strategy.target_power_density = 0.8;
-            info!("Power density reduced to 80% via demand toast action");
-        }
-
-        for toast_entity in &mut toast_query {
-            commands.entity(toast_entity).try_despawn();
+        };
+        let unlocked = site.site_upgrades.has_power_management();
+        let can_reduce = unlocked
+            && site.service_strategy.target_power_density > LIMIT
+            && site.hacker_overload_remaining_secs <= 0.;
+        let id = demand_notice(
+            event,
+            can_reduce,
+            site.site_energy_config.demand_window_seconds,
+        )
+        .post(&mut commands, *container);
+        if !unlocked {
+            commands.entity(id).insert(super::UpgradeHint {
+                site: event.site_id,
+                upgrade: UpgradeId::AdvancedPowerManagement,
+            });
         }
     }
 }
 
-pub fn handle_dismiss_warning_button(
-    mut commands: Commands,
-    interactions: Query<&Interaction, (Changed<Interaction>, With<DismissWarningButton>)>,
-    mut toast_query: Query<Entity, With<DemandBurdenToast>>,
-) {
-    for interaction in &interactions {
-        if *interaction != Interaction::Pressed {
-            continue;
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn warning_uses_the_same_window_as_the_station_meter() {
+        use crate::resources::SiteEnergyConfig;
+        for (tariff, interval) in [
+            (SiteEnergyConfig::default(), "15-minute"),
+            (SiteEnergyConfig::scooter_hub(), "30-minute"),
+        ] {
+            assert!(window_detail(tariff.demand_window_seconds).contains(interval));
         }
-        for toast_entity in &mut toast_query {
-            commands.entity(toast_entity).try_despawn();
-        }
+    }
+
+    #[test]
+    fn screenshot_peak_has_a_real_cost_and_no_revenue_ratio() {
+        let event = DemandBurdenEvent {
+            site_id: crate::resources::SiteId(3),
+            demand_charge: 500.,
+            peak_kw: 1000.,
+        };
+        let notice = demand_notice(&event, true, 900.);
+        assert_eq!(notice.headline(), "$500/day at 1,000 kW");
+        assert_eq!(notice.action(), Some(NoticeAction::Limit(0.8)));
+        assert_eq!(demand_notice(&event, false, 900.).action(), None);
     }
 }

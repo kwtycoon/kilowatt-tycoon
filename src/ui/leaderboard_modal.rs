@@ -1,5 +1,6 @@
 //! Leaderboard modal - displays global leaderboard rankings in a popup
 
+use crate::ui::input::{Button, Interaction};
 use bevy::ecs::hierarchy::ChildSpawnerCommands;
 use bevy::prelude::*;
 use bevy::ui::widget::NodeImageMode;
@@ -124,12 +125,7 @@ impl CapsuleAssets {
 
 fn capsule_slicer() -> TextureSlicer {
     TextureSlicer {
-        border: BorderRect {
-            left: CAPSULE_SLICE_CAP,
-            right: CAPSULE_SLICE_CAP,
-            top: CAPSULE_SLICE_EDGE,
-            bottom: CAPSULE_SLICE_EDGE,
-        },
+        border: BorderRect::axes(CAPSULE_SLICE_CAP, CAPSULE_SLICE_EDGE),
         center_scale_mode: SliceScaleMode::Stretch,
         sides_scale_mode: SliceScaleMode::Stretch,
         max_corner_scale: 1.0,
@@ -144,9 +140,10 @@ pub fn spawn_leaderboard_modal(
     modal_state: Res<LeaderboardModalState>,
     existing_modal: Query<Entity, With<LeaderboardModalUI>>,
     game_state: Res<GameState>,
+    custom: Option<Res<super::CustomRecordsUi>>,
 ) {
     // Only spawn if open and doesn't already exist
-    if !modal_state.is_open || !existing_modal.is_empty() {
+    if custom.is_some() || !modal_state.is_open || !existing_modal.is_empty() {
         return;
     }
 
@@ -179,6 +176,7 @@ pub fn spawn_leaderboard_modal(
                     wrapper
                         .spawn((
                             Node {
+                                border_radius: BorderRadius::all(Val::Px(10.0)),
                                 padding: UiRect::new(
                                     Val::Px(28.0),
                                     Val::Px(28.0),
@@ -193,13 +191,12 @@ pub fn spawn_leaderboard_modal(
                             },
                             BackgroundColor(Color::srgb(0.08, 0.06, 0.14)),
                             BorderColor::all(Color::srgb(0.83, 0.67, 0.19)),
-                            BorderRadius::all(Val::Px(10.0)),
                             ZIndex(1),
                         ))
                         .with_child((
                             Text::new("LEADERBOARD"),
                             TextFont {
-                                font_size: 28.0,
+                                font_size: FontSize::Px(28.0),
                                 ..default()
                             },
                             TextColor(Color::srgb(1.0, 0.84, 0.0)),
@@ -209,6 +206,7 @@ pub fn spawn_leaderboard_modal(
                     wrapper
                         .spawn((
                             Node {
+                                border_radius: BorderRadius::all(Val::Px(12.0)),
                                 width: Val::Px(LEADERBOARD_MODAL_WIDTH),
                                 flex_direction: FlexDirection::Column,
                                 padding: UiRect::new(
@@ -223,7 +221,6 @@ pub fn spawn_leaderboard_modal(
                             },
                             BackgroundColor(Color::srgb(0.11, 0.08, 0.18)),
                             BorderColor::all(Color::srgb(0.83, 0.67, 0.19)),
-                            BorderRadius::all(Val::Px(12.0)),
                         ))
                         .with_children(|modal| {
                             // Close button (absolute top-right)
@@ -231,6 +228,7 @@ pub fn spawn_leaderboard_modal(
                                 .spawn((
                                     Button,
                                     Node {
+                                        border_radius: BorderRadius::all(Val::Px(4.0)),
                                         width: Val::Px(24.0),
                                         height: Val::Px(24.0),
                                         justify_content: JustifyContent::Center,
@@ -241,13 +239,12 @@ pub fn spawn_leaderboard_modal(
                                         ..default()
                                     },
                                     BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.1)),
-                                    BorderRadius::all(Val::Px(4.0)),
                                     LeaderboardCloseButton,
                                 ))
                                 .with_child((
                                     Text::new("X"),
                                     TextFont {
-                                        font_size: 14.0,
+                                        font_size: FontSize::Px(14.0),
                                         ..default()
                                     },
                                     TextColor(Color::srgb(0.7, 0.7, 0.7)),
@@ -257,7 +254,7 @@ pub fn spawn_leaderboard_modal(
                             modal.spawn((
                                 Text::new("Loading leaderboard..."),
                                 TextFont {
-                                    font_size: 13.0,
+                                    font_size: FontSize::Px(13.0),
                                     ..default()
                                 },
                                 TextColor(Color::srgb(0.7, 0.7, 0.7)),
@@ -273,7 +270,7 @@ pub fn spawn_leaderboard_modal(
                             modal.spawn((
                                 Text::new("Failed to load leaderboard"),
                                 TextFont {
-                                    font_size: 13.0,
+                                    font_size: FontSize::Px(13.0),
                                     ..default()
                                 },
                                 TextColor(Color::srgb(0.9, 0.3, 0.3)),
@@ -289,6 +286,7 @@ pub fn spawn_leaderboard_modal(
                             modal
                                 .spawn((
                                     Node {
+                                        border_radius: BorderRadius::all(Val::Px(10.0)),
                                         width: Val::Percent(100.0),
                                         height: Val::Px(LEADERBOARD_LIST_HEIGHT),
                                         flex_direction: FlexDirection::Column,
@@ -299,7 +297,6 @@ pub fn spawn_leaderboard_modal(
                                     },
                                     BackgroundColor(Color::srgba(0.02, 0.05, 0.08, 0.55)),
                                     BorderColor::all(Color::srgba(0.84, 0.69, 0.24, 0.45)),
-                                    BorderRadius::all(Val::Px(10.0)),
                                     LeaderboardEntriesContainer,
                                 ))
                                 .with_children(|_scroll_container| {
@@ -317,6 +314,7 @@ pub fn spawn_leaderboard_modal(
                             modal
                                 .spawn((
                                     Node {
+                                        border_radius: BorderRadius::all(Val::Px(10.0)),
                                         width: Val::Percent(100.0),
                                         flex_direction: FlexDirection::Row,
                                         justify_content: JustifyContent::SpaceBetween,
@@ -330,11 +328,11 @@ pub fn spawn_leaderboard_modal(
                                     },
                                     BackgroundColor(Color::srgb(0.31, 0.21, 0.05)),
                                     BorderColor::all(Color::srgb(0.92, 0.75, 0.21)),
-                                    BorderRadius::all(Val::Px(10.0)),
                                 ))
                                 .with_children(|row| {
                                     row.spawn((
                                         Node {
+                                            border_radius: BorderRadius::all(Val::Px(8.0)),
                                             flex_grow: 1.0,
                                             min_height: Val::Px(48.0),
                                             justify_content: JustifyContent::Center,
@@ -344,12 +342,11 @@ pub fn spawn_leaderboard_modal(
                                         },
                                         BackgroundColor(Color::srgb(0.95, 0.82, 0.25)),
                                         BorderColor::all(Color::srgb(0.99, 0.91, 0.55)),
-                                        BorderRadius::all(Val::Px(8.0)),
                                     ))
                                     .with_child((
                                         Text::new("Your Score"),
                                         TextFont {
-                                            font_size: 22.0,
+                                            font_size: FontSize::Px(22.0),
                                             ..default()
                                         },
                                         TextColor(Color::srgb(0.24, 0.14, 0.03)),
@@ -357,6 +354,7 @@ pub fn spawn_leaderboard_modal(
 
                                     row.spawn((
                                         Node {
+                                            border_radius: BorderRadius::all(Val::Px(8.0)),
                                             width: Val::Px(170.0),
                                             min_height: Val::Px(48.0),
                                             justify_content: JustifyContent::Center,
@@ -367,12 +365,11 @@ pub fn spawn_leaderboard_modal(
                                         },
                                         BackgroundColor(Color::srgb(0.34, 0.23, 0.07)),
                                         BorderColor::all(Color::srgb(0.92, 0.75, 0.21)),
-                                        BorderRadius::all(Val::Px(8.0)),
                                     ))
                                     .with_child((
                                         Text::new(format_score(current_score)),
                                         TextFont {
-                                            font_size: 22.0,
+                                            font_size: FontSize::Px(22.0),
                                             ..default()
                                         },
                                         TextColor(score_color),
@@ -386,7 +383,7 @@ pub fn spawn_leaderboard_modal(
                                     "Your score is automatically submitted at the end of each day!",
                                 ),
                                 TextFont {
-                                    font_size: 11.0,
+                                    font_size: FontSize::Px(11.0),
                                     ..default()
                                 },
                                 TextColor(Color::srgb(0.6, 0.6, 0.6)),
@@ -461,6 +458,9 @@ pub fn update_leaderboard_modal_content(
     asset_server: Res<AssetServer>,
     capsule_assets: Option<Res<CapsuleAssets>>,
 ) {
+    if container_query.is_empty() {
+        return;
+    }
     let now = time.elapsed_secs_f64();
 
     // Update loading/error display (use Display::None/Flex to avoid reserving layout space)
@@ -560,7 +560,7 @@ pub fn update_leaderboard_modal_content(
                 parent.spawn((
                     Text::new("No entries yet"),
                     TextFont {
-                        font_size: 14.0,
+                        font_size: FontSize::Px(14.0),
                         ..default()
                     },
                     TextColor(Color::srgb(0.6, 0.6, 0.6)),
@@ -632,6 +632,7 @@ fn spawn_leaderboard_entry_row(
         .with_children(|row| {
             row.spawn((
                 Node {
+                    border_radius: BorderRadius::all(Val::Px(8.0)),
                     width: Val::Px(rank_width),
                     min_width: Val::Px(rank_width),
                     min_height: Val::Px(style.row_height),
@@ -643,12 +644,11 @@ fn spawn_leaderboard_entry_row(
                 },
                 BackgroundColor(style.rank_bg),
                 BorderColor::all(style.rank_border),
-                BorderRadius::all(Val::Px(8.0)),
             ))
             .with_child((
                 Text::new(format!("#{}", rank)),
                 TextFont {
-                    font_size: if rank <= 3 { 17.0 } else { 13.0 },
+                    font_size: FontSize::Px(if rank <= 3 { 17.0 } else { 13.0 }),
                     ..default()
                 },
                 TextColor(style.rank_text),
@@ -744,7 +744,7 @@ fn spawn_standard_name_capsule(
     .with_child((
         Text::new(&entry.player_name),
         TextFont {
-            font_size: style.name_font_size,
+            font_size: FontSize::Px(style.name_font_size),
             ..default()
         },
         TextColor(style.name_text),
@@ -832,7 +832,7 @@ fn spawn_score_track(
                 .with_child((
                     Text::new(format_score(score)),
                     TextFont {
-                        font_size: style.score_font_size,
+                        font_size: FontSize::Px(style.score_font_size),
                         ..default()
                     },
                     TextColor(score_color),
@@ -840,7 +840,7 @@ fn spawn_score_track(
         });
 }
 
-fn leaderboard_progress_fraction(score: i64, top_score: i64, min_score: i64) -> f32 {
+pub fn leaderboard_progress_fraction(score: i64, top_score: i64, min_score: i64) -> f32 {
     if top_score == min_score {
         return if score == top_score { 1.0 } else { 0.0 };
     }

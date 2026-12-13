@@ -3,6 +3,7 @@
 //! Features a dynamic splash screen with an isometric city background
 //! and subtle static noise effect for a retro cyberpunk atmosphere.
 
+use crate::ui::input::{Button, Interaction};
 use bevy::prelude::*;
 
 use super::{AppState, MainMenuUI};
@@ -141,7 +142,7 @@ fn spawn_menu_ui(commands: &mut Commands, image_assets: &ImageAssets) {
                     row.spawn((
                         Text::new("KIL"),
                         TextFont {
-                            font_size: 84.0,
+                            font_size: FontSize::Px(84.0),
                             ..default()
                         },
                         TextColor(Color::srgb(1.0, 0.75, 0.2)), // Orange-yellow
@@ -163,7 +164,7 @@ fn spawn_menu_ui(commands: &mut Commands, image_assets: &ImageAssets) {
                     row.spawn((
                         Text::new("WATT"),
                         TextFont {
-                            font_size: 84.0,
+                            font_size: FontSize::Px(84.0),
                             ..default()
                         },
                         TextColor(Color::srgb(1.0, 0.75, 0.2)), // Orange-yellow
@@ -174,7 +175,7 @@ fn spawn_menu_ui(commands: &mut Commands, image_assets: &ImageAssets) {
             parent.spawn((
                 Text::new("TYCOON"),
                 TextFont {
-                    font_size: 72.0,
+                    font_size: FontSize::Px(72.0),
                     ..default()
                 },
                 TextColor(Color::srgb(0.2, 0.8, 0.9)), // Cyan/teal
@@ -184,7 +185,7 @@ fn spawn_menu_ui(commands: &mut Commands, image_assets: &ImageAssets) {
             parent.spawn((
                 Text::new("Build. Charge. Profit."),
                 TextFont {
-                    font_size: 18.0,
+                    font_size: FontSize::Px(18.0),
                     ..default()
                 },
                 TextColor(Color::srgb(0.7, 0.75, 0.8)),
@@ -202,6 +203,7 @@ fn spawn_menu_ui(commands: &mut Commands, image_assets: &ImageAssets) {
                 .spawn((
                     Button,
                     Node {
+                        border_radius: BorderRadius::all(Val::Px(6.0)),
                         width: Val::Px(280.0),
                         height: Val::Px(55.0),
                         justify_content: JustifyContent::Center,
@@ -209,14 +211,13 @@ fn spawn_menu_ui(commands: &mut Commands, image_assets: &ImageAssets) {
                         ..default()
                     },
                     BackgroundColor(Color::srgb(0.3, 0.69, 0.31)), // #4CAF50
-                    BorderRadius::all(Val::Px(6.0)),
                     MainMenuButton::StartGame,
                 ))
                 .with_children(|btn| {
                     btn.spawn((
                         Text::new("START GAME"),
                         TextFont {
-                            font_size: 24.0,
+                            font_size: FontSize::Px(24.0),
                             ..default()
                         },
                         TextColor(Color::WHITE),
@@ -234,6 +235,7 @@ fn spawn_menu_ui(commands: &mut Commands, image_assets: &ImageAssets) {
                 .spawn((
                     Button,
                     Node {
+                        border_radius: BorderRadius::all(Val::Px(6.0)),
                         width: Val::Px(280.0),
                         height: Val::Px(55.0),
                         justify_content: JustifyContent::Center,
@@ -241,14 +243,13 @@ fn spawn_menu_ui(commands: &mut Commands, image_assets: &ImageAssets) {
                         ..default()
                     },
                     BackgroundColor(Color::srgb(0.9, 0.45, 0.45)), // #E57373
-                    BorderRadius::all(Val::Px(6.0)),
                     MainMenuButton::Quit,
                 ))
                 .with_children(|btn| {
                     btn.spawn((
                         Text::new("QUIT"),
                         TextFont {
-                            font_size: 24.0,
+                            font_size: FontSize::Px(24.0),
                             ..default()
                         },
                         TextColor(Color::WHITE),
@@ -302,9 +303,13 @@ fn spawn_menu_ui(commands: &mut Commands, image_assets: &ImageAssets) {
 
             // Version text
             parent.spawn((
-                Text::new("v0.1.0 - Open Source EV CPO Simulator"),
+                Text::new(concat!(
+                    "v",
+                    env!("CARGO_PKG_VERSION"),
+                    " - Open Source EV CPO Simulator"
+                )),
                 TextFont {
-                    font_size: 14.0,
+                    font_size: FontSize::Px(14.0),
                     ..default()
                 },
                 TextColor(Color::srgb(0.4, 0.45, 0.5)),

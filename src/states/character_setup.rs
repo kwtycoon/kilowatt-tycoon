@@ -1,6 +1,8 @@
 //! Character selection and name input state systems and UI
 
+use crate::ui::input::{Button, Interaction};
 use bevy::ecs::hierarchy::ChildSpawnerCommands;
+use bevy::input::keyboard::KeyboardInput;
 use bevy::prelude::*;
 use rand::Rng;
 
@@ -8,12 +10,43 @@ use super::CharacterSetupUI;
 use crate::helpers::ui_builders::colors;
 use crate::resources::{CharacterKind, ImageAssets, PlayerProfile, TutorialState};
 
-/// Internal step within the CharacterSetup state
+/// The current setup overlay during play. Removed once the player submits a name.
 #[derive(Resource, Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SetupStep {
     #[default]
     CharacterSelection,
     NameInput,
+}
+
+pub(super) fn install_controls(app: &mut App) {
+    // The shared condition is evaluated once for the whole set. Only
+    // submit after every system that reads the selection or needs SetupStep.
+    app.add_systems(
+        Update,
+        (
+            handle_character_card_hover,
+            handle_character_selection,
+            handle_next_button,
+            handle_name_input,
+            cycle_placeholder_names,
+            animate_cursor,
+            handle_start_button,
+        )
+            .chain()
+            .run_if(super::is_playing.and_then(resource_exists::<SetupStep>)),
+    );
+}
+
+/// Setup overlays live in Playing. Their keys belong to the overlay, as do
+/// Space and Enter while a tutorial dialog is awaiting confirmation.
+pub(crate) fn gameplay_shortcuts_enabled(
+    setup: Option<Res<SetupStep>>,
+    tutorial: Option<Res<TutorialState>>,
+) -> bool {
+    setup.is_none()
+        && tutorial
+            .and_then(|state| state.current_step)
+            .is_none_or(|step| !step.shows_modal())
 }
 
 /// Marker component for character selection cards
@@ -22,7 +55,7 @@ pub struct CharacterCard {
     pub kind: CharacterKind,
 }
 
-/// Marker component for the cards container (to enable despawn/respawn on selection change)
+/// Only the classic picker reorders cards around its selected operator.
 #[derive(Component)]
 pub struct CardsContainer;
 
@@ -117,6 +150,7 @@ pub fn setup_character_selection(
     image_assets: Res<ImageAssets>,
     mut profile: ResMut<PlayerProfile>,
     existing_step: Option<Res<SetupStep>>,
+    saves: Option<Res<crate::save::CompanySaves>>,
 ) {
     // Only show on first play; skip if setup already done or in progress
     if existing_step.is_some() || profile.character.is_some() {
@@ -126,21 +160,25 @@ pub fn setup_character_selection(
     // Initialize the setup step resource
     commands.insert_resource(SetupStep::CharacterSelection);
 
-    // Default to Raccoon selected
-    profile.character = Some(CharacterKind::Raccoon);
+    let selected = saves
+        .as_deref()
+        .filter(|s| s.show_continue)
+        .and_then(|s| s.summary.as_ref())
+        .map_or(CharacterKind::Raccoon, |s| s.operator);
+    profile.character = Some(selected);
 
-    spawn_character_selection_ui_with_profile(
-        &mut commands,
-        &image_assets,
-        Some(CharacterKind::Raccoon),
-    );
+    if saves.as_deref().is_some_and(|s| s.show_continue) {
+        commands.spawn((CharacterSetupUI, Node::default()));
+        return;
+    }
+
+    spawn_character_selection_ui(&mut commands, &image_assets, selected);
 }
 
-/// Spawn the character selection UI with an optional selected character
-fn spawn_character_selection_ui_with_profile(
+fn spawn_character_selection_ui(
     commands: &mut Commands,
     image_assets: &ImageAssets,
-    selected: Option<CharacterKind>,
+    selected: CharacterKind,
 ) {
     // Create the root UI container (semi-transparent so the game world is visible behind)
     commands
@@ -162,6 +200,7 @@ fn spawn_character_selection_ui_with_profile(
             parent
                 .spawn((
                     Node {
+                        border_radius: BorderRadius::all(Val::Px(12.0)),
                         flex_direction: FlexDirection::Column,
                         padding: UiRect::all(Val::Px(20.0)),
                         row_gap: Val::Px(20.0),
@@ -170,7 +209,6 @@ fn spawn_character_selection_ui_with_profile(
                     },
                     BackgroundColor(colors::PANEL_BG),
                     BorderColor::all(Color::srgba(0.0, 0.7, 0.5, 0.6)),
-                    BorderRadius::all(Val::Px(12.0)),
                 ))
                 .with_children(|modal| {
                     // Character cards container
@@ -184,24 +222,20 @@ fn spawn_character_selection_ui_with_profile(
                             },
                             CardsContainer,
                         ))
-                        .with_children(|cards| {
-                            // Determine card order: selected in center, others on sides
-                            let characters = if let Some(sel) = selected {
-                                // Reorder so selected is in the middle
-                                let mut chars = CharacterKind::all().to_vec();
-                                chars.retain(|&c| c != sel);
-                                vec![chars[0], sel, chars[1]]
-                            } else {
-                                CharacterKind::all().to_vec()
-                            };
-
-                            for character in characters {
-                                let is_selected = Some(character) == selected;
-                                spawn_character_card(cards, image_assets, character, is_selected);
-                            }
-                        });
+                        .with_children(|cards| classic_cards(cards, image_assets, selected));
                 });
         });
+}
+
+fn classic_cards(parent: &mut ChildSpawnerCommands, images: &ImageAssets, selected: CharacterKind) {
+    let mut others = CharacterKind::all()
+        .into_iter()
+        .filter(|&kind| kind != selected);
+    let left = others.next().expect("first alternative");
+    let right = others.next().expect("second alternative");
+    for kind in [left, selected, right] {
+        spawn_character_card(parent, images, kind, kind == selected);
+    }
 }
 
 /// Spawn a character card (selected or unselected style)
@@ -224,6 +258,7 @@ fn spawn_character_card(
         parent
             .spawn((
                 Node {
+                    border_radius: BorderRadius::all(Val::Px(12.0)),
                     width: Val::Px(320.0),
                     height: Val::Px(620.0),
                     flex_direction: FlexDirection::Column,
@@ -233,7 +268,6 @@ fn spawn_character_card(
                     ..default()
                 },
                 BackgroundColor(colors::PANEL_BG),
-                BorderRadius::all(Val::Px(12.0)),
                 Outline {
                     width: Val::Px(4.0),
                     offset: Val::Px(0.0),
@@ -252,7 +286,7 @@ fn spawn_character_card(
                     title_section.spawn((
                         Text::new("SELECT YOUR OPERATOR"),
                         TextFont {
-                            font_size: 18.0,
+                            font_size: FontSize::Px(18.0),
                             ..default()
                         },
                         TextColor(colors::TEXT_PRIMARY),
@@ -294,7 +328,7 @@ fn spawn_character_card(
                     content.spawn((
                         Text::new(character.display_name()),
                         TextFont {
-                            font_size: 26.0,
+                            font_size: FontSize::Px(26.0),
                             ..default()
                         },
                         TextColor(colors::TEXT_PRIMARY),
@@ -304,7 +338,7 @@ fn spawn_character_card(
                     content.spawn((
                         Text::new(character.role()),
                         TextFont {
-                            font_size: 16.0,
+                            font_size: FontSize::Px(16.0),
                             ..default()
                         },
                         TextColor(Color::srgb(0.2, 0.7, 0.2)), // Green accent
@@ -314,11 +348,11 @@ fn spawn_character_card(
                     content.spawn((
                         Text::new(character.bio()),
                         TextFont {
-                            font_size: 14.0,
+                            font_size: FontSize::Px(14.0),
                             ..default()
                         },
                         TextColor(colors::TEXT_SECONDARY),
-                        TextLayout::new_with_linebreak(bevy::text::LineBreak::WordBoundary),
+                        TextLayout::default().with_linebreak(bevy::text::LineBreak::WordBoundary),
                     ));
                 });
 
@@ -335,7 +369,7 @@ fn spawn_character_card(
                     perk_section.spawn((
                         Text::new(format!("PERK: {}", perk.name().to_uppercase())),
                         TextFont {
-                            font_size: 18.0,
+                            font_size: FontSize::Px(18.0),
                             ..default()
                         },
                         TextColor(colors::MODAL_BORDER_GLOW), // Bright neon green so perk stands out
@@ -354,6 +388,7 @@ fn spawn_character_card(
                         .spawn((
                             Button,
                             Node {
+                                border_radius: BorderRadius::all(Val::Px(6.0)),
                                 width: Val::Percent(100.0),
                                 height: Val::Px(50.0),
                                 justify_content: JustifyContent::Center,
@@ -361,14 +396,13 @@ fn spawn_character_card(
                                 ..default()
                             },
                             BackgroundColor(colors::BUTTON_GOLD),
-                            BorderRadius::all(Val::Px(6.0)),
                             NextButton,
                         ))
                         .with_children(|btn| {
                             btn.spawn((
                                 Text::new("Next"),
                                 TextFont {
-                                    font_size: 20.0,
+                                    font_size: FontSize::Px(20.0),
                                     ..default()
                                 },
                                 TextColor(colors::TEXT_PRIMARY),
@@ -382,6 +416,7 @@ fn spawn_character_card(
             .spawn((
                 Button,
                 Node {
+                    border_radius: BorderRadius::all(Val::Px(12.0)),
                     width: Val::Px(200.0),
                     height: Val::Px(280.0),
                     flex_direction: FlexDirection::Column,
@@ -391,7 +426,6 @@ fn spawn_character_card(
                     ..default()
                 },
                 BackgroundColor(Color::srgba(0.08, 0.1, 0.13, 0.8)), // Dimmed
-                BorderRadius::all(Val::Px(12.0)),
                 Outline {
                     width: Val::Px(0.0),
                     offset: Val::Px(0.0),
@@ -421,7 +455,7 @@ fn spawn_character_card(
                     name_section.spawn((
                         Text::new(character.display_name()),
                         TextFont {
-                            font_size: 18.0,
+                            font_size: FontSize::Px(18.0),
                             ..default()
                         },
                         TextColor(colors::TEXT_SECONDARY),
@@ -431,34 +465,30 @@ fn spawn_character_card(
     }
 }
 
-/// Handle character card selection - despawn and respawn entire UI atomically
+/// The 3D picker highlights its fixed cards in place. Replacing the whole
+/// overlay here would also tear down its portrait targets during a click.
 pub fn handle_character_selection(
-    mut interaction_query: Query<
-        (&Interaction, &CharacterCard),
-        (Changed<Interaction>, With<Button>),
-    >,
+    cards: Query<(&Interaction, &CharacterCard), (Changed<Interaction>, With<Button>)>,
     mut profile: ResMut<PlayerProfile>,
     mut commands: Commands,
-    setup_ui_query: Query<Entity, With<CharacterSetupUI>>,
+    classic: Query<Entity, With<CardsContainer>>,
     image_assets: Res<ImageAssets>,
 ) {
-    for (interaction, card) in &mut interaction_query {
-        if *interaction == Interaction::Pressed {
-            // Select this character
-            profile.character = Some(card.kind);
-
-            // Despawn the entire UI
-            for entity in &setup_ui_query {
-                commands.entity(entity).try_despawn();
-            }
-
-            // Immediately respawn with new selection
-            spawn_character_selection_ui_with_profile(
-                &mut commands,
-                &image_assets,
-                Some(card.kind),
-            );
-        }
+    let Some(kind) = cards
+        .iter()
+        .find_map(|(press, card)| (*press == Interaction::Pressed).then_some(card.kind))
+    else {
+        return;
+    };
+    if profile.character == Some(kind) {
+        return;
+    }
+    profile.character = Some(kind);
+    for entity in &classic {
+        commands
+            .entity(entity)
+            .despawn_children()
+            .with_children(|cards| classic_cards(cards, &image_assets, kind));
     }
 }
 
@@ -543,6 +573,7 @@ fn spawn_name_input_ui(
             parent
                 .spawn((
                     Node {
+                        border_radius: BorderRadius::all(Val::Px(12.0)),
                         width: Val::Px(540.0),
                         flex_direction: FlexDirection::Column,
                         padding: UiRect::all(Val::Px(30.0)),
@@ -553,7 +584,6 @@ fn spawn_name_input_ui(
                     },
                     BackgroundColor(colors::PANEL_BG),
                     BorderColor::all(colors::MODAL_BORDER_GLOW),
-                    BorderRadius::all(Val::Px(12.0)),
                     Outline {
                         width: Val::Px(4.0),
                         offset: Val::Px(2.0),
@@ -565,7 +595,7 @@ fn spawn_name_input_ui(
                     modal.spawn((
                         Text::new("NAME YOUR OPERATOR"),
                         TextFont {
-                            font_size: 48.0,
+                            font_size: FontSize::Px(48.0),
                             ..default()
                         },
                         TextColor(colors::TITLE_GOLD),
@@ -577,11 +607,11 @@ fn spawn_name_input_ui(
                             "Your goal is to build and operate a profitable EV charging network.",
                         ),
                         TextFont {
-                            font_size: 22.0,
+                            font_size: FontSize::Px(22.0),
                             ..default()
                         },
                         TextColor(colors::TEXT_PRIMARY),
-                        TextLayout::new_with_linebreak(bevy::text::LineBreak::WordBoundary),
+                        TextLayout::default().with_linebreak(bevy::text::LineBreak::WordBoundary),
                     ));
 
                     // Avatar + Input row (side by side)
@@ -609,13 +639,13 @@ fn spawn_name_input_ui(
                                 row.spawn((
                                     ImageNode::new(image_handle),
                                     Node {
+                                        border_radius: BorderRadius::all(Val::Percent(50.0)),
                                         width: Val::Px(100.0),
                                         height: Val::Px(100.0),
                                         border: UiRect::all(Val::Px(3.0)),
                                         ..default()
                                     },
                                     BorderColor::all(Color::srgb(0.5, 0.2, 0.7)),
-                                    BorderRadius::all(Val::Percent(50.0)),
                                     CharacterPreview,
                                 ));
                             }
@@ -623,6 +653,7 @@ fn spawn_name_input_ui(
                             // Text input field (white background, dark text)
                             row.spawn((
                                 Node {
+                                    border_radius: BorderRadius::all(Val::Px(6.0)),
                                     flex_grow: 1.0,
                                     height: Val::Px(55.0),
                                     justify_content: JustifyContent::FlexStart,
@@ -632,7 +663,6 @@ fn spawn_name_input_ui(
                                     ..default()
                                 },
                                 BackgroundColor(Color::srgb(0.92, 0.92, 0.92)),
-                                BorderRadius::all(Val::Px(6.0)),
                             ))
                             .with_children(|field| {
                                 let is_default_name = profile.name == "Player";
@@ -655,7 +685,7 @@ fn spawn_name_input_ui(
                                 field.spawn((
                                     Text::new(display_text),
                                     TextFont {
-                                        font_size: 24.0,
+                                        font_size: FontSize::Px(24.0),
                                         ..default()
                                     },
                                     TextColor(text_color),
@@ -671,7 +701,7 @@ fn spawn_name_input_ui(
                                 field.spawn((
                                     Text::new("|"),
                                     TextFont {
-                                        font_size: 24.0,
+                                        font_size: FontSize::Px(24.0),
                                         ..default()
                                     },
                                     TextColor(text_color),
@@ -685,6 +715,7 @@ fn spawn_name_input_ui(
                         .spawn((
                             Button,
                             Node {
+                                border_radius: BorderRadius::all(Val::Px(6.0)),
                                 width: Val::Px(200.0),
                                 height: Val::Px(50.0),
                                 justify_content: JustifyContent::Center,
@@ -696,14 +727,13 @@ fn spawn_name_input_ui(
                             } else {
                                 colors::BUTTON_GOLD
                             }),
-                            BorderRadius::all(Val::Px(6.0)),
                             StartButton,
                         ))
                         .with_children(|btn| {
                             btn.spawn((
                                 Text::new("START MISSION"),
                                 TextFont {
-                                    font_size: 18.0,
+                                    font_size: FontSize::Px(18.0),
                                     ..default()
                                 },
                                 TextColor(if profile.name.is_empty() {
@@ -717,143 +747,52 @@ fn spawn_name_input_ui(
         });
 }
 
-/// Handle keyboard input for name entry
+/// Read text in the order it was typed, using the user's keyboard layout.
 pub fn handle_name_input(
-    keyboard: Res<ButtonInput<KeyCode>>,
+    mut keyboard: MessageReader<KeyboardInput>,
     mut profile: ResMut<PlayerProfile>,
     mut text_query: Query<(&mut Text, &mut TextColor, &mut PlaceholderCycler), With<NameInputText>>,
     mut start_button_query: Query<&mut BackgroundColor, With<StartButton>>,
     mut cursor_color_query: Query<&mut TextColor, (With<BlinkingCursor>, Without<NameInputText>)>,
 ) {
-    // Simple keyboard-based text input using common keys
+    let Ok((mut text, mut text_color, mut cycler)) = text_query.single_mut() else {
+        // Don't carry keys from the character cards into the name field.
+        keyboard.clear();
+        return;
+    };
     let mut changed = false;
-    let shift_held = keyboard.pressed(KeyCode::ShiftLeft) || keyboard.pressed(KeyCode::ShiftRight);
-
-    // Handle letter input (A-Z / a-z depending on shift)
-    let letter_keys = [
-        (KeyCode::KeyA, 'a'),
-        (KeyCode::KeyB, 'b'),
-        (KeyCode::KeyC, 'c'),
-        (KeyCode::KeyD, 'd'),
-        (KeyCode::KeyE, 'e'),
-        (KeyCode::KeyF, 'f'),
-        (KeyCode::KeyG, 'g'),
-        (KeyCode::KeyH, 'h'),
-        (KeyCode::KeyI, 'i'),
-        (KeyCode::KeyJ, 'j'),
-        (KeyCode::KeyK, 'k'),
-        (KeyCode::KeyL, 'l'),
-        (KeyCode::KeyM, 'm'),
-        (KeyCode::KeyN, 'n'),
-        (KeyCode::KeyO, 'o'),
-        (KeyCode::KeyP, 'p'),
-        (KeyCode::KeyQ, 'q'),
-        (KeyCode::KeyR, 'r'),
-        (KeyCode::KeyS, 's'),
-        (KeyCode::KeyT, 't'),
-        (KeyCode::KeyU, 'u'),
-        (KeyCode::KeyV, 'v'),
-        (KeyCode::KeyW, 'w'),
-        (KeyCode::KeyX, 'x'),
-        (KeyCode::KeyY, 'y'),
-        (KeyCode::KeyZ, 'z'),
-    ];
-
-    for (key, lower) in letter_keys {
-        if keyboard.just_pressed(key) && profile.name.len() < 20 {
-            let ch = if shift_held {
-                lower.to_ascii_uppercase()
-            } else {
-                lower
-            };
-            profile.name.push(ch);
-            changed = true;
+    for key in keyboard.read().filter(|event| event.state.is_pressed()) {
+        let backspace = key.key_code == KeyCode::Backspace;
+        let typed = key.text.as_deref().unwrap_or_default();
+        if !backspace && !typed.chars().any(|ch| !ch.is_control()) {
+            continue;
         }
-    }
-
-    // Handle digit input (0-9) — shift produces common symbols
-    let digit_keys = [
-        (KeyCode::Digit0, '0', ')'),
-        (KeyCode::Digit1, '1', '!'),
-        (KeyCode::Digit2, '2', '@'),
-        (KeyCode::Digit3, '3', '#'),
-        (KeyCode::Digit4, '4', '$'),
-        (KeyCode::Digit5, '5', '%'),
-        (KeyCode::Digit6, '6', '^'),
-        (KeyCode::Digit7, '7', '&'),
-        (KeyCode::Digit8, '8', '*'),
-        (KeyCode::Digit9, '9', '('),
-    ];
-
-    for (key, normal, shifted) in digit_keys {
-        if keyboard.just_pressed(key) && profile.name.len() < 20 {
-            let ch = if shift_held { shifted } else { normal };
-            profile.name.push(ch);
-            changed = true;
+        if cycler.active {
+            cycler.active = false;
+            profile.name.clear();
         }
-    }
-
-    // Handle punctuation and symbol keys
-    let symbol_keys: &[(KeyCode, char, char)] = &[
-        (KeyCode::Minus, '-', '_'),
-        (KeyCode::Equal, '=', '+'),
-        (KeyCode::Period, '.', '>'),
-        (KeyCode::Comma, ',', '<'),
-        (KeyCode::Slash, '/', '?'),
-        (KeyCode::Semicolon, ';', ':'),
-        (KeyCode::Quote, '\'', '"'),
-    ];
-
-    for &(key, normal, shifted) in symbol_keys {
-        if keyboard.just_pressed(key) && profile.name.len() < 20 {
-            let ch = if shift_held { shifted } else { normal };
-            profile.name.push(ch);
-            changed = true;
+        if backspace {
+            profile.name.pop();
+        } else {
+            let remaining = 20usize.saturating_sub(profile.name.chars().count());
+            profile
+                .name
+                .extend(typed.chars().filter(|ch| !ch.is_control()).take(remaining));
         }
-    }
-
-    // Handle space
-    if keyboard.just_pressed(KeyCode::Space) && profile.name.len() < 20 {
-        profile.name.push(' ');
         changed = true;
     }
-
-    // Handle backspace
-    if keyboard.just_pressed(KeyCode::Backspace) {
-        profile.name.pop();
-        changed = true;
-    }
-
     if !changed {
         return;
     }
 
-    // On first keypress, clear the default "Player" name and deactivate placeholder
-    if let Ok((mut text, mut text_color, mut cycler)) = text_query.single_mut() {
-        if cycler.active {
-            // First real keypress: clear default name, switch to typed input
-            cycler.active = false;
-            profile.name = profile
-                .name
-                .chars()
-                .last()
-                .map_or_else(String::new, String::from);
-            let input_green = Color::srgb(0.1, 0.4, 0.1);
-            *text_color = TextColor(input_green);
-
-            // Also update cursor color to match
-            if let Ok(mut cursor_color) = cursor_color_query.single_mut() {
-                *cursor_color = TextColor(input_green);
-            }
-        }
-
-        // Update text display
-        **text = profile.name.clone();
+    let green = Color::srgb(0.1, 0.4, 0.1);
+    *text_color = TextColor(green);
+    if let Ok(mut cursor_color) = cursor_color_query.single_mut() {
+        *cursor_color = TextColor(green);
     }
-
-    // Update Start Mission button appearance based on whether name is empty
+    **text = profile.name.clone();
     if let Ok(mut bg_color) = start_button_query.single_mut() {
-        *bg_color = BackgroundColor(if profile.name.is_empty() {
+        *bg_color = BackgroundColor(if profile.name.trim().is_empty() {
             colors::BUTTON_DISABLED
         } else {
             colors::BUTTON_GOLD
@@ -909,83 +848,54 @@ pub fn handle_start_button(
         (Changed<Interaction>, With<StartButton>),
     >,
     mut profile: ResMut<PlayerProfile>,
-    keyboard: Res<ButtonInput<KeyCode>>,
+    mut keyboard: ResMut<ButtonInput<KeyCode>>,
     mut commands: Commands,
     setup_ui: Query<Entity, With<CharacterSetupUI>>,
     mut tutorial_state: ResMut<TutorialState>,
     cycler_query: Query<&PlaceholderCycler, With<NameInputText>>,
 ) {
-    let finish_setup =
-        |profile: &mut ResMut<PlayerProfile>,
-         commands: &mut Commands,
-         setup_ui: &Query<Entity, With<CharacterSetupUI>>,
-         tutorial_state: &mut ResMut<TutorialState>,
-         cycler_query: &Query<&PlaceholderCycler, With<NameInputText>>| {
-            // If the user never typed anything, adopt the currently displayed placeholder name
-            if profile.name == "Player"
-                && let Ok(cycler) = cycler_query.single()
-            {
-                profile.name = PLACEHOLDER_NAMES[cycler.index].to_string();
-            }
-
-            info!(
-                "Starting game with character {:?} and name '{}'",
-                profile.character, profile.name
-            );
-
-            // Despawn character setup UI
-            for entity in setup_ui {
-                commands.entity(entity).try_despawn();
-            }
-
-            // Remove SetupStep so character setup systems stop running
-            commands.remove_resource::<SetupStep>();
-
-            // Start tutorial if not already completed/skipped
-            if !tutorial_state.completed && !tutorial_state.skipped {
-                tutorial_state.start();
-            }
+    let Ok(cycler) = cycler_query.single() else {
+        return;
+    };
+    let valid = !profile.name.trim().is_empty();
+    let mut submit = keyboard.any_just_pressed([KeyCode::Enter, KeyCode::NumpadEnter]);
+    for (interaction, mut bg) in &mut interaction_query {
+        submit |= *interaction == Interaction::Pressed;
+        bg.0 = if !valid {
+            colors::BUTTON_DISABLED
+        } else if *interaction == Interaction::Hovered {
+            colors::BUTTON_GOLD_HOVER
+        } else {
+            colors::BUTTON_GOLD
         };
-
-    // Check for Enter key press
-    if keyboard.just_pressed(KeyCode::Enter) && !profile.name.is_empty() {
-        finish_setup(
-            &mut profile,
-            &mut commands,
-            &setup_ui,
-            &mut tutorial_state,
-            &cycler_query,
-        );
+    }
+    if !valid || !submit {
         return;
     }
+    // Don't use the same Enter press to skip the welcome dialog.
+    keyboard.clear_just_pressed(KeyCode::Enter);
+    keyboard.clear_just_pressed(KeyCode::NumpadEnter);
+    profile.name = if cycler.active {
+        PLACEHOLDER_NAMES[cycler.index].to_string()
+    } else {
+        profile.name.trim().to_string()
+    };
+    finish_character_setup(&mut commands, &setup_ui, &mut tutorial_state);
+}
 
-    // Handle button click
-    for (interaction, mut bg_color) in &mut interaction_query {
-        match *interaction {
-            Interaction::Pressed => {
-                if !profile.name.is_empty() {
-                    finish_setup(
-                        &mut profile,
-                        &mut commands,
-                        &setup_ui,
-                        &mut tutorial_state,
-                        &cycler_query,
-                    );
-                }
-            }
-            Interaction::Hovered => {
-                if !profile.name.is_empty() {
-                    *bg_color = BackgroundColor(colors::BUTTON_GOLD_HOVER);
-                }
-            }
-            Interaction::None => {
-                *bg_color = BackgroundColor(if profile.name.is_empty() {
-                    colors::BUTTON_DISABLED
-                } else {
-                    colors::BUTTON_GOLD
-                });
-            }
-        }
+/// Both the in-game name screen and the browser launcher enter the same
+/// tutorial and dismiss the same setup overlay after a valid submission.
+pub fn finish_character_setup(
+    commands: &mut Commands,
+    setup_ui: &Query<Entity, With<CharacterSetupUI>>,
+    tutorial_state: &mut TutorialState,
+) {
+    for entity in setup_ui {
+        commands.entity(entity).try_despawn();
+    }
+    commands.remove_resource::<SetupStep>();
+    if !tutorial_state.completed && !tutorial_state.skipped {
+        tutorial_state.start();
     }
 }
 
@@ -998,4 +908,123 @@ pub fn cleanup_character_setup(
         commands.entity(entity).try_despawn();
     }
     commands.remove_resource::<SetupStep>();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::resources::{BuildState, BuildTool, GameClock};
+    use crate::ui::LedgerModalState;
+    use bevy::input::{ButtonState, InputPlugin, keyboard::Key};
+
+    fn type_key(app: &mut App, key_code: KeyCode, text: Option<&str>) {
+        app.world_mut().write_message(KeyboardInput {
+            key_code,
+            logical_key: Key::Character(text.unwrap_or_default().into()),
+            state: ButtonState::Pressed,
+            text: text.map(Into::into),
+            repeat: false,
+            window: Entity::PLACEHOLDER,
+        });
+    }
+
+    #[test]
+    fn a_selection_keeps_the_picker_and_its_fixed_cards_alive() {
+        let mut app = App::new();
+        app.init_resource::<ImageAssets>()
+            .insert_resource(PlayerProfile::new())
+            .add_systems(Update, handle_character_selection);
+        let root = app.world_mut().spawn(CharacterSetupUI).id();
+        let cards = CharacterKind::all().map(|kind| {
+            app.world_mut()
+                .spawn((
+                    ChildOf(root),
+                    Button,
+                    CharacterCard { kind },
+                    Interaction::None,
+                ))
+                .id()
+        });
+        for i in [1, 0, 2, 1, 1] {
+            *app.world_mut().get_mut::<Interaction>(cards[i]).unwrap() = Interaction::Pressed;
+            app.update();
+            assert_eq!(
+                app.world().resource::<PlayerProfile>().character,
+                Some(CharacterKind::all()[i])
+            );
+            assert_eq!(app.world().get::<Children>(root).unwrap().as_ref(), &cards);
+            *app.world_mut().get_mut::<Interaction>(cards[i]).unwrap() = Interaction::None;
+            app.update();
+        }
+    }
+
+    #[test]
+    fn setup_isolates_name_typing_from_gameplay_shortcuts() {
+        let mut app = App::new();
+        app.add_plugins(InputPlugin)
+            .insert_resource(State::new(crate::states::AppState::Playing))
+            .init_resource::<ImageAssets>()
+            .init_resource::<Time>()
+            .insert_resource(PlayerProfile::new())
+            .init_resource::<SetupStep>()
+            .init_resource::<GameClock>()
+            .init_resource::<BuildState>()
+            .init_resource::<LedgerModalState>()
+            .init_resource::<TutorialState>()
+            .add_systems(
+                Update,
+                (
+                    crate::systems::build_keyboard_shortcuts,
+                    crate::systems::keyboard_shortcuts,
+                    crate::ui::handle_ledger_keyboard,
+                )
+                    .run_if(gameplay_shortcuts_enabled),
+            );
+        install_controls(&mut app);
+        // A key on the character cards must not submit the default name.
+        type_key(&mut app, KeyCode::Enter, Some("\r"));
+        type_key(&mut app, KeyCode::KeyL, Some("l"));
+        app.update();
+        assert_eq!(app.world().resource::<PlayerProfile>().name, "Player");
+        assert!(!app.world().resource::<TutorialState>().is_active());
+
+        app.world_mut()
+            .spawn((NextButton, Interaction::Pressed, BackgroundColor::default()));
+        app.update();
+        assert_eq!(*app.world().resource::<SetupStep>(), SetupStep::NameInput);
+        type_key(&mut app, KeyCode::Backspace, None);
+        app.update();
+        assert!(app.world().resource::<PlayerProfile>().name.is_empty());
+        for (key, text) in [
+            (KeyCode::KeyL, "L"),
+            (KeyCode::KeyE, "é"),
+            (KeyCode::KeyA, "a"),
+            (KeyCode::Space, " "),
+            (KeyCode::KeyX, "X"),
+            (KeyCode::Digit1, "1"),
+        ] {
+            type_key(&mut app, key, Some(text));
+        }
+        app.update();
+        assert_eq!(app.world().resource::<PlayerProfile>().name, "Léa X1");
+        assert!(!app.world().resource::<LedgerModalState>().is_open);
+        assert!(!app.world().resource::<GameClock>().is_paused());
+        assert_eq!(
+            app.world().resource::<BuildState>().selected_tool,
+            BuildTool::ChargerL2
+        );
+        type_key(&mut app, KeyCode::NumpadEnter, Some("\r"));
+        app.update();
+        assert!(!app.world().contains_resource::<SetupStep>());
+        assert!(
+            !app.world()
+                .resource::<ButtonInput<KeyCode>>()
+                .just_pressed(KeyCode::NumpadEnter)
+        );
+        app.update();
+        assert_eq!(
+            app.world().resource::<TutorialState>().current_step,
+            Some(crate::resources::TutorialStep::Welcome)
+        );
+    }
 }

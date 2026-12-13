@@ -1,0 +1,19 @@
+{
+  "layout": "quick-charge",
+  "location": {
+    "country_code": "CA",
+    "party_id": "ABC",
+    "id": "123",
+    "name": "North Depot",
+    "evses": [{
+      "uid": "DC-01",
+      "status": "AVAILABLE",
+      "connectors": [{
+        "id": "1",
+        "standard": "IEC_62196_T1_COMBO",
+        "power_type": "DC",
+        "max_electric_power": 350000
+      }]
+    }]
+  }
+}

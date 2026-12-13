@@ -1,74 +1,238 @@
-//! Toast notification system for game events
-//!
-//! All toasts are children of a single `ToastContainer` flex column so Bevy's
-//! layout engine stacks them automatically with correct spacing regardless of
-//! each toast's rendered height.
-
+//! One queue for the host and core UIs. The short-lived card owns any live
+//! action. The company's in-session history keeps only text and badge IDs.
 use bevy::prelude::*;
 
-use crate::events::{AchievementUnlockedEvent, ChargerFaultEvent, RepairFailedEvent};
+use crate::components::{BelongsToSite, FaultType, HackerAttackType};
+use crate::events::{
+    AchievementUnlockedEvent, ChargerFaultEvent, HackerAttackEvent, RepairFailedEvent,
+};
 use crate::resources::fleet::FleetContractTerminatedEvent;
-use crate::resources::{GameClock, ImageAssets};
+use crate::resources::{AchievementKind, GridEventType, SiteId, UpgradeId, WeatherType};
+use crate::ui::SecondaryNav;
+use crate::ui::fault_text;
+use crate::ui::input::Interaction;
 
-// ============ Components ============
+mod feed;
+mod view;
+pub(super) use feed::handle_toast_clicks;
+pub use feed::{NoticeHistory, NoticeRecord, present_notices};
+pub(super) use view::{hover_controls, mount_notices};
 
-/// Flex-column container that holds all toast entities. Positioned once in the
-/// top-right corner; individual toasts use relative (default) positioning.
 #[derive(Component)]
+#[require(NoticeHistory, SiteLinks)]
 pub struct ToastContainer;
 
-#[derive(Component)]
-pub struct ToastNotification {
-    pub created_at: f32,
-    pub duration: f32,
+/// Reset the last connection state and open card when the company changes.
+#[derive(Component, Default)]
+pub struct SiteLinks(std::collections::HashMap<SiteId, (bool, Option<Entity>)>);
+
+/// Open the local controls without applying a recommendation or spending money.
+#[derive(Message, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReviewPanel {
+    pub site: SiteId,
+    pub tab: SecondaryNav,
 }
 
-/// Real-time based toast notification (doesn't speed up with game time)
-#[derive(Component)]
-pub struct RealTimeToast {
-    pub created_at_real: f32,
-    pub duration_real: f32,
+impl ReviewPanel {
+    /// Drain the batch so a stale request cannot reopen a panel on a site switch.
+    pub fn requested_tab(
+        reader: &mut MessageReader<Self>,
+        viewed: Option<SiteId>,
+    ) -> Option<SecondaryNav> {
+        reader
+            .read()
+            .filter(|request| Some(request.site) == viewed)
+            .map(|request| request.tab)
+            .last()
+    }
 }
 
+/// A direct link into the station's upgrades, never an automatic purchase.
 #[derive(Component)]
-struct ToastText;
-
-/// Consolidated fault toast that groups multiple charger faults into a single
-/// card with an incrementing counter instead of spawning one toast per fault.
-#[derive(Component)]
-pub struct FaultToast {
-    pub count: u32,
-    pub latest_charger_id: String,
-    pub latest_fault_name: String,
+pub struct UpgradeHint {
+    pub site: SiteId,
+    pub upgrade: UpgradeId,
 }
 
-#[derive(Component)]
-pub struct FaultToastText;
-
-/// Marker on the "SELL NOW" button inside a grid event toast.
-#[derive(Component)]
-pub struct SellNowButton;
-
-/// Marker on the active grid-event start toast so it can be replaced or
-/// dismissed immediately when the event lifecycle changes.
-#[derive(Component)]
-pub struct GridEventToast;
-
-/// Marker on gameplay tip toasts (max one visible at a time).
 #[derive(Component)]
 pub struct TipToast;
 
-/// Marker on the "Don't show tips" button inside a tip toast.
 #[derive(Component)]
-pub struct DismissAllTipsButton;
+pub struct GridEventToast;
 
-// ============ Constants ============
+#[derive(Component)]
+pub struct FaultToast(pub u32);
 
-const TOAST_DURATION_REAL: f32 = 5.0;
-const TIP_TOAST_DURATION_REAL: f32 = 8.0;
-const MAX_VISIBLE_TOASTS: usize = 3;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoticeKind {
+    Badge(AchievementKind),
+    Demand,
+    Fault,
+    Overload,
+    Fire,
+    Attack,
+    Protected,
+    Grid,
+    Tip,
+    Scenario,
+    Contract,
+    Save,
+    Confirmed,
+    Command,
+    /// The site's internet, never a fault.
+    Network,
+    Activity,
+}
 
-// ============ Container Setup ============
+impl NoticeKind {
+    /// The same visual language is used in the corner and in the activity log.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Badge(_) => "Achievement",
+            Self::Demand => "Demand charge",
+            Self::Fault => "Service",
+            Self::Overload | Self::Fire => "Transformer",
+            Self::Attack | Self::Protected => "Security",
+            Self::Grid => "Grid event",
+            Self::Tip => "Station tip",
+            Self::Scenario => "Local news",
+            Self::Contract => "Fleet",
+            Self::Save => "Company save",
+            Self::Confirmed => "Power settings",
+            Self::Command => "Station control",
+            Self::Network => "Network",
+            Self::Activity => "Operations",
+        }
+    }
+
+    pub fn icon(self) -> &'static str {
+        match self {
+            Self::Badge(_) => "trophy",
+            Self::Demand => "gauge",
+            Self::Fault => "wrench",
+            Self::Fire => "flame",
+            Self::Attack => "shield",
+            Self::Overload | Self::Save | Self::Command | Self::Network => "warning",
+            Self::Protected => "protected",
+            Self::Grid => "zap",
+            Self::Tip => "help",
+            Self::Scenario => "pin",
+            Self::Contract => "bus",
+            Self::Confirmed => "check",
+            Self::Activity => "gauge",
+        }
+    }
+
+    pub fn accent(self) -> Color {
+        match self {
+            Self::Fire | Self::Overload | Self::Attack | Self::Save | Self::Command => {
+                Color::srgb_u8(255, 137, 116)
+            }
+            Self::Protected | Self::Confirmed => Color::srgb_u8(114, 235, 185),
+            Self::Demand | Self::Fault | Self::Contract | Self::Network => {
+                Color::srgb_u8(255, 191, 95)
+            }
+            Self::Badge(_) => Color::srgb_u8(255, 210, 100),
+            Self::Grid | Self::Scenario | Self::Tip | Self::Activity => {
+                Color::srgb_u8(134, 209, 255)
+            }
+        }
+    }
+
+    fn priority(self) -> u8 {
+        match self {
+            Self::Fire | Self::Overload => 0,
+            Self::Attack | Self::Save | Self::Fault | Self::Command | Self::Network => 1,
+            Self::Demand | Self::Confirmed | Self::Contract | Self::Grid => 2,
+            Self::Badge(_) => 3,
+            Self::Scenario | Self::Protected => 4,
+            Self::Tip | Self::Activity => 5,
+        }
+    }
+
+    pub fn badge(self) -> Option<AchievementKind> {
+        if let Self::Badge(kind) = self {
+            Some(kind)
+        } else {
+            None
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum NoticeAction {
+    Limit(f32),
+    Sell(GridEventType),
+    Inspect(Entity),
+    /// Approve a second technician visit to this charger at this labour cost.
+    Retry(Entity, f32),
+    #[cfg(feature = "v2")]
+    Station(crate::network::StationLink),
+    Review(SecondaryNav),
+    MuteTips,
+}
+
+/// Data first. 'mount_notices' renders each card once, after producers finish.
+#[derive(Component)]
+pub struct ToastNotification {
+    kind: NoticeKind,
+    title: String,
+    detail: String,
+    site: Option<SiteId>,
+    action: Option<NoticeAction>,
+    pub(crate) recorded: Option<u64>,
+}
+
+impl ToastNotification {
+    #[cfg(test)]
+    pub(super) fn headline(&self) -> &str {
+        &self.title
+    }
+    #[cfg(any(test, feature = "v2"))]
+    pub(crate) fn action(&self) -> Option<NoticeAction> {
+        self.action
+    }
+
+    pub(crate) fn new(
+        kind: NoticeKind,
+        title: impl Into<String>,
+        detail: impl Into<String>,
+    ) -> Self {
+        Self {
+            kind,
+            title: title.into(),
+            detail: detail.into(),
+            site: None,
+            action: None,
+            recorded: None,
+        }
+    }
+
+    pub(crate) fn at(mut self, site: SiteId) -> Self {
+        self.site = Some(site);
+        self
+    }
+
+    pub(crate) fn with(mut self, action: NoticeAction) -> Self {
+        self.action = Some(action);
+        self
+    }
+
+    pub(crate) fn post(self, commands: &mut Commands, container: Entity) -> Entity {
+        commands
+            .spawn((
+                Name::new(self.title.clone()),
+                self,
+                ChildOf(container),
+                // Never flash the entire backlog for a frame while assembling it.
+                Node {
+                    display: Display::None,
+                    ..default()
+                },
+            ))
+            .id()
+    }
+}
 
 pub fn setup_toast_container(
     mut commands: Commands,
@@ -79,709 +243,451 @@ pub fn setup_toast_container(
     }
     commands.spawn((
         ToastContainer,
+        Name::new("Station notifications"),
         Node {
             position_type: PositionType::Absolute,
-            top: Val::Px(142.0),
-            right: Val::Px(20.0),
+            top: px(142),
+            right: px(20),
             flex_direction: FlexDirection::Column,
-            row_gap: Val::Px(8.0),
+            row_gap: px(10),
             align_items: AlignItems::FlexEnd,
             ..default()
         },
-        ZIndex(9999),
-        GlobalZIndex(9999),
+        // Below modal dialogs, above the lot and map labels.
+        GlobalZIndex(900),
     ));
 }
 
-// ============ Spawning Systems ============
+fn number(id: &str) -> &str {
+    id.strip_prefix("chg_").unwrap_or(id)
+}
 
-/// Spawn or update a consolidated fault toast for charger faults.
-///
-/// Skips auto-remediated faults. Instead of one toast per charger, all faults
-/// share a single card whose counter increments and whose timer resets on each
-/// new fault so the player sees the running tally without toast spam.
+/// Aggregate the whole frame before issuing commands. Deferred spawns aren't
+/// queryable during this loop and used to create a pile of identical cards.
+#[allow(clippy::too_many_arguments)]
 pub fn spawn_fault_toasts(
     mut commands: Commands,
-    mut fault_events: MessageReader<ChargerFaultEvent>,
-    game_clock: Res<GameClock>,
-    time: Res<Time>,
-    image_assets: Res<ImageAssets>,
-    mut existing_fault_toasts: Query<(Entity, &mut FaultToast, &mut RealTimeToast, &Children)>,
-    mut fault_text_query: Query<&mut Text, With<FaultToastText>>,
-    container: Single<Entity, With<ToastContainer>>,
+    mut events: MessageReader<ChargerFaultEvent>,
+    mut incidents: MessageReader<HackerAttackEvent>,
+    existing: Query<(Entity, &FaultToast, &ToastNotification)>,
+    stations: Query<(&BelongsToSite, &crate::components::Charger)>,
+    profile: Option<Res<crate::resources::PlayerProfile>>,
+    clock: Res<crate::resources::GameClock>,
+    sites: Res<crate::resources::MultiSiteManager>,
+    mut container: Single<(Entity, &mut NoticeHistory), With<ToastContainer>>,
 ) {
-    let container = *container;
-    for event in fault_events.read() {
+    let cuts = incidents
+        .read()
+        .filter(|e| e.attack_type == HackerAttackType::CableCut)
+        .filter_map(|e| e.charger)
+        .collect::<Vec<_>>();
+    let mut groups = Vec::<(Option<SiteId>, u32, &ChargerFaultEvent)>::new();
+    for event in events.read() {
+        let site = stations.get(event.charger_entity).ok().map(|s| s.0.site_id);
         if event.auto_remediated {
+            let mut msg = ToastNotification::new(
+                NoticeKind::Activity,
+                format!("Charger {}", number(&event.charger_id)),
+                format!("{} cleared automatically", event.fault_type.display_name()),
+            );
+            msg.site = site;
+            let name = site
+                .and_then(|id| sites.get_site(id))
+                .map(|s| s.name.clone());
+            container.1.record(&msg, &clock, name, true);
             continue;
         }
-
-        let fault_name = event.fault_type.display_name().to_string();
-
-        if let Some((_, mut ft, mut rt, children)) = existing_fault_toasts.iter_mut().next() {
-            ft.count += 1;
-            ft.latest_charger_id = event.charger_id.clone();
-            ft.latest_fault_name = fault_name;
-            rt.created_at_real = time.elapsed_secs();
-
-            let message = fault_toast_message(&ft);
-            for child in children.iter() {
-                if let Ok(mut text) = fault_text_query.get_mut(child) {
-                    **text = message.clone();
-                }
-            }
+        if event.fault_type.is_rescue()
+            || (event.fault_type == FaultType::CableDamage && cuts.contains(&event.charger_entity))
+        {
+            continue;
+        }
+        if let Some((_, n, last)) = groups.iter_mut().find(|g| g.0 == site) {
+            *n += 1;
+            *last = event;
         } else {
-            let ft = FaultToast {
-                count: 1,
-                latest_charger_id: event.charger_id.clone(),
-                latest_fault_name: fault_name,
-            };
-            let message = fault_toast_message(&ft);
-
-            let toast_entity = spawn_fault_toast_entity(
-                &mut commands,
-                message,
-                game_clock.game_time,
-                time.elapsed_secs(),
-                image_assets.icon_fault.clone(),
-                ft,
-            );
-            commands.entity(container).add_child(toast_entity);
+            groups.push((site, 1, event));
         }
     }
-}
-
-fn fault_toast_message(ft: &FaultToast) -> String {
-    if ft.count == 1 {
-        format!(
-            "Charger {} fault: {}",
-            ft.latest_charger_id, ft.latest_fault_name
-        )
-    } else {
-        format!(
-            "{} charger faults (latest: {})",
-            ft.count, ft.latest_charger_id
-        )
-    }
-}
-
-fn spawn_fault_toast_entity(
-    commands: &mut Commands,
-    message: String,
-    game_time: f32,
-    real_time: f32,
-    icon: Handle<Image>,
-    fault_toast: FaultToast,
-) -> Entity {
-    let bg_color = Color::srgba(0.9, 0.4, 0.2, 0.95);
-    commands
-        .spawn((
-            Node {
-                width: Val::Px(300.0),
-                padding: UiRect::all(Val::Px(15.0)),
-                flex_direction: FlexDirection::Row,
-                column_gap: Val::Px(10.0),
-                align_items: AlignItems::Center,
-                ..default()
-            },
-            BackgroundColor(bg_color),
-            BorderRadius::all(Val::Px(8.0)),
-            ToastNotification {
-                created_at: game_time,
-                duration: TOAST_DURATION_REAL * 10.0,
-            },
-            RealTimeToast {
-                created_at_real: real_time,
-                duration_real: TOAST_DURATION_REAL,
-            },
-            fault_toast,
-        ))
-        .with_children(|parent| {
-            parent.spawn((
-                ImageNode::new(icon),
-                Node {
-                    width: Val::Px(24.0),
-                    height: Val::Px(24.0),
-                    ..default()
-                },
-            ));
-
-            parent.spawn((
-                Text::new(message),
-                TextFont {
-                    font_size: 14.0,
-                    ..default()
-                },
-                TextColor(Color::srgb(1.0, 1.0, 1.0)),
-                ToastText,
-                FaultToastText,
-            ));
-        })
-        .id()
-}
-
-/// Spawn toast notifications for repair failures
-pub fn spawn_repair_failed_toasts(
-    mut commands: Commands,
-    mut repair_failed_events: MessageReader<RepairFailedEvent>,
-    game_clock: Res<GameClock>,
-    time: Res<Time>,
-    image_assets: Res<ImageAssets>,
-    container: Single<Entity, With<ToastContainer>>,
-) {
-    let container = *container;
-    for event in repair_failed_events.read() {
-        let message = format!(
-            "Repair failed on {}: {}",
-            event.charger_id, event.failure_reason
-        );
-
-        let entity = spawn_toast_custom(
-            &mut commands,
-            message,
-            game_clock.game_time,
-            time.elapsed_secs(),
-            image_assets.icon_fault.clone(),
-            Color::srgba(0.95, 0.7, 0.2, 0.95),
-        );
-        commands.entity(container).add_child(entity);
-    }
-}
-
-/// Spawn a toast when a fleet contract is terminated due to excessive breaches.
-pub fn spawn_fleet_terminated_toasts(
-    mut commands: Commands,
-    mut terminated_events: MessageReader<FleetContractTerminatedEvent>,
-    game_clock: Res<GameClock>,
-    time: Res<Time>,
-    image_assets: Res<ImageAssets>,
-    container: Single<Entity, With<ToastContainer>>,
-) {
-    let container = *container;
-    for event in terminated_events.read() {
-        let message = format!(
-            "Fleet contract terminated: {}\n{} breaches \u{2014} ${:.0} fine",
-            event.company_name, event.breaches_total, event.termination_fine,
-        );
-
-        let entity = spawn_toast_custom(
-            &mut commands,
-            message,
-            game_clock.game_time,
-            time.elapsed_secs(),
-            image_assets.icon_warning.clone(),
-            Color::srgba(0.7, 0.2, 0.15, 0.95),
-        );
-        commands.entity(container).add_child(entity);
-    }
-}
-
-const ACHIEVEMENT_TOAST_DURATION_REAL: f32 = 6.0;
-
-/// Spawn a celebratory toast when an achievement is unlocked.
-/// Uses real-time duration so it doesn't fly by at 30x game speed.
-pub fn spawn_achievement_toasts(
-    mut commands: Commands,
-    mut unlock_events: MessageReader<AchievementUnlockedEvent>,
-    game_clock: Res<GameClock>,
-    image_assets: Res<ImageAssets>,
-    time: Res<Time>,
-    container: Single<Entity, With<ToastContainer>>,
-) {
-    let container = *container;
-    for event in unlock_events.read() {
-        let kind = event.kind;
-
-        let tier_color = kind.tier().color();
-        let bg_color = {
-            let [r, g, b, _] = tier_color.to_srgba().to_f32_array();
-            Color::srgba(r * 0.6, g * 0.6, b * 0.6, 0.95)
-        };
-
-        let message = format!("Achievement Unlocked: {}\n{}", kind.name(), kind.quote());
-
-        let entity = spawn_achievement_toast(
-            &mut commands,
-            message,
-            game_clock.game_time,
-            time.elapsed_secs(),
-            image_assets.icon_star_filled.clone(),
-            bg_color,
-        );
-        commands.entity(container).add_child(entity);
-    }
-}
-
-fn spawn_achievement_toast(
-    commands: &mut Commands,
-    message: String,
-    game_time: f32,
-    real_time: f32,
-    icon: Handle<Image>,
-    bg_color: Color,
-) -> Entity {
-    commands
-        .spawn((
-            Node {
-                width: Val::Px(340.0),
-                padding: UiRect::all(Val::Px(15.0)),
-                flex_direction: FlexDirection::Row,
-                column_gap: Val::Px(10.0),
-                align_items: AlignItems::Center,
-                ..default()
-            },
-            BackgroundColor(bg_color),
-            BorderRadius::all(Val::Px(8.0)),
-            ToastNotification {
-                created_at: game_time,
-                duration: ACHIEVEMENT_TOAST_DURATION_REAL * 100.0,
-            },
-            RealTimeToast {
-                created_at_real: real_time,
-                duration_real: ACHIEVEMENT_TOAST_DURATION_REAL,
-            },
-        ))
-        .with_children(|parent| {
-            parent.spawn((
-                ImageNode::new(icon),
-                Node {
-                    width: Val::Px(28.0),
-                    height: Val::Px(28.0),
-                    ..default()
-                },
-            ));
-
-            parent.spawn((
-                Text::new(message),
-                TextFont {
-                    font_size: 14.0,
-                    ..default()
-                },
-                TextColor(Color::srgb(1.0, 1.0, 1.0)),
-                ToastText,
-            ));
-        })
-        .id()
-}
-
-const GRID_EVENT_TOAST_DURATION_REAL: f32 = 8.0;
-
-/// Despawn any visible grid-event start toast.
-pub fn dismiss_grid_event_toasts(
-    commands: &mut Commands,
-    existing_grid_event_toasts: &Query<Entity, With<GridEventToast>>,
-) {
-    for entity in existing_grid_event_toasts.iter() {
-        commands.entity(entity).try_despawn();
-    }
-}
-
-/// Spawn a prominent toast when a grid event starts.
-/// Shows a fun headline plus import/export multipliers so the player sees opportunity and cost.
-/// When `has_power_management` is true, includes a "SELL NOW" action button.
-pub fn spawn_grid_event_toast(
-    commands: &mut Commands,
-    container: Entity,
-    existing_grid_event_toasts: &Query<Entity, With<GridEventToast>>,
-    event: crate::resources::GridEventType,
-    weather: crate::resources::WeatherType,
-    game_time: f32,
-    real_time: f32,
-    icon: Handle<Image>,
-    has_power_management: bool,
-) {
-    dismiss_grid_event_toasts(commands, existing_grid_event_toasts);
-
-    let name = event.name();
-    let headline = event.headline(weather);
-    let export_mult = event.export_multiplier();
-    let import_mult = event.import_multiplier();
-    let message =
-        format!("{name}: {headline}\nExport {export_mult:.1}x | Import {import_mult:.1}x");
-
-    let bg_color = Color::srgba(0.1, 0.55, 0.85, 0.95);
-
-    let entity = commands
-        .spawn((
-            Node {
-                width: Val::Px(320.0),
-                padding: UiRect::all(Val::Px(15.0)),
-                flex_direction: FlexDirection::Column,
-                row_gap: Val::Px(8.0),
-                ..default()
-            },
-            BackgroundColor(bg_color),
-            BorderRadius::all(Val::Px(8.0)),
-            GridEventToast,
-            ToastNotification {
-                created_at: game_time,
-                duration: GRID_EVENT_TOAST_DURATION_REAL * 100.0,
-            },
-            RealTimeToast {
-                created_at_real: real_time,
-                duration_real: GRID_EVENT_TOAST_DURATION_REAL,
-            },
-        ))
-        .with_children(|parent| {
-            parent
-                .spawn(Node {
-                    flex_direction: FlexDirection::Row,
-                    column_gap: Val::Px(10.0),
-                    align_items: AlignItems::Center,
-                    ..default()
-                })
-                .with_children(|row| {
-                    row.spawn((
-                        ImageNode::new(icon),
-                        Node {
-                            width: Val::Px(24.0),
-                            height: Val::Px(24.0),
-                            ..default()
-                        },
-                    ));
-
-                    row.spawn((
-                        Text::new(message),
-                        TextFont {
-                            font_size: 14.0,
-                            ..default()
-                        },
-                        TextColor(Color::srgb(1.0, 1.0, 1.0)),
-                        ToastText,
-                    ));
-                });
-
-            if has_power_management {
-                parent
-                    .spawn((
-                        Button,
-                        SellNowButton,
-                        Node {
-                            padding: UiRect::axes(Val::Px(16.0), Val::Px(6.0)),
-                            justify_content: JustifyContent::Center,
-                            align_items: AlignItems::Center,
-                            align_self: AlignSelf::FlexEnd,
-                            ..default()
-                        },
-                        BackgroundColor(Color::srgb(1.0, 0.78, 0.1)),
-                        BorderRadius::all(Val::Px(4.0)),
-                    ))
-                    .with_child((
-                        Text::new("SELL NOW"),
-                        TextFont {
-                            font_size: 13.0,
-                            ..default()
-                        },
-                        TextColor(Color::srgb(0.1, 0.1, 0.1)),
-                    ));
-            }
-        })
-        .id();
-
-    commands.entity(container).add_child(entity);
-}
-
-/// Spawn a toast summarising a grid event that just ended.
-pub fn spawn_grid_event_end_toast(
-    commands: &mut Commands,
-    container: Entity,
-    message: &str,
-    game_time: f32,
-    real_time: f32,
-    icon: Handle<Image>,
-) {
-    let entity = spawn_toast_custom(
-        commands,
-        message.to_string(),
-        game_time,
-        real_time,
-        icon,
-        Color::srgba(0.15, 0.55, 0.35, 0.95),
-    );
-    commands.entity(container).add_child(entity);
-}
-
-fn spawn_toast_custom(
-    commands: &mut Commands,
-    message: String,
-    game_time: f32,
-    real_time: f32,
-    icon: Handle<Image>,
-    bg_color: Color,
-) -> Entity {
-    commands
-        .spawn((
-            Node {
-                width: Val::Px(300.0),
-                padding: UiRect::all(Val::Px(15.0)),
-                flex_direction: FlexDirection::Row,
-                column_gap: Val::Px(10.0),
-                align_items: AlignItems::Center,
-                ..default()
-            },
-            BackgroundColor(bg_color),
-            BorderRadius::all(Val::Px(8.0)),
-            ToastNotification {
-                created_at: game_time,
-                duration: TOAST_DURATION_REAL * 10.0,
-            },
-            RealTimeToast {
-                created_at_real: real_time,
-                duration_real: TOAST_DURATION_REAL,
-            },
-        ))
-        .with_children(|parent| {
-            parent.spawn((
-                ImageNode::new(icon),
-                Node {
-                    width: Val::Px(24.0),
-                    height: Val::Px(24.0),
-                    ..default()
-                },
-            ));
-
-            parent.spawn((
-                Text::new(message),
-                TextFont {
-                    font_size: 14.0,
-                    ..default()
-                },
-                TextColor(Color::srgb(1.0, 1.0, 1.0)),
-                ToastText,
-            ));
-        })
-        .id()
-}
-
-// ============ Update System ============
-
-/// Expire, cap, and fade toasts. Stacking is handled by the flex container.
-pub fn update_toasts(
-    mut commands: Commands,
-    mut toast_query: Query<(
-        Entity,
-        &ToastNotification,
-        Option<&RealTimeToast>,
-        &mut BackgroundColor,
-        &Children,
-    )>,
-    mut text_query: Query<&mut TextColor>,
-    mut image_query: Query<&mut ImageNode>,
-    game_clock: Res<GameClock>,
-    time: Res<Time>,
-) {
-    let mut active_toasts: Vec<(Entity, f32, f32)> = Vec::new();
-
-    for (entity, toast, real_time_toast, _, _) in &toast_query {
-        let (age, duration) = if let Some(rt_toast) = real_time_toast {
-            let age_real = time.elapsed_secs() - rt_toast.created_at_real;
-            (age_real, rt_toast.duration_real)
-        } else {
-            let age_game = game_clock.game_time - toast.created_at;
-            (age_game, toast.duration)
-        };
-
-        if age >= duration {
-            commands.entity(entity).try_despawn();
-        } else {
-            active_toasts.push((entity, age, duration));
-        }
-    }
-
-    // Sort by age (oldest first)
-    active_toasts.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap());
-
-    // Cap visible toasts -- drop the oldest when over the limit
-    while active_toasts.len() > MAX_VISIBLE_TOASTS {
-        let (entity, _, _) = active_toasts.remove(0);
-        commands.entity(entity).try_despawn();
-    }
-
-    // Fade out animation in the last 1 second
-    for &(entity, age, duration) in &active_toasts {
-        let fade_duration = 1.0;
-        let time_remaining = duration - age;
-        if time_remaining < fade_duration {
-            let alpha = (time_remaining / fade_duration).clamp(0.0, 1.0);
-
-            if let Ok((_, _, _, mut bg_color, children)) = toast_query.get_mut(entity) {
-                bg_color.0.set_alpha(alpha * 0.95);
-
-                for child in children.iter() {
-                    if let Ok(mut text_color) = text_query.get_mut(child) {
-                        text_color.0.set_alpha(alpha);
-                    }
-                    if let Ok(mut image_node) = image_query.get_mut(child) {
-                        image_node.color.set_alpha(alpha);
-                    }
-                }
-            }
-        }
-    }
-}
-
-/// Handle toast clicks to dismiss
-pub fn handle_toast_clicks(
-    mut commands: Commands,
-    toast_query: Query<Entity, With<ToastNotification>>,
-    interaction_query: Query<
-        &Interaction,
-        (Changed<Interaction>, With<Button>, With<ToastNotification>),
-    >,
-) {
-    for interaction in &interaction_query {
-        if *interaction == Interaction::Pressed {
-            for entity in &toast_query {
+    for (site, mut n, last) in groups {
+        for (entity, previous, notice) in &existing {
+            if notice.site == site {
+                n += previous.0;
                 commands.entity(entity).try_despawn();
             }
         }
+        let bay = number(&last.charger_id);
+        let fault = last.fault_type.display_name();
+        let (title, detail) = if n == 1 {
+            let hero = profile
+                .as_deref()
+                .map_or("your hero", fault_text::hero_name);
+            let detail = stations.get(last.charger_entity).map_or_else(
+                |_| fault_text::next_step(last.fault_type, false, hero),
+                |(_, c)| fault_text::fault_detail(c, last.fault_type, hero),
+            );
+            (
+                fault_text::fault_title(&format!("Charger {bay}"), last.fault_type),
+                detail,
+            )
+        } else {
+            (
+                format!("{n} charger faults"),
+                format!("Latest at charger {bay}  ·  {fault}"),
+            )
+        };
+        let mut notice = ToastNotification::new(NoticeKind::Fault, title, detail)
+            .with(NoticeAction::Inspect(last.charger_entity));
+        notice.site = site;
+        let id = notice.post(&mut commands, container.0);
+        commands.entity(id).insert(FaultToast(n));
     }
 }
 
-/// Handle SELL NOW button presses from grid event toasts.
-/// Switches the active site to MaxExport + GridExport for maximum revenue.
-/// Updates the button text/color to confirm the action was taken.
-pub fn handle_sell_now_button(
-    mut multi_site: ResMut<crate::resources::MultiSiteManager>,
-    mut interaction_query: Query<
-        (&Interaction, &Children, &mut BackgroundColor),
-        (Changed<Interaction>, With<SellNowButton>),
-    >,
-    mut text_query: Query<(&mut Text, &mut TextColor)>,
+pub fn spawn_repair_failed_toasts(
+    mut commands: Commands,
+    mut events: MessageReader<RepairFailedEvent>,
+    stations: Query<&BelongsToSite>,
+    container: Single<Entity, With<ToastContainer>>,
 ) {
-    for (interaction, children, mut bg) in &mut interaction_query {
-        if *interaction == Interaction::Pressed {
-            let Some(viewed_id) = multi_site.viewed_site_id else {
-                continue;
-            };
-            let Some(site_state) = multi_site.owned_sites.get_mut(&viewed_id) else {
-                continue;
-            };
-            site_state.service_strategy.solar_export_policy =
-                crate::resources::SolarExportPolicy::MaxExport;
-            site_state.bess_state.mode = crate::resources::site_energy::BessMode::GridExport;
+    for event in events.read() {
+        // A second visit waits for the player. Nothing is charged until then.
+        let mut msg = ToastNotification::new(
+            NoticeKind::Fault,
+            format!(
+                "Charger {} · Technician could not finish",
+                number(&event.charger_id)
+            ),
+            fault_text::retry_prompt(event.repair_cost),
+        )
+        .with(NoticeAction::Retry(event.charger_entity, event.repair_cost));
+        msg.site = stations.get(event.charger_entity).ok().map(|s| s.site_id);
+        msg.post(&mut commands, *container);
+    }
+}
 
-            *bg = BackgroundColor(Color::srgb(0.2, 0.75, 0.3));
-            for child in children.iter() {
-                if let Ok((mut text, mut text_color)) = text_query.get_mut(child) {
-                    **text = "[OK] SELLING".to_string();
-                    *text_color = TextColor(Color::srgb(1.0, 1.0, 1.0));
-                }
-            }
+/// Marks the button that approves a second technician visit.
+#[derive(Component)]
+pub struct RetryButton(pub Entity);
+
+/// The player approves another visit from the notice. It is the same
+/// approval as the charger's Dispatch control.
+pub fn approve_retry_clicks(
+    buttons: Query<(&Interaction, &RetryButton), Changed<Interaction>>,
+    registry: Option<Res<crate::resources::RepairRequestRegistry>>,
+    mut jobs: MessageWriter<crate::events::TechnicianDispatchEvent>,
+    mut tips: ResMut<crate::systems::gameplay_tips::GameplayTipsState>,
+) {
+    let Some(registry) = registry else {
+        return;
+    };
+    for (interaction, button) in &buttons {
+        if *interaction == Interaction::Pressed
+            && let Some(job) = registry
+                .active_request_id_for_charger(button.0)
+                .and_then(|id| registry.approve_retry(id))
+        {
+            tips.manual_dispatches += 1;
+            jobs.write(job);
         }
     }
 }
 
-// ============ Tip Toasts ============
+/// The whole site lost or regained its internet. One charger losing its
+/// link is shown only on that charger.
+pub fn spawn_site_link_toasts(
+    mut commands: Commands,
+    sites: Res<crate::resources::MultiSiteManager>,
+    container: Single<(Entity, &mut SiteLinks), With<ToastContainer>>,
+) {
+    let (root, mut links) = container.into_inner();
+    links.0.retain(|id, _| sites.owned_sites.contains_key(id));
+    for (&id, site) in &sites.owned_sites {
+        let down = site.rf_environment.internet_down;
+        let (was, card) = links.0.entry(id).or_insert((down, None));
+        if *was == down {
+            continue;
+        }
+        *was = down;
+        // An outage can end in seconds at high speed. Keep both events in
+        // history, but never show an obsolete status above the current one.
+        if let Some(old) = card.take() {
+            commands.entity(old).try_despawn();
+        }
+        let backup = site.rf_environment.booster_count() > 0;
+        let (title, detail) = if down {
+            (
+                "Site offline",
+                "No new starts. Active charges finish. Internet reconnects automatically.",
+            )
+        } else if !backup && site.grid.has_booster_space() {
+            (
+                "Site back online",
+                "New cars can start. Add an RF booster for backup internet.",
+            )
+        } else if !backup {
+            (
+                "Site back online",
+                "New cars can start. Free one ground tile for a backup RF booster.",
+            )
+        } else {
+            ("Site back online", "New cars can start again.")
+        };
+        let mut msg = ToastNotification::new(NoticeKind::Network, title, detail).at(id);
+        if !backup {
+            msg = msg.with(NoticeAction::Review(SecondaryNav::BuildSecurity));
+        }
+        *card = Some(msg.post(&mut commands, root));
+    }
+}
 
-const TIP_BG_COLOR: Color = Color::srgba(0.15, 0.45, 0.65, 0.95);
+/// Tell the player when a remote restart did not clear the fault.
+pub fn spawn_restart_toasts(
+    mut commands: Commands,
+    mut events: MessageReader<crate::events::RestartFinishedEvent>,
+    stations: Query<&BelongsToSite>,
+    profile: Option<Res<crate::resources::PlayerProfile>>,
+    container: Single<Entity, With<ToastContainer>>,
+) {
+    let hero = profile
+        .as_deref()
+        .map_or("your hero", fault_text::hero_name);
+    for event in events.read() {
+        let kwt_engine::faults::RestartOutcome::Failed(fault) = event.outcome else {
+            continue;
+        };
+        let mut msg = ToastNotification::new(
+            NoticeKind::Fault,
+            fault_text::fault_title(&format!("Charger {}", number(&event.charger_id)), fault),
+            fault_text::restart_failed(hero),
+        )
+        .with(NoticeAction::Inspect(event.charger_entity));
+        msg.site = stations.get(event.charger_entity).ok().map(|s| s.site_id);
+        msg.post(&mut commands, *container);
+    }
+}
 
-/// Spawn a gameplay tip toast with a "Don't show tips" dismiss button.
-/// Despawns any existing tip toast first (max one at a time).
+pub(crate) fn contract_ended_notice(company: &str, breaches: u32, fine: f32) -> ToastNotification {
+    ToastNotification::new(
+        NoticeKind::Contract,
+        format!("{company} ended the contract"),
+        format!(
+            "{breaches} breaches  ·  {} fine",
+            super::whole_dollars(fine)
+        ),
+    )
+}
+
+pub fn spawn_fleet_terminated_toasts(
+    mut commands: Commands,
+    mut events: MessageReader<FleetContractTerminatedEvent>,
+    container: Single<Entity, With<ToastContainer>>,
+) {
+    for event in events.read() {
+        contract_ended_notice(
+            &event.company_name,
+            event.breaches_total,
+            event.termination_fine,
+        )
+        .post(&mut commands, *container);
+    }
+}
+
+pub fn spawn_achievement_toasts(
+    mut commands: Commands,
+    mut events: MessageReader<AchievementUnlockedEvent>,
+    container: Single<Entity, With<ToastContainer>>,
+) {
+    for event in events.read() {
+        let kind = event.kind;
+        ToastNotification::new(NoticeKind::Badge(kind), kind.name(), kind.earned())
+            .post(&mut commands, *container);
+    }
+}
+
+pub fn dismiss_grid_event_toasts(
+    commands: &mut Commands,
+    existing: &Query<Entity, With<GridEventToast>>,
+) {
+    for entity in existing.iter() {
+        commands.entity(entity).try_despawn();
+    }
+}
+
+pub fn spawn_grid_event_toast(
+    commands: &mut Commands,
+    container: Entity,
+    existing: &Query<Entity, With<GridEventToast>>,
+    event: GridEventType,
+    weather: WeatherType,
+    site: SiteId,
+    has_power_management: bool,
+) {
+    dismiss_grid_event_toasts(commands, existing);
+    let entity = grid_notice(event, weather, site, has_power_management).post(commands, container);
+    commands.entity(entity).insert(GridEventToast);
+}
+
+pub(crate) fn grid_notice(
+    event: GridEventType,
+    weather: WeatherType,
+    site: SiteId,
+    has_power_management: bool,
+) -> ToastNotification {
+    let mut msg = ToastNotification::new(
+        NoticeKind::Grid,
+        event.name(),
+        format!(
+            "{}\nExport {:.1}×  ·  Import {:.1}×",
+            event.headline(weather),
+            event.export_multiplier(),
+            event.import_multiplier()
+        ),
+    )
+    .at(site);
+    if has_power_management {
+        msg = msg.with(NoticeAction::Sell(event));
+    }
+    msg
+}
+
 pub fn spawn_tip_toast(
     commands: &mut Commands,
     container: Entity,
     message: &str,
-    game_time: f32,
-    real_time: f32,
-    icon: Handle<Image>,
-    existing_tips: &Query<Entity, With<TipToast>>,
-) {
-    for entity in existing_tips.iter() {
+    site: SiteId,
+    existing: &Query<Entity, With<TipToast>>,
+) -> Entity {
+    for entity in existing.iter() {
         commands.entity(entity).try_despawn();
     }
-
-    let entity = commands
-        .spawn((
-            TipToast,
-            Node {
-                width: Val::Px(320.0),
-                padding: UiRect::all(Val::Px(15.0)),
-                flex_direction: FlexDirection::Column,
-                row_gap: Val::Px(8.0),
-                ..default()
-            },
-            BackgroundColor(TIP_BG_COLOR),
-            BorderRadius::all(Val::Px(8.0)),
-            ToastNotification {
-                created_at: game_time,
-                duration: TIP_TOAST_DURATION_REAL * 100.0,
-            },
-            RealTimeToast {
-                created_at_real: real_time,
-                duration_real: TIP_TOAST_DURATION_REAL,
-            },
-        ))
-        .with_children(|parent| {
-            parent
-                .spawn(Node {
-                    flex_direction: FlexDirection::Row,
-                    column_gap: Val::Px(10.0),
-                    align_items: AlignItems::FlexStart,
-                    ..default()
-                })
-                .with_children(|row| {
-                    row.spawn((
-                        ImageNode::new(icon),
-                        Node {
-                            width: Val::Px(24.0),
-                            height: Val::Px(24.0),
-                            ..default()
-                        },
-                    ));
-
-                    row.spawn((
-                        Text::new(message),
-                        TextFont {
-                            font_size: 13.0,
-                            ..default()
-                        },
-                        TextColor(Color::srgb(1.0, 1.0, 1.0)),
-                        ToastText,
-                    ));
-                });
-
-            parent
-                .spawn((
-                    Button,
-                    DismissAllTipsButton,
-                    Node {
-                        padding: UiRect::axes(Val::Px(10.0), Val::Px(4.0)),
-                        justify_content: JustifyContent::Center,
-                        align_items: AlignItems::Center,
-                        align_self: AlignSelf::FlexEnd,
-                        ..default()
-                    },
-                    BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.15)),
-                    BorderRadius::all(Val::Px(4.0)),
-                ))
-                .with_child((
-                    Text::new("Don't show tips"),
-                    TextFont {
-                        font_size: 11.0,
-                        ..default()
-                    },
-                    TextColor(Color::srgba(1.0, 1.0, 1.0, 0.7)),
-                ));
-        })
-        .id();
-
-    commands.entity(container).add_child(entity);
+    let entity = ToastNotification::new(NoticeKind::Tip, "", message)
+        .at(site)
+        .with(NoticeAction::MuteTips)
+        .post(commands, container);
+    commands.entity(entity).insert(TipToast);
+    entity
 }
 
-/// Handle "Don't show tips" button: sets `dismissed_all` and despawns the tip toast.
-pub fn handle_dismiss_all_tips_button(
-    mut commands: Commands,
-    interaction_query: Query<&Interaction, (Changed<Interaction>, With<DismissAllTipsButton>)>,
-    tip_toasts: Query<Entity, With<TipToast>>,
-    mut tips_state: ResMut<crate::systems::gameplay_tips::GameplayTipsState>,
-) {
-    for interaction in &interaction_query {
-        if *interaction == Interaction::Pressed {
-            tips_state.dismissed_all = true;
-            for entity in &tip_toasts {
-                commands.entity(entity).try_despawn();
-            }
-        }
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::events::TechnicianDispatchEvent;
+    use crate::resources::{
+        MultiSiteManager, RepairRequestRegistry, RepairRequestSource, RepairRequestStatus,
+        SiteArchetype, SiteState,
+    };
+    use crate::systems::gameplay_tips::GameplayTipsState;
+
+    #[test]
+    fn a_second_visit_is_sent_only_when_the_player_approves() {
+        let mut app = App::new();
+        app.init_resource::<RepairRequestRegistry>()
+            .init_resource::<GameplayTipsState>()
+            .add_message::<TechnicianDispatchEvent>()
+            .add_systems(Update, approve_retry_clicks);
+        let charger = app.world_mut().spawn_empty().id();
+        let id = app
+            .world_mut()
+            .resource_mut::<RepairRequestRegistry>()
+            .create_or_update_for_fault(
+                charger,
+                "chg_1".into(),
+                SiteId(1),
+                FaultType::GroundFault,
+                0.,
+                RepairRequestSource::ManualDispatch,
+            );
+        let press = |app: &mut App| {
+            app.world_mut()
+                .spawn((Interaction::Pressed, RetryButton(charger)));
+            app.update();
+            app.world_mut()
+                .resource_mut::<Messages<TechnicianDispatchEvent>>()
+                .drain()
+                .map(|job| job.request_id)
+                .collect::<Vec<_>>()
+        };
+        // Nothing to approve until a visit has failed.
+        assert!(press(&mut app).is_empty());
+        app.world_mut()
+            .resource_mut::<RepairRequestRegistry>()
+            .set_status(id, RepairRequestStatus::NeedsRetry);
+        assert_eq!(press(&mut app), [id]);
+        assert_eq!(
+            app.world()
+                .resource::<GameplayTipsState>()
+                .manual_dispatches,
+            1
+        );
+    }
+
+    #[test]
+    fn only_the_whole_site_losing_its_internet_is_a_card() {
+        let mut app = App::new();
+        app.init_resource::<MultiSiteManager>()
+            .add_systems(Update, spawn_site_link_toasts);
+        app.world_mut().spawn(ToastContainer);
+        let id = SiteId(1);
+        let site = SiteState::new(
+            id,
+            SiteArchetype::GasStation,
+            "Test".into(),
+            500.,
+            1.,
+            1,
+            (10, 10),
+        );
+        app.world_mut()
+            .resource_mut::<MultiSiteManager>()
+            .owned_sites
+            .insert(id, site);
+        let cards = |app: &mut App| {
+            app.update();
+            let mut notices = app.world_mut().query::<&ToastNotification>();
+            notices
+                .iter(app.world())
+                .map(|n| n.headline().to_owned())
+                .collect::<Vec<_>>()
+        };
+        let down = |app: &mut App, value: bool| {
+            let mut sites = app.world_mut().resource_mut::<MultiSiteManager>();
+            sites
+                .owned_sites
+                .get_mut(&id)
+                .unwrap()
+                .rf_environment
+                .internet_down = value;
+        };
+        // Loading or joining is not a change.
+        down(&mut app, true);
+        assert!(cards(&mut app).is_empty());
+        down(&mut app, false);
+        assert_eq!(cards(&mut app), ["Site back online"]);
+        down(&mut app, true);
+        assert_eq!(cards(&mut app), ["Site offline"]);
+        assert_eq!(cards(&mut app), ["Site offline"]);
+        let notice = app
+            .world_mut()
+            .query::<&ToastNotification>()
+            .single(app.world())
+            .unwrap();
+        assert!(notice.detail.contains("automatically"));
+        assert_eq!(
+            notice.action(),
+            Some(NoticeAction::Review(SecondaryNav::BuildSecurity))
+        );
+        down(&mut app, false);
+        assert_eq!(cards(&mut app), ["Site back online"]);
+        let notice = app
+            .world_mut()
+            .query::<&ToastNotification>()
+            .single(app.world())
+            .unwrap();
+        assert!(notice.detail.contains("RF booster"));
+        assert_eq!(
+            notice.action(),
+            Some(NoticeAction::Review(SecondaryNav::BuildSecurity))
+        );
     }
 }

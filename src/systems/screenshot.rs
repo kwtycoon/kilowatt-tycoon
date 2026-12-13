@@ -4,17 +4,18 @@
 //! 1. Bypasses the main menu
 //! 2. Loads each site archetype in sequence
 //! 3. Takes a screenshot of each
-//! 4. Saves to `spec/levels/` with descriptive names
+//! 4. Saves to `target/levels/` or `$KW_VERIFY_DIR/levels/`
 //! 5. Exits when complete
 
 use bevy::app::AppExit;
 use bevy::ecs::message::MessageWriter;
 use bevy::prelude::*;
-use bevy::render::view::screenshot::{Screenshot, save_to_disk};
+use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
+use std::path::{Path, PathBuf};
 
 use crate::events::SiteSoldEvent;
 use crate::resources::{
-    CharacterKind, MultiSiteManager, PlayerProfile, SiteArchetype, SiteTemplateCache,
+    CharacterKind, GameClock, MultiSiteManager, PlayerProfile, SiteArchetype, SiteTemplateCache,
 };
 use crate::states::AppState;
 
@@ -55,6 +56,10 @@ pub enum ScreenshotState {
     WaitingForRender,
     /// Taking the screenshot
     TakingScreenshot,
+    /// Waiting for the renderer to return the requested frame
+    WaitingForCapture,
+    /// The lot could not be loaded or its image could not be written
+    Failed,
     /// Screenshot saved, advancing to next
     Advancing,
     /// All screenshots done
@@ -69,8 +74,26 @@ fn get_screenshot_filename(index: usize, archetype: SiteArchetype) -> String {
         SiteArchetype::GasStation => "quick_charge_express",
         SiteArchetype::FleetDepot => "central_fleet_plaza",
         SiteArchetype::ScooterHub => "scooter_alley",
+        SiteArchetype::Marina => "breakwater_marina",
+        SiteArchetype::Frostpeak => "frostpeak_resort",
+        SiteArchetype::Curbside => "canal_street",
+        SiteArchetype::Dirtworks => "dirtworks_depot",
     };
-    format!("spec/levels/level_{:02}_{}.png", level_num, name)
+    format!("level_{:02}_{}.png", level_num, name)
+}
+
+fn write_capture(
+    image: &Image,
+    directory: &Path,
+    name: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
+    std::fs::create_dir_all(directory)?;
+    image
+        .clone()
+        .try_into_dynamic()?
+        .into_rgb8()
+        .save(directory.join(name))?;
+    Ok(())
 }
 
 /// Run condition: screenshot mode is enabled
@@ -84,6 +107,7 @@ pub fn screenshot_init_system(
     mut multi_site: ResMut<MultiSiteManager>,
     template_cache: Res<SiteTemplateCache>,
     mut build_state: ResMut<crate::resources::BuildState>,
+    mut clock: ResMut<GameClock>,
     tiled_assets: Res<bevy::asset::Assets<bevy_ecs_tiled::prelude::TiledMapAsset>>,
     game_data: Res<crate::resources::GameDataAssets>,
 ) {
@@ -97,7 +121,7 @@ pub fn screenshot_init_system(
     let archetypes = SiteArchetype::all_variants();
     if archetypes.is_empty() {
         error!("No archetypes available!");
-        mode.state = ScreenshotState::Done;
+        mode.state = ScreenshotState::Failed;
         return;
     }
 
@@ -111,7 +135,7 @@ pub fn screenshot_init_system(
         .cloned();
 
     if let Some(listing) = listing {
-        match multi_site.rent_site(&listing, &template_cache, &tiled_assets, &game_data) {
+        match multi_site.rent_site(&listing, &template_cache, &*tiled_assets, &*game_data) {
             Ok(site_id) => {
                 info!(
                     "Screenshot mode: Rented {} (site {})",
@@ -122,12 +146,14 @@ pub fn screenshot_init_system(
                 mode.state = ScreenshotState::WaitingForRender;
                 mode.wait_frames = 60; // Wait 60 frames for scene to fully render
 
-                // Open the station so the scene renders properly
+                // Render an open station, but keep the shift still. On slower
+                // machines the day can end before the last site is captured.
                 build_state.is_open = true;
+                clock.pause();
             }
             Err(e) => {
                 error!("Screenshot mode: Failed to rent site: {}", e);
-                mode.state = ScreenshotState::Done;
+                mode.state = ScreenshotState::Failed;
             }
         }
     } else {
@@ -135,7 +161,7 @@ pub fn screenshot_init_system(
             "Screenshot mode: No listing found for {:?}",
             first_archetype
         );
-        mode.state = ScreenshotState::Done;
+        mode.state = ScreenshotState::Failed;
     }
 }
 
@@ -150,15 +176,16 @@ pub fn screenshot_automation_system(
     tiled_assets: Res<bevy::asset::Assets<bevy_ecs_tiled::prelude::TiledMapAsset>>,
     game_data: Res<crate::resources::GameDataAssets>,
 ) {
-    if !mode.enabled || !mode.initialized {
+    if !mode.enabled {
         return;
     }
 
     let archetypes = SiteArchetype::all_variants();
 
     match mode.state {
-        ScreenshotState::Idle => {
-            // Should not happen after initialization
+        ScreenshotState::Idle | ScreenshotState::WaitingForCapture => {}
+        ScreenshotState::Failed => {
+            app_exit.write(AppExit::error());
         }
         ScreenshotState::WaitingForRender => {
             // Count down frames
@@ -172,28 +199,36 @@ pub fn screenshot_automation_system(
         ScreenshotState::TakingScreenshot => {
             let current_archetype = archetypes[mode.current_index];
             let filename = get_screenshot_filename(mode.current_index, current_archetype);
+            let directory = std::env::var_os("KW_VERIFY_DIR")
+                .filter(|path| !path.is_empty())
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from("target"))
+                .join("levels");
 
             info!(
                 "Screenshot mode: Capturing {} -> {}",
                 current_archetype.display_name(),
-                filename
+                directory.join(&filename).display()
             );
 
             // Spawn screenshot capture
-            commands
-                .spawn(Screenshot::primary_window())
-                .observe(save_to_disk(filename));
-
-            mode.state = ScreenshotState::Advancing;
-            mode.wait_frames = 10; // Wait a bit for screenshot to complete
+            commands.spawn(Screenshot::primary_window()).observe(
+                move |capture: On<ScreenshotCaptured>, mut mode: ResMut<ScreenshotMode>| {
+                    match write_capture(&capture.image, &directory, &filename) {
+                        Ok(()) => mode.state = ScreenshotState::Advancing,
+                        Err(error) => {
+                            error!(
+                                "Failed to write {}: {error}",
+                                directory.join(&filename).display()
+                            );
+                            mode.state = ScreenshotState::Failed;
+                        }
+                    }
+                },
+            );
+            mode.state = ScreenshotState::WaitingForCapture;
         }
         ScreenshotState::Advancing => {
-            // Wait for screenshot to be saved
-            if mode.wait_frames > 0 {
-                mode.wait_frames -= 1;
-                return;
-            }
-
             // Move to next archetype
             mode.current_index += 1;
 
@@ -220,7 +255,7 @@ pub fn screenshot_automation_system(
                 .cloned();
 
             if let Some(listing) = listing {
-                match multi_site.rent_site(&listing, &template_cache, &tiled_assets, &game_data) {
+                match multi_site.rent_site(&listing, &template_cache, &*tiled_assets, &*game_data) {
                     Ok(new_site_id) => {
                         info!(
                             "Screenshot mode: Rented {} (site {})",
@@ -245,12 +280,12 @@ pub fn screenshot_automation_system(
                     }
                     Err(e) => {
                         error!("Screenshot mode: Failed to rent site: {}", e);
-                        mode.state = ScreenshotState::Done;
+                        mode.state = ScreenshotState::Failed;
                     }
                 }
             } else {
                 error!("Screenshot mode: No listing found for {:?}", next_archetype);
-                mode.state = ScreenshotState::Done;
+                mode.state = ScreenshotState::Failed;
             }
         }
         ScreenshotState::Done => {
@@ -283,5 +318,64 @@ pub fn screenshot_skip_character_setup(
         profile.character = Some(CharacterKind::Raccoon);
         profile.name = "Screenshot".to_string();
         info!("Screenshot mode: Skipping character selection");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::resources::{BuildState, GameDataAssets};
+    use bevy_ecs_tiled::prelude::TiledMapAsset;
+    use kwt_engine::headless::{Layout, Maps};
+
+    fn capture_app(cache: SiteTemplateCache) -> App {
+        let mut sites = MultiSiteManager::default();
+        sites.populate_from_cache(&cache);
+        let mut app = App::new();
+        app.insert_resource(ScreenshotMode {
+            enabled: true,
+            ..default()
+        })
+        .insert_resource(cache)
+        .insert_resource(sites)
+        .init_resource::<BuildState>()
+        .init_resource::<GameClock>()
+        .init_resource::<Assets<TiledMapAsset>>()
+        .init_resource::<GameDataAssets>()
+        .add_message::<SiteSoldEvent>()
+        .add_systems(Startup, screenshot_init_system)
+        .add_systems(Update, screenshot_automation_system);
+        app
+    }
+
+    #[test]
+    fn slow_capture_cannot_end_the_shift_or_skip_an_unfinished_frame() {
+        let template = Layout::FirstStreet.load(Maps::Bundled).unwrap().template;
+        let mut app = capture_app(SiteTemplateCache {
+            loaded: true,
+            templates: [(SiteArchetype::ParkingLot, template)].into(),
+        });
+        // Simulate more than a full shift before the GPU returns the first frame.
+        for _ in 0..400 {
+            app.update();
+            let mut clock = app.world_mut().resource_mut::<GameClock>();
+            assert!(!clock.advance_shift(0.25));
+        }
+        assert!(app.world().resource::<BuildState>().is_open);
+        let mode = app.world().resource::<ScreenshotMode>();
+        assert_eq!(mode.state, ScreenshotState::WaitingForCapture);
+        assert_eq!(mode.current_index, 0);
+        let world = app.world_mut();
+        assert_eq!(world.query::<&Screenshot>().iter(world).count(), 1);
+    }
+
+    #[test]
+    fn missing_first_site_exits_with_an_error() {
+        let mut app = capture_app(SiteTemplateCache {
+            loaded: true,
+            ..default()
+        });
+        app.update();
+        assert_eq!(app.should_exit(), Some(AppExit::error()));
     }
 }

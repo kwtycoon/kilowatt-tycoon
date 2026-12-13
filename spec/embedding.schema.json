@@ -1,0 +1,4932 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "definitions": {
+    "Action": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "build",
+              "type": "string"
+            },
+            "kit": {
+              "$ref": "#/definitions/Kit"
+            },
+            "tile": {
+              "items": [
+                {
+                  "format": "int32",
+                  "type": "integer"
+                },
+                {
+                  "format": "int32",
+                  "type": "integer"
+                }
+              ],
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "tool": {
+              "$ref": "#/definitions/BuildTool"
+            }
+          },
+          "required": [
+            "kind",
+            "tool",
+            "tile",
+            "kit"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "$ref": "#/definitions/UpgradeId"
+            },
+            "kind": {
+              "const": "upgrade",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "control": {
+              "$ref": "#/definitions/StrategyControl"
+            },
+            "decrease": {
+              "type": "boolean"
+            },
+            "kind": {
+              "const": "strategy",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "control",
+            "decrease"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Absolute, zero-based position on the setting's shared scale.",
+          "properties": {
+            "control": {
+              "$ref": "#/definitions/StrategyControl"
+            },
+            "kind": {
+              "const": "set_strategy",
+              "type": "string"
+            },
+            "step": {
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "control",
+            "step"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "power_offer",
+              "type": "string"
+            },
+            "sequence": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "sequence"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "traffic",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "hero",
+              "type": "string"
+            },
+            "order": {
+              "$ref": "#/definitions/Order"
+            }
+          },
+          "required": [
+            "kind",
+            "order"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "input": {
+              "$ref": "#/definitions/PlayerInput"
+            },
+            "kind": {
+              "const": "operate",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "input"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "incident": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "dispatch",
+              "type": "string"
+            },
+            "outlet": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "outlet",
+            "incident"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "retry",
+              "type": "string"
+            },
+            "outlet": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "visit": {
+              "$ref": "#/definitions/ReturnVisit"
+            }
+          },
+          "required": [
+            "kind",
+            "outlet",
+            "visit"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "service_rack",
+              "type": "string"
+            },
+            "offer": {
+              "$ref": "#/definitions/RackOffer"
+            },
+            "outlet": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "outlet",
+            "offer"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "fault_revision": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "reboot",
+              "type": "string"
+            },
+            "outlet": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "outlet",
+            "fault_revision"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "kind": {
+              "const": "cable_protection",
+              "type": "string"
+            },
+            "outlet": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "outlet",
+            "enabled"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "ActiveFault": {
+      "description": "A fault showing on a charger now.",
+      "properties": {
+        "charger": {
+          "$ref": "#/definitions/ChargerId"
+        },
+        "fault": {
+          "$ref": "#/definitions/FaultType"
+        },
+        "incident": {
+          "description": "The open repair request to dispatch a technician to, if any.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "reported": {
+          "description": "The operator has been alerted. Before that it may clear by itself.",
+          "type": "boolean"
+        },
+        "restarting": {
+          "description": "A restart is under way.",
+          "type": "boolean"
+        },
+        "revision": {
+          "description": "Advances with each new fault on this charger.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "charger",
+        "fault",
+        "revision",
+        "reported",
+        "incident",
+        "restarting"
+      ],
+      "type": "object"
+    },
+    "Address": {
+      "description": "Hosts can give each site its own advertised geography. The default is\nexplicitly a private simulation fixture with no real-world address.",
+      "properties": {
+        "address": {
+          "type": "string"
+        },
+        "city": {
+          "type": "string"
+        },
+        "coordinates": {
+          "$ref": "#/definitions/GeoLocation"
+        },
+        "country": {
+          "type": "string"
+        },
+        "postal_code": {
+          "type": "string"
+        },
+        "time_zone": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "address",
+        "city",
+        "postal_code",
+        "country",
+        "coordinates",
+        "time_zone"
+      ],
+      "type": "object"
+    },
+    "Architecture": {
+      "description": "Pack voltage class. Fast chargers here reach 1000 V, so either can use them.",
+      "enum": [
+        "v400",
+        "v800"
+      ],
+      "type": "string"
+    },
+    "Arrival": {
+      "additionalProperties": false,
+      "properties": {
+        "connector": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ConnectorStandard"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "A lead the car must take, adapters included. It also sets the kind\nof charger the energy is drawn for. The site need not have it."
+        },
+        "energy_kwh": {
+          "description": "Omit for a realistic request for the car and the kind of charger.",
+          "format": "float",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "inlet": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ConnectorStandard"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Omit to let KWT choose. A named model asked for by connector keeps\nthe inlet it is sold with. Otherwise the class default stays."
+        },
+        "location": {
+          "$ref": "#/definitions/SiteId"
+        },
+        "model": {
+          "description": "A model, such as \"Tesla Model Y\", from the vehicle catalog. Its\nbattery limits the energy. Omit to let KWT choose one that takes the\nconnector, or a charger at the site.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "patience": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/PatienceLevel"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Omit to draw it as for passing traffic."
+        },
+        "tick": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "vehicle": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/VehicleType"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Omit to let KWT choose a class, passenger cars first."
+        },
+        "visit": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "tick",
+        "location",
+        "visit"
+      ],
+      "type": "object"
+    },
+    "ArrivalRefusal": {
+      "description": "Why a trusted host's runtime arrival was refused. The command outcome\ncarries the snake_case name as its reason.",
+      "oneOf": [
+        {
+          "enum": [
+            "unknown_location",
+            "unknown_model"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "draining",
+          "description": "The company is draining and admits no new drivers.",
+          "type": "string"
+        },
+        {
+          "const": "past_tick",
+          "description": "The tick has already passed. Use a later tick.",
+          "type": "string"
+        },
+        {
+          "const": "invalid_visit",
+          "description": "Empty, longer than 64 bytes, with control characters, or `fleet-`.",
+          "type": "string"
+        },
+        {
+          "const": "duplicate_visit",
+          "description": "Another arrival, or a car already on site, uses this visit.",
+          "type": "string"
+        },
+        {
+          "const": "invalid_energy",
+          "description": "Outside 0.01 to 1000 kWh.",
+          "type": "string"
+        },
+        {
+          "const": "above_battery",
+          "description": "More energy than the car's battery holds.",
+          "type": "string"
+        },
+        {
+          "const": "incompatible_connector",
+          "description": "The named model, through its inlet, cannot take the connector even\nwith an adapter.",
+          "type": "string"
+        },
+        {
+          "const": "unsupported_connector",
+          "description": "No model of the requested class takes the connector.",
+          "type": "string"
+        }
+      ]
+    },
+    "AttemptId": {
+      "additionalProperties": false,
+      "description": "A fitting can be refused or abandoned without ever opening a session.",
+      "properties": {
+        "connector": {
+          "$ref": "#/definitions/ConnectorId"
+        },
+        "number": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "connector",
+        "number"
+      ],
+      "type": "object"
+    },
+    "Batch": {
+      "additionalProperties": false,
+      "description": "Deserialize the whole output of networkTakeIntents before applying\nanything. Recheck the grant before each action in case control changed.",
+      "properties": {
+        "requests": {
+          "items": {
+            "$ref": "#/definitions/Submission"
+          },
+          "maxItems": 32,
+          "type": "array"
+        },
+        "revision": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "revision",
+        "requests"
+      ],
+      "type": "object"
+    },
+    "BuildTool": {
+      "description": "Tool types available in build mode",
+      "enum": [
+        "Select",
+        "ChargerL2",
+        "ChargerDCFC50",
+        "ChargerDCFC100",
+        "ChargerDCFC150",
+        "ChargerDCFC350",
+        "ChargerMCS1000",
+        "Transformer100kVA",
+        "Transformer500kVA",
+        "Transformer1000kVA",
+        "Transformer2500kVA",
+        "SolarCanopy",
+        "PhotovoltaicCanopy",
+        "BatteryStorage",
+        "SecuritySystem",
+        "RfBooster",
+        "AmenityWifiRestrooms",
+        "AmenityLoungeSnacks",
+        "AmenityRestaurant",
+        "AmenityDriverRestLounge",
+        "Sell"
+      ],
+      "type": "string"
+    },
+    "BusinessReport": {
+      "properties": {
+        "locations": {
+          "items": {
+            "$ref": "#/definitions/LocationReport"
+          },
+          "type": "array"
+        },
+        "network_id": {
+          "$ref": "#/definitions/NetworkId"
+        },
+        "operating_profit_cents": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "repair_cost_cents": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "since_tick": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "technician": {
+          "$ref": "#/definitions/TechnicianTime"
+        },
+        "tick": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "network_id",
+        "since_tick",
+        "tick",
+        "locations",
+        "technician",
+        "repair_cost_cents",
+        "operating_profit_cents"
+      ],
+      "type": "object"
+    },
+    "CampaignLocation": {
+      "description": "A campaign property. A host assigns a separate SiteId to each\ninstance of a supported Layout, including repeated locations.",
+      "enum": [
+        "FirstStreetStation",
+        "QuickChargeExpress",
+        "CentralFleetPlaza",
+        "ScooterAlley",
+        "BreakwaterMarina",
+        "DirtworksDepot",
+        "FrostpeakResort",
+        "CanalStreet"
+      ],
+      "type": "string"
+    },
+    "ChargeTarget": {
+      "additionalProperties": false,
+      "description": "The range a driver's stop is drawn from on one kind of charger.",
+      "properties": {
+        "arrival_soc": {
+          "description": "Lowest and highest state of charge on arrival. The middle is the\nmost common.",
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "charger": {
+          "$ref": "#/definitions/ChargerType"
+        },
+        "max_kwh": {
+          "description": "Energy for the lowest arrival charge.",
+          "format": "float",
+          "type": "number"
+        },
+        "min_kwh": {
+          "description": "Energy for the highest arrival charge.",
+          "format": "float",
+          "type": "number"
+        },
+        "target_soc": {
+          "description": "Where the driver stops charging.",
+          "format": "float",
+          "type": "number"
+        },
+        "typical_kwh": {
+          "description": "Energy for the most common arrival charge.",
+          "format": "float",
+          "type": "number"
+        }
+      },
+      "required": [
+        "charger",
+        "arrival_soc",
+        "target_soc",
+        "min_kwh",
+        "typical_kwh",
+        "max_kwh"
+      ],
+      "type": "object"
+    },
+    "ChargerId": {
+      "additionalProperties": false,
+      "description": "Serials increase on installation, even for the same model at the same pad.",
+      "properties": {
+        "location": {
+          "$ref": "#/definitions/SiteId"
+        },
+        "serial": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "location",
+        "serial"
+      ],
+      "type": "object"
+    },
+    "ChargerReport": {
+      "properties": {
+        "availability": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "charger": {
+          "$ref": "#/definitions/ChargerId"
+        },
+        "charging_revenue_cents": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "downtime_ticks": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "energy_wh": {
+          "format": "double",
+          "type": "number"
+        },
+        "failed_attempts": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "fault_ticks": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "installed_tick": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "removed_tick": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "repair_cost_cents": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "successful_attempts": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "charger",
+        "installed_tick",
+        "removed_tick",
+        "successful_attempts",
+        "failed_attempts",
+        "energy_wh",
+        "charging_revenue_cents",
+        "repair_cost_cents",
+        "downtime_ticks",
+        "fault_ticks",
+        "availability"
+      ],
+      "type": "object"
+    },
+    "ChargerStatus": {
+      "enum": [
+        "available",
+        "reserved",
+        "connected",
+        "charging",
+        "suspended",
+        "unavailable",
+        "faulted"
+      ],
+      "type": "string"
+    },
+    "ChargerType": {
+      "description": "Charger type enum",
+      "enum": [
+        "dc_fast",
+        "ac_level2"
+      ],
+      "type": "string"
+    },
+    "CommandOutcome": {
+      "properties": {
+        "arrival": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/DispatchedArrival"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "For an applied `arrive` command, the driver KWT will send."
+        },
+        "event_cursor": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "$ref": "#/definitions/CommandStatus"
+        },
+        "tick": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "tick",
+        "event_cursor",
+        "status",
+        "reason"
+      ],
+      "type": "object"
+    },
+    "CommandStatus": {
+      "oneOf": [
+        {
+          "enum": [
+            "rejected"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "applied",
+          "description": "The requested setting or state change is committed.",
+          "type": "string"
+        },
+        {
+          "const": "pending",
+          "description": "Accepted. Observe the physical outcome in the transition log.",
+          "type": "string"
+        }
+      ]
+    },
+    "ConnectorId": {
+      "additionalProperties": false,
+      "properties": {
+        "evse": {
+          "$ref": "#/definitions/EvseId"
+        },
+        "number": {
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "evse",
+        "number"
+      ],
+      "type": "object"
+    },
+    "ConnectorStandard": {
+      "enum": [
+        "J1772",
+        "Ccs1",
+        "Nacs",
+        "Mcs"
+      ],
+      "type": "string"
+    },
+    "ControlRequest": {
+      "enum": [
+        "request",
+        "handoff",
+        "release"
+      ],
+      "type": "string"
+    },
+    "CostPlusPricing": {
+      "description": "Cost-plus pricing: automatic markup over the utility buy rate with floor/ceiling.",
+      "properties": {
+        "ceiling": {
+          "format": "float",
+          "type": "number"
+        },
+        "floor": {
+          "format": "float",
+          "type": "number"
+        },
+        "markup_pct": {
+          "description": "Markup percentage over utility buy rate (e.g. 200.0 = 200%)",
+          "format": "float",
+          "type": "number"
+        }
+      },
+      "required": [
+        "markup_pct",
+        "floor",
+        "ceiling"
+      ],
+      "type": "object"
+    },
+    "DispatchedArrival": {
+      "additionalProperties": false,
+      "description": "The driver KWT sends for a runtime arrival, with every choice made.",
+      "properties": {
+        "arrival": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Arrival"
+            }
+          ],
+          "description": "Vehicle, model, inlet, energy and patience are all present."
+        },
+        "site_compatible": {
+          "description": "A charger at the site takes the car. Otherwise it drives in, finds\nnothing to plug into and leaves unserved.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "arrival",
+        "site_compatible"
+      ],
+      "type": "object"
+    },
+    "DynamicPricingConfig": {
+      "description": "All customer-facing sell-price configuration, grouped by mode.\n\nLives on `ServiceStrategy` as `.pricing`. Separated so future buy-side\nTOU dynamics (grid import/export rates, event-driven tariffs) can live\non `SiteEnergyConfig` without polluting this struct.",
+      "properties": {
+        "cost_plus": {
+          "$ref": "#/definitions/CostPlusPricing"
+        },
+        "flat": {
+          "$ref": "#/definitions/FlatPricing"
+        },
+        "hacker_price_override": {
+          "description": "When set, a hacker has overridden the customer-facing price.",
+          "format": "float",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "hacker_price_override_remaining_secs": {
+          "description": "Remaining game-seconds for the price override (0 = inactive).",
+          "format": "float",
+          "type": "number"
+        },
+        "mode": {
+          "$ref": "#/definitions/PricingMode"
+        },
+        "surge": {
+          "$ref": "#/definitions/SurgePricing"
+        },
+        "tou": {
+          "$ref": "#/definitions/TouPricing"
+        }
+      },
+      "required": [
+        "mode",
+        "flat",
+        "tou",
+        "cost_plus",
+        "surge",
+        "hacker_price_override_remaining_secs"
+      ],
+      "type": "object"
+    },
+    "EvseId": {
+      "additionalProperties": false,
+      "description": "The current equipment has one independently metered EVSE per cabinet.\nMultiple fitted heads share it. Numbers are one-based within the parent.",
+      "properties": {
+        "charger": {
+          "$ref": "#/definitions/ChargerId"
+        },
+        "number": {
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "charger",
+        "number"
+      ],
+      "type": "object"
+    },
+    "FaultCover": {
+      "description": "Which warranty clause pays for the parts.",
+      "oneOf": [
+        {
+          "const": "none",
+          "description": "No parts to cover.",
+          "type": "string"
+        },
+        {
+          "const": "damage",
+          "description": "Standard and higher tiers cover damaged parts.",
+          "type": "string"
+        },
+        {
+          "const": "theft",
+          "description": "Comprehensive and Premium also cover a stolen lead.",
+          "type": "string"
+        }
+      ]
+    },
+    "FaultEntry": {
+      "description": "One fault kind for a host: what it stops, how it clears and how OCPP\nreports it. The OCPI EVSE is OUTOFORDER while `stops_charging` holds.",
+      "properties": {
+        "accepts_tokens": {
+          "description": "New cars may still start with an authorized app or RFID token.",
+          "type": "boolean"
+        },
+        "base_parts_cost": {
+          "description": "Parts before warranty. A lead's price depends on the charger.",
+          "format": "float",
+          "type": "number"
+        },
+        "kind": {
+          "$ref": "#/definitions/FaultType"
+        },
+        "name": {
+          "description": "Player wording, also the OCPP info text.",
+          "type": "string"
+        },
+        "needs_technician": {
+          "type": "boolean"
+        },
+        "ocpp16": {
+          "$ref": "#/definitions/FaultOcpp16"
+        },
+        "ocpp201": {
+          "$ref": "#/definitions/FaultOcpp201"
+        },
+        "part": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/FaultPart"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "recovery": {
+          "$ref": "#/definitions/FaultRecovery"
+        },
+        "repair_seconds": {
+          "description": "On-site work in game seconds. 0 for a restart.",
+          "format": "float",
+          "type": "number"
+        },
+        "stops_charging": {
+          "description": "False: a car already charging can finish.",
+          "type": "boolean"
+        },
+        "warranty": {
+          "$ref": "#/definitions/FaultCover"
+        }
+      },
+      "required": [
+        "kind",
+        "name",
+        "stops_charging",
+        "accepts_tokens",
+        "needs_technician",
+        "recovery",
+        "repair_seconds",
+        "base_parts_cost",
+        "part",
+        "warranty",
+        "ocpp16",
+        "ocpp201"
+      ],
+      "type": "object"
+    },
+    "FaultOcpp16": {
+      "description": "OCPP 1.6 StatusNotification fields.",
+      "properties": {
+        "error_code": {
+          "type": "string"
+        },
+        "vendor_error_code": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "vendor_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "error_code",
+        "vendor_id",
+        "vendor_error_code"
+      ],
+      "type": "object"
+    },
+    "FaultOcpp201": {
+      "description": "OCPP 2.0.1 NotifyEvent fields.",
+      "properties": {
+        "component": {
+          "type": "string"
+        },
+        "evse": {
+          "description": "False: the component belongs to the whole station.",
+          "type": "boolean"
+        },
+        "tech_code": {
+          "type": "string"
+        },
+        "variable": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "component",
+        "evse",
+        "variable",
+        "tech_code"
+      ],
+      "type": "object"
+    },
+    "FaultPart": {
+      "description": "What a repair replaces.",
+      "oneOf": [
+        {
+          "const": "kit",
+          "description": "A ground-fault kit, priced at the row's base parts cost.",
+          "type": "string"
+        },
+        {
+          "const": "lead",
+          "description": "A damaged lead, priced by its connector standard.",
+          "type": "string"
+        },
+        {
+          "const": "stolen_lead",
+          "description": "A stolen lead, priced by the charger and booked as theft.",
+          "type": "string"
+        }
+      ]
+    },
+    "FaultRecovery": {
+      "description": "How a host clears a fault.",
+      "oneOf": [
+        {
+          "const": "restart",
+          "description": "Any restart: the player's restart or a soft OCPP Reset.",
+          "type": "string"
+        },
+        {
+          "const": "hard_restart",
+          "description": "Only a hard restart: an immediate OCPP Reset.",
+          "type": "string"
+        },
+        {
+          "const": "release",
+          "description": "A technician frees the plug on site. No parts.",
+          "type": "string"
+        },
+        {
+          "const": "repair",
+          "description": "A technician fits parts on site. It may need a return visit.",
+          "type": "string"
+        }
+      ]
+    },
+    "FaultRefusal": {
+      "description": "Why a trusted host's runtime fault was refused. The command outcome\ncarries the snake_case name as its reason.",
+      "oneOf": [
+        {
+          "const": "draining",
+          "description": "The company is draining.",
+          "type": "string"
+        },
+        {
+          "const": "past_tick",
+          "description": "The tick has already passed. Use a later tick.",
+          "type": "string"
+        },
+        {
+          "const": "unknown_charger",
+          "description": "No charger with this id is installed now.",
+          "type": "string"
+        },
+        {
+          "const": "duplicate",
+          "description": "Another fault is already queued for this charger at this tick.",
+          "type": "string"
+        }
+      ]
+    },
+    "FaultSkip": {
+      "description": "Why a queued fault did not happen when it fell due.",
+      "oneOf": [
+        {
+          "const": "already_faulted",
+          "description": "The charger already had a fault.",
+          "type": "string"
+        },
+        {
+          "const": "charger_removed",
+          "description": "The charger was removed. A replacement at the same pad is never hit.",
+          "type": "string"
+        },
+        {
+          "const": "not_charging",
+          "description": "A stuck connector needs a charge in progress to jam.",
+          "type": "string"
+        }
+      ]
+    },
+    "FaultType": {
+      "description": "Fault types that can occur on chargers",
+      "oneOf": [
+        {
+          "enum": [
+            "communication_error",
+            "cable_damage",
+            "payment_error",
+            "ground_fault",
+            "firmware_fault",
+            "cable_theft"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "stuck_connector",
+          "description": "The meter has closed but the latch is still holding a customer's\nvehicle. On-site assistance can free it without replacing the lead.",
+          "type": "string"
+        }
+      ]
+    },
+    "FlatPricing": {
+      "description": "Flat pricing: a single fixed $/kWh.",
+      "properties": {
+        "price_kwh": {
+          "format": "float",
+          "type": "number"
+        }
+      },
+      "required": [
+        "price_kwh"
+      ],
+      "type": "object"
+    },
+    "GameCommand": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "$ref": "#/definitions/Action"
+        },
+        "charger_id": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ChargerId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "installation": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "network_id": {
+          "$ref": "#/definitions/NetworkId"
+        },
+        "site": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "network_id",
+        "site",
+        "installation",
+        "action"
+      ],
+      "type": "object"
+    },
+    "GeoLocation": {
+      "properties": {
+        "latitude": {
+          "type": "string"
+        },
+        "longitude": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "latitude",
+        "longitude"
+      ],
+      "type": "object"
+    },
+    "Grant": {
+      "description": "The host sends an individual view of network-wide control to each tab.\nA new revision invalidates pending input, including an old handoff.",
+      "properties": {
+        "owner": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "requested_by": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "revision": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "waiting": {
+          "default": false,
+          "type": "boolean"
+        },
+        "yours": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "revision",
+        "owner",
+        "yours",
+        "requested_by",
+        "waiting"
+      ],
+      "type": "object"
+    },
+    "InletSpec": {
+      "additionalProperties": false,
+      "properties": {
+        "connectors": {
+          "description": "Leads that charge the vehicle through this inlet, adapters included.",
+          "items": {
+            "$ref": "#/definitions/ConnectorStandard"
+          },
+          "type": "array"
+        },
+        "inlet": {
+          "$ref": "#/definitions/ConnectorStandard"
+        }
+      },
+      "required": [
+        "inlet",
+        "connectors"
+      ],
+      "type": "object"
+    },
+    "InstalledCharger": {
+      "properties": {
+        "connectors": {
+          "items": {
+            "items": [
+              {
+                "$ref": "#/definitions/ConnectorId"
+              },
+              {
+                "$ref": "#/definitions/ConnectorStandard"
+              }
+            ],
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "type": "array"
+        },
+        "evse": {
+          "$ref": "#/definitions/EvseId"
+        },
+        "id": {
+          "$ref": "#/definitions/ChargerId"
+        },
+        "pad": {
+          "items": [
+            {
+              "format": "int32",
+              "type": "integer"
+            },
+            {
+              "format": "int32",
+              "type": "integer"
+            }
+          ],
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "rating_kw": {
+          "format": "float",
+          "type": "number"
+        }
+      },
+      "required": [
+        "id",
+        "pad",
+        "rating_kw",
+        "evse",
+        "connectors"
+      ],
+      "type": "object"
+    },
+    "Intent": {
+      "description": "Control changes belong to the host. The command variant accepts only\ngame actions, keeping trusted protocol and scenario operations separate.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "command": {
+              "$ref": "#/definitions/GameCommand"
+            }
+          },
+          "required": [
+            "command"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "control": {
+              "$ref": "#/definitions/ControlRequest"
+            }
+          },
+          "required": [
+            "control"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Kit": {
+      "description": "Selection for the next purchase. Each placement copies its own kit so\nchanging the toolbar cannot recolour equipment awaiting entity creation.",
+      "properties": {
+        "finish": {
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "swivel": {
+          "type": "boolean"
+        },
+        "wiring": {
+          "$ref": "#/definitions/Wiring"
+        }
+      },
+      "required": [
+        "finish",
+        "swivel"
+      ],
+      "type": "object"
+    },
+    "Layout": {
+      "oneOf": [
+        {
+          "enum": [
+            "Express",
+            "Edison",
+            "FirstStreet"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "EightBay",
+          "description": "Fully equipped First Street for sustained network traffic.",
+          "type": "string"
+        }
+      ]
+    },
+    "LocationReport": {
+      "properties": {
+        "abandoned": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "arrivals": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "chargers": {
+          "items": {
+            "$ref": "#/definitions/ChargerReport"
+          },
+          "type": "array"
+        },
+        "location": {
+          "$ref": "#/definitions/SiteId"
+        },
+        "retried": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "served": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "location",
+        "arrivals",
+        "served",
+        "retried",
+        "abandoned",
+        "chargers"
+      ],
+      "type": "object"
+    },
+    "NetworkClock": {
+      "properties": {
+        "elapsed_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "epoch": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "hz": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "next_tick_ms": {
+          "description": "Earliest wall-clock millisecond at which the next tick is due.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "tick": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "utc": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "utc_day": {
+          "description": "First UTC reporting day is 1, regardless of time of day at startup.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "tick",
+        "hz",
+        "epoch",
+        "utc",
+        "elapsed_ms",
+        "utc_day",
+        "next_tick_ms"
+      ],
+      "type": "object"
+    },
+    "NetworkId": {
+      "description": "The host supplies a distinct namespace per persistent network. The\ndeterministic local default keeps single-network tools reproducible.",
+      "type": "string"
+    },
+    "OcpiActiveChargingProfile": {
+      "properties": {
+        "charging_profile": {
+          "$ref": "#/definitions/OcpiChargingProfile"
+        },
+        "start_date_time": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "start_date_time",
+        "charging_profile"
+      ],
+      "type": "object"
+    },
+    "OcpiAuthMethod": {
+      "enum": [
+        "AUTH_REQUEST",
+        "COMMAND",
+        "WHITELIST"
+      ],
+      "type": "string"
+    },
+    "OcpiCapability": {
+      "enum": [
+        "CHARGING_PREFERENCES_CAPABLE",
+        "CHARGING_PROFILE_CAPABLE",
+        "REMOTE_START_STOP_CAPABLE",
+        "RESERVABLE",
+        "RFID_READER",
+        "UNLOCK_CAPABLE"
+      ],
+      "type": "string"
+    },
+    "OcpiCdr": {
+      "properties": {
+        "auth_method": {
+          "$ref": "#/definitions/OcpiAuthMethod"
+        },
+        "authorization_reference": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cdr_location": {
+          "$ref": "#/definitions/OcpiCdrLocation"
+        },
+        "cdr_token": {
+          "$ref": "#/definitions/OcpiCdrToken"
+        },
+        "charging_periods": {
+          "items": {
+            "$ref": "#/definitions/OcpiChargingPeriod"
+          },
+          "type": "array"
+        },
+        "country_code": {
+          "type": "string"
+        },
+        "currency": {
+          "type": "string"
+        },
+        "end_date_time": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "last_updated": {
+          "type": "string"
+        },
+        "party_id": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "start_date_time": {
+          "type": "string"
+        },
+        "tariffs": {
+          "items": {
+            "$ref": "#/definitions/OcpiTariff"
+          },
+          "type": "array"
+        },
+        "total_cost": {
+          "$ref": "#/definitions/OcpiPrice"
+        },
+        "total_energy": {
+          "format": "double",
+          "type": "number"
+        },
+        "total_energy_cost": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/OcpiPrice"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "total_time": {
+          "format": "double",
+          "type": "number"
+        },
+        "total_time_cost": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/OcpiPrice"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "country_code",
+        "party_id",
+        "id",
+        "start_date_time",
+        "end_date_time",
+        "cdr_token",
+        "auth_method",
+        "cdr_location",
+        "currency",
+        "charging_periods",
+        "total_cost",
+        "total_energy",
+        "total_time",
+        "last_updated"
+      ],
+      "type": "object"
+    },
+    "OcpiCdrDimension": {
+      "properties": {
+        "type": {
+          "$ref": "#/definitions/OcpiCdrDimensionType"
+        },
+        "volume": {
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "type",
+        "volume"
+      ],
+      "type": "object"
+    },
+    "OcpiCdrDimensionType": {
+      "enum": [
+        "CURRENT",
+        "ENERGY",
+        "ENERGY_EXPORT",
+        "ENERGY_IMPORT",
+        "MAX_CURRENT",
+        "MIN_CURRENT",
+        "MAX_POWER",
+        "MIN_POWER",
+        "PARKING_TIME",
+        "POWER",
+        "RESERVATION_TIME",
+        "STATE_OF_CHARGE",
+        "TIME"
+      ],
+      "type": "string"
+    },
+    "OcpiCdrLocation": {
+      "properties": {
+        "address": {
+          "type": "string"
+        },
+        "city": {
+          "type": "string"
+        },
+        "connector_format": {
+          "$ref": "#/definitions/OcpiConnectorFormat"
+        },
+        "connector_id": {
+          "type": "string"
+        },
+        "connector_power_type": {
+          "$ref": "#/definitions/OcpiPowerType"
+        },
+        "connector_standard": {
+          "$ref": "#/definitions/OcpiConnectorType"
+        },
+        "coordinates": {
+          "$ref": "#/definitions/GeoLocation"
+        },
+        "country": {
+          "type": "string"
+        },
+        "evse_id": {
+          "type": "string"
+        },
+        "evse_uid": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "postal_code": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "address",
+        "city",
+        "country",
+        "coordinates",
+        "evse_uid",
+        "evse_id",
+        "connector_id",
+        "connector_standard",
+        "connector_format",
+        "connector_power_type"
+      ],
+      "type": "object"
+    },
+    "OcpiCdrToken": {
+      "properties": {
+        "contract_id": {
+          "type": "string"
+        },
+        "country_code": {
+          "type": "string"
+        },
+        "party_id": {
+          "type": "string"
+        },
+        "type": {
+          "$ref": "#/definitions/OcpiTokenType"
+        },
+        "uid": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "country_code",
+        "party_id",
+        "uid",
+        "type",
+        "contract_id"
+      ],
+      "type": "object"
+    },
+    "OcpiChargingPeriod": {
+      "properties": {
+        "dimensions": {
+          "items": {
+            "$ref": "#/definitions/OcpiCdrDimension"
+          },
+          "type": "array"
+        },
+        "start_date_time": {
+          "type": "string"
+        },
+        "tariff_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "start_date_time",
+        "dimensions"
+      ],
+      "type": "object"
+    },
+    "OcpiChargingPreferences": {
+      "properties": {
+        "departure_time": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "discharge_allowed": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "energy_need": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "profile_type": {
+          "$ref": "#/definitions/OcpiProfileType"
+        }
+      },
+      "required": [
+        "profile_type"
+      ],
+      "type": "object"
+    },
+    "OcpiChargingPreferencesResponse": {
+      "enum": [
+        "ACCEPTED",
+        "DEPARTURE_REQUIRED",
+        "ENERGY_NEED_REQUIRED",
+        "NOT_POSSIBLE",
+        "PROFILE_TYPE_NOT_SUPPORTED"
+      ],
+      "type": "string"
+    },
+    "OcpiChargingProfile": {
+      "properties": {
+        "charging_profile_period": {
+          "items": {
+            "$ref": "#/definitions/OcpiChargingProfilePeriod"
+          },
+          "type": "array"
+        },
+        "charging_rate_unit": {
+          "$ref": "#/definitions/OcpiChargingRateUnit"
+        },
+        "duration": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "min_charging_rate": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "start_date_time": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "charging_rate_unit",
+        "charging_profile_period"
+      ],
+      "type": "object"
+    },
+    "OcpiChargingProfilePeriod": {
+      "properties": {
+        "limit": {
+          "format": "double",
+          "type": "number"
+        },
+        "start_period": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "start_period",
+        "limit"
+      ],
+      "type": "object"
+    },
+    "OcpiChargingRateUnit": {
+      "enum": [
+        "W",
+        "A"
+      ],
+      "type": "string"
+    },
+    "OcpiCommandResponse": {
+      "enum": [
+        "NOT_SUPPORTED",
+        "REJECTED",
+        "ACCEPTED",
+        "UNKNOWN_SESSION"
+      ],
+      "type": "string"
+    },
+    "OcpiCommandResult": {
+      "enum": [
+        "ACCEPTED",
+        "CANCELED_RESERVATION",
+        "EVSE_OCCUPIED",
+        "EVSE_INOPERATIVE",
+        "FAILED",
+        "NOT_SUPPORTED",
+        "REJECTED",
+        "TIMEOUT",
+        "UNKNOWN_RESERVATION"
+      ],
+      "type": "string"
+    },
+    "OcpiConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "addresses": {
+          "additionalProperties": false,
+          "default": {},
+          "patternProperties": {
+            "^\\d+$": {
+              "$ref": "#/definitions/Address"
+            }
+          },
+          "type": "object"
+        },
+        "base_url": {
+          "default": "https://example.invalid/ocpi",
+          "type": "string"
+        },
+        "country_code": {
+          "default": "US",
+          "type": "string"
+        },
+        "currency": {
+          "default": "USD",
+          "type": "string"
+        },
+        "emsp": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/OcpiParty"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Omit for a private simulator that needs the entire local ledger."
+        },
+        "name": {
+          "default": "Kilowatt Tycoon",
+          "type": "string"
+        },
+        "network_code": {
+          "description": "Set once per network before sharing a CPO with another network.\nOmit only when the party has an exclusive identifier space.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "party_id": {
+          "default": "KWT",
+          "type": "string"
+        },
+        "publish": {
+          "default": false,
+          "type": "boolean"
+        },
+        "push": {
+          "default": true,
+          "type": "boolean"
+        },
+        "push_every_seconds": {
+          "default": 30,
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "OcpiConnector": {
+      "properties": {
+        "format": {
+          "$ref": "#/definitions/OcpiConnectorFormat"
+        },
+        "id": {
+          "type": "string"
+        },
+        "last_updated": {
+          "type": "string"
+        },
+        "max_amperage": {
+          "format": "int32",
+          "type": "integer"
+        },
+        "max_electric_power": {
+          "format": "int32",
+          "type": "integer"
+        },
+        "max_voltage": {
+          "format": "int32",
+          "type": "integer"
+        },
+        "power_type": {
+          "$ref": "#/definitions/OcpiPowerType"
+        },
+        "standard": {
+          "$ref": "#/definitions/OcpiConnectorType"
+        },
+        "tariff_ids": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "standard",
+        "format",
+        "power_type",
+        "max_voltage",
+        "max_amperage",
+        "max_electric_power",
+        "last_updated"
+      ],
+      "type": "object"
+    },
+    "OcpiConnectorFormat": {
+      "enum": [
+        "SOCKET",
+        "CABLE"
+      ],
+      "type": "string"
+    },
+    "OcpiConnectorType": {
+      "oneOf": [
+        {
+          "enum": [
+            "SAE_J3400",
+            "MCS"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "IEC_62196_T1",
+          "description": "SAE J1772 (US Level 2)",
+          "type": "string"
+        },
+        {
+          "const": "IEC_62196_T1_COMBO",
+          "description": "CCS1 (US DC fast)",
+          "type": "string"
+        }
+      ]
+    },
+    "OcpiDisplayText": {
+      "properties": {
+        "language": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "language",
+        "text"
+      ],
+      "type": "object"
+    },
+    "OcpiEnergyContract": {
+      "properties": {
+        "contract_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "supplier_name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "supplier_name"
+      ],
+      "type": "object"
+    },
+    "OcpiEvse": {
+      "properties": {
+        "capabilities": {
+          "items": {
+            "$ref": "#/definitions/OcpiCapability"
+          },
+          "type": "array"
+        },
+        "connectors": {
+          "items": {
+            "$ref": "#/definitions/OcpiConnector"
+          },
+          "type": "array"
+        },
+        "evse_id": {
+          "type": "string"
+        },
+        "last_updated": {
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/definitions/OcpiEvseStatus"
+        },
+        "uid": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "uid",
+        "evse_id",
+        "status",
+        "connectors",
+        "last_updated"
+      ],
+      "type": "object"
+    },
+    "OcpiEvseStatus": {
+      "enum": [
+        "AVAILABLE",
+        "BLOCKED",
+        "CHARGING",
+        "INOPERATIVE",
+        "OUTOFORDER",
+        "RESERVED",
+        "UNKNOWN",
+        "PLANNED",
+        "REMOVED"
+      ],
+      "type": "string"
+    },
+    "OcpiLocation": {
+      "properties": {
+        "address": {
+          "type": "string"
+        },
+        "city": {
+          "type": "string"
+        },
+        "coordinates": {
+          "$ref": "#/definitions/GeoLocation"
+        },
+        "country": {
+          "type": "string"
+        },
+        "country_code": {
+          "type": "string"
+        },
+        "evses": {
+          "items": {
+            "$ref": "#/definitions/OcpiEvse"
+          },
+          "type": "array"
+        },
+        "id": {
+          "type": "string"
+        },
+        "last_updated": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "party_id": {
+          "type": "string"
+        },
+        "postal_code": {
+          "type": "string"
+        },
+        "publish": {
+          "type": "boolean"
+        },
+        "time_zone": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "country_code",
+        "party_id",
+        "id",
+        "publish",
+        "time_zone",
+        "name",
+        "address",
+        "city",
+        "postal_code",
+        "country",
+        "coordinates",
+        "evses",
+        "last_updated"
+      ],
+      "type": "object"
+    },
+    "OcpiMethod": {
+      "enum": [
+        "GET",
+        "PUT",
+        "PATCH",
+        "POST",
+        "DELETE"
+      ],
+      "type": "string"
+    },
+    "OcpiOutbound": {
+      "properties": {
+        "body": true,
+        "id": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "method": {
+          "$ref": "#/definitions/OcpiMethod"
+        },
+        "path": {
+          "description": "Logical module path or the peer's opaque response_url. Hosts\nmust resolve and allow-list callback destinations before sending.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "method",
+        "path",
+        "body"
+      ],
+      "type": "object"
+    },
+    "OcpiParty": {
+      "additionalProperties": false,
+      "description": "An authenticated eMSP may see and operate on its own customers' sessions.",
+      "properties": {
+        "country_code": {
+          "type": "string"
+        },
+        "party_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "country_code",
+        "party_id"
+      ],
+      "type": "object"
+    },
+    "OcpiPowerType": {
+      "enum": [
+        "AC_1_PHASE",
+        "AC_3_PHASE",
+        "DC"
+      ],
+      "type": "string"
+    },
+    "OcpiPrice": {
+      "properties": {
+        "before_taxes": {
+          "format": "double",
+          "type": "number"
+        },
+        "taxes": {
+          "items": {
+            "$ref": "#/definitions/OcpiTax"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "before_taxes"
+      ],
+      "type": "object"
+    },
+    "OcpiPriceComponent": {
+      "properties": {
+        "price": {
+          "format": "double",
+          "type": "number"
+        },
+        "step_size": {
+          "format": "int32",
+          "type": "integer"
+        },
+        "type": {
+          "$ref": "#/definitions/OcpiTariffDimensionType"
+        }
+      },
+      "required": [
+        "type",
+        "price",
+        "step_size"
+      ],
+      "type": "object"
+    },
+    "OcpiProfileType": {
+      "enum": [
+        "CHEAP",
+        "FAST",
+        "GREEN",
+        "REGULAR"
+      ],
+      "type": "string"
+    },
+    "OcpiQuery": {
+      "additionalProperties": false,
+      "properties": {
+        "date_from": {
+          "default": null,
+          "format": "date-time",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "date_to": {
+          "default": null,
+          "format": "date-time",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "duration": {
+          "default": null,
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "limit": {
+          "default": null,
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "offset": {
+          "default": 0,
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "response_url": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "type": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/OcpiTokenType"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "type": "object"
+    },
+    "OcpiRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "body": {
+          "default": null
+        },
+        "method": {
+          "$ref": "#/definitions/OcpiMethod"
+        },
+        "path": {
+          "type": "string"
+        },
+        "query": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/OcpiQuery"
+            }
+          ],
+          "default": {
+            "date_from": null,
+            "date_to": null,
+            "duration": null,
+            "limit": null,
+            "offset": 0,
+            "response_url": null,
+            "type": null
+          }
+        },
+        "request_id": {
+          "default": "",
+          "type": "string"
+        }
+      },
+      "required": [
+        "method",
+        "path"
+      ],
+      "type": "object"
+    },
+    "OcpiResponse": {
+      "properties": {
+        "body": {
+          "$ref": "#/definitions/OcpiResponseBody"
+        },
+        "headers": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "status": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "status",
+        "headers",
+        "body"
+      ],
+      "type": "object"
+    },
+    "OcpiResponseBody": {
+      "description": "Common envelope across all modules. Only the data payload is module-specific.",
+      "properties": {
+        "data": true,
+        "status_code": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "status_message": {
+          "type": "string"
+        },
+        "timestamp": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "status_code",
+        "status_message",
+        "timestamp"
+      ],
+      "type": "object"
+    },
+    "OcpiSession": {
+      "properties": {
+        "auth_method": {
+          "$ref": "#/definitions/OcpiAuthMethod"
+        },
+        "authorization_reference": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cdr_token": {
+          "$ref": "#/definitions/OcpiCdrToken"
+        },
+        "charging_periods": {
+          "items": {
+            "$ref": "#/definitions/OcpiChargingPeriod"
+          },
+          "type": "array"
+        },
+        "connector_id": {
+          "type": "string"
+        },
+        "country_code": {
+          "type": "string"
+        },
+        "currency": {
+          "type": "string"
+        },
+        "end_date_time": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "evse_uid": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "kwh": {
+          "format": "double",
+          "type": "number"
+        },
+        "last_updated": {
+          "type": "string"
+        },
+        "location_id": {
+          "type": "string"
+        },
+        "party_id": {
+          "type": "string"
+        },
+        "start_date_time": {
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/definitions/OcpiSessionStatus"
+        },
+        "total_cost": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/OcpiPrice"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "country_code",
+        "party_id",
+        "id",
+        "start_date_time",
+        "kwh",
+        "cdr_token",
+        "auth_method",
+        "location_id",
+        "evse_uid",
+        "connector_id",
+        "currency",
+        "status",
+        "last_updated"
+      ],
+      "type": "object"
+    },
+    "OcpiSessionStatus": {
+      "enum": [
+        "ACTIVE",
+        "COMPLETED",
+        "INVALID",
+        "PENDING",
+        "RESERVATION"
+      ],
+      "type": "string"
+    },
+    "OcpiStartSession": {
+      "properties": {
+        "authorization_reference": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "connector_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "evse_uid": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "location_id": {
+          "type": "string"
+        },
+        "response_url": {
+          "type": "string"
+        },
+        "token": {
+          "$ref": "#/definitions/OcpiToken"
+        }
+      },
+      "required": [
+        "response_url",
+        "token",
+        "location_id"
+      ],
+      "type": "object"
+    },
+    "OcpiTariff": {
+      "properties": {
+        "country_code": {
+          "type": "string"
+        },
+        "currency": {
+          "type": "string"
+        },
+        "elements": {
+          "items": {
+            "$ref": "#/definitions/OcpiTariffElement"
+          },
+          "type": "array"
+        },
+        "id": {
+          "type": "string"
+        },
+        "last_updated": {
+          "type": "string"
+        },
+        "party_id": {
+          "type": "string"
+        },
+        "tariff_alt_text": {
+          "items": {
+            "$ref": "#/definitions/OcpiDisplayText"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "tax_included": {
+          "$ref": "#/definitions/OcpiTaxIncluded"
+        }
+      },
+      "required": [
+        "country_code",
+        "party_id",
+        "id",
+        "currency",
+        "elements",
+        "tax_included",
+        "last_updated"
+      ],
+      "type": "object"
+    },
+    "OcpiTariffDimensionType": {
+      "enum": [
+        "ENERGY",
+        "FLAT",
+        "PARKING_TIME",
+        "TIME"
+      ],
+      "type": "string"
+    },
+    "OcpiTariffElement": {
+      "properties": {
+        "price_components": {
+          "items": {
+            "$ref": "#/definitions/OcpiPriceComponent"
+          },
+          "type": "array"
+        },
+        "restrictions": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/OcpiTariffRestrictions"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "price_components"
+      ],
+      "type": "object"
+    },
+    "OcpiTariffRestrictions": {
+      "properties": {
+        "end_time": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "start_time": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "OcpiTax": {
+      "properties": {
+        "amount": {
+          "format": "double",
+          "type": "number"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "amount"
+      ],
+      "type": "object"
+    },
+    "OcpiTaxIncluded": {
+      "enum": [
+        "YES",
+        "NO"
+      ],
+      "type": "string"
+    },
+    "OcpiToken": {
+      "properties": {
+        "contract_id": {
+          "type": "string"
+        },
+        "country_code": {
+          "type": "string"
+        },
+        "default_profile_type": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/OcpiProfileType"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "energy_contract": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/OcpiEnergyContract"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "group_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "issuer": {
+          "type": "string"
+        },
+        "language": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "last_updated": {
+          "type": "string"
+        },
+        "party_id": {
+          "type": "string"
+        },
+        "type": {
+          "$ref": "#/definitions/OcpiTokenType"
+        },
+        "uid": {
+          "type": "string"
+        },
+        "valid": {
+          "type": "boolean"
+        },
+        "visual_number": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "whitelist": {
+          "$ref": "#/definitions/OcpiWhitelistType"
+        }
+      },
+      "required": [
+        "country_code",
+        "party_id",
+        "uid",
+        "type",
+        "contract_id",
+        "issuer",
+        "valid",
+        "whitelist",
+        "last_updated"
+      ],
+      "type": "object"
+    },
+    "OcpiTokenIdentity": {
+      "description": "The reader may only have a UID, a type and the identity of its routed\neMSP. Pin the contract as well when the host already knows it.",
+      "properties": {
+        "contract_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "country_code": {
+          "type": "string"
+        },
+        "party_id": {
+          "type": "string"
+        },
+        "type": {
+          "$ref": "#/definitions/OcpiTokenType"
+        },
+        "uid": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "country_code",
+        "party_id",
+        "uid",
+        "type"
+      ],
+      "type": "object"
+    },
+    "OcpiTokenType": {
+      "enum": [
+        "AD_HOC_USER",
+        "APP_USER",
+        "EMAID",
+        "OTHER",
+        "RFID"
+      ],
+      "type": "string"
+    },
+    "OcpiWhitelistType": {
+      "enum": [
+        "ALWAYS",
+        "ALLOWED",
+        "ALLOWED_OFFLINE",
+        "NEVER"
+      ],
+      "type": "string"
+    },
+    "OcppVersion": {
+      "enum": [
+        "ocpp1.6",
+        "ocpp2.0.1"
+      ],
+      "type": "string"
+    },
+    "OfflineReason": {
+      "description": "Why a station can't use a connection. Close the socket with it and\nlog it. Only the first that applies counts, in this order.",
+      "oneOf": [
+        {
+          "const": "retired",
+          "description": "Sold or removed. It never comes back.",
+          "type": "string"
+        },
+        {
+          "const": "power_off",
+          "description": "No power at the controller, from a breaker or a site outage. It\nregisters afresh when power returns.",
+          "type": "string"
+        },
+        {
+          "const": "restarting",
+          "description": "A controlled reset. It registers afresh once it is back.",
+          "type": "string"
+        },
+        {
+          "const": "link_lost",
+          "description": "Powered, but no radio link or no internet. It keeps its registration.",
+          "type": "string"
+        }
+      ]
+    },
+    "Operation": {
+      "description": "Use these stable targets across steps, subscriptions and refits.\nThe old indexed Input remains available for synchronous local fixtures.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "allow": {
+              "type": "boolean"
+            },
+            "attempt": {
+              "$ref": "#/definitions/AttemptId"
+            },
+            "kind": {
+              "const": "authorize",
+              "type": "string"
+            },
+            "visit": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "attempt",
+            "visit",
+            "allow"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Start the named, already connected visit through normal admission.",
+          "properties": {
+            "attempt": {
+              "$ref": "#/definitions/AttemptId"
+            },
+            "kind": {
+              "const": "start",
+              "type": "string"
+            },
+            "visit": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "attempt",
+            "visit"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "stop",
+              "type": "string"
+            },
+            "session": {
+              "$ref": "#/definitions/SessionId"
+            }
+          },
+          "required": [
+            "kind",
+            "session"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Change only this session's operator pause. Resuming may still\nleave the meter at zero if another ceiling is in force.",
+          "properties": {
+            "kind": {
+              "const": "set_suspended",
+              "type": "string"
+            },
+            "session": {
+              "$ref": "#/definitions/SessionId"
+            },
+            "suspended": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "kind",
+            "session",
+            "suspended"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "charger": {
+              "$ref": "#/definitions/ChargerId"
+            },
+            "kind": {
+              "const": "limit",
+              "type": "string"
+            },
+            "kw": {
+              "format": "float",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "until": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "charger"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A named policy can constrain a cabinet without overwriting the\noperator's ceiling or another independently managed constraint.",
+          "properties": {
+            "charger": {
+              "$ref": "#/definitions/ChargerId"
+            },
+            "kind": {
+              "const": "constraint",
+              "type": "string"
+            },
+            "kw": {
+              "format": "float",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "source": {
+              "type": "string"
+            },
+            "until": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "charger",
+            "source"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A delayed write or clear may only affect this open sale.",
+          "properties": {
+            "kind": {
+              "const": "session_constraint",
+              "type": "string"
+            },
+            "kw": {
+              "format": "float",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "session": {
+              "$ref": "#/definitions/SessionId"
+            },
+            "source": {
+              "type": "string"
+            },
+            "until": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "session",
+            "source"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "charger": {
+              "$ref": "#/definitions/ChargerId"
+            },
+            "enabled": {
+              "type": "boolean"
+            },
+            "kind": {
+              "const": "availability",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "charger",
+            "enabled"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "charger": {
+              "$ref": "#/definitions/ChargerId"
+            },
+            "kind": {
+              "const": "breaker",
+              "type": "string"
+            },
+            "open": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "kind",
+            "charger",
+            "open"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "main_breaker",
+              "type": "string"
+            },
+            "location": {
+              "$ref": "#/definitions/SiteId"
+            },
+            "open": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "kind",
+            "location",
+            "open"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A controller restart is distinct from an operator holding a breaker open.",
+          "properties": {
+            "charger": {
+              "$ref": "#/definitions/ChargerId"
+            },
+            "kind": {
+              "const": "power_cycle",
+              "type": "string"
+            },
+            "mode": {
+              "$ref": "#/definitions/ResetMode"
+            }
+          },
+          "required": [
+            "kind",
+            "charger",
+            "mode"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The player's restart: a soft power cycle, or a hard one for a\nfirmware fault.",
+          "properties": {
+            "charger": {
+              "$ref": "#/definitions/ChargerId"
+            },
+            "kind": {
+              "const": "reset",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "charger"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "attempt": {
+              "$ref": "#/definitions/AttemptId"
+            },
+            "kind": {
+              "const": "unlock",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "attempt"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "charger": {
+              "$ref": "#/definitions/ChargerId"
+            },
+            "kind": {
+              "const": "reserve",
+              "type": "string"
+            },
+            "reservation": {
+              "$ref": "#/definitions/Reservation"
+            }
+          },
+          "required": [
+            "kind",
+            "charger",
+            "reservation"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Atomically update a live hold at the same site. An old request\ncannot recreate a cancelled reservation or take a replacement pad.",
+          "properties": {
+            "charger": {
+              "$ref": "#/definitions/ChargerId"
+            },
+            "expected": {
+              "$ref": "#/definitions/Reservation"
+            },
+            "kind": {
+              "const": "replace_reservation",
+              "type": "string"
+            },
+            "target": {
+              "$ref": "#/definitions/ChargerId"
+            },
+            "until": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "charger",
+            "target",
+            "expected",
+            "until"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "charger": {
+              "$ref": "#/definitions/ChargerId"
+            },
+            "id": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "cancel_reservation",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "charger",
+            "id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Limit requested by the utility or an external grid program.",
+          "properties": {
+            "kind": {
+              "const": "import",
+              "type": "string"
+            },
+            "kw": {
+              "format": "float",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "location": {
+              "$ref": "#/definitions/SiteId"
+            },
+            "until": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "location"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Limit chosen in the game's power controls.",
+          "properties": {
+            "kind": {
+              "const": "operator_import",
+              "type": "string"
+            },
+            "kw": {
+              "format": "float",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "location": {
+              "$ref": "#/definitions/SiteId"
+            },
+            "until": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "location"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "set_tariff",
+              "type": "string"
+            },
+            "location": {
+              "$ref": "#/definitions/SiteId"
+            },
+            "tariff": {
+              "$ref": "#/definitions/DynamicPricingConfig"
+            }
+          },
+          "required": [
+            "kind",
+            "location",
+            "tariff"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Order": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "order": {
+              "const": "move",
+              "type": "string"
+            },
+            "point": {
+              "items": {
+                "format": "float",
+                "type": "number"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            }
+          },
+          "required": [
+            "order",
+            "point"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "direction": {
+              "items": {
+                "format": "float",
+                "type": "number"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "order": {
+              "const": "stride",
+              "type": "string"
+            },
+            "run": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "order",
+            "direction",
+            "run"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "order": {
+              "const": "guard",
+              "type": "string"
+            },
+            "outlet": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "order",
+            "outlet"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "incident": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "order": {
+              "const": "repair",
+              "type": "string"
+            },
+            "outlet": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "price": {
+              "format": "float",
+              "type": "number"
+            }
+          },
+          "required": [
+            "order",
+            "outlet",
+            "incident",
+            "price"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Power-cycle the cabinet for a software fault. Free, and works\nwithout a network connection.",
+          "properties": {
+            "order": {
+              "const": "restart",
+              "type": "string"
+            },
+            "outlet": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "order",
+            "outlet"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "order": {
+              "const": "cart",
+              "type": "string"
+            },
+            "outlet": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "order",
+            "outlet"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "order": {
+              "const": "restock",
+              "type": "string"
+            }
+          },
+          "required": [
+            "order"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "order": {
+              "const": "recall",
+              "type": "string"
+            }
+          },
+          "required": [
+            "order"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "order": {
+              "const": "stop",
+              "type": "string"
+            }
+          },
+          "required": [
+            "order"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "PatienceLevel": {
+      "description": "Driver patience level (affects wait tolerance)",
+      "enum": [
+        "very_low",
+        "low",
+        "medium",
+        "high"
+      ],
+      "type": "string"
+    },
+    "PlayerInput": {
+      "description": "Player controls use the current outlet index. Attempt numbers are\nlocal to a physical charger. Use Operation across refits and hosts.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "import",
+              "type": "string"
+            },
+            "kw": {
+              "format": "float",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "until": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "limit",
+              "type": "string"
+            },
+            "kw": {
+              "format": "float",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "outlet": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "until": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "outlet"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Physical disconnect. Opening it cuts power even during delivery.",
+          "properties": {
+            "kind": {
+              "const": "breaker",
+              "type": "string"
+            },
+            "open": {
+              "type": "boolean"
+            },
+            "outlet": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "outlet",
+            "open"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "main_breaker",
+              "type": "string"
+            },
+            "open": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "kind",
+            "open"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "kind": {
+              "const": "availability",
+              "type": "string"
+            },
+            "outlet": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "outlet",
+            "enabled"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "allow": {
+              "type": "boolean"
+            },
+            "attempt": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "admission",
+              "type": "string"
+            },
+            "outlet": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "visit": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "outlet",
+            "visit",
+            "attempt",
+            "allow"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "attempt": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "stop",
+              "type": "string"
+            },
+            "outlet": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "outlet",
+            "attempt"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "attempt": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "set_suspended",
+              "type": "string"
+            },
+            "outlet": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "suspended": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "kind",
+            "outlet",
+            "attempt",
+            "suspended"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "PollResponse": {
+      "properties": {
+        "control": {
+          "$ref": "#/definitions/Grant"
+        },
+        "replies": {
+          "items": {
+            "$ref": "#/definitions/Reply"
+          },
+          "type": "array"
+        },
+        "resync": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "snapshot": {
+          "description": "JSON for networkSnapshot. A poll at the current tick only needs\ncommand replies and a grant unless the cursor has expired.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "control",
+        "replies"
+      ],
+      "type": "object"
+    },
+    "PricingMode": {
+      "description": "Customer-facing pricing mode — controls how the energy sell price is computed each tick.",
+      "oneOf": [
+        {
+          "const": "Flat",
+          "description": "Single fixed price (the original behaviour).",
+          "type": "string"
+        },
+        {
+          "const": "TouLinked",
+          "description": "Two prices that auto-switch with the utility TOU schedule.",
+          "type": "string"
+        },
+        {
+          "const": "CostPlus",
+          "description": "Markup percentage over the current utility buy rate with floor/ceiling.",
+          "type": "string"
+        },
+        {
+          "const": "DemandResponsive",
+          "description": "Surge pricing based on charger utilization.",
+          "type": "string"
+        }
+      ]
+    },
+    "RackOffer": {
+      "additionalProperties": false,
+      "description": "The client echoes the offer shown for this installation. The engine\nrecomputes the job and Company rechecks the ceiling before accepting.",
+      "properties": {
+        "max_cents": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "revision": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "work": {
+          "$ref": "#/definitions/RackWork"
+        }
+      },
+      "required": [
+        "work",
+        "revision",
+        "max_cents"
+      ],
+      "type": "object"
+    },
+    "RackWork": {
+      "description": "The next useful intervention on this installation. The host decides\nwhether the bay is occupied and prices the technician's work.",
+      "enum": [
+        "reset",
+        "service_modules",
+        "clean_filter",
+        "replace_filter"
+      ],
+      "type": "string"
+    },
+    "RepairRefusal": {
+      "description": "Why a trusted host's technician booking or return-visit approval was\nrefused. The command outcome carries the snake_case name as its reason.",
+      "oneOf": [
+        {
+          "const": "unknown_charger",
+          "description": "No charger with this id is installed now.",
+          "type": "string"
+        },
+        {
+          "const": "unknown_incident",
+          "description": "The incident is not the charger's open incident. It may be repaired.",
+          "type": "string"
+        },
+        {
+          "const": "invalid_window",
+          "description": "The window starts after it ends, or ends before the current tick.",
+          "type": "string"
+        },
+        {
+          "const": "already_scheduled",
+          "description": "The technician is already booked, travelling or on site for it.",
+          "type": "string"
+        },
+        {
+          "const": "operator_helping",
+          "description": "The site's operator is already helping at this charger.",
+          "type": "string"
+        },
+        {
+          "const": "needs_approval",
+          "description": "A visit failed. Approve the return visit instead.",
+          "type": "string"
+        },
+        {
+          "const": "not_awaiting_approval",
+          "description": "No failed visit waits for approval on this incident.",
+          "type": "string"
+        },
+        {
+          "const": "visit_changed",
+          "description": "The order revision or the return visit estimate has changed.",
+          "type": "string"
+        }
+      ]
+    },
+    "Reply": {
+      "description": "Return only to the originating tab. Control transfers update the grant\ndirectly. Each command reply uses the tab's original request number.",
+      "properties": {
+        "outcome": {
+          "$ref": "#/definitions/CommandOutcome"
+        },
+        "request": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "request",
+        "outcome"
+      ],
+      "type": "object"
+    },
+    "Reservation": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "until": {
+          "description": "Exclusive, in simulation ticks.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "visit": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "visit",
+        "until"
+      ],
+      "type": "object"
+    },
+    "ResetMode": {
+      "enum": [
+        "immediate",
+        "soft",
+        "on_idle",
+        "evse_immediate",
+        "evse_on_idle"
+      ],
+      "type": "string"
+    },
+    "ReturnVisit": {
+      "additionalProperties": false,
+      "description": "Approval of a specific failed visit. A future failure on the same\nincident needs a new decision, even if its price is unchanged.",
+      "properties": {
+        "estimated_cents": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "incident": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "revision": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "incident",
+        "revision",
+        "estimated_cents"
+      ],
+      "type": "object"
+    },
+    "Scenario": {
+      "additionalProperties": false,
+      "properties": {
+        "arrivals": {
+          "default": [],
+          "items": {
+            "$ref": "#/definitions/Arrival"
+          },
+          "type": "array"
+        },
+        "faults": {
+          "default": [],
+          "items": {
+            "$ref": "#/definitions/ScheduledFault"
+          },
+          "type": "array"
+        },
+        "technician": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/TechnicianPlan"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "type": "object"
+    },
+    "ScheduledFault": {
+      "additionalProperties": false,
+      "properties": {
+        "charger": {
+          "$ref": "#/definitions/ChargerId"
+        },
+        "fault": {
+          "$ref": "#/definitions/FaultType"
+        },
+        "tick": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "tick",
+        "charger",
+        "fault"
+      ],
+      "type": "object"
+    },
+    "SessionId": {
+      "additionalProperties": false,
+      "description": "Issued when the engine actually opens a session, retained through\nsuspension and closing, independent of an adapter's transaction ID.",
+      "properties": {
+        "charger": {
+          "$ref": "#/definitions/ChargerId"
+        },
+        "serial": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "charger",
+        "serial"
+      ],
+      "type": "object"
+    },
+    "SiteConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "admission_timeout_ticks": {
+          "description": "For supervised sites, refuse a still-unanswered contact after this many\nsimulation ticks. Omit when a host owns its own deadline policy.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "arrivals_until": {
+          "description": "Exclusive tick cutoff for generated demand. Omit for continuous traffic.\nOpen visits still run.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "layout": {
+          "$ref": "#/definitions/Layout"
+        },
+        "random_faults": {
+          "default": false,
+          "description": "Scripted runs only receive explicit faults by default. Enable this\nto sample wear, connector incidents and radio and internet outages\non separate seeded streams.",
+          "type": "boolean"
+        },
+        "seed": {
+          "default": 42,
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "site": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "start": {
+          "default": 0,
+          "description": "Seconds since local midnight at tick zero.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "supervised": {
+          "default": false,
+          "type": "boolean"
+        },
+        "traffic_level": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/TrafficLevel"
+            }
+          ],
+          "default": "high"
+        },
+        "traffic_profile": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/TrafficProfile"
+            }
+          ],
+          "default": "realistic"
+        },
+        "utc_offset_seconds": {
+          "description": "Signed seconds east of UTC. When supplied, local start can be omitted.",
+          "format": "int32",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "utc_start": {
+          "default": 0,
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "site",
+        "layout"
+      ],
+      "type": "object"
+    },
+    "SiteId": {
+      "description": "Unique identifier for a site instance",
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "StrategyControl": {
+      "description": "A single increment or decrement in station management.",
+      "enum": [
+        "EnergyPrice",
+        "IdleFee",
+        "VideoAdPrice",
+        "PowerDensity",
+        "Maintenance",
+        "SolarExportPolicy",
+        "PricingMode",
+        "TouOffPeakPrice",
+        "TouOnPeakPrice",
+        "CostPlusMarkup",
+        "CostPlusFloor",
+        "CostPlusCeiling",
+        "SurgeBasePrice",
+        "SurgeMultiplier",
+        "SurgeThreshold",
+        "WarrantyTier",
+        "BessMode",
+        "PeakShaveThreshold"
+      ],
+      "type": "string"
+    },
+    "Submission": {
+      "additionalProperties": false,
+      "description": "Correlate replies and retries by connection and request ID. Check that\nthe revision and intent are unchanged before returning a cached outcome.",
+      "properties": {
+        "id": {
+          "format": "uint32",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "intent": {
+          "$ref": "#/definitions/Intent"
+        }
+      },
+      "required": [
+        "id",
+        "intent"
+      ],
+      "type": "object"
+    },
+    "SurgePricing": {
+      "description": "Demand-responsive (surge) pricing based on charger utilization.",
+      "properties": {
+        "base_price": {
+          "format": "float",
+          "type": "number"
+        },
+        "multiplier": {
+          "format": "float",
+          "type": "number"
+        },
+        "threshold": {
+          "description": "Utilization fraction (0.0-1.0) where surge begins",
+          "format": "float",
+          "type": "number"
+        }
+      },
+      "required": [
+        "base_price",
+        "multiplier",
+        "threshold"
+      ],
+      "type": "object"
+    },
+    "TechnicianPlan": {
+      "additionalProperties": false,
+      "description": "One shared worker. Travel is charged once from the depot or between\nproperties. The actual walk to the cabinet and back remains simulated.",
+      "properties": {
+        "available_from": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "available_until": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "repair_ticks": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "travel_ticks": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "available_from",
+        "available_until",
+        "travel_ticks",
+        "repair_ticks"
+      ],
+      "type": "object"
+    },
+    "TechnicianTime": {
+      "properties": {
+        "on_site_ticks": {
+          "description": "Includes the walk to and from the cabinet and any on-site wait.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "travel_ticks": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "travel_ticks",
+        "on_site_ticks"
+      ],
+      "type": "object"
+    },
+    "TouPricing": {
+      "description": "TOU-linked pricing: separate prices that switch with the utility schedule.",
+      "properties": {
+        "off_peak_price": {
+          "format": "float",
+          "type": "number"
+        },
+        "on_peak_price": {
+          "format": "float",
+          "type": "number"
+        }
+      },
+      "required": [
+        "off_peak_price",
+        "on_peak_price"
+      ],
+      "type": "object"
+    },
+    "TrafficLevel": {
+      "description": "Frequency of unscheduled arrivals. Never changes driving speed, a\nvisitor's charge rate or the timetable for an explicit booking.",
+      "enum": [
+        "off",
+        "low",
+        "medium",
+        "high"
+      ],
+      "type": "string"
+    },
+    "TrafficProfile": {
+      "oneOf": [
+        {
+          "enum": [
+            "realistic"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "accelerated",
+          "description": "Fixed, short waves for protocol, motion and load regressions.",
+          "type": "string"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "custom": {
+              "$ref": "#/definitions/TrafficSettings"
+            }
+          },
+          "required": [
+            "custom"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "TrafficSettings": {
+      "additionalProperties": false,
+      "description": "Expected arrivals per local day, relative weights from midnight to\n23:00, and inclusive bounds on requested energy and charging time. In the\nrealistic profile the energy follows from each car's battery instead.",
+      "properties": {
+        "ac_kwh": {
+          "default": [
+            10.0,
+            50.0
+          ],
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "ac_minutes": {
+          "default": [
+            60.0,
+            480.0
+          ],
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "arrivals_per_day": {
+          "default": null,
+          "format": "float",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "dc_kwh": {
+          "default": [
+            20.0,
+            60.0
+          ],
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "dc_minutes": {
+          "default": [
+            10.0,
+            45.0
+          ],
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "hourly_weights": {
+          "default": [
+            2.0,
+            1.0,
+            1.0,
+            1.0,
+            2.0,
+            5.0,
+            14.0,
+            22.0,
+            24.0,
+            15.0,
+            12.0,
+            13.0,
+            16.0,
+            14.0,
+            12.0,
+            14.0,
+            19.0,
+            25.0,
+            22.0,
+            16.0,
+            12.0,
+            8.0,
+            5.0,
+            3.0
+          ],
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 24,
+          "minItems": 24,
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "UpgradeId": {
+      "description": "Upgrade identifier",
+      "oneOf": [
+        {
+          "enum": [
+            "SmartLoadShedding",
+            "AdvancedPowerManagement",
+            "Marketing",
+            "DynamicPricing",
+            "OemDetect",
+            "OemOptimize"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "DemandBoost",
+          "description": "Repeatable temporary demand boost",
+          "type": "string"
+        },
+        {
+          "const": "CyberFirewall",
+          "description": "Tier 1 infosec — firewall reduces hacker spawn/success",
+          "type": "string"
+        },
+        {
+          "const": "AgenticSoc",
+          "description": "Tier 2 infosec — agentic SOC auto-blocks attacks (requires Firewall)",
+          "type": "string"
+        }
+      ]
+    },
+    "VehicleSpec": {
+      "additionalProperties": false,
+      "description": "One model on sale, with the leads it takes and the stops it makes.",
+      "properties": {
+        "ac_kw": {
+          "description": "Onboard charger rating. Zero when the vehicle only takes DC.",
+          "format": "float",
+          "type": "number"
+        },
+        "architecture": {
+          "$ref": "#/definitions/Architecture"
+        },
+        "battery_kwh": {
+          "format": "float",
+          "type": "number"
+        },
+        "connectors": {
+          "description": "Leads that charge it through `inlet`, adapters included.",
+          "items": {
+            "$ref": "#/definitions/ConnectorStandard"
+          },
+          "type": "array"
+        },
+        "dc_kw": {
+          "description": "Fast charging peak. Zero when the vehicle only takes AC.",
+          "format": "float",
+          "type": "number"
+        },
+        "inlet": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/ConnectorStandard"
+            }
+          ],
+          "description": "The inlet it is sold with. An arrival that names the model and a\nconnector, but no inlet, uses this one."
+        },
+        "inlets": {
+          "description": "Every inlet an owner of this class can fit, sold inlet first.",
+          "items": {
+            "$ref": "#/definitions/InletSpec"
+          },
+          "type": "array"
+        },
+        "model": {
+          "type": "string"
+        },
+        "targets": {
+          "description": "A realistic stop on each kind of charger the vehicle can use.",
+          "items": {
+            "$ref": "#/definitions/ChargeTarget"
+          },
+          "type": "array"
+        },
+        "typical": {
+          "description": "The class's stand-in for a visit that names no model.",
+          "type": "boolean"
+        },
+        "vehicle": {
+          "$ref": "#/definitions/VehicleType"
+        }
+      },
+      "required": [
+        "vehicle",
+        "model",
+        "typical",
+        "battery_kwh",
+        "architecture",
+        "ac_kw",
+        "dc_kw",
+        "inlet",
+        "connectors",
+        "inlets",
+        "targets"
+      ],
+      "type": "object"
+    },
+    "VehicleType": {
+      "description": "Vehicle type for visual variety",
+      "enum": [
+        "compact",
+        "sedan",
+        "suv",
+        "crossover",
+        "pickup",
+        "bus",
+        "semi",
+        "tractor",
+        "firetruck",
+        "scooter",
+        "motorcycle",
+        "speedboat",
+        "camper_van",
+        "haul_truck",
+        "wheel_loader",
+        "excavator",
+        "bulldozer",
+        "snowmobile"
+      ],
+      "type": "string"
+    },
+    "Wiring": {
+      "description": "Only these factory configurations are sold. Both leads share one meter.",
+      "enum": [
+        "Original",
+        "Nacs",
+        "Mixed"
+      ],
+      "type": "string"
+    }
+  },
+  "description": "A tab reports its last delivered frame, with optional new or retried input.\nOmit both coordinates to request a full observation.",
+  "properties": {
+    "batch": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/Batch"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "cursor": {
+      "format": "uint64",
+      "minimum": 0,
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "tick": {
+      "format": "uint64",
+      "minimum": 0,
+      "type": [
+        "integer",
+        "null"
+      ]
+    }
+  },
+  "title": "PollRequest",
+  "type": "object",
+  "x-kwt": {
+    "campaign_locations": [
+      {
+        "id": "FirstStreetStation",
+        "layouts": [
+          "FirstStreet",
+          "EightBay"
+        ],
+        "name": "First Street Station"
+      },
+      {
+        "id": "QuickChargeExpress",
+        "layouts": [
+          "Express",
+          "Edison"
+        ],
+        "name": "QuickCharge Express"
+      },
+      {
+        "id": "CentralFleetPlaza",
+        "layouts": [],
+        "name": "Central Fleet Plaza"
+      },
+      {
+        "id": "ScooterAlley",
+        "layouts": [],
+        "name": "Scooter Alley"
+      },
+      {
+        "id": "BreakwaterMarina",
+        "layouts": [],
+        "name": "Breakwater Marina"
+      },
+      {
+        "id": "DirtworksDepot",
+        "layouts": [],
+        "name": "Dirtworks Depot"
+      },
+      {
+        "id": "FrostpeakResort",
+        "layouts": [],
+        "name": "Frostpeak Resort"
+      },
+      {
+        "id": "CanalStreet",
+        "layouts": [],
+        "name": "Canal Street"
+      }
+    ],
+    "interface": 11,
+    "max_requests": 32,
+    "ocpi": {
+      "commands": [
+        "START_SESSION",
+        "STOP_SESSION",
+        "RESERVE_NOW",
+        "CANCEL_RESERVATION",
+        "UNLOCK_CONNECTOR"
+      ],
+      "endpoints": [
+        [
+          "credentials",
+          "RECEIVER"
+        ],
+        [
+          "locations",
+          "SENDER"
+        ],
+        [
+          "tariffs",
+          "SENDER"
+        ],
+        [
+          "sessions",
+          "SENDER"
+        ],
+        [
+          "cdrs",
+          "SENDER"
+        ],
+        [
+          "tokens",
+          "RECEIVER"
+        ],
+        [
+          "commands",
+          "RECEIVER"
+        ],
+        [
+          "chargingprofiles",
+          "RECEIVER"
+        ]
+      ],
+      "status": {
+        "CLIENT_ERROR": 2000,
+        "INVALID_PARAMETERS": 2001,
+        "SERVER_ERROR": 3000,
+        "SUCCESS": 1000,
+        "UNKNOWN_LOCATION": 2003,
+        "UNKNOWN_TOKEN": 2004
+      },
+      "version": "2.3.0"
+    },
+    "ocpp": [
+      {
+        "actions": [
+          "Authorize",
+          "BootNotification",
+          "CancelReservation",
+          "ChangeAvailability",
+          "ChangeConfiguration",
+          "ClearCache",
+          "ClearChargingProfile",
+          "DataTransfer",
+          "DiagnosticsStatusNotification",
+          "FirmwareStatusNotification",
+          "GetCompositeSchedule",
+          "GetConfiguration",
+          "GetDiagnostics",
+          "GetLocalListVersion",
+          "Heartbeat",
+          "MeterValues",
+          "RemoteStartTransaction",
+          "RemoteStopTransaction",
+          "ReserveNow",
+          "Reset",
+          "SendLocalList",
+          "SetChargingProfile",
+          "StartTransaction",
+          "StatusNotification",
+          "StopTransaction",
+          "TriggerMessage",
+          "UnlockConnector",
+          "UpdateFirmware"
+        ],
+        "host_actions": [
+          "DataTransfer",
+          "DiagnosticsStatusNotification",
+          "FirmwareStatusNotification"
+        ],
+        "name": "V16",
+        "protocol": "ocpp1.6"
+      },
+      {
+        "actions": [
+          "Authorize",
+          "BootNotification",
+          "CancelReservation",
+          "CertificateSigned",
+          "ChangeAvailability",
+          "ClearCache",
+          "ClearChargingProfile",
+          "ClearDisplayMessage",
+          "ClearVariableMonitoring",
+          "ClearedChargingLimit",
+          "CostUpdated",
+          "CustomerInformation",
+          "DataTransfer",
+          "DeleteCertificate",
+          "FirmwareStatusNotification",
+          "Get15118EVCertificate",
+          "GetBaseReport",
+          "GetCertificateStatus",
+          "GetChargingProfiles",
+          "GetCompositeSchedule",
+          "GetDisplayMessages",
+          "GetInstalledCertificateIds",
+          "GetLocalListVersion",
+          "GetLog",
+          "GetMonitoringReport",
+          "GetReport",
+          "GetTransactionStatus",
+          "GetVariables",
+          "Heartbeat",
+          "InstallCertificate",
+          "LogStatusNotification",
+          "MeterValues",
+          "NotifyChargingLimit",
+          "NotifyCustomerInformation",
+          "NotifyDisplayMessages",
+          "NotifyEVChargingNeeds",
+          "NotifyEVChargingSchedule",
+          "NotifyEvent",
+          "NotifyMonitoringReport",
+          "NotifyReport",
+          "PublishFirmware",
+          "PublishFirmwareStatusNotification",
+          "ReportChargingProfiles",
+          "RequestStartTransaction",
+          "RequestStopTransaction",
+          "ReservationStatusUpdate",
+          "ReserveNow",
+          "Reset",
+          "SecurityEventNotification",
+          "SendLocalList",
+          "SetChargingProfile",
+          "SetDisplayMessage",
+          "SetMonitoringBase",
+          "SetMonitoringLevel",
+          "SetNetworkProfile",
+          "SetVariableMonitoring",
+          "SetVariables",
+          "SignCertificate",
+          "StatusNotification",
+          "TransactionEvent",
+          "TriggerMessage",
+          "UnlockConnector",
+          "UnpublishFirmware",
+          "UpdateFirmware"
+        ],
+        "host_actions": [
+          "ClearedChargingLimit",
+          "DataTransfer",
+          "FirmwareStatusNotification",
+          "Get15118EVCertificate",
+          "GetCertificateStatus",
+          "LogStatusNotification",
+          "NotifyChargingLimit",
+          "NotifyCustomerInformation",
+          "NotifyDisplayMessages",
+          "NotifyEVChargingNeeds",
+          "NotifyEVChargingSchedule",
+          "NotifyEvent",
+          "NotifyMonitoringReport",
+          "NotifyReport",
+          "PublishFirmwareStatusNotification",
+          "ReportChargingProfiles",
+          "ReservationStatusUpdate",
+          "SecurityEventNotification",
+          "SignCertificate"
+        ],
+        "name": "V201",
+        "protocol": "ocpp2.0.1"
+      }
+    ],
+    "ocpp_max_profiles": 64,
+    "ocpp_max_stack_level": 200,
+    "ocpp_message_type": {
+      "CALL": 2,
+      "CALL_ERROR": 4,
+      "CALL_RESULT": 3
+    },
+    "restart_ticks": 5400,
+    "tick_hz": 30
+  }
+}

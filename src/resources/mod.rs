@@ -1,28 +1,20 @@
 //! Global game resources
 
-pub mod achievements;
+pub use kwt_company::resources::{
+    achievements, build_state, charger_queue, demand, game_state, hero, ledger, multi_site,
+    parts_cart, player_profile, repair_requests, rf, site_config, site_energy, site_grid,
+    site_upgrades, strategy, technician,
+};
+
 pub mod asset_handles;
-pub mod build_state;
-pub mod charger_queue;
-pub mod demand;
 pub mod fleet;
 pub mod game_clock;
 pub mod game_data;
-pub mod game_state;
 pub mod leaderboard;
-pub mod ledger;
 pub mod lot_templates;
-pub mod multi_site;
+pub mod marina;
 pub mod northstar_grid;
-pub mod player_profile;
-pub mod repair_requests;
-pub mod site_config;
-pub mod site_energy;
-pub mod site_grid;
-pub mod site_upgrades;
 pub mod sprite_metadata;
-pub mod strategy;
-pub mod technician;
 pub mod tiled_bridge;
 pub mod tutorial;
 pub mod unit_system;
@@ -38,13 +30,16 @@ pub use fleet::*;
 pub use game_clock::*;
 pub use game_data::*;
 pub use game_state::*;
+pub use hero::*;
 pub use leaderboard::*;
 pub use ledger::*;
 pub use lot_templates::*;
 pub use multi_site::*;
 pub use northstar_grid::*;
+pub use parts_cart::*;
 pub use player_profile::*;
 pub use repair_requests::*;
+pub use rf::RfReading;
 pub use site_config::*;
 pub use site_energy::*;
 pub use site_grid::*;
@@ -69,12 +64,14 @@ impl Plugin for ResourcesPlugin {
             .init_resource::<SelectedChargerEntity>()
             .init_resource::<TicketCounter>()
             .init_resource::<BuildState>()
+            .init_resource::<crate::systems::garage::Kit>()
             // SiteGrid is now per-site in SiteState, no global resource
             .init_resource::<crate::systems::AmbientTrafficTimer>()
             // Environment (global - affects all sites)
             .init_resource::<EnvironmentState>()
             // Technician (global - travels between sites)
             .init_resource::<TechnicianState>()
+            .init_resource::<HeroAssignment>()
             .init_resource::<RepairRequestRegistry>()
             // Note: SiteUpgrades is per-site, stored in SiteState.site_upgrades
             // Note: ServiceStrategy is per-site, stored in SiteState.service_strategy
@@ -90,7 +87,7 @@ impl Plugin for ResourcesPlugin {
             .init_resource::<TutorialState>()
             // Achievement tracking
             .init_resource::<AchievementState>()
-            // Player profile (character selection, name, and Supabase ID)
+            // Player profile (character selection, name, and leaderboard ID)
             .insert_resource(PlayerProfile::new())
             // Leaderboard data
             .init_resource::<LeaderboardData>()
@@ -98,8 +95,7 @@ impl Plugin for ResourcesPlugin {
             .init_resource::<FleetContractManager>()
             .init_resource::<crate::resources::fleet::FleetHaloTexture>()
             .init_resource::<crate::resources::fleet::FleetDebugMode>()
-            .init_resource::<crate::systems::robber::DailyRobberyTracker>()
             .init_resource::<crate::systems::hacker::DailyHackerTracker>()
-            .add_systems(Startup, (load_image_assets, load_audio_assets));
+            .add_systems(Startup, load_image_assets);
     }
 }

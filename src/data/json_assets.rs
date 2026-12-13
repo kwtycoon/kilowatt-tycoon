@@ -40,7 +40,7 @@ pub struct DriverScheduleAsset(pub DriverSchedule);
 // ============================================================================
 
 /// Loader for chargers JSON files (.chargers.json)
-#[derive(Default)]
+#[derive(Default, TypePath)]
 pub struct ChargersLoader;
 
 impl AssetLoader for ChargersLoader {
@@ -66,7 +66,7 @@ impl AssetLoader for ChargersLoader {
 }
 
 /// Loader for driver schedule JSON files (.scenario.json)
-#[derive(Default)]
+#[derive(Default, TypePath)]
 pub struct DriverScheduleLoader;
 
 impl AssetLoader for DriverScheduleLoader {

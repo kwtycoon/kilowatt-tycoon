@@ -3,7 +3,9 @@
 use bevy::prelude::*;
 
 /// Which measurement system the player has selected.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize,
+)]
 pub enum UnitPreference {
     /// Fahrenheit temperatures (default)
     #[default]
@@ -50,7 +52,7 @@ impl UnitPreference {
 }
 
 /// Global resource holding the player's unit preference.
-#[derive(Resource, Debug, Clone, Deref, DerefMut)]
+#[derive(Resource, Debug, Clone, Deref, DerefMut, serde::Serialize, serde::Deserialize)]
 pub struct UnitSystem(pub UnitPreference);
 
 impl Default for UnitSystem {

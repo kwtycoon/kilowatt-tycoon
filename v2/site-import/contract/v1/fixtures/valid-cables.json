@@ -1,0 +1,22 @@
+{
+  "contract_version": 1,
+  "layout": "quick-charge",
+  "traffic": "off",
+  "location": {
+    "country_code": "CA", "party_id": "ABC", "id": "L4", "name": "Cable repair yard",
+    "evses": [
+      { "uid": "DC-CUT", "status": "OUTOFORDER", "connectors": [
+        { "id": "1", "standard": "IEC_62196_T1_COMBO", "power_type": "DC", "max_electric_power": 150000 },
+        { "id": "2", "standard": "SAE_J3400", "power_type": "DC", "max_electric_power": 150000 }
+      ] },
+      { "uid": "DC-THEFT", "status": "OUTOFORDER", "connectors": [
+        { "id": "1", "standard": "IEC_62196_T1_COMBO", "power_type": "DC", "max_electric_power": 150000 },
+        { "id": "2", "standard": "SAE_J3400", "power_type": "DC", "max_electric_power": 150000 }
+      ] }
+    ]
+  },
+  "faults": {
+    "DC-CUT": { "type": "cable_damage", "connector_id": "2" },
+    "DC-THEFT": { "type": "cable_theft", "connector_id": "2" }
+  }
+}

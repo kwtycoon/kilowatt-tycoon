@@ -1,0 +1,6 @@
+{
+  "location": {
+    "country_code": "CA", "party_id": "ABC", "id": "L4",
+    "evses": [{ "uid": "DC-01", "status": "AVAILABLE", "connectors": [] }]
+  }
+}

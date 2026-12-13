@@ -1,193 +1,8 @@
-import { test, expect, Page } from "@playwright/test";
-
-// ── Bridge helpers (same read-only bridge as gameplay-flow) ─────────
-
-interface ElementRect {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
-
-interface BridgeState {
-  app_state: string;
-  tutorial_step: string | null;
-  day_number: number;
-  cash: number;
-  game_time: number;
-  selected_build_tool: string | null;
-  day_end_scroll_y: number | null;
-  elements: Record<string, ElementRect>;
-}
-
-const IS_CI = !!process.env.CI;
-
-function log(msg: string): void {
-  const ts = new Date().toISOString().slice(11, 23);
-  console.log(`[e2e ${ts}] ${msg}`);
-}
-
-async function bridge(page: Page): Promise<BridgeState | null> {
-  return page.evaluate(() => (window as any).__kwtycoon_bridge ?? null);
-}
-
-function bridgeSummary(s: BridgeState | null): string {
-  if (!s) return "bridge=null";
-  const nEl = Object.keys(s.elements).length;
-  return `state=${s.app_state} day=${s.day_number} gt=${s.game_time.toFixed(0)} cash=${s.cash.toFixed(0)} scroll_y=${s.day_end_scroll_y?.toFixed(1) ?? "-"} els=${nEl}`;
-}
-
-async function waitForBridge(page: Page, timeout = 60_000): Promise<void> {
-  await page.waitForFunction(
-    () => (window as any).__kwtycoon_bridge != null,
-    { timeout },
-  );
-}
-
-async function waitForState(
-  page: Page,
-  state: string,
-  timeout = 60_000,
-): Promise<void> {
-  await page.waitForFunction(
-    (s) => (window as any).__kwtycoon_bridge?.app_state === s,
-    state,
-    { timeout },
-  );
-}
-
-async function waitForStateWithLogs(
-  page: Page,
-  state: string,
-  timeout: number,
-  logIntervalMs = 10_000,
-): Promise<void> {
-  const deadline = Date.now() + timeout;
-  while (Date.now() < deadline) {
-    const s = await bridge(page);
-    if (s?.app_state === state) {
-      log(`Reached state=${state} (gt=${s.game_time.toFixed(0)})`);
-      return;
-    }
-    log(`Waiting for ${state}: ${bridgeSummary(s)}`);
-    const remaining = deadline - Date.now();
-    if (remaining <= 0) break;
-    await page.waitForTimeout(Math.min(logIntervalMs, remaining));
-  }
-  const final_ = await bridge(page);
-  if (final_?.app_state === state) return;
-  throw new Error(
-    `Timed out waiting for state=${state} after ${timeout}ms. Last: ${bridgeSummary(final_)}`,
-  );
-}
-
-async function waitForElement(
-  page: Page,
-  name: string,
-  timeout = 30_000,
-): Promise<ElementRect> {
-  const el = await page.waitForFunction(
-    (n) => {
-      const e = (window as any).__kwtycoon_bridge?.elements?.[n];
-      return e && e.width > 1 && e.height > 1 ? e : null;
-    },
-    name,
-    { timeout },
-  );
-  return el.jsonValue() as Promise<ElementRect>;
-}
-
-async function waitForElementPrefix(
-  page: Page,
-  prefix: string,
-  timeout = 30_000,
-): Promise<{ name: string; rect: ElementRect }> {
-  const result = await page.waitForFunction(
-    (pfx) => {
-      const elems = (window as any).__kwtycoon_bridge?.elements;
-      if (!elems) return null;
-      for (const [key, val] of Object.entries(elems)) {
-        const e = val as any;
-        if (key.startsWith(pfx) && e.width > 1 && e.height > 1) {
-          return { name: key, rect: e };
-        }
-      }
-      return null;
-    },
-    prefix,
-    { timeout },
-  );
-  return result.jsonValue() as Promise<{ name: string; rect: ElementRect }>;
-}
-
-async function tapElement(
-  page: Page,
-  name: string,
-  holdMs = 2_000,
-): Promise<void> {
-  const el = await waitForElement(page, name);
-  const cx = el.x + el.width / 2;
-  const cy = el.y + el.height / 2;
-  await page.mouse.move(cx, cy);
-  await page.mouse.down();
-  await page.waitForTimeout(holdMs);
-  await page.mouse.up();
-  await page.waitForTimeout(300);
-}
-
-async function tapElementUntil(
-  page: Page,
-  name: string,
-  label: string,
-  check: (b: BridgeState | null) => boolean,
-  timeout = 60_000,
-): Promise<void> {
-  const deadline = Date.now() + timeout;
-  let attempt = 0;
-
-  while (Date.now() < deadline) {
-    attempt++;
-    const el = await waitForElement(page, name, Math.min(10_000, deadline - Date.now()));
-    const cx = el.x + el.width / 2;
-    const cy = el.y + el.height / 2;
-    await page.mouse.move(cx, cy);
-    await page.mouse.down();
-
-    const holdEnd = Math.min(Date.now() + 20_000, deadline);
-    while (Date.now() < holdEnd) {
-      await page.waitForTimeout(500);
-      const s = await bridge(page);
-      if (check(s)) {
-        await page.mouse.up();
-        log(`${label} succeeded on attempt ${attempt}: ${bridgeSummary(s)}`);
-        return;
-      }
-    }
-    await page.mouse.up();
-    await page.waitForTimeout(300);
-    log(`${label} attempt ${attempt} still pending, retrying...`);
-  }
-
-  const final_ = await bridge(page);
-  throw new Error(
-    `${label}: failed after ${attempt} attempts (${timeout}ms). Last: ${bridgeSummary(final_)}`,
-  );
-}
-
-async function tapCanvas(page: Page, x: number, y: number, holdMs = 2_000): Promise<void> {
-  await page.mouse.move(x, y);
-  await page.mouse.down();
-  await page.waitForTimeout(holdMs);
-  await page.mouse.up();
-  await page.waitForTimeout(300);
-}
-
-async function skipTutorial(page: Page): Promise<void> {
-  const state = await bridge(page);
-  if (!state?.tutorial_step) return;
-  await page.keyboard.press("Escape");
-  await page.waitForTimeout(500);
-}
+import { expect, type Page } from "@playwright/test";
+import {
+  test, IS_CI, bridge, log, placeOnGrid, enterClassicLot, tapElement, tapElementUntil,
+  waitForBridge, waitForElement, waitForFastDay,
+} from "../game";
 
 // ── Drag gesture helper ─────────────────────────────────────────────
 
@@ -239,12 +54,8 @@ test.describe("Touch scroll on iPad", () => {
       return;
     }
 
-    // ── 1. Splash → Play Now ──────────────────────────────────────
-    await page.goto("/", { waitUntil: "domcontentloaded" });
-    const playBtn = page.locator("button", { hasText: "PLAY NOW" });
-    await expect(playBtn).toBeVisible({ timeout: 60_000 });
-    await playBtn.click();
-    log("Clicked PLAY NOW");
+    // Exercise the direct link. The expandable report belongs to the classic UI.
+    await page.goto("/?view=2d#play", { waitUntil: "domcontentloaded", timeout: 60_000 });
 
     await expect(page.locator("canvas")).toBeAttached({ timeout: 60_000 });
     await page.locator("canvas").click({ position: { x: 10, y: 10 }, force: true });
@@ -252,17 +63,7 @@ test.describe("Touch scroll on iPad", () => {
     await waitForBridge(page, 60_000);
     log("Bridge ready");
 
-    // ── 2. Character setup ────────────────────────────────────────
-    await waitForElement(page, "NextButton", 60_000);
-    await tapElement(page, "NextButton");
-    await page.waitForTimeout(500);
-    await page.keyboard.press("Enter");
-    await page.waitForTimeout(1_000);
-
-    // ── 3. Skip tutorial ──────────────────────────────────────────
-    await waitForState(page, "Playing", 30_000);
-    await page.waitForTimeout(500);
-    await skipTutorial(page);
+    await enterClassicLot(page);
     log("Tutorial skipped");
 
     // ── 4. Place charger ──────────────────────────────────────────
@@ -273,25 +74,11 @@ test.describe("Touch scroll on iPad", () => {
       (b) => b?.selected_build_tool === "ChargerL2",
     );
 
-    const cashBefore = (await bridge(page))?.cash ?? 0;
-    const chargerHint = await waitForElementPrefix(page, "PlacementHint_Charger_", 15_000);
-    const chargerCx = chargerHint.rect.x + chargerHint.rect.width / 2;
-    const chargerCy = chargerHint.rect.y + chargerHint.rect.height / 2;
-
-    for (let placeAttempt = 0; placeAttempt < 10; placeAttempt++) {
-      await tapCanvas(page, chargerCx, chargerCy);
-      await page.waitForTimeout(1_000);
-      const s = await bridge(page);
-      if (s && s.cash < cashBefore) {
-        log(`Charger placed on attempt ${placeAttempt + 1}: ${bridgeSummary(s)}`);
-        break;
-      }
-      log(`Charger placement attempt ${placeAttempt + 1} pending...`);
-    }
+    await placeOnGrid(page, "ChargerL2");
 
     // ── 5. (Transformer skipped — L2 doesn't require one for validation)
 
-    // ── 6. Start day, 10x speed, wait for DayEnd ─────────────────
+    // ── 6. Start day, fast speed, wait for DayEnd ────────────────
     await tapElementUntil(
       page,
       "StartDayButton",
@@ -299,9 +86,10 @@ test.describe("Touch scroll on iPad", () => {
       (b) => b != null && b.game_time > 0,
     );
     await tapElement(page, "SpeedButton_Fast");
-    log("Day started at 10x speed");
+    log("Day started at fast speed");
 
-    await waitForStateWithLogs(page, "DayEnd", 240_000, 10_000);
+    const retina = testInfo.project.use.deviceScaleFactor === 2;
+    await waitForFastDay(page, retina);
     log("Reached DayEnd state");
 
     // ── 7. Expand KPI section ────────────────────────────────────
@@ -315,8 +103,14 @@ test.describe("Touch scroll on iPad", () => {
     // more chargers and richer data.
     const originalVp = page.viewportSize()!;
     await page.setViewportSize({ width: originalVp.width, height: 500 });
-    // Wait longer for Bevy to re-layout after viewport resize (CI frames can be >1s).
-    await page.waitForTimeout(3_000);
+    // The browser resizes first. On software GPUs the Bevy report can keep
+    // its old height for several seconds, putting the drag outside the canvas.
+    await page.waitForFunction(() => {
+      const canvas = document.querySelector("canvas");
+      const rect = (window as any).__kwtycoon_bridge?.elements?.DayEndScrollBody;
+      return canvas?.height === innerHeight * devicePixelRatio && rect?.height > 0 &&
+        rect.y + rect.height <= innerHeight;
+    }, undefined, { timeout: 45_000 });
 
     // Re-fetch scroll body rect after resize — layout coordinates have shifted.
     const scrollRect = await waitForElement(page, "DayEndScrollBody", 10_000);

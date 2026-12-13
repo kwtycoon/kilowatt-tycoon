@@ -31,11 +31,12 @@ __pycache__
 
 # Generated files (regenerated from manifest/tools)
 assets/asset_preview.html
-tools/generated_tile_mapping.py
 
 # OCPP data stream output
 ocpp_datastream/
 
-# AI playground
-spec/levels/reimagined/
+# Local secrets
 .env
+
+# Raw ElevenLabs takes and work-in-progress mixes
+/.local-audio/

@@ -5,10 +5,9 @@ pub mod site;
 
 use bevy::prelude::*;
 
-use crate::components::charger::{FaultType, RemoteAction};
+use crate::components::charger::RemoteAction;
 use crate::components::hacker::HackerAttackType;
 use crate::components::ticket::{TicketResolution, TicketType};
-use crate::resources::RepairRequestId;
 use crate::resources::achievements::AchievementKind;
 use crate::resources::multi_site::SiteId;
 use crate::resources::site_upgrades::OemTier;
@@ -31,6 +30,7 @@ impl Plugin for EventsPlugin {
             .add_message::<TicketEscalatedEvent>()
             .add_message::<RemoteActionRequestEvent>()
             .add_message::<RemoteActionResultEvent>()
+            .add_message::<RestartFinishedEvent>()
             .add_message::<CashChangedEvent>()
             .add_message::<ReputationChangedEvent>()
             .add_message::<GameEndedEvent>()
@@ -67,45 +67,14 @@ impl Plugin for EventsPlugin {
 
 // ============ Charger Events ============
 
-#[derive(Event, Message, Debug, Clone)]
-pub struct ChargerFaultEvent {
-    pub charger_entity: Entity,
-    pub charger_id: String,
-    pub fault_type: FaultType,
-    /// When true the fault was instantly cleared by O&M auto-remediation;
-    /// UI systems should suppress the notification.
-    pub auto_remediated: bool,
-}
+pub use kwt_engine::lifecycle::{
+    ChargerFaultEvent, ChargingCompleteEvent, DriverArrivedEvent, DriverLeftEvent,
+};
 
 #[derive(Event, Message, Debug, Clone)]
 pub struct ChargerFaultResolvedEvent {
     pub charger_entity: Entity,
     pub charger_id: String,
-}
-
-// ============ Driver Events ============
-
-#[derive(Event, Message, Debug, Clone)]
-pub struct DriverArrivedEvent {
-    pub driver_entity: Entity,
-    pub driver_id: String,
-    pub target_charger_id: Option<String>,
-}
-
-#[derive(Event, Message, Debug, Clone)]
-pub struct DriverLeftEvent {
-    pub driver_entity: Entity,
-    pub driver_id: String,
-    pub angry: bool,
-    pub revenue: f32,
-}
-
-#[derive(Event, Message, Debug, Clone)]
-pub struct ChargingCompleteEvent {
-    pub driver_entity: Entity,
-    pub charger_entity: Entity,
-    pub energy_delivered: f32,
-    pub revenue: f32,
 }
 
 // ============ Ticket Events ============
@@ -148,6 +117,14 @@ pub struct RemoteActionResultEvent {
     pub success: bool,
 }
 
+/// A timed restart ended. A failed one leaves the fault in place.
+#[derive(Event, Message, Debug, Clone)]
+pub struct RestartFinishedEvent {
+    pub charger_entity: Entity,
+    pub charger_id: String,
+    pub outcome: kwt_engine::faults::RestartOutcome,
+}
+
 // ============ Economy Events ============
 
 #[derive(Event, Message, Debug, Clone)]
@@ -180,11 +157,7 @@ pub struct ShowTooltipEvent {
 #[derive(Event, Message, Debug, Clone)]
 pub struct HideTooltipEvent;
 
-#[derive(Event, Message, Debug, Clone)]
-pub struct TransformerWarningEvent {
-    pub temperature: f32,
-    pub is_critical: bool,
-}
+pub use kwt_engine::power::TransformerWarningEvent;
 
 #[derive(Event, Message, Debug, Clone)]
 pub struct SpeedChangedEvent {
@@ -193,12 +166,7 @@ pub struct SpeedChangedEvent {
 
 // ============ Technician Events ============
 
-#[derive(Event, Message, Debug, Clone)]
-pub struct TechnicianDispatchEvent {
-    pub request_id: RepairRequestId,
-    pub charger_entity: Entity,
-    pub charger_id: String,
-}
+pub use kwt_engine::technician::TechnicianDispatchEvent;
 
 #[derive(Event, Message, Debug, Clone)]
 pub struct RepairCompleteEvent {
@@ -217,14 +185,11 @@ pub struct RepairFailedEvent {
 
 // ============ Transformer Fire Events ============
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum OverloadSeverity {
-    Warning,
-    Critical,
-}
+pub use kwt_engine::power::OverloadSeverity;
 
 #[derive(Event, Message, Debug, Clone)]
 pub struct TransformerOverloadWarningEvent {
+    pub site_id: SiteId,
     pub severity: OverloadSeverity,
     pub overload_pct: f32,
     pub has_power_management: bool,
@@ -259,6 +224,8 @@ pub struct AchievementUnlockedEvent {
 pub struct HackerAttackEvent {
     pub site_id: SiteId,
     pub attack_type: HackerAttackType,
+    /// The affected charger, when the incident is local to a single bay.
+    pub charger: Option<Entity>,
 }
 
 /// Emitted when a hacker attack is detected or auto-blocked by infosec systems.

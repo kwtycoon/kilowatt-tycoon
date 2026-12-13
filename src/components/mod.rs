@@ -1,10 +1,9 @@
 //! ECS Components for ChargeOps Simulator
 
 pub mod charger;
-pub mod driver;
+pub use kwt_company::components::{driver, power};
 pub mod emotion;
 pub mod hacker;
-pub mod power;
 pub mod robber;
 pub mod site;
 pub mod technician;
@@ -28,8 +27,7 @@ pub use traffic::*;
 pub struct ComponentsPlugin;
 
 impl Plugin for ComponentsPlugin {
-    fn build(&self, _app: &mut App) {
-        // Components are registered automatically when used
-        // This plugin exists for organizational purposes
+    fn build(&self, app: &mut App) {
+        app.register_required_components::<Technician, Visibility>();
     }
 }

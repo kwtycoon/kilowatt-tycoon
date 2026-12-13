@@ -1792,6 +1792,119 @@
         },
         "colors": [],
         "ai_prompt": "APAC driveable paving tile F"
+      },
+      {
+        "id": 178,
+        "name": "Fairway",
+        "rust_variant": "Fairway",
+        "filename": "tile_fairway.png",
+        "category": "marina",
+        "properties": {
+          "locked": true,
+          "driveable": true,
+          "buildable": false
+        },
+        "colors": [],
+        "ai_prompt": "Blue-green fairway water with scattered highlights"
+      },
+      {
+        "id": 179,
+        "name": "OpenWater",
+        "rust_variant": "OpenWater",
+        "filename": "tile_open_water.png",
+        "category": "marina",
+        "properties": {
+          "locked": true,
+          "driveable": false,
+          "buildable": false
+        },
+        "colors": [],
+        "ai_prompt": "Open harbor water matching the fairway surface"
+      },
+      {
+        "id": 180,
+        "name": "Dock",
+        "rust_variant": "Dock",
+        "filename": "tile_dock.png",
+        "category": "marina",
+        "properties": {
+          "locked": true,
+          "driveable": false,
+          "buildable": false
+        },
+        "colors": [],
+        "ai_prompt": "Warm timber planks with fasteners and parallel edge timbers"
+      },
+      {
+        "id": 181,
+        "name": "CamperBay",
+        "rust_variant": "CamperBay",
+        "filename": "tile_camper_bay.png",
+        "category": "marina",
+        "properties": {
+          "locked": true,
+          "driveable": false,
+          "buildable": false
+        },
+        "colors": [],
+        "ai_prompt": "Northbound pull-through lane with a camper symbol and entry chevron"
+      },
+      {
+        "id": 182,
+        "name": "BoatSlip",
+        "rust_variant": "BoatSlip",
+        "filename": "tile_boat_slip.png",
+        "category": "marina",
+        "properties": {
+          "locked": true,
+          "driveable": false,
+          "buildable": false
+        },
+        "colors": [],
+        "ai_prompt": "Blue-green charging slip with a dashed outline and ivory anchor"
+      },
+      {
+        "id": 183,
+        "name": "QuarryBay",
+        "rust_variant": "QuarryBay",
+        "filename": "tile_quarry_bay.png",
+        "category": "quarry",
+        "properties": {
+          "locked": true,
+          "driveable": false,
+          "buildable": false
+        },
+        "colors": [],
+        "ai_prompt": "Concrete pull-through lane, tyre marks, amber lines, charging bolt and direction arrow"
+      },
+      {
+        "id": 184,
+        "name": "SnowTrail",
+        "rust_variant": "SnowTrail",
+        "filename": "tile_snow_trail.png",
+        "category": "frostpeak",
+        "properties": {
+          "locked": true,
+          "driveable": true,
+          "buildable": false
+        },
+        "colors": [],
+        "ai_prompt": "Groomed snowmobile trail with parallel ski grooves and a tread imprint in packed snow"
+      },
+      {
+        "id": 185,
+        "name": "SledBay",
+        "rust_variant": "SledBay",
+        "filename": "tile_sled_bay.png",
+        "category": "frostpeak",
+        "properties": {
+          "locked": true,
+          "driveable": false,
+          "buildable": false,
+          "is_parking": true
+        },
+        "colors": [],
+        "ai_prompt": "Snowmobile charging lane with blue sidelines, a blue chevron and an orange bolt on packed snow"
       }
     ],
     "fixed_tiles": [
@@ -2183,6 +2296,114 @@
         ],
         "preferred_charger": "DcFast",
         "ai_prompt": "top-down electric firetruck #DC2626 bright red body, long rectangular silhouette, prominent emergency light bars on roof, water pump equipment visible from top, no visible wheels, heavy municipal emergency response vehicle"
+      },
+      {
+        "name": "HaulTruck",
+        "rust_variant": "HaulTruck",
+        "filename": "vehicle_haul_truck.png",
+        "dimensions": {
+          "width": 60,
+          "height": 158
+        },
+        "footprint_tiles": 3,
+        "compatible_chargers": [
+          "DcFast"
+        ],
+        "preferred_charger": "DcFast",
+        "ai_prompt": "Six muddy tyres, amber rock body and red aggregate load"
+      },
+      {
+        "name": "WheelLoader",
+        "rust_variant": "WheelLoader",
+        "filename": "vehicle_wheel_loader.png",
+        "dimensions": {
+          "width": 55,
+          "height": 135
+        },
+        "footprint_tiles": 3,
+        "compatible_chargers": [
+          "DcFast"
+        ],
+        "preferred_charger": "DcFast",
+        "ai_prompt": "Articulated electric loader with front bucket and glazed cab"
+      },
+      {
+        "name": "Excavator",
+        "rust_variant": "Excavator",
+        "filename": "vehicle_excavator.png",
+        "dimensions": {
+          "width": 55,
+          "height": 144
+        },
+        "footprint_tiles": 3,
+        "compatible_chargers": [
+          "DcFast"
+        ],
+        "preferred_charger": "DcFast",
+        "ai_prompt": "Yellow electric crawler excavator with a folded hydraulic arm"
+      },
+      {
+        "name": "Bulldozer",
+        "rust_variant": "Bulldozer",
+        "filename": "vehicle_bulldozer.png",
+        "dimensions": {
+          "width": 60,
+          "height": 126
+        },
+        "footprint_tiles": 3,
+        "compatible_chargers": [
+          "DcFast"
+        ],
+        "preferred_charger": "DcFast",
+        "ai_prompt": "Tracked electric dozer with a broad steel blade and rear ripper"
+      },
+      {
+        "name": "CamperVan",
+        "rust_variant": "CamperVan",
+        "filename": "vehicle_camper_van.png",
+        "dimensions": {
+          "width": 40,
+          "height": 100
+        },
+        "footprint_tiles": 2,
+        "compatible_chargers": [
+          "DcFast",
+          "AcLevel2"
+        ],
+        "preferred_charger": "DcFast",
+        "ai_prompt": "Top-down teal electric camper van with two solar panels and an ivory high roof"
+      },
+      {
+        "name": "Speedboat",
+        "rust_variant": "Speedboat",
+        "filename": "vehicle_speedboat.png",
+        "dimensions": {
+          "width": 40,
+          "height": 108
+        },
+        "footprint_tiles": 2,
+        "compatible_chargers": [
+          "DcFast",
+          "AcLevel2"
+        ],
+        "preferred_charger": "DcFast",
+        "ai_prompt": "Top-down electric runabout with a teak foredeck, blue windshield and two cream bucket seats"
+      },
+      {
+        "name": "Snowmobile",
+        "rust_variant": "Snowmobile",
+        "filename": "vehicle_snowmobile.png",
+        "dimensions": {
+          "width": 22,
+          "height": 48
+        },
+        "footprint_tiles": 1,
+        "compatible_chargers": [
+          "DcFast",
+          "AcLevel2"
+        ],
+        "preferred_charger": "DcFast",
+        "ai_prompt": "Top-down electric snowmobile with an orange hood, dark skis and a single rear track"
       }
     ]
   },
@@ -2542,6 +2763,26 @@
         "id": 42,
         "name": "DCFC100_Screen",
         "filename": "dcfc100/charger_dcfc100_screen.png"
+      },
+      {
+        "id": 43,
+        "name": "MCS_Available",
+        "filename": "mcs/charger_mcs_available.png"
+      },
+      {
+        "id": 44,
+        "name": "MCS_Charging",
+        "filename": "mcs/charger_mcs_charging.png"
+      },
+      {
+        "id": 45,
+        "name": "MCS_Offline",
+        "filename": "mcs/charger_mcs_offline.png"
+      },
+      {
+        "id": 46,
+        "name": "MCS_Warning",
+        "filename": "mcs/charger_mcs_warning.png"
       }
     ]
   },

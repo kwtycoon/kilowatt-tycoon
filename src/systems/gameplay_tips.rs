@@ -10,9 +10,9 @@ use crate::resources::site_upgrades::{
     DEMAND_BOOST_DURATION_SECS, DEMAND_BOOST_MULTIPLIER, OemTier, UpgradeId, upgrade_costs,
 };
 use crate::resources::strategy::WarrantyTier;
-use crate::resources::{GameClock, GameState, ImageAssets, MultiSiteManager};
+use crate::resources::{GameClock, GameState, MultiSiteManager};
 use crate::ui::sidebar::SecondaryNav;
-use crate::ui::toast::{TipToast, ToastContainer, spawn_tip_toast};
+use crate::ui::toast::{TipToast, ToastContainer, UpgradeHint, spawn_tip_toast};
 
 const CHECK_INTERVAL_GAME_SECS: f32 = 60.0;
 
@@ -45,9 +45,8 @@ pub fn check_gameplay_tips(
     game_clock: Res<GameClock>,
     game_state: Res<GameState>,
     multi_site: Res<MultiSiteManager>,
-    chargers: Query<&Charger>,
-    image_assets: Res<ImageAssets>,
-    time: Res<Time>,
+    chargers: Query<(&Charger, Option<&crate::components::BelongsToSite>)>,
+    #[cfg(feature = "v2")] session: Option<Res<crate::network::Session>>,
     mut tips_state: ResMut<GameplayTipsState>,
     existing_tips: Query<Entity, With<TipToast>>,
     container: Single<Entity, With<ToastContainer>>,
@@ -56,11 +55,17 @@ pub fn check_gameplay_tips(
         return;
     }
 
-    let elapsed = game_clock.game_time - tips_state.last_check_game_time;
-    if elapsed < CHECK_INTERVAL_GAME_SECS {
+    #[cfg(feature = "v2")]
+    if session.is_some_and(|s| !s.connected() || s.displayed_frame().is_none()) {
         return;
     }
-    tips_state.last_check_game_time = game_clock.game_time;
+    // Station-local wall time wraps at midnight and changes when switching sites.
+    let now = game_clock.total_game_time;
+    let elapsed = now - tips_state.last_check_game_time;
+    if (0. ..CHECK_INTERVAL_GAME_SECS).contains(&elapsed) {
+        return;
+    }
+    tips_state.last_check_game_time = now;
 
     let Some(site) = multi_site.active_site() else {
         return;
@@ -73,7 +78,13 @@ pub fn check_gameplay_tips(
     let dispatches_today = game_state.daily_history.current_day.dispatches;
     let sessions_today = game_state.daily_history.current_day.sessions;
     let charging_revenue = today_financials.charging_revenue;
-    let energy_cost = today_financials.energy_cost;
+    // Today's energy can still be in the meter waiting for period close.
+    let open_energy: f32 = multi_site
+        .owned_sites
+        .values()
+        .map(|s| s.utility_meter.total_energy_cost)
+        .sum();
+    let energy_cost = today_financials.energy_cost.max(open_energy);
     let repair_parts = today_financials.repair_parts;
     let repair_labor = today_financials.repair_labor;
     let repair_total = repair_parts + repair_labor;
@@ -85,7 +96,11 @@ pub fn check_gameplay_tips(
 
     let faulted_count = chargers
         .iter()
-        .filter(|c| c.current_fault.is_some())
+        .filter(|(c, owner)| {
+            owner.is_none_or(|o| o.site_id == site.id)
+                && c.current_fault.is_some()
+                && c.fault_discovered
+        })
         .count();
 
     let candidate = evaluate_tips(
@@ -108,15 +123,23 @@ pub fn check_gameplay_tips(
 
     if let Some(tip) = candidate {
         tips_state.shown.insert(tip.kind);
-        spawn_tip_toast(
+        let toast = spawn_tip_toast(
             &mut commands,
             *container,
             &tip.message,
-            game_clock.game_time,
-            time.elapsed_secs(),
-            image_assets.icon_info.clone(),
+            site.id,
             &existing_tips,
         );
+        let upgrade = match tip.kind {
+            TipKind::OmDetect => UpgradeId::OemDetect,
+            TipKind::OmOptimize => UpgradeId::OemOptimize,
+            TipKind::DemandBoost => UpgradeId::DemandBoost,
+            _ => return,
+        };
+        commands.entity(toast).insert(UpgradeHint {
+            site: site.id,
+            upgrade,
+        });
     }
 }
 
@@ -138,7 +161,7 @@ fn evaluate_tips(
     manual_reboots: u32,
     manual_dispatches: u32,
 ) -> Option<TipCandidate> {
-    let upgrades_path = SecondaryNav::BuildUpgrades.nav_path();
+    let upgrades_path = SecondaryNav::Upgrades.nav_path();
     let opex_path = SecondaryNav::StrategyOpex.nav_path();
     let pricing_path = SecondaryNav::StrategyPricing.nav_path();
 
@@ -161,7 +184,7 @@ fn evaluate_tips(
             TipKind::OmDetect,
             faulted_count >= 3 && oem_tier == OemTier::None && manual_reboots >= 3,
             format!(
-                "Struggling with faults? Buy {om_detect_name} in {upgrades_path} for instant detection and remote remediation."
+                "Struggling with faults? {om_detect_name} in {upgrades_path} detects faults in 10 seconds and attempts software resets."
             ),
         ),
         (
@@ -170,7 +193,7 @@ fn evaluate_tips(
                 && !oem_tier.at_least(OemTier::Optimize)
                 && manual_dispatches >= 3,
             format!(
-                "Dispatching techs all day? {om_optimize_name} in {upgrades_path} auto-dispatches for hardware faults and speeds up repairs by 25%."
+                "Dispatching techs all day? {om_optimize_name} in {upgrades_path} sends technicians automatically and cuts repair time by 25%."
             ),
         ),
         (
@@ -619,7 +642,7 @@ mod tests {
         );
         let msg = tip.expect("should fire om_detect").message;
         assert!(
-            msg.contains(&SecondaryNav::BuildUpgrades.nav_path()),
+            msg.contains(&SecondaryNav::Upgrades.nav_path()),
             "expected nav path in message, got: {msg}"
         );
     }

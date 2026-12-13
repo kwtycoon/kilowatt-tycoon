@@ -1,4 +1,4 @@
-//! ChargeOps Simulator Library
+//! Kilowatt Tycoon game client and compatibility exports.
 //!
 //! Core game logic, components, systems, and resources.
 //!
@@ -42,81 +42,130 @@
 #![allow(clippy::type_complexity)]
 #![allow(clippy::too_many_arguments)]
 
+#[cfg(feature = "graphics")]
 pub mod api;
+#[cfg(feature = "graphics")]
 pub mod audio;
+#[cfg(feature = "graphics")]
 pub mod components;
+#[cfg(feature = "graphics")]
 pub mod data;
+#[cfg(feature = "graphics")]
 pub mod errors;
+#[cfg(feature = "graphics")]
 pub mod events;
+#[cfg(feature = "graphics")]
 pub mod helpers;
+#[cfg(feature = "graphics")]
 pub mod hooks;
+#[cfg(feature = "v2")]
+pub mod network;
+#[cfg(feature = "graphics")]
 pub mod observers;
-#[cfg(feature = "ocpi")]
-pub mod ocpi;
-#[cfg(feature = "ocpp")]
-pub mod ocpp;
 #[cfg(feature = "openadr")]
 pub mod openadr;
+#[cfg(all(
+    target_arch = "wasm32",
+    any(feature = "ocpp", feature = "ocpi", feature = "openadr")
+))]
+mod protocol_feed;
+#[cfg(any(feature = "ocpp", feature = "ocpi"))]
+pub mod protocols;
+#[cfg(feature = "graphics")]
 pub mod resources;
+#[cfg(feature = "graphics")]
+pub mod returns;
+#[cfg(feature = "graphics")]
+pub mod save;
+#[cfg(feature = "graphics")]
 pub mod states;
+#[cfg(feature = "graphics")]
 pub mod systems;
+#[cfg(feature = "graphics")]
 pub mod ui;
+#[cfg(feature = "graphics")]
+pub mod weekly;
 
-use bevy::prelude::*;
-use bevy_ecs_tiled::prelude::*;
-use bevy_northstar::prelude::*;
+#[cfg(feature = "graphics")]
+pub use application::ChargeOpsPlugin;
 
-use api::ApiPlugin;
-use audio::AudioPlugin;
-use components::ComponentsPlugin;
-use data::DataPlugin;
-use errors::ErrorsPlugin;
-use events::EventsPlugin;
-use helpers::HelpersPlugin;
-use hooks::HooksPlugin;
-use observers::ObserversPlugin;
-#[cfg(feature = "ocpi")]
-use ocpi::OcpiPlugin;
-#[cfg(feature = "ocpp")]
-use ocpp::OcppPlugin;
-#[cfg(feature = "openadr")]
-use openadr::OpenAdrPlugin;
-use resources::ResourcesPlugin;
-use states::StatesPlugin;
-use systems::SystemsPlugin;
-use ui::UiPlugin;
+#[cfg(feature = "graphics")]
+mod application {
+    use super::*;
+    use bevy::prelude::*;
+    use bevy_ecs_tiled::prelude::TiledPlugin;
+    use bevy_northstar::prelude::*;
 
-/// Main game plugin that bundles all subsystems
-pub struct ChargeOpsPlugin;
+    use api::ApiPlugin;
+    use audio::AudioPlugin;
+    use components::ComponentsPlugin;
+    use data::DataPlugin;
+    use errors::ErrorsPlugin;
+    use events::EventsPlugin;
+    use helpers::HelpersPlugin;
+    use hooks::HooksPlugin;
+    use observers::ObserversPlugin;
+    #[cfg(feature = "openadr")]
+    use openadr::OpenAdrPlugin;
+    #[cfg(any(feature = "ocpp", feature = "ocpi"))]
+    use protocols::ProtocolsPlugin;
+    use resources::ResourcesPlugin;
+    use states::StatesPlugin;
+    use systems::SystemsPlugin;
+    use ui::UiPlugin;
 
-impl Plugin for ChargeOpsPlugin {
-    fn build(&self, app: &mut App) {
-        // Split into two add_plugins calls to stay within Bevy's tuple limit (15)
-        app.add_plugins((
-            // Error handling should be configured first
-            ErrorsPlugin,
-            StatesPlugin,
-            AudioPlugin,
-            ResourcesPlugin,
-            ComponentsPlugin,
-            EventsPlugin,
-            ObserversPlugin,
-            HooksPlugin,
-            HelpersPlugin,
-            DataPlugin,
-            SystemsPlugin,
-            UiPlugin,
-        ));
-        app.add_plugins((
-            ApiPlugin,
-            #[cfg(feature = "ocpi")]
-            OcpiPlugin,
-            #[cfg(feature = "ocpp")]
-            OcppPlugin,
-            #[cfg(feature = "openadr")]
-            OpenAdrPlugin,
-            NorthstarPlugin::<CardinalNeighborhood>::default(),
-            TiledPlugin::default(),
-        ));
+    /// Main game plugin that bundles all subsystems
+    pub struct ChargeOpsPlugin;
+
+    impl Plugin for ChargeOpsPlugin {
+        fn build(&self, app: &mut App) {
+            // Choose the authority before registering systems. A connected game
+            // receives world state and can never step or save a local campaign.
+            #[cfg(feature = "v2")]
+            if app.world().contains_resource::<network::Session>() {
+                app.add_plugins((
+                    ErrorsPlugin,
+                    AudioPlugin,
+                    ResourcesPlugin,
+                    ComponentsPlugin,
+                    EventsPlugin,
+                    UiPlugin,
+                    DataPlugin,
+                    helpers::PointerPlugin,
+                    TiledPlugin::default(),
+                ));
+                states::install_loading(app);
+                network::install(app);
+                return;
+            }
+            // Split into two add_plugins calls to stay within Bevy's tuple limit (15)
+            app.add_plugins((
+                // Error handling should be configured first
+                ErrorsPlugin,
+                StatesPlugin,
+                AudioPlugin,
+                ResourcesPlugin,
+                ComponentsPlugin,
+                EventsPlugin,
+                ObserversPlugin,
+                HooksPlugin,
+                HelpersPlugin,
+                DataPlugin,
+                SystemsPlugin,
+                UiPlugin,
+            ));
+            app.add_plugins((
+                ApiPlugin,
+                weekly::WeeklyPlugin,
+                returns::ReturnsPlugin,
+                save::SavePlugin,
+                #[cfg(any(feature = "ocpp", feature = "ocpi"))]
+                ProtocolsPlugin,
+                #[cfg(feature = "openadr")]
+                OpenAdrPlugin,
+                NorthstarPlugin::<CardinalNeighborhood>::default(),
+                TiledPlugin::default(),
+            ));
+        }
     }
 }

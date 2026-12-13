@@ -1,16 +1,15 @@
-//! Remote action system
-//!
-//! This module demonstrates error handling patterns in game systems:
-//! - Using `Result` types for operations that can fail
-//! - Graceful handling of missing entities
-//! - Event-driven error reporting
+//! Translate equipment command outcomes into campaign messages and rewards.
 
 use bevy::prelude::*;
 use rand::Rng;
 
-use crate::components::charger::{Charger, FaultType, RemoteAction};
+use crate::components::charger::{Charger, RemoteAction};
 use crate::errors::{ChargeOpsError, ChargeOpsResult};
-use crate::events::{ChargerFaultResolvedEvent, RemoteActionRequestEvent, RemoteActionResultEvent};
+use crate::events::{
+    ChargerFaultResolvedEvent, RemoteActionRequestEvent, RemoteActionResultEvent,
+    RestartFinishedEvent,
+};
+use kwt_engine::faults::{RestartOutcome, VISIBLE_RESTART_SECS};
 
 /// Result of executing a remote action
 #[derive(Debug, Clone)]
@@ -24,98 +23,55 @@ pub struct ActionExecutionResult {
 ///
 /// This is a fallible helper function that can be used for testing
 /// or for more granular error handling.
-pub fn try_execute_action(
-    charger: &mut Charger,
+pub fn try_execute_action<O>(
+    charger: &mut kwt_engine::charger::Charger<O>,
     action: RemoteAction,
     success_roll: f32,
 ) -> ChargeOpsResult<ActionExecutionResult> {
-    // Validate action can be performed
-    if charger.is_on_cooldown(action) {
-        return Err(ChargeOpsError::ActionFailed {
-            action: format!("{action:?}"),
-            reason: "Action is on cooldown".to_string(),
-        });
-    }
-
-    let is_reboot = matches!(action, RemoteAction::SoftReboot | RemoteAction::HardReboot);
-
-    // Reboots always succeed; other actions use a probability roll
-    let effective_rate = charger.effective_action_success(action);
-    let success = is_reboot || success_roll < effective_rate;
-
-    // Start cooldown regardless of success
-    charger.start_cooldown(action);
-
-    if !success {
-        return Ok(ActionExecutionResult {
-            success: false,
-            fault_resolved: false,
-            message: format!(
-                "{:?} failed (rolled {:.0}%, needed < {:.0}%)",
-                action,
-                success_roll * 100.0,
-                effective_rate * 100.0
-            ),
-        });
-    }
-
-    // Execute the action
-    let (fault_resolved, message) = match action {
-        RemoteAction::SoftReboot | RemoteAction::HardReboot => execute_reboot(charger, action),
-        RemoteAction::ReleaseConnector => execute_release_connector(charger),
-        RemoteAction::Disable => execute_disable(charger),
-        RemoteAction::Enable => execute_enable(charger),
+    use kwt_engine::faults::RemoteResult::*;
+    let result = if action.is_restart() {
+        charger.begin_restart(action, VISIBLE_RESTART_SECS, success_roll)
+    } else {
+        charger.remote_action(action, success_roll)
     };
-
+    let message = match result {
+        Restarting => format!("{action:?} started"),
+        InvalidRestart => "Choose a soft or hard reboot.".into(),
+        Offline => "No connection to the charger. Try again when it is back online.".into(),
+        ServiceHold => "On-site service hold. Only the lock owner can release this circuit.".into(),
+        Trapped => "Connector stuck in vehicle. Send your hero or a technician.".into(),
+        CoolingDown => {
+            return Err(ChargeOpsError::ActionFailed {
+                action: format!("{action:?}"),
+                reason: "Action is on cooldown".into(),
+            });
+        }
+        Failed { rate } => format!(
+            "{action:?} failed (rolled {:.0}%, needed < {:.0}%)",
+            success_roll * 100.,
+            rate * 100.
+        ),
+        NeedsTechnician(fault) => {
+            format!(
+                "{} needs on-site service. Restart blocked.",
+                fault.display_name()
+            )
+        }
+        Cleared => format!("{action:?} succeeded, fault cleared"),
+        Healthy => format!("{action:?} succeeded, no fault to clear"),
+        NoJam => "No jammed connector to release".into(),
+        Disabled => format!("Charger {} disabled", charger.id),
+        Enabled => format!("Charger {} enabled", charger.id),
+    };
     Ok(ActionExecutionResult {
-        success: true,
-        fault_resolved,
+        // The protocol feed emits a new boot only for a restart that began.
+        success: matches!(
+            result,
+            Restarting | Cleared | Healthy | NoJam | Disabled | Enabled
+        ),
+        fault_resolved: result == Cleared,
         message,
     })
-}
-
-fn execute_reboot(charger: &mut Charger, action: RemoteAction) -> (bool, String) {
-    if let Some(fault) = charger.current_fault {
-        match fault {
-            FaultType::CommunicationError | FaultType::FirmwareFault | FaultType::PaymentError => {
-                charger.current_fault = None;
-                charger.fault_discovered = false;
-                charger.reboot_attempts = 0;
-                (true, format!("{action:?} succeeded, fault cleared"))
-            }
-            FaultType::CableDamage | FaultType::GroundFault | FaultType::CableTheft => (
-                false,
-                format!("{action:?} succeeded but fault {fault:?} requires technician"),
-            ),
-        }
-    } else {
-        (false, format!("{action:?} succeeded, no fault to clear"))
-    }
-}
-
-fn execute_release_connector(charger: &mut Charger) -> (bool, String) {
-    if charger.current_fault == Some(FaultType::CableDamage) {
-        // Clearing current_fault causes state() to return Available
-        charger.current_fault = None;
-        charger.fault_discovered = false;
-        (true, "Connector released successfully".to_string())
-    } else {
-        (false, "No cable damage to release".to_string())
-    }
-}
-
-fn execute_disable(charger: &mut Charger) -> (bool, String) {
-    // Setting is_disabled causes state() to return Disabled
-    charger.is_disabled = true;
-    charger.is_charging = false;
-    charger.current_power_kw = 0.0;
-    (false, format!("Charger {} disabled", charger.id))
-}
-
-fn execute_enable(charger: &mut Charger) -> (bool, String) {
-    // Clearing is_disabled causes state() to compute from current_fault/is_charging
-    charger.is_disabled = false;
-    (false, format!("Charger {} enabled", charger.id))
 }
 
 /// Process remote action requests (always available, not gated on O&M tier)
@@ -143,9 +99,6 @@ pub fn action_system(
         let charger_id = charger.id.clone();
         let success_roll = rng.random::<f32>();
 
-        // Capture fault timestamps before action (may clear them)
-        let fault_occurred_at = charger.fault_occurred_at;
-
         // Execute the action using the fallible helper
         match try_execute_action(&mut charger, event.action, success_roll) {
             Ok(execution_result) => {
@@ -153,23 +106,13 @@ pub fn action_system(
 
                 // Send fault resolved event if applicable
                 if execution_result.fault_resolved {
-                    let occurred_at = fault_occurred_at.unwrap_or(game_clock.total_game_time);
-                    let resolved_at = game_clock.total_game_time;
-
-                    // Recover reliability for fast remote fix
-                    let downtime = resolved_at - occurred_at;
                     let oem_recovery = multi_site
                         .get_site(belongs.site_id)
                         .map(|s| s.site_upgrades.oem_tier.reliability_recovery_multiplier())
                         .unwrap_or(1.0);
-                    charger.recover_reliability_fast_fix(downtime, oem_recovery);
+                    charger.finish_reboot(game_clock.total_game_time, oem_recovery);
 
                     game_state.record_reputation(crate::resources::ReputationSource::Repair);
-
-                    // Clear fault timestamps
-                    charger.fault_occurred_at = None;
-                    charger.fault_detected_at = None;
-                    charger.fault_is_detected = true;
 
                     resolved_events.write(ChargerFaultResolvedEvent {
                         charger_entity: event.charger_entity,
@@ -199,4 +142,57 @@ pub fn action_system(
             }
         }
     }
+}
+
+/// Restarts last a couple of seconds on the clock people watch: halved at
+/// Fast and frozen while paused.
+#[allow(clippy::too_many_arguments)]
+pub fn charger_restart_system(
+    mut units: kwt_engine::faults::ChargerOperations<crate::resources::CharacterKind>,
+    owners: Query<&crate::components::BelongsToSite>,
+    clock: Res<crate::resources::GameClock>,
+    time: Res<Time>,
+    multi_site: Res<crate::resources::MultiSiteManager>,
+    mut game_state: ResMut<crate::resources::GameState>,
+    mut resolved: MessageWriter<ChargerFaultResolvedEvent>,
+    mut finished: MessageWriter<RestartFinishedEvent>,
+    mut activity: MessageWriter<crate::events::ChargerFaultEvent>,
+) {
+    let seconds = time.delta_secs() * clock.speed.drama_multiplier();
+    if seconds <= 0. {
+        return;
+    }
+    units.restarts(seconds, |id, charger, outcome| {
+        if let RestartOutcome::Cleared(fault_type) = outcome {
+            let recovery = owners
+                .get(id)
+                .ok()
+                .and_then(|o| multi_site.get_site(o.site_id))
+                .map_or(1., |s| {
+                    s.site_upgrades.oem_tier.reliability_recovery_multiplier()
+                });
+            charger.finish_reboot(clock.total_game_time, recovery);
+            if charger.automatic_fix {
+                activity.write(crate::events::ChargerFaultEvent {
+                    charger_entity: id,
+                    charger_id: charger.id.clone(),
+                    fault_type,
+                    auto_remediated: true,
+                });
+            }
+            game_state.record_reputation(crate::resources::ReputationSource::Repair);
+            resolved.write(ChargerFaultResolvedEvent {
+                charger_entity: id,
+                charger_id: charger.id.clone(),
+            });
+        }
+        if matches!(outcome, RestartOutcome::Failed(_)) && charger.automatic_restart().is_some() {
+            return;
+        }
+        finished.write(RestartFinishedEvent {
+            charger_entity: id,
+            charger_id: charger.id.clone(),
+            outcome,
+        });
+    });
 }

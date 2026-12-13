@@ -1,3 +1,14 @@
 [alias]
-# Run native build with dynamic linking for faster iteration
-run-native = "run --features native"
+# Opt in directly so --all-features can reuse the normal desktop renderer.
+run-native = "run --locked --features bevy/dynamic_linking --bin kilowatt_tycoon"
+# The company enables the station simulation in the engine. These three
+# libraries share one dependency graph without building the renderer.
+sim-check = "check --locked --lib -p kwt-engine -p kwt-server -p kwt-company"
+sim-test = "test --locked --lib -p kwt-engine -p kwt-server -p kwt-company"
+# Two renderers on the original game. F6 switches views during play.
+v2 = "run --locked --features v2 --bin kilowatt_tycoon -- --3d"
+# Match plain cargo build, test, and the native verification scripts.
+v2-dev = "run --locked --features v2 --bin kilowatt_tycoon -- --3d --mute"
+v2-check = "test --locked --features v2 --lib --bin kilowatt_tycoon"
+# Quick Charge Express sample in a temporary company.
+v2-showcase = "run --locked --features v2 --bin kilowatt_tycoon -- --3d --quick-charge"

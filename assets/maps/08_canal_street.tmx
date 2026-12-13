@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<map version="1.10" tiledversion="1.11.2" orientation="orthogonal" renderorder="right-down" width="16" height="14" tilewidth="64" tileheight="64" infinite="0" nextlayerid="3" nextobjectid="8">
+ <properties>
+  <property name="archetype" value="curbside"/>
+  <property name="challenge_level" type="int" value="2"/>
+  <property name="description" value="Four parallel bays beside Ottawa’s canal. Start with Level 2 posts and share a 100 kVA supply across both curbs."/>
+  <property name="grid_capacity_kva" type="float" value="100"/>
+  <property name="popularity" type="float" value="72"/>
+  <property name="rent_cost" type="float" value="8000"/>
+  <property name="site_name" value="Canal Street"/>
+ </properties>
+ <tileset firstgid="1" source="../tilesets/kilowatt_tiles.tsx"/>
+ <layer id="1" name="tiles" width="16" height="14">
+  <data encoding="csv">
+94,94,94,94,94,94,94,94,94,94,94,94,94,94,94,94,
+95,95,95,95,95,95,95,95,95,95,95,95,95,95,95,95,
+1,24,24,24,24,19,5,5,5,5,19,24,24,24,24,1,
+1,24,24,24,24,44,5,5,5,5,44,24,24,24,24,1,
+1,24,24,24,24,19,37,5,5,5,19,24,24,24,24,1,
+1,24,24,24,24,19,7,5,5,6,19,24,24,24,24,1,
+1,24,24,24,24,19,5,5,5,37,19,24,24,24,24,1,
+1,24,24,24,24,44,5,5,5,5,44,24,24,24,24,1,
+1,24,24,24,24,19,37,5,5,5,19,24,24,24,24,1,
+1,24,24,24,24,45,7,5,5,6,45,24,24,24,24,1,
+1,24,24,24,24,19,5,5,5,37,19,24,24,24,24,1,
+1,1,1,1,1,44,5,5,5,5,44,1,1,1,1,1,
+1,1,1,1,1,19,5,5,5,5,19,1,1,1,1,1,
+1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1
+  </data>
+ </layer>
+ <objectgroup id="2" name="zones">
+  <object id="1" type="entry" x="0" y="64" width="64" height="64"/>
+  <object id="2" type="exit" x="960" y="64" width="64" height="64"/>
+  <object id="3" type="parking_area" x="384" y="256" width="64" height="384"/>
+  <object id="4" type="parking_area" x="576" y="320" width="64" height="384"/>
+  <object id="5" type="transformer_zone" x="768" y="704" width="192" height="128"/>
+  <object id="6" type="waiting_space" x="576" y="192" width="64" height="64"/>
+  <object id="7" type="waiting_space" x="384" y="704" width="64" height="64"/>
+ </objectgroup>
+</map>

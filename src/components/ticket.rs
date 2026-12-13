@@ -30,7 +30,7 @@ impl TicketType {
         use crate::components::charger::FaultType;
         match fault {
             FaultType::CommunicationError => TicketType::SessionDidntStart,
-            FaultType::CableDamage => TicketType::ConnectorStuck,
+            FaultType::CableDamage | FaultType::StuckConnector => TicketType::ConnectorStuck,
             FaultType::PaymentError => TicketType::BillingDispute,
             FaultType::GroundFault => TicketType::SessionDidntStart,
             FaultType::FirmwareFault => TicketType::AppError,
@@ -62,7 +62,7 @@ impl TicketType {
 }
 
 /// Ticket status
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub enum TicketStatus {
     #[default]
     Created,
@@ -112,13 +112,14 @@ impl TicketResolution {
 }
 
 /// Main ticket component
-#[derive(Component, Debug, Clone)]
+#[derive(Component, Debug, Clone, Serialize, Deserialize)]
 pub struct Ticket {
     pub id: String,
     pub ticket_type: TicketType,
     pub charger_id: String,
     pub driver_id: Option<String>,
     pub session_value: f32,
+    /// Ticket timestamps use GameClock::total_game_time across shifts.
     pub created_at: f32,
     pub sla_deadline: f32,
     pub status: TicketStatus,

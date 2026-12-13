@@ -1,12 +1,14 @@
 //! Click-to-select interaction system
 
+use crate::ui::input::Interaction;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 
-use crate::components::charger::{Charger, ChargerSprite};
-use crate::helpers::GamePointer;
-use crate::resources::{BuildState, BuildTool, SelectedChargerEntity};
-use crate::systems::WorldCamera;
+use crate::components::{BelongsToSite, Charger, ChargerSprite};
+use crate::helpers::{ChargerHitTarget, GamePointer, WorldProjection, canopy_layout};
+use crate::resources::{
+    BuildState, BuildTool, ImageAssets, MultiSiteManager, SelectedChargerEntity,
+};
 use crate::systems::sprite::BrokenChargerIcon;
 use crate::ui::radial_menu::RadialMenuDismissLayer;
 
@@ -16,15 +18,18 @@ use crate::ui::radial_menu::RadialMenuDismissLayer;
 pub fn click_to_select_charger(
     mouse: Res<ButtonInput<MouseButton>>,
     pointer: Res<GamePointer>,
-    cameras: Query<(&Camera, &GlobalTransform), With<WorldCamera>>,
+    cameras: WorldProjection,
+    markers: Query<(&ChargerHitTarget, &GlobalTransform)>,
     broken_icons: Query<(&BrokenChargerIcon, &GlobalTransform, &Sprite)>,
     charger_sprites: Query<(&ChargerSprite, &GlobalTransform, &Sprite)>,
-    chargers: Query<Entity, With<Charger>>,
+    chargers: Query<(Entity, &GlobalTransform, &Charger, Option<&BelongsToSite>)>,
     mut selected: ResMut<SelectedChargerEntity>,
     mut build_state: ResMut<BuildState>,
     // Exclude radial menu dismiss layer - it handles its own click-to-deselect
     ui_interactions: Query<&Interaction, Without<RadialMenuDismissLayer>>,
     images: Res<Assets<Image>>,
+    assets: Res<ImageAssets>,
+    sites: Res<MultiSiteManager>,
     windows: Query<&Window, With<PrimaryWindow>>,
 ) {
     // Pointer tap (mouse left-click or single touch) OR desktop right-click
@@ -66,12 +71,30 @@ pub fn click_to_select_charger(
         return;
     };
 
-    let Ok((camera, camera_transform)) = cameras.single() else {
+    let Some(camera) = cameras.active() else {
         return;
     };
 
+    if camera.site.is_some() {
+        if build_state.selected_tool == BuildTool::Select {
+            let clicked = camera
+                .indicator_at(cursor_position, markers.iter())
+                .filter(|id| chargers.contains(*id))
+                .or_else(|| {
+                    camera.charger_at(
+                        cursor_position,
+                        chargers.iter().map(|(entity, transform, ..)| {
+                            (entity, transform.translation().truncate())
+                        }),
+                    )
+                });
+            selected.0 = clicked.filter(|&entity| selected.0 != Some(entity));
+        }
+        return;
+    }
+
     // Convert screen position to world position
-    let Ok(world_position) = camera.viewport_to_world_2d(camera_transform, cursor_position) else {
+    let Some(world_position) = camera.world_at(cursor_position) else {
         return;
     };
 
@@ -98,19 +121,27 @@ pub fn click_to_select_charger(
         }
     }
 
-    if let Some(entity) = clicked_charger {
-        if selected.0 == Some(entity) {
-            // Clicking same charger - deselect
-            selected.0 = None;
-        } else {
-            selected.0 = Some(entity);
-        }
-    } else {
-        // Clicked on nothing - deselect
-        if selected.0.is_some() {
-            selected.0 = None;
-        }
+    // The fault marker and cabinet take precedence over the roof. Leave
+    // construction and sales to the active tool, including on touch.
+    if clicked_charger.is_none()
+        && build_state.selected_tool == BuildTool::Select
+        && let Some(site) = sites.active_site()
+        && let Some(image) = images.get(&assets.prop_photovoltaic_canopy)
+        && let Some(roof) = site
+            .grid
+            .photovoltaic_canopies
+            .iter()
+            .find(|roof| canopy_layout(roof).hit(world_position - site.world_offset(), image))
+    {
+        clicked_charger = chargers.iter().find_map(|(id, _, charger, owner)| {
+            (owner.is_some_and(|owner| owner.site_id == site.id)
+                && charger
+                    .grid_position
+                    .is_some_and(|pad| roof.covered_charger_positions.contains(&pad)))
+            .then_some(id)
+        });
     }
+    selected.0 = clicked_charger.filter(|&entity| selected.0 != Some(entity));
 }
 
 fn should_ignore_pointer_charger_selection(tool: BuildTool) -> bool {
@@ -150,7 +181,9 @@ pub fn keyboard_shortcuts(
     keyboard: Res<ButtonInput<KeyCode>>,
     mut game_clock: ResMut<crate::resources::GameClock>,
 ) {
-    if keyboard.just_pressed(KeyCode::Space) {
+    // Garage owns space for the duration of a stroke, even when the
+    // player pauses, resumes or releases it in a later input frame.
+    if !game_clock.in_service() && keyboard.just_pressed(KeyCode::Space) {
         game_clock.toggle_pause();
         info!("Pause toggled via spacebar");
     }
@@ -159,6 +192,34 @@ pub fn keyboard_shortcuts(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_ratchet_stroke_cannot_toggle_the_service_clock() {
+        use crate::resources::{GameClock, GameSpeed};
+        let mut app = App::new();
+        app.init_resource::<GameClock>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .add_systems(Update, keyboard_shortcuts);
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::Space);
+        app.world_mut()
+            .resource_mut::<GameClock>()
+            .set_speed(GameSpeed::Service);
+        app.update();
+        assert_eq!(
+            app.world().resource::<GameClock>().speed,
+            GameSpeed::Service
+        );
+        app.world_mut().resource_mut::<GameClock>().pause();
+        app.update();
+        assert!(app.world().resource::<GameClock>().is_paused());
+        app.world_mut()
+            .resource_mut::<GameClock>()
+            .set_speed(GameSpeed::Normal);
+        app.update();
+        assert!(app.world().resource::<GameClock>().is_paused());
+    }
 
     #[test]
     fn photovoltaic_canopy_tool_blocks_pointer_charger_selection() {

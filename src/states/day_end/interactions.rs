@@ -1,9 +1,8 @@
+use crate::ui::input::Interaction;
 use bevy::prelude::*;
 
 use crate::states::day_end::report::DayEndReport;
-use crate::states::day_end::{
-    DayEndModalContainer, DayEndShareText, KpiCollapsed, KpiExpanded, LinkedInShareButton,
-};
+use crate::states::day_end::{DayEndModalContainer, KpiCollapsed, KpiExpanded};
 use crate::states::{AppState, DayEndContinueButton, DayEndUI, KpiToggleButton};
 
 /// Handle continue button click and keyboard shortcuts to advance to next day.
@@ -11,18 +10,20 @@ pub(crate) fn day_end_system(
     keyboard: Res<ButtonInput<KeyCode>>,
     mut next_state: ResMut<NextState<AppState>>,
     continue_query: Query<&Interaction, (Changed<Interaction>, With<DayEndContinueButton>)>,
+    week: Option<Res<crate::weekly::Weekly>>,
 ) {
-    for interaction in &continue_query {
-        if *interaction == Interaction::Pressed {
-            next_state.set(AppState::Playing);
-        }
-    }
-
-    if keyboard.just_pressed(KeyCode::Space)
-        || keyboard.just_pressed(KeyCode::Enter)
-        || keyboard.just_pressed(KeyCode::Escape)
+    if continue_query
+        .iter()
+        .any(|press| *press == Interaction::Pressed)
+        || keyboard.any_just_pressed([KeyCode::Space, KeyCode::Enter, KeyCode::Escape])
     {
-        next_state.set(AppState::Playing);
+        next_state.set(
+            if week.as_deref().is_some_and(crate::weekly::Weekly::finished) {
+                AppState::Loading
+            } else {
+                AppState::Playing
+            },
+        );
     }
 }
 
@@ -95,66 +96,15 @@ pub(crate) fn kpi_toggle_system(
     }
 }
 
-/// Handle LinkedIn share button click.
-pub(crate) fn linkedin_share_system(
-    share_query: Query<&Interaction, (Changed<Interaction>, With<LinkedInShareButton>)>,
-    share_text: Option<Res<DayEndShareText>>,
-) {
-    for interaction in &share_query {
-        if *interaction == Interaction::Pressed {
-            let text = share_text
-                .as_ref()
-                .map(|s| s.0.as_str())
-                .unwrap_or("Playing Kilowatt Tycoon! #KilowattTycoon #EVCharging");
-            open_linkedin_share(text);
-        }
-    }
-}
-
-fn open_linkedin_share(text: &str) {
-    let encoded_text = url_encode(text);
-    let url = format!("https://www.linkedin.com/feed/?shareActive=true&text={encoded_text}");
-
-    #[cfg(target_arch = "wasm32")]
-    {
-        if let Some(window) = web_sys::window() {
-            let _ = window.open_with_url_and_target(&url, "_blank");
-        }
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        if let Err(e) = webbrowser::open(&url) {
-            bevy::log::error!("Failed to open LinkedIn share URL: {e}");
-        }
-    }
-}
-
-fn url_encode(s: &str) -> String {
-    let mut result = String::with_capacity(s.len() * 3);
-    for byte in s.bytes() {
-        match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                result.push(byte as char);
-            }
-            b' ' => result.push_str("%20"),
-            _ => {
-                result.push_str(&format!("%{byte:02X}"));
-            }
-        }
-    }
-    result
-}
-
 /// Auto-submit score to leaderboard when entering day end state.
 pub(crate) fn auto_submit_score_on_day_end(
     mut commands: Commands,
     game_state: Res<crate::resources::GameState>,
     player_profile: Res<crate::resources::PlayerProfile>,
-    supabase_config: Option<Res<crate::api::SupabaseConfig>>,
+    leaderboard_service: Option<Res<crate::api::LeaderboardService>>,
     mut leaderboard_data: ResMut<crate::resources::LeaderboardData>,
 ) {
-    if let Some(config) = supabase_config.as_ref() {
+    if let Some(config) = leaderboard_service.as_ref() {
         let cumulative_score = game_state.calculate_cumulative_score();
 
         info!(
@@ -195,7 +145,7 @@ pub(crate) fn auto_submit_score_on_day_end(
 
         leaderboard_data.last_fetched_at_secs = None;
     } else {
-        info!("Supabase not configured, skipping score submission");
+        info!("No leaderboard, skipping score submission");
     }
 }
 
@@ -213,12 +163,13 @@ pub(crate) fn on_exit_day_end(
     mut build_state: ResMut<crate::resources::BuildState>,
     mut environment: ResMut<crate::resources::EnvironmentState>,
     mut carbon_market: ResMut<crate::resources::site_energy::CarbonCreditMarket>,
+    mut fleet_mgr: ResMut<crate::resources::FleetContractManager>,
+    morning: Option<Res<MorningRate>>,
 ) {
     for entity in &query {
         commands.entity(entity).try_despawn();
     }
 
-    commands.remove_resource::<DayEndShareText>();
     commands.remove_resource::<DayEndReport>();
 
     for entity in &drivers {
@@ -234,39 +185,62 @@ pub(crate) fn on_exit_day_end(
     }
 
     for mut charger in &mut chargers {
-        charger.is_charging = false;
-        charger.current_power_kw = 0.0;
-        charger.requested_power_kw = 0.0;
-        charger.allocated_power_kw = 0.0;
-        charger.session_start_game_time = None;
-        charger.energy_delivered_kwh_today = 0.0;
+        clear_session(&mut charger);
     }
-
-    multi_site.reset_all_sites_for_new_day();
-
-    game_state.daily_history.current_day = crate::resources::game_state::CurrentDayTracker {
-        site_id: multi_site.viewed_site_id,
-        starting_reputation: game_state.reputation,
-        ..Default::default()
-    };
-
-    game_clock.start_new_day();
-
-    if let Some(date) =
-        chrono::NaiveDate::from_ymd_opt(game_clock.year as i32, game_clock.month, game_clock.day)
-    {
-        game_state.ledger.current_date = date;
-    }
-
-    environment.reset_for_new_day();
-
+    advance_morning(
+        &mut game_clock,
+        &mut multi_site,
+        &mut game_state,
+        &mut environment,
+        &mut fleet_mgr,
+    );
     build_state.is_open = false;
-
-    let mut rng = rand::rng();
-    carbon_market.fluctuate(&mut rng);
+    if let Some(rate) = morning {
+        *carbon_market = rate.0.clone();
+        commands.remove_resource::<MorningRate>();
+    } else {
+        carbon_market.fluctuate(&mut rand::rng());
+    }
     info!(
         "Starting Day {} - Carbon credit rate: ${:.2}/kWh",
         game_clock.day,
         carbon_market.rate_per_kwh()
     );
+}
+
+/// Sampled once at settlement so Continue, retries and a reload all see
+/// the same opening quote without mutating the report being reviewed.
+#[derive(Resource)]
+pub(crate) struct MorningRate(pub crate::resources::CarbonCreditMarket);
+
+pub(crate) fn clear_session(charger: &mut crate::components::Charger) {
+    charger.stop_session();
+    charger.reset_readings();
+    charger.energy_delivered_kwh_today = 0.0;
+    charger.pending_ad_revenue = 0.0;
+    // The emergency wind-down limit can discard an unroutable vehicle.
+    // Never restore a request to free a driver who no longer exists.
+    charger.cancel_stuck_connector();
+    charger.connectors.engaged = None;
+    charger.connectors.jammed = false;
+}
+
+/// The report and the live transition must agree, including at year end.
+pub(crate) fn advance_morning(
+    game_clock: &mut crate::resources::GameClock,
+    multi_site: &mut crate::resources::MultiSiteManager,
+    game_state: &mut crate::resources::GameState,
+    environment: &mut crate::resources::EnvironmentState,
+    fleet_mgr: &mut crate::resources::FleetContractManager,
+) {
+    multi_site.reset_all_sites_for_new_day();
+    game_state.daily_history.current_day = crate::resources::game_state::CurrentDayTracker {
+        site_id: multi_site.viewed_site_id,
+        starting_reputation: game_state.reputation,
+        ..Default::default()
+    };
+    game_clock.start_new_day();
+    fleet_mgr.reset_daily();
+    game_state.ledger.current_date = game_clock.ledger_date();
+    environment.reset_for_new_day();
 }

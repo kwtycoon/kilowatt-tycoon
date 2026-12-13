@@ -21,10 +21,10 @@ pub fn update_site_entity_visibility(
     let viewed_site_id = multi_site.viewed_site_id;
 
     for (site_root, mut visibility) in &mut site_roots {
-        *visibility = if Some(site_root.site_id) == viewed_site_id {
+        visibility.set_if_neq(if Some(site_root.site_id) == viewed_site_id {
             Visibility::Visible
         } else {
             Visibility::Hidden
-        };
+        });
     }
 }

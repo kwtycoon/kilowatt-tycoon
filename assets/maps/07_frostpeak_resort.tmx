@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<map version="1.10" tiledversion="1.11.2" orientation="orthogonal" renderorder="right-down" width="22" height="18" tilewidth="64" tileheight="64" infinite="0" nextlayerid="3" nextobjectid="10">
+ <properties>
+  <property name="archetype" value="frostpeak"/>
+  <property name="challenge_level" type="int" value="5"/>
+  <property name="description" value="Six car bays by the lodge and four snowmobile lanes on the forest circuit share one 800 kVA feed. Equip both sides before the first lift."/>
+  <property name="grid_capacity_kva" type="float" value="800"/>
+  <property name="popularity" type="float" value="88"/>
+  <property name="rent_cost" type="float" value="30000"/>
+  <property name="site_name" value="Frostpeak Resort"/>
+ </properties>
+ <tileset firstgid="1" source="../tilesets/kilowatt_tiles.tsx"/>
+ <layer id="1" name="tiles" width="22" height="18">
+  <data encoding="csv">
+1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,
+1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,
+1,44,44,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,44,1,44,
+1,1,1,1,1,1,185,185,185,185,185,185,185,185,185,185,185,185,185,185,185,185,
+1,1,1,1,1,1,185,1,1,1,185,1,1,1,185,1,1,1,185,1,185,1,
+1,1,44,44,1,37,186,1,1,37,186,1,1,37,186,1,1,37,186,44,185,1,
+1,185,1,185,1,1,185,1,1,1,185,1,1,1,185,1,1,1,185,44,185,1,
+185,185,185,185,185,185,185,185,185,185,185,185,185,185,185,185,185,185,185,185,185,1,
+1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,
+1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,
+1,1,1,1,46,37,46,37,46,37,46,1,46,37,46,37,46,37,46,44,1,44,
+1,1,1,1,1,7,1,7,1,7,1,1,1,7,1,7,1,7,1,1,1,1,
+8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,
+8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,
+95,95,95,95,95,95,95,95,95,95,95,95,95,95,95,95,95,95,95,95,95,95,
+94,94,94,94,94,94,94,94,94,94,94,94,94,94,94,94,94,94,94,94,94,94,
+1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,
+1,1,44,44,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,44,44,1
+  </data>
+ </layer>
+ <objectgroup id="2" name="zones">
+  <object id="1" type="entry" x="0" y="960" width="64" height="64"/>
+  <object id="2" type="exit" x="1344" y="960" width="64" height="64"/>
+  <object id="3" type="parking_area" x="320" y="640" width="832" height="128"/>
+  <object id="4" type="parking_area" x="320" y="256" width="896" height="192"/>
+  <object id="5" type="transformer_zone" x="0" y="512" width="256" height="256"/>
+  <object id="6" type="waiting_space" x="64" y="768" width="64" height="64"/>
+  <object id="7" type="waiting_space" x="192" y="768" width="64" height="64"/>
+  <object id="8" type="waiting_space" x="64" y="384" width="64" height="64"/>
+  <object id="9" type="waiting_space" x="192" y="384" width="64" height="64"/>
+ </objectgroup>
+</map>

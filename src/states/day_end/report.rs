@@ -1,8 +1,8 @@
 use bevy::prelude::*;
 
-use crate::resources::achievements::AchievementKind;
+use crate::events::AchievementUnlockedEvent;
+use crate::resources::achievements::{AchievementContext, AchievementKind};
 
-use crate::states::day_end::DayEndShareText;
 use crate::states::day_end::helpers::{day_title, generate_pro_tip};
 
 /// All computed values for the day-end summary screen.
@@ -22,6 +22,9 @@ pub struct DayEndReport {
     pub total_income: f32,
     pub carbon_credits: f32,
     pub solar_export_revenue: f32,
+    pub battery_export_revenue: f32,
+    pub revenue_per_imported_kwh: f32,
+    pub energy: crate::resources::EnergyBalance,
     pub energy_cost: f32,
     pub demand_charge: f32,
     pub repair_parts: f32,
@@ -89,16 +92,30 @@ pub struct DayEndReport {
     pub revenue_per_session: f32,
     pub cost_per_session: f32,
 
-    // Fleet contracts
-    pub fleet_active: bool,
-    pub fleet_company_name: String,
-    pub fleet_vehicles_charged: u32,
-    pub fleet_vehicles_expected: u32,
-    pub fleet_vehicles_missed: u32,
-    pub fleet_retainer: f32,
-    pub fleet_penalties: f32,
-    pub fleet_breaches_remaining: u32,
-    pub fleet_terminated: bool,
+    pub fleet_contracts: Vec<crate::resources::ActiveFleetContract>,
+}
+
+/// Retainers belong to the company, including agreements at other owned
+/// depots. Post them before taking the daily ledger and cash snapshots.
+fn settle_fleet_contracts(
+    fleet_mgr: &crate::resources::FleetContractManager,
+    sites: &crate::resources::MultiSiteManager,
+    game: &mut crate::resources::GameState,
+) -> Vec<crate::resources::ActiveFleetContract> {
+    let mut summary = Vec::new();
+    for contract in &fleet_mgr.active {
+        if !sites.owns_archetype(contract.def.site_archetype)
+            || (contract.terminated && contract.vehicles_missed_today == 0)
+        {
+            continue;
+        }
+        let amount = contract.retainer_earned();
+        if amount > 0.0 {
+            game.add_fleet_contract_revenue(amount, &contract.def.company_name);
+        }
+        summary.push(contract.clone());
+    }
+    summary
 }
 
 /// Flush the ledger, build the DailyRecord, and compute every value the
@@ -110,12 +127,14 @@ pub fn prepare_day_end_report(
     mut multi_site: ResMut<crate::resources::MultiSiteManager>,
     carbon_market: Res<crate::resources::site_energy::CarbonCreditMarket>,
     player_profile: Res<crate::resources::PlayerProfile>,
-    image_assets: Res<crate::resources::ImageAssets>,
-    achievement_state: Res<crate::resources::achievements::AchievementState>,
+    image_assets: Option<Res<crate::resources::ImageAssets>>,
+    mut achievement_state: ResMut<crate::resources::achievements::AchievementState>,
+    achievement_events: Option<MessageWriter<AchievementUnlockedEvent>>,
     achievement_snapshot: Option<Res<crate::resources::achievements::AchievementSnapshot>>,
     chargers: Query<&crate::components::charger::Charger>,
     transformers: Query<&crate::components::power::Transformer>,
     fleet_mgr: Res<crate::resources::FleetContractManager>,
+    weekly: Option<Res<crate::weekly::Weekly>>,
 ) {
     info!("Day {} complete!", game_clock.day);
 
@@ -133,11 +152,37 @@ pub fn prepare_day_end_report(
         .map(|site| site.utility_meter.total_imported_kwh())
         .sum();
 
+    // Only the viewed property runs a shift. Preserve its physical
+    // delivery, including unpaid energy, before closing the utility meter.
+    let mut energy = multi_site
+        .active_site()
+        .map(|s| s.utility_meter.energy)
+        .unwrap_or_default();
+    // Closing sessions settle during wind-down, after the last dispatch.
+    energy.open = 0.;
     // Flush all accumulated per-site costs to the ledger before verification
     game_state.flush_site_costs(&mut multi_site.owned_sites);
+    let fleet_contracts = settle_fleet_contracts(&fleet_mgr, &multi_site, &mut game_state);
 
     // Add carbon credit revenue to game state
     game_state.add_carbon_credit_revenue(day_end_summary.carbon_credit_revenue);
+
+    // Final credits and retainers can cross the revenue milestone. A day
+    // without grid imports can only be confirmed when the meters close.
+    if crate::weekly::company_mode(weekly) {
+        crate::systems::achievements::unlock_earned(
+            AchievementContext {
+                game_state: &game_state,
+                multi_site: &multi_site,
+            },
+            &[
+                AchievementKind::LemonadeStand,
+                AchievementKind::HamsterWheelTech,
+            ],
+            &mut achievement_state,
+            achievement_events,
+        );
+    }
 
     info!(
         "Carbon credits: {:.1} kWh delivered at ${:.2}/kWh = ${:.2}",
@@ -152,10 +197,10 @@ pub fn prepare_day_end_report(
     }
 
     // Build DailyRecord from the ledger (financial fields) + tracker (non-financial stats)
-    let site_id = game_state
-        .daily_history
-        .current_day
-        .site_id
+    // A station can change in the build phase, after the prior day reset.
+    let site_id = multi_site
+        .viewed_site_id
+        .or(game_state.daily_history.current_day.site_id)
         .unwrap_or(crate::resources::multi_site::SiteId(1));
     let reputation_change =
         game_state.reputation - game_state.daily_history.current_day.starting_reputation;
@@ -163,7 +208,7 @@ pub fn prepare_day_end_report(
         .ledger
         .daily_totals(game_state.ledger.current_date);
 
-    let daily_record = crate::resources::game_state::DailyRecord::from_ledger(
+    let mut daily_record = crate::resources::game_state::DailyRecord::from_ledger(
         &financials,
         game_clock.day,
         game_clock.month,
@@ -175,6 +220,7 @@ pub fn prepare_day_end_report(
         reputation_change,
     );
 
+    daily_record.energy = energy;
     // Extract values for display (before pushing to history)
     let charging_revenue = daily_record.financials.charging_revenue;
     let total_revenue = daily_record.total_revenue();
@@ -202,27 +248,17 @@ pub fn prepare_day_end_report(
 
     // Snapshot charger online/total counts
     let chargers_total = chargers.iter().count() as i32;
-    let chargers_online = chargers
-        .iter()
-        .filter(|c| {
-            !matches!(
-                c.state(),
-                crate::components::charger::ChargerState::Offline
-                    | crate::components::charger::ChargerState::Disabled
-            )
-        })
-        .count() as i32;
+    // A warning still prevents a new session, even with a live connection.
+    let chargers_online = chargers.iter().filter(|c| c.can_deliver_power()).count() as i32;
 
-    let pending_cable_thefts: u32 = chargers
+    // Quote the same hardware as Garage. Post labour and warranty recovery
+    // when the repair is completed.
+    let (pending_cable_thefts, pending_cable_cost) = chargers
         .iter()
-        .filter(|c| {
-            matches!(
-                c.current_fault,
-                Some(crate::components::charger::FaultType::CableTheft)
-            )
-        })
-        .count() as u32;
-    let pending_cable_cost = pending_cable_thefts as f32 * 2000.0;
+        .filter_map(|c| Some((c, c.current_fault.filter(|f| f.is_theft())?)))
+        .fold((0, 0.), |(count, cost), (c, fault)| {
+            (count + 1, cost + fault.parts_price(c))
+        });
 
     let destroyed_transformers = transformers.iter().filter(|t| t.destroyed).count() as i32;
 
@@ -230,18 +266,21 @@ pub fn prepare_day_end_report(
     game_state.daily_history.records.push(daily_record);
 
     // Get the character avatar handle
-    let avatar_handle = match player_profile.character {
-        Some(crate::resources::player_profile::CharacterKind::Ant) => {
-            image_assets.character_main_ant.clone()
-        }
-        Some(crate::resources::player_profile::CharacterKind::Mallard) => {
-            image_assets.character_main_mallard.clone()
-        }
-        Some(crate::resources::player_profile::CharacterKind::Raccoon) => {
-            image_assets.character_main_raccoon.clone()
-        }
-        None => image_assets.character_main_ant.clone(),
-    };
+    let avatar_handle = image_assets
+        .as_ref()
+        .map(|image_assets| match player_profile.character {
+            Some(crate::resources::player_profile::CharacterKind::Ant) => {
+                image_assets.character_main_ant.clone()
+            }
+            Some(crate::resources::player_profile::CharacterKind::Mallard) => {
+                image_assets.character_main_mallard.clone()
+            }
+            Some(crate::resources::player_profile::CharacterKind::Raccoon) => {
+                image_assets.character_main_raccoon.clone()
+            }
+            None => image_assets.character_main_ant.clone(),
+        })
+        .unwrap_or_default();
 
     let char_name = player_profile
         .character
@@ -260,15 +299,8 @@ pub fn prepare_day_end_report(
         .unwrap_or(&empty_snapshot);
     let new_badges = achievement_state.newly_unlocked_since(snapshot);
 
-    // Compose LinkedIn share text
-    let total_income = total_revenue + carbon_credits;
-    let share_text = format!(
-        "I just finished Day {} of Kilowatt Tycoon ⚡\n\n${:.0} in revenue\n{} sessions\n{} dispatches\n\nIs this really what it feels like to run an EV charging empire?\n\n#KilowattTycoon #EVCharging",
-        game_clock.day, total_income, sessions_delta, dispatches_delta,
-    );
-    commands.insert_resource(DayEndShareText(share_text));
-
     // Precompute KPI aggregates
+    let total_income = total_revenue + carbon_credits;
     let total_energy = financials.category_total(crate::resources::ledger::ExpenseCategory::Energy);
     let total_opex =
         financials.category_total(crate::resources::ledger::ExpenseCategory::Operations);
@@ -314,7 +346,17 @@ pub fn prepare_day_end_report(
     );
 
     // Per-kWh pricing for expanded view
-    let avg_sell_price_kwh: f32 = if total_imported_kwh > 0.01 {
+    let sold_kwh: f32 = multi_site
+        .owned_sites
+        .values()
+        .map(|s| s.energy_delivered_kwh_today)
+        .sum();
+    let avg_sell_price_kwh = if sold_kwh > 0. {
+        charging_revenue / sold_kwh
+    } else {
+        0.
+    };
+    let revenue_per_imported_kwh: f32 = if total_imported_kwh > 0.01 {
         charging_revenue / total_imported_kwh
     } else {
         0.0
@@ -397,47 +439,22 @@ pub fn prepare_day_end_report(
     // Get the highest-tier badge earned today
     let top_badge_data: Option<(AchievementKind, Handle<Image>)> =
         new_badges.first().map(|badge| {
-            let icon = match badge.tier() {
-                crate::resources::achievements::AchievementTier::Bronze => {
-                    image_assets.icon_medal_bronze.clone()
-                }
-                crate::resources::achievements::AchievementTier::Silver => {
-                    image_assets.icon_medal_silver.clone()
-                }
-                crate::resources::achievements::AchievementTier::Gold => {
-                    image_assets.icon_medal_gold.clone()
-                }
-            };
+            let icon = image_assets
+                .as_ref()
+                .map(|image_assets| match badge.tier() {
+                    crate::resources::achievements::AchievementTier::Bronze => {
+                        image_assets.icon_medal_bronze.clone()
+                    }
+                    crate::resources::achievements::AchievementTier::Silver => {
+                        image_assets.icon_medal_silver.clone()
+                    }
+                    crate::resources::achievements::AchievementTier::Gold => {
+                        image_assets.icon_medal_gold.clone()
+                    }
+                })
+                .unwrap_or_default();
             (*badge, icon)
         });
-
-    // Credit fleet contract retainers for active (non-terminated) contracts
-    let mut fleet_active = false;
-    let mut fleet_company_name = String::new();
-    let mut fleet_vehicles_charged = 0u32;
-    let mut fleet_vehicles_expected = 0u32;
-    let mut fleet_vehicles_missed = 0u32;
-    let mut fleet_retainer = 0.0f32;
-    let mut fleet_penalties_total = 0.0f32;
-    let mut fleet_breaches_remaining = 0u32;
-    let mut fleet_terminated = false;
-
-    for contract in &fleet_mgr.active {
-        fleet_active = true;
-        fleet_company_name = contract.def.company_name.clone();
-        fleet_vehicles_charged += contract.vehicles_charged_today;
-        fleet_vehicles_expected += contract.def.vehicles_per_day;
-        fleet_vehicles_missed += contract.vehicles_missed_today;
-        fleet_penalties_total += contract.penalties_today();
-        fleet_breaches_remaining = contract.breaches_remaining();
-        fleet_terminated = contract.terminated;
-
-        let retainer = contract.retainer_earned();
-        if retainer > 0.0 {
-            game_state.add_fleet_contract_revenue(retainer, &contract.def.company_name);
-            fleet_retainer += retainer;
-        }
-    }
 
     commands.insert_resource(DayEndReport {
         day: game_clock.day,
@@ -449,6 +466,9 @@ pub fn prepare_day_end_report(
         total_income,
         carbon_credits,
         solar_export_revenue,
+        battery_export_revenue: financials.battery_export_revenue,
+        revenue_per_imported_kwh,
+        energy,
         energy_cost,
         demand_charge,
         repair_parts,
@@ -501,14 +521,202 @@ pub fn prepare_day_end_report(
         expense_hint,
         revenue_per_session,
         cost_per_session,
-        fleet_active,
-        fleet_company_name,
-        fleet_vehicles_charged,
-        fleet_vehicles_expected,
-        fleet_vehicles_missed,
-        fleet_retainer,
-        fleet_penalties: fleet_penalties_total,
-        fleet_breaches_remaining,
-        fleet_terminated,
+        fleet_contracts,
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::components::charger::FaultType;
+    use crate::resources::{
+        ActiveFleetContract, FleetContractManager, GameState, MultiSiteManager, SiteId, SiteState,
+        builtin_fleet_contracts,
+    };
+    use bevy::ecs::system::RunSystemOnce;
+
+    fn report_app() -> App {
+        use crate::resources::{
+            AchievementState, CarbonCreditMarket, GameClock, ImageAssets, PlayerProfile,
+        };
+
+        let mut app = App::new();
+        app.init_resource::<GameClock>()
+            .init_resource::<GameState>()
+            .init_resource::<MultiSiteManager>()
+            .init_resource::<CarbonCreditMarket>()
+            .init_resource::<FleetContractManager>()
+            .init_resource::<PlayerProfile>()
+            .init_resource::<ImageAssets>()
+            .init_resource::<AchievementState>()
+            .add_message::<AchievementUnlockedEvent>();
+        app
+    }
+
+    #[test]
+    fn pending_cables_use_each_model_parts_price_without_posting_a_repair() {
+        use crate::components::charger::Charger;
+        use kwt_engine::grid::ChargerPadType::*;
+
+        let mut app = report_app();
+        let world = app.world_mut();
+        for (index, model) in [L2, DCFC50, DCFC100, DCFC150, DCFC350, MCS1000, L2, DCFC150]
+            .into_iter()
+            .enumerate()
+        {
+            let mut unit = Charger::from_pad((index as i32, 1), model, index as u64 + 1);
+            unit.current_fault = match index {
+                6 => Some(FaultType::CableDamage),
+                7 => None,
+                _ => Some(FaultType::CableTheft),
+            };
+            world.spawn(unit);
+        }
+        let cash = world.resource::<GameState>().cash;
+        world.run_system_once(prepare_day_end_report).unwrap();
+        let report = world.resource::<DayEndReport>();
+        assert_eq!(report.pending_cable_thefts, 6);
+        assert_eq!(
+            report.pending_cable_cost,
+            300. + 1000. + 1500. + 1750. + 3000. + 8000.
+        );
+        assert_eq!(report.cable_theft_cost, 0.);
+        assert_eq!(world.resource::<GameState>().cash, cash);
+    }
+
+    #[test]
+    fn summary_counts_only_cabinets_that_can_supply_a_driver() {
+        use crate::components::charger::Charger;
+
+        let mut app = report_app();
+        let world = app.world_mut();
+        for fault in [
+            FaultType::CommunicationError,
+            FaultType::PaymentError,
+            FaultType::FirmwareFault,
+            FaultType::GroundFault,
+        ] {
+            world.spawn(Charger {
+                current_fault: Some(fault),
+                ..default()
+            });
+        }
+        world.spawn(Charger {
+            is_disabled: true,
+            ..default()
+        });
+        world.spawn(Charger {
+            isolated: true,
+            ..default()
+        });
+        world.spawn(Charger {
+            is_charging: true,
+            ..default()
+        });
+        world.spawn(Charger::default());
+        world.run_system_once(prepare_day_end_report).unwrap();
+        let report = world.resource::<DayEndReport>();
+        assert_eq!((report.chargers_online, report.chargers_total), (2, 8));
+    }
+
+    #[test]
+    fn settlement_earns_badges_on_the_correct_day_without_duplicate_events() {
+        use crate::resources::{AchievementState, SiteArchetype};
+
+        let mut app = report_app();
+        let world = app.world_mut();
+        let id = SiteId(1);
+        let mut site = SiteState::new(
+            id,
+            SiteArchetype::ParkingLot,
+            "Solar".into(),
+            500.,
+            50.,
+            1,
+            (16, 12),
+        );
+        site.energy_delivered_kwh_today = 10.;
+        let mut sites = world.resource_mut::<MultiSiteManager>();
+        sites.owned_sites.insert(id, site);
+        sites.viewed_site_id = Some(id);
+        world.resource_mut::<GameState>().add_charging_revenue(99.);
+        world
+            .run_system_once(crate::systems::check_achievements)
+            .unwrap();
+        assert_eq!(world.resource::<AchievementState>().unlocked_count(), 0);
+
+        world.run_system_once(prepare_day_end_report).unwrap();
+        let report = world.resource::<DayEndReport>();
+        assert_eq!(report.total_income, 100.50);
+        assert_eq!(
+            report.top_badge_data.as_ref().unwrap().0,
+            AchievementKind::HamsterWheelTech
+        );
+        assert!(
+            world
+                .resource::<AchievementState>()
+                .is_unlocked(AchievementKind::LemonadeStand)
+        );
+
+        world
+            .run_system_once(crate::systems::check_achievements)
+            .unwrap();
+        let unlocked = world
+            .resource_mut::<Messages<AchievementUnlockedEvent>>()
+            .drain()
+            .map(|event| event.kind)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            unlocked,
+            [
+                AchievementKind::LemonadeStand,
+                AchievementKind::HamsterWheelTech
+            ]
+        );
+    }
+
+    #[test]
+    fn fleet_retainers_post_for_each_owned_operator_before_daily_totals() {
+        let mut sites = MultiSiteManager::default();
+        let mut mgr = FleetContractManager::default();
+        for (i, def) in builtin_fleet_contracts().into_iter().enumerate() {
+            let id = SiteId(i as u32 + 1);
+            sites.owned_sites.insert(
+                id,
+                SiteState::new(
+                    id,
+                    def.site_archetype,
+                    def.company_name.clone(),
+                    1000.,
+                    60.,
+                    1,
+                    (30, 21),
+                ),
+            );
+            mgr.active.push(ActiveFleetContract::new(def, 1));
+        }
+        sites.switch_to_site(SiteId(2)).unwrap();
+        let mut game = GameState::default();
+        let start = game.cash;
+        let summary = settle_fleet_contracts(&mgr, &sites, &mut game);
+        assert_eq!(summary.len(), 2);
+        assert_eq!(game.cash - start, 10_000.);
+        assert_eq!(
+            game.ledger
+                .daily_totals(game.ledger.current_date)
+                .fleet_contract_revenue,
+            10_000.
+        );
+        mgr.active[0].terminated = true;
+        mgr.active[0].vehicles_missed_today = 1;
+        let mut next = GameState::default();
+        let summary = settle_fleet_contracts(&mgr, &sites, &mut next);
+        assert_eq!(summary.len(), 2, "termination day is still reported");
+        assert_eq!(next.cash - start, 2000.);
+        mgr.reset_daily();
+        assert_eq!(
+            settle_fleet_contracts(&mgr, &sites, &mut GameState::default()).len(),
+            1
+        );
+    }
 }

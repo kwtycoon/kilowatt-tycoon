@@ -1,7 +1,8 @@
 //! Generic panel helpers and shared UI components
 
-use super::{ActivePanel, colors};
+use super::{SecondaryNav, colors};
 use crate::resources::ImageAssets;
+use crate::ui::input::{Button, Interaction};
 use bevy::ecs::hierarchy::ChildSpawnerCommands;
 use bevy::prelude::*;
 
@@ -10,14 +11,18 @@ use bevy::prelude::*;
 /// Marker component that identifies which panel this content belongs to.
 /// Used for generic visibility toggling.
 #[derive(Component)]
-pub struct PanelContent(pub ActivePanel);
+pub struct PanelContent(pub SecondaryNav);
+
+/// The docked view already identifies the page in its fixed header.
+#[derive(Component)]
+pub struct SidebarHeading;
 
 // ============ Spawn Helpers ============
 
 /// Spawn a panel container with the given marker and content
 pub fn spawn_panel_container<'a, M: Component>(
     parent: &'a mut ChildSpawnerCommands,
-    panel: ActivePanel,
+    panel: SecondaryNav,
     marker: M,
     default_visible: bool,
 ) -> bevy::ecs::system::EntityCommands<'a> {
@@ -56,15 +61,16 @@ pub fn spawn_labeled_row<M: Component>(
             row.spawn((
                 Text::new(label),
                 TextFont {
-                    font_size: 12.0,
+                    font_size: FontSize::Px(12.0),
                     ..default()
                 },
                 TextColor(colors::TEXT_SECONDARY),
             ));
             row.spawn((
+                Name::new(format!("Reading/{label}")),
                 Text::new(initial_value),
                 TextFont {
-                    font_size: 12.0,
+                    font_size: FontSize::Px(12.0),
                     ..default()
                 },
                 TextColor(colors::TYCOON_GREEN),
@@ -73,28 +79,7 @@ pub fn spawn_labeled_row<M: Component>(
         });
 }
 
-/// Component linking a control to what it adjusts
-#[derive(Component, Clone, Copy, PartialEq, Eq)]
-pub enum StrategyControl {
-    EnergyPrice,
-    IdleFee,
-    VideoAdPrice,
-    PowerDensity,
-    Maintenance,
-    SolarExportPolicy,
-    PricingMode,
-    TouOffPeakPrice,
-    TouOnPeakPrice,
-    CostPlusMarkup,
-    CostPlusFloor,
-    CostPlusCeiling,
-    SurgeBasePrice,
-    SurgeMultiplier,
-    SurgeThreshold,
-    WarrantyTier,
-    BessMode,
-    PeakShaveThreshold,
-}
+pub use crate::resources::StrategyControl;
 
 /// Marker for minus buttons
 #[derive(Component)]
@@ -108,13 +93,16 @@ pub struct PlusButton;
 #[derive(Component, Clone, Copy)]
 pub struct SliderFill(pub StrategyControl);
 
-/// Marker for slider track bars - stores which control it represents
-#[derive(Component, Clone, Copy)]
-pub struct SliderTrack(pub StrategyControl);
+pub(super) const RAIL_INSET: f32 = 9.;
 
-/// Marker for slider label text (the descriptive label, not the value)
-#[derive(Component, Clone, Copy)]
-pub struct SliderLabelText(pub StrategyControl);
+#[derive(Component)]
+pub(super) struct SliderThumb(pub StrategyControl);
+
+#[derive(Component)]
+pub struct SliderValue(pub StrategyControl);
+
+#[derive(Component)]
+pub struct SliderHandle(pub StrategyControl);
 
 /// Marker for the outermost column node wrapping an entire slider control.
 /// Toggling `Display` on this hides/shows the whole slider (label, value, buttons, bar).
@@ -129,17 +117,51 @@ pub struct InfoButton(pub StrategyControl);
 #[derive(Component, Clone, Copy)]
 pub struct InfoHelpText(pub StrategyControl);
 
+// Rasterizing the sign at the current font size keeps its stroke visible
+// on phones. A scaled image can lose the entire stroke between samples.
+fn adjustment_button(
+    row: &mut ChildSpawnerCommands,
+    control: StrategyControl,
+    marker: impl Component,
+    action: &str,
+    sign: &'static str,
+) {
+    row.spawn((
+        Button,
+        Node {
+            width: px(34.),
+            flex_shrink: 0.,
+            border_radius: BorderRadius::all(px(6)),
+            height: percent(100),
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
+            ..default()
+        },
+        BackgroundColor(colors::BUTTON_NORMAL),
+        control,
+        marker,
+        Name::new(format!("{action} {control:?}")),
+    ))
+    .with_child((
+        Text::new(sign),
+        TextFont {
+            font_size: FontSize::Px(19.),
+            ..default()
+        },
+        Pickable::IGNORE,
+    ));
+}
+
 /// Spawn a slider control with +/- buttons and a visual bar.
 ///
 /// If `help_text` is `Some`, an info icon is added to the label row and a
 /// hidden help text block is spawned below the slider (toggled via
 /// `handle_info_button_clicks`).
-pub fn spawn_slider_control<M: Component>(
+pub fn spawn_slider_control(
     parent: &mut ChildSpawnerCommands,
     label: &str,
     initial_value: &str,
     control: StrategyControl,
-    label_marker: M,
     image_assets: &ImageAssets,
     help_text: Option<&str>,
 ) {
@@ -175,11 +197,10 @@ pub fn spawn_slider_control<M: Component>(
                         left.spawn((
                             Text::new(label),
                             TextFont {
-                                font_size: 12.0,
+                                font_size: FontSize::Px(12.0),
                                 ..default()
                             },
                             TextColor(colors::TEXT_SECONDARY),
-                            SliderLabelText(control),
                         ));
                         if help_text.is_some() {
                             left.spawn((
@@ -193,6 +214,7 @@ pub fn spawn_slider_control<M: Component>(
                                 },
                                 BackgroundColor(Color::NONE),
                                 InfoButton(control),
+                                Name::new(format!("Explain {control:?}")),
                             ))
                             .with_child((
                                 ImageNode::new(image_assets.icon_info.clone()),
@@ -205,13 +227,18 @@ pub fn spawn_slider_control<M: Component>(
                         }
                     });
                     row.spawn((
+                        Name::new(format!("Reading/Strategy/{control:?}")),
                         Text::new(initial_value),
                         TextFont {
-                            font_size: 12.0,
+                            font_size: FontSize::Px(if control == StrategyControl::EnergyPrice {
+                                21.
+                            } else {
+                                15.
+                            }),
                             ..default()
                         },
                         TextColor(colors::TYCOON_GREEN),
-                        label_marker,
+                        SliderValue(control),
                     ));
                 });
 
@@ -221,75 +248,67 @@ pub fn spawn_slider_control<M: Component>(
                     flex_direction: FlexDirection::Row,
                     column_gap: Val::Px(4.0),
                     width: Val::Percent(100.0),
-                    height: Val::Px(24.0),
+                    height: Val::Px(32.0),
                     ..default()
                 })
                 .with_children(|row| {
-                    // Minus button
+                    adjustment_button(row, control, MinusButton, "Decrease", "−");
+
+                    // The full height is interactive, including the space above the rail.
                     row.spawn((
                         Button,
+                        Name::new(format!("Slide {control:?}")),
+                        SliderHandle(control),
                         Node {
-                            width: Val::Px(32.0),
-                            height: Val::Percent(100.0),
-                            justify_content: JustifyContent::Center,
+                            flex_grow: 1.,
+                            height: percent(100),
+                            padding: UiRect::horizontal(px(RAIL_INSET)),
                             align_items: AlignItems::Center,
                             ..default()
                         },
-                        BackgroundColor(colors::BUTTON_NORMAL),
-                        control,
-                        MinusButton,
                     ))
-                    .with_child((
-                        ImageNode::new(image_assets.icon_minus.clone()),
-                        Node {
-                            width: Val::Px(16.0),
-                            height: Val::Px(16.0),
-                            ..default()
-                        },
-                    ));
+                    .with_children(|area| {
+                        area.spawn((
+                            Node {
+                                width: percent(100),
+                                height: px(7),
+                                border_radius: BorderRadius::MAX,
+                                ..default()
+                            },
+                            Pickable::IGNORE,
+                            BackgroundColor(colors::SLIDER_TRACK),
+                        ))
+                        .with_children(|rail| {
+                            rail.spawn((
+                                Node {
+                                    height: percent(100),
+                                    border_radius: BorderRadius::MAX,
+                                    ..default()
+                                },
+                                Pickable::IGNORE,
+                                BackgroundColor(colors::SLIDER_FILL),
+                                SliderFill(control),
+                            ))
+                            .with_child((
+                                Node {
+                                    position_type: PositionType::Absolute,
+                                    right: px(-8),
+                                    top: px(-4.5),
+                                    width: px(16),
+                                    height: px(16),
+                                    border_radius: BorderRadius::MAX,
+                                    border: UiRect::all(px(3)),
+                                    ..default()
+                                },
+                                Pickable::IGNORE,
+                                BackgroundColor(Color::srgb(1., 0.96, 0.84)),
+                                BorderColor::all(colors::SLIDER_FILL),
+                                SliderThumb(control),
+                            ));
+                        });
+                    });
 
-                    // Visual bar (non-interactive indicator)
-                    row.spawn((
-                        Node {
-                            flex_grow: 1.0,
-                            height: Val::Percent(100.0),
-                            ..default()
-                        },
-                        BackgroundColor(colors::SLIDER_TRACK),
-                        SliderTrack(control),
-                    ))
-                    .with_child((
-                        Node {
-                            width: Val::Percent(50.0),
-                            height: Val::Percent(100.0),
-                            ..default()
-                        },
-                        BackgroundColor(colors::SLIDER_FILL),
-                        SliderFill(control),
-                    ));
-
-                    // Plus button
-                    row.spawn((
-                        Button,
-                        Node {
-                            width: Val::Px(32.0),
-                            height: Val::Percent(100.0),
-                            justify_content: JustifyContent::Center,
-                            align_items: AlignItems::Center,
-                            ..default()
-                        },
-                        BackgroundColor(colors::BUTTON_NORMAL),
-                        control,
-                        PlusButton,
-                    ))
-                    .with_child((
-                        ImageNode::new(image_assets.icon_plus.clone()),
-                        Node {
-                            width: Val::Px(16.0),
-                            height: Val::Px(16.0),
-                            ..default()
-                        },
-                    ));
+                    adjustment_button(row, control, PlusButton, "Increase", "+");
                 });
 
             // Collapsible help text (hidden by default)
@@ -297,7 +316,7 @@ pub fn spawn_slider_control<M: Component>(
                 container.spawn((
                     Text::new(text),
                     TextFont {
-                        font_size: 10.0,
+                        font_size: FontSize::Px(10.0),
                         ..default()
                     },
                     TextColor(colors::TEXT_SECONDARY),
@@ -306,6 +325,7 @@ pub fn spawn_slider_control<M: Component>(
                         ..default()
                     },
                     InfoHelpText(control),
+                    Name::new(format!("Reading/Help/{control:?}")),
                 ));
             }
         });
@@ -324,27 +344,6 @@ pub fn spawn_separator(parent: &mut ChildSpawnerCommands) {
     ));
 }
 
-// ============ Visibility System ============
-
-/// Generic panel visibility system - replaces the 9-query approach
-pub fn update_panel_visibility(
-    active: Res<ActivePanel>,
-    mut panels: Query<(&PanelContent, &mut Node)>,
-) {
-    // Only update if the active panel changed
-    if !active.is_changed() {
-        return;
-    }
-
-    for (content, mut node) in &mut panels {
-        node.display = if content.0 == *active {
-            Display::Flex
-        } else {
-            Display::None
-        };
-    }
-}
-
 /// Toggle help text visibility when an info button is clicked.
 pub fn handle_info_button_clicks(
     info_buttons: Query<(&Interaction, &InfoButton), Changed<Interaction>>,
@@ -355,12 +354,11 @@ pub fn handle_info_button_clicks(
             continue;
         }
         for (help, mut node) in &mut help_texts {
-            if help.0 == info_btn.0 {
-                node.display = match node.display {
-                    Display::None => Display::Flex,
-                    _ => Display::None,
-                };
-            }
+            node.display = if help.0 == info_btn.0 && node.display == Display::None {
+                Display::Flex
+            } else {
+                Display::None
+            };
         }
     }
 }
