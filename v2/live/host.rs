@@ -1,5 +1,5 @@
-//! A presentation of the chosen operator at the station entrance. The host
-//! occupies the public sidewalk, never a simulation cell or movement route.
+//! The selected operator starts at the entrance. Physical arrival at a
+//! cabinet hands a single guard or repair assignment to the simulation.
 use super::{
     Orbit, Scene, ViewMode,
     lighting::{self, AreaLight},
@@ -26,8 +26,14 @@ use kilowatt_tycoon::{
     systems::{GameSystemSet, world_input_enabled},
 };
 
+#[cfg(not(target_arch = "wasm32"))]
 #[path = "host_test.rs"]
 mod host_test;
+mod motion;
+mod orders;
+mod status;
+mod walk;
+pub(super) use orders::{Order, Patrol};
 
 #[derive(Component)]
 pub(super) struct Host {
@@ -51,6 +57,7 @@ struct Caption;
 pub(super) struct VisitCamera {
     prior: Option<Orbit>,
     toggle: bool,
+    tracking: Option<f32>,
 }
 
 impl VisitCamera {
@@ -60,6 +67,9 @@ impl VisitCamera {
 }
 
 pub(super) fn install(app: &mut App) {
+    motion::install(app);
+    orders::install(app);
+    status::install(app);
     app.init_resource::<VisitCamera>()
         .init_resource::<Grounding>()
         .add_systems(
@@ -86,8 +96,16 @@ pub(super) fn install(app: &mut App) {
                 .before(TransformSystems::Propagate)
                 .before(UiSystems::Prepare),
         )
+        .add_systems(
+            PostUpdate,
+            carry_detail
+                .after(orders::advance)
+                .before(portrait_fill)
+                .before(TransformSystems::Propagate),
+        )
         .add_systems(PostUpdate, focus_lens.after(lighting::update).after(place));
-    if std::env::args().any(|s| s == "--verify-host")
+    #[cfg(not(target_arch = "wasm32"))]
+    if std::env::args().any(|s| matches!(s.as_str(), "--verify-host" | "--verify-mallard"))
         && std::env::args().any(|s| s == "--verify-3d")
     {
         host_test::install(app);
@@ -150,8 +168,8 @@ impl Grounding {
                 0.48,
             ),
             CharacterKind::Mallard => (
-                [(-0.1265, 0.1103, -0.192), (0.1287, 0.0178, 0.2269)],
-                0.26,
+                [(-0.1465, 0.1103, -0.192), (0.1487, 0.0178, 0.2269)],
+                0.286,
                 0.45,
             ),
             CharacterKind::Raccoon => (
@@ -238,6 +256,42 @@ fn portrait_fill(
     }
 }
 
+// By this point the walker has stepped, but the host's GlobalTransform
+// still holds the last rendered root pose. Move the camera and any ongoing
+// transition by that same step. This keeps the face centred at 2× and
+// preserves the player's own zoom and orbit around the selected detail.
+#[allow(clippy::type_complexity)]
+fn carry_detail(
+    mut mode: ResMut<ViewMode>,
+    visit: Res<VisitCamera>,
+    hosts: Query<(&Transform, &GlobalTransform), (With<Host>, Changed<Transform>)>,
+    mut camera: Single<(&mut Orbit, &mut Transform), Without<Host>>,
+) {
+    let detail = mode.portrait.is_some_and(|s| s != Shot::Full);
+    if !detail && (!visit.meeting() || visit.tracking.is_none() || mode.group_photo) {
+        return;
+    }
+    let Ok((pose, previous)) = hosts.single() else {
+        return;
+    };
+    // A wider shot follows the stride but keeps its heading through turns.
+    let turn = if detail {
+        pose.rotation * previous.rotation().inverse()
+    } else {
+        Quat::IDENTITY
+    };
+    let carry = |lens: &mut Orbit| {
+        lens.focus = pose.translation + turn * (lens.focus - previous.translation());
+        lens.yaw += turn.to_euler(EulerRot::YXZ).0;
+    };
+    let (lens, eye) = &mut *camera;
+    carry(lens);
+    **eye = Transform::from_translation(lens.eye()).looking_at(lens.focus, Vec3::Y);
+    if let Some(target) = &mut mode.focus {
+        carry(target);
+    }
+}
+
 fn focus_lens(
     visit: Res<VisitCamera>,
     mode: Res<ViewMode>,
@@ -248,7 +302,11 @@ fn focus_lens(
         // In these views the camera orbits about the actual detail. Keep
         // the fingers and the recessed sockets on the far side readable.
         camera.1.aperture_f_stops = if camera.1.focal_distance < 1.5 {
-            8.
+            if mode.portrait == Some(Shot::Face) {
+                13.
+            } else {
+                8.
+            }
         } else {
             3.5
         };
@@ -310,6 +368,7 @@ fn place(
                     site: site.id,
                     kind,
                 },
+                motion::Action::default(),
                 Name::new(kind.display_name()),
                 Transform::from_translation(entrance(&scene, site))
                     .with_rotation(Quat::from_rotation_y(HOST_YAW)),
@@ -366,14 +425,15 @@ fn guests(
     });
 }
 
-fn portrait(feet: Vec3, fit: f32) -> Orbit {
+fn portrait(pose: &Transform, fit: f32) -> Orbit {
     // The orbit focus is clamped to the playable grid and the normal lens
     // stops at six metres. Aim through the host to a point inside the lot.
     // This keeps the full figure centered without weakening either limit.
-    let (yaw, pitch) = (LENS_YAW, 0.15_f32);
+    let yaw = pose.rotation.to_euler(EulerRot::YXZ).0 + LENS_YAW - HOST_YAW;
+    let pitch = 0.15_f32;
     let axis = Quat::from_rotation_y(yaw) * vec3(0., pitch.sin(), pitch.cos());
     Orbit {
-        focus: feet + Vec3::Y * 0.94 - axis * FOCUS_OFFSET,
+        focus: pose.translation + Vec3::Y * 0.94 - axis * FOCUS_OFFSET,
         distance: 6.15,
         pitch,
         yaw,
@@ -381,7 +441,51 @@ fn portrait(feet: Vec3, fit: f32) -> Orbit {
     }
 }
 
-pub(super) fn group_portrait(solo: Orbit, aspect: f32) -> Orbit {
+// Hold a steady heading through corners. Once at a cabinet, show both
+// the operator's face and the work area in profile.
+fn follow_operator(
+    visit: &mut VisitCamera,
+    patrol: &Patrol,
+    working: bool,
+    pose: &Transform,
+    fit: f32,
+) -> Orbit {
+    if !patrol.away {
+        visit.tracking = None;
+        return portrait(pose, fit);
+    }
+    let facing = pose.rotation.to_euler(EulerRot::YXZ).0;
+    let yaw = if let Some(target) = patrol.destination() {
+        *visit.tracking.get_or_insert_with(|| {
+            let goal = target - pose.translation.xz();
+            goal.x.atan2(goal.y) - 1.43
+        })
+    } else {
+        visit.tracking = None;
+        if working {
+            facing + 1.33
+        } else {
+            facing - 0.40
+        }
+    };
+    let point = if working {
+        vec3(0., 0.90, 0.37)
+    } else {
+        vec3(0., 0.97, 0.)
+    };
+    Orbit {
+        focus: pose.transform_point(point),
+        distance: if visit.tracking.is_some() { 4.84 } else { 3.95 },
+        pitch: if visit.tracking.is_some() { 0.31 } else { 0.18 },
+        yaw,
+        fit,
+    }
+}
+
+pub(super) fn group_portrait(pose: &Transform, fit: f32, aspect: f32) -> Orbit {
+    // After a walk the last camera might be looking across the group.
+    // Frame from the front of the actual line-up wherever it was called.
+    let solo = portrait(pose, fit);
     // Fit 4.6 m across the sidewalk even on a narrower window, using
     // the same 0.63 rad vertical field of view as the station camera.
     let distance = FOCUS_OFFSET + 2.3 / (0.315_f32.tan() * aspect.max(0.25));
@@ -435,17 +539,17 @@ impl Host {
                 (vec3(0., y, 0.105), -0.25, 0.10, 0.96)
             }
             (Hands, Ant) => (vec3(0., 0.96, 0.356), 0.19, 0.15, 0.81),
-            (Hands, Mallard) => (vec3(-0.26, 1.26, 0.36), -0.56, 0.18, 0.61),
+            (Hands, Mallard) => (vec3(-0.303, 1.26, 0.36), -0.56, 0.18, 0.65),
             (Hands, Raccoon) => (vec3(-0.25, 1.19, 0.32), -0.36, 0.13, 0.63),
             (Detail, Ant) => (vec3(0.244, 0.987, 0.415), 1.02, 0.27, 0.435),
-            (Detail, Mallard) => (vec3(0.30, 0.73, 0.083), 0.96, 0.29, 0.60),
+            (Detail, Mallard) => (vec3(0.338, 0.73, 0.083), 0.96, 0.29, 0.64),
             (Detail, Raccoon) => (vec3(0.216, 0.93, 0.146), 0.81, 0.23, 0.56),
             (Shoes, _) => (vec3(0., 0.129, 0.079), -0.46, 0.33, 0.84),
         };
         let width = if shot == Full { 0.42 } else { 1.32 };
         Orbit {
             focus: pose.transform_point(aim),
-            yaw: HOST_YAW + yaw,
+            yaw: pose.rotation.to_euler(EulerRot::YXZ).0 + yaw,
             pitch,
             distance: distance * (width / aspect.max(0.25)).max(1.),
             fit,
@@ -513,6 +617,7 @@ fn input(
 #[allow(clippy::too_many_arguments)]
 fn aim(
     mut visit: ResMut<VisitCamera>,
+    (patrol, hero): (Res<Patrol>, Res<kilowatt_tycoon::resources::HeroAssignment>),
     mut mode: ResMut<ViewMode>,
     mut orbit: Single<&mut Orbit>,
     hosts: Query<(&Host, &Transform)>,
@@ -540,6 +645,11 @@ fn aim(
         return;
     }
     if mode.photo.is_some() {
+        if patrol.destination().is_some() && mode.portrait == Some(Shot::Full) {
+            mode.focus = Some(follow_operator(
+                &mut visit, &patrol, false, transform, orbit.fit,
+            ));
+        }
         return;
     }
     if mode.flat
@@ -596,14 +706,23 @@ fn aim(
         if visit.prior.take().is_some() {
             mode.focus = None;
         }
-    } else if toggle {
-        mode.view_controls = false;
-        mode.focus = Some(if let Some(prior) = visit.prior.take() {
-            prior
-        } else {
+    } else {
+        if toggle {
+            mode.view_controls = false;
+            visit.tracking = None;
+            if let Some(prior) = visit.prior.take() {
+                mode.focus = Some(prior);
+                return;
+            }
             visit.prior = Some(**orbit);
-            portrait(transform.translation, orbit.fit)
-        });
+        }
+        mode.focus = Some(follow_operator(
+            &mut visit,
+            &patrol,
+            hero.target().is_some(),
+            transform,
+            orbit.fit,
+        ));
     }
 }
 
@@ -700,6 +819,7 @@ fn caption(
                 ));
             });
             for (key, label) in [
+                (KeyCode::KeyH, "H   Move"),
                 (KeyCode::F8, "F8   Portrait   ·   C for details"),
                 (KeyCode::KeyG, "G   Group photo"),
                 (KeyCode::KeyO, "O   Return"),
@@ -715,7 +835,9 @@ fn caption(
                     BorderColor::all(Color::srgb_u8(61, 95, 116)),
                     BackgroundColor(Color::srgb_u8(31, 55, 72)),
                 ));
-                if key == KeyCode::F8 {
+                if key == KeyCode::KeyH {
+                    button.insert(Order::Move);
+                } else if key == KeyCode::F8 {
                     button.insert(super::photo::PhotoButton);
                 } else if key == KeyCode::KeyG {
                     button.insert(super::photo::GroupButton);

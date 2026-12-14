@@ -511,6 +511,80 @@ fn test_auto_dispatch_with_om_software() {
 }
 
 #[test]
+fn optimize_reduces_only_on_site_repair_time_and_stacks_with_the_operator() {
+    use kilowatt_tycoon::resources::{CharacterKind, GameState, PlayerProfile, SiteState};
+
+    fn dispatch(tier: OemTier, operator: CharacterKind) -> (f32, f32, f32) {
+        let mut app = create_test_app();
+        app.init_resource::<TechnicianState>()
+            .init_resource::<PendingDispatchEvent>()
+            .add_systems(
+                Update,
+                (emit_pending_dispatch, dispatch_technician_system).chain(),
+            );
+        app.world_mut().resource_mut::<PlayerProfile>().character = Some(operator);
+        let id = SiteId(2);
+        let mut sites = app.world_mut().resource_mut::<MultiSiteManager>();
+        for site in [SiteId(1), id] {
+            let mut station = SiteState::new(
+                site,
+                SiteArchetype::ParkingLot,
+                "Station".into(),
+                500.,
+                50.,
+                1,
+                (16, 12),
+            );
+            if site == id {
+                station.site_upgrades.oem_tier = tier;
+            }
+            sites.owned_sites.insert(site, station);
+        }
+        // The player is looking at another station without any upgrades.
+        sites.viewed_site_id = Some(SiteId(1));
+        let fault = FaultType::CableDamage;
+        let unit = app
+            .world_mut()
+            .spawn((
+                create_faulted_charger("CHG", fault),
+                Transform::default(),
+                Visibility::default(),
+                BelongsToSite::new(id),
+            ))
+            .id();
+        let request_id = create_repair_request(&mut app, unit, "CHG", id, fault);
+        app.world_mut().resource_mut::<PendingDispatchEvent>().0 = Some(TechnicianDispatchEvent {
+            request_id,
+            charger_entity: unit,
+            charger_id: "CHG".into(),
+        });
+        app.update();
+        let job = app.world().resource::<TechnicianState>();
+        assert_eq!(job.status(), TechStatus::EnRoute);
+        assert_eq!(job.destination_site_id(), Some(id));
+        (
+            job.travel_total().unwrap(),
+            job.repair_remaining().unwrap(),
+            app.world().resource::<GameState>().cash,
+        )
+    }
+
+    let (trip, base, balance) = dispatch(OemTier::None, CharacterKind::Raccoon);
+    assert!(trip > 0.);
+    assert_eq!(base, FaultType::CableDamage.repair_duration_secs());
+    for (tier, operator, multiplier) in [
+        (OemTier::Detect, CharacterKind::Raccoon, 1.),
+        (OemTier::Optimize, CharacterKind::Raccoon, 0.75),
+        (OemTier::Optimize, CharacterKind::Ant, 0.75 * 0.70),
+    ] {
+        let (travel, work, cash) = dispatch(tier, operator);
+        assert_eq!(travel, trip);
+        assert_eq!(cash, balance, "parts and dispatch costs");
+        assert!((work - base * multiplier).abs() < 0.01);
+    }
+}
+
+#[test]
 fn test_visible_site_dispatch_is_prioritized_over_older_offscreen_work() {
     let mut app = create_test_app();
     app.init_resource::<TechnicianState>();

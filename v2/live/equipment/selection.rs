@@ -8,6 +8,8 @@ use kilowatt_tycoon::ui::{DockedInspector, RadialMenu};
 #[derive(Clone, Copy, PartialEq)]
 pub(in crate::live) struct Footprint {
     pub(in crate::live) head: f32,
+    side: bool,
+    floating: bool,
     pub(in crate::live) mouth: f32,
 }
 
@@ -19,13 +21,34 @@ impl Footprint {
             .linked_parking_bay
             .or_else(|| site.grid.charger_bay_for_pad(pad.0, pad.1))?;
         let (head, mouth) = stall_extent(&site.grid, i, j, site.archetype);
-        Some(Self { head, mouth })
+        use kilowatt_tycoon::resources::TileContent;
+        let content = site.grid.get_content(i, j);
+        Some(Self {
+            head,
+            mouth,
+            side: content == TileContent::CamperBay,
+            floating: content == TileContent::BoatSlip,
+        })
+    }
+
+    pub(in crate::live) fn placement_center(self) -> Vec3 {
+        let shift = 0.5 * (self.mouth - self.head);
+        let height = if self.floating { -0.459 } else { 0.016 };
+        if self.side {
+            vec3(-shift, height, bay::PITCH)
+        } else {
+            vec3(0., height, bay::PITCH + shift)
+        }
     }
 
     fn contains(self, p: Vec2) -> bool {
+        let (across, along) = if self.side {
+            (p.y - bay::PITCH, -p.x)
+        } else {
+            (p.x, p.y - bay::PITCH)
+        };
         p.abs().cmple(bay::SLAB).all()
-            || (p.x.abs() <= bay::HALF_WIDTH
-                && (bay::PITCH - self.head..=bay::PITCH + self.mouth).contains(&p.y))
+            || (across.abs() <= bay::HALF_WIDTH && (-self.head..=self.mouth).contains(&along))
     }
 
     pub(in crate::live) fn mesh(self, tint: u32) -> Mesh {
@@ -33,10 +56,21 @@ impl Footprint {
         // the bay number, plugged-in cable, wheel stop or driver.
         let mut marks = Batch::default();
         let mut bracket = |x: f32, y: f32, z: f32, toward: f32, arm: f32, w: f32| {
-            let mut stripe = |cx, cz, dx, dz| {
+            let mut stripe = |cx: f32, cz: f32, dx: f32, dz: f32| {
+                let (cx, cy, cz, dx, dz) = if self.side && z > 1. {
+                    (bay::PITCH - cz, y, bay::PITCH + cx, dz, dx)
+                } else {
+                    (
+                        cx,
+                        if self.floating && z > 1. { -0.45 } else { y },
+                        cz,
+                        dx,
+                        dz,
+                    )
+                };
                 marks.add(
                     Mesh::from(Rectangle::new(dx, dz)),
-                    vec3(cx, y, cz),
+                    vec3(cx, cy, cz),
                     Vec3::ONE,
                     Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2),
                     tint,
@@ -160,7 +194,12 @@ mod tests {
     #[test]
     fn painted_corners_match_the_pick_area_and_miss_the_aisle() {
         for mouth in [1.91, 2.67, 5.89, 7.84] {
-            let shape = Footprint { head: 2.84, mouth };
+            let shape = Footprint {
+                head: 2.84,
+                mouth,
+                side: false,
+                floating: false,
+            };
             assert!(shape.contains(Vec2::ZERO));
             assert!(shape.contains(vec2(1.68, bay::PITCH + mouth - 0.01)));
             assert!(!shape.contains(vec2(0., bay::PITCH + mouth + 0.01)));

@@ -1,0 +1,9 @@
+# Full refresh of the retained log, covering the upstream 2020–2050 date spine.
+# Each incremental range still ends at the latest OCPP timestamp.
+raw_database: memory
+raw_schema: raw
+ocpp_logs_identifier: ocpp_logs
+start_processing_date: "2019-12-31"
+incremental_window:
+  unit: month
+  length: 1200

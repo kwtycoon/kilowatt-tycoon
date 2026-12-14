@@ -75,6 +75,8 @@ fn click(
     mut mouse: MessageWriter<MouseButtonInput>,
     mut keys: MessageWriter<KeyboardInput>,
     mut wheel: MessageWriter<MouseWheel>,
+    help: Query<&ui::AmenityInfoButton>,
+    guide: Res<ui::PlacementGuide>,
     layout: Query<
         (
             Entity,
@@ -186,7 +188,7 @@ fn click(
         send_key(KeyCode::Home, Key::Home, frame == 354);
         return;
     }
-    for start in [25, 64, 102, 126, 153, 171, 175, 213, 300, 320, 324] {
+    for start in [25, 64, 102, 126, 153, 171, 175, 213, 227, 300, 322, 325] {
         if frame == start || frame == start + 1 {
             send_key(KeyCode::Escape, Key::Escape, frame == start);
             return;
@@ -195,12 +197,38 @@ fn click(
     for (start, code, key) in [
         (304, KeyCode::Digit3, "3"),
         (308, KeyCode::Digit5, "5"),
-        (316, KeyCode::KeyX, "x"),
+        (320, KeyCode::KeyX, "x"),
     ] {
         if frame == start || frame == start + 1 {
             send_key(code, Key::Character(key.into()), frame == start);
             return;
         }
+    }
+    if frame == 318 || frame == 310 {
+        let site = sites.active_site().unwrap();
+        let tool = if frame == 318 {
+            BuildTool::AmenityWifiRestrooms
+        } else {
+            BuildTool::Transformer500kVA
+        };
+        let view = projection.active().unwrap();
+        let center = window.size() * vec2(0.62, 0.68);
+        let pos = guide
+            .anchors(site, tool)
+            .iter()
+            .filter_map(|&(x, y)| {
+                let point = SiteGrid::grid_to_world(x, y) + site.world_offset();
+                view.screen(point.extend(0.), 0.)
+            })
+            .min_by(|a, b| {
+                a.distance_squared(center)
+                    .total_cmp(&b.distance_squared(center))
+            })
+            .expect("buildable frontage");
+        window
+            .bypass_change_detection()
+            .set_cursor_position(Some(pos));
+        return;
     }
     let point = if frame == 20 {
         let site = sites.active_site().unwrap();
@@ -237,10 +265,11 @@ fn click(
                 8 | 180 => action == Some(&Action::Start),
                 13 => tool.is_some_and(|b| b.tool == BuildTool::ChargerL2),
                 30 | 55 | 207 => action == Some(&Action::Close),
+                33 | 45 | 50 | 194 | 224 => action == Some(&Action::Manage),
                 35 => action == Some(&Action::Open(Tab::StrategyPricing)),
                 40 => plus && pricing == Some(&ui::StrategyControl::EnergyPrice),
-                46 => action == Some(&Action::Open(Tab::StatsOperations)),
-                50 | 196 => action == Some(&Action::Open(Tab::StatsSummary)),
+                47 => action == Some(&Action::Open(Tab::StatsOperations)),
+                52 | 196 => action == Some(&Action::Open(Tab::StatsSummary)),
                 60 => action == Some(&Action::Demand),
                 70 | 91 | 108 | 329 => lens == Some(&Lens::Camera),
                 333 => lens == Some(&Lens::Row),
@@ -250,7 +279,7 @@ fn click(
                 96 => lens == Some(&Lens::Photo),
                 112 => lens == Some(&Lens::Toggle),
                 117 => lens == Some(&Lens::Return),
-                122 | 288 => action == Some(&Action::Locations),
+                122 | 288 => action == Some(&Action::Sites),
                 132 | 230 => lens == Some(&Lens::Menu),
                 138 => choice == Some(&Choice::Sound),
                 142 => choice == Some(&Choice::Units),
@@ -272,6 +301,10 @@ fn click(
                 281 => action == Some(&Action::Open(Tab::BuildChargers)),
                 285 => tab.is_some_and(|b| b.tab == Tab::BuildInfra),
                 312 => tab.is_some_and(|b| b.tab == Tab::BuildAmenities),
+                316 => tool.is_some_and(|b| b.tool == BuildTool::AmenityWifiRestrooms),
+                314 => help
+                    .get(entity)
+                    .is_ok_and(|b| b.tool == BuildTool::AmenityWifiRestrooms),
                 372 => matches!(replay, Some(states::GameOverButton::PlayAgain)),
                 _ => return,
             };
@@ -306,9 +339,13 @@ fn check(
     (mut game, build, clock): (ResMut<GameState>, Res<BuildState>, Res<GameClock>),
     camera: Single<&Orbit>,
     studio: Query<&Transform, With<super::super::operators::StudioLens>>,
-    legacy: Query<(), With<ui::OverlayRoot>>,
+    (legacy, toolbar): (
+        Query<(), With<ui::OverlayRoot>>,
+        Query<(&Action, &ComputedNode, &InheritedVisibility), With<Button>>,
+    ),
     sites: Res<MultiSiteManager>,
     nav: Res<ui::NavigationState>,
+    structures: Query<(&super::super::input::DisplayStructure, &Visibility)>,
     (sound, units): (Res<SoundEnabled>, Res<UnitSystem>),
     (ledger, achievements, board): (
         Res<ui::LedgerModalState>,
@@ -334,6 +371,27 @@ fn check(
     if in_pause {
         assert_eq!(*state.get(), AppState::Paused, "pause frame {frame}");
     }
+    // Check the actual laid-out choices before and after Escape, and after
+    // each selection. A hidden popup can still have mounted Button entities.
+    if matches!(frame, 44 | 49 | 54 | 226 | 229) {
+        for tab in [
+            Tab::StrategyPricing,
+            Tab::StatsOperations,
+            Tab::StatsSummary,
+        ] {
+            let visible = toolbar
+                .iter()
+                .filter(|(action, node, vis)| {
+                    **action == Action::Open(tab) && vis.get() && node.size().min_element() > 0.
+                })
+                .count();
+            assert_eq!(
+                visible,
+                usize::from(frame == 226),
+                "Manage {tab:?} at {frame}"
+            );
+        }
+    }
     match frame {
         6 => {
             test.price = site.service_strategy.pricing.flat.price_kwh;
@@ -355,18 +413,18 @@ fn check(
             assert!(mode.drawer, "Escape should put down the tool first");
             assert_eq!(build.selected_tool, BuildTool::Select);
         }
-        33 => assert!(!mode.drawer),
+        32 => assert!(!mode.drawer),
         44 => {
             assert!(mode.drawer && nav.secondary == Tab::StrategyPricing);
             assert!(site.service_strategy.pricing.flat.price_kwh > test.price);
             capture(&mut commands, &mut test, "pricing");
         }
-        48 => {
-            assert_eq!(nav.secondary, Tab::StatsOperations);
+        49 => {
+            assert!(mode.drawer && nav.secondary == Tab::StatsOperations);
             capture(&mut commands, &mut test, "operations");
         }
-        53 => {
-            assert_eq!(nav.secondary, Tab::StatsSummary);
+        54 => {
+            assert!(mode.drawer && nav.secondary == Tab::StatsSummary);
             capture(&mut commands, &mut test, "reports");
         }
         62 => assert!(energy.open),
@@ -445,6 +503,14 @@ fn check(
             capture(&mut commands, &mut test, "achievements");
         }
         226 => assert!(!achievements.is_open),
+        229 => {
+            assert_eq!(
+                *state.get(),
+                AppState::Playing,
+                "Escape paused behind Manage"
+            );
+            assert!(mode.compact && !mode.drawer);
+        }
         233 => test.paused_at = clock.game_time,
         238 => {
             assert!(test.paused_at > 0.);
@@ -453,7 +519,7 @@ fn check(
         255 => {
             assert_eq!(setup.as_deref(), Some(&SetupStep::CharacterSelection));
             assert_eq!(sites.owned_sites.len(), 1);
-            assert_eq!(sites.available_sites_list().len(), 4);
+            assert_eq!(sites.available_sites_list().len(), 5);
             assert_eq!(roots.iter().count(), 1);
             assert_eq!(clock.day, 1);
             assert_eq!(clock.game_time, 0.);
@@ -480,20 +546,38 @@ fn check(
             assert_eq!(nav.secondary, Tab::BuildChargers);
             assert_eq!(build.selected_tool, BuildTool::ChargerDCFC150);
         }
-        310 => {
+        311 => {
             assert_eq!(nav.secondary, Tab::BuildInfra);
             assert_eq!(build.selected_tool, BuildTool::Transformer500kVA);
+            assert!(
+                structures
+                    .iter()
+                    .any(|(sample, shown)| sample.0 == build.selected_tool
+                        && *shown != Visibility::Hidden)
+            );
+            capture(&mut commands, &mut test, "power");
         }
         314 => {
             assert_eq!(nav.secondary, Tab::BuildAmenities);
             assert_eq!(build.selected_tool, BuildTool::Select);
             assert!(!build.is_dragging && build.last_placed_tile.is_none());
         }
-        318 => {
+        315 => capture(&mut commands, &mut test, "amenities"),
+        319 => {
+            assert_eq!(build.selected_tool, BuildTool::AmenityWifiRestrooms);
+            assert!(
+                structures
+                    .iter()
+                    .any(|(sample, shown)| sample.0 == build.selected_tool
+                        && *shown != Visibility::Hidden)
+            );
+            capture(&mut commands, &mut test, "amenity-preview");
+        }
+        321 => {
             assert_eq!(nav.secondary, Tab::BuildChargers);
             assert_eq!(build.selected_tool, BuildTool::Sell);
         }
-        322 => {
+        324 => {
             assert!(mode.drawer);
             assert_eq!(build.selected_tool, BuildTool::Select);
         }
@@ -515,12 +599,12 @@ fn check(
             assert_eq!(*state.get(), AppState::Playing);
             assert_eq!(game.result, GameResult::InProgress);
             assert_eq!(sites.owned_sites.len(), 1);
-            assert_eq!(sites.available_sites_list().len(), 4);
+            assert_eq!(sites.available_sites_list().len(), 5);
             assert_eq!(roots.iter().count(), 1);
             assert_eq!(clock.day, 1);
             test.finished = true;
             println!(
-                "Verified station menus, shortcuts, records, camera, pause, restart and replay with four maps and {} captures.",
+                "Verified station menus, shortcuts, records, camera, pause, restart and replay with five maps and {} captures.",
                 test.shots
             );
             exit.write(AppExit::Success);

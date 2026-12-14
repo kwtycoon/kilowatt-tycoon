@@ -50,6 +50,7 @@ pub(super) enum Field {
     Contacts,
     Label(usize),
     Wear(usize),
+    Housing,
     Latch,
     Impact,
     Tip,
@@ -374,7 +375,7 @@ fn readings(parent: &mut ChildSpawnerCommands, font: &Handle<Font>, w: &Workshop
                 }
             });
             right.spawn(row(percent(100.), 8.)).with_children(|r| {
-                r.spawn(text(font, "Latch and housing", 15., DIM));
+                r.spawn(field(font, Field::Housing, 15.));
                 r.spawn(field(font, Field::Latch, 15.));
             });
             right.spawn(line());
@@ -750,6 +751,21 @@ pub(super) fn refresh(
                 format!("{}%", LeadWear::display_percent(lead.contacts[i])),
                 heat(lead.contacts[i]),
             ),
+            Field::Housing if lead.flex > 0. => ("Latch  /  housing  /  wave flex".into(), DIM),
+            Field::Housing => ("Latch and housing".into(), DIM),
+            Field::Latch if lead.flex > 0. => (
+                format!(
+                    "{}%  /  {}%  /  {:.1}%",
+                    LeadWear::display_percent(lead.latch),
+                    LeadWear::display_percent(lead.shell),
+                    100. * lead.flex,
+                ),
+                if lead.flex >= LeadWear::WORN {
+                    heat(lead.flex)
+                } else {
+                    PAPER
+                },
+            ),
             Field::Latch => (
                 format!(
                     "{}%    /    {}%",
@@ -806,6 +822,9 @@ pub(super) fn refresh(
                 "Drag the slider to age a sample. Your lead stays unchanged.".into(),
                 DIM,
             ),
+            Field::Status if lead.flex > 0. && w.pin.is_none() && wear < LeadWear::URGENT => {
+                ("The moving boat flexes the cable at the grip.".into(), DIM)
+            }
             Field::Status if c.connectors.engaged == Some(w.head) && w.pin.is_none() => (
                 "Vehicle connected. Wait for the driver to return the plug.".into(),
                 DIM,

@@ -1,11 +1,13 @@
 //! Exercise the shipped inspector and power dashboard using the real menu
 //! buttons, keyboard shortcuts and shared UI systems, in a disposable game.
 use super::super::{
+    deck::Action as Deck,
     energy::EnergyPanel,
     inspect,
     management::{EnergyButton, EnergyView, PowerControls},
     meters::ChargerBadge,
     power_map,
+    upgrades::{Control as Upgrade, Listing},
 };
 use super::{Run, drive};
 use bevy::{
@@ -53,17 +55,19 @@ fn input(
     mut chargers: Query<(Entity, &mut Charger)>,
     mut buttons: Query<(
         &mut Interaction,
+        (&ComputedNode, &InheritedVisibility),
         Option<&inspect::Command>,
         Option<&ui::RadialMenuButton>,
         Has<EnergyButton>,
-        Option<&super::super::deck::Action>,
+        Option<&Deck>,
         Option<&ui::SecondaryTabButton>,
         Option<&super::super::view_bar::Lens>,
         Option<&ChargerBadge>,
         Has<PowerControls>,
         Option<&ui::StrategyControl>,
         Has<ui::PlusButton>,
-        Option<&ui::UpgradeButton>,
+        Option<&Upgrade>,
+        Has<Listing>,
         Option<&ui::FaultRow>,
     )>,
 ) {
@@ -94,6 +98,8 @@ fn input(
         }
         13 => keys.press(KeyCode::KeyM),
         14 => keys.release(KeyCode::KeyM),
+        16 => keys.press(KeyCode::KeyK),
+        17 => keys.release(KeyCode::KeyK),
         22 | 26 => keys.press(KeyCode::F6),
         23 | 27 => keys.release(KeyCode::F6),
         34 => {
@@ -139,6 +145,7 @@ fn input(
     let mut fired = 0;
     for (
         mut interaction,
+        (node, visible),
         command,
         action,
         energy,
@@ -150,6 +157,7 @@ fn input(
         policy,
         plus,
         upgrade,
+        listing,
         fault,
     ) in &mut buttons
     {
@@ -158,37 +166,34 @@ fn input(
             5 => command == Some(&Meter),
             7 => command == Some(&Next),
             9 => command == Some(&Previous),
-            86 => secondary.is_some_and(|p| p.tab == ui::SecondaryNav::StatsOperations),
+            87 => secondary.is_some_and(|p| p.tab == ui::SecondaryNav::StatsOperations),
             89 => fault.is_some_and(|r| Some(r.0) == test.faulty),
             17 => command == Some(&Next),
             19 => command == Some(&Previous),
+            20 => command == Some(&Cable),
             30 | 78 | 83 => action.is_some_and(|a| a.action == Action::Reboot),
             31 | 101 => action.is_some_and(|a| a.action == Action::Dispatch),
             32 | 36 => action.is_some_and(|a| a.action == Action::UpgradeAntiTheft),
             38 | 69 | 105 => energy && lens.is_some(),
             72 => badge.is_some_and(|b| Some(b.0) == test.charger),
-            58 | 84 => {
-                primary
-                    == Some(&super::super::deck::Action::Open(
-                        ui::SecondaryNav::StatsSummary,
-                    ))
-            }
+            57 | 84 => primary == Some(&Deck::Manage),
+            58 | 85 => primary == Some(&Deck::Open(ui::SecondaryNav::StatsSummary)),
             61 => secondary.is_some_and(|p| p.tab == ui::SecondaryNav::StatsPower),
-            68 | 112 => {
-                primary
-                    == Some(&super::super::deck::Action::Open(
-                        ui::SecondaryNav::BuildChargers,
-                    ))
-            }
+            68 | 112 => primary == Some(&Deck::Open(ui::SecondaryNav::BuildChargers)),
             74 => command == Some(&Close),
-            107 | 120 => controls,
+            107 => controls,
             110 | 123 => plus && policy == Some(&ui::StrategyControl::BessMode),
             114 => secondary.is_some_and(|p| p.tab == ui::SecondaryNav::BuildUpgrades),
-            117 => upgrade.is_some_and(|u| u.upgrade_id == UpgradeId::AdvancedPowerManagement),
+            115 => upgrade == Some(&Upgrade::Expand(super::super::upgrades::Group::Power)),
+            116 => {
+                listing && upgrade == Some(&Upgrade::Preview(UpgradeId::AdvancedPowerManagement))
+            }
+            117 => upgrade == Some(&Upgrade::Install(UpgradeId::AdvancedPowerManagement)),
+            120 => upgrade == Some(&Upgrade::Page(ui::SecondaryNav::StrategyPower)),
             130 => energy && lens.is_none(),
             _ => return,
         };
-        if press {
+        if press && visible.get() && node.size().min_element() > 0. {
             *interaction = Interaction::Pressed;
             fired += 1;
         }
@@ -211,7 +216,7 @@ fn verify_readings(
     ticker: Single<&Text, With<ui::NewsTickerText>>,
     environment: Res<EnvironmentState>,
 ) {
-    if !matches!(test.frame, 15 | 52 | 64 | 73 | 98) {
+    if !matches!(test.frame, 15 | 16 | 21 | 52 | 64 | 73 | 98) {
         return;
     }
     let site = sites.active_site().unwrap();
@@ -229,6 +234,12 @@ fn verify_readings(
             let label = format!("{} / {:.0} kW", kw.trim_end_matches(".0"), c.rated_power_kw);
             assert!(shows(inspector.single().unwrap(), &label), "{label}");
         }
+        16 => {
+            let root = inspector.single().unwrap();
+            assert!(shows(root, "Back [K]"));
+            assert!(shows(root, " m  ·  Connected"));
+        }
+        21 => assert!(shows(inspector.single().unwrap(), "Cable [K]")),
         52 | 64 => {
             let meter = &site.utility_meter;
             let net = meter.total_cost() - meter.total_export_revenue;
@@ -298,12 +309,24 @@ fn inspect_result(
     let jobs: Vec<_> = dispatch.read().collect();
     match frame {
         6 | 8 | 12 => {
-            let (unit, _) = mode.meter.expect("reading the actual cabinet");
+            let detail = mode.detail.expect("reading the actual cabinet");
+            assert_eq!(detail.view.button(), inspect::Command::Meter);
+            let unit = detail.unit;
             assert_eq!(Some(unit), selected.0);
             assert_eq!(unit == id, frame != 8);
             assert!(orbit.distance < 1.4);
             if frame == 12 {
                 snap(&mut commands, "inspector-meter");
+            }
+        }
+        16..=19 => {
+            let detail = mode.detail.expect("viewing the lead");
+            assert_eq!(detail.view.button(), inspect::Command::Cable);
+            assert_eq!(Some(detail.unit), selected.0);
+            assert_eq!(detail.unit == id, matches!(frame, 16 | 19));
+            assert!((detail.prior.distance - 11.4).abs() < 0.02);
+            if frame == 16 {
+                snap(&mut commands, "inspector-cable");
             }
         }
         2 | 15 | 21 | 28 | 35 | 73 => {
@@ -312,8 +335,10 @@ fn inspect_result(
             assert_eq!(m.charger_entity, id);
             assert!(docked && c.is_charging && c.current_power_kw > 0.);
             assert_eq!(actions.iter().count(), 3);
+            if matches!(frame, 15 | 21) {
+                assert!(mode.detail.is_none() && (orbit.distance - 11.4).abs() < 0.02);
+            }
             if frame == 15 {
-                assert!(mode.meter.is_none() && (orbit.distance - 11.4).abs() < 0.02);
                 let camera = view.active().unwrap();
                 let rect = camera.playable_rect().unwrap();
                 let p = camera
@@ -329,7 +354,6 @@ fn inspect_result(
                 snap(&mut commands, "inspector");
             }
         }
-        18 => assert_ne!(selected.0.unwrap(), id),
         24 => {
             assert!(view.active().unwrap().site.is_none());
             let (m, docked) = menu.single().unwrap();
@@ -425,7 +449,7 @@ fn inspect_result(
             );
             snap(&mut commands, "strategy");
         }
-        132.. if test.shots == 5 => {
+        132.. if test.shots == 6 => {
             assert!(!energy.open && labels.0.is_empty());
             assert!(game.ledger.is_balanced() && game.ledger.verify_cash(game.cash).is_ok());
             println!(

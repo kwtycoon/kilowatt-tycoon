@@ -21,6 +21,8 @@ pub mod upgrade_costs {
 /// Demand boost: 2x demand for 4 game hours
 pub const DEMAND_BOOST_MULTIPLIER: f32 = 2.0;
 pub const DEMAND_BOOST_DURATION_SECS: f32 = 14_400.0;
+/// Time until the SOC ends an attack that bypassed protection.
+pub const AGENTIC_SOC_TERMINATE_SECS: f32 = 300.0;
 
 /// O&M platform tiers - determines fault detection, auto-remediation, and repair capabilities
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -165,6 +167,18 @@ impl SiteUpgrades {
         marketing * boost
     }
 
+    /// Share the actual per-attempt probability with the upgrade comparison.
+    /// The number of people who approach the site is independent of this roll.
+    pub fn hack_success_chance(&self) -> f32 {
+        if self.has_agentic_soc {
+            0.02
+        } else if self.has_cyber_firewall {
+            0.50
+        } else {
+            1.0
+        }
+    }
+
     pub fn is_demand_boost_active(&self) -> bool {
         self.demand_boost_remaining_secs > 0.0
     }
@@ -187,6 +201,8 @@ impl SiteUpgrades {
         let minutes = (total_secs % 3600) / 60;
         if hours > 0 {
             format!("{hours}h {minutes:02}m")
+        } else if minutes == 0 && total_secs > 0 {
+            "<1m".to_owned()
         } else {
             format!("{minutes}m")
         }
@@ -266,25 +282,25 @@ impl SiteUpgrades {
             UpgradeInfo {
                 id: UpgradeId::OemDetect,
                 name: UpgradeId::OemDetect.display_name(),
-                description: "Immediate fault detection, auto-remediation",
+                description: "Detect faults in 10 seconds and try software resets",
                 cost: upgrade_costs::OEM_DETECT,
             },
             UpgradeInfo {
                 id: UpgradeId::OemOptimize,
                 name: UpgradeId::OemOptimize.display_name(),
-                description: "Auto-dispatch technicians, 25% faster repairs",
+                description: "Auto-dispatch technicians and cut repair time by 25%",
                 cost: upgrade_costs::OEM_OPTIMIZE,
             },
             UpgradeInfo {
                 id: UpgradeId::CyberFirewall,
                 name: UpgradeId::CyberFirewall.display_name(),
-                description: "Reduces hacker attacks by 60%, 50% block rate",
+                description: "Blocks 50% of attempted hacks",
                 cost: upgrade_costs::CYBER_FIREWALL,
             },
             UpgradeInfo {
                 id: UpgradeId::AgenticSoc,
                 name: UpgradeId::AgenticSoc.display_name(),
-                description: "AI infosec: 90% fewer hackers, 95% block, auto-terminate",
+                description: "Blocks 98% of hacks and ends breaches after 5 minutes",
                 cost: upgrade_costs::AGENTIC_SOC,
             },
         ]

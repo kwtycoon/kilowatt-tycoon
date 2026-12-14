@@ -1,11 +1,11 @@
 use bevy::prelude::*;
 
+use crate::states::day_end::DayEndModalContainer;
 use crate::states::day_end::report::DayEndReport;
 use crate::states::day_end::sections::{
     spawn_avatar_section, spawn_badge_section, spawn_header_section, spawn_kpi_area,
     spawn_kpi_header,
 };
-use crate::states::day_end::{DayEndModalContainer, LinkedInShareButton};
 use crate::states::{DayEndContinueButton, DayEndScrollBody, DayEndUI};
 
 /// Spawn the day-end overlay, modal shell, and all content sections.
@@ -93,7 +93,6 @@ fn spawn_button_footer(parent: &mut bevy::ecs::hierarchy::ChildSpawnerCommands) 
                 width: Val::Percent(100.0),
                 flex_direction: FlexDirection::Row,
                 justify_content: JustifyContent::Center,
-                column_gap: Val::Px(12.0),
                 padding: UiRect::new(Val::Px(16.0), Val::Px(16.0), Val::Px(12.0), Val::Px(12.0)),
                 border: UiRect::top(Val::Px(1.0)),
                 ..default()
@@ -101,36 +100,6 @@ fn spawn_button_footer(parent: &mut bevy::ecs::hierarchy::ChildSpawnerCommands) 
             BorderColor::all(Color::srgb(0.3, 0.35, 0.4)),
         ))
         .with_children(|button_row| {
-            // Share on LinkedIn
-            button_row
-                .spawn((
-                    Button,
-                    Node {
-                        padding: UiRect::new(
-                            Val::Px(16.0),
-                            Val::Px(16.0),
-                            Val::Px(10.0),
-                            Val::Px(10.0),
-                        ),
-                        justify_content: JustifyContent::Center,
-                        align_items: AlignItems::Center,
-                        border: UiRect::all(Val::Px(1.0)),
-                        ..default()
-                    },
-                    BackgroundColor(Color::srgb(0.04, 0.4, 0.76)),
-                    BorderColor::all(Color::srgb(0.06, 0.5, 0.86)),
-                    BorderRadius::all(Val::Px(4.0)),
-                    LinkedInShareButton,
-                ))
-                .with_child((
-                    Text::new("Share on LinkedIn"),
-                    TextFont {
-                        font_size: 14.0,
-                        ..default()
-                    },
-                    TextColor(Color::WHITE),
-                ));
-
             // Continue to Next Day
             button_row
                 .spawn((

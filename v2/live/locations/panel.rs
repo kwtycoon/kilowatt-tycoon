@@ -24,12 +24,13 @@ pub(super) struct Art {
 
 pub(super) fn load(mut commands: Commands, server: Res<AssetServer>) {
     use SiteArchetype::*;
-    // The four previews are cropped from the game's native campaign views.
+    // The previews are cropped from the game's native campaign views.
     let photos = [
         (ParkingLot, "first-street"),
         (GasStation, "quickcharge"),
         (FleetDepot, "fleet"),
         (ScooterHub, "scooter"),
+        (Marina, "marina"),
     ]
     .into_iter()
     .map(|(kind, file)| {
@@ -67,7 +68,7 @@ impl Art {
         let (width, height, rect) = if large {
             (348., 174., None)
         } else {
-            (102., 68., Some(Rect::new(87., 0., 609., 348.)))
+            (87., 58., Some(Rect::new(87., 0., 609., 348.)))
         };
         (
             ImageNode {
@@ -282,12 +283,12 @@ fn card(p: &mut ChildSpawnerCommands, art: &Art, e: &Listing, choices: &Choices)
     let mut tile = p.spawn((
         Node {
             width: percent(100),
-            height: px(124),
+            height: px(100),
             flex_grow: 1.,
-            padding: UiRect::all(px(10)),
+            padding: UiRect::axes(px(10), px(6)),
             border: UiRect::all(px(1)),
             justify_content: JustifyContent::SpaceBetween,
-            ..column(5.)
+            ..column(3.)
         },
         BackgroundColor(if current { CURRENT } else { TILE }),
         BorderColor::all(if current { MINT.with_alpha(0.78) } else { LINE }),
@@ -306,7 +307,7 @@ fn card(p: &mut ChildSpawnerCommands, art: &Art, e: &Listing, choices: &Choices)
         tile.insert((Button, Control::Review(e.kind), Destination(e.kind)));
     }
     tile.with_children(|t| {
-        t.spawn((row(68., 12.), Pickable::IGNORE))
+        t.spawn((row(58., 12.), Pickable::IGNORE))
             .with_children(|r| {
                 r.spawn(art.photo(e.kind, false));
                 r.spawn((column(3.), Pickable::IGNORE))
@@ -316,7 +317,7 @@ fn card(p: &mut ChildSpawnerCommands, art: &Art, e: &Listing, choices: &Choices)
                         art.specs(detail, e);
                     });
             });
-        t.spawn((spread(30.), Pickable::IGNORE)).with_children(|f| {
+        t.spawn((spread(25.), Pickable::IGNORE)).with_children(|f| {
             let action = match e.site {
                 Some(id) => {
                     f.spawn((
@@ -347,7 +348,7 @@ fn card(p: &mut ChildSpawnerCommands, art: &Art, e: &Listing, choices: &Choices)
             let primary = e.site.is_none() && e.affordable;
             f.spawn((
                 Node {
-                    height: px(30),
+                    height: px(25),
                     min_width: px(80),
                     align_items: AlignItems::Center,
                     justify_content: JustifyContent::Center,
@@ -383,6 +384,7 @@ fn audience(kind: SiteArchetype) -> &'static str {
         SiteArchetype::ParkingLot => "Retail parking · Cars & SUVs",
         SiteArchetype::GasStation => "Highway stop · Cars & pickups",
         SiteArchetype::FleetDepot => "Fleet depot · Heavy trucks",
+        SiteArchetype::Marina => "Speedboats & camper vans",
         SiteArchetype::ScooterHub => "Scooters & motorcycles · L2",
     }
 }
@@ -397,6 +399,9 @@ fn quote(p: &mut ChildSpawnerCommands, art: &Art, e: &Listing, running: bool) {
         }
         SiteArchetype::FleetDepot => {
             "Buses and heavy trucks need DC fast charging. Start with a transformer and a DC charger."
+        }
+        SiteArchetype::Marina => {
+            "Kingston, Ontario. Six boat slips and six pull-through RV bays share a grid. Equip one of each."
         }
         SiteArchetype::ScooterHub => {
             "Scooters and motorcycles use Level 2 chargers. You can start without a transformer."
@@ -421,6 +426,10 @@ fn quote(p: &mut ChildSpawnerCommands, art: &Art, e: &Listing, running: bool) {
             SiteArchetype::ParkingLot | SiteArchetype::ScooterHub => {
                 ("One 11.5 kW Level 2 charger", BuildTool::ChargerL2.cost())
             }
+            SiteArchetype::Marina => (
+                "Two Level 2 chargers, one on each side",
+                2 * BuildTool::ChargerL2.cost(),
+            ),
             _ => (
                 "500 kVA transformer + 150 kW DC charger",
                 BuildTool::Transformer500kVA.cost() + BuildTool::ChargerDCFC150.cost(),

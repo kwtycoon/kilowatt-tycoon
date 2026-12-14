@@ -66,6 +66,7 @@ struct Reel {
     pending: usize,
     long: bool,
     blink: bool,
+    drake_blink: bool,
 }
 impl Reel {
     fn turn(&self) -> std::ops::Range<usize> {
@@ -166,7 +167,7 @@ fn inspect(
     setup: Option<Res<SetupStep>>,
     stages: Query<&Studio>,
     lenses: Query<&Transform, With<StudioLens>>,
-    lids: Query<&MeshMorphWeights, With<Eyelids>>,
+    lids: Query<(&Eyelids, &MeshMorphWeights)>,
     tables: Query<&Transform, With<Turntable>>,
     cards: Query<(&Portrait, &ImageNode, &ComputedNode)>,
     models: Models,
@@ -220,11 +221,33 @@ fn inspect(
     assert_eq!(cards.iter().count(), 3);
     assert_eq!(lenses.iter().count(), 3);
     assert_eq!(tables.iter().count(), 3);
-    let mut surfaces = lids.iter().map(MeshMorphWeights::weights);
-    let eyes = surfaces.next().expect("missing eyelid geometry");
-    assert_eq!(eyes.len(), 2);
-    assert_eq!(surfaces.next(), Some(eyes), "lash and lid motion diverged");
-    assert!(surfaces.next().is_none());
+    let closure = |kind| {
+        let mut surfaces = lids
+            .iter()
+            .filter(|(l, _)| l.kind == kind)
+            .map(|(_, w)| w.weights());
+        let eyes = surfaces.next().expect("missing eyelid geometry");
+        assert_eq!(eyes.len(), 2);
+        assert_eq!(surfaces.next(), Some(eyes), "lash and lid motion diverged");
+        assert!(surfaces.all(|m| m == eyes));
+        eyes[1]
+    };
+    let ant = closure(CharacterKind::Ant);
+    let mallard = closure(CharacterKind::Mallard);
+    if !reel.drake_blink && mallard >= 0.999 && ant == 0. {
+        let (_, image, _) = cards
+            .iter()
+            .find(|(p, ..)| p.0 == CharacterKind::Mallard)
+            .unwrap();
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("v2/captures/details");
+        std::fs::create_dir_all(&dir).unwrap();
+        reel.drake_blink = true;
+        reel.pending += 1;
+        commands
+            .spawn(Screenshot::image(image.image.clone()))
+            .observe(save_to_disk(dir.join("mallard-blink.png")))
+            .observe(|_: On<ScreenshotCaptured>, mut reel: ResMut<Reel>| reel.pending -= 1);
+    }
     // Check the actual cameras and figures. A working button label alone
     // would not catch static models, a clipped full-body view, or a stuck spin.
     let turn = reel.turn();
@@ -254,7 +277,7 @@ fn inspect(
         assert_ne!(image.image, Handle::default());
     }
     if !reel.blink
-        && eyes[1] >= 0.999
+        && ant >= 0.999
         && (reel.detail_start() + 10..reel.detail_start() + reel.hold()).contains(&f)
     {
         let (_, image, _) = cards
@@ -317,6 +340,7 @@ fn inspect(
     }
     if f >= close && frames.complete() && reel.pending == 0 {
         assert!(reel.blink, "missing full eyelid closure in Ant's portrait");
+        assert!(reel.drake_blink, "no independent drake blink");
         if reel.long {
             assert_eq!(frames.frames(), close - 20);
         }

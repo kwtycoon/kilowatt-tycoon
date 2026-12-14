@@ -23,6 +23,14 @@ pub struct ToastNotification {
     pub duration: f32,
 }
 
+/// A station-specific preview target for menus that support direct links.
+/// Following the hint never spends money or changes the active station.
+#[derive(Component)]
+pub struct UpgradeHint {
+    pub site: crate::resources::SiteId,
+    pub upgrade: crate::resources::UpgradeId,
+}
+
 /// Real-time based toast notification (doesn't speed up with game time)
 #[derive(Component)]
 pub struct RealTimeToast {
@@ -686,7 +694,7 @@ pub fn spawn_tip_toast(
     real_time: f32,
     icon: Handle<Image>,
     existing_tips: &Query<Entity, With<TipToast>>,
-) {
+) -> Entity {
     for entity in existing_tips.iter() {
         commands.entity(entity).try_despawn();
     }
@@ -767,6 +775,7 @@ pub fn spawn_tip_toast(
         .id();
 
     commands.entity(container).add_child(entity);
+    entity
 }
 
 /// Handle "Don't show tips" button: sets `dismissed_all` and despawns the tip toast.

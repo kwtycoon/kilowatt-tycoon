@@ -4,10 +4,13 @@ import {
   Camera, Focus, RotateCcw, RotateCw, Maximize2, X, Menu, MapPinned, ChevronLeft, ChevronRight, ArrowRight, Eye, CircleHelp, SlidersHorizontal, Volume2, VolumeX, PlugZap, Car, BusFront, Clock, Minus, Layers, Settings2,
   Wallet, Zap, Star, Hammer, Wrench, Coins, ChartNoAxesColumnIncreasing,
   Play, Pause, FastForward, ChevronDown, TriangleAlert, Plus, MapPin, BookOpen, Trophy,
+  ChevronsUp, CircleCheck, ShieldCheck, Shield, LockKeyhole, Megaphone, ScanLine, BatteryCharging, TrendingUp,
 } from 'lucide'
 import sharp from 'sharp'
 
 const glyphs = {
+  upgrade: ChevronsUp, check: CircleCheck, shield: Shield, protected: ShieldCheck, lock: LockKeyhole,
+  marketing: Megaphone, detect: ScanLine, battery: BatteryCharging, growth: TrendingUp,
   camera: Camera, focus: Focus, left: RotateCcw, right: RotateCw, fit: Maximize2, close: X,
   menu: Menu, sites: MapPinned, prev: ChevronLeft, next: ChevronRight, arrow: ArrowRight,
   eye: Eye, help: CircleHelp, settings: SlidersHorizontal, sound: Volume2, mute: VolumeX,

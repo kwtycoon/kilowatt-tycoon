@@ -808,7 +808,7 @@ pub fn determine_sell_target(
             // Nothing to sell
             (None, (1, 1), (0.0, 0.0))
         }
-        TileContent::Road | TileContent::ParkingBayNorth | TileContent::ParkingBaySouth => {
+        TileContent::Fairway | TileContent::OpenWater | TileContent::Dock | TileContent::CamperBay | TileContent::BoatSlip | TileContent::Road | TileContent::ParkingBayNorth | TileContent::ParkingBaySouth => {
             // Protected - cannot sell
             let world_pos = SiteGrid::grid_to_world(x, y);
             (Some(false), (1, 1), (world_pos.x, world_pos.y))
@@ -1007,6 +1007,7 @@ mod tests {
             ("02_quick_charge_express.tmx", 2),
             ("03_central_fleet_plaza.tmx", 24),
             ("04_scooter_alley.tmx", 36),
+            ("05_breakwater_marina.tmx", 12),
         ] {
             let map = tiled::Loader::new().load_tmx_map(root.join(file)).unwrap();
             let layout = extract_template_from_map(&map)
@@ -1018,8 +1019,8 @@ mod tests {
             let bays = grid.get_parking_bays();
             assert_eq!(bays.len(), count, "{file}");
             for &(x, y) in &bays {
-                let (_, dy) = grid.get_content(x, y).charger_offset().unwrap();
-                let pad = (x, y + dy);
+                let (dx, dy) = grid.get_content(x, y).charger_offset().unwrap();
+                let pad = (x + dx, y + dy);
                 let center = SiteGrid::grid_to_world(pad.0, pad.1);
                 let mut game = GameState::default();
                 let mut build = BuildState::default();
@@ -1077,9 +1078,9 @@ mod tests {
             assert!(grid.get_charger_bays().is_empty());
             let routes = create_northstar_grid(&grid);
             for (x, y) in bays {
-                let (_, dy) = grid.get_content(x, y).charger_offset().unwrap();
+                let (dx, dy) = grid.get_content(x, y).charger_offset().unwrap();
                 assert!(routes.is_passable(UVec3::new(x as u32, y as u32, 0)));
-                assert!(!routes.is_passable(UVec3::new(x as u32, (y + dy) as u32, 0)));
+                assert!(!routes.is_passable(UVec3::new((x + dx) as u32, (y + dy) as u32, 0)));
             }
         }
     }

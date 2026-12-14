@@ -8,14 +8,12 @@ use super::walking::{self, ARRIVAL_THRESHOLD};
 use bevy::prelude::*;
 use rand::Rng;
 
+use super::incident::{self, IncidentAccess};
 use crate::audio::{PlaySfx, SfxKind};
 use crate::components::BelongsToSite;
 use crate::components::charger::{Charger, FaultType};
 use crate::components::robber::{ROBBER_NAMES, Robber, RobberPhase, RobberVariant};
-use crate::resources::{
-    GRID_HEIGHT, GRID_OFFSET_X, GRID_OFFSET_Y, GRID_WIDTH, GameClock, ImageAssets,
-    MultiSiteManager, TILE_SIZE,
-};
+use crate::resources::{GameClock, ImageAssets, MultiSiteManager};
 use crate::systems::scene::SecuritySystemVisual;
 use crate::systems::sprite::{
     RobberLootBubble, SecurityAlertBubble, StealingSparkVfx, StolenCableSprite, TheftAlarmVfx,
@@ -41,29 +39,6 @@ pub struct DailyRobberyTracker {
 }
 
 // ─────────────────────────────────────────────────────
-//  helpers
-// ─────────────────────────────────────────────────────
-
-/// Generate a random world-space position on one of the four map edges.
-/// The position is slightly outside the visible grid so the robber walks in/out of view.
-fn random_edge_position(rng: &mut impl Rng, grid_w: i32, grid_h: i32, world_offset: Vec2) -> Vec2 {
-    let margin = 40.0;
-    let base_x = world_offset.x + GRID_OFFSET_X;
-    let base_y = world_offset.y + GRID_OFFSET_Y;
-    let grid_min_x = base_x - margin;
-    let grid_max_x = base_x + (grid_w as f32) * TILE_SIZE + margin;
-    let grid_min_y = base_y - margin;
-    let grid_max_y = base_y + (grid_h as f32) * TILE_SIZE + margin;
-
-    match rng.random_range(0..4) {
-        0 => Vec2::new(rng.random_range(grid_min_x..grid_max_x), grid_max_y),
-        1 => Vec2::new(rng.random_range(grid_min_x..grid_max_x), grid_min_y),
-        2 => Vec2::new(grid_min_x, rng.random_range(grid_min_y..grid_max_y)),
-        _ => Vec2::new(grid_max_x, rng.random_range(grid_min_y..grid_max_y)),
-    }
-}
-
-// ─────────────────────────────────────────────────────
 //  cable_theft_system — random trigger
 // ─────────────────────────────────────────────────────
 
@@ -74,6 +49,8 @@ pub fn cable_theft_system(
     mut commands: Commands,
     chargers: Query<(Entity, &Charger, &GlobalTransform, &BelongsToSite)>,
     existing_robbers: Query<&Robber>,
+    targets: Query<(&crate::components::HackerTarget, &crate::components::Hacker)>,
+    access: IncidentAccess,
     game_clock: Res<GameClock>,
     time: Res<Time>,
     multi_site: Res<MultiSiteManager>,
@@ -172,11 +149,16 @@ pub fn cable_theft_system(
     // Find eligible chargers at this site (not faulted, not disabled, not actively charging)
     let eligible: Vec<(Entity, &Charger, Vec3)> = chargers
         .iter()
-        .filter(|(_, c, _, belongs)| {
-            belongs.site_id == site_id
-                && c.current_fault.is_none()
-                && !c.is_disabled
-                && !c.is_charging
+        .filter(|(e, c, _, b)| {
+            access.exposed(site_state, *e, c, b)
+                && !targets.iter().any(|(target, hacker)| {
+                    target.0 == *e
+                        && matches!(
+                            hacker.phase,
+                            crate::components::HackerPhase::Infiltrating
+                                | crate::components::HackerPhase::Hacking
+                        )
+                })
         })
         .map(|(e, c, gt, _)| (e, c, gt.translation()))
         .collect();
@@ -214,12 +196,7 @@ pub fn cable_theft_system(
     let steal_duration = rng.random_range(STEAL_DURATION_MIN..=STEAL_DURATION_MAX);
 
     // Random spawn position on a map edge
-    let spawn_pos = random_edge_position(
-        &mut rng,
-        site_state.grid.width,
-        site_state.grid.height,
-        site_state.world_offset(),
-    );
+    let spawn_pos = incident::edge_position(&mut rng, Some(site_state));
 
     // Spawn robber (NOT as child of site root — free-floating in world space)
     let charger_id = target_charger.id.clone();
@@ -377,7 +354,8 @@ pub fn robber_arrival_system(
 pub fn robber_stealing_system(
     mut commands: Commands,
     mut robbers: Query<(Entity, &mut Robber, &BelongsToSite)>,
-    mut chargers: Query<&mut Charger>,
+    mut chargers: Query<(&mut Charger, &BelongsToSite)>,
+    access: IncidentAccess,
     game_clock: Res<GameClock>,
     time: Res<Time>,
     image_assets: Res<ImageAssets>,
@@ -401,58 +379,34 @@ pub fn robber_stealing_system(
     let mut rng = rand::rng();
 
     for (entity, mut robber, belongs) in robbers.iter_mut() {
-        if robber.phase != RobberPhase::Stealing {
+        if !matches!(
+            robber.phase,
+            RobberPhase::WalkingToCharger | RobberPhase::Stealing
+        ) {
             continue;
         }
-
-        robber.steal_timer -= delta;
-
-        if robber.steal_timer > 0.0 {
-            continue;
-        }
-
-        // Stealing complete — check if anti-theft measures prevent success
+        // Recheck on every step, including the final tick. A guard, new
+        // reservation, removed charger or wrong site ends this attempt.
         let mut theft_succeeded = false;
-        if let Ok(mut charger) = chargers.get_mut(robber.target_charger) {
-            let has_cable = charger.anti_theft_cable;
-            let cam_count = multi_site
-                .get_site(belongs.site_id)
-                .map(|s| s.grid.security_system_count())
-                .unwrap_or(0);
-
-            let base_chance = if has_cable { 0.40 } else { 1.0 };
-            let security_mult = if cam_count > 0 {
-                // First camera: 0.6x, each additional: another 0.6x
-                0.6_f32.powi(cam_count as i32)
-            } else {
-                1.0
-            };
-            let success_chance = (base_chance * security_mult).max(0.01);
-
-            theft_succeeded = rng.random::<f32>() < success_chance;
-
+        if let Some(site) = multi_site.get_site(belongs.site_id)
+            && let Ok((mut charger, owner)) = chargers.get_mut(robber.target_charger)
+            && access.exposed(site, robber.target_charger, &charger, owner)
+        {
+            if robber.phase != RobberPhase::Stealing {
+                continue;
+            }
+            robber.steal_timer -= delta;
+            if robber.steal_timer > 0. {
+                continue;
+            }
+            theft_succeeded = rng.random::<f32>() < incident::vulnerability(&charger, site);
             if theft_succeeded {
-                charger.current_fault = Some(FaultType::CableTheft);
-                charger.fault_occurred_at = Some(game_clock.total_game_time);
-                charger.fault_detected_at = None;
-                charger.fault_is_detected = false;
-                charger.fault_discovered = false;
-                charger.degrade_reliability_fault(&FaultType::CableTheft);
-                charger.is_charging = false;
-                charger.current_power_kw = 0.0;
-                charger.requested_power_kw = 0.0;
-                charger.allocated_power_kw = 0.0;
-                charger.session_start_game_time = None;
-
-                info!(
-                    "\"{}\" stole cable from charger {}! $2k replacement needed.",
-                    robber.name, charger.id
+                incident::damage(
+                    &mut charger,
+                    FaultType::CableTheft,
+                    game_clock.total_game_time,
                 );
-            } else {
-                info!(
-                    "\"{}\" failed to steal cable from charger {} — anti-theft cable held!",
-                    robber.name, charger.id
-                );
+                info!("{} stole cable from charger {}", robber.name, charger.id);
             }
         }
 
@@ -472,13 +426,8 @@ pub fn robber_stealing_system(
         robber.phase = RobberPhase::Fleeing;
         robber.anim_timer = 0.0;
 
-        // Pick a random exit edge (different direction!)
-        let (gw, gh, wo) = multi_site
-            .get_site(belongs.site_id)
-            .map(|s| (s.grid.width, s.grid.height, s.world_offset()))
-            .unwrap_or((GRID_WIDTH, GRID_HEIGHT, Vec2::ZERO));
-        let exit_pos = random_edge_position(&mut rng, gw, gh, wo);
-        robber.move_target = exit_pos;
+        robber.move_target =
+            incident::edge_position(&mut rng, multi_site.get_site(belongs.site_id));
 
         // Switch back to walking sprite
         let walking_image = match robber.variant {
@@ -568,7 +517,7 @@ pub fn robber_stealing_system(
 
         info!(
             "\"{}\" fleeing to ({:.0},{:.0})",
-            robber.name, exit_pos.x, exit_pos.y
+            robber.name, robber.move_target.x, robber.move_target.y
         );
     }
 }

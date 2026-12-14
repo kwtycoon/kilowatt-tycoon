@@ -4,12 +4,9 @@
 use super::{Family, View, Workshop, access, charger, panel, pinout, springs};
 use bevy::{
     camera::{Exposure, visibility::RenderLayers},
-    core_pipeline::tonemapping::Tonemapping,
     light::{EnvironmentMapLight, NotShadowCaster},
     mesh::morph::MeshMorphWeights,
-    pbr::ScreenSpaceAmbientOcclusion,
     prelude::*,
-    render::view::Hdr,
 };
 use kilowatt_tycoon::components::{Charger, LeadWear};
 use std::f32::consts::{FRAC_PI_2, PI};
@@ -205,6 +202,7 @@ pub(super) fn lens(w: &Workshop) -> Transform {
 
 /// Target a known surface in the native pointer playtest. Compute its
 /// perspective projection independently of the picking calculation.
+#[cfg(any(test, not(target_arch = "wasm32")))]
 pub(in crate::live) fn pointer_for(w: &Workshop, pin: usize) -> Vec2 {
     let (x, y, _) = charger::PINS[pin];
     let (plug, inlet) = poses(w.view, 0.);
@@ -318,15 +316,8 @@ pub(super) fn sync(
                     intensity: 980.,
                     ..default()
                 },
-                Tonemapping::TonyMcMapface,
-                bevy::core_pipeline::prepass::DeferredPrepass,
-                Hdr,
-                Msaa::Off,
+                crate::live::lighting::studio(0.005),
                 bevy::anti_alias::fxaa::Fxaa::default(),
-                ScreenSpaceAmbientOcclusion {
-                    constant_object_thickness: 0.005,
-                    ..default()
-                },
                 layer.clone(),
             ));
             // A smooth radial falloff follows the orbit. The unlit sweep does

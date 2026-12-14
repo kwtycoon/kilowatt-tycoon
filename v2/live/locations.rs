@@ -26,6 +26,13 @@ struct Picker;
 /// There is exactly one destination control for a given action. Only the
 /// separate confirmation button ever carries the engine's RentSiteButton.
 #[derive(Component)]
+#[cfg_attr(
+    target_arch = "wasm32",
+    allow(
+        dead_code,
+        reason = "Native playtests use the destination to drive the picker."
+    )
+)]
 pub(super) struct Destination(pub SiteArchetype);
 
 #[derive(Component, Clone, Copy)]

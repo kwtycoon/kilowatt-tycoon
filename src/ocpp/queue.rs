@@ -11,6 +11,7 @@ use bevy::prelude::*;
 use chrono::{DateTime, Duration, Utc};
 
 use super::types::ChargePointStatus;
+use crate::protocol_session::SessionMeter;
 
 /// Maximum messages buffered before oldest are dropped.
 const MAX_QUEUE_SIZE: usize = 2_000;
@@ -38,7 +39,7 @@ pub struct OcppLogEntry {
 pub const METER_VALUES_INTERVAL_GAME_SECS: f32 = 60.0;
 
 /// Interval between Heartbeat messages in game-seconds (300 = every 5 minutes).
-pub const HEARTBEAT_INTERVAL_GAME_SECS: f32 = 300.0;
+pub const HEARTBEAT_INTERVAL_GAME_SECS: u32 = 300;
 
 // ─────────────────────────────────────────────────────
 //  OcppMessageQueue (Resource)
@@ -66,9 +67,6 @@ pub struct OcppMessageQueue {
 
     /// Monotonically increasing transaction ID counter.
     next_transaction_id: i32,
-
-    /// Game time of the last heartbeat sent.
-    pub last_heartbeat_game_time: f32,
 
     /// Buffer of messages to write to disk (native only).
     /// Each entry is `(charger_id, serialized_json)`.
@@ -108,7 +106,6 @@ impl Default for OcppMessageQueue {
             messages: VecDeque::new(),
             charger_state: HashMap::new(),
             next_transaction_id: 1,
-            last_heartbeat_game_time: 0.0,
             disk_buffer: VecDeque::new(),
             disk_logging_enabled: false,
             event_log: Vec::new(),
@@ -208,11 +205,15 @@ pub struct OcppChargerState {
     /// Active OCPP transaction ID (set by StartTransaction, cleared by StopTransaction).
     pub transaction_id: Option<i32>,
 
-    /// Meter reading (Wh) when the current transaction started.
+    /// Energy register (Wh) at the start of the current or next transaction.
     pub meter_start_wh: i32,
+    pub(crate) meter: SessionMeter,
 
     /// `total_game_time` of the last `MeterValues` message sent.
     pub last_meter_game_time: f32,
+
+    /// Next heartbeat on this charger's simulated clock, while connected.
+    pub next_heartbeat_second: Option<i64>,
 
     /// Whether we have sent a `BootNotification` for this charger.
     pub boot_sent: bool,
@@ -233,7 +234,9 @@ impl Default for OcppChargerState {
             last_status: None,
             transaction_id: None,
             meter_start_wh: 0,
+            meter: SessionMeter::default(),
             last_meter_game_time: 0.0,
+            next_heartbeat_second: None,
             boot_sent: false,
             active_driver: None,
             active_id_tag: None,

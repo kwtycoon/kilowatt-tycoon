@@ -4,6 +4,8 @@ use super::*;
 use std::f32::consts::{FRAC_PI_2, PI};
 use traffic::access::{Doorway, door};
 
+mod launch;
+
 pub(crate) fn door_open(t: f32) -> f32 {
     ease(t, 0.07, 0.24) * (1. - ease(t, 0.80, 0.96))
 }
@@ -50,6 +52,7 @@ impl Passage {
     fn heading(&self, t: f32, s: Side) -> f32 {
         let left = s.s > 0.;
         match self.kind {
+            VehicleType::Speedboat => launch::heading(t, left),
             VehicleType::Motorcycle | VehicleType::Scooter => {
                 let after = if left {
                     ease(t, 0.742, 0.969)
@@ -375,10 +378,13 @@ pub(in super::super) fn board(
         pavement: [LEFT, RIGHT].map(|s| at(stand, traveller.sole(s).translation)),
     };
     let bus = kind == VehicleType::Bus;
+    let boat = kind == VehicleType::Speedboat;
     let route = if bike {
         passage.bike(t)
     } else if bus {
         passage.bus(t)
+    } else if boat {
+        passage.launch(t)
     } else {
         passage.cab(t)
     };
@@ -460,7 +466,13 @@ pub(in super::super) fn board(
             let until = if bus { 0.29 } else { 0.56 };
             traveller.arm(s, hand, window(t, 0.012, 0.128, until, until + 0.17));
         }
-        let let_go = if bike {
+        let let_go = if boat {
+            if s.s > 0. {
+                ease(t, 0.193, 0.326)
+            } else {
+                ease(t, 0.046, 0.175)
+            }
+        } else if bike {
             if s.s > 0. {
                 ease(t, 0.49, 0.763)
             } else {
@@ -514,8 +526,14 @@ pub(in super::super) fn board(
             here(d.grab),
             window(t, 0.483, 0.53, 0.672, 0.795),
         );
+    } else if boat {
+        launch::brace(&mut traveller, relative(root, body), d, t);
     }
-    let gaze = if bike {
+    let gaze = if boat {
+        here(d.grab)
+            .lerp(here(d.sill), ease(t, 0.105, 0.267))
+            .lerp(here(d.ground), ease(t, 0.28, 0.456))
+    } else if bike {
         here(d.handle)
     } else if d.hinged {
         here(d.sill).lerp(panel, ease(t, 0.58, 0.76))

@@ -73,6 +73,11 @@ fn parse_tile_content(content_str: &str) -> TileContent {
         "ParkingBay" => TileContent::ParkingBaySouth, // Legacy: default to south-facing
         "ParkingBayNorth" => TileContent::ParkingBayNorth,
         "ParkingBaySouth" => TileContent::ParkingBaySouth,
+        "Fairway" => TileContent::Fairway,
+        "OpenWater" => TileContent::OpenWater,
+        "Dock" => TileContent::Dock,
+        "CamperBay" => TileContent::CamperBay,
+        "BoatSlip" => TileContent::BoatSlip,
         "ChargerPad" => TileContent::ChargerPad,
         "Entry" => TileContent::Entry,
         "Exit" => TileContent::Exit,

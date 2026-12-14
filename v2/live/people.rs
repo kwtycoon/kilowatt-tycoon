@@ -3,6 +3,7 @@
 use super::{Scene, lot, traffic};
 mod cabin;
 mod handling;
+use handling::grinder;
 pub(crate) use handling::{Action as ServiceAction, door_open};
 mod rig;
 mod sidewalk;
@@ -13,10 +14,13 @@ use bevy::{camera::visibility::VisibilitySystems, prelude::*};
 use kilowatt_tycoon::{
     components::{
         BelongsToSite, Charger, Driver, DriverMood, DriverState, Hacker, HackerAttackType,
-        HackerPhase, HackerVariant, MovementPhase, Robber, RobberPhase, RobberVariant, Technician,
-        TechnicianPhase, VehicleMovement, VehicleType,
+        HackerPhase, HackerTarget, HackerVariant, MovementPhase, Robber, RobberPhase,
+        RobberVariant, Technician, TechnicianPhase, VehicleMovement, VehicleType,
     },
-    resources::{GameClock, MultiSiteManager, SiteGrid, TechnicianGender, TechnicianState},
+    resources::{
+        GameClock, HeroAssignment, MultiSiteManager, SiteGrid, TechnicianApproach,
+        TechnicianGender, TechnicianState,
+    },
     systems::{
         ambient_traffic::AmbientVehicle, power::EmergencyFiretruck, sprite::StolenCableSprite,
     },
@@ -31,6 +35,8 @@ use tailor::geometry;
 #[derive(Resource, Default)]
 pub(super) struct Actors {
     pub exterior: HashMap<Entity, Transform>,
+    /// Wheel/jacket contact in world space, only while the actor is working.
+    pub grinding: HashMap<Entity, Vec3>,
     /// Hip, knee, ankle and toe of each leg in the solver's world frame.
     pub legs: HashMap<Entity, [[Vec3; 4]; 2]>,
     /// Enclosed drivers stay separate so clicks on a windscreen select the car.
@@ -46,6 +52,7 @@ pub(super) struct SkinStage;
 pub(super) fn install(app: &mut App) {
     sidewalk::install(app);
     app.init_resource::<Actors>()
+        .init_resource::<TechnicianApproach>()
         .add_systems(Startup, rig::preload)
         .add_systems(
             PostUpdate,
@@ -177,12 +184,16 @@ struct Actor {
     pose: Motion,
     skin: rig::Skin,
     parts: Vec<(Bone, Entity)>,
+    cutter: Option<grinder::Kit>,
     contact: Vec<Entity>,
     seen: bool,
 }
 
 impl Actor {
     fn remove(&self, commands: &mut Commands) {
+        if let Some(kit) = &self.cutter {
+            kit.remove(commands);
+        }
         for part in self
             .parts
             .iter()
@@ -204,6 +215,7 @@ struct Cast {
     lacquer: Option<Handle<StandardMaterial>>,
     glass: Option<Handle<StandardMaterial>>,
     ground: Option<(Handle<Mesh>, Handle<StandardMaterial>)>,
+    tools: Option<grinder::Stock>,
 }
 
 fn actor_meshes(role: Role, meshes: &mut Assets<Mesh>) -> Vec<(Bone, Handle<Mesh>)> {
@@ -224,7 +236,11 @@ fn sync(
     mut commands: Commands,
     scene: Res<Scene>,
     clock: Res<GameClock>,
-    staff: Res<TechnicianState>,
+    (staff, hero, mut approach): (
+        Res<TechnicianState>,
+        Res<HeroAssignment>,
+        ResMut<TechnicianApproach>,
+    ),
     sites: Res<MultiSiteManager>,
     poses: Res<traffic::Poses>,
     (ports, work): (Res<traffic::Ports>, Res<super::handling::Handling>),
@@ -237,6 +253,7 @@ fn sync(
             Option<&Technician>,
             Option<&Robber>,
             Option<&Hacker>,
+            Option<&HackerTarget>,
             Option<&Driver>,
             Option<&AmbientVehicle>,
             Option<&VehicleMovement>,
@@ -265,14 +282,17 @@ fn sync(
         lacquer,
         glass,
         ground,
+        tools,
     } = &mut *cast;
     live.exterior.clear();
+    live.grinding.clear();
     live.legs.clear();
     live.cabin.clear();
     live.stationed.clear();
+    approach.0 = None;
     let locate = |gt: &GlobalTransform| scene.map(gt.translation().truncate());
     let charger = |entity| transforms.get(entity).ok().map(|(gt, _)| locate(gt));
-    for (entity, site, gt, tech, robber, hacker, driver, ambient, movement) in &people {
+    for (entity, site, gt, tech, robber, hacker, attack, driver, ambient, movement) in &people {
         let time = clock.total_real_time + (entity.index() % 53) as f32 * 0.423;
         let mut fixed = None;
         let mut service = None;
@@ -280,11 +300,19 @@ fn sync(
         if !scene.active || scene.site != Some(site.site_id) {
             continue;
         }
-        let model = tech
+        let cutting =
+            robber.is_some() || hacker.is_some_and(|h| h.attack_type == HackerAttackType::CableCut);
+        let machine = tech
             .map(|t| t.target_charger)
             .or_else(|| robber.map(|t| t.target_charger))
-            .and_then(|e| transforms.get(e).ok()?.1)
-            .map(super::equipment::model_for);
+            .or_else(|| attack.filter(|_| cutting).map(|a| a.0))
+            .and_then(|e| transforms.get(e).ok()?.1);
+        let model = machine.map(super::equipment::model_for);
+        let cut = machine.filter(|_| cutting).and_then(|charger| {
+            let base =
+                super::equipment::mounting(&scene, sites.active_site()?, charger.grid_position?);
+            Some(grinder::Target::new(base, model?))
+        });
         let (role, task, target, radius) = if let Some(tech) = tech {
             if tech.phase == TechnicianPhase::Exited {
                 continue;
@@ -311,12 +339,16 @@ fn sync(
             }
             let radius = match hacker.attack_type {
                 HackerAttackType::TransformerOverload => 3.5,
-                HackerAttackType::PriceSlash => 0.89,
+                HackerAttackType::PriceSlash | HackerAttackType::CableCut => 0.89,
             };
             (
                 Role::Hacker(hacker.variant),
                 hacker.phase == HackerPhase::Hacking,
-                Some(scene.map(hack_target(hacker, &sites))),
+                Some(
+                    attack
+                        .and_then(|target| charger(target.0))
+                        .unwrap_or_else(|| scene.map(hack_target(hacker, &sites))),
+                ),
                 radius,
             )
         } else {
@@ -340,7 +372,11 @@ fn sync(
                     Some(Role::Customer(i) | Role::Cabin(i)) => i,
                     _ => {
                         let seed = (entity.index().wrapping_mul(2654435761) >> 29) as u8;
-                        rig::customer(seed, actors.values().map(|a| a.role))
+                        rig::customer(
+                            seed,
+                            actors.values().map(|a| a.role),
+                            kind == VehicleType::Speedboat,
+                        )
                     }
                 },
             };
@@ -372,7 +408,11 @@ fn sync(
                 continue;
             }
         };
-        if actors.get(&entity).is_some_and(|old| old.role != role)
+        let target = cut.map(|c| c.center).or(target);
+        let radius = cut.map_or(radius, |c| c.radius);
+        if actors
+            .get(&entity)
+            .is_some_and(|old| old.role != role || old.cutter.is_some() != cutting)
             && let Some(old) = actors.remove(&entity)
         {
             old.remove(&mut commands);
@@ -416,6 +456,7 @@ fn sync(
                     .or_insert_with(|| actor_meshes(role, &mut meshes));
                 let parts = model
                     .iter()
+                    .filter(|(bone, _)| !cutting || !matches!(bone, Bone::Prop))
                     .map(|(bone, mesh)| {
                         let material = if matches!(bone, Bone::Visor) {
                             glass
@@ -477,6 +518,11 @@ fn sync(
                     role,
                     pose,
                     parts,
+                    cutter: cutting.then(|| {
+                        tools
+                            .get_or_insert_with(|| grinder::Stock::new(&mut meshes, &mut mats))
+                            .spawn(&mut commands, &mut meshes)
+                    }),
                     contact,
                     seen: true,
                 })
@@ -507,38 +553,34 @@ fn sync(
             pose.steering = poses.steering.get(&entity).copied().unwrap_or(0.);
             root
         } else {
-            pose.work_face = target.filter(|_| task && radius < 2.).and_then(|pad| {
-                let site = sites.active_site()?;
-                let map = super::input::SiteProjection {
-                    center: scene.center,
-                };
-                let (x, y) = SiteGrid::world_to_grid(map.world(pad) - site.world_offset());
-                let (_, bay_y) = site.grid.get_tile(x, y)?.linked_parking_bay?;
-                // Stand opposite the deployed lead. The thief faces the spare
-                // socket, while an operator can reach the front display.
-                let sideways = if matches!(role, Role::Robber(_)) {
-                    0.66
-                } else {
-                    0.26
-                };
-                let sign = if bay_y > y { -1. } else { 1. };
-                Some(vec3(sideways, 0., -1.).normalize() * sign)
-            });
+            pose.work_face = if let Some(goal) = cut {
+                task.then_some(goal.face)
+            } else {
+                target.filter(|_| task && radius < 2.).and_then(|pad| {
+                    let site = sites.active_site()?;
+                    let map = super::input::SiteProjection {
+                        center: scene.center,
+                    };
+                    let (x, y) = SiteGrid::world_to_grid(map.world(pad) - site.world_offset());
+                    let (_, bay_y) = site.grid.get_tile(x, y)?.linked_parking_bay?;
+                    let sign = if bay_y > y { -1. } else { 1. };
+                    // A hero works at the left edge of the control panel.
+                    // Use the right side for a second pair of hands.
+                    let pair = tech.is_some_and(|t| hero.guards(site.id, t.target_charger));
+                    Some(vec3(if pair { -0.54 } else { 0.26 }, 0., -1.).normalize() * sign)
+                })
+            };
             pose.update(pos, target, task, radius, time);
-            if let Some(model) = model
+            if let Some(t) = tech
+                && (t.phase == TechnicianPhase::WalkingToCharger || (task && pose.working < 0.88))
+            {
+                approach.0 = Some(t.target_charger);
+            }
+            if let Some(model) = model.filter(|_| tech.is_some())
                 && let Some(face) = pose.work_face
             {
-                // The spare cable hangs on the other side of the cabinet
-                // from the active lead. Convert its centre and the LCD into
-                // the actor's forward-facing frame for the reaching hand.
                 let size = super::charger::size(model);
-                let contact = if robber.is_some() {
-                    vec3(
-                        -0.5 * size.width - 0.065,
-                        size.grip - 0.22,
-                        size.depth * 0.20,
-                    )
-                } else if model == 1 {
+                let contact = if model == 1 {
                     vec3(0., 1.08, 0.5 * size.depth + 0.033)
                 } else {
                     vec3(-0.07, 1.19, 0.5 * size.depth + 0.057)
@@ -589,6 +631,20 @@ fn sync(
                     ),
                 )
             }
+        } else if let Some(kit) = &mut actor.cutter {
+            let (solved, hit) = grinder::solve(&actor.skin, role, pose, root, cut);
+            let actual = hit.filter(|_| task);
+            if let Some(anchor) = actual {
+                live.grinding.insert(entity, anchor.translation);
+            }
+            kit.display(
+                &mut commands,
+                &mut meshes,
+                root.mul_transform(solved.prop),
+                time,
+                actual,
+            );
+            (root, solved)
         } else {
             (root, pose.solve(role, &actor.skin.bind))
         };
@@ -693,8 +749,8 @@ fn sync(
         false
     });
 }
-/// Price events target a parking bay in 2D. Resolve the appliance so an
-/// operator never works at the exact centre of a parked vehicle.
+/// Older untagged price events can target the parking bay. Resolve that
+/// bay's appliance to keep the operator outside the parked vehicle.
 fn hack_target(h: &Hacker, sites: &MultiSiteManager) -> Vec2 {
     if h.attack_type == HackerAttackType::PriceSlash
         && let Some(site) = sites.active_site()

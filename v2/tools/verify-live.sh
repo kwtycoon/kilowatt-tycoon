@@ -4,11 +4,11 @@
 set -eu
 cd "$(dirname "$0")/../.."
 if [ "$#" -eq 0 ]; then
-    set -- operators host onboarding guided menus smoke traffic wear service jam management lighting parking cast incidents sites open-days fleet fleet-fast bays connectors
+    set -- operators host mallard onboarding guided menus smoke traffic wear service jam management upgrades lighting parking cast incidents hero sites open-days fleet fleet-fast bays marina connectors
 fi
 for stage do
     case "$stage" in
-        operators|host|onboarding|guided|menus|smoke|traffic|management|lighting|parking|cast|incidents|sites|wear|service|jam|connectors|open-days|fleet|fleet-fast|bays) ;;
+        operators|host|mallard|onboarding|guided|menus|smoke|traffic|management|upgrades|lighting|parking|cast|incidents|hero|sites|wear|service|jam|connectors|open-days|fleet|fleet-fast|marina|bays) ;;
         *) printf 'Unknown native playtest "%s"\n' "$stage" >&2; exit 2 ;;
     esac
 done

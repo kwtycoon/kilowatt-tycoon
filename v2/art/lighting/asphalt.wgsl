@@ -1,10 +1,14 @@
 // The same low points darken on both sides of the curb when the rain
 // comes in. The source textures store the fully wet state in a 22 m tile.
+#import bevy_pbr::{pbr_fragment::pbr_input_from_standard_material, pbr_types::PbrInput}
+#ifdef PREPASS_PIPELINE
+#import bevy_pbr::{pbr_deferred_functions::deferred_output, prepass_io::{VertexOutput, FragmentOutput}}
+#else
 #import bevy_pbr::{
-    pbr_deferred_functions::deferred_output,
-    pbr_fragment::pbr_input_from_standard_material,
-    prepass_io::{VertexOutput, FragmentOutput},
+    forward_io::{VertexOutput, FragmentOutput},
+    pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing},
 }
+#endif
 
 @group(#{MATERIAL_BIND_GROUP}) @binding(100) var<uniform> film: vec4<f32>;
 
@@ -26,6 +30,17 @@ fn noise(uv: vec2<f32>) -> f32 {
 
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOutput {
+    let pbr = pave(in, front);
+#ifdef PREPASS_PIPELINE
+    return deferred_output(in, pbr);
+#else
+    var out: FragmentOutput;
+    out.color = main_pass_post_lighting_processing(pbr, apply_pbr_lighting(pbr));
+    return out;
+#endif
+}
+
+fn pave(in: VertexOutput, front: bool) -> PbrInput {
     var pbr = pbr_input_from_standard_material(in, front);
     let xz = in.world_position.xz;
     let footprint = max(length(dpdx(xz)),length(dpdy(xz)));
@@ -73,7 +88,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
             ground += vec3(.073,.013,-.005)*straw;
         }
         pbr.material.base_color = vec4(max(ground,vec3(.001))*(1.-.25*wet),1.);
-        return deferred_output(in, pbr);
+        return pbr;
     }
     let restore = 1. + hollow * (1.-wet) * (0.82 + .24*hollow);
     let variation = .902 + .14*strata + .068*wear + .19*grain;
@@ -128,5 +143,5 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     let polish = .092*polishing + .068*paint;
     pbr.material.perceptual_roughness = max(.128,pbr.material.perceptual_roughness - polish*(1.-wet));
 #endif
-    return deferred_output(in, pbr);
+    return pbr;
 }

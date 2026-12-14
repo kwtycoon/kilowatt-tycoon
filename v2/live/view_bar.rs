@@ -12,6 +12,7 @@ use kilowatt_tycoon::{
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Lens {
     Energy,
+    Hero,
     Menu,
     Toggle,
     Return,
@@ -89,6 +90,9 @@ pub(super) fn toolbar(mut commands: Commands, assets: Res<AssetServer>) {
             BackgroundColor(Color::NONE),
         ));
         match lens {
+            Lens::Hero => {
+                button.insert(super::host::Order::Move);
+            }
             Lens::Operator => {
                 button.insert(super::host::Visit);
             }
@@ -105,7 +109,7 @@ pub(super) fn toolbar(mut commands: Commands, assets: Res<AssetServer>) {
                 ImageNode::new(assets.load(format!("kw://v2/art/icons/{glyph}.png"))).with_color(
                     if matches!(
                         lens,
-                        Lens::Energy | Lens::Follow | Lens::Next | Lens::Camera
+                        Lens::Energy | Lens::Hero | Lens::Follow | Lens::Next | Lens::Camera
                     ) {
                         GOLD
                     } else {
@@ -169,6 +173,7 @@ pub(super) fn toolbar(mut commands: Commands, assets: Res<AssetServer>) {
                 } else if !expanded {
                     for (lens, label, glyph) in [
                         (Lens::Energy, "Energy", "zap"),
+                        (Lens::Hero, "Hero", "shield"),
                         (Lens::Follow, "Follow", "focus"),
                         (Lens::Next, "Next", "next"),
                         (Lens::Stop, "Stop", "close"),
@@ -248,7 +253,12 @@ pub(super) fn lens_controls(
     setup: Option<Res<SetupStep>>,
     mut next: ResMut<NextState<AppState>>,
     modals: Query<(), management::BlockingModal>,
-    (scene, sites): (Res<Scene>, Res<MultiSiteManager>),
+    (scene, sites, profile, orders): (
+        Res<Scene>,
+        Res<MultiSiteManager>,
+        Res<PlayerProfile>,
+        Res<super::host::Patrol>,
+    ),
     units: Query<(&BelongsToSite, &Charger)>,
     tutorial: Res<TutorialState>,
     mut orbit: Single<&mut Orbit>,
@@ -286,6 +296,7 @@ pub(super) fn lens_controls(
     let mut district = keyboard.just_pressed(KeyCode::KeyC);
     for (interaction, button, mut bg, mut node) in &mut buttons {
         node.display = if match button {
+            Lens::Hero => can_visit && profile.character.is_some() && !mode.drawer,
             Lens::Follow => !mode.flat && !mode.follow.enabled,
             Lens::Stop | Lens::Next => !mode.flat && mode.follow.enabled,
             Lens::Return => mode.flat,
@@ -297,7 +308,9 @@ pub(super) fn lens_controls(
         } else {
             Display::None
         };
-        bg.0 = if matches!(button, Lens::Camera) && mode.view_controls {
+        bg.0 = if (matches!(button, Lens::Camera) && mode.view_controls)
+            || (matches!(button, Lens::Hero) && orders.choosing)
+        {
             Color::srgb_u8(23, 98, 87)
         } else if matches!(button, Lens::Energy) && energy.open {
             Color::srgb_u8(90, 68, 26)
@@ -307,6 +320,7 @@ pub(super) fn lens_controls(
             Color::srgba(1., 1., 1., 0.20)
         };
         if interaction.is_changed() && *interaction == Interaction::Pressed {
+            mode.manage = false;
             if !matches!(button, Lens::Operator | Lens::Row | Lens::Neighborhood) {
                 mode.focus = None;
             }
@@ -318,7 +332,7 @@ pub(super) fn lens_controls(
                 mode.follow.manual = true;
             }
             match button {
-                Lens::Energy | Lens::Photo | Lens::Operator | Lens::Close => {
+                Lens::Energy | Lens::Hero | Lens::Photo | Lens::Operator | Lens::Close => {
                     mode.view_controls = false
                 }
                 Lens::Menu => {
@@ -350,6 +364,7 @@ pub(super) fn lens_controls(
         && can_visit
         && let Some(site) = sites.active_site().filter(|s| Some(s.id) == scene.site)
     {
+        mode.manage = false;
         let current = mode.focus.as_ref().unwrap_or(&orbit);
         mode.focus = if district {
             Some(super::neighborhood::next(site.archetype, current))
@@ -434,6 +449,7 @@ fn charging_row(
         let span = start.distance(end);
         let (height, pitch, angle, distance) = match site.archetype {
             SiteArchetype::FleetDepot => (1.68, 0.31, 0.82, (14. + span * 0.80).max(20.)),
+            SiteArchetype::Marina => (1.0, 0.30, 0.68, 12.4 + span * 0.8),
             SiteArchetype::ScooterHub => (0.95, 0.26, 0.56, 7.5 + span * 0.84),
             _ => (1.05, 0.28, 0.56, (8. + span * 0.86).max(10.2)),
         };
@@ -443,7 +459,7 @@ fn charging_row(
                 focus: (start + end) * 0.5
                     + (point(x + dx, y + dy) - start) * 0.31
                     + Vec3::Y * height,
-                yaw: if dy > 0 {
+                yaw: if dx < 0 || dy > 0 {
                     -angle
                 } else {
                     std::f32::consts::PI - angle

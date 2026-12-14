@@ -16,6 +16,9 @@ pub mod environment;
 pub mod fleet;
 pub mod gameplay_tips;
 pub mod hacker;
+#[cfg(test)]
+mod hero_incidents;
+pub mod incident;
 pub mod interaction;
 pub mod northstar_movement;
 pub mod power;
@@ -388,6 +391,8 @@ impl Plugin for SystemsPlugin {
                 robber::robber_cleanup_system,
             )
                 .chain()
+                .after(GameSystemSet::DriverSpawn)
+                .before(GameSystemSet::ChargerUpdate)
                 .run_if(in_state(AppState::Playing)),
         );
 
@@ -402,6 +407,8 @@ impl Plugin for SystemsPlugin {
                 hacker::hacker_cleanup_system,
             )
                 .chain()
+                .after(GameSystemSet::DriverSpawn)
+                .before(GameSystemSet::ChargerUpdate)
                 .run_if(in_state(AppState::Playing)),
         );
 
@@ -448,7 +455,9 @@ impl Plugin for SystemsPlugin {
                 // Cable theft system - random robber spawns (higher at night)
                 robber::cable_theft_system.in_set(RandomIncidents),
                 // Hacker spawn system - random cyber-attacks (higher at night)
-                hacker::hacker_spawn_system.in_set(RandomIncidents),
+                hacker::hacker_spawn_system
+                    .in_set(RandomIncidents)
+                    .after(robber::cable_theft_system),
                 hacker::debug_spawn_hacker.run_if(crate::states::gameplay_shortcuts_enabled),
                 // Hacker effect tick - countdown overload and price slash timers
                 hacker::hacker_effect_tick_system,
@@ -521,6 +530,10 @@ impl Plugin for SystemsPlugin {
                 dispatch_technician_system,
                 technician_travel_system,
                 technician_repair_system,
+                hero_repair_system
+                    .after(reconcile_repair_requests_system)
+                    .after(dispatch_technician_system)
+                    .after(technician_repair_system),
             )
                 .in_set(GameSystemSet::ActionExecution),
         );
@@ -818,6 +831,18 @@ pub fn compute_fit_scale(
     scale_for_width.max(scale_for_height).max(0.01)
 }
 
+fn world_viewport(target: UVec2, inset: Vec2) -> camera::Viewport {
+    // Round the UI edge once. Rounding both halves of a split at e.g.
+    // 212.5 px would ask WebGL to draw a pixel past the canvas edge.
+    let target = target.max(UVec2::ONE);
+    let origin = inset.round().as_uvec2().min(target - UVec2::ONE);
+    camera::Viewport {
+        physical_position: origin,
+        physical_size: target - origin,
+        ..default()
+    }
+}
+
 fn update_world_camera_layout(
     windows: Query<&Window, With<PrimaryWindow>>,
     app_state: Res<State<AppState>>,
@@ -846,18 +871,9 @@ fn update_world_camera_layout(
     };
     let header_h = top_bar_h + top_nav_h + site_tabs_h;
 
-    // Logical sizes for zoom math
-    let window_w = window.resolution.width();
-    let window_h = window.resolution.height();
-    let viewport_w = (window_w - sidebar_w).max(1.0);
-    let viewport_h = (window_h - header_h).max(1.0);
-
-    // Physical sizes for Camera viewport
     let sf = window.scale_factor();
-    let sidebar_px = (sidebar_w * sf).round().max(0.0) as u32;
-    let header_px = (header_h * sf).round().max(0.0) as u32;
-    let viewport_px_w = ((viewport_w * sf).round().max(1.0)) as u32;
-    let viewport_px_h = ((viewport_h * sf).round().max(1.0)) as u32;
+    let viewport = world_viewport(window.physical_size(), vec2(sidebar_w, header_h) * sf);
+    let logical_size = viewport.physical_size.as_vec2() / sf;
 
     // Grid dimensions in world space (use active site's dimensions, fallback to default)
     let active_site_id = multi_site.viewed_site_id;
@@ -871,7 +887,7 @@ fn update_world_camera_layout(
     // Gameplay: zoom out just enough to fully fit the grid in the viewport.
     // Menu/Loading: keep a neutral scale and no viewport cropping.
     let fit_scale = if is_gameplay_view {
-        compute_fit_scale(grid_w, grid_h, viewport_w, viewport_h)
+        compute_fit_scale(grid_w, grid_h, logical_size.x, logical_size.y)
     } else {
         1.0
     };
@@ -891,15 +907,7 @@ fn update_world_camera_layout(
 
     for (mut camera, mut transform, mut controller) in &mut cameras {
         // Apply viewport cropping only during gameplay states.
-        camera.viewport = if is_gameplay_view {
-            Some(camera::Viewport {
-                physical_position: UVec2::new(sidebar_px, header_px),
-                physical_size: UVec2::new(viewport_px_w, viewport_px_h),
-                ..default()
-            })
-        } else {
-            None
-        };
+        camera.viewport = is_gameplay_view.then(|| viewport.clone());
 
         controller.min_zoom = min_zoom;
         controller.max_zoom = max_zoom;
@@ -982,4 +990,15 @@ fn setup_camera(mut commands: Commands) {
         RenderLayers::layer(1),
         IsDefaultUiCamera,
     ));
+}
+
+#[test]
+fn world_viewport_fits_fractional_ui_scales_and_small_canvases() {
+    let canvas = UVec2::new(1000, 610);
+    let view = world_viewport(canvas, vec2(212.5, 90.5));
+    assert_eq!(view.physical_position, UVec2::new(213, 91));
+    assert_eq!(view.physical_position + view.physical_size, canvas);
+    let tiny = world_viewport(UVec2::new(48, 1), vec2(150.0, 56.0));
+    assert_eq!(tiny.physical_position, UVec2::new(47, 0));
+    assert_eq!(tiny.physical_size, UVec2::ONE);
 }

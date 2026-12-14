@@ -3,7 +3,9 @@
 //! when another driver has the right of way.
 use super::bay;
 use bevy::prelude::*;
+use kilowatt_tycoon::components::VehicleType;
 use std::f32::consts::FRAC_PI_2;
+mod marina;
 
 const TILE: f32 = bay::PITCH;
 const EPS: f32 = 0.001;
@@ -219,6 +221,7 @@ pub(super) struct Guide {
     incoming: Vec3,
     reverse: Option<Reverse>,
     dock: Option<Dock>,
+    marina: marina::Track,
 }
 
 impl Guide {
@@ -228,9 +231,11 @@ impl Guide {
         nose: Vec3,
         leg: Option<Leg>,
         stall: Option<Stall>,
-        long: bool,
+        kind: VehicleType,
     ) -> Option<(Vec3, Vec3)> {
-        let leg = leg?;
+        let Some(leg) = leg else {
+            return self.marina.hold(point);
+        };
         if self.cell != Some(leg.start) {
             self.incoming = self
                 .cell
@@ -238,6 +243,10 @@ impl Guide {
             self.cell = Some(leg.start);
         }
         let along = leg.direction();
+        if let Some(sample) = self.marina.sample(kind, stall, leg, point, self.incoming) {
+            return Some(sample);
+        }
+        let long = kind.footprint_length_tiles() > 1;
         if let Some(bay) = stall {
             let side_entry = bay.arriving && leg.next == Some(bay.center) && along.x.abs() < EPS;
             let side_exit = !bay.arriving && leg.start == bay.center && along.z.abs() < EPS;
@@ -376,7 +385,7 @@ mod tests {
 
     #[test]
     fn one_cell_after_reversing_flows_into_the_next_bend() {
-        for long in [false, true] {
+        for kind in [VehicleType::Compact, VehicleType::Bus] {
             for exit in [Vec3::Z, Vec3::NEG_Z] {
                 let mut guide = Guide::default();
                 let lane = Vec3::X * TILE;
@@ -387,7 +396,7 @@ mod tests {
                     next: Some(lane),
                 };
                 let mut prev = guide
-                    .sample(Vec3::ZERO, Vec3::Z, Some(back), None, long)
+                    .sample(Vec3::ZERO, Vec3::Z, Some(back), None, kind)
                     .unwrap();
                 for leg in [
                     Leg {
@@ -403,7 +412,7 @@ mod tests {
                 ] {
                     for i in 0..100 {
                         let p = leg.start.lerp(leg.end, i as f32 / 100.);
-                        let sample = guide.sample(p, prev.1, Some(leg), None, long).unwrap();
+                        let sample = guide.sample(p, prev.1, Some(leg), None, kind).unwrap();
                         assert!(prev.0.distance(sample.0) < 0.12);
                         assert!(prev.1.dot(sample.1) > 0.998);
                         prev = sample;

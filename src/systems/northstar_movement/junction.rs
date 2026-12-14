@@ -72,11 +72,24 @@ impl Junction {
                 .total_cmp(&cars[b].progress)
                 .then_with(|| cars[a].entity.cmp(&cars[b].entity))
         });
-        for &i in &candidates {
+        let (cycle, queue): (Vec<_>, Vec<_>) = candidates
+            .iter()
+            .copied()
+            .partition(|&i| in_cycle(i, &candidates, cars, &merging));
+        // A stopped rider entering a gridlocked crossing can reserve its
+        // only escape lane. If nobody in the cycle can safely turn around,
+        // let that rider yield first. Never reroute a moving approach or
+        // the rest of a waiting line.
+        let approaches = queue.into_iter().filter(|&i| {
+            let incoming = &cars[i];
+            incoming.reserved().is_some()
+                && cycle.iter().any(|&j| {
+                    let trapped = &cars[j];
+                    trapped.site == incoming.site && incoming.cells[2] == trapped.cells[0]
+                })
+        });
+        for i in cycle.iter().copied().chain(approaches) {
             let car = &cars[i];
-            if !in_cycle(i, &candidates, cars, &merging) {
-                continue;
-            }
             let (Ok(plan), Some(start), Some(next)) =
                 (plans.get(car.entity), car.cells[0], car.cells[1])
             else {

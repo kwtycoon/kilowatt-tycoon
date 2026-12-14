@@ -12,6 +12,13 @@ pub const MOUTH: f32 = 2.67;
 /// Distances in metres from a parking-bay centre towards and away from the pad.
 /// Extend freight shoulders only across consecutive, unoccupied private apron.
 pub fn stall_extent(grid: &SiteGrid, i: i32, j: i32, kind: SiteArchetype) -> (f32, f32) {
+    match grid.get_content(i, j) {
+        // Bow to the quay, stern floating beyond the leading tile.
+        BoatSlip => return (1.94, 5.88),
+        // Measure along the lane, not out from the side-mounted cabinet.
+        CamperBay => return (3.42, 5.72),
+        _ => {}
+    }
     let Some((_, dy)) = grid.get_content(i, j).charger_offset() else {
         return (1.92, 1.92);
     };
@@ -57,11 +64,14 @@ pub(crate) fn pad_at(grid: &SiteGrid, kind: SiteArchetype, point: Vec2) -> Optio
     }
     [0, -1, 1, -2, 2].into_iter().find_map(|delta| {
         let j = y + delta;
-        let (_, dy) = grid.get_content(x, j).charger_offset()?;
-        let along = (point.y - SiteGrid::grid_to_world(x, j).y) * scale * dy as f32;
+        let (dx, dy) = grid.get_content(x, j).charger_offset()?;
+        let along = (point.y - SiteGrid::grid_to_world(x, j).y)
+            * scale
+            * if dx != 0 { 1. } else { dy as f32 };
         let (head, mouth) = stall_extent(grid, x, j, kind);
-        ((-mouth..=head).contains(&along) && grid.charger_bay_for_pad(x, j + dy) == Some((x, j)))
-            .then_some((x, j + dy))
+        ((-mouth..=head).contains(&along)
+            && grid.charger_bay_for_pad(x + dx, j + dy) == Some((x, j)))
+        .then_some((x + dx, j + dy))
     })
 }
 

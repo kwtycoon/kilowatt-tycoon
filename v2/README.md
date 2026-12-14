@@ -1,13 +1,15 @@
 # Kilowatt Tycoon 2
 
-Run `cargo v2` at the repository root to play in 3D. This launches the main game with its existing `ChargeOpsPlugin`, [native renderer](live/mod.rs), four TMX maps and company ledger. Regular `cargo run` and the web game start in 2D.
+From the repository root, run `cargo v2` on desktop or [`trunk serve`](../README.md#wasm) for the browser. Both launch the main game with its existing `ChargeOpsPlugin`, [3D renderer](live/mod.rs), TMX maps and company ledger. The browser uses WebGL 2 forward rendering and FXAA. Regular `cargo run` and the browser's **Play in 2D** link start the classic game.
+
+Run `cargo v2 --mute` for a silent session or open [the local game without sound](http://127.0.0.1:8080/?mute=1#play). Verification, screenshot and recording runs start without speaker output. Codex launches and WebDriver sessions do the same. The offline mixer can still write game effects into a video.
 
 ## Your first station
 
 1. Pick Optimus Ant, Mallard McCharge or Doc Volt Raccoon. **Rotate models** pulls back to show the three full figures. Scroll over a detail to zoom in, drag to turn or reframe the model and right-click to reset. Use the arrow keys or click a card, then press Enter. Keep the suggested name or type a new one. Esc returns to the operator picker.
 2. Start the tutorial or skip it. You begin with First Street Station and $1,000,000. Choose **Build → Chargers → Level 2** and click a marked pad. Level 2 can run without a transformer here. For a DC charger, follow the in-game power requirements and place a transformer under **Build → Power**.
 3. Press Esc to put down the tool. **Start day** lets drivers in. If the station is missing something, the prompt opens the relevant build tools. You can keep building during service.
-4. Click a customer, charger or person to inspect them. Click your operator by the entrance or press **O** to meet them. Use **G** for a group photo with all three operators, or **F8** to hide the interface for a solo portrait.
+4. Click a customer, charger or person to inspect them. Choose **Hero** to send your operator to a spot or charger. Click the operator or press **O** to meet them. Use **G** for a group photo with all three operators, or **F8** to hide the interface for a solo portrait.
 5. At closing, review **Overview**, **Income & costs**, **Operations** and **Fleet contracts**. Continue to the next day to change stations. The shared game is an open-ended sandbox.
 
 ### Controls
@@ -20,7 +22,9 @@ Run `cargo v2` at the repository root to play in 3D. This launches the main game
 | Home or Camera → Fit | Frame the station |
 | V or Camera → Charging row | Frame the busiest group of chargers, then cycle through the rows. Preview empty bays before you build |
 | C or Camera → Neighborhood | Cycle through three views around the station. C also works in photo mode with the camera free |
-| O or Camera → Meet operator | Visit the host and return to your previous view |
+| O or Camera → Meet operator | Follow your operator on foot or at work. Press again to return to the previous view |
+| H or Hero | Choose a spot to walk to or a charger to guard. With a charger selected, take the action shown beside H. During an attack, follow the intruder and press H to send help. |
+| U or Upgrades | Open the four upgrade categories. Choose a card for its effect, price and requirements. |
 | G or Group photo | During a visit, bring all three operators together. Press G or Esc to return to your host |
 | F or Follow | Follow a customer or release the camera |
 | N or Next | Switch customers while following |
@@ -28,6 +32,7 @@ Run `cargo v2` at the repository root to play in 3D. This launches the main game
 | P, Energy or the kVA reading | Toggle power flow and the utility bill |
 | [ and ] | Inspect the previous or next local charger |
 | Z or Focus | Frame the selected charger |
+| M or K | Inspect the selected charger’s meter or cable |
 | L or the cash balance | Open the company ledger |
 | 1–4 | Select Level 2 or 50, 150 or 350 kW DC |
 | 5–7 | Select a 500, 1,000 or 2,500 kVA transformer |
@@ -37,17 +42,20 @@ Run `cargo v2` at the repository root to play in 3D. This launches the main game
 | Esc | Cancel a tool, back out of the current panel or pause the game |
 | F8 or Camera → Photo mode | Hide the interface. In a solo portrait, C cycles through the face, hands, equipment, shoes and full figure. Click, press Esc or press F8 to return |
 | F6 | Toggle the 3D and overhead views during play |
+| F2 or Nerds (browser) | Open the [nerd curtain](../README.md#nerd-curtain) to trace a visit across OCPP, OCPI and OpenADR |
 
 The **Menu** pauses the game. Drag or zoom the selected operator just as in the picker. You can also review controls, change audio or units, or start a new game. Restart asks for confirmation and clears the current run. Preferences, account identity and achievements survive the restart.
 
 ### Managing a station
 
-- **Build** contains chargers, power equipment, amenities and upgrades. The charger catalog uses renders of the same 3D cabinets you place on the lot. Changing tabs drops an incompatible tool.
+- **Build** contains chargers, power equipment and amenities. The catalog shows the equipment you can place on the lot. Changing tabs drops an incompatible tool.
+- **Upgrades** groups nine investments by demand and pricing, power, maintenance and security. Open one group and select a card to see what changes. A linked prerequisite shows how to unlock the upgrade.
+- **Manage** opens pricing, operations, reports and sites.
 - **Pricing** contains prices, power policies and running costs. Advanced Power Management unlocks battery strategy, peak shaving and sellback controls.
 - **Operations** lists faults with local ones first. Use **Inspect** or click a warning marker to see output, reliability, health, the current session, prices and earnings. The [inspector](live/inspect.rs) uses the original reboot, technician, cable purchase and refund actions.
 - **Reports** shows the current day, recent profit history and company totals. Open the leaderboard here. Click your rating for achievements, the weather to change units or the balance for transactions.
 - **Sites** shows bay counts, connections, rent and equipment costs before confirmation. Only the active station takes new drivers. Rent during the day and switch after closing, or rent between days to visit immediately. Each property retains its equipment.
-- **Follow** prioritizes a customer at the selected charger, then arriving drivers. It waits if the lot is empty. The caption shows the vehicle, visit stage, power and delivered energy. Zoom and orbit while tracking. Panning releases the camera.
+- **Follow** can track a charging customer or an intruder. It waits if the lot is empty. The caption shows the current activity. Zoom and orbit while tracking. Panning releases the camera.
 
 | Station | Charger bays | Service | Neighborhood |
 | --- | ---: | --- | --- |
@@ -55,8 +63,17 @@ The **Menu** pauses the game. Drag or zoom the selected operator just as in the 
 | QuickCharge Express | 2 | Roadside charging | A riverwalk with bridges, docks, a cinema and shops |
 | Central Fleet Plaza | 24 | Heavy vehicles and Metro Transit buses | A Phoenix freight yard with a gantry, containers and loading docks |
 | Scooter Alley | 36 | Two-wheelers and delivery fleets | Ho Chi Minh City shop houses, sidewalk markets and cafés |
+| [Breakwater Marina](MARINA.md) | 12 | Six water slips for speedboats and six pull-through RV pads | Kingston waterfront, finger piers and a marked channel |
 
 Fleet offers appear at qualifying locations at 80 reputation or higher. Review the scheduled vehicles, fixed price, retainer and penalties, then accept or decline for the day. See [fleet contract rules](../spec/FLEET.md).
+
+### Moving and assigning a hero
+
+Choose **Hero** and click the pavement to walk there, or pick a charger to guard it. The dots mark the route. Choose **Watch** on the assignment or press **O** to see the walk, guard shift or repair up close. Press **F8** and then **C** to follow a detail in motion. A group photo with **G** holds the walker in place until you leave the photo. Protection begins when your operator reaches that cabinet and ends when you send them elsewhere. A guard can turn back thieves or charger-targeted hackers. Other chargers and site-wide attacks still need their own defenses.
+
+Press **F** to follow an intruder. Use **Send hero** or press **H** while following to send the operator to that charger. If the hero arrives before the damage occurs, the intruder leaves. An uninterrupted grinder attack can sever the cable and put the charger out of service. Cable theft takes the loose section and plug as well.
+
+Select damaged equipment to see the parts price. **Repair with Ant**, **Repair with Mallard** or **Repair with Doc** authorizes one repair. Payment occurs on completion. A different fault or a higher quote during the walk needs fresh approval. If a technician was dispatched, work runs twice as fast once both arrive at that charger. **Recall** returns the operator to the entrance.
 
 ### Connectors and wear
 
@@ -90,7 +107,7 @@ Protective earth touches first and separates last. The control pilot touches las
 
 #### Wear and replacement
 
-Each insertion wears the active sockets, latch and housing. Delivered kWh and power relative to the cabinet rating add wear to the loaded pair. Charger tier and maintenance spending affect the rate. The worse of the latch and functional contacts determines condition. Housing marks are cosmetic. After three cycles the inspector estimates remaining cycles using that lead's average wear per visit. The estimate changes with the mix of sessions.
+Each insertion wears the active sockets, latch and housing. Delivered kWh and power relative to the cabinet rating add wear to the loaded pair. Charger tier and maintenance spending affect the rate. The worse of the latch and functional contacts sets the base wear. At the marina, wave motion adds flex wear to the connected cable. Housing marks are cosmetic. After three cycles the inspector estimates remaining cycles using that lead's average wear per visit. The estimate changes with the mix of sessions.
 
 | Wear in this game | Effect |
 | --- | --- |
@@ -101,7 +118,7 @@ Each insertion wears the active sockets, latch and housing. Delivered kWh and po
 
 To replace a lead before it fails, wait for the driver to leave it in the holster. Choose **Replace connector**, check the price and confirm. **Esc** cancels the quote. The journal books repair parts once, and only the selected lead resets. Prices are $55 for AC, $145 for DC through 150 kW and $220 for higher power. A failed unit needs technician service through the regular dispatch queue.
 
-The dimensions, wear rates and service costs are tuned for the game. [Physical handling](live/handling.rs) and [wear](../src/components/charger/connector.rs) stay active when you use **F6** or change sites in a 3D run. The standalone 2D and web games retain their original handoffs.
+The dimensions, wear rates and service costs are tuned for the game. [Physical handling](live/handling.rs) and [wear](../src/components/charger/connector.rs) stay active when you use **F6** or change sites in a 3D run. The standalone 2D game retains its original handoffs.
 
 ### Energy and simulation
 
@@ -130,28 +147,34 @@ The [native checks](tools/verify-live.sh) use a hidden window and require a work
 
 | Stages | Coverage |
 | --- | --- |
+| mallard | Verify the station hides individual feather meshes from a distance, then inspect the live materials and bill at seven angles |
 | operators, host | Portrait cameras, rotation, close-ups of faces, hands and shoes, all station entrances, meeting the host and solo and group photos |
 | onboarding, guided, menus | Profile input, tutorial, placement, first customer, repairs, shortcuts, pricing, records, settings, pause, restart and a simulated game-over transition |
 | smoke, traffic, management | Projected input, 2D switching, two routed customers, service actions, storage, tariffs, metering and ledger settlement |
 | wear, service, jam | 42 inspection views, three cable and inlet pairings, projected contact selection, clearance wells, unmated pins, mating order, spring motion, sample wear, lead replacement, the last paid session, interrupted release, technician repair and journal reconciliation |
-| connectors | Follow every vehicle class through all 15 stages on four sites, checking the physical connection, bay reservation, metered kWh and wear on the correct lead |
-| lighting, cast, incidents | Weather, time of day, all eleven vehicle classes, people, staged theft, hacking, overload and emergency response |
-| sites, open-days | Four days with scheduled customers, vehicle, driver and row cameras, all twelve neighborhood views and a separate four-day run with procedural demand |
-| fleet, bays | Qualifying reputation for both fleet contracts and a separate high-budget fixture serving every one of the 70 charger bays |
+| connectors | Follow visits through all 15 stages on five sites, checking the physical connection, bay reservation, metered kWh and wear on the correct lead |
+| marina | In-water charging, a camper visit, cable alignment, paused inspection, wave wear and payment |
+| hero | Walking orders, guarding, incident response, cable damage, solo repair, technician assistance and recall. Use `KW_HERO=ant` or `KW_HERO=mallard` to switch from Doc. |
+| lighting, cast, incidents | Weather, time of day, all eleven road vehicle classes, people, staged theft, hacking, overload and emergency response |
+| sites, open-days | Five days with scheduled customers, vehicle, driver and row cameras, fifteen neighborhood views and a separate five-day run with procedural demand |
+| fleet, bays | Qualifying reputation for both fleet contracts and a separate high-budget fixture serving every one of the 82 charger bays |
 
 With FFmpeg installed, use these scripts to capture the native game at 1080p and 30 fps. Temporary frames are removed after encoding.
 
 | Script | Output under `v2/captures/` | Footage |
 | --- | --- | --- |
 | `v2/tools/record-operators.sh` | `operators.mp4` | The picker, turntables, twelve detail views and station visits |
-| `v2/tools/record-neighborhoods.sh` | `neighborhoods.mp4` | Twelve moving photo-mode shots, three per site |
+| `v2/tools/record-neighborhoods.sh` | `neighborhoods.mp4` | Fifteen moving photo-mode shots, three per site |
 | `v2/tools/record-route.sh` | `driver.mp4` | A complete customer visit |
-| `v2/tools/record-route.sh connectors` | `connectors.mp4` | Handling clips from all eleven vehicle classes |
+| `v2/tools/record-route.sh connectors` | `connectors.mp4` | Handling clips from all thirteen vehicle classes |
+| `v2/tools/record-route.sh marina` | `marina.mp4` | A speedboat approach, docking, connection, rocking at berth and departure, followed by a camper visit |
+| `v2/tools/record-route.sh mallard` | `mallard.mp4` | A continuous camera move past the bill, crown, cheeks and full suit |
+| `v2/tools/record-route.sh hero` | `hero.mp4` | Guard duty, an interrupted attack, cable damage, repairs and assistance |
 | `v2/tools/record-route.sh inspection` | `inspection.mp4` | AC and DC pinouts, a J1772 plug on a combo inlet, contact sequence, cutaway, sample wear and paid replacement using a dispenser with prior cycles |
 | `v2/tools/record-route.sh jam` | `jam.mp4` | A worn plug sticks on removal. The driver frees it, stows the lead and returns to the car. |
 | `v2/tools/record-tour.sh` | `tour.mp4` | Four stops followed by incidents and emergency response |
 
-The route recordings include the same mechanical cues as the close-up view. The recorder mixes them at 48 kHz against the captured frames without recording the desktop or microphone. The wear and repair fixtures seed service history only in their disposable test stations.
+The Mallard portrait is silent. The route recordings include the same mechanical cues as the close-up view. The recorder mixes them at 48 kHz against the captured frames without recording the desktop or microphone. The wear and repair fixtures seed service history only in their disposable test stations.
 
 To regenerate transparent charger icons, run `cargo v2 --verify-3d --catalog-assets`.
 
@@ -217,7 +240,7 @@ cargo test --manifest-path v2/sim/Cargo.toml --locked
 
 ## Earlier browser prototype
 
-The optional browser build retains the original fixed-view art and uses the Rust simulation through WebAssembly. It has its own browser save and assigns drivers immediately. Use the native game for actual gameplay.
+The earlier prototype in this directory retains the original fixed-view art, has its own browser save and assigns drivers immediately. For the full browser game, run [Trunk at the repository root](../README.md#wasm).
 
 With Node 22.12+ and Rust installed, run these commands from `v2/`.
 

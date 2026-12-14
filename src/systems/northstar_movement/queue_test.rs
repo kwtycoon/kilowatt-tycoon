@@ -50,6 +50,121 @@ fn scooter_alley_clears() {
     );
 }
 
+// Six vehicles hold the loop at closing. The rider heading west is
+// outside that loop but already occupies the compact's only detour.
+#[test]
+fn scooter_queue_clears_the_exit_when_a_waiting_rider_leaves() {
+    use crate::components::VehicleType::{Compact, Scooter};
+    use MovementPhase::{Arriving, DepartingAngry, DepartingHappy, Exited};
+    let site = load_site(SiteArchetype::ScooterHub);
+    let exit = site.grid.exit_pos;
+    let id = site.id;
+    let mut app = station_app(site, &[((5, 7), ChargerPadType::L2)], 30, GameSpeed::Paused);
+    let world = app.world_mut();
+    world.resource_mut::<BuildState>().is_open = false;
+    world.resource_mut::<AmbientTrafficTimer>().timer.pause();
+    let mut plans = Vec::new();
+    let cell = |(x, y): (i32, i32)| UVec3::new(x as u32, y as u32, 0);
+    let point = |(x, y)| SiteGrid::grid_to_world(x, y);
+    for (vehicle_type, phase, path) in [
+        (Compact, DepartingHappy, &[(5, 3), (5, 2)][..]),
+        (Scooter, DepartingHappy, &[(5, 5), (5, 4), (5, 3), (5, 2)]),
+        (Scooter, DepartingAngry, &[(4, 4), (5, 4), (5, 3), (5, 2)]),
+        (Scooter, Arriving, &[(4, 3), (4, 4), (5, 4), (5, 5), (5, 6)]),
+        (Scooter, Arriving, &[(4, 2), (4, 3), (4, 4)]),
+        (
+            Scooter,
+            Arriving,
+            &[
+                (7, 3),
+                (6, 3),
+                (5, 3),
+                (4, 3),
+                (3, 3),
+                (3, 4),
+                (3, 5),
+                (3, 6),
+            ],
+        ),
+    ] {
+        let mut route: Vec<_> = path.iter().copied().map(cell).collect();
+        if phase != Arriving {
+            route.extend((6..=exit.0).map(|x| cell((x, exit.1))));
+        }
+        let dest = *path.last().unwrap();
+        let (state, assigned_bay, waiting_tile) = match phase {
+            DepartingHappy => (DriverState::Leaving, Some((5, 6)), None),
+            DepartingAngry => (DriverState::LeftAngry, None, None),
+            _ if dest == (4, 4) => (DriverState::Arriving, None, Some(dest)),
+            _ => (DriverState::Arriving, Some(dest), None),
+        };
+        let progress = if phase == DepartingHappy { 0. } else { 0.5 };
+        let p = point(path[0]).lerp(point(path[1]), progress);
+        let actor = world
+            .spawn((
+                Driver {
+                    vehicle_type,
+                    state,
+                    assigned_bay,
+                    waiting_tile,
+                    ..default()
+                },
+                BelongsToSite::new(id),
+                VehicleMovement { phase, ..default() },
+                Transform::from_translation(p.extend(0.)),
+                AgentPos(route[0]),
+                Pathfind::new(*route.last().unwrap()).mode(PathfindMode::AStar),
+            ))
+            .id();
+        plans.push((actor, route));
+    }
+    // Restore the half-finished turns after Northstar processes new requests.
+    app.update();
+    let mut exits = HashSet::new();
+    for (e, route) in &plans {
+        app.world_mut()
+            .entity_mut(*e)
+            .insert((NextPos(route[1]), Path::from_slice(&route[2..], 0)));
+    }
+    let mut clock = app.world_mut().resource_mut::<GameClock>();
+    clock.day_ending = true;
+    clock.set_speed(GameSpeed::Fast);
+    for _ in 0..30 * 8 {
+        app.update();
+        let world = app.world();
+        let mut centers = Vec::new();
+        for &(e, _) in &plans {
+            let Some(motion) = world.get::<VehicleMovement>(e) else {
+                continue;
+            };
+            if motion.phase == Exited {
+                assert_eq!(world.get::<AgentPos>(e).unwrap().0, cell(exit));
+                exits.insert(e);
+            } else {
+                let p = world.get::<Transform>(e).unwrap().translation;
+                assert!(
+                    centers
+                        .iter()
+                        .all(|&q| p.distance(q) >= TILE_SIZE / METRES_PER_TILE)
+                );
+                centers.push(p);
+            }
+        }
+        if matches!(
+            world.resource::<NextState<AppState>>(),
+            NextState::Pending(AppState::DayEnd)
+        ) {
+            break;
+        }
+    }
+    assert_eq!(exits.len(), plans.len(), "customers stranded at closing");
+}
+
+#[test]
+fn breakwater_marina_clears() {
+    check(SiteArchetype::Marina, &[(10, 13), (11, 8), (4, 13), (8, 8)]);
+}
+
 fn check(kind: SiteArchetype, pads: &[(i32, i32)]) {
     let site = load_site(kind);
     let units = pads
@@ -91,6 +206,7 @@ fn load_site(kind: SiteArchetype) -> SiteState {
         GasStation => ("02_quick_charge_express", Some((14, 1))),
         FleetDepot => ("03_central_fleet_plaza", Some((4, 6))),
         ScooterHub => ("04_scooter_alley", None),
+        Marina => ("05_breakwater_marina", Some((2, 9))),
     };
     let map = tiled::Loader::new()
         .load_tmx_map(
@@ -127,7 +243,7 @@ fn every_single_bay_and_mixed_installation() {
     use SiteArchetype::*;
     let mut failures = 0;
     let mut days = 0;
-    for kind in [ParkingLot, GasStation, FleetDepot, ScooterHub] {
+    for kind in [ParkingLot, GasStation, FleetDepot, ScooterHub, Marina] {
         let site = load_site(kind);
         let mut pads: Vec<_> = site
             .grid
@@ -265,6 +381,9 @@ const TRACE_DISTANCE_M: f32 = 1.6;
 fn run_day(site: SiteState, units: &[Unit], fps: usize, speed: GameSpeed) -> Outcome {
     let file = site.name.clone();
     let exit = site.grid.exit_pos;
+    let fairway = site
+        .grid
+        .vehicle_exit(crate::components::VehicleType::Speedboat);
     let mut app = station_app(site, units, fps, speed);
     let mut visits = HashMap::new();
     let mut queued = HashSet::new();
@@ -323,6 +442,11 @@ fn run_day(site: SiteState, units: &[Unit], fps: usize, speed: GameSpeed) -> Out
                     .insert(e);
             }
             if movement.phase == MovementPhase::Exited {
+                let exit = if driver.vehicle_type == crate::components::VehicleType::Speedboat {
+                    fairway
+                } else {
+                    exit
+                };
                 if (pos.0.x as i32, pos.0.y as i32) != exit {
                     eprintln!("{file} {} removed away from exit at {:?}", driver.id, pos.0);
                     forced += 1;

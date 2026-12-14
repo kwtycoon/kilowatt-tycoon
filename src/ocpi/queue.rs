@@ -10,6 +10,8 @@ use bevy::prelude::*;
 use chrono::{DateTime, Duration, Utc};
 
 use crate::components::charger::ChargerState;
+use crate::protocol_session::SessionMeter;
+use crate::resources::SiteId;
 
 const MAX_EVENT_LOG: usize = 2_000;
 
@@ -26,6 +28,10 @@ pub struct OcpiLogEntry {
     pub party_id: String,
     pub object_type: String,
     pub action: String,
+    /// Associate the remote-start exchange and URL-addressed PATCH updates
+    /// with a visit without adding non-standard fields to the wire payload.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
     pub msg: String,
 }
 
@@ -36,11 +42,12 @@ pub struct OcpiLogEntry {
 #[derive(Debug, Clone)]
 pub struct OcpiChargerState {
     pub charger_id: String,
+    pub site_id: SiteId,
     pub location_pushed: bool,
     pub last_status: Option<ChargerState>,
 
     pub session_id: Option<i32>,
-    pub session_kwh: f32,
+    pub(crate) meter: SessionMeter,
     pub session_start_game_time: f32,
     pub last_update_game_time: f32,
     pub active_driver: Option<Entity>,
@@ -54,10 +61,11 @@ impl Default for OcpiChargerState {
     fn default() -> Self {
         Self {
             charger_id: String::new(),
+            site_id: SiteId(0),
             location_pushed: false,
             last_status: None,
             session_id: None,
-            session_kwh: 0.0,
+            meter: SessionMeter::default(),
             session_start_game_time: 0.0,
             last_update_game_time: 0.0,
             active_driver: None,
@@ -154,6 +162,18 @@ impl OcpiMessageQueue {
         action: &str,
         json: String,
     ) {
+        self.push_session_log(party_id, timestamp_iso, object_type, action, json, None);
+    }
+
+    pub fn push_session_log(
+        &mut self,
+        party_id: String,
+        timestamp_iso: String,
+        object_type: &str,
+        action: &str,
+        json: String,
+        session_id: Option<i32>,
+    ) {
         if !self.event_log_enabled {
             return;
         }
@@ -162,6 +182,7 @@ impl OcpiMessageQueue {
             party_id,
             object_type: object_type.to_string(),
             action: action.to_string(),
+            session_id: session_id.map(|id| format!("SES-{id:05}")),
             msg: json,
         });
         if self.event_log.len() > MAX_EVENT_LOG {

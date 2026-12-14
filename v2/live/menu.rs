@@ -298,7 +298,7 @@ fn spawn(
                                 ("Zoom","Scroll  /  pinch"),("Fit station","Home"),
                                 ("Charging row  /  neighborhood","V  /  C"),
                                 ("Follow  /  next visitor","F  /  N"),("Meet operator  /  group photo","O  /  G"),("Focus selected charger","Z"),
-                                ("Previous  /  next charger","[  /  ]"),("Inspect connector","I"),("Energy view","P"),
+                                ("Previous  /  next charger","[  /  ]"),("Inspect connector  /  cable  /  meter","I  /  K  /  M"),("Energy  /  station upgrades","P  /  U"),
                                 ("Pause or resume time","Space"),("Photo mode","F8"),
                                 ("Switch 2D and 3D","F6"),("Cancel tool  /  back","Esc"),
                             ]{

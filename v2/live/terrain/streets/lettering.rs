@@ -55,7 +55,14 @@ fn face() -> &'static HashMap<char, Glyph> {
 
 /// Center the entire ink footprint, including ascenders and Vietnamese marks,
 /// in this +Z-facing rectangle without stretching the individual outlines.
-pub(super) fn sign(b: &mut Block, text: &str, center: Vec3, width: f32, height: f32, color: u32) {
+pub(in super::super) fn sign(
+    b: &mut Block,
+    text: &str,
+    center: Vec3,
+    width: f32,
+    height: f32,
+    color: u32,
+) {
     let font = face();
     let (mut points, mut indices) = (Vec::new(), Vec::new());
     let mut advance = 0.;

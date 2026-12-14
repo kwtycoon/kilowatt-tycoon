@@ -11,6 +11,7 @@ use crate::components::driver::Driver;
 use crate::components::hacker::HackerAttackType;
 use crate::components::site::BelongsToSite;
 use crate::events::{HackerAttackEvent, HackerDetectedEvent};
+use crate::protocol_session::{SessionMeter, charging_at, network_charger_id};
 use crate::resources::multi_site::{SiteArchetype, SiteId};
 use crate::resources::{GameClock, MultiSiteManager};
 
@@ -54,10 +55,10 @@ fn max_voltage_for(ct: ChargerType) -> i32 {
 }
 
 fn make_evse_id(country_code: &str, charger_id: &str) -> String {
-    let hash: u32 = charger_id
-        .bytes()
-        .fold(0u32, |acc, b| acc.wrapping_mul(31).wrapping_add(b as u32));
-    format!("{country_code}*KWT*E{:03}", hash % 1000)
+    // Keep the station and charger numbers. A three-digit hash can collide
+    // even within this game's fleet (e.g. s2-chg_19 and s3-chg_01).
+    let suffix = charger_id.replace(['-', '_'], "").to_ascii_uppercase();
+    format!("{country_code}*KWT*E{suffix}")
 }
 
 fn site_archetype(multi_site: &MultiSiteManager, site_id: SiteId) -> SiteArchetype {
@@ -138,6 +139,7 @@ fn make_authorization_reference(session_num: i32) -> String {
 
 pub fn ocpi_location_system(
     chargers: Query<(Entity, &Charger, Option<&BelongsToSite>)>,
+    mut removed: RemovedComponents<Charger>,
     multi_site: Res<MultiSiteManager>,
     mut queue: ResMut<OcpiMessageQueue>,
     game_clock: Res<GameClock>,
@@ -146,19 +148,36 @@ pub fn ocpi_location_system(
         return;
     }
 
+    for entity in removed.read() {
+        if let Some(previous) = queue.charger_state.remove(&entity)
+            && previous.location_pushed
+        {
+            push_evse_status(
+                &mut queue,
+                &game_clock,
+                &multi_site,
+                previous.site_id,
+                previous.charger_id,
+                EvseStatus::Removed,
+            );
+        }
+    }
+
     for (entity, charger, site_tag) in chargers.iter() {
         let state = queue.get_or_create(entity);
         if state.location_pushed {
             continue;
         }
         state.location_pushed = true;
-        state.charger_id = charger.id.clone();
+        let charger_id = network_charger_id(charger, site_tag);
+        state.charger_id.clone_from(&charger_id);
+        let site_id = site_tag.map_or(SiteId(0), |s| s.site_id);
+        state.site_id = site_id;
 
         let ts_iso = queue
             .game_time_to_utc(game_clock.total_game_time)
             .to_rfc3339();
 
-        let site_id = site_tag.map(|s| s.site_id).unwrap_or(SiteId(0));
         let site_name = multi_site
             .get_site(site_id)
             .map(|s| s.name.as_str())
@@ -184,8 +203,8 @@ pub fn ocpi_location_system(
                 longitude: geo.longitude.to_string(),
             },
             evses: vec![Evse {
-                uid: charger.id.clone(),
-                evse_id: make_evse_id(geo.country_code, &charger.id),
+                evse_id: make_evse_id(geo.country_code, &charger_id),
+                uid: charger_id,
                 status: charger_state_to_evse_status(charger.state()),
                 connectors: vec![Connector {
                     id: "1".to_string(),
@@ -217,7 +236,7 @@ pub fn ocpi_location_system(
 // ─────────────────────────────────────────────────────
 
 pub fn ocpi_status_system(
-    chargers: Query<(Entity, &Charger, Option<&BelongsToSite>)>,
+    chargers: Query<(Entity, &Charger)>,
     multi_site: Res<MultiSiteManager>,
     mut queue: ResMut<OcpiMessageQueue>,
     game_clock: Res<GameClock>,
@@ -226,7 +245,7 @@ pub fn ocpi_status_system(
         return;
     }
 
-    for (entity, charger, site_tag) in chargers.iter() {
+    for (entity, charger) in chargers.iter() {
         let current = charger.state();
         let state = queue.get_or_create(entity);
 
@@ -238,29 +257,45 @@ pub fn ocpi_status_system(
             continue;
         }
         state.last_status = Some(current);
-
-        let ts_iso = queue
-            .game_time_to_utc(game_clock.total_game_time)
-            .to_rfc3339();
-        let site_id = site_tag.map(|s| s.site_id).unwrap_or(SiteId(0));
-        let geo = site_archetype(&multi_site, site_id).geo();
-
-        let update = EvseStatusUpdate {
-            location_id: make_location_id(site_id),
-            evse_uid: charger.id.clone(),
-            evse_id: make_evse_id(geo.country_code, &charger.id),
-            status: charger_state_to_evse_status(current),
-            last_updated: ts_iso.clone(),
-        };
-
-        queue.push_log(
-            CPO_PARTY_ID.to_string(),
-            ts_iso,
-            "EVSE",
-            "EVSE Status",
-            serialize_ocpi(&update),
+        let charger_id = state.charger_id.clone();
+        let site_id = state.site_id;
+        push_evse_status(
+            &mut queue,
+            &game_clock,
+            &multi_site,
+            site_id,
+            charger_id,
+            charger_state_to_evse_status(current),
         );
     }
+}
+
+fn push_evse_status(
+    queue: &mut OcpiMessageQueue,
+    game_clock: &GameClock,
+    multi_site: &MultiSiteManager,
+    site_id: SiteId,
+    charger_id: String,
+    status: EvseStatus,
+) {
+    let ts_iso = queue
+        .game_time_to_utc(game_clock.total_game_time)
+        .to_rfc3339();
+    let geo = site_archetype(multi_site, site_id).geo();
+    let update = EvseStatusUpdate {
+        location_id: make_location_id(site_id),
+        evse_id: make_evse_id(geo.country_code, &charger_id),
+        evse_uid: charger_id,
+        status,
+        last_updated: ts_iso.clone(),
+    };
+    queue.push_log(
+        CPO_PARTY_ID.to_string(),
+        ts_iso,
+        "EVSE",
+        "EVSE Status",
+        serialize_ocpi(&update),
+    );
 }
 
 // ─────────────────────────────────────────────────────
@@ -298,13 +333,14 @@ pub fn ocpi_session_start_system(
             continue;
         }
 
-        let driver_info = drivers
-            .iter()
-            .find(|(_, d, _)| d.assigned_charger == Some(entity))
-            .map(|(de, d, fv)| {
-                let fleet_cid = fv.map(|f| f.contract_id.clone());
-                (de, d.evcc_id.clone(), d.is_roaming, fv.is_some(), fleet_cid)
-            });
+        let driver_info =
+            drivers
+                .iter()
+                .find(|(_, d, _)| charging_at(d, entity))
+                .map(|(de, d, fv)| {
+                    let fleet_cid = fv.map(|f| f.contract_id.clone());
+                    (de, d.evcc_id.clone(), d.is_roaming, fv.is_some(), fleet_cid)
+                });
 
         let (driver_entity, evcc_id, is_roaming, is_fleet, fleet_contract_id) = match driver_info {
             Some((de, id, roaming, fleet, fcid)) => (Some(de), id, roaming, fleet, fcid),
@@ -312,9 +348,10 @@ pub fn ocpi_session_start_system(
         };
 
         let session_num = queue.next_session_id();
-        let start_game_time = charger
-            .session_start_game_time
-            .unwrap_or(game_clock.total_game_time);
+        let charger_id = queue.get_or_create(entity).charger_id.clone();
+        // The charger stores time of day, which wraps to zero each morning.
+        // Both feeds use the monotonic clock for timestamps and durations.
+        let start_game_time = game_clock.total_game_time;
         let start_ts = queue.game_time_to_utc(start_game_time).to_rfc3339();
         let site_id = site_tag.map(|s| s.site_id).unwrap_or(SiteId(0));
         let location_id = make_location_id(site_id);
@@ -339,16 +376,17 @@ pub fn ocpi_session_start_system(
                 ),
                 token: make_roaming_token(&evcc_id, &cmd_ts),
                 location_id: location_id.clone(),
-                evse_uid: Some(charger.id.clone()),
+                evse_uid: Some(charger_id.clone()),
                 connector_id: Some("1".to_string()),
                 authorization_reference: Some(auth_ref.clone()),
             };
-            queue.push_log(
+            queue.push_session_log(
                 EMSP_PARTY_ID.to_string(),
                 cmd_ts.clone(),
                 "Command",
                 "START_SESSION POST",
                 serialize_ocpi(&start_cmd),
+                Some(session_num),
             );
 
             let cmd_response = CommandResponse {
@@ -356,24 +394,26 @@ pub fn ocpi_session_start_system(
                 timeout: 30,
                 message: None,
             };
-            queue.push_log(
+            queue.push_session_log(
                 CPO_PARTY_ID.to_string(),
                 cmd_ts.clone(),
                 "Command",
                 "CommandResponse",
                 serialize_ocpi(&cmd_response),
+                Some(session_num),
             );
 
             let cmd_result = CommandResult {
                 result: CommandResultType::Accepted,
                 message: None,
             };
-            queue.push_log(
+            queue.push_session_log(
                 CPO_PARTY_ID.to_string(),
                 cmd_ts,
                 "Command",
                 "CommandResult POST",
                 serialize_ocpi(&cmd_result),
+                Some(session_num),
             );
         }
 
@@ -388,7 +428,7 @@ pub fn ocpi_session_start_system(
             auth_method,
             authorization_reference: Some(auth_ref),
             location_id,
-            evse_uid: charger.id.clone(),
+            evse_uid: charger_id,
             connector_id: "1".to_string(),
             currency: CURRENCY.to_string(),
             charging_periods: Vec::new(),
@@ -408,7 +448,7 @@ pub fn ocpi_session_start_system(
         let state = queue.get_or_create(entity);
         state.session_id = Some(session_num);
         state.session_start_game_time = start_game_time;
-        state.session_kwh = 0.0;
+        state.meter = SessionMeter::start(charger);
         state.last_update_game_time = start_game_time;
         state.active_driver = driver_entity;
         state.active_id_tag = Some(evcc_id);
@@ -511,8 +551,9 @@ pub fn ocpi_session_update_system(
             .to_rfc3339();
 
         let state = queue.get_or_create(entity);
-        state.session_kwh = kwh;
+        state.meter.last_kwh = kwh;
         state.last_update_game_time = game_clock.total_game_time;
+        let session_id = state.session_id;
         let session_hours = (game_clock.total_game_time - state.session_start_game_time) / 3600.0;
 
         let patch = SessionPatch {
@@ -546,12 +587,13 @@ pub fn ocpi_session_update_system(
             last_updated: ts_iso.clone(),
         };
 
-        queue.push_log(
+        queue.push_session_log(
             CPO_PARTY_ID.to_string(),
             ts_iso,
             "Session",
             "Session PATCH",
             serialize_ocpi(&patch),
+            session_id,
         );
     }
 }
@@ -562,8 +604,8 @@ pub fn ocpi_session_update_system(
 
 pub fn ocpi_cdr_system(
     chargers: Query<(Entity, &Charger, Option<&BelongsToSite>)>,
+    drivers: Query<&Driver>,
     multi_site: Res<MultiSiteManager>,
-    fleet_mgr: Res<crate::resources::FleetContractManager>,
     mut queue: ResMut<OcpiMessageQueue>,
     game_clock: Res<GameClock>,
 ) {
@@ -578,7 +620,7 @@ pub fn ocpi_cdr_system(
         archetype: SiteArchetype,
         session_num: i32,
         kwh: f32,
-        price: f32,
+        cost: f32,
         evcc: String,
         charger_id: String,
         charger_type: ChargerType,
@@ -601,41 +643,23 @@ pub fn ocpi_cdr_system(
 
             let site_id = site_tag.map(|s| s.site_id).unwrap_or(SiteId(0));
 
-            let (site_name, price, tariff) = if is_fleet {
-                let fleet_price = cs
-                    .fleet_contract_id
-                    .as_ref()
-                    .and_then(|cid| {
-                        fleet_mgr
-                            .active
-                            .iter()
-                            .find(|c| &c.def.id == cid)
-                            .map(|c| c.def.contracted_price_per_kwh)
-                    })
-                    .unwrap_or(0.0);
-                let fleet_tariff = cs
-                    .fleet_contract_id
+            let driver = cs
+                .active_driver
+                .and_then(|id| drivers.get(id).ok())
+                .filter(|d| d.assigned_charger == Some(entity));
+            let (kwh, cost) = cs.meter.finish(charger, driver);
+            let site = multi_site.get_site(site_id);
+            let site_name = site
+                .map(|s| s.name.clone())
+                .unwrap_or_else(|| "Unknown Site".into());
+            let tariff = if is_fleet {
+                cs.fleet_contract_id
                     .as_ref()
                     .map(|cid| make_fleet_tariff_id(cid))
-                    .unwrap_or_default();
-                let name = multi_site
-                    .get_site(site_id)
-                    .map(|s| s.name.clone())
-                    .unwrap_or_else(|| "Unknown Site".to_string());
-                (name, fleet_price, fleet_tariff)
+                    .unwrap_or_default()
             } else {
-                multi_site
-                    .get_site(site_id)
-                    .map(|s| {
-                        let p = s.service_strategy.pricing.effective_price(
-                            game_clock.game_time,
-                            &s.site_energy_config,
-                            s.charger_utilization,
-                        );
-                        let t = make_tariff_id(site_id, s.service_strategy.pricing.mode);
-                        (s.name.clone(), p, t)
-                    })
-                    .unwrap_or_else(|| ("Unknown Site".to_string(), 0.0, String::new()))
+                site.map(|s| make_tariff_id(site_id, s.service_strategy.pricing.mode))
+                    .unwrap_or_default()
             };
 
             let loc_id = make_location_id(site_id);
@@ -647,10 +671,10 @@ pub fn ocpi_cdr_system(
                 loc_id,
                 archetype,
                 session_num,
-                kwh: cs.session_kwh,
-                price,
+                kwh,
+                cost,
                 evcc,
-                charger_id: charger.id.clone(),
+                charger_id: cs.charger_id.clone(),
                 charger_type: charger.charger_type,
                 tariff,
                 is_roaming,
@@ -686,12 +710,11 @@ pub fn ocpi_cdr_system(
         state.session_id = None;
         state.active_driver = None;
         state.active_id_tag = None;
-        state.session_kwh = 0.0;
         state.is_roaming = false;
         state.is_fleet = false;
         state.fleet_contract_id = None;
 
-        let total_cost_val = (c.kwh * c.price) as f64;
+        let total_cost_val = c.cost as f64;
         let geo = c.archetype.geo();
 
         let cdr = Cdr {
@@ -1012,6 +1035,7 @@ pub fn ocpi_hacker_event_system(
         let (action, attack_name) = match event.attack_type {
             HackerAttackType::TransformerOverload => ("CyberAttack", "TransformerOverload"),
             HackerAttackType::PriceSlash => ("CyberAttack", "PriceManipulation"),
+            HackerAttackType::CableCut => ("PhysicalDamage", "CableCut"),
         };
 
         let payload = serde_json::json!({
@@ -1039,6 +1063,7 @@ pub fn ocpi_hacker_event_system(
         let attack_name = match event.attack_type {
             HackerAttackType::TransformerOverload => "TransformerOverload",
             HackerAttackType::PriceSlash => "PriceManipulation",
+            HackerAttackType::CableCut => continue,
         };
 
         let payload = serde_json::json!({
@@ -1064,6 +1089,51 @@ pub fn ocpi_hacker_event_system(
 mod tests {
     use super::*;
     use crate::resources::{FleetContractManager, builtin_fleet_contracts};
+
+    #[test]
+    fn cdr_uses_settlement_and_does_not_bill_interrupted_sessions() {
+        let mut app = App::new();
+        app.init_resource::<MultiSiteManager>()
+            .init_resource::<GameClock>()
+            .init_resource::<OcpiMessageQueue>()
+            .add_systems(Update, ocpi_cdr_system);
+        let world = app.world_mut();
+        for id in 1..=2 {
+            let mut device = Charger {
+                session_count: 3,
+                total_energy_delivered_kwh: 81.0,
+                total_revenue: 38.75,
+                ..default()
+            };
+            let mut meter = SessionMeter::start(&device);
+            meter.last_kwh = 9.25;
+            if id == 1 {
+                device.session_count += 1;
+                device.total_energy_delivered_kwh += 9.5;
+                device.total_revenue += 3.75;
+            }
+            let charger = world.spawn(device).id();
+            let mut queue = world.resource_mut::<OcpiMessageQueue>();
+            let state = queue.get_or_create(charger);
+            state.session_id = Some(id);
+            state.meter = meter;
+        }
+        app.update();
+        app.update();
+        let log = &app.world().resource::<OcpiMessageQueue>().event_log;
+        assert_eq!(log.len(), 2);
+        for record in log {
+            let receipt: serde_json::Value = serde_json::from_str(&record.msg).unwrap();
+            let (energy, cost) = match receipt["session_id"].as_str() {
+                Some("SES-00001") => (9.5, 3.75),
+                Some("SES-00002") => (9.25, 0.0),
+                other => panic!("unexpected receipt for {other:?}"),
+            };
+            assert_eq!(receipt["total_energy"], energy);
+            assert_eq!(receipt["total_cost"]["before_taxes"], cost);
+            assert_eq!(receipt["total_energy_cost"]["before_taxes"], cost);
+        }
+    }
 
     #[test]
     fn fleet_tariffs_signed_on_same_day_emit_once_per_operator() {

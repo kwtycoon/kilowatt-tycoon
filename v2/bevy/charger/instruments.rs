@@ -152,7 +152,7 @@ impl Readout {
     }
 }
 
-fn address(model: usize, id: usize, rating: f32) -> Mesh {
+fn address(model: usize, id: usize, rating: f32, road_stencil: bool) -> Mesh {
     use Plane::*;
     let mut b = Batch::default();
     let unit = format!("{id:02}");
@@ -209,6 +209,11 @@ fn address(model: usize, id: usize, rating: f32) -> Mesh {
         if c.ac { 0.144 } else { 0.220 },
         0x182029,
     );
+    // Piers and pull-throughs have their own berth identification.
+    // A perpendicular road marking would otherwise float over the lake.
+    if !road_stencil {
+        return b.finish();
+    }
     // White bay stencil is aligned to the driver's side of the entrance.
     // The slab and the rubber stop lie between this mark and the dispenser.
     let paint = 0xe0dcca;
@@ -312,6 +317,7 @@ impl Stock {
         model: usize,
         id: usize,
         rating: f32,
+        road_stencil: bool,
         state: Readout,
         atlas: Handle<Image>,
     ) -> Instrument {
@@ -325,7 +331,7 @@ impl Stock {
         }
         parent.spawn((
             Name::new("Station identity"),
-            Mesh3d(meshes.add(address(model, id, rating))),
+            Mesh3d(meshes.add(address(model, id, rating, road_stencil))),
             shell.paper.clone(),
             NotShadowCaster,
         ));

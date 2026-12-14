@@ -6,6 +6,11 @@ use bevy::prelude::*;
 use kilowatt_tycoon::components::VehicleType::{self, *};
 pub(in crate::live) const INSPECTION_LAYER: usize = 12;
 
+#[cfg(test)]
+mod clearance;
+#[cfg(test)]
+pub(in crate::live) use clearance::panels;
+
 /// A car keeps its combo inlet when it stops at a Level 2 dispenser.
 /// Use the same vehicle rule for the body, flap and inspection bench.
 pub(in crate::live) fn combo_inlet(kind: VehicleType) -> bool {
@@ -37,9 +42,9 @@ pub(in crate::live) struct Doorway {
     pub handle: Vec3,
     pub grab: Vec3,
     pub hinged: bool,
-    pivot: Vec3,
-    angle: f32,
-    slide: Vec3,
+    pub(super) pivot: Vec3,
+    pub(super) angle: f32,
+    pub(super) slide: Vec3,
 }
 
 impl Doorway {
@@ -57,6 +62,24 @@ impl Doorway {
 }
 
 pub(in crate::live) fn door(kind: VehicleType, variant: Option<u32>) -> Doorway {
+    if kind == CamperVan {
+        return super::camper::door();
+    }
+    if kind == Speedboat {
+        use super::marine::*;
+        return Doorway {
+            seat: driver_seat().hip,
+            sill: SILL,
+            step: None,
+            ground: GROUND,
+            handle: GRAB,
+            grab: GRAB,
+            hinged: false,
+            pivot: Vec3::ZERO,
+            angle: 0.,
+            slide: Vec3::ZERO,
+        };
+    }
     if let Some(v) = variant {
         let (scale, hip, sill, latch, pin) = match v % 6 {
             0 => (
@@ -200,16 +223,20 @@ fn default_variant(kind: VehicleType) -> u32 {
 /// the outward connector axis along +Z and the key at local twelve o'clock.
 pub(in crate::live) fn inlet(kind: VehicleType, variant: Option<u32>) -> Transform {
     let (surface, normal) = match kind {
+        Speedboat => return super::marine::inlet(),
+        CamperVan => return super::camper::inlet(),
         Compact | Sedan | Suv | Crossover => {
             match variant.unwrap_or_else(|| default_variant(kind)) % 6 {
                 0 => (vec3(0.886, 0.76, -1.02), vec3(1., 0.08, 0.04)),
                 1 => (vec3(-0.91, 0.85, 1.68) * 0.945, vec3(-0.92, 0.38, 0.06)),
-                2 | 5 => (vec3(0.995, 0.97, 1.62) * 0.915, vec3(1., 0., 0.02)),
+                // Keep the bottom of the gasket above the open wheel arch.
+                2 | 5 => (vec3(0.995, 0.997, 1.62) * 0.915, vec3(1., 0., 0.02)),
                 _ => (vec3(-0.927, 0.85, 1.68) * 0.98, vec3(-0.94, 0.33, 0.05)),
             }
         }
         Scooter => (vec3(-0.230, 0.567, 0.452), vec3(-0.98, 0.17, -0.05)),
-        Motorcycle => (vec3(-0.204, 0.84, -0.28), vec3(-0.986, 0.15, -0.07)),
+        // The upper edge stays on the orange panel below the tank return.
+        Motorcycle => (vec3(-0.204, 0.822, -0.28), vec3(-0.986, 0.15, -0.07)),
         Pickup => (vec3(0.908, 0.89, 1.0), Vec3::X),
         Tractor => (vec3(0.582, 1.03, -0.38), vec3(1., 0.075, 0.)),
         Bus => (vec3(-1.113, 0.83, 0.3), Vec3::NEG_X),

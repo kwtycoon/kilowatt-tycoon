@@ -20,9 +20,14 @@ FINISHES = {
     'rubber': (.218, .097),
     'paper': (.182, .047),
     'fur': (.130, .19),
-    'feathers': (.149, .14),
+    'feathers': (.064, .272),
+    'keratin': (.280, .104),
+    'worsted': (.175, .148),
+    'saddle': (.151, .134),
 }
 SIZE = 256
+DETAIL = {'worsted','saddle'}
+PORTRAIT = {'feathers','keratin'}
 AO = 'Contact'
 
 
@@ -35,7 +40,10 @@ def _maps(kind):
     # Generate every tile on a torus. Normals use the adjacent repeat at the
     # edges too, avoiding specular seams on a bent arm or polished casing.
     rng = np.random.default_rng(551 + sum(ord(c)*(i+1) for i,c in enumerate(kind)))
-    y,x = np.mgrid[:SIZE,:SIZE] / SIZE
+    size = 1024 if kind in PORTRAIT else (512 if kind in DETAIL else SIZE)
+    y,x = np.mgrid[:size,:size] / size
+    if kind in PORTRAIT:
+        y,x = y.astype(np.float32), x.astype(np.float32)
 
     def noise(width, height=None):
         height = height or width
@@ -47,13 +55,46 @@ def _maps(kind):
         return _unit(((1-a)*f[j,i] + a*f[j,(i+1)%width])*(1-b) +
                      ((1-a)*f[(j+1)%height,i] + a*f[(j+1)%height,(i+1)%width])*b)
 
-    grain = noise(SIZE)
+    grain = noise(size)
     dye = noise(5)*.62 + noise(14)*.25 + noise(37)*.13
     relief = .65*noise(112) + .25*noise(44) + .3*grain
     reflectance = .967 + .013*dye + .008*grain
     roughness = .828 + .041*relief + .056*dye
 
-    if kind in ('wool','twill','canvas'):
+    def edge_wear(count, length, width):
+        # Short, slightly wavy marks with a tapered end. Work on wrapped
+        # coordinates so a scuff can cross a tile boundary.
+        wear = np.zeros_like(x)
+        for _ in range(count):
+            a = rng.uniform(0,tau)
+            u,v = (x-rng.random()+.5)%1-.5, (y-rng.random()+.5)%1-.5
+            along = (u*np.cos(a)+v*np.sin(a)) / (length*rng.uniform(.36,1.4))
+            across = (u*np.sin(a)-v*np.cos(a)) / width
+            across += .72*np.sin(along*2.1) + grain*.35
+            wear += rng.uniform(.4,1)*np.exp(-across**2-along**2)
+        return np.minimum(1.,wear)
+
+    if kind == 'worsted':
+        # Eight ends per centimetre, with two-over-two wool yarns and a
+        # few nubs of lighter nap left proud of the brushed finish.
+        warp = 140*x + .102*noise(27,8)
+        weft = 140*y + .093*noise(8,27)
+        nap = np.maximum(0.,noise(262,97)-1.28)
+        over = .5+.5*np.sin(tau*(warp+weft+.42)/4)
+        yarn = np.cos(tau*warp)*over+np.cos(tau*weft)*(1-over)
+        strand = noise(291,19)*over+noise(31,289)*(1-over)
+        fold = noise(13,6)*.56+noise(42,11)*.29
+        fuzz = edge_wear(26,.021,.0026)
+        relief = .83*yarn + .285*strand + .12*grain + .26*nap + .25*fold
+        reflectance = .836+.061*yarn+.051*strand+.052*dye+.052*nap+.15*fuzz+.032*fold
+        roughness = .82-.053*yarn+.052*strand+.055*nap+.054*dye+.085*fuzz
+    elif kind in PORTRAIT:
+        import drake
+        if kind == 'feathers':
+            reflectance, roughness, relief = drake.plumage(x,y,grain,dye,noise,rng)
+        else:
+            reflectance, roughness, relief = drake.bill(x,y,grain,dye,noise)
+    elif kind in ('wool','twill','canvas'):
         # Two sets of yarns. A diagonal two-over-two twill on wool and
         # shirting, a simpler over-under basket weave for work canvas.
         n = {'wool': 64, 'twill': 80, 'canvas': 52}[kind]
@@ -66,21 +107,19 @@ def _maps(kind):
         relief = 1.1*threads + .27*fibres + .19*grain
         reflectance = .908 + .068*threads + .041*fibres + .033*dye + .030*grain
         roughness = .836 - .06*threads + .041*fibres + .029*dye
-    elif kind in ('fur','feathers'):
+    elif kind == 'fur':
         # Comb the grain down the body, varying strand direction, colour
         # and length. Larger tufts and guard hairs are real geometry.
         waves = np.sin(tau*(y*2+x*3)) + .43*np.sin(tau*(y*5-x*2))
         slant = (np.round(3.7*waves) + .9*noise(9)).astype(int)
         cols = (np.arange(SIZE)[None,:]+slant) % SIZE
         strands = (.72*noise(175,14) + .38*noise(74,6))[np.arange(SIZE)[:,None], cols]
-        if kind == 'feathers':
-            strands += .41*np.cos(tau*(62*x+21*y+waves*.45))
         relief = strands + .17*grain
         reflectance = .894 + .081*strands + .047*dye + .022*grain
         roughness = .82 - .066*strands + .03*dye
-    elif kind == 'leather':
+    elif kind in ('leather','saddle'):
         # The fine branching channels between irregular grains of hide.
-        n = 43
+        n = 72 if kind == 'saddle' else 43
         i,j = (x*n).astype(int), (y*n).astype(int)
         cells = rng.uniform(.04,.96,(n,n,2))
         distances = []
@@ -94,6 +133,16 @@ def _maps(kind):
         relief = -channel - .32*nearest + .086*grain + .147*dye
         reflectance = .953 - .14*channel + .022*dye + .017*grain
         roughness = .795 + .14*channel + .057*dye + .024*grain
+        if kind == 'saddle':
+            # Old wax has rubbed pale on the grain and caught in fine
+            # creases. Keep irregular broad burnishing separate from cuts.
+            polish = np.clip(.58+.29*noise(4,7)-.24*channel,0,1)
+            scuff = edge_wear(61,.035,.0026)
+            crease = np.exp(-np.square(8*noise(5,19))) * (.68+.29*polish)
+            relief += .096*noise(183,122) - .72*scuff - .35*crease
+            light = reflectance-.10+.091*polish+.22*scuff-.059*crease
+            reflectance = np.stack([light+.028*polish, light, light-.049*polish],axis=2)
+            roughness += .084-.24*polish+.17*scuff+.04*crease
     elif kind in ('metal','paint'):
         milling = noise(9,223)
         # Fine scuffs, with worn edges and broken centres.
@@ -124,13 +173,15 @@ def _maps(kind):
     scale = FINISHES[kind][1] / np.sqrt(np.mean(du**2 + dv**2))
     normal = np.stack((du*scale,dv*scale,np.ones_like(x)),axis=-1)
     normal /= np.linalg.norm(normal,axis=-1,keepdims=True)
-    return np.clip(reflectance,.42,1.), np.clip(roughness,.4,1.), .5+.5*normal
+    black = .003 if kind == 'keratin' else (.19 if kind == 'feathers' else .42)
+    return np.clip(reflectance,black,1.), np.clip(roughness,.4,1.), .5+.5*normal
 
 
 def _texture(name, values, colour=False):
-    image = bpy.data.images.new(name,width=SIZE,height=SIZE,alpha=False)
+    height,width = values.shape[:2]
+    image = bpy.data.images.new(name,width=width,height=height,alpha=False)
     image.colorspace_settings.name = 'sRGB' if colour else 'Non-Color'
-    rgba = np.ones((SIZE,SIZE,4),np.float32)
+    rgba = np.ones((height,width,4),np.float32)
     rgba[:,:,:3] = values
     image.pixels.foreach_set(rgba.ravel())
     image.update()
@@ -143,7 +194,7 @@ def _textures(kind):
     orm = np.ones_like(normals)
     orm[:,:,1] = rough
     return (
-        _texture(kind+'-albedo',tint[:,:,None],True),
+        _texture(kind+'-albedo',tint[:,:,None] if tint.ndim == 2 else tint,True),
         _texture(kind+'-roughness',orm),
         _texture(kind+'-normal',normals),
         tint.mean(), rough.mean(),
@@ -185,6 +236,15 @@ def _shade(material, palette):
         if kind not in palette:
             palette[kind] = _textures(kind)
         albedo, rough, bump, mean_colour, mean_rough = palette[kind]
+        if material.name == 'Ivory neck ring':
+            # Preserve vane brightness without carrying the green and
+            # blue structural colour of the crown onto the white collar.
+            if 'collar' not in palette:
+                pixels = np.empty((albedo.size[1],albedo.size[0],4),np.float32)
+                albedo.pixels.foreach_get(pixels.ravel())
+                mono = pixels[:,:,:3].mean(axis=2,keepdims=True)
+                palette['collar'] = _texture('feathers-collar',mono,True)
+            albedo = palette['collar']
         diffuse = multiply(None,diffuse,sample(albedo))
         colour = (*[min(1.,v/mean_colour) for v in colour[:3]],colour[3])
         sep = make('ShaderNodeSeparateColor')
@@ -224,7 +284,15 @@ def _project(joint):
     axes = np.array([[1,2],[0,2],[0,1]])[np.argmax(abs(normal),axis=1)]
     uv = np.take_along_axis(xyz,np.repeat(axes,count,axis=0),axis=1)
     scales = np.array([FINISHES.get(m.get('finish'),(1.,0.))[0] if m else 1. for m in mesh.materials])
-    uv /= np.repeat(scales[read(mesh.polygons,'material_index',dtype=np.int32)],count)[:,None]
+    width = np.repeat(scales[read(mesh.polygons,'material_index',dtype=np.int32)],count)[:,None]
+    if lay := mesh.uv_layers.get('Lay'):
+        # Distances along the surface, in metres. Each feather gets its
+        # own shaft and vane direction. Keep the two halves of the bill
+        # registered through the bend around the tip.
+        local = read(lay.uv,'vector',2)
+        mask = np.any(local != 0.,axis=1)
+        uv[mask] = local[mask]
+    uv /= width
     if original := mesh.uv_layers.get('Complexion'):
         authored = np.array([m is not None and m.get('authored_uv',False) for m in mesh.materials])
         mask = np.repeat(authored[read(mesh.polygons,'material_index',dtype=np.int32)],count)

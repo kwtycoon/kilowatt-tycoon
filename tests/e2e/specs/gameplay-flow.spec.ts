@@ -12,10 +12,13 @@ interface ElementRect {
 
 interface BridgeState {
   app_state: string;
+  perspective: boolean;
   tutorial_step: string | null;
   day_number: number;
   cash: number;
   game_time: number;
+  sessions_completed: number;
+  energy_kwh: number;
   selected_build_tool: string | null;
   day_end_scroll_y: number | null;
   num_owned_sites: number;
@@ -50,6 +53,7 @@ async function logBridge(page: Page, label: string): Promise<BridgeState | null>
 async function waitForBridge(page: Page, timeout = 60_000): Promise<void> {
   await page.waitForFunction(
     () => (window as any).__kwtycoon_bridge != null,
+    undefined,
     { timeout },
   );
 }
@@ -113,28 +117,36 @@ async function waitForElement(
   return el.jsonValue() as Promise<ElementRect>;
 }
 
-/** Wait for any element matching a prefix (e.g. "PlacementHint_Charger_"). */
-async function waitForElementPrefix(
+/** Pick a visible pad away from the edge controls, then verify the purchase. */
+async function placeOnGrid(
   page: Page,
-  prefix: string,
-  timeout = 30_000,
-): Promise<{ name: string; rect: ElementRect }> {
-  const result = await page.waitForFunction(
-    (pfx) => {
-      const elems = (window as any).__kwtycoon_bridge?.elements;
-      if (!elems) return null;
-      for (const [key, val] of Object.entries(elems)) {
-        const e = val as any;
-        if (key.startsWith(pfx) && e.width > 1 && e.height > 1) {
-          return { name: key, rect: e };
+  kind: "Charger" | "Transformer",
+  tool: string,
+): Promise<void> {
+  const target = await page.waitForFunction(
+    ({ prefix, tool }) => {
+      const state: BridgeState | undefined = (window as any).__kwtycoon_bridge;
+      if (state?.selected_build_tool !== tool) return null;
+      let nearest = "";
+      let distance = Infinity;
+      for (const [key, rect] of Object.entries(state.elements)) {
+        if (!key.startsWith(prefix)) continue;
+        const x = rect.x + rect.width / 2;
+        const y = rect.y + rect.height / 2;
+        if (x <= 0 || x >= innerWidth || y <= 0 || y >= innerHeight) continue;
+        const d = Math.hypot(x - innerWidth / 2, y - innerHeight / 2);
+        if (d < distance) {
+          nearest = key;
+          distance = d;
         }
       }
-      return null;
+      return nearest ? { name: nearest, cash: state.cash } : null;
     },
-    prefix,
-    { timeout },
+    { prefix: `PlacementHint_${kind}_`, tool },
+    { timeout: 15_000 },
   );
-  return result.jsonValue() as Promise<{ name: string; rect: ElementRect }>;
+  const { name, cash } = (await target.jsonValue())!;
+  await tapElementUntil(page, name, `Place ${kind}`, b => !!b && b.cash < cash);
 }
 
 /**
@@ -210,15 +222,6 @@ async function tapElementUntil(
   );
 }
 
-/** Tap at arbitrary CSS coordinates on the canvas. */
-async function tapCanvas(page: Page, x: number, y: number, holdMs = 2_000): Promise<void> {
-  await page.mouse.move(x, y);
-  await page.mouse.down();
-  await page.waitForTimeout(holdMs);
-  await page.mouse.up();
-  await page.waitForTimeout(300);
-}
-
 /**
  * Take a named debug screenshot. Skipped in CI to save time
  * (SwiftShader screenshots are slow and the artifacts are rarely useful).
@@ -252,7 +255,74 @@ async function skipTutorial(page: Page): Promise<void> {
 test.describe("Full gameplay flow", () => {
   test.setTimeout(480_000);
 
-  test("add charger, add transformer, start day, 10x, end of day report", async ({
+  test("3D game builds a station, changes views and opens for charging", async ({ page }, info) => {
+    // Exercise the actual WebGL scene once per run on the smallest landscape
+    // viewport. The other projects still exercise launch and the classic HUD.
+    test.skip(!["iphone-14-landscape", "desktop-chromium"].includes(info.project.name));
+    const failures: string[] = [];
+    const models = new Set<string>();
+    const wasm: string[] = [];
+    page.on("request", request => {
+      const path = new URL(request.url()).pathname;
+      if (path.endsWith(".wasm")) wasm.push(request.url());
+      // Headless Chromium mutes speakers by itself. Check that opening the
+      // station in an automated game never starts a music request either.
+      if (path.includes("/sounds/background-sound")) failures.push(path);
+    });
+    page.on("pageerror", error => failures.push(error.message));
+    page.on("console", msg => {
+      if (/panicked at|%cERROR%c|Shader compilation failed/i.test(msg.text())) {
+        failures.push(msg.text());
+      }
+    });
+    page.on("response", response => {
+      const path = new URL(response.url()).pathname;
+      if (path.endsWith(".glb")) models.add(path);
+      if (path.includes("/v2/") && !response.ok()) failures.push(path);
+    });
+    await page.goto("/", { waitUntil: "domcontentloaded" });
+    expect(models.size).toBe(0);
+    expect(wasm).toHaveLength(0);
+    await expect(page.locator("#nerd-curtain-tab")).toBeHidden();
+    await page.getByRole("button", { name: /PLAY NOW.*3D/ }).click({ timeout: 60_000 });
+    await waitForElement(page, "NextButton", 120_000);
+    expect(wasm).toHaveLength(1);
+    expect(models.size).toBeGreaterThan(0);
+    await tapElementUntil(page, "NextButton", "Choose operator", b => !!b?.elements.StartButton?.width);
+    await tapElementUntil(page, "StartButton", "Open tutorial", b => !!b?.tutorial_step);
+    await tapElementUntil(page, "TutorialSkipButton", "Enter lot", b => !!b?.perspective && !b.tutorial_step);
+    const initial = (await bridge(page))!;
+    await page.keyboard.press("Digit1");
+    await expect.poll(async () => (await bridge(page))?.selected_build_tool, { timeout: 30_000 }).toBe("ChargerL2");
+    await tapElementUntil(page, "PlacementHint_Charger_0", "Place Level 2", b => !!b && b.cash < initial.cash);
+    await page.keyboard.press("Escape");
+    const built = (await bridge(page))!;
+    await tapElementUntil(page, "Button_Camera", "Open camera controls", b => !!b?.elements["Button_Switch to 2D"]?.width);
+    await tapElementUntil(page, "Button_Switch to 2D", "Overhead view", b => b?.perspective === false);
+    await tapElementUntil(page, "Button_Back to 3D", "Restore perspective", b => b?.perspective === true);
+    expect((await bridge(page))?.cash).toBe(built.cash);
+    await tapElementUntil(page, "StartDayButton", "Open station", b => !!b && b.game_time > 0);
+    await page.waitForFunction(() => (window as any).__kwtycoon_ocpp_ports?.length > 0);
+    await page.keyboard.press("F2");
+    const curtain = page.locator("#protocol-feed");
+    await expect(curtain).toBeVisible({ timeout: 30_000 });
+    // Use the keyboard path here. A single SwiftShader frame of the live
+    // station can exceed Playwright's pointer layout-stability timeout.
+    await curtain.getByRole("button", { name: "Chargers", exact: true }).press("Enter");
+    await expect(curtain.locator(".pf-row").first()).toContainText("chg_", { timeout: 30_000 });
+    for (const [protocol, action] of [["OpenADR", "Price Signal"], ["OCPI", "Location PUT"]]) {
+      await curtain.getByRole("button", { name: protocol, exact: true }).press("Enter");
+      await curtain.getByRole("searchbox").fill(action);
+      await expect(curtain.locator(".pf-row").first()).toContainText(action, { timeout: 30_000 });
+    }
+    await page.keyboard.press("F2");
+    await expect(curtain).toBeHidden();
+    await expect(page.locator("canvas")).toBeFocused();
+    expect((await bridge(page))?.perspective).toBe(true);
+    expect(failures).toEqual([]);
+  });
+
+  test("add charger and transformer, run a fast day, inspect the report and rent a site", async ({
     page,
   }, testInfo) => {
     const vp = page.viewportSize()!;
@@ -265,10 +335,15 @@ test.describe("Full gameplay flow", () => {
     }
 
     // ── 1. Splash page → Play Now ──────────────────────────────────
-    await page.goto("/", { waitUntil: "domcontentloaded" });
+    // Exercise the classic sidebar, KPI and location carousel controls.
+    const perspectiveAssets: string[] = [];
+    page.on("request", request => {
+      if (new URL(request.url()).pathname.includes("/v2/")) perspectiveAssets.push(request.url());
+    });
+    await page.goto("/?view=2d", { waitUntil: "domcontentloaded" });
     const playBtn = page.locator("button", { hasText: "PLAY NOW" });
     await expect(playBtn).toBeVisible({ timeout: 60_000 });
-    await playBtn.click();
+    await playBtn.click({ timeout: 60_000 });
     log("Clicked PLAY NOW");
 
     // Wait for canvas + bridge to initialise.
@@ -292,6 +367,8 @@ test.describe("Full gameplay flow", () => {
 
     // ── 3. Skip tutorial ───────────────────────────────────────────
     await waitForState(page, "Playing", 30_000);
+    expect((await bridge(page))?.perspective).toBe(false);
+    expect(perspectiveAssets).toEqual([]);
     await page.waitForTimeout(500);
     await skipTutorial(page);
     await logBridge(page, "Tutorial skipped");
@@ -304,52 +381,11 @@ test.describe("Full gameplay flow", () => {
       (b) => b?.selected_build_tool === "ChargerL2",
     );
 
-    const cashBefore = (await bridge(page))?.cash ?? 0;
-    const chargerHint = await waitForElementPrefix(
-      page,
-      "PlacementHint_Charger_",
-      15_000,
-    );
-    const chargerCx = chargerHint.rect.x + chargerHint.rect.width / 2;
-    const chargerCy = chargerHint.rect.y + chargerHint.rect.height / 2;
-
-    // Retry click until bridge confirms the charger was placed (cash decreased).
-    for (let placeAttempt = 0; placeAttempt < 10; placeAttempt++) {
-      await tapCanvas(page, chargerCx, chargerCy);
-      await page.waitForTimeout(1_000);
-      const s = await bridge(page);
-      if (s && s.cash < cashBefore) {
-        log(`Charger placed on attempt ${placeAttempt + 1}: ${bridgeSummary(s)}`);
-        break;
-      }
-      log(`Charger placement attempt ${placeAttempt + 1} pending...`);
-    }
-    await logBridge(page, "After charger placement");
+    await placeOnGrid(page, "Charger", "ChargerL2");
 
     // ── 5. Place a transformer ─────────────────────────────────────
     await page.keyboard.press("Digit5");
-    await page.waitForTimeout(500);
-
-    const cashBeforeXfmr = (await bridge(page))?.cash ?? 0;
-    const xfmrHint = await waitForElementPrefix(
-      page,
-      "PlacementHint_Transformer_",
-      15_000,
-    );
-    const xfmrCx = xfmrHint.rect.x + xfmrHint.rect.width / 2;
-    const xfmrCy = xfmrHint.rect.y + xfmrHint.rect.height / 2;
-
-    for (let placeAttempt = 0; placeAttempt < 10; placeAttempt++) {
-      await tapCanvas(page, xfmrCx, xfmrCy);
-      await page.waitForTimeout(1_000);
-      const s = await bridge(page);
-      if (s && s.cash < cashBeforeXfmr) {
-        log(`Transformer placed on attempt ${placeAttempt + 1}: ${bridgeSummary(s)}`);
-        break;
-      }
-      log(`Transformer placement attempt ${placeAttempt + 1} pending...`);
-    }
-    await logBridge(page, "After transformer placement");
+    await placeOnGrid(page, "Transformer", "Transformer500kVA");
 
     // ── 6. Start day (retry until bridge confirms clock is running) ─
     await tapElementUntil(
@@ -359,12 +395,14 @@ test.describe("Full gameplay flow", () => {
       (b) => b != null && b.game_time > 0,
     );
 
-    // ── 7. Set 10x speed ───────────────────────────────────────────
+    // ── 7. Set fast speed ─────────────────────────────────────────
     await tapElement(page, "SpeedButton_Fast");
     await logBridge(page, "After speed button");
 
     // ── 8. Wait for end of day (with periodic logging) ──────────────
-    await waitForStateWithLogs(page, "DayEnd", 240_000, 10_000);
+    // The 2x tablet rasterizes four times as many pixels on SwiftShader.
+    const retina = testInfo.project.use.deviceScaleFactor === 2;
+    await waitForStateWithLogs(page, "DayEnd", retina ? 340_000 : 240_000, 10_000);
 
     // Verify the bridge reports day 1.
     const dayEndState = await bridge(page);
@@ -378,6 +416,23 @@ test.describe("Full gameplay flow", () => {
     await waitForElement(page, "DayEndContinueButton", 10_000);
     await waitForElement(page, "KpiToggleButton", 10_000);
     log("Day-end summary elements visible");
+
+    // A run may have no paid sessions if the only station fails early.
+    // When it has sales, exercise the real end-of-day protocol producers.
+    if (dayEndState!.sessions_completed > 0 && !retina) {
+      expect(dayEndState!.energy_kwh).toBeGreaterThan(0);
+      await page.keyboard.press("F2");
+      const curtain = page.locator("#protocol-feed");
+      await curtain.getByRole("button", { name: "OCPI", exact: true }).press("Enter");
+      await curtain.getByRole("searchbox").fill("CDR POST");
+      const receipt = curtain.locator(".pf-events .pf-row").first();
+      await expect(receipt).toContainText("CDR POST", { timeout: 30_000 });
+      await receipt.press("Enter");
+      await expect(curtain.locator(".pf-check")).toContainText("Meter and receipt agree");
+      await page.keyboard.press("F2");
+      await expect(page.locator("canvas")).toBeFocused();
+      log("Checked the receipt against the OCPP register");
+    }
 
     // ── 10. Expand KPI view ─────────────────────────────────────────
     await tapElement(page, "KpiToggleButton");

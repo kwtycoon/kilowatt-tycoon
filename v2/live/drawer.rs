@@ -83,6 +83,7 @@ fn open_tool(
     build.last_placed_tile = None;
     mode.drawer = true;
     mode.locations = false;
+    mode.manage = false;
     mode.confirm_rental = None;
     mode.view_controls = false;
     mode.follow.enabled = false;
@@ -259,7 +260,7 @@ fn pin(
     mut heading: Single<&mut Text, With<Heading>>,
 ) {
     let (row, parent) = *tabs;
-    let visible = mode.compact && mode.drawer;
+    let visible = mode.compact && mode.drawer && nav.secondary != Tab::BuildUpgrades;
     let (mut title, ..) = nodes.get_mut(*header).unwrap();
     title.display = if visible {
         Display::Flex

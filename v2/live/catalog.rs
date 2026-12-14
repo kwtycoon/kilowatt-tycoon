@@ -1,5 +1,5 @@
-//! Offline product photography. Regenerate all five build-menu cutouts with
-//! `--3d --verify-3d --catalog-assets` on the native v2 executable.
+//! Offline product photography. On the native executable append either
+//! `--catalog-assets` (dispensers) or `--catalog-addons` to `--3d --verify-3d`.
 use super::charger;
 use ::image::{Rgba, RgbaImage, imageops};
 use bevy::{
@@ -18,6 +18,8 @@ use bevy::{
 };
 use std::path::Path;
 
+mod addons;
+
 const STUDIO: usize = 18;
 const SIDE: u32 = 1024;
 const ICON: u32 = 54 * 4;
@@ -28,12 +30,14 @@ struct Unit(usize);
 #[derive(Resource)]
 struct Shoot {
     target: Handle<Image>,
-    sources: [Handle<Image>; 3],
+    sources: Vec<Handle<Image>>,
+    addons: bool,
     model: usize,
     frames: u32,
 }
 
 pub(super) fn install(app: &mut App) {
+    app.insert_resource(super::hud::Photographing);
     app.world_mut()
         .remove_resource::<kilowatt_tycoon::api::SupabaseConfig>();
     app.add_systems(Startup, (studio, isolate).chain())
@@ -47,12 +51,13 @@ fn studio(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let atlas = server.load("kw://v2/art/charger/atlas.png");
+    let addons = std::env::args().any(|s| s == "--catalog-addons");
     let diffuse = server.load("kw://v2/art/lighting/street-diffuse.ktx2");
     let specular = server.load("kw://v2/art/lighting/street-specular.ktx2");
+    let (width, height) = if addons { (1536, 1152) } else { (SIDE, SIDE) };
     let target = images.add(Image::new_target_texture(
-        SIDE,
-        SIDE,
+        width,
+        height,
         TextureFormat::bevy_default(),
     ));
     let aim = Vec3::Y;
@@ -114,52 +119,80 @@ fn studio(
             RenderLayers::layer(STUDIO),
         ));
     }
-    for model in 1..=5 {
-        // Preserve the single AC lead and reveal the 100 kW ad display.
-        let yaw = match model {
-            2 => -0.40,
-            4 => -0.60,
-            5 => -0.31,
-            _ => -0.51,
-        };
-        let center = if model == 5 { 0.26 } else { 0. };
-        commands
-            .spawn((
-                Unit(model),
-                Transform::from_xyz(center, 0., 0.)
-                    .with_rotation(Quat::from_rotation_y(yaw))
-                    .with_scale(Vec3::splat(2. / charger::size(model).height)),
-                if model == 1 {
-                    Visibility::Inherited
-                } else {
-                    Visibility::Hidden
-                },
-            ))
-            .with_children(|root| {
-                charger::spawn(
-                    root,
-                    &mut meshes,
-                    &mut materials,
-                    model,
-                    model,
-                    charger::Status::Available,
-                    atlas.clone(),
-                );
-            });
+    let mut sources = vec![diffuse, specular];
+    if addons {
+        addons::setup(
+            &mut commands,
+            &server,
+            &mut images,
+            &mut meshes,
+            &mut materials,
+        );
+        for file in [
+            "sign",
+            "neighborhood/stone",
+            "neighborhood/stone-normal",
+            "neighborhood/brick",
+            "neighborhood/brick-normal",
+        ] {
+            sources.push(server.load(format!("kw://v2/art/{file}.png")));
+        }
+    } else {
+        let atlas = server.load("kw://v2/art/charger/atlas.png");
+        for model in 1..=5 {
+            // Preserve the single AC lead and reveal the 100 kW ad display.
+            let yaw = match model {
+                2 => -0.40,
+                4 => -0.60,
+                5 => -0.31,
+                _ => -0.51,
+            };
+            let center = if model == 5 { 0.26 } else { 0. };
+            commands
+                .spawn((
+                    Unit(model),
+                    Transform::from_xyz(center, 0., 0.)
+                        .with_rotation(Quat::from_rotation_y(yaw))
+                        .with_scale(Vec3::splat(2. / charger::size(model).height)),
+                    if model == 1 {
+                        Visibility::Inherited
+                    } else {
+                        Visibility::Hidden
+                    },
+                ))
+                .with_children(|root| {
+                    charger::spawn(
+                        root,
+                        &mut meshes,
+                        &mut materials,
+                        model,
+                        model,
+                        charger::Status::Available,
+                        atlas.clone(),
+                    );
+                });
+        }
+        sources.push(atlas);
     }
     commands.insert_resource(Shoot {
         target,
-        sources: [atlas, diffuse, specular],
+        sources,
+        addons,
         model: 1,
         frames: 0,
     });
 }
 
-fn isolate(mut commands: Commands, units: Query<&Children, With<Unit>>) {
-    // RenderLayers do not propagate through ChildOf.
-    for children in &units {
-        for child in children.iter() {
-            commands.entity(child).insert(RenderLayers::layer(STUDIO));
+fn isolate(mut commands: Commands, units: Query<Entity, With<Unit>>, children: Query<&Children>) {
+    // RenderLayers do not propagate through ChildOf. The PV roof includes
+    // its own cutaway controller and full-scale street light. Both belong
+    // to the lot camera, not the scaled studio turntable.
+    for unit in &units {
+        for child in children.iter_descendants(unit) {
+            commands
+                .entity(child)
+                .insert(RenderLayers::layer(STUDIO))
+                .remove::<(super::terrain::Obstacle, PointLight)>();
         }
     }
 }
@@ -195,12 +228,18 @@ fn export(
         .try_into_dynamic()
         .unwrap()
         .into_rgba8();
-    let icon = thumbnail(source);
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join(format!("v2/art/charger/unit-{}.png", shoot.model));
-    icon.save(&path).unwrap();
-    info!("Catalog render saved to {}", path.display());
-    if shoot.model == 5 {
+    let count = if shoot.addons {
+        addons::save(source, shoot.model);
+        addons::COUNT
+    } else {
+        let icon = thumbnail(source);
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("v2/art/charger/unit-{}.png", shoot.model));
+        icon.save(&path).unwrap();
+        info!("Catalog render saved to {}", path.display());
+        5
+    };
+    if shoot.model == count {
         exit.write(AppExit::Success);
         return;
     }
@@ -243,6 +282,11 @@ fn thumbnail(mut source: RgbaImage) -> RgbaImage {
     // With MSAA off, each source sample is either opaque or empty. Filter
     // in premultiplied form and store straight alpha to avoid black fringes.
     let mut icon = imageops::resize(&*crop, ICON, ICON, imageops::FilterType::CatmullRom);
+    straighten(&mut icon);
+    icon
+}
+
+fn straighten(icon: &mut RgbaImage) {
     for px in icon.pixels_mut() {
         let alpha = px[3];
         if alpha != 0 && alpha != 255 {
@@ -251,5 +295,4 @@ fn thumbnail(mut source: RgbaImage) -> RgbaImage {
             }
         }
     }
-    icon
 }

@@ -38,10 +38,14 @@ struct ElementRect {
 #[derive(Serialize, Clone, Debug, Default)]
 struct BridgeSnapshot {
     app_state: String,
+    perspective: bool,
+    hud_hidden: bool,
     tutorial_step: Option<String>,
     day_number: u32,
     cash: f32,
     game_time: f32,
+    sessions_completed: i32,
+    energy_kwh: f32,
     selected_build_tool: Option<String>,
     day_end_scroll_y: Option<f32>,
     num_owned_sites: usize,
@@ -92,6 +96,16 @@ fn to_rect(ugt: &UiGlobalTransform, cn: &ComputedNode, dpr: f32) -> ElementRect 
 /// Bundled UI element queries to keep the system under Bevy's 16-param limit.
 #[derive(SystemParam)]
 pub struct UiElementQueries<'w, 's> {
+    named_buttons: Query<
+        'w,
+        's,
+        (
+            &'static UiGlobalTransform,
+            &'static ComputedNode,
+            &'static Name,
+        ),
+        With<Button>,
+    >,
     next_btns: Query<
         'w,
         's,
@@ -217,18 +231,24 @@ pub fn update_test_bridge(
     carousel: Res<RentCarouselState>,
     mut bridge: ResMut<TestBridgeState>,
     ui: UiElementQueries,
+    hud: Query<&Camera, With<IsDefaultUiCamera>>,
     world_camera: WorldProjection,
 ) {
-    let dpr = world_camera
-        .active()
+    let view = world_camera.active();
+    let dpr = view
+        .as_ref()
         .and_then(|view| view.camera.target_scaling_factor())
         .unwrap_or(1.0);
     let mut snapshot = BridgeSnapshot {
         app_state: format!("{:?}", *app_state.get()),
+        perspective: view.as_ref().is_some_and(|view| view.site.is_some()),
+        hud_hidden: hud.iter().any(|camera| !camera.is_active),
         tutorial_step: tutorial.current_step.map(|s| format!("{s:?}")),
         day_number: game_clock.day,
         cash: game_state.cash,
         game_time: game_clock.game_time,
+        sessions_completed: game_state.sessions_completed,
+        energy_kwh: game_state.total_energy_delivered_kwh,
         selected_build_tool: if build_state.selected_tool != BuildTool::Select {
             Some(format!("{:?}", build_state.selected_tool))
         } else {
@@ -240,6 +260,16 @@ pub fn update_test_bridge(
         carousel_index: carousel.current_index,
         elements: HashMap::new(),
     };
+
+    // The two renderers can have separate buttons for the same action.
+    // Never let a collapsed copy replace the visible control's bounds.
+    for (ugt, cn, name) in &ui.named_buttons {
+        if !cn.is_empty() {
+            snapshot
+                .elements
+                .insert(format!("Button_{name}"), to_rect(ugt, cn, dpr));
+        }
+    }
 
     // Character setup buttons
     for (ugt, cn) in &ui.next_btns {
@@ -255,6 +285,9 @@ pub fn update_test_bridge(
 
     // Tutorial buttons (combined query, discriminated by marker presence)
     for (ugt, cn, is_next) in &ui.tut_btns {
+        if cn.is_empty() {
+            continue;
+        }
         let name = if is_next.is_some() {
             "TutorialNextButton"
         } else {
@@ -265,11 +298,17 @@ pub fn update_test_bridge(
 
     // HUD buttons
     for (ugt, cn) in &ui.start_day {
+        if cn.is_empty() {
+            continue;
+        }
         snapshot
             .elements
             .insert("StartDayButton".into(), to_rect(ugt, cn, dpr));
     }
     for (ugt, cn, speed) in &ui.speed_btns {
+        if cn.is_empty() {
+            continue;
+        }
         let name = match speed.0 {
             crate::resources::GameSpeed::Normal => "SpeedButton_Normal",
             crate::resources::GameSpeed::Fast => "SpeedButton_Fast",
@@ -358,7 +397,7 @@ pub fn update_test_bridge(
     // Grid placement hints: expose valid charger/transformer positions as
     // screen-space rects in CSS pixels so Playwright can click them.
     // `world_to_viewport` already returns logical (CSS) window coordinates.
-    if let Some(camera) = world_camera.active() {
+    if let Some(camera) = view {
         if let Some(site) = multi_site.active_site() {
             add_placement_hints(
                 &mut snapshot.elements,
@@ -429,11 +468,10 @@ fn add_placement_hints(
                 .can_place_footprint(x, y, crate::resources::StructureSize::TwoByTwo)
                 .is_ok()
             {
-                let tile_size = crate::resources::TILE_SIZE;
-                let center = SiteGrid::grid_to_world(x, y)
-                    + Vec2::new(tile_size / 2.0, tile_size / 2.0)
-                    + site_offset;
-                if let Some(css) = camera.screen(center.extend(0.0), 0.) {
+                // Placement uses the clicked tile as the footprint's anchor.
+                // The center of a 2x2 structure is a corner shared by four tiles.
+                let anchor = SiteGrid::grid_to_world(x, y) + site_offset;
+                if let Some(css) = camera.screen(anchor.extend(0.0), 0.) {
                     let name = format!("PlacementHint_Transformer_{transformer_idx}");
                     elements.insert(
                         name,

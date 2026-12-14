@@ -18,7 +18,7 @@ fn skin(look: u8) -> Skin {
     skin_asset(name)
 }
 
-fn skin_asset(name: &str) -> Skin {
+pub(super) fn skin_asset(name: &str) -> Skin {
     let mut file =
         File::open(Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("v2/art/people/{name}.glb")))
             .unwrap();
@@ -39,7 +39,13 @@ fn skin_asset(name: &str) -> Skin {
     }
 }
 
-fn finger_contact(root: Transform, pose: &Pose, hand: Side, slot: Transform, radius: f32) {
+pub(super) fn finger_contact(
+    root: Transform,
+    pose: &Pose,
+    hand: Side,
+    slot: Transform,
+    radius: f32,
+) {
     let point = |k: usize| local(slot, root.transform_point(pose.joints[k].translation)).xz();
     let a = point(hand.knuckle);
     let d = point(hand.knuckle + 1) - a;
@@ -48,6 +54,75 @@ fn finger_contact(root: Transform, pose: &Pose, hand: Side, slot: Transform, rad
     assert!((0.0..1.0).contains(&t));
     let pad = (a + d * t).length() - radius;
     assert!((pad - 0.0105 * root.scale.x).abs() < 0.0001, "pad {pad}");
+}
+
+#[test]
+fn skipper_braces_both_shoes_and_clears_the_rigid_strain_relief() {
+    use crate::live::handling::tests::plan_for;
+    use kilowatt_tycoon::resources::marina::Waves;
+    let motion = Motion::new(Vec3::ZERO, 0.);
+    for look in 0..4 {
+        let customer = skin(look);
+        for model in 1..=5 {
+            let mut plan = plan_for(VehicleType::Speedboat, None, model, TAU * 0.5, false);
+            for returning in [false, true] {
+                if returning {
+                    let mut cursor = plan.end;
+                    plan.catch_latch(&mut cursor);
+                }
+                let mut planted = None;
+                for tick in 0..=184 {
+                    let t = plan.cover + (plan.seat - plan.cover + 0.49) * tick as f32 / 184.;
+                    let mut f = plan.sample(t, returning);
+                    let hull = Waves {
+                        seconds: t + f32::from(look) * 0.81,
+                        strength: 1.49,
+                    }
+                    .hull(plan.body, 0., Vec3::ZERO);
+                    plan.follow_hull(&mut f, hull, t);
+                    let pose = attend(&customer, look, f.root, &motion, f.action);
+                    // Eight weighted tread samples per shoe, measured from
+                    // the four customer meshes. Neither shoe can float,
+                    // slide with the hull, nor hang off the finger pier.
+                    let patches = rig::treads(look, &pose.joints);
+                    let start = planted.get_or_insert(patches);
+                    for (foot, rest) in patches.iter().zip(start.iter()) {
+                        let mut min_y = f32::INFINITY;
+                        for (&patch, &p) in foot.iter().zip(rest) {
+                            let q = local(plan.body, f.root.transform_point(patch));
+                            assert!((1.27..3.11).contains(&q.x), "shoe {look} at {q:?}");
+                            assert!(patch.distance(p) < 0.001);
+                            min_y = min_y.min(q.y);
+                        }
+                        assert!(min_y.abs() < 0.006, "sole {look} at {min_y}");
+                    }
+                    // The flexible cable can be pushed aside. The boot
+                    // cannot. Bound its entire length in 5 mm intervals
+                    // against the same tapered leg volumes as the lead.
+                    let grip = f.plug.transform_point(charger::grip(model).translation);
+                    let tail = f.plug.transform_point(charger::tail(model));
+                    for first in [1, 5] {
+                        let leg = &pose.joints[first..first + 4];
+                        for (i, bone) in leg.windows(2).enumerate() {
+                            let (wide, thin) = [(0.128, 0.103), (0.103, 0.068), (0.085, 0.083)][i];
+                            let a = f.root.transform_point(bone[0].translation);
+                            let axis = f.root.transform_point(bone[1].translation) - a;
+                            for sample in 0..=34 {
+                                let p = grip.lerp(tail, sample as f32 / 34.);
+                                let u = (axis.dot(p - a) / axis.length_squared()).clamp(0., 1.);
+                                let gap = p.distance(a + axis * u) - (wide + (thin - wide) * u);
+                                assert!(
+                                    gap > 0.032,
+                                    "boot {model}, skin {look}, bone {} at {t}, gap {gap}",
+                                    first + i
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 #[test]
@@ -282,7 +357,7 @@ fn boarding_preserves_driving_pose_and_boot_contact_on_steps() {
         let customer = skin(look);
         for kind in [
             Compact, Sedan, Crossover, Suv, Pickup, Semi, Tractor, Firetruck, Bus, Motorcycle,
-            Scooter,
+            Scooter, Speedboat, CamperVan,
         ] {
             let variant = traffic::passenger(kind, id);
             let body = Transform::from_xyz(9., 0., 6.)
@@ -325,6 +400,32 @@ fn boarding_preserves_driving_pose_and_boot_contact_on_steps() {
                     sole.distance(body.transform_point(step)) < 0.0001,
                     "step {kind:?}"
                 );
+            }
+            if kind == Speedboat {
+                for (t, j) in [(0.33, 7), (0.61, 3)] {
+                    let (root, pose) = at(t);
+                    let sole = |j: usize| {
+                        local(
+                            body,
+                            root.transform_point(
+                                pose.joints[j].translation - Vec3::Y * customer.bind[j].y,
+                            ),
+                        )
+                    };
+                    let tread = door.sill - if j == 3 { Vec3::X * 0.058 } else { Vec3::ZERO };
+                    assert!(
+                        sole(j).distance(tread) < 0.0001,
+                        "off gunwale {t} {:?}",
+                        sole(j)
+                    );
+                    if j == 3 {
+                        assert!(
+                            sole(7).x > 1.27 && sole(7).y.abs() < 0.001,
+                            "off finger {t} {:?}",
+                            sole(7)
+                        );
+                    }
+                }
             }
             if kind == Motorcycle {
                 let (root, pose) = at(0.489);

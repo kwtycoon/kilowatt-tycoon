@@ -308,7 +308,7 @@ pub(super) fn tent(b: &mut Block, x: f32, z: f32) {
         .block([x, 4.013, z], [6.872, 0.101, 0.163], under);
     streets::market_sign(
         b,
-        vec3(x + 3.227, 3.142, z),
+        vec3(x + 3.227, crate::live::mm(3142), z),
         if blue { "TRÁI CÂY" } else { "RAU CỦ" },
         under,
     );
@@ -348,8 +348,14 @@ pub(super) fn tent(b: &mut Block, x: f32, z: f32) {
     );
     b.fixtures
         .post(p.x, p.z, p.y + 0.488, p.y + 0.703, 0.078, STEEL);
-    b.fixtures
-        .post(p.x, p.z, p.y + 0.677, p.y + 0.756, 0.318, 0xb4b1a1);
+    b.fixtures.post(
+        p.x,
+        p.z,
+        p.y + 0.677,
+        p.y + 0.756,
+        crate::live::mm(318),
+        0xb4b1a1,
+    );
     b.fixtures
         .post(p.x, p.z, p.y + 0.748, p.y + 0.825, 0.382, 0x8d999d);
     produce(b, x, z + 1.994, if blue { 158 } else { 154 });

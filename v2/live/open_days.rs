@@ -1,5 +1,5 @@
 //! cargo v2 --verify-3d --verify-open-days
-//! Four consecutive midnight-to-midnight openings on one ordinary account.
+//! Five consecutive midnight-to-midnight openings on one ordinary account.
 //! Only input timing is fixed. The game supplies all customers, drive-bys,
 //! diversion rolls, weather, prices, pathfinding and power allocation.
 
@@ -30,7 +30,7 @@ struct Station {
 
 // A modest subset of the campaign fixture's connected pads. One 500 kVA
 // transformer covers up to three DC cabinets. The bike shop needs only AC.
-const STATIONS: [Station; 4] = [
+const STATIONS: [Station; 5] = [
     Station {
         kind: SiteArchetype::ParkingLot,
         transformer: Some((13, 1)),
@@ -50,6 +50,11 @@ const STATIONS: [Station; 4] = [
         kind: SiteArchetype::ScooterHub,
         transformer: None,
         pads: &[(3, 7), (5, 7), (9, 7), (11, 7), (16, 7), (20, 7)],
+    },
+    Station {
+        kind: SiteArchetype::Marina,
+        transformer: Some((2, 9)),
+        pads: &[(10, 13), (11, 8)],
     },
 ];
 
@@ -85,6 +90,12 @@ pub(super) fn install(app: &mut App) {
             1. / 30.,
         )))
         .add_systems(
+            PreUpdate,
+            continue_trial
+                .after(bevy::ui::UiSystems::Focus)
+                .run_if(in_state(AppState::DayEnd)),
+        )
+        .add_systems(
             Update,
             drive
                 .before(GameSystemSet::TimeUpdate)
@@ -103,7 +114,20 @@ enum Press {
     Rent,
     Tab(Tab),
     Tool(BuildTool),
-    Continue,
+}
+
+fn continue_trial(
+    test: Res<Trial>,
+    mut buttons: Query<(&ComputedNode, &mut Interaction), With<DayEndContinueButton>>,
+) {
+    if test.reports != test.day {
+        return;
+    }
+    for (layout, mut button) in &mut buttons {
+        if layout.size().min_element() > 0. {
+            *button = Interaction::Pressed;
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
@@ -124,11 +148,10 @@ fn drive(
         Option<&Destination>,
         Option<&ui::SecondaryTabButton>,
         Option<&ui::BuildToolButton>,
-        Has<DayEndContinueButton>,
         Has<FleetOfferDeclineButton>,
     )>,
 ) {
-    if !matches!(state.get(), AppState::Playing | AppState::DayEnd) {
+    if !matches!(state.get(), AppState::Playing) {
         return;
     }
     *pointer = GamePointer::default();
@@ -159,7 +182,10 @@ fn drive(
     let Some(plan) = STATIONS.get(test.day - 1) else {
         return;
     };
-    let tool = if plan.transformer.is_some() {
+    let tool = if plan.kind == SiteArchetype::Marina {
+        // Leave working capital for the fifth opening on a standard account.
+        BuildTool::ChargerDCFC50
+    } else if plan.transformer.is_some() {
         BuildTool::ChargerDCFC150
     } else {
         BuildTool::ChargerL2
@@ -178,85 +204,77 @@ fn drive(
         pointer.just_pressed = true;
         pointer.just_released = true;
     };
-    let press = if *state.get() == AppState::DayEnd {
-        if test.reports != test.day {
+    let press = match test.frame {
+        8 if test.day > 1 => Press::Deck(Action::Sites),
+        11 | 15 if test.day > 1 => Press::Rent,
+        24 => Press::Deck(Action::Open(Tab::BuildChargers)),
+        27 if plan.transformer.is_some() => Press::Tab(Tab::BuildInfra),
+        30 if plan.transformer.is_some() => Press::Tool(BuildTool::Transformer500kVA),
+        33 => {
+            if let Some(pos) = plan.transformer {
+                place(&mut pointer, BuildTool::Transformer500kVA, pos);
+            }
             return;
         }
-        Press::Continue
-    } else {
-        match test.frame {
-            8 if test.day > 1 => Press::Deck(Action::Sites),
-            11 | 15 if test.day > 1 => Press::Rent,
-            24 => Press::Deck(Action::Open(Tab::BuildChargers)),
-            27 if plan.transformer.is_some() => Press::Tab(Tab::BuildInfra),
-            30 if plan.transformer.is_some() => Press::Tool(BuildTool::Transformer500kVA),
-            33 => {
-                if let Some(pos) = plan.transformer {
-                    place(&mut pointer, BuildTool::Transformer500kVA, pos);
-                }
-                return;
-            }
-            36 if plan.transformer.is_some() => Press::Tab(Tab::BuildChargers),
-            39 => Press::Tool(tool),
-            n if (42..42 + plan.pads.len()).contains(&n) => {
-                return place(&mut pointer, tool, plan.pads[n - 42]);
-            }
-            50 => Press::Deck(Action::Speed(GameSpeed::Fast)),
-            53 => {
-                let site = sites.active_site().unwrap();
-                assert_eq!(sites.owned_sites.len(), test.day);
-                assert_eq!(site.archetype, plan.kind);
-                assert!(site.grid.validate_for_open().can_open);
-                assert_eq!(site.grid.get_charger_bays().len(), plan.pads.len());
-                assert!(site.driver_schedule.drivers.is_empty() && site.demand_state.enabled);
-                assert_eq!(site.demand_state.procedural_counter, 0);
-                assert_eq!(
-                    site.demand_state.base_customers_per_hour,
-                    base_demand_for_archetype(plan.kind)
-                );
-                assert_eq!(
-                    site.demand_state.time_until_next_spawn,
-                    initial_spawn_delay_for_archetype(plan.kind)
-                );
-                assert_eq!(clock.game_time, 0.);
-                assert_eq!(clock.speed, GameSpeed::Fast);
-                let rental = sites
-                    .available_sites_list()
-                    .iter()
-                    .find(|s| s.archetype == plan.kind)
-                    .unwrap()
-                    .rent_cost;
-                let cost = plan.pads.len() as i32 * tool.cost()
-                    + plan
-                        .transformer
-                        .map_or(0, |_| BuildTool::Transformer500kVA.cost());
-                assert!(game.cash > 0.);
-                super::verify_purchase(test.balance, &game, rental, cost);
-                for (mut c, owner) in &mut chargers {
-                    if owner.site_id == site.id {
-                        c.connector_jam_chance = 0.;
-                    }
-                }
-                println!(
-                    "Opening day {} at {} with {} chargers and ${:.2} remaining",
-                    test.day,
-                    site.name,
-                    plan.pads.len(),
-                    game.cash
-                );
-                Press::Deck(Action::Start)
-            }
-            _ => return,
+        36 if plan.transformer.is_some() => Press::Tab(Tab::BuildChargers),
+        39 => Press::Tool(tool),
+        n if (42..42 + plan.pads.len()).contains(&n) => {
+            return place(&mut pointer, tool, plan.pads[n - 42]);
         }
+        50 => Press::Deck(Action::Speed(GameSpeed::Fast)),
+        53 => {
+            let site = sites.active_site().unwrap();
+            assert_eq!(sites.owned_sites.len(), test.day);
+            assert_eq!(site.archetype, plan.kind);
+            assert!(site.grid.validate_for_open().can_open);
+            assert_eq!(site.grid.get_charger_bays().len(), plan.pads.len());
+            assert!(site.driver_schedule.drivers.is_empty() && site.demand_state.enabled);
+            assert_eq!(site.demand_state.procedural_counter, 0);
+            assert_eq!(
+                site.demand_state.base_customers_per_hour,
+                base_demand_for_archetype(plan.kind)
+            );
+            assert_eq!(
+                site.demand_state.time_until_next_spawn,
+                initial_spawn_delay_for_archetype(plan.kind)
+            );
+            assert_eq!(clock.game_time, 0.);
+            assert_eq!(clock.speed, GameSpeed::Fast);
+            let rental = sites
+                .available_sites_list()
+                .iter()
+                .find(|s| s.archetype == plan.kind)
+                .unwrap()
+                .rent_cost;
+            let cost = plan.pads.len() as i32 * tool.cost()
+                + plan
+                    .transformer
+                    .map_or(0, |_| BuildTool::Transformer500kVA.cost());
+            assert!(game.cash > 0.);
+            super::verify_purchase(test.balance, &game, rental, cost);
+            for (mut c, owner) in &mut chargers {
+                if owner.site_id == site.id {
+                    c.connector_jam_chance = 0.;
+                }
+            }
+            println!(
+                "Opening day {} at {} with {} chargers and ${:.2} remaining",
+                test.day,
+                site.name,
+                plan.pads.len(),
+                game.cash
+            );
+            Press::Deck(Action::Start)
+        }
+        _ => return,
     };
     let mut hits = 0;
-    for (mut input, layout, action, destination, tab, button, end, _) in &mut buttons {
+    for (mut input, layout, action, destination, tab, button, _) in &mut buttons {
         let target = match press {
             Press::Deck(a) => action == Some(&a) && destination.is_none(),
             Press::Rent => destination.is_some_and(|d| d.0 == plan.kind),
             Press::Tab(t) => tab.is_some_and(|entry| entry.tab == t),
             Press::Tool(t) => button.is_some_and(|entry| entry.tool == t),
-            Press::Continue => end,
         };
         if target && layout.size().min_element() > 0. {
             *input = Interaction::Pressed;
@@ -291,7 +309,7 @@ fn observe(
 ) {
     test.ticks += 1;
     assert!(
-        test.ticks < 6500 && test.frame < 1400,
+        test.ticks < 7800 && test.frame < 1400,
         "Open-days test stalled on day {} at {} in {:?}, {} paid visits",
         test.day,
         clock.time_of_day(),
@@ -306,8 +324,8 @@ fn observe(
             return;
         }
         test.exiting = true;
-        assert_eq!(test.reports, 4);
-        assert_eq!(sites.owned_sites.len(), 4);
+        assert_eq!(test.reports, STATIONS.len());
+        assert_eq!(sites.owned_sites.len(), STATIONS.len());
         assert_eq!(game.sessions_completed, sites.total_sessions_all_sites());
         assert!(drivers.is_empty() && ambient.is_empty());
         assert!(
@@ -317,7 +335,7 @@ fn observe(
                 .all(|s| s.sessions_today == 0 && s.total_sessions > 0)
         );
         println!(
-            "Verified four full open days with default demand, {} settled sessions and ${:.2} in charging revenue",
+            "Verified five full open days with default demand, {} settled sessions and ${:.2} in charging revenue",
             game.sessions_completed,
             sites.total_revenue_all_sites()
         );

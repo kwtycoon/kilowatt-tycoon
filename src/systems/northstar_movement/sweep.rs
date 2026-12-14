@@ -16,6 +16,7 @@ pub(super) fn tail(
 ) -> [Option<UVec3>; 2] {
     let reach = match driver.map(|d| d.vehicle_type) {
         Some(VehicleType::Semi) => 2.32,
+        Some(VehicleType::Speedboat | VehicleType::CamperVan) => 1.52,
         Some(VehicleType::Bus | VehicleType::Firetruck) => 1.90,
         _ => return [None; 2],
     };
@@ -44,6 +45,27 @@ impl Sweep {
         driver: &Driver,
         cells: &[Option<UVec3>],
     ) -> Option<Self> {
+        // A boat may reverse out of the holding pocket toward an entirely
+        // different slip. Find that bend from the path, not the destination.
+        if driver.vehicle_type == VehicleType::Speedboat {
+            let at = (0..cells.len().saturating_sub(1)).find(|&i| {
+                let (Some(p), Some(q)) = (cells[i], cells[i + 1]) else {
+                    return false;
+                };
+                p.x < q.x
+                    && p.y == q.y
+                    && if i == 0 {
+                        motion.backing_out
+                    } else {
+                        cells[i - 1].is_some_and(|r| r.x == p.x && r.y < p.y)
+                    }
+            })?;
+            return Some(Self {
+                at,
+                from_bay: 1.52,
+                upstream: 2.38,
+            });
+        }
         if !matches!(
             motion.phase,
             MovementPhase::DepartingHappy | MovementPhase::DepartingAngry
@@ -73,6 +95,7 @@ impl Sweep {
         // car nose on the upstream side while the tail swings round.
         let (from_bay, upstream) = match driver.vehicle_type {
             VehicleType::Semi => (2.32, 3.47),
+            VehicleType::CamperVan => (1.52, 2.38),
             VehicleType::Firetruck | VehicleType::Bus => (1.90, 3.08),
             VehicleType::Motorcycle | VehicleType::Scooter => (1., 1.38),
             _ => (1., 1.86),

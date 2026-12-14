@@ -3,6 +3,7 @@
 use super::*;
 use crate::live::bay;
 use std::f32::consts::{FRAC_PI_2, TAU};
+mod planting;
 mod protection;
 mod reserve;
 pub(super) use protection::wheel_stop;
@@ -287,11 +288,23 @@ fn drain(b: &mut Block, p: Vec3) {
 
 pub(super) fn island(b: &mut Block, grid: &SiteGrid, i: i32, j: i32, p: Vec3) {
     let (x, z) = (p.x, p.z);
-    let sign = if grid.get_content(i, j + 1) == ParkingBayNorth {
+    if grid.get_content(i + 1, j) == CamperBay {
+        let mut slab = Block::default();
+        foundation(&mut slab, grid, i, j, Vec3::ZERO, 1., false);
+        super::streets::turn_row(b, slab, p, -1.);
+        return;
+    }
+    let afloat = grid.get_content(i, j + 1) == BoatSlip;
+    let sign = if afloat || grid.get_content(i, j + 1) == ParkingBayNorth {
         -1.
     } else {
         1.
     };
+    foundation(b, grid, i, j, vec3(x, 0., z), sign, afloat);
+}
+
+fn foundation(b: &mut Block, grid: &SiteGrid, i: i32, j: i32, p: Vec3, sign: f32, afloat: bool) {
+    let (x, z) = (p.x, p.z);
     // Exposed slab lip, a dark expansion joint and a level seat matching
     // equipment.rs. All detailing stays within the single existing pad.
     b.walls.block([x, 0.007, z], [3.36, 0.014, 1.87], 0x464341);
@@ -299,7 +312,9 @@ pub(super) fn island(b: &mut Block, grid: &SiteGrid, i: i32, j: i32, p: Vec3) {
     b.stone
         .block([x, 0.041, z], [3.245, 0.028, 1.758], 0xbeb9b1);
     for s in [-1., 1.] {
-        protection::guard(b, x + bay::POST.x * s, z + sign * bay::POST.y);
+        if !afloat {
+            protection::guard(b, x + bay::POST.x * s, z + sign * bay::POST.y);
+        }
         b.walls
             .block([x + 0.854 * s, 0.055, z], [0.012, 0.003, 1.748], 0x746e66);
         b.paint
@@ -331,7 +346,7 @@ pub(super) fn island(b: &mut Block, grid: &SiteGrid, i: i32, j: i32, p: Vec3) {
             );
         }
     }
-    if (i / 2 + j) % 2 == 0 {
+    if !afloat && (i / 2 + j) % 2 == 0 {
         drain(b, p + vec3(-0.82, 0., -1.465 * sign));
     }
 }
@@ -354,104 +369,6 @@ fn setback(grid: &SiteGrid, i: i32, j: i32, dy: i32) -> f32 {
         RECESS
     } else {
         0.
-    }
-}
-
-fn planting(b: &mut Block, rng: &mut StdRng, p: Vec3, out: Vec3, along: Vec3) {
-    let center = p - out * 0.82 + Vec3::Y * 0.067;
-    let span = if along.x == 0. {
-        [1.04, 0.034, 3.987]
-    } else {
-        [3.987, 0.034, 1.04]
-    };
-    b.walls
-        .block((center - Vec3::Y * 0.012).to_array(), span, 0x392d28);
-    for _ in 0..102 {
-        let at =
-            center + along * rng.random_range(-1.97..1.97) + out * rng.random_range(-0.48..0.48);
-        let chips = [0x38251b, 0x4b3028, 0x674736, 0x332317, 0x805031, 0x8e6629];
-        b.foliage.maple(
-            at + Vec3::Y * 0.007,
-            rng.random_range(0.0..TAU),
-            rng.random_range(0.075..0.248),
-            chips[rng.random_range(0..chips.len())],
-        );
-    }
-    let phase = rng.random_range(-0.25..0.25);
-    let h = rng.random_range(0.42..0.74);
-    shrubs(b, rng, center + along * (phase + 0.68), 0.42, h);
-    // Fountain grass, ochre seed heads, drifts of red groundcover.
-    let palette = if rng.random_bool(0.38) {
-        FALL[0]
-    } else {
-        FALL[2]
-    };
-    for n in 0..25 {
-        let offset = (n % 13) as f32 * 0.295 - 1.77 + rng.random_range(-0.085..0.085);
-        let origin = center
-            + along * offset
-            + out * (if n < 13 { -0.22_f32 } else { 0.22 } + rng.random_range(-0.17..0.17));
-        for k in 0..24 {
-            let angle = k as f32 * 2.4 + origin.z;
-            let pitch = rng.random_range(0.18..1.53);
-            let length = rng.random_range(0.146..0.432);
-            let width = if n % 3 == 0 { 0.019 } else { 0.071 };
-            b.foliage.blade(
-                origin,
-                angle,
-                pitch,
-                length,
-                width,
-                palette[rng.random_range(0..6)],
-            );
-        }
-    }
-    // Mounds of small late-season flowers between the taller stems.
-    let petals = if rng.random_bool(0.5) {
-        0xf5b128
-    } else {
-        0xdd5220
-    };
-    for k in 0..29 {
-        let a = k as f32 * 2.4;
-        let radius = (k as f32 / 29.).sqrt();
-        let base =
-            center + along * (-1.43 + 0.4 * a.cos() * radius) + out * (0.32 * a.sin() * radius);
-        let height = 0.46 - 0.19 * radius.powi(2) + rng.random_range(-0.041..0.041);
-        b.foliage.blade(base, a, 1.49, height, 0.035, 0x425428);
-        for (h, &tone) in FALL[2][..5].iter().enumerate() {
-            let y = height * h as f32 / 6.3;
-            b.foliage.blade(
-                base + Vec3::Y * y,
-                a + 2.3 * h as f32,
-                0.32,
-                0.142,
-                0.057,
-                tone,
-            );
-        }
-        let tip = base + Vec3::Y * height;
-        for petal in 0..8 {
-            b.foliage
-                .blade(tip, a + petal as f32 * 2.4, 0.36, 0.076, 0.031, petals);
-        }
-        b.foliage.maple(tip + Vec3::Y * 0.012, a, 0.053, 0xffdd88);
-    }
-    for k in 0..19 {
-        let angle = k as f32 * 2.4;
-        let origin = center - along * 0.74 + vec3(0.15 * angle.sin(), 0., 0.15 * angle.cos());
-        let length = rng.random_range(0.39..0.72);
-        let pitch = rng.random_range(0.90..1.47_f32);
-        let tip = origin
-            + vec3(
-                pitch.cos() * angle.cos(),
-                pitch.sin(),
-                pitch.cos() * angle.sin(),
-            ) * length;
-        b.foliage
-            .blade(origin, angle, pitch, length, 0.012, 0xaba054);
-        b.foliage
-            .blade(tip, angle, pitch - 0.3, 0.132, 0.021, 0xe5ba6c);
     }
 }
 
@@ -485,39 +402,8 @@ pub(super) fn verge(
     if depth > 3.95 {
         reserve::edges(b, grid, (i, j), p, kind);
     }
-    let tufts = if desert {
-        if i == 0 || j == 0 || i == grid.width - 1 {
-            rng.random_range(2..6)
-        } else {
-            usize::from(rng.random_bool(0.17))
-        }
-    } else {
-        16
-    };
-    let colors = if desert {
-        [0x7c6137, 0x91783d, 0xa8824b, 0xac9150, 0xcda773, 0xe1c692]
-    } else {
-        FALL[2]
-    };
-    for _ in 0..tufts {
-        let extent = depth * 0.5 - 0.18;
-        let at = center
-            + vec3(
-                rng.random_range(-1.78..1.78),
-                0.051,
-                rng.random_range(-extent..extent),
-            );
-        for k in 0..6 {
-            b.foliage.blade(
-                at,
-                k as f32 * 2.4 + at.z,
-                rng.random_range(0.29..1.32),
-                rng.random_range(0.061..0.136),
-                0.018,
-                colors[rng.random_range(0..5)],
-            );
-        }
-    }
+    let fringe = i == 0 || j == 0 || i == grid.width - 1;
+    planting::turf(b, &mut rng, center, depth, kind, fringe);
     for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
         let next = grid.get_content(i + dx, j + dy);
         if !grid.is_valid(i + dx, j + dy) || matches!(next, Empty | Grass) {
@@ -536,7 +422,7 @@ pub(super) fn verge(
             [0.211, 0.152, span * 0.25 - 0.014]
         };
         for n in 0..4 {
-            let mid = face + along * (n as f32 - 1.5) * span * 0.25 - out * 0.106;
+            let mid = face + along * (n as f32 - 1.5) * span * 0.25 - out * 0.104;
             b.stone.block(
                 (mid + Vec3::Y * 0.063).to_array(),
                 size,
@@ -566,26 +452,12 @@ pub(super) fn verge(
         }
         let garden = (next.is_parking() || matches!(next, Lot | ChargerPad)) && span >= 3.9;
         if garden {
-            planting(b, &mut rng, face, out, along);
+            planting::bed(b, &mut rng, face, out, along, kind);
         }
         if kind == SiteArchetype::ScooterHub {
             continue;
         }
-        for _ in 0..if garden { 32 } else { 12 } {
-            let t = rng.random_range(-0.475..0.475);
-            let pos = if garden && rng.random_bool(0.5) {
-                face + out * rng.random_range(0.13..0.42) + Vec3::Y * 0.012
-            } else {
-                face - out * rng.random_range(0.34..0.89)
-                    + Vec3::Y * if garden { 0.074 } else { 0.052 }
-            };
-            b.foliage.maple(
-                pos + along * (span * t),
-                rng.random_range(0.0..TAU),
-                rng.random_range(0.084..0.165),
-                FALL[rng.random_range(0..2)][rng.random_range(1..6)],
-            );
-        }
+        planting::litter(b, &mut rng, face, along, span, garden);
     }
 }
 

@@ -10,6 +10,11 @@ use bevy::{
 };
 use rand::{Rng, rngs::StdRng};
 
+#[path = "scenery/growth.rs"]
+mod growth;
+pub(super) use growth::Spray;
+pub(super) use growth::leaves;
+
 #[derive(Default)]
 pub(super) struct Batch(pub Option<Mesh>);
 
@@ -87,6 +92,8 @@ impl Batch {
 #[derive(Default)]
 pub(super) struct Block {
     pub walls: Batch,
+    pub gravel: Batch,
+    pub mulch: Batch,
     pub brick: Batch,
     pub stone: Batch,
     pub fixtures: Batch,
@@ -126,11 +133,37 @@ pub(super) fn masonry(server: &AssetServer, name: &str) -> StandardMaterial {
     }
 }
 
+pub(super) fn plant_surface(server: &AssetServer, name: &str) -> StandardMaterial {
+    let map = |suffix: &str, is_srgb: bool| {
+        server.load_with_settings::<Image, ImageLoaderSettings>(
+            format!("kw://v2/art/botany/{name}{suffix}.jpg"),
+            move |settings| {
+                settings.is_srgb = is_srgb;
+                settings.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+                    address_mode_u: ImageAddressMode::Repeat,
+                    address_mode_v: ImageAddressMode::Repeat,
+                    anisotropy_clamp: 4,
+                    ..ImageSamplerDescriptor::linear()
+                });
+            },
+        )
+    };
+    StandardMaterial {
+        base_color_texture: Some(map("", true)),
+        normal_map_texture: Some(map("-normal", false)),
+        perceptual_roughness: 0.92,
+        reflectance: 0.27,
+        ..default()
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Foliage {
     positions: Vec<[f32; 3]>,
+    uv: Vec<[f32; 2]>,
     colors: Vec<[f32; 4]>,
     normals: Vec<[f32; 3]>,
+    tangents: Vec<[f32; 4]>,
     indices: Vec<u32>,
 }
 
@@ -157,10 +190,9 @@ impl Foliage {
             (-0.19, -0.20, 0.02),
         ] {
             let shade = 0.7 + 3. * lift;
+            self.solid((rotation * vec3(-0.3 * u, 1., -0.45 * v).normalize()).to_array());
             self.positions
                 .push((p + rotation * vec3(u, lift, v) * length).to_array());
-            self.normals
-                .push((rotation * vec3(-0.3 * u, 1., -0.45 * v).normalize()).to_array());
             self.colors
                 .push([c.red * shade, c.green * shade, c.blue * shade, 1.]);
         }
@@ -196,8 +228,7 @@ impl Foliage {
             (d * 0.49 + normal * width * 0.29, 0., 1.0),
         ] {
             self.positions.push((p + offset).to_array());
-            self.normals
-                .push((normal + side * tilt).normalize().to_array());
+            self.solid((normal + side * tilt).normalize().to_array());
             self.colors.push([
                 color.red * shade,
                 color.green * shade,
@@ -216,7 +247,9 @@ impl Foliage {
             RenderAssetUsages::default(),
         )
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, self.positions)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, self.uv)
         .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, self.normals)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_TANGENT, self.tangents)
         .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, self.colors)
         .with_inserted_indices(Indices::U32(self.indices))
     }
@@ -228,101 +261,9 @@ pub(super) const FALL: [[u32; 6]; 3] = [
     [0x232f1a, 0x334120, 0x495c25, 0x66712a, 0x899332, 0xbbaa39],
 ];
 
-pub(super) fn tree(city: &mut Block, rng: &mut StdRng, base: Vec3, height: f32, palette: [u32; 6]) {
-    let mut trunk = base;
-    // Bent leaders and broad lower boughs. Keep related sprays similar in
-    // colour, with a darker underskirt and a few sunlit golden tips.
-    let phase = rng.random_range(0.0..std::f32::consts::TAU);
-    let spread = rng.random_range(0.92..1.18);
-    let lean = vec3(phase.sin(), 0., phase.cos()) * height * 0.003;
-    for i in 0..14 {
-        let k = i as f32 / 14.;
-        let a = phase + i as f32 * 2.4 + rng.random_range(-0.28..0.28);
-        let (s, c) = a.sin_cos();
-        let joint = trunk
-            + lean
-            + height
-                * vec3(
-                    rng.random_range(-0.011..0.011),
-                    if i == 0 { 0.27 } else { 0.041 },
-                    rng.random_range(-0.011..0.011),
-                );
-        city.walls
-            .rod(trunk, joint, height * (0.022 - 0.017 * k), 0x483024);
-        trunk = joint;
-        let mut fork = joint;
-        let reach =
-            height * spread * (0.303 - (k - 0.28).powi(2) * 0.42) * rng.random_range(0.81..1.15);
-        let flush = rng.random_range(0.0..1.25);
-        for j in 0..3 {
-            let bend = vec3(
-                c * reach / 3.,
-                height * (rng.random_range(0.047..0.087) - (1. - k) * j as f32 * 0.013),
-                s * reach / 3.,
-            );
-            let end = fork + bend;
-            city.walls
-                .rod(fork, end, height * (0.010 - 0.003 * j as f32), 0x624233);
-            fork = end;
-            for sign in [-1., 1.] {
-                let (sz, sx) = (a + sign * rng.random_range(0.3..1.49)).sin_cos();
-                let tip = fork + vec3(sx, rng.random_range(0.25..1.24), sz) * height * 0.072;
-                city.walls.rod(fork, tip, height * 0.0023, 0x785238);
-                let tint = (k * 2.3 + j as f32 * 0.67 + flush) as usize;
-                for _ in 0..7 {
-                    let offset = vec3(
-                        rng.random_range(-1.0..1.),
-                        rng.random_range(-0.82..0.92),
-                        rng.random_range(-1.0..1.),
-                    );
-                    let p = tip + offset * height * 0.058;
-                    for leaf in 0..7 {
-                        let yaw = leaf as f32 * 2.4 + offset.z;
-                        let pitch = rng.random_range(-0.95..1.06) + offset.y * 0.31;
-                        let length = height * rng.random_range(0.026..0.064);
-                        let color = palette[(tint + rng.random_range(0..3)).min(5)];
-                        city.foliage
-                            .blade(p, yaw, pitch, length, length * 0.435, color);
-                    }
-                }
-            }
-        }
-    }
-}
-
-pub(super) fn shrubs(city: &mut Block, rng: &mut StdRng, center: Vec3, radius: f32, h: f32) {
-    let flowers = [0xffd35c, 0xef7715, 0xf1ddad, 0xba4318][rng.random_range(0..4)];
-    for i in 0..14 {
-        let a = i as f32 * 2.4;
-        let (s, c) = a.sin_cos();
-        let reach = radius * rng.random_range(0.42..1.);
-        let stem = vec3(c * reach, h * rng.random_range(0.42..1.04), s * reach);
-        let tint = rng.random_range(0..2);
-        for j in 0..5 {
-            let t = 0.23 + 0.185 * j as f32;
-            let base = center + stem * t;
-            for k in 0..7 {
-                let yaw = k as f32 * 2.4 + a;
-                let pitch = rng.random_range(-0.38..1.28);
-                let length = rng.random_range(0.135..0.255);
-                let color = FALL[2][tint + rng.random_range(0..=2)];
-                city.foliage
-                    .blade(base, yaw, pitch, length, length * 0.367, color);
-            }
-        }
-        let flower = if i % 4 == 0 { 0xffce62 } else { flowers };
-        for petal in 0..9 {
-            city.foliage.blade(
-                center + stem,
-                petal as f32 * 2.4,
-                0.68,
-                0.112,
-                0.054,
-                flower,
-            );
-        }
-    }
-}
+#[path = "scenery/deciduous.rs"]
+mod deciduous;
+pub(super) use deciduous::{shrubs, tree};
 
 pub(super) fn bake(
     city: Block,
@@ -334,13 +275,16 @@ pub(super) fn bake(
     if !city.foliage.positions.is_empty() {
         commands.spawn((
             Mesh3d(meshes.add(city.foliage.mesh())),
-            MeshMaterial3d(materials.add(StandardMaterial {
-                double_sided: true,
-                cull_mode: None,
-                perceptual_roughness: 0.87,
-                ..default()
-            })),
+            MeshMaterial3d(materials.add(leaves(server))),
         ));
+    }
+    for (batch, metres, name) in [(city.gravel, 2.1, "gravel"), (city.mulch, 2.0, "mulch")] {
+        if batch.0.is_some() {
+            commands.spawn((
+                Mesh3d(meshes.add(batch.tiled(metres))),
+                MeshMaterial3d(materials.add(plant_surface(server, name))),
+            ));
+        }
     }
     for (batch, scale, material) in [
         (city.paving, 22., super::lot::wet_asphalt(server)),

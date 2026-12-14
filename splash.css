@@ -1,0 +1,4 @@
+/* Compiled by Trunk so the launch screen works without the Tailwind CDN. */
+@tailwind base;
+@tailwind components;
+@tailwind utilities;

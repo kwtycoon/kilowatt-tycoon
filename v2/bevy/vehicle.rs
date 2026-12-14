@@ -248,14 +248,14 @@ fn registration(mesh: &mut Mesh, index: usize) {
 
 // Keep the wheel centres fixed. Raise the low edge of the sport sedan's
 // undertray by 13 mm at map scale, tapering to zero at the bumper skin.
-fn splitter(y: f32) -> f32 {
+pub(super) fn splitter(y: f32) -> f32 {
     y + ((0.183 - y) / 0.052).clamp(0., 1.) * 0.017
 }
 
 /// The original floor pan runs straight through the spokes on the SUV.
 /// Tuck both sides inside the wheel wells and leave space for steering.
 /// Input and output are in the source +Z forward frame.
-fn undertray(index: usize, point: &mut [f32; 3]) {
+pub(super) fn undertray(index: usize, point: &mut [f32; 3]) {
     let hub = BODIES[index].hubs[usize::from(point[2] < 0.)];
     let dz = (point[2] + hub.z).abs();
     let blend = ((hub.y + 0.139 - dz) / 0.139).clamp(0., 1.);
@@ -446,7 +446,7 @@ pub(super) fn finish_body(
 
 // The stock GLBs draw the same filler seam twice, once on each quarter.
 // Omit just these overlaid lines. Solid paint continues beneath them.
-fn filler_outline(car: usize, triangle: usize) -> bool {
+pub(super) fn filler_outline(car: usize, triangle: usize) -> bool {
     let (left, right, count) = [
         (5356, 10719, 168),
         (5580, 11002, 180),

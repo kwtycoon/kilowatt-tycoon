@@ -354,19 +354,14 @@ pub(super) fn district(b: &mut Block, w: f32, d: f32, road: f32) {
                     );
                 }
                 if rng.random_bool(0.67) {
+                    // On shallow sidewalks fit the entire crown between
+                    // the glazing and the clear low-orbit corridor.
+                    let gap = depth - d - 45.;
                     distant_tree(
                         b,
                         &mut rng,
-                        // The north and south streets have shallower
-                        // setbacks. Keep the trunk on the building side of
-                        // the 45 m clearance line used by a low orbit.
-                        face + normal
-                            * if end_on {
-                                (depth - d - 45.4).min(4.6)
-                            } else {
-                                5.8
-                            },
-                        6.2,
+                        face + normal * if end_on { gap * 0.51 } else { 3.54 },
+                        if end_on { gap * 0.96 } else { 6.2 },
                         SiteArchetype::ScooterHub,
                     );
                 }

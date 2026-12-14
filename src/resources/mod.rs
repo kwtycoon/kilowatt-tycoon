@@ -9,9 +9,11 @@ pub mod fleet;
 pub mod game_clock;
 pub mod game_data;
 pub mod game_state;
+pub mod hero;
 pub mod leaderboard;
 pub mod ledger;
 pub mod lot_templates;
+pub mod marina;
 pub mod multi_site;
 pub mod northstar_grid;
 pub mod player_profile;
@@ -38,6 +40,7 @@ pub use fleet::*;
 pub use game_clock::*;
 pub use game_data::*;
 pub use game_state::*;
+pub use hero::*;
 pub use leaderboard::*;
 pub use ledger::*;
 pub use lot_templates::*;
@@ -75,6 +78,7 @@ impl Plugin for ResourcesPlugin {
             .init_resource::<EnvironmentState>()
             // Technician (global - travels between sites)
             .init_resource::<TechnicianState>()
+            .init_resource::<HeroAssignment>()
             .init_resource::<RepairRequestRegistry>()
             // Note: SiteUpgrades is per-site, stored in SiteState.site_upgrades
             // Note: ServiceStrategy is per-site, stored in SiteState.service_strategy

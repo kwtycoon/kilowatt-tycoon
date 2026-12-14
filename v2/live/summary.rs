@@ -1,5 +1,5 @@
 //! Read-only presentation of the core's settled company report. The shared
-//! state machine still owns settlement, sharing, transitions and cleanup.
+//! state machine still owns settlement, transitions and cleanup.
 use bevy::{ecs::hierarchy::ChildSpawnerCommands, prelude::*, ui::FocusPolicy};
 use kilowatt_tycoon::{
     resources::{
@@ -9,7 +9,7 @@ use kilowatt_tycoon::{
     states::{
         AppState, DayEndContinueButton, DayEndScrollBody, DayEndUI, GameOverButton, GameOverUI,
         day_end::{
-            CustomSummaryUi, LinkedInShareButton, helpers,
+            CustomSummaryUi, helpers,
             report::{DayEndReport, prepare_day_end_report},
         },
     },
@@ -50,7 +50,6 @@ pub(super) enum Page {
 pub(super) enum Control {
     Tab(Page),
     Continue,
-    Share,
 }
 
 #[derive(Component)]
@@ -477,30 +476,8 @@ fn day(
             ));
         });
         footer(p, |p| {
-            p.spawn((
-                Button,
-                LinkedInShareButton,
-                Control::Share,
-                Node {
-                    height: px(42),
-                    align_items: AlignItems::Center,
-                    padding: UiRect::horizontal(px(16)),
-                    border: UiRect::all(px(1)),
-                    ..default()
-                },
-                BorderColor::all(LINE),
-                BorderRadius::all(px(9)),
-            ))
-            .with_children(|p| ui.text(p, "Share on LinkedIn", 15., BODY));
-            p.spawn(Node {
-                column_gap: px(17),
-                align_items: AlignItems::Center,
-                ..default()
-            })
-            .with_children(|p| {
-                ui.note(p, "Next up   ·   Build mode");
-                ui.action(p, DayEndContinueButton, "Continue", "Enter");
-            });
+            ui.note(p, format!("Day {}   ·   Build mode", r.day + 1));
+            ui.action(p, DayEndContinueButton, "Continue", "Enter");
         });
     });
 }
@@ -1236,13 +1213,6 @@ fn controls(
                     };
                 }
                 if hover { SLATE } else { Color::NONE }
-            }
-            Control::Share => {
-                if hover {
-                    SLATE
-                } else {
-                    INK
-                }
             }
             Control::Continue => match interaction {
                 Interaction::Pressed => Color::srgb_u8(79, 196, 152),

@@ -21,6 +21,9 @@ use crate::resources::{
 };
 use rand::Rng;
 
+mod hero;
+pub use hero::{CompletedRepairs, hero_repair_system};
+
 /// Get a random technician failure message for family-friendly frustration
 fn get_failure_message() -> String {
     let messages = [
@@ -378,11 +381,26 @@ struct JobResult {
     dispatch_cost: f32,
 }
 
+fn repair_duration(
+    fault_type: crate::components::FaultType,
+    site: Option<&crate::resources::SiteState>,
+    profile: &crate::resources::PlayerProfile,
+) -> f32 {
+    let base_repair = fault_type.repair_duration_secs();
+    let downtime_mult = match profile.active_perk() {
+        Some(crate::resources::CharacterPerk::EfficiencyFreak {
+            downtime_multiplier,
+        }) => downtime_multiplier,
+        _ => 1.0,
+    };
+    base_repair * downtime_mult * site.map_or(1.0, |s| s.site_upgrades.repair_time_multiplier())
+}
+
 /// Shared job-setup helper used by both `start_next_queued_job` and same-site chaining.
 ///
 /// Handles everything that is identical regardless of whether the technician
 /// is travelling to the site or is already standing on it:
-/// - Repair duration (with perk multiplier)
+/// - Repair duration (with the operator perk and the destination's O&M tier)
 /// - Dispatch / parts cost (cable theft vs. regular)
 /// - Cost deduction and dispatch recording on `game_state`
 /// - Core `TechnicianState` field updates
@@ -395,39 +413,28 @@ fn start_job(
     dispatch: &QueuedDispatch,
     fault_type: crate::components::charger::FaultType,
     cable_replacement_cost: f32,
-    warranty_tier: crate::resources::WarrantyTier,
+    sites: &MultiSiteManager,
     bill_dispatch_costs: bool,
 ) -> JobResult {
-    let base_repair = fault_type.repair_duration_secs();
-    let downtime_mult = match profile.active_perk() {
-        Some(crate::resources::CharacterPerk::EfficiencyFreak {
-            downtime_multiplier,
-        }) => downtime_multiplier,
-        _ => 1.0,
-    };
-    let repair_duration = base_repair * downtime_mult;
-
-    let is_cable_theft = fault_type == crate::components::charger::FaultType::CableTheft;
-    let original_cost = if is_cable_theft {
-        cable_replacement_cost
-    } else {
-        fault_type.repair_cost()
-    };
-    let dispatch_cost = original_cost * warranty_tier.parts_cost_multiplier(fault_type);
-    let covered = original_cost - dispatch_cost;
-
-    if bill_dispatch_costs {
-        if is_cable_theft {
-            game_state.add_cable_theft_cost(original_cost);
-        } else {
-            game_state.add_repair_parts(original_cost);
-        }
-        if covered > 0.0 {
-            game_state.add_warranty_recovery(covered);
-        }
+    // A new job can be on another site even when the player is still looking
+    // at the last one. O&M only reduces work at the cabinet, never the trip.
+    let site = sites.get_site(dispatch.site_id);
+    let warranty_tier = site
+        .map(|s| s.service_strategy.warranty_tier)
+        .unwrap_or_default();
+    let repair_duration = repair_duration(fault_type, site, profile);
+    let dispatch_cost = if bill_dispatch_costs {
+        let cost = hero::parts_bill(
+            game_state,
+            fault_type,
+            cable_replacement_cost,
+            warranty_tier,
+        );
         game_state.record_dispatch();
-    }
-
+        cost
+    } else {
+        0.
+    };
     JobResult {
         charger_id: dispatch.charger_id.clone(),
         repair_duration,
@@ -840,10 +847,6 @@ pub fn start_next_queued_job(
         BASE_TRAVEL_TIME
     };
 
-    let warranty_tier = multi_site
-        .get_site(destination_site_id)
-        .map(|s| s.service_strategy.warranty_tier)
-        .unwrap_or_default();
     let bill_dispatch_costs = !repair_requests.dispatch_costs_recorded(next_dispatch.request_id);
 
     if !repair_requests.set_status(next_dispatch.request_id, RepairRequestStatus::EnRoute) {
@@ -869,7 +872,7 @@ pub fn start_next_queued_job(
         &next_dispatch,
         fault_type,
         charger.cable_replacement_cost(),
-        warranty_tier,
+        multi_site,
         bill_dispatch_costs,
     );
     if bill_dispatch_costs {
@@ -1307,9 +1310,12 @@ pub fn technician_repair_system(
     multi_site: Res<MultiSiteManager>,
     mut game_state: ResMut<GameState>,
     profile: Res<crate::resources::PlayerProfile>,
-    mut repair_events: MessageWriter<RepairCompleteEvent>,
+    mut completion: CompletedRepairs,
     mut repair_failed_events: MessageWriter<RepairFailedEvent>,
-    mut resolved_events: MessageWriter<ChargerFaultResolvedEvent>,
+    (operator, approach): (
+        Option<Res<crate::resources::HeroAssignment>>,
+        Option<Res<crate::resources::TechnicianApproach>>,
+    ),
     mut dispatch_events: MessageWriter<TechnicianDispatchEvent>,
     mut repair_requests: ResMut<RepairRequestRegistry>,
     image_assets: Res<crate::resources::ImageAssets>,
@@ -1349,7 +1355,12 @@ pub fn technician_repair_system(
         }
     }
 
-    if !technician_is_visibly_ready_to_repair(&tech_state, &multi_site, &mut technicians) {
+    if approach
+        .as_ref()
+        .and_then(|a| a.0)
+        .is_some_and(|id| Some(id) == tech_state.active_charger())
+        || !technician_is_visibly_ready_to_repair(&tech_state, &multi_site, &mut technicians)
+    {
         return;
     }
 
@@ -1365,7 +1376,14 @@ pub fn technician_repair_system(
 
     let delta = time.delta_secs() * game_clock.speed.multiplier();
     tech_state.job_time_elapsed += delta;
-    let repair_remaining = tech_state.tick_repair(delta).unwrap_or(0.0);
+    // Two people shorten the work at this one cabinet. Travel is unchanged,
+    // and the service ledger still bills only the elapsed technician time.
+    let assisted = tech_state
+        .destination_site_id()
+        .zip(tech_state.active_charger())
+        .is_some_and(|(site, id)| operator.as_ref().is_some_and(|h| h.guards(site, id)));
+    let work = if assisted { delta * 2. } else { delta };
+    let repair_remaining = tech_state.tick_repair(work).unwrap_or(0.0);
 
     if repair_remaining <= 0.0 {
         // Repair attempt complete
@@ -1486,31 +1504,16 @@ pub fn technician_repair_system(
                 }
             }
         } else {
-            // Repair succeeded — clear fault
-            let repaired_hardware = charger.current_fault;
-
-            // Recover reliability based on how fast the fix was
-            let oem_recovery = multi_site
-                .get_site(belongs.site_id)
-                .map(|s| s.site_upgrades.oem_tier.reliability_recovery_multiplier())
-                .unwrap_or(1.0);
-            charger.recover_reliability_fast_fix(downtime, oem_recovery);
-
-            game_state.record_reputation(crate::resources::ReputationSource::Repair);
-
-            // Clear the fault and timestamps (state() will compute as Available)
-            charger.current_fault = None;
-            charger.fault_discovered = false;
-            charger.reboot_attempts = 0;
-            charger.fault_occurred_at = None;
-            charger.fault_detected_at = None;
-            charger.fault_is_detected = true; // Reset for next fault
-
-            if let Some(fault) = repaired_hardware {
-                charger.repair_connector(fault);
-            }
-            // Reset operating hours (wear) after technician repair
-            charger.operating_hours = 0.0;
+            completion.finish(
+                &mut commands,
+                charger_entity,
+                &mut charger,
+                multi_site.get_site(belongs.site_id),
+                game_clock.total_game_time,
+                &mut game_state,
+                &mut repair_requests,
+                labor_cost,
+            );
 
             // Spawn burst of floating wrenches at charger's world position
             crate::systems::sprite::spawn_wrench_burst(
@@ -1529,25 +1532,6 @@ pub fn technician_repair_system(
                 downtime,
                 charger.reliability
             );
-
-            // Send success events
-            repair_events.write(RepairCompleteEvent {
-                charger_entity,
-                charger_id: charger_id.clone(),
-                repair_cost: labor_cost,
-            });
-
-            resolved_events.write(ChargerFaultResolvedEvent {
-                charger_entity,
-                charger_id,
-            });
-            if let Some(request_id) = active_request_id {
-                let _ = repair_requests.resolve(
-                    request_id,
-                    game_clock.total_game_time,
-                    RepairResolution::Resolved,
-                );
-            }
         }
 
         // Record current site location — job just completed here regardless of outcome.
@@ -1602,11 +1586,6 @@ pub fn technician_repair_system(
                     return;
                 };
 
-                let chain_warranty_tier = tech_state
-                    .current_site_id
-                    .and_then(|sid| multi_site.get_site(sid))
-                    .map(|s| s.service_strategy.warranty_tier)
-                    .unwrap_or_default();
                 let viewed_same_site = multi_site.viewed_site_id == Some(completed_site_id);
                 let next_status = if viewed_same_site {
                     RepairRequestStatus::WalkingOnSite
@@ -1626,7 +1605,7 @@ pub fn technician_repair_system(
                         &next_dispatch,
                         next_fault_type,
                         cable_cost,
-                        chain_warranty_tier,
+                        &multi_site,
                         !repair_requests.dispatch_costs_recorded(next_dispatch.request_id),
                     );
                     if !repair_requests.dispatch_costs_recorded(next_dispatch.request_id) {

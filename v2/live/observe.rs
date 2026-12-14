@@ -14,13 +14,13 @@ use bevy::{
 };
 use kilowatt_tycoon::{
     components::{
-        BelongsToSite, Charger, Driver, DriverState, Hacker, HackerPhase, LeadWear, Robber,
-        RobberPhase, Technician, TechnicianPhase, VehicleType,
+        BelongsToSite, Charger, Driver, DriverState, Hacker, HackerAttackType, HackerPhase,
+        HackerTarget, LeadWear, Robber, RobberPhase, Technician, TechnicianPhase, VehicleType,
     },
     helpers::{GamePointer, WorldProjection},
     resources::{
-        BuildState, BuildTool, FleetContractManager, FleetVehicle, GameClock, MultiSiteManager,
-        SelectedChargerEntity,
+        BuildState, BuildTool, FleetContractManager, FleetVehicle, GameClock, HeroAssignment,
+        MultiSiteManager, PlayerProfile, SelectedChargerEntity,
     },
     states::{AppState, SetupStep},
     systems::{
@@ -31,6 +31,8 @@ use kilowatt_tycoon::{
     },
     ui,
 };
+
+mod incident;
 
 #[derive(Component)]
 pub(super) struct Caption;
@@ -45,6 +47,7 @@ pub(super) struct Follow {
     pub person: bool,
     pub manual: bool,
     meter: Option<Meter>,
+    incident: incident::Shot,
 }
 
 /// A single cut to the live display on a paid visit. Slow the same virtual
@@ -53,11 +56,16 @@ struct Meter {
     id: Entity,
     elapsed: f32,
     rate: f32,
+    afloat: bool,
 }
 
 impl Meter {
     fn active(&self) -> bool {
-        (0.32..2.96).contains(&self.elapsed)
+        if self.afloat {
+            (1.25..5.36).contains(&self.elapsed)
+        } else {
+            (0.32..2.96).contains(&self.elapsed)
+        }
     }
 }
 
@@ -70,7 +78,8 @@ impl Follow {
             .as_ref()
             .filter(|m| m.id == id)
             .map_or(1. / super::handling::ACTION_RATE, |m| {
-                let u = ((m.elapsed - 3.15) / 0.30).clamp(0., 1.);
+                let end = if m.afloat { 6.52 } else { 3.15 };
+                let u = ((m.elapsed - end) / 0.30).clamp(0., 1.);
                 m.rate.lerp(1., u * u * (3. - 2. * u))
             })
     }
@@ -95,15 +104,17 @@ impl Follow {
             (charger.is_charging && kw > 0. && kwh > 0.).then_some((kw, kwh))
         };
         if self.meter.as_ref().is_none_or(|m| m.id != id) {
+            let afloat = subjects.kind(id) == Some(VehicleType::Speedboat);
             let rate = powered().map_or(1., |(kw, kwh)| {
                 let seconds =
                     kwh * 3600. / (kw * kilowatt_tycoon::resources::GameSpeed::Normal.multiplier());
-                (seconds / 3.6).clamp(0.012, 1.)
+                (seconds / if afloat { 7. } else { 3.6 }).clamp(0.012, 1.)
             });
             self.meter = Some(Meter {
                 id,
                 elapsed: 0.,
                 rate,
+                afloat,
             });
         }
         if let Some(meter) = &mut self.meter {
@@ -133,6 +144,8 @@ pub(super) fn caption(commands: &mut Commands, server: &AssetServer) {
                 display: Display::None,
                 padding: UiRect::axes(px(16), px(10)),
                 max_width: percent(62),
+                align_items: AlignItems::Center,
+                column_gap: px(14),
                 ..default()
             },
             FocusPolicy::Pass,
@@ -166,7 +179,10 @@ pub(super) struct Subjects<'w, 's> {
     drivers: Query<'w, 's, (&'static Driver, &'static BelongsToSite)>,
     technicians: Query<'w, 's, &'static Technician>,
     thieves: Query<'w, 's, &'static Robber>,
-    hackers: Query<'w, 's, &'static Hacker>,
+    hackers: Query<'w, 's, (&'static Hacker, Option<&'static HackerTarget>)>,
+    patrol: Res<'w, super::host::Patrol>,
+    hero: Res<'w, HeroAssignment>,
+    leads: Res<'w, super::equipment::lead::Leads>,
     traffic: Query<'w, 's, &'static AmbientVehicle>,
     response: Query<'w, 's, &'static EmergencyFiretruck>,
     chargers: Query<'w, 's, &'static Charger>,
@@ -188,6 +204,8 @@ fn body(kind: VehicleType) -> (Vec3, Vec3) {
         Bus => (2.25, 3.02),
         Firetruck => (2.25, 2.76),
         Tractor => (width, 2.50),
+        Speedboat => (width, 1.46),
+        CamperVan => (2.09, 2.77),
     };
     (
         vec3(0., height * 0.5, (nose + tail) * 0.5),
@@ -290,6 +308,13 @@ impl Subjects<'_, '_> {
                 line.push_str(&format!("    ·    {plug}{side}  [I]"));
                 if wear >= LeadWear::WORN {
                     line.push_str(&format!("    {}% wear", LeadWear::display_percent(wear)));
+                } else if driver.vehicle_type == VehicleType::Speedboat
+                    && frame.is_some_and(|f| f.step == super::handling::VisitStep::Waiting)
+                {
+                    line.push_str(&format!(
+                        "    ·    Wave flex {:.1}%",
+                        c.connectors.heads[index].flex * 100.
+                    ));
                 } else if frame.is_some_and(|f| f.step != super::handling::VisitStep::Waiting) {
                     line.push_str("   /   Slow motion");
                 }
@@ -342,9 +367,15 @@ impl Subjects<'_, '_> {
                 RobberPhase::Fleeing | RobberPhase::Gone => "Leaving the site",
             };
             format!("{}    /    {phase}", thief.name)
-        } else if let Ok(hacker) = self.hackers.get(id) {
+        } else if let Ok((hacker, _)) = self.hackers.get(id) {
             let phase = match hacker.phase {
+                HackerPhase::Infiltrating if hacker.attack_type == HackerAttackType::CableCut => {
+                    "Approaching the charger"
+                }
                 HackerPhase::Infiltrating => "Entering the site",
+                HackerPhase::Hacking if hacker.attack_type == HackerAttackType::CableCut => {
+                    "Cutting the cable"
+                }
                 HackerPhase::Hacking => "Hack in progress",
                 HackerPhase::Fleeing | HackerPhase::Gone => "Leaving the site",
             };
@@ -378,6 +409,8 @@ fn vehicle_name(kind: VehicleType) -> &'static str {
         Firetruck => "Fire engine",
         Semi => "Semi truck",
         Tractor => "Tractor",
+        Speedboat => "Speedboat",
+        CamperVan => "Electric camper",
         Scooter => "Scooter",
         Motorcycle => "Motorcycle",
     }
@@ -445,12 +478,13 @@ fn select(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(super) fn track(
     mut mode: ResMut<ViewMode>,
     mut orbit: Single<&mut Orbit>,
     mut caption: Single<&mut Text, With<Caption>>,
-    mut panel: Single<&mut Node, (With<Caption>, Without<Text>)>,
+    mut panel: Single<(Entity, &mut Node), (With<Caption>, Without<Text>)>,
+    mut cue: incident::Cue,
     scene: Res<Scene>,
     sites: Res<MultiSiteManager>,
     subjects: Subjects,
@@ -486,6 +520,7 @@ pub(super) fn track(
         follow.enabled = false;
     }
     let mut line = String::new();
+    let mut offer = false;
     if follow.enabled {
         let next = std::mem::take(&mut follow.next) || keys.just_pressed(KeyCode::KeyN);
         if follow.target.is_none() || next {
@@ -502,21 +537,43 @@ pub(super) fn track(
                     Some((
                         (
                             selected.0.is_none() || selected.0 != d.assigned_charger,
-                            d.state != DriverState::Arriving,
+                            if d.state == DriverState::Arriving {
+                                2
+                            } else {
+                                3
+                            },
                             id.index(),
                         ),
                         id,
                     ))
                 })
                 .collect();
+            // A selected dispenser comes first. Elsewhere active threats
+            // are time-sensitive, so surface them ahead of routine visits.
+            candidates.extend(subjects.actors.exterior.keys().filter_map(|&id| {
+                let t = subjects.threat(id)?;
+                if !t.cutting || t.escaping || subjects.chargers.get(t.charger).is_err() {
+                    return None;
+                }
+                Some((
+                    (
+                        selected.0 != Some(t.charger),
+                        if t.working { 0 } else { 1 },
+                        id.index(),
+                    ),
+                    id,
+                ))
+            }));
             candidates.sort_unstable_by_key(|(key, _)| *key);
             let index = candidates
                 .iter()
                 .position(|(_, id)| Some(*id) == follow.target)
                 .map_or(0, |i| (i + 1) % candidates.len());
-            follow.person = false;
             follow.manual = false;
             follow.target = candidates.get(index).map(|(_, id)| *id);
+            follow.person = follow
+                .target
+                .is_some_and(|id| subjects.threat(id).is_some());
         }
         if let Some(id) = follow.target {
             // Stay with the same customer when they get back into their car.
@@ -535,7 +592,17 @@ pub(super) fn track(
                 // frame. A car-relative heading would rotate the camera
                 // twice while a driver makes a single reverse turn.
                 let display = meter.and_then(|m| subjects.handling.meter(id, m.elapsed, orbit.fit));
+                let reverse = follow.incident.reverse;
+                let incident = follow.incident.frame(
+                    id,
+                    &subjects,
+                    &scene,
+                    &sites,
+                    time.delta_secs(),
+                    orbit.fit,
+                );
                 let detail = display
+                    .or(incident)
                     .or_else(|| subjects.handling.close(id, orbit.fit))
                     .or_else(|| {
                         let bay = subjects.poses.parking.get(&id)?;
@@ -622,8 +689,9 @@ pub(super) fn track(
                 }
                 if let Some(detail) = detail.filter(|_| !follow.manual) {
                     follow.restore.get_or_insert(**orbit);
-                    // Do not fly through the vehicle to get to a display.
-                    if prior != display.is_some() {
+                    // A continuous orbit to the reverse angle would cross
+                    // the cabinet and operator. Cut between the two aisles.
+                    if prior != display.is_some() || reverse != follow.incident.reverse {
                         **orbit = detail;
                     }
                     follow.framed = Some(framing);
@@ -652,6 +720,9 @@ pub(super) fn track(
                     };
                 }
                 line = subjects.status(id, person);
+                if person && !line.is_empty() {
+                    offer = subjects.intervention(id, &mut line);
+                }
                 // Transforms represent the last presented frame. Release
                 // immediately if gameplay just removed the source entity.
                 if line.is_empty() {
@@ -680,11 +751,14 @@ pub(super) fn track(
         }
         *follow = Follow::default();
     }
-    panel.display = if line.is_empty() {
+    // On narrow displays the incident label may wrap alongside the button.
+    panel.1.max_width = percent(if offer { 92 } else { 62 });
+    panel.1.display = if line.is_empty() {
         Display::None
     } else {
         Display::Flex
     };
+    cue.sync(panel.0, offer, &mode);
     if caption.0 != line {
         caption.0 = line;
     }

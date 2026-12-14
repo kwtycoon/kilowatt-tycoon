@@ -133,6 +133,7 @@ mod tests {
             ("02_quick_charge_express.tmx", 2),
             ("03_central_fleet_plaza.tmx", 24),
             ("04_scooter_alley.tmx", 36),
+            ("05_breakwater_marina.tmx", 12),
         ] {
             let map = tiled::Loader::new().load_tmx_map(root.join(file)).unwrap();
             let layout = extract_template_from_map(&map)
@@ -146,7 +147,16 @@ mod tests {
             let bays = site.get_parking_bays();
             assert_eq!(bays.len(), count, "{file}");
             for bay in bays {
-                for (start, end) in [(entry, bay), (bay, exit)] {
+                use crate::components::VehicleType;
+                let vehicle = match site.get_content(bay.0, bay.1) {
+                    TileContent::BoatSlip => VehicleType::Speedboat,
+                    TileContent::CamperBay => VehicleType::CamperVan,
+                    _ => VehicleType::Sedan,
+                };
+                for (start, end) in [
+                    (site.vehicle_entry(vehicle), bay),
+                    (bay, site.vehicle_exit(vehicle)),
+                ] {
                     let route = grid
                         .pathfind(&mut PathfindArgs::new(cell(start), cell(end)))
                         .unwrap_or_else(|| panic!("{file}: no path {start:?} -> {end:?}"));

@@ -13,10 +13,32 @@ test.describe("Splash page rendering", () => {
     await expect(splash).toBeVisible({ timeout: WASM_READY_TIMEOUT });
   });
 
-  test("play button is present", async ({ page }) => {
+  test("both launch options fit on the first landscape screen", async ({ page }) => {
     const playBtn = page.locator("button", { hasText: "PLAY NOW" });
     await expect(playBtn).toBeVisible({ timeout: WASM_READY_TIMEOUT });
+    const viewport = page.viewportSize()!;
+    if (viewport.width > viewport.height) {
+      await expect(playBtn).toBeInViewport({ ratio: 1 });
+      await expect(page.getByRole("link", { name: "Play in 2D" })).toBeInViewport({ ratio: 1 });
+    }
   });
+});
+
+test("an unavailable WebGL context gives a readable error before loading WASM", async ({ page }, info) => {
+  test.skip(info.project.name !== "iphone-14-landscape");
+  const wasm: string[] = [];
+  page.on("request", r => { if (r.url().endsWith(".wasm")) wasm.push(r.url()); });
+  await page.addInitScript(() => {
+    HTMLCanvasElement.prototype.getContext = () => null;
+  });
+  await page.goto("/#play", { waitUntil: "domcontentloaded" });
+  await expect(page.locator("#launch-status")).toContainText("WebGL 2");
+  await page.keyboard.press("F2");
+  await expect(page.locator("#protocol-feed")).toBeHidden();
+  await expect(page.locator("#nerd-curtain-tab")).toBeHidden();
+  expect(wasm).toEqual([]);
+  await page.goBack();
+  await expect(page.locator("#splash-page")).toBeVisible();
 });
 
 test.describe("Portrait rotation prompt", () => {
@@ -54,7 +76,7 @@ test.describe("Splash-to-game transition", () => {
 
     const playBtn = page.locator("button", { hasText: "PLAY NOW" });
     await expect(playBtn).toBeVisible({ timeout: WASM_READY_TIMEOUT });
-    await playBtn.click();
+    await playBtn.click({ timeout: WASM_READY_TIMEOUT });
 
     // body should gain game-mode class
     await expect(page.locator("body")).toHaveClass(/game-mode/, {
@@ -83,7 +105,7 @@ test.describe("Canvas sizing", () => {
 
     const playBtn = page.locator("button", { hasText: "PLAY NOW" });
     await expect(playBtn).toBeVisible({ timeout: WASM_READY_TIMEOUT });
-    await playBtn.click();
+    await playBtn.click({ timeout: WASM_READY_TIMEOUT });
 
     await expect(page.locator("body")).toHaveClass(/game-mode/, {
       timeout: 10_000,
@@ -100,6 +122,12 @@ test.describe("Canvas sizing", () => {
       // Allow 2px tolerance for sub-pixel rounding.
       expect(box.width).toBeCloseTo(viewport.width, -1);
       expect(box.height).toBeCloseTo(viewport.height, -1);
+      // Bevy applies the initial resize after attaching the canvas.
+      const dpr = await page.evaluate(() => devicePixelRatio);
+      await expect.poll(() => canvas.evaluate(c => {
+        const { width, height } = c as HTMLCanvasElement;
+        return [width, height];
+      }), { timeout: WASM_READY_TIMEOUT }).toEqual([viewport.width * dpr, viewport.height * dpr]);
     }
   });
 });

@@ -44,6 +44,9 @@ impl Plugin for OpenAdrPlugin {
         // Message generation systems -- run during Playing state.
         // Program registration runs first, then VEN/resource registration,
         // then telemetry (grid last to update shared timestamps), then events.
+        // The clock and power dispatch must both finish before the first
+        // reporter. Otherwise a tick between the battery and grid reports
+        // can advance the shared timestamp before either DER samples it.
         app.add_systems(
             Update,
             (
@@ -63,17 +66,87 @@ impl Plugin for OpenAdrPlugin {
                 openadr_hacker_event_system,
             )
                 .chain()
+                .after(crate::systems::GameSystemSet::UtilityBilling)
                 .run_if(in_state(AppState::Playing)),
         );
 
         // WASM-only: live feed bridge to JS overlay
         #[cfg(target_arch = "wasm32")]
         {
-            app.init_resource::<feed::OpenAdrFeedState>();
-            app.add_systems(
-                PostUpdate,
-                feed::openadr_feed_system.run_if(in_state(AppState::Playing)),
+            app.init_resource::<feed::OpenAdrFeedState>()
+                .add_systems(OnEnter(AppState::Loading), feed::reset)
+                .add_systems(PostUpdate, feed::openadr_feed_system);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::events::{HackerAttackEvent, HackerDetectedEvent};
+    use crate::resources::{
+        GameClock, MultiSiteManager, SiteArchetype, SiteId, SiteState,
+        site_energy::CarbonCreditMarket,
+    };
+    use crate::systems::GameSystemSet;
+
+    #[test]
+    fn solar_battery_and_grid_report_the_same_completed_tick() {
+        let id = SiteId(1);
+        let mut sites = MultiSiteManager::default();
+        let site = SiteState::new(
+            id,
+            SiteArchetype::ParkingLot,
+            "Test".into(),
+            500.,
+            1.,
+            1,
+            (16, 13),
+        );
+        sites.owned_sites.insert(id, site);
+        sites.viewed_site_id = Some(id);
+
+        let mut app = App::new();
+        app.insert_resource(State::new(AppState::Playing))
+            .insert_resource(sites)
+            .init_resource::<CarbonCreditMarket>()
+            .init_resource::<GameClock>()
+            .add_message::<HackerAttackEvent>()
+            .add_message::<HackerDetectedEvent>()
+            .add_plugins(OpenAdrPlugin)
+            .configure_sets(
+                Update,
+                (GameSystemSet::TimeUpdate, GameSystemSet::UtilityBilling).chain(),
+            )
+            .add_systems(
+                Update,
+                (
+                    (|mut clock: ResMut<GameClock>| {
+                        clock.total_game_time += queue::TELEMETRY_INTERVAL_GAME_SECS;
+                    })
+                    .in_set(GameSystemSet::TimeUpdate),
+                    (|mut sites: ResMut<MultiSiteManager>| {
+                        let site = sites.active_site_mut().unwrap();
+                        site.solar_state.installed_kw_peak = 40.;
+                        site.bess_state.capacity_kwh = 200.;
+                    })
+                    .in_set(GameSystemSet::UtilityBilling),
+                ),
             );
+        for tick in 1..=2 {
+            app.update();
+            let log = app.world().resource::<OpenAdrMessageQueue>();
+            let readings: Vec<_> = log
+                .event_log
+                .iter()
+                .filter(|entry| entry.action.ends_with(" Telemetry"))
+                .collect();
+            assert_eq!(readings.len(), tick * 3);
+            let batch = &readings[readings.len() - 3..];
+            assert_eq!(batch[0].action, "Solar Telemetry");
+            assert_eq!(batch[1].action, "BESS Telemetry");
+            assert_eq!(batch[2].action, "Grid Telemetry");
+            assert!(batch.iter().all(|e| e.timestamp == batch[0].timestamp));
         }
     }
 }

@@ -4,6 +4,12 @@ const BASE_URL = process.env.BASE_URL ?? "http://127.0.0.1:8080";
 
 // How long to wait for the WASM module to initialise and render the splash page.
 const WASM_LOAD_TIMEOUT_MS = 60_000;
+const webglArgs = [
+  "--use-gl=angle",
+  "--use-angle=swiftshader",
+  "--enable-webgl",
+  "--ignore-gpu-blocklist",
+];
 
 export default defineConfig({
   testDir: "./specs",
@@ -22,14 +28,7 @@ export default defineConfig({
     trace: "retain-on-failure",
     screenshot: "only-on-failure",
     // Enable WebGL rendering in headless Chromium via SwiftShader (software GPU).
-    launchOptions: {
-      args: [
-        "--use-gl=angle",
-        "--use-angle=swiftshader",
-        "--enable-webgl",
-        "--ignore-gpu-blocklist",
-      ],
-    },
+    launchOptions: { args: webglArgs },
   },
 
   projects: [
@@ -40,7 +39,7 @@ export default defineConfig({
     ...(process.env.CI ? [] : [{
       name: "desktop-chromium",
       use: {
-        browserName: "chromium",
+        browserName: "chromium" as const,
         viewport: { width: 1440, height: 900 },
         deviceScaleFactor: 1,
       },
@@ -85,8 +84,9 @@ export default defineConfig({
         ...devices["iPad (gen 7) landscape"],
         browserName: "chromium",
         viewport: { width: 1180, height: 820 },
-        // Real iPad Air DPR. Exercises the physical↔logical coordinate
-        // conversion in the picking pipeline (the bug the Bevy fork fixes).
+        // Emulating DPR alone leaves Chromium's ResizeObserver device pixel
+        // box at 1x. Winit needs the real 2x backing size for touch picking.
+        launchOptions: { args: [...webglArgs, "--force-device-scale-factor=2"] },
         deviceScaleFactor: 2,
       },
     },

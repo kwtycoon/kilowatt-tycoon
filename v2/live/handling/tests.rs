@@ -17,9 +17,11 @@ const FLEET: &[(VehicleType, Option<u32>)] = &[
     (Pickup, None),
     (Motorcycle, None),
     (Scooter, None),
+    (CamperVan, None),
+    (Speedboat, None),
 ];
 
-fn plan_for(
+pub(in crate::live) fn plan_for(
     kind: VehicleType,
     variant: Option<u32>,
     model: usize,
@@ -29,7 +31,16 @@ fn plan_for(
     let base = Transform::from_xyz(-14., 0.055, 12.).with_rotation(Quat::from_rotation_y(angle));
     let pull_in = traffic::fit(kind, variant).pull_in(reversed);
     let body = Transform::from_translation(base.transform_point(vec3(0., -0.055, 4. - pull_in)))
-        .with_rotation(base.rotation * Quat::from_rotation_y(if reversed { PI } else { 0. }))
+        .with_rotation(
+            base.rotation
+                * Quat::from_rotation_y(if kind == CamperVan {
+                    -PI * 0.5
+                } else if reversed {
+                    PI
+                } else {
+                    0.
+                }),
+        )
         .with_scale(Vec3::splat(if variant.is_some() {
             traffic::CAR_SCALE
         } else {
@@ -38,7 +49,7 @@ fn plan_for(
     Plan::new(body, kind, variant, model, base, None)
 }
 
-fn every_installation(mut inspect: impl FnMut(VehicleType, Option<u32>, &Plan)) {
+pub(super) fn every_installation(mut inspect: impl FnMut(VehicleType, Option<u32>, &Plan)) {
     for &(kind, v) in FLEET {
         for model in 1..=5 {
             if matches!(kind, Motorcycle | Scooter) && model != 1 {
@@ -78,7 +89,7 @@ fn every_inlet_meets_the_nose_along_its_own_axis_in_both_rows() {
             let board = p.sample(p.exit * 0.5, returning);
             assert_eq!(
                 board.door,
-                if matches!(kind, Motorcycle | Scooter) {
+                if matches!(kind, Motorcycle | Scooter | Speedboat) {
                     0.
                 } else {
                     1.
@@ -114,6 +125,52 @@ fn every_inlet_meets_the_nose_along_its_own_axis_in_both_rows() {
 }
 
 #[test]
+fn moored_inlet_tracks_the_boat_and_keeps_the_soles_on_the_pier() {
+    for model in 1..=5 {
+        let p = plan_for(Speedboat, None, model, PI, false);
+        let tail = p
+            .sample(p.seat, false)
+            .plug
+            .transform_point(charger::tail(model));
+        let rating = [0., 11., 50., 150., 350., 100.][model];
+        let measured = kilowatt_tycoon::resources::marina::boot(model != 1, rating);
+        assert!(p.body.transform_point(measured).distance(tail) < 0.00002);
+        for returning in [false, true] {
+            for (idx, t) in [p.lift, p.cover + 0.61, p.align, p.seat, p.end]
+                .into_iter()
+                .enumerate()
+            {
+                let mut f = p.sample(t, returning);
+                let before = f;
+                let mut hull = p.body;
+                hull.translation.y += (idx as f32 - 2.) * 0.011;
+                hull.rotation *= Quat::from_rotation_z(-0.003) * Quat::from_rotation_x(0.004);
+                p.follow_hull(&mut f, hull, t);
+                let socket = hull.mul_transform(traffic::access::inlet(Speedboat, None));
+                assert_eq!(f.body, hull);
+                assert_eq!(f.root, before.root);
+                if t == p.lift {
+                    same(f.plug, before.plug);
+                } else if t >= p.seat {
+                    same(f.plug, charger::seated(socket));
+                }
+                if let Some(grip) = f.action.grip {
+                    same(grip, f.plug.mul_transform(charger::grip(model)));
+                }
+                if let Some(brace) = f.action.support {
+                    same(brace, f.plug.mul_transform(charger::brace(model)));
+                }
+                if let Some((finger, _)) = f.action.hatch {
+                    assert!(
+                        finger.distance(traffic::access::hatch(socket, f.lid, Speedboat)) < 0.00005
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn continuous_travel_holds_the_lead_in_front_and_clears_guards_and_bumpers() {
     const DT: f32 = 1. / 60.;
     every_installation(|kind, v, p| {
@@ -144,7 +201,12 @@ fn continuous_travel_holds_the_lead_in_front_and_clears_guards_and_bumpers() {
                 );
                 assert!(
                     plug.translation.distance(last.plug.translation) < 5. * DT,
-                    "lead jump {}",
+                    "lead jump {} last={:?} current={:?} cover={:.3} take={:.3} {}",
+                    plug.translation.distance(last.plug.translation),
+                    last.plug,
+                    plug,
+                    p.cover,
+                    p.take,
                     fail()
                 );
                 assert!(
@@ -158,6 +220,14 @@ fn continuous_travel_holds_the_lead_in_front_and_clears_guards_and_bumpers() {
                     "out of bay {}",
                     fail()
                 );
+                if kind == Speedboat && station.z > 2. {
+                    // The starboard finger is 1.27–3.11 m from the slip axis.
+                    assert!(
+                        (1.40..2.98).contains(&station.x),
+                        "visitor stepped off dock {}",
+                        fail()
+                    );
+                }
                 for side in [-1., 1.] {
                     let post = vec2(side * 1.24, -0.076);
                     assert!(station.xz().distance(post) > 0.36, "guard {}", fail());
@@ -463,3 +533,5 @@ fn follow_keeps_the_cab_out_of_the_walk_to_and_from_the_dispenser() {
         }
     });
 }
+
+mod cable;

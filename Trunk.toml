@@ -1,6 +1,23 @@
 [build]
 target = "index.html"
 dist = "dist"
+locked = true
+# Keep the landing page light. Play (or a direct #play link) starts Bevy
+# once, using Trunk's hashed URLs for both local and published builds.
+pattern_preload = ""
+pattern_script = '''
+<script>
+    async function loadGame() {
+        const bindings = await import("{base}{js}");
+        const wasm = await bindings.default({ module_or_path: "{base}{wasm}" });
+        window.wasmBindings = bindings;
+        dispatchEvent(new CustomEvent("TrunkApplicationStarted", { detail: { wasm } }));
+    }
+</script>
+'''
+
+[tools]
+tailwindcss = "3.4.17"
 
 [watch]
 ignore = ["./target", "./dist", "./tests"]
@@ -13,10 +30,7 @@ open = true
 # This prevents Bevy from getting empty/invalid responses for .meta files
 no_spa = true
 
-# Remove .svg and .hash files from dist - only PNGs are needed at runtime
-# Note: post_build hooks run while files are still in the staging directory
-# .hash files won't exist in CI (not in git), but may exist locally
 [[hooks]]
 stage = "post_build"
 command = "sh"
-command_arguments = ["-c", "find dist/.stage/assets \\( -name '*.svg' -o -name '*.hash' \\) -delete"]
+command_arguments = ["tools/stage_web_assets.sh"]

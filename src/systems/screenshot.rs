@@ -69,6 +69,7 @@ fn get_screenshot_filename(index: usize, archetype: SiteArchetype) -> String {
         SiteArchetype::GasStation => "quick_charge_express",
         SiteArchetype::FleetDepot => "central_fleet_plaza",
         SiteArchetype::ScooterHub => "scooter_alley",
+        SiteArchetype::Marina => "breakwater_marina",
     };
     format!("spec/levels/level_{:02}_{}.png", level_num, name)
 }

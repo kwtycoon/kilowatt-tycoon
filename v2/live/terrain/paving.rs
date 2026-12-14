@@ -2,7 +2,7 @@
 //! its water film with the simulation's weather without rebuilding the lot.
 use super::*;
 use bevy::{
-    pbr::{ExtendedMaterial, MaterialExtension, OpaqueRendererMethod},
+    pbr::{ExtendedMaterial, MaterialExtension},
     render::render_resource::AsBindGroup,
     shader::ShaderRef,
 };
@@ -16,6 +16,10 @@ struct Seal {
 
 impl MaterialExtension for Seal {
     fn deferred_fragment_shader() -> ShaderRef {
+        Self::fragment_shader()
+    }
+
+    fn fragment_shader() -> ShaderRef {
         "kw://v2/art/lighting/asphalt.wgsl".into()
     }
 }
@@ -34,13 +38,11 @@ impl FromWorld for Paving {
         let base = StandardMaterial {
             perceptual_roughness: 1.,
             metallic: 0.,
-            opaque_render_method: OpaqueRendererMethod::Deferred,
             ..lot::wet_asphalt(world.resource::<AssetServer>())
         };
         let server = world.resource::<AssetServer>();
         let ground = |name| StandardMaterial {
             perceptual_roughness: 0.94,
-            opaque_render_method: OpaqueRendererMethod::Deferred,
             ..masonry(server, name)
         };
         let lawn = ground("lawn");
@@ -104,6 +106,7 @@ fn finish(kind: SiteArchetype, weather: WeatherType) -> Vec4 {
     // Porous darktop at the depots stays legible under a high tropical
     // sun. The same depressions accumulate water when a storm arrives.
     let (retention, dust, finish) = match kind {
+        SiteArchetype::Marina => (0.85, 0.02, 0.),
         SiteArchetype::GasStation => (1., 0.04, 1.),
         SiteArchetype::ParkingLot => (0.90, 0.06, 0.),
         SiteArchetype::ScooterHub => (0.67, 0.08, 3.),

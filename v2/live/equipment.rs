@@ -2,7 +2,7 @@
 //! the actual driver session determines which lead should be connected.
 use super::{Scene, Status, charger, handling};
 use charger::instruments::{Instrument, Readout, Stock};
-mod lead;
+pub(super) mod lead;
 mod selection;
 use bevy::{light::NotShadowCaster, prelude::*};
 use kilowatt_tycoon::{
@@ -20,7 +20,7 @@ pub(super) fn catalog(
 ) -> Option<(usize, &'static str)> {
     use kilowatt_tycoon::resources::BuildTool::*;
     Some(match tool {
-        ChargerL2 => (1, "Cars and two-wheelers"),
+        ChargerL2 => (1, "AC for longer stays"),
         ChargerDCFC50 => (2, "Entry-level fast charging"),
         ChargerDCFC100 => (5, "Includes an ad display"),
         ChargerDCFC150 => (3, "Fast charging for busy sites"),
@@ -170,17 +170,13 @@ pub(super) fn meter_view(
 pub(super) fn mounting(scene: &Scene, site: &SiteState, (x, y): (i32, i32)) -> Transform {
     let base =
         scene.map(site.world_offset() + SiteGrid::grid_to_world(x, y)) + Vec3::Y * super::bay::DECK;
-    let flip = site
+    let rotation = site
         .grid
         .get_tile(x, y)
         .and_then(|t| t.linked_parking_bay)
         .or_else(|| site.grid.charger_bay_for_pad(x, y))
-        .is_some_and(|(_, bay_y)| bay_y > y);
-    Transform::from_translation(base).with_rotation(Quat::from_rotation_y(if flip {
-        std::f32::consts::PI
-    } else {
-        0.
-    }))
+        .map_or(0., |(i, j)| ((i - x) as f32).atan2((y - j) as f32));
+    Transform::from_translation(base).with_rotation(Quat::from_rotation_y(rotation))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -305,6 +301,7 @@ pub(super) fn sync(
                     model,
                     number,
                     c.rated_power_kw,
+                    site.archetype != kilowatt_tycoon::resources::SiteArchetype::Marina,
                     state,
                     server.load("kw://v2/art/charger/atlas.png"),
                 ));
@@ -347,16 +344,23 @@ pub(super) fn sync(
 #[allow(clippy::too_many_arguments)]
 pub(super) fn leads(
     mut commands: Commands,
-    chargers: Query<(Entity, &Charger, &BelongsToSite)>,
+    chargers: Query<(
+        Entity,
+        &Charger,
+        &BelongsToSite,
+        Has<kilowatt_tycoon::components::SeveredCable>,
+    )>,
     sites: Res<MultiSiteManager>,
     scene: Res<Scene>,
     work: Res<handling::Handling>,
     people: Res<super::people::Actors>,
-    mut cache: Local<lead::Leads>,
+    mut cache: ResMut<lead::Leads>,
+    mut images: ResMut<Assets<Image>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let stations = chargers.iter().filter_map(|(entity, c, owner)| {
+    use kilowatt_tycoon::components::FaultType;
+    let stations = chargers.iter().filter_map(|(entity, c, owner, cut)| {
         let site = sites.active_site()?;
         if site.id != owner.site_id || !scene.active {
             return None;
@@ -374,6 +378,11 @@ pub(super) fn leads(
                 actor: motion.board.is_none().then_some(motion.root.translation),
             });
         Some(lead::Station {
+            damage: match c.current_fault {
+                Some(FaultType::CableDamage) if cut => Some(lead::Damage::Cut),
+                Some(FaultType::CableTheft) => Some(lead::Damage::Stolen),
+                _ => None,
+            },
             wear: c.connectors.heads.map(|head| head.finishes()),
             entity,
             model: model_for(c),
@@ -385,6 +394,7 @@ pub(super) fn leads(
         &mut commands,
         &mut meshes,
         &mut materials,
+        &mut images,
         work.delta,
         stations,
     );

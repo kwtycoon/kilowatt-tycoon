@@ -26,6 +26,8 @@ pub struct LeadWear {
     pub contacts: [f32; 7],
     pub latch: f32,
     pub shell: f32,
+    /// Additional fatigue at this lead's cable exit from inlet movement.
+    pub flex: f32,
 }
 
 impl LeadWear {
@@ -42,7 +44,7 @@ impl LeadWear {
     /// A badly worn socket or latch limits the assembly. Cosmetic marks on
     /// the moulding never directly reduce the charging rate.
     pub fn wear(&self) -> f32 {
-        self.contacts.iter().copied().fold(self.latch, f32::max)
+        (self.contacts.iter().copied().fold(self.latch, f32::max) + self.flex).min(1.)
     }
 
     pub fn condition(&self) -> &'static str {
@@ -94,7 +96,10 @@ impl LeadWear {
                 .filter(|b| x >= *b)
                 .count() as u8
         };
-        (self.contacts.map(band), band(self.shell.max(self.latch)))
+        (
+            self.contacts.map(band),
+            band(self.shell.max(self.latch) + self.flex),
+        )
     }
 
     fn mate(&mut self, dc: bool, stress: f32) {
@@ -207,6 +212,30 @@ impl Charger {
         }
     }
 
+    /// The pedestal is fixed. As the vessel rides the swell the seated
+    /// ferrule moves with it. The AC cord has more give than a heavy DC
+    /// lead. Coefficients compress years of flexing into tycoon timescales.
+    pub fn apply_wave_load(
+        &mut self,
+        lake: &crate::resources::marina::Lake,
+        berth: bevy::prelude::Transform,
+        fraction: f32,
+    ) {
+        let Some(i) = self.connectors.engaged else {
+            return;
+        };
+        let dc = self.charger_type == ChargerType::DcFast;
+        let boot = crate::resources::marina::boot(dc, self.rated_power_kw);
+        let travel = lake.flex_metres(berth, boot, fraction);
+        let fatigue = if dc {
+            0.26 + 0.001 * self.rated_power_kw.min(350.)
+        } else {
+            0.065
+        };
+        let flex = &mut self.connectors.heads[i].flex;
+        *flex = (*flex + travel * fatigue * self.connectors.load_factor).min(1.);
+    }
+
     pub fn repair_connector(&mut self, fault: FaultType) {
         if matches!(fault, FaultType::CableDamage | FaultType::CableTheft) {
             let i = self.connectors.last;
@@ -281,6 +310,73 @@ mod tests {
         assert_eq!(lead.contacts[5..], [0., 0.]);
         assert!(lead.contacts[0] > pins[0] && lead.contacts[1] > pins[1]);
         assert_eq!(lead.contacts[2..], pins[2..]);
+    }
+
+    #[test]
+    fn wave_fatigue_tracks_only_connected_motion_and_respects_care() {
+        use crate::resources::{WeatherType, marina};
+        let slip = marina::berth(10, 14, 24, 22);
+        let run = |fps: usize, weather: WeatherType, care: f32| {
+            let mut c = Charger::default();
+            let mut lake = marina::Lake::default();
+            let dt = 1. / fps as f32;
+            c.mate_connector(1, care);
+            let mated = c.connectors.heads[1];
+            for _ in 0..fps * 4 {
+                lake.advance(dt, dt, weather);
+                c.apply_wave_load(&lake, slip, 1.);
+            }
+            let worn = c.connectors.heads[1];
+            assert!(worn.flex > 0. && worn.wear() > mated.wear());
+            assert_eq!(worn.contacts, mated.contacts);
+            assert_eq!(worn.cycles, 1);
+            assert_eq!(c.connectors.heads[0], LeadWear::default());
+            // Still water, pause, a zero-length session, and an unmated
+            // connector must not generate additional fatigue.
+            lake.advance(dt, dt, weather);
+            c.apply_wave_load(&lake, slip, 0.);
+            lake.advance(0., dt, weather);
+            c.apply_wave_load(&lake, slip, 1.);
+            lake.advance(dt, dt, weather);
+            lake.previous.strength = 0.;
+            lake.now.strength = 0.;
+            c.apply_wave_load(&lake, slip, 1.);
+            release_connector(&mut c, 1.);
+            lake.advance(dt, dt, weather);
+            c.apply_wave_load(&lake, slip, 1.);
+            assert_eq!(c.connectors.heads[1], worn);
+            worn.flex
+        };
+        let typical = run(60, WeatherType::Sunny, 10.);
+        for fps in [12, 24, 30, 120] {
+            let other = run(fps, WeatherType::Sunny, 10.);
+            assert!(
+                (typical - other).abs() < 0.00015,
+                "{fps} fps {other} versus {typical}"
+            );
+        }
+        assert!(run(60, WeatherType::Heatwave, 10.) < typical);
+        assert!(run(60, WeatherType::Rainy, 10.) > typical);
+        assert!(run(60, WeatherType::Sunny, 30.) < typical);
+    }
+
+    #[test]
+    fn wave_damage_is_serviceable_after_the_boat_releases_the_lead() {
+        use crate::resources::{WeatherType, marina};
+        let mut c = Charger::default();
+        let slip = marina::berth(19, 14, 24, 22);
+        let mut lake = marina::Lake::default();
+        c.mate_connector(1, 0.);
+        for _ in 0..150 {
+            lake.advance(0.5, 0.5, WeatherType::Rainy);
+            c.apply_wave_load(&lake, slip, 1.);
+        }
+        assert_eq!(c.connectors.heads[1].wear(), 1.);
+        assert_eq!(c.current_fault, None);
+        release_connector(&mut c, 300.);
+        assert_eq!(c.current_fault, Some(FaultType::CableDamage));
+        c.repair_connector(FaultType::CableDamage);
+        assert_eq!(c.connectors.heads, [LeadWear::default(); 2]);
     }
 
     #[test]

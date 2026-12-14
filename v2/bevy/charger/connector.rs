@@ -963,172 +963,31 @@ pub(crate) fn retracted(model: usize, side: f32) -> [Vec3; NODES] {
     })
 }
 
+#[path = "connector/jacket.rs"]
+mod jacket;
+#[allow(unused_imports, reason = "the offline catalogue shows intact leads")]
+pub(crate) use jacket::split_wire;
+#[allow(unused_imports, reason = "live lead material and clearance checks")]
+pub(crate) use jacket::{jacket_material, wire_path};
+
 /// Local to the head. Continue the service lead out of the macro frame
 /// instead of showing the moulded boot cut off below the grip.
 pub(crate) fn sample_cord(model: usize) -> Mesh {
-    let mut mesh = Batch {
-        macro_lens: true,
-        ..default()
-    };
-    let radius = radius(model);
     let down = grip(model).rotation * Vec3::NEG_Y;
     let a = tail(model);
     let b = a + down * 0.32;
     let c = a + vec3(-0.050, -0.58, 0.31);
     let d = a + vec3(-0.275, -0.92, 1.36);
-    let mut samples = Vec::with_capacity(34);
-    samples.push((a - down * 0.002, radius));
-    for i in 0..=32 {
-        let t = i as f32 / 32.;
+    let line = std::array::from_fn(|i| {
+        let t = (NODES - 1 - i) as f32 / (NODES - 1) as f32;
         let u = 1. - t;
-        samples.push((
-            a * u * u * u + b * 3. * u * u * t + c * 3. * u * t * t + d * t * t * t,
-            radius,
-        ));
-    }
-    mesh.tube(&samples, 0x181a1e);
-    mesh.cap(36);
-    mesh.finish()
+        a * u * u * u + b * 3. * u * u * t + c * 3. * u * t * t + d * t * t * t
+    });
+    jacket::build(model, 1., &line, true)
 }
 
 pub(crate) fn wire(model: usize, side: f32, line: &[Vec3; NODES]) -> Mesh {
-    let mut mesh = Batch::default();
-    let r = radius(model);
-    let mut line = *line;
-    if model != 1 {
-        // A reinforced jacket under the sling spreads the change in
-        // direction across the full width of the collar.
-        let (a, b, c) = (line[SUPPORT - 1], line[SUPPORT], line[SUPPORT + 1]);
-        let tangent = (c - a).normalize_or(Vec3::Z);
-        for (i, p, sign) in [(SUPPORT - 1, a, -1.), (SUPPORT + 1, c, 1.)] {
-            let along = p.distance(b).min(0.105);
-            line[i] = p.lerp(b + tangent * along * sign, 0.23);
-        }
-    }
-    let mut path = Vec::with_capacity(NODES * 2);
-    for i in 0..NODES - 1 {
-        let (a, b, c, d) = (
-            line[i.saturating_sub(1)],
-            line[i],
-            line[i + 1],
-            line[(i + 2).min(NODES - 1)],
-        );
-        let mid = (b + c) * 0.5625 - (a + d) * 0.0625;
-        path.extend([(b, r), (mid, r)]);
-    }
-    path.push((line[NODES - 1], r));
-    // Sweep a tangent-matched curve away from the two rigid glands so
-    // neither develops a sharp fold at the first flexible link.
-    for end in [0, NODES - 1] {
-        let index = |i| end.abs_diff(i);
-        let a = line[end];
-        let d = line[index(2)];
-        let b = a + (line[index(1)] - a).normalize_or(Vec3::NEG_Y) * (a.distance(d) * 0.54);
-        let c = d
-            - (line[index(3)] - line[index(1)]).normalize_or(Vec3::NEG_Y) * (a.distance(d) * 0.32);
-        for j in 1..4 {
-            let t = j as f32 / 4.;
-            let u = 1. - t;
-            path[(2 * end).abs_diff(j)].0 =
-                a * u * u * u + b * 3. * u * u * t + c * 3. * u * t * t + d * t * t * t;
-        }
-    }
-    mesh.tube(&path, 0x181a1e);
-    if model != 1 {
-        let center = line[SUPPORT];
-        let axis = (line[SUPPORT + 1] - line[SUPPORT - 1]).normalize_or(Vec3::Z);
-        // Soft strain relief with a metal band either side of the pivot.
-        // The two small end ridges keep the clamp off the flexible jacket.
-        mesh.bore(
-            center,
-            axis,
-            &[
-                (-0.064, r - 0.002),
-                (-0.060, r + 0.006),
-                (-0.054, r + 0.006),
-                (-0.051, r + 0.004),
-                (-0.044, r + 0.004),
-                (-0.035, r + 0.012),
-                (0.035, r + 0.012),
-                (0.044, r + 0.004),
-                (0.051, r + 0.004),
-                (0.054, r + 0.006),
-                (0.060, r + 0.006),
-                (0.064, r - 0.002),
-            ],
-            0x303337,
-        );
-        for y in [-0.027, 0.027] {
-            mesh.bore(
-                center,
-                axis,
-                &[
-                    (y - 0.006, r + 0.011),
-                    (y - 0.005, r + 0.014),
-                    (y + 0.005, r + 0.014),
-                    (y + 0.006, r + 0.011),
-                ],
-                SILVER,
-            );
-        }
-        let reel = anchor(model, side);
-        let up = (reel - center).normalize_or(Vec3::Y);
-        let normal = (up - axis * up.dot(axis)).normalize_or(axis.any_orthonormal_vector());
-        let swivel = center + normal * (r + 0.032);
-        let pull = (reel - swivel).normalize_or(Vec3::Y);
-        mesh.tube(&[(swivel, 0.0065), (reel, 0.0065)], 0x282b31);
-        mesh.turned(
-            center,
-            normal,
-            &[(r, 0.019), (r + 0.019, 0.019), (r + 0.032, 0.014)],
-            SILVER,
-        );
-        let pin = axis.cross(normal);
-        mesh.turned(
-            swivel,
-            pin,
-            &[
-                (-0.024, 0.014),
-                (-0.018, 0.019),
-                (0.018, 0.019),
-                (0.024, 0.014),
-            ],
-            0x5c656c,
-        );
-        mesh.turned(swivel, pin, &[(-0.027, 0.008), (0.027, 0.008)], 0xd9af77);
-        mesh.turned(
-            swivel,
-            pull,
-            &[(0., 0.014), (0.022, 0.016), (0.031, 0.013), (0.053, 0.012)],
-            0xd58e24,
-        );
-        mesh.bore(
-            swivel,
-            pull,
-            &[
-                (0.047, 0.012),
-                (0.052, 0.013),
-                (0.058, 0.012),
-                (0.066, 0.007),
-            ],
-            SILVER,
-        );
-        mesh.turned(
-            reel,
-            -pull,
-            &[
-                (0.003, 0.013),
-                (0.03, 0.019),
-                (0.041, 0.016),
-                (0.051, 0.019),
-                (0.08, 0.010),
-            ],
-            BLACK,
-        );
-    }
-    let mut result = mesh.finish();
-    result.asset_usage = RenderAssetUsages::default();
-    result
+    jacket::build(model, side, line, false)
 }
 
 #[cfg(test)]

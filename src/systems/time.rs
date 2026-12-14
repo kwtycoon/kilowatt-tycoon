@@ -27,13 +27,26 @@ pub fn tick_demand_boosts(
 }
 
 /// Advance game time based on speed multiplier
-pub fn time_system(time: Res<Time>, mut game_clock: ResMut<GameClock>, game_state: Res<GameState>) {
+pub fn time_system(
+    time: Res<Time>,
+    real: Option<Res<Time<Real>>>,
+    environment: Option<Res<crate::resources::EnvironmentState>>,
+    mut game_clock: ResMut<GameClock>,
+    game_state: Res<GameState>,
+) {
     // Don't advance time if game has ended
     if game_state.result.is_ended() {
         return;
     }
 
-    game_clock.tick(time.delta_secs());
+    let dt = time.delta_secs();
+    let speed = game_clock.speed.drama_multiplier();
+    let shown = real
+        .as_ref()
+        .map_or(dt, |t| t.delta_secs().min(0.25).max(dt));
+    let weather = environment.map_or_else(default, |env| env.current_weather);
+    game_clock.lake.advance(dt * speed, shown * speed, weather);
+    game_clock.tick(dt);
 
     // When the day timer completes, begin the wind-down phase.
     // Charging sessions are ended immediately by `day_ending_system` and vehicles

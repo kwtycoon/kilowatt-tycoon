@@ -3,7 +3,6 @@ use bevy::prelude::*;
 use crate::events::AchievementUnlockedEvent;
 use crate::resources::achievements::{AchievementContext, AchievementKind};
 
-use crate::states::day_end::DayEndShareText;
 use crate::states::day_end::helpers::{day_title, generate_pro_tip};
 
 /// All computed values for the day-end summary screen.
@@ -292,15 +291,8 @@ pub fn prepare_day_end_report(
         .unwrap_or(&empty_snapshot);
     let new_badges = achievement_state.newly_unlocked_since(snapshot);
 
-    // Compose LinkedIn share text
-    let total_income = total_revenue + carbon_credits;
-    let share_text = format!(
-        "I just finished Day {} of Kilowatt Tycoon ⚡\n\n${:.0} in revenue\n{} sessions\n{} dispatches\n\nIs this really what it feels like to run an EV charging empire?\n\n#KilowattTycoon #EVCharging",
-        game_clock.day, total_income, sessions_delta, dispatches_delta,
-    );
-    commands.insert_resource(DayEndShareText(share_text));
-
     // Precompute KPI aggregates
+    let total_income = total_revenue + carbon_credits;
     let total_energy = financials.category_total(crate::resources::ledger::ExpenseCategory::Energy);
     let total_opex =
         financials.category_total(crate::resources::ledger::ExpenseCategory::Operations);

@@ -126,6 +126,15 @@ impl FaultType {
         }
     }
 
+    /// A stolen cable requires a replacement matched to charger capacity.
+    pub(crate) fn parts_price(self, cable_replacement: f32) -> f32 {
+        if self == Self::CableTheft {
+            cable_replacement
+        } else {
+            self.repair_cost()
+        }
+    }
+
     /// Get the repair duration in game seconds (0 = instant remote fix)
     pub fn repair_duration_secs(&self) -> f32 {
         match self {

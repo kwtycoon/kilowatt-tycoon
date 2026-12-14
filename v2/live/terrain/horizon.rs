@@ -58,6 +58,7 @@ fn landscape(kind: SiteArchetype, w: f32, d: f32) -> Mesh {
     // Atmospheric perspective past the normal fog distance. Use ordinary
     // lit colours so a storm still softens the hills, and night darkens them.
     let (heights, colors) = match kind {
+        SiteArchetype::Marina => ([5., 10., 19.], [0x193936, 0x294444, 0x45606a]),
         SiteArchetype::ParkingLot => ([7., 19., 35.], [0x354037, 0x3d4e4c, 0x4a5962]),
         SiteArchetype::GasStation => ([11., 28., 53.], [0x1f3431, 0x2a4148, 0x3e5161]),
         SiteArchetype::FleetDepot => ([9., 26., 49.], [0x5f4938, 0x644f43, 0x72615c]),
@@ -87,7 +88,9 @@ fn landscape(kind: SiteArchetype, w: f32, d: f32) -> Mesh {
             tints.push(color.extend(1.).to_array());
         };
         let perimeter = edge / dx.abs().max(dz.abs());
-        let stream = if forest {
+        let stream = if kind == SiteArchetype::Marina {
+            ((-dz * perimeter - 8.) / 6.).clamp(0., 1.)
+        } else if forest {
             let dist = (dz * perimeter + d + 8. + water::WIDTH * 0.5).abs();
             ((water::WIDTH * 0.5 + 8. - dist) / 6.).clamp(0., 1.)
         } else {

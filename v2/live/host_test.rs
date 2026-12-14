@@ -10,11 +10,15 @@ use kilowatt_tycoon::resources::{
 };
 use std::{path::PathBuf, time::Duration};
 
-const STOPS: [(SiteArchetype, CharacterKind); 4] = [
+#[path = "mallard_test.rs"]
+mod mallard;
+
+const STOPS: [(SiteArchetype, CharacterKind); 5] = [
     (SiteArchetype::ParkingLot, CharacterKind::Mallard),
     (SiteArchetype::GasStation, CharacterKind::Raccoon),
     (SiteArchetype::FleetDepot, CharacterKind::Ant),
     (SiteArchetype::ScooterHub, CharacterKind::Mallard),
+    (SiteArchetype::Marina, CharacterKind::Raccoon),
 ];
 
 #[derive(Resource, Default)]
@@ -41,6 +45,10 @@ const SHOTS: [(Shot, &str); 5] = [
 
 pub(super) fn install(app: &mut App) {
     Recording::install(app);
+    if std::env::args().any(|s| s == "--verify-mallard") {
+        mallard::install(app);
+        return;
+    }
     let fps = if app.world().resource::<Recording>().active() {
         30.
     } else {
@@ -160,9 +168,9 @@ fn drive(
         // Keep the real solar rig active for both daylight and night portraits.
         17 | 64 => {
             let hours = if tour.frame == 17 {
-                [21., 16.1, 18.4, 14.5]
+                [21., 16.1, 18.4, 14.5, 9.2]
             } else {
-                [16.4, 18.6, 14.8, 21.]
+                [16.4, 18.6, 14.8, 21., 16.5]
             };
             clock.game_time = hours[tour.site] * 3600.;
             weather.current_weather = WeatherType::Sunny;
@@ -244,7 +252,7 @@ fn inspect(
                         == 3 * HOST_FRAMES + GROUP_FRAMES + DETAIL_FRAMES * SHOTS.len()
             );
             println!(
-                "Verified all four entrances, three operators, O and pointer focus, solo portraits, 20 detail shots, group photos, Escape, camera return and F6."
+                "Verified all five entrances, three operators, O and pointer focus, solo portraits, 25 detail shots, group photos, Escape, camera return and F6."
             );
             exit.write(AppExit::Success);
         }

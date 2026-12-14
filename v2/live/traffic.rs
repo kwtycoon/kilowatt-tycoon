@@ -2,8 +2,12 @@
 //! switching, charge state and vehicle lifetimes belong to the core game.
 pub(super) mod access;
 mod bikes;
+#[cfg(test)]
+pub(in crate::live) mod geometry;
+pub(in crate::live) mod marine;
 mod signals;
 mod special;
+pub(in crate::live) use special::camper;
 mod suspension;
 mod trailer;
 use super::{
@@ -22,6 +26,7 @@ use kilowatt_tycoon::{
     },
 };
 use special::Parts;
+#[cfg(not(target_arch = "wasm32"))]
 pub(super) use special::tandem;
 use std::{
     collections::HashMap,
@@ -95,9 +100,12 @@ fn swivel(
 
 pub(super) fn install(app: &mut App) {
     access::install(app);
+    marine::install(app);
     app.init_resource::<vehicle::Library>()
         .init_resource::<bikes::Library>()
         .init_resource::<Parts>()
+        .init_resource::<marine::Library>()
+        .init_resource::<camper::Library>()
         .init_resource::<Ports>()
         .init_resource::<Poses>()
         .init_resource::<signals::Bulbs>()
@@ -107,6 +115,13 @@ pub(super) fn install(app: &mut App) {
             (signals::drive, signals::illuminate, running_lamps)
                 .chain()
                 .after(Track),
+        )
+        .add_systems(
+            PostUpdate,
+            marine::animate
+                .in_set(Track)
+                .after(project)
+                .before(VisibilitySystems::CheckVisibility),
         )
         .add_systems(PostUpdate, swivel.before(TransformSystems::Propagate))
         .add_systems(
@@ -205,6 +220,8 @@ pub(super) struct DriverSeat {
 pub(super) fn driver_seat(kind: VehicleType) -> Option<DriverSeat> {
     use VehicleType::*;
     let (hip, hub, radius, floor, head_max) = match kind {
+        Speedboat => return Some(marine::driver_seat()),
+        CamperVan => return Some(camper::driver_seat()),
         Pickup => (
             vec3(-0.415, 0.781, -0.229),
             vec3(-0.416, 1.18, -0.612),
@@ -261,6 +278,7 @@ pub(super) fn fit(kind: VehicleType, variant: Option<u32>) -> bay::Fit {
         special::hubs(kind)
     };
     bay::Fit {
+        kind,
         front,
         rear,
         long: kind.footprint_length_tiles() > 1,
@@ -400,7 +418,7 @@ fn project(
     routes: Query<(&AgentPos, Option<&NextPos>, Option<&Path>)>,
     models: vehicle::Models,
     bikes: bikes::Models,
-    parts: Res<Parts>,
+    (parts, boats, campers): (Res<Parts>, Res<marine::Library>, Res<camper::Library>),
     mut paints: special::Paints,
     mut ports: ResMut<Ports>,
     mut poses: ResMut<Poses>,
@@ -472,8 +490,8 @@ fn project(
                     let at = |(x, y): (i32, i32)| map(UVec3::new(x as u32, y as u32, 0));
                     entry_heading(
                         position,
-                        at(site.grid.entry_pos),
-                        at(site.grid.exit_pos),
+                        at(site.grid.vehicle_entry(kind)),
+                        at(site.grid.vehicle_exit(kind)),
                         yaw,
                     )
                 } else {
@@ -509,6 +527,10 @@ fn project(
                                     ));
                                 }
                             }
+                        } else if kind == VehicleType::Speedboat {
+                            boats.spawn(parent, id);
+                        } else if kind == VehicleType::CamperVan {
+                            campers.spawn(parent, id);
                         } else {
                             let livery = contract.map(|v| paints.company(v.company_color));
                             if matches!(kind, VehicleType::Scooter | VehicleType::Motorcycle) {
@@ -563,7 +585,11 @@ fn project(
                 let pad = map(UVec3::new(px as u32, py as u32, 0));
                 Some(Stall {
                     center,
-                    out: (center - pad).normalize(),
+                    out: if kind == VehicleType::CamperVan {
+                        Vec3::Z
+                    } else {
+                        (center - pad).normalize()
+                    },
                     arriving: d.state == DriverState::Arriving,
                     fit: fit(kind, variant),
                 })
@@ -589,13 +615,7 @@ fn project(
                 let heading = parked_nose(kind, nose, bay.out);
                 Some((bay.stop(heading), heading))
             } else {
-                car.guide.sample(
-                    position,
-                    nose,
-                    leg,
-                    stall,
-                    kind.footprint_length_tiles() > 1,
-                )
+                car.guide.sample(position, nose, leg, stall, kind)
             };
             let (body, angle) =
                 sample.map_or((position, yaw), |(pos, dir)| (pos, (-dir.x).atan2(-dir.z)));
@@ -627,7 +647,7 @@ fn project(
             ports.0.insert(id, car.pose.transform_point(inlet));
 
             let mut chassis = car.pose;
-            if (variant.is_some() || kind == VehicleType::Pickup)
+            if (variant.is_some() || matches!(kind, VehicleType::Pickup | VehicleType::CamperVan))
                 && let Some(old) = old
             {
                 car.ride.update(&old, &car.pose, dt);

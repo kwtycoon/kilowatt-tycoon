@@ -17,7 +17,8 @@ use kilowatt_tycoon::{
 pub(super) enum Action {
     Open(Tab),
     Sites,
-    Locations,
+    Manage,
+    DismissManage,
     Cash,
     Demand,
     Rating,
@@ -47,6 +48,8 @@ enum Label {
 pub(super) struct Bar;
 #[derive(Component)]
 pub(super) struct Hint;
+#[derive(Component)]
+pub(super) struct Manage;
 
 const MINT: Color = Color::srgb_u8(116, 233, 176);
 const WARN: Color = Color::srgb_u8(255, 153, 123);
@@ -215,19 +218,146 @@ fn spawn(mut commands: Commands, assets: Res<AssetServer>) {
         .with_children(|row| {
             for (tab, name, glyph) in [
                 (Tab::BuildChargers, "Build", "hammer"),
-                (Tab::StrategyPricing, "Pricing", "coins"),
-                (Tab::StatsOperations, "Operations", "wrench"),
-                (Tab::StatsSummary, "Reports", "reports"),
+                (Tab::BuildUpgrades, "Upgrades", "upgrade"),
             ] {
                 row.spawn(button(Action::Open(tab))).with_children(|b| {
                     b.spawn(icon(glyph, GOLD));
                     b.spawn(text(name, 16., PAPER));
+                    if tab == Tab::BuildUpgrades {
+                        b.spawn((
+                            Node {
+                                width: px(21),
+                                height: px(21),
+                                align_items: AlignItems::Center,
+                                justify_content: JustifyContent::Center,
+                                border: UiRect::all(px(1)),
+                                ..default()
+                            },
+                            BorderColor::all(GOLD.with_alpha(0.6)),
+                            BorderRadius::all(px(5)),
+                            Pickable::IGNORE,
+                        ))
+                        .with_child(text("U", 13., GOLD));
+                    }
                 });
             }
-            row.spawn(button(Action::Locations)).with_children(|b| {
-                b.spawn(icon("pin", GOLD));
-                b.spawn(text("Sites", 16., PAPER));
-            });
+            row.spawn((button(Action::Manage), Name::new("Manage station")))
+                .with_children(|b| {
+                    b.spawn(icon("tune", GOLD));
+                    b.spawn(text("Manage", 16., PAPER));
+                    b.spawn((icon("down", PAPER), UiTransform::from_rotation(Rot2::PI)));
+                });
+        });
+    // Cover only the playing field. The toolbar and live header remain
+    // one-click destinations, and a tap beyond the menu only dismisses it.
+    commands
+        .spawn((
+            Name::new("Station management"),
+            Manage,
+            Action::DismissManage,
+            FocusPolicy::Block,
+            Interaction::None,
+            GlobalZIndex(407),
+            Node {
+                display: Display::None,
+                position_type: PositionType::Absolute,
+                width: percent(100),
+                top: px(76),
+                bottom: px(76),
+                align_items: AlignItems::FlexEnd,
+                padding: UiRect::left(px(16)),
+                ..default()
+            },
+        ))
+        .with_children(|backdrop| {
+            backdrop
+                .spawn((
+                    FocusPolicy::Block,
+                    Interaction::None,
+                    Node {
+                        width: px(370),
+                        padding: UiRect::all(px(8)),
+                        border: UiRect::all(px(1)),
+                        row_gap: px(5),
+                        flex_direction: FlexDirection::Column,
+                        ..default()
+                    },
+                    BackgroundColor(Color::srgb_u8(9, 21, 35)),
+                    BorderColor::all(Color::srgb_u8(63, 86, 108)),
+                    BorderRadius::all(px(15)),
+                    BoxShadow::new(Color::BLACK.with_alpha(0.38), px(0), px(5), px(2), px(16)),
+                ))
+                .with_children(|menu| {
+                    for (tab, title, detail, glyph, tint) in [
+                        (
+                            Tab::StrategyPricing,
+                            "Pricing",
+                            "Rates, power limits and running costs",
+                            "coins",
+                            GOLD,
+                        ),
+                        (
+                            Tab::StatsOperations,
+                            "Operations",
+                            "Chargers, faults and repairs",
+                            "wrench",
+                            MINT,
+                        ),
+                        (
+                            Tab::StatsSummary,
+                            "Reports",
+                            "Finances, energy and leaderboard",
+                            "reports",
+                            Color::srgb_u8(136, 203, 255),
+                        ),
+                    ] {
+                        menu.spawn((
+                            Name::new(title),
+                            Button,
+                            Action::Open(tab),
+                            Node {
+                                width: percent(100),
+                                height: px(65),
+                                align_items: AlignItems::Center,
+                                column_gap: px(12),
+                                padding: UiRect::horizontal(px(14)),
+                                ..default()
+                            },
+                            BorderRadius::all(px(9)),
+                        ))
+                        .with_children(|entry| {
+                            entry
+                                .spawn((
+                                    Node {
+                                        width: px(36),
+                                        height: px(36),
+                                        align_items: AlignItems::Center,
+                                        justify_content: JustifyContent::Center,
+                                        ..default()
+                                    },
+                                    BackgroundColor(tint.with_alpha(0.115)),
+                                    BorderRadius::all(px(10)),
+                                    Pickable::IGNORE,
+                                ))
+                                .with_child(icon(glyph, tint));
+                            entry
+                                .spawn((
+                                    Node {
+                                        flex_direction: FlexDirection::Column,
+                                        flex_grow: 1.,
+                                        row_gap: px(3),
+                                        ..default()
+                                    },
+                                    Pickable::IGNORE,
+                                ))
+                                .with_children(|column| {
+                                    column.spawn(text(title, 17.5, PAPER));
+                                    column.spawn(text(detail, 14., Color::srgb_u8(179, 199, 218)));
+                                });
+                            entry.spawn(icon("next", PAPER));
+                        });
+                    }
+                });
         });
     commands
         .spawn((
@@ -250,7 +380,8 @@ fn spawn(mut commands: Commands, assets: Res<AssetServer>) {
 
 fn active(tab: Tab, nav: &ui::NavigationState) -> bool {
     match tab {
-        Tab::StatsOperations => nav.secondary == tab,
+        Tab::StatsOperations | Tab::BuildUpgrades => nav.secondary == tab,
+        Tab::BuildChargers => nav.primary == tab.primary() && nav.secondary != Tab::BuildUpgrades,
         Tab::StatsSummary => {
             nav.primary == ui::PrimaryNav::Stats && nav.secondary != Tab::StatsOperations
         }
@@ -291,6 +422,9 @@ fn navigate(
         }
         if power || action.is_some() || tab.is_some() {
             mode.view_controls = false;
+            if action != Some(&Action::Manage) {
+                mode.manage = false;
+            }
         }
         if power || tab.is_some_and(|button| button.tab != nav.secondary) {
             cancel_tool(&mut build);
@@ -313,6 +447,13 @@ fn navigate(
             other => other,
         };
         match action {
+            Some(Action::Manage) => {
+                cancel_tool(&mut build);
+                mode.manage = !mode.manage;
+                mode.locations = false;
+                mode.confirm_rental = None;
+                mode.drawer = false;
+            }
             Some(Action::Open(tab)) => {
                 mode.locations = false;
                 mode.drawer = !(mode.drawer && active(tab, &nav));
@@ -325,7 +466,7 @@ fn navigate(
                 cancel_tool(&mut build);
                 mode.drawer = false;
             }
-            Some(Action::Sites | Action::Locations) => {
+            Some(Action::Sites) => {
                 cancel_tool(&mut build);
                 mode.locations = !mode.locations;
                 mode.confirm_rental = None;
@@ -353,6 +494,7 @@ fn navigate(
 #[allow(clippy::too_many_arguments)]
 pub(super) fn layout(
     mut mode: ResMut<ViewMode>,
+    nav: Res<ui::NavigationState>,
     sites: Res<MultiSiteManager>,
     state: Res<State<AppState>>,
     setup: Option<Res<SetupStep>>,
@@ -364,6 +506,7 @@ pub(super) fn layout(
         Has<ui::MiddleAreaRoot>,
         Has<ui::TicketListContainer>,
     )>,
+    manage: Single<Entity, With<Manage>>,
     mut build: ResMut<BuildState>,
 ) {
     let was = mode.compact;
@@ -380,6 +523,10 @@ pub(super) fn layout(
         cancel_tool(&mut build);
     }
     let show = |yes| if yes { Display::Flex } else { Display::None };
+    if !mode.compact || mode.photo.is_some() || mode.drawer || mode.locations {
+        mode.manage = false;
+    }
+    nodes.get_mut(*manage).unwrap().0.display = show(mode.manage);
     for (root, children) in &roots {
         if let Ok((mut node, ..)) = nodes.get_mut(root) {
             node.display = show(in_game);
@@ -394,7 +541,8 @@ pub(super) fn layout(
             if tickets {
                 continue;
             }
-            node.display = show(!mode.compact || (middle && mode.drawer));
+            let sidebar = mode.drawer && nav.secondary != Tab::BuildUpgrades;
+            node.display = show(!mode.compact || (middle && sidebar));
             if middle {
                 node.width = if mode.compact { px(380) } else { percent(100) };
                 node.margin = if mode.compact {
@@ -511,7 +659,11 @@ fn readings(
         .active_site()
         .filter(|_| mode.compact && !build.is_open)
         .and_then(guide);
-    hint.display = if opening.is_some() && !mode.drawer && !mode.locations && !tutorial.is_active()
+    hint.display = if opening.is_some()
+        && !mode.drawer
+        && !mode.locations
+        && !mode.manage
+        && !tutorial.is_active()
     {
         Display::Flex
     } else {
@@ -589,7 +741,16 @@ fn readings(
             Action::Open(tab) => mode.drawer && active(*tab, &nav),
             Action::Speed(speed) => clock.speed == *speed,
             Action::Start => !build.is_open || clock.is_paused(),
-            Action::Sites | Action::Locations => mode.locations,
+            Action::Sites => mode.locations,
+            Action::Manage => {
+                mode.manage
+                    || (mode.drawer
+                        && matches!(
+                            nav.primary,
+                            ui::PrimaryNav::Strategy | ui::PrimaryNav::Stats
+                        ))
+            }
+            Action::DismissManage => false,
             Action::Close | Action::Cash | Action::Demand | Action::Rating | Action::Leaders => {
                 false
             }
@@ -611,6 +772,11 @@ fn readings(
             Color::srgb_u8(87, 65, 27)
         } else if on {
             Color::srgb_u8(23, 98, 87)
+        } else if matches!(
+            action,
+            Action::Open(Tab::StatsSummary | Tab::StatsOperations | Tab::StrategyPricing)
+        ) {
+            Color::srgb_u8(23, 38, 56)
         } else {
             Color::WHITE.with_alpha(0.055)
         };

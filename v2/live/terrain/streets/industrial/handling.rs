@@ -92,8 +92,11 @@ pub(super) fn endwall(b: &mut Block, x: f32, z: f32, h: f32, trim: u32, side: f3
         .post(x + 0.181 * side, z - 0.796, 0.156, h + 0.131, 0.102, ZINC);
     b.fixtures
         .block(p(2.241, 2.387, 0.091), [0.227, 2.391, 1.382], trim);
-    b.fixtures
-        .block(p(2.241, 2.718, 0.241), [0.091, 0.764, 0.811], GLAZING);
+    b.fixtures.block(
+        p(2.241, crate::live::mm(2718), 0.241),
+        [0.091, 0.764, 0.811],
+        GLAZING,
+    );
     b.fixtures
         .block(p(2.241, 2.142, 0.261), [0.118, 0.091, 1.113], ZINC);
     b.fixtures

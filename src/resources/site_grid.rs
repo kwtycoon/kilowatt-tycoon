@@ -1,5 +1,6 @@
 //! Site grid for tile-based placement
 
+use crate::components::driver::VehicleType;
 use bevy::prelude::*;
 use std::collections::HashMap;
 
@@ -122,6 +123,11 @@ pub enum TileContent {
     Lot,             // Lot surface (asphalt parking area, driveway)
     ParkingBayNorth, // Parking stall facing up (car enters from south, charger at y-1)
     ParkingBaySouth, // Parking stall facing down (car enters from north, charger at y+1)
+    Fairway,         // Navigable water, separated from the road by a quay
+    OpenWater,       // Water outside the marked channel
+    Dock,
+    BoatSlip,
+    CamperBay,
     ChargerPad,
     TransformerPad,          // Transformer anchor (2x2)
     TransformerOccupied,     // Other tiles occupied by transformer
@@ -178,6 +184,7 @@ impl TileContent {
         matches!(
             self,
             TileContent::Road
+                | TileContent::Fairway
                 | TileContent::Lot
                 | TileContent::Entry
                 | TileContent::Exit
@@ -204,24 +211,34 @@ impl TileContent {
     pub fn is_parking(&self) -> bool {
         matches!(
             self,
-            TileContent::ParkingBayNorth | TileContent::ParkingBaySouth
+            TileContent::ParkingBayNorth
+                | TileContent::ParkingBaySouth
+                | TileContent::BoatSlip
+                | TileContent::CamperBay
         )
+    }
+
+    /// Charger compatibility alone cannot distinguish a berth from a road bay.
+    pub fn accepts_vehicle(self, vehicle: VehicleType) -> bool {
+        match vehicle {
+            VehicleType::Speedboat => self == Self::BoatSlip,
+            VehicleType::CamperVan => self == Self::CamperBay,
+            _ => matches!(self, Self::ParkingBayNorth | Self::ParkingBaySouth),
+        }
     }
 
     /// Check if a charger can be placed adjacent to this tile
     pub fn can_have_charger(&self) -> bool {
-        matches!(
-            self,
-            TileContent::ParkingBayNorth | TileContent::ParkingBaySouth
-        )
+        self.is_parking()
     }
 
     /// Get the charger pad offset for this parking bay orientation
     /// Returns (dx, dy) where the charger pad should be placed relative to the bay
     pub fn charger_offset(&self) -> Option<(i32, i32)> {
         match self {
-            TileContent::ParkingBayNorth => Some((0, -1)), // Charger below
-            TileContent::ParkingBaySouth => Some((0, 1)),  // Charger above
+            TileContent::CamperBay => Some((-1, 0)),
+            TileContent::BoatSlip | TileContent::ParkingBayNorth => Some((0, -1)), // Charger below
+            TileContent::ParkingBaySouth => Some((0, 1)),                          // Charger above
             _ => None,
         }
     }
@@ -1092,7 +1109,7 @@ impl SiteGrid {
         if !self.is_valid(x, y) {
             return None;
         }
-        [(x, y - 1), (x, y + 1)]
+        [(x, y - 1), (x, y + 1), (x + 1, y)]
             .into_iter()
             .find(|&(bx, by)| self.free_charger_pad(bx, by) == Ok((x, y)))
     }
@@ -1501,6 +1518,26 @@ impl SiteGrid {
         bays
     }
 
+    // Water routes are authored just like the entrance road. Only a fairway
+    // meeting the edge of the property can be a channel entrance or exit.
+    fn access_point(&self, kind: VehicleType, road: (i32, i32)) -> (i32, i32) {
+        if kind == VehicleType::Speedboat
+            && let Some(y) =
+                (0..self.height).find(|&y| self.get_content(road.0, y) == TileContent::Fairway)
+        {
+            return (road.0, y);
+        }
+        road
+    }
+
+    pub fn vehicle_entry(&self, kind: VehicleType) -> (i32, i32) {
+        self.access_point(kind, self.entry_pos)
+    }
+
+    pub fn vehicle_exit(&self, kind: VehicleType) -> (i32, i32) {
+        self.access_point(kind, self.exit_pos)
+    }
+
     /// Get all road tiles (for pathfinding)
     pub fn get_road_tiles(&self) -> Vec<(i32, i32)> {
         let mut roads = Vec::new();
@@ -1545,8 +1582,12 @@ impl SiteGrid {
             return None;
         }
         if !self.waiting_spaces.is_empty() {
+            let (bx, by) = charger_bay_positions[0];
+            let floating = self.get_content(bx, by) == TileContent::BoatSlip;
             return self.waiting_spaces.iter().copied().find(|&(x, y)| {
-                self.get_content(x, y).is_driveable()
+                let tile = self.get_content(x, y);
+                tile.is_driveable()
+                    && (tile == TileContent::Fairway) == floating
                     && !occupied_waiting.contains(&(x, y))
                     && !occupied_bays.contains(&(x, y))
             });

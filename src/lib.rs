@@ -57,6 +57,13 @@ pub mod ocpi;
 pub mod ocpp;
 #[cfg(feature = "openadr")]
 pub mod openadr;
+#[cfg(all(
+    target_arch = "wasm32",
+    any(feature = "ocpp", feature = "ocpi", feature = "openadr")
+))]
+mod protocol_feed;
+#[cfg(any(feature = "ocpp", feature = "ocpi"))]
+mod protocol_session;
 pub mod resources;
 pub mod states;
 pub mod systems;

@@ -3,7 +3,7 @@
 use super::{Orbit, Scene, lot};
 use bevy::{
     core_pipeline::tonemapping::Tonemapping,
-    light::{CascadeShadowConfig, EnvironmentMapLight, ShadowFilteringMethod},
+    light::{CascadeShadowConfig, EnvironmentMapLight},
     pbr::{DistanceFog, FogFalloff},
     post_process::dof::DepthOfField,
     prelude::*,
@@ -15,17 +15,64 @@ use kilowatt_tycoon::{
 };
 
 mod sky;
-pub(super) use sky::install;
+
+pub(super) fn install(app: &mut App) {
+    sky::install(app);
+    #[cfg(target_arch = "wasm32")]
+    {
+        use bevy::render::{RenderApp, mesh::allocator::MeshAllocatorSettings};
+        // Bound shared WebGL index buffers so a small changing mesh cannot
+        // invalidate the entire neighborhood's indices. Keep the allocator's
+        // padding for small, odd-length u16 index lists from glTF.
+        app.sub_app_mut(RenderApp)
+            .insert_resource(MeshAllocatorSettings {
+                min_slab_size: 512 * 1024,
+                max_slab_size: 512 * 1024,
+                ..default()
+            });
+    }
+}
+
+// The world, overhead view and non-clearing UI must agree on the format.
+// A regular color target also works without WebGL float color attachments.
+pub(super) fn target() -> impl Bundle {
+    (
+        Msaa::Off,
+        #[cfg(not(target_arch = "wasm32"))]
+        bevy::render::view::Hdr,
+    )
+}
+
+pub(super) fn studio(_thickness: f32) -> impl Bundle {
+    (
+        target(),
+        Tonemapping::TonyMcMapface,
+        #[cfg(not(target_arch = "wasm32"))]
+        (
+            bevy::core_pipeline::prepass::DeferredPrepass,
+            bevy::pbr::ScreenSpaceAmbientOcclusion {
+                constant_object_thickness: _thickness,
+                ..default()
+            },
+        ),
+    )
+}
+
+// WebGL2 has no compute passes or motion-vector prepass. FXAA works on
+// the resolved image without either of those inputs.
+#[cfg(target_arch = "wasm32")]
+pub(super) fn antialiasing() -> impl Bundle {
+    bevy::anti_alias::fxaa::Fxaa::default()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn antialiasing() -> impl Bundle {
+    bevy::anti_alias::taa::TemporalAntiAliasing::default()
+}
 
 pub(super) fn lens() -> impl Bundle {
     (
-        ShadowFilteringMethod::Temporal,
-        // Recover fine type, rubber edges and fabric after the temporal
-        // resolve. Keep enough headroom for the bright metal highlights.
-        bevy::anti_alias::contrast_adaptive_sharpening::ContrastAdaptiveSharpening {
-            sharpening_strength: 0.43,
-            ..default()
-        },
+        antialiasing(),
         Tonemapping::TonyMcMapface,
         ColorGrading {
             global: ColorGradingGlobal {
@@ -47,13 +94,42 @@ pub(super) fn lens() -> impl Bundle {
                 ..default()
             },
         },
+        DistanceFog::default(),
+        #[cfg(not(target_arch = "wasm32"))]
+        native_lens(),
+    )
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn native_lens() -> impl Bundle {
+    (
+        bevy::light::ShadowFilteringMethod::Temporal,
+        // Recover fine type, rubber edges and fabric after the temporal
+        // resolve. Keep enough headroom for the bright metal highlights.
+        bevy::anti_alias::contrast_adaptive_sharpening::ContrastAdaptiveSharpening {
+            sharpening_strength: 0.43,
+            ..default()
+        },
+        bevy::pbr::ScreenSpaceAmbientOcclusion {
+            constant_object_thickness: 0.6,
+            ..default()
+        },
+        bevy::pbr::ScreenSpaceReflections {
+            perceptual_roughness_threshold: 0.17,
+            linear_steps: 28,
+            thickness: 0.36,
+            ..default()
+        },
+        bevy::post_process::bloom::Bloom {
+            intensity: 0.058,
+            ..bevy::post_process::bloom::Bloom::OLD_SCHOOL
+        },
         DepthOfField {
             sensor_height: 0.036,
             aperture_f_stops: 1.8,
             max_circle_of_confusion_diameter: 9.,
             ..default()
         },
-        DistanceFog::default(),
     )
 }
 
@@ -76,7 +152,7 @@ pub(super) fn update(
         (
             &Orbit,
             &mut EnvironmentMapLight,
-            &mut DepthOfField,
+            Option<&mut DepthOfField>,
             &mut DistanceFog,
             &mut Camera,
         ),
@@ -115,12 +191,14 @@ pub(super) fn update(
         let (orbit, env, lens, fog, camera) = &mut *camera;
         // Keep the subject sharp during focus moves. At station scale the
         // lens stops down so the buildable area stays completely legible.
-        lens.focal_distance = orbit.distance;
-        // At arm's length the inlet, wrist and mating face sit on three
-        // different focal planes. Stop down as we come in close.
-        lens.aperture_f_stops = 2.35
-            + 2.25 * (1. - ramp(orbit.distance, 1.8, 6.))
-            + 4. * ramp(orbit.distance, 16., 54.);
+        if let Some(lens) = lens {
+            lens.focal_distance = orbit.distance;
+            // At arm's length the inlet, wrist and mating face sit on three
+            // different focal planes. Stop down as we come in close.
+            lens.aperture_f_stops = 2.35
+                + 2.25 * (1. - ramp(orbit.distance, 1.8, 6.))
+                + 4. * ramp(orbit.distance, 16., 54.);
+        }
         let storm = if weather.current_weather == WeatherType::Rainy {
             1.
         } else {
@@ -148,6 +226,7 @@ pub(super) fn update(
         // Budget the nearest shadow map for skin, mirrors and panel trim
         // at inspection range. The overview also needs a far cascade
         // beyond the opposite corner of the 120 m commercial forecourts.
+        #[cfg(not(target_arch = "wasm32"))]
         let bounds = if orbit.distance < 18. {
             [8.25, 19., 46., 135.]
         } else if orbit.distance < 60. {
@@ -155,6 +234,15 @@ pub(super) fn update(
         } else {
             [49., 106., 178., 312.]
         };
+        // Bevy's WebGL light uniform has room for one cascade.
+        #[cfg(target_arch = "wasm32")]
+        let bounds = [if orbit.distance < 18. {
+            32.
+        } else if orbit.distance < 60. {
+            106.
+        } else {
+            312.
+        }];
         if shadows.bounds != bounds {
             shadows.bounds = bounds.to_vec();
             shadows.overlap_proportion = 0.18;

@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<tileset version="1.10" tiledversion="1.11.0" name="kilowatt_tiles" tilewidth="64" tileheight="64" tilecount="165" columns="0">
+<tileset version="1.10" tiledversion="1.11.0" name="kilowatt_tiles" tilewidth="64" tileheight="64" tilecount="170" columns="0">
  <grid orientation="orthogonal" width="1" height="1"/>
 
  <tile id="0" type="Grass">
@@ -1133,6 +1133,47 @@
 
  <tile id="149">
   <image width="64" height="64" source="../fixed/tent2.png"/>
+ </tile>
+
+ <tile id="178" type="Fairway">
+  <properties>
+   <property name="content_type" value="Fairway"/>
+   <property name="locked" type="bool" value="true"/>
+   <property name="driveable" type="bool" value="true"/>
+  </properties>
+  <image width="64" height="64" source="../world/tiles/tile_fairway.png"/>
+ </tile>
+
+ <tile id="179" type="OpenWater">
+  <properties>
+   <property name="content_type" value="OpenWater"/>
+   <property name="locked" type="bool" value="true"/>
+  </properties>
+  <image width="64" height="64" source="../world/tiles/tile_open_water.png"/>
+ </tile>
+
+ <tile id="180" type="Dock">
+  <properties>
+   <property name="content_type" value="Dock"/>
+   <property name="locked" type="bool" value="true"/>
+  </properties>
+  <image width="64" height="64" source="../world/tiles/tile_dock.png"/>
+ </tile>
+
+ <tile id="181" type="CamperBay">
+  <properties>
+   <property name="content_type" value="CamperBay"/>
+   <property name="locked" type="bool" value="true"/>
+  </properties>
+  <image width="64" height="64" source="../world/tiles/tile_camper_bay.png"/>
+ </tile>
+
+ <tile id="182" type="BoatSlip">
+  <properties>
+   <property name="content_type" value="BoatSlip"/>
+   <property name="locked" type="bool" value="true"/>
+  </properties>
+  <image width="64" height="64" source="../world/tiles/tile_boat_slip.png"/>
  </tile>
 
 </tileset>

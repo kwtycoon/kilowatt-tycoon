@@ -1,6 +1,9 @@
 //! Shared charging hardware. Z=0 is the face of the inlet. The plug shell
 //! stops here, its keyed nose enters 19 mm into the 25 mm insulated bore.
-use super::super::access;
+use super::super::{
+    access,
+    marine::{HINGE_RELIEF, OPENING_RADIUS},
+};
 use super::*;
 use crate::live::charger::{PIN_BEVEL, PIN_RATIO, PINS, pin_tip_z};
 
@@ -10,6 +13,99 @@ pub(super) struct Socket {
     cover: Model,
     indicator: Handle<Mesh>,
     pin: Vec3,
+    gunwale: Option<Gunwale>,
+}
+
+// The runabout uses the same CCS carrier and terminals behind the skin,
+// with a deeper drain surround, a top lamp and a gelcoat-matched lid.
+struct Gunwale {
+    trim: Model,
+    lid: Model,
+    lamp: Handle<Mesh>,
+}
+
+impl Gunwale {
+    fn build(meshes: &mut Assets<Mesh>) -> Self {
+        let (trim, lid, lamp) = Self::parts();
+        Self {
+            trim: trim.bake(meshes),
+            lid: lid.bake(meshes),
+            lamp: lamp.bake(meshes).remove(0).0,
+        }
+    }
+
+    fn parts() -> (Kit, Kit, Kit) {
+        let size = access::Cover::new(false);
+        let mid = Vec3::Y * size.y;
+        let mut trim = Kit::default();
+        let mut lid = Kit::default();
+        let mut lamp = Kit::default();
+        let pearl = (3, 0xf4f3e9);
+        // The skin is 17 mm proud of the mating face. The dark sealing
+        // skirt rolls back down to the shared rubber faceplate inside.
+        let r = OPENING_RADIUS;
+        trim.bezel(
+            RECESS,
+            mid + Vec3::Y * (HINGE_RELIEF * 0.5),
+            &[
+                (-0.046, 0.174, 0.221 + HINGE_RELIEF, r + 0.001),
+                (0.014, 0.174, 0.221 + HINGE_RELIEF, r + 0.001),
+                (0.0171, 0.175, 0.22 + HINGE_RELIEF, r + 0.002),
+                (0.0178, 0.172, 0.218 + HINGE_RELIEF, r + 0.001),
+                (0.0178, 0.166, 0.214 + HINGE_RELIEF, r),
+                (0.016, 0.163, 0.213 + HINGE_RELIEF, r - 0.001),
+                (0.0008, 0.161, 0.211 + HINGE_RELIEF, r - 0.002),
+                (0., 0.151, 0.191, 0.032),
+                (-0.044, 0.15, 0.19, 0.032),
+            ],
+            10,
+            true,
+        );
+        // Let the slit shine through the open hatch, between the raised
+        // locking tooth and the hinge shaft. Leave both ears unobstructed.
+        let light = vec3(0., 0.0605, 0.00023);
+        trim.face(INK, light, vec3(0.044, 0.007, 0.001), 0.003);
+        lamp.face(
+            (0, 0xffffff),
+            light + Vec3::Z * 0.00065,
+            vec3(0.041, 0.0048, 0.0008),
+            0.0023,
+        );
+        // Thin inner liner and compression gasket, visible when open.
+        lid.face(INK, mid + Vec3::Z * 0.0065, vec3(0.15, 0.189, 0.007), 0.032);
+        lid.bezel(
+            RUBBER,
+            mid,
+            &[
+                (0.004, 0.136, 0.17, 0.021),
+                (0.0016, 0.133, 0.168, 0.02),
+                (0.0014, 0.129, 0.164, 0.018),
+                (0.004, 0.128, 0.161, 0.017),
+            ],
+            8,
+            true,
+        );
+        lid.face(
+            pearl,
+            mid + Vec3::Z * 0.012,
+            vec3(size.width, size.height, 0.010),
+            0.036,
+        );
+        let tab = size.pull();
+        lid.face(INK, tab - Vec3::Z * 0.002, vec3(0.044, 0.007, 0.003), 0.003);
+        lid.face(STEEL, tab, vec3(0.038, 0.004, 0.0033), 0.002);
+        // Small inlaid double wave matching the transom.
+        for dy in [-0.003, 0.003] {
+            let points: Vec<_> = (0..=14)
+                .map(|i| {
+                    let t = i as f32 / 14.;
+                    mid + vec3(0.039 * (t - 0.5), dy + 0.0029 * (t * TAU).sin(), 0.017)
+                })
+                .collect();
+            lid.line(if dy < 0. { GRAPHITE } else { STEEL }, &points, 0.0011);
+        }
+        (trim, lid, lamp)
+    }
 }
 
 const RECESS: Finish = (0, 0x080b0e);
@@ -646,6 +742,7 @@ impl Socket {
             cover: cover.bake(meshes),
             indicator: lens.bake(meshes).remove(0).0,
             pin,
+            gunwale: (!bike).then(|| Gunwale::build(meshes)),
         }
     }
 }
@@ -773,12 +870,18 @@ impl Parts {
             pose.scale = Vec3::splat(super::super::CAR_SCALE.recip());
         }
         let paint = &self.finishes[INK.0];
+        let fitted = socket.gunwale.as_ref().filter(|_| kind == Speedboat);
         parent
             .spawn((pose, Visibility::Inherited))
-            .with_children(|p| self.draw(p, &socket.base, paint));
+            .with_children(|p| {
+                self.draw(p, &socket.base, paint);
+                if let Some(fit) = fitted {
+                    self.draw(p, &fit.trim, paint);
+                }
+            });
         parent.spawn((
             access::Indicator,
-            Mesh3d(socket.indicator.clone()),
+            Mesh3d(fitted.map_or(&socket.indicator, |f| &f.lamp).clone()),
             MeshMaterial3d(self.indicators[0].clone()),
             pose,
             Visibility::Hidden,
@@ -790,13 +893,42 @@ impl Parts {
                 pose,
                 Visibility::Inherited,
             ))
-            .with_children(|p| self.draw(p, &socket.cover, paint));
+            .with_children(|p| self.draw(p, fitted.map_or(&socket.cover, |f| &f.lid), paint));
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rolled_hatch_corners_swing_inside_the_marine_gasket() {
+        let (_, lid, lamp) = Gunwale::parts();
+        let dimensions = access::Cover::new(false);
+        let hinge = access::Motion::Cover(Transform::IDENTITY, dimensions.pin());
+        let center = Vec2::Y * (dimensions.y + HINGE_RELIEF * 0.5);
+        let radius = OPENING_RADIUS - 0.002;
+        let half = vec2(0.161, 0.211 + HINGE_RELIEF) * 0.5;
+        for step in 0..=96 {
+            let pose = hinge.pose(step as f32 / 96.);
+            for p in lid.vertices().map(|p| pose.transform_point(p)) {
+                if p.z <= 0.0178 {
+                    // Use the narrowest part of the rubber surround
+                    // through its full depth, including the hinge sweep.
+                    let corner =
+                        ((p.xy() - center).abs() - half + Vec2::splat(radius)).max(Vec2::ZERO);
+                    assert!(corner.length() < radius, "hatch rub at {step}: {p:?}");
+                }
+                if step == 96 {
+                    assert!(p.y > 0.054, "hatch interferes with the plug at {p:?}");
+                }
+            }
+        }
+        for p in lamp.vertices() {
+            assert!(p.y > 0.056 && p.y < dimensions.pin().y - 0.007);
+            assert!(p.z < 0.0014, "LED hits the door seal at {p:?}");
+        }
+    }
 
     #[test]
     fn cutaway_keeps_the_mating_surface_and_opens_the_wire_cup() {

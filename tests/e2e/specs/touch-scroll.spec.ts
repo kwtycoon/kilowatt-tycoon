@@ -40,6 +40,7 @@ function bridgeSummary(s: BridgeState | null): string {
 async function waitForBridge(page: Page, timeout = 60_000): Promise<void> {
   await page.waitForFunction(
     () => (window as any).__kwtycoon_bridge != null,
+    undefined,
     { timeout },
   );
 }
@@ -239,12 +240,8 @@ test.describe("Touch scroll on iPad", () => {
       return;
     }
 
-    // ── 1. Splash → Play Now ──────────────────────────────────────
-    await page.goto("/", { waitUntil: "domcontentloaded" });
-    const playBtn = page.locator("button", { hasText: "PLAY NOW" });
-    await expect(playBtn).toBeVisible({ timeout: 60_000 });
-    await playBtn.click();
-    log("Clicked PLAY NOW");
+    // Exercise the direct link. The expandable report belongs to the classic UI.
+    await page.goto("/?view=2d#play", { waitUntil: "domcontentloaded", timeout: 60_000 });
 
     await expect(page.locator("canvas")).toBeAttached({ timeout: 60_000 });
     await page.locator("canvas").click({ position: { x: 10, y: 10 }, force: true });
@@ -291,7 +288,7 @@ test.describe("Touch scroll on iPad", () => {
 
     // ── 5. (Transformer skipped — L2 doesn't require one for validation)
 
-    // ── 6. Start day, 10x speed, wait for DayEnd ─────────────────
+    // ── 6. Start day, fast speed, wait for DayEnd ────────────────
     await tapElementUntil(
       page,
       "StartDayButton",
@@ -299,9 +296,10 @@ test.describe("Touch scroll on iPad", () => {
       (b) => b != null && b.game_time > 0,
     );
     await tapElement(page, "SpeedButton_Fast");
-    log("Day started at 10x speed");
+    log("Day started at fast speed");
 
-    await waitForStateWithLogs(page, "DayEnd", 240_000, 10_000);
+    const retina = testInfo.project.use.deviceScaleFactor === 2;
+    await waitForStateWithLogs(page, "DayEnd", retina ? 340_000 : 240_000, 10_000);
     log("Reached DayEnd state");
 
     // ── 7. Expand KPI section ────────────────────────────────────
@@ -315,8 +313,14 @@ test.describe("Touch scroll on iPad", () => {
     // more chargers and richer data.
     const originalVp = page.viewportSize()!;
     await page.setViewportSize({ width: originalVp.width, height: 500 });
-    // Wait longer for Bevy to re-layout after viewport resize (CI frames can be >1s).
-    await page.waitForTimeout(3_000);
+    // The browser resizes first. On software GPUs the Bevy report can keep
+    // its old height for several seconds, putting the drag outside the canvas.
+    await page.waitForFunction(() => {
+      const canvas = document.querySelector("canvas");
+      const rect = (window as any).__kwtycoon_bridge?.elements?.DayEndScrollBody;
+      return canvas?.height === innerHeight * devicePixelRatio && rect?.height > 0 &&
+        rect.y + rect.height <= innerHeight;
+    }, undefined, { timeout: 45_000 });
 
     // Re-fetch scroll body rect after resize — layout coordinates have shifted.
     const scrollRect = await waitForElement(page, "DayEndScrollBody", 10_000);

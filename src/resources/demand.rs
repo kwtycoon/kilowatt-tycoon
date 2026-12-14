@@ -23,6 +23,7 @@ pub fn base_demand_for_archetype(archetype: crate::resources::SiteArchetype) -> 
         SiteArchetype::GasStation => 6.0,
         SiteArchetype::FleetDepot => 4.0,
         SiteArchetype::ScooterHub => 18.0,
+        SiteArchetype::Marina => 6.5,
     }
 }
 
@@ -42,6 +43,7 @@ pub fn initial_spawn_delay_for_archetype(archetype: crate::resources::SiteArchet
     use crate::resources::SiteArchetype;
     match archetype {
         SiteArchetype::ScooterHub => 60.0,
+        SiteArchetype::Marina => 120.0,
         _ => 600.0,
     }
 }
@@ -221,6 +223,16 @@ pub fn time_of_day_multiplier_for_archetype(
         };
     }
 
+    if archetype == SiteArchetype::Marina {
+        // Leisure traffic. Boats come back for a top-up after lunch and before sunset.
+        return match hour {
+            0..=5 | 22..=23 => 0.15,
+            6..=8 | 20..=21 => 0.65,
+            12..=14 | 16..=18 => 1.4,
+            _ => 1.0,
+        };
+    }
+
     time_of_day_multiplier(hour)
 }
 
@@ -256,7 +268,12 @@ pub fn generate_procedural_driver_for_site(
     id_counter: u32,
     archetype: crate::resources::SiteArchetype,
 ) -> DriverData {
-    let vehicle = random_vehicle_type_for_site(rng, archetype);
+    // Introduce both sides of the marina before mixing in the day's traffic.
+    let vehicle = match (archetype, id_counter) {
+        (crate::resources::SiteArchetype::Marina, 1) => VehicleType::Speedboat,
+        (crate::resources::SiteArchetype::Marina, 2) => VehicleType::CamperVan,
+        _ => random_vehicle_type_for_site(rng, archetype),
+    };
 
     DriverData {
         id: format!("proc_{id_counter}"),
@@ -274,6 +291,8 @@ pub fn generate_procedural_driver_for_site(
 /// Generate realistic charge needs based on vehicle type (2-900 kWh range)
 pub fn charge_needed_for_vehicle(rng: &mut impl Rng, vehicle: VehicleType) -> f32 {
     match vehicle {
+        VehicleType::Speedboat => rng.random_range(50.0..145.0),
+        VehicleType::CamperVan => rng.random_range(34.0..86.0),
         VehicleType::Compact => rng.random_range(20.0..50.0), // Small battery (Bolt, Leaf)
         VehicleType::Sedan => rng.random_range(30.0..80.0),   // Mid-size (Model 3, Ioniq 6)
         VehicleType::Crossover => rng.random_range(40.0..100.0), // Crossover (Ioniq 5, EV6)
@@ -316,6 +335,8 @@ fn random_vehicle_type_for_site(
     let roll = rng.random::<f32>();
 
     match archetype {
+        SiteArchetype::Marina if roll < 0.53 => VehicleType::Speedboat,
+        SiteArchetype::Marina => VehicleType::CamperVan,
         SiteArchetype::ScooterHub => match roll {
             x if x < 0.78 => VehicleType::Scooter,    // 78%
             x if x < 0.97 => VehicleType::Motorcycle, // 19%
@@ -345,6 +366,8 @@ pub fn random_vehicle_name_for_type(rng: &mut impl Rng, vehicle: VehicleType) ->
 
 fn random_vehicle_name(rng: &mut impl Rng, vehicle: VehicleType) -> String {
     let names = match vehicle {
+        VehicleType::Speedboat => vec!["Skerry 22", "Wake 21", "Aster Runabout"],
+        VehicleType::CamperVan => vec!["Tamarack RV", "Boreal Tourer", "Horizon Camper"],
         VehicleType::Compact => vec![
             "Chevy Bolt",
             "Nissan Leaf",

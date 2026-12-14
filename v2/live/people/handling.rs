@@ -8,6 +8,7 @@ use super::{
 };
 
 mod boarding;
+pub(super) mod grinder;
 mod stance;
 #[cfg(test)]
 mod tests;
@@ -24,6 +25,8 @@ pub(crate) struct Action {
     pub neighbors: Option<[Transform; 2]>,
     /// A sideways step while still facing the car, from/to and fraction.
     pub shuffle: Option<(Transform, Transform, f32)>,
+    /// Fixed berth datum, independent of the boat's instantaneous roll.
+    pub pier: Option<Transform>,
     /// World-space hand frames on the actual connector.
     pub grip: Option<Transform>,
     pub support: Option<Transform>,
@@ -354,6 +357,7 @@ impl Body<'_> {
         power: f32,
         walk: f32,
         effort: f32,
+        brace: f32,
     ) {
         let shoes = [LEFT, RIGHT].map(|side| self.sole(side));
         let difference = (self.j[13].translation.y - target.y - 0.26).max(0.);
@@ -388,7 +392,7 @@ impl Body<'_> {
         // Make room for the wrist and cable between the knees on low
         // charging sockets without changing either planted footprint.
         let spread = (1. - ease(target.y, 0.49, 0.93)) * power * (1. - walk) * 0.87;
-        self.support(shoes, walk > 0., spread);
+        self.support(shoes, walk > 0., spread.max(1.435 * brace));
         for &(side, hand, amount) in hands {
             self.shoulder(side, hand.wrist.translation, amount);
         }
@@ -422,7 +426,7 @@ pub(super) fn visit(
     body.stand();
     let walk = action.walk.clamp(0., 1.);
     if let Some((start, end, t)) = action.shuffle {
-        body.shuffle(root, start, end, t);
+        body.shuffle(root, start, end, t, action.pier.is_some());
     } else if walk > 0. {
         let rest = [LEFT, RIGHT].map(|s| body.sole(s));
         let gait = rig::pedestrian(look, skin, action.metres);
@@ -437,6 +441,9 @@ pub(super) fn visit(
         }
         body.curb(root, look, ground);
     }
+    let pier_brace = action
+        .pier
+        .map_or(0., |pier| body.pier(root, look, action, pier));
     let power = action.reach.clamp(0., 1.);
     if let Some(handle) = action.grip.filter(|_| power > 0.) {
         let frame = relative(root, handle);
@@ -481,7 +488,7 @@ pub(super) fn visit(
         // hand on the real grip as the other settles onto the thigh.
         let weight = (1. - walk) * (1. - hands[1].2);
         focus.y -= (focus.y - 0.535).max(0.) * brace * weight;
-        body.reach(&hands, focus, power, walk, action.effort);
+        body.reach(&hands, focus, power, walk, action.effort, pier_brace);
         if hands[1].2 < 1. {
             body.ready_hand(other, power * weight, brace);
         }

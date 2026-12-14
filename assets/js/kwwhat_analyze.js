@@ -1,153 +1,113 @@
-// kwwhat Analysis Engine (standalone)
-//
-// Lazy-loads DuckDB-WASM, feeds OCPP messages + ports through kwwhat's
-// compiled SQL models, and returns charger reliability metrics.
-//
-// Dependencies:
-//   - window.__kwtycoon_kwwhat_models (from kwwhat_models.js)
-//   - DuckDB-WASM loaded from jsDelivr CDN on first call
-//
-// Usage:
-//   var result = await window.kwwhatAnalyze(messages, ports);
-//   // result.ok === true  -> result.metrics has the data
-//   // result.ok === false -> result.error has the message
+// Load the query engine only on request. Give each snapshot a private worker
+// and release its WASM heap when done, even if a model or download fails.
+import { csv, portColumns, protocols } from "./protocol_model.js";
 
-(function () {
-  "use strict";
+// The bundled module avoids WebKit preloading the CDN's root-relative
+// Arrow imports from the game origin. Keep jsDelivr as a fallback.
+const engine = "@duckdb/duckdb-wasm@1.32.0";
+const loadDuckDB = () => import("https://esm.sh/" + engine + "/es2022/duckdb-wasm.bundle.mjs")
+  .catch(() => import("https://cdn.jsdelivr.net/npm/" + engine + "/+esm"));
 
-  var DUCKDB_CDN = "https://cdn.jsdelivr.net/npm/@duckdb/duckdb-wasm@1.29.0/+esm";
-  var duckdbMod = null;
-  var db = null;
+async function sql(name) {
+  const response = await fetch(new URL("../analytics/" + name + ".sql", import.meta.url));
+  if (!response.ok) throw Error(`Couldn’t load ${name}.sql (HTTP ${response.status})`);
+  return response.text();
+}
 
-  function messagesToCsv(messages) {
-    var lines = ["timestamp,id,action,msg"];
-    for (var i = 0; i < messages.length; i++) {
-      var m = messages[i];
-      var msg = (m.msg || "").replace(/"/g, '""');
-      lines.push(
-        (m.timestamp || "") + "," +
-        (m.id || "") + "," +
-        (m.action || "") + ',"' + msg + '"'
-      );
-    }
-    return lines.join("\n");
-  }
-
-  function portsToCsv(ports) {
-    var lines = [
-      "charge_point_id,location_id,port_id,connector_id,connector_type,commissioned_ts,decommissioned_ts",
-    ];
-    for (var i = 0; i < ports.length; i++) {
-      var p = ports[i];
-      lines.push(
-        (p.charge_point_id || "") + "," +
-        (p.location_id || "") + "," +
-        (p.port_id || "") + "," +
-        (p.connector_id || "") + "," +
-        (p.connector_type || "") + "," +
-        (p.commissioned_ts || "") + ","
-      );
-    }
-    return lines.join("\n");
-  }
-
-  async function ensureDuckDB() {
-    if (db) return;
-    duckdbMod = await import(DUCKDB_CDN);
-    var bundles = duckdbMod.getJsDelivrBundles();
-    var bundle = await duckdbMod.selectBundle(bundles);
-    var worker = await duckdbMod.createWorker(bundle.mainWorker);
-    var logger = new duckdbMod.ConsoleLogger(duckdbMod.LogLevel.WARNING);
-    db = new duckdbMod.AsyncDuckDB(logger, worker);
+async function snapshot(messages, ports, run) {
+  if (!messages?.length) throw Error("There are no OCPP messages in this snapshot.");
+  const [duckdb, adapter] = await Promise.all([loadDuckDB(), sql("game")]);
+  const bundle = await duckdb.selectBundle(duckdb.getJsDelivrBundles());
+  const worker = await duckdb.createWorker(bundle.mainWorker);
+  const db = new duckdb.AsyncDuckDB(new duckdb.ConsoleLogger(duckdb.LogLevel.WARNING), worker);
+  // A blocked blob worker can emit an error without rejecting instantiate().
+  // Bound its lifetime so players can retry after a network or policy change.
+  let timeout;
+  const unavailable = new Promise((_, reject) => {
+    worker.addEventListener("error", () => reject(Error("The browser blocked or stopped the DuckDB worker.")), { once: true });
+    timeout = setTimeout(() => reject(Error("DuckDB didn’t finish within two minutes.")), 120000);
+  });
+  async function execute() {
     await db.instantiate(bundle.mainModule);
-  }
-
-  function pct(num, den) {
-    if (Number(den) === 0) return "N/A";
-    return (Number(num) / Number(den) * 100).toFixed(1) + "%";
-  }
-
-  window.kwwhatAnalyze = async function (messages, ports) {
+    await db.registerFileText("ocpp_messages.csv", csv(protocols.ocpp.columns, messages));
+    await db.registerFileText("ocpp_ports.csv", csv(portColumns, ports || []));
+    const conn = await db.connect();
     try {
-      var models = window.__kwtycoon_kwwhat_models;
-      if (!models || models.length === 0) {
-        return { ok: false, error: "kwwhat_models.js not loaded" };
-      }
-      if (!messages || messages.length === 0) {
-        return { ok: false, error: "No OCPP messages to analyze" };
-      }
-
-      await ensureDuckDB();
-
-      var ocppCsv = messagesToCsv(messages);
-      var portsCsv = portsToCsv(ports || []);
-
-      await db.registerFileText("ocpp_logs.csv", ocppCsv);
-      await db.registerFileText("ports.csv", portsCsv);
-
-      var conn = await db.connect();
-      try {
-        try { await conn.query("ATTACH ':memory:' AS \"RAW\""); } catch (_) {}
-        await conn.query('CREATE SCHEMA IF NOT EXISTS "RAW"."SEED"');
-        await conn.query(
-          'CREATE OR REPLACE TABLE "RAW"."SEED"."ocpp_1_6_synthetic_logs_14d" AS ' +
-          "SELECT timestamp, id, action, replace(msg, '''', '\"') as msg " +
-          "FROM read_csv('ocpp_logs.csv', auto_detect=true, header=true)"
-        );
-        await conn.query(
-          'CREATE OR REPLACE TABLE "RAW"."SEED"."ports" AS ' +
-          "SELECT * FROM read_csv('ports.csv', auto_detect=true, header=true)"
-        );
-
-        for (var i = 0; i < models.length; i++) {
-          await conn.query(
-            'CREATE OR REPLACE TABLE "' + models[i].name + '" AS (' + models[i].sql + ")"
-          );
-        }
-
-        var metrics = {};
-
-        var att = (await conn.query(
-          "SELECT count(*) as total, count(*) FILTER (WHERE is_successful) as ok FROM fact_charge_attempts"
-        )).toArray()[0];
-        metrics.attemptTotal = Number(att.total);
-        metrics.attemptSuccess = Number(att.ok);
-        metrics.attemptSuccessRate = pct(att.ok, att.total);
-
-        var vis = (await conn.query(
-          "SELECT count(*) as total, count(*) FILTER (WHERE is_successful) as ok FROM fact_visits"
-        )).toArray()[0];
-        metrics.visitTotal = Number(vis.total);
-        metrics.visitSuccess = Number(vis.ok);
-        metrics.visitSuccessRate = pct(vis.ok, vis.total);
-
-        var dt = (await conn.query(
-          "SELECT type, round(sum(duration_minutes),1) as mins, count(*) as n FROM fact_downtime_daily GROUP BY type"
-        )).toArray();
-        metrics.downtime = [];
-        for (var d = 0; d < dt.length; d++) {
-          metrics.downtime.push({
-            type: dt[d].type,
-            minutes: Number(dt[d].mins),
-            incidents: Number(dt[d].n),
-          });
-        }
-
-        var tot = (await conn.query(
-          "SELECT (SELECT count(*) FROM int_transactions) as txns, " +
-          "(SELECT count(*) FROM int_status_changes) as statusChanges"
-        )).toArray()[0];
-        metrics.transactions = Number(tot.txns);
-        metrics.statusChanges = Number(tot.statusChanges);
-        metrics.messagesAnalyzed = messages.length;
-        metrics.portsCount = (ports || []).length;
-
-        return { ok: true, metrics: metrics };
-      } finally {
-        await conn.close();
-      }
-    } catch (err) {
-      return { ok: false, error: err.message || String(err) };
+      await conn.query(adapter);
+      return await run(conn, db);
+    } finally {
+      await conn.close();
     }
-  };
-})();
+  }
+  try {
+    return await Promise.race([execute(), unavailable]);
+  } finally {
+    clearTimeout(timeout);
+    await db.terminate();
+  }
+}
+
+// Arrow returns 64-bit integers as BigInt, including epoch milliseconds.
+async function query(conn, statement) {
+  return (await conn.query(statement)).toArray().map(row => {
+    const data = row.toJSON();
+    for (const key in data) if (typeof data[key] === "bigint") data[key] = Number(data[key]);
+    return data;
+  });
+}
+
+const percent = (n, total) => total ? (100 * n / total).toFixed(1) + "%" : "N/A";
+
+async function analyze(conn) {
+  const [models, report] = await Promise.all([sql("kwwhat"), sql("report")]);
+  const revision = models.match(/github\.com\/appspace\/kwwhat\/commit\/([a-f0-9]{40})/)?.[1];
+  await conn.query(models);
+  await conn.query(report);
+  const [metrics] = await query(conn, `
+    SELECT (SELECT count(*) FROM int_transactions) AS transactions,
+           (SELECT count(*) FROM int_status_changes) AS statusChanges,
+           (SELECT count(*) FROM raw.ocpp_logs) AS messagesAnalyzed,
+           (SELECT epoch_ms(min(ingested_timestamp)) FROM stg_ocpp_logs) AS firstMs,
+           (SELECT epoch_ms(max(ingested_timestamp)) FROM stg_ocpp_logs) AS lastMs,
+           count(*) FILTER (WHERE completed) AS attemptTotal,
+           count(*) FILTER (WHERE completed AND is_successful) AS attemptSuccess
+    FROM kw_attempts`);
+  if (!metrics.messagesAnalyzed) throw Error("No valid OCPP messages were found.");
+  metrics.revision = revision;
+  metrics.ports = await query(conn, "SELECT * FROM kw_ports ORDER BY site, charger, port");
+  metrics.visits = await query(conn, "SELECT * FROM kw_visits ORDER BY start_ms DESC, charger, txn");
+  metrics.outages = await query(conn, `
+    SELECT * EXCLUDE (start_ms, end_ms), start_ms AS "start", end_ms AS "end"
+    FROM kw_outages ORDER BY minutes DESC, start_ms, charger`);
+  metrics.downtime = await query(conn, `
+    SELECT type, sum(minutes) AS minutes, count(*) AS incidents FROM kw_outages GROUP BY type ORDER BY type`);
+  metrics.portsCount = metrics.ports.length;
+  metrics.visitTotal = metrics.visits.filter(v => v.outcome !== "active").length;
+  metrics.visitSuccess = metrics.visits.filter(v => v.outcome === "first" || v.outcome === "retry").length;
+  metrics.visitSuccessRate = percent(metrics.visitSuccess, metrics.visitTotal);
+  metrics.attemptSuccessRate = percent(metrics.attemptSuccess, metrics.attemptTotal);
+  return metrics;
+}
+
+window.kwwhatAnalyze = async function (messages, ports) {
+  try {
+    const metrics = await snapshot(messages, ports, analyze);
+    metrics.skipped = messages.length - metrics.messagesAnalyzed;
+    return { ok: true, metrics };
+  } catch (error) {
+    return { ok: false, error: error.message || String(error) };
+  }
+};
+
+// Match the filenames and column order consumed by kwwhat's DuckDB demo.
+// Only fixed filenames and queries reach SQL. Message text is input data.
+window.kwwhatExport = (messages, ports) => snapshot(messages, ports, async (conn, db) => {
+  const { zipSync } = await import("https://cdn.jsdelivr.net/npm/fflate@0.8.2/+esm");
+  const files = {};
+  for (const table of ["ocpp_logs", "chargers", "ports", "connectors"]) {
+    const name = table === "ocpp_logs" ? "ocpp_1_6_synthetic_logs_14d.csv" : table + ".csv";
+    await conn.query(`COPY raw.${table} TO '${name}' (FORMAT CSV, HEADER TRUE)`);
+    files[name] = await db.copyFileToBuffer(name);
+  }
+  return new Blob([zipSync(files, { level: 1 })], { type: "application/zip" });
+});

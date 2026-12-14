@@ -6,7 +6,7 @@ A tycoon game and full-stack EV charging network simulator. Place chargers, bala
 
 Built with [Bevy](https://bevyengine.org/) 0.17+ in Rust. Runs native (macOS, Windows, Linux) and in the browser via WASM.
 
-**Play the native game in 3D** with `cargo v2`. Pick an [operator](v2/art/operators/README.md), place your first charger and open First Street Station. Use **Sites** to expand across all four maps. Press **O** to meet your operator, **C** to tour the neighborhood, **F** to follow a customer, **P** to trace power and **F8** to hide the interface. **F6** switches to the overhead view in the same run. Both views share Bevy’s simulation, routing, power dispatch and ledger. The [v2 guide](v2/README.md) covers menus, controls, playtests and recordings. Regular `cargo run` starts in 2D.
+**Play in 3D** with `cargo v2` on desktop or [`trunk serve` in the browser](#wasm). Pick an [operator](v2/art/operators/README.md), place your first charger and open First Street Station. Use the station menu to rent new locations. Press **O** to meet your operator, **C** to tour the neighborhood, **F** to follow a customer, **P** to trace power and **F8** to hide the interface. **F6** switches to the overhead view in the same run. Both views share Bevy’s simulation, routing, power dispatch and ledger. The [v2 guide](v2/README.md) covers menus, controls, playtests and recordings. Regular `cargo run` starts in 2D.
 
 **Inspect a connector** with **I** while following a charging visit or after selecting a dispenser. In **Pinout**, select a contact to match the cable socket with the vehicle pin. Scrub through the [cutaway](v2/README.md#connectors-and-wear) or try **Wear test** on a sample. Each installed lead ages separately. Operations flags worn leads for preventive replacement before they jam or need a technician.
 
@@ -44,13 +44,54 @@ cargo test
 python3 tools/build_assets.py
 ```
 
+Use `cargo v2 --mute` or `KW_MUTE=1 cargo run` to launch without speaker output. Native verification, captures and Codex runs are silent by default.
+
 ### WASM
 
-Test the game locally in the browser:
+Run these commands from the repository root. The first two are one-time setup.
 
 ```bash
+rustup target add wasm32-unknown-unknown
+cargo install trunk --version 0.21.14 --locked
 trunk serve
 ```
+
+Open [the local game](http://127.0.0.1:8080/) in a WebGL 2 browser with hardware acceleration enabled. **Play Now** launches the full game in 3D. Use **Camera → Switch to 2D** or **F6** to change views without restarting. Choose **Play in 2D** on the landing page for a lighter launch that skips the 3D assets.
+
+For a silent browser session, open [`?mute=1#play`](http://127.0.0.1:8080/?mute=1#play). WebDriver sessions open silently by default.
+
+Direct links work with [`#play`](http://127.0.0.1:8080/#play) for 3D and [`?view=2d#play`](http://127.0.0.1:8080/?view=2d#play) for classic mode. For deployment, run `trunk build --release` and serve the entire `dist/` directory over HTTP, including `assets/` and `v2/`.
+
+### Nerd curtain
+
+In either browser view, press **F2** or tap **Nerds** on the right edge. Build a charger, open the station and watch the messages arrive. Times use the simulated UTC clock.
+
+Select a number above the chart to plot it, then click or tap a point to open the message behind that reading. To investigate a spike, select **Peak** or focus the chart and press **Enter**. The display pauses on the original message, even if it’s several pages back.
+
+| Protocol | What to explore |
+| --- | --- |
+| OCPP 1.6J | **Chargers** shows each charge point’s latest status and reading. Inspect a transaction to see its meter samples, paired replies and errors. |
+| OpenADR 3.0 | **Signals** shows the latest prices, grid requests and reports for each site. Choose **Signal history** to chart the grid rate, retail price, carbon intensity or meter readings. Add solar and storage to see generation, dispatch and battery charge. |
+| OCPI 2.3.0 | **Sessions** shows one row per visit. Open a charge detail record to see the published tariff, average rate and final bill. Trace the visit to inspect authorization and running totals. An interrupted visit can show delivered energy with no charge. |
+
+Open an OCPI receipt or an OCPP `StopTransaction` to compare the bill’s energy with the change in the charger’s meter, to the nearest Wh. A match requires the same charger, driver token and start time. Select **OCPP · Txn** for the meter readings or the **OpenADR** site peak for grid reports during that visit. Site demand includes other vehicles, solar and storage.
+
+Each site numbers its own chargers. The network keeps the original IDs at the first site and prefixes later ones with the site number. For example, `chg_01` and `s2-chg_01` identify two different chargers. The port registry records sales and keeps the original commissioning date across reboots.
+
+Press **/** to search decoded fields and raw payloads. Filter by source, message type or **Issues**. Open an OCPI incident to see the site and check its chargers for OCPP faults. Opening a record or scrolling back holds the display while the simulation continues. **Resume** catches up, **←** and **→** step between records, and **Esc** backs out. Press **F2** to return to the game.
+
+Each protocol retains a rolling history in this browser tab, roughly 16 MiB per protocol. **Export** saves all retained messages as CSV or the matching rows as CSV or JSONL, including both halves of paired calls. OCPP also offers the port registry. A new game or reload clears the history.
+
+### Charging overview with kwwhat
+
+Open **F2 → OCPP → kwwhat** to analyze all retained OCPP messages. The game keeps running. The report holds a snapshot so you can move between the numbers and their source messages. **Resume** returns to live data.
+
+- Select a site to compare visit success, minute-weighted uptime, energy delivered and the share of rated capacity used. An active visit stays out of the completed totals.
+- Filter visits by end date or outcome. Select a visit to inspect its transaction and follow the links to the OCPI receipt and OpenADR grid readings. **Return to kwwhat overview** restores your filters.
+- Select an interruption to see the fault or the last message before a communications gap. Choose a port to open its status history.
+- **Inputs · ZIP** exports the entire snapshot as four CSVs for the [upstream kwwhat demo](https://github.com/appspace/kwwhat/tree/main/demo). You can also use **OCPP → Export → kwwhat inputs · ZIP** directly.
+
+Analysis runs in the browser. The first report downloads DuckDB-Wasm and its JSON extension. ZIP export loads a compression library. The game sends no logs to these providers. See [kwwhat tools](tools/kwwhat/README.md) for offline checks, definitions and upstream refresh instructions.
 
 ### Level editing
 

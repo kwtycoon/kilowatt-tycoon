@@ -34,6 +34,7 @@ impl Path {
         end: Transform,
         width: f32,
         carrying: bool,
+        parallel: bool,
     ) -> Self {
         // Route to the cabinet, then reverse the waypoints for the loaded leg.
         let local =
@@ -47,16 +48,22 @@ impl Path {
         let aisle = sign * (width * 0.5 + 0.29).max(vehicle.x.abs()).min(1.75);
         let approach = dock.x.signum() * 0.85;
         let mut points = vec![vehicle];
-        // Leave the doorway laterally clear of the wing mirror and tyres.
-        let run = (vehicle.y - 1.38).max(0.);
-        if run > 1.35 {
-            points.push(vec2(aisle, vehicle.y - 0.5));
-        }
-        if vehicle.x * dock.x < 0. {
-            points.push(vec2(aisle, 1.38));
-            points.push(vec2(approach, 1.33));
+        if parallel {
+            // A pull-through bay has a continuous walkway along the driver's
+            // side. The door faces the cabinet and doesn't need a detour.
+            points.push(vec2(dock.x.lerp(vehicle.x, 0.6), 1.54));
         } else {
-            points.push(vec2(aisle, 1.68));
+            // Leave the doorway laterally clear of the wing mirror and tyres.
+            let run = (vehicle.y - 1.38).max(0.);
+            if run > 1.35 {
+                points.push(vec2(aisle, vehicle.y - 0.5));
+            }
+            if vehicle.x * dock.x < 0. {
+                points.push(vec2(aisle, 1.38));
+                points.push(vec2(approach, 1.33));
+            } else {
+                points.push(vec2(aisle, 1.68));
+            }
         }
         points.push(vec2(approach, 0.74));
         points.push(dock);
@@ -104,7 +111,16 @@ impl Path {
         }
         line(last, *points.last().unwrap(), &mut push);
         let length = samples.last().unwrap().metres;
-        let ramp = if carrying { 0.58 } else { 0.46 };
+        // Turning from the parallel RV inlet towards the rack is almost
+        // a full about-face. Take an extra beat before the first stride
+        // so the outstretched hand and connector do not whip round.
+        let ramp = if carrying && parallel {
+            0.82
+        } else if carrying {
+            0.58
+        } else {
+            0.46
+        };
         let speed = if carrying { 1.23 } else { 1.49 };
         let duration = (length / speed + ramp).max(2. * ramp + 0.15);
         Self {

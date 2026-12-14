@@ -1,8 +1,8 @@
-//! Native four-day campaign smoke test. Time and arrivals are scripted.
-//! The optional full lot stress test also supplies enough starting cash to
-//! buy all 70 chargers. It requests a distinct installed ID for every visit.
+//! Native five-day campaign smoke test. Time, arrivals and opening capital
+//! are scripted. The full-lot pass buys all 82 chargers and requests a
+//! distinct installed ID for every visit.
 //! The loaded game owns site rental, construction, day transitions, routing,
-//! charging, utility settlement, and the same account across all four sites.
+//! charging, utility settlement, and the same account across all five sites.
 use super::super::{
     Orbit, Scene, ViewMode,
     deck::Action,
@@ -32,12 +32,17 @@ use std::{collections::HashMap, path::PathBuf, time::Duration};
 
 #[path = "connector_test.rs"]
 mod connectors;
+#[path = "sites_test/foliage.rs"]
+mod foliage;
 
 #[derive(Resource, Default)]
 struct Campaign {
+    marina: bool,
     every_bay: bool,
     study: bool,
     watched: usize,
+    outbound: usize,
+    wave_inspection: usize,
     filming: bool,
     neighborhoods: bool,
     pads: Vec<(i32, i32)>,
@@ -83,6 +88,13 @@ impl Campaign {
     fn opening_frame(&self) -> usize {
         50 + self.pads.len().saturating_sub(4)
     }
+    fn stop(&self) -> &'static Stop {
+        if self.marina {
+            &ROUTE[4]
+        } else {
+            &ROUTE[self.day - 1]
+        }
+    }
     fn expected_visits(&self, stop: &Stop) -> usize {
         if self.every_bay {
             stop.bays
@@ -100,7 +112,7 @@ struct Stop {
     visitors: &'static [VehicleType],
 }
 
-const ROUTE: [Stop; 4] = {
+const ROUTE: [Stop; 5] = {
     use BuildTool::*;
     use SiteArchetype::*;
     use VehicleType::*;
@@ -133,6 +145,13 @@ const ROUTE: [Stop; 4] = {
             pads: &[(5, 7), (11, 11), (20, 16)],
             visitors: &[Scooter, Motorcycle],
         },
+        Stop {
+            kind: Marina,
+            bays: 12,
+            transformer: Some((Transformer1000kVA, 2, 9)),
+            pads: &[(10, 13), (11, 8)],
+            visitors: &[Speedboat, CamperVan],
+        },
     ]
 };
 
@@ -147,10 +166,15 @@ impl Stop {
 }
 
 pub(super) fn install(app: &mut App, every_bay: bool) {
+    let marina = std::env::args().any(|s| s == "--verify-marina");
     let filming = app.world().resource::<Recording>().active();
+    if !filming && !every_bay {
+        foliage::install(app);
+    }
     app.insert_resource(Campaign {
+        marina,
         every_bay,
-        study: std::env::args().any(|s| s == "--verify-connectors"),
+        study: marina || std::env::args().any(|s| s == "--verify-connectors"),
         filming,
         neighborhoods: filming
             && !every_bay
@@ -161,8 +185,15 @@ pub(super) fn install(app: &mut App, every_bay: bool) {
         if filming { 1. / 30. } else { 1. / 24. },
     )))
     .add_systems(
+        PreUpdate,
+        continue_report
+            .after(bevy::ui::UiSystems::Focus)
+            .run_if(in_state(AppState::DayEnd)),
+    )
+    .add_systems(
         Update,
         drive
+            .before(crate::live::workshop::control)
             .before(super::super::photo::toggle)
             .before(GameSystemSet::TimeUpdate)
             .before(GameSystemSet::BuildInput)
@@ -172,6 +203,23 @@ pub(super) fn install(app: &mut App, every_bay: bool) {
         Last,
         (observe, audit_motion, connectors::check.before(observe)),
     );
+}
+
+// The report reads Changed<Interaction> in Update, independently of the
+// game input sets. Inject the press between UI focus and that reader so
+// focus cannot clear it before the report gets a chance to observe it.
+fn continue_report(
+    test: Res<Campaign>,
+    mut buttons: Query<(&ComputedNode, &mut Interaction), With<DayEndContinueButton>>,
+) {
+    let mut visible = false;
+    for (layout, mut interaction) in &mut buttons {
+        if layout.size().min_element() > 0. {
+            assert!(!visible, "duplicate Continue on day {}", test.day);
+            visible = true;
+            *interaction = Interaction::Pressed;
+        }
+    }
 }
 
 fn audit_motion(
@@ -221,7 +269,9 @@ fn audit_motion(
 fn snap(commands: &mut Commands, test: &mut Campaign, name: &str) {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("v2/captures")
-        .join(if test.study {
+        .join(if test.marina {
+            "marina"
+        } else if test.study {
             "charging"
         } else if test.every_bay {
             "full-lots"
@@ -258,8 +308,23 @@ fn check_pads(
     let bays = grid.get_parking_bays();
     assert_eq!(bays.len(), stop.bays);
     let mut copy = grid.clone();
+    let mut slips = 0;
     for (x, y) in bays {
-        let (dx, dy) = grid.get_content(x, y).charger_offset().unwrap();
+        let bay = grid.get_content(x, y);
+        let (dx, dy) = bay.charger_offset().unwrap();
+        let vehicle = match bay {
+            TileContent::BoatSlip => {
+                assert_eq!((dx, dy), (0, -1));
+                slips += 1;
+                VehicleType::Speedboat
+            }
+            TileContent::CamperBay => {
+                assert_eq!((dx, dy), (-1, 0));
+                VehicleType::CamperVan
+            }
+            _ => stop.visitors[0],
+        };
+        assert!(bay.accepts_vehicle(vehicle));
         let (a, b) = (x + dx, y + dy);
         point(view, site, a, b);
         assert!(validate_placement(&stop.tool(), grid, game, a, b));
@@ -274,16 +339,28 @@ fn check_pads(
             Some((x, y))
         );
         let tile = |(x, y): (i32, i32)| UVec3::new(x as u32, y as u32, 0);
-        for (from, to) in [(grid.entry_pos, (x, y)), ((x, y), grid.exit_pos)] {
-            assert!(
-                nav.pathfind(&mut PathfindArgs::new(tile(from), tile(to)))
-                    .is_some(),
-                "{} no path {from:?} -> {to:?}",
-                site.name
-            );
+        let arrival = grid.vehicle_entry(vehicle);
+        let departure = grid.vehicle_exit(vehicle);
+        for (from, to) in [(arrival, (x, y)), ((x, y), departure)] {
+            let route = nav
+                .pathfind(&mut PathfindArgs::new(tile(from), tile(to)))
+                .unwrap_or_else(|| panic!("{} no path {from:?} -> {to:?}", site.name));
+            assert!(!route.is_partial());
+            for p in route.path() {
+                let surface = grid.get_content(p.x as i32, p.y as i32);
+                let afloat = matches!(surface, TileContent::Fairway | TileContent::BoatSlip);
+                assert_eq!(
+                    afloat,
+                    vehicle == VehicleType::Speedboat,
+                    "{vehicle:?} at {p:?}"
+                );
+            }
         }
     }
     assert_eq!(copy.get_charger_bays().len(), stop.bays);
+    if stop.kind == SiteArchetype::Marina {
+        assert_eq!(slips, 6);
+    }
     println!(
         "{} checked {} projected pads and their inbound/outbound paths",
         site.name, stop.bays
@@ -298,7 +375,6 @@ enum Click {
     Tab(Tab),
     Tool(BuildTool),
     Start,
-    Continue,
 }
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
@@ -330,7 +406,6 @@ fn drive(
         Option<&Destination>,
         Option<&ui::SecondaryTabButton>,
         Option<&ui::BuildToolButton>,
-        Has<DayEndContinueButton>,
         Has<FleetOfferDeclineButton>,
     )>,
 ) {
@@ -338,6 +413,17 @@ fn drive(
         return;
     }
     *pointer = GamePointer::default();
+    if *state.get() == AppState::DayEnd {
+        assert!(
+            test.settled,
+            "station closed before settlement on day {}, {} of {} charged at frame {}",
+            test.day,
+            test.served.len(),
+            test.arrived.len(),
+            test.frame
+        );
+        return;
+    }
     // Decline optional offers using the actual button so neither a modal
     // nor unscheduled contract traffic can cover the route under test.
     for (mut interaction, layout, .., decline) in &mut buttons {
@@ -348,15 +434,10 @@ fn drive(
             Interaction::None
         });
     }
-    let report_ready = buttons
-        .iter()
-        .any(|(_, layout, _, _, _, _, end, _)| end && layout.size().x > 0.);
     let locations_open = mode.locations;
     let mut click = |c: Click| {
         let mut count = 0;
-        for (mut interaction, layout, action, destination, tab, tool, continue_button, _) in
-            &mut buttons
-        {
+        for (mut interaction, layout, action, destination, tab, tool, _) in &mut buttons {
             let target = match c {
                 Click::Sites => {
                     action == Some(&Action::Sites) && destination.is_none() && !locations_open
@@ -366,7 +447,6 @@ fn drive(
                 Click::Tab(t) => tab.is_some_and(|b| b.tab == t),
                 Click::Tool(t) => tool.is_some_and(|b| b.tool == t),
                 Click::Start => action == Some(&Action::Start),
-                Click::Continue => continue_button,
             };
             if target && layout.size().min_element() > 0. {
                 *interaction = Interaction::Pressed;
@@ -375,26 +455,17 @@ fn drive(
         }
         assert_eq!(count, 1, "visible control {c:?} on day {}", clock.day);
     };
-    if *state.get() == AppState::DayEnd {
-        assert!(
-            test.settled,
-            "station closed before settlement on day {}, {} of {} charged at frame {}",
-            test.day,
-            test.served.len(),
-            test.arrived.len(),
-            test.frame
-        );
-        // Let Bevy lay out the real report before pressing its Continue button.
-        if report_ready {
-            click(Click::Continue);
-        }
-        return;
-    }
     if test.day != clock.day as usize {
         test.day = clock.day as usize;
         test.frame = 0;
-        if test.day == 1 && test.every_bay {
-            game.reset_with_cash(3_600_000.);
+        if test.day == 1 {
+            // The five scripted openings exceed one large lot's budget.
+            // Use a single funded ledger for the entire campaign.
+            game.reset_with_cash(if test.every_bay {
+                4_650_000.
+            } else {
+                1_300_000.
+            });
         }
         test.pads.clear();
         test.charged_at.clear();
@@ -418,22 +489,22 @@ fn drive(
         }
         return;
     }
-    let stop = &ROUTE[test.day - 1];
+    let stop = test.stop();
     assert!(mode.compact && !mode.flat);
     let view = projection.active().unwrap();
-    if test.day > 1 {
+    if test.day > 1 || test.marina {
         match frame {
             8 => click(Click::Sites),
             11 | 15 => click(Click::Switch(stop.kind)),
-            10 if test.day == 3 => snap(&mut commands, &mut test, "locations"),
-            14 if test.day == 3 => snap(&mut commands, &mut test, "stations"),
+            10 if test.day == 3 || test.marina => snap(&mut commands, &mut test, "locations"),
+            14 if test.day == 3 || test.marina => snap(&mut commands, &mut test, "stations"),
             _ => {}
         }
     }
     if frame < 21 {
         return;
     }
-    assert_eq!(sites.owned_sites.len(), test.day);
+    assert_eq!(sites.owned_sites.len(), test.day + usize::from(test.marina));
     let site = sites.active_site_mut().unwrap();
     assert_eq!(site.archetype, stop.kind, "viewed site on day {}", test.day);
     if frame == 21 {
@@ -470,10 +541,39 @@ fn drive(
             **orbit = lens;
         }
     } else if test.study {
+        // Inspect the actual charging lead in mid-session. Pausing for
+        // this view must freeze the wakes and wear as well as the boat.
+        if test.marina && test.wave_inspection != 0 {
+            match test.wave_inspection {
+                1 | 18 => keys.press(KeyCode::F8),
+                2 | 19 => keys.release(KeyCode::F8),
+                5 => snap(&mut commands, &mut test, "live-connection"),
+                6 => keys.press(KeyCode::KeyI),
+                7 => keys.release(KeyCode::KeyI),
+                13 => {
+                    assert!(clock.is_paused());
+                    snap(&mut commands, &mut test, "wave-wear");
+                }
+                15 => keys.press(KeyCode::Escape),
+                16 => keys.release(KeyCode::Escape),
+                20 => assert!(mode.photo.is_some() && !clock.is_paused()),
+                _ => {}
+            }
+            test.wave_inspection = if test.wave_inspection >= 20 {
+                0
+            } else {
+                test.wave_inspection + 1
+            };
+        }
         // Each shoot follows a single driver. Long depot approaches must
         // finish before the next requested visitor is called to the lot.
         if frame > test.opening_frame()
             && test.watched == test.arrived.len()
+            && (!test.marina
+                || test
+                    .arrived
+                    .last()
+                    .is_none_or(|id| !poses.body.contains_key(id)))
             && let Some(next) = site.driver_schedule.drivers.get_mut(test.watched)
         {
             next.arrival_time = next.arrival_time.min(clock.game_time);
@@ -503,12 +603,33 @@ fn drive(
             keys.release(KeyCode::KeyF);
         }
     } else if let Some(&id) = test.served.first()
-        && test.inspecting < if test.every_bay { 100 } else { 180 }
+        && test.inspecting
+            < if test.every_bay {
+                100
+            } else {
+                180 + foliage::FRAMES
+            }
     {
         // Freeze only the clock. The tap, lens, caption and Escape path
         // still run inside the same schedules as the player controls.
         test.inspecting += 1;
-        let frame = test.inspecting;
+        // Keep C cycling, F8 restoration and Home exactly as before. The
+        // extra photographs run inside the final paused photo-mode hold.
+        let frame = if let Some((index, capture)) = foliage::take(test.inspecting) {
+            assert!(mode.photo.is_some());
+            if capture {
+                snap(
+                    &mut commands,
+                    &mut test,
+                    &format!("foliage-{}-{}", clock.day, index + 1),
+                );
+            }
+            return;
+        } else if test.inspecting > 171 {
+            test.inspecting - foliage::FRAMES
+        } else {
+            test.inspecting
+        };
         if matches!(frame, 1 | 37) {
             assert!(!mode.follow.enabled);
             clock.pause();
@@ -683,10 +804,12 @@ fn drive(
             game.first_technician_fault_injected = true;
             // Use the ordinary midnight opening for the dense schedules.
             // The short daytime tour starts at lunch for even daylight.
-            clock.game_time = if test.study {
-                [9.6, 10.5, 7.1, 11.2][test.day - 1] * 3600.
+            clock.game_time = if test.marina {
+                8.45 * 3600.
+            } else if test.study {
+                [9.6, 10.5, 7.1, 11.2, 13.5][test.day - 1] * 3600.
             } else if test.neighborhoods {
-                [7.2, 10.9, 13., 13.72][test.day - 1] * 3600.
+                [7.2, 10.9, 13., 13.72, 15.9][test.day - 1] * 3600.
             } else if test.every_bay && stop.bays > 8 {
                 0.
             } else {
@@ -707,7 +830,20 @@ fn drive(
             site.driver_schedule = DriverSchedule {
                 drivers: (0..n)
                     .map(|i| {
-                        let vehicle = stop.visitors[i % stop.visitors.len()];
+                        let (px, py) = test.pads[i];
+                        let (bx, by) = site
+                            .grid
+                            .get_tile(px, py)
+                            .unwrap()
+                            .linked_parking_bay
+                            .unwrap();
+                        // Match the installed hardware even if another map's
+                        // berth ordering differs from the tour's arrival order.
+                        let vehicle = match site.grid.get_content(bx, by) {
+                            TileContent::BoatSlip => VehicleType::Speedboat,
+                            TileContent::CamperBay => VehicleType::CamperVan,
+                            _ => stop.visitors[i % stop.visitors.len()],
+                        };
                         let target = Some({
                             chargers
                                 .iter()
@@ -778,11 +914,11 @@ fn observe(
     assert!(
         test.elapsed
             < if test.study {
-                21000
+                26000
             } else if test.filming {
-                8600
+                10800
             } else {
-                5300
+                6700
             }
             && test.frame
                 < if test.study {
@@ -818,16 +954,16 @@ fn observe(
                 ROUTE[0].pads.len()
             }
         );
-        assert_eq!(sites.owned_sites.len(), 4);
+        assert_eq!(sites.owned_sites.len(), ROUTE.len());
         assert_eq!(
             game.sessions_completed,
-            if test.every_bay { 70 } else { 11 }
+            if test.every_bay { 82 } else { 13 }
         );
         assert_eq!(test.written, test.shots);
         assert!(game.ledger.is_balanced());
         game.ledger.verify_cash(game.cash).unwrap();
         println!(
-            "Verified 4 days, 4 station layouts, 70 connected bays, {} paid visits, shared ledger, overnight cleanup and return to the first site.",
+            "Verified 5 days, 5 station layouts, 82 connected bays, {} paid visits, shared ledger, overnight cleanup and return to the first site.",
             game.sessions_completed
         );
         exit.write(AppExit::Success);
@@ -838,9 +974,20 @@ fn observe(
     }
     assert!(build.is_open && scene.active && scene.site == Some(site.id));
     assert!(!mode.drawer && !mode.locations && build.selected_tool == BuildTool::Select);
-    let stop = &ROUTE[test.day - 1];
-    if matches!(test.inspecting, 19 | 55 | 94 | 121 | 146 | 171) {
+    let stop = test.stop();
+    if matches!(test.inspecting, 19 | 55 | 94 | 121 | 146 | 171)
+        || foliage::take(test.inspecting).is_some_and(|(_, capture)| capture)
+    {
         let (eye, lens) = *camera;
+        if foliage::take(test.inspecting).is_some() {
+            assert!(mode.photo.is_some());
+            assert!(eye.translation.distance(lens.eye()) < 0.001);
+            assert!(
+                eye.forward()
+                    .dot((lens.focus - eye.translation).normalize())
+                    > 0.9999
+            );
+        }
         for (block, visible) in &obstacles {
             assert!(
                 *visible == Visibility::Hidden || !block.obscures(eye.translation, lens.focus),
@@ -852,6 +999,28 @@ fn observe(
     }
     if test.study {
         // Connector shots are sampled by the visit audit.
+        if test.marina
+            && !test.filming
+            && [12, 24, 38, 53, 65, 76, 91, 116, 142, 163]
+                .contains(&(test.frame - test.opening_frame()))
+        {
+            let f = test.frame - test.opening_frame();
+            snap(&mut commands, &mut test, &format!("arrival-{f:03}"));
+        }
+        if test.marina {
+            for (e, d, m, _) in &drivers {
+                if mode.follow.target != Some(e) || d.vehicle_type != VehicleType::Speedboat {
+                    continue;
+                }
+                if m.phase == MovementPhase::DepartingHappy {
+                    test.outbound += 1;
+                    let f = test.outbound;
+                    if !test.filming && [5, 16, 30, 46, 65, 84, 102].contains(&f) {
+                        snap(&mut commands, &mut test, &format!("departure-{f:03}"));
+                    }
+                }
+            }
+        }
     } else if test.neighborhoods {
         if test
             .neighborhood_frame()
@@ -919,16 +1088,55 @@ fn observe(
             let center = position(x, y);
             let pose = poses.body[&e];
             let supply = position(pad.0, pad.1);
-            super::parking_test::check_stop(e, d, pose, center, supply);
+            assert!(site.grid.get_content(x, y).accepts_vehicle(d.vehicle_type));
+            match d.vehicle_type {
+                VehicleType::Speedboat | VehicleType::CamperVan => {
+                    let (heading, offset) = if d.vehicle_type == VehicleType::Speedboat {
+                        (Vec3::Z, (0, -1))
+                    } else {
+                        (Vec3::NEG_Z, (-1, 0))
+                    };
+                    assert_eq!(pad, (x + offset.0, y + offset.1));
+                    if d.vehicle_type == VehicleType::Speedboat {
+                        let slip = marina::berth(x, y, site.grid.width, site.grid.height);
+                        assert!(slip.translation.distance(center) < 0.001);
+                        let expected = clock.lake.now.hull(slip, 0., Vec3::ZERO);
+                        assert!(pose.translation.distance(expected.translation) < 0.001);
+                        assert!(pose.rotation.dot(expected.rotation).abs() > 0.999999);
+                        let water = clock.lake.now.level(center);
+                        let freeboard = pose.translation.y - water;
+                        assert!(
+                            (0.38..0.58).contains(&freeboard),
+                            "boat off the water at {freeboard} m"
+                        );
+                    } else {
+                        assert!(pose.translation.distance(center) < 0.001);
+                        assert!(pose.forward().dot(heading) > 0.99999);
+                    }
+                }
+                _ => super::parking_test::check_stop(e, d, pose, center, supply),
+            }
             let local = pose.rotation.inverse() * (supply - pose.translation);
-            let (front, back, _) = traffic::bounds(d.vehicle_type);
+            let (front, back, width) = traffic::bounds(d.vehicle_type);
+            let beside = d.vehicle_type == VehicleType::CamperVan;
             assert!(
-                local.z < front - 0.5 || local.z > back + 0.5,
+                if beside {
+                    local.x < -width * 0.5 - 0.5
+                } else {
+                    local.z < front - 0.5 || local.z > back + 0.5
+                },
                 "{:?} intersects charger {local:?}",
                 d.vehicle_type
             );
             assert!(ports.0.contains_key(&e) && people.exterior.contains_key(&e));
             test.served.push(e);
+            if test.marina && !test.filming {
+                snap(
+                    &mut commands,
+                    &mut test,
+                    &format!("{:?}-charging", d.vehicle_type).to_lowercase(),
+                );
+            }
             println!(
                 "{}  {:?} charging at {:.1} kW",
                 site.name, d.vehicle_type, c.current_power_kw
@@ -979,6 +1187,16 @@ fn observe(
             "Day {} settled {sessions} visits, {kwh:.2} kWh, ${:.2} collected",
             clock.day, site.total_revenue
         );
+        if test.marina {
+            assert_eq!(test.watched, 2);
+            assert_eq!(game.sessions_completed, 2);
+            println!(
+                "Verified Breakwater Marina, one waterborne speedboat and one pull-through RV, both complete paid visits, {:.2} kWh and ledger.",
+                kwh
+            );
+            exit.write(AppExit::Success);
+            return;
+        }
         clock.game_time = DAY_LENGTH_SECONDS - 1.;
         test.settled = true;
     }

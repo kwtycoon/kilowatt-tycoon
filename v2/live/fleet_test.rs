@@ -139,6 +139,7 @@ enum Click {
     Station,
     Accept,
     Build,
+    Manage,
     Dashboard,
     Tab(Tab),
     Tool(BuildTool),
@@ -264,6 +265,7 @@ fn drive(
         match test.frame {
             8 => Click::Stations,
             12 => Click::Station,
+            16 if clock.day == 3 => Click::Manage,
             18 if clock.day == 3 => Click::Dashboard,
             _ if clock.day == 3 => return,
             16 => Click::Station,
@@ -357,6 +359,7 @@ fn drive(
                 Click::Station => dest.is_some_and(|s| s.0 == plan.station),
                 Click::Accept => accept.is_some_and(|a| a.contract_id == plan.operator),
                 Click::Build => action == Some(&Action::Open(Tab::BuildChargers)),
+                Click::Manage => action == Some(&Action::Manage),
                 Click::Dashboard => action == Some(&Action::Open(Tab::StatsSummary)),
                 Click::Tab(t) => tab.is_some_and(|b| b.tab == t),
                 Click::Tool(t) => tool.is_some_and(|b| b.tool == t),

@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <title>Timber finger pier</title>
+  <defs>
+    <pattern id="boards" width="64" height="16" patternUnits="userSpaceOnUse">
+      <rect width="64" height="16" fill="#755342"/>
+      <path d="M0 1h64v7H0Z" fill="#b78c6d"/>
+      <path d="M0 9h64v7H0Z" fill="#bd9572"/>
+      <path d="M0 1.4h64M0 9.4h64" stroke="#deb991" stroke-width=".8"/>
+      <path d="M2 6Q23 4 39 5T63 4M5 13q17 1 25-1t26 1" opacity=".29" stroke="#765442" stroke-width=".7" fill="none"/>
+      <path d="M7 3h1m48 0h1M7 11h1m48 0h1" stroke="#664a38" stroke-width="1.5" stroke-linecap="round"/>
+    </pattern>
+  </defs>
+  <rect width="64" height="64" fill="url(#boards)"/>
+  <path d="M2 0v64M62 0v64" stroke="#614838" stroke-width="4"/>
+  <path d="M4 0v64M60 0v64" stroke="#dfb287" stroke-width="1.25"/>
+  <path d="M13 27q15 0 20 1t12-1M28 45q4-2 13 0M15 19h14M39 53h12" stroke="#805a43" opacity=".44" fill="none"/>
+</svg>

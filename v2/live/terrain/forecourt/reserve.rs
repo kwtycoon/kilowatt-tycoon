@@ -59,18 +59,11 @@ fn scrub(b: &mut Block, center: Vec3, rng: &mut StdRng) {
             Quat::from_rotation_y(a) * Quat::from_rotation_z(r * 0.23),
             color,
         );
-        if i % 3 != 0 {
-            continue;
-        }
-        for k in 0..17 {
-            b.foliage.blade(
-                c,
-                a + k as f32 * 2.4,
-                rng.random_range(0.41..1.56),
-                rng.random_range(0.24..0.56),
-                0.022,
-                [0xb7813b, 0x997a40, 0x706333, 0xd5a867][k % 4],
-            );
+        if i == 4 {
+            planting::rosette(b, c + Vec3::X * size, a);
+        } else if i > 0 && i % 3 == 0 {
+            let h = rng.random_range(0.24..0.42);
+            planting::tussock(b, rng, c, h, SiteArchetype::FleetDepot, i == 9);
         }
     }
 }
@@ -80,37 +73,17 @@ fn scrub(b: &mut Block, center: Vec3, rng: &mut StdRng) {
 fn tropical(b: &mut Block, base: Vec3, rng: &mut StdRng) {
     for i in -1..=1 {
         let p = base + Vec3::X * (i as f32 * 1.12);
-        for k in 0..27 {
-            b.foliage.blade(
+        let size = rng.random_range(0.47..0.68);
+        planting::tussock(b, rng, p, size, SiteArchetype::ScooterHub, false);
+        for k in 0..rng.random_range(4..8) {
+            let yaw = k as f32 * 2.4 + p.x + rng.random_range(-0.284..0.284);
+            planting::frond(
+                b,
                 p,
-                k as f32 * 2.4 + p.x,
-                rng.random_range(0.16..1.49),
-                rng.random_range(0.38..0.77),
-                0.135,
-                [0x145539, 0x38874a, 0x659c42, 0x417a45][k % 4],
+                yaw,
+                rng.random_range(0.56..0.91),
+                rng.random_range(0.38..0.54),
             );
-        }
-        for k in 0..9 {
-            let a = k as f32 * 2.4 + p.x;
-            let out = vec3(a.cos(), 0., a.sin());
-            let stalk = p + Vec3::Y * rng.random_range(0.64..0.92);
-            let tip = stalk + out * rng.random_range(0.42..0.60);
-            b.fixtures.rod(p, stalk, 0.014, 0x416336);
-            b.fixtures.rod(stalk, tip, 0.009, 0x548244);
-            for n in 0..10 {
-                let t = n as f32 * 0.095;
-                for s in [-1., 1.] {
-                    let shade = [0x448641, 0x255e36, 0x628d41, 0x366b31][(k + n) % 4];
-                    b.foliage.blade(
-                        stalk.lerp(tip, t),
-                        a + s * (1.25 - 0.52 * t),
-                        0.29 - 0.83 * t,
-                        0.25 - 0.094 * t,
-                        0.041,
-                        shade,
-                    );
-                }
-            }
         }
         let stem = p + Vec3::X * 0.27;
         let h = rng.random_range(0.74..1.12);
@@ -170,7 +143,14 @@ pub(super) fn edges(b: &mut Block, grid: &SiteGrid, at: (i32, i32), p: Vec3, kin
         }
     } else if j == 0 && kind == SiteArchetype::ParkingLot && edge > 0 {
         if i % 5 == 1 || i % 5 == 2 {
-            planting(b, &mut rng, p.with_y(0.) + Vec3::Z * 1.94, Vec3::Z, Vec3::X);
+            planting::bed(
+                b,
+                &mut rng,
+                p.with_y(0.) + Vec3::Z * 1.94,
+                Vec3::Z,
+                Vec3::X,
+                kind,
+            );
         } else if i % 5 == 3 {
             shrubs(b, &mut rng, p + Vec3::Z * 0.95, 0.73, 0.62);
         }

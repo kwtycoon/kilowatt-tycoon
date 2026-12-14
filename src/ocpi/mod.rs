@@ -53,16 +53,17 @@ impl Plugin for OcpiPlugin {
                 ocpi_hacker_event_system,
             )
                 .chain()
+                // Observe the same frame as OCPP, including closing-time payments.
+                .after(crate::systems::day_ending_system)
+                .after(crate::systems::GameSystemSet::MovementUpdate)
                 .run_if(in_state(AppState::Playing)),
         );
 
         #[cfg(target_arch = "wasm32")]
         {
-            app.init_resource::<feed::OcpiFeedState>();
-            app.add_systems(
-                PostUpdate,
-                feed::ocpi_feed_system.run_if(in_state(AppState::Playing)),
-            );
+            app.init_resource::<feed::OcpiFeedState>()
+                .add_systems(OnEnter(AppState::Loading), feed::reset)
+                .add_systems(PostUpdate, feed::ocpi_feed_system);
         }
     }
 }

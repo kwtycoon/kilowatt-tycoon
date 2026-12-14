@@ -22,11 +22,3 @@ pub(crate) struct KpiExpanded;
 /// Marker for the modal container so the toggle system can change its width.
 #[derive(Component, Debug, Clone, Copy)]
 pub(crate) struct DayEndModalContainer;
-
-/// Share on LinkedIn button marker.
-#[derive(Component, Debug, Clone, Copy)]
-pub struct LinkedInShareButton;
-
-/// Resource storing LinkedIn share text for the current day end.
-#[derive(Resource, Debug, Clone)]
-pub(crate) struct DayEndShareText(pub String);

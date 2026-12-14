@@ -22,8 +22,7 @@ use bevy::prelude::*;
 
 pub use character_setup::*;
 use day_end::interactions::{
-    auto_submit_score_on_day_end, day_end_system, kpi_toggle_system, linkedin_share_system,
-    on_exit_day_end,
+    auto_submit_score_on_day_end, day_end_system, kpi_toggle_system, on_exit_day_end,
 };
 use day_end::report::prepare_day_end_report;
 use day_end::ui::spawn_day_end_ui;
@@ -154,8 +153,7 @@ impl Plugin for StatesPlugin {
             .add_systems(OnExit(AppState::DayEnd), on_exit_day_end)
             .add_systems(
                 Update,
-                (day_end_system, kpi_toggle_system, linkedin_share_system)
-                    .run_if(in_state(AppState::DayEnd)),
+                (day_end_system, kpi_toggle_system).run_if(in_state(AppState::DayEnd)),
             )
             // Global UI scroll
             .init_resource::<TouchScrollState>()

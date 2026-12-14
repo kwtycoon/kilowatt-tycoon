@@ -1,0 +1,538 @@
+//! Exercise the real incident, dispatch and operator systems without a window.
+use super::{
+    hacker_attack_system, hero_repair_system, incident, reconcile_repair_requests_system,
+    robber_stealing_system, technician_repair_system,
+};
+use crate::{components::*, events::*, resources::*};
+use bevy::prelude::*;
+use std::time::Duration;
+
+const SITE: SiteId = SiteId(1);
+const OTHER: SiteId = SiteId(2);
+
+fn site(id: SiteId) -> SiteState {
+    let mut s = SiteState::new(
+        id,
+        SiteArchetype::GasStation,
+        "Express".into(),
+        500.,
+        50.,
+        2,
+        (8, 8),
+    );
+    s.grid = SiteGrid::new(8, 8);
+    for x in [2, 4] {
+        s.grid.set_tile_content(x, 2, TileContent::ParkingBaySouth);
+        s.grid.set_tile_content(x, 3, TileContent::ChargerPad);
+        s.grid.place_charger(x, 2, ChargerPadType::DCFC150).unwrap();
+    }
+    s
+}
+
+fn charger(app: &mut App, site: SiteId, x: i32) -> Entity {
+    app.world_mut()
+        .spawn((
+            Charger {
+                id: format!("chg_{x}"),
+                rated_power_kw: 150.,
+                grid_position: Some((x, 3)),
+                ..default()
+            },
+            BelongsToSite::new(site),
+            Transform::default(),
+        ))
+        .id()
+}
+
+fn station() -> (App, Entity) {
+    let mut app = App::new();
+    let mut sites = MultiSiteManager::default();
+    for id in [SITE, OTHER] {
+        sites.owned_sites.insert(id, site(id));
+    }
+    sites.switch_to_site(SITE).unwrap();
+    app.add_plugins(EventsPlugin)
+        .insert_resource(sites)
+        .init_resource::<HeroAssignment>()
+        .init_resource::<GameState>()
+        .init_resource::<Time>()
+        .init_resource::<GameClock>()
+        .init_resource::<ImageAssets>()
+        .init_resource::<Assets<Image>>()
+        .init_resource::<TechnicianState>()
+        .init_resource::<PlayerProfile>()
+        .init_resource::<RepairRequestRegistry>()
+        .add_systems(
+            Update,
+            (
+                hacker_attack_system,
+                robber_stealing_system,
+                reconcile_repair_requests_system,
+                technician_repair_system,
+                hero_repair_system,
+            )
+                .chain(),
+        );
+    let id = charger(&mut app, SITE, 2);
+    (app, id)
+}
+
+fn step(app: &mut App, dt: f32) {
+    app.world_mut()
+        .resource_mut::<Time>()
+        .advance_by(Duration::from_secs_f32(dt));
+    app.update();
+}
+
+fn hacker(app: &mut App, target: Entity, phase: HackerPhase) -> Entity {
+    app.world_mut()
+        .spawn((
+            HackerTarget(target),
+            BelongsToSite::new(SITE),
+            Hacker {
+                target_site: SITE,
+                target_pos: Vec2::ZERO,
+                phase,
+                attack_type: HackerAttackType::CableCut,
+                hack_timer: 1.,
+                move_target: Vec2::ZERO,
+                name: "Test",
+                variant: HackerVariant::Green,
+                anim_timer: 0.,
+                base_y: 0.,
+            },
+        ))
+        .id()
+}
+
+fn thief(app: &mut App, target: Entity, phase: RobberPhase) -> Entity {
+    app.world_mut()
+        .spawn((
+            BelongsToSite::new(SITE),
+            Robber {
+                target_charger: target,
+                phase,
+                steal_timer: 1.,
+                move_target: Vec2::ZERO,
+                name: "Test",
+                variant: RobberVariant::Pink,
+                anim_timer: 0.,
+                base_y: 0.,
+            },
+        ))
+        .id()
+}
+
+fn guarded(app: &mut App, id: Entity) {
+    app.world_mut()
+        .resource_mut::<HeroAssignment>()
+        .assign(SITE, id);
+}
+fn repair(app: &mut App, id: Entity) {
+    app.world_mut()
+        .resource_mut::<HeroAssignment>()
+        .assign_repair(SITE, id);
+}
+fn cabinet(app: &App, id: Entity) -> &Charger {
+    app.world().get::<Charger>(id).unwrap()
+}
+fn hero(app: &App) -> &HeroAssignment {
+    app.world().resource::<HeroAssignment>()
+}
+fn cash(app: &App) -> f32 {
+    app.world().resource::<GameState>().cash
+}
+
+#[test]
+fn guard_deters_approach_and_final_tick_at_the_selected_cabinet_only() {
+    for approaching in [true, false] {
+        let (mut app, id) = station();
+        let next = charger(&mut app, SITE, 4);
+        guarded(&mut app, id);
+        let h = hacker(
+            &mut app,
+            id,
+            if approaching {
+                HackerPhase::Infiltrating
+            } else {
+                HackerPhase::Hacking
+            },
+        );
+        let t = thief(
+            &mut app,
+            id,
+            if approaching {
+                RobberPhase::WalkingToCharger
+            } else {
+                RobberPhase::Stealing
+            },
+        );
+        let price = hacker(&mut app, id, HackerPhase::Hacking);
+        app.world_mut()
+            .get_mut::<Hacker>(price)
+            .unwrap()
+            .attack_type = HackerAttackType::PriceSlash;
+        thief(&mut app, next, RobberPhase::Stealing);
+        step(&mut app, 0.1);
+        for actor in [h, price] {
+            assert_eq!(
+                app.world().get::<Hacker>(actor).unwrap().phase,
+                HackerPhase::Fleeing
+            );
+        }
+        assert_eq!(
+            app.world().get::<Robber>(t).unwrap().phase,
+            RobberPhase::Fleeing
+        );
+        assert!(cabinet(&app, id).can_accept_driver());
+        assert_eq!(
+            cabinet(&app, next).current_fault,
+            Some(FaultType::CableTheft)
+        );
+        assert!(
+            app.world()
+                .resource::<Messages<HackerAttackEvent>>()
+                .is_empty()
+        );
+    }
+}
+
+#[test]
+fn contact_reservation_and_recycled_or_foreign_targets_abort_a_cut() {
+    for case in 0..7 {
+        let (mut app, id) = station();
+        let target = if case == 0 {
+            charger(&mut app, OTHER, 2)
+        } else {
+            id
+        };
+        let h = hacker(&mut app, target, HackerPhase::Hacking);
+        step(&mut app, 0.005);
+        let mut live = target;
+        match case {
+            0 => {}
+            1 => {
+                app.world_mut().despawn(id);
+                live = charger(&mut app, SITE, 2);
+            }
+            2 => {
+                app.world_mut().spawn((
+                    Driver {
+                        assigned_bay: Some((2, 2)),
+                        state: DriverState::Arriving,
+                        ..default()
+                    },
+                    BelongsToSite::new(SITE),
+                ));
+            }
+            3 => {
+                app.world_mut().spawn(ConnectorOperation {
+                    charger: id,
+                    phase: PlugPhase::Fitting,
+                });
+            }
+            4 => app
+                .world_mut()
+                .get_mut::<Charger>(id)
+                .unwrap()
+                .mate_connector(0, 10.),
+            5 => app.world_mut().get_mut::<Charger>(id).unwrap().is_charging = true,
+            _ => {
+                app.world_mut().entity_mut(h).remove::<HackerTarget>();
+            }
+        }
+        step(&mut app, 0.1);
+        assert_eq!(
+            app.world().get::<Hacker>(h).unwrap().phase,
+            HackerPhase::Fleeing
+        );
+        assert_eq!(cabinet(&app, live).current_fault, None, "case {case}");
+        assert!(app.world().get::<SeveredCable>(live).is_none());
+        assert!(
+            app.world()
+                .resource::<Messages<ChargerFaultEvent>>()
+                .is_empty()
+        );
+    }
+}
+
+#[test]
+fn physical_protection_combines_cable_and_cameras() {
+    let mut s = site(SITE);
+    let mut c = Charger::default();
+    assert_eq!(incident::vulnerability(&c, &s), 1.);
+    c.anti_theft_cable = true;
+    assert_eq!(incident::vulnerability(&c, &s), 0.4);
+    s.grid.place_security_system(5, 4).unwrap();
+    assert!((incident::vulnerability(&c, &s) - 0.24).abs() < 0.001);
+}
+
+#[test]
+fn cut_repair_resolves_one_request_and_bills_parts_once() {
+    let (mut app, id) = station();
+    let initial = cash(&app);
+    hacker(&mut app, id, HackerPhase::Hacking);
+    step(&mut app, 0.1);
+    let c = cabinet(&app, id);
+    assert_eq!(c.current_fault, Some(FaultType::CableDamage));
+    assert!(c.fault_is_detected && app.world().get::<SeveredCable>(id).is_some());
+    assert_eq!(HeroAssignment::repair_cost(c), Some(350.));
+    // Even a successful remote command cannot restore a severed lead.
+    let mut cut = app.world_mut().get_mut::<Charger>(id).unwrap();
+    for action in [RemoteAction::HardReboot, RemoteAction::ReleaseConnector] {
+        let result = super::try_execute_action(&mut cut, action, 0.).unwrap();
+        assert!(!result.fault_resolved);
+    }
+    let request = app
+        .world()
+        .resource::<RepairRequestRegistry>()
+        .active_request_id_for_charger(id)
+        .unwrap();
+    assert_eq!(
+        app.world().resource::<Messages<ChargerFaultEvent>>().len(),
+        1
+    );
+    assert_eq!(
+        app.world().resource::<Messages<HackerAttackEvent>>().len(),
+        1
+    );
+    guarded(&mut app, id);
+    step(&mut app, 7.);
+    assert_eq!(cash(&app), initial);
+    assert_eq!(hero(&app).activity, HeroActivity::Guarding);
+    repair(&mut app, id);
+    step(&mut app, 1.);
+    assert_eq!(hero(&app).activity, HeroActivity::Repairing);
+    let progress = hero(&app).progress();
+    assert!(progress > 0. && progress < 1.);
+    app.world_mut().resource_mut::<GameClock>().pause();
+    step(&mut app, 9.);
+    assert_eq!(hero(&app).progress(), progress);
+    app.world_mut()
+        .resource_mut::<GameClock>()
+        .set_speed(GameSpeed::Normal);
+    step(&mut app, 5.);
+    assert!(cabinet(&app, id).can_accept_driver());
+    assert!(app.world().get::<SeveredCable>(id).is_none());
+    assert_eq!(
+        app.world()
+            .resource::<RepairRequestRegistry>()
+            .get(request)
+            .unwrap()
+            .status,
+        RepairRequestStatus::Resolved
+    );
+    assert_eq!(
+        app.world()
+            .resource::<Messages<ChargerFaultResolvedEvent>>()
+            .len(),
+        1
+    );
+    assert_eq!(
+        app.world()
+            .resource::<Messages<RepairCompleteEvent>>()
+            .len(),
+        1
+    );
+    assert_eq!(
+        app.world()
+            .resource::<GameState>()
+            .daily_history
+            .current_day
+            .dispatches,
+        0
+    );
+    app.world_mut()
+        .get_mut::<Charger>(id)
+        .unwrap()
+        .current_fault = Some(FaultType::CableTheft);
+    step(&mut app, 7.);
+    assert_eq!(cash(&app), initial - 350.);
+    assert_eq!(cabinet(&app, id).current_fault, Some(FaultType::CableTheft));
+    assert!(app.world().resource::<GameState>().ledger.is_balanced());
+}
+
+#[test]
+fn theft_uses_rated_replacement_and_warranty_with_no_charge_on_interruption() {
+    for (warranty, price) in [
+        (WarrantyTier::None, 1750.),
+        (WarrantyTier::Comprehensive, 0.),
+    ] {
+        let (mut app, id) = station();
+        let initial = cash(&app);
+        app.world_mut()
+            .resource_mut::<MultiSiteManager>()
+            .active_site_mut()
+            .unwrap()
+            .service_strategy
+            .warranty_tier = warranty;
+        thief(&mut app, id, RobberPhase::Stealing);
+        step(&mut app, 0.1);
+        assert_eq!(HeroAssignment::repair_cost(cabinet(&app, id)), Some(1750.));
+        repair(&mut app, id);
+        let op = app
+            .world_mut()
+            .spawn(ConnectorOperation {
+                charger: id,
+                phase: PlugPhase::Returning,
+            })
+            .id();
+        step(&mut app, 10.);
+        assert_eq!(hero(&app).activity, HeroActivity::Waiting);
+        assert_eq!(hero(&app).cost, price);
+        app.world_mut().despawn(op);
+        step(&mut app, 1.);
+        app.world_mut().resource_mut::<HeroAssignment>().clear();
+        step(&mut app, 9.);
+        assert_eq!(cash(&app), initial);
+        repair(&mut app, id);
+        step(&mut app, 7.);
+        assert!(cabinet(&app, id).can_accept_driver());
+        assert_eq!(cash(&app), initial - price);
+        assert!(app.world().resource::<GameState>().ledger.is_balanced());
+    }
+}
+
+#[test]
+fn low_cash_needs_new_approval_and_remote_faults_use_existing_actions() {
+    let (mut app, id) = station();
+    app.world_mut()
+        .resource_mut::<GameState>()
+        .reset_with_cash(100.);
+    app.world_mut()
+        .get_mut::<Charger>(id)
+        .unwrap()
+        .current_fault = Some(FaultType::GroundFault);
+    repair(&mut app, id);
+    step(&mut app, 8.);
+    assert_eq!(hero(&app).activity, HeroActivity::NeedsFunds);
+    app.world_mut()
+        .resource_mut::<GameState>()
+        .add_charging_revenue(500.);
+    step(&mut app, 8.);
+    assert_eq!(cash(&app), 600.);
+    repair(&mut app, id);
+    step(&mut app, 8.);
+    assert_eq!(cash(&app), 400.);
+    app.world_mut()
+        .get_mut::<Charger>(id)
+        .unwrap()
+        .current_fault = Some(FaultType::PaymentError);
+    repair(&mut app, id);
+    step(&mut app, 8.);
+    assert_eq!(
+        cabinet(&app, id).current_fault,
+        Some(FaultType::PaymentError)
+    );
+    assert_eq!(HeroAssignment::repair_cost(cabinet(&app, id)), None);
+}
+
+#[test]
+fn operator_accelerates_only_matching_paid_dispatch_without_extra_billing() {
+    let (mut app, id) = station();
+    let next = charger(&mut app, SITE, 4);
+    app.world_mut()
+        .get_mut::<Charger>(id)
+        .unwrap()
+        .current_fault = Some(FaultType::GroundFault);
+    let request = app
+        .world_mut()
+        .resource_mut::<RepairRequestRegistry>()
+        .create_or_update_for_fault(
+            id,
+            "chg_2".into(),
+            SITE,
+            FaultType::GroundFault,
+            0.,
+            RepairRequestSource::ManualDispatch,
+        );
+    app.world_mut()
+        .resource_mut::<RepairRequestRegistry>()
+        .mark_dispatch_costs_recorded(request);
+    app.world_mut().resource_mut::<TechnicianState>().mode = TechnicianMode::Repairing {
+        request_id: request,
+        charger_entity: id,
+        site_id: SITE,
+        repair_remaining: 900.,
+    };
+    app.world_mut().spawn((
+        Technician {
+            target_charger: id,
+            phase: TechnicianPhase::Working,
+            work_timer: 0.,
+            target_bay: None,
+        },
+        TechnicianMovement {
+            phase: TechnicianPhase::Working,
+            ..default()
+        },
+        TechnicianEmotion::default(),
+        BelongsToSite::new(SITE),
+    ));
+    let initial = cash(&app);
+    guarded(&mut app, next);
+    step(&mut app, 0.1);
+    let tech = app.world().resource::<TechnicianState>();
+    assert_eq!(tech.repair_remaining(), Some(756.));
+    guarded(&mut app, id);
+    app.insert_resource(crate::resources::TechnicianApproach(Some(id)));
+    step(&mut app, 0.1);
+    let tech = app.world().resource::<TechnicianState>();
+    assert_eq!(tech.job_time_elapsed, 144.);
+    assert_eq!(tech.repair_remaining(), Some(756.));
+    assert_eq!(hero(&app).activity, HeroActivity::Waiting);
+    app.insert_resource(crate::resources::TechnicianApproach(None));
+    step(&mut app, 0.1);
+    let tech = app.world().resource::<TechnicianState>();
+    assert_eq!(tech.repair_remaining(), Some(468.));
+    assert_eq!(tech.job_time_elapsed, 288.);
+    assert_eq!(hero(&app).activity, HeroActivity::Assisting);
+    assert_eq!(cash(&app), initial);
+    // A failed or interrupted technician attempt already bought the parts.
+    app.world_mut().resource_mut::<TechnicianState>().set_idle();
+    repair(&mut app, id);
+    step(&mut app, 8.);
+    assert!(cabinet(&app, id).can_accept_driver());
+    assert_eq!(cash(&app), initial);
+}
+
+#[test]
+fn warranty_change_or_fault_replacement_cancels_the_existing_order() {
+    for replace in [false, true] {
+        let (mut app, id) = station();
+        let initial = cash(&app);
+        app.world_mut()
+            .resource_mut::<MultiSiteManager>()
+            .active_site_mut()
+            .unwrap()
+            .service_strategy
+            .warranty_tier = WarrantyTier::Premium;
+        app.world_mut()
+            .get_mut::<Charger>(id)
+            .unwrap()
+            .current_fault = Some(FaultType::GroundFault);
+        repair(&mut app, id);
+        step(&mut app, 1.);
+        assert_eq!(hero(&app).cost, 0.);
+        if replace {
+            app.world_mut()
+                .get_mut::<Charger>(id)
+                .unwrap()
+                .current_fault = Some(FaultType::CableTheft);
+        } else {
+            app.world_mut()
+                .resource_mut::<MultiSiteManager>()
+                .active_site_mut()
+                .unwrap()
+                .service_strategy
+                .warranty_tier = WarrantyTier::None;
+        }
+        step(&mut app, 9.);
+        assert!(cabinet(&app, id).current_fault.is_some());
+        assert_eq!(hero(&app).activity, HeroActivity::Guarding);
+        assert_eq!(cash(&app), initial);
+        app.world_mut().despawn(id);
+        step(&mut app, 0.1);
+        assert_eq!(hero(&app).target(), None);
+    }
+}

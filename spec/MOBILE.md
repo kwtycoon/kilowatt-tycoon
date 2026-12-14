@@ -296,9 +296,10 @@ await page.mouse.up();
 Most landscape projects use `deviceScaleFactor: 1` to keep CI fast --
 SwiftShader (software GPU) frames already exceed 1 s at DPR 1.
 
-The `ipad-air-landscape-retina` project uses the real iPad Air DPR of 2.
-It runs the full test suite (gameplay flow, touch scroll, viewport checks)
-at 4x the pixel count. This is slower but exercises the physical-to-logical
+The `ipad-air-landscape-retina` project sets the Playwright device scale and
+Chromium's rendering scale to 2. Winit reads the physical pixel box from
+`ResizeObserver`, so the canvas must actually be 2360 × 1640 while its CSS
+size stays 1180 × 820. This is slower but exercises the physical-to-logical
 coordinate conversion in the picking pipeline -- the exact class of bug the
 Bevy fork fixes. At DPR 1, `target_scaling_factor()` returns `1.0` and
 incorrect scaling code is invisible. At DPR 2 the full multiplication chain
@@ -312,8 +313,9 @@ that shows the "Rotate Your Device" prompt.
 
 | Spec file | What it tests |
 |-----------|---------------|
-| `mobile-viewport.spec.ts` | Splash page visible, Play button present, rotation prompt in portrait, canvas fills viewport after Play |
-| `gameplay-flow.spec.ts` | Full gameplay loop: character setup, tutorial skip, place charger + transformer, start day, 10x speed, wait for DayEnd, day-end summary/expand/scroll/clock, continue to day 2, navigate to Locations panel, carousel browse, buy location 2, verify site switch |
+| `mobile-viewport.spec.ts` | Both launch options, rotation prompt, WebGL 2 startup errors and the canvas size in CSS and physical pixels |
+| `gameplay-flow.spec.ts` | Launch 3D, build, switch cameras and inspect live protocol messages. Run the classic UI through construction, day-end reporting, day two and a second location. |
+| `protocol-feed.spec.ts` | Exercise the nerd curtain with known messages, compare receipts with meter readings, inspect grid reports and verify exported files |
 | `touch-scroll.spec.ts` | Reaches DayEnd on iPad viewport, expands KPI section, performs pointer drag on scroll body, asserts `ScrollPosition.y` increased |
 
 ### CI integration

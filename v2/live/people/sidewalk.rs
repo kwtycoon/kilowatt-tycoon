@@ -107,6 +107,7 @@ pub(super) fn install(app: &mut App) {
 fn paths(kind: SiteArchetype) -> [&'static [(u8, f32)]; 2] {
     use SiteArchetype::*;
     match kind {
+        Marina => [&[], &[(1, 0.22), (5, -0.35), (4, 0.73), (0, -0.84)]],
         ParkingLot => [
             &[(1, 0.18), (5, 0.22), (2, -0.31), (3, -0.73)],
             &[(0, 0.56), (4, -0.67)],

@@ -1,9 +1,7 @@
 use bevy::prelude::*;
 
 use crate::states::day_end::report::DayEndReport;
-use crate::states::day_end::{
-    DayEndModalContainer, DayEndShareText, KpiCollapsed, KpiExpanded, LinkedInShareButton,
-};
+use crate::states::day_end::{DayEndModalContainer, KpiCollapsed, KpiExpanded};
 use crate::states::{AppState, DayEndContinueButton, DayEndUI, KpiToggleButton};
 
 /// Handle continue button click and keyboard shortcuts to advance to next day.
@@ -95,57 +93,6 @@ pub(crate) fn kpi_toggle_system(
     }
 }
 
-/// Handle LinkedIn share button click.
-pub(crate) fn linkedin_share_system(
-    share_query: Query<&Interaction, (Changed<Interaction>, With<LinkedInShareButton>)>,
-    share_text: Option<Res<DayEndShareText>>,
-) {
-    for interaction in &share_query {
-        if *interaction == Interaction::Pressed {
-            let text = share_text
-                .as_ref()
-                .map(|s| s.0.as_str())
-                .unwrap_or("Playing Kilowatt Tycoon! #KilowattTycoon #EVCharging");
-            open_linkedin_share(text);
-        }
-    }
-}
-
-fn open_linkedin_share(text: &str) {
-    let encoded_text = url_encode(text);
-    let url = format!("https://www.linkedin.com/feed/?shareActive=true&text={encoded_text}");
-
-    #[cfg(target_arch = "wasm32")]
-    {
-        if let Some(window) = web_sys::window() {
-            let _ = window.open_with_url_and_target(&url, "_blank");
-        }
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        if let Err(e) = webbrowser::open(&url) {
-            bevy::log::error!("Failed to open LinkedIn share URL: {e}");
-        }
-    }
-}
-
-fn url_encode(s: &str) -> String {
-    let mut result = String::with_capacity(s.len() * 3);
-    for byte in s.bytes() {
-        match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                result.push(byte as char);
-            }
-            b' ' => result.push_str("%20"),
-            _ => {
-                result.push_str(&format!("%{byte:02X}"));
-            }
-        }
-    }
-    result
-}
-
 /// Auto-submit score to leaderboard when entering day end state.
 pub(crate) fn auto_submit_score_on_day_end(
     mut commands: Commands,
@@ -219,7 +166,6 @@ pub(crate) fn on_exit_day_end(
         commands.entity(entity).try_despawn();
     }
 
-    commands.remove_resource::<DayEndShareText>();
     commands.remove_resource::<DayEndReport>();
 
     for entity in &drivers {

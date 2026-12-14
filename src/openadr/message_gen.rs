@@ -1572,6 +1572,9 @@ pub fn openadr_hacker_event_system(
 
     for event in attack_events.read() {
         let (event_type, event_name, payload_val) = match event.attack_type {
+            // Physical damage travels through the affected charger's
+            // normal fault messages, never a site-wide cyber alert.
+            HackerAttackType::CableCut => continue,
             HackerAttackType::TransformerOverload => (
                 EventType::AlertGridEmergency,
                 "CyberAttack: TransformerOverload",
@@ -1625,6 +1628,9 @@ pub fn openadr_hacker_event_system(
         }
 
         let attack_name = match event.attack_type {
+            // Physical damage travels through the affected charger's
+            // normal fault messages, never a site-wide cyber alert.
+            HackerAttackType::CableCut => continue,
             HackerAttackType::TransformerOverload => "TransformerOverload",
             HackerAttackType::PriceSlash => "PriceManipulation",
         };

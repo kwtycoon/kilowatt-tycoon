@@ -1,4 +1,4 @@
-//! End-to-end checks during a four-site campaign. No posed stand-ins. The
+//! End-to-end checks during a five-site campaign. No posed stand-ins. The
 //! optional close-up pass follows each visit, with the same controller as F.
 use super::*;
 use crate::live::{
@@ -12,7 +12,8 @@ pub(super) struct Trace {
     order: Vec<VisitStep>,
     frames: usize,
     before: Option<(Entity, usize, [LeadWear; 2])>,
-    last: Option<(Transform, Transform)>,
+    last: Option<(Transform, Transform, f32)>,
+    stroke: Option<(f32, f32)>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -24,7 +25,9 @@ pub(super) fn check(
     state: Res<State<AppState>>,
     mode: Res<ViewMode>,
     people: Res<Actors>,
+    reels: Res<crate::live::equipment::lead::Leads>,
     work: Res<Handling>,
+    workshop: Query<&crate::live::workshop::Workshop>,
     chargers: Query<&Charger>,
     drivers: Query<(
         Entity,
@@ -60,6 +63,21 @@ pub(super) fn check(
                     "one visit must age the lead once"
                 );
                 let energy = heads[side].delivered_kwh - before[side].delivered_kwh;
+                let flex = heads[side].flex - before[side].flex;
+                if d.vehicle_type == VehicleType::Speedboat {
+                    assert!(flex > 0., "boat did not flex its active cable");
+                    let (lo, hi) = summary.stroke.unwrap();
+                    if test.study {
+                        assert!(hi - lo > 0.045, "seated plug remained still at {lo}..{hi}");
+                    }
+                    println!(
+                        "Seated inlet travelled {:.1} cm peak-to-peak, added {:.2}% cable flex wear",
+                        (hi - lo) * 100.,
+                        flex * 100.
+                    );
+                } else {
+                    assert_eq!(flex, 0., "land installation received wave wear");
+                }
                 assert!(
                     (energy - d.charge_received_kwh as f64).abs() < 0.0001,
                     "contact load and delivered power disagree"
@@ -81,6 +99,15 @@ pub(super) fn check(
                 }
                 assert!(summary.order.contains(&ReturnLead) && summary.order.contains(&Board));
             }
+            if test.marina
+                && recording.active()
+                && d.vehicle_type == VehicleType::Speedboat
+                && mode.follow.target == Some(e)
+                && test.frame > test.opening_frame() + 7
+                && m.phase != MovementPhase::Exited
+            {
+                recording.frame(&mut commands);
+            }
             continue;
         };
         assert_eq!(
@@ -100,20 +127,28 @@ pub(super) fn check(
             traffic::passenger(d.vehicle_type, e),
         ));
         let seen = trace.entry(e).or_default();
-        if let Some((last, held)) = seen.last {
-            assert_eq!(body, last, "vehicle shifted while driver on foot");
+        let hardware = chargers.get(key).unwrap();
+        let side = usize::from(frame.side < 0.);
+        let flex = hardware.connectors.heads[side].flex;
+        if let Some((last, held, last_flex)) = seen.last {
+            if d.vehicle_type == VehicleType::Speedboat {
+                assert!(body.translation.distance(last.translation) < 0.06);
+                assert!(body.rotation.angle_between(last.rotation) < 0.015);
+            } else {
+                assert_eq!(body, last, "vehicle shifted while driver on foot");
+            }
             if work.delta == 0. {
+                assert_eq!(body, last, "vehicle moved while paused");
                 assert_eq!(held, plug, "cable moved while paused");
+                assert_eq!(flex, last_flex, "waves aged a paused lead");
             }
         }
-        seen.last = Some((body, plug));
+        seen.last = Some((body, plug, flex));
         if seen.order.last() != Some(&frame.step) {
             seen.order.push(frame.step);
             seen.frames = 0;
         }
         seen.frames += 1;
-        let hardware = chargers.get(key).unwrap();
-        let side = usize::from(frame.side < 0.);
         if op.phase == PlugPhase::Fitting {
             assert_eq!(d.charge_received_kwh, 0.);
             assert_eq!(hardware.connectors.engaged, None);
@@ -132,10 +167,20 @@ pub(super) fn check(
             assert!((delta - d.charge_received_kwh as f64).abs() < 0.0001);
         }
         if d.state == DriverState::Charging {
+            let (low, high) = seen
+                .stroke
+                .get_or_insert((plug.translation.y, plug.translation.y));
+            *low = low.min(plug.translation.y);
+            *high = high.max(plug.translation.y);
             assert_eq!(op.phase, PlugPhase::Seated);
             let expected = charger::seated(socket);
             assert!(plug.translation.distance(expected.translation) < 0.0001);
             assert!(plug.rotation.dot(expected.rotation).abs() > 0.99999);
+            let boot = expected.transform_point(charger::tail(frame.action.model));
+            let wire = reels
+                .endpoint(key, frame.side)
+                .expect("no cable at active inlet");
+            assert!(wire.distance(boot) < 0.0001, "jacket separated from grip");
             assert_eq!(frame.lid, 1.);
             assert!(people.exterior.contains_key(&e));
         }
@@ -156,6 +201,11 @@ pub(super) fn check(
         if recording.active() {
             // Keep one continuous action per type for the multi-site film.
             let clip = match d.vehicle_type {
+                VehicleType::CamperVan => matches!(
+                    frame.step,
+                    Exit | Approach | Lift | Carry | OpenCover | Insert
+                ),
+                VehicleType::Speedboat => true,
                 VehicleType::Compact => matches!(frame.step, Exit | Approach | Lift),
                 VehicleType::Sedan => matches!(frame.step, Carry | OpenCover | Insert),
                 VehicleType::Suv => matches!(frame.step, Extract | CloseCover | ReturnLead | Dock),
@@ -183,6 +233,24 @@ pub(super) fn check(
                 recording.frame(&mut commands);
             }
         } else {
+            if test.marina && d.vehicle_type == VehicleType::Speedboat && frame.step == Waiting {
+                if f == 70 {
+                    test.wave_inspection = 1;
+                }
+                if test.wave_inspection == 14 {
+                    let panel = workshop.single().unwrap();
+                    assert_eq!((panel.unit, panel.head), (op.charger, side));
+                    assert!(panel.lead(hardware).flex > 0.);
+                }
+            }
+            if test.marina && frame.step == Waiting && matches!(f, 21 | 43 | 65 | 90 | 124 | 145) {
+                let name = if d.vehicle_type == VehicleType::Speedboat {
+                    "berth"
+                } else {
+                    "camper"
+                };
+                snap(&mut commands, &mut test, &format!("{name}-{f:02}"));
+            }
             let take = match frame.step {
                 Exit => matches!(f, 16 | 29 | 39 | 51 | 65),
                 Board => matches!(f, 21 | 34),

@@ -12,7 +12,7 @@ use crate::resources::site_upgrades::{
 use crate::resources::strategy::WarrantyTier;
 use crate::resources::{GameClock, GameState, ImageAssets, MultiSiteManager};
 use crate::ui::sidebar::SecondaryNav;
-use crate::ui::toast::{TipToast, ToastContainer, spawn_tip_toast};
+use crate::ui::toast::{TipToast, ToastContainer, UpgradeHint, spawn_tip_toast};
 
 const CHECK_INTERVAL_GAME_SECS: f32 = 60.0;
 
@@ -108,7 +108,7 @@ pub fn check_gameplay_tips(
 
     if let Some(tip) = candidate {
         tips_state.shown.insert(tip.kind);
-        spawn_tip_toast(
+        let toast = spawn_tip_toast(
             &mut commands,
             *container,
             &tip.message,
@@ -117,6 +117,16 @@ pub fn check_gameplay_tips(
             image_assets.icon_info.clone(),
             &existing_tips,
         );
+        let upgrade = match tip.kind {
+            TipKind::OmDetect => UpgradeId::OemDetect,
+            TipKind::OmOptimize => UpgradeId::OemOptimize,
+            TipKind::DemandBoost => UpgradeId::DemandBoost,
+            _ => return,
+        };
+        commands.entity(toast).insert(UpgradeHint {
+            site: site.id,
+            upgrade,
+        });
     }
 }
 
@@ -161,7 +171,7 @@ fn evaluate_tips(
             TipKind::OmDetect,
             faulted_count >= 3 && oem_tier == OemTier::None && manual_reboots >= 3,
             format!(
-                "Struggling with faults? Buy {om_detect_name} in {upgrades_path} for instant detection and remote remediation."
+                "Struggling with faults? {om_detect_name} in {upgrades_path} detects faults in 10 seconds and attempts software resets."
             ),
         ),
         (
@@ -170,7 +180,7 @@ fn evaluate_tips(
                 && !oem_tier.at_least(OemTier::Optimize)
                 && manual_dispatches >= 3,
             format!(
-                "Dispatching techs all day? {om_optimize_name} in {upgrades_path} auto-dispatches for hardware faults and speeds up repairs by 25%."
+                "Dispatching techs all day? {om_optimize_name} in {upgrades_path} sends technicians automatically and cuts repair time by 25%."
             ),
         ),
         (

@@ -5,11 +5,16 @@ use bevy::{prelude::*, ui::UiSystems};
 use kilowatt_tycoon::{
     components::{BelongsToSite, Charger},
     helpers::WorldView,
-    resources::{BuildState, BuildTool, MultiSiteManager, SelectedChargerEntity, SiteGrid},
+    resources::{BuildState, BuildTool, MultiSiteManager, SelectedChargerEntity},
     states::{self, AppState, SetupStep},
     systems::GameSystemSet,
     ui::{self, SecondaryNav},
 };
+
+mod views;
+#[cfg(test)]
+pub(super) use views::Bay;
+pub(super) use views::{Detail, View};
 
 #[derive(Resource, Default)]
 pub(super) struct EnergyView {
@@ -73,7 +78,9 @@ pub(super) fn escape(
         && input.just_pressed(KeyCode::Escape)
         && modals.is_empty()
     {
-        if mode.view_controls {
+        if mode.manage {
+            mode.manage = false;
+        } else if mode.view_controls {
             mode.view_controls = false;
         } else if mode.locations {
             if mode.confirm_rental.take().is_none() {
@@ -123,7 +130,8 @@ fn commands(
     keys: Res<ButtonInput<KeyCode>>,
     chargers: Query<(Entity, &Charger, &BelongsToSite)>,
     mut navigation: ResMut<ui::NavigationState>,
-    mut orbit: Single<&mut Orbit>,
+    mut lens: Single<(&mut Orbit, &Camera)>,
+    (handling, reels): (Res<super::handling::Handling>, Res<equipment::lead::Leads>),
     pressed: Query<
         (
             &Interaction,
@@ -168,6 +176,8 @@ fn commands(
         Some(Focus)
     } else if keys.just_pressed(KeyCode::KeyM) && mode.photo.is_none() {
         Some(Meter)
+    } else if keys.just_pressed(KeyCode::KeyK) && mode.photo.is_none() {
+        Some(Cable)
     } else {
         None
     };
@@ -205,6 +215,7 @@ fn commands(
         });
     }
     if toggle || power_tab {
+        mode.manage = false;
         energy.open = power_tab || !energy.open;
         if energy.open {
             selected.0 = None;
@@ -236,59 +247,64 @@ fn commands(
         list.sort_unstable();
         selected.0 = cycle(&list, id, action == Some(Previous));
     }
-    if action.is_some()
+    let live = mode
+        .detail
+        .is_some_and(|d| d.unit == id && d.view.button() == Cable);
+    if (action.is_some() || live)
         && let Some((unit, c, _)) = selected.0.and_then(|id| chargers.get(id).ok())
         && let Some((x, y)) = c.grid_position
     {
-        mode.follow.enabled = false;
-        if action == Some(Meter)
-            && let Some((_, prior)) = mode.meter.take()
+        if action.is_some() {
+            mode.follow.enabled = false;
+        }
+        let (orbit, camera) = &mut *lens;
+        if let Some(detail) = mode.detail
+            && action == Some(detail.view.button())
         {
-            **orbit = prior;
+            **orbit = detail.prior;
+            mode.detail = None;
             mode.focus = None;
             return;
         }
-        if action == Some(Meter)
-            || (mode.meter.is_some() && matches!(action, Some(Previous | Next)))
-        {
-            // Cut inside the bay rather than sweeping through a parked car
-            // when switching between two dispensers on opposite rows.
-            let mut prior = mode
-                .meter
-                .map_or_else(|| mode.focus.unwrap_or(**orbit), |(_, p)| p);
-            prior.fit = orbit.fit;
-            mode.meter = Some((unit, prior));
-            let base = equipment::mounting(&scene, site, (x, y));
-            let model = equipment::model_for(c);
-            **orbit = equipment::meter_view(base, model, -1., 0., orbit.fit);
-            mode.focus = Some(equipment::meter_view(base, model, -1., 0.48, orbit.fit));
-            return;
+        let base = equipment::mounting(&scene, site, (x, y));
+        let model = equipment::model_for(c);
+        let bay = views::Bay::new(unit, base, model, c.inspection_head(), &handling);
+        let mut prior = mode
+            .detail
+            .map_or_else(|| mode.focus.unwrap_or(**orbit), |d| d.prior);
+        prior.fit = orbit.fit;
+        // Next and previous stay in the same detail. Entering a new detail
+        // never replaces the view that Back must restore.
+        let choice = match action {
+            Some(Focus | Meter | Cable) => action,
+            _ => mode.detail.map(|d| d.view.button()),
+        };
+        match choice {
+            Some(Meter) => {
+                **orbit = equipment::meter_view(base, model, -1., 0., orbit.fit);
+                mode.focus = Some(equipment::meter_view(base, model, -1., 0.48, orbit.fit));
+                mode.detail = Some(Detail {
+                    unit,
+                    prior,
+                    view: View::Meter,
+                });
+            }
+            Some(Cable) => {
+                let (shot, view) = bay.cable(unit, &reels, camera, orbit.fit);
+                // Never sweep through a vehicle when crossing rows or
+                // changing to a new customer on the opposite side.
+                if action.is_some() || (shot.yaw - orbit.yaw).cos() < 0. {
+                    **orbit = shot;
+                }
+                mode.focus = Some(shot);
+                mode.detail = Some(Detail { unit, prior, view });
+            }
+            _ => {
+                mode.detail = None;
+                mode.focus =
+                    Some(bay.focus(site.grid.canopy_covering_tile(x, y).is_some(), orbit.fit));
+            }
         }
-        mode.meter = None;
-        let grid = &site.grid;
-        let p = scene.map(site.world_offset() + SiteGrid::grid_to_world(x, y));
-        let bay = grid
-            .get_tile(x, y)
-            .and_then(|t| t.linked_parking_bay)
-            .map_or(p + Vec3::Z * 4., |(x, y)| {
-                scene.map(site.world_offset() + SiteGrid::grid_to_world(x, y))
-            });
-        let side = (bay.z - p.z).signum();
-        mode.focus = Some(Orbit {
-            focus: p.lerp(bay, 0.45) + Vec3::Y * 1.04,
-            yaw: if side < 0. {
-                std::f32::consts::PI - 0.73
-            } else {
-                -0.73
-            },
-            pitch: if grid.canopy_covering_tile(x, y).is_some() {
-                0.235
-            } else {
-                0.36
-            },
-            distance: 11.4,
-            fit: 0.,
-        });
     }
 }
 
@@ -325,7 +341,7 @@ fn reserve_panel(
             node.right = right;
         }
     }
-    if let Some((unit, prior)) = mode.meter
+    if let Some(Detail { unit, prior, .. }) = mode.detail
         && (selected.0 != Some(unit)
             || mode.flat
             || mode.follow.enabled
@@ -335,7 +351,7 @@ fn reserve_panel(
             **orbit = prior;
             mode.focus = None;
         }
-        mode.meter = None;
+        mode.detail = None;
     }
     if scene.site != sites.viewed_site_id {
         mode.before_energy = None;

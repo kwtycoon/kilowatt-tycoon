@@ -8,6 +8,7 @@ use bevy::{
 use kilowatt_tycoon::{resources::*, states::AppState, systems::WorldCamera};
 mod bay;
 mod bends;
+#[cfg(not(target_arch = "wasm32"))]
 mod catalog;
 #[path = "../bevy/charger.rs"]
 mod charger;
@@ -30,11 +31,13 @@ mod lot;
 mod management;
 mod menu;
 mod meters;
+mod mipmaps;
 mod observe;
 mod operators;
 mod people;
 mod photo;
 mod power_map;
+#[cfg(not(target_arch = "wasm32"))]
 mod record;
 mod records;
 mod response;
@@ -44,19 +47,28 @@ mod scenery;
 mod summary;
 mod terrain;
 mod traffic;
+mod upgrades;
 #[path = "../bevy/vehicle.rs"]
 mod vehicle;
+#[cfg(not(target_arch = "wasm32"))]
 mod verify;
 mod welcome;
 mod workshop;
 
 use charger::Status;
 
+/// Model dimensions are authored in millimetres. Scene transforms use metres.
+const fn mm(length: u16) -> f32 {
+    length as f32 / 1000.
+}
+
 pub fn register_assets(app: &mut App) {
-    app.register_asset_source(
-        "kw",
-        AssetSourceBuilder::platform_default(env!("CARGO_MANIFEST_DIR"), None),
-    );
+    #[cfg(not(target_arch = "wasm32"))]
+    let root = env!("CARGO_MANIFEST_DIR");
+    // Resolve kw://v2/... alongside index.html, including subdirectory deploys.
+    #[cfg(target_arch = "wasm32")]
+    let root = ".";
+    app.register_asset_source("kw", AssetSourceBuilder::platform_default(root, None));
 }
 
 #[derive(Resource, Default)]
@@ -75,6 +87,10 @@ impl Scene {
 }
 
 pub fn install(app: &mut App) {
+    // WebGL2 uses Bevy's default forward renderer.
+    #[cfg(not(target_arch = "wasm32"))]
+    app.insert_resource(bevy::pbr::DefaultOpaqueRendererMethod::deferred());
+    app.add_systems(Update, mipmaps::botany);
     app.init_resource::<Scene>()
         .init_resource::<ViewMode>()
         .add_systems(Startup, toolbar)
@@ -87,7 +103,6 @@ pub fn install(app: &mut App) {
                 .chain()
                 .before(sync_camera),
         )
-        .insert_resource(bevy::pbr::DefaultOpaqueRendererMethod::deferred())
         .add_systems(Startup, (setup, lot::prepare))
         .add_systems(PostStartup, share_target)
         .add_systems(
@@ -109,6 +124,7 @@ pub fn install(app: &mut App) {
     hud::install(app);
     deck::install(app);
     drawer::install(app);
+    upgrades::install(app);
     dashboard::install(app);
     contracts::install(app);
     welcome::install(app);
@@ -130,14 +146,15 @@ pub fn install(app: &mut App) {
     traffic::install(app);
     handling::install(app);
     meters::install(app);
-    if std::env::args().any(|s| s == "--catalog-assets") {
+    #[cfg(not(target_arch = "wasm32"))]
+    if std::env::args().any(|s| matches!(s.as_str(), "--catalog-assets" | "--catalog-addons")) {
         catalog::install(app);
     } else {
         verify::install(app);
     }
     effects::install(app);
     response::install(app);
-    app.add_systems(
+    app.init_resource::<equipment::lead::Leads>().add_systems(
         PostUpdate,
         equipment::leads
             .after(people::SkinStage)
@@ -190,13 +207,7 @@ impl Orbit {
 }
 
 fn setup(mut commands: Commands, server: Res<AssetServer>) {
-    use bevy::{
-        anti_alias::taa::TemporalAntiAliasing,
-        light::EnvironmentMapLight,
-        pbr::{ScreenSpaceAmbientOcclusion, ScreenSpaceReflections},
-        post_process::bloom::Bloom,
-        render::view::Hdr,
-    };
+    use bevy::light::EnvironmentMapLight;
     commands.spawn((
         Camera3d::default(),
         Camera {
@@ -212,23 +223,7 @@ fn setup(mut commands: Commands, server: Res<AssetServer>) {
             ..default()
         },
         lighting::lens(),
-        Hdr,
-        Msaa::Off,
-        TemporalAntiAliasing::default(),
-        ScreenSpaceAmbientOcclusion {
-            constant_object_thickness: 0.6,
-            ..default()
-        },
-        ScreenSpaceReflections {
-            perceptual_roughness_threshold: 0.17,
-            linear_steps: 28,
-            thickness: 0.36,
-            ..default()
-        },
-        Bloom {
-            intensity: 0.058,
-            ..Bloom::OLD_SCHOOL
-        },
+        lighting::target(),
         Projection::Perspective(PerspectiveProjection {
             fov: 0.63,
             ..default()
@@ -324,12 +319,13 @@ fn sync_camera(
         .map_or(1.6, |v| v.full_size.x as f32 / v.full_size.y.max(1) as f32);
     let fit =
         ((extent.x + extent.y * 0.23) / aspect).max((extent.y + extent.x * 0.19) * 0.82) * 3.8;
-    let controls = *state.get() == AppState::Playing
+    let controls = !mode.manage
+        && *state.get() == AppState::Playing
         && kilowatt_tycoon::systems::world_input_enabled(setup, Some(tutorial), modals);
     if change || mode.reset || (controls && keyboard.just_pressed(KeyCode::Home)) {
         mode.reset = false;
         mode.focus = None;
-        mode.meter = None;
+        mode.detail = None;
         **orbit = Orbit {
             distance: fit,
             fit,
@@ -394,7 +390,7 @@ fn sync_camera(
             ])
     {
         mode.focus = None;
-        mode.meter = None;
+        mode.detail = None;
         mode.follow.manual = mode.follow.enabled;
     }
     if let Some(target) = mode.focus
@@ -423,6 +419,7 @@ struct ViewMode {
     flat: bool,
     compact: bool,
     drawer: bool,
+    manage: bool,
     view_controls: bool,
     locations: bool,
     confirm_rental: Option<SiteArchetype>,
@@ -431,8 +428,8 @@ struct ViewMode {
     portrait: Option<host::Shot>,
     inset: u32,
     before_energy: Option<Orbit>,
-    // Inspected cabinet and the view to restore after checking its meter.
-    meter: Option<(Entity, Orbit)>,
+    // Inspected cabinet and the view to restore after checking its hardware.
+    detail: Option<management::Detail>,
     focus: Option<Orbit>,
     follow: observe::Follow,
     reset: bool,
@@ -442,7 +439,7 @@ impl ViewMode {
     fn closest(&self) -> f32 {
         if self.portrait.is_some() {
             0.38
-        } else if self.follow.enabled || self.meter.is_some() {
+        } else if self.follow.enabled || self.detail.is_some() {
             0.85
         } else if self.photo.is_some() {
             3.
@@ -461,9 +458,7 @@ use view_bar::{lens_controls, toolbar};
 // camera or it will composite over stale pixels from the previous view.
 fn share_target(mut commands: Commands, cameras: Query<Entity, With<Camera2d>>) {
     for camera in &cameras {
-        commands
-            .entity(camera)
-            .insert((bevy::render::view::Hdr, Msaa::Off));
+        commands.entity(camera).insert(lighting::target());
     }
 }
 

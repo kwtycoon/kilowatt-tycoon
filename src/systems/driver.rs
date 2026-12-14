@@ -139,7 +139,7 @@ struct ChargerCandidate {
 fn find_best_alternative_charger(
     candidates: &[ChargerCandidate],
     site_id: crate::resources::SiteId,
-    compatible_types: &[ChargerType],
+    vehicle: VehicleType,
     exclude_entity: Option<Entity>,
     tech_state: &TechnicianState,
     occupied_bays: &[(SiteId, (i32, i32))],
@@ -154,7 +154,7 @@ fn find_best_alternative_charger(
         if Some(cand.entity) == exclude_entity {
             continue;
         }
-        if !compatible_types.contains(&cand.charger_type) {
+        if !vehicle.is_compatible_with(cand.charger_type) {
             continue;
         }
         if !cand.can_accept {
@@ -174,7 +174,11 @@ fn find_best_alternative_charger(
             continue;
         };
 
-        if occupied_bays.contains(&(site_id, bay_pos)) {
+        if !grid
+            .get_content(bay_pos.0, bay_pos.1)
+            .accepts_vehicle(vehicle)
+            || occupied_bays.contains(&(site_id, bay_pos))
+        {
             continue;
         }
 
@@ -224,7 +228,15 @@ pub(super) fn entry_is_blocked(
     blocking: &BlockingMap,
     vehicles: &RoadTraffic,
 ) -> bool {
-    let (x, y) = site.grid.entry_pos;
+    access_blocked(site, blocking, vehicles, site.grid.entry_pos)
+}
+
+fn access_blocked(
+    site: &crate::resources::SiteState,
+    blocking: &BlockingMap,
+    vehicles: &RoadTraffic,
+    (x, y): (i32, i32),
+) -> bool {
     let entry = UVec3::new(x as u32, y as u32, 0);
     blocking.0.contains_key(&entry)
         || vehicles.iter().any(|(pos, footprint, owner, driver)| {
@@ -232,7 +244,14 @@ pub(super) fn entry_is_blocked(
             let gap = driver.map_or(f32::from(footprint.length_tiles) + 0.5, |d| {
                 d.vehicle_type.following_gap_tiles()
             });
-            owner.site_id == site.id && (d as f32) < gap
+            // A boat called out of the holding pocket sweeps its stern
+            // through the entrance before completing the merge.
+            let reversing = driver.is_some_and(|v| {
+                v.vehicle_type == VehicleType::Speedboat && v.waiting_tile.is_none()
+            }) && pos.0.x.abs_diff(entry.x) <= 1
+                && pos.0.y < entry.y
+                && entry.y - pos.0.y <= 3;
+            owner.site_id == site.id && ((d as f32) < gap || reversing)
         })
 }
 
@@ -299,8 +318,17 @@ pub fn driver_spawn_system(
     if charger_bays.is_empty() {
         return;
     }
-    let charger_bay_positions: Vec<(i32, i32)> =
-        charger_bays.iter().map(|&(x, y, _)| (x, y)).collect();
+    // Water berths and road bays can use the same plug, but they live on
+    // disconnected networks. Check both properties before ranking by power.
+    let compatible = |kind: VehicleType| {
+        charger_bays
+            .iter()
+            .filter(|(x, y, pad)| {
+                site_state.grid.get_content(*x, *y).accepts_vehicle(kind)
+                    && kind.is_compatible_with(pad.to_charger_type())
+            })
+            .collect::<Vec<_>>()
+    };
 
     // Count current drivers at this site - cap to site's max_vehicles limit
     let current_driver_count = existing_drivers
@@ -312,7 +340,9 @@ pub fn driver_spawn_system(
         return;
     }
 
-    if entry_is_blocked(site_state, &blocking_map, &entrance) {
+    if site_state.archetype != crate::resources::SiteArchetype::Marina
+        && entry_is_blocked(site_state, &blocking_map, &entrance)
+    {
         return;
     }
 
@@ -352,14 +382,7 @@ pub fn driver_spawn_system(
 
         if game_clock.game_time >= driver_data.arrival_time {
             // Filter bays to those compatible with this vehicle type
-            let compatible_bays: Vec<_> = charger_bays
-                .iter()
-                .filter(|(_, _, pad_type)| {
-                    driver_data
-                        .vehicle
-                        .is_compatible_with(pad_type.to_charger_type())
-                })
-                .collect();
+            let compatible_bays = compatible(driver_data.vehicle);
 
             // No compatible chargers - skip this driver
             if compatible_bays.is_empty() {
@@ -369,6 +392,15 @@ pub fn driver_spawn_system(
                 );
                 site_state.driver_schedule.next_driver_index += 1;
                 continue;
+            }
+
+            if access_blocked(
+                site_state,
+                &blocking_map,
+                &entrance,
+                site_state.grid.vehicle_entry(driver_data.vehicle),
+            ) {
+                return;
             }
 
             // Check for available (unoccupied) bays
@@ -384,8 +416,8 @@ pub fn driver_spawn_system(
                 return;
             };
 
-            let entry_pos = site_state.grid.entry_pos;
-            let exit_pos = site_state.grid.exit_pos;
+            let entry_pos = site_state.grid.vehicle_entry(driver_data.vehicle);
+            let exit_pos = site_state.grid.vehicle_exit(driver_data.vehicle);
             let world_pos = SiteGrid::grid_to_world(entry_pos.0, entry_pos.1);
             let pos = Vec3::new(world_pos.x, world_pos.y, 1.0);
 
@@ -394,7 +426,10 @@ pub fn driver_spawn_system(
                 let wait_tile = site_state.grid.find_waiting_tile(
                     &occupied_waiting,
                     &occupied_bays,
-                    &charger_bay_positions,
+                    &compatible_bays
+                        .iter()
+                        .map(|&&(x, y, _)| (x, y))
+                        .collect::<Vec<_>>(),
                 );
 
                 if let Some((wx, wy)) = wait_tile {
@@ -739,14 +774,7 @@ pub fn driver_spawn_system(
             let driver_data =
                 generate_procedural_driver_for_site(&mut rng, id_counter, site_state.archetype);
 
-            let compatible_bays: Vec<_> = charger_bays
-                .iter()
-                .filter(|(_, _, pad_type)| {
-                    driver_data
-                        .vehicle
-                        .is_compatible_with(pad_type.to_charger_type())
-                })
-                .collect();
+            let compatible_bays = compatible(driver_data.vehicle);
 
             if compatible_bays.is_empty() {
                 return;
@@ -761,14 +789,25 @@ pub fn driver_spawn_system(
                 return;
             };
 
+            if access_blocked(
+                site_state,
+                &blocking_map,
+                &entrance,
+                site_state.grid.vehicle_entry(driver_data.vehicle),
+            ) {
+                // Retry when the appropriate entrance clears.
+                site_state.demand_state.reset_timer(0.);
+                return;
+            }
+
             // Every branch below puts a vehicle on the road, including
             // customers sent to a waiting tile or on to the exit.
             if let Some(timer) = traffic.as_mut() {
                 timer.retail_arrived(*site_id, game_clock.day);
             }
 
-            let entry_pos = site_state.grid.entry_pos;
-            let exit_pos = site_state.grid.exit_pos;
+            let entry_pos = site_state.grid.vehicle_entry(driver_data.vehicle);
+            let exit_pos = site_state.grid.vehicle_exit(driver_data.vehicle);
             let world_pos = SiteGrid::grid_to_world(entry_pos.0, entry_pos.1);
             let pos = Vec3::new(world_pos.x, world_pos.y, 1.0);
 
@@ -777,7 +816,10 @@ pub fn driver_spawn_system(
                 let wait_tile = site_state.grid.find_waiting_tile(
                     &occupied_waiting,
                     &occupied_bays,
-                    &charger_bay_positions,
+                    &compatible_bays
+                        .iter()
+                        .map(|&&(x, y, _)| (x, y))
+                        .collect::<Vec<_>>(),
                 );
 
                 if let Some((wx, wy)) = wait_tile {
@@ -1153,12 +1195,11 @@ pub fn driver_arrival_system(
                         }
                     } else {
                         // Charger is busy — find an alternative with an unoccupied bay (Rule 3)
-                        let compatible_types = driver.vehicle_type.compatible_charger_types();
                         let candidates = collect_charger_candidates(&chargers);
                         let alt = find_best_alternative_charger(
                             &candidates,
                             belongs.site_id,
-                            compatible_types,
+                            driver.vehicle_type,
                             Some(charger_entity),
                             &tech_state,
                             &occupied_bays,
@@ -1189,7 +1230,7 @@ pub fn driver_arrival_system(
 
                         if !found_alternative {
                             driver.state = DriverState::Queued;
-                            for charger_type in compatible_types {
+                            for charger_type in driver.vehicle_type.compatible_charger_types() {
                                 match charger_type {
                                     ChargerType::DcFast => {
                                         site_state.charger_queue.join_dcfc_queue(driver_entity);
@@ -1279,30 +1320,27 @@ pub fn queue_assignment_system(
         }
 
         let charger_type = charger.charger_type;
-        let queue_driver = match charger_type {
-            ChargerType::DcFast => site_state.charger_queue.peek_dcfc().and_then(|e| {
-                if let Ok((_, driver, _, _)) = drivers.get(e) {
-                    if driver.vehicle_type.is_compatible_with(charger_type) {
-                        Some(e)
-                    } else {
-                        None
-                    }
-                } else {
-                    None
-                }
-            }),
-            ChargerType::AcLevel2 => site_state.charger_queue.peek_l2().and_then(|e| {
-                if let Ok((_, driver, _, _)) = drivers.get(e) {
-                    if driver.vehicle_type.is_compatible_with(charger_type) {
-                        Some(e)
-                    } else {
-                        None
-                    }
-                } else {
-                    None
-                }
-            }),
+        let queue = match charger_type {
+            ChargerType::DcFast => &site_state.charger_queue.dcfc_queue,
+            ChargerType::AcLevel2 => &site_state.charger_queue.l2_queue,
         };
+        let Some(bay) = charger
+            .grid_position
+            .and_then(|(x, y)| site_state.grid.get_tile(x, y)?.linked_parking_bay)
+        else {
+            continue;
+        };
+        let content = site_state.grid.get_content(bay.0, bay.1);
+        // FIFO among drivers who can actually reach this connector. A boat in
+        // the first position must never stop a waiting RV taking a free bay.
+        let queue_driver = queue.iter().copied().find(|&e| {
+            drivers.get(e).is_ok_and(|(_, d, _, _)| {
+                d.state == DriverState::Queued
+                    && d.vehicle_type.is_compatible_with(charger_type)
+                    && content.accepts_vehicle(d.vehicle_type)
+                    && (d.waiting_tile.is_some() || d.assigned_bay == Some(bay))
+            })
+        });
 
         let Some(driver_entity) = queue_driver else {
             continue;
@@ -1315,14 +1353,8 @@ pub fn queue_assignment_system(
         }
 
         if driver.waiting_tile.is_some() {
-            // Driver is at a waiting tile -- find the bay linked to this charger
-            let bay_pos = charger
-                .grid_position
-                .and_then(|(px, py)| site_state.grid.get_tile(px, py)?.linked_parking_bay);
-
-            let target_bay = bay_pos.filter(|b| !occupied_bays.contains(b));
-
-            if let Some((bx, by)) = target_bay {
+            if !occupied_bays.contains(&bay) {
+                let (bx, by) = bay;
                 driver.assigned_bay = Some((bx, by));
                 driver.waiting_tile = None;
                 driver.assigned_charger = Some(charger_entity);
@@ -1343,15 +1375,6 @@ pub fn queue_assignment_system(
             }
             // If bay is occupied, skip -- driver stays queued, will retry next frame
         } else {
-            // Driver is already at a bay -- only charge if this is the bay's linked charger
-            let charger_bay = charger
-                .grid_position
-                .and_then(|(px, py)| site_state.grid.get_tile(px, py)?.linked_parking_bay);
-
-            if charger_bay != driver.assigned_bay {
-                continue;
-            }
-
             driver.assigned_charger = Some(charger_entity);
             if !connections.ready(&mut commands, driver_entity, charger_entity) {
                 continue;
@@ -1482,6 +1505,21 @@ pub fn charging_system(
         };
 
         charger.apply_contact_load(driver.charge_received_kwh - before, power_kw);
+        if driver.vehicle_type == VehicleType::Speedboat
+            && let Some((x, y)) = driver.assigned_bay
+            && let Some(site) = multi_site.get_site(belongs.site_id)
+            && site.grid.get_content(x, y) == crate::resources::TileContent::BoatSlip
+        {
+            // This is a mechanical load. Even a grid-constrained lead with
+            // no current remains attached to a moving boat.
+            let berth = crate::resources::marina::berth(x, y, site.grid.width, site.grid.height);
+            let part = if energy_kwh > 0. {
+                (driver.charge_received_kwh - before) / energy_kwh
+            } else {
+                1.
+            };
+            charger.apply_wave_load(&game_clock.lake, berth, part);
+        }
 
         // Track zero-power duration (Rule 2: driver sees 0 kW on dashboard).
         if power_kw > 0.0 {
@@ -1818,10 +1856,18 @@ pub fn patience_system(
         // Calling update_mood() here would conflict with emotion-based mood updates.
         match driver.state {
             DriverState::WaitingForCharger | DriverState::Queued => {
-                // Full depletion while waiting
-                let depletion = driver.patience_level.depletion_rate()
-                    * delta_game_minutes
-                    * patience_multiplier;
+                // A skipper waits at a holding pontoon for a single-width
+                // slip to clear. Charge waiting time on the manoeuvring
+                // clock so an ordinary reverse doesn't exhaust every queue.
+                let waited = if driver.vehicle_type == VehicleType::Speedboat
+                    && driver.waiting_tile.is_some()
+                {
+                    time.delta_secs() * game_clock.speed.visual_multiplier()
+                } else {
+                    delta_game_minutes
+                };
+                let depletion =
+                    driver.patience_level.depletion_rate() * waited * patience_multiplier;
                 driver.patience = (driver.patience - depletion).max(0.0);
             }
             DriverState::Charging => {
@@ -2005,7 +2051,6 @@ pub fn frustrated_driver_system(
             continue;
         }
         // 2) Look for an alternative charger whose bay is unoccupied (Rule 3)
-        let compatible_types = driver.vehicle_type.compatible_charger_types();
         let grid = multi_site
             .owned_sites
             .get(&belongs.site_id)
@@ -2014,7 +2059,7 @@ pub fn frustrated_driver_system(
             find_best_alternative_charger(
                 &candidates,
                 belongs.site_id,
-                compatible_types,
+                driver.vehicle_type,
                 driver.assigned_charger,
                 &tech_state,
                 &occupied_bays,
@@ -2157,7 +2202,7 @@ mod tests {
         let result = find_best_alternative_charger(
             &candidates,
             site,
-            &[ChargerType::DcFast],
+            VehicleType::Bus,
             None,
             &tech,
             &occupied,
@@ -2169,7 +2214,7 @@ mod tests {
         let result = find_best_alternative_charger(
             &candidates,
             site,
-            &[ChargerType::DcFast],
+            VehicleType::Bus,
             None,
             &tech,
             &occupied_both,
@@ -2197,7 +2242,7 @@ mod tests {
         let result = find_best_alternative_charger(
             &candidates,
             site,
-            &[ChargerType::DcFast],
+            VehicleType::Bus,
             None,
             &tech,
             &[],
@@ -2222,7 +2267,7 @@ mod tests {
         let result = find_best_alternative_charger(
             &candidates,
             site,
-            &[ChargerType::DcFast],
+            VehicleType::Bus,
             None,
             &tech,
             &[],
@@ -2250,7 +2295,7 @@ mod tests {
         let result = find_best_alternative_charger(
             &candidates,
             site,
-            &[ChargerType::DcFast],
+            VehicleType::Bus,
             None,
             &tech,
             &[],

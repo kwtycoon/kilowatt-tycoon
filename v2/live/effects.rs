@@ -103,7 +103,7 @@ fn draw(
     let mut count = 0;
     if scene.active
         && mode.photo.is_none()
-        && mode.meter.is_none()
+        && mode.detail.is_none()
         && let Some(site) = sites.active_site()
     {
         let plane = plane.get_or_insert_with(|| meshes.add(Rectangle::default()));
@@ -211,7 +211,9 @@ fn draw(
             // At inspection range the fault lamp, live caption and tools
             // replace the large alert rings that would cut through hands
             // on the lead. Keep the clickable fault marker overhead.
-            if mode.follow.enabled && (hack.is_some() || theft.is_some() || pulse.is_some()) {
+            if (mode.follow.enabled || camera.translation().distance(anchor) < 10.)
+                && (hack.is_some() || theft.is_some() || pulse.is_some())
+            {
                 continue;
             }
             if bar.is_some() {

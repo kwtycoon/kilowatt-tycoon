@@ -181,9 +181,86 @@ impl Body<'_> {
         self.support(shoes, true, 0.);
     }
 
+    // Face the gunwale with the weight on the forward foot and the rear
+    // foot turned out. Leave the full space between the knees for the
+    // handle and strain relief, including as the launch drops into a trough.
+    fn brace_shoe(&self, side: Side) -> Transform {
+        let (width, rake, turn) = if side.s > 0. {
+            (0.191, -0.025, 0.248)
+        } else {
+            (-0.262, -0.095, -0.378)
+        };
+        placed(vec3(width, 0., rake), Quat::from_rotation_y(turn))
+    }
+
+    /// The pier stays level even though the cable, hatch and hands follow
+    /// the waves. Use the measured tread of each shoe, not its ankle pivot.
+    pub(super) fn pier(
+        &mut self,
+        root: Transform,
+        look: u8,
+        action: Action,
+        pier: Transform,
+    ) -> f32 {
+        let along = |t: Transform| local(pier, t.translation).z;
+        let walk = action.walk;
+        let mut brace = 0.;
+        if action.shuffle.is_some() {
+            brace = action.reach;
+        } else if action.grip.is_some() && along(root) > -0.5 && walk < 1. {
+            // At this end of the loading walk the path's seaward sample
+            // is the stationary port frame, including on the return trip.
+            let stop = action
+                .neighbors
+                .map_or(root, |[a, b]| if along(a) > along(b) { a } else { b });
+            brace = 1. - ease(walk, 0.06, 0.92);
+            let shoes = [LEFT, RIGHT].map(|side| {
+                let weight = if side.s > 0. {
+                    1. - ease(walk, 0., 0.67)
+                } else {
+                    brace
+                };
+                let foot = relative(root, stop.mul_transform(self.brace_shoe(side)));
+                let mut sole = blend(self.sole(side), foot, weight);
+                sole.translation.y += 0.14 * weight * (1. - weight);
+                sole
+            });
+            self.support(shoes, false, 0.);
+        }
+
+        let patches = rig::treads(look, &self.j);
+        let across = root.rotation.inverse() * (pier.rotation * Vec3::X);
+        let mut correction = false;
+        let shoes = std::array::from_fn(|index| {
+            let mut sole = self.sole([LEFT, RIGHT][index]);
+            let mut offset = 0.0_f32;
+            for p in patches[index] {
+                let q = local(pier, root.transform_point(p));
+                // At the junction a foot may span the full-width quay
+                // and the narrower finger. Plant before reaching water.
+                let on_finger = ease(q.z, -2.19, -2.0);
+                offset = offset.max((1.302 - q.x) * on_finger);
+            }
+            correction |= offset > 0.;
+            sole.translation += across * offset / root.scale.x;
+            sole
+        });
+        if correction {
+            self.support(shoes, walk > 0., 0.);
+        }
+        brace
+    }
+
     /// Move the outside foot first, transfer weight and bring the other
     /// shoe alongside. Only the active shoe leaves the ground.
-    pub(super) fn shuffle(&mut self, root: Transform, from: Transform, to: Transform, t: f32) {
+    pub(super) fn shuffle(
+        &mut self,
+        root: Transform,
+        from: Transform,
+        to: Transform,
+        t: f32,
+        pier: bool,
+    ) {
         let left_first = local(from, to.translation).x > 0.;
         let shoes = [LEFT, RIGHT].map(|side| {
             let s = if (side.s > 0.) == left_first {
@@ -192,7 +269,7 @@ impl Body<'_> {
                 ease(t, 0.505, 1.)
             };
             let sole = self.sole(side);
-            let a = from.mul_transform(sole);
+            let a = from.mul_transform(if pier { self.brace_shoe(side) } else { sole });
             let b = to.mul_transform(sole);
             let step = 4. * s * (1. - s);
             let mut contact = blend(a, b, s);

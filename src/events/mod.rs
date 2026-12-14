@@ -225,6 +225,7 @@ pub enum OverloadSeverity {
 
 #[derive(Event, Message, Debug, Clone)]
 pub struct TransformerOverloadWarningEvent {
+    pub site_id: SiteId,
     pub severity: OverloadSeverity,
     pub overload_pct: f32,
     pub has_power_management: bool,

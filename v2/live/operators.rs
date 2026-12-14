@@ -2,15 +2,16 @@
 //! from the same articulated GLBs used at the station. Studio lights and
 //! cameras exist only while a card is on screen and never light the lot.
 use bevy::{
-    camera::{Exposure, visibility::RenderLayers},
-    core_pipeline::tonemapping::Tonemapping,
+    camera::{
+        Exposure,
+        visibility::{RenderLayers, VisibilityRange},
+    },
     ecs::{hierarchy::ChildSpawnerCommands, system::SystemParam},
     gltf::{Gltf, GltfMesh, GltfNode},
     light::EnvironmentMapLight,
     mesh::morph::MeshMorphWeights,
-    pbr::ScreenSpaceAmbientOcclusion,
     prelude::*,
-    render::{render_resource::TextureFormat, view::Hdr},
+    render::render_resource::TextureFormat,
     ui::UiSystems,
 };
 use kilowatt_tycoon::{
@@ -21,11 +22,20 @@ use kilowatt_tycoon::{
 use CharacterKind::{Ant, Mallard, Raccoon};
 
 mod finishes;
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) use finishes::Vane;
 mod inspection;
 pub(super) use inspection::Hint;
 use inspection::Inspection;
 
 const STUDIO_ANGLES: [f32; 3] = [0.13, -0.29, -0.08];
+// Three simultaneous offscreen WebGL views. Keep the same aspect ratio
+// and square badge crop at half the native rendering resolution.
+const PORTRAIT_SIZE: UVec2 = if cfg!(target_arch = "wasm32") {
+    UVec2::new(416, 384)
+} else {
+    UVec2::new(832, 768)
+};
 
 #[derive(Component)]
 pub(super) struct Portrait(pub CharacterKind);
@@ -37,6 +47,7 @@ pub(super) struct FullLength;
 #[derive(Resource)]
 struct Art {
     files: [Handle<Gltf>; 3],
+    plumage: Option<finishes::Plumage>,
     images: [Handle<Image>; 3],
     floor: Handle<Mesh>,
     backdrop: [Handle<StandardMaterial>; 3],
@@ -54,8 +65,8 @@ impl FromWorld for Art {
         let mut textures = world.resource_mut::<Assets<Image>>();
         let images = std::array::from_fn(|_| {
             textures.add(Image::new_target_texture(
-                832,
-                768,
+                PORTRAIT_SIZE.x,
+                PORTRAIT_SIZE.y,
                 TextureFormat::bevy_default(),
             ))
         });
@@ -71,6 +82,7 @@ impl FromWorld for Art {
         });
         Self {
             files,
+            plumage: None,
             images,
             diffuse,
             specular,
@@ -150,9 +162,12 @@ pub(super) struct Models<'w> {
 }
 impl Models<'_> {
     pub(super) fn ready(&self, kind: CharacterKind) -> bool {
-        self.assets
-            .is_loaded_with_dependencies(self.art.files[index(kind)].id())
+        (kind != Mallard || self.art.plumage.is_some())
+            && self
+                .assets
+                .is_loaded_with_dependencies(self.art.files[index(kind)].id())
     }
+    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn surfaces(&self, kind: CharacterKind) -> &[Handle<StandardMaterial>] {
         &self
             .files
@@ -183,7 +198,7 @@ impl Models<'_> {
             Name::new(node.name.clone()),
         ));
         let limb = match node.name.as_str() {
-            "Base" | "Lids" => None,
+            "Base" | "Lids" | "Plumes" => None,
             "Chest" => Some(Limb::Chest),
             "Head" => Some(Limb::Head),
             "ArmL" | "ArmR" if kind == Ant => {
@@ -216,17 +231,37 @@ impl Models<'_> {
         joint.with_children(|parts| {
             if let Some(mesh) = node.mesh.as_ref().and_then(|h| self.meshes.get(h)) {
                 for prim in &mesh.primitives {
-                    let mut surface = parts.spawn((
-                        Mesh3d(prim.mesh.clone()),
-                        MeshMaterial3d(prim.material.clone().expect("operator surface")),
-                        layers.clone(),
-                        Pickable::IGNORE,
-                    ));
+                    let material = prim.material.as_ref().expect("operator surface");
+                    let mut surface =
+                        parts.spawn((Mesh3d(prim.mesh.clone()), layers.clone(), Pickable::IGNORE));
+                    if let Some(handle) = self
+                        .art
+                        .plumage
+                        .as_ref()
+                        .and_then(|p| p.get(&material.id()))
+                    {
+                        surface.insert(MeshMaterial3d(handle.clone()));
+                    } else {
+                        surface.insert(MeshMaterial3d(material.clone()));
+                    }
                     if node.name == "Lids" {
                         surface.insert((
-                            Eyelids::default(),
+                            Eyelids { kind, elapsed: 0. },
                             MeshMorphWeights::new(vec![0.; 2]).unwrap(),
                         ));
+                    } else if node.name == "Plumes" {
+                        // A 5 mm vane is under a pixel from the station
+                        // camera. Keep the continuous coat and its shader
+                        // at all ranges, fading only the overlapping webs.
+                        surface.insert(VisibilityRange {
+                            start_margin: 0.0..0.0,
+                            #[cfg(not(target_arch = "wasm32"))]
+                            end_margin: 14.0..22.0,
+                            // WebGL2 uses CPU culling without a dither pass.
+                            #[cfg(target_arch = "wasm32")]
+                            end_margin: 18.0..18.0,
+                            use_aabb: false,
+                        });
                     }
                 }
             }
@@ -375,15 +410,8 @@ fn studio(
                     intensity: 730.,
                     ..default()
                 },
-                Tonemapping::TonyMcMapface,
-                bevy::core_pipeline::prepass::DeferredPrepass,
-                Hdr,
-                Msaa::Off,
-                bevy::anti_alias::taa::TemporalAntiAliasing::default(),
-                ScreenSpaceAmbientOcclusion {
-                    constant_object_thickness: 0.085,
-                    ..default()
-                },
+                super::lighting::studio(0.085),
+                super::lighting::antialiasing(),
                 layer.clone(),
             ));
             stage.spawn((
@@ -464,7 +492,9 @@ fn mount(
             image.image = models.art.images[i].clone();
             // Cards are 308 x 284. Square profile badges crop the centre
             // of the same render rather than stretching its proportions.
-            image.rect = (node.width == node.height).then_some(Rect::new(32., 0., 800., 768.));
+            let size = PORTRAIT_SIZE.as_vec2();
+            image.rect = (node.width == node.height)
+                .then_some(Rect::from_center_size(size * 0.5, Vec2::splat(size.y)));
         }
     }
     for (entity, stage) in &stages {
@@ -634,8 +664,11 @@ impl Greeting {
 
 /// The lashes and the lid surface have matching poses on the corneal arc.
 /// Both start their clock on spawn so a new portrait always opens looking up.
-#[derive(Component, Default)]
-pub(super) struct Eyelids(f32);
+#[derive(Component)]
+pub(super) struct Eyelids {
+    pub(super) kind: CharacterKind,
+    elapsed: f32,
+}
 
 fn blink_weights(seconds: f32) -> [f32; 2] {
     // Short downward stroke, a moment of contact and a slower reopening.
@@ -649,14 +682,37 @@ fn blink_weights(seconds: f32) -> [f32; 2] {
         return [0.; 2];
     };
     let x = (t / 0.078).min((0.25 - t) / 0.134).clamp(0., 1.);
+    lid_pose(x)
+}
+
+fn drake_blink(seconds: f32) -> [f32; 2] {
+    // His two curved margins meet from opposite sides. The short closure
+    // and slower release have a rhythm independent of the pilot's.
+    let phase = seconds.rem_euclid(19.3);
+    let t = [2.69, 5.62, 7.37, 11.34, 15.16, 17.59]
+        .into_iter()
+        .map(|start| phase - start)
+        .find(|t| (0.0..0.19).contains(t));
+    t.map_or([0.; 2], |t| {
+        lid_pose((t / 0.062).min((0.19 - t) / 0.083).clamp(0., 1.))
+    })
+}
+
+fn lid_pose(x: f32) -> [f32; 2] {
     let close = x * x * (3. - 2. * x);
     [2. * close.min(1. - close), (2. * close - 1.).max(0.)]
 }
 
 fn blink(time: Res<Time<Real>>, mut lids: Query<(&mut Eyelids, &mut MeshMorphWeights)>) {
     for (mut clock, mut weights) in &mut lids {
-        clock.0 = (clock.0 + time.delta_secs().min(0.08)) % 21.6;
-        let target = blink_weights(clock.0);
+        let drake = clock.kind == Mallard;
+        clock.elapsed =
+            (clock.elapsed + time.delta_secs().min(0.08)) % if drake { 19.3 } else { 21.6 };
+        let target = if drake {
+            drake_blink(clock.elapsed)
+        } else {
+            blink_weights(clock.elapsed)
+        };
         if weights.weights() != target {
             weights.weights_mut().copy_from_slice(&target);
         }
@@ -684,8 +740,31 @@ fn pose(
     }
 }
 
+// On a slow connection the map can arrive well before the operators.
+// Include their files in the existing loading screen before showing cards.
+#[cfg(target_arch = "wasm32")]
+fn track_portraits(art: Res<Art>, mut loading: ResMut<kilowatt_tycoon::states::LoadingData>) {
+    for file in &art.files {
+        loading
+            .tracked_assets
+            .push(kilowatt_tycoon::states::TrackedAsset {
+                path: file.path().unwrap().to_string(),
+                handle: file.clone().untyped(),
+            });
+    }
+}
+
+#[derive(SystemSet, Clone, Debug, PartialEq, Eq, Hash)]
+pub(super) struct RestPose;
+
 pub(super) fn install(app: &mut App) {
-    app.init_resource::<Art>()
+    #[cfg(target_arch = "wasm32")]
+    app.add_systems(
+        OnEnter(kilowatt_tycoon::states::AppState::Loading),
+        track_portraits.after(kilowatt_tycoon::states::start_asset_loading),
+    );
+    app.add_plugins(MaterialPlugin::<finishes::Vane>::default())
+        .init_resource::<Art>()
         .init_resource::<Preview>()
         .init_resource::<Inspection>()
         .add_systems(Update, finishes::prepare)
@@ -697,7 +776,7 @@ pub(super) fn install(app: &mut App) {
                 inspection::inspect,
                 focus,
                 spin,
-                pose,
+                pose.in_set(RestPose),
                 blink,
             )
                 .chain()
@@ -709,6 +788,17 @@ pub(super) fn install(app: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn drake_opens_and_closes_independently() {
+        assert_eq!(drake_blink(1.42), [0.; 2]);
+        assert_eq!(drake_blink(2.78), [0., 1.]);
+        assert_eq!(blink_weights(2.78), [0.; 2]);
+        for t in 0..19300 {
+            let [a, b] = drake_blink(t as f32 * 0.001);
+            assert!(a >= 0. && b >= 0. && a + b <= 1.);
+        }
+    }
 
     #[test]
     fn lids_close_on_the_cornea_with_an_open_rest_pose() {

@@ -98,18 +98,23 @@ pub fn on_remote_action_performed(
     if event.success
         && let Ok(mut charger) = chargers.get_mut(event.entity)
     {
-        // Clear fault on successful repair actions (state computed from current_fault)
-        if charger.current_fault.is_some() {
-            match event.action {
-                crate::components::charger::RemoteAction::SoftReboot
-                | crate::components::charger::RemoteAction::HardReboot
-                | crate::components::charger::RemoteAction::ReleaseConnector => {
-                    charger.current_fault = None;
-                    charger.fault_discovered = false;
-                    charger.reboot_attempts = 0;
-                }
-                _ => {}
+        use crate::components::{FaultType, RemoteAction};
+        let released = event.action == RemoteAction::ReleaseConnector
+            && charger.current_fault == Some(FaultType::CableDamage)
+            && charger.connectors.jammed;
+        let rebooted = matches!(
+            event.action,
+            RemoteAction::SoftReboot | RemoteAction::HardReboot
+        ) && charger
+            .current_fault
+            .is_some_and(|f| !f.requires_technician());
+        if released || rebooted {
+            if released {
+                charger.connectors.jammed = false;
             }
+            charger.current_fault = None;
+            charger.fault_discovered = false;
+            charger.reboot_attempts = 0;
         }
     }
 }

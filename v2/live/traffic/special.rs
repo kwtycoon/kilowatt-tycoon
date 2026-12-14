@@ -10,6 +10,8 @@ use std::{
 
 mod boarding;
 mod cab;
+#[path = "camper.rs"]
+pub(in crate::live) mod camper;
 mod connector;
 mod equipment;
 mod fascia;
@@ -125,16 +127,25 @@ fn split(kind: VehicleType) -> usize {
 }
 
 pub(super) fn wheelbase(kind: VehicleType) -> f32 {
-    let axles = axles(kind);
-    axles[1].z - axles[0].z
+    let [front, rear] = hubs(kind);
+    rear.z - front.z
 }
 
 pub(super) fn hubs(kind: VehicleType) -> [Vec3; 2] {
+    if kind == CamperVan {
+        return camper::hubs();
+    }
+    if kind == Speedboat {
+        // Forward and aft stations for the tracking camera. Neither is
+        // a road contact and the berth has no wheel stop.
+        return [vec3(0., 0., -1.2), vec3(0., 0., 3.1)];
+    }
     let pair = axles(kind);
     [0, 1].map(|i| vec3(pair[i].track, pair[i].radius, pair[i].z))
 }
 
 /// Additional rigid or pivoting axles, in the same frame used for rendering.
+#[cfg(not(target_arch = "wasm32"))]
 pub(in crate::live) fn tandem(kind: VehicleType) -> impl Iterator<Item = (Vec3, f32)> {
     let extra = if matches!(kind, Firetruck | Semi) {
         &axles(kind)[2..]
@@ -148,6 +159,8 @@ pub(in crate::live) fn tandem(kind: VehicleType) -> impl Iterator<Item = (Vec3, 
 
 pub(super) fn bounds(kind: VehicleType) -> (f32, f32, f32) {
     match kind {
+        CamperVan => camper::BOUNDS,
+        Speedboat => super::marine::BOUNDS,
         Scooter => (-0.93, 0.99, 0.78),
         Motorcycle => (-1.03, 1.03, 0.84),
         Semi => (-1.98, 7.26, 2.71),
@@ -571,6 +584,44 @@ fn coachwork(kind: VehicleType) -> Kit {
         _ => unreachable!(),
     }
     k
+}
+
+/// Parked coachwork in physical metres. Include the actual closing
+/// panels, wheel assemblies, running boards and unarticulated trailer.
+#[cfg(test)]
+pub(super) fn check_panels(kind: VehicleType, variant: Option<u32>, out: &mut Vec<[Vec3; 3]>) {
+    if kind == CamperVan {
+        return camper::check_panels(out);
+    }
+    if kind == Speedboat {
+        return super::marine::panels(out);
+    }
+    if let Some(v) = variant {
+        let (i, scale) = vehicle::assembly(v);
+        out.extend(
+            fascia::car(i)
+                .triangles()
+                .map(|tri| tri.map(|p| p * (scale * super::CAR_SCALE))),
+        );
+        return;
+    }
+    let mut body = coachwork(kind);
+    let door = boarding::open_cab(&mut body, kind);
+    out.extend(body.triangles());
+    out.extend(door.triangles());
+    if kind == Semi {
+        out.extend(heavy::trailer().triangles());
+    }
+    if kind == Scooter {
+        out.extend(delivery_box().triangles());
+    }
+    for axle in axles(kind).iter().filter(|a| a.track > 0.) {
+        let hub = wheel(kind, axle);
+        for sign in SIDES {
+            let center = vec3(sign * axle.track, axle.radius, axle.z);
+            out.extend(hub.triangles().map(|tri| tri.map(|p| p + center)));
+        }
+    }
 }
 
 #[cfg(test)]

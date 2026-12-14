@@ -68,7 +68,7 @@ fn sensors(k: &mut Kit, center: Vec3, out: Vec3) {
     );
 }
 
-fn car(i: usize) -> Kit {
+pub(super) fn car(i: usize) -> Kit {
     let mut k = Kit::default();
     let src = &SKIRTS[i];
     if i == 2 {

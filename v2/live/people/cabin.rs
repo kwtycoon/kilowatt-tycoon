@@ -64,6 +64,8 @@ mod tests {
     fn seat_fit_preserves_wheel_and_pedal_contacts_through_turns() {
         let cars = (0..6).map(passenger);
         let cabs = [
+            VehicleType::Speedboat,
+            VehicleType::CamperVan,
             VehicleType::Pickup,
             VehicleType::Tractor,
             VehicleType::Semi,

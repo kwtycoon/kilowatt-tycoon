@@ -4,6 +4,12 @@ use std::collections::VecDeque;
 
 use bevy::prelude::*;
 
+/// An optional final approach between the pathfinder's bay tile and the
+/// service panel. That last step is present only in a walkable 3D scene.
+/// No repair time or labour is billed while the technician is crossing it.
+#[derive(Resource, Default)]
+pub struct TechnicianApproach(pub Option<Entity>);
+
 /// Randomly assigned at game start to select which sprite set to use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TechnicianGender {

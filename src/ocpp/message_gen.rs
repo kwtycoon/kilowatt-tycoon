@@ -11,11 +11,12 @@
 use bevy::prelude::*;
 use rust_decimal::Decimal;
 
-use crate::components::charger::{Charger, ChargerState, ChargerType, RemoteAction};
+use crate::components::charger::{Charger, ChargerState, ChargerType, FaultType, RemoteAction};
 use crate::components::driver::Driver;
 use crate::components::hacker::HackerAttackType;
 use crate::components::site::BelongsToSite;
 use crate::events::{HackerAttackEvent, HackerDetectedEvent, RemoteActionResultEvent};
+use crate::protocol_session::{SessionMeter, charging_at, network_charger_id};
 use crate::resources::GameClock;
 
 use super::ports_registry::{PortEntry, PortsRegistry};
@@ -34,6 +35,7 @@ use super::types::*;
 /// Also registers the charger in the [`PortsRegistry`] for analytics.
 pub fn ocpp_boot_system(
     chargers: Query<(Entity, &Charger, Option<&BelongsToSite>)>,
+    mut removed: RemovedComponents<Charger>,
     mut queue: ResMut<OcppMessageQueue>,
     mut ports: ResMut<PortsRegistry>,
     game_clock: Res<GameClock>,
@@ -42,47 +44,66 @@ pub fn ocpp_boot_system(
         return;
     }
 
+    for entity in removed.read() {
+        if let Some(state) = queue.charger_state.remove(&entity)
+            && let Some(port) = ports
+                .entries
+                .iter_mut()
+                .rev()
+                .find(|p| p.charge_point_id == state.charger_id)
+        {
+            port.decommissioned_ts = Some(
+                queue
+                    .game_time_to_utc(game_clock.total_game_time)
+                    .to_rfc3339(),
+            );
+        }
+    }
+
     for (entity, charger, site_tag) in chargers.iter() {
         let state = queue.get_or_create(entity);
         if state.boot_sent {
             continue;
         }
 
-        // Cache the charger ID
-        state.charger_id = charger.id.clone();
+        let first_boot = state.charger_id.is_empty();
+        let charger_id = network_charger_id(charger, site_tag);
+        state.charger_id.clone_from(&charger_id);
         state.boot_sent = true;
+        state.next_heartbeat_second = None;
 
-        let charger_id = charger.id.clone();
         let timestamp = queue.game_time_to_utc(game_clock.total_game_time);
         let ts_iso = timestamp.to_rfc3339();
 
-        // Register in PortsRegistry for analytics consumers
-        let location_id = site_tag
-            .map(|s| format!("site-{}", s.site_id.0))
-            .unwrap_or_else(|| "site-0".to_string());
-        let connector_type = match charger.charger_type {
-            crate::components::charger::ChargerType::DcFast => "CCS1",
-            crate::components::charger::ChargerType::AcLevel2 => "J1772",
-        };
-        ports.entries.push(PortEntry {
-            charge_point_id: charger_id.clone(),
-            location_id,
-            port_id: "1".to_string(),
-            connector_id: "1".to_string(),
-            connector_type: connector_type.to_string(),
-            commissioned_ts: Some(ts_iso.clone()),
-        });
+        // A remote reboot repeats BootNotification on the same physical port.
+        if first_boot {
+            let location_id = format!("site-{}", site_tag.map_or(0, |s| s.site_id.0));
+            let connector_type = match charger.charger_type {
+                ChargerType::DcFast => "CCS1",
+                ChargerType::AcLevel2 => "J1772",
+            };
+            ports.entries.push(PortEntry {
+                charge_point_id: charger_id.clone(),
+                location_id,
+                port_id: "1".to_string(),
+                connector_id: "1".to_string(),
+                connector_type: connector_type.to_string(),
+                commissioned_ts: Some(ts_iso.clone()),
+                decommissioned_ts: None,
+                max_power_kw: charger.rated_power_kw,
+            });
+        }
 
         // Determine model from charger type
         let model = match charger.charger_type {
-            crate::components::charger::ChargerType::DcFast => "DCFC-50kW",
-            crate::components::charger::ChargerType::AcLevel2 => "AC-L2-11.5kW",
+            ChargerType::DcFast => format!("DCFC-{}kW", charger.rated_power_kw),
+            ChargerType::AcLevel2 => format!("AC-L2-{}kW", charger.rated_power_kw),
         };
 
         // BootNotification Call
         let uid = new_unique_id();
         let boot = BootNotificationRequest {
-            charge_point_model: model.to_string(),
+            charge_point_model: model,
             charge_point_vendor: "KilowattTycoon".to_string(),
             charge_point_serial_number: Some(charger_id.clone()),
             firmware_version: Some("1.0.0".to_string()),
@@ -99,7 +120,7 @@ pub fn ocpp_boot_system(
         let boot_resp = BootNotificationResponse {
             status: RegistrationStatus::Accepted,
             current_time: timestamp,
-            interval: 300,
+            interval: HEARTBEAT_INTERVAL_GAME_SECS,
         };
         queue.push_with_log(
             charger_id.clone(),
@@ -110,25 +131,12 @@ pub fn ocpp_boot_system(
 
         // Initial StatusNotification
         let ocpp_status = charger_state_to_ocpp_status(charger.state());
-        let error_code = charger
-            .current_fault
-            .map(fault_to_ocpp_error)
-            .unwrap_or(ChargePointErrorCode::NoError);
-
-        let status_notif = StatusNotificationRequest {
-            connector_id: 1,
-            error_code,
-            status: ocpp_status.clone(),
-            timestamp: Some(timestamp),
-            info: charger.current_fault.map(|f| f.display_name().to_string()),
-            vendor_id: charger.current_fault.map(|_| "KilowattTycoon".to_string()),
-            vendor_error_code: charger.current_fault.map(|f| format!("{f:?}")),
-        };
-        queue.push_with_log(
-            charger_id,
-            ts_iso,
-            "StatusNotification",
-            serialize_call(&new_unique_id(), "StatusNotification", &status_notif),
+        push_charger_status(
+            &mut queue,
+            &charger_id,
+            timestamp,
+            ocpp_status.clone(),
+            charger,
         );
 
         // Update tracked status
@@ -141,7 +149,39 @@ pub fn ocpp_boot_system(
 //  2. StatusNotification system (state change detection)
 // ─────────────────────────────────────────────────────
 
-/// Helper to push a `StatusNotification` and return the status that was sent.
+/// Report the same diagnostic fields at boot, on a status change and at closing.
+fn push_charger_status(
+    queue: &mut OcppMessageQueue,
+    charger_id: &str,
+    timestamp: chrono::DateTime<chrono::Utc>,
+    status: ChargePointStatus,
+    charger: &Charger,
+) {
+    let fault = charger.current_fault;
+    // kwwhat joins (vendorId, vendorErrorCode) as a taxonomy and code.
+    // Where ChargeX has no matching code, let it resolve the OCPP errorCode
+    // instead. Keep the simulator's description in info in either case.
+    let chargex = match fault {
+        Some(FaultType::CableDamage) => Some("CX001"),
+        Some(FaultType::GroundFault) => Some("CX002"),
+        Some(FaultType::CableTheft) => Some("CX026"),
+        _ => None,
+    };
+    push_status_notif(
+        queue,
+        charger_id,
+        &timestamp.to_rfc3339(),
+        timestamp,
+        status,
+        fault
+            .map(fault_to_ocpp_error)
+            .unwrap_or(ChargePointErrorCode::NoError),
+        fault.map(|f| f.display_name().to_string()),
+        chargex.map(|_| "https://chargex.inl.gov".to_string()),
+        chargex.map(String::from),
+    );
+}
+
 fn push_status_notif(
     queue: &mut OcppMessageQueue,
     charger_id: &str,
@@ -204,29 +244,8 @@ pub fn ocpp_status_system(
             state.charger_id.clone()
         };
 
-        let error_code = charger
-            .current_fault
-            .map(fault_to_ocpp_error)
-            .unwrap_or(ChargePointErrorCode::NoError);
-
-        let info = charger.current_fault.map(|f| f.display_name().to_string());
-        let vendor_id = charger.current_fault.map(|_| "KilowattTycoon".to_string());
-        let vendor_error_code = charger.current_fault.map(|f| format!("{f:?}"));
-
         let timestamp = queue.game_time_to_utc(game_clock.total_game_time);
-        let ts_iso = timestamp.to_rfc3339();
-
-        push_status_notif(
-            &mut queue,
-            &charger_id,
-            &ts_iso,
-            timestamp,
-            ocpp_status,
-            error_code,
-            info,
-            vendor_id,
-            vendor_error_code,
-        );
+        push_charger_status(&mut queue, &charger_id, timestamp, ocpp_status, charger);
     }
 }
 
@@ -272,7 +291,7 @@ pub fn ocpp_start_transaction_system(
         // Find the driver assigned to this charger
         let driver_info = drivers
             .iter()
-            .find(|(_, d)| d.assigned_charger == Some(entity))
+            .find(|(_, d)| charging_at(d, entity))
             .map(|(de, d)| (de, d.evcc_id.clone(), d.is_roaming));
 
         let (driver_entity, id_tag, is_roaming) = match driver_info {
@@ -280,10 +299,15 @@ pub fn ocpp_start_transaction_system(
             None => (None, "VID:000000000000".to_string(), false),
         };
 
-        let meter_start_wh = (charger.total_energy_delivered_kwh * 1000.0) as i32;
+        // The register includes energy dispensed before an interrupted
+        // transaction, even if the game didn't book a payment for it.
+        let meter_start_wh = queue
+            .get_or_create(entity)
+            .meter_start_wh
+            .max((charger.total_energy_delivered_kwh * 1000.0).round() as i32);
         let transaction_id = queue.next_transaction_id();
         let timestamp = queue.game_time_to_utc(game_clock.total_game_time);
-        let charger_id = charger.id.clone();
+        let charger_id = queue.get_or_create(entity).charger_id.clone();
 
         // For roaming sessions, emit RemoteStartTransaction (CSMS → CP) first
         if is_roaming {
@@ -390,6 +414,7 @@ pub fn ocpp_start_transaction_system(
         let state = queue.get_or_create(entity);
         state.transaction_id = Some(transaction_id);
         state.meter_start_wh = meter_start_wh;
+        state.meter = SessionMeter::start(charger);
         state.active_driver = driver_entity;
         state.active_id_tag = Some(id_tag.clone());
         state.last_meter_game_time = game_clock.total_game_time;
@@ -413,6 +438,7 @@ pub fn ocpp_start_transaction_system(
 /// Triggered when a charger has an active OCPP transaction but is no longer charging.
 pub fn ocpp_stop_transaction_system(
     chargers: Query<(Entity, &Charger)>,
+    drivers: Query<&Driver>,
     mut queue: ResMut<OcppMessageQueue>,
     game_clock: Res<GameClock>,
 ) {
@@ -440,7 +466,14 @@ pub fn ocpp_stop_transaction_system(
                 return None;
             }
 
-            let meter_stop_wh = (charger.total_energy_delivered_kwh * 1000.0) as i32;
+            let driver = state
+                .active_driver
+                .and_then(|id| drivers.get(id).ok())
+                .filter(|d| d.assigned_charger == Some(entity));
+            let (kwh, _) = state.meter.finish(charger, driver);
+            let meter_stop_wh = state
+                .meter_start_wh
+                .saturating_add((kwh * 1000.0).round() as i32);
             let is_fault = charger.current_fault.is_some();
             let reason = if is_fault {
                 Some(Reason::PowerLoss)
@@ -534,6 +567,7 @@ pub fn ocpp_stop_transaction_system(
                 charger_id, txn_id
             );
             state.transaction_id = None;
+            state.meter_start_wh = meter_stop_wh;
             state.active_driver = None;
             state.active_id_tag = None;
             if let Some(status) = final_status {
@@ -601,7 +635,7 @@ pub fn ocpp_meter_values_system(
 
             Some((
                 entity,
-                charger.id.clone(),
+                state.charger_id.clone(),
                 txn_id,
                 energy_wh,
                 power_w,
@@ -690,6 +724,7 @@ pub fn ocpp_meter_values_system(
 
         if let Some(state) = queue.charger_state.get_mut(&entity) {
             state.last_meter_game_time = now;
+            state.meter.last_kwh = (energy_wh - state.meter_start_wh as f32) / 1000.0;
         }
     }
 }
@@ -698,61 +733,69 @@ pub fn ocpp_meter_values_system(
 //  6. Heartbeat system
 // ─────────────────────────────────────────────────────
 
-/// Periodically emit `Heartbeat` messages (one per charger).
+/// Use the interval advertised at boot. A fast frame can cross multiple
+/// five-minute marks. Rounding each one up to the next frame makes an
+/// otherwise healthy station appear offline in the reliability report.
 pub fn ocpp_heartbeat_system(
     chargers: Query<(Entity, &Charger)>,
     mut queue: ResMut<OcppMessageQueue>,
     game_clock: Res<GameClock>,
 ) {
-    if !queue.is_active() || game_clock.is_paused() {
+    if !queue.is_active() {
         return;
     }
 
-    let now = game_clock.total_game_time;
-
-    if now - queue.last_heartbeat_game_time < HEARTBEAT_INTERVAL_GAME_SECS {
-        return;
-    }
-
-    queue.last_heartbeat_game_time = now;
-
-    let timestamp = queue.game_time_to_utc(now);
-    let ts_iso = timestamp.to_rfc3339();
-    let heartbeat = HeartbeatRequest {};
-
+    let now = game_clock.total_game_time as i64;
+    let interval = i64::from(HEARTBEAT_INTERVAL_GAME_SECS);
     for (entity, charger) in chargers.iter() {
         let state = queue.get_or_create(entity);
-        if !state.boot_sent {
+        if !state.boot_sent
+            || matches!(
+                charger.state(),
+                ChargerState::Offline | ChargerState::Disabled
+            )
+        {
+            // On recovery start a new interval, never fill in an outage.
+            state.next_heartbeat_second = None;
             continue;
         }
 
-        if matches!(
-            charger.state(),
-            ChargerState::Offline | ChargerState::Disabled
-        ) {
+        let mut due = *state.next_heartbeat_second.get_or_insert(now + interval);
+        if due > now {
             continue;
         }
-
-        // Heartbeat Call
-        let uid = new_unique_id();
-        queue.push_with_log(
-            charger.id.clone(),
-            ts_iso.clone(),
-            "Heartbeat",
-            serialize_call(&uid, "Heartbeat", &heartbeat),
-        );
-
-        // Heartbeat CallResult (synthetic -- needed for offline detection)
-        let hb_resp = HeartbeatResponse {
-            current_time: timestamp,
-        };
-        queue.push_with_log(
-            charger.id.clone(),
-            ts_iso.clone(),
-            "",
-            serialize_callresult(&uid, &hb_resp),
-        );
+        let charger_id = state.charger_id.clone();
+        while due <= now {
+            let timestamp = queue.sim_start + chrono::Duration::seconds(due);
+            push_heartbeat(&mut queue, &charger_id, timestamp);
+            due += interval;
+        }
+        queue.get_or_create(entity).next_heartbeat_second = Some(due);
     }
+}
+
+fn push_heartbeat(
+    queue: &mut OcppMessageQueue,
+    charger_id: &str,
+    timestamp: chrono::DateTime<chrono::Utc>,
+) {
+    let uid = new_unique_id();
+    let ts_iso = timestamp.to_rfc3339();
+    queue.push_with_log(
+        charger_id.to_string(),
+        ts_iso.clone(),
+        "Heartbeat",
+        serialize_call(&uid, "Heartbeat", &HeartbeatRequest {}),
+    );
+    let response = HeartbeatResponse {
+        current_time: timestamp,
+    };
+    queue.push_with_log(
+        charger_id.to_string(),
+        ts_iso,
+        "",
+        serialize_callresult(&uid, &response),
+    );
 }
 
 // ─────────────────────────────────────────────────────
@@ -825,11 +868,8 @@ pub fn ocpp_reset_system(
 //  8. Day-end cleanup system
 // ─────────────────────────────────────────────────────
 
-/// Emit a final `StatusNotification(Available)` and `Heartbeat` for every
-/// charger when entering the `DayEnd` state. Always emits Available regardless
-/// of the charger's actual state so that open fault/offline periods in the
-/// analytics are cleanly closed at the day boundary. Uses T+1s offset to
-/// sort after any same-timestamp events from earlier systems.
+/// Mark the reporting boundary with a final status and heartbeat. A fault
+/// can span multiple days. kwwhat ends open outages at the last log timestamp.
 pub fn ocpp_day_end_system(
     chargers: Query<(Entity, &Charger)>,
     mut queue: ResMut<OcppMessageQueue>,
@@ -839,49 +879,21 @@ pub fn ocpp_day_end_system(
         return;
     }
 
-    for (entity, _charger) in chargers.iter() {
+    // Closing-time StopTransaction emits Finishing at T+1 and Available at T+2.
+    let boundary =
+        queue.game_time_to_utc(game_clock.total_game_time) + chrono::Duration::seconds(3);
+    for (entity, charger) in chargers.iter() {
         let state = queue.get_or_create(entity);
         if !state.boot_sent {
             continue;
         }
 
         let charger_id = state.charger_id.clone();
-        let boundary =
-            queue.game_time_to_utc(game_clock.total_game_time) + chrono::Duration::seconds(1);
-        let ts_iso = boundary.to_rfc3339();
-
-        push_status_notif(
-            &mut queue,
-            &charger_id,
-            &ts_iso,
-            boundary,
-            ChargePointStatus::Available,
-            ChargePointErrorCode::NoError,
-            None,
-            None,
-            None,
-        );
-
-        let uid = new_unique_id();
-        let heartbeat = HeartbeatRequest {};
-        queue.push_with_log(
-            charger_id.clone(),
-            ts_iso.clone(),
-            "Heartbeat",
-            serialize_call(&uid, "Heartbeat", &heartbeat),
-        );
-        let hb_resp = HeartbeatResponse {
-            current_time: boundary,
-        };
-        queue.push_with_log(
-            charger_id.clone(),
-            ts_iso,
-            "",
-            serialize_callresult(&uid, &hb_resp),
-        );
-
-        let state = queue.get_or_create(entity);
-        state.last_status = Some(ChargePointStatus::Available);
+        let status = charger_state_to_ocpp_status(charger.state());
+        state.last_status = Some(status.clone());
+        state.next_heartbeat_second = None;
+        push_charger_status(&mut queue, &charger_id, boundary, status, charger);
+        push_heartbeat(&mut queue, &charger_id, boundary);
     }
 }
 
@@ -1000,6 +1012,9 @@ pub fn ocpp_hacker_event_system(
 
     for event in attack_events.read() {
         let (info_text, vendor_code) = match event.attack_type {
+            // Physical damage travels through the affected charger's
+            // normal fault messages, never a site-wide cyber alert.
+            HackerAttackType::CableCut => continue,
             HackerAttackType::TransformerOverload => {
                 ("CyberAttack: TransformerOverload", "CYBER_OVERLOAD")
             }
@@ -1035,6 +1050,9 @@ pub fn ocpp_hacker_event_system(
         }
 
         let info_text = match event.attack_type {
+            // Physical damage travels through the affected charger's
+            // normal fault messages, never a site-wide cyber alert.
+            HackerAttackType::CableCut => continue,
             HackerAttackType::TransformerOverload => {
                 "CyberAttack: TransformerOverload mitigated by Agentic SOC"
             }

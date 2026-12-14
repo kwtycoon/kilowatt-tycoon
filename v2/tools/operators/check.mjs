@@ -111,13 +111,87 @@ function checkConnector(g, binary, parts, pivot) {
   assert(first[7] < -0.2 && Math.abs(first[8]) < 0.01, 'CCS1 polarity mark reversed')
 }
 
+// A valid box projection can still misplace the bill nail or put a dozen
+// unrelated shafts across each vane. Test the authored landmarks in the GLB.
+function checkDrake(g, binary, head, plumes) {
+  // A far-away camera only draws Head. No part of the bill, neck ring
+  // or skin may disappear with the high-detail feather layer.
+  const base = new Set(head.map(p => g.materials[p.material].name))
+  for (const name of ['Midnight blue crown', 'Bottle green plumage', 'Ivory neck ring',
+    'Chestnut mantle', 'Ochre keratin', 'Warm lower mandible']) {
+    assert(base.has(name), `missing permanent drake surface ${name}`)
+  }
+  const webCount = plumes.reduce((count, p) => count + g.accessors[p.indices].count / 3, 0)
+  assert(webCount > 200000, 'missing close-up feather geometry')
+  for (const p of plumes) {
+    const mat = g.materials[p.material]
+    const tex = mat.pbrMetallicRoughness?.baseColorTexture
+    const map = mat.name === 'Ivory neck ring' ? 'feathers-collar' : 'feathers-albedo'
+    assert.equal(g.images[g.textures[tex?.index]?.source]?.name, map,
+      'only feather surfaces may fade')
+  }
+  for (const name of ['Hazel', 'Corneal gloss', 'Corneal arc']) {
+    assert(g.images.some(image => image.name === name), `missing drake eye texture ${name}`)
+  }
+  const lanes = new Set()
+  const nail = new Set()
+  for (const part of [...head, ...plumes]) {
+    const material = g.materials[part.material]
+    const tex = material.pbrMetallicRoughness?.baseColorTexture
+    const map = g.images[g.textures[tex?.index]?.source]?.name
+    if (map !== 'feathers-albedo' && map !== 'keratin-albedo') continue
+    const uv = array(g, binary, part.attributes.TEXCOORD_0, 'VEC2')
+    const xyz = array(g, binary, part.attributes.POSITION, 'VEC3')
+    for (let j = 0; j < uv.length / 2; ++j) {
+      const u = uv[2*j], v = 1 - uv[2*j+1]
+      if (u <= 0 || v <= 0 || u >= 1 || v >= 1) continue
+      if (map === 'feathers-albedo') {
+        // Tip at the centre of an 8 × 16 mm cell, 1 mm from its end.
+        if (Math.abs((u*8)%1 - .5) < .0001 && Math.abs((v*4)%1 - 15/16) < .0001) {
+          lanes.add(Math.floor(u*8) + 8*Math.floor(v*4))
+        }
+      } else if (Math.abs(u*280 - 140) < 6 && v*280 > 258) {
+        assert(xyz[3*j+2] > .315, 'bill nail should be at the leading edge')
+        nail.add(material.name)
+      }
+    }
+  }
+  assert.equal(lanes.size, 32, 'missing drake feather atlas cells')
+  for (const name of ['Ochre keratin', 'Warm lower mandible']) {
+    assert(nail.has(name), `missing nail pigment on ${name}`)
+  }
+}
+
+// The live work pose exchanges the takeaway cup for a handheld reader.
+// Both props have to fit the same grip and detach without the glove.
+function checkGrip(g, binary, parts) {
+  const sides = new Set()
+  let cup = false
+  for (const part of parts) {
+    const xyz = array(g, binary, part.attributes.POSITION, 'VEC3')
+    const glove = g.materials[part.material].name === 'Espresso nappa'
+    let removable = true
+    for (let i = 0; i < xyz.length; i += 3) {
+      const x = xyz[i] - .034, y = xyz[i+1] - .051, z = xyz[i+2] - .102
+      if (xyz[i+2] <= .04) removable = false // host/motion/skin.rs
+      if (Math.abs(y) < .041 && Math.abs(Math.hypot(x,z) - .038) < .003) {
+        if (glove && Math.abs(x) > .020) sides.add(Math.sign(x))
+        if (!glove) cup = true
+      }
+    }
+    assert.equal(removable, !glove, 'cup exchange must leave the glove on the wrist')
+  }
+  assert(cup && sides.size === 2, 'reader requires a cup grip with opposing fingers')
+}
+
 function check(model, bytes) {
   const {gltf: g, binary} = unpack(bytes)
   const parents = {Base: null, Chest: 'Base', ArmL: 'Chest', ArmR: 'Chest', Head: 'Chest'}
-  if (model === 'ant') parents.Lids = 'Head'
+  if (model === 'ant' || model === 'mallard') parents.Lids = 'Head'
   if (model === 'doc') parents.Tail = 'Base'
   if (model !== 'ant') parents.WristR = 'ArmR'
   if (model === 'mallard') parents.WristL = 'ArmL'
+  if (model === 'mallard') parents.Plumes = 'Head'
   const sole = [0,0]
   let darkest = 65535
   let lightest = 0
@@ -142,8 +216,15 @@ function check(model, bytes) {
     const parts = g.meshes[node.mesh]?.primitives
     assert(parts?.length, `empty joint ${node.name}`)
     if (model === 'ant' && node.name === 'ArmL') checkConnector(g, binary, parts, pivot)
+    if (model === 'mallard' && node.name === 'Head') {
+      const webs = g.nodes.find(n => n.name === 'Plumes')
+      assert(webs && (!webs.translation || webs.translation.every(v => Math.abs(v) < 1e-6)),
+        'feathers must share the head pivot')
+      checkDrake(g, binary, parts, g.meshes[webs.mesh].primitives)
+    }
+    if (model === 'mallard' && node.name === 'WristR') checkGrip(g, binary, parts)
     if (node.name === 'Lids') {
-      assert.equal(parts.length, 2, 'missing lid or lash geometry')
+      assert.equal(parts.length, 2, 'missing lid or margin geometry')
       assert.deepEqual(g.meshes[node.mesh].extras?.targetNames, ['HalfBlink', 'Blink'])
       assert.deepEqual(g.meshes[node.mesh].weights, [0, 0], 'eyes should be open at rest')
     }
@@ -165,9 +246,20 @@ function check(model, bytes) {
           const tilt = array(g, binary, target.NORMAL, 'VEC3')
           assert(delta.length === positions.length && tilt.length === normals.length)
           assert(delta.every(Number.isFinite) && tilt.every(Number.isFinite))
-          let drop = 0
-          for (let i = 1; i < delta.length; i += 3) drop = Math.max(drop, -delta[i])
-          return drop
+          const drop = [0, 0], rise = [0, 0]
+          for (let i = 1; i < delta.length; i += 3) {
+            const side = positions[i-1] + pivot[0] > 0 ? 1 : 0
+            drop[side] = Math.max(drop[side], -delta[i])
+            rise[side] = Math.max(rise[side], delta[i])
+          }
+          // The drake's lower lid meets its upper partner above centre.
+          if (model === 'mallard') {
+            for (const eye of [0, 1]) {
+              assert(drop[eye] > .003 && rise[eye] > drop[eye] && rise[eye] < .017,
+                `missing upper or lower sweep on eye ${eye}`)
+            }
+          }
+          return Math.max(...drop)
         })
         assert(travel[0] > .003 && travel[1] > .007 && travel[1] < .014 &&
           Math.abs(travel[1] - 2 * travel[0]) < .001, 'incorrect eyelid travel')
@@ -221,7 +313,9 @@ function check(model, bytes) {
       assert.equal(binary.readUInt32BE(offset), 0x89504e47, 'invalid PNG')
       const side = binary.readUInt32BE(offset+16)
       const portrait = model === 'ant' && image.name?.startsWith('Dispatcher-')
-      assert.equal(side, portrait ? 2048 : 256, `unexpected texture dimensions for ${image.name}`)
+      const vane = /^(?:keratin|feathers)-/.test(image.name)
+      const detail = /^(?:worsted|saddle)-/.test(image.name)
+      assert.equal(side, portrait ? 2048 : vane ? 1024 : detail ? 512 : 256, `unexpected texture dimensions for ${image.name}`)
       assert.equal(binary.readUInt32BE(offset+20), side)
     } else {
       assert.equal(image.mimeType, 'image/jpeg')

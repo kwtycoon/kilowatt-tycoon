@@ -60,6 +60,7 @@ impl Hull {
 
 struct Clearance {
     cabinet: Hull,
+    hanger: Option<Vec2>,
     vehicle: Option<Hull>,
     // Vehicle-local Z and side inset below a recessed socket.
     recess: Vec2,
@@ -105,6 +106,7 @@ impl Clearance {
             }
         });
         Self {
+            hanger: (model != 1).then(|| charger::anchor(model, target.side).xz()),
             cabinet: Hull {
                 center: Vec2::ZERO,
                 half: vec2(s.width, s.depth) * 0.5 + Vec2::splat(r + 0.032),
@@ -116,6 +118,74 @@ impl Clearance {
             actor: target.actor.map(|p| p.xz()),
             legs: target.legs,
             r,
+        }
+    }
+
+    // The reel has a direct line to the hanger. The boundary of its
+    // usable arc is the ray tangent to the front corner of the housing.
+    // Test the actual swinging saddle, not just its static payout target.
+    fn clear_tether(&self, saddle: &mut Vec3) {
+        let Some(pin) = self.hanger else { return };
+        let side = pin.x.signum();
+        let edge = self.cabinet.half;
+        if saddle.x * side > edge.x {
+            return;
+        }
+        let ray = vec2(side * (edge.y - pin.y), pin.x.abs() - edge.x).normalize_or(Vec2::Y);
+        let distance = (saddle.xz() - pin).dot(ray);
+        if distance < 0. {
+            saddle.x -= ray.x * distance;
+            saddle.z -= ray.y * distance;
+        }
+    }
+
+    // A segment's ends may each be clear while its middle cuts a corner
+    // or bridges a wheel stop. Project points on the span and distribute
+    // their corrections by inverse mass. Leave both end fittings pinned.
+    // The smoothing curve has a 6 mm maximum deviation from each chord.
+    fn finish(&self, line: &mut Line) {
+        let mut housing = self.cabinet;
+        housing.half -= Vec2::splat(0.019);
+        for _ in 0..3 {
+            let mut moved = false;
+            for i in 1..END - 1 {
+                let (a, b) = (line[i], line[i + 1]);
+                let low = a.y.min(b.y) < bay::CREST - bay::DECK + self.r + 0.012;
+                let crosses = a.z.min(b.z) < housing.half.y && housing.blocks(a.xz(), b.xz());
+                if !low && !crosses {
+                    continue;
+                }
+                let n = (a.distance(b) / 0.022).ceil().max(2.) as usize;
+                for j in 1..n {
+                    let t = j as f32 / n as f32;
+                    let q = line[i].lerp(line[i + 1], t);
+                    let mut shift = Vec3::ZERO;
+                    if low {
+                        // Include the jacket, half a sampling interval, and
+                        // the smoothing curve's displacement in both axes.
+                        let surface = bay::floor_under(q.xz(), self.r + 0.017);
+                        shift.y = (surface - bay::DECK + self.r + 0.010 - q.y).max(0.);
+                    }
+                    if crosses {
+                        let correction = housing.project(q.xz()) - q.xz();
+                        shift.x = correction.x;
+                        shift.z = correction.y;
+                    }
+                    if shift.length_squared() < 1e-10 {
+                        continue;
+                    }
+                    let u = if i == 1 { 0. } else { 1. - t };
+                    let v = if i + 1 == END - 1 { 0. } else { t };
+                    shift /= (u * u + v * v).max(0.04);
+                    line[i] += shift * u;
+                    line[i + 1] += shift * v;
+                    moved = true;
+                }
+            }
+            if !moved {
+                break;
+            }
+            self.clear_tether(&mut line[SUPPORT]);
         }
     }
 
@@ -205,11 +275,7 @@ impl Clearance {
         }
         // Also test either side of a particle so a span bridging two nodes
         // clears the slab lip and both edges of the tyre stop.
-        let span = Vec2::Y * (self.r + 0.055);
-        let floor = bay::floor(p)
-            .max(bay::floor(p + span))
-            .max(bay::floor(p - span))
-            - bay::DECK;
+        let floor = bay::floor_under(p, self.r + 0.024) - bay::DECK;
         *v = vec3(p.x, v.y.max(floor + self.r + 0.006), p.y);
     }
 
@@ -315,8 +381,8 @@ impl Route {
                 let offset = distance - span;
                 if run > 1e-5 && offset.abs() <= run {
                     let u = 0.5 + 0.5 * offset / run;
-                    return b + run * ((a - b).normalize() * (1. - u).powi(2)
-                        + (c - b).normalize() * u * u);
+                    return b + run
+                        * ((a - b).normalize() * (1. - u).powi(2) + (c - b).normalize() * u * u);
                 }
             }
             if distance <= span {
@@ -431,6 +497,7 @@ impl Guide {
         if clip.is_some() {
             saddle_constraint(&mut points, clearance);
         }
+        ease_boot(&mut points, clearance, extended);
         Self {
             points,
             clip,
@@ -439,10 +506,38 @@ impl Guide {
     }
 }
 
+// The reinforced end of the jacket cannot turn through a right angle in
+// one link. Lay the last five free links along a bend tangent to the grip
+// and to the hanging span. Sample more densely near the strain relief so
+// the bend survives a long payout. Keep projection authoritative at a knee
+// or the edge of a low dock.
+fn ease_boot(line: &mut Line, clearance: &Clearance, extended: f32) {
+    const LINKS: usize = 5;
+    const JOINT: usize = END - 1;
+    const JOIN: usize = JOINT - LINKS;
+    let a = line[JOINT];
+    let d = line[JOIN];
+    let reach = a.distance(d);
+    let tangent = (a - line[END]).normalize_or_zero();
+    let free = (line[JOIN - 1] - d).normalize_or_zero();
+    let b = a + tangent * (0.54 * reach).min(0.14 + 5. * clearance.r);
+    let c = d - free * (0.39 * reach);
+    for i in 1..LINKS {
+        let f = i as f32 / LINKS as f32;
+        let t = f * (0.62 + 0.38 * f);
+        let u = 1. - t;
+        let curve = a * (u * u * u) + (b * u + c * t) * (3. * u * t) + d * (t * t * t);
+        let p = &mut line[JOINT - i];
+        *p = p.lerp(curve, extended);
+        clearance.project(p);
+    }
+}
+
 // The rigid part of the jacket is clamped to the swivel. Resist folding
 // across it, preserving link lengths on either side of the attachment. The
 // final projection gives the driver, cabinet and padding priority.
 fn saddle_constraint(line: &mut Line, clearance: &Clearance) {
+    clearance.clear_tether(&mut line[SUPPORT]);
     let center = line[SUPPORT];
     let left = center - line[SUPPORT - 1];
     let right = line[SUPPORT + 1] - center;
@@ -453,19 +548,18 @@ fn saddle_constraint(line: &mut Line, clearance: &Clearance) {
         return;
     }
     let tangent = (a + b).normalize_or(a);
-    for (index, distance) in [
-        (SUPPORT - 1, -left.length()),
-        (SUPPORT + 1, right.length()),
-    ] {
+    for (index, distance) in [(SUPPORT - 1, -left.length()), (SUPPORT + 1, right.length())] {
         let p = &mut line[index];
-        let axis = ((*p - center) / distance).lerp(tangent, 0.58).normalize_or(tangent);
+        let axis = ((*p - center) / distance)
+            .lerp(tangent, 0.58)
+            .normalize_or(tangent);
         *p = center + axis * distance;
         clearance.project(p);
     }
 }
 
-pub(super) struct Cable {
-    pub(super) points: Line,
+pub(in crate::live) struct Cable {
+    pub(in crate::live) points: Line,
     previous: Line,
     guide: Guide,
     model: usize,
@@ -474,8 +568,12 @@ pub(super) struct Cable {
 }
 
 impl Cable {
-    pub(super) fn new(model: usize, target: Deployment) -> Self {
-        let guide = Guide::new(model, target, &Clearance::new(model, target));
+    pub(in crate::live) fn new(model: usize, target: Deployment) -> Self {
+        let clearance = Clearance::new(model, target);
+        let mut guide = Guide::new(model, target, &clearance);
+        if guide.extended > 0. {
+            clearance.finish(&mut guide.points);
+        }
         let tether = guide.clip.map_or(0., |p| p.distance(guide.points[SUPPORT]));
         Self {
             points: guide.points,
@@ -487,7 +585,7 @@ impl Cable {
         }
     }
 
-    pub(super) fn advance(&mut self, target: Deployment, dt: f32) {
+    pub(in crate::live) fn advance(&mut self, target: Deployment, dt: f32) {
         let clearance = Clearance::new(self.model, target);
         let next = Guide::new(self.model, target, &clearance);
         if dt <= 0. && self.guide.points == next.points {
@@ -506,6 +604,7 @@ impl Cable {
             let path = std::array::from_fn(|i| self.guide.points[i].lerp(next.points[i], t));
             self.substep(&path, &clearance, next.extended, h);
         }
+        clearance.finish(&mut self.points);
         self.guide = next;
     }
 
@@ -573,6 +672,12 @@ impl Cable {
                     0.053
                 };
                 *p = p.lerp(mid, bend);
+                // The moulded sleeve stiffens the first few centimetres.
+                // Farther down the loop the free jacket can still swing.
+                if i >= END - 4 {
+                    let stiffness = [0.066, 0.23, 0.65][i - (END - 4)];
+                    *p = p.lerp(guide, extended * stiffness);
+                }
                 // Limit transient excursions around the paid-out path. A
                 // moving collision must not drag a loop around a person.
                 let slack = if clearance.close_to_inlet { 0.16 } else { 0.39 };
@@ -582,6 +687,22 @@ impl Cable {
             if self.guide.clip.is_some() {
                 saddle_constraint(&mut self.points, clearance);
             }
+        }
+        // A change of side at a bumper can switch the shortest path by
+        // half a metre. Limit how fast the free jacket follows that change
+        // even when the length constraints converge within one solver step.
+        // Leave the plug, the ferrules and contact constraints authoritative.
+        for (i, point) in self.points.iter_mut().enumerate().take(END - 1).skip(2) {
+            let from = self.previous[i];
+            let delta = *point - from;
+            let travel = 4.8 * h;
+            if delta.length_squared() > travel * travel {
+                *point = from + delta.normalize() * travel;
+                clearance.project(point);
+            }
+        }
+        if self.guide.clip.is_some() {
+            clearance.clear_tether(&mut self.points[SUPPORT]);
         }
     }
 }

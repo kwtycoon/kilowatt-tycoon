@@ -89,6 +89,8 @@ pub struct GameClock {
     /// Total real seconds elapsed (paused-aware), never resets during gameplay.
     /// Used for visual timing like speech bubbles that should be independent of simulation speed.
     pub total_real_time: f32,
+    /// Pause-aware water motion, including sessions outside the active view.
+    pub lake: super::marina::Lake,
     /// Current speed setting
     pub speed: GameSpeed,
     /// Speed to restore when unpausing (set by `pause()` / `toggle_pause()`).
@@ -116,6 +118,7 @@ impl Default for GameClock {
             total_game_time: 0.0,
             real_time: 0.0,
             total_real_time: 0.0,
+            lake: default(),
             speed: GameSpeed::Normal,
             previous_speed: GameSpeed::Fast,
             day: 1,
@@ -277,6 +280,7 @@ impl GameClock {
         self.total_game_time = 0.0;
         self.real_time = 0.0;
         self.total_real_time = 0.0;
+        self.lake = default();
         self.speed = GameSpeed::Fast;
         self.previous_speed = GameSpeed::Fast;
         self.day = 1;

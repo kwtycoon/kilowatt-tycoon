@@ -189,6 +189,14 @@ pub fn spawn_overload_warning_toast(
                     });
             })
             .id();
+        if !has_apm {
+            commands
+                .entity(toast_entity)
+                .insert(crate::ui::toast::UpgradeHint {
+                    site: event.site_id,
+                    upgrade: crate::resources::UpgradeId::AdvancedPowerManagement,
+                });
+        }
         commands.entity(container).add_child(toast_entity);
     }
 }
@@ -369,6 +377,11 @@ pub fn spawn_hacker_attack_toast(
     let container = *container;
     for event in events.read() {
         let (title, message, bg_color) = match event.attack_type {
+            HackerAttackType::CableCut => (
+                "CABLE CUT",
+                "Charger offline. Open charger details to arrange a repair.",
+                Color::srgba(0.85, 0.28, 0.1, 0.95),
+            ),
             HackerAttackType::TransformerOverload => (
                 "CYBER ATTACK",
                 "Transformer overload in progress! Chargers forced to max power.",
@@ -431,6 +444,14 @@ pub fn spawn_hacker_attack_toast(
             })
             .id();
 
+        if event.attack_type != HackerAttackType::CableCut {
+            commands
+                .entity(entity)
+                .insert(crate::ui::toast::UpgradeHint {
+                    site: event.site_id,
+                    upgrade: crate::resources::UpgradeId::CyberFirewall,
+                });
+        }
         commands.entity(container).add_child(entity);
     }
 }
@@ -454,9 +475,13 @@ pub fn spawn_hacker_detected_toast(
         let attack_name = match event.attack_type {
             HackerAttackType::TransformerOverload => "Transformer Overload",
             HackerAttackType::PriceSlash => "Price Slash",
+            HackerAttackType::CableCut => "Cable Cut",
         };
 
-        let message = format!("{label}: {attack_name} attempt neutralized!");
+        let message = match event.attack_type {
+            HackerAttackType::CableCut => "Cable saved. The charger is still online.".to_owned(),
+            _ => format!("{label}: {attack_name} attempt neutralized!"),
+        };
         let bg_color = Color::srgba(0.1, 0.65, 0.3, 0.95);
 
         let real_time = time.elapsed_secs();
@@ -477,7 +502,11 @@ pub fn spawn_hacker_detected_toast(
                 },
                 RealTimeToast {
                     created_at_real: real_time,
-                    duration_real: 6.0,
+                    duration_real: if event.attack_type == HackerAttackType::CableCut {
+                        1.9
+                    } else {
+                        6.0
+                    },
                 },
             ))
             .with_children(|parent| {

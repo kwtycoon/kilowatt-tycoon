@@ -94,13 +94,14 @@ fn execute_reboot(charger: &mut Charger, action: RemoteAction) -> (bool, String)
 }
 
 fn execute_release_connector(charger: &mut Charger) -> (bool, String) {
-    if charger.current_fault == Some(FaultType::CableDamage) {
-        // Clearing current_fault causes state() to return Available
+    // A release can free a jammed latch, but it cannot replace a cut lead.
+    if charger.current_fault == Some(FaultType::CableDamage) && charger.connectors.jammed {
+        charger.connectors.jammed = false;
         charger.current_fault = None;
         charger.fault_discovered = false;
         (true, "Connector released successfully".to_string())
     } else {
-        (false, "No cable damage to release".to_string())
+        (false, "No jammed connector to release".to_string())
     }
 }
 

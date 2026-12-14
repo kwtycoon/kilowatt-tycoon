@@ -38,6 +38,7 @@ pub enum SiteArchetype {
     GasStation,
     FleetDepot,
     ScooterHub,
+    Marina,
 }
 
 impl SiteArchetype {
@@ -48,6 +49,7 @@ impl SiteArchetype {
             SiteArchetype::GasStation => "Gas Station",
             SiteArchetype::FleetDepot => "Fleet Depot",
             SiteArchetype::ScooterHub => "Scooter Alley",
+            SiteArchetype::Marina => "Breakwater Marina",
         }
     }
 
@@ -63,6 +65,9 @@ impl SiteArchetype {
             SiteArchetype::FleetDepot => {
                 "Commercial fleet depot with 24 bays for buses and trucks and a 3,000 kVA connection."
             }
+            SiteArchetype::Marina => {
+                "Lake Ontario waterfront with six charging slips and six pull-through camper bays on a shared grid."
+            }
             SiteArchetype::ScooterHub => {
                 "Ho Chi Minh City-inspired scooter charging alley. Dense L2 traffic and rapid turnover."
             }
@@ -76,6 +81,7 @@ impl SiteArchetype {
             SiteArchetype::GasStation,
             SiteArchetype::FleetDepot,
             SiteArchetype::ScooterHub,
+            SiteArchetype::Marina,
         ]
     }
 
@@ -87,6 +93,7 @@ impl SiteArchetype {
             SiteArchetype::ParkingLot => 5.0, // Mild climate, beginner-friendly
             SiteArchetype::GasStation => -35.0, // NJ winter: can dip below 0F during cold snaps
             SiteArchetype::FleetDepot => 15.0, // Industrial area, hot
+            SiteArchetype::Marina => -5.0,    // Kingston boating season
             SiteArchetype::ScooterHub => 15.0, // Ho Chi Minh City tropical climate
         }
     }
@@ -167,6 +174,15 @@ impl SiteArchetype {
                 country_code: "US",
                 latitude: "33.4152",
                 longitude: "-112.0071",
+            },
+            SiteArchetype::Marina => SiteGeo {
+                address: "8 Breakwater Quay",
+                city: "Kingston",
+                postal_code: "K7L 2Z1",
+                country: "CAN",
+                country_code: "CA",
+                latitude: "44.2258",
+                longitude: "-76.4828",
             },
             SiteArchetype::ScooterHub => SiteGeo {
                 address: "267 Dien Bien Phu",

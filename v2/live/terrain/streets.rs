@@ -6,9 +6,10 @@ pub(super) use climate::desert_bed;
 mod first;
 mod harbor;
 mod industrial;
-mod lettering;
+pub(super) mod lettering;
 mod northeast;
 mod outfitter;
+mod palms;
 mod retail;
 mod saigon;
 mod shopfront;
@@ -22,10 +23,12 @@ const COPING: u32 = 0xc8bca8;
 
 // Reorient a frontage or prop authored facing +Z, keeping the material
 // batches intact. The two side streets run perpendicular to the storefronts.
-fn turn_row(b: &mut Block, row: Block, at: Vec3, side: f32) {
+pub(super) fn turn_row(b: &mut Block, row: Block, at: Vec3, side: f32) {
     let rot = Quat::from_rotation_y(-side * std::f32::consts::FRAC_PI_2);
     for (src, dst) in [
         (row.walls, &mut b.walls),
+        (row.mulch, &mut b.mulch),
+        (row.gravel, &mut b.gravel),
         (row.stone, &mut b.stone),
         (row.brick, &mut b.brick),
         (row.fixtures, &mut b.fixtures),
@@ -194,6 +197,20 @@ pub(super) fn lamps(
 pub(super) struct Trees(Vec<(Vec3, Block)>);
 
 impl Trees {
+    pub(super) fn plant(&mut self, p: Vec3, rng: &mut StdRng, kind: SiteArchetype, index: usize) {
+        let h = 5.;
+        let group = self.at(p, h);
+        match kind {
+            SiteArchetype::ScooterHub | SiteArchetype::FleetDepot => {
+                palms::palm(group, p, Vec3::X, h, kind == SiteArchetype::ScooterHub)
+            }
+            SiteArchetype::Marina | SiteArchetype::GasStation => {
+                northeast::site_tree(group, rng, p, h)
+            }
+            SiteArchetype::ParkingLot => tree(group, rng, p, h, FALL[index % 3]),
+        }
+    }
+
     pub(super) fn at(&mut self, base: Vec3, height: f32) -> &mut Block {
         let center = base + Vec3::Y * height * 0.57;
         self.0.push((center, Block::default()));
@@ -210,7 +227,10 @@ impl Trees {
         for (center, block) in self.0 {
             // Both meshes use one origin so the trunk and foliage dither
             // together. Bevy uses the model origin in the GPU fade pass.
-            let Some(wood) = block.walls.0 else { continue };
+            let Some(mut wood) = block.walls.0 else {
+                continue;
+            };
+            wood.generate_tangents().expect("bark texture coordinates");
             for (mesh, material) in [
                 (wood, &materials.bark),
                 (block.foliage.mesh(), &materials.leaves),
@@ -220,7 +240,13 @@ impl Trees {
                     MeshMaterial3d(material.clone()),
                     Transform::from_translation(center),
                     VisibilityRange {
-                        start_margin: 4.6..6.6,
+                        // WebGL2 cannot bind Bevy 0.17's dither uniform
+                        // (64 vec4s in WGSL, one in its pipeline layout).
+                        // Keep CPU near-culling at the fade midpoint.
+                        #[cfg(target_arch = "wasm32")]
+                        start_margin: 3.35..3.35,
+                        #[cfg(not(target_arch = "wasm32"))]
+                        start_margin: 2.45..4.25,
                         end_margin: 900.0..900.0,
                         use_aabb: false,
                     },
@@ -245,13 +271,23 @@ fn bed(
     let dim = |w, h, d| if along_z { [d, h, w] } else { [w, h, d] };
     b.stone
         .block([x, 0.177, z], dim(3.72, 0.19, 1.61), 0x786b61);
-    for i in -2..=2 {
-        let center = p + along * (0.758 * i as f32) + Vec3::Y * 0.278;
+    let edge = along.cross(Vec3::Y);
+    for sign in [-1., 1.] {
+        let corner = p + along * (sign * 1.815) + Vec3::Y * 0.313;
         b.stone
-            .block(center.to_array(), dim(0.749, 0.082, 1.69), STONE);
+            .block(corner.to_array(), dim(0.131, 0.136, 1.427), STONE);
+        for i in -2..=2 {
+            let center = p + along * (0.758 * i as f32) + Vec3::Y * 0.313 + edge * (sign * 0.78);
+            b.stone
+                .block(center.to_array(), dim(0.749, 0.136, 0.133), STONE);
+        }
     }
-    b.walls
-        .block([x, 0.321, z], dim(3.50, 0.022, 1.425), 0x433024);
+    let (bed, tint) = if kind == SiteArchetype::FleetDepot {
+        (&mut b.gravel, 0xf4c99c)
+    } else {
+        (&mut b.mulch, 0xd1c3b3)
+    };
+    bed.block([x, 0.293, z], dim(3.501, 0.086, 1.429), tint);
     let tropical = kind == SiteArchetype::ScooterHub;
     if kind == SiteArchetype::GasStation {
         northeast::bed(b, trees, rng, p + Vec3::Y * 0.337, along, height);
@@ -261,13 +297,28 @@ fn bed(
         climate::desert_bed(b, p + Vec3::Y * 0.337, along, rng);
         // Fan palms along the side streets, clear of the loading bays.
         if along_z && height > 6.87 {
-            palm(trees.at(p, height), p + Vec3::Y * 0.31, height);
+            palms::palm(
+                trees.at(p, height),
+                p + Vec3::Y * 0.31,
+                along,
+                height,
+                tropical,
+            );
         }
         return;
     }
     if tropical {
-        palm(trees.at(p, height), p + Vec3::Y * 0.31, height);
-    } else if height > 0. {
+        palms::palm(
+            trees.at(p, height),
+            p + Vec3::Y * 0.31,
+            along,
+            height,
+            tropical,
+        );
+        palms::tropical_bed(b, p + Vec3::Y * 0.337, along, rng);
+        return;
+    }
+    if height > 0. {
         let variety = [0, 1, 0, 1, 2][rng.random_range(0..5)];
         let palette = FALL[variety];
         tree(
@@ -282,9 +333,6 @@ fn bed(
         let c = p + along * (j as f32 * 0.701) + Vec3::Y * 0.34;
         let h = rng.random_range(0.43..0.89);
         shrubs(b, rng, c, 0.499, h);
-    }
-    if tropical {
-        return;
     }
     for _ in 0..37 {
         let along_pos = rng.random_range(-2.5..2.5);
@@ -618,30 +666,56 @@ fn distant_tree(b: &mut Block, rng: &mut StdRng, base: Vec3, height: f32, kind: 
         northeast::distant(b, rng, base, height);
         return;
     }
-    let palette = if matches!(kind, SiteArchetype::FleetDepot | SiteArchetype::ScooterHub) {
-        FALL[2]
+    let tropical = matches!(kind, SiteArchetype::FleetDepot | SiteArchetype::ScooterHub);
+    let palette = if tropical {
+        [0x173421, 0x244c2d, 0x355d2d, 0x537833, 0x819740, 0xb5b967]
     } else {
         FALL[rng.random_range(0..3)]
     };
-    b.walls.block(
-        (base + Vec3::Y * height * 0.32).to_array(),
-        [0.29, 0.64 * height, 0.29],
+    let phase = rng.random_range(0.0..std::f32::consts::TAU);
+    let spread = if tropical {
+        rng.random_range(0.146..0.172)
+    } else {
+        rng.random_range(0.182..0.266)
+    };
+    let axis = vec3(phase.sin() * 0.047, 1., phase.cos() * 0.047) * height;
+    b.walls.limb(
+        &[
+            (base, 0.024 * height),
+            (base + axis * 0.35, height * 0.016),
+            (base + axis * 0.83, 0.024),
+        ],
+        6,
         0x523b31,
+        phase,
     );
-    for branch in 0..10 {
-        let (s, c) = (branch as f32 * 2.4).sin_cos();
-        let reach = rng.random_range(0.09..0.25) * (1. - branch as f32 * 0.067);
-        let tip = base + height * vec3(c * reach, 0.415 + branch as f32 * 0.053, s * reach);
+    for branch in 0..11 {
+        let t = branch as f32 / 10.;
+        let (s, c) = (phase + branch as f32 * 2.4).sin_cos();
+        let reach = spread * rng.random_range(0.74..1.12) * (1. - (t - 0.35).powi(2) * 1.75);
+        let origin = base + axis * (0.23 + 0.49 * t);
+        let tip = origin + height * vec3(c * reach, 0.153, s * reach);
+        b.walls
+            .limb(&[(origin, 0.049), (tip, 0.015)], 4, 0x624534, phase);
         let tint = branch / 4;
-        for j in 0..14 {
-            let size = height * rng.random_range(0.091..0.21);
-            b.foliage.blade(
+        for j in 0..6 {
+            let (sz, cx) = (phase + j as f32 * 2.4 + s).sin_cos();
+            let dir = vec3(cx, rng.random_range(-0.54..1.71), sz).normalize();
+            let size = height
+                * if tropical {
+                    rng.random_range(0.154..0.211)
+                } else {
+                    rng.random_range(0.172..0.291)
+                };
+            let side = Quat::from_axis_angle(dir, rng.random_range(-1.1..1.3)) * vec3(-sz, 0., cx);
+            b.foliage.spray(
                 tip,
-                j as f32 * 2.4 + s,
-                rng.random_range(-1.01..1.12),
-                size,
-                size * 0.62,
-                palette[tint + rng.random_range(0..3)],
+                dir * size,
+                side * size * 0.62,
+                vec3(c, t, s) + dir * 0.5,
+                palette[tint + rng.random_range(0..=3)],
+                if tropical { Spray::Shrub } else { Spray::Maple },
+                rng.random_range(0..8),
             );
         }
     }
@@ -778,7 +852,7 @@ pub(super) fn layout(
     let mut trees = Trees::default();
     let tropical = kind == SiteArchetype::ScooterHub;
     let mut rng = StdRng::seed_from_u64(1966 + kind as u64);
-    let north = kind == SiteArchetype::GasStation;
+    let north = matches!(kind, SiteArchetype::GasStation | SiteArchetype::Marina);
     // One continuous street, just below the station asphalt datum. Sidewalks
     // stop at the public lanes, even for sites with a mid-block entrance.
     if !north {
@@ -791,6 +865,10 @@ pub(super) fn layout(
             industrial::skyline(b, w, d);
         }
         SiteArchetype::ScooterHub => saigon::district(b, w, d, road),
+        SiteArchetype::Marina => {
+            super::marina::district(b, &mut trees, lamps, &mut rng);
+            return trees;
+        }
         SiteArchetype::GasStation => waterfront::district(b, lamps, w, d, road),
         SiteArchetype::ParkingLot => {
             downtown(b, w, d, road, kind);
@@ -1014,6 +1092,7 @@ pub(super) fn frontage(
     match kind {
         SiteArchetype::FleetDepot => industrial::frontage(back, w, rear, opposite),
         SiteArchetype::ScooterHub => saigon::frontage(back, w, rear, opposite),
+        SiteArchetype::Marina => {} // The quay has its own two frontages.
         SiteArchetype::GasStation => retail::frontage(back, w, rear, opposite),
         SiteArchetype::ParkingLot => return shopping_street(back, w, rear, opposite),
     }
@@ -1075,49 +1154,6 @@ fn shopping_street(back: &mut Block, w: f32, rear: f32, opposite: bool) -> Clock
 
 pub(super) fn towers(b: &mut Block, w: f32, d: f32) {
     saigon::skyline(b, w, d);
-}
-
-// The leaflets follow a curved midrib and share a single triangle buffer.
-fn palm(b: &mut Block, p: Vec3, h: f32) {
-    let phase = (p.x * 0.7 + p.z * 0.71).sin() * 3.12;
-    let lean = vec3(phase.cos(), 0., phase.sin());
-    let joint = |k: i32| {
-        let t = k as f32 / 8.;
-        p + lean * (t * t * 0.482) + Vec3::Y * t * (h - 1.)
-    };
-    for i in 0..8 {
-        let a = joint(i);
-        let c = joint(i + 1);
-        let r = 0.226 - i as f32 * 0.012;
-        b.walls.rod(a, c, r, 0x866043);
-        b.walls.rod(a, a.lerp(c, 0.137), r + 0.019, 0x654630);
-    }
-    let root = joint(8);
-    let shades = [0x447532, 0x6b8b34, 0x335933, 0x859642, 0x406434];
-    for i in 0..17 {
-        let angle = phase + i as f32 * 2.4;
-        let (sin, cos) = angle.sin_cos();
-        let reach = 1.09 + 0.246 * (i % 6) as f32;
-        let lift = 3.9 - i as f32 * 0.175;
-        let color = shades[i % shades.len()];
-        for j in 0..11 {
-            let t = j as f32 / 11.;
-            let base = root + vec3(cos * reach * t, t * (lift - t * 3.), sin * reach * t);
-            let pitch = (lift - 6. * t).atan2(reach);
-            b.foliage.blade(base, angle, pitch, 0.469, 0.086, color);
-            let spread = 0.26 + 0.311 * (t * std::f32::consts::PI).sin();
-            for sign in [-1., 1.] {
-                b.foliage.blade(
-                    base,
-                    angle + sign * 0.892,
-                    pitch * 0.57 - 0.35,
-                    spread,
-                    0.118,
-                    color,
-                );
-            }
-        }
-    }
 }
 
 // Mark the public shoulders and side-street approaches. Leave the entire

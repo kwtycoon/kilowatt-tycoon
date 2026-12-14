@@ -20,6 +20,18 @@ jobs:
       - name: Validate asset manifest
         run: python tools/validate_manifest.py
 
+  check-kwwhat:
+    name: Check browser analytics
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      # Match the engine shipped with DuckDB-Wasm 1.32.0.
+      - run: python -m pip install duckdb==1.4.3
+      - run: python tools/kwwhat/validate.py --smoke assets/analytics/kwwhat.sql
+
   check-asset-build:
     name: Check Asset Build is Valid
     runs-on: ubuntu-latest
@@ -117,8 +129,8 @@ jobs:
           cache-targets: true
           save-if: ${{ github.ref == 'refs/heads/main' }}
       
-      - name: Check WASM compilation
-        run: cargo check --target wasm32-unknown-unknown
+      - name: Check the full browser game
+        run: cargo check --locked --target wasm32-unknown-unknown --features v2 --bin kilowatt_tycoon
 
 
   wasm-browser-tests:

@@ -2,11 +2,13 @@
 <html lang="en">
 <head>
     <!-- Trunk build directives -->
-    <link data-trunk rel="rust" data-wasm-opt="1"/>
+    <link data-trunk rel="rust" data-cargo-features="v2" data-cargo-profile-dev="wasm-dev" data-wasm-opt="1"/>
     <link data-trunk rel="copy-dir" href="assets" data-target-path="assets"/>
-    <script src="assets/js/kwwhat_models.js" defer></script>
-    <script src="assets/js/kwwhat_analyze.js" defer></script>
-    <script src="assets/js/protocol_feed.js" defer></script>
+    <link data-trunk rel="tailwind-css" href="splash.css"/>
+    <link rel="stylesheet" href="assets/css/launch.css">
+    <script type="module" src="assets/js/kwwhat_analyze.js"></script>
+    <link rel="stylesheet" href="assets/css/protocol_feed.css">
+    <script type="module" src="assets/js/protocol_feed.js"></script>
     
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -75,12 +77,9 @@
     }
     </script>
 
-    <!-- External resources -->
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-    <script src="https://cdn.tailwindcss.com"></script>
-    <script>window.FontAwesomeConfig = { autoReplaceSvg: 'nest' };</script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/js/all.min.js" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
-    <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700;900&family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <!-- Optional fonts and icons must never delay the game or direct links. -->
+    <link rel="stylesheet" media="print" onload="this.media='all'" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <link rel="stylesheet" media="print" onload="this.media='all'" href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700;900&family=Inter:wght@300;400;500;600;700&display=swap">
     
     <style>
         ::-webkit-scrollbar { display: none; }
@@ -95,7 +94,7 @@
         
         /* Game mode: fullscreen canvas when splash is removed */
         body.game-mode {
-            background: #1a1a2e;
+            background: #0a1624;
         }
         
         /* Bevy canvas (created by WASM) - fill viewport in game mode */
@@ -105,8 +104,9 @@
             height: 100% !important;
             touch-action: none;
         }
-        
+
         /* Splash page overlays the game canvas */
+        body.game-mode #splash-page { display: none; }
         #splash-page {
             position: fixed;
             top: 0;
@@ -158,57 +158,68 @@
             #rotate-prompt { display: flex; }
         }
 
-        /* Landscape mobile: compact header, tighter hero */
-        @media (orientation: landscape) and (max-height: 500px) {
+        /* Keep both launch choices within reach on laptops and phones. */
+        @media (max-width: 1120px), (max-height: 770px) {
             #splash-page header { padding: 0.5rem 1rem; }
             #splash-page .nav-link { display: none; }
-            #splash-page .nav-btn-label { display: none; }
-
-            #hero {
-                height: auto;
-                min-height: calc(100vh - 52px);
-                align-items: flex-start;
-                padding-top: 0.5rem;
-            }
-
+            #splash-page nav { white-space: nowrap; }
+            #splash-page nav .font-orbitron { font-size: clamp(14px, 2vw, 21px); }
+            #splash-page nav .space-x-6 > * { margin-left: 0.65rem; }
+            #splash-page nav .space-x-6 > a { font-size: 14px; padding: 0.4rem 0.6rem; }
             #hero .floating { display: none; }
+        }
+        @media (max-width: 860px) {
+            #splash-page nav .border-l { display: none; }
+        }
+        @media (max-width: 620px) {
+            #splash-page nav .font-orbitron, #hero .hero-cta > a { display: none; }
+        }
+        @media (max-height: 770px) {
+            #hero { height: auto; min-height: calc(100dvh - 56px); padding-block: 1rem; }
+            #hero .hero-logo { height: min(27dvh, 12rem); object-fit: contain; }
+            #hero .hero-logo-wrap, #hero .hero-subtitle { margin-bottom: 0.7rem; }
+            #hero .hero-subtitle { font-size: 1.25rem; }
+            #hero .hero-desc { font-size: 1rem; margin-bottom: 1.25rem; }
+        }
 
-            #hero .hero-logo { height: 7rem; }
-            #hero .hero-logo-wrap { margin-bottom: 0.5rem; }
+        @media (max-height: 500px) {
+            #hero { padding-block: 0.25rem; }
+            #hero .hero-logo { height: min(24dvh, 7rem); }
+            #hero .hero-logo-wrap, #hero .hero-desc { margin-bottom: 0.5rem; }
             #hero .hero-subtitle { font-size: 1.05rem; margin-bottom: 0.25rem; }
-            #hero .hero-desc { font-size: 0.875rem; margin-bottom: 0.75rem; }
+            #hero .hero-desc { font-size: 0.875rem; }
             #hero .hero-cta button,
             #hero .hero-cta a { padding: 0.625rem 1.5rem; font-size: 1rem; }
+            #hero .alternate-view { margin-top: 0.5rem; }
+        }
+        @media (max-height: 365px) {
+            #hero .hero-desc { display: none; }
+            #hero .hero-subtitle { font-size: 0.94rem; margin-bottom: 0.5rem; }
         }
     </style>
     
     <script>
-        tailwind.config = {
-            theme: {
-                extend: {
-                    fontFamily: {
-                        'orbitron': ['Orbitron', 'monospace'],
-                        'inter': ['Inter', 'sans-serif'],
-                    }
-                }
-            }
-        }
-        
-        function startGame() {
-            gtag('event', 'click_play');
-            const splash = document.getElementById('splash-page');
-            splash.style.display = 'none';
+        let started = false;
+        function showGame() {
             document.body.classList.remove('gradient-bg', 'font-inter', 'text-white', 'overflow-x-hidden');
             document.body.classList.add('game-mode');
-            
-            // Push history state so back button can return to splash
+            if (started) {
+                if (document.getElementById('game-launch').hidden) document.querySelector('canvas')?.focus();
+                return;
+            }
+            started = true;
+            launchGame(loadGame);
+        }
+
+        function startGame() {
+            gtag('event', 'click_play');
             history.pushState({ view: 'game' }, '', '#play');
+            showGame();
         }
         
         function showSplash() {
             const splash = document.getElementById('splash-page');
             if (splash) {
-                splash.style.display = 'block';
                 splash.scrollTop = 0;
                 document.body.classList.add('gradient-bg', 'font-inter', 'text-white', 'overflow-x-hidden');
                 document.body.classList.remove('game-mode');
@@ -216,22 +227,62 @@
         }
         
         // Handle browser back/forward navigation
-        window.addEventListener('popstate', function(event) {
-            if (!event.state || event.state.view !== 'game') {
-                showSplash();
-            }
+        window.addEventListener('popstate', function() {
+            if (location.hash === '#play') showGame();
+            else showSplash();
         });
         
-        // If page loads with #play hash, start game automatically
+        // Configure both the landing page and the loading screen links.
         window.addEventListener('DOMContentLoaded', function() {
-            if (window.location.hash === '#play') {
-                // Replace current state so back goes to splash, not previous page
-                history.replaceState({ view: 'splash' }, '', window.location.pathname);
+            const alternate = new URL(location.href);
+            const classic = alternate.searchParams.get('view') === '2d';
+            alternate.searchParams.set('view', classic ? '3d' : '2d');
+            alternate.hash = 'play';
+            for (const link of document.querySelectorAll('.alternate-view')) {
+                link.href = alternate;
+                link.textContent = classic ? 'Play in 3D' : 'Play in 2D';
             }
+            document.getElementById('play-mode').textContent = classic ? '2D' : '3D';
         });
     </script>
 </head>
 <body class="gradient-bg font-inter text-white overflow-x-hidden">
+
+<section id="game-launch" aria-label="Starting Kilowatt Tycoon" data-engine-bytes="0" data-model-bytes="0" hidden>
+    <div class="launch-photos" aria-hidden="true"></div>
+    <div class="launch-header">
+        <img class="launch-logo" src="assets/ui/logo_full.png" alt="Kilowatt Tycoon">
+        <a class="alternate-view" href="?view=2d#play">Play in 2D</a>
+    </div>
+    <div class="launch-footer">
+        <div class="launch-readout">
+            <p id="launch-status" role="status">Starting the game</p>
+            <span id="launch-percent" aria-hidden="true">0%</span>
+            <button type="button" id="launch-retry" hidden>Try again</button>
+        </div>
+        <div id="launch-meter" role="progressbar" aria-label="Game loading progress"
+             aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+            <div class="launch-fill"></div>
+        </div>
+        <div class="launch-tips">
+            <p><strong>Tip</strong> <span id="launch-tip"></span></p>
+            <div class="launch-controls">
+                <button type="button" aria-label="Previous tip" id="launch-prev"></button>
+                <span id="launch-position"></span>
+                <button type="button" aria-label="Next tip" id="launch-next"></button>
+            </div>
+        </div>
+    </div>
+</section>
+
+<!-- A direct play link starts before the landing page can flash on screen. -->
+<script src="assets/js/launch.js"></script>
+<script>
+    if (location.hash === '#play') {
+        history.replaceState({ view: 'splash' }, '', location.pathname + location.search);
+        startGame();
+    }
+</script>
 
 <!-- Portrait mode rotation prompt (hidden in landscape via CSS media query) -->
 <div id="rotate-prompt">
@@ -324,7 +375,7 @@
                     <button onclick="startGame()" class="group relative bg-gradient-to-r from-yellow-500 to-orange-600 hover:from-[#DCF251] hover:to-orange-500 px-12 py-5 rounded-xl font-bold text-xl text-white transition-all duration-300 transform hover:scale-105 electric-glow">
                         <div class="flex items-center space-x-3">
                             <i class="fas fa-play text-2xl"></i>
-                            <span>PLAY NOW</span>
+                            <span>PLAY NOW · <span id="play-mode">3D</span></span>
                         </div>
                         <div class="absolute inset-0 bg-white/20 rounded-xl opacity-0 group-hover:opacity-100 transition-opacity duration-300"></div>
                     </button>
@@ -334,6 +385,7 @@
                         <span>Contribute on GitHub</span>
                     </a>
                 </div>
+                <a class="alternate-view inline-block mt-5 text-gray-300 underline hover:text-white" href="?view=2d#play">Play in 2D</a>
             </div>
         </section>
 

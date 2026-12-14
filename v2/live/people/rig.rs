@@ -56,7 +56,7 @@ impl Role {
 
 /// Prefer an unoccupied face and then a different outfit, keeping the seed
 /// for tie breaking. Called once per arrival, never reassigning a parked driver.
-pub(super) fn customer(seed: u8, active: impl Iterator<Item = Role>) -> u8 {
+pub(super) fn customer(seed: u8, active: impl Iterator<Item = Role>, skipper: bool) -> u8 {
     let mut faces = [0usize; 4];
     let mut looks = [0usize; 8];
     for role in active {
@@ -67,6 +67,8 @@ pub(super) fn customer(seed: u8, active: impl Iterator<Item = Role>) -> u8 {
     }
     (0..8)
         .map(|n| (seed + n) % 8)
+        // Use the casual outfits with flat shoes on the floating docks.
+        .filter(|&i| !skipper || Role::Customer(i).costume().0 < 2)
         .min_by_key(|&i| (faces[Role::Customer(i).costume().0], looks[i as usize]))
         .unwrap()
 }
@@ -200,7 +202,7 @@ pub(super) fn blend(a: Transform, b: Transform, t: f32) -> Transform {
 // the same frame pair for every joint. A complete cycle is two footsteps.
 const RECORD: usize = 7 * 4;
 const BANK: usize = (24 + 15) * LIMBS * RECORD;
-fn gait(role: Role, phase: f32, running: bool) -> Option<[Transform; LIMBS]> {
+pub(super) fn gait(role: Role, phase: f32, running: bool) -> Option<[Transform; LIMBS]> {
     let data: &[u8; BANK] = match role {
         Role::Technician(TechnicianGender::Male) => {
             include_bytes!("../../art/people/construction-worker.gait")
@@ -730,7 +732,7 @@ mod tests {
     fn simultaneous_arrivals_cycle_through_faces_and_clothes() {
         let mut active = Vec::new();
         for _ in 0..8 {
-            let variant = customer(0, active.iter().copied());
+            let variant = customer(0, active.iter().copied(), false);
             let role = Role::Customer(variant);
             if active.len() < 4 {
                 assert!(!active.iter().any(|r| r.costume().0 == role.costume().0));

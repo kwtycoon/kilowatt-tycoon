@@ -62,7 +62,11 @@ impl FromWorld for Library {
 // Individual islands on the verified GLBs, indexed by triangle within each
 // material. The end cans share steel/bolt primitives with the axle, frame
 // and foot pegs. Preserve the latter, including the original chain drive.
-fn exhaust_faces(motorcycle: bool, group: &str, material: &str) -> Option<std::ops::Range<usize>> {
+pub(super) fn exhaust_faces(
+    motorcycle: bool,
+    group: &str,
+    material: &str,
+) -> Option<std::ops::Range<usize>> {
     match (motorcycle, group, material) {
         (true, "Body", "Alloy_Black") => Some(416..1088),
         (true, "Body", "Steel") => Some(880..1231),
@@ -131,7 +135,9 @@ pub(super) fn prepare(
                     let mut half = source.clone();
                     // The authored +X side is -X in traffic coordinates.
                     let selected = indices
-                        .chunks_exact(3)
+                        .as_chunks::<3>()
+                        .0
+                        .iter()
                         .filter(|face| pos[face[0]][0] * side < 0.)
                         .flat_map(|face| face.iter().map(|&i| i as u32))
                         .collect();

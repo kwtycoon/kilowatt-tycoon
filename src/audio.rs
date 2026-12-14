@@ -9,8 +9,7 @@
 //!
 //! When the player switches speed the track restarts from the beginning.
 //!
-//! On WASM, playback uses the browser's `HtmlAudioElement` because rodio/cpal
-//! cannot obtain an audio output device in the browser.
+//! On WASM, music uses the browser's `HtmlAudioElement` and effects use Web Audio.
 //! On native, Bevy's built-in audio (rodio) handles playback.
 
 use bevy::prelude::*;
@@ -30,7 +29,7 @@ pub enum SfxKind {
 }
 
 impl SfxKind {
-    /// Asset path relative to `assets/` used by the WASM `HtmlAudioElement` path.
+    /// Asset path relative to `assets/` for browser playback.
     #[cfg(target_arch = "wasm32")]
     fn asset_path(self) -> &'static str {
         match self {
@@ -42,7 +41,7 @@ impl SfxKind {
 /// Fire this event to play a one-shot sound effect on any platform.
 ///
 /// On native, playback uses Bevy's `AudioPlayer` (rodio).
-/// On WASM, playback uses the browser's `HtmlAudioElement`.
+/// On WASM, playback uses the browser's Web Audio context.
 #[derive(Event, Message, Clone, Copy, Debug)]
 pub struct PlaySfx(pub SfxKind);
 
@@ -96,12 +95,24 @@ fn effective_speed(speed: GameSpeed) -> GameSpeed {
 #[cfg(target_arch = "wasm32")]
 mod wasm_audio {
     use bevy::prelude::*;
-    use wasm_bindgen::JsCast;
+    use wasm_bindgen::{JsCast, prelude::wasm_bindgen};
 
     use crate::resources::{BuildState, GameClock, GameSpeed};
     use crate::states::AppState;
 
     use super::{background_track_path, effective_speed};
+
+    #[wasm_bindgen(module = "/src/browser_audio.js")]
+    extern "C" {
+        #[wasm_bindgen(js_name = silentBrowserLaunch)]
+        pub fn silent_browser_launch() -> bool;
+        #[wasm_bindgen(js_name = playMusic)]
+        fn play_music(element: &web_sys::HtmlAudioElement);
+        #[wasm_bindgen(js_name = pauseMusic)]
+        fn pause_music(element: &web_sys::HtmlAudioElement);
+        #[wasm_bindgen(js_name = playEffect)]
+        fn play_effect(path: &str);
+    }
 
     /// Holds the browser `<audio>` element used for background music.
     ///
@@ -113,6 +124,8 @@ mod wasm_audio {
         pub element: Option<web_sys::HtmlAudioElement>,
         /// The speed variant for which the current element was created.
         pub active_speed: Option<GameSpeed>,
+        /// Do not retry blocked autoplay on every simulation frame.
+        requested: bool,
     }
 
     /// Creates a looped `<audio>` element pointing at the correct background track.
@@ -128,6 +141,14 @@ mod wasm_audio {
         element.set_src(&path);
         element.set_loop(true);
         Some(element)
+    }
+
+    fn release_audio(element: web_sys::HtmlAudioElement) {
+        pause_music(&element);
+        // src="" resolves to the page itself in Firefox, causing an HTML
+        // download and a media decode failure on every speed change.
+        let _ = element.remove_attribute("src");
+        element.load();
     }
 
     /// Starts looping background music when the user has started the day.
@@ -150,8 +171,7 @@ mod wasm_audio {
         }
         let speed = effective_speed(game_clock.speed);
         if let Some(element) = create_audio_element(speed) {
-            // `play()` returns a JS Promise; fire-and-forget is fine here.
-            let _ = element.play();
+            web_music.requested = false;
             web_music.element = Some(element);
             web_music.active_speed = Some(speed);
         }
@@ -174,12 +194,11 @@ mod wasm_audio {
         }
         // Tear down old element.
         if let Some(element) = web_music.element.take() {
-            let _ = element.pause();
-            element.set_src(""); // release the network resource
+            release_audio(element);
         }
         // Create and play the new track from the beginning.
         if let Some(element) = create_audio_element(target) {
-            let _ = element.play();
+            web_music.requested = false;
             web_music.element = Some(element);
             web_music.active_speed = Some(target);
         }
@@ -187,7 +206,7 @@ mod wasm_audio {
 
     /// Pauses / resumes the `<audio>` element to match the game pause state and sound toggle.
     pub fn sync_audio_to_pause(
-        web_music: NonSend<WebBackgroundMusic>,
+        mut web_music: NonSendMut<WebBackgroundMusic>,
         app_state: Res<State<AppState>>,
         game_clock: Res<GameClock>,
         sound_enabled: Res<super::SoundEnabled>,
@@ -195,13 +214,17 @@ mod wasm_audio {
         let Some(element) = web_music.element.as_ref() else {
             return;
         };
-        let should_pause =
-            !sound_enabled.0 || *app_state.get() == AppState::Paused || game_clock.is_paused();
-        if should_pause {
-            let _ = element.pause();
-        } else if element.paused() {
-            let _ = element.play();
+        let should_play =
+            sound_enabled.0 && *app_state.get() != AppState::Paused && !game_clock.is_paused();
+        if web_music.requested == should_play {
+            return;
         }
+        if should_play {
+            play_music(element);
+        } else {
+            pause_music(element);
+        }
+        web_music.requested = should_play;
     }
 
     /// Stops and discards the `<audio>` element when leaving gameplay states.
@@ -220,13 +243,12 @@ mod wasm_audio {
             return;
         }
         if let Some(element) = web_music.element.take() {
-            let _ = element.pause();
-            element.set_src(""); // release the network resource
+            release_audio(element);
         }
         web_music.active_speed = None;
     }
 
-    /// Plays one-shot sound effects via `HtmlAudioElement` on WASM.
+    /// Plays one-shot sound effects without interrupting the music.
     pub fn play_sfx(
         mut events: MessageReader<super::PlaySfx>,
         sound_enabled: Res<super::SoundEnabled>,
@@ -238,9 +260,7 @@ mod wasm_audio {
         for event in events.read() {
             // WASM assets are served from the `assets/` directory at the web root.
             let path = format!("assets/{}", event.0.asset_path());
-            if let Ok(audio) = web_sys::HtmlAudioElement::new_with_src(&path) {
-                let _ = audio.play();
-            }
+            play_effect(&path);
         }
     }
 }
@@ -384,12 +404,21 @@ mod native_audio {
 //  Plugin
 // ════════════════════════════════════════════════════════════════════════
 
+#[cfg(target_arch = "wasm32")]
+pub use wasm_audio::silent_browser_launch;
+
 /// Plugin for game audio (background music and future sound effects).
 pub struct AudioPlugin;
 
 impl Plugin for AudioPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<SoundEnabled>().add_message::<PlaySfx>();
+
+        // Silent launches omit the output device. Never queue music or
+        // alarm entities, even if a menu test turns the sound toggle on.
+        if !app.is_plugin_added::<bevy::audio::AudioPlugin>() {
+            return;
+        }
 
         let playing_or_paused = in_state(AppState::Playing).or(in_state(AppState::Paused));
         let outside_gameplay = in_state(AppState::MainMenu)
@@ -408,6 +437,7 @@ impl Plugin for AudioPlugin {
                         wasm_audio::swap_on_speed_change,
                         wasm_audio::sync_audio_to_pause,
                     )
+                        .chain()
                         .run_if(playing_or_paused),
                 )
                 .add_systems(

@@ -138,7 +138,28 @@ pub fn vehicle_lane_preferences(
                     }
                 }
             }
-            if site.archetype == SiteArchetype::FleetDepot {
+            if site.archetype == SiteArchetype::Marina {
+                // The fairway has one navigable spine. A slip is a dead end
+                // on purpose: back clear of the fingers before turning.
+                // The shoreside RV rows are pull-through. Stay on the bay
+                // axis until clear of the two-tile vehicle, then turn right.
+                if site.grid.get_content(x, y) == crate::resources::TileContent::CamperBay {
+                    let approach = if inbound { -1 } else { 1 };
+                    for dx in [-1, 1] {
+                        for dy in 1..=2 {
+                            discourage(x + dx, y + dy * approach);
+                        }
+                    }
+                    discourage(x, y - approach);
+                    if !inbound {
+                        for lane in 0..site.grid.width {
+                            if lane != x && lane != site.grid.exit_pos.0 {
+                                discourage(lane, y + 2);
+                            }
+                        }
+                    }
+                }
+            } else if site.archetype == SiteArchetype::FleetDepot {
                 if let Some((_, dy)) = site.grid.get_content(x, y).charger_offset()
                     && (y - site.grid.entry_pos.1) * dy < 0
                 {
@@ -363,7 +384,10 @@ fn driving_speed(
     dt: f32,
 ) -> f32 {
     let long = driver.vehicle_type.footprint_length_tiles() > 1;
-    let (cruise, corner, acceleration): (f32, f32, f32) = if long {
+    let afloat = driver.vehicle_type == crate::components::VehicleType::Speedboat;
+    let (cruise, corner, acceleration): (f32, f32, f32) = if afloat {
+        (64., 24., 42.)
+    } else if long {
         (155., 40., 94.)
     } else {
         (180., 36., 112.)
@@ -423,9 +447,14 @@ fn driving_speed(
         } else {
             TILE_SIZE * 0.65
         };
-        let end_speed = if parking { 26. } else { corner };
+        let end_speed = if parking {
+            if afloat { 14. } else { 26. }
+        } else {
+            corner
+        };
         // v² = u² + 2as, in unscaled world pixels.
-        let safe = (end_speed * end_speed + 2. * 118. * (ahead - margin).max(0.)).sqrt();
+        let brake = if afloat { 42. } else { 118. };
+        let safe = (end_speed * end_speed + 2. * brake * (ahead - margin).max(0.)).sqrt();
         limit = limit.min(safe);
     }
     limit.min(movement.rolling_speed + acceleration * dt)
@@ -520,6 +549,20 @@ pub fn northstar_move_vehicles(
     for (entity, mut agent_pos, next_pos, mut transform, mut movement, _, path, mut driver, _) in
         query.iter_mut()
     {
+        // Handover is physical, not electrical. When the leading cell has
+        // advanced by two tiles on the fairway the stern has cleared the
+        // slip entrance. All dispatchers share Driver::reserves_bay.
+        if matches!(
+            movement.phase,
+            MovementPhase::DepartingHappy | MovementPhase::DepartingAngry
+        ) && let Some(boat) = driver.as_deref_mut()
+            && boat.vehicle_type == crate::components::VehicleType::Speedboat
+            && let Some((bx, _)) = boat.assigned_bay
+            && (agent_pos.0.x as i32).abs_diff(bx)
+                >= u32::from(boat.vehicle_type.footprint_length_tiles())
+        {
+            boat.assigned_bay = None;
+        }
         // At closing, a new arrival cannot start a session. Finish the
         // current segment and drive straight out instead of visiting an
         // unusable charger first. Never turn halfway between grid cells.
@@ -711,7 +754,7 @@ pub fn northstar_arrival_detection(
                 // Check if we've reached the exit position for this site
                 let exit_pos = multi_site
                     .get_site(belongs.site_id)
-                    .map(|site| site.grid.exit_pos)
+                    .map(|site| site.grid.vehicle_exit(driver.vehicle_type))
                     .unwrap_or((15, 11));
 
                 let at_exit =
@@ -792,7 +835,7 @@ pub fn northstar_trigger_departure(
         // Get the exit position from the site's grid
         let exit_pos = multi_site
             .get_site(belongs.site_id)
-            .map(|site| site.grid.exit_pos)
+            .map(|site| site.grid.vehicle_exit(driver.vehicle_type))
             .unwrap_or((15, 11)); // Fallback to default if site not found
 
         let exit_uvec = UVec3::new(exit_pos.0 as u32, exit_pos.1 as u32, 0);

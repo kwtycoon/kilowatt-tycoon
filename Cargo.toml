@@ -2,7 +2,7 @@
 name = "kilowatt_tycoon"
 version = "0.1.0"
 edition = "2024"
-description = "A 2D top-down simulation/tycoon game where the player operates an EV Charging Point Operator (CPO)"
+description = "A charging network tycoon game with 2D and 3D views on desktop and WebAssembly"
 license = "MIT"
 
 [features]
@@ -76,7 +76,6 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 reqwest = { version = "0.12", features = ["json", "rustls-tls"] }
 tokio-tungstenite = { version = "0.28", features = ["rustls-tls-webpki-roots"], optional = true }
 futures-util = { version = "0.3", optional = true }
-webbrowser = "1"
 
 [dev-dependencies]
 kwtycoon_sim = { path = "v2/sim" }
@@ -112,6 +111,12 @@ opt-level = 1
 # Enable full optimization for dependencies in dev
 [profile.dev.package."*"]
 opt-level = 3
+
+# Trunk runs wasm-bindgen over the whole game. Keep the local WebAssembly
+# build small without removing native debug information.
+[profile.wasm-dev]
+inherits = "dev"
+debug = 0
 
 # Release optimizations
 [profile.release]

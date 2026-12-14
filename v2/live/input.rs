@@ -17,11 +17,17 @@ use kilowatt_tycoon::{
     ui::PlacementGuide,
 };
 
+mod structures;
+
 pub(super) fn install(app: &mut App) {
     app.add_systems(Startup, prepare).add_systems(
         PostUpdate,
-        preview
-            .after(super::sync_camera)
+        (preview, structures::isolate)
+            .chain()
+            // The real roof builder also creates an inspection cutaway.
+            // Place and isolate any sample after terrain has evaluated
+            // the installed obstacles, so it cannot hide a preview roof.
+            .after(super::terrain::draw)
             .before(TransformSystems::Propagate),
     );
 }
@@ -68,6 +74,12 @@ struct Footprint {
     material: Handle<StandardMaterial>,
 }
 
+struct Hover {
+    area: Footprint,
+    pad: (i32, i32),
+    structure: Option<(DisplayStructure, Transform)>,
+}
+
 fn footprint(
     view: &kilowatt_tycoon::helpers::WorldView,
     pointer: Vec2,
@@ -75,7 +87,7 @@ fn footprint(
     tool: BuildTool,
     game: &GameState,
     decals: &Decals,
-) -> Option<(Footprint, (i32, i32))> {
+) -> Option<Hover> {
     let projection = view.site?;
     let grid = &site.grid;
     let offset = site.world_offset();
@@ -84,6 +96,7 @@ fn footprint(
     if !grid.is_valid(x, y) {
         return None;
     }
+    let mut structure = None;
     let (center, (w, h), material) = if tool == BuildTool::Sell {
         let content = grid.get_content(x, y);
         if content == TileContent::ChargerPad && grid.canopy_covering_tile(x, y).is_none() {
@@ -102,35 +115,33 @@ fn footprint(
             )
         }
     } else {
-        let valid = validate_placement(&tool, grid, game, x, y);
-        let (ax, ay, w, h) = if tool == BuildTool::PhotovoltaicCanopy
-            && let Ok(canopy) = grid.preview_photovoltaic_canopy_at(x, y)
-        {
-            let (ax, ay) = canopy.footprint_anchor();
-            let (w, h) = canopy.footprint_dimensions();
-            (ax, ay, w, h)
-        } else {
-            let (w, h) = tool.footprint_size().dimensions();
-            (x, y, w, h)
-        };
+        let target = structures::layout(tool, grid, game, x, y);
+        structure = target.model.map(|(model, rotation)| {
+            let center = projection.scene(target.center + offset, 0.);
+            (
+                model,
+                Transform::from_translation(center).with_rotation(rotation),
+            )
+        });
         (
-            SiteGrid::footprint_center(ax, ay, w, h),
-            (w, h),
-            if valid {
+            target.center,
+            target.dimensions,
+            if target.valid {
                 &decals.valid
             } else {
                 &decals.invalid
             },
         )
     };
-    Some((
-        Footprint {
+    Some(Hover {
+        area: Footprint {
             center: projection.scene(center + offset, 0.18),
             size: vec2(w as f32, h as f32) * SiteProjection::TILE_METERS - Vec2::splat(0.14),
             material: material.clone(),
         },
-        (x, y),
-    ))
+        pad: (x, y),
+        structure,
+    })
 }
 
 #[derive(Default)]
@@ -138,7 +149,15 @@ struct Preview {
     entities: Vec<Entity>,
     footprints: Vec<Footprint>,
     sample: Option<Sample>,
+    structure: Option<structures::Sample>,
 }
+
+type PreviewAssets<'w> = (
+    Res<'w, Scene>,
+    Res<'w, AssetServer>,
+    ResMut<'w, Assets<Mesh>>,
+    ResMut<'w, Assets<StandardMaterial>>,
+);
 
 #[allow(clippy::too_many_arguments)]
 fn preview(
@@ -156,17 +175,14 @@ fn preview(
     setup: Option<Res<SetupStep>>,
     tutorial: Option<Res<TutorialState>>,
     dialogs: Query<(), BlockingModal>,
-    (scene, server, mut meshes, mut materials): (
-        Res<Scene>,
-        Res<AssetServer>,
-        ResMut<Assets<Mesh>>,
-        ResMut<Assets<StandardMaterial>>,
-    ),
+    (scene, server, mut meshes, mut materials): PreviewAssets,
 ) {
     let tool = build.selected_tool;
     let mut footprints = Vec::new();
     let mut placement = None;
-    if *state.get() == AppState::Playing
+    let mut structure = None;
+    if scene.active
+        && *state.get() == AppState::Playing
         && world_input_enabled(setup, tutorial, dialogs)
         && !matches!(
             tool,
@@ -175,10 +191,18 @@ fn preview(
         && let Some(view) = projection.active()
         && let Some(map) = view.site
         && let Some(site) = sites.active_site()
+        && scene.site == Some(site.id)
     {
         // Highlight legal click targets. Merge runs of adjacent anchor
         // cells to avoid hundreds of separate meshes on the fleet site.
         let mut anchors = guide.anchors(site, tool);
+        // Ground guides go under the poured aprons of the moving sample.
+        // Chargers and overhead roofs need markers above the existing pads.
+        let guide_height = if tool.is_charger() || tool == BuildTool::PhotovoltaicCanopy {
+            0.125
+        } else {
+            0.067
+        };
         if tool.is_charger() || tool == BuildTool::PhotovoltaicCanopy || anchors.len() <= 8 {
             for &(x, y) in anchors {
                 if tool == BuildTool::PhotovoltaicCanopy
@@ -186,7 +210,10 @@ fn preview(
                 {
                     continue;
                 }
-                let p = map.scene(SiteGrid::grid_to_world(x, y) + site.world_offset(), 0.125);
+                let p = map.scene(
+                    SiteGrid::grid_to_world(x, y) + site.world_offset(),
+                    guide_height,
+                );
                 for size in [vec2(1.9, 0.38), vec2(0.38, 1.9)] {
                     footprints.push(Footprint {
                         center: p,
@@ -204,7 +231,7 @@ fn preview(
                 let center =
                     SiteGrid::footprint_center(x, y, width as i32, 1) + site.world_offset();
                 footprints.push(Footprint {
-                    center: map.scene(center, 0.125),
+                    center: map.scene(center, guide_height),
                     size: vec2(width as f32, 1.) * SiteProjection::TILE_METERS - Vec2::splat(0.17),
                     material: decals.area.clone(),
                 });
@@ -213,9 +240,16 @@ fn preview(
         }
         if ui.iter().all(|i| *i == Interaction::None)
             && let Some(cursor) = pointer.screen_position
-            && let Some((area, pad)) = footprint(&view, cursor, site, tool, &game, &decals)
+            && let Some(Hover {
+                area,
+                pad,
+                structure: proposal,
+            }) = footprint(&view, cursor, site, tool, &game, &decals)
         {
-            if let Some((model, _)) = equipment::catalog(tool)
+            if let Some(proposal) = proposal {
+                structure = Some(proposal);
+                structures::outline(&mut footprints, area);
+            } else if let Some((model, _)) = equipment::catalog(tool)
                 && area.material == decals.valid
                 && let Some(shape) = equipment::BayFootprint::new(site, pad)
             {
@@ -224,9 +258,9 @@ fn preview(
                 // Do not wash out the two tyre tracks, printed instructions
                 // or slot number with the solid fill used for utility pads.
                 let depth = shape.head + shape.mouth;
-                let center = super::bay::PITCH + 0.5 * (shape.mouth - shape.head);
+                let center = shape.placement_center();
                 footprints.push(Footprint {
-                    center: pose.transform_point(Vec3::Z * center).with_y(0.016),
+                    center: pose.transform_point(center).with_y(center.y),
                     size: vec2(2. * super::bay::HALF_WIDTH, depth),
                     material: decals.chosen.clone(),
                 });
@@ -246,6 +280,13 @@ fn preview(
         &server,
         &mut meshes,
         &mut materials,
+    );
+    previous.structure = structures::Sample::update(
+        previous.structure.take(),
+        tool,
+        structure,
+        &mut commands,
+        |model, parent| model.spawn(parent, &mut meshes, &mut materials, &server),
     );
     // The hover preview is last. Moving between cells should leave every
     // stationary guide in place, including the 36 pairs of Scooter Alley marks.
@@ -281,7 +322,18 @@ fn preview(
 // hit target or power input and cannot attract a driver. Reuse its meshes
 // across the row, including the direction change between two facing stalls.
 #[derive(Component)]
+#[cfg_attr(
+    target_arch = "wasm32",
+    allow(
+        dead_code,
+        reason = "Native onboarding checks the model on the preview."
+    )
+)]
 pub(super) struct DisplayUnit(pub usize);
+
+#[derive(Component, Clone, Copy)]
+pub(super) struct DisplayStructure(pub BuildTool);
+
 struct Sample {
     root: Entity,
     model: usize,

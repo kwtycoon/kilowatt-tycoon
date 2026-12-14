@@ -25,8 +25,14 @@ mod fleet_test;
 #[path = "incidents_test.rs"]
 mod incidents_test;
 
+#[path = "hero_test.rs"]
+mod hero_test;
+
 #[path = "management_test.rs"]
 mod management_test;
+
+#[path = "upgrades_test.rs"]
+mod upgrades_test;
 
 #[path = "menu_test.rs"]
 mod menu_test;
@@ -74,6 +80,10 @@ pub(super) fn install(app: &mut App) {
     if !routes && !std::env::args().any(|s| s == "--verify-3d") {
         return;
     }
+    assert!(
+        !app.is_plugin_added::<bevy::audio::AudioPlugin>(),
+        "automated play must never open a speaker device"
+    );
     parking_test::trace_if_requested(app);
     app.world_mut()
         .remove_resource::<kilowatt_tycoon::api::SupabaseConfig>();
@@ -83,7 +93,7 @@ pub(super) fn install(app: &mut App) {
         Update,
         kilowatt_tycoon::systems::RandomIncidents.run_if(|| false),
     );
-    if std::env::args().any(|s| s == "--verify-host") {
+    if std::env::args().any(|s| matches!(s.as_str(), "--verify-host" | "--verify-mallard")) {
         return;
     }
     if std::env::args().any(|s| s == "--verify-operators") {
@@ -111,7 +121,14 @@ pub(super) fn install(app: &mut App) {
         record::Recording::install(app);
     }
     let every_bay = std::env::args().any(|s| s == "--verify-bays");
-    if every_bay || std::env::args().any(|s| s == "--verify-sites" || s == "--verify-connectors") {
+    if every_bay
+        || std::env::args().any(|s| {
+            matches!(
+                s.as_str(),
+                "--verify-sites" | "--verify-marina" | "--verify-connectors"
+            )
+        })
+    {
         sites_test::install(app, every_bay);
         return;
     }
@@ -132,6 +149,8 @@ pub(super) fn install(app: &mut App) {
         service_test::install(app);
     } else if std::env::args().any(|s| s == "--verify-incidents") {
         incidents_test::install(app);
+    } else if std::env::args().any(|s| s == "--verify-hero") {
+        hero_test::install(app);
     } else if routes {
         route_test::install(app);
     } else {
@@ -142,6 +161,10 @@ pub(super) fn install(app: &mut App) {
         if std::env::args().any(|s| s == "--verify-management") {
             app.world_mut().resource_mut::<Run>().management = true;
             management_test::install(app);
+        }
+        if std::env::args().any(|s| s == "--verify-upgrades") {
+            app.world_mut().resource_mut::<Run>().upgrades = true;
+            upgrades_test::install(app);
         }
         if std::env::args().any(|s| s == "--verify-parking") {
             parking_test::install(app);
@@ -171,6 +194,7 @@ struct Run {
     powered: bool,
     capture: bool,
     management: bool,
+    upgrades: bool,
     lighting: bool,
     cast: bool,
 }
@@ -204,6 +228,9 @@ fn drive(
     chargers: Query<&Charger>,
 ) {
     let site = sites.active_site().expect("rented site");
+    if run.upgrades && run.capture {
+        return; // Use actual window events and hit testing for the store.
+    }
     if site.root_entity.is_none() {
         return;
     }
@@ -426,7 +453,7 @@ fn check(
     // time for the new hierarchy, pipelines and temporal AA to settle.
     run.visible_frames += 1;
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("v2/captures");
-    if (run.management || run.lighting || run.cast) && run.visible_frames == 18 {
+    if (run.management || run.lighting || run.cast || run.upgrades) && run.visible_frames == 18 {
         run.capture = true;
         return;
     }

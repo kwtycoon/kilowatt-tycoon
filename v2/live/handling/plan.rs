@@ -46,13 +46,13 @@ impl Turn {
     }
 }
 
-pub(super) struct Plan {
+pub(in crate::live) struct Plan {
     pub body: Transform,
     pub base: Transform,
     pub model: usize,
     resistance: f32,
     jammed: bool,
-    kind: VehicleType,
+    pub(super) kind: VehicleType,
     pub side: f32,
     hand: f32,
     pub(super) stand: Transform,
@@ -128,13 +128,25 @@ impl Plan {
         // The tractor's hood is narrower than the tyres next to it. Keep
         // the legs outside the track while reaching across the fender.
         let standoff = (width * 0.5 + 0.117 - (handle - body.translation).dot(normal)).max(0.389);
-        let foot = (handle + normal * standoff + base.rotation * Vec3::Z * 0.095).with_y(0.);
+        // The RV parks parallel to the dispenser. Step toward the door,
+        // never through the side of the van, after closing the charge flap.
+        let along = body.rotation * Vec3::Z;
+        // Crouch aft of the low marine inlet. Leave the space directly
+        // below the grip free for the boot and its moving length of cable.
+        let step = match kind {
+            Speedboat => along * 0.255,
+            CamperVan => along * 0.095,
+            _ => base.rotation * Vec3::Z * 0.095,
+        };
+        let foot = (handle + normal * standoff + step).with_y(0.);
         let port = facing(foot, handle, hand);
-        let approach = Path::between(base, stand, rack, width, false);
-        let carry = Path::between(base, rack, port, width, true);
+        let approach = Path::between(base, stand, rack, width, false, kind == CamperVan);
+        let carry = Path::between(base, rack, port, width, true, kind == CamperVan);
         let exit = match kind {
             Scooter | Motorcycle => 1.90,
             Bus => 4.1,
+            Speedboat => 2.74,
+            CamperVan => 2.94,
             Semi | Firetruck | Tractor => 2.94,
             _ => 2.25,
         };
@@ -266,7 +278,7 @@ impl Plan {
         t < self.seat && self.stroke_at(t, true).0 >= charger::pin_reach(2)
     }
 
-    pub fn turn_back(&self, t: f32) -> Option<Turn> {
+    pub(super) fn turn_back(&self, t: f32) -> Option<Turn> {
         let stride = if (self.exit..self.lift).contains(&t) {
             (&self.approach, t - self.exit)
         } else if (self.take..self.cover).contains(&t) {
@@ -299,7 +311,7 @@ impl Plan {
         Some(Turn { yaw, progress: 0. })
     }
 
-    pub fn turning(&self, t: f32, turn: &Turn) -> HandlingPose {
+    pub(super) fn turning(&self, t: f32, turn: &Turn) -> HandlingPose {
         let outgoing = self.sample(t, false);
         let incoming = self.sample(t, true);
         let u = turn.progress;
@@ -353,12 +365,47 @@ impl Plan {
     fn aside(&self) -> Transform {
         let grip = charger::grip(self.model).translation;
         let y = (self.socket.translation.y + 0.035).clamp(0.655, 0.95);
-        let pivot = self.port.transform_point(vec3(self.hand * 0.30, y, 0.204));
+        // The skipper is crouched here, so carry the boot past the knee.
+        let reach = if self.kind == VehicleType::Speedboat {
+            0.337
+        } else {
+            0.204
+        };
+        let pivot = self.port.transform_point(vec3(self.hand * 0.30, y, reach));
         let rot = self.port.rotation
             * Quat::from_rotation_y(PI + self.hand * 0.56)
             * Quat::from_rotation_x(-0.42)
             * Quat::from_rotation_z(self.hand * 0.175);
         Transform::from_translation(pivot - rot * grip).with_rotation(rot)
+    }
+
+    /// One berth frame drives the soles and rack. The hull's measured
+    /// displacement takes over at the hatch so the hand, contacts and cable
+    /// keep the same rigid alignment even as the boat rolls under them.
+    pub fn follow_hull(&self, frame: &mut HandlingPose, body: Transform, t: f32) {
+        frame.body = body;
+        let weight = ease(t, self.cover - 0.43, self.cover);
+        if weight <= 0. {
+            return;
+        }
+        let delta = body.rotation * self.body.rotation.inverse();
+        let displaced = |p: Vec3| body.translation + delta * (p - self.body.translation);
+        let plug = &mut frame.plug;
+        plug.translation = plug.translation.lerp(displaced(plug.translation), weight);
+        plug.rotation = plug.rotation.slerp(delta * plug.rotation, weight);
+        let action = &mut frame.action;
+        if let Some((p, _)) = &mut action.hatch {
+            *p = displaced(*p);
+        }
+        if let Some(p) = &mut action.gaze {
+            *p = p.lerp(displaced(*p), weight);
+        }
+        if action.grip.is_some() {
+            action.grip = Some(plug.mul_transform(charger::grip(self.model)));
+        }
+        if action.support.is_some() {
+            action.support = Some(plug.mul_transform(charger::brace(self.model)));
+        }
     }
 
     pub fn sample(&self, t: f32, returning: bool) -> HandlingPose {
@@ -367,6 +414,7 @@ impl Plan {
         let mut action = people::ServiceAction {
             model: self.model,
             left: self.hand > 0.,
+            pier: (self.kind == VehicleType::Speedboat).then_some(self.body),
             ..default()
         };
         let mut root = self.stand;
@@ -385,7 +433,10 @@ impl Plan {
         if t <= self.exit {
             let u = t / self.exit;
             board = Some(u);
-            if !matches!(self.kind, VehicleType::Scooter | VehicleType::Motorcycle) {
+            if !matches!(
+                self.kind,
+                VehicleType::Scooter | VehicleType::Motorcycle | VehicleType::Speedboat
+            ) {
                 door = people::door_open(u);
             }
             step = if returning { Board } else { Exit };
@@ -465,7 +516,11 @@ impl Plan {
             plug = self.seated;
             let u = t - self.seat;
             let shift = ease(u, 0.49, 1.34);
-            let along = self.base.rotation * Vec3::Z;
+            let along = if self.kind == VehicleType::CamperVan {
+                self.body.rotation * Vec3::Z
+            } else {
+                self.base.rotation * Vec3::Z
+            };
             let out = (self.seated.rotation * Vec3::Z).with_y(0.).normalize();
             let clearance = if self.kind.footprint_length_tiles() > 1 {
                 0.024

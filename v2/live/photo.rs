@@ -113,11 +113,13 @@ pub(super) fn toggle(
     mode.photo = Some(prior);
     mode.group_photo = group;
     if visit.meeting() {
-        if group {
-            mode.focus = Some(super::host::group_portrait(prior, aspect));
-        } else if let Ok((host, transform)) = hosts.single() {
-            mode.portrait = Some(Shot::Full);
-            mode.focus = Some(host.compose(transform, Shot::Full, orbit.fit, aspect));
+        if let Ok((host, transform)) = hosts.single() {
+            if group {
+                mode.focus = Some(super::host::group_portrait(transform, orbit.fit, aspect));
+            } else {
+                mode.portrait = Some(Shot::Full);
+                mode.focus = Some(host.compose(transform, Shot::Full, orbit.fit, aspect));
+            }
         }
         return;
     }

@@ -74,7 +74,7 @@ fn labels(
     let mut count = 0;
     if scene.active
         && !camera_mode.follow.enabled
-        && camera_mode.meter.is_none()
+        && camera_mode.detail.is_none()
         && camera_mode.photo.is_none()
         && scene.site == sites.viewed_site_id
         && setup.is_none()

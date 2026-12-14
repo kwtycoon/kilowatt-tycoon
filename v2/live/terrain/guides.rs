@@ -128,26 +128,27 @@ mod tests {
                 [261, 252, 224, 189, 182, 218],
             ),
             ("04_scooter_alley.tmx", 2, 36, [36, 30, 1, 0, 0, 2]),
+            ("05_breakwater_marina.tmx", 2, 12, [47, 40, 15, 8, 4, 4]),
         ] {
             let map = tiled::Loader::new().load_tmx_map(root.join(file)).unwrap();
             let grid = build_site_grid_from_map(&map, (0, road), (map.width as i32 - 1, road));
             assert_eq!(anchors(&grid, ChargerL2, &game).len(), pads, "{file}");
-            for (tool, count) in [
+            let tools = [
                 Transformer500kVA,
                 SolarCanopy,
                 AmenityWifiRestrooms,
                 AmenityLoungeSnacks,
                 AmenityRestaurant,
                 RfBooster,
-            ]
-            .into_iter()
-            .zip(equipment)
-            {
-                assert_eq!(anchors(&grid, tool, &game).len(), count, "{file}: {tool:?}");
-            }
+            ];
+            assert_eq!(
+                tools.map(|tool| anchors(&grid, tool, &game).len()),
+                equipment,
+                "{file}"
+            );
             for (x, y) in grid.get_parking_bays() {
-                let (_, dy) = grid.get_content(x, y).charger_offset().unwrap();
-                assert_eq!(grid.get_content(x, y + dy), ChargerPad);
+                let (dx, dy) = grid.get_content(x, y).charger_offset().unwrap();
+                assert_eq!(grid.get_content(x + dx, y + dy), ChargerPad);
                 // Test both orientations of the industrial back-to-back banks.
                 if file.starts_with("03") {
                     assert!(

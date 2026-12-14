@@ -20,6 +20,13 @@ pub(super) struct Screen {
 impl Screen {
     pub(super) fn new(kind: VehicleType) -> Self {
         let (lower, upper, y, pivots, reach) = match kind {
+            CamperVan => (
+                vec2(1.24, -1.21),
+                vec2(2.107, -0.621),
+                1.206,
+                [-0.613, 0.048],
+                0.63,
+            ),
             Pickup => (
                 vec2(1.185, -1.031),
                 vec2(1.489, -0.662),

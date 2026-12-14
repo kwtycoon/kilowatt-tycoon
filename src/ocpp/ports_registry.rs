@@ -23,4 +23,7 @@ pub struct PortEntry {
     pub connector_id: String,
     pub connector_type: String,
     pub commissioned_ts: Option<String>,
+    pub decommissioned_ts: Option<String>,
+    /// Nameplate power of the shared port and its single connector.
+    pub max_power_kw: f32,
 }

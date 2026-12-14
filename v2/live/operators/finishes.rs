@@ -1,95 +1,40 @@
 //! Embedded images arrive as single-level textures. Filter them once on load
 //! so wool, paint and fur retain their highlights without sparkling as the
 //! camera moves between a portrait and a street-scale view.
+use super::super::mipmaps::{Map, pyramid};
 use super::*;
-use bevy::image::{ImageAddressMode, ImageSampler, ImageSamplerDescriptor};
+use bevy::{
+    pbr::{ExtendedMaterial, MaterialExtension},
+    render::render_resource::AsBindGroup,
+    shader::ShaderRef,
+};
+use std::collections::HashMap;
 
-#[derive(Copy, Clone)]
-enum Map {
-    Pigment,
-    Normal,
-    Roughness,
+#[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
+pub(in crate::live) struct Barbules {
+    #[uniform(100)]
+    response: Vec4,
 }
 
-impl Map {
-    // Approximate the sRGB transfer by a square for these pale tint maps.
-    // Green in glTF's ORM texture is the square root of linear roughness.
-    fn rms(self, channel: usize) -> bool {
-        match self {
-            Self::Pigment => channel < 3,
-            Self::Roughness => channel == 1,
-            Self::Normal => false,
-        }
+impl MaterialExtension for Barbules {
+    fn fragment_shader() -> ShaderRef {
+        "kw://v2/art/operators/plumage.wgsl".into()
+    }
+
+    fn deferred_fragment_shader() -> ShaderRef {
+        Self::fragment_shader()
     }
 }
 
-fn pyramid(image: &mut Image, role: Map) {
-    let mut size = image.width() as usize;
-    if image.texture_descriptor.mip_level_count != 1
-        || image.height() as usize != size
-        || !(size.is_power_of_two() || (size.is_multiple_of(3) && (size / 3).is_power_of_two()))
-        || !matches!(
-            image.texture_descriptor.format,
-            TextureFormat::Rgba8UnormSrgb | TextureFormat::Rgba8Unorm
-        )
-    {
-        return;
-    }
-    let Some(data) = image.data.as_mut().filter(|d| d.len() == 4 * size * size) else {
-        return;
-    };
-    data.reserve(data.len() / 3);
-    let mut src = 0;
-    while size > 1 {
-        let dst = data.len();
-        // The 768 and 1536 pixel portrait maps have one odd level.
-        // Average the whole 3 x 3 rather than dropping the last column.
-        let step = if size == 3 { 3 } else { 2 };
-        for y in (0..size).step_by(step) {
-            for x in (0..size).step_by(step) {
-                let first = src + (size * y + x) * 4;
-                for ch in 0..4 {
-                    if size == 3 {
-                        let samples = (0..9).map(|i| data[first + 4 * i + ch] as u32);
-                        let value = if role.rms(ch) {
-                            (samples.map(|v| v * v).sum::<u32>() as f32 / 9.)
-                                .sqrt()
-                                .round() as u8
-                        } else {
-                            ((samples.sum::<u32>() + 4) / 9) as u8
-                        };
-                        data.push(value);
-                        continue;
-                    }
-                    let pixels =
-                        [0, 4, 4 * size, 4 * size + 4].map(|i| data[first + ch + i] as u32);
-                    let value = if role.rms(ch) {
-                        let squares = pixels.into_iter().map(|v| v * v).sum::<u32>();
-                        (squares as f32 * 0.25).sqrt().round() as u8
-                    } else {
-                        ((pixels.iter().sum::<u32>() + 2) / 4) as u8
-                    };
-                    data.push(value);
-                }
-            }
-        }
-        size /= 2;
-        src = dst;
-        image.texture_descriptor.mip_level_count += 1;
-    }
-    image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
-        address_mode_u: ImageAddressMode::Repeat,
-        address_mode_v: ImageAddressMode::Repeat,
-        anisotropy_clamp: 4,
-        ..ImageSamplerDescriptor::linear()
-    });
-}
+pub(in crate::live) type Vane = ExtendedMaterial<StandardMaterial, Barbules>;
+pub(super) type Plumage = HashMap<AssetId<StandardMaterial>, Handle<Vane>>;
 
 pub(super) fn prepare(
-    art: Res<Art>,
+    mut art: ResMut<Art>,
     mut events: MessageReader<AssetEvent<Gltf>>,
     files: Res<Assets<Gltf>>,
-    materials: Res<Assets<StandardMaterial>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut feathers: ResMut<Assets<Vane>>,
     mut images: ResMut<Assets<Image>>,
 ) {
     for event in events.read() {
@@ -100,6 +45,34 @@ pub(super) fn prepare(
             continue;
         }
         let Some(model) = files.get(id) else { continue };
+        if art.files[index(Mallard)].id() == id {
+            // The portable GLB stores pigment and roughness. The real-time
+            // shader can also follow the combed feather and fabric tangents.
+            let mut plumage = Plumage::default();
+            for (name, handle) in &model.named_materials {
+                let Some(surface) = materials.get_mut(handle) else {
+                    continue;
+                };
+                drake_finish(name.as_ref(), surface);
+                // A combed crown changes colour with the angle of view.
+                // Keep the white ring, chest and the horn out of the effect.
+                let response = match name.as_ref() {
+                    "Midnight blue crown" => vec4(0.79, 0.97, 1.23, 0.83),
+                    "Bottle green plumage" => vec4(0.78, 1.25, 0.95, 0.93),
+                    "Iridescent drake barbs" => vec4(0.96, 1.16, 0.88, 1.),
+                    // Use the same distance fade on the matte webs. The
+                    // stock deferred shader lacks the dither import.
+                    "Ivory neck ring" | "Chestnut mantle" | "Soft cheek down" => Vec4::ZERO,
+                    _ => continue,
+                };
+                let layer = Vane {
+                    base: surface.clone(),
+                    extension: Barbules { response },
+                };
+                plumage.insert(handle.id(), feathers.add(layer));
+            }
+            art.plumage = Some(plumage);
+        }
         for m in &model.materials {
             let Some(material) = materials.get(m) else {
                 continue;
@@ -122,58 +95,36 @@ pub(super) fn prepare(
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use bevy::{
-        asset::RenderAssetUsages,
-        render::render_resource::{Extent3d, TextureDimension},
-    };
-
-    #[test]
-    fn portrait_includes_the_last_row_and_column_in_its_final_mip() {
-        let mut pixels = vec![0u8; 36];
-        pixels[32..].fill(252);
-        let mut img = Image::new(
-            Extent3d {
-                width: 3,
-                height: 3,
-                depth_or_array_layers: 1,
-            },
-            TextureDimension::D2,
-            pixels,
-            TextureFormat::Rgba8Unorm,
-            RenderAssetUsages::default(),
-        );
-        pyramid(&mut img, Map::Pigment);
-        assert_eq!(&img.data.unwrap()[36..], &[84, 84, 84, 28]);
-    }
-
-    #[test]
-    fn filtered_surface_keeps_the_original_and_one_complete_mip_chain() {
-        let top = [0, 0, 0, 255, 255, 255, 255, 255].repeat(8);
-        for (role, expected) in [
-            (Map::Pigment, [180, 180, 180, 255]),
-            (Map::Normal, [128, 128, 128, 255]),
-            (Map::Roughness, [128, 180, 128, 255]),
-        ] {
-            let mut image = Image::new(
-                Extent3d {
-                    width: 4,
-                    height: 4,
-                    depth_or_array_layers: 1,
-                },
-                TextureDimension::D2,
-                top.clone(),
-                TextureFormat::Rgba8Unorm,
-                RenderAssetUsages::default(),
-            );
-            pyramid(&mut image, role);
-            pyramid(&mut image, role);
-            assert_eq!(image.texture_descriptor.mip_level_count, 3);
-            let pixels = image.data.unwrap();
-            assert_eq!(pixels[..64], top);
-            assert_eq!(pixels[64..], expected.repeat(5));
+fn drake_finish(name: &str, surface: &mut StandardMaterial) {
+    match name {
+        "Midnight blue crown" | "Bottle green plumage" | "Iridescent drake barbs" => {
+            surface.reflectance = 0.235;
+            surface.specular_tint = Color::srgb(0.60, 0.93, 0.84);
+            surface.anisotropy_strength = 0.58;
+            surface.anisotropy_rotation = std::f32::consts::FRAC_PI_2;
         }
+        "Soft cheek down" | "Chestnut mantle" | "Ivory neck ring" => {
+            surface.reflectance = 0.24;
+            surface.anisotropy_strength = 0.29;
+            surface.anisotropy_rotation = std::f32::consts::FRAC_PI_2;
+        }
+        "Ochre keratin"
+        | "Warm lower mandible"
+        | "Pale worn horn"
+        | "Olive freckles"
+        | "Orbital margin" => {
+            surface.specular_tint = Color::srgb(1., 0.95, 0.85);
+            surface.reflectance = 0.32;
+        }
+        "Aubergine worsted" | "Plum grosgrain" => {
+            surface.anisotropy_strength = 0.27;
+            surface.reflectance = 0.37;
+        }
+        "Espresso nappa" | "Burnished calfskin" | "Chestnut bridle leather" => {
+            surface.specular_tint = Color::srgb(1., 0.93, 0.87);
+            surface.clearcoat = 0.10;
+            surface.clearcoat_perceptual_roughness = 0.39;
+        }
+        _ => {}
     }
 }

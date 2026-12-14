@@ -54,6 +54,7 @@ impl Sky {
         let (cover, moisture) = match kind {
             SiteArchetype::ParkingLot => (0.27, 0.48),
             SiteArchetype::GasStation => (0.35, 0.71),
+            SiteArchetype::Marina => (0.24, 0.62),
             SiteArchetype::FleetDepot => (0.11, 0.13),
             SiteArchetype::ScooterHub => (0.39, 0.91),
         };

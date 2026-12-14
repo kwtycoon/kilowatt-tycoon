@@ -329,6 +329,8 @@ pub fn vehicle_dimensions(vehicle_type: VehicleType) -> Vec2 {
         VehicleType::Firetruck => Vec2::new(55.0, 120.0),
         VehicleType::Scooter => Vec2::new(22.0, 45.0),
         VehicleType::Motorcycle => Vec2::new(26.0, 65.0),
+        VehicleType::Speedboat => Vec2::new(40.0, 108.0),
+        VehicleType::CamperVan => Vec2::new(40.0, 100.0),
     }
 }
 
@@ -346,7 +348,39 @@ fn get_vehicle_image(assets: &ImageAssets, vehicle_type: VehicleType) -> Handle<
         VehicleType::Firetruck => assets.vehicle_firetruck.clone(),
         VehicleType::Scooter => assets.vehicle_scooter.clone(),
         VehicleType::Motorcycle => assets.vehicle_motorcycle.clone(),
+        VehicleType::Speedboat => assets.vehicle_speedboat.clone(),
+        VehicleType::CamperVan => assets.vehicle_camper_van.clone(),
     }
+}
+
+/// Both customers and drive-by vehicles use the same drawing and pivot.
+/// Marina vehicles are six metres long. Their position is the leading
+/// cell, so the artwork extends aft into the second occupied cell as it
+/// turns, while the parent and interaction markers stay on the route.
+pub(super) fn vehicle_body(
+    assets: &ImageAssets,
+    images: &Assets<Image>,
+    kind: VehicleType,
+) -> (Sprite, Transform) {
+    let handle = get_vehicle_image(assets, kind);
+    let aft = match kind {
+        VehicleType::CamperVan => 1.15,
+        VehicleType::Speedboat => 1.40,
+        _ => 0.0,
+    };
+    let offset = -aft * crate::resources::TILE_SIZE / 4.;
+    let mut pose = Transform::from_xyz(0., offset, 2.);
+    let mut sprite = Sprite::from_image(handle);
+    if aft > 0. {
+        sprite.custom_size = Some(vehicle_dimensions(kind));
+    } else {
+        let size = sprite_metadata::vehicle_world_size(kind);
+        let scale = images
+            .get(&sprite.image)
+            .map_or(0.2, |image| size.scale_for_image(image));
+        pose.scale = Vec3::splat(scale);
+    }
+    (sprite, pose)
 }
 
 /// Get mood icon image handle
@@ -394,19 +428,6 @@ pub fn spawn_vehicle_sprites(
             .iter()
             .any(|vs| vs.driver_entity == driver_entity);
 
-        // Get vehicle image handle
-        let vehicle_image = get_vehicle_image(&image_assets, driver.vehicle_type);
-
-        // Calculate scale using intended world size and actual PNG dimensions
-        let intended_size =
-            crate::resources::sprite_metadata::vehicle_world_size(driver.vehicle_type);
-        let vehicle_scale = if let Some(image) = images.get(&vehicle_image) {
-            intended_size.scale_for_image(image)
-        } else {
-            // Fallback if image not loaded yet
-            0.2 // Reasonable default for most vehicles
-        };
-
         // Spawn all sprites as children of the driver entity (which is already a child of site root)
         // All child sprites use LOCAL coordinates (offsets from driver), NOT world coordinates.
         // The driver entity's position is updated by update_vehicle_positions; children inherit automatically.
@@ -414,15 +435,8 @@ pub fn spawn_vehicle_sprites(
             // Only spawn vehicle sprite if one doesn't already exist
             // (ambient vehicles converted to drivers already have their vehicle sprite)
             if !has_existing_sprite {
-                info!(
-                    "Spawning vehicle sprite for {}: type={:?}, scale={:.3}, local=(0, 0, 2)",
-                    driver.id, driver.vehicle_type, vehicle_scale
-                );
-
-                // Vehicle body sprite - Z = 2.0 to render above parking lines/decals (Z ~1.3)
                 parent.spawn((
-                    Sprite::from_image(vehicle_image),
-                    Transform::from_xyz(0.0, 0.0, 2.0).with_scale(Vec3::splat(vehicle_scale)),
+                    vehicle_body(&image_assets, &images, driver.vehicle_type),
                     VehicleSprite { driver_entity },
                     *belongs_to_site,
                 ));

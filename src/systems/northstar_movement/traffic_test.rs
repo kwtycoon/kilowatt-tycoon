@@ -30,6 +30,12 @@ fn every_bay_clears_in_multiple_orders_at_both_clock_speeds() {
             2150,
         ),
         ("04_scooter_alley", ScooterHub, &[Scooter, Motorcycle], 1410),
+        (
+            "05_breakwater_marina",
+            Marina,
+            &[Speedboat, CamperVan],
+            2150,
+        ),
     ] {
         for wave in 0..24 {
             check_site(file, kind, types, spacing, wave);
@@ -94,7 +100,6 @@ fn check_site(file: &str, kind: SiteArchetype, types: &[VehicleType], spacing: u
         );
     app.world_mut().spawn(grid);
     let cell = |(x, y): (i32, i32)| UVec3::new(x as u32, y as u32, 0);
-    let spawn_point = SiteGrid::grid_to_world(entry.0, entry.1);
     app.world_mut().resource_mut::<GameClock>().set_speed(speed);
     let mut visits = Vec::new();
     let mut served = 0;
@@ -103,7 +108,19 @@ fn check_site(file: &str, kind: SiteArchetype, types: &[VehicleType], spacing: u
         if visits.len() < bays.len() && now >= visits.len() * spacing {
             let i = visits.len();
             let bay = bays[i];
-            let kind = types[i % types.len()];
+            let grid = &app
+                .world()
+                .resource::<MultiSiteManager>()
+                .get_site(id)
+                .unwrap()
+                .grid;
+            let kind = match grid.get_content(bay.0, bay.1) {
+                crate::resources::TileContent::BoatSlip => VehicleType::Speedboat,
+                crate::resources::TileContent::CamperBay => VehicleType::CamperVan,
+                _ => types[i % types.len()],
+            };
+            let entry = grid.vehicle_entry(kind);
+            let spawn_point = SiteGrid::grid_to_world(entry.0, entry.1);
             let entity = app
                 .world_mut()
                 .spawn((
@@ -155,6 +172,13 @@ fn check_site(file: &str, kind: SiteArchetype, types: &[VehicleType], spacing: u
                 }
                 MovementPhase::Exited => {
                     assert!(arrival.is_some());
+                    let vehicle = world.get::<Driver>(*e).unwrap().vehicle_type;
+                    let exit = world
+                        .resource::<MultiSiteManager>()
+                        .get_site(id)
+                        .unwrap()
+                        .grid
+                        .vehicle_exit(vehicle);
                     assert_eq!(pos, cell(exit));
                     departed += 1;
                     world.despawn(*e);

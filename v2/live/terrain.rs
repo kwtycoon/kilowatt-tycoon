@@ -8,12 +8,15 @@ use kilowatt_tycoon::resources::{MultiSiteManager, SiteGrid, SiteId, TileContent
 use rand::{Rng, SeedableRng, rngs::StdRng};
 
 mod canopy;
+pub(super) use canopy::build as catalog_canopy;
 mod forecourt;
 pub(super) use kilowatt_tycoon::helpers::parking::stall_extent;
 mod guides;
 mod horizon;
 mod locations;
+mod marina;
 mod masts;
+use streets::lettering::sign as marina_sign;
 mod paving;
 mod sight;
 pub(super) use sight::Obstacle;
@@ -22,6 +25,30 @@ mod trees;
 mod utilities;
 mod water;
 pub(super) use utilities::transformer_size;
+
+/// Reuse the placed equipment at its normal scale, with the footprint
+/// centred on the product photographer's turntable instead of a lot cell.
+pub(super) fn catalog_block(tile: kilowatt_tycoon::resources::TileContent, kva: f32) -> Block {
+    let mut b = Block::default();
+    match tile {
+        AmenityWifiRestrooms
+        | AmenityLoungeSnacks
+        | AmenityRestaurant
+        | AmenityDriverRestLounge => {
+            let (w, h) = tile.structure_size().unwrap().dimensions();
+            let corner = vec3(2. - 2. * w as f32, 0., 2. * h as f32 - 2.);
+            utilities::amenity(&mut b, corner, tile);
+        }
+        TransformerPad => utilities::transformer(&mut b, 0., 0., kva),
+        BatteryPad => utilities::battery(&mut b, 0., 0.),
+        SolarPad => utilities::solar(&mut b, 0., 0.),
+        BoosterPad => utilities::booster(&mut b, 0., 0.),
+        SecurityPad => utilities::security(&mut b, 0., 0.),
+        _ => unreachable!("no catalog equipment at {tile:?}"),
+    }
+    b
+}
+
 pub(super) fn install(app: &mut App) {
     water::install(app);
     paving::install(app);
@@ -109,7 +136,9 @@ pub(super) fn draw(
             .spawn((Transform::default(), Visibility::default()))
             .with_children(|parent| {
                 horizon::spawn(parent, &mut meshes, &mut materials, site.archetype, w, d);
-                if site.archetype == SiteArchetype::GasStation {
+                if site.archetype == SiteArchetype::Marina {
+                    water::lake(parent, &mut meshes, &mut rivers);
+                } else if site.archetype == SiteArchetype::GasStation {
                     water::spawn(parent, &mut meshes, &mut rivers, w, d);
                 }
                 if site.archetype == SiteArchetype::ScooterHub {
@@ -128,7 +157,9 @@ pub(super) fn draw(
                 // A separate batch for each side lets an orbit pass behind
                 // one row of buildings without losing the opposite skyline.
                 for (side, setback, angle) in [(-1., 8., 0.), (1., 20.7, std::f32::consts::PI)] {
-                    if side < 0. && site.archetype == SiteArchetype::GasStation {
+                    if site.archetype == SiteArchetype::Marina
+                        || (side < 0. && site.archetype == SiteArchetype::GasStation)
+                    {
                         continue;
                     }
                     let mut shops = Block::default();
@@ -180,8 +211,18 @@ pub(super) fn draw(
     ) {
         streets::verges(&mut lawn, w, d, road);
     }
-    b.paving
-        .block([0., -0.11, 0.], [2. * w, 0.22, 2. * d], 0xffffff);
+    // The shore ends one tile inland from the quay edge. The water below
+    // the fingers must stay open all the way to the boats' keels.
+    let back = if site.archetype == SiteArchetype::Marina {
+        -8.
+    } else {
+        -d
+    };
+    b.paving.block(
+        [0., -0.11, (d + back) * 0.5],
+        [2. * w, 0.22, d - back],
+        0xffffff,
+    );
     // Fixed artwork has no collision semantics beyond its underlying grass.
     // Read the original tile IDs for the visual layer without changing play.
     let map = data
@@ -258,6 +299,8 @@ pub(super) fn draw(
                         }
                     }
                 }
+                CamperBay => marina::camper(&mut b, p, i),
+                Planter if site.archetype == SiteArchetype::Marina => marina::divider(&mut b, p, i),
                 ParkingBayNorth | ParkingBaySouth | ReservedSpot | LoadingZone => {
                     forecourt::stall(&mut b, &mut berths, grid, i, j, p, site.archetype);
                 }
@@ -346,7 +389,7 @@ pub(super) fn draw(
                     b.fixtures.block([x, 1., z], [1.4, 1.85, 0.75], 0xb54132);
                 }
                 StreetTree | Planter => {
-                    tree(trees.at(p, 5.), &mut rng, p, 5., FALL[i as usize % 3]);
+                    trees.plant(p, &mut rng, site.archetype, i as usize);
                 }
                 _ => {}
             }

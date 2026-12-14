@@ -2,6 +2,7 @@
 //! actual mechanism motion so freezing, opening an inspector, switching
 //! customers or scrubbing backwards never replays a stale click.
 mod mechanism;
+mod scene;
 
 use super::{Handling, HandlingPose, VisitStep};
 use crate::live::{
@@ -13,6 +14,7 @@ use bevy::{
     prelude::*,
 };
 use kilowatt_tycoon::{audio::SoundEnabled, resources::GameClock, states::AppState};
+#[cfg(not(target_arch = "wasm32"))]
 use std::{io::Write, path::Path};
 
 const RATE: usize = 48000;
@@ -30,6 +32,7 @@ enum Cue {
 #[derive(Default, Resource)]
 struct Bank {
     sources: std::collections::HashMap<(Cue, bool), Handle<AudioSource>>,
+    beds: std::collections::HashMap<scene::Bed, Handle<AudioSource>>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -126,15 +129,21 @@ impl Sample {
 }
 
 pub(super) fn install(app: &mut App) {
-    if std::env::args().any(|s| s.starts_with("--verify-")) {
-        // A native verification run must not play sound on the user's speakers.
+    if !app.is_plugin_added::<bevy::audio::AudioPlugin>() {
+        // The frame mixer writes directly to the film, without a device.
         if std::env::var_os("KW_CONNECTOR_AUDIO").is_none() {
             return;
         }
     } else {
         app.init_resource::<Bank>();
     }
-    app.add_systems(PostUpdate, play.after(super::Stage));
+    app.add_systems(
+        PostUpdate,
+        (
+            play.after(super::Stage),
+            scene::play.after(crate::live::people::SkinStage),
+        ),
+    );
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -192,16 +201,20 @@ fn play(
 // GPU readback duration nor the speed of the sound device affects the result.
 #[derive(Resource)]
 pub(in crate::live) struct Track {
+    #[cfg(not(target_arch = "wasm32"))]
     output: std::fs::File,
     voices: Vec<(Vec<f32>, usize)>,
+    bed: Option<(Vec<f32>, usize)>,
     gap: usize,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Track {
     pub(in crate::live) fn open(dir: &Path) -> Self {
         Self {
             output: std::fs::File::create_new(dir.join("lead.pcm")).expect("new audio track"),
             voices: vec![],
+            bed: None,
             gap: 0,
         }
     }
@@ -210,6 +223,12 @@ impl Track {
         if let Some(mut track) = world.get_resource_mut::<Self>() {
             const BLOCK: usize = RATE / 30;
             let mut mix = [0.; BLOCK];
+            if let Some((pcm, pos)) = &mut track.bed {
+                for out in &mut mix {
+                    *out = pcm[*pos];
+                    *pos = (*pos + 1) % pcm.len();
+                }
+            }
             track.voices.retain_mut(|(samples, pos)| {
                 for (dst, src) in mix.iter_mut().zip(&samples[*pos..]) {
                     *dst += *src;

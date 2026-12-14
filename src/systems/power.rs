@@ -294,6 +294,7 @@ pub fn update_transformer_overload_fire_state(
         if overload_pct >= 0.67 && transformer.last_warning_level < 2 {
             transformer.last_warning_level = 2;
             overload_events.write(TransformerOverloadWarningEvent {
+                site_id: transformer.site_id,
                 severity: OverloadSeverity::Critical,
                 overload_pct,
                 has_power_management: has_apm,
@@ -301,6 +302,7 @@ pub fn update_transformer_overload_fire_state(
         } else if overload_pct >= 0.33 && transformer.last_warning_level < 1 {
             transformer.last_warning_level = 1;
             overload_events.write(TransformerOverloadWarningEvent {
+                site_id: transformer.site_id,
                 severity: OverloadSeverity::Warning,
                 overload_pct,
                 has_power_management: has_apm,

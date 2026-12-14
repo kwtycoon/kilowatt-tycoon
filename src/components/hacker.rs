@@ -24,7 +24,18 @@ pub enum HackerAttackType {
     TransformerOverload,
     /// Slash charging price to $0.01/kWh — "power to the people"
     PriceSlash,
+    /// Physical damage to the lead on one charger.
+    CableCut,
 }
+
+/// Charger-directed attacks keep the exact entity, including its generation.
+/// Missing or sold targets must never be resolved by local ID or pad number.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HackerTarget(pub Entity);
+
+/// Distinguish a visibly cut lead from wear and a jammed release latch.
+#[derive(Component, Debug, Clone, Copy)]
+pub struct SeveredCable;
 
 /// Visual variant of the hacker (determines sprite tint)
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

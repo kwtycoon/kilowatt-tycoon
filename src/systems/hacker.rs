@@ -1,9 +1,10 @@
-//! Cyber-attack / hacker systems
+//! Hacker incidents at a transformer or individual charging station.
 //!
 //! At random intervals (higher chance at night), a hacker spawns at a random
 //! map edge, walks directly to infrastructure, hacks for a duration, then
-//! either executes the attack (overload or price slash) or fails (firewalled).
+//! attempts an overload, price override or physical cut to one lead.
 
+use super::incident::{self, IncidentAccess};
 use super::walking::{self, ARRIVAL_THRESHOLD};
 use bevy::prelude::*;
 use rand::Rng;
@@ -13,11 +14,13 @@ use crate::audio::{PlaySfx, SfxKind};
 use crate::components::hacker::{
     HACKER_NAMES, Hacker, HackerAttackType, HackerPhase, HackerVariant,
 };
-use crate::components::site::BelongsToSite;
-use crate::events::{HackerAttackEvent, HackerDetectedEvent};
+use crate::components::{
+    BelongsToSite, Charger, FaultType, HackerTarget, Robber, RobberPhase, SeveredCable,
+};
+use crate::events::{ChargerFaultEvent, HackerAttackEvent, HackerDetectedEvent};
 use crate::resources::{
-    GRID_HEIGHT, GRID_OFFSET_X, GRID_OFFSET_Y, GRID_WIDTH, GameClock, ImageAssets,
-    MultiSiteManager, SiteGrid, StructureSize, TILE_SIZE,
+    AGENTIC_SOC_TERMINATE_SECS, GameClock, ImageAssets, MultiSiteManager, SiteGrid, SiteState,
+    StructureSize,
 };
 use crate::systems::sprite::{HackerLootBubble, HackingGlitchVfx};
 
@@ -29,6 +32,9 @@ const NIGHT_MULTIPLIER: f32 = 3.0;
 
 /// Minimum hacking duration in game seconds (15 minutes).
 const HACK_DURATION_MIN: f32 = 900.0;
+
+/// Physical attack duration in the slower incident clock.
+pub const CABLE_CUT_DURATION: f32 = 900.0;
 /// Maximum hacking duration in game seconds (45 minutes).
 const HACK_DURATION_MAX: f32 = 2700.0;
 
@@ -47,9 +53,6 @@ const HACKED_PRICE: f32 = 0.01;
 /// The player slider caps at 2.0 (200%); the hacker pushes beyond that.
 pub const HACKER_OVERLOAD_POWER_DENSITY: f32 = 2.5;
 
-/// Agentic SOC auto-terminate threshold in game seconds (5 minutes).
-const AGENTIC_SOC_TERMINATE_SECS: f32 = 300.0;
-
 /// Tracks whether a hack has been triggered today (informational).
 #[derive(Resource, Default)]
 pub struct DailyHackerTracker {
@@ -57,53 +60,58 @@ pub struct DailyHackerTracker {
     pub last_day: u32,
 }
 
-// ─────────────────────────────────────────────────────
-//  helpers
-// ─────────────────────────────────────────────────────
-
-fn random_edge_position(rng: &mut impl Rng, grid_w: i32, grid_h: i32, world_offset: Vec2) -> Vec2 {
-    let margin = 40.0;
-    let base_x = world_offset.x + GRID_OFFSET_X;
-    let base_y = world_offset.y + GRID_OFFSET_Y;
-    let grid_min_x = base_x - margin;
-    let grid_max_x = base_x + (grid_w as f32) * TILE_SIZE + margin;
-    let grid_min_y = base_y - margin;
-    let grid_max_y = base_y + (grid_h as f32) * TILE_SIZE + margin;
-
-    match rng.random_range(0..4) {
-        0 => Vec2::new(rng.random_range(grid_min_x..grid_max_x), grid_max_y),
-        1 => Vec2::new(rng.random_range(grid_min_x..grid_max_x), grid_min_y),
-        2 => Vec2::new(grid_min_x, rng.random_range(grid_min_y..grid_max_y)),
-        _ => Vec2::new(grid_max_x, rng.random_range(grid_min_y..grid_max_y)),
-    }
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct HackerTargets<'w, 's> {
+    access: IncidentAccess<'w, 's>,
+    chargers: Query<'w, 's, (Entity, &'static Charger, &'static BelongsToSite)>,
+    thieves: Query<'w, 's, &'static Robber>,
 }
 
-/// Pick a target position on actual infrastructure based on attack type.
-fn pick_infrastructure_target(
-    grid: &SiteGrid,
-    attack_type: HackerAttackType,
-    world_offset: Vec2,
-    rng: &mut impl Rng,
-) -> Vec2 {
-    match attack_type {
-        HackerAttackType::TransformerOverload => {
-            if let Some(t) = grid.transformers.choose(rng) {
-                return SiteGrid::multi_tile_center(t.pos.0, t.pos.1, StructureSize::TwoByTwo)
-                    + world_offset;
-            }
+impl HackerTargets<'_, '_> {
+    /// Pick existing hardware first. An empty or fully occupied lot cannot
+    /// produce an attack on a phantom pedestal at the centre of the map.
+    fn choose(
+        &self,
+        site: &SiteState,
+        rng: &mut impl Rng,
+    ) -> Option<(HackerAttackType, Vec2, Option<Entity>)> {
+        let chargers = self
+            .chargers
+            .iter()
+            .filter_map(|(id, c, b)| {
+                let (x, y) = c.grid_position?;
+                if !self.access.exposed(site, id, c, b)
+                    || self.thieves.iter().any(|r| {
+                        r.target_charger == id
+                            && matches!(
+                                r.phase,
+                                RobberPhase::WalkingToCharger | RobberPhase::Stealing
+                            )
+                    })
+                {
+                    return None;
+                }
+                Some((id, SiteGrid::grid_to_world(x, y) + site.world_offset()))
+            })
+            .collect::<Vec<_>>();
+        if let Some(t) = site.grid.transformers.choose(rng)
+            && (chargers.is_empty() || rng.random_range(0..3) == 0)
+        {
+            return Some((
+                HackerAttackType::TransformerOverload,
+                SiteGrid::multi_tile_center(t.pos.0, t.pos.1, StructureSize::TwoByTwo)
+                    + site.world_offset(),
+                None,
+            ));
         }
-        HackerAttackType::PriceSlash => {
-            let bays = grid.get_charger_bays();
-            if let Some(&(x, y, _)) = bays.choose(rng) {
-                return SiteGrid::grid_to_world(x, y) + world_offset;
-            }
-        }
+        let &(id, pos) = chargers.choose(rng)?;
+        let kind = if rng.random() {
+            HackerAttackType::PriceSlash
+        } else {
+            HackerAttackType::CableCut
+        };
+        Some((kind, pos, Some(id)))
     }
-    // Fallback: grid center
-    Vec2::new(
-        world_offset.x + GRID_OFFSET_X + (grid.width as f32) * TILE_SIZE * 0.5,
-        world_offset.y + GRID_OFFSET_Y + (grid.height as f32) * TILE_SIZE * 0.5,
-    )
 }
 
 // ─────────────────────────────────────────────────────
@@ -112,20 +120,18 @@ fn pick_infrastructure_target(
 
 fn spawn_hacker_entity(
     commands: &mut Commands,
-    site_id: crate::resources::multi_site::SiteId,
-    grid: &SiteGrid,
-    world_offset: Vec2,
+    site: &SiteState,
+    targets: &HackerTargets,
     image_assets: &ImageAssets,
     images: &Assets<Image>,
     tracker: &mut DailyHackerTracker,
 ) {
     let mut rng = rand::rng();
 
-    let attack_type = if rng.random::<bool>() {
-        HackerAttackType::TransformerOverload
-    } else {
-        HackerAttackType::PriceSlash
+    let Some((attack_type, target_pos, charger)) = targets.choose(site, &mut rng) else {
+        return;
     };
+    let site_id = site.id;
 
     let variant = if rng.random::<bool>() {
         HackerVariant::Green
@@ -145,11 +151,14 @@ fn spawn_hacker_entity(
         0.35
     };
 
-    let hack_duration = rng.random_range(HACK_DURATION_MIN..=HACK_DURATION_MAX);
-    let spawn_pos = random_edge_position(&mut rng, grid.width, grid.height, world_offset);
-    let target_pos = pick_infrastructure_target(grid, attack_type, world_offset, &mut rng);
+    let hack_duration = if attack_type == HackerAttackType::CableCut {
+        CABLE_CUT_DURATION
+    } else {
+        rng.random_range(HACK_DURATION_MIN..=HACK_DURATION_MAX)
+    };
+    let spawn_pos = incident::edge_position(&mut rng, Some(site));
 
-    commands.spawn((
+    let mut entity = commands.spawn((
         Hacker {
             target_site: site_id,
             target_pos,
@@ -168,6 +177,9 @@ fn spawn_hacker_entity(
         BelongsToSite { site_id },
     ));
 
+    if let Some(id) = charger {
+        entity.insert(HackerTarget(id));
+    }
     tracker.hack_triggered_today = true;
 
     info!(
@@ -189,6 +201,7 @@ pub fn hacker_spawn_system(
     image_assets: Res<ImageAssets>,
     images: Res<Assets<Image>>,
     mut tracker: ResMut<DailyHackerTracker>,
+    targets: HackerTargets,
     tutorial_state: Option<Res<crate::resources::TutorialState>>,
 ) {
     if game_clock.is_paused() {
@@ -232,7 +245,6 @@ pub fn hacker_spawn_system(
     let Some(site_state) = multi_site.owned_sites.get(&viewed_id) else {
         return;
     };
-    let site_id = site_state.id;
 
     if existing_hackers.iter().next().is_some() {
         return;
@@ -254,9 +266,8 @@ pub fn hacker_spawn_system(
 
     spawn_hacker_entity(
         &mut commands,
-        site_id,
-        &site_state.grid,
-        site_state.world_offset(),
+        site_state,
+        &targets,
         &image_assets,
         &images,
         &mut tracker,
@@ -275,6 +286,7 @@ pub fn debug_spawn_hacker(
     image_assets: Res<ImageAssets>,
     images: Res<Assets<Image>>,
     mut tracker: ResMut<DailyHackerTracker>,
+    targets: HackerTargets,
     glitch_vfx: Query<Entity, With<crate::systems::sprite::HackingGlitchVfx>>,
     loot_bubbles: Query<Entity, With<crate::systems::sprite::HackerLootBubble>>,
 ) {
@@ -304,9 +316,8 @@ pub fn debug_spawn_hacker(
 
     spawn_hacker_entity(
         &mut commands,
-        site_state.id,
-        &site_state.grid,
-        site_state.world_offset(),
+        site_state,
+        &targets,
         &image_assets,
         &images,
         &mut tracker,
@@ -416,7 +427,10 @@ pub fn hacker_arrival_system(
 
 pub fn hacker_attack_system(
     mut commands: Commands,
-    mut hackers: Query<(Entity, &mut Hacker, &BelongsToSite)>,
+    mut hackers: Query<(Entity, &mut Hacker, &BelongsToSite, Option<&HackerTarget>)>,
+    mut chargers: Query<(&mut Charger, &BelongsToSite)>,
+    access: IncidentAccess,
+    mut faults: MessageWriter<ChargerFaultEvent>,
     game_clock: Res<GameClock>,
     time: Res<Time>,
     image_assets: Res<ImageAssets>,
@@ -433,41 +447,76 @@ pub fn hacker_attack_system(
         return;
     }
 
-    let delta = time.delta_secs() * game_clock.speed.multiplier();
     let mut rng = rand::rng();
 
-    for (entity, mut hacker, belongs) in hackers.iter_mut() {
-        if hacker.phase != HackerPhase::Hacking {
+    for (entity, mut hacker, belongs, target) in hackers.iter_mut() {
+        if !matches!(
+            hacker.phase,
+            HackerPhase::Infiltrating | HackerPhase::Hacking
+        ) {
             continue;
         }
-
-        hacker.hack_timer -= delta;
-        if hacker.hack_timer > 0.0 {
-            continue;
+        let site = multi_site.get_site(belongs.site_id);
+        let cut = hacker.attack_type == HackerAttackType::CableCut;
+        // Only old, site-wide synthetic price events can lack a charger.
+        // Neither a missing target nor an entity recycled on another site
+        // can turn a physical incident into a different kind of attack.
+        let allowed = hacker.target_site == belongs.site_id
+            && site.is_some_and(|site| match target {
+                None => !cut,
+                Some(t) => {
+                    hacker.attack_type != HackerAttackType::TransformerOverload
+                        && chargers
+                            .get(t.0)
+                            .is_ok_and(|(c, owner)| access.exposed(site, t.0, c, owner))
+                }
+            });
+        if allowed {
+            if hacker.phase != HackerPhase::Hacking {
+                continue;
+            }
+            let rate = if cut {
+                game_clock.speed.hack_multiplier()
+            } else {
+                game_clock.speed.multiplier()
+            };
+            hacker.hack_timer -= time.delta_secs() * rate;
+            if hacker.hack_timer > 0. {
+                continue;
+            }
         }
-
-        let has_firewall = multi_site
-            .get_site(belongs.site_id)
-            .map(|s| s.site_upgrades.has_cyber_firewall)
-            .unwrap_or(false);
-        let has_soc = multi_site
-            .get_site(belongs.site_id)
-            .map(|s| s.site_upgrades.has_agentic_soc)
-            .unwrap_or(false);
-
-        let success_chance = if has_soc {
-            0.02
-        } else if has_firewall {
-            0.50
-        } else {
-            1.0
-        };
-
-        let attack_succeeded = rng.random::<f32>() < success_chance;
+        let attack_succeeded = allowed
+            && site.is_some_and(|site| {
+                let chance = if cut {
+                    let Some((c, _)) = target.and_then(|t| chargers.get(t.0).ok()) else {
+                        return false;
+                    };
+                    incident::vulnerability(c, site)
+                } else {
+                    site.site_upgrades.hack_success_chance()
+                };
+                rng.random::<f32>() < chance
+            });
 
         if attack_succeeded {
             if let Some(site_state) = multi_site.get_site_mut(belongs.site_id) {
                 match hacker.attack_type {
+                    HackerAttackType::CableCut => {
+                        let id = target.expect("validated charger target").0;
+                        let (mut c, _) = chargers.get_mut(id).expect("validated charger");
+                        incident::damage(
+                            &mut c,
+                            FaultType::CableDamage,
+                            game_clock.total_game_time,
+                        );
+                        commands.entity(id).insert(SeveredCable);
+                        faults.write(ChargerFaultEvent {
+                            charger_entity: id,
+                            charger_id: c.id.clone(),
+                            fault_type: FaultType::CableDamage,
+                            auto_remediated: false,
+                        });
+                    }
                     HackerAttackType::TransformerOverload => {
                         site_state.hacker_overload_remaining_secs = OVERLOAD_EFFECT_DURATION;
                         info!(
@@ -499,6 +548,7 @@ pub fn hacker_attack_system(
                 HackerAttackType::TransformerOverload => {
                     ("BURN IT DOWN", Color::srgb(1.0, 0.6, 0.1))
                 }
+                HackerAttackType::CableCut => ("CABLE CUT", Color::srgb(1., 0.5, 0.1)),
                 HackerAttackType::PriceSlash => ("POWER TO THE PEOPLE", Color::srgb(0.1, 1.0, 0.1)),
             };
 
@@ -523,9 +573,14 @@ pub fn hacker_attack_system(
                 auto_blocked: false,
             });
 
-            let text = match hacker.attack_type {
-                HackerAttackType::TransformerOverload => "FIREWALLED",
-                HackerAttackType::PriceSlash => "ACCESS DENIED",
+            let text = if !allowed {
+                "INTERRUPTED"
+            } else {
+                match hacker.attack_type {
+                    HackerAttackType::TransformerOverload => "FIREWALLED",
+                    HackerAttackType::PriceSlash => "ACCESS DENIED",
+                    HackerAttackType::CableCut => "CABLE PROTECTED",
+                }
             };
 
             commands.spawn((
@@ -559,12 +614,8 @@ pub fn hacker_attack_system(
         hacker.phase = HackerPhase::Fleeing;
         hacker.anim_timer = 0.0;
 
-        let (gw, gh, wo) = multi_site
-            .get_site(belongs.site_id)
-            .map(|s| (s.grid.width, s.grid.height, s.world_offset()))
-            .unwrap_or((GRID_WIDTH, GRID_HEIGHT, Vec2::ZERO));
-        let exit_pos = random_edge_position(&mut rng, gw, gh, wo);
-        hacker.move_target = exit_pos;
+        hacker.move_target =
+            incident::edge_position(&mut rng, multi_site.get_site(belongs.site_id));
 
         let walking_image = match hacker.variant {
             HackerVariant::Green => image_assets.character_hacker_walking_green.clone(),
@@ -576,7 +627,7 @@ pub fn hacker_attack_system(
 
         info!(
             "\"{}\" fleeing to ({:.0},{:.0})",
-            hacker.name, exit_pos.x, exit_pos.y
+            hacker.name, hacker.move_target.x, hacker.move_target.y
         );
     }
 }

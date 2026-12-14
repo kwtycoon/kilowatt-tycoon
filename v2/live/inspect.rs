@@ -8,7 +8,10 @@ use kilowatt_tycoon::{
     components::{
         BelongsToSite, Charger, ChargerState, Driver, DriverState, FaultType, LeadWear, VehicleType,
     },
-    resources::{GameClock, GameState, MultiSiteManager, TECHNICIAN_HOURLY_RATE, TechnicianState},
+    resources::{
+        GameClock, GameState, HeroActivity, HeroAssignment, MultiSiteManager, PlayerProfile,
+        TECHNICIAN_HOURLY_RATE, TechnicianState,
+    },
     ui::{self, DockedInspector, RadialMenu, RadialMenuAction as Action, RadialMenuButton},
 };
 
@@ -29,6 +32,7 @@ pub(super) enum Command {
     Close,
     Focus,
     Meter,
+    Cable,
     Previous,
     Next,
 }
@@ -193,7 +197,7 @@ fn mount(
                     border: UiRect::all(px(1.)),
                     overflow: Overflow::scroll_y(),
                     justify_content: JustifyContent::SpaceBetween,
-                    ..column(12.)
+                    ..column(9.)
                 },
                 GlobalZIndex(400),
                 Interaction::None,
@@ -252,14 +256,16 @@ fn mount(
                         .with_child(label(font, "×", 23., PAPER));
                 });
                 panel.spawn(row()).with_children(|nav| {
-                    for (command, name) in [
-                        (Command::Previous, "‹  Prev"),
-                        (Command::Focus, "Focus"),
-                        (Command::Meter, "Meter"),
-                        (Command::Next, "Next  ›"),
+                    for (command, text, name) in [
+                        (Command::Previous, "‹", "Previous charger"),
+                        (Command::Focus, "Focus [Z]", "Focus charger"),
+                        (Command::Meter, "Meter [M]", "Meter view"),
+                        (Command::Cable, "Cable [K]", "Cable view"),
+                        (Command::Next, "›", "Next charger"),
                     ] {
-                        nav.spawn((button(true, 35.), command))
-                            .with_child(label(font, name, 14., PAPER));
+                        let arrow = matches!(command, Command::Previous | Command::Next);
+                        nav.spawn((button(!arrow, 35.), command, Name::new(name)))
+                            .with_child(label(font, text, if arrow { 24. } else { 13. }, PAPER));
                     }
                 });
                 panel.spawn(card()).with_children(|power| {
@@ -304,21 +310,20 @@ fn mount(
                     });
                     track(session, Gauge::Charge, MINT);
                 });
-                panel.spawn(card()).with_children(|usage| {
-                    usage.spawn(row()).with_children(|r| {
-                        r.spawn(label(font, "COMPLETED SESSIONS", 13., DIM));
-                        r.spawn(field(font, Field::Sessions, 15.));
-                    });
-                    reading(usage, font, "Energy today", Field::Today);
-                    reading(usage, font, "Lifetime energy", Field::Lifetime);
-                    reading(usage, font, "Charging revenue", Field::Revenue);
-                });
-                panel.spawn(column(9.)).with_children(|service| {
+                panel.spawn(column(7.)).with_children(|service| {
                     service.spawn(row()).with_children(|r| {
                         r.spawn(label(font, "TECHNICIAN", 13., DIM));
                         r.spawn(field(font, Field::Tech, 14.));
                     });
                     service.spawn(field(font, Field::Guidance, 14.));
+                    service.spawn(row()).with_children(|r| {
+                        r.spawn((
+                            button(true, 38.),
+                            super::host::Order::Unit,
+                            Name::new("Send hero"),
+                        ))
+                        .with_child(label(font, "", 15., MINT));
+                    });
                     service.spawn(row()).with_children(|r| {
                         for action in [Action::Reboot, Action::Dispatch] {
                             r.spawn((button(true, 38.), RadialMenuButton { action }))
@@ -334,6 +339,12 @@ fn mount(
                         ))
                         .with_child(label(font, "", 15., PAPER));
                     });
+                });
+                panel.spawn(card()).with_children(|usage| {
+                    reading(usage, font, "Sessions", Field::Sessions);
+                    reading(usage, font, "Energy today", Field::Today);
+                    reading(usage, font, "Lifetime energy", Field::Lifetime);
+                    reading(usage, font, "Charging revenue", Field::Revenue);
                 });
             });
     }
@@ -381,6 +392,12 @@ fn guidance(c: &Charger, queued: bool) -> (String, Color) {
     let Some(fault) = c.current_fault else {
         return if c.is_disabled {
             ("Charging is disabled.".into(), WARNING)
+        } else if c.connectors.heads[c.inspection_head()].flex > 0. {
+            let flex = c.connectors.heads[c.inspection_head()].flex;
+            (
+                format!("Wave motion added {:.1}% cable wear.", 100. * flex),
+                DIM,
+            )
         } else if c.anti_theft_cable {
             ("Anti-theft cable installed.".into(), MINT)
         } else {
@@ -392,7 +409,7 @@ fn guidance(c: &Charger, queued: bool) -> (String, Color) {
     } else if ui::is_action_recommended(Action::Dispatch, c) {
         return (
             format!(
-                "{}. Dispatch a technician at ${TECHNICIAN_HOURLY_RATE:.0}/h before coverage.",
+                "{}. Pay only for parts with a hero. Technician ${TECHNICIAN_HOURLY_RATE:.0}/h before coverage.",
                 fault.display_name()
             ),
             WARNING,
@@ -405,12 +422,14 @@ fn guidance(c: &Charger, queued: bool) -> (String, Color) {
 
 #[allow(clippy::too_many_arguments)]
 fn refresh(
+    hero: Res<HeroAssignment>,
     menu: Query<&RadialMenu, With<DockedInspector>>,
     chargers: Query<(&Charger, &BelongsToSite)>,
     drivers: Query<&Driver>,
     sites: Res<MultiSiteManager>,
     clock: Res<GameClock>,
     tech: Res<TechnicianState>,
+    mode: Res<super::ViewMode>,
     mut fields: Query<(&Field, &mut Text, &mut TextColor)>,
     mut bars: Query<(&Gauge, &mut Node)>,
 ) {
@@ -437,15 +456,47 @@ fn refresh(
             ),
             Field::Spec => {
                 let ad = if c.video_ad_enabled { "  +  Ads" } else { "" };
-                (
-                    format!(
-                        "{}  ·  {} kW  ·  {}{ad}",
-                        c.charger_type.display_name(),
-                        power(c.rated_power_kw),
-                        c.tier.display_name()
-                    ),
-                    DIM,
-                )
+                if let Some(detail) = mode.detail
+                    && detail.unit == entity
+                    && let super::management::View::Cable {
+                        side,
+                        length,
+                        moving,
+                    } = detail.view
+                {
+                    let head = if c.lead_count() == 1 {
+                        ""
+                    } else if side > 0. {
+                        " A"
+                    } else {
+                        " B"
+                    };
+                    let state = if !moving {
+                        "Stowed"
+                    } else if c.connectors.engaged.is_some() {
+                        "Connected"
+                    } else {
+                        "In hand"
+                    };
+                    (
+                        format!(
+                            "{}{}  ·  {length:.2} m  ·  {state}",
+                            c.connector_name(),
+                            head
+                        ),
+                        MINT,
+                    )
+                } else {
+                    (
+                        format!(
+                            "{}  ·  {} kW  ·  {}{ad}",
+                            c.charger_type.display_name(),
+                            power(c.rated_power_kw),
+                            c.tier.display_name()
+                        ),
+                        DIM,
+                    )
+                }
             }
             Field::Status => (
                 c.state().display_name().to_string(),
@@ -543,6 +594,21 @@ fn refresh(
             Field::Tech if queued => ("Service queued".to_string(), GOLD),
             Field::Tech if tech.is_available() => (tech.eta_string(), MINT),
             Field::Tech => ("Busy on another job".to_string(), DIM),
+            Field::Guidance if hero.guards(belongs.site_id, entity) => match hero.activity {
+                HeroActivity::Assisting => {
+                    ("The technician works twice as fast with help.".into(), MINT)
+                }
+                HeroActivity::Repairing => (
+                    format!("Parts   ${:.0}   ·   Paid on completion", hero.cost),
+                    MINT,
+                ),
+                HeroActivity::Waiting => ("Waiting for access to the connector.".into(), GOLD),
+                HeroActivity::NeedsFunds => ("Insufficient funds for parts.".into(), WARNING),
+                _ if c.current_fault.is_none() => {
+                    ("Guarded against theft and hacking.".into(), MINT)
+                }
+                _ => guidance(c, queued),
+            },
             Field::Guidance => guidance(c, queued),
         };
         text.set_if_neq(Text::new(value));
@@ -587,11 +653,15 @@ fn action_text(action: Action, c: &Charger, queued: bool) -> String {
 
 #[allow(clippy::type_complexity)]
 fn style_buttons(
+    (sites, hero, patrol, profile): (
+        Res<MultiSiteManager>,
+        Res<HeroAssignment>,
+        Res<super::host::Patrol>,
+        Res<PlayerProfile>,
+    ),
     menu: Query<&RadialMenu, With<DockedInspector>>,
     chargers: Query<&Charger>,
-    tech: Res<TechnicianState>,
-    game: Res<GameState>,
-    mode: Res<super::ViewMode>,
+    (tech, game, mode): (Res<TechnicianState>, Res<GameState>, Res<super::ViewMode>),
     mut buttons: Query<
         (
             &Interaction,
@@ -600,6 +670,7 @@ fn style_buttons(
             Has<super::workshop::Open>,
             Option<&RadialMenuButton>,
             Option<&ui::ButtonPressFlash>,
+            Has<super::host::Order>,
             &mut BackgroundColor,
             &mut BorderColor,
         ),
@@ -610,7 +681,12 @@ fn style_buttons(
     let Ok(menu) = menu.single() else { return };
     let entity = menu.charger_entity;
     let Ok(c) = chargers.get(entity) else { return };
-    for (interaction, children, command, open, action, flash, mut bg, mut border) in &mut buttons {
+    for (interaction, children, command, open, action, flash, order, mut bg, mut border) in
+        &mut buttons
+    {
+        let active = mode
+            .detail
+            .is_some_and(|d| d.unit == entity && Some(d.view.button()) == command.copied());
         let mut fill = BUTTON;
         let mut tint = PAPER;
         let mut stroke = LINE;
@@ -628,10 +704,15 @@ fn style_buttons(
             } else if button.action == Action::UpgradeAntiTheft {
                 tint = if c.anti_theft_cable { PAPER } else { MINT };
             }
+        } else if order {
+            enabled = profile.character.is_some();
+            fill = Color::srgb_u8(23, 71, 69);
+            stroke = Color::srgb_u8(37, 100, 89);
+            tint = MINT;
         } else if command == Some(&Command::Focus) {
             tint = GOLD;
-        } else if command == Some(&Command::Meter) {
-            if mode.meter.is_some() {
+        } else if matches!(command, Some(Command::Meter | Command::Cable)) {
+            if active {
                 fill = MINT;
                 tint = INK;
             } else {
@@ -655,14 +736,22 @@ fn style_buttons(
         border.set_if_neq(BorderColor::all(stroke));
         for child in children.iter() {
             if let Ok((mut text, mut color)) = labels.get_mut(child) {
-                if let Some(button) = action {
+                if order {
+                    let title = sites
+                        .active_site()
+                        .zip(profile.character)
+                        .map(|(s, k)| patrol.command(entity, c, s, &tech, &hero, k))
+                        .unwrap_or_else(|| "No hero selected".to_string());
+                    text.set_if_neq(Text::new(title));
+                } else if let Some(button) = action {
                     let title = action_text(button.action, c, tech.is_charger_queued(entity));
                     text.set_if_neq(Text::new(title));
-                } else if command == Some(&Command::Meter) {
-                    text.set_if_neq(Text::new(if mode.meter.is_some() {
-                        "Back"
-                    } else {
-                        "Meter"
+                } else if let Some(cmd @ (Command::Meter | Command::Cable)) = command {
+                    text.set_if_neq(Text::new(match (cmd, active) {
+                        (Command::Cable, false) => "Cable [K]",
+                        (Command::Cable, true) => "Back [K]",
+                        (_, false) => "Meter [M]",
+                        (_, true) => "Back [M]",
                     }));
                 }
                 if !open {

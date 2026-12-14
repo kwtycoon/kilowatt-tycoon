@@ -404,7 +404,7 @@ fn stage(
                 );
             }
             println!(
-                "Verified all eleven vehicle classes, seated riders, charging customers, technician, both hacker and robber variants, emergency response and cleanup."
+                "Verified all eleven road vehicle classes, seated riders, charging customers, technician, both hacker and robber variants, emergency response and cleanup."
             );
             exit.write(AppExit::Success);
         }

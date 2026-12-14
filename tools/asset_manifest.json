@@ -1792,6 +1792,76 @@
         },
         "colors": [],
         "ai_prompt": "APAC driveable paving tile F"
+      },
+      {
+        "id": 178,
+        "name": "Fairway",
+        "rust_variant": "Fairway",
+        "filename": "tile_fairway.png",
+        "category": "marina",
+        "properties": {
+          "locked": true,
+          "driveable": true,
+          "buildable": false
+        },
+        "colors": [],
+        "ai_prompt": "Blue-green fairway water with scattered highlights"
+      },
+      {
+        "id": 179,
+        "name": "OpenWater",
+        "rust_variant": "OpenWater",
+        "filename": "tile_open_water.png",
+        "category": "marina",
+        "properties": {
+          "locked": true,
+          "driveable": false,
+          "buildable": false
+        },
+        "colors": [],
+        "ai_prompt": "Open harbor water matching the fairway surface"
+      },
+      {
+        "id": 180,
+        "name": "Dock",
+        "rust_variant": "Dock",
+        "filename": "tile_dock.png",
+        "category": "marina",
+        "properties": {
+          "locked": true,
+          "driveable": false,
+          "buildable": false
+        },
+        "colors": [],
+        "ai_prompt": "Warm timber planks with fasteners and parallel edge timbers"
+      },
+      {
+        "id": 181,
+        "name": "CamperBay",
+        "rust_variant": "CamperBay",
+        "filename": "tile_camper_bay.png",
+        "category": "marina",
+        "properties": {
+          "locked": true,
+          "driveable": false,
+          "buildable": false
+        },
+        "colors": [],
+        "ai_prompt": "Northbound pull-through lane with a camper symbol and entry chevron"
+      },
+      {
+        "id": 182,
+        "name": "BoatSlip",
+        "rust_variant": "BoatSlip",
+        "filename": "tile_boat_slip.png",
+        "category": "marina",
+        "properties": {
+          "locked": true,
+          "driveable": false,
+          "buildable": false
+        },
+        "colors": [],
+        "ai_prompt": "Blue-green charging slip with a dashed outline and ivory anchor"
       }
     ],
     "fixed_tiles": [
@@ -2183,6 +2253,38 @@
         ],
         "preferred_charger": "DcFast",
         "ai_prompt": "top-down electric firetruck #DC2626 bright red body, long rectangular silhouette, prominent emergency light bars on roof, water pump equipment visible from top, no visible wheels, heavy municipal emergency response vehicle"
+      },
+      {
+        "name": "CamperVan",
+        "rust_variant": "CamperVan",
+        "filename": "vehicle_camper_van.png",
+        "dimensions": {
+          "width": 40,
+          "height": 100
+        },
+        "footprint_tiles": 2,
+        "compatible_chargers": [
+          "DcFast",
+          "AcLevel2"
+        ],
+        "preferred_charger": "DcFast",
+        "ai_prompt": "Top-down teal electric camper van with two solar panels and an ivory high roof"
+      },
+      {
+        "name": "Speedboat",
+        "rust_variant": "Speedboat",
+        "filename": "vehicle_speedboat.png",
+        "dimensions": {
+          "width": 40,
+          "height": 108
+        },
+        "footprint_tiles": 2,
+        "compatible_chargers": [
+          "DcFast",
+          "AcLevel2"
+        ],
+        "preferred_charger": "DcFast",
+        "ai_prompt": "Top-down electric runabout with a teak foredeck, blue windshield and two cream bucket seats"
       }
     ]
   },

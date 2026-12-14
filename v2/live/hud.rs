@@ -6,6 +6,12 @@ use kilowatt_tycoon::{
     ui,
 };
 
+mod cards;
+mod listing;
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) use listing::addon_slug;
+pub(super) use listing::{addon_tile, listing};
+
 const INK: Color = Color::srgb_u8(13, 22, 34);
 const PANEL: Color = Color::srgb_u8(19, 31, 47);
 const STRIP: Color = Color::srgb_u8(24, 38, 56);
@@ -19,6 +25,11 @@ const GOLD: Color = Color::srgb_u8(255, 196, 66);
 const MINT: Color = Color::srgb_u8(108, 227, 178);
 const WARNING: Color = Color::srgb_u8(255, 131, 115);
 
+/// Product photography must be able to regenerate an empty catalog
+/// without first loading its output textures into the hidden drawer.
+#[derive(Resource)]
+pub(super) struct Photographing;
+
 pub(super) fn install(app: &mut App) {
     let font = app
         .world()
@@ -26,28 +37,85 @@ pub(super) fn install(app: &mut App) {
         .load("kw://v2/art/Lato-Bold.ttf");
     app.insert_resource(HudFont(font)).add_systems(
         PostUpdate,
-        (prepare, palette, controls, captions, clear_sightline)
+        (
+            prepare.run_if(not(resource_exists::<Photographing>)),
+            cards::expand,
+            palette,
+            controls,
+            captions,
+            clear_sightline.after(super::sync_camera),
+        )
             .chain()
             .before(UiSystems::Prepare),
     );
 }
 
-/// The core projects the bubbles again in Update on every frame. At
-/// inspection distances, leave the screen and the handoff unobstructed.
+/// The core projects speech again each frame. Keep the operator overview
+/// for actionable feedback, with small talk visible up close. Never stack
+/// speech on top of another driver or a close-up of the connector.
 #[allow(clippy::type_complexity)]
 fn clear_sightline(
     mode: Res<super::ViewMode>,
     orbit: Single<&super::Orbit>,
     selected: Res<kilowatt_tycoon::resources::SelectedChargerEntity>,
-    mut bubbles: Query<&mut Node, Or<(With<ui::SpeechBubble>, With<ui::TechnicianSpeechBubble>)>>,
+    drivers: Query<&kilowatt_tycoon::components::DriverEmotion>,
+    mut bubbles: Query<
+        (
+            Entity,
+            &mut Node,
+            Option<&ui::SpeechBubble>,
+            Option<&ui::TechnicianSpeechBubble>,
+        ),
+        Or<(With<ui::SpeechBubble>, With<ui::TechnicianSpeechBubble>)>,
+    >,
 ) {
-    if !mode.flat
-        && (mode.meter.is_some()
-            || mode.follow.enabled
-            || (selected.0.is_some() && orbit.distance < 14.))
-    {
-        for mut node in &mut bubbles {
+    use kilowatt_tycoon::components::EmotionMood;
+    if mode.flat {
+        return;
+    }
+    let quiet = mode.detail.is_some()
+        || mode.follow.enabled
+        || mode.manage
+        || mode.locations
+        || mode.drawer
+        || mode.view_controls
+        || mode.photo.is_some()
+        || (selected.0.is_some() && orbit.distance < 14.);
+    let wide = orbit.distance > orbit.fit * 0.70;
+    let mut visible = Vec::new();
+    for (id, mut node, bubble, tech) in &mut bubbles {
+        if node.display == Display::None {
+            continue;
+        }
+        let (rank, when) = if let Some(job) = tech {
+            (2, job.spawn_time)
+        } else if let Some(bubble) = bubble {
+            let problem = drivers.get(bubble.driver_entity).is_ok_and(|d| {
+                d.reason.is_frustration_reason()
+                    || matches!(d.mood, EmotionMood::Frustrated | EmotionMood::Angry)
+            });
+            (u8::from(problem), bubble.spawn_time)
+        } else {
+            continue;
+        };
+        if quiet || (wide && rank == 0) {
             node.display = Display::None;
+        } else if let (Val::Px(x), Val::Px(y)) = (node.left, node.top) {
+            visible.push((rank, when, id, vec2(x, y)));
+        }
+    }
+    // The newest actionable speech wins at each projected location.
+    visible.sort_unstable_by(|a, b| b.0.cmp(&a.0).then(b.1.total_cmp(&a.1)).then(a.2.cmp(&b.2)));
+    let mut shown = Vec::<Vec2>::new();
+    for (_, _, id, at) in visible {
+        if shown.len() >= 2
+            || shown
+                .iter()
+                .any(|&p| (p - at).abs().cmplt(vec2(130., 64.)).all())
+        {
+            bubbles.get_mut(id).unwrap().1.display = Display::None;
+        } else {
+            shown.push(at);
         }
     }
 }
@@ -62,7 +130,10 @@ pub(super) struct Price;
 #[derive(Component)]
 pub(super) struct Detail;
 #[derive(Component)]
-pub(super) struct Product;
+pub(super) struct Product {
+    small: Handle<Image>,
+    large: Handle<Image>,
+}
 #[derive(Component)]
 struct Notice(Color);
 
@@ -136,6 +207,7 @@ fn prepare(
     sites: Query<(), With<ui::SiteTabsContainer>>,
     toasts: Query<(), With<ui::ToastNotification>>,
     tools: Query<&ui::BuildToolButton>,
+    info: Query<(), With<ui::AmenityInfoButton>>,
     secondary: Query<(), With<ui::SecondaryTabButton>>,
     speed: Query<(), With<ui::SpeedButton>>,
     mut nodes: Query<
@@ -152,6 +224,8 @@ fn prepare(
             Has<ui::BuildToolButtonText>,
             Has<ui::SecondaryTabRow>,
             Has<ui::SiteTab>,
+            Has<ui::BuildInfraPanel>,
+            Has<ui::AmenityInfoHelpText>,
         ),
         Added<Node>,
     >,
@@ -169,6 +243,8 @@ fn prepare(
         tool_text,
         tab_row,
         site,
+        power_tools,
+        expanded_help,
     ) in &mut nodes
     {
         if !parents.iter_ancestors(e).any(|p| roots.contains(p)) {
@@ -194,6 +270,18 @@ fn prepare(
         } else if tab_row {
             node.column_gap = px(4.);
             node.margin = UiRect::ZERO;
+        } else if power_tools {
+            // Nine entries share this tab. Keep all nine in reach at 900p.
+            node.row_gap = px(4.);
+        } else if info.contains(e) {
+            // Preserve the core's nested info target. Give it its own lane
+            // so the price, the title and the affordance never overlap.
+            node.position_type = PositionType::Absolute;
+            node.right = px(4.);
+            node.width = px(32.);
+            node.height = px(32.);
+            *radius = BorderRadius::all(px(7.));
+            bg.0 = BUTTON;
         } else if toasts.contains(e) {
             let c = bg.0.to_srgba();
             let accent = if c.blue > c.red {
@@ -237,21 +325,18 @@ fn prepare(
                 && let Some(mut text) = text
             {
                 let tool = row.tool;
-                **text = tool
-                    .display_name()
-                    .replace("kW", " kW")
-                    .replace("kVA", " kVA")
-                    .replace("+Ads", "+ Ads");
-                if tool.is_charger() {
-                    node.margin.bottom = px(19);
-                    if tool == BuildTool::ChargerL2 {
-                        **text = "Level 2  ·  11.5 kW".into();
-                    }
+                **text = listing::title(tool);
+                if tool.cost() > 0 {
+                    node.margin.bottom = px(18);
                 }
-                if tool == BuildTool::Sell {
-                    **text = "Sell equipment".into();
-                }
-                font_style.font_size = if tool.is_charger() { 16.5 } else { 14.5 };
+                font_style.font_size = if tool.is_charger() || tool.is_amenity() {
+                    16.5
+                } else {
+                    15.
+                };
+            } else if expanded_help {
+                node.margin = UiRect::axes(px(5.), px(7.));
+                font_style.font_size = 13.5;
             } else if secondary.contains(parent) {
                 font_style.font_size = 13.;
             } else if parents
@@ -269,7 +354,12 @@ fn prepare(
         }
         if let Some(mut image) = image {
             let old = &image.image;
-            let replacement = if old == &images.icon_cash {
+            let replacement = if info.contains(parent) {
+                node.width = px(18.);
+                node.height = px(18.);
+                commands.entity(e).insert(Pickable::IGNORE);
+                Some(("help", PAPER))
+            } else if old == &images.icon_cash {
                 if parents.iter_ancestors(e).any(|p| nav.contains(p)) {
                     Some(("coins", PAPER))
                 } else {
@@ -312,46 +402,51 @@ fn build_row(
     node: &mut Node,
     tool: BuildTool,
 ) {
-    node.height = px(if tool.is_charger() { 64. } else { 39. });
+    node.height = px(39.);
     node.flex_shrink = 0.;
     node.border = UiRect::all(px(1.));
     if tool.cost() == 0 {
         return;
     }
     node.justify_content = JustifyContent::Start;
-    node.padding = UiRect::axes(px(14.), px(0.));
+    node.padding = UiRect::horizontal(px(12.));
+    commands.entity(e).insert(cards::Card::new(tool));
     commands.entity(e).with_children(|row| {
-        if let Some((model, help)) = super::equipment::catalog(tool) {
-            node.padding.left = px(68);
+        if let Some(entry) = listing(tool) {
+            let small = assets.load(entry.thumbnail());
+            let large = assets.load(entry.image);
             row.spawn((
-                Product,
-                ImageNode::new(assets.load(format!("kw://v2/art/charger/unit-{model}.png"))),
+                Name::new(entry.name),
+                ImageNode::new(small.clone()),
+                Product { small, large },
                 Node {
                     position_type: PositionType::Absolute,
-                    left: px(6),
-                    width: px(54),
-                    height: px(54),
+                    left: px(5.),
                     ..default()
                 },
                 Pickable::IGNORE,
             ));
-            row.spawn((
-                Detail,
-                Text::new(help),
-                TextColor(DIM),
-                TextFont {
-                    font: font.clone(),
-                    font_size: 13.5,
-                    ..default()
-                },
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: px(68),
-                    top: px(34),
-                    ..default()
-                },
-                Pickable::IGNORE,
-            ));
+            for (text, extra) in [(entry.benefit, false), (entry.specification, true)] {
+                let mut line = row.spawn((
+                    Detail,
+                    Text::new(text),
+                    TextLayout::new_with_no_wrap(),
+                    TextColor(DIM),
+                    TextFont {
+                        font: font.clone(),
+                        font_size: 13.5,
+                        ..default()
+                    },
+                    Node {
+                        position_type: PositionType::Absolute,
+                        ..default()
+                    },
+                    Pickable::IGNORE,
+                ));
+                if extra {
+                    line.insert(cards::Specification);
+                }
+            }
         }
         let cost = tool.cost();
         let price = if cost % 1000 == 0 {
@@ -362,13 +457,14 @@ fn build_row(
         row.spawn((
             Price,
             Text::new(price),
+            TextLayout::new_with_no_wrap(),
             TextFont {
                 font: font.clone(),
                 font_size: 15.,
                 ..default()
             },
             Node {
-                margin: UiRect::left(Val::Auto),
+                position_type: PositionType::Absolute,
                 ..default()
             },
             Pickable::IGNORE,

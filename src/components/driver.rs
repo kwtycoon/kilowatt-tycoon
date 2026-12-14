@@ -54,6 +54,8 @@ pub enum VehicleType {
     Firetruck,
     Scooter,
     Motorcycle,
+    Speedboat,
+    CamperVan,
 }
 
 impl VehicleType {
@@ -70,6 +72,8 @@ impl VehicleType {
             VehicleType::Firetruck => "vehicle_firetruck",
             VehicleType::Scooter => "vehicle_scooter",
             VehicleType::Motorcycle => "vehicle_motorcycle",
+            VehicleType::Speedboat => "vehicle_speedboat",
+            VehicleType::CamperVan => "vehicle_camper_van",
         }
     }
 
@@ -79,7 +83,7 @@ impl VehicleType {
     /// along their travel direction.
     pub fn footprint_length_tiles(&self) -> u8 {
         match self {
-            VehicleType::Bus => 2,
+            VehicleType::Bus | VehicleType::Speedboat | VehicleType::CamperVan => 2,
             VehicleType::Semi | VehicleType::Firetruck => 3,
             // Everything else behaves like a single-tile vehicle.
             _ => 1,
@@ -232,7 +236,10 @@ impl Default for Driver {
 
 impl Driver {
     pub fn reserves_bay(&self, handling: bool) -> bool {
+        // A boat needs the entire single-width approach to back into the
+        // fairway. Movement releases the assignment once its stern clears.
         handling
+            || (self.vehicle_type == VehicleType::Speedboat && self.assigned_bay.is_some())
             || !matches!(
                 self.state,
                 DriverState::Leaving | DriverState::LeftAngry | DriverState::Complete

@@ -43,6 +43,10 @@ pub struct UpgradeButton {
     pub upgrade_id: UpgradeId,
 }
 
+/// A reviewed purchase belongs to the station shown in its preview.
+#[derive(Component)]
+pub struct UpgradeStation(pub crate::resources::SiteId);
+
 /// Marker for the price/status text on upgrade buttons
 #[derive(Component)]
 pub struct UpgradeStatusText {
@@ -627,7 +631,10 @@ const UPGRADE_LOCKED_TEXT: Color = Color::srgb(0.6, 0.5, 0.3);
 pub fn handle_upgrade_purchases(
     mut game_state: ResMut<GameState>,
     mut multi_site: ResMut<MultiSiteManager>,
-    upgrade_buttons: Query<(&Interaction, &UpgradeButton), Changed<Interaction>>,
+    upgrade_buttons: Query<
+        (&Interaction, &UpgradeButton, Option<&UpgradeStation>),
+        Changed<Interaction>,
+    >,
     mut oem_events: MessageWriter<crate::events::OemUpgradeEvent>,
 ) {
     let Some(site_id) = multi_site.viewed_site_id else {
@@ -637,8 +644,8 @@ pub fn handle_upgrade_purchases(
         return;
     };
 
-    for (interaction, upgrade_btn) in &upgrade_buttons {
-        if *interaction != Interaction::Pressed {
+    for (interaction, upgrade_btn, station) in &upgrade_buttons {
+        if *interaction != Interaction::Pressed || station.is_some_and(|s| s.0 != site_id) {
             continue;
         }
         if site_state

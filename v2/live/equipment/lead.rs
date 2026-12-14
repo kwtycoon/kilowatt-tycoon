@@ -6,12 +6,29 @@ use std::collections::HashMap;
 
 type Wear = ([u8; 7], u8);
 
+mod severed;
+pub(in crate::live) use severed::Damage;
+
+// Use a real material point on the displayed loop. The actor, particles
+// and two free ends all meet in the same cabinet-local coordinate frame.
+const CUT: usize = 3;
+
+pub(in crate::live) fn cut_point(model: usize) -> Vec3 {
+    charger::retracted(model, 1.)[CUT]
+}
+
+pub(in crate::live) fn cut_tangent(model: usize) -> Vec3 {
+    let line = charger::retracted(model, 1.);
+    (line[CUT + 1] - line[CUT - 1]).normalize()
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct Station {
     pub entity: Entity,
     pub model: usize,
     pub base: Transform,
     pub active: Option<Deployment>,
+    pub damage: Option<Damage>,
     pub wear: [Wear; 2],
 }
 
@@ -28,9 +45,39 @@ pub(crate) struct Deployment {
     pub engaged: bool,
 }
 
+impl Deployment {
+    pub(in crate::live) fn local(self, base: Transform, model: usize) -> Self {
+        let inv = base.rotation.inverse();
+        let point = |p: Vec3| inv * (p - base.translation);
+        let local = |pose: Transform| {
+            Transform::from_translation(point(pose.translation)).with_rotation(inv * pose.rotation)
+        };
+        // A waiting visitor stands beyond the inlet. Their idle
+        // animation shouldn't continually rebuild a settled lead.
+        let actor = self.actor.filter(|p| {
+            !self.engaged || p.xz().distance_squared(self.plug.translation.xz()) < 0.84 * 0.84
+        });
+        Self {
+            side: if charger::dual(model) && self.side < 0. {
+                -1.
+            } else {
+                1.
+            },
+            plug: local(self.plug),
+            vehicle: self.vehicle.map(|(pose, bounds)| (local(pose), bounds)),
+            actor: actor.map(point),
+            legs: actor
+                .and(self.legs)
+                .map(|legs| legs.map(|leg| leg.map(point))),
+            latch: self.latch,
+            engaged: self.engaged,
+        }
+    }
+}
+
 mod dynamics;
 use bevy::camera::visibility::NoFrustumCulling;
-use dynamics::Cable;
+pub(in crate::live) use dynamics::Cable;
 
 struct Stock {
     body: [Mesh3d; 3],
@@ -39,11 +86,13 @@ struct Stock {
     lights: [MeshMaterial3d<StandardMaterial>; 3],
     finishes: [MeshMaterial3d<StandardMaterial>; 3],
     parked: [Mesh3d; 2],
+    jacket: MeshMaterial3d<StandardMaterial>,
 }
 
 impl Stock {
     fn build(
         model: usize,
+        jacket: MeshMaterial3d<StandardMaterial>,
         meshes: &mut Assets<Mesh>,
         materials: &mut Assets<StandardMaterial>,
     ) -> Self {
@@ -61,6 +110,7 @@ impl Stock {
             lights: charger::lamps().map(|m| MeshMaterial3d(materials.add(m))),
             finishes: charger::finishes().map(|finish| MeshMaterial3d(materials.add(finish))),
             parked: [right, left],
+            jacket,
         }
     }
 }
@@ -85,6 +135,7 @@ struct Reel {
     stored: Mesh3d,
     side: f32,
     moving: Option<Box<Moving>>,
+    broken: Option<Box<severed::Broken>>,
 }
 
 struct Rig {
@@ -149,7 +200,7 @@ impl Rig {
                     let wire = rack
                         .spawn((
                             stored.clone(),
-                            stock.finishes[0].clone(),
+                            stock.jacket.clone(),
                             mount,
                             Pickable::IGNORE,
                             Name::new("Lead and retractor"),
@@ -168,6 +219,7 @@ impl Rig {
                         stored,
                         side,
                         moving: None,
+                        broken: None,
                     });
                 }
             })
@@ -283,8 +335,9 @@ impl Reel {
     }
 }
 
-#[derive(Default)]
+#[derive(Resource, Default)]
 pub(crate) struct Leads {
+    jacket: Option<MeshMaterial3d<StandardMaterial>>,
     stock: HashMap<usize, Stock>,
     // Keep one mesh set per currently visible wear pattern. A condition
     // change swaps the three existing drawables without touching physics.
@@ -293,20 +346,49 @@ pub(crate) struct Leads {
 }
 
 impl Leads {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(in crate::live) fn severed(&self, charger: Entity) -> bool {
+        self.rigs
+            .get(&charger)
+            .is_some_and(|r| r.reels.iter().any(Reel::damaged))
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(in crate::live) fn endpoint(&self, charger: Entity, side: f32) -> Option<Vec3> {
+        let rig = self.rigs.get(&charger)?;
+        let end = self.points(charger, side)?.last()?;
+        Some(rig.base.transform_point(*end))
+    }
+
+    /// The very same sample which generated the flexible jacket, in
+    /// cabinet-local metres. A resting reel uses the shared stock mesh.
+    pub(in crate::live) fn points(
+        &self,
+        charger: Entity,
+        side: f32,
+    ) -> Option<&[Vec3; charger::NODES]> {
+        let reel = self.rigs.get(&charger)?.reels.get(usize::from(side < 0.))?;
+        Some(&reel.moving.as_ref()?.cable.points)
+    }
+
     pub(crate) fn sync(
         &mut self,
         commands: &mut Commands,
         meshes: &mut Assets<Mesh>,
         materials: &mut Assets<StandardMaterial>,
+        images: &mut Assets<Image>,
         dt: f32,
         stations: impl IntoIterator<Item = Station>,
     ) {
+        let jacket = self
+            .jacket
+            .get_or_insert_with(|| MeshMaterial3d(materials.add(charger::jacket_material(images))));
         for station in stations {
             let model = station.model;
             let stock = self
                 .stock
                 .entry(model)
-                .or_insert_with(|| Stock::build(model, meshes, materials));
+                .or_insert_with(|| Stock::build(model, jacket.clone(), meshes, materials));
             let rig = self
                 .rigs
                 .entry(station.entity)
@@ -316,34 +398,16 @@ impl Leads {
                 *rig = Rig::new(commands, station, stock);
             }
             rig.visited = true;
-            let active = station.active.map(|d| {
-                let inv = station.base.rotation.inverse();
-                let point = |p: Vec3| inv * (p - station.base.translation);
-                let local = |pose: Transform| {
-                    Transform::from_translation(point(pose.translation))
-                        .with_rotation(inv * pose.rotation)
-                };
-                // A waiting visitor stands beyond the inlet. Their idle
-                // animation shouldn't continually rebuild a settled lead.
-                let actor = d.actor.filter(|p| {
-                    !d.engaged || p.xz().distance_squared(d.plug.translation.xz()) < 0.84 * 0.84
-                });
-                Deployment {
-                    side: if charger::dual(model) && d.side < 0. {
-                        -1.
-                    } else {
-                        1.
-                    },
-                    plug: local(d.plug),
-                    vehicle: d.vehicle.map(|(pose, bounds)| (local(pose), bounds)),
-                    actor: actor.map(point),
-                    legs: actor.and(d.legs).map(|legs| legs.map(|leg| leg.map(point))),
-                    latch: d.latch,
-                    engaged: d.engaged,
-                }
-            });
+            let active = station.active.map(|d| d.local(station.base, model));
             for (index, reel) in rig.reels.iter_mut().enumerate() {
-                let wear = station.wear[index];
+                // The contact faces are inside the inlet until extraction.
+                // Keep the seated shell resident while heat and contact wear
+                // change, then expose the new finish as the plug is removed.
+                let wear = if active.is_some_and(|p| p.side == reel.side && p.engaged) {
+                    reel.wear
+                } else {
+                    station.wear[index]
+                };
                 let body = if wear == Wear::default() {
                     &stock.body
                 } else {
@@ -358,9 +422,24 @@ impl Leads {
                     for (part, mesh) in reel.plug.into_iter().zip(body) {
                         commands.entity(part).insert(mesh.clone());
                     }
+                    // Mesh assets can change on a stationary frame. Refresh
+                    // the instance transform together with its draw handle.
+                    let at = active
+                        .filter(|p| p.side == reel.side)
+                        .map_or_else(|| charger::holster(model, reel.side), |p| p.plug);
+                    reel.place(commands, at);
                     reel.wear = wear;
                 }
                 reel.sync(commands, meshes, model, stock, active, dt);
+                if index == 0 && (station.damage.is_some() || reel.damaged()) {
+                    reel.damage(
+                        commands,
+                        meshes,
+                        model,
+                        station.damage,
+                        dt / crate::live::handling::ACTION_RATE,
+                    );
+                }
             }
         }
         self.worn.retain(|_, (_, used)| std::mem::take(used));

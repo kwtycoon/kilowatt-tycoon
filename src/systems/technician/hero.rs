@@ -1,0 +1,226 @@
+//! One explicit on-site hardware job. Technicians and operators share
+//! request identity, parts accounting, hardware reset and completion events.
+use super::*;
+use crate::components::{FaultType, SeveredCable};
+use crate::resources::{HeroActivity, HeroAssignment, SiteState, WarrantyTier};
+
+pub(super) fn parts_bill(
+    game: &mut GameState,
+    fault: FaultType,
+    cable_cost: f32,
+    warranty: WarrantyTier,
+) -> f32 {
+    let gross = fault.parts_price(cable_cost);
+    let net = gross * warranty.parts_cost_multiplier(fault);
+    if fault == FaultType::CableTheft {
+        game.add_cable_theft_cost(gross);
+    } else {
+        game.add_repair_parts(gross);
+    }
+    if gross > net {
+        game.add_warranty_recovery(gross - net);
+    }
+    net
+}
+
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct CompletedRepairs<'w> {
+    repairs: MessageWriter<'w, RepairCompleteEvent>,
+    resolved: MessageWriter<'w, ChargerFaultResolvedEvent>,
+}
+
+impl CompletedRepairs<'_> {
+    pub(super) fn finish(
+        &mut self,
+        commands: &mut Commands,
+        id: Entity,
+        c: &mut Charger,
+        site: Option<&SiteState>,
+        now: f32,
+        game: &mut GameState,
+        registry: &mut RepairRequestRegistry,
+        cost: f32,
+    ) {
+        let downtime = now - c.fault_occurred_at.unwrap_or(now);
+        let recovery = site.map_or(1., |s| {
+            s.site_upgrades.oem_tier.reliability_recovery_multiplier()
+        });
+        c.recover_reliability_fast_fix(downtime, recovery);
+        game.record_reputation(crate::resources::ReputationSource::Repair);
+        if let Some(fault) = c.current_fault.take() {
+            c.repair_connector(fault);
+        }
+        c.fault_discovered = false;
+        c.reboot_attempts = 0;
+        c.fault_occurred_at = None;
+        c.fault_detected_at = None;
+        c.fault_is_detected = true;
+        c.operating_hours = 0.;
+        commands.entity(id).try_remove::<SeveredCable>();
+        registry.resolve_for_charger(id, now, RepairResolution::Resolved);
+        self.repairs.write(RepairCompleteEvent {
+            charger_entity: id,
+            charger_id: c.id.clone(),
+            repair_cost: cost,
+        });
+        self.resolved.write(ChargerFaultResolvedEvent {
+            charger_entity: id,
+            charger_id: c.id.clone(),
+        });
+    }
+}
+
+/// Time in seconds at normal game speed. Solo jobs take a visible few
+/// seconds, with the same relative duration, operator and O&M bonuses.
+fn duration(fault: FaultType, site: &SiteState, profile: &crate::resources::PlayerProfile) -> f32 {
+    super::repair_duration(fault, Some(site), profile) / 240.
+}
+
+pub fn hero_repair_system(
+    mut commands: Commands,
+    mut hero: ResMut<HeroAssignment>,
+    sites: Res<MultiSiteManager>,
+    mut chargers: Query<(&mut Charger, &BelongsToSite)>,
+    handlers: Query<&ConnectorOperation>,
+    tech: Res<TechnicianState>,
+    approach: Option<Res<crate::resources::TechnicianApproach>>,
+    profile: Res<crate::resources::PlayerProfile>,
+    mut registry: ResMut<RepairRequestRegistry>,
+    mut game: ResMut<GameState>,
+    clock: Res<GameClock>,
+    time: Res<Time>,
+    mut completion: CompletedRepairs,
+) {
+    let Some((site_id, id)) = hero.target() else {
+        return;
+    };
+    let Some(site) = sites.active_site().filter(|s| s.id == site_id) else {
+        hero.clear();
+        return;
+    };
+    let Ok((mut c, owner)) = chargers.get_mut(id) else {
+        hero.clear();
+        return;
+    };
+    if owner.site_id != site_id || clock.day_ending {
+        hero.clear();
+        return;
+    }
+    if clock.is_paused() {
+        return;
+    }
+    let Some(fault) = c.current_fault.filter(FaultType::requires_technician) else {
+        if hero.requested || hero.activity != HeroActivity::Guarding {
+            hero.guard_only();
+        }
+        return;
+    };
+    let busy = c.is_charging
+        || c.connectors.engaged.is_some()
+        || handlers.iter().any(|op| op.charger == id);
+    // Dispatch wins races against explicit solo repairs. Parts are already
+    // on the truck or about to be ordered by the service team.
+    if tech.is_charger_queued(id) {
+        hero.guard_only();
+        if !busy
+            && approach.as_ref().is_none_or(|a| a.0 != Some(id))
+            && tech.active_charger() == Some(id)
+            && tech.destination_site_id() == Some(site_id)
+            && tech.status() == TechStatus::Repairing
+        {
+            hero.activity = HeroActivity::Assisting;
+            hero.duration = duration(fault, site, &profile);
+            hero.elapsed =
+                (hero.duration - tech.repair_remaining().unwrap_or_default() / 240.).max(0.);
+        } else {
+            hero.activity = HeroActivity::Waiting;
+        }
+        return;
+    }
+    // A repair order belongs to one occurrence. A replacement fault or a
+    // closed request must never inherit progress or spending approval.
+    let request = registry.active_for_charger(id);
+    if hero.request.is_some()
+        && (hero.request != request.map(|r| r.id)
+            || hero.fault != Some((fault, c.fault_occurred_at)))
+    {
+        hero.guard_only();
+        return;
+    }
+    if !hero.requested {
+        if hero.activity != HeroActivity::Guarding
+            && (hero.activity != HeroActivity::NeedsFunds || game.cash >= hero.cost)
+        {
+            hero.guard_only();
+        }
+        return;
+    }
+    let now = clock.total_game_time;
+    let request_id = match request {
+        Some(r) if r.site_id == site_id && r.fault_type == fault => r.id,
+        Some(_) => {
+            hero.guard_only();
+            return;
+        }
+        None => registry.create_or_update_for_fault(
+            id,
+            c.id.clone(),
+            site_id,
+            fault,
+            c.fault_occurred_at.unwrap_or(now),
+            RepairRequestSource::Reconciliation,
+        ),
+    };
+    let prepaid = registry.dispatch_costs_recorded(request_id);
+    let price = if prepaid {
+        0.
+    } else {
+        HeroAssignment::quote(site, &c).unwrap()
+    };
+    // A warranty downgrade cannot turn free, authorized work into a bill.
+    if hero.request.is_some() && price > hero.cost {
+        hero.guard_only();
+        return;
+    }
+    hero.request = Some(request_id);
+    hero.fault = Some((fault, c.fault_occurred_at));
+    hero.cost = price;
+    hero.duration = duration(fault, site, &profile);
+    if busy {
+        hero.activity = HeroActivity::Waiting;
+        return;
+    }
+    if hero.cost > 0. && game.cash < hero.cost {
+        hero.activity = HeroActivity::NeedsFunds;
+        hero.requested = false;
+        return;
+    }
+    hero.activity = HeroActivity::Repairing;
+    hero.elapsed += time.delta_secs() * clock.speed.drama_multiplier();
+    if hero.elapsed < hero.duration {
+        return;
+    }
+
+    // Bill only after the work completes. Walking away or being called
+    // elsewhere mid-job creates neither a part expense nor a dispatch.
+    if !prepaid {
+        parts_bill(
+            &mut game,
+            fault,
+            c.cable_replacement_cost(),
+            site.service_strategy.warranty_tier,
+        );
+        registry.mark_dispatch_costs_recorded(request_id);
+    }
+    completion.finish(
+        &mut commands,
+        id,
+        &mut c,
+        Some(site),
+        now,
+        &mut game,
+        &mut registry,
+        hero.cost,
+    );
+    hero.guard_only();
+}

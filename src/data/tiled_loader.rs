@@ -27,6 +27,7 @@ pub fn parse_archetype(s: &str) -> Option<SiteArchetype> {
         "parking_lot" | "parkinglot" => Some(SiteArchetype::ParkingLot),
         "gas_station" | "gasstation" => Some(SiteArchetype::GasStation),
         "fleet_depot" | "fleetdepot" => Some(SiteArchetype::FleetDepot),
+        "marina" => Some(SiteArchetype::Marina),
         "scooter_hub" | "scooterhub" | "scooter_alley" | "scooteralley" => {
             Some(SiteArchetype::ScooterHub)
         }
@@ -45,6 +46,11 @@ pub fn parse_tile_content(content_type: &str) -> TileContent {
         "Lot" => TileContent::Lot,
         "ParkingBayNorth" => TileContent::ParkingBayNorth,
         "ParkingBaySouth" => TileContent::ParkingBaySouth,
+        "Fairway" => TileContent::Fairway,
+        "OpenWater" => TileContent::OpenWater,
+        "Dock" => TileContent::Dock,
+        "CamperBay" => TileContent::CamperBay,
+        "BoatSlip" => TileContent::BoatSlip,
         "Concrete" => TileContent::Concrete,
         "ChargerPad" => TileContent::ChargerPad,
         "TransformerPad" => TileContent::TransformerPad,
@@ -181,6 +187,11 @@ pub fn tile_id_to_content(tile_id: u32) -> TileContent {
         95..=149 => TileContent::Grass,
         150..=153 => TileContent::Grass, // APAC grass variants
         154 | 158 | 162 => TileContent::Planter, // APAC blocked decorative tiles
+        178 => TileContent::Fairway,
+        179 => TileContent::OpenWater,
+        180 => TileContent::Dock,
+        181 => TileContent::CamperBay,
+        182 => TileContent::BoatSlip,
         166..=177 => TileContent::Concrete, // APAC driveable paving variants
         _ => {
             warn!("Unknown tile ID {}, defaulting to Grass", tile_id);
@@ -344,6 +355,11 @@ fn should_tile_be_locked(tile_id: u32, content: &TileContent) -> bool {
     matches!(
         content,
         TileContent::Road
+            | TileContent::Fairway
+            | TileContent::OpenWater
+            | TileContent::Dock
+            | TileContent::CamperBay
+            | TileContent::BoatSlip
             | TileContent::StoreWall
             | TileContent::StoreEntrance
             | TileContent::Storefront
@@ -383,6 +399,11 @@ fn tile_content_to_string(content: &TileContent) -> String {
         TileContent::Lot => "Lot",
         TileContent::ParkingBayNorth => "ParkingBayNorth",
         TileContent::ParkingBaySouth => "ParkingBaySouth",
+        TileContent::Fairway => "Fairway",
+        TileContent::OpenWater => "OpenWater",
+        TileContent::Dock => "Dock",
+        TileContent::CamperBay => "CamperBay",
+        TileContent::BoatSlip => "BoatSlip",
         TileContent::Concrete => "Concrete",
         TileContent::ChargerPad => "ChargerPad",
         TileContent::TransformerPad => "TransformerPad",

@@ -34,6 +34,14 @@ pub(super) fn views(kind: SiteArchetype, fit: f32) -> [Orbit; 3] {
             frame(12., -41., 0.51, 0.098, 15.),
             frame(-47., 9., 1.32, 0.208, 34.),
         ],
+        Marina => [
+            // Give the full width of the harbour to the six slips and
+            // preserve a gap between the two arms of the breakwater.
+            frame(-1., -12.4, -0.324, 0.372, 78.),
+            frame(-6., -15.29, 0.872, 0.117, 12.8),
+            // Reverse across the fairway towards the timber yacht club.
+            frame(-32.6, -13.82, 2.403, 0.162, 48.),
+        ],
     }
 }
 
@@ -49,8 +57,7 @@ pub(super) fn next(kind: SiteArchetype, current: &Orbit) -> Orbit {
 #[cfg(test)]
 #[test]
 fn cycles_landmarks_then_restarts_after_panning_away() {
-    use SiteArchetype::*;
-    for kind in [ParkingLot, GasStation, FleetDepot, ScooterHub] {
+    for &kind in SiteArchetype::all_variants() {
         let mut current = Orbit::default();
         let views = views(kind, current.fit);
         for expected in views.into_iter().chain([views[0]]) {

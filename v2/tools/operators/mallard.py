@@ -6,6 +6,7 @@ are all modelled here. Run studio.py mallard --preview to inspect the GLB.
 from studio import *
 from bisect import bisect_right
 from random import Random
+import numpy as np
 
 
 def surface(name, rings, material, sub=0, bevel=0, smooth=True):
@@ -19,6 +20,15 @@ def surface(name, rings, material, sub=0, bevel=0, smooth=True):
     faces.append(tuple(range(n*(len(rings)-1),n*len(rings))))
     return mesh(name,[p for ring in rings for p in ring],faces,material,
                 smooth=smooth,sub=sub,bevel=bevel)
+
+
+def lay(obj, coordinates, name='Lay'):
+    """UV distances in metres, preserved through assembly and contact bake."""
+    data=obj.data
+    indices=np.empty(len(data.loops),np.int32)
+    data.loops.foreach_get('vertex_index',indices)
+    uv=data.uv_layers.new(name=name)
+    uv.uv.foreach_set('vector',np.asarray(coordinates,np.float32)[indices].ravel())
 
 
 def sweep(name, stations, material, up=(0,0,1), segments=14, sub=1):
@@ -54,6 +64,7 @@ def turn(group, pivot, angle, pitch=0.):
     m=m @ Matrix.Rotation(radians(pitch),4,'X') @ Matrix.Translation(-p)
     for o in set(bpy.context.scene.objects)-group:
         o.matrix_world=m @ o.matrix_world
+    return m
 
 def material(name, rgb, rough, finish, metal=0):
     value = mat(name, rgb, rough, metal)
@@ -61,31 +72,87 @@ def material(name, rgb, rough, finish, metal=0):
     return value
 
 
+def hazel():
+    """Radial stroma under a smooth cornea. The amber ring is visible
+    between the dark pupil and a thin, shaded outer limbus.
+    """
+    from surfaces import SIZE, _texture
+    y,x=(np.mgrid[:SIZE,:SIZE]+.5-SIZE*.5)/(SIZE*.46)
+    r=np.hypot(x,y)
+    a=np.arctan2(y,x)
+    rng=np.random.default_rng(471)
+    branches=a+.028*np.sin(9*a+5*r)+.014*np.sin(16*a-2*r)
+    fibres=.29*np.cos(47*branches+3.1*r)+.19*np.cos(109*a-7.3*r)
+    fibres+=.16*np.sin(67*a+13*r)+.12*np.sin(17*a)+.06*rng.standard_normal(x.shape)
+    fringe=np.clip((1.01-r+.009*np.sin(31*a))/.105,0.,1.)
+    amber=np.exp(-((r-.807+.009*np.cos(13*a))/.058)**2)
+    shadow=1.-.27*np.clip(y+.19,0.,1.)
+    light=(1.+fibres)*(.19+.81*fringe)*shadow
+    colour=np.stack((.193+.093*amber,.055+.043*amber,.012+.0079*amber),axis=2)
+    colour*=light[:,:,None]
+    # Byte images store sRGB values. Keep the average close to the original
+    # hazel albedo after the texture is decoded in the game.
+    colour=np.where(colour<.0031308,12.92*colour,1.055*colour**(1./2.4)-.055)
+    orm=np.ones_like(colour)
+    orm[:,:,1]=.153+.061*r
+    normal=np.zeros_like(colour)
+    normal[:,:,0]=.021*x
+    normal[:,:,1]=.021*y
+    normal[:,:,2]=np.sqrt(1.-.021**2*r*r)
+    value=material('Deep hazel iris','FFFFFF',.2,'plain')
+    value['authored_uv']=True
+    graph=value.node_tree
+    shader=graph.nodes.get('Principled BSDF')
+    def source(name,data,colour=False):
+        node=graph.nodes.new('ShaderNodeTexImage')
+        node.image=_texture(name,data,colour)
+        return node.outputs['Color']
+    graph.links.new(source('Hazel',colour,True),shader.inputs['Base Color'])
+    split=graph.nodes.new('ShaderNodeSeparateColor')
+    graph.links.new(source('Corneal gloss',orm),split.inputs[0])
+    graph.links.new(split.outputs[1],shader.inputs['Roughness'])
+    bump=graph.nodes.new('ShaderNodeNormalMap')
+    graph.links.new(source('Corneal arc',.5+.5*normal),bump.inputs['Color'])
+    graph.links.new(bump.outputs[0],shader.inputs['Normal'])
+    return value
+
+
 def palette():
     global pine, spruce, jade, collar, bib, beak, amber, ink, rim, glass, brass
+    global patina, horn, iris, pupil, down, gleam, suede, naris
     global suit, facing, chalk, seam, shirt, silk, oxblood, gloves, calf, sole, hide, piping, cup
-    pine = material('Midnight blue crown', '0A282B', .47, 'feathers', .08)
-    spruce = material('Bottle green plumage', '0B4239', .49, 'feathers', .13)
-    jade = material('Iridescent drake barbs', '155745', .44, 'feathers', .18)
-    collar = material('White neck ring', 'EBE6D8', .66, 'feathers')
+    pine = material('Midnight blue crown', '0B3040', .65, 'feathers', .015)
+    spruce = material('Bottle green plumage', '104937', .60, 'feathers', .022)
+    jade = material('Iridescent drake barbs', '135744', .60, 'feathers', .034)
+    down = material('Soft cheek down', '175643', .64, 'feathers', .025)
+    collar = material('Ivory neck ring', 'DEDAC7', .66, 'feathers')
     bib = material('Chestnut mantle', '533332', .59, 'feathers')
-    beak = material('Ochre keratin', 'D6A538', .41, 'plain')
-    amber = material('Warm lower mandible', '98602C', .46, 'plain')
-    ink = material('Horn nail and nares', '211C1B', .3, 'plain')
+    beak = material('Ochre keratin', 'D4A429', .69, 'keratin')
+    amber = material('Warm lower mandible', 'A0753D', .69, 'keratin')
+    patina = material('Olive freckles', '78623D', .72, 'keratin')
+    horn = material('Pale worn horn', 'D4AE5E', .63, 'keratin')
+    ink = material('Orbital margin', '211C1B', .47, 'plain')
+    naris = material('Narial lining', '160E08', .94, 'plain')
     rim = material('Espresso acetate', '251D1B', .22, 'plastic')
-    glass = material('Smoky polarised glass', '101922', .115, 'plain', .33)
+    glass = material('Smoky polarised glass', '18232A', .117, 'plain', .24)
+    glass.surface_render_method = 'BLENDED'
+    glass.node_tree.nodes.get('Principled BSDF').inputs['Alpha'].default_value = .399
+    iris = hazel()
+    pupil = material('Corneal reflections', '0B0809', .085, 'plain')
+    gleam = material('Corneal catchlight', 'E0E4D7', .075, 'plain')
     brass = material('Antique brass fittings', 'C19C60', .29, 'metal', .84)
-    suit = material('Aubergine worsted', '3E2A48', .73, 'wool')
+    suit = material('Aubergine worsted', '402E4B', .72, 'worsted')
     facing = material('Plum grosgrain', '513555', .54, 'twill')
-    chalk = material('Muted lavender thread', '73617B', .68, 'plain')
+    chalk = material('Muted lavender thread', '6B5870', .68, 'plain')
     seam = material('Bound buttonholes', '201725', .62, 'plain')
-    shirt = material('White poplin', 'F0EDE6', .65, 'twill')
+    shirt = material('Ivory poplin', 'E5DFD3', .65, 'twill')
     silk = material('Burgundy jacquard', '822137', .42, 'twill', .075)
     oxblood = material('Knotted silk', '541422', .48, 'twill')
-    gloves = material('Espresso nappa', '35231F', .41, 'leather')
-    calf = material('Burnished calfskin', '2F1E19', .279, 'leather')
+    gloves = material('Espresso nappa', '382821', .43, 'saddle')
+    suede = material('Suede repairs', '513739', .74, 'saddle')
+    calf = material('Burnished calfskin', '382721', .31, 'saddle')
     sole = material('Stacked heel and sole', '1D191C', .57, 'rubber')
-    hide = material('Chestnut bridle leather', '76412A', .43, 'leather')
+    hide = material('Chestnut bridle leather', '76412A', .43, 'saddle')
     piping = material('Saddle stitch', 'AF8053', .55, 'plain')
     cup = material('Unbleached paper', 'C59A70', .78, 'paper')
 
@@ -106,30 +173,43 @@ def seamline(name, pts, radius, mat, loop=False):
     return tube(name, pts, radius, mat, smooth=False, cyclic=loop, sides=5)
 
 
-# The head is a continuous surface through the lean throat, cheek, eye
+# The head is a continuous surface through the full throat, cheek, eye
 # socket and domed skull. Neck ring and chin remain attached while turning.
 SKULL = [
     # height, centre y, lateral and longitudinal radii
-    (1.405,.011,.069,.071), (1.435,.008,.065,.066),
-    (1.463,.007,.060,.062), (1.485,.006,.057,.061),
-    (1.514,.005,.058,.066), (1.538,.003,.063,.077),
-    (1.557,-.001,.073,.098), (1.577,-.010,.084,.117),
-    (1.603,-.017,.095,.130), (1.632,-.022,.100,.134),
-    (1.661,-.026,.098,.134), (1.688,-.029,.094,.131),
-    (1.708,-.029,.092,.124), (1.733,-.026,.089,.114),
-    (1.757,-.023,.080,.099), (1.778,-.020,.063,.078),
-    (1.791,-.017,.043,.054), (1.797,-.016,.025,.034),
-    (1.800,-.016,.009,.011), (1.8005,-.016,.001,.001),
+    (1.405,.010,.101,.104), (1.435,.010,.097,.102),
+    (1.463,.009,.089,.096), (1.485,.009,.085,.095),
+    (1.514,.005,.086,.097), (1.538,.003,.088,.103),
+    (1.557,-.001,.093,.112), (1.577,-.010,.101,.125),
+    (1.603,-.017,.108,.137), (1.632,-.022,.110,.143),
+    (1.661,-.026,.106,.145), (1.688,-.029,.102,.143),
+    (1.708,-.029,.102,.137), (1.733,-.026,.101,.126),
+    (1.757,-.021,.094,.109), (1.778,-.015,.078,.086),
+    (1.791,-.009,.058,.061), (1.797,-.007,.037,.041),
+    (1.800,-.006,.012,.014), (1.8005,-.006,.001,.001),
 ]
+
+EYE_ANGLE = .823
+EYE_LEVEL = 1.69
+
+
+def brow(a):
+    h=abs(a)-EYE_ANGLE
+    # The eye above the cup is slightly hooded. Its partner is raised.
+    return EYE_LEVEL + (.014 if a<0 else .022) + .019*h - .017*h*h
 
 
 def skull(a, z):
     cy, rx, ry = sample(SKULL, z)
     t = abs(a)
     # Flesh at the rear of the gape and around the orbital ridge.
-    cheek = math.exp(-((t-.87)/.45)**2 - ((z-1.623)/.032)**2)
-    socket = math.exp(-((t-.96)/.29)**2 - ((z-1.696)/.016)**2)
-    relief = .006*cheek - .0036*socket
+    cheek = math.exp(-((t-.95)/.45)**2 - ((z-1.626)/.032)**2)
+    socket = math.exp(-((t-EYE_ANGLE)/.29)**2 - ((z-EYE_LEVEL)/.016)**2)
+    orbit = math.exp(-((t-.93)/.42)**2 - ((z-brow(a))/.012)**2)
+    nape = math.exp(-((t-pi)/.83)**2 - ((z-1.557)/.073)**2)
+    crown = math.exp(-((t-pi)/1.22)**2 - ((z-1.708)/.063)**2)
+    crown*=min(1.,max(0.,(1.8-z)/.027))
+    relief = .009*cheek - .006*socket + .009*orbit + .007*nape + .014*crown
     return Vector(((rx+relief)*sin(a), cy-(ry+relief)*cos(a), z))
 
 
@@ -140,10 +220,59 @@ def head_frame(a,z):
     return p,u,n.cross(u),n
 
 
-def plumage():
+def vane(batch, rng, p, d, w, n, length, width, lift, ruff):
+    """Fold a single vane and separate its trailing barbs.
+
+    Keep the centreline on one of 32 illustrated shafts. Independent bend,
+    sweep and side widths break up aligned highlights over the skull.
+    """
+    verts,faces,uv=batch
+    start=len(verts)
+    u=(rng.randrange(8)+.5)*.008
+    v=rng.randrange(4)*.016+.001
+    du=.0032*rng.uniform(.94,1.065)
+    drift=rng.uniform(-.42,.42)*width
+    curl=rng.uniform(-.32,.32)*width
+    fold=rng.uniform(.044,.113)*width
+    roll=rng.uniform(-.085,.085)
+    shaft=[]
+    for t,r in ((0.,0.),(.30,1.),(.599,.81),(.803,.51),(1.,0.)):
+        # The base is pressed into the undercoat while the free half rides
+        # over its neighbour. A slight twist separates the left and right webs.
+        turn=t*t*drift+4*t*(1-t)*curl
+        arch=lift*(1.55*t-.55*t*t)-.00064*(1.-t)**3
+        m=p+d*((t-.284)*length)+w*turn+n*arch
+        shaft.append(m)
+        for s in ((-1,0,1) if r else (0,)):
+            wing=s*r*rng.uniform(.82,1.12)
+            edge=wing*width
+            verts.append(m+w*edge+n*(edge*roll*t-abs(wing)*fold))
+            uv.append((u+s*du*r,v+.014*t))
+    faces.extend(tuple(start+i for i in f) for f in (
+        (0,1,2),(0,2,3),(1,4,5,2),(2,5,6,3),
+        (4,7,8,5),(5,8,9,6),(7,10,8),(8,10,9)))
+    # Feather barbs follow the shaft at an acute angle. The narrowest,
+    # most flexible ends turn into light-catching strands along the outline.
+    for side in (-1,1):
+        for j in range(2+(rng.random()<.21+.59*ruff)):
+            t=(j+rng.random())*.29
+            a=rng.uniform(.20,.45)
+            b=rng.uniform(.22,.43)
+            root=shaft[1].lerp(shaft[2],t)+w*side*width*a
+            tip=shaft[2].lerp(shaft[4],t+.20)+w*side*width*(1.16-.64*t)
+            tip+=d*length*rng.uniform(-.02,.135)+n*lift*rng.uniform(.05,.55)
+            i=len(verts)
+            verts.extend((root-w*width*b*.5,tip,root+w*width*b*.5))
+            uv.extend(((u+du*(a*side-b*.5),v+.004+.004*t),
+                       (u+du*(.92-.58*t)*side,v+.009+.005*t),
+                       (u+du*(a*side+b*.5),v+.004+.004*t)))
+            faces.append((i,i+1,i+2))
+
+
+def plumage(pivot):
     rng = Random(231)
     def boundary(a):
-        return 1.483 + .0024*cos(3*a+.17) + .0012*sin(7*a)
+        return 1.484 + .0031*cos(3*a+.17) + .0016*sin(7*a) + .0014*cos(a)
     segments = 88
     for lo, hi, color in ((1.405,1.483,bib), (1.483,1.499,collar),
                           (1.499,1.72,spruce), (1.72,1.8005,pine)):
@@ -159,167 +288,532 @@ def plumage():
 
     # Each vane has two softly angled webs. They overlap in the direction
     # the feather tracts grow, from the bill across the crown to the nape.
-    batches = {m:([],[]) for m in (pine,spruce,jade,collar,bib)}
+    batches = {m:([],[],[]) for m in (pine,spruce,jade,down,collar,bib)}
     z=1.439
     while z < 1.800:
         _,rx,ry=sample(SKULL,z)
-        count=max(8,round(pi*(rx+ry)/.00565))
+        count=max(8,round(pi*(rx+ry)/(.00445 if z>1.69 else .005)))
         progress=(skull(0,min(1.8005,z+.001))-skull(0,z)).length/.001
-        step=.0051/max(1.,progress)
+        step=.00456/max(1.,progress)
         phase=rng.uniform(0.,1.)
         for j in range(count):
             a=-pi+(j+phase+rng.uniform(-.37,.37))*tau/count
             h=min(1.7998,z+rng.uniform(-.54,.54)*step)
-            if abs(a)<.43 and 1.596<h<1.663:
+            if abs(a)<.36 and 1.595<h<1.653:
                 continue
-            if ((abs(a)-.86)/.134)**2 + ((h-1.695)/.011)**2 < 1:
+            if ((abs(a)-EYE_ANGLE)/.146)**2 + ((h-EYE_LEVEL)/.011)**2 < 1:
                 continue
             p,u,v,n = head_frame(a,h)
             long=sin(a)
             high=min(1., max(0., (h-1.62)*18))
-            slope=high*(1.03*cos(a)-.08) - (1.-high)*(.91+.07*cos(a))
-            angle=math.atan2(slope, long)+rng.uniform(-.19,.19)
+            ridge=math.exp(-((abs(a)-.93)/.43)**2 - ((h-brow(a))/.009)**2)
+            ruff=math.exp(-((abs(a)-1.57)/.72)**2 - ((h-1.589)/.055)**2)
+            slope=high*(1.03*cos(a)-.05) - (1.-high)*(.91+.07*cos(a))
+            slope+=.12*sin(a*5+h*56) - .14*ruff - .43*ridge
+            angle=math.atan2(slope, long)+rng.uniform(-.12,.12)
             d = u*cos(angle)+v*sin(angle)
             w = n.cross(d)
             ring = h-boundary(a)
             if ring<.002:
                 color=bib
-            elif ring<.017:
+            elif ring<.016+.002*cos(a*4.) and abs(a)<2.74:
                 color=collar
             else:
                 r = rng.random()
-                deep = .12 + .55*min(1.,max(0.,(h-1.69)*17)) + .09*cos(a)
-                color=pine if r<deep else (jade if r>.75 else spruce)
-            size = (1.-.45*min(1.,max(0., (h-1.76)*24)))
-            length=rng.uniform(.009,.016)*size
-            width=rng.uniform(.0019,.0038)*size
-            lift=rng.uniform(.0009,.0019)*size
-            verts,faces=batches[color]
-            idx=len(verts)
-            a0=p-.42*length*d-.00065*n
-            m=p+lift*.65*n
-            tip=p+length*d+n*lift+w*rng.uniform(-.0009,.0009)
-            verts.extend((a0, m-width*w, m+.00043*n, m+width*w,
-                         m+length*.57*d-width*.8*w, m+length*.55*d+lift*.55*n,
-                         m+length*.57*d+width*.8*w, tip))
-            faces.extend(tuple(idx+i for i in f) for f in (
-                (0,1,2),(0,2,3),(1,4,5,2),(2,5,6,3),(4,7,5),(5,7,6)))
+                # Hue follows tracts rather than uniformly scattered spots.
+                dark=.08+.80*min(1.,max(0.,(h-1.673)*16))+.07*cos(a)
+                dark+=.15*sin(h*69+a*2.5)+.21*max(.0,cos(a))-.52*ridge
+                green=.24*cos(a-h*51)+.12*sin(a*9+h*110)+.31*ruff+.29*ridge
+                color=pine if r<dark else (jade if r>.87-green else spruce)
+                if rng.random()<.31*ridge+.057*ruff:
+                    color=down
+            size=(1.-.5*min(1.,max(0., (h-1.76)*24))) * (1.+.62*ruff-.31*ridge)
+            forehead=math.exp(-(a/.87)**2 - ((h-1.732)/.061)**2)
+            length=rng.uniform(.011,.021)*size*(1.-.22*forehead)
+            width=rng.uniform(.00176,.00317)*(1.-.32*forehead)
+            lift=rng.uniform(.00086,.00206)*size+.00140*ruff+.00072*ridge
+            vane(batches[color],rng,p,d,w,n,length,width,lift,ruff)
         z+=step
-    for color,(verts,faces) in batches.items():
-        mesh('Overlapping feather webs',verts,faces,color)
+    # Individual loose-edged coverts. Longer ones break the nape silhouette
+    # where the dark green drake hood crosses the pale band at the neck.
+    for j in range(2380):
+        a=rng.uniform(-pi,pi)
+        if j<670:
+            if abs(a)>2.72:
+                continue
+            z=boundary(a)+rng.uniform(.002,.015)
+            color=collar
+            length=rng.uniform(.0056,.0155)
+        elif j<1060:
+            z=boundary(a)+rng.uniform(.018,.027)
+            color=rng.choice((spruce,pine,jade,spruce))
+            length=rng.uniform(.005,.013)
+        elif j<1660:
+            a=math.copysign(rng.uniform(1.08,pi),a)
+            z=rng.uniform(1.532,1.657)
+            color=rng.choice((spruce,pine,jade,spruce))
+            length=rng.uniform(.012,.026)
+        elif j<1940:
+            a=math.copysign(rng.uniform(1.41,pi),a)
+            z=rng.uniform(1.748,1.796)
+            color=rng.choice((pine,pine,spruce))
+            length=rng.uniform(.007,.018)
+        else:
+            z=rng.uniform(1.745,1.7995)
+            color=rng.choice((pine,pine,pine,spruce))
+            length=rng.uniform(.0055,.014)
+        p,u,v,n=head_frame(a,z)
+        theta=(.61 if z>1.53 else .28)*sin(a)+rng.uniform(-.25,.25)
+        if z>1.74:
+            theta=math.atan2(sin(a),-cos(a))+rng.uniform(-.17,.17)
+        d=u*sin(theta)-v*cos(theta)
+        w=n.cross(d)
+        width=rng.uniform(.00050,.00182)
+        lift=rng.uniform(.0023,.0064)
+        if z>1.74:
+            width*=.54
+            lift*=.76
+        verts,faces,uv=batches[color]
+        lane=(rng.randrange(8)+.5)*.008
+        row=rng.randrange(4)*.016+.001
+        for k in (-2,-1,0,1,2):
+            root=p+width*k*.32*w-d*.002+n*.00025
+            mid=root+length*d*.42+lift*n*.67
+            tip=root+length*d*rng.uniform(.64,1.25)+lift*n+w*width*k*.43
+            tip+=n*rng.uniform(-.0012,.0006)
+            i=len(verts)
+            verts.extend((root,mid-w*width*.28,mid+w*width*.28,tip))
+            uv.extend(((lane+.00045*k,row),(lane+.00083*k-.00057,row+.0058),
+                       (lane+.00083*k+.00057,row+.0058),(lane+.00139*k,row+.014)))
+            faces.extend(((i,i+1,i+2),(i+1,i+3,i+2)))
+    gape_fringe(batches,rng)
+    # The silhouette, white collar and underlying coat belong to Head.
+    # Parent the individual webs separately to hide subpixel geometry
+    # from the wide station camera without cutting holes in the drake.
+    part('Plumes',pivot)
+    for color,(verts,faces,uv) in batches.items():
+        lay(mesh('Overlapping feather webs',verts,faces,color),uv)
+    part('Head')
+
+
+def gape_fringe(batches,rng):
+    """Trace the skull/bill intersection. Short cheek feathers overlap
+    the rear corners, combing gently toward the longer coverts behind."""
+    for side in (-1,1):
+        for i in range(71):
+            h=1.576+.00132*i
+
+            def inside(a):
+                x,y,_=skull(side*a,h)
+                y=-y
+                w,z,_,low=sample(BILL,y)
+                depth=math.sqrt(max(0.,1.-(x/w)**2))
+                return abs(x)<w and z-.002-low*depth<h<bill_top(y,x)
+
+            if not inside(0.):
+                continue
+            left,right=0.,.75
+            for _ in range(10):
+                mid=(left+right)*.5
+                if inside(mid):
+                    left=mid
+                else:
+                    right=mid
+            corner=math.exp(-((h-1.604)/.013)**2)
+            for j in range(3):
+                a=side*(left+.022*j+rng.uniform(-.029,.013))
+                p,u,v,n=head_frame(a,h+rng.uniform(-.0008,.0008))
+                d=(side*u-v*rng.uniform(.26,.95)).normalized()
+                w=n.cross(d)
+                p+=n*(.0013+corner*.0015)
+                color=rng.choice((pine,spruce,spruce,down))
+                vane(batches[color],rng,p,d,w,n,rng.uniform(.0051,.0106),
+                     rng.uniform(.00059,.00195),rng.uniform(.0009,.00198),.61)
 
 
 # Stations run outwards along the beak. The culmen falls steeply at the
 # face, flattens along its length and widens into a rounded spatulate tip.
 BILL = [
     # length, half breadth, commissure height, culmen rise, lower depth
-    (.082,.059,1.614,.038,.017), (.108,.066,1.610,.056,.022),
-    (.132,.062,1.605,.074,.023), (.154,.054,1.599,.072,.020),
-    (.173,.048,1.595,.059,.018), (.194,.045,1.591,.047,.016),
-    (.224,.045,1.586,.035,.013), (.257,.049,1.581,.028,.012),
-    (.289,.054,1.577,.024,.011), (.309,.054,1.575,.023,.010),
-    (.324,.047,1.574,.021,.009), (.334,.031,1.573,.018,.007),
-    (.339,.014,1.571,.015,.005), (.341,.003,1.570,.010,.003)
+    (.082,.042,1.614,.038,.017), (.108,.045,1.610,.056,.022),
+    (.132,.049,1.605,.081,.024), (.154,.052,1.599,.086,.023),
+    (.173,.053,1.595,.072,.020), (.194,.054,1.591,.056,.018),
+    (.224,.053,1.586,.040,.016), (.257,.057,1.582,.030,.013),
+    (.289,.062,1.579,.024,.012), (.309,.060,1.577,.023,.011),
+    (.324,.051,1.575,.020,.010), (.334,.037,1.574,.015,.008),
+    (.339,.022,1.572,.011,.006), (.341,.004,1.569,.006,.003)
 ]
+
+
+def commissure(y,x):
+    # Very slight irregularity of the meeting line, shared by the closed
+    # mandibles. It dies away into the continuous nail and central ridge.
+    u=(y-.139)/.201
+    fade=max(0.,sin(u*pi))*min(1.,(x/.044)**2)
+    return fade*(.00177*sin(u*2.32*pi)+.00041*sin(u*7*pi+x*15)+.0002*sin(u*21*pi))
 
 
 def bill_top(y, x):
     w,z,d,_=sample(BILL,y)
     t=max(.0,1-(x/w)**2)
-    return z+.004+(d-.004)*t**(1.+7.*d)
+    furrow=math.exp(-((abs(x)-w*.46)/.011)**2-((y-.206)/.052)**2)
+    # Growth of the horn nail lifts a single uninterrupted plate at the tip.
+    nail=math.exp(-((x+.0004)/.0111)**2-((y-.333)/.0105)**2)
+    lip=math.exp(-((w-abs(x))/.0017)**2)
+    return (z+.004+(d-.004)*t**(1.+5.5*d)-.0036*furrow+.0016*nail
+            -.0013*lip+commissure(y,x))
+
+
+def laid_bill(name, rings, material, n, sign):
+    """Unwrap each outer face by transverse arc length."""
+    uv=[]
+    for ring in rings:
+        y=-ring[0][1]
+        weights=[(x,z) for x,_,z in ring[:n+1]]
+        arc=[0.]
+        for a,b in zip(weights,weights[1:]):
+            arc.append(arc[-1]+math.dist(a,b))
+        center=arc[n//2]
+        for j in range(len(ring)):
+            if j<=n:
+                across=center-arc[j]
+            else:
+                f=(j-n)/(len(ring)-n)
+                across=center-arc[-1]*(1.-f)
+            uv.append((.14+sign*across,y-.072))
+    if sign>0:
+        upper_bill(name,rings,material,n,uv)
+    else:
+        lay(surface(name,rings,material),uv)
+
+
+def upper_bill(name,rings,material,n,uv):
+    """Open two holes in the original maxilla. Bridge the cut edges to
+    rolled, irregular lips and taper into the dark cavity under each lip.
+    """
+    columns=len(rings[0])
+    verts=[v for row in rings for v in row]
+    faces=[tuple(reversed(range(columns))),tuple(range(len(verts)-columns,len(verts)))]
+    lo=next(i for i,r in enumerate(rings) if -r[0][1]>=.186)
+    hi=next(i for i,r in enumerate(rings) if -r[0][1]>=.217)
+    cuts=((1,29,40),(-1,n-40,n-29))
+    for i in range(len(rings)-1):
+        for j in range(columns):
+            if lo<=i<hi and any(a<=j<b for _,a,b in cuts):
+                continue
+            a=i*columns+j
+            b=i*columns+(j+1)%columns
+            faces.append((a,b,b+columns,a+columns))
+
+    lining=[]
+    for side,left,right in cuts:
+        ring=[lo*columns+j for j in range(left,right)]
+        ring.extend(i*columns+right for i in range(lo,hi))
+        ring.extend(hi*columns+j for j in range(right,left,-1))
+        ring.extend(i*columns+left for i in range(hi,lo,-1))
+        angles=[]
+        for k in ring:
+            x,y,_=verts[k]
+            drift=-y-.202
+            angles.append(math.atan2(drift/.016,(x-side*(.022-.13*drift))/.008))
+        # Keratin turns inward at the upper edge. The underside slopes away
+        # from the surface to leave a true recess in grazing light.
+        for width,span,depth in ((.0061,.0141,0.),(.0050,.0123,.00082),
+                                  (.00394,.0108,.00112),(.00342,.0103,.00084),
+                                  (.00316,.0098,-.00029),(.00308,.00955,-.0013),
+                                  (.00316,.00914,-.00321),(.00261,.0071,-.00576),
+                                  (.0011,.0043,-.00652)):
+            new=[]
+            for a in angles:
+                along=sin(a)
+                transverse=cos(a)
+                y=.202+span*along
+                center=.022-.13*(y-.202)
+                radius=width*(1.-.17*along+.032*sin(5*a+side))
+                x=side*center+radius*transverse+side*min(0.,depth)*.25
+                z=bill_top(y,x)+depth*(1.+.046*cos(6*a)+.081*side*transverse)
+                z+=max(0.,depth)*.39*(.5-.5*along)
+                new.append(len(verts))
+                verts.append((x,-y,z))
+                arc=sum(math.hypot(x/16,bill_top(y,x*(j+1)/16)-bill_top(y,x*j/16))
+                        for j in range(16))
+                uv.append((.14+side*arc,y-.072))
+            for k in range(len(ring)):
+                if depth<-.0009:
+                    lining.append((len(faces),1 if depth<-.002 else 2))
+                faces.append((ring[k-1],ring[k],new[k],new[k-1]))
+            ring=new
+        lining.append((len(faces),1))
+        faces.append(tuple(ring))
+
+    # Compact away the former grid points in each opening.
+    visible=sorted({j for f in faces for j in f})
+    mapped={old:new for new,old in enumerate(visible)}
+    top=mesh(name,[verts[k] for k in visible],
+             [tuple(mapped[k] for k in f) for f in faces],material)
+    top.data.materials.append(naris)
+    top.data.materials.append(amber)
+    for k,index in lining:
+        top.data.polygons[k].material_index=index
+    lay(top,[uv[k] for k in visible])
+
+
+def keratin():
+    """Pigment spots, fine growth lines and translucent wear on the rim."""
+    rng=Random(295)
+    spots={m:([],[]) for m in (amber,patina,horn)}
+    for s in (-1,1):
+        for i in range(59):
+            y=rng.choice((rng.uniform(.157,.324),rng.uniform(.158,.218)))
+            w,z,_,_=sample(BILL,y)
+            x=s*w*rng.uniform(.07,.93)
+            if ((abs(x)-.022)/.006)**2 + ((y-.202)/.015)**2 < 1.25:
+                continue
+            m=rng.choice((amber,patina,patina,horn))
+            r=rng.uniform(.00013,.00066)*(1+.39*(y<.198))
+            l=r*rng.uniform(.71,2.21)
+            verts,faces=spots[m]
+            start=len(verts)
+            for k in range(7):
+                a=tau*k/7
+                u=x+r*cos(a)*rng.uniform(.7,1.15)
+                v=y+l*sin(a)
+                verts.append((u,-v,bill_top(v,u)+.00019))
+            faces.append(tuple(reversed(range(start,start+7))))
+        for i in range(12):
+            y=rng.uniform(.206,.304)
+            w,_,_,_=sample(BILL,y)
+            x=s*w*rng.uniform(.32,.87)
+            dx,dy=s*rng.uniform(-.002,.003),rng.uniform(.004,.017)
+            line=[]
+            for j in range(5):
+                t=j*.25
+                u=x+dx*t+.00053*sin(t*pi)
+                v=y+dy*t
+                line.append((u,-v,bill_top(v,u)+.00017))
+            seamline('Growth line',line,.000117,rng.choice((amber,horn)))
+    for m,(verts,faces) in spots.items():
+        mesh('Bill freckles',verts,faces,m)
 
 
 def bill():
     top, bite, lower=[],[],[]
-    stations=[a[0]+(b[0]-a[0])*j/3 for a,b in zip(BILL,BILL[1:]) for j in range(3)]+[.341]
+    stations=[]
+    for a,b in zip(BILL,BILL[1:]):
+        count=14 if .17<=a[0]<=.20 else 5
+        stations.extend(a[0]+(b[0]-a[0])*j/count for j in range(count))
+    stations.append(.341)
     for y in stations:
         w,z,d,low=sample(BILL,y)
         a,b,c=[],[],[]
-        for k in range(44):
-            t=tau*k/44
+        for k in range(97):
+            x=w*cos(pi*k/96)
+            a.append((x,-y,bill_top(y,x)))
+        for k in range(1,16):
+            t=pi*(1+k/16)
             x=w*cos(t)
-            a.append((x,-y,bill_top(y,x) if sin(t)>0 else z+.004+.0037*sin(t)))
-            b.append((x*.986,-y+.0005,z-.0006+.0031*sin(t)))
-            c.append((x*.958,-y+.0013,z-.003+(low-.001)*min(0.,sin(t))+.0021*max(0.,sin(t))))
+            a.append((x,-y,z+.0027-.00285*math.sqrt(-sin(t))+commissure(y,x)))
+        for k in range(32):
+            t=tau*k/32
+            x=w*cos(t)
+            b.append((x*.978,-y+.00055,z-.0006+.00225*sin(t)+commissure(y,x)))
+        for k in range(65):
+            t=pi*(1+k/64)
+            x=w*.963*cos(t)
+            c.append((x,-y+.0013,z-.002+(low-.0005)*sin(t)+commissure(y,x)))
+        for k in range(1,12):
+            t=pi*k/12
+            x=w*.963*cos(t)
+            c.append((x,-y+.0013,z-.002+.0024*sin(t)+commissure(y,x)))
         top.append(a); bite.append(b); lower.append(c)
-    surface('Culmen and maxilla',top,beak)
+    laid_bill('Culmen and maxilla',top,beak,96,1)
     surface('Closed commissure',bite,ink)
-    surface('Lower jaw',lower,amber)
+    laid_bill('Lower jaw',lower,amber,64,-1)
     for sign in (-1,1):
-        # A low annular ridge around each shallow elliptical naris.
-        rings=[]
-        for r,dz in ((1.27,-.0003),(1.18,.0007),(.99,.0012),(.89,.00065)):
-            loop=[]
-            for k in range(20):
-                t=tau*k/20
-                y=.195+.0108*cos(t)*r
-                x=sign*(.019+.0038*sin(t)*r-.15*(y-.195))
-                loop.append((x,-y,bill_top(y,x)+dz))
-            rings.append(loop)
-        surface('Nostril ridge',rings,amber)
-        surface('Naris',[[(x,y,z+d) for x,y,z in rings[-1]] for d in (.0002,.00055)],ink)
         for i in range(27):
             y=.15+i*.0057
             w,z,_,_=sample(BILL,y)
-            seamline('Lamella',[(sign*w*.96,-y,z-.003),(sign*w*.94,-y-.0014,z-.005)],
-                     .00032,beak)
-    # The nail conforms to the broad tip rather than projecting from it.
-    rings=[]
-    for y,w in ((.317,.003),(.318,.009),(.322,.014),(.331,.017),
-                (.337,.015),(.339,.012),(.34,.007),(.341,.0028)):
-        strip=[(w*i/8,-y-.00045,bill_top(y,w*i/8)+.0012) for i in range(-8,9)]
-        rings.append(strip+[(x,y,z-.0022) for x,y,z in strip[::-1]])
-    surface('Black horn nail',rings,ink,sub=1)
-    pill('Nail curl',(0,-.339,1.574),(.011,.0038,.0067),ink)
+            z+=commissure(y,sign*w)
+            seamline('Lamella',[(sign*w*.964,-y,z-.002),(sign*w*.95,-y-.0014,z-.004)],
+                     .00029,beak)
+    keratin()
+
+
+def eye(s):
+    p,u,v,n=head_frame(s*EYE_ANGLE,EYE_LEVEL)
+    p+=n*.002
+    eye_radius=.0151
+    pill('Orbital globe',p,eye_radius,ink,n=32)
+    # The orbits sit on the sides of the skull. Aim the irises a little
+    # forwards, with the corneal cap following the curvature of the eye.
+    aim=Vector((s*.473,-.881,.012)).normalized()
+    h=Vector((-aim.y,aim.x,0.)).normalized()
+    up=aim.cross(h)
+    for name,m,r,offset in (('Hazel iris',iris,.0117,.00023),
+                            ('Pupil',pupil,.00885,.00046)):
+        rings=[]
+        for j in range(8):
+            d=r*(1.-j*.14)
+            depth=math.sqrt(eye_radius**2-d**2)+offset
+            rings.append([p+aim*depth+d*(h*cos(a)+up*sin(a))
+                          for a in (tau*k/36 for k in range(36))])
+        # Open back so a cap never covers the cornea.
+        faces=[(j*36+k,j*36+(k+1)%36,(j+1)*36+(k+1)%36,(j+1)*36+k)
+               for j in range(7) for k in range(36)]
+        vertices=[q for row in rings for q in row]
+        obj=mesh(name,vertices,faces,m)
+        if m==iris:
+            lay(obj,[(.5+.46*(q-p).dot(h)/r,.5+.46*(q-p).dot(up)/r)
+                     for q in vertices],'Complexion')
+    pill('Wet eye',p+(aim-h*.26+up*.34).normalized()*.01536,.00117,gleam,n=10)
+    def lid(t,scale,lift):
+        side=cos(t)*.01535
+        z=sin(t)*(.0093 if sin(t)>0 and s<0 else .0116)+.12*s*side
+        depth=math.sqrt(max(.000009,eye_radius**2-side**2-z**2))
+        return p+(u*side+v*z)*scale+n*(depth+lift)
+    eyelid=[[lid(tau*i/40,k,d) for i in range(40)] for k,d in
+            ((.99,-.0005),(1.,.0015),(1.24,.002),(1.58,-.004),(1.81,-.011))]
+    faces=[(j*40+k,(j+1)*40+k,(j+1)*40+(k+1)%40,j*40+(k+1)%40)
+           for j in range(4) for k in range(40)]
+    mesh('Orbital rim',[q for row in eyelid for q in row],faces,pine)
+    seamline('Waterline',eyelid[1],.00094,ink,True)
+    # A layered, slightly irregular brow, swept back into the temples.
+    rng=Random(136+s)
+    for i in range(24):
+        a=s*rng.uniform(.49,1.02)
+        curl=rng.uniform(.17,.33)
+        dz=rng.uniform(-.005,.006)
+        line=[]
+        for t,r in ((0,.0012),(.31,.00265),(.75,.0022),(1.,.00032)):
+            b=a+s*curl*t
+            point,_,_,normal=head_frame(b,brow(b)+dz+t*.002)
+            point+=normal*(.0049*t+.001*sin(pi*t))
+            line.append((*point,r*.66,r))
+        sweep('Supraorbital feather',line,rng.choice((pine,spruce,spruce,jade,down)),
+              segments=6,sub=0)
+    return s,p,u,v,n
+
+
+def eyelids(eyes,pose,pivot):
+    """Fold the upper and lower margins onto the cornea together. The
+    lower lid rises farther, meeting the hooded upper lid above centre.
+    An intermediate pose keeps both arcs clear of the iris.
+    """
+    part('Lids',pivot)
+    skin=material('Feathered eyelids','1D382F',.71,'plain')
+    edge=material('Lid margin','33291F',.54,'plain')
+    columns,rows=28,10
+
+    def blink(at):
+        sides=[]
+        for side,p,u,v,n in eyes:
+            for upper in (True,False):
+                band=[]
+                for j in range(columns+1):
+                    a=(j/columns-.5)*(pi-.096)
+                    x=.01535*sin(a)
+                    span=cos(a)
+                    slope=side*.12*x
+                    boundary=((.0093 if side<0 else .0116) if upper else -.0116)
+                    start=boundary*span+slope
+                    contact=span*.00152+slope
+                    margin=start+(contact-start)*at
+                    crease=start+(1. if upper else -1.)*(.00053+.0026*span)
+                    pts=[]
+                    for k in range(rows+1):
+                        t=k/rows
+                        z=margin*(1.-t)+crease*t
+                        # Unfold from the anchored crease. At half closure
+                        # both rolls ride a little higher for corneal clearance.
+                        r=.01669+.00037*sin(pi*at)*(1.-t)
+                        depth=sqrt(max(.0037**2,r*r-x*x-z*z))
+                        depth+=span*(.00014*cos(13*t)-.00255*t**3)
+                        pts.append(p+x*u+z*v+depth*n)
+                    base=pts[0]
+                    # A narrow rolled edge projects just beyond the skin.
+                    lip=(1. if upper else -1.)*v
+                    r=.00034+.00029*span
+                    pts.extend((base+r*(n+.51*lip),base+r*1.03*n,
+                                base+r*(.72*n-.59*lip),base-r*.24*n))
+                    band.append([pose @ q for q in pts])
+                sides.append(band)
+        return sides
+
+    rest,half,closed=map(blink,(0.,.5,1.))
+    for m,indices in ((skin,range(rows+1)),(edge,range(rows+1,rows+5))):
+        def points(bands):
+            return np.asarray([column[k] for band in bands for column in band for k in indices],
+                              np.float32)
+        basis=points(rest)
+        width=len(indices)
+        faces=[]
+        for j in range((columns+1)*4):
+            if j%(columns+1)==columns:
+                continue
+            for k in range(width-1):
+                i=j*width+k
+                faces.append((i,i+1,i+1+width,i+width))
+        obj=mesh(m.name,basis,faces,m)
+        for name,shape in (('Pose.1.HalfBlink',half),('Pose.2.Blink',closed)):
+            delta=points(shape)-basis
+            obj.data.attributes.new(name,'FLOAT_VECTOR','POINT').data.foreach_set('vector',delta.ravel())
+    part('Head')
 
 
 def shades():
-    for sign in (-1,1):
-        p,u,v,n = head_frame(sign*.86,1.695)
-        p+=n*.0025
-        pill('Orbital globe',p,.0109,ink,n=18)
-        pill('Cornea',p+n*.005,.0085,glass,n=18)
-        lid=[p+(u*cos(t)*.0117+v*sin(t)*.0098)+n*.002
-             for t in [tau*j/24 for j in range(24)]]
-        seamline('Orbital margin',lid,.00165,pine,True)
-
     def face(x,z):
-        return -.173+3*x*x+378*x**4+.07*(z-1.696)
+        return -.187+2.58*x*x+328*x**4+.08*(z-1.691)
     for s in (-1,1):
         def outline(scale,depth=0.):
             loop=[]
-            for i in range(44):
-                t=tau*i/44
+            for i in range(64):
+                t=tau*i/64
                 u=math.copysign(abs(cos(t))**.66,cos(t))
                 v=math.copysign(abs(sin(t))**.70,sin(t))
-                x=s*(.061+scale*(.045*u*(.964+.061*v)+.0023*v))
-                z=1.699+scale*(.031*v+.0021*u)
+                x=s*(.069+scale*(.046*u*(.986+.051*v)+.0023*v))
+                z=1.684+scale*(.026*v+.0031*u)+s*.001
                 loop.append((x,face(x,z)+depth,z))
             return loop
-        surface('Dark smoke lens',[outline(size,depth) for size,depth in
-                ((.10,-.003),(.6,-.0015),(1.,0),(1.,.002),(.15,.002))],glass)
-        tube('Hand polished acetate',outline(1.),.00385,rim,False,True,9)
-        seamline('Rim bevel',outline(1.01,-.0027),.0011,rim,True)
-        a=(s*.107,-.088,1.718)
-        box('Hinge',a,(.010,.012,.015),rim,.003)
-        temple=[a,(s*.114,-.078,1.716),(s*.115,-.064,1.711),
-                (s*.111,-.020,1.708),(s*.102,.022,1.703),(s*.077,.061,1.679)]
+        # One optical surface avoids doubling the density of the tint.
+        lens=[outline(i/12,-.002*(1-(i/12)**2)) for i in range(1,13)]
+        faces=[(j+k,j+(k+1)%64,j+64+(k+1)%64,j+k+64)
+               for j in range(0,11*64,64) for k in range(64)]
+        faces.append(tuple(reversed(range(64))))
+        mesh('Polarised lens',[p for ring in lens for p in ring],faces,glass)
+        tube('Hand polished acetate',outline(1.),.00315,rim,False,True,9)
+        seamline('Worn edge',outline(1.005,-.0025),.00079,gloves,True)
+        rng=Random(302+s)
+        brim=outline(1.01,-.0032)
+        for j in (4,8,18,25,26,42,51,55):
+            a,b=Vector(brim[j]),Vector(brim[j+1])
+            start=rng.uniform(.04,.69)
+            seamline('Rubbed acetate',[a.lerp(b,start),a.lerp(b,start+rng.uniform(.13,.30))],
+                     .00027,hide)
+        a=(s*.116,-.095,1.701)
+        box('Hinge',a,(.010,.014,.015),rim,.003)
+        temple=[a,(s*.121,-.084,1.699),(s*.122,-.067,1.697),
+                (s*.116,-.020,1.692),(s*.110,.022,1.685),(s*.084,.061,1.667)]
         sweep('Folded temples',[(*p,.0032,h) for p,h in zip(temple,(.006,.006,.0047,.004,.004,.003))],
               rim,segments=10)
-        for z in (1.715,1.721):
-            pill('Brass pin',(s*.107,-.094,z),.0014,brass,n=8)
-    tube('Saddle bridge',[(-.021,-.176,1.711),(-.010,-.179,1.715),
-         (0,-.180,1.716),(.010,-.179,1.715),(.021,-.176,1.711)],.0042,rim)
+        for z in (1.698,1.704):
+            pill('Brass pin',(s*.116,-.102,z),.0014,brass,n=8)
+        tube('Nose pad arm',[(s*.024,-.184,1.684),(s*.022,-.178,1.681),
+             (s*.020,-.170,1.673)],.0017,brass,sides=8)
+        pill('Nose pad',(s*.020,-.170,1.671),(.005,.008,.009),rim)
+    tube('Saddle bridge',[(-.024,-.185,1.693),(-.012,-.190,1.698),
+         (0,-.191,1.699),(.012,-.190,1.698),(.024,-.185,1.693)],.0031,rim)
 
 
 def head():
     pivot=(0.,.003,1.488)
     part('Head',pivot)
     start=set(bpy.context.scene.objects)
-    plumage()
+    plumage(pivot)
     bill()
+    eyes=[eye(s) for s in (-1,1)]
     shades()
-    turn(start,pivot,-9.,-.9)
+    pose=turn(start,pivot,-9.,-.9)
+    eyelids(eyes,pose,pivot)
 
 
 def signed(x, exponent):
@@ -340,7 +834,7 @@ def cloth(name, rings, stripes):
             up=Vector(rings[min(k+1,len(rings)-1)][j])-Vector(rings[max(0,k-1)][j])
             normal=along.cross(up).normalized()
             mid=pos+normal*.00033
-            thread=along.normalized()*.00041
+            thread=along.normalized()*(.00038+.000068*sin(17*i+3*k))
             verts.extend((mid-thread,mid+thread))
             if k:
                 u=start+2*k
@@ -376,7 +870,7 @@ def oxfords(sign,x,y):
         u = min(1.,max(0.,(v+93)/91))
         return 15*u*u*(3-2*u)
     def world(u,v,h):
-        return Vector((x+u*.001,y+v*.001,h*.001))
+        return Vector((x+u*.001115,y+v*.001,h*.001105))
 
     # A single continuous perimeter around toe, waist and heel. Each layer
     # shares the curve, including the lifted toe spring and tapered waist.
@@ -423,7 +917,7 @@ def oxfords(sign,x,y):
     for j in range(8):
         v=6.+j*9.1
         length=48+21*sin(pi*(j+.25)/8)
-        box('Heel tread',world(0,v,1.15),(length*.001,.0069,.00230),sole)
+        box('Heel tread',world(0,v,1.15),(length*.001115,.0069,.00255),sole)
     for j in range(11):
         v=-184+j*8.42
         width,_,medial=sample(last,v)
@@ -432,7 +926,7 @@ def oxfords(sign,x,y):
             pts=[]
             for w,t in [(4,-5),(width-6,0),(width-6,5.5),(4,.5)]:
                 pts.append(world(s*w-sign*medial,v+t,ground(v+t)))
-            surface('Forepart tread',[pts,[p+Vector((0,0,.0026)) for p in pts]],sole,smooth=False)
+            surface('Forepart tread',[pts,[p+Vector((0,0,.00286)) for p in pts]],sole,smooth=False)
 
     # Coordinate on the calfskin. Arcs are measured from the instep, going
     # down either side to the welt. The cap and quarters have skived edges.
@@ -479,6 +973,14 @@ def oxfords(sign,x,y):
     for v0 in (-212.99,81.99):
         seamline('Centre seam',[upper(v0,t*pi/24) for t in range(13)],.00026,calf)
     angles=[pi*(i/38-.5) for i in range(39)]
+    rng=Random(239+sign)
+    for i in range(31):
+        a=rng.uniform(.54,1.41)*rng.choice((1,-1))
+        v=rng.uniform(-210.,-181.)
+        length=rng.uniform(1.2,6.7)
+        angle=rng.uniform(-.29,.29)
+        seamline('Toe scuff',[point(v+length*t,a+angle*t,.14) for t in (0,.44,1)],
+                 rng.uniform(.00011,.00030),hide)
     seamline('Skived cap edge',[point(cap(a),a,.16) for a in angles],.0008,calf)
     for offset in (-2.25,-4.57):
         stitches([point(cap(a)+offset,a,.29) for a in angles],.00035,step=.0039,thread=hide)
@@ -521,7 +1023,7 @@ def oxfords(sign,x,y):
 def legs():
     part('Base')
     for s in (-1,1):
-        x,y=s*.114,s*.046
+        x,y=s*.134,s*.046
         oxfords(s,x,y)
         # Raised front creases and compressed cloth at the shoe and knee.
         leg=[
@@ -539,31 +1041,33 @@ def legs():
             crease=.005*abs(sin(t))**32
             breakage=math.exp(-((z-.15)/.07)**2)
             knee=math.exp(-((z-.48)/.053)**2)
-            wrinkle=(breakage*.0034+knee*.0025)*sin(4*t+z*87)+.0014*cos(3*t+z*12)
+            wrinkle=(breakage*.0041+knee*.0038)*sin(4*t+z*87+s*.46)+.0018*cos(3*t+z*12)
             dz=breakage*(.010*sin(t*2+s)+.012*cos(t-.9)) + knee*.009*sin(t*2.5)
             hem=math.exp(-((z-.095)/.079)**2)
             dz+=.036*max(0.,-sin(t))**3*hem
             b-=(.013*max(0.,-sin(t))-.006*max(0.,sin(t)))*hem
             a-=.008*hem
-            return (cx+(a+wrinkle)*signed(cos(t),.91),cy+(b+crease+wrinkle)*sin(t),z+dz)
+            volume=.18+.07*math.exp(-((z-.36)/.13)**2)
+            return (cx+(a*(1.+volume)+wrinkle)*signed(cos(t),.91),
+                    cy+(b*(1.+volume)+crease+wrinkle)*sin(t),z+dz)
         rings=sections(leg,56,sample_leg)
         cloth('Pressed trouser',rings,22)
         seamline('Trouser break',rings[1],.0012,seam,True)
         seamline('Side seam',[row[0 if s==1 else 28] for row in rings],.0011,seam)
-    loft('Trouser rise',[(.782,0,.015,.122,.084),(.831,0,.010,.162,.100),
-                         (.90,0,.012,.17,.112),(.96,0,.01,.155,.097)],suit)
+    loft('Trouser rise',[(.782,0,.015,.148,.094),(.831,0,.010,.194,.117),
+                         (.90,0,.012,.194,.124),(.96,0,.01,.191,.118)],suit)
 
 
 COAT=[
-    (.757,0,.009,.193,.133),(.762,0,.009,.195,.135),
-    (.783,0,.009,.196,.136),(.824,0,.011,.195,.136),
-    (.897,0,.009,.187,.130),(.964,0,.006,.178,.126),
-    (1.02,0,.004,.170,.121),(1.064,0,.002,.165,.117),
-    (1.114,0,.001,.165,.116),(1.175,0,.0,.175,.125),
-    (1.241,0,.002,.188,.134),(1.304,0,.003,.199,.137),
-    (1.355,0,.003,.203,.128),(1.388,0,.004,.203,.113),
-    (1.413,0,.003,.192,.102),(1.431,0,.002,.152,.091),
-    (1.449,0,.003,.095,.077),(1.456,0,.003,.071,.065)
+    (.757,0,.009,.228,.153),(.762,0,.009,.230,.155),
+    (.783,0,.009,.232,.155),(.824,0,.009,.230,.155),
+    (.897,0,.001,.221,.154),(.964,0,-.010,.217,.160),
+    (1.02,0,-.014,.214,.163),(1.064,0,-.016,.211,.165),
+    (1.114,0,-.013,.215,.166),(1.175,0,-.009,.226,.169),
+    (1.241,0,-.004,.241,.177),(1.304,0,-.001,.255,.179),
+    (1.355,0,.003,.261,.167),(1.388,0,.004,.260,.150),
+    (1.413,0,.004,.256,.136),(1.432,0,.004,.222,.124),
+    (1.452,0,.004,.162,.111),(1.465,0,.004,.109,.094)
 ]
 POWER = .852
 
@@ -571,10 +1075,18 @@ POWER = .852
 def coat_surface(t,z,x,y,rx,ry):
     u,v=cos(t),sin(t)
     split=.068*max(0,1-(z-.757)/.16)**2*abs(v)**32
-    waist=math.exp(-((z-1.062)/.078)**2)
-    tension=waist*(.0016*sin(z*78+4*t)+.0012*cos(z*49-4*t))
-    fullness=.002*cos(t*12)*max(0.,1-(z-.757)/.37)
-    return x+(rx+tension)*signed(u,POWER), y+(ry+tension+fullness)*signed(v,POWER), z+split
+    # Compression at the waist button and under loaded arms, uninterrupted
+    # across the cloth and mirrored in the cut of the lapels.
+    waist=math.exp(-((z-1.049)/.087)**2)
+    tension=waist*(.0034*sin(z*76+5*t)+.0027*cos(z*55-5*t))
+    tension-=.006*math.exp(-((z-1.037)/.019)**2-(u/.17)**2)*max(0.,-v)
+    tucks=math.exp(-((z-1.218-.041*u)/.099)**2)*(u*u)
+    tension+=tucks*(.0054*sin(61*z-6*v)+.0023*sin(115*z+7*v))
+    fullness=.0035*cos(t*12+.18*sin(17*z))*max(0.,1-(z-.757)/.37)
+    hem=.007*cos(t*5+1.69)*max(0.,1.-(z-.757)/.209)
+    roll=max(0.,(z-1.307)/.158)*u*u
+    return (x+(rx+tension)*signed(u,POWER),
+            y+(ry+tension+fullness)*signed(v,POWER)-.018*roll,z+split+hem)
 
 
 def front(x,z):
@@ -592,31 +1104,73 @@ def panel(name, pattern, mat, gap=.012, roll=.0035, thickness=.006, edge=False):
         for i in range(11):
             f=i/10
             x=a+(b-a)*f
-            row.append((x,front(x,z)-gap-roll*sin(pi*f),z))
+            fold=.0017*sin(4.7*pi*f+z*21)*sin(pi*f) if name=='Shirt' else 0.
+            row.append((x,front(x,z)-gap-roll*sin(pi*f)+fold,z))
         rings.append(row+[(x,y+thickness,z) for x,y,z in row[::-1]])
     surface(name,rings,mat)
     if edge:
         for j in (0,10):
             seamline('Pick stitching',[r[j] for r in rings],.00093,suit)
+        # Rubbed seam, including a few slightly lifted lengths of thread.
+        crease=[r[10] for r in rings]
+        stitches(crease,.00057,step=.0057,thread=chalk)
+        if name=='Rolled notch lapel':
+            a,b=map(Vector,crease[-4:-2])
+            m=(a+b)*.5
+            for i in (0,1,2,4):
+                p=m+(a-b)*(i-.5)*.16
+                seamline('Lapel darn',[p+Vector((.0015,-.00035,-.001)),
+                          p+Vector((0,-.0019,0.)),p+Vector((-.0017,-.0003,.002))],
+                         .00055,chalk)
 
 
 def bow():
     for s in (-1,1):
-        # Two pleated silk wings sit over the studs of the shirt.
-        sweep('Bow wing',[(s*.004,-.146,1.389,.009,.012),(s*.017,-.149,1.39,.010,.013),
-              (s*.041,-.148,1.390,.013,.023),(s*.059,-.144,1.392,.009,.028),
-              (s*.063,-.144,1.392,.007,.028),(s*.064,-.144,1.392,.004,.025)],silk,segments=16)
+        # An old hand-tied bow, drooping towards the case.
+        def tie(x,depth,z,w,h):
+            return (s*x,-.184-depth,1.390+z-.099*x*s,w,h)
+        sweep('Bow wing',[tie(.003,.001,0,.009,.012),tie(.018,.005,0,.011,.016),
+              tie(.048,.003,.001,.013,.024),tie(.063,.000,.002,.010,.029),
+              tie(.068,-.001,.004,.008,.03),tie(.070,-.002,.004,.005,.028)],silk,segments=16)
         for u in (-1,1):
-            sweep('Tucked silk fold',[(s*.013,-.155,1.39,.003,.002),
-                  (s*.036,-.158,1.39+.004*u,.003,.0027),
-                  (s*.058,-.151,1.392+.012*u,.0005,.0005)],oxblood,segments=8)
-    box('Knotted bow',(0,-.15,1.389),(.027,.030,.031),silk,.008,rot=(.005,.08,-.017),steps=4)
+            sweep('Tucked silk fold',[tie(.013,.012,0,.003,.002),
+                  tie(.041,.016,.004*u,.003,.0027),
+                  tie(.066,.006,.002+.013*u,.0005,.0005)],oxblood,segments=8)
+    box('Knotted bow',(0,-.19,1.389),(.030,.031,.033),silk,.009,rot=(.005,.16,-.063),steps=4)
+
+
+def rubbed_edge(ring, axis, seed):
+    """Broken yarn ends and abraded patches along the actual folded edge."""
+    rng=Random(seed)
+    n=len(ring)
+    center=sum(map(Vector,ring),Vector())/n
+    batches={m:([],[]) for m in (facing,chalk,seam)}
+    for _ in range(14):
+        j=rng.randrange(n)
+        a,b=Vector(ring[j]),Vector(ring[(j+1)%n])
+        u=(b-a).normalized()
+        v=(a-center).normalized()
+        t=rng.uniform(.03,.85)
+        for _ in range(rng.randrange(6,19)):
+            p=a.lerp(b,t)+u*rng.uniform(-.0065,.0065)
+            length=rng.uniform(.0015,.0054)
+            lift=rng.uniform(.001,.0024)
+            width=rng.uniform(.00022,.00091)
+            start=p-axis*.001
+            mid=p+lift*v+axis*.0007
+            end=p+v*lift*.62+axis*length+rng.uniform(-.0018,.0018)*u
+            verts,faces=batches[rng.choice((chalk,chalk,seam,facing,facing))]
+            i=len(verts)
+            verts.extend((start,mid-u*width,mid+u*width,end))
+            faces.extend(((i,i+1,i+2),(i+1,i+3,i+2)))
+    for m,(verts,faces) in batches.items():
+        mesh('Rubbed fabric edges',verts,faces,m)
 
 
 def chain():
     # A tailored Albert chain, with the dollar motif as a small pendant.
     def curve(t):
-        x=.003-.133*t
+        x=.003-.158*t
         z=1.037-.073*sin(t*pi)-.134*t
         return Vector((x,front(x,z)-.012,z))
     lengths=[0.]
@@ -640,25 +1194,26 @@ def chain():
 def jacket():
     part('Chest',(0,.003,1.012))
     rings=sections(COAT,112,coat_surface)
-    cloth('Two-button jacket',rings,52)
+    cloth('Two-button jacket',rings,56)
     seamline('Centre back seam',[r[28] for r in rings],.0012,seam)
     seamline('Bound hem',rings[1],.0014,seam,True)
+    rubbed_edge(rings[0],Vector((0.,0.,-1.)),13)
     panel('Shirt',[(z,-w,w) for z,w in [
-          (1.063,.005),(1.142,.033),(1.227,.065),(1.325,.093),
-          (1.39,.105),(1.421,.088),(1.446,.063)]],shirt,.005,.002)
+          (1.063,.005),(1.142,.040),(1.227,.076),(1.325,.109),
+          (1.39,.120),(1.421,.106),(1.452,.083)]],shirt,.006,.002)
     panel('Pleated placket',[(z,-w,w) for z,w in [
           (1.071,.0005),(1.091,.005),(1.125,.013),(1.215,.013),(1.265,.013),
           (1.335,.013),(1.395,.013)]],shirt,.008,.0008)
     for z in (1.167,1.24,1.313):
         pill('Horn stud',(0,front(0,z)-.011,z),(.0054,.003,.0054),rim,n=12)
-    loft('Starched collar',[(1.40,0,.003,.075,.079),(1.444,0,.003,.079,.081),
-        (1.461,0,.004,.076,.078),(1.463,0,.005,.072,.073),
-        (1.463,0,.005,.060,.061)],shirt,36,1)
+    loft('Starched collar',[(1.40,0,.003,.110,.115),(1.450,0,.003,.114,.116),
+        (1.469,0,.004,.107,.111),(1.471,0,.005,.103,.106),
+        (1.471,0,.005,.087,.091)],shirt,44,1)
     for s in (-1,1):
         def pair(name,pts,color,*args):
-            panel(name,[(z,s*a,s*b) for z,a,b in pts],color,*args)
-        pair('Spread collar',[(1.337,.057,.06),(1.379,.024,.075),(1.416,.009,.077),
-            (1.445,.025,.068),(1.459,.046,.056)],shirt,.021,.003,.021)
+            panel(name,[(z,s*a*1.23,s*b*1.23) for z,a,b in pts],color,*args)
+        pair('Spread collar',[(1.335,.057,.06),(1.379,.024,.075),(1.416,.012,.077),
+            (1.445,.025,.068),(1.465,.046,.056)],shirt,.022,.003,.021)
         pair('Rolled notch lapel',[(1.054,-.004,.004),(1.094,.008,.035),
             (1.165,.028,.079),(1.245,.049,.119),(1.311,.068,.146),
             (1.333,.074,.154),(1.351,.077,.108),(1.372,.079,.082)],
@@ -666,7 +1221,7 @@ def jacket():
         pair('Gorge',[(1.344,.076,.084),(1.355,.076,.104),(1.368,.074,.146),
               (1.392,.073,.133),(1.413,.072,.113),(1.438,.067,.088),
               (1.451,.061,.072)],facing,.0145,.0045,.014,True)
-        for z,mid,wide in ((.908,.121,.123),(1.236,.133,.082)):
+        for z,mid,wide in ((.908,.143,.132),(1.236,.165,.092)):
             if z>1. and s<0:
                 continue
             half=wide*.5
@@ -675,7 +1230,7 @@ def jacket():
             panel('Pocket flap',flap,suit,.009,.003,.009,True)
             seamline('Pocket welt',[(x,front(x,z)-.01,z) for x in
                                     [s*(mid+k*half/6) for k in range(-6,7)]],.0024,facing)
-    for i,x in enumerate((.114,.133,.153)):
+    for i,x in enumerate((.142,.164,.185)):
         panel('Handkerchief',[(1.235,x-.015,x+.015),(1.25,x-.010,x+.013),
               (1.266+.007*(i==1),x+.004,x+.006)],silk,.007,.002)
     seamline('Overlap',[(.003,front(.003,z)-.0014,z) for z in
@@ -685,8 +1240,46 @@ def jacket():
         rod('Horn button',(.001,y,z),(.001,y-.005,z),.010,rim,bevel=.0015,segments=18)
         for s in (-1,1):
             pill('Buttonhole',(.001+s*.002,y-.0053,z),.0011,seam,n=8)
+    # Raised thread lips follow the roll on either side of the buttonhole.
+    for dy,h,color in ((0.,0.,seam),(.0008,.002,chalk),(.0008,-.002,chalk)):
+        line=[]
+        for j in range(11):
+            t=j/10
+            x=.13+.028*t
+            z=1.309+.013*t+h
+            y=front(x,z)-.0158-.005*sin(pi*(x-.083)/.101)-dy
+            line.append((x,y,z))
+        seamline('Lapel welt',line,.00085 if h else .00134,color)
     bow()
     chain()
+
+
+def elbow_patch(rows,sign,at):
+    """Suede reinforcement follows the seam around a loaded sleeve."""
+    def point(i,t):
+        r=rows[i]
+        f=t*len(r)/tau
+        a=math.floor(f)
+        return r[a%len(r)].lerp(r[(a+1)%len(r)],f-a)
+    rings=[]
+    for offset in range(-7,8):
+        i=at+offset
+        u=offset/7
+        theta=(0. if sign>0 else pi)+.16*sign
+        wide=.67*math.sqrt(1.-.991*u*u)
+        center=sum(rows[i],Vector())/len(rows[i])
+        ring=[]
+        for j in range(19):
+            p=point(i,theta+wide*(j/9-1.))
+            ring.append(p+(p-center).normalized()*.0020)
+        rings.append(ring)
+    faces=[(i,i+1,i+20,i+19) for i in range((len(rings)-1)*19) if i%19!=18]
+    mesh('Buffed elbow patch',[p for ring in rings for p in ring],faces,suede)
+    path=[r[0] for r in rings]+rings[-1][1:-1]+[r[-1] for r in rings[::-1]]+rings[0][-2:0:-1]
+    seamline('Suede patch binding',path,.00132,calf,True)
+    stitches(path+[path[0]],.00049,step=.0042,thread=piping)
+    inside=[r[1] for r in rings]+[r[-2] for r in rings[::-1]]
+    stitches(inside+[inside[0]],.00058,step=.0042,thread=piping)
 
 
 def sleeve(sign, shoulder, elbow, wrist):
@@ -697,50 +1290,58 @@ def sleeve(sign, shoulder, elbow, wrist):
     # The elbow is one continuous tube. Several diagonal tucks follow the
     # inside of the bend rather than letting the stripes intersect there.
     rows=[]
-    def section(p,d,r,fold=0.):
+    def section(p,d,r,fold=0.,shoulder=0.):
         u=Vector((1,0,0))
         u=(u-d*d.dot(u)).normalized()
         v=d.cross(u)
         row=[]
+        p+=shoulder*Vector((-.012*sign,-.017,-.009))
         for i in range(60):
             t=tau*i/60
-            slack=.0011*sin(4*t+len(rows)*.55)
-            tuck=fold*(.008*cos(t*2+len(rows)*1.14)+.003*sin(t*5))
-            row.append(p+u*(r+slack+tuck)*cos(t)+v*(r*1.09+slack+tuck)*sin(t)
-                       +d*fold*.009*sin(t*2.0+len(rows)*.23))
+            slack=.0014*sin(4*t+len(rows)*.55)
+            tuck=fold*(.009*cos(t*2+len(rows)*1.14)+.003*sin(t*5))
+            drape=shoulder*sign*r*.19*cos(t)
+            row.append(p+u*(r+slack+tuck)*cos(t)+v*(r*1.12+slack+tuck)*sin(t)
+                       +d*(fold*.012*sin(t*2.0+len(rows)*.23)+drape))
         rows.append(row)
     # Fit an arc between the two tangents. A tightly bent elbow needs
     # enough radius to avoid turning the inner seam back through itself.
-    radius=max(.084,.074/math.tan(.5*bend))
+    radius=max(.097,.082/math.tan(.5*bend))
     reach=radius*math.tan(.5*bend)
     axis=upper.cross(lower).normalized()
     lead=mid-upper*reach
     center=lead+axis.cross(upper)*radius
     run=(mid-top).length-reach
-    for dist,r in ((-.065,.013),(-.061,.029),(-.05,.047),(-.032,.064),(-.007,.073),
-                   (.017,.075),(.047,.075),(.084,.073),(.127,.070),(.169,.066),(.201,.066)):
+    for dist,r in ((-.088,.013),(-.086,.035),(-.078,.058),(-.053,.081),(-.019,.093),
+                   (.014,.097),(.045,.099),(.078,.098),(.108,.095),(.145,.092),
+                   (.177,.087),(.202,.084)):
         if dist<run-.009:
-            section(top+upper*dist,upper,r)
+            section(top+upper*dist,upper,r,shoulder=min(1.,max(0.,(.117-dist)/.175)))
+    joint=len(rows)+6
     for i in range(13):
         t=i/12.
         turn=Quaternion(axis,bend*t)
         p=center+turn @ (lead-center)
-        section(p,turn @ upper,.064+.002*sin(pi*t)-.003*t,.28+.38*sin(t*pi))
+        section(p,turn @ upper,.083+.002*sin(pi*t)-.004*t,.28+.38*sin(t*pi))
     cuff=(end-mid).length
-    for dist,r in ((.114,.062),(.137,.061),(.159,.0585),(.177,.056),(.20,.054),
-                   (cuff-.046,.052),(cuff-.028,.052),(cuff-.022,.0515)):
-        if dist>reach+.007:
-            section(mid+lower*dist,lower,r)
+    for dist,r in ((.102,.078),(.13,.077),(.154,.075),(.175,.073),(.193,.070)):
+        if reach+.007<dist<cuff-.077:
+            section(mid+lower*dist,lower,r,.35)
+    for back,r in ((.074,.068),(.056,.064),(.041,.061),(.028,.059),(.022,.058)):
+        section(end-lower*back,lower,r,.15 if back>.041 else 0.)
     cloth('Tailored sleeve',rows,20)
-    seamline('Sleeve seam',[row[14] for row in rows],.001,seam)
+    seamline('Sleeve seam',[row[14] for row in rows],.0015,seam)
     seamline('Sleeve hem',rows[-2],.0013,seam,True)
-    rod('French cuff',end-lower*.044,end,.0485,shirt,bevel=.0024,segments=28)
+    rubbed_edge(rows[-1],lower,124+sign)
+    elbow_patch(rows,sign,joint)
+    rod('French cuff',end-lower*.044,end,.0535,shirt,bevel=.0024,segments=28)
     normal=Vector((sign,0,0))
     normal=(normal-lower*normal.dot(lower)).normalized()
-    pill('Cufflink',end-lower*.012+normal*.048,.0055,brass,n=12)
-    for j in range(4):
-        p=end-lower*(.046+.017*j)+normal*(.053+j*.0013)
-        rod('Kissing sleeve button',p-normal*.001,p+normal*.002,.0067,
+    pill('Cufflink',end-lower*.012+normal*.053,.0055,brass,n=12)
+    edge=[row[0 if sign>0 else 30] for row in rows[-8:]]
+    for j in range(3):
+        p=edge[-3-j]
+        rod('Kissing sleeve button',p-normal*.002,p+normal*.003,.0066,
             rim,bevel=.001,segments=12)
 
 
@@ -752,7 +1353,7 @@ def bolt(cx,cy,cz,scale,material):
 
 
 def coffee():
-    x,y,z=-.259,-.389,1.274
+    x,y,z=-.303,-.389,1.274
     rod('Rolled paper cup',(x,y,z-.068),(x,y,z+.069),.0318,shirt,.044,
         bevel=.001,segments=40)
     rod('Foot',(x,y,z-.069),(x,y,z-.064),.032,shirt,.033,.001,segments=32)
@@ -983,7 +1584,7 @@ def stitches(points, radius=.0005, step=.0062, thread=None):
 
 
 def attache():
-    x,y,z=.294,-.069,.755
+    x,y,z=.338,-.069,.755
     start=set(bpy.context.scene.objects)
     box('Soft leather gusset',(x,y,.529),(.097,.391,.274),gloves,.018,steps=5)
     for s in (-1,1):
@@ -1027,15 +1628,15 @@ def attache():
 
 
 def arms():
-    r=(-.198,.007,1.355)
+    r=(-.242,.007,1.355)
     part('ArmR',r)
-    sleeve(-1,r,(-.275,-.039,1.049),(-.293,-.287,1.223))
-    part('WristR',(-.293,-.287,1.223))
+    sleeve(-1,r,(-.319,-.039,1.049),(-.337,-.287,1.223))
+    part('WristR',(-.337,-.287,1.223))
     coffee()
-    l=(.198,.004,1.354)
+    l=(.242,.004,1.354)
     part('ArmL',l)
-    sleeve(1,l,(.267,.018,1.087),(.294,-.069,.837))
-    part('WristL',(.294,-.069,.837))
+    sleeve(1,l,(.311,.018,1.087),(.338,-.069,.837))
+    part('WristL',(.338,-.069,.837))
     attache()
 
 

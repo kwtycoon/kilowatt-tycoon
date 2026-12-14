@@ -213,7 +213,7 @@ pub fn charger_cooldown_system(
 /// Helper to inject a fault and immediately clear all session state.
 /// This ensures no power flows through a faulted charger even within the same frame.
 /// The fault is NOT immediately visible to the player - detection depends on OEM tier.
-fn inject_fault(charger: &mut Charger, fault_type: FaultType, game_time: f32) {
+pub(super) fn inject_fault(charger: &mut Charger, fault_type: FaultType, game_time: f32) {
     charger.current_fault = Some(fault_type);
     charger.fault_occurred_at = Some(game_time);
     charger.fault_detected_at = None;

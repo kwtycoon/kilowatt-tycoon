@@ -14,7 +14,7 @@ use crate::components::driver::{DriverMood, MovementPhase, VehicleMovement, Vehi
 use crate::resources::{
     EnvironmentState, GameClock, ImageAssets, MultiSiteManager, SiteArchetype, SiteGrid, SiteId,
 };
-use crate::systems::sprite::{DriverCharacterSprite, VehicleSprite, get_mood_image};
+use crate::systems::sprite::{DriverCharacterSprite, VehicleSprite, get_mood_image, vehicle_body};
 
 /// Marker for ambient (non-customer) traffic
 #[derive(Component)]
@@ -95,23 +95,6 @@ impl AmbientTrafficTimer {
     }
 }
 
-/// Get vehicle image handle based on type
-fn get_vehicle_image(assets: &ImageAssets, vehicle_type: VehicleType) -> Handle<Image> {
-    match vehicle_type {
-        VehicleType::Compact => assets.vehicle_compact.clone(),
-        VehicleType::Sedan => assets.vehicle_sedan.clone(),
-        VehicleType::Suv => assets.vehicle_suv.clone(),
-        VehicleType::Crossover => assets.vehicle_crossover.clone(),
-        VehicleType::Pickup => assets.vehicle_pickup.clone(),
-        VehicleType::Bus => assets.vehicle_bus.clone(),
-        VehicleType::Semi => assets.vehicle_semi.clone(),
-        VehicleType::Tractor => assets.vehicle_tractor.clone(),
-        VehicleType::Scooter => assets.vehicle_scooter.clone(),
-        VehicleType::Motorcycle => assets.vehicle_motorcycle.clone(),
-        VehicleType::Firetruck => assets.vehicle_firetruck.clone(),
-    }
-}
-
 /// Spawn a drive-by vehicle (ambient traffic that drives past the station)
 ///
 /// This helper is used both for random ambient traffic spawning and for
@@ -130,6 +113,10 @@ pub fn spawn_drive_by_vehicle(
     mood: DriverMood,
     site_id: crate::resources::SiteId,
 ) -> Option<Entity> {
+    // This helper follows the public road. Boats enter via the fairway.
+    if vehicle_type == VehicleType::Speedboat {
+        return None;
+    }
     // Determine start and end grid positions based on direction
     let road_y = grid.entry_pos.1;
     let (start_grid_x, end_grid_x) = match direction {
@@ -163,17 +150,7 @@ pub fn spawn_drive_by_vehicle(
         length_tiles: footprint_len,
     };
 
-    // Get images before entering spawn closure
-    let vehicle_image = get_vehicle_image(image_assets, vehicle_type);
     let mood_image = get_mood_image(image_assets, mood);
-
-    // Calculate scale using intended world size and actual PNG dimensions
-    let intended_size = crate::resources::sprite_metadata::vehicle_world_size(vehicle_type);
-    let ambient_scale = if let Some(image) = images.get(&vehicle_image) {
-        intended_size.scale_for_image(image)
-    } else {
-        0.2 // Fallback if image not loaded yet
-    };
 
     // bevy_northstar components for pathfinding
     let agent_pos = AgentPos(UVec3::new(start_grid_x as u32, road_y as u32, 0));
@@ -216,8 +193,7 @@ pub fn spawn_drive_by_vehicle(
             // Z = 2.0 to render above parking lines/decals (Z ~1.3)
             // No rotation on child - parent handles rotation in update_ambient_sprite_positions
             vehicle_parent.spawn((
-                Sprite::from_image(vehicle_image.clone()),
-                Transform::from_xyz(0.0, 0.0, 2.0).with_scale(Vec3::splat(ambient_scale)),
+                vehicle_body(image_assets, images, vehicle_type),
                 VehicleSprite {
                     driver_entity: ambient_entity,
                 },
@@ -302,6 +278,7 @@ pub fn spawn_ambient_traffic(
 
     let roll = rng.random_range(0..100);
     let vehicle_type = match site_state.archetype {
+        SiteArchetype::Marina => VehicleType::CamperVan,
         SiteArchetype::ScooterHub => match roll {
             0..74 => VehicleType::Scooter,
             74..97 => VehicleType::Motorcycle,
@@ -439,6 +416,7 @@ pub fn update_ambient_sprite_positions(
 // cleanup_driver_sprites in sprite.rs which checks for both Driver and AmbientVehicle parents.
 
 fn diversion_bay(
+    grid: &SiteGrid,
     bays: &[(i32, i32, crate::resources::ChargerPadType)],
     occupied: &[(i32, i32)],
     vehicle: VehicleType,
@@ -446,7 +424,9 @@ fn diversion_bay(
 ) -> Option<(i32, i32)> {
     bays.iter()
         .filter(|(x, y, pad)| {
-            vehicle.is_compatible_with(pad.to_charger_type()) && !occupied.contains(&(*x, *y))
+            grid.get_content(*x, *y).accepts_vehicle(vehicle)
+                && vehicle.is_compatible_with(pad.to_charger_type())
+                && !occupied.contains(&(*x, *y))
         })
         .choose(rng)
         .map(|&(x, y, _)| (x, y))
@@ -507,6 +487,7 @@ pub fn ambient_to_customer_system(
         let bay = online
             .then(|| {
                 diversion_bay(
+                    &site.grid,
                     &charger_bays,
                     &occupied_bays,
                     ambient.vehicle_type,
@@ -660,16 +641,48 @@ mod tests {
     }
 
     #[test]
+    fn arriving_camper_never_diverts_into_a_charging_slip() {
+        use crate::resources::TileContent;
+        let bays = [(2, 3, ChargerPadType::L2), (5, 6, ChargerPadType::L2)];
+        let mut grid = SiteGrid::new(10, 10);
+        grid.set_tile_content(2, 3, TileContent::BoatSlip);
+        grid.set_tile_content(5, 6, TileContent::CamperBay);
+        let mut rng = rand::rng();
+        let mut divert = |taken: &[(i32, i32)]| {
+            diversion_bay(&grid, &bays, taken, VehicleType::CamperVan, &mut rng)
+        };
+        assert_eq!(divert(&[]), Some((5, 6)));
+        assert_eq!(divert(&[(5, 6)]), None);
+    }
+
+    #[test]
     fn ambient_diversions_require_a_free_compatible_bay() {
+        use crate::resources::TileContent;
         let bays = [(2, 3, ChargerPadType::L2), (5, 6, ChargerPadType::DCFC350)];
+        let mut grid = SiteGrid::new(10, 10);
+        for (x, y, _) in bays {
+            grid.set_tile_content(x, y, TileContent::ParkingBayNorth);
+        }
         let mut rng = rand::rng();
         for vehicle in [VehicleType::Bus, VehicleType::Semi, VehicleType::Firetruck] {
-            assert_eq!(diversion_bay(&bays, &[], vehicle, &mut rng), Some((5, 6)));
-            assert_eq!(diversion_bay(&bays, &[(5, 6)], vehicle, &mut rng), None);
+            assert_eq!(
+                diversion_bay(&grid, &bays, &[], vehicle, &mut rng),
+                Some((5, 6))
+            );
+            assert_eq!(
+                diversion_bay(&grid, &bays, &[(5, 6)], vehicle, &mut rng),
+                None
+            );
         }
         for vehicle in [VehicleType::Scooter, VehicleType::Motorcycle] {
-            assert_eq!(diversion_bay(&bays, &[], vehicle, &mut rng), Some((2, 3)));
-            assert_eq!(diversion_bay(&bays, &[(2, 3)], vehicle, &mut rng), None);
+            assert_eq!(
+                diversion_bay(&grid, &bays, &[], vehicle, &mut rng),
+                Some((2, 3))
+            );
+            assert_eq!(
+                diversion_bay(&grid, &bays, &[(2, 3)], vehicle, &mut rng),
+                None
+            );
         }
     }
 }

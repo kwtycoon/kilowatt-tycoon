@@ -5,7 +5,9 @@
 use super::{Scene, ViewMode, charger, equipment, people, traffic};
 use bevy::{camera::visibility::VisibilitySystems, prelude::*};
 use kilowatt_tycoon::{
-    components::{BelongsToSite, Charger, ConnectorOperation, Driver, DriverState, PlugPhase},
+    components::{
+        BelongsToSite, Charger, ConnectorOperation, Driver, DriverState, PlugPhase, VehicleType,
+    },
     resources::{BuildState, GameClock, MultiSiteManager, SiteGrid},
     states::AppState,
     systems::{PhysicalConnections, release_connector},
@@ -217,15 +219,21 @@ fn pace(
     mut time: ResMut<Time<Virtual>>,
     mut restore: Local<Option<f32>>,
 ) {
-    let factor = mode
-        .follow
-        .target
-        .filter(|_| {
-            mode.follow.enabled
-                && !mode.flat
-                && state.get().is_simulation_active()
-                && !clock.day_ending
+    // A cable inspection belongs to the dispenser, not the last driver
+    // followed. Restore the chosen speed during charging and between visits.
+    let subject = if mode.follow.enabled {
+        mode.follow.target
+    } else {
+        mode.detail.and_then(|detail| {
+            let super::management::View::Cable { .. } = detail.view else {
+                return None;
+            };
+            let (driver, pose) = work.deployment(detail.unit)?;
+            (pose.step != VisitStep::Waiting).then_some(driver)
         })
+    };
+    let factor = subject
+        .filter(|_| !mode.flat && state.get().is_simulation_active() && !clock.day_ending)
         .map_or(1., |id| {
             if let Some(pose) = work.get(id) {
                 if pose.step == VisitStep::Waiting {
@@ -307,7 +315,14 @@ fn advance(
             .get(&id)
             .is_none_or(|v| v.charger != pad || v.plan.model != model);
         let visible = vehicles.body.get(&id).copied();
-        if let (Some(v), Some(body)) = (work.visits.get(&id), visible) {
+        // Plan from the stationary pier, not the heaving hull. Rebuilding
+        // the walk every time a wave passes would restart the stroke.
+        let pier = d
+            .assigned_bay
+            .filter(|_| d.vehicle_type == VehicleType::Speedboat);
+        if pier.is_none()
+            && let (Some(v), Some(body)) = (work.visits.get(&id), visible)
+        {
             reset |= v.plan.body.rotation.dot(body.rotation).abs() < 0.9999
                 || v.plan.body.translation.distance_squared(body.translation) > 0.0001;
         }
@@ -321,18 +336,27 @@ fn advance(
                     + SiteGrid::footprint_center(0, 0, site.grid.width, site.grid.height),
             };
             let base = equipment::mounting(&map, site, cell);
-            let body = visible.unwrap_or_else(|| {
+            let berthed = pier.map(|(x, y)| {
+                let center = map.map(site.world_offset() + SiteGrid::grid_to_world(x, y));
+                Transform::from_translation(center).with_rotation(base.rotation)
+            });
+            let body = berthed.or(visible).unwrap_or_else(|| {
                 let p = d.assigned_bay.map_or_else(
                     || map.map(gt.translation().truncate()),
                     |(x, y)| map.map(site.world_offset() + SiteGrid::grid_to_world(x, y)),
                 );
                 let yaw = gt.rotation().to_euler(EulerRot::ZYX).0;
+                let into_lane =
+                    if d.vehicle_type == kilowatt_tycoon::components::VehicleType::CamperVan {
+                        Vec3::Z
+                    } else {
+                        base.rotation * Vec3::Z
+                    };
                 let nose = traffic::parked_nose(
                     d.vehicle_type,
                     Quat::from_rotation_y(yaw) * Vec3::NEG_Z,
-                    base.rotation * Vec3::Z,
+                    into_lane,
                 );
-                let into_lane = base.rotation * Vec3::Z;
                 let pull_in =
                     traffic::fit(d.vehicle_type, variant).pull_in(nose.dot(into_lane) > 0.);
                 Transform::from_translation(p - into_lane * pull_in)
@@ -425,8 +449,11 @@ fn advance(
                 phase: PlugPhase::Seated,
             });
         }
-        if live && visible.is_some() {
-            let frame = visit.frame(returning);
+        if live && let Some(body) = visible {
+            let mut frame = visit.frame(returning);
+            if pier.is_some() {
+                visit.plan.follow_hull(&mut frame, body, visit.cursor);
+            }
             work.poses.insert(id, frame);
             work.cables.insert(pad, id);
         }
@@ -446,4 +473,4 @@ fn advance(
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

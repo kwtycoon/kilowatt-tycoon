@@ -16,7 +16,7 @@ fn join(grid: &SiteGrid, left: (i32, i32, i32), right: (i32, i32, i32)) -> bool 
                 })))
 }
 
-pub(super) fn build(
+pub(in super::super) fn build(
     grid: &SiteGrid,
     center: impl Fn(i32, i32) -> Vec3,
     parent: &mut ChildSpawnerCommands,

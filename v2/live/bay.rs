@@ -23,11 +23,17 @@ pub(super) const CREST: f32 = RUBBER[RUBBER.len() - 1].1;
 
 /// Highest solid surface below a shoe or a lead in the cabinet's frame.
 pub(super) fn floor(at: Vec2) -> f32 {
-    if at.abs().cmplt(SLAB).all() {
+    floor_under(at, 0.)
+}
+
+/// Highest solid under a square footprint. A round lead needs support
+/// before its centre crosses the short, vertical end of a wheel stop.
+pub(super) fn floor_under(at: Vec2, half: f32) -> f32 {
+    if (at.abs() - Vec2::splat(half)).cmplt(SLAB).all() {
         return DECK;
     }
-    let depth = (at.y - (PITCH - STOP)).abs();
-    if at.x.abs() < HALF_SPAN && depth < RUBBER[0].0 {
+    let depth = ((at.y - (PITCH - STOP)).abs() - half).max(0.);
+    if at.x.abs() < HALF_SPAN + half && depth < RUBBER[0].0 {
         for edge in RUBBER.windows(2).skip(1) {
             let [(d0, h0), (d1, h1)] = [edge[0], edge[1]];
             if depth >= d1 {
@@ -57,6 +63,7 @@ pub(super) fn rolling_clearance(radius: f32) -> f32 {
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Fit {
+    pub kind: kilowatt_tycoon::components::VehicleType,
     pub front: Vec3,
     pub rear: Vec3,
     pub long: bool,
@@ -66,6 +73,10 @@ impl Fit {
     /// Positive moves toward the cabinet. Keep the walking gap behind the
     /// slab open on buses, whose front wheels sit well behind the bumper.
     pub fn pull_in(self, reversed: bool) -> f32 {
+        use kilowatt_tycoon::components::VehicleType;
+        if matches!(self.kind, VehicleType::CamperVan | VehicleType::Speedboat) {
+            return 0.;
+        }
         let hub = if reversed { self.rear } else { self.front };
         let gap = if self.long {
             0.090
@@ -97,5 +108,9 @@ mod tests {
         }
         assert_eq!(floor(vec2(0., PITCH - STOP)), CREST);
         assert_eq!(floor(vec2(0., 1.)), 0.);
+        let edge = vec2(HALF_SPAN + 0.005, PITCH - STOP);
+        assert_eq!(floor(edge), 0.);
+        assert_eq!(floor_under(edge, 0.015), CREST);
+        assert_eq!(floor_under(edge + Vec2::X * 0.02, 0.015), 0.);
     }
 }

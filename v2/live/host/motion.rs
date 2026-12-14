@@ -1,0 +1,190 @@
+//! Motion for the selected operator on the forecourt. The host steers the
+//! root. This pass layers feet, grip and gestures on the shared GLB pose,
+//! leaving studio shots and other operators on the original rigid meshes.
+use super::*;
+use CharacterKind::{Ant, Mallard, Raccoon};
+use kilowatt_tycoon::resources::GameClock;
+
+mod body;
+mod scanner;
+mod skin;
+
+#[derive(Component, Default, Copy, Clone, Debug, Eq, PartialEq)]
+pub(super) enum Action {
+    #[default]
+    Idle,
+    Walk,
+    Repair,
+    Assist,
+    Guard,
+}
+
+#[derive(Component)]
+struct Rig {
+    base: Entity,
+    chest: Entity,
+    head: Entity,
+    arms: [Entity; 2],
+    wrists: [Option<(Entity, Vec3)>; 2],
+    forearm: Option<Entity>,
+    tail: Option<Entity>,
+    bones: [[Entity; 3]; 2],
+    shadows: Vec<(Entity, Transform)>,
+    scanner: Option<(Entity, Vec<Entity>)>,
+    frozen: Vec<(Entity, Transform)>,
+    cycle: body::Cycle,
+}
+
+pub(super) fn install(app: &mut App) {
+    app.add_systems(
+        PostUpdate,
+        (skin::bind, perform)
+            .chain()
+            .after(super::orders::advance)
+            .after(crate::live::operators::RestPose)
+            .before(TransformSystems::Propagate),
+    );
+}
+
+type Joints<'w, 's> = Query<'w, 's, &'static mut Transform, Without<Host>>;
+
+impl Rig {
+    fn act(&self, kind: CharacterKind, pose: &body::Body, joints: &mut Joints) {
+        let base = pose.pelvis;
+        *joints.get_mut(self.base).unwrap() = base;
+        for (side, [hip, knee, ankle]) in self.bones.iter().copied().enumerate() {
+            *joints.get_mut(hip).unwrap() = pose.bones[side][0];
+            *joints.get_mut(knee).unwrap() = pose.bones[side][1];
+            *joints.get_mut(ankle).unwrap() = pose.feet[side];
+        }
+        for &(e, rest) in &self.shadows {
+            let side = usize::from(rest.translation.x > 0.);
+            let foot = pose.feet[side];
+            let above = foot.transform_point(rest.translation);
+            let height = rest.translation.y + pose.support[side];
+            let shrink = (1. - (above.y - height) * 6.).clamp(0.2, 1.);
+            let forward = foot.rotation * rest.rotation * Vec3::Z;
+            *joints.get_mut(e).unwrap() = Transform {
+                translation: above.with_y(height),
+                rotation: Quat::from_rotation_y(forward.x.atan2(forward.z)),
+                scale: rest.scale * shrink,
+            };
+        }
+
+        // operators::pose has just written the breathing/greeting rotations.
+        // Layer this frame's motion once and keep its two-hand constraints.
+        let layer = |q: &mut Joints, e: Entity, delta: Quat| {
+            let mut joint = q.get_mut(e).unwrap();
+            joint.rotation = delta * joint.rotation;
+            joint.rotation
+        };
+        let chest = base.rotation * layer(joints, self.chest, pose.chest);
+        layer(joints, self.head, pose.head);
+        if let Some(tail) = self.tail {
+            layer(joints, tail, pose.tail);
+        }
+        for i in 0..2 {
+            let arm = chest * layer(joints, self.arms[i], pose.arm[i]);
+            if let Some((id, rest)) = self.wrists[i] {
+                let hand = if i == 0 {
+                    let frame = body::pivot(body::elbow(kind), pose.elbow);
+                    *joints.get_mut(self.forearm.unwrap()).unwrap() = frame;
+                    frame
+                } else {
+                    Transform::IDENTITY
+                };
+                let mut wrist = joints.get_mut(id).unwrap();
+                wrist.translation = hand.transform_point(rest);
+                wrist.rotation = if kind == Mallard {
+                    // Cancel pitch and roll at the case or cup. The reader,
+                    // on the other hand, scans up the cabinet with his wrist.
+                    let level = Quat::from_rotation_arc(Vec3::Y, arm.inverse() * Vec3::Y);
+                    if i == 0 && pose.scanner {
+                        level * Quat::from_rotation_x(pose.elbow.x * 0.43 - 0.14)
+                    } else {
+                        level
+                    }
+                } else {
+                    hand.rotation * pose.meter * wrist.rotation
+                };
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn perform(
+    time: Res<Time>,
+    clock: Res<GameClock>,
+    build: Res<BuildState>,
+    floor: Res<super::orders::MapCache>,
+    mode: Res<ViewMode>,
+    state: Res<State<AppState>>,
+    mut hosts: Query<(&Host, &Action, &Transform, &mut Rig)>,
+    mut joints: Joints,
+    mut visible: Query<&mut Visibility>,
+) {
+    let photo = mode.group_photo || mode.portrait.is_some();
+    let elapsed = time.delta_secs().min(0.15);
+    let dt = if *state.get() != AppState::Playing {
+        0.
+    } else if build.is_open {
+        elapsed * clock.speed.visual_multiplier()
+    } else {
+        elapsed * 3.
+    };
+    for (host, &action, at, mut rig) in &mut hosts {
+        // Preserve a frozen work pose behind the pause menu even though
+        // other copies of this character still greet the player there.
+        if !photo && dt == 0. && !rig.frozen.is_empty() {
+            for &(e, pose) in &rig.frozen {
+                *joints.get_mut(e).unwrap() = pose;
+            }
+            continue;
+        }
+        rig.cycle.update(host.kind, at.translation, action, dt);
+        let pose = if photo && action != Action::Walk {
+            body::Body::default()
+        } else {
+            rig.cycle.on(host.kind, |foot| {
+                floor.cached().map_or(0., |surface| {
+                    let p = at.transform_point(foot);
+                    surface.height(p.xz()) - at.translation.y
+                })
+            })
+        };
+        rig.act(host.kind, &pose, &mut joints);
+        if let Some((tool, cup)) = &rig.scanner {
+            let show = |on| {
+                if on {
+                    Visibility::Inherited
+                } else {
+                    Visibility::Hidden
+                }
+            };
+            visible
+                .get_mut(*tool)
+                .unwrap()
+                .set_if_neq(show(pose.scanner));
+            for &part in cup {
+                visible
+                    .get_mut(part)
+                    .unwrap()
+                    .set_if_neq(show(!pose.scanner));
+            }
+        }
+        rig.frozen.clear();
+        let upper = [
+            Some(rig.chest),
+            Some(rig.head),
+            Some(rig.arms[0]),
+            Some(rig.arms[1]),
+            rig.tail,
+            rig.wrists[0].map(|p| p.0),
+            rig.wrists[1].map(|p| p.0),
+        ];
+        for e in upper.into_iter().flatten() {
+            rig.frozen.push((e, *joints.get(e).unwrap()));
+        }
+    }
+}

@@ -83,20 +83,22 @@ impl Plugin for OcppPlugin {
             (
                 ocpp_reset_system,
                 ocpp_boot_system,
+                ocpp_heartbeat_system,
                 ocpp_start_transaction_system,
                 ocpp_stop_transaction_system,
                 ocpp_status_system,
                 ocpp_meter_values_system,
-                ocpp_heartbeat_system,
                 ocpp_charging_profile_system,
                 ocpp_hacker_event_system,
             )
                 .chain()
+                // Observe the same frame as OCPI, including closing-time payments.
+                .after(crate::systems::day_ending_system)
+                .after(crate::systems::GameSystemSet::MovementUpdate)
                 .run_if(in_state(AppState::Playing)),
         );
 
-        // Day-end cleanup: emit final status + heartbeat per charger so the
-        // analytics pipeline sees clean boundaries (no open-ended faults/offline).
+        // Preserve outstanding faults in the final snapshot and heartbeat.
         app.add_systems(OnEnter(AppState::DayEnd), ocpp_day_end_system);
 
         // Connection send system — always runs (flushes queued messages even during pause)
@@ -105,11 +107,9 @@ impl Plugin for OcppPlugin {
         // WASM-only: live feed bridge to JS overlay
         #[cfg(target_arch = "wasm32")]
         {
-            app.init_resource::<feed::OcppFeedState>();
-            app.add_systems(
-                PostUpdate,
-                feed::ocpp_feed_system.run_if(in_state(AppState::Playing)),
-            );
+            app.init_resource::<feed::OcppFeedState>()
+                .add_systems(OnEnter(AppState::Loading), feed::reset)
+                .add_systems(PostUpdate, feed::ocpp_feed_system);
         }
 
         // Status logging — periodic summary
