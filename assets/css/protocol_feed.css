@@ -40,6 +40,13 @@ body:not(.game-mode) :is(#protocol-feed, #nerd-curtain-tab),
   user-select: none;
   color: var(--mint);
 }
+#nerd-curtain-tab.pf-left {
+  left: 0;
+  right: auto;
+  border-left: none;
+  border-right: 1px solid #3d5063;
+  border-radius: 0 11px 11px 0;
+}
 #nerd-curtain-tab span {
   writing-mode: vertical-rl;
   font: 700 11px var(--mono);

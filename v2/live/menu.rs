@@ -9,9 +9,13 @@ use bevy::{
 use kilowatt_tycoon::{
     audio::SoundEnabled,
     resources::*,
+    save::{CompanySaves, SaveAction, SaveStatus},
     states::{self, AppState, PauseMenuButton, PauseMenuUI},
     ui,
+    weekly::Weekly,
 };
+
+pub(super) mod checkpoint;
 
 const INK: Color = Color::srgb_u8(10, 22, 36);
 const RAISED: Color = Color::srgb_u8(24, 40, 58);
@@ -28,6 +32,7 @@ pub(super) enum Page {
     Main,
     Controls,
     Restart,
+    Leave,
 }
 
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
@@ -40,9 +45,12 @@ pub(super) enum Choice {
     Cancel,
     Back,
     Confirm,
+    Menu,
+    Leave,
 }
 
 pub(super) fn install(app: &mut App) {
+    checkpoint::install(app);
     app.insert_resource(states::CustomPauseUi)
         .init_resource::<Page>()
         .add_systems(OnEnter(AppState::Paused), spawn)
@@ -120,9 +128,6 @@ impl Skin<'_> {
             Choice::Resume => {
                 row.insert(PauseMenuButton::Resume);
             }
-            Choice::Confirm => {
-                row.insert(PauseMenuButton::MainMenu);
-            }
             Choice::Sound => {
                 row.insert(ui::SoundToggleButton);
             }
@@ -164,7 +169,7 @@ fn colors(action: Choice, over: bool) -> (Color, Color) {
             },
             INK,
         ),
-        Choice::Confirm => (
+        Choice::Confirm | Choice::Leave => (
             if over {
                 Color::srgb_u8(255, 181, 158)
             } else {
@@ -216,6 +221,8 @@ fn spawn(
     clock: Res<GameClock>,
     sites: Res<MultiSiteManager>,
     game: Res<GameState>,
+    weekly: Res<Weekly>,
+    build: Res<BuildState>,
     assets: Res<AssetServer>,
 ) {
     *page = Page::Main;
@@ -268,7 +275,7 @@ fn spawn(
                         },16.,BODY));
                     });
                 });
-            for page in [Page::Main,Page::Controls,Page::Restart] {
+            for page in [Page::Main,Page::Controls,Page::Restart,Page::Leave] {
                 sheet.spawn((
                     page,Node{display:if page==Page::Main{Display::Flex}else{Display::None},
                     width:px(440),justify_content:JustifyContent::SpaceBetween,..column(12.)}
@@ -285,10 +292,27 @@ fn spawn(
                         panel.spawn(column(9.)).with_children(|buttons|{
                             skin.button(buttons,Choice::Resume,"Resume","play","Esc");
                             skin.button(buttons,Choice::Controls,"Controls","help","›");
-                            skin.button(buttons,Choice::Sound,"Audio","sound",sound.label());
-                            skin.button(buttons,Choice::Units,"Units","tune",units.label());
+                            buttons.spawn(spread()).with_children(|row|{
+                                for (choice,title,icon,hint) in [
+                                    (Choice::Sound,"Audio","sound",sound.label()),
+                                    (Choice::Units,"Units","tune",units.label()),
+                                ] {
+                                    row.spawn(Node{width:px(215),..default()}).with_children(|p|{
+                                        skin.button(p,choice,title,icon,hint);
+                                    });
+                                }
+                            });
                         });
-                        skin.button(panel,Choice::Restart,"Start a new game","left","›");
+                        if weekly.active() {
+                            panel.spawn(skin.label(weekly.progress(),18.,GOLD));
+                            skin.button(panel,Choice::Menu,"Leave challenge","prev","›");
+                        } else {
+                            panel.spawn(column(9.)).with_children(|p|{
+                                checkpoint::mount(p);
+                                skin.button(p,Choice::Menu,"Company menu","prev","›");
+                                skin.button(p,Choice::Restart,"Start a new game","left","›");
+                            });
+                        }
                     }
                     Page::Controls=> {
                         panel.spawn(skin.label("Controls",31.,PAPER));
@@ -314,12 +338,37 @@ fn spawn(
                         panel.spawn(column(18.)).with_children(|top|{
                             top.spawn(skin.icon("warning",38.,CORAL));
                             top.spawn(skin.label("Start a new game?",32.,PAPER));
-                            top.spawn(skin.label(format!("This ends {}’s current run on day {}. You’ll lose the stations, equipment, contracts and cash from this run.",profile.name,clock.day),19.,BODY));
+                            top.spawn(skin.label(format!("This ends {}’s current run on day {}. Your first new save will replace the old company, including its stations, contracts and cash.",profile.name,clock.day),19.,BODY));
                             top.spawn(skin.label("Your achievements and preferences will carry over.",17.,MINT));
                         });
                         panel.spawn(column(10.)).with_children(|actions|{
-                            skin.button(actions,Choice::Cancel,"Keep this game","prev","Esc");
+                            // The original Restart button is near the bottom edge.
+                            // A double-click there must land on the safe choice.
                             skin.button(actions,Choice::Confirm,"End run and start over","left","");
+                            skin.button(actions,Choice::Cancel,"Keep this game","prev","Esc");
+                        });
+                    }
+                    Page::Leave=>{
+                        panel.spawn(column(18.)).with_children(|top|{
+                            top.spawn(skin.icon("warning",38.,GOLD));
+                            top.spawn(skin.label(if weekly.active() { "Leave this challenge?" } else { "Return to the menu?" },32.,PAPER));
+                            if weekly.active() {
+                                top.spawn(skin.label("This attempt will end. Your company and your previous best scores will stay safe.",19.,BODY));
+                            } else {
+                                top.spawn((LeaveNote,skin.label("",19.,BODY)));
+                            }
+                        });
+                        panel.spawn(column(10.)).with_children(|actions|{
+                            // A second click on the previous page's button
+                            // must never end a shift or a weekly attempt.
+                            if weekly.active() {
+                                skin.button(actions,Choice::Leave,"End attempt","left","");
+                                skin.button(actions,Choice::Cancel,"Keep playing","prev","Esc");
+                            } else {
+                                skin.button(actions,Choice::Cancel,"Keep playing","prev","Esc");
+                                let title = if build.is_open { "Leave shift" } else { "Leave without saving" };
+                                skin.button(actions,Choice::Leave,title,"left","");
+                            }
                         });
                     }
                 });
@@ -328,11 +377,19 @@ fn spawn(
     });
 }
 
+#[derive(Component)]
+struct LeaveNote;
+
+#[allow(clippy::too_many_arguments)]
 fn navigate(
     mut page: ResMut<Page>,
     mut keys: ResMut<ButtonInput<KeyCode>>,
     choices: Query<(&Interaction, &Choice), Changed<Interaction>>,
     mut next: ResMut<NextState<AppState>>,
+    saves: Res<CompanySaves>,
+    weekly: Res<Weekly>,
+    build: Res<BuildState>,
+    mut requests: MessageWriter<SaveAction>,
 ) {
     let back = keys.clear_just_pressed(KeyCode::Escape);
     if *page != Page::Main {
@@ -352,6 +409,28 @@ fn navigate(
         }
         match action {
             Choice::Restart => *page = Page::Restart,
+            Choice::Confirm if *page == Page::Restart => {
+                requests.write(SaveAction::New);
+            }
+            Choice::Menu
+                if build.is_open
+                    || weekly.active()
+                    || matches!(saves.status, SaveStatus::Failed(_) | SaveStatus::Disabled) =>
+            {
+                *page = Page::Leave;
+            }
+            Choice::Menu => {
+                requests.write(SaveAction::Menu);
+            }
+            Choice::Leave if *page == Page::Leave => {
+                let discard = !weekly.active()
+                    && matches!(saves.status, SaveStatus::Failed(_) | SaveStatus::Disabled);
+                requests.write(if discard {
+                    SaveAction::Discard
+                } else {
+                    SaveAction::Menu
+                });
+            }
             Choice::Controls => *page = Page::Controls,
             Choice::Cancel | Choice::Back => *page = Page::Main,
             _ => {}
@@ -363,6 +442,8 @@ fn style(
     page: Res<Page>,
     mut pages: Query<(&Page, &mut Node)>,
     mut choices: Query<(&Choice, &Interaction, &mut BackgroundColor)>,
+    mut leave: Query<&mut Text, With<LeaveNote>>,
+    saves: Res<CompanySaves>,
 ) {
     for (p, mut node) in &mut pages {
         node.display = if *p == *page {
@@ -374,6 +455,60 @@ fn style(
     for (action, interaction, mut bg) in &mut choices {
         bg.set_if_neq(BackgroundColor(
             colors(*action, *interaction != Interaction::None).0,
+        ));
+    }
+    if *page == Page::Leave {
+        for mut text in &mut leave {
+            let message = match &saves.summary {
+                Some(save) => format!(
+                    "You’ll return to the start of day {} at {}. Changes since that save will be lost.",
+                    save.day, save.site
+                ),
+                None => {
+                    "There is no saved checkpoint. If you leave now, this run will be lost.".into()
+                }
+            };
+            text.set_if_neq(Text::new(message));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn returning_mid_shift_allows_cancellation_before_leaving() {
+        let mut app = App::new();
+        app.init_resource::<Page>()
+            .init_resource::<CompanySaves>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<NextState<AppState>>()
+            .init_resource::<Weekly>()
+            .init_resource::<BuildState>()
+            .add_message::<SaveAction>()
+            .add_systems(Update, navigate);
+        app.world_mut().resource_mut::<BuildState>().is_open = true;
+        app.world_mut().spawn((Choice::Menu, Interaction::Pressed));
+        app.update();
+        assert!(*app.world().resource::<Page>() == Page::Leave);
+        assert!(app.world().resource::<Messages<SaveAction>>().is_empty());
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::Escape);
+        app.update();
+        assert!(*app.world().resource::<Page>() == Page::Main);
+        assert!(app.world().resource::<Messages<SaveAction>>().is_empty());
+        app.world_mut().spawn((Choice::Menu, Interaction::Pressed));
+        app.update();
+        app.world_mut().spawn((Choice::Leave, Interaction::Pressed));
+        app.update();
+        assert!(matches!(
+            app.world_mut()
+                .resource_mut::<Messages<SaveAction>>()
+                .drain()
+                .next(),
+            Some(SaveAction::Menu)
         ));
     }
 }

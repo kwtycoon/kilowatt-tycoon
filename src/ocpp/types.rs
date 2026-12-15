@@ -85,7 +85,9 @@ pub fn fault_to_ocpp_error(fault: FaultType) -> ChargePointErrorCode {
         FaultType::PaymentError => ChargePointErrorCode::ReaderFailure,
         FaultType::FirmwareFault => ChargePointErrorCode::InternalError,
         FaultType::GroundFault => ChargePointErrorCode::GroundFailure,
-        FaultType::CableDamage => ChargePointErrorCode::ConnectorLockFailure,
+        FaultType::CableDamage | FaultType::StuckConnector => {
+            ChargePointErrorCode::ConnectorLockFailure
+        }
         FaultType::CableTheft => ChargePointErrorCode::OtherError,
     }
 }

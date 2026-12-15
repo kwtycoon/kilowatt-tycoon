@@ -80,6 +80,7 @@ impl Plugin for UiPlugin {
             (
                 initialize_game_on_first_play,
                 crate::systems::site_roots::spawn_missing_site_roots,
+                crate::save::restore_equipment,
                 setup_hud,
                 setup_overlay,
                 setup_power_panel,

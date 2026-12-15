@@ -37,6 +37,9 @@ mod upgrades_test;
 #[path = "menu_test.rs"]
 mod menu_test;
 
+#[path = "return_test.rs"]
+mod return_test;
+
 #[path = "onboarding_test.rs"]
 mod onboarding_test;
 
@@ -58,6 +61,8 @@ mod parking_test;
 #[path = "wear_test.rs"]
 mod wear_test;
 
+#[path = "rescue_test.rs"]
+mod rescue_test;
 #[path = "service_test.rs"]
 mod service_test;
 
@@ -93,6 +98,10 @@ pub(super) fn install(app: &mut App) {
         Update,
         kilowatt_tycoon::systems::RandomIncidents.run_if(|| false),
     );
+    if std::env::args().any(|s| s == "--verify-return") {
+        return_test::install(app);
+        return;
+    }
     if std::env::args().any(|s| matches!(s.as_str(), "--verify-host" | "--verify-mallard")) {
         return;
     }
@@ -125,7 +134,10 @@ pub(super) fn install(app: &mut App) {
         || std::env::args().any(|s| {
             matches!(
                 s.as_str(),
-                "--verify-sites" | "--verify-marina" | "--verify-connectors"
+                "--verify-sites"
+                    | "--verify-marina"
+                    | "--verify-marina-rescue"
+                    | "--verify-connectors"
             )
         })
     {
@@ -145,7 +157,9 @@ pub(super) fn install(app: &mut App) {
     );
     if std::env::args().any(|s| s == "--verify-wear") {
         wear_test::install(app);
-    } else if std::env::args().any(|s| s == "--verify-service" || s == "--verify-jam") {
+    } else if std::env::args().any(|s| s.starts_with("--verify-jam")) {
+        rescue_test::install(app);
+    } else if std::env::args().any(|s| s == "--verify-service") {
         service_test::install(app);
     } else if std::env::args().any(|s| s == "--verify-incidents") {
         incidents_test::install(app);
@@ -154,7 +168,10 @@ pub(super) fn install(app: &mut App) {
     } else if routes {
         route_test::install(app);
     } else {
-        if std::env::args().any(|s| s == "--verify-cast") {
+        if std::env::args().any(|s| s == "--verify-people") {
+            app.world_mut().resource_mut::<Run>().cast = true;
+            super::people::portraits::install(app);
+        } else if std::env::args().any(|s| s == "--verify-cast") {
             app.world_mut().resource_mut::<Run>().cast = true;
             cast_test::install(app);
         }
@@ -185,8 +202,12 @@ fn profile(mut profile: ResMut<PlayerProfile>, mut tutorial: ResMut<TutorialStat
     profile.name = "Local playtest".into();
 }
 
+pub(super) fn capturing(run: Res<Run>) -> bool {
+    run.capture
+}
+
 #[derive(Resource, Default)]
-struct Run {
+pub(super) struct Run {
     frame: usize,
     elapsed: usize,
     initial_cash: f32,

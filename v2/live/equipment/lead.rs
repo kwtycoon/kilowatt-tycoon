@@ -43,6 +43,9 @@ pub(crate) struct Deployment {
     pub legs: Option<[[Vec3; 4]; 2]>,
     pub latch: f32,
     pub engaged: bool,
+    pub indicator: usize,
+    /// Hand force transmitted into the flexible span at the ferrule.
+    pub pull: f32,
 }
 
 impl Deployment {
@@ -71,6 +74,8 @@ impl Deployment {
                 .map(|legs| legs.map(|leg| leg.map(point))),
             latch: self.latch,
             engaged: self.engaged,
+            indicator: self.indicator,
+            pull: self.pull,
         }
     }
 }
@@ -83,7 +88,7 @@ struct Stock {
     body: [Mesh3d; 3],
     lamp: Mesh3d,
     trigger: Mesh3d,
-    lights: [MeshMaterial3d<StandardMaterial>; 3],
+    lights: [MeshMaterial3d<StandardMaterial>; 4],
     finishes: [MeshMaterial3d<StandardMaterial>; 3],
     parked: [Mesh3d; 2],
     jacket: MeshMaterial3d<StandardMaterial>,
@@ -275,18 +280,17 @@ impl Reel {
             self.pressed = pressed;
         }
         // Confirm a successful return on the connector itself. All lights
-        // reuse three immutable materials shared by the entire product line.
+        // reuse four immutable materials shared by the entire product line.
         self.returned = if changed && target.is_none() && active.is_some() {
             0.57
         } else {
             (self.returned - dt).max(0.)
         };
-        let signal = if pressed > 0.1 {
-            1
-        } else if self.returned > 0. || active.is_some_and(|d| d.engaged) {
+        let signal = active.map_or(0, |d| d.indicator);
+        let signal = if signal == 0 && self.returned > 0. {
             2
         } else {
-            0
+            signal
         };
         if self.signal != signal {
             commands

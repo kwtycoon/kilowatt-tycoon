@@ -2,7 +2,7 @@ use super::*;
 use kilowatt_tycoon::components::VehicleType::{self, *};
 use std::f32::consts::PI;
 
-const FLEET: &[(VehicleType, Option<u32>)] = &[
+pub(in crate::live) const FLEET: &[(VehicleType, Option<u32>)] = &[
     (Compact, Some(0)),
     (Sedan, Some(1)),
     (Sedan, Some(4)),
@@ -49,7 +49,9 @@ pub(in crate::live) fn plan_for(
     Plan::new(body, kind, variant, model, base, None)
 }
 
-pub(super) fn every_installation(mut inspect: impl FnMut(VehicleType, Option<u32>, &Plan)) {
+pub(in crate::live) fn every_installation(
+    mut inspect: impl FnMut(VehicleType, Option<u32>, &Plan),
+) {
     for &(kind, v) in FLEET {
         for model in 1..=5 {
             if matches!(kind, Motorcycle | Scooter) && model != 1 {
@@ -270,6 +272,7 @@ fn paused_short_and_interrupted_visits_cannot_release_a_vehicle_with_an_open_doo
         powered: false,
         turn: None,
         interrupted: false,
+        latch: default(),
         seen: false,
     };
     for interrupted in [false, true] {
@@ -411,6 +414,7 @@ fn interrupted_walks_pivot_without_teleporting_the_load_or_releasing_the_bay() {
                     cursor,
                     powered: false,
                     interrupted: false,
+                    latch: default(),
                     seen: false,
                     turn: None,
                 };
@@ -467,6 +471,7 @@ fn aborting_a_partial_insertion_cannot_pull_the_pin_further_in() {
             cursor,
             powered: false,
             interrupted: false,
+            latch: default(),
             seen: false,
             turn: None,
         };
@@ -535,3 +540,345 @@ fn follow_keeps_the_cab_out_of_the_walk_to_and_from_the_dispenser() {
 }
 
 mod cable;
+
+pub(super) fn stuck_visit(
+    kind: VehicleType,
+    variant: Option<u32>,
+    model: usize,
+    angle: f32,
+    reverse: bool,
+) -> Visit {
+    let mut plan = plan_for(kind, variant, model, angle, reverse);
+    plan.set_condition(0.9);
+    Visit {
+        charger: Entity::PLACEHOLDER,
+        cursor: plan.align,
+        plan,
+        powered: false,
+        turn: None,
+        latch: default(),
+        interrupted: false,
+        seen: false,
+    }
+}
+
+#[test]
+fn retry_check_hold_and_release_keep_the_correct_grip_on_every_inlet() {
+    every_installation(|kind, variant, p| {
+        let mut v = stuck_visit(
+            kind,
+            variant,
+            p.model,
+            p.base.rotation.to_euler(EulerRot::YXZ).0,
+            (p.base.rotation * Vec3::Z).dot(p.body.rotation * Vec3::Z) < -0.5,
+        );
+        let mut phase = PlugPhase::Fitting;
+        let mut retry = 0.;
+        let mut check = 0.;
+        let mut tugs = 0;
+        let mut pulling = false;
+        let seated = charger::seated(v.plan.socket);
+        for _ in 0..390 {
+            let release = phase != PlugPhase::Fitting;
+            assert!(!v.handle(&mut phase, 0.025, release, release));
+            let f = v.frame(phase == PlugPhase::Returning);
+            let local = seated.rotation.inverse() * (f.plug.translation - seated.translation);
+            assert!(local.xy().length() < 0.00001 && local.z >= -0.00001);
+            assert!(f.plug.rotation.dot(seated.rotation).abs() > 0.99999);
+            if let Some(grip) = f.action.grip {
+                same(grip, f.plug.mul_transform(charger::grip(p.model)));
+            }
+            if let Some(hold) = f.action.support {
+                same(hold, f.plug.mul_transform(charger::brace(p.model)));
+            }
+            if f.step == VisitStep::Reseat {
+                assert_eq!(phase, PlugPhase::Fitting);
+                assert!(
+                    local.z > charger::pin_reach(3),
+                    "pilot touched on a failed fit"
+                );
+                assert_eq!(f.indicator(), 1);
+                retry = f32::max(retry, local.z);
+            }
+            if f.step == VisitStep::Check {
+                assert_eq!(phase, PlugPhase::Fitting);
+                assert_eq!(f.latch, 0.);
+                check = f32::max(check, local.z);
+            }
+            if release {
+                let pull = f.action.effort > 0.5;
+                if pull && !pulling {
+                    tugs += 1;
+                }
+                pulling = pull;
+                assert!(!v.plan.pins_clear(v.cursor));
+            }
+            if phase == PlugPhase::Stuck {
+                break;
+            }
+        }
+        assert_eq!(phase, PlugPhase::Stuck);
+        assert!(retry > charger::pin_reach(2));
+        assert!((0.001..0.0013).contains(&check));
+        assert_eq!(tugs, 2);
+        let locked = v.cursor;
+        for dt in [0.01, 0.5, 8., 100., 0., 10000.] {
+            assert!(!v.handle(&mut phase, dt, true, true));
+            assert_eq!(v.cursor, locked);
+            let frame = v.frame(true);
+            same(frame.plug, seated);
+            assert_eq!(
+                (frame.step, frame.door, frame.lid),
+                (VisitStep::Stuck, 0., 1.)
+            );
+        }
+        let waiting = v.frame(true);
+        assert!(waiting.action.grip.is_none() && waiting.action.signal.is_some());
+        assert!(!v.handle(&mut phase, 0., true, true));
+        same(v.frame(true).root, waiting.root);
+        for _ in 0..48 {
+            assert!(!v.handle(&mut phase, 0.3, true, false));
+            if phase == PlugPhase::Returning {
+                break;
+            }
+            let freed = seated.with_translation(seated.transform_point(Vec3::Z * Plan::FREE_PLAY));
+            same(v.frame(true).plug, freed);
+        }
+        assert_eq!(phase, PlugPhase::Returning);
+        assert_eq!(v.cursor, locked);
+        assert!(v.frame(true).action.grip.is_some());
+        assert!(v.handle(&mut phase, 600., true, false));
+        assert!(v.plan.pins_clear(v.cursor));
+        same(
+            v.frame(true).plug,
+            p.base.mul_transform(charger::holster(p.model, v.plan.side)),
+        );
+    });
+}
+
+#[test]
+fn a_recalled_worker_cannot_leave_the_paddle_pressed_or_skip_the_next_reach() {
+    let mut v = stuck_visit(Sedan, Some(0), 3, 0., false);
+    let mut phase = PlugPhase::Stuck;
+    v.handle(&mut phase, 0., true, true);
+    let mark = v.plan.service_stance();
+    v.latch.attend(mark, Some(Helper::Operator), 1.52);
+    assert!(v.frame(true).rescue.unwrap().engaged());
+    v.latch.attend(mark, None, 0.04);
+    assert!(v.frame(true).rescue.is_none());
+    assert_eq!(v.frame(true).latch, 0.);
+    v.latch.attend(mark, Some(Helper::Operator), 1.52);
+    let worker = Helper::Technician(Entity::PLACEHOLDER);
+    v.latch.attend(mark, Some(worker), 0.10);
+    assert_eq!(v.frame(true).rescue.unwrap().reach(), 0.);
+    v.latch.attend(mark, Some(worker), 1.41);
+    let pressure = v.frame(true).rescue.unwrap();
+    assert!(pressure.engaged());
+    v.latch.attend(mark, Some(worker), 0.);
+    assert_eq!(v.frame(true).rescue.unwrap().elapsed, pressure.elapsed);
+    let seat = v.plan.sample(v.plan.end, false).plug;
+    let held = v.frame(true).plug;
+    assert!((held.translation - seat.translation).dot(seat.rotation * Vec3::Z) < 0.);
+    for tick in 1..=60 {
+        v.handle(&mut phase, ACTION_RATE / 30., true, false);
+        let f = v.frame(true);
+        if phase == PlugPhase::Returning {
+            assert!(f.action.grip.is_some());
+            return;
+        }
+        let r = f.rescue.unwrap();
+        assert!(!r.engaged());
+        if !r.withdrawing() {
+            assert!(f.action.grip.is_none());
+            assert!(f.action.support.is_none());
+        }
+        if tick >= 5 {
+            let pop = seat.rotation.inverse() * (f.plug.translation - seat.translation);
+            assert!(pop.distance(Vec3::Z * Plan::FREE_PLAY) < 0.00005);
+        }
+    }
+    panic!("driver never took back the plug");
+}
+
+#[test]
+fn slow_frames_cannot_skip_a_physical_lock_and_aborted_retries_back_out() {
+    let mut v = stuck_visit(Sedan, Some(1), 3, 0., false);
+    let mut phase = PlugPhase::Seated;
+    v.cursor = v.plan.end;
+    for _ in 0..12 {
+        assert!(!v.handle(&mut phase, 200., true, true));
+        assert!(v.cursor > 0.);
+    }
+    assert_eq!(phase, PlugPhase::Stuck);
+    for tick in 1..40 {
+        let mut v = stuck_visit(Sedan, Some(1), 3, 0., false);
+        let mut phase = PlugPhase::Fitting;
+        v.cursor = v.plan.retry_mark();
+        assert!(!v.handle(&mut phase, tick as f32 * 0.025, false, false));
+        let before = v.frame(false);
+        assert_eq!(before.step, VisitStep::Reseat);
+        assert!(!v.handle(&mut phase, 0., true, false));
+        same(before.plug, v.frame(true).plug);
+        assert!(v.interrupted);
+    }
+}
+
+#[test]
+fn a_quick_unlock_eases_the_raised_arm_down_before_a_new_grip() {
+    let mut visit = stuck_visit(Compact, Some(0), 3, 0., false);
+    visit.cursor = visit.plan.end;
+    let mut phase = PlugPhase::Seated;
+    while phase != PlugPhase::Stuck {
+        assert!(!visit.handle(&mut phase, 4., true, true));
+    }
+    visit.handle(&mut phase, ACTION_RATE * 1.45 / 1.8, true, true);
+    let signal = visit.frame(true).action.signal.unwrap();
+    assert!(signal.wave > 0.99);
+    visit.handle(&mut phase, 0., true, false);
+    let released = visit.frame(true).action.signal.unwrap();
+    assert_eq!(signal.wave, released.wave);
+    assert_eq!(signal.beat, released.beat);
+    let mut lift = released.wave;
+    for _ in 0..30 {
+        visit.handle(&mut phase, ACTION_RATE / 30., true, false);
+        let frame = visit.frame(true);
+        let raised = frame.action.signal.map_or(0., |s| s.wave * s.amount);
+        assert!((0.0..0.25).contains(&(lift - raised)));
+        assert!(raised == 0. || frame.action.grip.is_none());
+        lift = raised;
+    }
+    assert_eq!(phase, PlugPhase::Returning);
+}
+
+#[test]
+fn the_thank_you_fits_between_docking_and_boarding_even_in_fast_overview() {
+    use kilowatt_tycoon::resources::{HeroAssignment, SiteId};
+    let id = Entity::from_raw_u32(4).unwrap();
+    for pace in [1., ACTION_RATE, 2. * ACTION_RATE] {
+        let mut h = Handling::default();
+        let mut hero = HeroAssignment::default();
+        let mut v = stuck_visit(Compact, Some(0), 3, 0., false);
+        let position = v
+            .plan
+            .base
+            .transform_point(crate::live::host::guard_post(v.plan.side));
+        v.latch.released_at = Some(2.);
+        v.latch.greeted = true;
+        hero.assign(SiteId(1), v.charger);
+        let mut cursor = v.plan.take;
+        h.visits.insert(id, v);
+        let mut peak = 0_f32;
+        while cursor > 0. {
+            let visit = h.visits.get_mut(&id).unwrap();
+            visit.cursor = cursor;
+            let frame = visit.frame(true);
+            h.poses.insert(id, frame);
+            h.acknowledge(&hero, Some(position), 1. / 30.);
+            if let Some(signal) = h.get(id).unwrap().action.signal {
+                assert!(h.thanking(id));
+                assert_eq!(frame.step, VisitStep::BackToDoor);
+                assert!(frame.action.grip.is_none() && frame.board.is_none());
+                assert_eq!(signal.wave, 0.);
+                peak = peak.max(signal.amount);
+            }
+            cursor -= pace / 30.;
+        }
+        assert!(peak > 0.72, "gesture was skipped at {pace}x");
+        assert!(!h.thanking(id));
+    }
+}
+
+#[test]
+fn a_call_preempts_small_talk_and_gestures_never_take_a_hand_off_the_plug() {
+    use kilowatt_tycoon::resources::HeroAssignment;
+    let mut h = Handling::default();
+    let hero = HeroAssignment::default();
+    let a = Entity::from_raw_u32(4).unwrap();
+    let b = Entity::from_raw_u32(5).unwrap();
+    let mut first = stuck_visit(Compact, Some(0), 3, 0., false);
+    let mut next = stuck_visit(Compact, Some(0), 3, 0., false);
+    first.cursor = first.plan.align;
+    let holding = first.frame(false);
+    let near = holding.root.translation;
+    h.poses.insert(a, holding);
+    h.visits.insert(a, first);
+    h.acknowledge(&hero, Some(near), 0.1);
+    assert!(h.acknowledgement().is_none() && h.get(a).unwrap().action.signal.is_none());
+
+    // Leave the phone in the pocket during a greeting and aim the nod at
+    // the real visitor. A stopped clock cannot initiate or repeat a wave.
+    let v = h.visits.get_mut(&a).unwrap();
+    v.cursor = v.plan.end;
+    let waiting = v.frame(false);
+    let here = waiting.root.translation + Vec3::X;
+    h.poses.insert(a, waiting);
+    h.acknowledge(&hero, Some(here + Vec3::X * 6.), 0.1);
+    h.acknowledge(&hero, Some(here), 0.);
+    assert!(h.acknowledgement().is_none());
+    h.acknowledge(&hero, Some(here), 0.1);
+    h.acknowledge(&hero, Some(here), 0.61);
+    let wave = h.acknowledgement().unwrap();
+    assert!(h.greeting(a) && wave.amount > 0.95 && !wave.urgent);
+    let greet = h.get(a).unwrap().action;
+    assert_eq!(greet.wait, 0.);
+    assert!(greet.signal.unwrap().wave > 0.95);
+    h.acknowledge(&hero, Some(here), 0.);
+    assert_eq!(h.acknowledgement().unwrap().beat, wave.beat);
+
+    next.cursor = next.plan.end;
+    let mut phase = PlugPhase::Seated;
+    for _ in 0..10 {
+        next.handle(&mut phase, 4., true, true);
+    }
+    assert_eq!(phase, PlugPhase::Stuck);
+    let raised = next.frame(true);
+    h.poses.insert(b, raised);
+    h.visits.insert(b, next);
+    h.acknowledge(&hero, Some(here), 0.05);
+    let call = h.acknowledgement().unwrap();
+    assert!(call.urgent && !h.greeting(a));
+    assert_eq!(call.target, raised.root.translation + Vec3::Y * 1.55);
+    assert_eq!(
+        h.get(b).unwrap().action.signal.unwrap().target,
+        here + Vec3::Y * 1.53
+    );
+    h.acknowledge(&hero, Some(here), 5.);
+    assert!(
+        h.acknowledgement().is_none(),
+        "do not wave again every time the camera returns"
+    );
+}
+
+#[test]
+fn the_floating_inlet_carries_a_stuck_head_until_the_skipper_can_pull_it_free() {
+    use kilowatt_tycoon::resources::marina::Waves;
+    let mut v = stuck_visit(Speedboat, None, 3, PI, false);
+    v.cursor = v.plan.end;
+    let mut phase = PlugPhase::Seated;
+    for _ in 0..60 {
+        v.handle(&mut phase, 0.4, true, true);
+    }
+    let mut low = f32::INFINITY;
+    let mut high = f32::NEG_INFINITY;
+    for i in 0..240 {
+        v.handle(&mut phase, 0.4, true, true);
+        assert_eq!(phase, PlugPhase::Stuck);
+        let mut frame = v.frame(true);
+        let grounded = frame.root;
+        let hull = Waves {
+            seconds: i as f32 / 30.,
+            strength: 1.42,
+        }
+        .hull(v.plan.body, 0., Vec3::ZERO);
+        v.plan.follow_hull(&mut frame, hull, v.cursor);
+        same(
+            frame.plug,
+            charger::seated(hull.mul_transform(traffic::access::inlet(Speedboat, None))),
+        );
+        assert_eq!(frame.root, grounded);
+        assert_eq!(frame.indicator(), 3);
+        low = low.min(frame.plug.translation.y);
+        high = high.max(frame.plug.translation.y);
+    }
+    assert!(high - low > 0.015);
+}

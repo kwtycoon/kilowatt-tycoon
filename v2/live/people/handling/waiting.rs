@@ -4,7 +4,7 @@ use super::*;
 
 impl Body<'_> {
     pub(super) fn wait(mut self, look: u8, motion: &Motion, t: f32) -> Pose {
-        if !motion.helmet && matches!(look, 0 | 2 | 5 | 6) {
+        if !motion.helmet && Role::Customer(look).phone() {
             return self.phone(look, motion, t);
         }
         // The arrival already offsets the actor's clock. Include a few
@@ -18,7 +18,11 @@ impl Body<'_> {
         let gesture = hold(6.12, 9.33);
         let transfer = hold(3.78, 10.45);
         let shoes = [LEFT, RIGHT].map(|side| self.sole(side));
-        let bias = if look < 4 { 1. } else { -1. };
+        let bias = if matches!(look, 0..=3 | 10 | 15 | 16) {
+            1.
+        } else {
+            -1.
+        };
         let load = bias * (1. - 1.89 * transfer);
         let pelvis = vec3(
             load * 0.078,
@@ -52,7 +56,7 @@ impl Body<'_> {
         let hip = self.j[0].translation;
         for side in [LEFT, RIGHT] {
             let s = side.s;
-            let (rest, dir, normal, curl) = if matches!(look, 1 | 7) {
+            let (rest, dir, normal, curl) = if matches!(look, 1 | 7 | 9 | 12 | 16) {
                 let top = s * bias;
                 let height = -0.079 + top * 0.064 + 0.005 * breathe;
                 (
@@ -146,6 +150,13 @@ impl Body<'_> {
         for side in [RIGHT, LEFT] {
             let right = side.s < 0.;
             let k = side.knuckle;
+            if !right && Role::Customer(look).one_handed() {
+                let t = ease(t, 0.24, 0.92);
+                for joint in [side.arm, side.arm + 1, side.arm + 2, k, k + 1] {
+                    self.j[joint] = blend(self.j[joint], ready.joints[joint], t);
+                }
+                continue;
+            }
             let at_edge = relative(ready.prop, ready.joints[k]).translation;
             let wrist = ready.joints[side.arm + 2];
             let (point, rotation, weight) = if right {

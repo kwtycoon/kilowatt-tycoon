@@ -131,6 +131,7 @@ pub fn prepare_day_end_report(
     chargers: Query<&crate::components::charger::Charger>,
     transformers: Query<&crate::components::power::Transformer>,
     fleet_mgr: Res<crate::resources::FleetContractManager>,
+    weekly: Option<Res<crate::weekly::Weekly>>,
 ) {
     info!("Day {} complete!", game_clock.day);
 
@@ -157,18 +158,20 @@ pub fn prepare_day_end_report(
 
     // Final credits and retainers can cross the revenue milestone. A day
     // without grid imports can only be confirmed when the meters close.
-    crate::systems::achievements::unlock_earned(
-        AchievementContext {
-            game_state: &game_state,
-            multi_site: &multi_site,
-        },
-        &[
-            AchievementKind::LemonadeStand,
-            AchievementKind::HamsterWheelTech,
-        ],
-        &mut achievement_state,
-        achievement_events,
-    );
+    if crate::weekly::company_mode(weekly) {
+        crate::systems::achievements::unlock_earned(
+            AchievementContext {
+                game_state: &game_state,
+                multi_site: &multi_site,
+            },
+            &[
+                AchievementKind::LemonadeStand,
+                AchievementKind::HamsterWheelTech,
+            ],
+            &mut achievement_state,
+            achievement_events,
+        );
+    }
 
     info!(
         "Carbon credits: {:.1} kWh delivered at ${:.2}/kWh = ${:.2}",

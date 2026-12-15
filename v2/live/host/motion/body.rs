@@ -312,6 +312,63 @@ pub(super) struct Body {
     pub scanner: bool,
 }
 
+impl Body {
+    /// Re-bend both knees around the planted shoes while reaching a low
+    /// inlet. The ankles stay in their normal curb or pier support frames.
+    pub(super) fn crouch(&mut self, kind: CharacterKind, shift: Vec3) {
+        self.pelvis.translation += shift;
+        let legs = legs(kind);
+        for (leg, boot) in legs.into_iter().zip(self.feet) {
+            let delta = self.pelvis.transform_point(leg.hip) - boot.transform_point(leg.ankle);
+            let span = leg.hip.distance(leg.knee) + leg.knee.distance(leg.ankle);
+            let max_height = (span * span - delta.xz().length_squared()).max(0.).sqrt();
+            self.pelvis.translation.y -= (delta.y - max_height).max(0.);
+        }
+        for (i, leg) in legs.into_iter().enumerate() {
+            self.bones[i] = solve(leg, self.pelvis, self.feet[i], 1.);
+        }
+    }
+
+    pub(super) fn acknowledge(
+        &mut self,
+        kind: CharacterKind,
+        root: Transform,
+        signal: crate::live::people::Signal,
+        action: Action,
+    ) {
+        let toward = root.rotation.inverse() * (signal.target - root.translation);
+        let yaw = toward.x.atan2(toward.z).clamp(-1.48, 1.48);
+        let w = signal.amount;
+        let working = matches!(action, Action::Repair | Action::Assist | Action::Walk);
+        let lean = if working { 0.12 } else { 0.37 };
+        let beat = (signal.beat * 6.87 - 1.06).sin();
+        let nod = if signal.urgent { 0.234 } else { 0.174 };
+        self.chest = Quat::from_rotation_y(yaw * lean * w) * self.chest;
+        self.head = self.head.slerp(
+            Quat::from_rotation_y((yaw * (1. - lean)).clamp(-0.99, 0.99))
+                * Quat::from_rotation_x(nod * beat + 0.03),
+            w,
+        );
+        if working {
+            return;
+        }
+        // Ant has a two-handed grip. Doc raises the meter, and Mallard
+        // tips his cup without raising the case in his other hand.
+        match kind {
+            Ant => {
+                for arm in &mut self.arm {
+                    *arm = Quat::from_rotation_x(-0.135 * w) * *arm;
+                }
+            }
+            Raccoon | Mallard => {
+                let lift = if kind == Mallard { 0.41 } else { 0.31 };
+                self.arm[0] = Quat::from_rotation_x(-lift * w) * self.arm[0];
+                self.elbow = Quat::from_rotation_x(-0.16 * w) * self.elbow;
+            }
+        }
+    }
+}
+
 fn shoe(leg: Leg, stride: f32, phase: f32, walk: f32, repair: f32, guard: f32) -> Transform {
     const PLANTED: f32 = 0.566;
     let side = leg.sole.x.signum();

@@ -6,6 +6,7 @@ use CharacterKind::{Ant, Mallard, Raccoon};
 use kilowatt_tycoon::resources::GameClock;
 
 mod body;
+mod release;
 mod scanner;
 mod skin;
 
@@ -21,6 +22,7 @@ pub(super) enum Action {
 
 #[derive(Component)]
 struct Rig {
+    service: release::Glove,
     base: Entity,
     chest: Entity,
     head: Entity,
@@ -41,6 +43,7 @@ pub(super) fn install(app: &mut App) {
         (skin::bind, perform)
             .chain()
             .after(super::orders::advance)
+            .after(crate::live::handling::reset_contact)
             .after(crate::live::operators::RestPose)
             .before(TransformSystems::Propagate),
     );
@@ -118,8 +121,11 @@ fn perform(
     clock: Res<GameClock>,
     build: Res<BuildState>,
     floor: Res<super::orders::MapCache>,
+    patrol: Res<super::orders::Patrol>,
     mode: Res<ViewMode>,
     state: Res<State<AppState>>,
+    handling: Res<crate::live::handling::Handling>,
+    mut contact: ResMut<kilowatt_tycoon::resources::ServiceContact>,
     mut hosts: Query<(&Host, &Action, &Transform, &mut Rig)>,
     mut joints: Joints,
     mut visible: Query<&mut Visibility>,
@@ -143,7 +149,7 @@ fn perform(
             continue;
         }
         rig.cycle.update(host.kind, at.translation, action, dt);
-        let pose = if photo && action != Action::Walk {
+        let mut pose = if photo && action != Action::Walk {
             body::Body::default()
         } else {
             rig.cycle.on(host.kind, |foot| {
@@ -153,7 +159,49 @@ fn perform(
                 })
             })
         };
+        let rescue = handling
+            .rescuer(crate::live::handling::Helper::Operator)
+            .filter(|(_, _, _, r)| {
+                !photo && at.translation.xz().distance(r.stance.translation.xz()) < 0.05
+            });
+        let panel = patrol.panel.filter(|_| !photo && rescue.is_none());
+        let stroke = rescue
+            .map(|(_, _, frame, r)| release::Stroke::new(host.kind, *at, frame, r))
+            .or_else(|| panel.map(|p| release::Stroke::tester(host.kind, *at, p.reader, p.reach)));
+        if let Some(grip) = &stroke {
+            grip.bend(
+                host.kind,
+                &mut pose,
+                rescue.map_or(0., |(_, _, _, r)| r.effort()),
+            );
+        }
+        if !photo
+            && stroke.is_none()
+            && let Some(signal) = handling.acknowledgement()
+        {
+            pose.acknowledge(host.kind, *at, signal, action);
+        }
         rig.act(host.kind, &pose, &mut joints);
+        let geared = !photo
+            && patrol.service_gear
+            && matches!(action, Action::Walk | Action::Idle | Action::Guard);
+        rig.equip(&mut visible, stroke.is_some() || geared, panel.is_some());
+        if geared && stroke.is_none() {
+            rig.ready(host.kind, &mut joints);
+        }
+        if let Some(stroke) = stroke
+            && rig.grip(host.kind, &stroke, &mut joints)
+        {
+            if let Some((unit, driver, _, r)) = rescue
+                && r.engaged()
+            {
+                contact.operator = Some((unit, driver));
+            } else if let Some(p) = panel
+                && p.reach >= 1.
+            {
+                contact.panel = Some(p.unit);
+            }
+        }
         if let Some((tool, cup)) = &rig.scanner {
             let show = |on| {
                 if on {

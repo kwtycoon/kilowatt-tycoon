@@ -10,8 +10,30 @@ use bevy::prelude::*;
 #[derive(Resource, Default)]
 pub struct TechnicianApproach(pub Option<Entity>);
 
+/// Frame-local proof from the visible rigs. A service probe is keyed to a
+/// cabinet. A grip on a lead must also match the customer using it.
+/// An off-screen job still follows the simulation's normal dispatch route.
+#[derive(Resource, Default, Debug)]
+pub struct ServiceContact {
+    pub viewed: Option<super::SiteId>,
+    pub panel: Option<Entity>,
+    pub operator: Option<(Entity, Entity)>,
+    pub technician: Option<(Entity, Entity)>,
+}
+
+impl ServiceContact {
+    pub fn at_panel(&self, site: super::SiteId, unit: Entity) -> bool {
+        self.viewed != Some(site) || self.panel == Some(unit)
+    }
+
+    pub fn permits(&self, site: super::SiteId, unit: Entity, driver: Entity, tech: bool) -> bool {
+        let contact = if tech { self.technician } else { self.operator };
+        self.viewed != Some(site) || contact == Some((unit, driver))
+    }
+}
+
 /// Randomly assigned at game start to select which sprite set to use.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum TechnicianGender {
     Male,
     Female,
@@ -35,9 +57,10 @@ pub const TECHNICIAN_HOURLY_RATE: f32 = 150.0; // $/hour
 pub const BASE_TRAVEL_TIME: f32 = 1800.0; // 30 minutes
 
 /// Queued dispatch request for technician
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct QueuedDispatch {
     pub request_id: crate::resources::RepairRequestId,
+    #[serde(skip, default = "super::repair_requests::placeholder")]
     pub charger_entity: Entity,
     pub charger_id: String,
     pub site_id: crate::resources::SiteId,
@@ -61,11 +84,12 @@ pub enum TechStatus {
     LeavingSite,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub enum TechnicianMode {
     Idle,
     EnRoute {
         request_id: crate::resources::RepairRequestId,
+        #[serde(skip, default = "super::repair_requests::placeholder")]
         charger_entity: Entity,
         site_id: crate::resources::SiteId,
         travel_remaining: f32,
@@ -74,18 +98,21 @@ pub enum TechnicianMode {
     },
     WaitingAtSite {
         request_id: crate::resources::RepairRequestId,
+        #[serde(skip, default = "super::repair_requests::placeholder")]
         charger_entity: Entity,
         site_id: crate::resources::SiteId,
         repair_remaining: f32,
     },
     WalkingOnSite {
         request_id: crate::resources::RepairRequestId,
+        #[serde(skip, default = "super::repair_requests::placeholder")]
         charger_entity: Entity,
         site_id: crate::resources::SiteId,
         repair_remaining: f32,
     },
     Repairing {
         request_id: crate::resources::RepairRequestId,
+        #[serde(skip, default = "super::repair_requests::placeholder")]
         charger_entity: Entity,
         site_id: crate::resources::SiteId,
         repair_remaining: f32,
@@ -96,7 +123,7 @@ pub enum TechnicianMode {
 }
 
 /// Technician state - single shared technician
-#[derive(Resource, Debug, Clone)]
+#[derive(Resource, Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct TechnicianState {
     /// Randomly chosen at game start; selects the sprite set.
     pub gender: TechnicianGender,

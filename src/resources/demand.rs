@@ -49,7 +49,7 @@ pub fn initial_spawn_delay_for_archetype(archetype: crate::resources::SiteArchet
 }
 
 /// Demand state resource - tracks procedural driver generation
-#[derive(Resource, Debug, Clone)]
+#[derive(Resource, Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct DemandState {
     /// Base customer arrival rate (customers per game hour)
     pub base_customers_per_hour: f32,

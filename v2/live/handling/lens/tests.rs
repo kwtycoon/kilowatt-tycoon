@@ -43,6 +43,137 @@ fn coverage(camera: Orbit, p: Vec3, aspect: f32) -> f32 {
 
 const DT: f32 = 1. / 30.;
 
+#[test]
+fn rescue_keeps_the_rocker_and_socket_on_screen_during_contact_and_release() {
+    use super::super::{Helper, latch::Handoff};
+    every_installation(|kind, variant, plan| {
+        let mut latch = Handoff::default();
+        latch.waiting = Some(4.);
+        let mark = plan.service_stance();
+        let t = plan.hold_at();
+        let waiting = latch.pose(plan, t).unwrap();
+        let mut camera = plan.camera(&waiting, t, 1.);
+        assert!(
+            mark.translation
+                .xz()
+                .distance(waiting.root.translation.xz())
+                > 0.60,
+            "{kind:?} {variant:?} customer still in the way"
+        );
+        for i in 0..108 {
+            if i < 84 {
+                latch.attend(mark, Some(Helper::Operator), DT);
+            } else {
+                latch.released_at = latch.waiting;
+                latch.free(DT);
+            }
+            let frame = latch.pose(plan, t).unwrap();
+            camera.approach(plan.camera(&frame, t, 1.), DT);
+            if !(42..=94).contains(&i) {
+                continue;
+            }
+            let key = frame
+                .plug
+                .transform_point(charger::release_pad(plan.model, frame.latch));
+            let grip = frame
+                .plug
+                .transform_point(charger::grip(plan.model).translation);
+            for point in [key, grip, frame.plug.translation] {
+                let score = coverage(camera, point, 4. / 3.);
+                assert!(
+                    score < 0.82,
+                    "{kind:?} {variant:?} at {i} frame edge {score}"
+                );
+            }
+            assert!(
+                camera.distance < 1.2,
+                "{kind:?} {variant:?} at {i}, distance {}",
+                camera.distance
+            );
+            let out = frame.plug.rotation * Vec3::Z;
+            assert!(
+                (camera.eye() - frame.plug.translation).dot(out) > 0.12,
+                "{kind:?} {variant:?} lens behind the panel"
+            );
+        }
+    });
+}
+
+#[test]
+fn both_faces_in_frame_after_stowing_the_lead() {
+    use crate::live::handling::tests::plan_for;
+    use kilowatt_tycoon::components::VehicleType::Compact;
+    for row in [0., PI] {
+        for reverse in [false, true] {
+            let p = plan_for(Compact, Some(0), 3, row, reverse);
+            let start = p.lift - 0.51;
+            let mut camera = p.camera(&p.sample(start, true), start, 1.);
+            let target = p
+                .base
+                .transform_point(crate::live::host::guard_post(p.side))
+                + Vec3::Y * 1.53;
+            let mut visible = 0;
+            for i in 0..32 {
+                let beat = i as f32 * DT;
+                let t = start - beat;
+                let mut frame = p.sample(t, true);
+                frame.action.signal = Some(crate::live::people::Signal {
+                    target,
+                    amount: ease(beat, 0.02, 0.32),
+                    beat,
+                    wave: 0.,
+                    urgent: false,
+                    left: true,
+                });
+                camera.approach(p.camera(&frame, t, 1.), DT);
+                let head = frame.root.translation + Vec3::Y * 1.54;
+                let across = (camera.focus - camera.eye()).cross(Vec3::Y).normalize();
+                if beat >= 0.5
+                    && framing(camera, head) < 0.83
+                    && framing(camera, target) < 0.83
+                    && (head - target).dot(across).abs() > 0.53
+                {
+                    visible += 1;
+                }
+            }
+            assert!(
+                visible >= 10,
+                "{row} reverse={reverse}: {visible} clear frames"
+            );
+        }
+    }
+}
+
+#[test]
+fn posted_operator_clears_the_walk_and_the_view_of_either_holster() {
+    every_installation(|kind, _, plan| {
+        let guard = plan
+            .base
+            .transform_point(crate::live::host::guard_post(plan.side));
+        sweep(plan, |frame, t, _, _, camera| {
+            let clearance = guard.xz().distance(frame.root.translation.xz());
+            assert!(
+                clearance > 0.55,
+                "{kind:?} model {} t={t} passes {clearance:.3} m from guard",
+                plan.model
+            );
+            if (plan.lift - 0.36..plan.take + 0.36).contains(&t) {
+                let grip = frame.plug.mul_transform(charger::grip(plan.model));
+                assert!(
+                    !hits(
+                        camera.eye() - guard,
+                        grip.translation - guard,
+                        vec3(-0.35, 0., -0.35),
+                        vec3(0.35, 2.04, 0.35)
+                    ),
+                    "{kind:?} model {} t={t} guard obscures grip",
+                    plan.model
+                );
+            }
+        });
+    });
+}
+
 fn sweep(plan: &Plan, mut test: impl FnMut(&HandlingPose, f32, bool, Orbit, Orbit)) {
     for returning in [false, true] {
         let initial = if returning { plan.end } else { 0. };
@@ -161,6 +292,8 @@ fn follow_keeps_the_flexible_lead_visible_past_vehicle_panels() {
                 actor: Some(f.root.translation),
                 legs: None,
                 engaged: f.stationed(),
+                indicator: f.indicator(),
+                pull: f.action.effort.max(0.),
                 vehicle: Some((f.body, f.bounds)),
             }
             .local(plan.base, plan.model);
@@ -238,6 +371,8 @@ fn cable_lens_contains_hoist_entire_curve_and_socket_in_both_rows() {
                     actor: Some(frame.root.translation),
                     legs: None,
                     engaged: frame.stationed(),
+                    indicator: frame.indicator(),
+                    pull: frame.action.effort.max(0.),
                     vehicle: Some((frame.body, frame.bounds)),
                 }
                 .local(plan.base, model);
@@ -286,13 +421,15 @@ fn cable_lens_contains_hoist_entire_curve_and_socket_in_both_rows() {
 
 #[test]
 fn cable_view_only_paces_the_inspected_handoff_and_restores_prior_speed() {
-    use super::super::{ACTION_RATE, pace};
+    use super::super::{ACTION_RATE, VisitStep, pace, tests::stuck_visit};
     use crate::live::{
         ViewMode,
         management::{Detail, View},
         traffic::Poses,
     };
-    use kilowatt_tycoon::{resources::GameClock, states::AppState};
+    use kilowatt_tycoon::{
+        components::VehicleType::Compact, resources::GameClock, states::AppState,
+    };
 
     let mut sample = None;
     every_installation(|_, _, plan| {
@@ -318,6 +455,17 @@ fn cable_view_only_paces_the_inspected_handoff_and_restores_prior_speed() {
     let other = world.spawn_empty().id();
     let person = world.spawn_empty().id();
     world.resource_mut::<Handling>().cables.insert(unit, person);
+    let mut visit = stuck_visit(Compact, Some(0), 3, 0., false);
+    visit.charger = unit;
+    visit.latch.approach_rate = Some(0.33);
+    world
+        .resource_mut::<Handling>()
+        .visits
+        .insert(person, visit);
+    let stuck = HandlingPose {
+        step: VisitStep::Stuck,
+        ..waiting
+    };
     let normal = 1.5;
     world
         .resource_mut::<Time<Virtual>>()
@@ -331,6 +479,9 @@ fn cable_view_only_paces_the_inspected_handoff_and_restores_prior_speed() {
     for (frame, selection, expected) in [
         (lift, Some((unit, cable)), slow),
         (waiting, Some((unit, cable)), normal),
+        (stuck, Some((unit, cable)), normal * 0.33),
+        (stuck, Some((other, cable)), normal),
+        (stuck, Some((unit, cable)), normal * 0.33),
         (retrieve, Some((unit, cable)), slow),
         (retrieve, Some((other, cable)), normal),
         (retrieve, Some((unit, View::Meter)), normal),

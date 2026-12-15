@@ -6,7 +6,7 @@ use bevy::{
     ui::{FocusPolicy, UiSystems},
 };
 use kilowatt_tycoon::{
-    components::{BelongsToSite, Charger, ChargerState},
+    components::{BelongsToSite, Charger, ChargerState, ConnectorOperation},
     resources::*,
     states::{AppState, SetupStep},
     systems::GameSystemSet,
@@ -586,20 +586,25 @@ fn guide(site: &SiteState) -> Option<(Tab, String)> {
     }
 }
 
-/// Site-level counts use the exact same state as dispatch. In particular a
-/// disabled unit is neither a free charger nor a technician fault.
+/// A released latch clears the fault before the customer has stowed the
+/// plug. Keep that bay in use until the physical handoff has ended.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct Bays {
     charging: usize,
+    handling: usize,
     ready: usize,
     faults: usize,
     worn: usize,
     disabled: usize,
 }
 impl Bays {
-    pub(super) fn at(id: SiteId, chargers: &Query<(&Charger, &BelongsToSite)>) -> Self {
+    pub(super) fn at(
+        id: SiteId,
+        chargers: &Query<(Entity, &Charger, &BelongsToSite)>,
+        leads: &Query<&ConnectorOperation>,
+    ) -> Self {
         let mut b = Self::default();
-        for (charger, owner) in chargers {
+        for (entity, charger, owner) in chargers {
             if owner.site_id != id {
                 continue;
             }
@@ -607,6 +612,9 @@ impl Bays {
                 b.worn += charger.worn_leads().count();
             }
             match charger.state() {
+                ChargerState::Available if leads.iter().any(|op| op.charger == entity) => {
+                    b.handling += 1
+                }
                 ChargerState::Available => b.ready += 1,
                 ChargerState::Charging => b.charging += 1,
                 ChargerState::Warning | ChargerState::Offline => b.faults += 1,
@@ -620,7 +628,15 @@ impl Bays {
         if self == Self::default() {
             return ("No chargers".into(), GOLD);
         }
-        let mut info = format!("{} charging  ·  {} ready", self.charging, self.ready);
+        let mut info = if self.handling > 0 {
+            format!(
+                "{} in use  ·  {} ready",
+                self.charging + self.handling,
+                self.ready
+            )
+        } else {
+            format!("{} charging  ·  {} ready", self.charging, self.ready)
+        };
         if self.disabled > 0 {
             info.push_str(&format!("  ·  {} disabled", self.disabled));
         }
@@ -650,7 +666,8 @@ fn readings(
     game: Res<GameState>,
     build: Res<BuildState>,
     nav: Res<ui::NavigationState>,
-    chargers: Query<(&Charger, &BelongsToSite)>,
+    chargers: Query<(Entity, &Charger, &BelongsToSite)>,
+    leads: Query<&ConnectorOperation>,
     mut hint: Single<&mut Node, With<Hint>>,
     mut fields: Query<(&mut Text, &mut TextColor, &Label)>,
     mut buttons: Query<(&Action, &Interaction, &mut BackgroundColor)>,
@@ -675,7 +692,7 @@ fn readings(
     let Some(site) = sites.active_site() else {
         return;
     };
-    let (summary, tint) = Bays::at(site.id, &chargers).status();
+    let (summary, tint) = Bays::at(site.id, &chargers, &leads).status();
     for (mut text, mut color, label) in &mut fields {
         let value = match label {
             Label::Site => site.name.clone(),
@@ -952,10 +969,41 @@ mod tests {
                 BelongsToSite::new(SiteId(site)),
             ));
         }
-        app.add_systems(Update, |chargers: Query<(&Charger, &BelongsToSite)>| {
-            let counts = Bays::at(SiteId(1), &chargers);
-            assert_eq!((counts.charging, counts.ready, counts.disabled), (1, 1, 1));
-        });
+        let charger = app
+            .world_mut()
+            .spawn((Charger::default(), BelongsToSite::new(SiteId(1))))
+            .id();
+        let driver = app
+            .world_mut()
+            .spawn(ConnectorOperation {
+                charger,
+                phase: kilowatt_tycoon::components::PlugPhase::Returning,
+            })
+            .id();
+        app.add_systems(
+            Update,
+            |chargers: Query<(Entity, &Charger, &BelongsToSite)>,
+             leads: Query<&ConnectorOperation>| {
+                let counts = Bays::at(SiteId(1), &chargers, &leads);
+                let handling = usize::from(!leads.is_empty());
+                assert_eq!(
+                    (
+                        counts.charging,
+                        counts.handling,
+                        counts.ready,
+                        counts.disabled
+                    ),
+                    (1, handling, 2 - handling, 1)
+                );
+                assert!(counts.status().0.starts_with(if handling == 1 {
+                    "2 in use  ·  1 ready"
+                } else {
+                    "1 charging  ·  2 ready"
+                }));
+            },
+        );
+        app.update();
+        app.world_mut().despawn(driver);
         app.update();
     }
 }

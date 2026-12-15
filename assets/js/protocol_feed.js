@@ -848,9 +848,12 @@ let lastRefresh = 0;
 let lastState;
 function poll(now) {
   requestAnimationFrame(poll);
-  const { app_state: state, hud_hidden } = window.__kwtycoon_bridge ?? {};
+  const { app_state: state, hud_hidden, elements } = window.__kwtycoon_bridge ?? {};
   const hidden = !!hud_hidden || launch?.hidden === false;
   if (tab.hidden !== hidden) tab.hidden = hidden;
+  // Show charger opens the inspector on the right. Keep the technician
+  // and hero actions readable and tappable even on short landscape screens.
+  tab.classList.toggle("pf-left", !!elements?.["Button_Close inspector"]?.width);
   if (state === "Loading" && lastState && lastState !== state) {
     logs = makeMap(id => new Feed(id));
     filters = makeMap(makeFilter);

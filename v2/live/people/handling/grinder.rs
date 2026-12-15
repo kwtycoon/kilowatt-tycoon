@@ -183,7 +183,7 @@ pub(in crate::live::people) fn solve(
     motion: &Motion,
     root: Transform,
     target: Option<Target>,
-) -> (Pose, Option<Transform>) {
+) -> (Pose, Option<Transform>, hands::Held) {
     let mut body = Body::new(skin);
     body.stand();
     let (tool, lift) = holding(skin, motion, root, target);
@@ -214,7 +214,11 @@ pub(in crate::live::people) fn solve(
     let hit = target
         .filter(|_| lift >= 0.9999 && motion.rush == 0.)
         .map(|goal| goal.contact);
-    (pose, hit)
+    (
+        pose,
+        hit,
+        hands::Held::handles(front, rear, [FRONT_R, REAR_R], assist),
+    )
 }
 
 #[cfg(test)]
@@ -223,10 +227,12 @@ mod checks {
     use super::*;
 
     #[test]
-    fn wheel_contacts_each_jacket_with_both_actor_rigs() {
+    fn wheel_contacts_each_jacket_with_all_four_actor_rigs() {
         for (role, name) in [
             (Role::Robber(RobberVariant::Black), "hiker"),
             (Role::Hacker(HackerVariant::Green), "hoodie-teen"),
+            (Role::Hacker(HackerVariant::Purple), "teen-girl"),
+            (Role::Robber(RobberVariant::Pink), "jungle-explorer"),
         ] {
             let skin = skin_asset(name);
             for model in 1..=5 {
@@ -243,7 +249,17 @@ mod checks {
                 motion.working = 1.;
                 for tick in 0..64 {
                     motion.time = tick as f32 / 16.;
-                    let (pose, impact) = solve(&skin, role, &motion, root, Some(goal));
+                    let (mut pose, impact, held) = solve(&skin, role, &motion, root, Some(goal));
+                    hands::articulate(&mut pose.joints, &skin.bind, root, None, Some(held));
+                    if tick == 0 && model == 1 {
+                        let [rear, front] = grips(pose.prop);
+                        super::super::tests::surface::tool(
+                            role,
+                            &skin,
+                            &pose,
+                            [(front, FRONT_R), (rear, REAR_R)],
+                        );
+                    }
                     let tool = root.mul_transform(pose.prop);
                     let hit = impact.unwrap().translation;
                     let cable = base.transform_point(charger::retracted(model, 1.)[3]);
@@ -261,7 +277,7 @@ mod checks {
                     motion.rush = running;
                     for tick in 0..24 {
                         motion.stride = TAU * tick as f32 / 24.;
-                        let (pose, hit) = solve(&skin, role, &motion, root, Some(goal));
+                        let (pose, hit, _) = solve(&skin, role, &motion, root, Some(goal));
                         assert!(hit.is_none());
                         let [rear, _] = grips(root.mul_transform(pose.prop));
                         finger_contact(root, &pose, RIGHT, rear, REAR_R);

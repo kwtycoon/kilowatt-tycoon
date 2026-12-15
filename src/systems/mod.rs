@@ -314,7 +314,7 @@ impl Plugin for SystemsPlugin {
                 (
                     fleet::fleet_spawn_system,
                     driver_spawn_system,
-                    ambient_to_customer_system,
+                    ambient_to_customer_system.run_if(crate::weekly::company_mode),
                 )
                     .chain(),
                 driver_arrival_system,
@@ -418,6 +418,7 @@ impl Plugin for SystemsPlugin {
             Update,
             (
                 spawn_ambient_traffic
+                    .run_if(crate::weekly::company_mode)
                     .after(GameSystemSet::DriverSpawn)
                     .before(bevy_northstar::prelude::PathingSet),
                 update_ambient_sprite_positions,
@@ -477,7 +478,12 @@ impl Plugin for SystemsPlugin {
         );
         app.add_systems(
             Update,
-            (charging_system, queue_assignment_system).in_set(GameSystemSet::ChargingUpdate),
+            (
+                charging_system,
+                queue_assignment_system,
+                finish_assisted_departures,
+            )
+                .in_set(GameSystemSet::ChargingUpdate),
         );
         app.add_systems(
             Update,
@@ -526,6 +532,9 @@ impl Plugin for SystemsPlugin {
                 reconcile_repair_requests_system,
                 handle_oem_upgrade_existing_faults,
                 om_auto_dispatch_system,
+                dispatch_closing_assistance
+                    .after(reconcile_repair_requests_system)
+                    .before(dispatch_technician_system),
                 recover_dispatchable_requests_system,
                 dispatch_technician_system,
                 technician_travel_system,
@@ -540,7 +549,9 @@ impl Plugin for SystemsPlugin {
         app.add_systems(Update, win_lose_system.in_set(GameSystemSet::WinLoseCheck));
         app.add_systems(
             Update,
-            check_achievements.in_set(GameSystemSet::WinLoseCheck),
+            check_achievements
+                .in_set(GameSystemSet::WinLoseCheck)
+                .run_if(crate::weekly::company_mode),
         );
 
         // Day ending wind-down system: runs after all simulation sets to monitor

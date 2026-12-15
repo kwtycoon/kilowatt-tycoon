@@ -16,6 +16,17 @@ mod waiting;
 pub(super) use boarding::board;
 pub(crate) use boarding::door_open;
 
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Signal {
+    pub target: Vec3,
+    pub amount: f32,
+    pub wave: f32,
+    pub beat: f32,
+    pub urgent: bool,
+    /// Keep the same arm raised throughout a turn.
+    pub left: bool,
+}
+
 #[derive(Debug, Default, Clone, Copy)]
 pub(crate) struct Action {
     /// Unscaled distance travelled on foot and the current stride blend.
@@ -39,8 +50,13 @@ pub(crate) struct Action {
     /// Shift weight into a stiff socket (negative) or back on release.
     pub effort: f32,
     pub gaze: Option<Vec3>,
+    pub signal: Option<Signal>,
     /// Blend to the customer's phone, folded arms or resting pose.
     pub wait: f32,
+}
+
+pub(super) fn leave_controls(t: f32) -> f32 {
+    ease(t, 0., 0.067)
 }
 
 fn ease(t: f32, start: f32, stop: f32) -> f32 {
@@ -149,15 +165,17 @@ impl Body<'_> {
         } else {
             (slot.rotation * Vec3::Z, slot.rotation * (-side.s * Vec3::X))
         };
-        // Roll the thumb away from the cylinder. It shares the rigid palm
-        // in these scans, so a square grip would bury it inside the handle.
-        let roll = Quat::from_axis_angle(along, -side.s * 0.25);
+        // Roll the web of the thumb clear of the cylinder. This leaves
+        // room for the moving tip to reach the back of the paddle.
+        let roll = Quat::from_axis_angle(along, -side.s * 0.133);
         let orientation = roll * self.palm(side, along, inside);
         let k = side.knuckle;
         let base = self.b[k] - self.b[side.arm + 2];
         let finger = orientation * (self.b[k + 1] - self.b[k]);
         let pad = radius + 0.0105;
-        let palm = radius + 0.014;
+        // Include the thenar pad and the outside edge of the palm. The
+        // shorter little finger starts almost 12 mm behind the guide.
+        let palm = radius + 0.0187;
         let angle = 2. * (finger.length() * 0.5 / pad).atan();
         let inward = roll * inside;
         let curl = angle - finger.dot(inward).atan2(finger.dot(along));
@@ -172,21 +190,13 @@ impl Body<'_> {
         }
     }
 
-    fn press(&self, look: u8, side: Side, target: Vec3) -> Hand {
-        let k = side.knuckle;
-        // Slight bend at both finger joints. The normal of the palm
-        // follows the charging flap, not the angle of the carried plug.
+    fn press(&self, side: Side, target: Vec3) -> Hand {
+        // Aim the index pad at the moving flap, independently of the
+        // angle of the connector held in the other hand.
         let aim = vec3(-0.16 * side.s, 0.82, 0.54).normalize();
         let orientation = self.palm(side, aim, Vec3::Z);
-        let base = self.b[k] - self.b[side.arm + 2];
-        let axis = base.cross(-Vec3::X * side.s).normalize();
-        let curl = 0.192;
-        let tip = 0.106;
-        let first = orientation * Quat::from_axis_angle(axis, curl);
-        let distal = first * Quat::from_axis_angle(axis, tip);
-        let offset = orientation * base
-            + first * (self.b[k + 1] - self.b[k])
-            + distal * rig::fingertip(look, side.s > 0.);
+        let offset = orientation * hands::pointer(self.b, side.s > 0.);
+        let [curl, tip] = hands::PRESS;
         Hand {
             wrist: placed(target - offset, orientation),
             curl,
@@ -288,7 +298,9 @@ impl Body<'_> {
             let i = side.arm;
             let length = self.b[i].distance(self.b[i + 1]) + self.b[i + 1].distance(self.b[i + 2]);
             let reach = wrist.distance(self.j[i].translation) / length;
-            let settle = brace * (1. - ease(reach, 0.98, 1.05));
+            let settle = brace * (1. - ease(reach, 1.005, 1.09));
+            let shoulder = self.j[i].translation;
+            let wrist = shoulder + (wrist - shoulder).clamp_length_max(length * 0.996);
             hand.wrist = blend(hand.wrist, placed(wrist, flat), settle);
             hand.curl -= settle * 0.12;
             hand.tip -= settle * 0.09;
@@ -329,12 +341,68 @@ impl Body<'_> {
         // the shoulders partway through the turn out of a vehicle.
         let yaw = vector.x.atan2(vector.z.max(0.06)).clamp(-1.02, 1.02);
         let pitch = (-vector.y).atan2(vector.xz().length()).clamp(-0.55, 1.03);
+        self.turn_head(yaw, pitch, amount);
+    }
+
+    fn turn_head(&mut self, yaw: f32, pitch: f32, amount: f32) {
+        let head = self.j[17].translation;
         let desired = Quat::from_rotation_y(yaw) * Quat::from_rotation_x(pitch);
         let gaze = self.j[17].rotation.slerp(desired, amount);
         self.j[16].rotation = self.j[16].rotation.slerp(gaze, 0.48 * amount);
         for k in 17..20 {
             self.j[k] = placed(head + gaze * (self.b[k] - self.b[17]), gaze);
         }
+    }
+
+    /// Address a real person in the aisle. Turn the ribcage and eyes before
+    /// raising an open palm, keeping both feet where the walk put them.
+    fn signal(&mut self, root: Transform, cue: Signal) {
+        let direction = local(root, cue.target);
+        // The hand stays the same, even when rounding the cabinet puts
+        // the operator on the opposite side of the customer's stride.
+        // Relax the pose in the blind spot instead of spinning the head.
+        let facing = direction.xz().normalize_or_zero();
+        let amount = cue.amount * ease(facing.y, -0.92, -0.30);
+        let side = if cue.left { LEFT } else { RIGHT };
+        let yaw = direction.x.atan2(direction.z).clamp(-1.8, 1.8);
+        let sweep = (cue.beat * 11.).sin();
+        let wave = amount * cue.wave;
+        self.lean(
+            Vec3::ZERO,
+            Quat::from_rotation_y(yaw * 0.43 * amount)
+                * Quat::from_rotation_z(-side.s * 0.045 * wave),
+        );
+        let nod = if cue.urgent {
+            0.
+        } else {
+            0.19 * ease(cue.beat, 0.26, 0.55) * (1. - ease(cue.beat, 0.55, 0.91))
+        };
+        let to_face = direction - self.j[17].translation;
+        let pitch = (-to_face.y).atan2(to_face.xz().length()).clamp(-0.36, 0.42);
+        self.turn_head(yaw, pitch + nod, amount);
+        if wave <= 0. {
+            return;
+        }
+        let turn = Quat::from_rotation_y(yaw * 0.64);
+        let shoulder = self.j[side.arm].translation;
+        let height = if cue.urgent { 0.32 } else { 0.12 };
+        let wrist = shoulder
+            + turn
+                * vec3(
+                    side.s * (0.16 + 0.056 * sweep),
+                    height + 0.023 * (cue.beat * 7.).sin(),
+                    0.27,
+                );
+        let palm = self.palm(side, turn * vec3(0.33 * sweep, 1., 0.063), turn * Vec3::Z);
+        self.arm(
+            side,
+            Hand {
+                wrist: placed(wrist, palm),
+                curl: 0.105,
+                tip: 0.065,
+            },
+            wave,
+        );
     }
 
     fn lean(&mut self, drop: Vec3, turn: Quat) {
@@ -452,9 +520,15 @@ pub(super) fn visit(
         } else {
             (RIGHT, LEFT)
         };
+        // A smaller hand grips a little higher, placing its thumb next to
+        // the paddle. Slide along the cylinder without changing its radius.
+        let index = rig::HANDS + usize::from(!action.left) * rig::DIGITS + 3;
+        let breadth = body.b[index].distance(body.b[index + 9]) * root.scale.x;
+        let slide = ((0.059 - breadth) * 0.78).clamp(-0.007, 0.008) / root.scale.x;
+        let slot = frame.with_translation(frame.translation + frame.rotation * Vec3::Y * slide);
         let grip = body.around(
             primary,
-            frame,
+            slot,
             false,
             charger::handle_radius(action.model) / root.scale.x,
         );
@@ -475,7 +549,7 @@ pub(super) fn visit(
         {
             let touch = local(root, point);
             let w = amount.min(1.);
-            hands[1] = (other, body.press(look, other, touch), w);
+            hands[1] = (other, body.press(other, touch), w);
             focus = focus.lerp(touch, w * 0.4);
         }
         let brace = if action.model == 1 {
@@ -514,6 +588,11 @@ pub(super) fn visit(
                 power
             },
         );
+    }
+    if let Some(signal) = action.signal
+        && power <= 0.
+    {
+        body.signal(root, signal);
     }
     if wait > 0. {
         body.wait(look, motion, wait)

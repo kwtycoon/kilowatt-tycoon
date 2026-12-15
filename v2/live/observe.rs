@@ -303,7 +303,13 @@ impl Subjects<'_, '_> {
                 };
                 let wear = c.connectors.heads[index].wear();
                 if c.connectors.jammed {
-                    line = format!("{name}    /    Freeing a jammed connector");
+                    line = format!("{name}    /    Power off · Plug locked");
+                } else if frame.is_some_and(|f| f.step == super::handling::VisitStep::Stuck) {
+                    line = format!("{name}    /    Power off · Safe to unplug");
+                } else if self.handling.thanking(id) {
+                    line = format!("{name}    /    Thanking the operator");
+                } else if self.handling.greeting(id) {
+                    line = format!("{name}    /    Greeting the operator");
                 }
                 line.push_str(&format!("    ·    {plug}{side}  [I]"));
                 if wear >= LeadWear::WORN {

@@ -689,9 +689,9 @@ pub fn handle_speed_buttons(
 
 /// Sync speed button colors to reflect current game speed
 /// Format a number with comma separators (e.g., 1234567 -> "1,234,567")
-fn format_with_commas(n: i64) -> String {
+pub(crate) fn format_with_commas(n: i64) -> String {
     let is_negative = n < 0;
-    let n = n.abs();
+    let n = n.unsigned_abs();
     let s = n.to_string();
     let mut result = String::new();
     for (i, c) in s.chars().rev().enumerate() {

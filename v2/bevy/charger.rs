@@ -16,6 +16,7 @@ pub(super) enum Status {
     Charging,
     Held,
     Returning,
+    Servicing,
     Fault,
     Disabled,
 }
@@ -613,11 +614,7 @@ impl Parts {
             0xffffff,
         );
 
-        let (sx, sy, rx, ry) = if ac {
-            (0., 0.008, 0., -0.169)
-        } else {
-            (-0.069, -0.064, 0.154, -0.025)
-        };
+        let (sx, sy, rx, ry) = instruments::Console::for_model(model).layout();
         self.rubber.case(
             Front,
             at(sx, sy, 0.027),
@@ -791,7 +788,7 @@ pub(super) fn spawn(
     let paints = finishes().map(|m| MeshMaterial3d(materials.add(m)));
     let trigger = Mesh3d(meshes.add(rocker(model)));
     let band = Mesh3d(meshes.add(lamp(model)));
-    let [idle, _, _] = lamps();
+    let [idle, ..] = lamps();
     let ready = MeshMaterial3d(materials.add(idle));
     for side in [1., -1.] {
         if (side < 0. && !dual(model)) || (side > 0. && status == Status::Charging) {
@@ -819,7 +816,7 @@ fn signal(status: Status) -> StandardMaterial {
         Status::Reserved => 0x59cbbc,
         Status::Connecting | Status::Returning => 0x7cc7ff,
         Status::Fault => 0xff280b,
-        Status::Held | Status::Disabled => 0xffa300,
+        Status::Held | Status::Disabled | Status::Servicing => 0xffa300,
     });
     StandardMaterial {
         base_color: Color::LinearRgba(light),

@@ -11,7 +11,7 @@ use crate::components::driver::VehicleType;
 use crate::resources::multi_site::SiteArchetype;
 
 /// A time window during which fleet vehicles arrive.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, serde::Serialize)]
 pub struct FleetTimeWindow {
     pub start_hour: u32,
     pub end_hour: u32,
@@ -48,7 +48,7 @@ impl FleetTimeWindow {
 }
 
 /// Serialisable color for JSON data files.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, serde::Serialize)]
 pub struct SrgbColor {
     pub r: f32,
     pub g: f32,
@@ -62,7 +62,7 @@ impl SrgbColor {
 }
 
 /// A fleet contract definition loaded from JSON.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, serde::Serialize)]
 pub struct FleetContractDef {
     pub id: String,
     pub company_name: String,
@@ -80,7 +80,7 @@ pub struct FleetContractDef {
 }
 
 /// Runtime state for an accepted fleet contract.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, Deserialize)]
 pub struct ActiveFleetContract {
     pub def: FleetContractDef,
 
@@ -164,7 +164,7 @@ impl ActiveFleetContract {
 /// Central resource managing all fleet contracts for the session.
 ///
 /// Persists across `DayEnd` -> `Playing` transitions.
-#[derive(Resource, Debug, Clone, Default)]
+#[derive(Resource, Debug, Clone, Default, serde::Serialize, Deserialize)]
 pub struct FleetContractManager {
     pub available: Vec<FleetContractDef>,
     pub active: Vec<ActiveFleetContract>,

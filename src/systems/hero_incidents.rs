@@ -428,6 +428,41 @@ fn low_cash_needs_new_approval_and_remote_faults_use_existing_actions() {
 }
 
 #[test]
+fn a_probe_on_the_wrong_panel_cannot_advance_or_pay_for_a_repair() {
+    let (mut app, id) = station();
+    let next = charger(&mut app, SITE, 4);
+    app.world_mut()
+        .get_mut::<Charger>(id)
+        .unwrap()
+        .current_fault = Some(FaultType::GroundFault);
+    app.insert_resource(ServiceContact {
+        viewed: Some(SITE),
+        panel: Some(next),
+        operator: Some((id, next)),
+        ..default()
+    });
+    let initial = cash(&app);
+    repair(&mut app, id);
+    step(&mut app, 60.);
+    assert_eq!(hero(&app).activity, HeroActivity::Preparing);
+    assert_eq!(hero(&app).progress(), 0.);
+    assert_eq!(cash(&app), initial);
+    app.world_mut().resource_mut::<ServiceContact>().panel = Some(id);
+    step(&mut app, 0.5);
+    assert_eq!(hero(&app).activity, HeroActivity::Repairing);
+    let worked = hero(&app).elapsed;
+    assert!(worked > 0.);
+    app.world_mut().resource_mut::<ServiceContact>().panel = None;
+    step(&mut app, 60.);
+    assert_eq!(hero(&app).elapsed, worked);
+    assert_eq!(cash(&app), initial);
+    app.world_mut().resource_mut::<ServiceContact>().panel = Some(id);
+    step(&mut app, 6.);
+    assert!(cabinet(&app, id).can_accept_driver());
+    assert!(cash(&app) < initial);
+}
+
+#[test]
 fn operator_accelerates_only_matching_paid_dispatch_without_extra_billing() {
     let (mut app, id) = station();
     let next = charger(&mut app, SITE, 4);
@@ -487,6 +522,23 @@ fn operator_accelerates_only_matching_paid_dispatch_without_extra_billing() {
     assert_eq!(tech.repair_remaining(), Some(468.));
     assert_eq!(tech.job_time_elapsed, 288.);
     assert_eq!(hero(&app).activity, HeroActivity::Assisting);
+    app.insert_resource(ServiceContact {
+        viewed: Some(SITE),
+        panel: Some(next),
+        ..default()
+    });
+    step(&mut app, 0.05);
+    assert_eq!(
+        app.world().resource::<TechnicianState>().repair_remaining(),
+        Some(396.)
+    );
+    assert_eq!(hero(&app).activity, HeroActivity::Preparing);
+    app.world_mut().resource_mut::<ServiceContact>().panel = Some(id);
+    step(&mut app, 0.05);
+    let tech = app.world().resource::<TechnicianState>();
+    assert_eq!(tech.repair_remaining(), Some(252.));
+    assert_eq!(tech.job_time_elapsed, 432.);
+    assert_eq!(hero(&app).activity, HeroActivity::Assisting);
     assert_eq!(cash(&app), initial);
     // A failed or interrupted technician attempt already bought the parts.
     app.world_mut().resource_mut::<TechnicianState>().set_idle();
@@ -534,5 +586,128 @@ fn warranty_change_or_fault_replacement_cancels_the_existing_order() {
         app.world_mut().despawn(id);
         step(&mut app, 0.1);
         assert_eq!(hero(&app).target(), None);
+    }
+}
+
+/// A released lock is not a free refurbishment, including on the final
+/// cycle of a worn-out lead. Only a second, paid job can replace the head.
+#[test]
+fn trapped_vehicle_needs_a_local_helper_and_keeps_its_actual_connector() {
+    for worn_out in [false, true] {
+        let (mut app, id) = station();
+        let initial = cash(&app);
+        let other = charger(&mut app, SITE, 4);
+        let before = {
+            let mut unit = app.world_mut().get_mut::<Charger>(id).unwrap();
+            unit.connector_jam_chance = 1.;
+            unit.mate_connector(1, 10.);
+            unit.apply_contact_load(42., 138.);
+            unit.operating_hours = 97.;
+            if worn_out {
+                unit.connectors.heads[1].latch = 1.;
+            }
+            unit.is_charging = true;
+            unit.requested_power_kw = 150.;
+            unit.current_power_kw = 138.;
+            unit.allocated_power_kw = 138.;
+            assert!(!super::check_connector_jam(&mut unit, 10., true, 1.));
+            assert!(super::check_connector_jam(&mut unit, 10., false, 1.));
+            assert_eq!(unit.current_fault, Some(FaultType::StuckConnector));
+            assert_eq!(HeroAssignment::repair_cost(&unit), Some(0.));
+            assert!(unit.fault_discovered && unit.fault_is_detected && unit.connectors.jammed);
+            assert_eq!(unit.fault_detected_at, Some(10.));
+            assert_eq!(
+                (
+                    unit.requested_power_kw,
+                    unit.current_power_kw,
+                    unit.allocated_power_kw
+                ),
+                (0., 0., 0.)
+            );
+            for action in [
+                RemoteAction::ReleaseConnector,
+                RemoteAction::SoftReboot,
+                RemoteAction::HardReboot,
+            ] {
+                let report = super::try_execute_action(&mut unit, action, 0.).unwrap();
+                assert!(!report.fault_resolved);
+            }
+            super::release_connector(&mut unit, 11.);
+            assert_eq!(unit.connectors.engaged, Some(1));
+            unit.connectors.heads
+        };
+        let visitor = app
+            .world_mut()
+            .spawn(ConnectorOperation {
+                charger: id,
+                phase: PlugPhase::Returning,
+            })
+            .id();
+        guarded(&mut app, id);
+        step(&mut app, 8.);
+        assert_eq!(hero(&app).activity, HeroActivity::Waiting);
+        assert!(cabinet(&app, id).connectors.jammed);
+        app.world_mut()
+            .get_mut::<ConnectorOperation>(visitor)
+            .unwrap()
+            .phase = PlugPhase::Stuck;
+        guarded(&mut app, other);
+        step(&mut app, 600.);
+        assert!(!cabinet(&app, id).can_accept_driver());
+        assert!(cabinet(&app, id).connectors.jammed);
+        guarded(&mut app, id);
+        // A cabinet guard, a different visitor and the other worker all
+        // have the wrong grip. No amount of waiting can unlatch this plug.
+        app.insert_resource(ServiceContact {
+            viewed: Some(SITE),
+            panel: Some(id),
+            operator: Some((id, other)),
+            technician: Some((id, visitor)),
+        });
+        step(&mut app, 600.);
+        assert_eq!(hero(&app).activity, HeroActivity::Waiting);
+        assert_eq!(hero(&app).progress(), 0.);
+        assert!(cabinet(&app, id).connectors.jammed);
+        app.world_mut().resource_mut::<ServiceContact>().operator = Some((id, visitor));
+        step(&mut app, 0.4);
+        assert!(hero(&app).releasing_connector());
+        let progress = hero(&app).progress();
+        app.world_mut().resource_mut::<GameClock>().pause();
+        step(&mut app, 100.);
+        assert_eq!(hero(&app).progress(), progress);
+        guarded(&mut app, other);
+        app.world_mut().resource_mut::<GameClock>().resume();
+        step(&mut app, 100.);
+        assert!(cabinet(&app, id).connectors.jammed);
+        guarded(&mut app, id);
+        step(&mut app, 0.1);
+        assert!(hero(&app).progress() < progress);
+        step(&mut app, 2.);
+        let c = cabinet(&app, id);
+        assert!(!c.connectors.jammed && c.current_fault.is_none());
+        assert_eq!(c.connectors.engaged, Some(1));
+        assert_eq!(c.connectors.heads, before);
+        assert_eq!(c.operating_hours, 97.);
+        assert_eq!(cash(&app), initial);
+        assert_eq!(hero(&app).activity, HeroActivity::Guarding);
+        assert_eq!(
+            app.world()
+                .resource::<Messages<RepairCompleteEvent>>()
+                .len(),
+            1
+        );
+        assert!(
+            app.world()
+                .resource::<RepairRequestRegistry>()
+                .active_for_charger(id)
+                .is_none()
+        );
+        super::release_connector(&mut app.world_mut().get_mut::<Charger>(id).unwrap(), 20.);
+        step(&mut app, 10.);
+        let c = cabinet(&app, id);
+        assert_eq!(c.current_fault, worn_out.then_some(FaultType::CableDamage));
+        assert_eq!(c.connectors.engaged, None);
+        assert_eq!(c.connectors.heads, before);
+        assert_eq!(cash(&app), initial);
     }
 }

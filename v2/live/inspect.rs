@@ -381,14 +381,14 @@ fn session(driver: &Driver) -> String {
         DriverState::Charging => {
             return format!("{vehicle}  ·  {:.0}%", progress(driver) * 100.);
         }
-        DriverState::Complete => "Charged",
+        DriverState::Complete => "Awaiting release",
         DriverState::Leaving => "Departing",
         DriverState::LeftAngry => "Unserved",
     };
     format!("{vehicle}  ·  {state}")
 }
 
-fn guidance(c: &Charger, queued: bool) -> (String, Color) {
+fn guidance(c: &Charger, queued: bool, can_guard: bool) -> (String, Color) {
     let Some(fault) = c.current_fault else {
         return if c.is_disabled {
             ("Charging is disabled.".into(), WARNING)
@@ -400,12 +400,29 @@ fn guidance(c: &Charger, queued: bool) -> (String, Color) {
             )
         } else if c.anti_theft_cable {
             ("Anti-theft cable installed.".into(), MINT)
+        } else if can_guard {
+            ("A guard stops theft and frees stuck plugs.".into(), DIM)
         } else {
             ("No faults detected. Standard cable fitted.".into(), DIM)
         };
     };
+    if fault == FaultType::StuckConnector {
+        return if queued {
+            (
+                "A technician will release the latch at the vehicle.".into(),
+                GOLD,
+            )
+        } else {
+            (
+                format!(
+                    "Plug stuck in the vehicle. Hero help is free. Technician ${TECHNICIAN_HOURLY_RATE:.0}/h before coverage."
+                ),
+                WARNING,
+            )
+        };
+    }
     let instruction = if queued {
-        "Service requested."
+        "Service requested. A hero at the panel doubles repair speed."
     } else if ui::is_action_recommended(Action::Dispatch, c) {
         return (
             format!(
@@ -423,6 +440,8 @@ fn guidance(c: &Charger, queued: bool) -> (String, Color) {
 #[allow(clippy::too_many_arguments)]
 fn refresh(
     hero: Res<HeroAssignment>,
+    profile: Res<PlayerProfile>,
+    repairs: super::equipment::Repairs,
     menu: Query<&RadialMenu, With<DockedInspector>>,
     chargers: Query<(&Charger, &BelongsToSite)>,
     drivers: Query<&Driver>,
@@ -442,11 +461,14 @@ fn refresh(
         .iter()
         .filter(|d| d.assigned_charger == Some(entity))
         .min_by_key(|d| match d.state {
-            DriverState::Charging => 0,
+            DriverState::Charging | DriverState::Complete => 0,
             _ if finished(d) => 2,
             _ => 1,
         });
     let queued = tech.is_charger_queued(entity);
+    let repair = sites
+        .get_site(belongs.site_id)
+        .and_then(|site| repairs.progress(entity, c, site));
     for (field, mut text, mut color) in &mut fields {
         let (value, tint) = match field {
             Field::Name => (
@@ -498,6 +520,8 @@ fn refresh(
                     )
                 }
             }
+            Field::Status if repair.is_some() => ("Repair in progress".into(), GOLD),
+            Field::Status if c.connectors.jammed => ("Plug locked".into(), GOLD),
             Field::Status => (
                 c.state().display_name().to_string(),
                 match c.state() {
@@ -506,6 +530,10 @@ fn refresh(
                     ChargerState::Offline => WARNING,
                     ChargerState::Disabled => DIM,
                 },
+            ),
+            Field::Power if let Some(value) = repair => (
+                format!("{}%", super::equipment::repair_percent(value)),
+                MINT,
             ),
             Field::Power => (
                 format!(
@@ -541,7 +569,9 @@ fn refresh(
                 )
             }
             Field::SessionTitle => (
-                if driver.is_some_and(finished) {
+                if c.connectors.jammed {
+                    "DRIVER NEEDS HELP"
+                } else if driver.is_some_and(finished) {
                     "LAST SESSION"
                 } else {
                     "LIVE SESSION"
@@ -595,27 +625,43 @@ fn refresh(
             Field::Tech if tech.is_available() => (tech.eta_string(), MINT),
             Field::Tech => ("Busy on another job".to_string(), DIM),
             Field::Guidance if hero.guards(belongs.site_id, entity) => match hero.activity {
+                HeroActivity::Preparing => ("Connecting the tester to the panel".into(), GOLD),
                 HeroActivity::Assisting => {
                     ("The technician works twice as fast with help.".into(), MINT)
                 }
+                HeroActivity::Repairing if hero.releasing_connector() => (
+                    format!(
+                        "Freeing the connector   {:.0}%   ·   No parts required",
+                        100. * hero.progress()
+                    ),
+                    MINT,
+                ),
                 HeroActivity::Repairing => (
                     format!("Parts   ${:.0}   ·   Paid on completion", hero.cost),
                     MINT,
                 ),
+                HeroActivity::Waiting if c.connectors.jammed && queued => {
+                    ("The technician is handling this plug.".into(), GOLD)
+                }
+                HeroActivity::Waiting if c.connectors.jammed => {
+                    ("Going to the plug on the vehicle.".into(), GOLD)
+                }
                 HeroActivity::Waiting => ("Waiting for access to the connector.".into(), GOLD),
                 HeroActivity::NeedsFunds => ("Insufficient funds for parts.".into(), WARNING),
-                _ if c.current_fault.is_none() => {
-                    ("Guarded against theft and hacking.".into(), MINT)
-                }
-                _ => guidance(c, queued),
+                _ if c.current_fault.is_none() => (
+                    "Your hero stops theft and hacking here and frees stuck plugs.".into(),
+                    MINT,
+                ),
+                _ => guidance(c, queued, false),
             },
-            Field::Guidance => guidance(c, queued),
+            Field::Guidance => guidance(c, queued, profile.character.is_some()),
         };
         text.set_if_neq(Text::new(value));
         color.set_if_neq(TextColor(tint));
     }
     for (gauge, mut node) in &mut bars {
         let value = match gauge {
+            Gauge::Power if let Some(value) = repair => value,
             Gauge::Power if c.rated_power_kw > 0. => c.current_power_kw / c.rated_power_kw,
             Gauge::Power => 0.,
             Gauge::Charge => driver.map_or(0., progress),

@@ -2,13 +2,17 @@
 //! the 2D hierarchy so a mirrored sprite never flips or scales a 3D body.
 use super::{Scene, lot, traffic};
 mod cabin;
+mod cast;
 mod handling;
 use handling::grinder;
-pub(crate) use handling::{Action as ServiceAction, door_open};
+pub(crate) use handling::{Action as ServiceAction, Signal, door_open};
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) mod portraits;
 mod rig;
 mod sidewalk;
 #[cfg(test)]
 pub(super) use sidewalk::clearance;
+mod hands;
 mod tailor;
 use bevy::{camera::visibility::VisibilitySystems, prelude::*};
 use kilowatt_tycoon::{
@@ -46,12 +50,22 @@ pub(super) struct Actors {
     pub stationed: HashSet<Entity>,
 }
 
+/// The native acceptance checks must inspect the actual customer at this
+/// inlet. Nearby pedestrians use the same palette.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Component)]
+pub(super) struct WornBy(pub Entity);
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) const PALETTE_SIZE: usize = rig::N;
+
 #[derive(SystemSet, Debug, Copy, Clone, Eq, PartialEq, Hash)]
 pub(super) struct SkinStage;
 
 pub(super) fn install(app: &mut App) {
     sidewalk::install(app);
-    app.init_resource::<Actors>()
+    app.init_resource::<rig::Shade>()
+        .init_resource::<Actors>()
         .init_resource::<TechnicianApproach>()
         .add_systems(Startup, rig::preload)
         .add_systems(
@@ -62,14 +76,14 @@ pub(super) fn install(app: &mut App) {
         );
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Role {
     Technician(TechnicianGender),
     Robber(RobberVariant),
     Hacker(HackerVariant),
     Customer(u8),
     Cabin(u8),
-    Rider(VehicleType),
+    Rider(VehicleType, u8),
 }
 
 #[derive(Clone, Copy)]
@@ -119,7 +133,15 @@ impl Motion {
         }
     }
 
-    fn update(&mut self, pos: Vec3, target: Option<Vec3>, task: bool, radius: f32, time: f32) {
+    fn update(
+        &mut self,
+        role: Role,
+        pos: Vec3,
+        target: Option<Vec3>,
+        task: bool,
+        radius: f32,
+        time: f32,
+    ) {
         let dt = (time - self.time).clamp(0., 0.25);
         if dt == 0. {
             return;
@@ -168,11 +190,8 @@ impl Motion {
         self.walking += ((if step > 0.001 && !on_task { 1. } else { 0. }) - self.walking) * blend;
         self.working += ((if on_task { 1. } else { 0. }) - self.working) * blend;
         // At accelerated simulation speeds, cap the leg cadence for readability.
-        let (pace, cycle) = if self.rush > 0.5 {
-            (5.6, 2.37)
-        } else {
-            (2.9, 1.48)
-        };
+        let pace = if self.rush > 0.5 { 5.6 } else { 2.9 };
+        let cycle = rig::stride(role, self.rush > 0.5);
         self.stride = (self.stride + step.min(pace * dt) * TAU / cycle) % TAU;
         self.position = position;
         self.time = time;
@@ -184,6 +203,7 @@ struct Actor {
     pose: Motion,
     skin: rig::Skin,
     parts: Vec<(Bone, Entity)>,
+    meter_stowed: bool,
     cutter: Option<grinder::Kit>,
     contact: Vec<Entity>,
     seen: bool,
@@ -214,13 +234,12 @@ struct Cast {
     fabric: Option<Handle<StandardMaterial>>,
     lacquer: Option<Handle<StandardMaterial>>,
     glass: Option<Handle<StandardMaterial>>,
-    ground: Option<(Handle<Mesh>, Handle<StandardMaterial>)>,
     tools: Option<grinder::Stock>,
 }
 
 fn actor_meshes(role: Role, meshes: &mut Assets<Mesh>) -> Vec<(Bone, Handle<Mesh>)> {
     let parts = match role {
-        Role::Rider(_) => vec![Bone::Helmet, Bone::Visor],
+        Role::Rider(..) => vec![Bone::Helmet, Bone::Visor],
         Role::Cabin(_) => vec![],
         Role::Customer(_) | Role::Hacker(_) | Role::Technician(_) => vec![Bone::Prop],
         Role::Robber(_) => vec![Bone::Cable],
@@ -236,10 +255,11 @@ fn sync(
     mut commands: Commands,
     scene: Res<Scene>,
     clock: Res<GameClock>,
-    (staff, hero, mut approach): (
+    (staff, hero, mut approach, mut contact): (
         Res<TechnicianState>,
         Res<HeroAssignment>,
         ResMut<TechnicianApproach>,
+        ResMut<kilowatt_tycoon::resources::ServiceContact>,
     ),
     sites: Res<MultiSiteManager>,
     poses: Res<traffic::Poses>,
@@ -272,7 +292,7 @@ fn sync(
     mut meshes: ResMut<Assets<Mesh>>,
     mut mats: ResMut<Assets<StandardMaterial>>,
     mut cast: Local<Cast>,
-    server: Res<AssetServer>,
+    shade: Res<rig::Shade>,
     library: rig::Library,
 ) {
     let Cast {
@@ -281,7 +301,6 @@ fn sync(
         fabric,
         lacquer,
         glass,
-        ground,
         tools,
     } = &mut *cast;
     live.exterior.clear();
@@ -365,42 +384,47 @@ fn sync(
             let parked = driver
                 .is_some_and(|d| d.assigned_bay.is_some() && d.state == DriverState::Charging)
                 && movement.is_none_or(|m| m.phase == MovementPhase::Parked);
-            let variant = match kind {
-                VehicleType::Scooter => 5,
-                VehicleType::Motorcycle => 0,
-                _ => match actors.get(&entity).map(|a| a.role) {
-                    Some(Role::Customer(i) | Role::Cabin(i)) => i,
-                    _ => {
-                        let seed = (entity.index().wrapping_mul(2654435761) >> 29) as u8;
-                        rig::customer(
+            let ride = matches!(kind, VehicleType::Scooter | VehicleType::Motorcycle);
+            let variant = actors
+                .get(&entity)
+                .and_then(|a| a.role.look())
+                .unwrap_or_else(|| {
+                    let seed = (entity.index().wrapping_mul(2654435761) >> 24) as u8;
+                    let active = actors.values().map(|a| a.role);
+                    if kind == VehicleType::Firetruck {
+                        cast::FIRE
+                    } else if ride {
+                        cast::rider(seed, active)
+                    } else {
+                        cast::customer(
                             seed,
-                            actors.values().map(|a| a.role),
+                            active,
                             kind == VehicleType::Speedboat,
+                            sites.active_site().map(|s| s.archetype),
                         )
                     }
-                },
+                });
+            let outside = if ride {
+                Role::Rider(kind, variant)
+            } else {
+                Role::Customer(variant)
             };
             if let Some(frame) = work.get(entity) {
                 service = Some((frame, kind, variant));
                 fixed = Some(frame.root);
-                let role = if matches!(kind, VehicleType::Scooter | VehicleType::Motorcycle) {
-                    Role::Rider(kind)
-                } else {
-                    Role::Customer(variant)
-                };
-                (role, false, None, 0.)
+                (outside, false, None, 0.)
             } else if parked {
                 let inlet = ports.0.get(&entity).copied().unwrap_or(body.translation);
                 let charger = driver.and_then(|d| d.assigned_charger).and_then(charger);
                 fixed = Some(beside(*body, inlet, charger, variant, kind));
-                (Role::Customer(variant), false, None, 0.)
-            } else if matches!(kind, VehicleType::Scooter | VehicleType::Motorcycle) {
+                (outside, false, None, 0.)
+            } else if ride {
                 fixed = Some(
                     Transform::from_translation(body.translation)
                         .with_rotation(body.rotation * Quat::from_rotation_y(TAU * 0.5)),
                 );
-                (Role::Rider(kind), false, None, 0.)
-            } else if let Some((root, seat)) = cabin::driver(kind, entity, *body) {
+                (outside, false, None, 0.)
+            } else if let Some((root, seat)) = cabin::driver(kind, entity, *body, variant) {
                 fixed = Some(root);
                 cabin = Some(seat);
                 (Role::Cabin(variant), false, None, 0.)
@@ -408,7 +432,10 @@ fn sync(
                 continue;
             }
         };
-        let target = cut.map(|c| c.center).or(target);
+        let release = tech.and_then(|_| work.rescuer(super::handling::Helper::Technician(entity)));
+        let at_inlet =
+            release.is_some() || (tech.is_some() && machine.is_some_and(|c| c.connectors.jammed));
+        let target = cut.map(|c| c.center).or(target).filter(|_| !at_inlet);
         let radius = cut.map_or(radius, |c| c.radius);
         if actors
             .get(&entity)
@@ -440,7 +467,9 @@ fn sync(
                 let Some(skin) = library.spawn(&mut commands, role) else {
                     continue;
                 };
-                let surface = if matches!(role, Role::Rider(_)) {
+                #[cfg(not(target_arch = "wasm32"))]
+                commands.entity(skin.body).insert(WornBy(entity));
+                let surface = if matches!(role, Role::Rider(..)) {
                     lacquer.get_or_insert_with(|| {
                         mats.add(StandardMaterial {
                             clearcoat: 0.66,
@@ -483,41 +512,17 @@ fn sync(
                     .collect();
                 let mut pose = Motion::new(pos, time - 0.25);
                 pose.working = if task { 1. } else { 0. };
-                let count = match role {
-                    Role::Rider(_) | Role::Customer(_) => 2,
-                    Role::Cabin(_) => 0,
-                    _ => 1,
+                let contact = if matches!(role, Role::Cabin(_)) {
+                    Vec::new()
+                } else {
+                    vec![shade.spawn(&mut commands), shade.spawn(&mut commands)]
                 };
-                let contact = (0..count)
-                    .map(|_| {
-                        let (plane, shadow) = ground.get_or_insert_with(|| {
-                            (
-                                meshes.add(Plane3d::default().mesh().size(0.87, 0.68)),
-                                mats.add(StandardMaterial {
-                                    base_color_texture: Some(
-                                        server.load("kw://v2/art/contact.png"),
-                                    ),
-                                    alpha_mode: AlphaMode::Blend,
-                                    unlit: true,
-                                    ..default()
-                                }),
-                            )
-                        });
-                        commands
-                            .spawn((
-                                Mesh3d(plane.clone()),
-                                MeshMaterial3d(shadow.clone()),
-                                bevy::light::NotShadowCaster,
-                                Pickable::IGNORE,
-                            ))
-                            .id()
-                    })
-                    .collect();
                 entry.insert(Actor {
                     skin,
                     role,
                     pose,
                     parts,
+                    meter_stowed: false,
                     cutter: cutting.then(|| {
                         tools
                             .get_or_insert_with(|| grinder::Stock::new(&mut meshes, &mut mats))
@@ -531,7 +536,7 @@ fn sync(
         actor.seen = true;
         let pose = &mut actor.pose;
         pose.cabin = cabin;
-        pose.helmet = matches!(role, Role::Rider(_));
+        pose.helmet = matches!(role, Role::Rider(..));
         pose.rush = if robber.is_some_and(|r| r.phase == RobberPhase::Fleeing)
             || hacker.is_some_and(|h| h.phase == HackerPhase::Fleeing)
         {
@@ -570,9 +575,10 @@ fn sync(
                     Some(vec3(if pair { -0.54 } else { 0.26 }, 0., -1.).normalize() * sign)
                 })
             };
-            pose.update(pos, target, task, radius, time);
+            pose.update(role, pos, target, task && !at_inlet, radius, time);
             if let Some(t) = tech
-                && (t.phase == TechnicianPhase::WalkingToCharger || (task && pose.working < 0.88))
+                && (t.phase == TechnicianPhase::WalkingToCharger
+                    || (task && !at_inlet && pose.working < 0.88))
             {
                 approach.0 = Some(t.target_charger);
             }
@@ -595,7 +601,9 @@ fn sync(
                     size.depth * 0.5 + 0.012,
                 ));
             }
-            let floor = if task && radius > 3. {
+            let floor = if at_inlet {
+                0.
+            } else if task && radius > 3. {
                 0.16
             } else if task {
                 0.055
@@ -605,7 +613,9 @@ fn sync(
             Transform::from_translation(pose.position + Vec3::Y * floor * pose.working)
                 .with_rotation(Quat::from_rotation_y(pose.yaw))
         };
-        let (root, solved) = if let Some((frame, kind, look)) = service {
+        let helper_frame = release.map(|(_, _, frame, r)| r.grip(*frame));
+        let mut tool = None;
+        let (root, mut solved) = if let Some((frame, kind, look)) = service {
             if let Some(t) = frame.board {
                 handling::board(
                     &actor.skin,
@@ -631,8 +641,24 @@ fn sync(
                     ),
                 )
             }
+        } else if let (Some(frame), Some((_, _, _, r))) = (helper_frame, release) {
+            // Turn to the port, put the tool away and take the weight
+            // under the barrel before squeezing the latch with the thumb.
+            let turn = (r.elapsed / 0.33).min(1.);
+            let face = root
+                .rotation
+                .slerp(frame.root.rotation, turn * turn * (3. - 2. * turn));
+            let at = frame.root.with_rotation(face);
+            if turn >= 1. {
+                let dir = face * Vec3::Z;
+                pose.yaw = dir.x.atan2(dir.z);
+            }
+            pose.position = at.translation;
+            let solved = handling::visit(&actor.skin, 0, at, pose, frame.action, |_| None, |_| 0.);
+            (at, solved)
         } else if let Some(kit) = &mut actor.cutter {
-            let (solved, hit) = grinder::solve(&actor.skin, role, pose, root, cut);
+            let (solved, hit, grip) = grinder::solve(&actor.skin, role, pose, root, cut);
+            tool = Some(grip);
             let actual = hit.filter(|_| task);
             if let Some(anchor) = actual {
                 live.grinding.insert(entity, anchor.translation);
@@ -649,18 +675,19 @@ fn sync(
             (root, pose.solve(role, &actor.skin.bind))
         };
         let on_foot = service.is_some_and(|(frame, ..)| frame.board.is_none_or(|t| t > 0.48));
-        if cabin.is_some() || (service.is_some() && !on_foot && !matches!(role, Role::Rider(_))) {
+        if cabin.is_some() || (service.is_some() && !on_foot && !matches!(role, Role::Rider(..))) {
             live.cabin.insert(entity, root);
         } else {
             live.exterior.insert(entity, root);
             if service.map_or(matches!(role, Role::Customer(_)), |(frame, ..)| {
                 frame.stationed()
             }) || (task && pose.working > 0.85)
+                || release.is_some()
             {
                 live.stationed.insert(entity);
             }
         }
-        if on_foot {
+        if on_foot || release.is_some() {
             live.legs.insert(
                 entity,
                 [1, 5].map(|i| {
@@ -670,25 +697,29 @@ fn sync(
         }
         // Move each contact patch from heel to toe as the shoe rolls.
         // The shoe entering the cab must not cast a floating dark disc.
-        let feet = service
-            .filter(|_| on_foot)
-            .map(|(_, _, look)| rig::sole_centers(look, &solved.joints));
+        let standing = if service.is_some() {
+            on_foot
+        } else {
+            !matches!(role, Role::Cabin(_) | Role::Rider(..))
+        };
+        let feet = standing.then(|| {
+            rig::shade(
+                role,
+                &solved.joints,
+                root,
+                |point| {
+                    if service.is_some() {
+                        work.floor(entity, point)
+                    } else {
+                        root.translation.y
+                    }
+                },
+                0.014,
+            )
+        });
         for (i, &shadow) in actor.contact.iter().enumerate() {
-            let (transform, visible) = if let Some(feet) = feet {
-                let center = root.transform_point(feet[i]);
-                let floor = work.floor(entity, center);
-                let weight = 1. - ((center.y - floor - 0.009) / 0.176).clamp(0., 1.);
-                let forward = root.rotation * solved.joints[3 + 4 * i].rotation * Vec3::Z;
-                let foot = Transform::from_translation(center.with_y(floor + 0.014))
-                    .with_rotation(Quat::from_rotation_y(forward.x.atan2(forward.z)))
-                    .with_scale(vec3(0.45, 1., 0.82) * weight.max(0.015));
-                (foot, weight > 0.025)
-            } else {
-                (
-                    root.mul_transform(Transform::from_xyz(0., 0.018, 0.029)),
-                    i == 0 && service.is_none() && !matches!(role, Role::Rider(_)),
-                )
-            };
+            let transform = feet.map_or(Transform::IDENTITY, |pair| pair[i]);
+            let visible = standing && transform.scale.x > 0.025;
             let visible = if visible {
                 Visibility::Inherited
             } else {
@@ -706,24 +737,63 @@ fn sync(
                 .entity(entity)
                 .insert((world, GlobalTransform::from(world)));
         };
+        let close = service.map(|(f, ..)| f).or(helper_frame.as_ref());
+        let held = if let Some(t) = close.and_then(|f| f.board) {
+            // Release the controls with the same opening as the wrists.
+            let t = handling::leave_controls(t);
+            (t < 1.).then_some(hands::Held::Steering(1. - t))
+        } else if tool.is_none() && !at_inlet && !actor.meter_stowed {
+            hands::Held::new(role, pose, solved.prop, close.map(|f| f.action.wait))
+        } else {
+            tool
+        };
+        hands::articulate(&mut solved.joints, &actor.skin.bind, root, close, held);
+        if let (Some(frame), Some((unit, driver, _, r))) = (helper_frame, release)
+            && r.engaged()
+            && (hands::gap(&solved.joints, root, &frame) - hands::PAD).abs() < 0.004
+        {
+            contact.technician = Some((unit, driver));
+        }
         for (joint, local) in actor.skin.joints.into_iter().zip(solved.joints) {
             place(joint, local);
         }
         for &(bone, part) in &actor.parts {
             let local = match bone {
-                Bone::Helmet | Bone::Visor => solved.joints[17],
+                Bone::Helmet | Bone::Visor => {
+                    // Place the shell and visor over the same fitted skull.
+                    let (dx, dy, dz, h) = match role.costume().0 {
+                        cast::Model::Pilot => (0.003, -0.012, -0.063, 0.975),
+                        cast::Model::Skater => (0.003, -0.019, -0.071, 0.94),
+                        cast::Model::Mechanic => (0., -0.009, -0.062, 0.99),
+                        _ => (0., 0., 0., 1.),
+                    };
+                    solved.joints[17]
+                        .mul_transform(Transform::from_xyz(dx, dy, dz).with_scale(vec3(1., h, 1.)))
+                }
                 Bone::Prop => solved.prop,
                 Bone::Cable => solved.cable,
             };
             place(part, local);
         }
+        if let Some(tech) = tech {
+            // Pocket the meter on the way to a rescue. Do not materialize
+            // it in the hand that just let go as the worker turns to leave.
+            if tech.phase != TechnicianPhase::WalkingToExit {
+                actor.meter_stowed = at_inlet;
+            }
+            for &(_, part) in &actor.parts {
+                commands.entity(part).insert(if actor.meter_stowed {
+                    Visibility::Hidden
+                } else {
+                    Visibility::Inherited
+                });
+            }
+        }
         if matches!(role, Role::Customer(_)) {
             for &(bone, part) in &actor.parts {
                 if matches!(bone, Bone::Prop) {
                     commands.entity(part).insert(
-                        if service.is_some_and(|(f, ..)| {
-                            !matches!(role, Role::Customer(0 | 2 | 5 | 6)) || f.action.wait <= 0.28
-                        }) {
+                        if service.is_some_and(|(f, ..)| !role.phone() || f.action.wait <= 0.28) {
                             Visibility::Hidden
                         } else {
                             Visibility::Inherited
@@ -790,12 +860,14 @@ fn beside(
     } else {
         axis
     };
+    // Stance variation is independent of the number of outfits.
+    let stance = usize::from(variant % 8);
     let point = car.translation
         + lateral * side * gap
-        + toward * [0.1, 0.53, -0.41, 1.02, 0.52, -0.17, 0.73, 0.23][variant as usize];
-    let face = toward * [0.98, 0.61, -1., 0.91, 0.25, -0.75, 0.96, 0.7][variant as usize]
-        - lateral * side * 0.39;
-    let size = [1.0, 1.02, 1.016, 0.99, 0.99, 1.03, 0.975, 1.015][variant as usize];
+        + toward * [0.1, 0.53, -0.41, 1.02, 0.52, -0.17, 0.73, 0.23][stance];
+    let face =
+        toward * [0.98, 0.61, -1., 0.91, 0.25, -0.75, 0.96, 0.7][stance] - lateral * side * 0.39;
+    let size = [1.0, 1.02, 1.016, 0.99, 0.99, 1.03, 0.975, 1.015][stance];
     Transform::from_translation(point)
         .with_rotation(Quat::from_rotation_y(face.x.atan2(face.z)))
         .with_scale(Vec3::splat(size))
@@ -809,7 +881,7 @@ mod tests {
     fn parked_people_avoid_the_cable_and_stay_inside_the_bay() {
         for yaw in [0., TAU * 0.5] {
             let car = Transform::from_rotation(Quat::from_rotation_y(yaw));
-            for look in 0..8 {
+            for look in 0..cast::DRIVERS {
                 let port = car.transform_point(vec3(-0.74, 0.49, 1.36));
                 let person = beside(car, port, Some(Vec3::Z * 4.), look, VehicleType::Sedan);
                 let side = car.rotation.inverse() * person.translation;
@@ -824,7 +896,14 @@ mod tests {
         let mut pose = Motion::new(Vec3::Z, 0.);
         pose.work_face = Some(Vec3::Z);
         for step in 1..=90 {
-            pose.update(Vec3::ZERO, Some(Vec3::ZERO), true, 0.9, step as f32 / 30.);
+            pose.update(
+                Role::Technician(TechnicianGender::Male),
+                Vec3::ZERO,
+                Some(Vec3::ZERO),
+                true,
+                0.9,
+                step as f32 / 30.,
+            );
             assert!(pose.position.length() > 0.86);
         }
         assert!(pose.position.distance(-0.9 * Vec3::Z) < 0.001);
@@ -834,14 +913,42 @@ mod tests {
     #[test]
     fn movement_uses_the_original_clock_and_stops_outside_the_cabinet() {
         let mut pose = Motion::new(Vec3::X * 3., 0.);
-        pose.update(Vec3::X * 2., Some(Vec3::ZERO), false, 0.9, 0.2);
+        pose.update(
+            Role::Technician(TechnicianGender::Male),
+            Vec3::X * 2.,
+            Some(Vec3::ZERO),
+            false,
+            0.9,
+            0.2,
+        );
         assert!(pose.walking > 0.);
         let step = pose.stride;
-        pose.update(Vec3::X * 2., Some(Vec3::ZERO), false, 0.9, 0.2);
+        pose.update(
+            Role::Technician(TechnicianGender::Male),
+            Vec3::X * 2.,
+            Some(Vec3::ZERO),
+            false,
+            0.9,
+            0.2,
+        );
         assert_eq!(pose.stride, step);
-        pose.update(Vec3::ZERO, Some(Vec3::ZERO), true, 0.9, 0.4);
+        pose.update(
+            Role::Technician(TechnicianGender::Male),
+            Vec3::ZERO,
+            Some(Vec3::ZERO),
+            true,
+            0.9,
+            0.4,
+        );
         assert!(pose.position.x > 0.9);
-        pose.update(Vec3::ZERO, Some(Vec3::ZERO), true, 0.9, 0.6);
+        pose.update(
+            Role::Technician(TechnicianGender::Male),
+            Vec3::ZERO,
+            Some(Vec3::ZERO),
+            true,
+            0.9,
+            0.6,
+        );
         assert!((pose.position.x - 0.9).abs() < 0.001);
         assert_eq!(pose.working, 1.);
         assert_eq!(pose.walking, 0.);

@@ -130,6 +130,7 @@ pub fn setup_character_selection(
     image_assets: Res<ImageAssets>,
     mut profile: ResMut<PlayerProfile>,
     existing_step: Option<Res<SetupStep>>,
+    saves: Option<Res<crate::save::CompanySaves>>,
 ) {
     // Only show on first play; skip if setup already done or in progress
     if existing_step.is_some() || profile.character.is_some() {
@@ -139,14 +140,19 @@ pub fn setup_character_selection(
     // Initialize the setup step resource
     commands.insert_resource(SetupStep::CharacterSelection);
 
-    // Default to Raccoon selected
-    profile.character = Some(CharacterKind::Raccoon);
+    let selected = saves
+        .as_deref()
+        .filter(|s| s.show_continue)
+        .and_then(|s| s.summary.as_ref())
+        .map_or(CharacterKind::Raccoon, |s| s.operator);
+    profile.character = Some(selected);
 
-    spawn_character_selection_ui_with_profile(
-        &mut commands,
-        &image_assets,
-        Some(CharacterKind::Raccoon),
-    );
+    if saves.as_deref().is_some_and(|s| s.show_continue) {
+        commands.spawn((CharacterSetupUI, Node::default()));
+        return;
+    }
+
+    spawn_character_selection_ui_with_profile(&mut commands, &image_assets, Some(selected));
 }
 
 /// Spawn the character selection UI with an optional selected character

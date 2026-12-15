@@ -12,6 +12,22 @@ use std::{cmp::Reverse, collections::BinaryHeap};
 const STEP: f32 = bay::PITCH / 10.;
 const PAD: f32 = 0.31;
 
+/// Spend the frame's travel distance, including any remaining after a turn.
+pub(super) fn step(current: Vec2, route: &mut Vec<Vec2>, mut budget: f32) -> Vec2 {
+    let mut p = current;
+    while let Some(&waypoint) = route.last() {
+        let delta = waypoint - p;
+        if delta.length() > budget {
+            p += delta.normalize_or_zero() * budget;
+            break;
+        }
+        budget -= delta.length();
+        p = waypoint;
+        route.pop();
+    }
+    p
+}
+
 #[derive(Clone)]
 pub(super) struct Floor {
     origin: Vec2,
@@ -118,22 +134,39 @@ impl Floor {
         }
     }
 
-    pub fn traffic(&mut self, poses: &traffic::Poses, drivers: &Query<&Driver>) {
+    pub fn traffic(
+        &mut self,
+        poses: &traffic::Poses,
+        drivers: &Query<&Driver>,
+        handling: &crate::live::handling::Handling,
+    ) {
         for (id, pose) in &poses.body {
             let Ok(driver) = drivers.get(*id) else {
                 continue;
             };
-            if driver.vehicle_type == VehicleType::Speedboat {
-                continue;
-            }
-            let (front, back, width) = traffic::bounds(driver.vehicle_type);
-            let along = (pose.rotation * Vec3::Z).xz();
-            let half = along.abs() * ((back - front) * 0.5) + along.perp().abs() * (width * 0.5);
-            self.block(
-                pose.translation.xz() + along * (0.5 * (front + back)),
-                half + Vec2::splat(PAD),
-            );
+            self.vehicle(driver.vehicle_type, pose);
         }
+        for person in handling.waiting_drivers() {
+            self.customer(person);
+        }
+    }
+
+    pub(super) fn customer(&mut self, at: Vec2) {
+        self.block(at, Vec2::splat(0.51));
+    }
+
+    pub(super) fn vehicle(&mut self, kind: VehicleType, pose: &Transform) {
+        // The pier mask already excludes the full berthing envelope.
+        if kind == VehicleType::Speedboat {
+            return;
+        }
+        let (front, back, width) = traffic::bounds(kind);
+        let along = (pose.rotation * Vec3::Z).xz();
+        let half = along.abs() * ((back - front) * 0.5) + along.perp().abs() * (width * 0.5);
+        self.block(
+            pose.translation.xz() + along * (0.5 * (front + back)),
+            half + Vec2::splat(PAD),
+        );
     }
 
     pub fn height(&self, at: Vec2) -> f32 {

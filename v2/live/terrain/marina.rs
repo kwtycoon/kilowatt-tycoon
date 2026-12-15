@@ -122,7 +122,14 @@ fn ring(batch: &mut Batch, p: Vec3, axis: Vec3, radius: f32, thickness: f32, col
     );
 }
 
-fn label(b: &mut Block, text: &str, center: Vec3, size: Vec2, angle: Quat, tint: u32) {
+pub(in crate::live) fn label(
+    b: &mut Block,
+    text: &str,
+    center: Vec3,
+    size: Vec2,
+    angle: Quat,
+    tint: u32,
+) {
     let mut letters = Block::default();
     marina_sign(&mut letters, text, Vec3::ZERO, size.x, size.y, tint);
     if let Some(mut mesh) = letters.paint.0 {

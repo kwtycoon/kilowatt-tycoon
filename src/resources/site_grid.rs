@@ -5,13 +5,14 @@ use bevy::prelude::*;
 use std::collections::HashMap;
 
 /// Placement info for a transformer on the grid
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct TransformerPlacement {
     /// Anchor position (bottom-left of 2x2)
     pub pos: (i32, i32),
     /// Transformer rating in kVA
     pub kva: f32,
     /// Entity reference (set when logic entity is spawned)
+    #[serde(skip)]
     pub entity: Option<Entity>,
 }
 
@@ -69,7 +70,7 @@ impl StructureSize {
 }
 
 /// Amenity type for placeable amenity buildings
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum AmenityType {
     /// WiFi + Restrooms (Level 1) - 3x3 tiles
     WifiRestrooms,
@@ -114,7 +115,9 @@ impl AmenityType {
 }
 
 /// What type of content a tile contains
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize,
+)]
 pub enum TileContent {
     #[default]
     Empty,
@@ -331,13 +334,15 @@ impl TileContent {
 }
 
 /// A single tile in the grid
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Tile {
     /// What's on this tile
     pub content: TileContent,
     /// Entity spawned for this tile's visual (if any)
+    #[serde(skip)]
     pub visual_entity: Option<Entity>,
     /// Entity of the charger placed here (if ChargerPad)
+    #[serde(skip)]
     pub charger_entity: Option<Entity>,
     /// Charger type if this is a charger pad
     pub charger_type: Option<ChargerPadType>,
@@ -385,7 +390,7 @@ pub enum SellResult {
 }
 
 /// Type of charger on a pad
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ChargerPadType {
     L2,
     DCFC50,  // 50kW budget DCFC
@@ -433,7 +438,7 @@ impl ChargerPadType {
 }
 
 /// Orientation of a charger row covered by a photovoltaic canopy.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum CanopyOrientation {
     /// Charger pads are above the parking bays (`ParkingBaySouth`).
     ChargersNorthOfBay,
@@ -452,7 +457,7 @@ impl CanopyOrientation {
 }
 
 /// Overlay placement for a charger-mounted photovoltaic canopy.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct PhotovoltaicCanopyPlacement {
     /// Parking bay covered by the canopy.
     pub anchor_bay_pos: (i32, i32),
@@ -559,13 +564,14 @@ fn rects_overlap(a: Rect, b: Rect) -> bool {
 }
 
 /// The site grid resource
-#[derive(Resource, Debug, Clone)]
+#[derive(Resource, Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct SiteGrid {
     /// Grid width in tiles (set from TMX map or default 16)
     pub width: i32,
     /// Grid height in tiles (set from TMX map or default 12)
     pub height: i32,
     /// Tiles indexed by (x, y) grid coordinates
+    #[serde(with = "tile_rows")]
     tiles: HashMap<(i32, i32), Tile>,
     /// All placed transformers (supports multiple)
     pub transformers: Vec<TransformerPlacement>,
@@ -597,6 +603,30 @@ pub struct SiteGrid {
     pub total_battery_kwh: f32,
     /// Total installed battery power (kW)
     pub total_battery_kw: f32,
+}
+
+// JSON objects cannot have coordinate pairs as keys. Keep the wire order
+// stable across processes so identical lots compress and compare well.
+mod tile_rows {
+    use super::{HashMap, Tile};
+    use serde::{Deserialize, Deserializer, Serializer, de::Error};
+
+    type Tiles = HashMap<(i32, i32), Tile>;
+    pub(super) fn serialize<S: Serializer>(tiles: &Tiles, s: S) -> Result<S::Ok, S::Error> {
+        let mut ordered: Vec<_> = tiles.iter().collect();
+        ordered.sort_unstable_by_key(|&(&(x, y), _)| (y, x));
+        s.collect_seq(ordered)
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Tiles, D::Error> {
+        let rows = Vec::<((i32, i32), Tile)>::deserialize(d)?;
+        let count = rows.len();
+        let tiles: Tiles = rows.into_iter().collect();
+        if tiles.len() != count {
+            return Err(D::Error::custom("duplicate grid square"));
+        }
+        Ok(tiles)
+    }
 }
 
 impl Default for SiteGrid {

@@ -55,7 +55,7 @@ fn scooter_alley_clears() {
 #[test]
 fn scooter_queue_clears_the_exit_when_a_waiting_rider_leaves() {
     use crate::components::VehicleType::{Compact, Scooter};
-    use MovementPhase::{Arriving, DepartingAngry, DepartingHappy, Exited};
+    use MovementPhase::{Arriving, DepartingAngry, DepartingHappy};
     let site = load_site(SiteArchetype::ScooterHub);
     let exit = site.grid.exit_pos;
     let id = site.id;
@@ -118,27 +118,114 @@ fn scooter_queue_clears_the_exit_when_a_waiting_rider_leaves() {
             .id();
         plans.push((actor, route));
     }
+    check_closing_queue(&mut app, &plans, cell(exit), GameSpeed::Fast, 8);
+}
+
+// A full Scooter Alley can put two riders slightly past opposing stop
+// lines, with another rider already following each into the approach.
+#[test]
+fn opposing_riders_clear_a_contested_exit_with_followers() {
+    use crate::components::VehicleType::{Motorcycle, Scooter};
+    use MovementPhase::{Arriving, DepartingHappy};
+    let site = load_site(SiteArchetype::ScooterHub);
+    let id = site.id;
+    let mut app = station_app(
+        site,
+        &[
+            ((13, 11), ChargerPadType::L2),
+            ((5, 16), ChargerPadType::L2),
+        ],
+        30,
+        GameSpeed::Paused,
+    );
+    let world = app.world_mut();
+    world.resource_mut::<BuildState>().is_open = false;
+    world.resource_mut::<AmbientTrafficTimer>().timer.pause();
+    let mut vehicles = Vec::new();
+    for (kind, y, phase, bay, progress) in [
+        (Scooter, 3, Arriving, (13, 10), 0.05),
+        (Motorcycle, 2, Arriving, (5, 15), 0.05),
+        (Scooter, 5, DepartingHappy, (11, 10), 0.13),
+        (Scooter, 6, DepartingHappy, (9, 10), 0.13),
+        (Scooter, 7, DepartingHappy, (20, 10), 0.13),
+    ] {
+        let arriving = phase == Arriving;
+        let path: Vec<_> = if arriving {
+            ((y..=8).map(|row| (28, row)))
+                .chain((bay.0..28).rev().map(|x| (x, 8)))
+                .chain((9..=bay.1).map(|row| (bay.0, row)))
+                .collect()
+        } else {
+            (4..=y)
+                .rev()
+                .map(|row| (28, row))
+                .chain([(27, 4), (27, 3), (27, 2), (28, 2)])
+                .collect()
+        };
+        let at = |i: usize| SiteGrid::grid_to_world(path[i].0, path[i].1);
+        let position = at(0).lerp(at(1), progress);
+        let route: Vec<_> = path
+            .into_iter()
+            .map(|(x, y)| UVec3::new(x as u32, y as u32, 0))
+            .collect();
+        let car = world
+            .spawn((
+                Driver {
+                    vehicle_type: kind,
+                    state: if arriving {
+                        DriverState::Arriving
+                    } else {
+                        DriverState::Leaving
+                    },
+                    assigned_bay: Some(bay),
+                    ..default()
+                },
+                BelongsToSite::new(id),
+                VehicleMovement { phase, ..default() },
+                Transform::from_translation(position.extend(0.)),
+                AgentPos(route[0]),
+                Pathfind::new(*route.last().unwrap()).mode(PathfindMode::AStar),
+            ))
+            .id();
+        vehicles.push((car, route));
+    }
+    check_closing_queue(
+        &mut app,
+        &vehicles,
+        UVec3::new(28, 2, 0),
+        GameSpeed::Normal,
+        12,
+    );
+}
+
+fn check_closing_queue(
+    app: &mut App,
+    plans: &[(Entity, Vec<UVec3>)],
+    exit: UVec3,
+    speed: GameSpeed,
+    seconds: usize,
+) {
     // Restore the half-finished turns after Northstar processes new requests.
     app.update();
     let mut exits = HashSet::new();
-    for (e, route) in &plans {
+    for (e, route) in plans {
         app.world_mut()
             .entity_mut(*e)
             .insert((NextPos(route[1]), Path::from_slice(&route[2..], 0)));
     }
     let mut clock = app.world_mut().resource_mut::<GameClock>();
     clock.day_ending = true;
-    clock.set_speed(GameSpeed::Fast);
-    for _ in 0..30 * 8 {
+    clock.set_speed(speed);
+    for _ in 0..30 * seconds {
         app.update();
         let world = app.world();
         let mut centers = Vec::new();
-        for &(e, _) in &plans {
+        for &(e, _) in plans {
             let Some(motion) = world.get::<VehicleMovement>(e) else {
                 continue;
             };
-            if motion.phase == Exited {
-                assert_eq!(world.get::<AgentPos>(e).unwrap().0, cell(exit));
+            if motion.phase == MovementPhase::Exited {
+                assert_eq!(world.get::<AgentPos>(e).unwrap().0, exit);
                 exits.insert(e);
             } else {
                 let p = world.get::<Transform>(e).unwrap().translation;
@@ -199,7 +286,7 @@ fn default_model(kind: SiteArchetype) -> ChargerPadType {
     }
 }
 
-fn load_site(kind: SiteArchetype) -> SiteState {
+pub(crate) fn load_site(kind: SiteArchetype) -> SiteState {
     use SiteArchetype::*;
     let (file, transformer) = match kind {
         ParkingLot => ("01_first_street", Some((13, 1))),
@@ -281,7 +368,12 @@ struct Outcome {
     nearest_m: f32,
 }
 
-fn station_app(mut site: SiteState, units: &[Unit], fps: usize, speed: GameSpeed) -> App {
+pub(crate) fn station_app(
+    mut site: SiteState,
+    units: &[Unit],
+    fps: usize,
+    speed: GameSpeed,
+) -> App {
     let mut app = App::new();
     let id = site.id;
     site.root_entity = Some(app.world_mut().spawn_empty().id());

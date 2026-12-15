@@ -47,6 +47,7 @@ pub(super) struct FullLength;
 #[derive(Resource)]
 struct Art {
     files: [Handle<Gltf>; 3],
+    service: Handle<Gltf>,
     plumage: Option<finishes::Plumage>,
     images: [Handle<Image>; 3],
     floor: Handle<Mesh>,
@@ -60,6 +61,7 @@ impl FromWorld for Art {
         let assets = world.resource::<AssetServer>();
         let files = ["ant", "mallard", "doc"]
             .map(|name| assets.load(format!("kw://v2/art/operators/{name}.glb")));
+        let service = assets.load("kw://v2/art/operators/service.glb");
         let diffuse = assets.load("kw://v2/art/lighting/street-diffuse.ktx2");
         let specular = assets.load("kw://v2/art/lighting/street-specular.ktx2");
         let mut textures = world.resource_mut::<Assets<Image>>();
@@ -82,6 +84,7 @@ impl FromWorld for Art {
         });
         Self {
             files,
+            service,
             plumage: None,
             images,
             diffuse,
@@ -161,6 +164,41 @@ pub(super) struct Models<'w> {
     meshes: Res<'w, Assets<GltfMesh>>,
 }
 impl Models<'_> {
+    pub(super) fn service_ready(&self) -> bool {
+        self.assets
+            .is_loaded_with_dependencies(self.art.service.id())
+    }
+
+    /// These glTF nodes have independent pivots. The forecourt rig supplies
+    /// the joint hierarchy, leaving portrait props and poses untouched.
+    pub(super) fn service_part(
+        &self,
+        commands: &mut Commands,
+        parent: Entity,
+        name: &str,
+    ) -> Entity {
+        let file = self.files.get(&self.art.service).expect("service model");
+        let node = self.nodes.get(&file.named_nodes[name]).unwrap();
+        let parts = self.meshes.get(node.mesh.as_ref().unwrap()).unwrap();
+        commands
+            .spawn((
+                Name::new(format!("Service {name}")),
+                ChildOf(parent),
+                Transform::IDENTITY,
+                Visibility::Inherited,
+            ))
+            .with_children(|p| {
+                for prim in &parts.primitives {
+                    p.spawn((
+                        Mesh3d(prim.mesh.clone()),
+                        MeshMaterial3d(prim.material.clone().unwrap()),
+                        Pickable::IGNORE,
+                    ));
+                }
+            })
+            .id()
+    }
+
     pub(super) fn ready(&self, kind: CharacterKind) -> bool {
         (kind != Mallard || self.art.plumage.is_some())
             && self

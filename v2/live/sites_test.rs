@@ -38,6 +38,8 @@ mod foliage;
 #[derive(Resource, Default)]
 struct Campaign {
     marina: bool,
+    rescue: bool,
+    request_help: bool,
     every_bay: bool,
     study: bool,
     watched: usize,
@@ -166,13 +168,28 @@ impl Stop {
 }
 
 pub(super) fn install(app: &mut App, every_bay: bool) {
-    let marina = std::env::args().any(|s| s == "--verify-marina");
+    let rescue = std::env::args().any(|s| s == "--verify-marina-rescue");
+    let marina = rescue || std::env::args().any(|s| s == "--verify-marina");
     let filming = app.world().resource::<Recording>().active();
-    if !filming && !every_bay {
+    if !filming && !every_bay && !rescue {
         foliage::install(app);
+    }
+    if rescue {
+        app.add_systems(
+            Update,
+            (|mut sites: ResMut<MultiSiteManager>| {
+                if let Some(site) = sites.active_site_mut() {
+                    site.rf_environment.jam_multiplier = 1.;
+                }
+            })
+            .after(GameSystemSet::Environment)
+            .before(GameSystemSet::ChargingUpdate)
+            .run_if(in_state(AppState::Playing)),
+        );
     }
     app.insert_resource(Campaign {
         marina,
+        rescue,
         every_bay,
         study: marina || std::env::args().any(|s| s == "--verify-connectors"),
         filming,
@@ -267,6 +284,9 @@ fn audit_motion(
 }
 
 fn snap(commands: &mut Commands, test: &mut Campaign, name: &str) {
+    if test.rescue && !name.starts_with("rescue-") {
+        return;
+    }
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("v2/captures")
         .join(if test.marina {
@@ -578,7 +598,12 @@ fn drive(
         {
             next.arrival_time = next.arrival_time.min(clock.game_time);
         }
-        if frame == test.opening_frame() + 2 {
+        if test.rescue {
+            keys.release(KeyCode::KeyH);
+            if std::mem::take(&mut test.request_help) {
+                keys.press(KeyCode::KeyH);
+            }
+        } else if frame == test.opening_frame() + 2 {
             keys.press(KeyCode::F8);
             weather.current_weather = WeatherType::Sunny;
             weather.temperature_f = 70.;
@@ -804,7 +829,11 @@ fn drive(
             game.first_technician_fault_injected = true;
             // Use the ordinary midnight opening for the dense schedules.
             // The short daytime tour starts at lunch for even daylight.
-            clock.game_time = if test.marina {
+            clock.game_time = if test.rescue {
+                // The two emergencies run in sequence so the same
+                // operator can attend both during a single shift.
+                0.
+            } else if test.marina {
                 8.45 * 3600.
             } else if test.study {
                 [9.6, 10.5, 7.1, 11.2, 13.5][test.day - 1] * 3600.
@@ -880,7 +909,7 @@ fn drive(
                 ..default()
             };
             for (mut c, _) in &mut chargers {
-                c.connector_jam_chance = 0.;
+                c.connector_jam_chance = if test.rescue { 1. } else { 0. };
             }
         }
         _ => {}

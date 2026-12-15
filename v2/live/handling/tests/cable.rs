@@ -15,6 +15,8 @@ fn target(p: &Plan, f: HandlingPose) -> Deployment {
         actor: Some(f.root.translation),
         legs: None,
         engaged: f.stationed(),
+        indicator: f.indicator(),
+        pull: f.action.effort.max(0.),
         vehicle: Some((f.body, f.bounds)),
     }
     .local(p.base, p.model)

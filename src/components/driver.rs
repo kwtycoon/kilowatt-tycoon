@@ -154,6 +154,8 @@ pub struct ConnectorOperation {
 pub enum PlugPhase {
     Fitting,
     Seated,
+    /// The driver has tried the release and is waiting for on-site help.
+    Stuck,
     Returning,
 }
 

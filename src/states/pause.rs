@@ -12,11 +12,30 @@ pub struct PauseMenuUI;
 #[derive(Resource)]
 pub struct CustomPauseUi;
 
+/// Browser Back hides the canvas but leaves the same Bevy instance alive.
+/// Enter the usual pause menu before the next simulation tick, so Forward
+/// can resume the exact shift. Leave pages embedding just the canvas alone.
+#[cfg(target_arch = "wasm32")]
+pub(super) fn pause_behind_landing_page(
+    build: Res<crate::resources::BuildState>,
+    mut next: ResMut<NextState<AppState>>,
+) {
+    if build.is_open
+        && matches!(*next, NextState::Unchanged)
+        && let Some(window) = web_sys::window()
+        && window.location().hash().is_ok_and(|hash| hash != "#play")
+        && window
+            .document()
+            .is_some_and(|doc| doc.get_element_by_id("splash-page").is_some())
+    {
+        next.set(AppState::Paused);
+    }
+}
+
 /// Types of buttons in the pause menu.
 #[derive(Component, Debug, Clone, Copy)]
 pub enum PauseMenuButton {
     Resume,
-    MainMenu,
 }
 
 /// Toggle pause state with Escape key.
@@ -55,7 +74,6 @@ pub fn pause_menu_system(
         if *interaction == Interaction::Pressed {
             match button {
                 PauseMenuButton::Resume => next_state.set(AppState::Playing),
-                PauseMenuButton::MainMenu => next_state.set(AppState::Loading),
             }
         }
     }
@@ -63,87 +81,6 @@ pub fn pause_menu_system(
     if keyboard.just_pressed(KeyCode::KeyR) {
         next_state.set(AppState::Playing);
     }
-}
-
-/// Called when entering the paused state.
-pub fn on_enter_paused(mut commands: Commands, custom: Option<Res<CustomPauseUi>>) {
-    if custom.is_some() {
-        return;
-    }
-    commands
-        .spawn((
-            PauseMenuUI,
-            Node {
-                width: Val::Percent(100.0),
-                height: Val::Percent(100.0),
-                position_type: PositionType::Absolute,
-                justify_content: JustifyContent::Center,
-                align_items: AlignItems::Center,
-                flex_direction: FlexDirection::Column,
-                row_gap: Val::Px(20.0),
-                ..default()
-            },
-            BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.7)),
-            GlobalZIndex(1000),
-        ))
-        .with_children(|parent| {
-            parent.spawn((
-                Text::new("PAUSED"),
-                TextFont {
-                    font_size: 48.0,
-                    ..default()
-                },
-                TextColor(Color::WHITE),
-            ));
-
-            parent
-                .spawn((
-                    Button,
-                    Node {
-                        width: Val::Px(200.0),
-                        height: Val::Px(50.0),
-                        justify_content: JustifyContent::Center,
-                        align_items: AlignItems::Center,
-                        ..default()
-                    },
-                    BackgroundColor(Color::srgb(0.2, 0.6, 0.2)),
-                    PauseMenuButton::Resume,
-                ))
-                .with_children(|btn| {
-                    btn.spawn((
-                        Text::new("Resume (R)"),
-                        TextFont {
-                            font_size: 20.0,
-                            ..default()
-                        },
-                        TextColor(Color::WHITE),
-                    ));
-                });
-
-            parent
-                .spawn((
-                    Button,
-                    Node {
-                        width: Val::Px(200.0),
-                        height: Val::Px(50.0),
-                        justify_content: JustifyContent::Center,
-                        align_items: AlignItems::Center,
-                        ..default()
-                    },
-                    BackgroundColor(Color::srgb(0.6, 0.2, 0.2)),
-                    PauseMenuButton::MainMenu,
-                ))
-                .with_children(|btn| {
-                    btn.spawn((
-                        Text::new("Main Menu"),
-                        TextFont {
-                            font_size: 20.0,
-                            ..default()
-                        },
-                        TextColor(Color::WHITE),
-                    ));
-                });
-        });
 }
 
 /// Called when exiting the paused state.

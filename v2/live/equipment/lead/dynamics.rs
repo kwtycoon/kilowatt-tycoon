@@ -456,9 +456,13 @@ impl Guide {
         // and cancels the slope discontinuity at the centre of the saddle.
         let span = route.length - takeoff;
         let left_sag = 0.17 + 0.115 * takeoff;
-        let right_sag = (0.21 + 0.155 * span).min(0.98);
+        // A check takes up a little slack at the boot. On a stiff release
+        // the outer span draws taut and the counterweight yields. The
+        // segment constraints carry the rebound after each pull.
+        let tension = target.pull.clamp(0., 1.) * extended;
+        let right_sag = (0.21 + 0.155 * span).min(0.98) * (1. - 0.046 * tension);
         let saddle = (0.26 + 4. * charger::radius(model)).min(0.47 * takeoff.min(span));
-        let lift = start.y + 0.078 + 0.55 * saddle;
+        let lift = start.y + 0.078 + 0.55 * saddle - 0.015 * tension;
         let change = (lift - start.y + 4. * left_sag) / takeoff.max(0.01)
             + (lift - finish.y + 4. * right_sag) / span.max(0.01);
         for (i, p) in points.iter_mut().enumerate().take(END - 1).skip(2) {
@@ -469,7 +473,7 @@ impl Guide {
                     f * route.length,
                     start.y,
                     finish.y,
-                    (0.32 + 0.16 * route.length).min(1.04),
+                    (0.32 + 0.16 * route.length).min(1.04) * (1. - 0.028 * tension),
                 )
             } else if i <= SUPPORT {
                 let t = (i - 1) as f32 / (SUPPORT - 1) as f32;
@@ -722,6 +726,40 @@ mod tests {
             legs: None,
             latch: 0.,
             engaged: true,
+            indicator: 2,
+            pull: 0.,
+        }
+    }
+
+    #[test]
+    fn two_pulls_load_the_span_and_hoist_without_shifting_either_ferrule() {
+        for model in 1..=5 {
+            for side in [-1., 1.] {
+                let mut d = fixture(model, side);
+                let mut control = Cable::new(model, d);
+                let mut loaded = Cable::new(model, d);
+                for _ in 0..2 {
+                    let mut peak = 0_f32;
+                    for frame in 0..30 {
+                        control.advance(d, 1. / 60.);
+                        let pull = (std::f32::consts::PI * frame as f32 / 29.).sin().max(0.);
+                        loaded.advance(Deployment { pull, ..d }, 1. / 60.);
+                        assert_eq!(control.points[END], loaded.points[END]);
+                        assert_eq!(control.points[0], loaded.points[0]);
+                        for (rest, p) in control.points.iter().zip(loaded.points) {
+                            peak = peak.max(rest.distance(p));
+                        }
+                    }
+                    assert!(
+                        (0.003..0.15).contains(&peak),
+                        "model {model} load response {peak}"
+                    );
+                    let hold = loaded.points;
+                    loaded.advance(d, 0.);
+                    assert_eq!(hold, loaded.points);
+                    d.latch = 1.;
+                }
+            }
         }
     }
 

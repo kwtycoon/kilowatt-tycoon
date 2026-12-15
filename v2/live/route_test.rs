@@ -379,7 +379,7 @@ fn verify(
         assert_eq!(
             test.actions,
             [
-                Exit, Approach, Lift, Carry, OpenCover, Insert, StepAway, Waiting, Retrieve,
+                Exit, Approach, Lift, Carry, OpenCover, Insert, Check, StepAway, Waiting, Retrieve,
                 Extract, CloseCover, ReturnLead, Dock, BackToDoor, Board
             ]
         );

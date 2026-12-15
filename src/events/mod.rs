@@ -260,6 +260,8 @@ pub struct AchievementUnlockedEvent {
 pub struct HackerAttackEvent {
     pub site_id: SiteId,
     pub attack_type: HackerAttackType,
+    /// The affected charger, when the incident is local to a single bay.
+    pub charger: Option<Entity>,
 }
 
 /// Emitted when a hacker attack is detected or auto-blocked by infosec systems.

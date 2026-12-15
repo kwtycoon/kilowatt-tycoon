@@ -252,8 +252,135 @@ async function skipTutorial(page: Page): Promise<void> {
 
 // ── Test ─────────────────────────────────────────────────────────────
 
+// A reload destroys the WASM heap, all Bevy entities and the previous bridge.
+// Inspect the real save and use the same button as a returning player.
+async function reloadCompany(page: Page, expected: BridgeState, day: number): Promise<void> {
+  await expect.poll(() => page.evaluate(() =>
+    ["a", "b"].some(slot => localStorage.getItem("kwtycoon.company." + slot)?.startsWith("KWT1:")),
+  )).toBe(true);
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await waitForElement(page, "Button_Continue company", 120_000);
+  await snap(page, "return-home");
+  await tapElementUntil(page, "Button_Continue company", "Reopen saved company", b =>
+    !!b && b.app_state === "Playing" && !b.elements["Button_Continue company"] &&
+    b.num_owned_sites === expected.num_owned_sites && b.day_number === day &&
+    b.cash === expected.cash && !b.tutorial_step);
+  const resumed = (await bridge(page))!;
+  expect(resumed.game_time).toBe(0);
+  expect(resumed.viewed_site_id).toBe(expected.viewed_site_id);
+  expect(resumed.perspective).toBe(expected.perspective);
+  expect(resumed.sessions_completed).toBe(expected.sessions_completed);
+  expect(resumed.energy_kwh).toBe(expected.energy_kwh);
+  await snap(page, "return-station");
+}
+
+function companyCopies(page: Page) {
+  return page.evaluate(() =>
+    ["a", "b"].map(slot => localStorage.getItem("kwtycoon.company." + slot)),
+  );
+}
+
+async function startClassicCompany(page: Page) {
+  await waitForElement(page, "NextButton", 90_000);
+  await tapElementUntil(page, "NextButton", "Choose operator", b => !!b?.elements.StartButton?.width);
+  await tapElementUntil(page, "StartButton", "Begin tutorial", b => !!b?.tutorial_step);
+  await skipTutorial(page);
+  await expect.poll(async () => (await bridge(page))?.tutorial_step).toBeNull();
+}
+
+function chooseAction(page: Page, button: string, next: string) {
+  return tapElementUntil(page, "Button_" + button, button, b => !!b?.elements["Button_" + next]?.width);
+}
+
 test.describe("Full gameplay flow", () => {
   test.setTimeout(480_000);
+
+  test("a damaged copy falls back and two damaged copies need confirmation", async ({ page }, info) => {
+    test.skip(info.project.name !== "iphone-14-landscape");
+    await page.goto("/?view=2d#play", { waitUntil: "domcontentloaded" });
+    await startClassicCompany(page);
+    await expect.poll(async () => (await companyCopies(page)).filter(Boolean).length).toBe(2);
+    const initial = (await bridge(page))!;
+    const before = await companyCopies(page);
+    await page.keyboard.press("Digit1");
+    await placeOnGrid(page, "Charger", "ChargerL2");
+    await expect.poll(() => companyCopies(page)).not.toEqual(before);
+    const damaged = await page.evaluate(() => {
+      const keys = ["kwtycoon.company.a", "kwtycoon.company.b"];
+      const sequence = (key: string) => Number(localStorage.getItem(key)?.split(":")[1]);
+      const head = sequence(keys[0]) > sequence(keys[1]) ? keys[0] : keys[1];
+      localStorage.setItem(head, "KWT1:truncated");
+      return keys.map(key => localStorage.getItem(key));
+    });
+    await reloadCompany(page, initial, 1);
+    expect(await companyCopies(page)).toEqual(damaged);
+
+    await page.evaluate(() => {
+      for (const slot of ["a", "b"]) localStorage.setItem("kwtycoon.company." + slot, "KWT1:truncated");
+    });
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await startClassicCompany(page);
+    await page.keyboard.press("Escape");
+    await waitForElement(page, "Button_Replace save...");
+    await chooseAction(page, "Replace save...", "Replace");
+    await chooseAction(page, "Cancel", "Replace save...");
+    expect(await companyCopies(page)).toEqual(["KWT1:truncated", "KWT1:truncated"]);
+    await chooseAction(page, "Replace save...", "Replace");
+    await chooseAction(page, "Replace", "Save now");
+    const fresh = (await bridge(page))!;
+    await reloadCompany(page, fresh, 1);
+    expect((await companyCopies(page)).every(s => s?.startsWith("KWT1:1:"))).toBe(true);
+  });
+
+  test("a full browser keeps both saves until retry and a practice run leaves them alone", async ({ page }, info) => {
+    test.skip(info.project.name !== "iphone-14-landscape");
+    const copies = () => companyCopies(page);
+    const press = (button: string, next: string) => chooseAction(page, button, next);
+    await page.goto("/?view=2d#play", { waitUntil: "domcontentloaded" });
+    await startClassicCompany(page);
+    await expect.poll(async () => (await copies()).filter(Boolean).length).toBe(2);
+    const before = await copies();
+
+    // Only simulate the storage failure. Purchases, retries, leaving the
+    // attempt and reopening a station all go through normal game controls.
+    await page.evaluate(() => {
+      const write = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (key, value) {
+        if (key.startsWith("kwtycoon.company.")) throw new DOMException("Full", "QuotaExceededError");
+        write.call(this, key, value);
+      };
+      (window as any).restoreStorage = () => { Storage.prototype.setItem = write; };
+    });
+    await page.keyboard.press("Digit1");
+    await placeOnGrid(page, "Charger", "ChargerL2");
+    const built = (await bridge(page))!;
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(800);
+    if ((await bridge(page))?.app_state !== "Paused") await page.keyboard.press("Escape");
+    await waitForElement(page, "Button_Retry save");
+    expect(await copies()).toEqual(before);
+    await page.evaluate(() => (window as any).restoreStorage());
+    await press("Retry save", "Save now");
+    const saved = await copies();
+    expect(saved).not.toEqual(before);
+
+    await page.goto("/?view=2d", { waitUntil: "domcontentloaded" });
+    await page.getByRole("button", { name: /RETURN TO GAME.*2D/ }).click();
+    await waitForElement(page, "Button_Continue company", 90_000);
+    await press("New game", "Keep company");
+    await press("Keep company", "Weekly challenge");
+    await press("Weekly challenge", "Start challenge");
+    await press("Previous week", "Start practice");
+    await tapElementUntil(page, "Button_Start practice", "Practice an earlier week",
+      b => !!b && b.app_state === "Playing" && !b.elements["Button_Start practice"] &&
+        !!b.elements["Button_Hide"] && b.cash !== built.cash);
+    await page.keyboard.press("Escape");
+    await waitForElement(page, "Button_Leave challenge");
+    await press("Leave challenge", "End attempt");
+    await press("End attempt", "Continue company");
+    expect(await copies()).toEqual(saved);
+    await reloadCompany(page, built, 1);
+  });
 
   test("3D game builds a station, changes views and opens for charging", async ({ page }, info) => {
     // Exercise the actual WebGL scene once per run on the smallest landscape
@@ -319,6 +446,23 @@ test.describe("Full gameplay flow", () => {
     await expect(curtain).toBeHidden();
     await expect(page.locator("canvas")).toBeFocused();
     expect((await bridge(page))?.perspective).toBe(true);
+    if (info.project.name === "iphone-14-landscape") {
+      // Back hides the running game within the same document. A fresh
+      // reload is a different path and must restore the saved morning.
+      await page.goBack();
+      await expect(page.locator("#splash-page")).toBeVisible();
+      await waitForState(page, "Paused");
+      const paused = (await bridge(page))!;
+      expect(paused.game_time).toBeGreaterThan(0);
+      await page.getByRole("button", { name: /RETURN TO GAME.*3D/ }).click({ timeout: 60_000 });
+      await waitForElement(page, "Button_Resume", 60_000);
+      expect((await bridge(page))!.game_time).toBe(paused.game_time);
+      expect(wasm).toHaveLength(1);
+      await tapElementUntil(page, "Button_Resume", "Resume live shift",
+        b => !!b && b.app_state === "Playing" && b.game_time > paused.game_time);
+      await reloadCompany(page, built, built.day_number);
+      await tapElementUntil(page, "StartDayButton", "Start recovered shift", b => !!b && b.game_time > 0);
+    }
     expect(failures).toEqual([]);
   });
 
@@ -474,14 +618,31 @@ test.describe("Full gameplay flow", () => {
     expect(clockState!.game_time).toBeGreaterThan(80_000);
     log(`Clock check: day=${clockState!.day_number} game_time=${clockState!.game_time.toFixed(0)}`);
 
-    // ── 13. Continue past day-end report ────────────────────────────
-    await tapElement(page, "DayEndContinueButton");
+    // ── 13. Closing on the report and pressing Continue must agree ──
+    if (testInfo.project.name === "iphone-14-landscape") {
+      await reloadCompany(page, clockState!, 2);
+    } else {
+      await tapElement(page, "DayEndContinueButton");
+    }
     await waitForState(page, "Playing", 30_000);
     const day2State = await bridge(page);
     expect(day2State!.app_state).toBe("Playing");
+    expect(day2State!.day_number).toBe(2);
+    expect(day2State!.cash).toBe(dayEndState!.cash);
     expect(day2State!.num_owned_sites).toBe(1);
     log(`Continued to day 2: cash=${day2State!.cash.toFixed(0)} sites=${day2State!.num_owned_sites}`);
     await snap(page, "13-day2-playing");
+
+    if (testInfo.project.name === "iphone-14-landscape") {
+      // Both a booking and a repair offer can have two footer actions.
+      // Keep the fold control reachable without accepting or declining.
+      const hide = await waitForElement(page, "Button_Hide");
+      expect(hide.y + hide.height).toBeLessThanOrEqual(vp.height);
+      const beforeReview = await companyCopies(page);
+      await chooseAction(page, "Hide", "Review");
+      await chooseAction(page, "Review", "Hide");
+      expect(await companyCopies(page)).toEqual(beforeReview);
+    }
 
     // ── 14. Go to Locations panel ───────────────────────────────────
     // Rent panel children (CarouselButton, RentSiteButton) spawned via
@@ -546,6 +707,60 @@ test.describe("Full gameplay flow", () => {
     log(`Verified: 2 sites owned, viewing new site (id=${afterBuy!.viewed_site_id})`);
     await snap(page, "17-verified");
 
+    if (testInfo.project.name === "iphone-14-landscape") {
+      await reloadCompany(page, afterBuy!, 2);
+    }
+
     log("Test complete");
+  });
+
+  test("two tabs cannot replace a newer company using an old confirmation or save", async ({ page, context }, info) => {
+    test.skip(info.project.name !== "iphone-14-landscape");
+    const url = "/?view=2d&mute=1#play";
+    await page.goto(url, { waitUntil: "domcontentloaded" });
+    await startClassicCompany(page);
+    await expect.poll(async () => (await companyCopies(page)).filter(Boolean).length).toBe(2);
+    const opening = await companyCopies(page);
+
+    const other = await context.newPage();
+    await other.goto(url, { waitUntil: "domcontentloaded" });
+    await waitForElement(other, "Button_Continue company", 90_000);
+    await chooseAction(other, "New game", "Start new game");
+
+    // Buy something while the other window is still confirming replacement.
+    await page.bringToFront();
+    await page.keyboard.press("Digit1");
+    await placeOnGrid(page, "Charger", "ChargerL2");
+    await expect.poll(() => companyCopies(page)).not.toEqual(opening);
+    const first = await companyCopies(page);
+    const balance = (await bridge(page))!.cash;
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(800);
+    if ((await bridge(page))?.app_state !== "Paused") await page.keyboard.press("Escape");
+    await waitForElement(page, "Button_Save now");
+
+    await other.bringToFront();
+    // The refreshed home controls can be laid out one frame before the
+    // loading state ends. Wait for the input handlers to be live as well.
+    await tapElementUntil(other, "Button_Start new game", "Reject old confirmation", b =>
+      b?.app_state === "Playing" && !!b.elements["Button_Continue company"]?.width);
+    await tapElementUntil(other, "Button_Continue company", "Review newer company", b =>
+      !!b && b.app_state === "Playing" && !b.elements["Button_Continue company"] &&
+      b.num_owned_sites === 1 && b.cash === balance);
+    expect(await companyCopies(other)).toEqual(first);
+    await other.keyboard.press("Digit1");
+    await placeOnGrid(other, "Charger", "ChargerL2");
+    await expect.poll(() => companyCopies(other)).not.toEqual(first);
+    const latest = await companyCopies(other);
+    const built = (await bridge(other))!;
+
+    // Both a manual save and an explicit retry in the older session must
+    // leave the later purchase intact. Reloading should adopt that purchase.
+    await page.bringToFront();
+    await chooseAction(page, "Save now", "Retry save");
+    await tapElement(page, "Button_Retry save");
+    expect(await companyCopies(page)).toEqual(latest);
+    await reloadCompany(page, built, 1);
+    expect(await companyCopies(page)).toEqual(latest);
   });
 });

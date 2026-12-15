@@ -233,10 +233,12 @@ pub(super) fn inject_fault(charger: &mut Charger, fault_type: FaultType, game_ti
 /// Mechanical release happens after the energy ledger has closed. A head
 /// at its wear limit uses the existing cable fault and service workflow.
 pub fn release_connector(charger: &mut Charger, game_time: f32) {
+    if charger.connectors.jammed {
+        return;
+    }
     let Some(i) = charger.connectors.engaged.take() else {
         return;
     };
-    charger.connectors.jammed = false;
     if charger.connectors.heads[i].wear() >= 1.
         && charger.current_fault.is_none()
         && !charger.is_charging
@@ -376,8 +378,18 @@ pub fn check_connector_jam(
     if effective_chance > 0.0 {
         let mut rng = rand::rng();
         if rng.random::<f32>() < effective_chance {
-            charger.connectors.jammed = charger.connectors.engaged.is_some();
-            inject_fault(charger, FaultType::CableDamage, game_time);
+            if charger.connectors.engaged.is_some() {
+                charger.connectors.jammed = true;
+                inject_fault(charger, FaultType::StuckConnector, game_time);
+                // The driver reports a physically trapped vehicle directly.
+                // A new arrival and an O&M subscription are both unnecessary.
+                charger.fault_discovered = true;
+                charger.fault_is_detected = true;
+                charger.fault_detected_at = Some(game_time);
+            } else {
+                // Standalone 2D has instantaneous handoffs and no operator.
+                inject_fault(charger, FaultType::CableDamage, game_time);
+            }
             return true;
         }
     }

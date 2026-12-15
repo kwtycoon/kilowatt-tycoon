@@ -18,7 +18,7 @@ pub(super) const PERIOD: f32 = 5.4;
 pub(in crate::live) struct Stage {
     target: AssetId<Image>,
     lead: LeadWear,
-    lit: [Handle<StandardMaterial>; 3],
+    lit: [Handle<StandardMaterial>; 4],
     bodies: [Handle<StandardMaterial>; 3],
 }
 

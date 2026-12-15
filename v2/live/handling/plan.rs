@@ -73,6 +73,41 @@ pub(in crate::live) struct Plan {
 }
 
 impl Plan {
+    /// Borrow the customer's working space after they step towards the door.
+    /// The crew's right shoulder is over the grip. Use the fixed pontoon
+    /// for the feet even as the hand follows a rolling boat.
+    pub(in crate::live) fn service_stance(&self) -> Transform {
+        let grip = self
+            .seated
+            .transform_point(charger::grip(self.model).translation);
+        let out = (self.seated.rotation * Vec3::Z).with_y(0.).normalize();
+        let along = if self.kind == VehicleType::CamperVan {
+            self.body.rotation * Vec3::Z
+        } else {
+            self.base.rotation * Vec3::Z
+        };
+        let mut foot = self.port.translation + out * 0.084 - along * 0.153;
+        if self.kind == VehicleType::Speedboat {
+            // The skipper can lean over the coping. Keep the worker in the
+            // dry walking strip, with room for a forward boot.
+            let across = self.body.rotation * Vec3::X;
+            foot += across * (1.71 - (foot - self.body.translation).dot(across)).max(0.);
+        } else if self.kind != VehicleType::CamperVan {
+            // The tractor socket is well inboard of its wide drive tyres.
+            // Measure the last step from the full track, not the bonnet.
+            let across =
+                (self.body.rotation * Vec3::X) * out.dot(self.body.rotation * Vec3::X).signum();
+            let half = traffic::bounds(self.kind).2 * 0.5;
+            let margin = if self.kind == VehicleType::Tractor {
+                0.49
+            } else {
+                0.41
+            };
+            foot += across * (half + margin - (foot - self.body.translation).dot(across)).max(0.);
+        }
+        facing(foot, grip, -1.)
+    }
+
     pub fn path_frame(&self, step: VisitStep, metres: f32) -> Option<(Transform, f32, f32)> {
         use VisitStep::*;
         match step {
@@ -238,7 +273,25 @@ impl Plan {
         *cursor += extra;
     }
 
+    pub(super) fn hold_at(&self) -> f32 {
+        self.seat - Self::RETRIES
+    }
+
+    pub(super) fn loose_fit(&self) -> bool {
+        self.resistance >= ease(kilowatt_tycoon::components::LeadWear::URGENT, 0.36, 1.)
+    }
+
+    /// Halfway through the slow 29 mm stroke the long earth pin has
+    /// just met its sleeve. The pilot is still clear. A worn plug can
+    /// bind here, before the latch drops or any energy is requested.
+    pub(super) fn retry_mark(&self) -> f32 {
+        (self.align + 0.367).midpoint(self.seat - 0.05)
+    }
+
     const RETRIES: f32 = 1.26;
+    // After the catch clears the handle springs out of the detent. Keep
+    // the nose supported by the socket until the driver takes its weight.
+    pub(super) const FREE_PLAY: f32 = 0.010;
 
     /// Separate the free approach from the last few millimetres inside
     /// the throat. A sticky release has a short tug and elastic return
@@ -246,16 +299,17 @@ impl Plan {
     fn stroke_at(&self, t: f32, returning: bool) -> (f32, f32) {
         let a = self.align;
         let clearance = 0.148 * (1. - ease(t, a + 0.067, a + 0.487));
-        let mut e = self.seat - t;
+        let e = self.seat - t;
         if returning && self.jammed {
-            if e <= Self::RETRIES {
+            if t > self.hold_at() {
                 // Unload the hook, pull and let it spring back. Keep the
                 // contacts inside the socket through both attempts.
                 let pull = |a: f32, b: f32, c: f32, d: f32| ease(e, a, b) * (1. - ease(e, c, d));
                 let strain = 0.79 * pull(0.04, 0.22, 0.24, 0.44) + pull(0.56, 0.81, 0.88, 1.09);
                 return (0.0029 * strain, strain);
             }
-            e -= Self::RETRIES;
+            let pull = 1. - ease(t, a + 0.367, a + 0.56);
+            return (clearance + Self::FREE_PLAY.lerp(0.029, pull), 0.);
         }
         let bind = self.resistance;
         let inside = if returning {
@@ -267,7 +321,7 @@ impl Plan {
         let tense = if returning {
             bind * (ease(e, 0.012, 0.158) - ease(e, 0.188, 0.34))
         } else {
-            -bind * ease(t, a + 0.4, a + 0.55) * ease(e, 0.055, 0.22)
+            -(0.23 + 0.77 * bind) * ease(t, a + 0.36, a + 0.49) * ease(e, 0.028, 0.14)
         };
         (clearance + inside, tense)
     }
@@ -504,6 +558,17 @@ impl Plan {
                 ease(opening, 1.085, 1.64),
                 charger::grip(self.model).translation,
             );
+            // Sight the key with a small wrist roll while still clear
+            // of the bodywork. Rotate about the handle. From alignment
+            // onwards the nose can move only along the socket axis.
+            let sight = ease(opening, 1.11, 1.41) * (1. - ease(opening, 1.41, 1.64));
+            if sight > 0. {
+                let grip = charger::grip(self.model).translation;
+                let pivot = plug.transform_point(grip);
+                plug.rotation *= Quat::from_rotation_z(0.103 * self.hand * sight)
+                    * Quat::from_rotation_x(0.045 * sight);
+                plug.translation = pivot - plug.rotation * grip;
+            }
             step = if returning { CloseCover } else { OpenCover };
         } else if t < self.seat {
             root = self.port;
@@ -576,6 +641,8 @@ impl Plan {
             door,
             lid,
             latch,
+            caught: false,
+            rescue: None,
             action,
             step,
         }

@@ -3573,12 +3573,15 @@ checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
 name = "kilowatt_tycoon"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "bevy",
  "bevy_ecs_tiled",
  "bevy_ecs_tilemap",
  "bevy_northstar",
  "chrono",
  "console_error_panic_hook",
+ "crc32fast",
+ "flate2",
  "futures-util",
  "getrandom 0.2.17",
  "image",

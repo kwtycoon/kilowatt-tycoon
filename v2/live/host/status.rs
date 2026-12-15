@@ -45,6 +45,7 @@ fn prompt(
     selected: Res<SelectedChargerEntity>,
     modals: Query<(), BlockingModal>,
     hosts: Query<&Host>,
+    pins: Query<&crate::live::welcome::assistance::InletPin>,
     overlay: Query<Entity, With<Prompt>>,
     mut lines: Query<&mut Text, With<Hint>>,
     mut controls: Query<(&mut Order, &Children, &Interaction, &mut BackgroundColor), With<Control>>,
@@ -74,6 +75,9 @@ fn prompt(
                     Order::Cancel,
                     "Cancel   Esc",
                 ))
+            } else if pins.iter().any(|pin| pin.operator) {
+                // Watch and Recall already belong to the active call.
+                None
             } else if let Some(status) = patrol.status(&hero) {
                 Some((format!("{name}   ·   {status}"), Order::Recall, "Recall"))
             } else {

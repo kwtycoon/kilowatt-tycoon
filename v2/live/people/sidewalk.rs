@@ -1,9 +1,8 @@
 //! Passers-by stay on the two off-site sidewalks. These are scenery, with
 //! no Driver, charger reservation, navigation obstacle or selectable target.
-use super::{Role, rig};
+use super::{Role, rig, rig::Shade};
 use bevy::{
     camera::{primitives::Aabb, visibility::NoFrustumCulling},
-    light::NotShadowCaster,
     prelude::*,
 };
 use kilowatt_tycoon::resources::{GameClock, MultiSiteManager, SiteArchetype, SiteId};
@@ -53,9 +52,19 @@ struct Walker {
     start: f32,
     pace: f32,
     skin: rig::Skin,
+    shadows: [Entity; 2],
 }
 
 impl Walker {
+    fn shade(&self, pose: &[Transform; rig::N]) -> [Transform; 2] {
+        rig::shade(
+            Role::Customer(self.look),
+            pose,
+            Transform::IDENTITY,
+            |_| 0.,
+            0.004,
+        )
+    }
     fn sample(&self, time: f32) -> (Transform, f32) {
         let phase = self.slot as f32 * 2.593;
         let distance = self.pace * time + 0.33 * (time * 0.4 + phase).sin();
@@ -68,32 +77,8 @@ impl Walker {
     }
 }
 
-#[derive(Resource)]
-struct Shade(Handle<Mesh>, Handle<StandardMaterial>);
-
-impl FromWorld for Shade {
-    fn from_world(world: &mut World) -> Self {
-        let image = world
-            .resource::<AssetServer>()
-            .load("kw://v2/art/contact.png");
-        let mesh = world
-            .resource_mut::<Assets<Mesh>>()
-            .add(Plane3d::default().mesh().size(0.68, 0.89));
-        let surface = world
-            .resource_mut::<Assets<StandardMaterial>>()
-            .add(StandardMaterial {
-                base_color_texture: Some(image),
-                base_color: Color::WHITE.with_alpha(0.67),
-                alpha_mode: AlphaMode::Blend,
-                unlit: true,
-                ..default()
-            });
-        Self(mesh, surface)
-    }
-}
-
 pub(super) fn install(app: &mut App) {
-    app.init_resource::<Shade>().add_systems(
+    app.add_systems(
         PostUpdate,
         stroll
             .after(super::super::sync_camera)
@@ -105,28 +90,29 @@ pub(super) fn install(app: &mut App) {
 // the left, negative fractions from the right. The two directions never
 // share a lane. Fixed gaps within one side prevent overtaking in a crowd.
 fn paths(kind: SiteArchetype) -> [&'static [(u8, f32)]; 2] {
+    use super::cast::{GUITAR, SKATER};
     use SiteArchetype::*;
     match kind {
-        Marina => [&[], &[(1, 0.22), (5, -0.35), (4, 0.73), (0, -0.84)]],
+        Marina => [&[], &[(10, 0.22), (13, -0.35), (15, 0.73), (8, -0.84)]],
         ParkingLot => [
-            &[(1, 0.18), (5, 0.22), (2, -0.31), (3, -0.73)],
-            &[(0, 0.56), (4, -0.67)],
+            &[(20, 0.18), (9, 0.22), (2, -0.31), (GUITAR, -0.73)],
+            &[(14, 0.56), (SKATER, -0.67)],
         ],
         GasStation => [
-            &[(0, 0.255), (4, -0.184), (2, -0.73)],
-            &[(6, 0.145), (3, 0.19), (1, -0.36), (5, -0.69)],
+            &[(0, 0.255), (8, -0.184), (GUITAR, -0.73)],
+            &[(19, 0.145), (3, 0.19), (15, -0.36), (11, -0.69)],
         ],
-        FleetDepot => [&[(5, 0.36), (0, -0.209)], &[(3, -0.63)]],
+        FleetDepot => [&[(17, 0.36), (0, -0.209)], &[(18, -0.63)]],
         ScooterHub => [
             &[
-                (5, 0.19),
+                (SKATER, 0.19),
                 (4, 0.456),
-                (3, 0.747),
-                (2, -0.162),
+                (13, 0.747),
+                (20, -0.162),
                 (0, -0.37),
-                (1, -0.788),
+                (GUITAR, -0.788),
             ],
-            &[(6, 0.22), (1, 0.6), (3, -0.43), (0, -0.665)],
+            &[(14, 0.22), (9, 0.6), (3, -0.43), (12, -0.665)],
         ],
     }
 }
@@ -155,7 +141,11 @@ fn stroll(
         let (base, metres) = pedestrian.sample(clock.total_real_time);
         if *transform != base {
             *transform = base;
-            let pose = rig::pedestrian(pedestrian.look, &pedestrian.skin, metres);
+            let mut pose = rig::pedestrian(pedestrian.look, &pedestrian.skin, metres);
+            super::hands::articulate(&mut pose, &pedestrian.skin.bind, base, None, None);
+            for (entity, foot) in pedestrian.shadows.into_iter().zip(pedestrian.shade(&pose)) {
+                *joints.get_mut(entity).expect("sidewalk contact") = foot;
+            }
             for (entity, bone) in pedestrian.skin.joints.iter().zip(pose) {
                 *joints.get_mut(*entity).expect("sidewalk joint") = bone;
             }
@@ -188,10 +178,12 @@ fn stroll(
                 look,
                 start,
                 skin,
+                shadows: std::array::from_fn(|_| shade.spawn(&mut commands)),
                 pace: if side == 0 { 1.31 } else { 1.23 },
             };
             let (base, metres) = pedestrian.sample(clock.total_real_time);
-            let pose = rig::pedestrian(look, &pedestrian.skin, metres);
+            let mut pose = rig::pedestrian(look, &pedestrian.skin, metres);
+            super::hands::articulate(&mut pose, &pedestrian.skin.bind, base, None, None);
             let root = commands
                 .spawn((Name::new("Passer-by"), base, Visibility::Inherited))
                 .id();
@@ -205,14 +197,9 @@ fn stroll(
                     ChildOf(root),
                     Aabb::from_min_max(vec3(-0.57, -0.08, -0.73), vec3(0.57, 1.96, 0.73)),
                 ));
-            commands.spawn((
-                ChildOf(root),
-                Mesh3d(shade.0.clone()),
-                MeshMaterial3d(shade.1.clone()),
-                Transform::from_xyz(0., 0.004, 0.),
-                NotShadowCaster,
-                Pickable::IGNORE,
-            ));
+            for (shadow, transform) in pedestrian.shadows.into_iter().zip(pedestrian.shade(&pose)) {
+                commands.entity(shadow).insert((ChildOf(root), transform));
+            }
             commands.entity(root).insert(pedestrian);
         }
     }

@@ -27,6 +27,8 @@ enum Cue {
     Bind,
     Reel,
     Cover,
+    Contactors,
+    Unlock,
 }
 
 #[derive(Default, Resource)]
@@ -44,6 +46,9 @@ enum Subject {
 #[derive(Clone, Copy, PartialEq)]
 enum Mechanism {
     Pressed,
+    Checking,
+    Trapped,
+    Releasing,
     Locked,
     Moving,
     Stored,
@@ -65,8 +70,20 @@ impl Sample {
         Self {
             subject: Subject::Visit(id),
             heavy: p.action.model != 1,
-            state: if p.latch > 0.42 {
+            state: if p.step == Stuck && p.rescue.is_some_and(|r| !r.withdrawing()) {
+                if !p.caught {
+                    Mechanism::Locked
+                } else if p.latch >= 0.89 {
+                    Mechanism::Releasing
+                } else {
+                    Mechanism::Trapped
+                }
+            } else if p.latch > 0.42 {
                 Mechanism::Pressed
+            } else if p.step == Stuck && p.caught {
+                Mechanism::Trapped
+            } else if p.step == Check {
+                Mechanism::Checking
             } else if p.stationed() || p.step == Insert {
                 // The spring catches in the final part of Insert, before
                 // the driver steps away and the station starts metering.
@@ -110,8 +127,10 @@ impl Sample {
         }
         if self.state != before.state {
             match (before.state, self.state) {
-                (_, Pressed) => emit(Cue::Click),
-                (Pressed, Locked | Stored) => emit(Cue::Seat),
+                (_, Pressed | Releasing) => emit(Cue::Click),
+                (Pressed, Locked | Stored | Checking) => emit(Cue::Seat),
+                (Checking, Locked) => emit(Cue::Contactors),
+                (Trapped | Releasing, Locked) => emit(Cue::Unlock),
                 (Pressed, Moving) => emit(Cue::Withdraw),
                 _ => {}
             }
@@ -283,10 +302,62 @@ mod tests {
             let count = |c: Cue| sound.iter().filter(|&&k| k == c).count();
             assert_eq!(count(Cue::Seat), 2);
             assert_eq!(count(Cue::Click), 4);
-            assert_eq!(count(Cue::Bind), 4);
+            // One poor fit and two attempts. The handover starts beyond
+            // the catch and must not simulate a third failed pull.
+            assert_eq!(count(Cue::Bind), 3);
             assert_eq!(count(Cue::Reel), if model == 1 { 0 } else { 2 });
             assert_eq!(count(Cue::Withdraw), 2);
             assert_eq!(count(Cue::Cover), 2);
+        }
+    }
+
+    #[test]
+    fn a_real_retry_has_one_power_confirmation_and_one_unlock() {
+        use super::super::{PlugPhase, VisitStep, tests::stuck_visit};
+        use kilowatt_tycoon::components::VehicleType;
+        let mut visitor = stuck_visit(VehicleType::Compact, Some(0), 4, 0., false);
+        let mut phase = PlugPhase::Fitting;
+        let id = Entity::PLACEHOLDER;
+        let mut last = Sample::visit(id, &visitor.frame(false));
+        let mut hold = 0;
+        let mut squeezes = 0;
+        let mut cues = Vec::new();
+        for _ in 0..2000 {
+            let leaving = phase != PlugPhase::Fitting;
+            if phase == PlugPhase::Stuck {
+                hold += 1;
+                if hold < 390 {
+                    visitor.latch.attend(
+                        visitor.plan.service_stance(),
+                        Some(super::super::Helper::Operator),
+                        1. / 60.,
+                    );
+                }
+            }
+            if visitor.handle(&mut phase, 1. / 30., leaving, leaving && hold < 390) {
+                break;
+            }
+            let pose = visitor.frame(matches!(phase, PlugPhase::Returning | PlugPhase::Stuck));
+            let now = Sample::visit(id, &pose);
+            now.events(last, |cue| {
+                if cue == Cue::Contactors {
+                    assert_eq!(pose.step, VisitStep::StepAway);
+                }
+                if cue == Cue::Unlock {
+                    assert_eq!(squeezes, 1);
+                    assert_eq!(pose.indicator(), 2);
+                }
+                if cue == Cue::Click && now.state == Mechanism::Releasing {
+                    assert!(pose.caught);
+                    squeezes += 1;
+                }
+                cues.push(cue);
+            });
+            now.events(now, |_| panic!("sound repeated while paused"));
+            last = now;
+        }
+        for cue in [Cue::Unlock, Cue::Contactors] {
+            assert_eq!(cues.iter().filter(|&&c| c == cue).count(), 1, "{cues:?}");
         }
     }
 
@@ -299,6 +370,8 @@ mod tests {
             Cue::Bind,
             Cue::Reel,
             Cue::Cover,
+            Cue::Contactors,
+            Cue::Unlock,
         ] {
             for light in [true, false] {
                 let samples = mechanism::samples(cue, light);

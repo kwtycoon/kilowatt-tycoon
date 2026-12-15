@@ -19,7 +19,7 @@ pub const CONTACT_NAMES: [&str; 7] = [
     "DC positive",
 ];
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct LeadWear {
     pub cycles: u32,
     pub delivered_kwh: f64,
@@ -131,20 +131,33 @@ impl LeadWear {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Connectors {
     /// A is on the right when facing the screen. B is the second lead on
     /// dual cabinets. Both are served by the same original power channel.
     pub heads: [LeadWear; 2],
     pub engaged: Option<usize>,
-    /// A failed disconnect holds the nose while the driver retries. A
-    /// generic cable fault or theft does not put the latch in this state.
+    /// A failed disconnect holds the nose through retries and the wait for
+    /// help. A generic cable fault or theft never sets this flag.
     pub jammed: bool,
     last: usize,
     load_factor: f32,
 }
 
 impl Charger {
+    /// Called only when the vehicle itself has been removed during cleanup.
+    /// Never carry a customer assistance request into an empty bay.
+    pub fn cancel_stuck_connector(&mut self) {
+        if self.current_fault == Some(FaultType::StuckConnector) {
+            self.current_fault = None;
+            self.fault_occurred_at = None;
+            self.fault_detected_at = None;
+            self.fault_is_detected = false;
+            self.fault_discovered = false;
+            self.connectors.jammed = false;
+        }
+    }
+
     pub fn lead_count(&self) -> usize {
         if self.charger_type == ChargerType::DcFast
             && self.rated_power_kw as u32 != 100
@@ -237,6 +250,10 @@ impl Charger {
     }
 
     pub fn repair_connector(&mut self, fault: FaultType) {
+        if fault == FaultType::StuckConnector {
+            // The customer still has to withdraw and stow this same head.
+            self.connectors.jammed = false;
+        }
         if matches!(fault, FaultType::CableDamage | FaultType::CableTheft) {
             let i = self.connectors.last;
             self.connectors.heads[i] = LeadWear::default();

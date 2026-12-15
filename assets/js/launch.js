@@ -1,8 +1,24 @@
+// A lightweight welcome hint, even before loading the engine. The save
+// plugin alone checks integrity, chooses a generation and offers Continue.
+function hasCompanyOnDevice() {
+  try {
+    return ["a", "b"].some((slot) => {
+      const value = localStorage.getItem("kwtycoon.company." + slot);
+      return value && /^KWT1:[1-9]\d*:\d+:[A-Za-z0-9+/]{16}/.test(value);
+    });
+  } catch {
+    // A browser that disallows storage can still play a full session.
+    return false;
+  }
+}
+
 // HUD-free in-game captures from the parking, host and marina playtests.
 // Load one at a time. A quick start never pays for the whole collection.
 function showStationTips(classic) {
   const slides = [
-    ["first-street", "One Level 2 charger is enough to open First Street. No transformer needed."],
+    ["first-street", hasCompanyOnDevice()
+      ? "Continue company opens your last saved morning. If you left during a shift, you can play that shift again."
+      : "One Level 2 charger is enough to open First Street. No transformer needed."],
     ["operators", "Choose Ant for less downtime, Mallard for more customers, or Doc for lower demand charges."],
     ["marina", "At Breakwater Marina, boats charge at the docks and campers use the pull-through bays."],
     ["night", classic

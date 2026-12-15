@@ -115,10 +115,16 @@ const INSULATOR: Finish = (0, 0xf6edd4);
 const MOULDING: Finish = (0, 0x282c32);
 const CAP: Finish = (1, 0x344151);
 
-// Diffused light pipes on each edge, sharing the three plug states.
+// Diffused light pipes on each edge, including an on-site release request.
 // One emissive mesh per open port, without any actual point lights.
-pub(super) fn indicators(mats: &mut Assets<StandardMaterial>) -> [Handle<StandardMaterial>; 3] {
-    [(214, 237, 255), (118, 239, 182), (255, 191, 83)].map(|(r, g, b)| {
+pub(super) fn indicators(mats: &mut Assets<StandardMaterial>) -> [Handle<StandardMaterial>; 4] {
+    [
+        (214, 237, 255),
+        (255, 191, 83),
+        (118, 239, 182),
+        (253, 66, 32),
+    ]
+    .map(|(r, g, b)| {
         let tint = Color::srgb_u8(r, g, b);
         mats.add(StandardMaterial {
             base_color: tint,

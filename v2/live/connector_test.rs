@@ -14,6 +14,8 @@ pub(super) struct Trace {
     before: Option<(Entity, usize, [LeadWear; 2])>,
     last: Option<(Transform, Transform, f32)>,
     stroke: Option<(f32, f32)>,
+    pressed: bool,
+    freed: bool,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -87,19 +89,31 @@ pub(super) fn check(
                         .contains(&i);
                     assert_eq!(heads[side].contacts[i] > before[side].contacts[i], used);
                 }
+                assert!(summary.order.contains(&ReturnLead) && summary.order.contains(&Board));
                 if test.study {
                     test.watched += 1;
+                    let mut order = summary.order;
+                    if test.rescue {
+                        assert!(
+                            summary.pressed && summary.freed,
+                            "driver left without a handover"
+                        );
+                        let call = order.iter().position(|s| *s == Stuck).unwrap();
+                        assert_eq!(&order[call - 1..=call + 1], &[Extract, Stuck, Extract]);
+                        order.drain(call..=call + 1);
+                    }
                     assert_eq!(
-                        summary.order,
+                        order,
                         [
-                            Exit, Approach, Lift, Carry, OpenCover, Insert, StepAway, Waiting,
-                            Retrieve, Extract, CloseCover, ReturnLead, Dock, BackToDoor, Board
+                            Exit, Approach, Lift, Carry, OpenCover, Insert, Check, StepAway,
+                            Waiting, Retrieve, Extract, CloseCover, ReturnLead, Dock, BackToDoor,
+                            Board
                         ]
                     );
                 }
-                assert!(summary.order.contains(&ReturnLead) && summary.order.contains(&Board));
             }
             if test.marina
+                && !test.rescue
                 && recording.active()
                 && d.vehicle_type == VehicleType::Speedboat
                 && mode.follow.target == Some(e)
@@ -198,9 +212,59 @@ pub(super) fn check(
         );
         let label = format!("{:?}-{:?}", d.vehicle_type, frame.step).to_lowercase();
         let f = seen.frames;
+        if test.rescue && frame.step == Stuck {
+            assert_eq!(op.phase, PlugPhase::Stuck);
+            assert_eq!(hardware.current_power_kw, 0.);
+            assert_eq!(hardware.connectors.engaged, Some(side));
+            let boot = plug.transform_point(charger::tail(frame.action.model));
+            assert!(reels.endpoint(key, frame.side).unwrap().distance(boot) < 0.0001);
+            let travel = socket.rotation.inverse()
+                * (plug.translation - charger::seated(socket).translation);
+            assert!(travel.xy().length() < 0.0001 && travel.z.abs() < 0.0101);
+            if f == 33 {
+                test.request_help = true;
+                println!(
+                    "Called the operator to the {:?} at frame {}",
+                    d.vehicle_type, test.frame
+                );
+            }
+            if let Some(r) = frame.rescue {
+                assert_eq!(r.helper, crate::live::handling::Helper::Operator);
+                if r.engaged() && !seen.pressed {
+                    assert!(hardware.connectors.jammed && frame.action.grip.is_none());
+                    seen.pressed = true;
+                    if recording.active() {
+                        println!("At frame {} {label}-press", recording.frames());
+                    } else {
+                        snap(&mut commands, &mut test, &format!("rescue-{label}-press"));
+                    }
+                }
+                if !seen.freed && r.released.is_some_and(|s| s > 0.22) {
+                    assert!(seen.pressed && !hardware.connectors.jammed);
+                    assert!((travel.z - 0.010).abs() < 0.0001);
+                    seen.freed = true;
+                    if recording.active() {
+                        println!("At frame {} {label}-free", recording.frames());
+                    } else {
+                        snap(&mut commands, &mut test, &format!("rescue-{label}-free"));
+                    }
+                }
+            }
+            assert!(
+                f < 680,
+                "stranded {:?} at {:?}, worker {:?}",
+                d.vehicle_type,
+                plug.translation,
+                frame.rescue
+            );
+        }
         if recording.active() {
             // Keep one continuous action per type for the multi-site film.
             let clip = match d.vehicle_type {
+                _ if test.rescue => matches!(
+                    frame.step,
+                    Retrieve | Extract | Stuck | CloseCover | ReturnLead | Dock
+                ),
                 VehicleType::CamperVan => matches!(
                     frame.step,
                     Exit | Approach | Lift | Carry | OpenCover | Insert
@@ -233,7 +297,11 @@ pub(super) fn check(
                 recording.frame(&mut commands);
             }
         } else {
-            if test.marina && d.vehicle_type == VehicleType::Speedboat && frame.step == Waiting {
+            if test.marina
+                && !test.rescue
+                && d.vehicle_type == VehicleType::Speedboat
+                && frame.step == Waiting
+            {
                 if f == 70 {
                     test.wave_inspection = 1;
                 }

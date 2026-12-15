@@ -1547,6 +1547,6 @@ mod tests {
 }
 
 #[cfg(test)]
-mod queue_test;
+pub(crate) mod queue_test;
 #[cfg(test)]
 mod traffic_test;

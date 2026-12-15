@@ -3,7 +3,7 @@
 use bevy::prelude::*;
 
 /// Tutorial state resource
-#[derive(Resource, Debug, Clone, Default)]
+#[derive(Resource, Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct TutorialState {
     pub current_step: Option<TutorialStep>,
     pub completed: bool,
@@ -42,7 +42,7 @@ impl TutorialState {
 }
 
 /// Tutorial step enum
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum TutorialStep {
     Welcome,
     PlaceCharger,

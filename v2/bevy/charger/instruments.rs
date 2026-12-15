@@ -61,10 +61,26 @@ impl Console {
     pub(super) fn at(self, x: f32, h: f32, depth: f32) -> Vec3 {
         vec3(x * self.k, self.y + h * self.k, self.z + depth)
     }
+
+    pub(super) fn layout(self) -> (f32, f32, f32, f32) {
+        if self.ac {
+            (0., 0.008, 0., -0.169)
+        } else {
+            (-0.069, -0.064, 0.154, -0.025)
+        }
+    }
+}
+
+/// Surface of the contactless reader, shared by the model and the tester.
+#[allow(dead_code, reason = "Only the live scene has a repair crew")]
+pub(crate) fn reader(model: usize) -> Vec3 {
+    let c = Console::for_model(model);
+    let (_, _, x, y) = c.layout();
+    c.at(x, y, 0.049)
 }
 
 /// Values are quantized to the resolution of the display. Progress is
-/// a fraction of the order, independent of the car's initial battery SOC.
+/// a fraction of the order or of the current repair on a service screen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Readout {
     pub status: Status,
@@ -81,11 +97,7 @@ impl Readout {
     fn panel(self, model: usize) -> Mesh {
         use Plane::Front;
         let c = Console::for_model(model);
-        let (x, y, rx, ry) = if c.ac {
-            (0., 0.008, 0., -0.169)
-        } else {
-            (-0.069, -0.064, 0.154, -0.025)
-        };
+        let (x, y, rx, ry) = c.layout();
         let mut batch = Batch::default();
         batch.decal(
             Front,
@@ -102,6 +114,7 @@ impl Readout {
         let rect = match self.status {
             Status::Available => [0, 192, 256, 192],
             Status::Fault => [512, 192, 256, 192],
+            Status::Servicing => [916, 800, 106, 80],
             Status::Disabled => [768, 192, 256, 192],
             Status::Reserved => [0, 800, 256, 192],
             Status::Connecting => [512, 608, 256, 192],
@@ -131,6 +144,19 @@ impl Readout {
                 29. * height / 192.,
                 0x84e6ff,
             );
+        } else if self.status == Status::Servicing {
+            let digits = self.progress.to_string();
+            let w = 46. * digits.len() as f32;
+            batch.number(
+                Front,
+                at(153. - w * 0.5, 97.),
+                &digits,
+                w * width / 256.,
+                66. * height / 192.,
+                0xc5ffec,
+            );
+        }
+        if matches!(self.status, Status::Charging | Status::Servicing) {
             let fraction = self.progress as f32 / 100.;
             if fraction > 0. {
                 let len = fraction * 224.;
@@ -140,7 +166,11 @@ impl Readout {
                     len * width / 256.,
                     14. * height / 192.,
                     [710, 521, 48, 69],
-                    0x19c7e5,
+                    if self.status == Status::Charging {
+                        0x19c7e5
+                    } else {
+                        0x55eebb
+                    },
                 );
             }
         }

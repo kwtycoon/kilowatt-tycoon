@@ -22,7 +22,7 @@ impl TouPeriod {
 }
 
 /// Site energy configuration - tariff rates and day cycle settings
-#[derive(Resource, Debug, Clone)]
+#[derive(Resource, Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct SiteEnergyConfig {
     /// Length of a simulated day in game seconds (for solar curve)
     pub day_length_game_seconds: f32,
@@ -124,7 +124,7 @@ impl SiteEnergyConfig {
 }
 
 /// Rolling demand sample for 15-minute average tracking
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 struct DemandSample {
     pub game_time: f32,
     pub power_kw: f32,
@@ -135,7 +135,7 @@ struct DemandSample {
 pub const DAYS_PER_BILLING_PERIOD: f32 = 30.0;
 
 /// Utility meter - tracks grid import and demand peaks
-#[derive(Resource, Debug, Clone)]
+#[derive(Resource, Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct UtilityMeter {
     /// Rolling samples for demand window averaging
     demand_samples: VecDeque<DemandSample>,
@@ -248,7 +248,7 @@ impl UtilityMeter {
 }
 
 /// Solar array state - tracks installed capacity and current generation
-#[derive(Resource, Debug, Clone)]
+#[derive(Resource, Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct SolarState {
     /// Total installed solar capacity (kW peak)
     pub installed_kw_peak: f32,
@@ -286,7 +286,7 @@ impl SolarState {
 }
 
 /// BESS operating mode
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub enum BessMode {
     #[default]
     PeakShaving,
@@ -341,7 +341,7 @@ impl BessMode {
 }
 
 /// Battery Energy Storage System (BESS) state
-#[derive(Resource, Debug, Clone)]
+#[derive(Resource, Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct BessState {
     /// Total installed capacity (kWh)
     pub capacity_kwh: f32,
@@ -462,7 +462,7 @@ impl BessState {
 
 /// Resource tracking the computed grid import after solar/BESS contributions
 /// Tracks both real power (kW) for billing and apparent power (kVA) for infrastructure.
-#[derive(Resource, Debug, Clone, Default)]
+#[derive(Resource, Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct GridImport {
     /// Current grid import real power (kW) - what the utility meters for billing
     pub current_kw: f32,
@@ -509,7 +509,7 @@ impl GridImport {
 }
 
 /// Type of grid event that temporarily modifies import and export rates.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum GridEventType {
     RecordDemand,
     GeneratorTrip,
@@ -646,7 +646,7 @@ impl GridEventType {
 /// Tracks active grid events that apply temporary multipliers to both
 /// import and export TOU rates for sites with `challenge_level >= 2`.
 /// Level 1 sites never tick this and use plain TOU rates.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct GridEventState {
     /// Active grid event (if any)
     pub active_event: Option<GridEventType>,
@@ -772,7 +772,7 @@ impl GridEventState {
 }
 
 /// Carbon credit market rates for renewable energy incentives
-#[derive(Resource, Debug, Clone)]
+#[derive(Resource, Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct CarbonCreditMarket {
     /// Current rate in dollars per 500 kWh (fluctuates 50-100)
     pub rate_per_500kwh: f32,

@@ -111,6 +111,7 @@ pub fn setup_toast_container(
 pub fn spawn_fault_toasts(
     mut commands: Commands,
     mut fault_events: MessageReader<ChargerFaultEvent>,
+    mut incidents: MessageReader<crate::events::HackerAttackEvent>,
     game_clock: Res<GameClock>,
     time: Res<Time>,
     image_assets: Res<ImageAssets>,
@@ -119,8 +120,19 @@ pub fn spawn_fault_toasts(
     container: Single<Entity, With<ToastContainer>>,
 ) {
     let container = *container;
+    let cuts = incidents
+        .read()
+        .filter(|e| e.attack_type == crate::components::HackerAttackType::CableCut)
+        .filter_map(|e| e.charger)
+        .collect::<Vec<_>>();
     for event in fault_events.read() {
-        if event.auto_remediated {
+        // Cut leads and trapped drivers have their own actionable notices.
+        // Retain ordinary wear faults, even at a site with a cut lead.
+        if event.auto_remediated
+            || event.fault_type == crate::components::FaultType::StuckConnector
+            || (event.fault_type == crate::components::FaultType::CableDamage
+                && cuts.contains(&event.charger_entity))
+        {
             continue;
         }
 
@@ -160,16 +172,14 @@ pub fn spawn_fault_toasts(
 }
 
 fn fault_toast_message(ft: &FaultToast) -> String {
+    let number = ft
+        .latest_charger_id
+        .strip_prefix("chg_")
+        .unwrap_or(&ft.latest_charger_id);
     if ft.count == 1 {
-        format!(
-            "Charger {} fault: {}",
-            ft.latest_charger_id, ft.latest_fault_name
-        )
+        format!("Charger {number}  ·  {}", ft.latest_fault_name)
     } else {
-        format!(
-            "{} charger faults (latest: {})",
-            ft.count, ft.latest_charger_id
-        )
+        format!("{} charger faults  ·  Latest at {number}", ft.count)
     }
 }
 
@@ -509,7 +519,7 @@ pub fn spawn_grid_event_end_toast(
     commands.entity(container).add_child(entity);
 }
 
-fn spawn_toast_custom(
+pub(crate) fn spawn_toast_custom(
     commands: &mut Commands,
     message: String,
     game_time: f32,

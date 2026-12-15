@@ -46,7 +46,7 @@ impl AchievementTier {
 }
 
 /// All possible achievements in the game
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum AchievementKind {
     // Tier 1: Bronze
     PlugAndPlay,
@@ -228,7 +228,7 @@ pub struct AchievementContext<'a> {
 }
 
 /// Resource tracking which achievements the player has unlocked
-#[derive(Resource, Debug, Clone, Default)]
+#[derive(Resource, Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct AchievementState {
     unlocked: HashSet<AchievementKind>,
 }

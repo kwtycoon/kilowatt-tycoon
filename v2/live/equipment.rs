@@ -9,7 +9,10 @@ use kilowatt_tycoon::{
     components::{
         BelongsToSite, Charger, ChargerType, ConnectorOperation, Driver, DriverState, PlugPhase,
     },
-    resources::{MultiSiteManager, SelectedChargerEntity, SiteGrid, SiteState},
+    resources::{
+        HeroActivity, HeroAssignment, MultiSiteManager, PlayerProfile, SelectedChargerEntity,
+        SiteGrid, SiteState, TechStatus, TechnicianApproach, TechnicianState,
+    },
     systems::AdScreenOverlay,
 };
 pub(super) use selection::{BayPicker, Footprint as BayFootprint};
@@ -66,6 +69,41 @@ struct Visit {
     request: f32,
 }
 
+/// Both the LCD and the marker read the live job. Arriving, waiting for
+/// access or holding a probe on an idle unit never starts a progress bar.
+#[derive(bevy::ecs::system::SystemParam)]
+pub(super) struct Repairs<'w> {
+    hero: Res<'w, HeroAssignment>,
+    tech: Res<'w, TechnicianState>,
+    approach: Res<'w, TechnicianApproach>,
+    profile: Res<'w, PlayerProfile>,
+}
+
+/// A job is only complete once the simulation clears the fault.
+pub(super) fn repair_percent(progress: f32) -> u8 {
+    (progress * 100.).round().clamp(0., 99.) as u8
+}
+
+impl Repairs<'_> {
+    pub(super) fn progress(&self, id: Entity, c: &Charger, site: &SiteState) -> Option<f32> {
+        let fault = c.current_fault?;
+        if c.connectors.jammed || !fault.requires_technician() {
+            return None;
+        }
+        if self.tech.active_charger() == Some(id)
+            && self.tech.destination_site_id() == Some(site.id)
+            && self.tech.status() == TechStatus::Repairing
+            && self.approach.0 != Some(id)
+        {
+            let total = kilowatt_tycoon::systems::repair_duration(fault, Some(site), &self.profile);
+            let remaining = self.tech.repair_remaining()?;
+            return (remaining < total).then(|| (1. - remaining / total).clamp(0., 1.));
+        }
+        (self.hero.guards(site.id, id) && self.hero.activity == HeroActivity::Repairing)
+            .then(|| self.hero.progress())
+    }
+}
+
 /// A physical connection owns the screen even if a new arrival has
 /// already reserved the dispenser or the driver has been rerouted.
 fn index_visit(table: &mut HashMap<Entity, Visit>, d: &Driver, op: Option<&ConnectorOperation>) {
@@ -108,7 +146,9 @@ fn readout(c: &Charger, visit: Option<&Visit>) -> Readout {
         Status::Fault
     } else if c.is_disabled {
         Status::Disabled
-    } else if phase == Some(PlugPhase::Returning) {
+    } else if matches!(phase, Some(PlugPhase::Stuck | PlugPhase::Returning)) {
+        // The lock has opened, but the driver is still walking back to
+        // the handle. Keep the return prompt up until it is stowed.
         Status::Returning
     } else if c.is_charging && c.current_power_kw > 0. {
         Status::Charging
@@ -187,6 +227,7 @@ pub(super) fn sync(
     server: Res<AssetServer>,
     chargers: Query<(Entity, &Charger, &BelongsToSite)>,
     customers: Query<(&Driver, Option<&ConnectorOperation>)>,
+    repairs: Repairs,
     frames: Query<(&ChildOf, &Sprite), With<AdScreenOverlay>>,
     monitors: Query<(&Monitor, &MeshMaterial3d<StandardMaterial>)>,
     selected: Res<SelectedChargerEntity>,
@@ -256,7 +297,11 @@ pub(super) fn sync(
             continue;
         };
         let model = model_for(c);
-        let state = readout(c, visits.get(&entity));
+        let mut state = readout(c, visits.get(&entity));
+        if let Some(progress) = repairs.progress(entity, c, site) {
+            state.status = Status::Servicing;
+            state.progress = repair_percent(progress);
+        }
         let Transform {
             translation: position,
             rotation,
@@ -366,17 +411,36 @@ pub(super) fn leads(
             return None;
         }
         let base = mounting(&scene, site, c.grid_position?);
-        let active = work
-            .deployment(entity)
-            .map(|(id, motion)| lead::Deployment {
-                legs: people.legs.get(&id).copied(),
+        let active = work.deployment(entity).map(|(id, motion)| {
+            // The waiting driver has stepped away. Solve the moving
+            // cable against the person actually supporting its weight.
+            let rescue = motion.rescue.filter(|r| !r.withdrawing());
+            let (feet, pull, legs) = match rescue {
+                Some(r) => {
+                    let legs = match r.helper {
+                        super::handling::Helper::Operator => None,
+                        super::handling::Helper::Technician(worker) => people.legs.get(&worker),
+                    };
+                    (r.stance.translation, r.effort(), legs)
+                }
+                None => (
+                    motion.root.translation,
+                    motion.action.effort,
+                    people.legs.get(&id),
+                ),
+            };
+            lead::Deployment {
+                legs: legs.copied(),
                 engaged: motion.stationed(),
+                indicator: motion.indicator(),
+                pull: pull.max(0.),
                 latch: motion.latch,
                 side: motion.side,
                 plug: motion.plug,
                 vehicle: Some((motion.body, motion.bounds)),
-                actor: motion.board.is_none().then_some(motion.root.translation),
-            });
+                actor: motion.board.is_none().then_some(feet),
+            }
+        });
         Some(lead::Station {
             damage: match c.current_fault {
                 Some(FaultType::CableDamage) if cut => Some(lead::Damage::Cut),
@@ -471,6 +535,14 @@ mod tests {
         assert_eq!(readout(&c, Some(&visit)).status, Status::Held);
         c.current_power_kw = 143.;
         assert_eq!(readout(&c, Some(&visit)).progress, 100);
+        c.is_charging = false;
+        visit.phase = Some(PlugPhase::Stuck);
+        c.current_fault = Some(kilowatt_tycoon::components::FaultType::StuckConnector);
+        assert_eq!(readout(&c, Some(&visit)).status, Status::Fault);
+        c.current_fault = None;
+        let released = readout(&c, Some(&visit));
+        assert_eq!(released.status, Status::Returning);
+        assert_eq!(released.deci_kw, 0);
         visit.phase = Some(PlugPhase::Returning);
         assert_eq!(readout(&c, Some(&visit)).status, Status::Returning);
         c.is_disabled = true;

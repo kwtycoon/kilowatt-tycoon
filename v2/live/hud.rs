@@ -43,11 +43,24 @@ pub(super) fn install(app: &mut App) {
             palette,
             controls,
             captions,
+            keep_grip_visible,
             clear_sightline.after(super::sync_camera),
         )
             .chain()
             .before(UiSystems::Prepare),
     );
+}
+
+/// Routine marketing hints can cover the hands in a close-up. Keep
+/// service calls and station alerts available throughout a visit.
+fn keep_grip_visible(mode: Res<super::ViewMode>, mut hints: Query<&mut Node, With<ui::TipToast>>) {
+    let close = !mode.flat && mode.follow.enabled;
+    for mut node in &mut hints {
+        let display = if close { Display::None } else { Display::Flex };
+        if node.display != display {
+            node.display = display;
+        }
+    }
 }
 
 /// The core projects speech again each frame. Keep the operator overview
@@ -59,6 +72,14 @@ fn clear_sightline(
     orbit: Single<&super::Orbit>,
     selected: Res<kilowatt_tycoon::resources::SelectedChargerEntity>,
     drivers: Query<&kilowatt_tycoon::components::DriverEmotion>,
+    pins: Query<
+        &Node,
+        (
+            With<super::welcome::assistance::InletPin>,
+            Without<ui::SpeechBubble>,
+            Without<ui::TechnicianSpeechBubble>,
+        ),
+    >,
     mut bubbles: Query<
         (
             Entity,
@@ -101,7 +122,18 @@ fn clear_sightline(
         if quiet || (wide && rank == 0) {
             node.display = Display::None;
         } else if let (Val::Px(x), Val::Px(y)) = (node.left, node.top) {
-            visible.push((rank, when, id, vec2(x, y)));
+            // A spoken line must not cover a live watch button or its
+            // leader to the port. Keep unrelated guests' comments visible.
+            let overlaps = pins.iter().any(|pin| {
+                pin.display != Display::None
+                    && matches!((pin.left,pin.top),(Val::Px(px), Val::Px(py)) if
+                        x < px + 44. && x + 124. > px && y < py + 68. && y + 65. > py)
+            });
+            if overlaps {
+                node.display = Display::None;
+            } else {
+                visible.push((rank, when, id, vec2(x, y)));
+            }
         }
     }
     // The newest actionable speech wins at each projected location.

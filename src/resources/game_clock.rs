@@ -17,7 +17,7 @@ pub const DAY_LENGTH_SECONDS: f32 = 86400.0;
 /// Speed multiplier options
 /// Fast mode: 30 real seconds = 1 day (86400 game seconds)
 /// Normal mode: 60 real seconds = 1 day
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default, serde::Serialize, serde::Deserialize)]
 pub enum GameSpeed {
     Paused,
     Normal,
@@ -77,7 +77,7 @@ impl GameSpeed {
 }
 
 /// Central game clock resource
-#[derive(Resource, Debug, Clone)]
+#[derive(Resource, Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct GameClock {
     /// In-game seconds elapsed within the current day (0 to 86400)
     pub game_time: f32,

@@ -6,7 +6,7 @@ use crate::states::day_end::sections::{
     spawn_avatar_section, spawn_badge_section, spawn_header_section, spawn_kpi_area,
     spawn_kpi_header,
 };
-use crate::states::{DayEndContinueButton, DayEndScrollBody, DayEndUI};
+use crate::states::{DayEndScrollBody, DayEndUI};
 
 /// Spawn the day-end overlay, modal shell, and all content sections.
 ///
@@ -15,6 +15,8 @@ use crate::states::{DayEndContinueButton, DayEndScrollBody, DayEndUI};
 pub(crate) fn spawn_day_end_ui(
     mut commands: Commands,
     report: Res<DayEndReport>,
+    visits: Res<crate::returns::ReturnVisits>,
+    week: Res<crate::weekly::Weekly>,
     custom: Option<Res<super::CustomSummaryUi>>,
 ) {
     if custom.is_some() {
@@ -73,6 +75,21 @@ pub(crate) fn spawn_day_end_ui(
                                 })
                                 .with_children(|modal| {
                                     spawn_header_section(modal, &report);
+                                    let headline = if week.active() {
+                                        Some(week.outcome())
+                                    } else {
+                                        visits.report()
+                                    };
+                                    if let Some(line) = headline {
+                                        modal.spawn((
+                                            Text::new(crate::save::classic::plain(&line)),
+                                            TextFont {
+                                                font_size: 16.,
+                                                ..default()
+                                            },
+                                            TextColor(Color::srgb_u8(116, 233, 176)),
+                                        ));
+                                    }
                                     spawn_avatar_section(modal, &report);
                                     spawn_kpi_header(modal);
                                     spawn_kpi_area(modal, &report);
@@ -87,47 +104,18 @@ pub(crate) fn spawn_day_end_ui(
 }
 
 fn spawn_button_footer(parent: &mut bevy::ecs::hierarchy::ChildSpawnerCommands) {
-    parent
-        .spawn((
-            Node {
-                width: Val::Percent(100.0),
-                flex_direction: FlexDirection::Row,
-                justify_content: JustifyContent::Center,
-                padding: UiRect::new(Val::Px(16.0), Val::Px(16.0), Val::Px(12.0), Val::Px(12.0)),
-                border: UiRect::top(Val::Px(1.0)),
-                ..default()
-            },
-            BorderColor::all(Color::srgb(0.3, 0.35, 0.4)),
-        ))
-        .with_children(|button_row| {
-            // Continue to Next Day
-            button_row
-                .spawn((
-                    Button,
-                    Node {
-                        padding: UiRect::new(
-                            Val::Px(16.0),
-                            Val::Px(16.0),
-                            Val::Px(10.0),
-                            Val::Px(10.0),
-                        ),
-                        justify_content: JustifyContent::Center,
-                        align_items: AlignItems::Center,
-                        border: UiRect::all(Val::Px(2.0)),
-                        ..default()
-                    },
-                    BackgroundColor(Color::srgb(0.2, 0.6, 0.3)),
-                    BorderColor::all(Color::srgb(0.25, 0.7, 0.35)),
-                    BorderRadius::all(Val::Px(4.0)),
-                    DayEndContinueButton,
-                ))
-                .with_child((
-                    Text::new("Continue"),
-                    TextFont {
-                        font_size: 14.0,
-                        ..default()
-                    },
-                    TextColor(Color::WHITE),
-                ));
-        });
+    parent.spawn((
+        crate::save::classic::ReportActions,
+        Node {
+            width: percent(100),
+            flex_direction: FlexDirection::Column,
+            align_items: AlignItems::Center,
+            row_gap: px(8),
+            padding: UiRect::all(px(12)),
+            border: UiRect::top(px(1)),
+            flex_shrink: 0.,
+            ..default()
+        },
+        BorderColor::all(Color::srgb(0.3, 0.35, 0.4)),
+    ));
 }

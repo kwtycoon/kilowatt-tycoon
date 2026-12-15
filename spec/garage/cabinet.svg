@@ -1,0 +1,244 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1600" height="1112" viewBox="0 0 1600 1112" role="img" aria-labelledby="title desc">
+  <title id="title">Inside the 50 kW cabinet</title>
+  <desc id="desc">A fictional kW Tycoon charging station. Its open service door carries the display and reader. A flexible harness joins the door to the body. The cabinet contains a controller, a fan and filter bank, two removable power units, a closed protective partition and individual cable cassettes. Cassette A is pulled forward while B remains seated.</desc>
+  <defs>
+    <linearGradient id="case" x2=".86" y2=".46"><stop stop-color="#fffdf5"/><stop offset=".46" stop-color="#dadbd3"/><stop offset="1" stop-color="#a9b4b5"/></linearGradient>
+    <linearGradient id="edge"><stop stop-color="#69787d"/><stop offset=".16" stop-color="#c4cfcf"/><stop offset=".53" stop-color="#f6f4ed"/><stop offset="1" stop-color="#919fa1"/></linearGradient>
+    <linearGradient id="dark" x2=".2" y2="1"><stop stop-color="#415462"/><stop offset=".57" stop-color="#273746"/><stop offset="1" stop-color="#151f2b"/></linearGradient>
+    <linearGradient id="steel" x2=".17" y2="1"><stop stop-color="#ebeee9"/><stop offset=".44" stop-color="#a0acb1"/><stop offset="1" stop-color="#7a8b93"/></linearGradient>
+    <linearGradient id="red" x2="0" y2="1"><stop stop-color="#e75046"/><stop offset=".6" stop-color="#b92136"/><stop offset="1" stop-color="#77152a"/></linearGradient>
+    <linearGradient id="relief"><stop stop-color="#0b171c"/><stop offset=".42" stop-color="#43525b"/><stop offset=".72" stop-color="#243039"/><stop offset="1" stop-color="#101b20"/></linearGradient>
+    <radialGradient id="floor"><stop stop-color="#445761" stop-opacity=".30"/><stop offset="1" stop-color="#50606b" stop-opacity="0"/></radialGradient>
+    <pattern id="mesh" width="9" height="8" patternUnits="userSpaceOnUse"><rect width="9" height="8" fill="#63747a"/><circle cx="2" cy="2" r="1.75" fill="#18232d"/><circle cx="6.5" cy="6" r="1.75" fill="#18232d"/></pattern>
+    <pattern id="fins" width="5" height="8" patternUnits="userSpaceOnUse"><rect width="5" height="8" fill="#182532"/><rect width="1.65" height="8" fill="#7e909a"/></pattern>
+    <pattern id="louvers" width="8" height="9" patternUnits="userSpaceOnUse"><rect width="8" height="9" fill="#62747e"/><path d="M0 1H8" stroke="#afbab9" stroke-width="2"/><path d="M0 6H8" stroke="#223337" stroke-width="4"/></pattern>
+    <pattern id="graph" width="24" height="24" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r="1.2" fill="#acb5b6" opacity=".44"/></pattern>
+    <g id="bolt"><circle r="3.6" fill="#344652"/><circle r="2.9" cy="-.4" fill="#d4dcd8"/><path d="M-1.4 1.3L1.4-1.3" stroke="#273b49" stroke-width="1.4"/></g>
+    <g id="hinge"><path d="M-3-9H36V9H-3Z" fill="url(#steel)" stroke="#455765"/><rect x="6" y="-16" width="16" height="32" rx="4" fill="url(#edge)" stroke="#455765"/><path d="M6-4H22M6 6H22" stroke="#354751" stroke-width="2"/><use xlink:href="#bolt"/><use xlink:href="#bolt" x="29"/></g>
+    <g id="fan">
+      <rect x="-47" y="-47" width="94" height="94" rx="6" fill="url(#dark)" stroke="#859398" stroke-width="2"/>
+      <circle r="43" fill="#0b1821"/>
+      <g id="blade" fill="#536973" stroke="#647784"><path d="M-3-10Q-2-35 15-38Q30-34 35-17Q7-22 5 0Z"/></g>
+      <use xlink:href="#blade" transform="rotate(60)"/><use xlink:href="#blade" transform="rotate(120)"/><use xlink:href="#blade" transform="rotate(180)"/><use xlink:href="#blade" transform="rotate(240)"/><use xlink:href="#blade" transform="rotate(300)"/>
+      <g stroke="#a9b9bb" fill="none" stroke-width="1.35"><circle r="35"/><circle r="27"/><circle r="19"/><path d="M-41-41L41 41M41-41L-41 41"/></g>
+      <circle r="13" fill="url(#steel)" stroke="#15242e"/><circle r="8.4" fill="url(#dark)"/>
+      <use xlink:href="#bolt" x="-41" y="-41"/><use xlink:href="#bolt" x="41" y="-41"/><use xlink:href="#bolt" x="-41" y="41"/><use xlink:href="#bolt" x="41" y="41"/>
+    </g>
+    <g id="cassette">
+      <rect width="210" height="60" rx="4" fill="url(#steel)" stroke="#13232d" stroke-width="3"/>
+      <rect x="14" y="9" width="125" height="40" rx="2" fill="url(#mesh)" stroke="#2c3d45" stroke-width="2"/>
+      <rect x="147" y="10" width="27" height="23" fill="#e2e8de"/>
+      <path d="M151 14h19m-19 4h13m-13 4h19m-19 4h10" stroke="#6b7c85" stroke-width="1.4"/>
+      <circle cx="154" cy="42" r="3.5" fill="#437169"/><circle cx="166" cy="42" r="3.5" fill="#2c3e44"/>
+      <path d="M181 11h12v36h-12" fill="none" stroke="#243440" stroke-width="9" stroke-linejoin="round"/>
+      <path d="M181 9h11v34" fill="none" stroke="#c4cccd" stroke-width="2" stroke-linejoin="round"/>
+      <use xlink:href="#bolt" x="7" y="8"/><use xlink:href="#bolt" x="7" y="51"/><use xlink:href="#bolt" x="203" y="8"/><use xlink:href="#bolt" x="203" y="51"/>
+    </g>
+    <g id="lead">
+      <rect width="96" height="120" rx="5" fill="url(#steel)" stroke="#273843" stroke-width="3"/>
+      <rect x="8" y="8" width="80" height="30" rx="2" fill="url(#dark)"/>
+      <rect x="40" y="16" width="39" height="14" fill="#f4eee2"/><rect x="43" y="18" width="31" height="9" fill="url(#fins)"/>
+      <rect x="9" y="46" width="78" height="60" rx="10" fill="#596b71" stroke="#b2bcb9" stroke-width="2"/>
+      <circle cx="48" cy="75" r="29" fill="url(#edge)" stroke="#22323f" stroke-width="2"/><circle cx="48" cy="75" r="22" fill="#1b2730"/>
+      <rect x="31" y="71" width="34" height="47" rx="6" fill="url(#relief)"/>
+      <path d="M33 81h30m-30 8h30m-30 8h30m-30 8h30" stroke="#101e2c" stroke-width="4" stroke-linecap="round"/>
+      <use xlink:href="#bolt" x="8" y="111"/><use xlink:href="#bolt" x="88" y="111"/>
+    </g>
+    <g id="socket"><rect width="32" height="19" rx="3" fill="#a7b8b5" stroke="#283a3b"/><rect x="4" y="5" width="24" height="10" fill="url(#fins)"/><rect x="12" y="-2" width="8" height="5" fill="#c8cebf"/></g>
+    <path id="loom" d="M635 397C646 475 707 480 706 359C706 295 735 283 771 281"/>
+    <path id="bLead" d="M178 40C245 167 453 90 387-205C381-224 374-234 362-240"/>
+    <g id="pin"><circle r="6.5" fill="#00766d" stroke="#f6f7ee" stroke-width="2"/><circle r="1.8" fill="#effff6"/></g>
+    <style>
+      text{font-family:Helvetica,Arial,sans-serif;fill:#192f3b}
+      .head{font-size:44px;font-weight:700;letter-spacing:-1.6px}
+      .tag{font-size:16px;font-weight:700;letter-spacing:2.3px;fill:#00766d}
+      .name{font-size:26px;font-weight:700;letter-spacing:-.55px}
+      .note{font-size:20px;fill:#4b626b}
+      .line{stroke:#15837a;stroke-width:1.85;stroke-linejoin:round;fill:none}
+      .badge{font-weight:700;fill:#f8faf8;font-size:18px}
+      .fine{font-size:17px;fill:#526876}
+    </style>
+  </defs>
+  <rect width="1600" height="1112" fill="#f3f5f1"/>
+  <rect x="410" y="138" width="754" height="862" fill="url(#graph)" />
+  <text x="62" y="50" class="tag">kW TYCOON  /  SERVICE DESIGN</text>
+  <text x="60" y="103" class="head">Inside the 50 kW cabinet</text>
+  <text x="1538" y="55" class="tag" text-anchor="end">BAY 04   /   DIRECT CURRENT</text>
+  <text x="1538" y="95" class="note" text-anchor="end">Twin leads  ·  One charging session</text>
+  <path d="M60 129H1540M60 1024H1540" stroke="#b1c3c0" stroke-width="2"/>
+  <ellipse cx="821" cy="955" rx="415" ry="56" fill="url(#floor)"/>
+  <ellipse cx="891" cy="962" rx="222" ry="28" fill="url(#floor)"/>
+  <!-- Back of the service door. -->
+  <g transform="matrix(.87 -.163 0 1 465 217)">
+    <path d="M0 10l-17-12v701l17 20Z" fill="url(#red)" stroke="#6f2835" stroke-width="2"/>
+    <rect width="274" height="720" rx="11" fill="url(#case)" stroke="#75858a" stroke-width="2"/>
+    <rect x="13" y="13" width="248" height="692" rx="8" fill="#cecec5" stroke="#334550" stroke-width="7"/>
+    <rect x="21" y="21" width="232" height="675" rx="4" fill="url(#steel)" stroke="#fff9e8" stroke-width="2"/>
+    <path d="M42 64V630H231V64M56 242H220V494" fill="none" stroke="#829297" stroke-width="7"/>
+    <path d="M42 64V630H231V64" fill="none" stroke="#f9fbef" stroke-width="2"/>
+    <rect x="45" y="82" width="184" height="146" rx="10" fill="url(#dark)" stroke="#55636d" stroke-width="3"/>
+    <rect x="62" y="106" width="147" height="48" rx="3" fill="url(#fins)"/>
+    <rect x="61" y="171" width="70" height="31" fill="#eaeade"/>
+    <path d="M67 178h56m-56 6h44m-44 6h54m-54 6h32" stroke="#778993" stroke-width="2"/>
+    <use xlink:href="#socket" x="162" y="176"/>
+    <path d="M176 194v16q0 25-25 25h-4q-23 0-23 26v26m26 64v34q0 29 40 29t39-28V215" stroke="#29363d" stroke-width="10" fill="none"/>
+    <rect x="92" y="279" width="86" height="90" rx="9" fill="url(#dark)" stroke="#647079" stroke-width="3"/>
+    <rect x="108" y="291" width="54" height="39" rx="6" fill="#0d5c57"/><use xlink:href="#socket" x="119" y="332"/>
+    <path d="M43 460h183v136H43Z" fill="#a9b6b7" stroke="#667880" stroke-width="3"/>
+    <rect x="51" y="468" width="167" height="119" fill="url(#louvers)"/>
+    <use xlink:href="#bolt" x="53" y="91"/><use xlink:href="#bolt" x="221" y="91"/><use xlink:href="#bolt" x="53" y="218"/><use xlink:href="#bolt" x="221" y="218"/>
+    <path d="M25 33V668" stroke="#616f79" stroke-width="5"/><path d="M26 35V665" stroke="#e0e4dc" stroke-width="2"/>
+    <rect x="15" y="341" width="43" height="22" rx="4" fill="url(#edge)" stroke="#364958" stroke-width="2"/>
+    <circle cx="26" cy="352" r="6" fill="url(#dark)"/>
+    <rect x="64" y="642" width="150" height="36" rx="2" fill="#efece2"/>
+    <text x="76" y="666" font-size="16" font-weight="bold">04</text><rect x="112" y="652" width="91" height="16" fill="url(#fins)"/>
+  </g>
+  <!-- Cabinet shell and right-hand air path. -->
+  <g transform="translate(725 168)">
+    <path d="M0 7L94-31H357L270 7Z" fill="#fffdf4" stroke="#899ca1" stroke-width="2"/>
+    <path d="M270 7L357-31V760L270 796Z" fill="url(#steel)" stroke="#607789" stroke-width="2"/>
+    <g transform="matrix(1 -.423 0 1 270 7)">
+      <path d="M15 14V762H73V14Z" stroke="#697c86" stroke-width="1.6" fill="none"/>
+      <rect x="21" y="178" width="46" height="188" rx="6" fill="url(#louvers)"/>
+      <rect x="21" y="570" width="46" height="135" rx="6" fill="url(#louvers)"/>
+      <rect x="29" y="425" width="47" height="98" rx="10" fill="url(#dark)" stroke="#24333e" stroke-width="3"/>
+      <rect x="39" y="432" width="26" height="11" rx="3" fill="#99bcad"/>
+      <use xlink:href="#bolt" x="22" y="28"/><use xlink:href="#bolt" x="65" y="28"/>
+    </g>
+    <path d="M269 750L357 713V761L270 798Z" fill="url(#dark)"/>
+    <rect y="2" width="271" height="795" rx="9" fill="url(#case)" stroke="#576978" stroke-width="2"/>
+    <rect x="12" y="20" width="247" height="713" rx="5" fill="url(#dark)" stroke="#65737d" stroke-width="4"/>
+    <path d="M17 727V25H253" fill="none" stroke="#111f26" stroke-width="5"/>
+    <rect x="2" y="755" width="269" height="41" rx="3" fill="url(#dark)"/>
+    <path d="M3 744H269" stroke="#a22b3d" stroke-width="7"/>
+    <use xlink:href="#bolt" x="18" y="774"/><use xlink:href="#bolt" x="251" y="774"/>
+    <use xlink:href="#hinge" x="-31" y="57"/><use xlink:href="#hinge" x="-31" y="389"/><use xlink:href="#hinge" x="-31" y="666"/>
+    <rect x="24" y="34" width="222" height="107" rx="4" fill="#62747c" stroke="#b3bbbd" stroke-width="2"/>
+    <rect x="32" y="41" width="127" height="91" rx="3" fill="#27625c" stroke="#102f3a" stroke-width="3"/>
+    <g fill="#20303b" stroke="#192833" stroke-width="1.3">
+      <rect x="66" y="61" width="40" height="37" rx="2"/><rect x="112" y="81" width="30" height="17"/><rect x="42" y="51" width="16" height="34"/>
+    </g>
+    <path d="M43 92h17m9 14h36m8-51h36m-36 6h36m-36 6h36" stroke="#c4ccc0" stroke-width="4" stroke-dasharray="2.6 3.3"/>
+    <use xlink:href="#socket" x="34" y="105"/><use xlink:href="#socket" x="78" y="111"/><use xlink:href="#socket" x="118" y="110"/>
+    <rect x="166" y="40" width="73" height="92" rx="4" fill="url(#steel)" stroke="#3a505c" stroke-width="2"/>
+    <rect x="176" y="50" width="53" height="27" fill="url(#fins)"/><rect x="176" y="83" width="43" height="17" fill="#eaece8"/>
+    <use xlink:href="#socket" x="175" y="107"/>
+    <rect x="25" y="148" width="222" height="7" fill="url(#edge)"/>
+    <use xlink:href="#fan" x="79" y="212"/><use xlink:href="#fan" x="192" y="212"/>
+    <rect x="28" y="267" width="215" height="28" rx="2" fill="url(#case)" stroke="#0d1d26" stroke-width="2"/>
+    <rect x="36" y="272" width="199" height="18" fill="url(#fins)"/>
+    <rect x="109" y="268" width="53" height="28" rx="3" fill="#60747e"/><path d="M120 280H151" stroke="#e0e4da" stroke-width="5" stroke-linecap="round"/>
+    <use xlink:href="#cassette" x="30" y="309"/><use xlink:href="#cassette" x="30" y="378"/>
+    <rect x="23" y="446" width="225" height="8" fill="url(#edge)"/>
+    <rect x="30" y="466" width="210" height="83" rx="5" fill="#111e25"/>
+    <g stroke="#8d6845" stroke-width="9" fill="none" opacity=".79"><path d="M50 477V539M67 477V539M84 477V539M188 477V539M205 477V539M222 477V539"/></g>
+    <rect x="26" y="461" width="218" height="92" rx="4" fill="#596b77" fill-opacity=".56" stroke="#a0b2ba" stroke-width="1.7"/>
+    <rect x="99" y="476" width="70" height="61" rx="5" fill="url(#steel)"/>
+    <path d="M134 485L158 526H110Z" fill="#ffd173" stroke="#293237" stroke-width="2"/><path d="M139 493L124 509L134 510L130 520L145 504H136Z" fill="#233540"/>
+    <use xlink:href="#bolt" x="36" y="472"/><use xlink:href="#bolt" x="234" y="472"/><use xlink:href="#bolt" x="36" y="542"/><use xlink:href="#bolt" x="234" y="542"/>
+    <rect x="28" y="568" width="101" height="122" rx="4" fill="#0a1b26" stroke="#586e7b" stroke-width="2"/>
+    <path d="M36 583h85v87H36Z" fill="url(#fins)"/><use xlink:href="#socket" x="65" y="641"/>
+    <use xlink:href="#lead" x="145" y="570"/><text x="160" y="600" class="badge">B</text>
+    <path d="M193 686C193 726 257 724 257 684" stroke="#060d15" fill="none" stroke-width="23"/>
+    <path d="M189 688C189 720 245 727 255 689" stroke="#506069" fill="none" stroke-width="3"/>
+    <rect x="247" y="652" width="22" height="41" fill="url(#relief)"/>
+    <use xlink:href="#bLead" transform="translate(125 649) scale(.745 .73)" fill="none" stroke="#14222b" stroke-width="19"/>
+    <use xlink:href="#bLead" transform="translate(122 649) scale(.745 .73)" fill="none" stroke="#536675" stroke-width="3.5"/>
+    <path d="M321 451H361L389 483L399 450L409 421L396 401H348L339 419H321Z" fill="url(#dark)" stroke="#253844" stroke-width="3" stroke-linejoin="round"/>
+    <path d="M360 419h25l6 11-8 22Z" fill="#b5c7c6"/>
+    <path d="M341 411H391L397 420" fill="none" stroke="#cf3e43" stroke-width="8"/>
+    <rect x="315" y="410" width="26" height="48" rx="4" fill="url(#relief)"/>
+  </g>
+  <use xlink:href="#loom" fill="none" stroke="#24353e" stroke-width="14"/>
+  <use xlink:href="#loom" fill="none" stroke="#889698" stroke-width="9" stroke-dasharray="1.5 2.6"/>
+  <use xlink:href="#loom" fill="none" stroke="#bbc1bb" stroke-width="15" stroke-dasharray="6 110" stroke-dashoffset="-16"/>
+  <!-- The withdrawn lead follows its rails and retains a physical tail. -->
+  <g>
+    <path d="M760 751l-91 35v98l91-36M847 751l-91 35v98l91-36" fill="none" stroke="#637885" stroke-width="7"/>
+    <path d="M731 868l76-32v-69l-76 24Z" fill="#354653" stroke="#12252c" stroke-width="2"/>
+    <path d="M631 789l98-38h81l-81 38Z" fill="url(#steel)" stroke="#41545f" stroke-width="2"/>
+    <path d="M731 790l79-38v100l-79 40Z" fill="#405562" stroke="#24313c" stroke-width="2"/>
+    <path d="M744 803l53-25v51l-53 25Z" fill="url(#mesh)"/>
+    <path d="M741 875l64-31" stroke="#acb9b8" stroke-width="6"/>
+    <use xlink:href="#lead" x="633" y="784"/>
+    <rect x="640" y="792" width="82" height="30" rx="2" fill="url(#red)"/>
+    <text x="650" y="814" class="badge">A</text><rect x="677" y="802" width="35" height="10" fill="#f6e5c7"/>
+    <path d="M681 898q0 62-49 61q-41 0-49-30" fill="none" stroke="#13242e" stroke-width="22"/>
+    <path d="M676 908q-1 48-44 47q-36 0-46-26" fill="none" stroke="#516673" stroke-width="3.5"/>
+    <path d="M574 927l20-5" stroke="#d35c44" stroke-width="6"/>
+  </g>
+  <g id="callout-1">
+    <path class="line" d="M351 218H404L497 317H546"/><use xlink:href="#pin" x="546" y="317"/>
+    <g transform="translate(60 225)">
+      <circle cx="19" cy="-8" r="19" fill="#00766d"/><text class="badge" x="19" y="-2" text-anchor="middle">01</text>
+      <text class="name" x="51">Door electronics</text>
+      <text class="note" y="43">Display, reader and latch travel<tspan x="0" dy="28">with the hinged panel.</tspan></text>
+    </g>
+  </g>
+  <g id="callout-2">
+    <path class="line" d="M353 413H405L451 462H628L666 444"/><use xlink:href="#pin" x="666" y="444"/>
+    <g transform="translate(60 420)">
+      <circle cx="19" cy="-8" r="19" fill="#00766d"/><text class="badge" x="19" y="-2" text-anchor="middle">02</text>
+      <text class="name" x="51">Flexible harness</text>
+      <text class="note" y="43">Slack follows the door through<tspan x="0" dy="28">its full swing.</tspan></text>
+    </g>
+  </g>
+  <g id="callout-3">
+    <path class="line" d="M328 611H391L461 711H560"/><use xlink:href="#pin" x="560" y="711"/>
+    <g transform="translate(60 618)">
+      <circle cx="19" cy="-8" r="19" fill="#00766d"/><text class="badge" x="19" y="-2" text-anchor="middle">03</text>
+      <text class="name" x="51">Filter and grille</text>
+      <text class="note" y="43">Check both sides for dirt<tspan x="0" dy="28">and a trapped gasket.</tspan></text>
+    </g>
+  </g>
+  <g id="callout-4">
+    <path class="line" d="M366 819H407L458 850H644"/><use xlink:href="#pin" x="644" y="850"/>
+    <g transform="translate(60 826)">
+      <circle cx="19" cy="-8" r="19" fill="#00766d"/><text class="badge" x="19" y="-2" text-anchor="middle">04</text>
+      <text class="name" x="51">Lead A · removed</text>
+      <text class="note" y="43">The cassette slides forward.<tspan x="0" dy="28">A cut tail stays with the part.</tspan></text>
+    </g>
+  </g>
+  <g id="callout-5">
+    <path class="line" d="M1157 203H1110L1053 239H954"/><use xlink:href="#pin" x="954" y="239"/>
+    <g transform="translate(1184 210)">
+      <circle cx="19" cy="-8" r="19" fill="#00766d"/><text class="badge" x="19" y="-2" text-anchor="middle">05</text>
+      <text class="name" x="51">Control shelf</text>
+      <text class="note" y="43">Controller, auxiliary supply<tspan x="0" dy="28">and a diagnostic light bank.</tspan></text>
+    </g>
+  </g>
+  <g id="callout-6">
+    <path class="line" d="M1157 367H1090L1036 385H943"/><use xlink:href="#pin" x="943" y="385"/>
+    <g transform="translate(1184 374)">
+      <circle cx="19" cy="-8" r="19" fill="#00766d"/><text class="badge" x="19" y="-2" text-anchor="middle">06</text>
+      <text class="name" x="51">Cooling path</text>
+      <text class="note" y="43">Fan guards and a filter tray<tspan x="0" dy="28">sit above the power rack.</tspan></text>
+    </g>
+  </g>
+  <g id="callout-7">
+    <path class="line" d="M1157 524H1113L1053 510H922"/><use xlink:href="#pin" x="922" y="510"/>
+    <g transform="translate(1184 531)">
+      <circle cx="19" cy="-8" r="19" fill="#00766d"/><text class="badge" x="19" y="-2" text-anchor="middle">07</text>
+      <text class="name" x="51">Power rack</text>
+      <text class="note" y="43">Pull handles, captive stops<tspan x="0" dy="28">and replaceable cassettes.</tspan></text>
+    </g>
+  </g>
+  <g id="callout-8">
+    <path class="line" d="M1157 691H1104L1068 678H930"/><use xlink:href="#pin" x="930" y="678"/>
+    <g transform="translate(1184 698)">
+      <circle cx="19" cy="-8" r="19" fill="#00766d"/><text class="badge" x="19" y="-2" text-anchor="middle">08</text>
+      <text class="name" x="51">Inner shield</text>
+      <text class="note" y="43">The outer door can be open<tspan x="0" dy="28">with this partition still in place.</tspan></text>
+    </g>
+  </g>
+  <g id="callout-9">
+    <path class="line" d="M1157 863H1105L1065 812H977L949 779"/><use xlink:href="#pin" x="949" y="779"/>
+    <g transform="translate(1184 870)">
+      <circle cx="19" cy="-8" r="19" fill="#00766d"/><text class="badge" x="19" y="-2" text-anchor="middle">09</text>
+      <text class="name" x="51">Lead B · seated</text>
+      <text class="note" y="43">Its serial and wear history<tspan x="0" dy="28">survive the repair of lead A.</tspan></text>
+    </g>
+  </g>
+  <text x="60" y="1073" class="fine">Concept art for a fictional assembly  ·  Electrical connections omitted</text>
+  <text x="1540" y="1073" class="fine" text-anchor="end">Game model 02  /  605 × 503 × 1,860 mm</text>
+</svg>

@@ -62,9 +62,17 @@ For a silent browser session, open [`?mute=1#play`](http://127.0.0.1:8080/?mute=
 
 Direct links work with [`#play`](http://127.0.0.1:8080/#play) for 3D and [`?view=2d#play`](http://127.0.0.1:8080/?view=2d#play) for classic mode. For deployment, run `trunk build --release` and serve the entire `dist/` directory over HTTP, including `assets/` and `v2/`.
 
+### Returning to your company
+
+Choose **Continue company** to reopen your last station in build mode. Both views use the same local company. Build changes save automatically, **Menu → Save now** lets you confirm them, and **Start day** saves the opening layout. Leave during service and you'll replay that shift from the beginning. At closing, wait for **Saved on this device** on the report. You can then quit or choose **Company menu**. The next morning is ready and time away costs nothing.
+
+Look for a booking or repair goal on the report. On your next visit, take the job or skip it. Fully charge a group on time to earn a stand and regular customers. For a separate three-day run, choose **Weekly challenge**. The best result stays on this device. The previous four weeks are available for practice.
+
+Browser saves belong to this browser profile and site address. Clearing the site's data removes them. Native builds use the local application data folder. See [saves, recovery and challenge rules](spec/RETURN_VISITS.md) for locations, backup instructions and test commands.
+
 ### Nerd curtain
 
-In either browser view, press **F2** or tap **Nerds** on the right edge. Build a charger, open the station and watch the messages arrive. Times use the simulated UTC clock.
+In either browser view, press **F2** or tap **Nerds** on the right edge. The tab moves to the left while you inspect a charger. Build a charger, open the station and watch the messages arrive. Times use the simulated UTC clock.
 
 Select a number above the chart to plot it, then click or tap a point to open the message behind that reading. To investigate a spike, select **Peak** or focus the chart and press **Enter**. The display pauses on the original message, even if it’s several pages back.
 

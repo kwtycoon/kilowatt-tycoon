@@ -26,6 +26,7 @@ use kilowatt_tycoon::{
     systems::{GameSystemSet, world_input_enabled},
 };
 
+mod crew;
 #[cfg(not(target_arch = "wasm32"))]
 #[path = "host_test.rs"]
 mod host_test;
@@ -33,7 +34,15 @@ mod motion;
 mod orders;
 mod status;
 mod walk;
-pub(super) use orders::{Order, Patrol};
+pub(super) use orders::{Order, Patrol, call_sign};
+pub(super) const WALK_SPEED: f32 = 1.86;
+pub(super) const STEP_SPEED: f32 = 1.45;
+
+/// Keep the active holster, the customer's route and the camera on the
+/// same side of the cabinet. The operator watches from the other corner.
+pub(super) fn guard_post(lead: f32) -> Vec3 {
+    vec3(-1.04 * lead, 0., 0.635)
+}
 
 #[derive(Component)]
 pub(super) struct Host {
@@ -67,6 +76,7 @@ impl VisitCamera {
 }
 
 pub(super) fn install(app: &mut App) {
+    crew::install(app);
     motion::install(app);
     orders::install(app);
     status::install(app);

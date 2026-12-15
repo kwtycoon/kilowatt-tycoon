@@ -96,6 +96,7 @@ pub fn day_ending_system(
     mut last_movement: Local<f32>,
     mut travel: Local<f32>,
     mut previous_elapsed: Local<f32>,
+    handling: Query<(), With<crate::components::ConnectorOperation>>,
 ) {
     if !game_clock.day_ending {
         *last_movement = 0.;
@@ -105,7 +106,9 @@ pub fn day_ending_system(
     }
 
     let wind_down_elapsed = game_clock.total_real_time - game_clock.day_ending_since;
-    if !moving.is_empty() {
+    // Getting a trapped customer released, stowing a plug and boarding are
+    // progress even though the vehicle itself remains absolutely stationary.
+    if !moving.is_empty() || !handling.is_empty() {
         *last_movement = wind_down_elapsed;
     }
     // Budget the same distance at 1x or 2x, even if the player changes

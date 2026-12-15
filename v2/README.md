@@ -12,6 +12,14 @@ Run `cargo v2 --mute` for a silent session or open [the local game without sound
 4. Click a customer, charger or person to inspect them. Choose **Hero** to send your operator to a spot or charger. Click the operator or press **O** to meet them. Use **G** for a group photo with all three operators, or **F8** to hide the interface for a solo portrait.
 5. At closing, review **Overview**, **Income & costs**, **Operations** and **Fleet contracts**. Continue to the next day to change stations. The shared game is an open-ended sandbox.
 
+### Come back tomorrow
+
+The game saves each morning locally. During build mode, **Menu → Save now** checks that your changes are safe. **Start day** captures your final layout and any bookings. If you quit during service, **Continue company** reopens that morning. Finish the shift to keep its sales and repairs. Once the report says **Saved on this device**, you can exit directly or choose **Company menu**.
+
+Your next job appears on the report and the welcome screen. At the station, choose **Take booking** before opening or skip the morning. Meet the energy target for every arrival by the deadline to earn a stop at the station and regular customers. A struggling station may get a repair goal instead. The job stays with that property if you switch sites.
+
+Choose **Weekly challenge** to take on three shifts with a fixed budget, weather and departures. The best on-time count wins, with operating profit breaking ties. **Previous week** lets you practice the last four events. Your company stays saved separately and the clock stops while you're away. See [return visits](../spec/RETURN_VISITS.md) for the rules and save locations.
+
 ### Controls
 
 | Control | Action |
@@ -44,7 +52,7 @@ Run `cargo v2 --mute` for a silent session or open [the local game without sound
 | F6 | Toggle the 3D and overhead views during play |
 | F2 or Nerds (browser) | Open the [nerd curtain](../README.md#nerd-curtain) to trace a visit across OCPP, OCPI and OpenADR |
 
-The **Menu** pauses the game. Drag or zoom the selected operator just as in the picker. You can also review controls, change audio or units, or start a new game. Restart asks for confirmation and clears the current run. Preferences, account identity and achievements survive the restart.
+The **Menu** pauses the game. Drag or zoom the selected operator just as in the picker. You can also review controls, change audio or units, return to the company menu or start a new game. Confirming **New game** opens setup. You can still go back until the first successful save of the new company. Preferences, account identity and achievements survive the restart.
 
 ### Managing a station
 
@@ -69,15 +77,35 @@ Fleet offers appear at qualifying locations at 80 reputation or higher. Review t
 
 ### Moving and assigning a hero
 
+After placing a charger, press **Esc** once to put down the build tool. Select the new charger and choose **Send to guard** or press **H**. This closes the Build panel and keeps the charger inspector open so you can see when the guard arrives.
+
 Choose **Hero** and click the pavement to walk there, or pick a charger to guard it. The dots mark the route. Choose **Watch** on the assignment or press **O** to see the walk, guard shift or repair up close. Press **F8** and then **C** to follow a detail in motion. A group photo with **G** holds the walker in place until you leave the photo. Protection begins when your operator reaches that cabinet and ends when you send them elsewhere. A guard can turn back thieves or charger-targeted hackers. Other chargers and site-wide attacks still need their own defenses.
 
 Press **F** to follow an intruder. Use **Send hero** or press **H** while following to send the operator to that charger. If the hero arrives before the damage occurs, the intruder leaves. An uninterrupted grinder attack can sever the cable and put the charger out of service. Cable theft takes the loose section and plug as well.
 
-Select damaged equipment to see the parts price. **Repair with Ant**, **Repair with Mallard** or **Repair with Doc** authorizes one repair. Payment occurs on completion. A different fault or a higher quote during the walk needs fresh approval. If a technician was dispatched, work runs twice as fast once both arrive at that charger. **Recall** returns the operator to the entrance.
+Select damaged equipment to see the parts price. **Repair with Ant**, **Repair with Mallard** or **Repair with Doc** authorizes one repair. Payment occurs on completion. A different fault or a higher quote during the walk needs fresh approval.
+
+Watch the hero press the tester against the reader. The cabinet light turns amber and its screen counts up the repair percentage. From above, the wrench and bar mark the same work. When the unit is available again, its light turns green.
+
+If you already dispatched a technician, a hero working at the same panel doubles repair speed while the tester is connected. **Recall** returns the hero to the entrance. A technician can finish alone at normal speed. Only one person handles a stuck plug at the vehicle.
 
 ### Connectors and wear
 
-Press **F** to follow a customer. During handling, the whole simulation slows to walking pace. Watch the driver step out or dismount, walk to the cabinet, release the plug, pull out the cable, open the flap and connect. The reel and overhead support respond to the grip. Power starts once the plug is seated. During charging, time returns to the chosen speed. After disconnection the bay stays reserved until the customer stows the lead and gets back in. **Space** freezes the action, including hand position and cable motion.
+Press **F** to follow a customer. During handling, the whole simulation slows to walking pace. Watch the driver step out or dismount, walk to the cabinet, release the plug, pull out the cable, open the flap and connect. The reel and overhead support respond to the grip. Watch the driver's thumb press the release as the other hand steadies a heavy plug. The driver checks the latch with a short pull before the station can supply power. The amber lights on the plug and inlet turn green together. During charging, time returns to the chosen speed. After disconnection the bay stays reserved until the customer stows the lead and gets back in. **Space** freezes the action, including hand position and cable motion.
+
+Drivers with a free hand can wave to a nearby hero. Ant nods over her tools, Doc lifts the meter and Mallard tips his cup. Follow briefly frames both people before the camera returns to the plug. A call for help takes priority over a greeting.
+
+#### When a connector sticks
+
+A worn head can catch on the way in. The driver backs it out and tries again. Only the confirmed connection starts a wear cycle. At the end of a charge, a lock can also refuse to open. The driver tries twice, steps away and raises a hand. Both lights turn red. The car or boat stays in its bay with the cable attached and power off. The station charges once for the energy delivered.
+
+* Click the **lock** pointing at the handle or choose **Watch** on the **Connector stuck** card for a close view. Choose **Send** with your operator's name or press **H** to have them help for free. A hero guarding that charger responds automatically.
+* **Call tech** adds a service visit at the normal hourly rate. No parts are needed to free the latch. O&M Optimize can dispatch automatically. The visit continues if you switch views with **F6**. At closing, the crew responds to unanswered calls.
+* In 3D the helper walks to the vehicle inlet, takes the weight of the handle and presses the release paddle. The ring around the lock fills only while the helper is pressing the paddle. **Recall** pulls your operator away and stops the work.
+* When the latch clears, the lock changes to a check mark, the inlet turns green and the handle springs back a centimetre. The card confirms who freed the plug.
+* Once the helper lets go, the driver takes the handle back, withdraws the plug, closes the flap and returns the lead. A hero on duty steps clear of the active holster. The customer gives them a nod of thanks on the walk back to the vehicle. The bay stays reserved until boarding, and the lead keeps its existing wear.
+
+#### Inspect a lead
 
 Press **I** during the visit to inspect that lead. Alternatively, select a dispenser and click **Inspect** or open a worn lead from **Operations**. Facing a dual dispenser, **A** is on the right and **B** on the left. The inspector pauses the game. Close it with **I** or **Esc** to restore the previous speed and camera.
 
@@ -113,12 +141,14 @@ Each insertion wears the active sockets, latch and housing. Delivered kWh and po
 | --- | --- |
 | Above 36% | Increasing resistance on insertion and release. The jam multiplier rises to 4× the base risk |
 | 55% | Operations lists the three most worn leads at this site. Wear on power contacts starts reducing available kW, up to 28% |
-| 80% | The lead is marked **Replace soon** |
-| 100% | A normal last session settles before withdrawal triggers a cable fault. A jam uses the existing failed-session rule, with no customer payment |
+| 80% | The lead is marked **Replace soon**. The driver has to seat the plug a second time before charging |
+| 100% | The final session settles once. After the contacts clear the inlet, a separate cable fault requires service |
 
 To replace a lead before it fails, wait for the driver to leave it in the holster. Choose **Replace connector**, check the price and confirm. **Esc** cancels the quote. The journal books repair parts once, and only the selected lead resets. Prices are $55 for AC, $145 for DC through 150 kW and $220 for higher power. A failed unit needs technician service through the regular dispatch queue.
 
 The dimensions, wear rates and service costs are tuned for the game. [Physical handling](live/handling.rs) and [wear](../src/components/charger/connector.rs) stay active when you use **F6** or change sites in a 3D run. The standalone 2D game retains its original handoffs.
+
+See the [garage design proposal](../GARAGE.md) for planned charger customization, opening cabinets and real-time repairs.
 
 ### Energy and simulation
 
@@ -130,6 +160,7 @@ The utility view compares apparent grid import against the site's dispatch limit
 - [Vehicles](live/traffic.rs), [people](live/people.rs) and [chargers](live/equipment.rs) follow game entities. Northstar handles paths and [traffic spacing](../src/systems/northstar_movement.rs) in both views. The renderer handles bends, wheels, articulated trailers, driver poses and cable attachment.
 - [Power dispatch](../src/systems/power_dispatch.rs), [charging](../src/systems/driver.rs), [utility billing](../src/systems/utility_billing.rs) and the [ledger](../src/resources/ledger.rs) share one simulation.
 - The [operator models](art/operators/README.md) use articulated glTF meshes in the picker, menus and street scenes. See also [vehicle assets](art/vehicles/README.md) and [lighting maps](art/lighting/README.md).
+- [The cast](art/people/README.md) includes 20 people with articulated hands and fitted footwear. Drivers keep their looks in and out of the vehicle. Local visitors, six riding outfits and a dedicated fire engine driver give each site a different mix.
 - [Sidewalk pedestrians](live/people/sidewalk.rs) walk through the [neighborhoods](art/neighborhood/README.md) outside the lot. They have no effect on charging demand or reservations.
 
 ## Verification and footage
@@ -150,11 +181,15 @@ The [native checks](tools/verify-live.sh) use a hidden window and require a work
 | mallard | Verify the station hides individual feather meshes from a distance, then inspect the live materials and bill at seven angles |
 | operators, host | Portrait cameras, rotation, close-ups of faces, hands and shoes, all station entrances, meeting the host and solo and group photos |
 | onboarding, guided, menus | Profile input, tutorial, placement, first customer, repairs, shortcuts, pricing, records, settings, pause, restart and a simulated game-over transition |
+| return | Two separate launches in a disposable save folder. Review the day-two offer, cancel replacement, resume an interrupted trial, earn a taxi stand, leave a challenge, complete a three-day event and verify the saved company and weekly result. |
 | smoke, traffic, management | Projected input, 2D switching, two routed customers, service actions, storage, tariffs, metering and ledger settlement |
-| wear, service, jam | 42 inspection views, three cable and inlet pairings, projected contact selection, clearance wells, unmated pins, mating order, spring motion, sample wear, lead replacement, the last paid session, interrupted release, technician repair and journal reconciliation |
-| connectors | Follow visits through all 15 stages on five sites, checking the physical connection, bay reservation, metered kWh and wear on the correct lead |
+| wear, service | 42 inspection views, three cable and inlet pairings, projected contact selection, clearance wells, unmated pins, mating order, spring motion, sample wear, lead replacement, the last paid session, interrupted release, technician repair and journal reconciliation |
+| jam, jam-tech, jam-guard, jam-close, jam-overview | Worn insertion, latch check, stuck lock, calls to a walking hero or technician, posted guard, closing response, overhead progress, one payment, stowing and departure |
+| connectors | Follow visits through all 16 regular stages on five sites, checking the physical connection, bay reservation, metered kWh and wear on the correct lead |
 | marina | In-water charging, a camper visit, cable alignment, paused inspection, wave wear and payment |
+| marina-rescue | Release a stuck plug on a moving speedboat and then on a camper, checking alignment, contact, wear, departure and payment |
 | hero | Walking orders, guarding, incident response, cable damage, solo repair, technician assistance and recall. Use `KW_HERO=ant` or `KW_HERO=mallard` to switch from Doc. |
+| people | Six groups of four at the station, with hand and shoe close-ups covering all 20 character models |
 | lighting, cast, incidents | Weather, time of day, all eleven road vehicle classes, people, staged theft, hacking, overload and emergency response |
 | sites, open-days | Five days with scheduled customers, vehicle, driver and row cameras, fifteen neighborhood views and a separate five-day run with procedural demand |
 | fleet, bays | Qualifying reputation for both fleet contracts and a separate high-budget fixture serving every one of the 82 charger bays |
@@ -165,16 +200,22 @@ With FFmpeg installed, use these scripts to capture the native game at 1080p and
 | --- | --- | --- |
 | `v2/tools/record-operators.sh` | `operators.mp4` | The picker, turntables, twelve detail views and station visits |
 | `v2/tools/record-neighborhoods.sh` | `neighborhoods.mp4` | Fifteen moving photo-mode shots, three per site |
+| `v2/tools/record-route.sh people` | `people.mp4` | Silent close-ups of gestures, grips, rolling shoes and the station crowd |
 | `v2/tools/record-route.sh` | `driver.mp4` | A complete customer visit |
 | `v2/tools/record-route.sh connectors` | `connectors.mp4` | Handling clips from all thirteen vehicle classes |
 | `v2/tools/record-route.sh marina` | `marina.mp4` | A speedboat approach, docking, connection, rocking at berth and departure, followed by a camper visit |
+| `v2/tools/record-route.sh marina-rescue` | `marina-rescue.mp4` | Two stuck plugs, first on a moving boat and then on a camper. Follow both from the initial tug to the return of the lead. |
 | `v2/tools/record-route.sh mallard` | `mallard.mp4` | A continuous camera move past the bill, crown, cheeks and full suit |
 | `v2/tools/record-route.sh hero` | `hero.mp4` | Guard duty, an interrupted attack, cable damage, repairs and assistance |
 | `v2/tools/record-route.sh inspection` | `inspection.mp4` | AC and DC pinouts, a J1772 plug on a combo inlet, contact sequence, cutaway, sample wear and paid replacement using a dispenser with prior cycles |
-| `v2/tools/record-route.sh jam` | `jam.mp4` | A worn plug sticks on removal. The driver frees it, stows the lead and returns to the car. |
+| `v2/tools/record-route.sh jam` | `jam.mp4` | A worn plug sticks on removal. The driver signals for help, the player sends a hero, and the driver returns the lead. |
+| `v2/tools/record-route.sh jam-guard` | `jam-guard.mp4` | The driver greets a hero on guard, then needs that hero’s help to get going again. |
+| `v2/tools/record-route.sh jam-tech` | `jam-tech.mp4` | A technician takes the handle, presses the latch and steps aside for the driver. |
+| `v2/tools/record-route.sh jam-overview` | `jam-overview.mp4` | Watch the operator respond and the lock fill and open from the station view. |
+| `KW_HERO=ant v2/tools/record-route.sh jam` | `jam-ant.mp4` | Ant receives a request for help, walks to the vehicle and frees the latch. Use `KW_HERO=mallard` for Mallard. |
 | `v2/tools/record-tour.sh` | `tour.mp4` | Four stops followed by incidents and emergency response |
 
-The Mallard portrait is silent. The route recordings include the same mechanical cues as the close-up view. The recorder mixes them at 48 kHz against the captured frames without recording the desktop or microphone. The wear and repair fixtures seed service history only in their disposable test stations.
+The Mallard portrait is silent. The route recordings include the same mechanical cues as the close-up view. The recorder mixes them at 48 kHz against the captured frames without recording the desktop or microphone. The wear and repair fixtures seed service history in disposable test stations. The jam fixtures also force a stuck lock at the end of their one paid visit.
 
 To regenerate transparent charger icons, run `cargo v2 --verify-3d --catalog-assets`.
 

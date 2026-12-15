@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use bevy::prelude::*;
 use bevy::sprite::Anchor;
 
-use crate::components::charger::{Charger, ChargerSprite, ChargerState, ChargerTier, ChargerType};
+use crate::components::charger::{Charger, ChargerSprite, ChargerTier, ChargerType};
 use crate::components::power::{Transformer, TransformerVisualTier};
 use crate::helpers::{canopy_layout, canopy_scale};
 use crate::resources::{
@@ -1367,8 +1367,6 @@ pub fn sync_chargers_with_grid(
     };
 
     for (x, y, charger_pad_type) in diff.to_spawn.iter() {
-        let grid_pos = SiteGrid::grid_to_world(*x, *y);
-
         let power_kw = charger_pad_type.power_kw();
         let (bevy_charger_type, tier) = match charger_pad_type {
             ChargerPadType::L2 => (ChargerType::AcLevel2, ChargerTier::Standard),
@@ -1389,28 +1387,6 @@ pub fn sync_chargers_with_grid(
             false
         };
 
-        // Get image handle and calculate scale from actual PNG dimensions
-        let charger_image = get_charger_image(
-            &image_assets,
-            bevy_charger_type,
-            power_kw,
-            ChargerState::Available,
-        );
-
-        // Calculate scale using intended world size and actual PNG dimensions
-        let intended_size =
-            crate::resources::sprite_metadata::charger_world_size(bevy_charger_type, power_kw);
-        let charger_scale = if let Some(image) = images.get(&charger_image) {
-            intended_size.scale_for_image(image)
-        } else {
-            warn!(
-                "Charger image not loaded yet for {:?} at ({}, {}), using fallback scale",
-                charger_pad_type, x, y
-            );
-            // Fallback: use a reasonable default scale
-            0.125 // This matches 32px / 256px for typical charger
-        };
-
         let charger = Charger {
             id: format!("chg_{next_charger_num:02}"),
             name: format!("Charger {next_charger_num}"),
@@ -1424,49 +1400,14 @@ pub fn sync_chargers_with_grid(
             ..default()
         };
 
-        // Spawn Charger with ChargerSprite as child (so sprite is despawned with charger)
-        // For DCFC100 with video ads: the charger is offset left and a screen panel is on the right
-        let has_ad_screen = matches!(charger_pad_type, ChargerPadType::DCFC100);
-
-        // Calculate the horizontal offset for DCFC100 ad-screen layout
-        let charger_x_offset = if has_ad_screen {
-            -(intended_size.width / 2.0)
-        } else {
-            0.0
-        };
-
-        commands.entity(root_entity).with_children(|site_children| {
-            // Spawn Charger and get entity commands
-            let mut charger_commands = site_children.spawn((
-                charger,
-                Transform::from_xyz(grid_pos.x, grid_pos.y, 5.0),
-                Visibility::default(),
-                crate::components::BelongsToSite::new(site_id),
-            ));
-            let charger_entity = charger_commands.id();
-
-            // Spawn ChargerSprite as child (local coordinates relative to parent)
-            charger_commands.with_children(|charger_children| {
-                charger_children.spawn((
-                    Sprite::from_image(charger_image),
-                    Transform::from_xyz(charger_x_offset, 0.0, 0.1)
-                        .with_scale(Vec3::splat(charger_scale)),
-                    ChargerSprite { charger_entity },
-                ));
-
-                // For DCFC100 with ads: spawn the physical screen panel to the right
-                if has_ad_screen {
-                    let screen_image = image_assets.charger_dcfc100_screen.clone();
-                    // Screen panel uses the same scale as the charger so they match in size
-                    charger_children.spawn((
-                        Sprite::from_image(screen_image),
-                        Transform::from_xyz(intended_size.width / 2.0, 0.0, 0.1)
-                            .with_scale(Vec3::splat(charger_scale)),
-                        crate::systems::sprite::AdScreenPanel { charger_entity },
-                    ));
-                }
-            });
-        });
+        spawn_grid_charger(
+            &mut commands,
+            &image_assets,
+            &images,
+            root_entity,
+            site_id,
+            charger,
+        );
 
         if has_video_ad_selected {
             if video_ad_enabled {
@@ -1491,6 +1432,86 @@ pub fn sync_chargers_with_grid(
 
     // Update last processed revision
     sync_revision.0.insert(site_id, current_revision);
+}
+
+/// Build the same cabinet and child sprites for purchases and restored sites.
+/// The caller has already validated the pad against the site's layout.
+pub(crate) fn spawn_grid_charger(
+    commands: &mut Commands,
+    image_assets: &ImageAssets,
+    images: &Assets<Image>,
+    root_entity: Entity,
+    site_id: SiteId,
+    charger: Charger,
+) -> Entity {
+    let (x, y) = charger
+        .grid_position
+        .expect("installed charger has a grid position");
+    let grid_pos = SiteGrid::grid_to_world(x, y);
+    let power_kw = charger.rated_power_kw;
+    // Get image handle and calculate scale from actual PNG dimensions
+    let charger_image = get_charger_image(
+        image_assets,
+        charger.charger_type,
+        power_kw,
+        charger.state(),
+    );
+
+    // Calculate scale using intended world size and actual PNG dimensions
+    let intended_size =
+        crate::resources::sprite_metadata::charger_world_size(charger.charger_type, power_kw);
+    let charger_scale = if let Some(image) = images.get(&charger_image) {
+        intended_size.scale_for_image(image)
+    } else {
+        warn!(
+            "Charger image not loaded yet for {:?} at ({}, {}), using fallback scale",
+            charger.charger_type, x, y
+        );
+        // Fallback: use a reasonable default scale
+        0.125 // This matches 32px / 256px for typical charger
+    };
+
+    // Spawn Charger with ChargerSprite as child (so sprite is despawned with charger)
+    // For DCFC100 with video ads: the charger is offset left and a screen panel is on the right
+    let has_ad_screen = power_kw == ChargerPadType::DCFC100.power_kw();
+
+    // Calculate the horizontal offset for DCFC100 ad-screen layout
+    let charger_x_offset = if has_ad_screen {
+        -(intended_size.width / 2.0)
+    } else {
+        0.0
+    };
+
+    let mut charger_commands = commands.spawn((
+        ChildOf(root_entity),
+        charger,
+        Transform::from_xyz(grid_pos.x, grid_pos.y, 5.0),
+        Visibility::default(),
+        crate::components::BelongsToSite::new(site_id),
+    ));
+    let charger_entity = charger_commands.id();
+
+    // Spawn ChargerSprite as child (local coordinates relative to parent)
+    charger_commands.with_children(|charger_children| {
+        charger_children.spawn((
+            Sprite::from_image(charger_image),
+            Transform::from_xyz(charger_x_offset, 0.0, 0.1).with_scale(Vec3::splat(charger_scale)),
+            ChargerSprite { charger_entity },
+        ));
+
+        // For DCFC100 with ads: spawn the physical screen panel to the right
+        if has_ad_screen {
+            let screen_image = image_assets.charger_dcfc100_screen.clone();
+            // Screen panel uses the same scale as the charger so they match in size
+            charger_children.spawn((
+                Sprite::from_image(screen_image),
+                Transform::from_xyz(intended_size.width / 2.0, 0.0, 0.1)
+                    .with_scale(Vec3::splat(charger_scale)),
+                crate::systems::sprite::AdScreenPanel { charger_entity },
+            ));
+        }
+    });
+    charger_entity
 }
 
 /// Sync transformer logic entities with the grid.

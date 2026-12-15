@@ -1,0 +1,380 @@
+//! A checkpoint represents a closed station, ready to build. Transient traffic,
+//! rendering, pointer state and Bevy entities never enter persistent storage.
+use std::collections::{HashMap, HashSet};
+
+use super::{AudioBackend, SaveSummary};
+use crate::{
+    audio::SoundEnabled,
+    components::{BelongsToSite, Charger, Ticket, Transformer},
+    resources::*,
+    returns::ReturnVisits,
+    states::day_end::interactions::{MorningRate, advance_morning, clear_session},
+    systems::scene::spawn_grid_charger,
+};
+use bevy::prelude::*;
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Serialize, Deserialize)]
+pub(super) struct Company {
+    pub profile: PlayerProfile,
+    pub game: GameState,
+    pub clock: GameClock,
+    pub sites: MultiSiteManager,
+    pub fleet: FleetContractManager,
+    pub achievements: AchievementState,
+    pub visits: ReturnVisits,
+    pub environment: EnvironmentState,
+    pub carbon: CarbonCreditMarket,
+    pub tutorial: TutorialState,
+    pub units: UnitSystem,
+    pub audio: Option<bool>,
+    pub equipment: Equipment,
+}
+
+#[derive(Resource, Debug, Serialize, Deserialize)]
+pub(crate) struct Equipment {
+    pub chargers: Vec<(SiteId, Charger)>,
+    pub transformers: Vec<Transformer>,
+    pub repairs: Vec<RepairRequest>,
+    pub technician: TechnicianState,
+    pub tickets: Vec<(Option<SiteId>, Ticket)>,
+    pub ticket_number: u32,
+    pub assignment: Option<(SiteId, String, HeroAssignment)>,
+}
+
+impl Company {
+    pub(super) fn capture(world: &mut World, closing: bool) -> Self {
+        let mut company = Self {
+            profile: world.resource::<PlayerProfile>().clone(),
+            game: world.resource::<GameState>().clone(),
+            clock: world.resource::<GameClock>().clone(),
+            sites: world.resource::<MultiSiteManager>().clone(),
+            fleet: world.resource::<FleetContractManager>().clone(),
+            achievements: world.resource::<AchievementState>().clone(),
+            visits: world.resource::<ReturnVisits>().clone(),
+            environment: world.resource::<EnvironmentState>().clone(),
+            carbon: world.resource::<CarbonCreditMarket>().clone(),
+            tutorial: world.resource::<TutorialState>().clone(),
+            units: world.resource::<UnitSystem>().clone(),
+            // Automated launches never change the human player's audio choice.
+            audio: world
+                .resource::<AudioBackend>()
+                .0
+                .then(|| world.resource::<SoundEnabled>().0),
+            equipment: Equipment::capture(world),
+        };
+        if closing {
+            advance_morning(
+                &mut company.clock,
+                &mut company.sites,
+                &mut company.game,
+                &mut company.environment,
+                &mut company.fleet,
+            );
+            for (_, c) in &mut company.equipment.chargers {
+                clear_session(c);
+            }
+            company.equipment.assignment = None;
+            company.carbon = world.resource::<MorningRate>().0.clone();
+        }
+        // No vehicles survive closing. Recovering a snapshot must not leave
+        // a busy charger, an occupied bay or a fire waiting on a vanished truck.
+        for site in company.sites.owned_sites.values_mut() {
+            site.driver_count = 0;
+        }
+        for transformer in &mut company.equipment.transformers {
+            transformer.firetruck_dispatched = false;
+        }
+        company
+    }
+
+    pub(super) fn valid(&self) -> bool {
+        let c = &self.clock;
+        if !(1..=30).contains(&c.day)
+            || !(1..=12).contains(&c.month)
+            || !(1..=100_000).contains(&c.year)
+            || c.game_time != 0.
+            || c.day_ending
+            || !self.profile.is_complete()
+            || self.game.result.is_ended()
+            || !self.game.cash.is_finite()
+            || self.game.ledger.current_date != c.ledger_date()
+            || self.game.ledger.verify_cash(self.game.cash).is_err()
+            || !self.game.ledger.is_balanced()
+            || !self.sites.valid_site_ids()
+            || self.sites.active_site().is_none()
+            || self.sites.owned_sites.len() > SiteArchetype::all_variants().len()
+        {
+            return false;
+        }
+        for site in self.sites.owned_sites.values() {
+            let grid = &site.grid;
+            if !(1..=256).contains(&grid.width)
+                || !(1..=256).contains(&grid.height)
+                || grid.iter_tiles().count() != (grid.width * grid.height) as usize
+                || !grid.is_valid(grid.entry_pos.0, grid.entry_pos.1)
+                || !grid.is_valid(grid.exit_pos.0, grid.exit_pos.1)
+                || grid.iter_tiles().any(|((x, y), _)| !grid.is_valid(x, y))
+            {
+                return false;
+            }
+        }
+        self.fleet.active.iter().all(|contract| {
+            contract.def.time_windows.len() == contract.window_spawned.len()
+                && !contract.def.vehicle_types.is_empty()
+        }) && self.equipment.valid(&self.sites)
+    }
+
+    pub(super) fn summary(&self) -> Option<SaveSummary> {
+        let site = self.sites.active_site()?;
+        let offer = self
+            .visits
+            .card(site.id)
+            .map(|job| format!("{} · {}", job.title, job.detail))
+            .or_else(|| self.visits.progress(site.id))
+            .or_else(|| {
+                // A player can rent a second property after receiving a job.
+                // Keep their chosen property and point out where the job waits.
+                self.sites
+                    .owned_sites_list()
+                    .into_iter()
+                    .find_map(|(id, other)| {
+                        self.visits
+                            .progress(id)
+                            .map(|brief| format!("{}   ·   {brief}", other.name))
+                    })
+            });
+        Some(SaveSummary {
+            company: self.profile.name.clone(),
+            operator: self.profile.character?,
+            day: self.clock.day,
+            month: self.clock.month,
+            year: self.clock.year,
+            site: site.name.clone(),
+            archetype: site.archetype,
+            cash: self.game.cash,
+            sites: self.sites.owned_sites.len(),
+            offer,
+        })
+    }
+
+    /// Keep the current installation's map catalogue and shared account unlocks.
+    /// The ordinary site root system rebuilds the active pathfinding grid next.
+    pub(super) fn install(mut self, world: &mut World) {
+        if self.profile.player_id.is_none() {
+            self.profile
+                .player_id
+                .clone_from(&world.resource::<PlayerProfile>().player_id);
+        }
+        self.sites.available_sites =
+            std::mem::take(&mut world.resource_mut::<MultiSiteManager>().available_sites);
+        for achievement in world.resource::<AchievementState>().snapshot() {
+            self.achievements.unlock(achievement);
+        }
+        if world.resource::<AudioBackend>().0
+            && let Some(on) = self.audio
+        {
+            world.insert_resource(SoundEnabled(on));
+        }
+        world.insert_resource(self.units);
+        world.insert_resource(self.profile);
+        world.insert_resource(self.clock);
+        world.insert_resource(self.game);
+        world.insert_resource(self.fleet);
+        world.insert_resource(self.visits);
+        world.insert_resource(self.achievements);
+        world.insert_resource(self.environment);
+        world.insert_resource(self.carbon);
+        world.insert_resource(self.tutorial);
+        world.insert_resource(self.sites);
+        world.insert_resource(self.equipment);
+        world.insert_resource(BuildState {
+            selected_tool: BuildTool::Select,
+            ..default()
+        });
+    }
+}
+
+impl Equipment {
+    fn capture(world: &mut World) -> Self {
+        let mut chargers: Vec<_> = world
+            .query::<(&BelongsToSite, &Charger)>()
+            .iter(world)
+            .filter(|(b, c)| {
+                c.grid_position.is_some()
+                    && world
+                        .resource::<MultiSiteManager>()
+                        .get_site(b.site_id)
+                        .is_some()
+            })
+            .map(|(b, c)| (b.site_id, c.clone()))
+            .collect();
+        chargers.sort_by_key(|(site, c)| (*site, c.grid_position));
+        let mut transformers: Vec<_> = world
+            .query::<&Transformer>()
+            .iter(world)
+            .filter(|t| {
+                world
+                    .resource::<MultiSiteManager>()
+                    .get_site(t.site_id)
+                    .is_some()
+            })
+            .cloned()
+            .collect();
+        transformers.sort_by_key(|t| (t.site_id, t.grid_pos));
+        let mut tickets: Vec<_> = world
+            .query::<(Option<&BelongsToSite>, &Ticket)>()
+            .iter(world)
+            .map(|(b, t)| (b.map(|b| b.site_id), t.clone()))
+            .collect();
+        tickets.sort_by(|a, b| a.1.id.cmp(&b.1.id));
+        let mut repairs: Vec<_> = world
+            .resource::<RepairRequestRegistry>()
+            .iter()
+            .cloned()
+            .collect();
+        repairs.sort_by_key(|request| request.id.0);
+        let actor = world.resource::<HeroAssignment>();
+        let assignment = actor
+            .target()
+            .and_then(|(site, e)| Some((site, world.get::<Charger>(e)?.id.clone(), actor.clone())));
+        Self {
+            chargers,
+            transformers,
+            repairs,
+            tickets,
+            assignment,
+            technician: world.resource::<TechnicianState>().clone(),
+            ticket_number: world.resource::<TicketCounter>().0,
+        }
+    }
+
+    fn valid(&self, sites: &MultiSiteManager) -> bool {
+        let mut ids = HashSet::new();
+        let mut pads = HashSet::new();
+        for (site, c) in &self.chargers {
+            let Some((x, y)) = c.grid_position else {
+                return false;
+            };
+            let Some(pad) = sites
+                .get_site(*site)
+                .and_then(|s| s.grid.get_tile(x, y))
+                .and_then(|t| t.charger_type)
+            else {
+                return false;
+            };
+            if pad.power_kw() != c.rated_power_kw
+                || c.id.is_empty()
+                || c.connectors.engaged.is_some_and(|i| i >= c.lead_count())
+                || !ids.insert((*site, &c.id))
+                || !pads.insert((*site, x, y))
+            {
+                return false;
+            }
+        }
+        let mut positions = HashSet::new();
+        self.transformers.iter().all(|t| {
+            positions.insert((t.site_id, t.grid_pos))
+                && sites
+                    .get_site(t.site_id)
+                    .and_then(|s| s.grid.get_transformer_at(t.grid_pos.0, t.grid_pos.1))
+                    .is_some_and(|p| p.kva == t.rating_kva)
+        })
+    }
+}
+
+/// Bind requests by (site ID, charger ID). Different properties can both
+/// have a chg_01. Each current request must be linked to exactly one cabinet.
+pub(crate) fn restore_equipment(
+    mut commands: Commands,
+    pending: Option<ResMut<Equipment>>,
+    sites: Res<MultiSiteManager>,
+    images: Res<Assets<Image>>,
+    art: Res<ImageAssets>,
+) {
+    let Some(mut saved) = pending else { return };
+    let mut hardware = HashMap::new();
+    for (site_id, charger) in saved.chargers.drain(..) {
+        let root = sites
+            .get_site(site_id)
+            .and_then(|s| s.root_entity)
+            .expect("saved sites always receive a root before equipment");
+        let id = charger.id.clone();
+        let e = spawn_grid_charger(&mut commands, &art, &images, root, site_id, charger);
+        hardware.insert((site_id, id), e);
+    }
+    for transformer in saved.transformers.drain(..) {
+        commands.spawn(transformer);
+    }
+    for (site, ticket) in saved.tickets.drain(..) {
+        let mut row = commands.spawn(ticket);
+        if let Some(site) = site {
+            row.insert(BelongsToSite::new(site));
+        }
+    }
+    commands.insert_resource(TicketCounter(saved.ticket_number));
+    let mut requests = RepairRequestRegistry::default();
+    for mut request in saved.repairs.drain(..) {
+        if let Some(id) = hardware.get(&(request.site_id, request.charger_id.clone())) {
+            request.charger_entity = *id;
+        } else if request.status.is_open() {
+            // A sale may invalidate a dispatch in the frame the user saves.
+            request.status = RepairRequestStatus::Cancelled;
+            request.resolution = Some(RepairResolution::Cancelled);
+        }
+        requests.restore(request);
+    }
+    let mut tech = saved.technician.clone();
+    let target = |id: &RepairRequestId| {
+        requests
+            .get(*id)
+            .filter(|r| r.status.is_open())
+            .map(|r| r.charger_entity)
+    };
+    match &mut tech.mode {
+        TechnicianMode::EnRoute {
+            request_id,
+            charger_entity,
+            ..
+        }
+        | TechnicianMode::WaitingAtSite {
+            request_id,
+            charger_entity,
+            ..
+        }
+        | TechnicianMode::WalkingOnSite {
+            request_id,
+            charger_entity,
+            ..
+        }
+        | TechnicianMode::Repairing {
+            request_id,
+            charger_entity,
+            ..
+        } => {
+            if let Some(id) = target(request_id) {
+                *charger_entity = id;
+            } else {
+                tech.set_idle();
+            }
+        }
+        _ => {}
+    }
+    tech.dispatch_queue.retain_mut(|job| {
+        if let Some(id) = target(&job.request_id) {
+            job.charger_entity = id;
+            true
+        } else {
+            false
+        }
+    });
+    if let Some((site, id, mut actor)) = saved.assignment.take()
+        && let Some(entity) = hardware.get(&(site, id))
+    {
+        actor.reattach(site, *entity);
+        commands.insert_resource(actor);
+    }
+    commands.insert_resource(tech);
+    commands.insert_resource(requests);
+    commands.remove_resource::<Equipment>();
+}

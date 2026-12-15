@@ -1052,3 +1052,112 @@ fn test_day_end_report_pricing_uses_pre_flush_meter_snapshot() {
     let site = multi_site.owned_sites.get(&site_id).unwrap();
     assert_eq!(site.utility_meter.total_imported_kwh(), 0.0);
 }
+
+#[test]
+fn a_dispatched_release_follows_the_trapped_vehicle_across_camera_switches() {
+    use bevy_northstar::prelude::AgentPos;
+    use kilowatt_tycoon::{
+        components::Charger,
+        resources::{TechStatus, TechnicianApproach},
+        systems::{TechnicianWalk, technician_arrival_detection},
+    };
+
+    let mut app = create_test_app();
+    app.init_resource::<TechnicianState>()
+        .init_resource::<TechnicianApproach>()
+        .init_resource::<BuildState>()
+        .init_resource::<Assets<Image>>()
+        .init_resource::<ImageAssets>()
+        .add_systems(
+            Update,
+            (
+                technician_travel_system,
+                sync_viewed_technician_avatar_system,
+                technician_arrival_detection,
+                technician_repair_system,
+            )
+                .chain(),
+        );
+    app.world_mut().resource_mut::<BuildState>().is_open = true;
+    let (station, other) = (SiteId(1), SiteId(2));
+    insert_test_site(&mut app, station, SiteArchetype::ParkingLot, true);
+    insert_test_site(&mut app, other, SiteArchetype::GasStation, false);
+
+    let mut c = create_test_charger("TRAPPED", ChargerType::DcFast);
+    c.grid_position = Some((2, 3));
+    c.mate_connector(1, 1.);
+    c.current_fault = Some(FaultType::StuckConnector);
+    c.connectors.jammed = true;
+    let unit = app
+        .world_mut()
+        .spawn((c, Transform::default(), BelongsToSite::new(station)))
+        .id();
+    let driver = app
+        .world_mut()
+        .spawn(ConnectorOperation {
+            charger: unit,
+            phase: PlugPhase::Stuck,
+        })
+        .id();
+    let request = create_repair_request(
+        &mut app,
+        unit,
+        "TRAPPED",
+        station,
+        FaultType::StuckConnector,
+    );
+    set_technician_en_route(&mut app, request, unit, station, 0., 0.);
+
+    // Leave the site while the van is still travelling. An ordinary
+    // service visit would wait here, but a customer is still attached.
+    app.world_mut()
+        .resource_mut::<MultiSiteManager>()
+        .viewed_site_id = Some(other);
+    app.update();
+    let world = app.world_mut();
+    let tech = world
+        .query_filtered::<Entity, With<TechnicianWalk>>()
+        .single(world)
+        .unwrap();
+    assert_eq!(
+        world.resource::<TechnicianState>().status(),
+        TechStatus::WalkingOnSite
+    );
+    assert_eq!(world.get::<BelongsToSite>(tech).unwrap().site_id, station);
+    assert!(world.get::<Charger>(unit).unwrap().connectors.jammed);
+
+    // A camera change mid-walk cannot spawn a second worker or finish
+    // the repair. Report arrival exactly as the pedestrian system does.
+    world.resource_mut::<MultiSiteManager>().viewed_site_id = Some(station);
+    app.update();
+    let world = app.world_mut();
+    assert_eq!(
+        world
+            .query_filtered::<Entity, With<Technician>>()
+            .single(world)
+            .unwrap(),
+        tech
+    );
+    world.resource_mut::<MultiSiteManager>().viewed_site_id = Some(other);
+    world
+        .entity_mut(tech)
+        .remove::<TechnicianWalk>()
+        .insert(AgentPos(UVec3::new(2, 3, 0)));
+    app.update();
+
+    let world = app.world();
+    let c = world.get::<Charger>(unit).unwrap();
+    assert!(!c.connectors.jammed && c.current_fault.is_none());
+    assert_eq!(
+        c.connectors.engaged,
+        Some(1),
+        "the customer must withdraw the plug"
+    );
+    assert!(world.get::<ConnectorOperation>(driver).is_some());
+    assert!(
+        world
+            .resource::<RepairRequestRegistry>()
+            .active_for_charger(unit)
+            .is_none()
+    );
+}

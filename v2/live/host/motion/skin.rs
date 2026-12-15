@@ -159,8 +159,12 @@ pub(super) fn bind(
     mut library: Binder,
     hosts: Query<(Entity, &Host, &Transform), Without<Rig>>,
     grounding: Res<Grounding>,
+    models: Models,
 ) {
     for (entity, host, world) in &hosts {
+        if !models.service_ready() {
+            continue;
+        }
         let Some(base) = library.child(entity, "Base") else {
             continue;
         };
@@ -242,7 +246,9 @@ pub(super) fn bind(
         } else {
             None
         };
+        let service = release::Glove::new(&mut commands, &models, entity, host.kind);
         commands.entity(entity).insert(Rig {
+            service,
             base,
             chest,
             head,

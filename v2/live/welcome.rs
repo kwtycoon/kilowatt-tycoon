@@ -13,6 +13,10 @@ use kilowatt_tycoon::{
     ui,
 };
 
+pub(super) mod assistance;
+mod briefing;
+mod home;
+
 const NAVY: Color = Color::srgb_u8(10, 22, 36);
 const RAISED: Color = Color::srgb_u8(24, 40, 58);
 const HOVER: Color = Color::srgb_u8(34, 55, 75);
@@ -23,6 +27,7 @@ const BODY: Color = Color::srgb_u8(192, 207, 222);
 const DIM: Color = Color::srgb_u8(152, 174, 196);
 const MINT: Color = Color::srgb_u8(116, 233, 176);
 const AMBER: Color = Color::srgb_u8(255, 202, 79);
+const CORAL: Color = Color::srgb_u8(255, 148, 130);
 
 #[derive(Resource)]
 struct Face(Handle<Font>);
@@ -33,6 +38,7 @@ enum Control {
     Primary,
     Secondary,
     Submit,
+    Danger,
 }
 
 #[derive(Component)]
@@ -51,6 +57,9 @@ enum NameLabel {
 struct Coach;
 
 pub(super) fn install(app: &mut App) {
+    home::install(app);
+    briefing::install(app);
+    assistance::install(app);
     let font = app
         .world()
         .resource::<AssetServer>()
@@ -212,8 +221,11 @@ fn action(
     key: &str,
     tag: impl Bundle,
 ) {
-    let primary = !matches!(control, Control::Secondary);
-    let fg = if primary { INK } else { PAPER };
+    let (fg, bg) = match control {
+        Control::Secondary => (PAPER, RAISED),
+        Control::Danger => (INK, CORAL),
+        _ => (INK, MINT),
+    };
     parent
         .spawn((
             Button,
@@ -226,7 +238,7 @@ fn action(
                 justify_content: JustifyContent::Center,
                 ..row(18.)
             },
-            surface(if primary { MINT } else { RAISED }, 11.),
+            surface(bg, 11.),
         ))
         .with_children(|button| {
             button.spawn(label(face, title, 19., fg));
@@ -408,9 +420,13 @@ fn choose(
     face: &Face,
     assets: &AssetServer,
     selected: CharacterKind,
+    saves: &kilowatt_tycoon::save::CompanySaves,
 ) {
     parent.spawn(panel(1032.)).with_children(|panel| {
         heading(panel, face, assets, 1, "Choose your operator");
+        if let Some(warning) = home::storage_warning(saves) {
+            panel.spawn(label(face, warning, 16., CORAL));
+        }
         panel
             .spawn(Node {
                 align_items: AlignItems::Stretch,
@@ -465,6 +481,7 @@ fn choose(
                         label(face, "Rotate models", 16., PAPER),
                     ));
                 });
+            home::picker_action(actions, face, saves);
             action(
                 actions,
                 face,
@@ -551,6 +568,9 @@ fn setup(
     assets: Res<AssetServer>,
     profile: Res<PlayerProfile>,
     step: Option<Res<SetupStep>>,
+    page: Res<home::Page>,
+    saves: Res<kilowatt_tycoon::save::CompanySaves>,
+    records: Res<kilowatt_tycoon::weekly::WeeklyRecords>,
     added: Query<(Entity, Option<&Children>), Added<states::CharacterSetupUI>>,
     text: Query<Entity, With<states::NameInputText>>,
     caret: Query<Entity, With<states::BlinkingCursor>>,
@@ -563,7 +583,9 @@ fn setup(
             .entity(root)
             .insert(overlay())
             .with_children(|screen| match *step {
-                SetupStep::CharacterSelection => choose(screen, &face, &assets, kind),
+                SetupStep::CharacterSelection => {
+                    home::present(screen, &face, &assets, kind, *page, &saves, &records);
+                }
                 SetupStep::NameInput => name(
                     screen,
                     &face,
@@ -925,6 +947,14 @@ fn refresh(
         let (color, border) = match control {
             Control::Card(true) => (Color::srgb_u8(20, 53, 55), MINT),
             Control::Card(false) | Control::Secondary => (regular, stroke),
+            Control::Danger => {
+                let fill = if hot {
+                    Color::srgb_u8(255, 181, 158)
+                } else {
+                    CORAL
+                };
+                (fill, fill)
+            }
             Control::Submit if profile.name.trim().is_empty() => (DIM, LINE),
             Control::Submit | Control::Primary => {
                 let fill = if hot {

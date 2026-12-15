@@ -6,10 +6,10 @@ use bevy::prelude::*;
 
 use crate::components::charger::FaultType;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct RepairRequestId(pub u64);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum RepairRequestSource {
     FaultOccurrence,
     DriverDiscovery,
@@ -20,13 +20,13 @@ pub enum RepairRequestSource {
     Reconciliation,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum RepairResolution {
     Resolved,
     Cancelled,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum RepairRequestStatus {
     OpenUndiscovered,
     OpenDiscovered,
@@ -46,9 +46,10 @@ impl RepairRequestStatus {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct RepairRequest {
     pub id: RepairRequestId,
+    #[serde(skip, default = "placeholder")]
     pub charger_entity: Entity,
     pub charger_id: String,
     pub site_id: crate::resources::SiteId,
@@ -71,7 +72,22 @@ pub struct RepairRequestRegistry {
     active_by_charger: HashMap<Entity, RepairRequestId>,
 }
 
+pub(super) fn placeholder() -> Entity {
+    Entity::PLACEHOLDER
+}
+
 impl RepairRequestRegistry {
+    /// Restore a request only after mapping its site-local cabinet ID to this
+    /// world's entity. Billing flags, attempt counts and request IDs survive.
+    pub(crate) fn restore(&mut self, request: RepairRequest) {
+        if request.status.is_open() {
+            self.active_by_charger
+                .insert(request.charger_entity, request.id);
+        }
+        self.next_id = self.next_id.max(request.id.0.saturating_add(1));
+        self.requests.insert(request.id, request);
+    }
+
     pub fn get(&self, id: RepairRequestId) -> Option<&RepairRequest> {
         self.requests.get(&id)
     }

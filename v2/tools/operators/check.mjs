@@ -184,15 +184,27 @@ function checkGrip(g, binary, parts) {
   assert(cup && sides.size === 2, 'reader requires a cup grip with opposing fingers')
 }
 
+// Metres from the work glove and armature in live/host/motion/release.rs.
+const servicePivots = {
+  Probe: [0,0,0],
+  Base: [0,0,0], Thumb: [.036,.030,.043], Fingers: [.033,0,-.005],
+  ArmL: [.235,1.312,0], ArmR: [-.235,1.312,0],
+  ForearmL: [.289,1.049,.057], ForearmR: [-.289,1.029,.043],
+}
+
 function check(model, bytes) {
   const {gltf: g, binary} = unpack(bytes)
-  const parents = {Base: null, Chest: 'Base', ArmL: 'Chest', ArmR: 'Chest', Head: 'Chest'}
+  const service = model === 'service'
+  const parents = service
+    ? Object.fromEntries(Object.keys(servicePivots).map(k => [k, null]))
+    : {Base: null, Chest: 'Base', ArmL: 'Chest', ArmR: 'Chest', Head: 'Chest'}
   if (model === 'ant' || model === 'mallard') parents.Lids = 'Head'
   if (model === 'doc') parents.Tail = 'Base'
-  if (model !== 'ant') parents.WristR = 'ArmR'
+  if (model !== 'ant' && !service) parents.WristR = 'ArmR'
   if (model === 'mallard') parents.WristL = 'ArmL'
   if (model === 'mallard') parents.Plumes = 'Head'
   const sole = [0,0]
+  const probeFace = new Set()
   let darkest = 65535
   let lightest = 0
   const seen = new Set()
@@ -210,7 +222,10 @@ function check(model, bytes) {
     assert(!node.matrix && !node.rotation && !node.scale && shift.length === 3 &&
       shift.every(Number.isFinite), `expected translation-only pivot for ${node.name}`)
     const pivot = origin.map((v, k) => v + shift[k])
-    if (parent === null) assert.deepEqual(pivot, [0, 0, 0], 'Base must be at the origin')
+    if (service) {
+      assert(pivot.every((x,i) => Math.abs(x - servicePivots[node.name][i]) < .00001),
+        `service pivot moved on ${node.name}`)
+    } else if (parent === null) assert.deepEqual(pivot, [0, 0, 0], 'Base must be at the origin')
     if (node.name === 'ArmL') assert(pivot[0] > 0, 'ArmL must be on screen right')
     if (node.name === 'ArmR') assert(pivot[0] < 0, 'ArmR must be on screen left')
     const parts = g.meshes[node.mesh]?.primitives
@@ -283,6 +298,12 @@ function check(model, bytes) {
       assert(positions.every(Number.isFinite), `non-finite position on ${node.name}`)
       for (let i = 0; i < positions.length; i += 3) {
         const y = positions[i + 1] + pivot[1]
+        if (node.name === 'Probe') {
+          const x = positions[i] + pivot[0], z = positions[i+2] + pivot[2]
+          assert(z >= -.07601, 'tester geometry would penetrate the reader')
+          if (Math.abs(z + .076) < .00001 && Math.abs(x) > .015 && Math.abs(y-.088) > .015)
+            probeFace.add((x > 0 ? 2 : 0) + (y > .088 ? 1 : 0))
+        }
         if (node.name === 'Base' && Math.abs(y) < 0.002) sole[positions[i]+pivot[0] > 0 ? 1 : 0]++
         floor = Math.min(floor, y)
         top = Math.max(top, y)
@@ -294,14 +315,18 @@ function check(model, bytes) {
   }
 
   const roots = g.scenes[g.scene].nodes
-  assert.equal(roots.length, 1, 'expected one root')
-  joint(roots[0], null, [0, 0, 0])
+  assert.equal(roots.length, service ? Object.keys(servicePivots).length : 1, 'incorrect root count')
+  for (const root of roots) joint(root, null, [0, 0, 0])
   assert.deepEqual(seen, new Set(Object.keys(parents)), 'unexpected joint hierarchy')
   assert.equal(seen.size, g.nodes.length, 'unreachable joints')
-  assert(Math.abs(floor) < 0.005 && Math.abs(top - 1.80) < 0.02,
-    `expected standing height 0 to 1.80 m, found ${floor} to ${top}`)
+  if (service) {
+    assert.equal(probeFace.size, 4, 'all four corners of the tester must seat on the panel')
+  } else {
+    assert(Math.abs(floor) < 0.005 && Math.abs(top - 1.80) < 0.02,
+      `expected standing height 0 to 1.80 m, found ${floor} to ${top}`)
+    assert(sole.every(n => n > 8), 'each foot must touch the ground')
+  }
   assert.equal(materials.size, g.materials.length, 'unused materials')
-  assert(sole.every(n => n > 8), 'each foot must touch the ground')
   assert(darkest > 0 && darkest < lightest && lightest >= 65000, 'missing occlusion range')
   assert(g.images?.length && g.images.length === g.textures?.length, 'expected shared textures')
   for (const image of g.images) {
@@ -348,7 +373,7 @@ function check(model, bytes) {
   console.log(`${model}.glb verified, ${seen.size} joints, ${triangles} triangles, ${materials.size} materials, ${sources.size} maps`)
 }
 
-for (const name of ['ant', 'mallard', 'doc']) {
+for (const name of ['ant', 'mallard', 'doc', 'service']) {
   try {
     check(name, await readFile(new URL(`../../art/operators/${name}.glb`, import.meta.url)))
   } catch (error) {

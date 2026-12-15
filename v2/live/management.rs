@@ -12,7 +12,6 @@ use kilowatt_tycoon::{
 };
 
 mod views;
-#[cfg(test)]
 pub(super) use views::Bay;
 pub(super) use views::{Detail, View};
 

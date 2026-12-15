@@ -32,6 +32,7 @@ struct Trial {
     intruder: Option<Entity>,
     contact: usize,
     worked: usize,
+    preparing: usize,
     assisted: usize,
     owed: f32,
     shots: u32,
@@ -66,7 +67,7 @@ pub(super) fn install(app: &mut App) {
     .add_systems(Last, verify);
 }
 
-fn choose(mut profile: ResMut<PlayerProfile>) {
+pub(super) fn choose(mut profile: ResMut<PlayerProfile>) {
     profile.character = Some(match std::env::var("KW_HERO").as_deref() {
         Ok("ant") => CharacterKind::Ant,
         Ok("mallard") => CharacterKind::Mallard,
@@ -142,11 +143,13 @@ fn stage(
     ),
     mut sites: ResMut<MultiSiteManager>,
     mut units: Query<(Entity, &mut Charger)>,
-    (actors, hosts, patrol, hero): (
+    (actors, hosts, patrol, hero, contact, notices): (
         Res<Actors>,
         Query<&Transform, With<Host>>,
         Res<Patrol>,
         Res<HeroAssignment>,
+        Res<ServiceContact>,
+        Query<&kilowatt_tycoon::ui::fire_toasts::CableCutNotice>,
     ),
     (mut pointer, projection): (ResMut<GamePointer>, WorldProjection),
     mut keys: ResMut<ButtonInput<KeyCode>>,
@@ -230,9 +233,13 @@ fn stage(
                 build.start_day();
                 mode.drawer = false;
             }
-            6 => press(KeyCode::KeyH, &mut keys),
+            6 => {
+                // A previous placement has ended, leaving Build open.
+                mode.drawer = true;
+                press(KeyCode::KeyH, &mut keys);
+            }
             10 => {
-                assert!(patrol.choosing);
+                assert!(patrol.choosing && !mode.drawer);
                 trial.snap = Some("choose");
             }
             14 => click(target(3, 10), 0.),
@@ -452,6 +459,9 @@ fn stage(
             }
             // Leave the parts quote readable for a second and a half.
             if t == 102 {
+                // The Send button stays live if the inspector and Build
+                // are side by side. One press should close Build and send.
+                mode.drawer = true;
                 let (mut i, ..) = buttons
                     .iter_mut()
                     .find(|(_, cmd, ..)| cmd == &Some(&Order::Unit))
@@ -459,14 +469,24 @@ fn stage(
                 *i = Interaction::Pressed;
             }
             if t == 110 {
-                assert!(patrol.walking_to(c));
+                assert!(patrol.walking_to(c) && !mode.drawer);
                 trial.snap = Some("en-route");
             }
             if t == 115 {
                 selected.0 = None;
             }
+            if hero.activity == HeroActivity::Preparing {
+                trial.preparing += 1;
+                assert_eq!(hero.progress(), 0.);
+                assert!(leads.severed(c));
+                if trial.preparing == 7 {
+                    trial.snap = Some("tester");
+                }
+            }
             if hero.activity == HeroActivity::Repairing {
                 assert!(hero.guards(site.id, c));
+                assert!(trial.preparing > 0);
+                assert_eq!(contact.panel, Some(c));
                 assert_eq!(hero.cost, trial.owed);
                 trial.next();
             }
@@ -481,10 +501,22 @@ fn stage(
             if t == 19 {
                 selected.0 = None;
             }
-            if t == 25 {
+            if (22..=43).contains(&t) {
+                let base = pad(8);
+                let center = base.transform_point(vec3(0., 0.55, 0.63));
+                shot(
+                    &mut orbit,
+                    center + base.rotation * vec3(-3.65, 8.5, 10.4),
+                    center,
+                );
+                if t == 36 {
+                    trial.snap = Some("repair-map");
+                }
+            }
+            if t == 44 {
                 press(KeyCode::F8, &mut keys);
             }
-            if t >= 26 {
+            if t >= 45 {
                 mode.focus = None;
                 let base = pad(8);
                 let center = base.transform_point(vec3(-0.20, 0.99, 0.38));
@@ -494,13 +526,27 @@ fn stage(
                     center,
                 );
             }
-            if t == 41 {
+            if t == 56 {
                 trial.snap = Some("repair");
             }
             if t == 74 {
                 trial.snap = Some("repair-stroke");
             }
+            if t >= 80 {
+                let base = pad(8);
+                let center = base.transform_point(vec3(0.04, 1.22, 0.39));
+                shot(
+                    &mut orbit,
+                    center + base.rotation * vec3(0.51, 0.29, 0.96),
+                    center,
+                );
+                if t == 91 {
+                    trial.snap = Some("reader");
+                }
+            }
             if hero.activity == HeroActivity::Repairing {
+                assert_eq!(contact.panel, Some(c));
+                assert!(!notices.iter().any(|notice| notice.0 == c));
                 assert!(leads.severed(c));
                 trial.worked += 1;
             } else {
@@ -562,6 +608,8 @@ fn stage(
                     center,
                 );
                 if hero.activity == HeroActivity::Assisting {
+                    assert_eq!(contact.panel, Some(c));
+                    assert!(hero.progress() > 0.);
                     trial.assisted += 1;
                     if trial.assisted == 4 {
                         let (e, _) = technicians

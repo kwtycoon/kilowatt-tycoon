@@ -338,7 +338,7 @@ pub(in super::super) fn board(
     t: f32,
     motion: &Motion,
 ) -> (Transform, Pose) {
-    let seated = cabin::driver(kind, entity, body);
+    let seated = cabin::driver(kind, entity, body, look);
     let bike = seated.is_none();
     let (start, seat) = seated.map(|(r, s)| (r, Some(s))).unwrap_or((
         placed(body.translation, body.rotation * Quat::from_rotation_y(PI)),
@@ -349,7 +349,7 @@ pub(in super::super) fn board(
     sitting.steering = motion.steering;
     sitting.impatience = motion.impatience;
     let role = if bike {
-        Role::Rider(kind)
+        Role::Rider(kind, look)
     } else {
         Role::Cabin(look)
     };
@@ -388,7 +388,7 @@ pub(in super::super) fn board(
     } else {
         passage.cab(t)
     };
-    let transfer = ease(t, 0., 0.067);
+    let transfer = leave_controls(t);
     let scale = start.scale.lerp(stand.scale, route.rise);
     // Transfer the root off the seat before the pavement shadow fades in.
     // The pelvis trajectory remains independent of this reference plane.

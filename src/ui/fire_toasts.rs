@@ -366,6 +366,10 @@ pub fn update_fire_toast_button_styles(
 #[derive(Component)]
 pub struct HackerAttackToast;
 
+#[derive(Component)]
+pub struct CableCutNotice(pub Entity);
+
+#[allow(clippy::too_many_arguments)]
 pub fn spawn_hacker_attack_toast(
     mut commands: Commands,
     mut events: MessageReader<HackerAttackEvent>,
@@ -373,13 +377,27 @@ pub fn spawn_hacker_attack_toast(
     time: Res<Time>,
     image_assets: Res<ImageAssets>,
     container: Single<Entity, With<ToastContainer>>,
+    notices: Query<(Entity, &CableCutNotice)>,
+    damage: Query<&crate::components::Charger, With<crate::components::SeveredCable>>,
+    tech: Res<crate::resources::TechnicianState>,
+    hero: Res<crate::resources::HeroAssignment>,
 ) {
     let container = *container;
+    // Retire just the instruction for the job that has been taken. A
+    // second damaged charger can still be awaiting a decision.
+    for (toast, &CableCutNotice(unit)) in &notices {
+        if !damage.contains(unit)
+            || tech.is_charger_queued(unit)
+            || (hero.requested && hero.target().is_some_and(|(_, id)| id == unit))
+        {
+            commands.entity(toast).try_despawn();
+        }
+    }
     for event in events.read() {
         let (title, message, bg_color) = match event.attack_type {
             HackerAttackType::CableCut => (
                 "CABLE CUT",
-                "Charger offline. Open charger details to arrange a repair.",
+                "Select the offline charger to arrange a repair.",
                 Color::srgba(0.85, 0.28, 0.1, 0.95),
             ),
             HackerAttackType::TransformerOverload => (
@@ -394,6 +412,14 @@ pub fn spawn_hacker_attack_toast(
             ),
         };
 
+        let title = if event.attack_type == HackerAttackType::CableCut
+            && let Some(unit) = event.charger.and_then(|id| damage.get(id).ok())
+        {
+            let number = unit.id.strip_prefix("chg_").unwrap_or(&unit.id);
+            format!("{title}  ·  Charger {number}")
+        } else {
+            title.to_string()
+        };
         let real_time = time.elapsed_secs();
         let entity = commands
             .spawn((
@@ -418,7 +444,7 @@ pub fn spawn_hacker_attack_toast(
             ))
             .with_children(|parent| {
                 parent.spawn((
-                    ImageNode::new(image_assets.vfx_light_pulse_yellow.clone()),
+                    ImageNode::new(image_assets.icon_warning.clone()),
                     Node {
                         width: Val::Px(24.0),
                         height: Val::Px(24.0),
@@ -444,7 +470,11 @@ pub fn spawn_hacker_attack_toast(
             })
             .id();
 
-        if event.attack_type != HackerAttackType::CableCut {
+        if event.attack_type == HackerAttackType::CableCut {
+            if let Some(charger) = event.charger {
+                commands.entity(entity).insert(CableCutNotice(charger));
+            }
+        } else {
             commands
                 .entity(entity)
                 .insert(crate::ui::toast::UpgradeHint {

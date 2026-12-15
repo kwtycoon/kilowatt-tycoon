@@ -44,7 +44,7 @@ pub fn on_charger_fault_global(
         ticket_id.clone(),
         ticket_type,
         event.charger_id.clone(),
-        game_clock.game_time,
+        game_clock.total_game_time,
         0.0, // No session value for fault tickets
     );
 
@@ -98,20 +98,14 @@ pub fn on_remote_action_performed(
     if event.success
         && let Ok(mut charger) = chargers.get_mut(event.entity)
     {
-        use crate::components::{FaultType, RemoteAction};
-        let released = event.action == RemoteAction::ReleaseConnector
-            && charger.current_fault == Some(FaultType::CableDamage)
-            && charger.connectors.jammed;
+        use crate::components::RemoteAction;
         let rebooted = matches!(
             event.action,
             RemoteAction::SoftReboot | RemoteAction::HardReboot
         ) && charger
             .current_fault
             .is_some_and(|f| !f.requires_technician());
-        if released || rebooted {
-            if released {
-                charger.connectors.jammed = false;
-            }
+        if rebooted {
             charger.current_fault = None;
             charger.fault_discovered = false;
             charger.reboot_attempts = 0;

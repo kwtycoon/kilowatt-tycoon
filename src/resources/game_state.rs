@@ -88,7 +88,7 @@ impl ReputationSource {
 }
 
 /// Per-day accumulator keyed by reputation category. Fixed-size, no allocation.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct ReputationBreakdown {
     totals: [i32; REPUTATION_CATEGORY_COUNT],
 }
@@ -127,7 +127,7 @@ impl ReputationBreakdown {
 }
 
 /// End game result
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum GameResult {
     InProgress,
     Won,
@@ -153,7 +153,7 @@ impl GameResult {
 }
 
 /// A single day's financial record
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct DailyRecord {
     pub day: u32,
     pub month: u32,
@@ -225,7 +225,7 @@ impl DailyRecord {
 /// Financial fields that appear here are only those needed for real-time
 /// display during the day. All other financial data lives exclusively in
 /// the ledger and is queried via `ledger.daily_totals()` at day-end.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct CurrentDayTracker {
     pub site_id: Option<SiteId>,
 
@@ -252,14 +252,14 @@ impl CurrentDayTracker {
 }
 
 /// Resource tracking financial history
-#[derive(Resource, Debug, Clone, Default)]
+#[derive(Resource, Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct DailyHistory {
     pub records: Vec<DailyRecord>,
     pub current_day: CurrentDayTracker,
 }
 
 /// Central game state resource
-#[derive(Resource, Debug, Clone)]
+#[derive(Resource, Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct GameState {
     // Economy — cash is a real-time f32 cache verified against ledger at day-end
     pub cash: f32,

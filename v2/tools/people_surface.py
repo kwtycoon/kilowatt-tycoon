@@ -56,6 +56,18 @@ LANDMARKS = {
     "female-mechanic": (3, 32, 112, 129, 50, (100, 85, 63)),
     "hiker": (-2, 34, 112, 136, 43, (74, 99, 107)),
     "hoodie-teen": (4, 33, 97, 100, 39, (64, 47, 36)),
+    "female-athlete": (0, 35, 100, 101, 41, (61, 42, 29)),
+    "elderly-woman": (4, 34, 94, 98, 31, (96, 74, 53)),
+    "fisherman": (1, 36, 136, 107, 54, (84, 99, 91)),
+    "guitarist": (2, 33, 117, 90, 49, (81, 71, 45)),
+    "female-pilot": (4, 32, 115, 103, 48, (88, 108, 101)),
+    "mechanic": (1, 34, 142, 102, 67, (72, 56, 42)),
+    "teen-girl": (3, 31, 94, 102, 34, (76, 54, 40)),
+    "jungle-explorer": (4, 35, 108, 112, 42, (75, 97, 80)),
+    "firefighter": (0, 32, 78, 186, 11, (70, 54, 36)),
+    "businessman": (0, 32, 58, 68, -6, (62, 49, 37)),
+    "nurse": (0, 41, 76, 101, 7, (68, 49, 36)),
+    "woman": (1, 37, 48, 110, -25, (75, 63, 54)),
 }
 
 
@@ -115,21 +127,45 @@ def reshape(name, positions, normals, head):
     Keep the jaw hinge, neck, animation pivots, eye line and all UVs fixed.
     Transform normals by the inverse transpose of the local deformation.
     """
+    if name == "firefighter":
+        # Bring the bulky back equipment into the jacket profile for a
+        # seated driver. Keep the collar, reflective straps and belt.
+        height = positions[:, 1]
+        back = positions[:, 2]
+        amount = smooth(0.91, 1.05, height) * 0.9 * smooth(-0.09, -0.158, back)
+        back += amount * np.maximum(-0.091 - back, 0.0)
+        normals[:, 2] /= 1.0 - amount
+        normals /= np.linalg.norm(normals, axis=1, keepdims=True)
     if name not in (
+        "firefighter",
+        "nurse",
+        "woman",
+        "businessman",
         "construction-worker",
         "hoodie-teen",
         "teacher",
         "woman-in-sweater",
+        "female-athlete",
+        "teen-girl",
+        "jungle-explorer",
     ):
         return
     middle, separation, level, depth, _, _ = LANDMARKS[name]
-    mask = positions[:, 1] > head[1] - 0.02
+    portrait = name in ("woman", "nurse", "businessman")
+    mask = positions[:, 1] > head[1] - (0.109 if portrait else 0.02)
     points = (positions[mask] - head) * 1000.0
     strength = {
+        "firefighter": 0.88,
+        "businessman": 0.28,
+        "nurse": 0.89,
+        "woman": 0.73,
         "construction-worker": 0.88,
         "hoodie-teen": 1.0,
         "teacher": 0.42,
         "woman-in-sweater": 0.38,
+        "female-athlete": 0.93,
+        "teen-girl": 0.35,
+        "jungle-explorer": 0.29,
     }[name]
 
     def deform(p):
@@ -147,6 +183,48 @@ def reshape(name, positions, normals, head):
             dy -= brow * np.exp(-((brow / 10.0) ** 2)) * eye * (0.38 * strength)
         dz = -np.exp(-((height / 17.0) ** 2)) * eye * (2.5 * strength)
         dx = -side * upper * strength * (0.067 if name != "hoodie-teen" else 0.018)
+        if name in ("nurse", "woman"):
+            # Narrow the original wide orbital cavities, then pull the
+            # lower face out to a jaw and a distinct chin in profile.
+            v = height
+            u = abs(side) - separation
+            arc = (
+                face
+                * smooth(2.0, 19.0, abs(side))
+                * np.exp(-((u / 35.0) ** 4) - ((v / 32.0) ** 2))
+            )
+            jaw = face * np.exp(-(((height + 63.0) / 32.0) ** 2))
+            face_width = smooth(-106.0, -9.0, y)
+            dx = -side * face_width * 0.076 * strength
+            dx -= np.sign(side) * (u * 0.43 + 2.7) * arc * strength
+            dx += side * jaw * 0.12
+            dy = -v * arc * 0.64 * strength
+            dy -= np.maximum(height - 45.0, 0.0) * 0.115
+            dz = -arc * 3.3 + 6.1 * jaw * np.exp(-((side / 27.0) ** 2))
+            nose = face * np.exp(-((side / 16.0) ** 2) - ((v + 34.0) / 23.0) ** 2)
+            dz += 9.2 * nose
+            dy -= 3.3 * nose
+            dy += face * np.exp(-(((v + 64.0) / 12.0) ** 2)) * (v + 64.0) * (-0.26)
+            dy -= face * np.maximum(-v - 39.0, 0.0) * 0.081 * smooth(-101.0, -16.0, y)
+            chin = face * np.exp(-(((v + 108.0) / 21.0) ** 2))
+            dy += chin * np.exp(-((side / 19.0) ** 2)) * 6.9
+            dz -= jaw * 5.3
+            dx -= side * face * np.exp(-(((v + 71.0) / 13.0) ** 2)) * 0.080
+            dy -= smooth(16.0, 53.0, v) * 5.7
+            dx -= side * 0.044 * face_width
+        if name == "female-athlete":
+            # Reduce the wider original aperture around its own centre.
+            # Taper into the cheekbones and bridge outside the socket.
+            orbital = (abs(side) - separation) * np.sign(side)
+            socket = np.exp(-((abs(orbital) / 28.0) ** 4) - (height / 29.0) ** 2)
+            dx -= orbital * socket * face * 0.246
+            dy -= height * socket * face * 0.205
+            dz += (
+                4.6
+                * face
+                * np.exp(-((side / 15.0) ** 2) - ((height + 22.0) / 22.0) ** 2)
+            )
+            dx += side * 0.091 * face * np.exp(-(((y - 37.0) / 32.0) ** 2))
         if name == "hoodie-teen":
             jaw = face * np.exp(-(((y - 34.0) / 33.0) ** 2))
             dx += side * jaw * 0.108
@@ -197,8 +275,9 @@ def reshape(name, positions, normals, head):
     positions[mask] = deform(points) * 0.001 + head
 
 
-def brow_reference(source):
-    """Project a brow, orbital and nasal skin sample from the CC0 shirt rig."""
+def brow_reference(source, rig):
+    """Project a brow, orbital and nasal skin sample from a CC0 skin."""
+    mid, _, level, _, _, _ = LANDMARKS[rig]
     doc, read, texture = source
     mesh = doc["meshes"][0]["primitives"][0]
     a = mesh["attributes"]
@@ -206,9 +285,11 @@ def brow_reference(source):
     xyz = (read(a["POSITION"]) - np.linalg.inv(bind[17])[3, :3]) * 1000.0
     uv = read(a["TEXCOORD_0"])
     triangles = read(mesh["indices"]).reshape(-1, 3)
-    triangles = triangles[np.max(xyz[triangles, 1], axis=1) > 64]
+    triangles = triangles[np.max(xyz[triangles, 1], axis=1) > level - 80]
     size = 320
-    points = xyz[:, :2] * 2.0 + np.array([162.0, -108.0], np.float32)
+    points = xyz[:, :2] * 2.0 + np.array(
+        [160.0 - 2 * mid, 160.0 - 2 * level], np.float32
+    )
     photo = np.asarray(
         texture(
             doc["materials"][0]["pbrMetallicRoughness"]["baseColorTexture"]["index"],
@@ -227,8 +308,43 @@ def brow_reference(source):
 
 
 def brows(name, rgb, x, y, z, reference):
-    """Blend natural crease and hair detail onto two overly smooth scans."""
+    """Blend natural crease and hair detail onto overly smooth scans."""
     center, sep, level, depth, _, _ = LANDMARKS[name]
+    if name in ("firefighter", "nurse", "woman"):
+        # Keep the individual smile, complexion, hair and outer brow. Blend
+        # the skin sample across the orbit only, on the reshaped surface.
+        area = (abs(x - center) < 74) & (abs(y - level) < 55) & (z > depth - 43.0)
+        h = y[area] - level
+        side = x[area] - center
+        u = np.clip(np.rint(160.0 + side * 2.04), 0, 319).astype(int)
+        v = np.clip(np.rint(160.0 + h * 1.75), 0, 319).astype(int)
+        if name == "firefighter":
+            mask = (
+                smooth(72.0, 51.0, abs(side))
+                * smooth(-48.0, -12.0, h)
+                * smooth(23.0, 10.0, h)
+            )
+            tint = np.array([1.22, 1.16, 1.09])
+        else:
+            if name == "woman":
+                # The sampled face has workshop grease on one cheek.
+                u = np.where((side > 29) & (h < -4.0), 320 - u, u)
+            mask = (
+                smooth(69.0, 53.0, abs(side))
+                * smooth(-29.0, -9.0, h)
+                * smooth(43.0, 34.0, h)
+            )
+            mask *= smooth(depth + 22.0, depth + 10.0, z[area])
+            tint = (
+                np.array([1.08, 1.10, 1.10])
+                if name == "nurse"
+                else np.array([1.05, 1.04, 1.02])
+            )
+        mask *= smooth(depth - 42.0, depth - 24.0, z[area])
+        sample = reference[v, u] * tint
+        strength = 0.82 if name == "firefighter" else 0.97
+        rgb[area] += (sample - rgb[area]) * (strength * mask)[:, None]
+        return
     area = (abs(x - center) < 72) & (abs(y - level) < 64) & (z > depth - 44)
     h = y[area] - level
     side = x[area] - center
@@ -259,6 +375,8 @@ def brows(name, rgb, x, y, z, reference):
 def eye_detail(name, rgb, x, y, z, roughness):
     """Restore lid, sclera, iris and pupil detail on the actual orbital surface."""
     middle, separation, level, depth, _, iris = LANDMARKS[name]
+    if name in ("nurse", "woman"):
+        separation = 32.0
     area = (abs(x - middle) < 61) & (abs(y - level) < 17) & (abs(z - depth) < 12)
     if not area.any():
         return
@@ -299,7 +417,7 @@ def garment(name, rgb, x, y, z):
         # Green cotton and the lining of the hood. White print is preserved.
         return (
             smooth(-1.0, 10.0, g - np.maximum(r, b)),
-            [[0.25, 0.76, 0.58], [0.62, 0.45, 0.85]],
+            [[0.25, 0.76, 0.58]],
             g,
         )
     if name == "hiker":
@@ -307,7 +425,48 @@ def garment(name, rgb, x, y, z):
         hood = np.maximum(smooth(18.0, -8.0, y), smooth(69.0, 26.0, z))
         red = smooth(0.0, 31.0, r - 1.60 * g)
         shell = red * hood * (1.0 - face)
-        return shell, [[0.236, 0.29, 0.36], [1.06, 0.29, 0.57]], r
+        return shell, [[0.236, 0.29, 0.36]], r
+    if name == "teen-girl":
+        hoodie = (
+            smooth(1.0, 17.0, g - r) * smooth(14.0, -7.0, y) * smooth(-660.0, -577.0, y)
+        )
+        return hoodie, [[1.13, 0.73, 1.60], [1.88, 1.40, 0.53]], g
+    if name == "jungle-explorer":
+        # Re-colour the canvas shirt, stopping before hands and neck.
+        shirt = smooth(17.0, -22.0, y) * smooth(-423.0, -387.0, y)
+        shirt *= smooth(54.0, 35.0, r - g) * smooth(0.60, 0.687, g / np.maximum(r, 1.0))
+        return shirt, [[1.23, 0.40, 0.71]], r
+    if name == "female-athlete":
+        # The technical top, narrow trouser insert and trainers share a trim.
+        stripe = smooth(8.0, 34.0, r - 1.65 * g) * smooth(-12.0, -46.0, y)
+        stripe *= smooth(0.0, 0.18, b / np.maximum(g, 1.0))
+        return stripe, [[0.27, 0.75, 0.77]], r
+    if name in ("elderly-woman", "fisherman"):
+        # Ochre wool and waterproof yellow cloth have more green than
+        # warm skin. Leave the shirt front, scarf and boot rubber intact.
+        coat = smooth(-793.0, -712.0, y) * smooth(7.0, -24.0, y)
+        coat *= smooth(14.0, 39.0, g - b) * smooth(
+            0.23, 0.39, (g - b) / np.maximum(r - b, 1.0)
+        )
+        if name == "elderly-woman":
+            coat *= smooth(9.0, 25.0, r - g) * smooth(-8.0, -42.0, y)
+            coat *= smooth(-611.0, -566.0, y)
+            coat *= 1.0 - smooth(265.0, 345.0, abs(x)) * smooth(
+                -295.0, -361.0, y
+            ) * smooth(0.35, 0.53, b / np.maximum(g, 1.0))
+        return (
+            coat,
+            [[0.61, 0.36, 0.54] if name == "elderly-woman" else [0.25, 0.46, 0.63]],
+            r,
+        )
+    if name == "female-pilot":
+        # Riding leathers. Preserve shearling, brass and khaki.
+        coat = smooth(-621.0, -559.0, y) * smooth(8.0, -36.0, y)
+        coat *= smooth(139.0, 83.0, r) * smooth(57.0, 31.0, r - b)
+        return coat, [[1.48, 0.51, 0.54], [0.39, 1.1, 1.01]], r
+    if name == "mechanic":
+        denim = smooth(4.0, 17.0, b - r) * smooth(8.0, -26.0, y)
+        return denim, [[0.54, 0.79, 0.68], [1.35, 0.53, 0.39]], b
     if name == "woman-in-sweater":
         wool = (
             smooth(0.38, 0.505, (g - b) / np.maximum(r - b, 1.0))
@@ -502,10 +661,10 @@ def rider_coats(rgb, x, y, z):
         yield as_texture(patch).resize((1024, 1024), Image.Resampling.LANCZOS)
 
 
-def finish(name, attributes, indices, pivot, albedo, normal, surface, reference):
+def finish(name, space, albedo, normal, surface, reference):
     """Bake skin, hair, fibre, hardware and crevice response into shared maps."""
     size = albedo.width
-    x, y, z, blocked = project(attributes, indices, pivot, size)
+    x, y, z, blocked = space
     rgb = np.array(albedo, dtype=np.float32)
     r, g, b = np.moveaxis(rgb, -1, 0)
     # Favour material colour over a joint cutoff: a sweater cuff extends
@@ -523,6 +682,42 @@ def finish(name, attributes, indices, pivot, albedo, normal, surface, reference)
     hair = head * smooth(120.0, 63.0, r) * (1.0 - skin)
     if name == "construction-worker":
         hair *= smooth(192.0, 165.0, y)
+    if name in ("firefighter", "businessman", "nurse", "woman"):
+        center, sep, level, depth, _, _ = LANDMARKS[name]
+        if name in ("nurse", "woman"):
+            eye = smooth(26.0, 10.0, abs(abs(x - center) - sep)) * smooth(
+                18.0, 5.0, abs(y - level)
+            )
+            eye *= smooth(28.0, 15.0, abs(z - depth))
+            rgb *= 1.0 - eye[:, :, None] * np.float32([0.12, 0.14, 0.16])
+            rgb *= 1.0 - skin[:, :, None] * np.float32([0.088, 0.125, 0.131])
+        if name == "nurse":
+            # Matt cotton scrubs. Keep the undershirt and stethoscope.
+            cloth = (
+                smooth(8.0, 51.0, b - g)
+                * smooth(6.0, 31.0, r - b)
+                * smooth(-48.0, -83.0, y)
+            )
+            fabric = r[:, :, None] * np.float32([0.21, 0.52, 0.64])
+            rgb += cloth[:, :, None] * (fabric - rgb)
+        if name == "firefighter":
+            # Replace the two solid face paint dots with residual grime.
+            grime = (abs(abs(x) - 54.0) < 32) & (abs(y - 51.0) < 27) & (z > depth - 41)
+            pigment = np.exp(
+                -(((abs(x[grime]) - 54.0) / 23.0) ** 2)
+                - (((y[grime] - 51.0) / 18.0) ** 2)
+            )
+            t = smooth(0.095, 0.34, pigment) * smooth(
+                depth - 41.0, depth - 31.0, z[grime]
+            )
+            rgb[grime] += (np.array([198.0, 139.0, 106.0]) - rgb[grime]) * (0.94 * t)[
+                :, None
+            ]
+            rubber = smooth(132.0, 59.0, r) * smooth(36.0, 8.0, y)
+            rgb += rubber[:, :, None] * np.array([17.0, 20.0, 24.0])
+        if name == "businessman":
+            cloth = smooth(8.0, 20.0, r - g) * smooth(-145.0, -92.0, y)
+            rgb *= 1.0 - (skin * cloth)[:, :, None] * np.array([0.134, 0.181, 0.19])
     if name == "hoodie-teen":
         # Correct the near-white complexion continuously to the sleeve,
         # eliminating the old hard seam at the throat.
@@ -552,7 +747,14 @@ def finish(name, attributes, indices, pivot, albedo, normal, surface, reference)
     for tint in tints:
         alt = value[:, :, None] * np.array(tint, np.float32)
         layer = as_texture(rgb + (alt - rgb) * mask[:, :, None])
-        if name == "teacher":
+        if name in (
+            "teen-girl",
+            "teacher",
+            "female-athlete",
+            "elderly-woman",
+            "fisherman",
+            "mechanic",
+        ):
             layer = layer.resize((1024, 1024), Image.Resampling.LANCZOS)
         dyed.append(layer)
     if name == "man-in-t-shirt":

@@ -161,7 +161,67 @@ impl Plan {
             * (1. - ease(t, self.seat + 0.075, self.seat + 0.91));
         let waiting = ease(t, self.seat + 0.28, self.end);
         let port = fitting(inlet, handle, root, half, stroke, waiting);
-        shot.blend(port, closing).orbit(self.base, fit)
+        let mut shot = shot.blend(port, closing);
+        if let Some(cue) = frame.action.signal
+            && !cue.urgent
+            && frame.step != super::VisitStep::Stuck
+        {
+            // Follow both faces, staying on the driver's side of the aisle.
+            // Return to the grip before a hand touches the holster.
+            let target = local(cue.target);
+            let apart = target.xz().distance(root.xz());
+            let focus = root.lerp(target, 0.47).with_y(1.19);
+            // After docking, both people are alongside the cabinet. Look
+            // diagonally across the bumper so neither head hides the other.
+            let offset = if frame.step == super::VisitStep::BackToDoor {
+                vec3(aisle * (2.64 + 0.47 * apart), 1.78 + 0.31 * apart, 2.96)
+            } else {
+                vec3(aisle * (3.27 + 0.64 * apart), 1.44 + 0.32 * apart, -1.09)
+            };
+            let eye = focus + offset;
+            let widen = ease(cue.beat, 0., 0.52) * (1. - ease(cue.beat, 0.84, 1.41));
+            shot = shot.blend(Shot { focus, eye }, widen * cue.amount);
+        }
+        if frame.step == super::VisitStep::Stuck {
+            // Start wide for the call, then keep the working hand and
+            // plug together as the helper reaches in. See the green light
+            // before pulling back for the handover to the customer.
+            let focus = root.lerp(vec3(-0.18, 0., 0.7), 0.48).with_y(1.02);
+            let reach = (inlet.z.abs() * 0.73 + 2.78).max(4.4);
+            let wide = Shot {
+                focus,
+                eye: focus + vec3(aisle * reach, 1.86, -reach * 0.34),
+            };
+            shot = shot.blend(wide, 1. - frame.action.reach);
+            if let Some(r) = frame.rescue {
+                let out = (inverse * frame.plug.rotation * Vec3::Z)
+                    .with_y(0.)
+                    .normalize();
+                let behind = if parallel { Vec3::X } else { Vec3::NEG_Z };
+                let key = local(
+                    frame
+                        .plug
+                        .transform_point(charger::release_pad(self.model, frame.latch)),
+                );
+                let side = out * 0.43 + behind * 1.26;
+                let stage = Shot {
+                    focus: key.lerp(root.with_y(1.16), 0.31) + Vec3::Y * 0.16,
+                    eye: key + out * 2.53 + behind * 1.92 + Vec3::Y * 1.48,
+                };
+                let detail = Shot {
+                    focus: key.lerp(plug, 0.32) + Vec3::Y * 0.015,
+                    eye: key + side * 0.56 + Vec3::Y * 0.23,
+                };
+                let back = r.released.unwrap_or(0.);
+                let close = ease(r.elapsed, 0.43, 1.30) * (1. - ease(back, 0.37, 0.98));
+                let follow = ease(r.elapsed, 0., 0.58);
+                shot = shot.blend(stage.blend(detail, close), follow);
+                if r.withdrawing() {
+                    shot = shot.blend(port, frame.action.reach);
+                }
+            }
+        }
+        shot.orbit(self.base, fit)
     }
 }
 

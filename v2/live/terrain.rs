@@ -15,6 +15,7 @@ mod guides;
 mod horizon;
 mod locations;
 mod marina;
+pub(super) use marina::label as decal;
 mod masts;
 use streets::lettering::sign as marina_sign;
 mod paving;

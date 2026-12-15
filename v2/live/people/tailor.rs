@@ -230,10 +230,12 @@ pub(super) fn geometry(bone: Bone, role: Role) -> Mesh {
         }
         Bone::Visor => p.shield(false),
         Bone::Helmet => {
-            let shell = if matches!(role, Role::Rider(VehicleType::Motorcycle)) {
-                0x264262
-            } else {
-                0xcd5032
+            let shell = match role {
+                Role::Rider(_, look) => {
+                    [0x264262, 0xa33530, 0xdb6927, 0x247575, 0xe9bc53, 0x8a3f29]
+                        [(look - super::cast::BIKE) as usize]
+                }
+                _ => unreachable!("helmets are worn by riders"),
             };
             let profile = [
                 (-0.028, 0.114, 0.149, 0.074),
@@ -300,7 +302,7 @@ pub(super) fn geometry(bone: Bone, role: Role) -> Mesh {
         Bone::Prop => {
             if matches!(role, Role::Technician(_)) {
                 p.meter();
-            } else if matches!(role, Role::Hacker(_) | Role::Customer(0 | 2 | 5 | 6)) {
+            } else if matches!(role, Role::Hacker(_)) || role.phone() {
                 p.mobile(customer);
             } else {
                 // Tapered paper cup, corrugated sleeve and rolled snap-on lid.

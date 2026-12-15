@@ -3,74 +3,32 @@
 //! hands and boots whose contact points come from the vehicle geometry.
 use super::*;
 use bevy::{
+    asset::RenderAssetUsages,
     camera::visibility::NoFrustumCulling,
     ecs::system::SystemParam,
-    gltf::{Gltf, GltfMesh, GltfNode, GltfSkin},
+    gltf::{Gltf, GltfLoaderSettings, GltfMesh, GltfNode, GltfSkin},
     mesh::skinning::SkinnedMesh,
 };
 
-const MODELS: [&str; 8] = [
-    "man-in-t-shirt",
-    "woman-in-sweater",
-    "business-woman",
-    "teacher",
-    "construction-worker",
-    "female-mechanic",
-    "hiker",
-    "hoodie-teen",
-];
+use super::cast::FILES;
 
 #[derive(Resource)]
-struct Wardrobe([Handle<Gltf>; MODELS.len()]);
+struct Wardrobe([Handle<Gltf>; FILES.len()]);
 
 pub(super) fn preload(mut commands: Commands, server: Res<AssetServer>) {
     commands.insert_resource(Wardrobe(
-        MODELS.map(|name| server.load(format!("kw://v2/art/people/{name}.glb"))),
+        // Pose solving only needs the small bind palettes and material
+        // handles. Release the decoded mesh and image buffers after upload.
+        FILES.map(|name| {
+            server.load_with_settings(
+                format!("kw://v2/art/people/{name}.glb"),
+                |settings: &mut GltfLoaderSettings| {
+                    settings.load_meshes = RenderAssetUsages::RENDER_WORLD;
+                    settings.load_materials = RenderAssetUsages::RENDER_WORLD;
+                },
+            )
+        }),
     ));
-}
-
-impl Role {
-    fn costume(self) -> (usize, usize) {
-        match self {
-            Self::Customer(i) | Self::Cabin(i) => [
-                (0, 0),
-                (1, 0),
-                (2, 0),
-                (3, 0),
-                (1, 1),
-                (0, 1),
-                (2, 1),
-                (3, 1),
-            ][i as usize],
-            Self::Rider(VehicleType::Motorcycle) => (0, 2),
-            Self::Rider(_) => (0, 3),
-            Self::Technician(TechnicianGender::Male) => (4, 0),
-            Self::Technician(TechnicianGender::Female) => (5, 0),
-            Self::Robber(RobberVariant::Black) => (6, 0),
-            Self::Robber(RobberVariant::Pink) => (6, 1),
-            Self::Hacker(HackerVariant::Green) => (7, 0),
-            Self::Hacker(HackerVariant::Purple) => (7, 1),
-        }
-    }
-}
-
-/// Prefer an unoccupied face and then a different outfit, keeping the seed
-/// for tie breaking. Called once per arrival, never reassigning a parked driver.
-pub(super) fn customer(seed: u8, active: impl Iterator<Item = Role>, skipper: bool) -> u8 {
-    let mut faces = [0usize; 4];
-    let mut looks = [0usize; 8];
-    for role in active {
-        if let Role::Customer(i) | Role::Cabin(i) = role {
-            faces[role.costume().0] += 1;
-            looks[i as usize] += 1;
-        }
-    }
-    (0..8)
-        .map(|n| (seed + n) % 8)
-        // Use the casual outfits with flat shoes on the floating docks.
-        .filter(|&i| !skipper || Role::Customer(i).costume().0 < 2)
-        .min_by_key(|&i| (faces[Role::Customer(i).costume().0], looks[i as usize]))
-        .unwrap()
 }
 
 #[derive(SystemParam)]
@@ -82,9 +40,12 @@ pub(super) struct Library<'w> {
     meshes: Res<'w, Assets<GltfMesh>>,
 }
 
-// The first 24 slots match the source rig. The final four control fingers.
+// 24 animated body joints, two grip guides per palm, then both hands.
+// The final 30 joints are shared by every role, including passers-by.
 const LIMBS: usize = 24;
-pub(super) const N: usize = LIMBS + 4;
+pub(super) const HANDS: usize = LIMBS + 4;
+pub(super) const DIGITS: usize = 15;
+pub(super) const N: usize = HANDS + 2 * DIGITS;
 pub(super) struct Skin {
     pub bind: [Vec3; N],
     pub joints: [Entity; N],
@@ -92,9 +53,14 @@ pub(super) struct Skin {
 }
 
 impl Library<'_> {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn ready(&self) -> bool {
+        self.wardrobe.0.iter().all(|h| self.files.get(h).is_some())
+    }
+
     pub(super) fn spawn(&self, commands: &mut Commands, role: Role) -> Option<Skin> {
         let (model, dye) = role.costume();
-        let file = self.files.get(&self.wardrobe.0[model])?;
+        let file = self.files.get(&self.wardrobe.0[model as usize])?;
         let skin = self.skins.get(&file.skins[0])?;
         debug_assert_eq!(skin.joints.len(), N);
         let mesh = &self.meshes.get(&file.meshes[0])?.primitives[0];
@@ -117,6 +83,66 @@ impl Library<'_> {
             .id();
         Some(Skin { bind, joints, body })
     }
+}
+
+#[derive(Resource)]
+pub(super) struct Shade(Handle<Mesh>, Handle<StandardMaterial>);
+
+impl FromWorld for Shade {
+    fn from_world(world: &mut World) -> Self {
+        let image = world
+            .resource::<AssetServer>()
+            .load("kw://v2/art/contact.png");
+        let mesh = world
+            .resource_mut::<Assets<Mesh>>()
+            .add(Plane3d::default().mesh().size(0.314, 0.481));
+        let surface = world
+            .resource_mut::<Assets<StandardMaterial>>()
+            .add(StandardMaterial {
+                base_color_texture: Some(image),
+                base_color: Color::WHITE.with_alpha(0.55),
+                alpha_mode: AlphaMode::Blend,
+                unlit: true,
+                ..default()
+            });
+        Self(mesh, surface)
+    }
+}
+
+impl Shade {
+    pub(super) fn spawn(&self, commands: &mut Commands) -> Entity {
+        commands
+            .spawn((
+                Mesh3d(self.0.clone()),
+                MeshMaterial3d(self.1.clone()),
+                bevy::light::NotShadowCaster,
+                Pickable::IGNORE,
+            ))
+            .id()
+    }
+}
+
+/// Separate, floor-aligned contact for each shoe. Transfer weight from
+/// the heel to the ball of the foot and fade as the shoe leaves the ground.
+pub(super) fn shade(
+    role: Role,
+    joints: &[Transform; N],
+    root: Transform,
+    floor: impl Fn(Vec3) -> f32,
+    clearance: f32,
+) -> [Transform; 2] {
+    let feet = sole_centers(role, joints);
+    std::array::from_fn(|i| {
+        let center = root.transform_point(feet[i]);
+        let floor = floor(center);
+        let weight = 1. - ((center.y - floor - 0.009) / 0.101).clamp(0., 1.);
+        let forward = root.rotation * joints[3 + 4 * i].rotation * Vec3::Z;
+        placed(
+            center.with_y(floor + clearance),
+            Quat::from_rotation_y(forward.x.atan2(forward.z)),
+        )
+        .with_scale(Vec3::splat(weight.max(0.012)) * root.scale)
+    })
 }
 
 pub(super) struct Pose {
@@ -147,35 +173,39 @@ struct Seat {
     saddle: Vec3,
     grip: Vec3,
     fork_z: f32,
+    sweep: Vec3,
     sole: Vec3,
     lean: f32,
 }
 impl Seat {
     // Rotate both contacts around the GLB fork origin, like traffic::bikes.
-    fn hand(&self, side: f32, steering: f32) -> (Vec3, Vec3, f32) {
+    fn hand(&self, side: f32, steering: f32) -> (Vec3, Vec3, Vec3) {
         let turn = Quat::from_rotation_y(steering);
         let pivot = Vec3::Z * self.fork_z;
-        let point = self.grip * vec3(side, 1., 1.) + vec3(0., 0.026, 0.021);
-        (
-            pivot + turn * (point - pivot),
-            turn * vec3(0., -0.17, 1.),
-            1.,
-        )
+        let center = pivot + turn * (self.grip * vec3(side, 1., 1.) - pivot);
+        let axis = (turn * (self.sweep * vec3(side, 1., 1.))).normalize();
+        let down = Vec3::NEG_Y.reject_from_normalized(axis).normalize();
+        let line = down.cross(axis) * side;
+        let tilt = Quat::from_axis_angle(axis, side * 0.17);
+        (center, tilt * line, tilt * down)
     }
 }
 fn seat(role: Role) -> Option<Seat> {
     match role {
-        Role::Rider(VehicleType::Motorcycle) => Some(Seat {
+        Role::Rider(VehicleType::Motorcycle, _) => Some(Seat {
             saddle: vec3(0., 0.841, -0.25),
             fork_z: 0.4518331,
-            grip: vec3(0.33, 1.07, 0.30),
+            // Cylinder fit to the Grip primitive in the raked fork frame.
+            grip: vec3(0.33, 1.06896, 0.29472),
+            sweep: vec3(1., -0.027, -0.3775),
             sole: vec3(0.21, 0.32, -0.08),
             lean: 0.39,
         }),
-        Role::Rider(_) => Some(Seat {
+        Role::Rider(..) => Some(Seat {
             saddle: vec3(0., 0.815, -0.24),
             fork_z: 0.4786757,
-            grip: vec3(0.303, 0.976, 0.21),
+            grip: vec3(0.303, 0.97538, 0.20357),
+            sweep: vec3(1., -0.0075, -0.285),
             sole: vec3(0.145, 0.343, 0.05),
             lean: 0.19,
         }),
@@ -201,26 +231,87 @@ pub(super) fn blend(a: Transform, b: Transform, t: f32) -> Transform {
 // The authoring clips are in-place. Sample by distance travelled, using
 // the same frame pair for every joint. A complete cycle is two footsteps.
 const RECORD: usize = 7 * 4;
-const BANK: usize = (24 + 15) * LIMBS * RECORD;
-pub(super) fn gait(role: Role, phase: f32, running: bool) -> Option<[Transform; LIMBS]> {
-    let data: &[u8; BANK] = match role {
-        Role::Technician(TechnicianGender::Male) => {
-            include_bytes!("../../art/people/construction-worker.gait")
-        }
-        Role::Technician(TechnicianGender::Female) => {
-            include_bytes!("../../art/people/female-mechanic.gait")
-        }
-        Role::Hacker(_) => include_bytes!("../../art/people/hoodie-teen.gait"),
-        Role::Robber(_) => include_bytes!("../../art/people/hiker.gait"),
-        _ => return None,
+const WALK_FRAMES: usize = 25;
+const RUN_FRAMES: usize = 15;
+const WALK_END: usize = 4 + WALK_FRAMES * LIMBS * RECORD;
+const PATCH: usize = 8;
+const MOUTH: usize = WALK_END + 2 * PATCH * RECORD;
+const RUN: usize = MOUTH + 4 * 4;
+
+fn f32_at(data: &[u8], offset: usize) -> f32 {
+    f32::from_le_bytes(data[offset..offset + 4].try_into().unwrap())
+}
+
+fn clip(role: Role, running: bool) -> (f32, &'static [u8]) {
+    // Every rig has a measured walk, contact patches and lip offset.
+    // Staff and troublemakers also have a running clip in the same file.
+    let data = role.costume().0.gait();
+    let (first, end) = if running {
+        (RUN, RUN + 4 + RUN_FRAMES * LIMBS * RECORD)
+    } else {
+        (0, WALK_END)
     };
-    let (first, frames) = if running { (24, 15) } else { (0, 24) };
+    (f32_at(data, first), &data[first + 4..end])
+}
+
+pub(super) fn stride(role: Role, running: bool) -> f32 {
+    clip(role, running).0
+}
+
+pub(super) fn clearance(look: u8) -> f32 {
+    f32_at(Role::Customer(look).costume().0.gait(), MOUTH + 12)
+}
+
+fn lips(role: Role) -> Vec3 {
+    let data = role.costume().0.gait();
+    Vec3::from_array(std::array::from_fn(|i| f32_at(data, MOUTH + i * 4)))
+}
+
+pub(super) fn gait(role: Role, phase: f32, running: bool) -> Option<[Transform; LIMBS]> {
+    if !matches!(
+        role,
+        Role::Technician(_) | Role::Robber(_) | Role::Hacker(_)
+    ) {
+        return None;
+    }
+    let (_, data) = clip(role, running);
+    let frames = if running { RUN_FRAMES } else { WALK_FRAMES };
     let sample = phase.rem_euclid(TAU) * (frames as f32 / TAU);
-    let bytes = LIMBS * RECORD;
-    Some(sample_clip(
-        &data[first * bytes..(first + frames) * bytes],
-        sample,
-    ))
+    Some(grounded_clip(role, data, sample, running))
+}
+
+fn grounded_clip(role: Role, data: &[u8], sample: f32, running: bool) -> [Transform; LIMBS] {
+    let mut joints = sample_clip(data, sample);
+    let height = outsole(role, &joints)
+        .map(|shoe| shoe.into_iter().map(|p| p.y).fold(f32::INFINITY, f32::min));
+    let mut floor = height[0].min(height[1]);
+    if running {
+        // Retain the two flight phases, including at the loop boundary.
+        floor = floor.min(0.);
+    } else {
+        // A rolling toe on the unloaded leg can dip below the planted
+        // tread between keys. Give it clearance without lifting the hip.
+        for (foot, start) in [(0, 8.), (1, 20.)] {
+            let phase = (sample - start + 6.).rem_euclid(WALK_FRAMES as f32) - 6.;
+            let load = (1. - (-phase).max(phase - 7.)).clamp(0., 1.);
+            floor = floor.lerp(height[foot], load * load * (3. - 2. * load));
+        }
+        for (foot, h) in height.into_iter().enumerate() {
+            let lift = (floor - h).max(0.);
+            if lift > 0. {
+                let i = 3 + 4 * foot;
+                let shin = joints[i].translation - joints[i - 1].translation;
+                joints[i - 1].rotation =
+                    align(shin, shin + Vec3::Y * lift) * joints[i - 1].rotation;
+                joints[i].translation.y += lift;
+                joints[i + 1].translation.y += lift;
+            }
+        }
+    }
+    for j in &mut joints {
+        j.translation.y -= floor;
+    }
+    joints
 }
 
 fn sample_clip(data: &[u8], sample: f32) -> [Transform; LIMBS] {
@@ -271,33 +362,17 @@ fn edge_flex(bind: &[Vec3; N], side: f32, rake: f32) -> f32 {
     (std::f32::consts::FRAC_PI_2 - rake.atan() - finger.y.atan2(finger.x) - 0.089).clamp(0.45, 1.49)
 }
 
-const WALK_FRAMES: usize = 25;
-const WALK_END: usize = 4 + WALK_FRAMES * LIMBS * RECORD;
-const PATCH: usize = 8;
-
-fn customer_walk(look: u8) -> &'static [u8] {
-    // Walking customers use the same skins and dye variants as parked
-    // drivers, with a measured two-step distance specific to each shoe.
-    const CLIPS: [&[u8; WALK_END + 2 * PATCH * RECORD]; 4] = [
-        include_bytes!("../../art/people/man-in-t-shirt.gait"),
-        include_bytes!("../../art/people/woman-in-sweater.gait"),
-        include_bytes!("../../art/people/business-woman.gait"),
-        include_bytes!("../../art/people/teacher.gait"),
-    ];
-    CLIPS[Role::Customer(look).costume().0]
-}
-
 pub(super) fn sidewalk_clip(look: u8) -> (f32, &'static [u8]) {
-    let bank = customer_walk(look);
-    (
-        f32::from_le_bytes(bank[..4].try_into().unwrap()),
-        &bank[4..WALK_END],
-    )
+    clip(Role::Customer(look), false)
 }
 
 /// The same ankle and toe weights as the skin shader, in body space.
 pub(super) fn treads(look: u8, joints: &[Transform; N]) -> [[Vec3; PATCH]; 2] {
-    let data = &customer_walk(look)[WALK_END..];
+    outsole(Role::Customer(look), joints)
+}
+
+fn outsole(role: Role, joints: &[Transform]) -> [[Vec3; PATCH]; 2] {
+    let data = &role.costume().0.gait()[WALK_END..MOUTH];
     std::array::from_fn(|side| {
         let ankle = joints[3 + 4 * side];
         let toe = joints[4 + 4 * side];
@@ -315,8 +390,8 @@ pub(super) fn treads(look: u8, joints: &[Transform; N]) -> [[Vec3; PATCH]; 2] {
 }
 
 /// A rising heel transfers contact and its shadow to the ball of the shoe.
-pub(super) fn sole_centers(look: u8, joints: &[Transform; N]) -> [Vec3; 2] {
-    treads(look, joints).map(|patch| {
+pub(super) fn sole_centers(role: Role, joints: &[Transform; N]) -> [Vec3; 2] {
+    outsole(role, joints).map(|patch| {
         let y = patch.iter().map(|p| p.y).fold(f32::INFINITY, f32::min);
         let mut center = Vec3::ZERO;
         let mut weight = 0.;
@@ -329,31 +404,18 @@ pub(super) fn sole_centers(look: u8, joints: &[Transform; N]) -> [Vec3; 2] {
     })
 }
 
-/// Contact pad measured on the distal finger mesh at a light press. Each
-/// offset is expressed in the respective left or right terminal joint frame.
-pub(super) fn fingertip(look: u8, left: bool) -> Vec3 {
-    let pads = [
-        [[0., -45., 9.], [-1., -45., 8.]],
-        [[7., -37., 18.], [-7., -35., 17.]],
-        [[6., -42., 17.], [-6., -38., 12.]],
-        [[8., -58., 23.], [-8., -56., 26.]],
-    ];
-    Vec3::from_array(pads[Role::Customer(look).costume().0][usize::from(!left)]) * 0.001
-}
-
 /// In body space, facing +Z. Advance by distance along the path in unscaled
 /// metres. A stopped walker holds their planted foot and arm swing together.
 pub(super) fn pedestrian(look: u8, skin: &Skin, metres: f32) -> [Transform; N] {
     let (stride, clip) = sidewalk_clip(look);
     let phase = metres.rem_euclid(stride) / stride;
     let mut joints = [Transform::IDENTITY; N];
-    joints[..LIMBS].copy_from_slice(&sample_clip(clip, phase * WALK_FRAMES as f32));
-    // The rolling toe and descending heel can trade support between
-    // authored frames. Settle onto the lower of the two actual treads.
-    let [left, right] = sole_centers(look, &joints);
-    for j in &mut joints[..LIMBS] {
-        j.translation.y -= left.y.min(right.y);
-    }
+    joints[..LIMBS].copy_from_slice(&grounded_clip(
+        Role::Customer(look),
+        clip,
+        phase * WALK_FRAMES as f32,
+        false,
+    ));
     // The source hands have rigid, straight fingers. Let them uncurl a
     // little on the forward swing without disturbing the wrist tracks.
     let swing = (TAU * phase).sin();
@@ -381,8 +443,8 @@ impl Motion {
         let rider = seat(role);
         let cabin = self.cabin.as_ref();
         let customer = matches!(role, Role::Customer(_));
-        let phone = matches!(role, Role::Customer(0 | 2 | 5 | 6));
-        let lead = if matches!(role, Role::Customer(2 | 5)) {
+        let phone = role.phone();
+        let lead = if matches!(role, Role::Customer(2 | 11 | 14)) {
             1.
         } else {
             -1.
@@ -425,10 +487,16 @@ impl Motion {
             0.15
         };
         let crouch = w * work;
-        let pelvis = if cabin.is_some() {
-            Vec3::Y * (bind[0].y - bind[1].y + 0.071)
+        // A short driver sits further forward on the saddle or seat rail.
+        // Keep the same fixed grips, pedal positions and fork pivot.
+        let arm_span = bind[13].distance(bind[14]) + bind[14].distance(bind[15]);
+        let short = (0.51 - arm_span).clamp(0., 0.085);
+        let pelvis = if let Some(seat) = cabin {
+            let rail =
+                ((seat.grips[0].z - arm_span) * 0.71 + 0.029 + short * 0.29).clamp(0., 0.145);
+            Vec3::Y * (bind[0].y - bind[1].y + 0.071) + Vec3::Z * rail
         } else if let Some(bike) = &rider {
-            bike.saddle + Vec3::Y * (bind[0].y - bind[1].y + 0.061)
+            bike.saddle + Vec3::Y * (bind[0].y - bind[1].y + 0.061) + Vec3::Z * short * 0.46
         } else {
             bind[0]
                 + vec3(
@@ -440,7 +508,7 @@ impl Motion {
         let lean = rider
             .as_ref()
             .map_or(w * (0.106 + 0.045 * reach) + 0.423 * crouch, |bike| {
-                bike.lean
+                bike.lean + short * (0.92 + 1.3 * self.steering.abs())
             });
         // Shift attention between the display and handheld device. Keep a
         // reader's wrists, shoulders and gaze directed at the same object.
@@ -454,8 +522,7 @@ impl Motion {
         // A rigid torso would stretch the outside arm as the bike turns.
         // Rotate the shoulders with the fork and lean over the bars at lock.
         let chest = if let Some(cab) = cabin {
-            let reach = (cab.grips[0].z - 0.46).clamp(0., 0.28);
-            Quat::from_rotation_x(reach * 0.84) * Quat::from_rotation_y(self.steering * 0.22)
+            cabin::posture(cab, pelvis, bind, self.steering)
         } else if rider.is_some() {
             let turn = self.steering;
             Quat::from_rotation_z(turn * 0.18)
@@ -539,11 +606,8 @@ impl Motion {
             }),
         );
         if lift > 0. {
-            // Local offsets follow each mesh's face relative to the head
-            // pivot. The teacher's jaw projects farther than the sweater
-            // model's. Hold the 42 mm rolled rim against the near edge.
-            let depth = if role.costume().0 == 3 { 0.201 } else { 0.112 };
-            let mouth = neck + head * vec3(0., 0.035, depth);
+            // Hold the rolled lid against this face through the sip.
+            let mouth = neck + head * lips(role);
             let tilt = Quat::from_rotation_x(-0.21 * lift - 0.43 * sip);
             let target = mouth - tilt * vec3(0., 0.087, -0.042);
             let away = 0.058 * (lift * std::f32::consts::PI).sin();
@@ -555,7 +619,13 @@ impl Motion {
             let foot = bind[leg + 2];
             let side_index = usize::from(side < 0.);
             let ankle = if let Some(cab) = cabin {
-                cab.foot[side_index] + Vec3::Y * foot.y
+                // Plant the heel on the actual floor. A shorter leg can
+                // rest further back without moving the knee or the pedal.
+                let mut sole = cab.foot[side_index] + Vec3::Y * foot.y;
+                let leg_span = bind[leg].distance(bind[leg + 1]) + bind[leg + 1].distance(foot);
+                let room = (0.944 * leg_span).powi(2) - (sole - hip).xy().length_squared();
+                sole.z = sole.z.min(hip.z + room.max(0.).sqrt());
+                sole
             } else if let Some(bike) = &rider {
                 bike.sole * reflect + Vec3::Y * foot.y
             } else {
@@ -592,47 +662,47 @@ impl Motion {
             let reach_length = upper.length() + lower.length();
             let relaxed = shoulder + down * reach_length * 0.972;
             let edge = prop.rotation * vec3(-side * 0.71, 0.189, 1.);
-            let (palm, point, mix) = if let Some(cab) = cabin {
-                let hub = (cab.grips[0] + cab.grips[1]) * 0.5;
-                let turn = Quat::from_rotation_z(-0.72 * self.steering);
-                let grip =
-                    hub + turn * (cab.grips[side_index] - hub + vec3(0.024 * side, 0., 0.023));
-                (grip, vec3(side * 0.12, 0., 1.), 1.)
-            } else if let Some(bike) = &rider {
-                bike.hand(side, self.steering)
+            let controls = if let Some(cab) = cabin {
+                Some(cabin::hand(cab, side_index, self.steering))
+            } else {
+                rider.as_ref().map(|bike| bike.hand(side, self.steering))
+            };
+            let (palm, point, mix) = if let Some((center, along, inward)) = controls {
+                (hands::driving_point(center, along, inward), along, 1.)
             } else if hacker {
                 let contact =
-                    prop.transform_point(vec3(side * 0.146, -0.028 + 0.012 * side, 0.016));
+                    prop.transform_point(vec3(side * 0.146, -0.028 + 0.012 * side, 0.020));
                 (contact, edge, w)
+            } else if role.one_handed() && side > 0. {
+                (Vec3::ZERO, Vec3::Z, 0.)
             } else if phone {
                 // Stagger the hands on the narrow case. The left fingers
                 // wrap its upper half, the right hand cups the lower edge.
+                // Leave a gap between little finger and opposite index.
+                let width = bind[HANDS + 3].distance(bind[HANDS + 12]);
+                let rise = if role.one_handed() {
+                    -0.016
+                } else {
+                    (width * 0.625 + 0.008) * side
+                };
                 (
-                    prop.transform_point(vec3(
-                        side * 0.05,
-                        0.005 + 0.036 * side + 0.003 * reach,
-                        0.012,
-                    )),
-                    edge,
+                    prop.transform_point(vec3(side * 0.05, rise + 0.002 * reach, 0.017)),
+                    prop.rotation * vec3(-side * 0.62, 0.012, 1.),
                     1.,
                 )
             } else if customer && side < 0. {
                 (
                     prop.transform_point(vec3(-0.059, -0.006, 0.019)),
-                    prop.rotation * vec3(0.55, 0.17, 1.),
+                    prop.rotation * vec3(0.249, 0.082, 1.),
                     1.,
                 )
             } else if customer {
                 (Vec3::ZERO, Vec3::Z, 0.)
             } else if technician && side < 0. {
-                (prop.transform_point(vec3(-0.068, -0.015, 0.038)), edge, w)
+                (prop.transform_point(vec3(-0.063, -0.015, 0.040)), edge, w)
             } else if technician {
-                // Reach the screen with fingertips, leaving the wrist free.
-                (
-                    self.touch + vec3(0.029, 0.01 * reach, -0.092 - 0.013 * reach),
-                    vec3(-0.29, 0.07, 1.),
-                    w,
-                )
+                // The other hand holds the meter.
+                (self.touch, vec3(-0.29, 0.07, 1.), w)
             } else if side > 0. {
                 (
                     self.touch + vec3(0.021, 0.04 * reach, -0.054),
@@ -649,15 +719,42 @@ impl Motion {
             let direction = down.lerp(point.normalize(), mix).normalize();
             let rest = bind[knuckle] - bind[arm + 2];
             let inward = Vec3::X * (-side);
-            let normal = if rider.is_some() {
-                Vec3::NEG_Y
-            } else if hacker || phone || technician && side < 0. {
+            let normal = if let Some((_, _, inside)) = controls {
+                inside
+            } else if customer && !phone && side < 0. {
+                prop.rotation * inward
+            } else if hacker
+                || phone && (!role.one_handed() || side < 0.)
+                || technician && side < 0.
+            {
                 prop.rotation * (inward - Vec3::Z * 0.49)
             } else {
                 inward
             };
             let rotation = palm_frame(direction, normal) * palm_frame(rest, inward).inverse();
-            let wrist = relaxed.lerp(palm - rotation * rest, mix);
+            let anchor = if technician && side > 0. {
+                // Plant the index on the actual panel, then relax 18 mm
+                // before the next tap. The other three fingers tuck in.
+                let tap = (reach * 2.6 + 0.45).clamp(0., 1.);
+                let panel = self.touch + vec3(0., 0.01 * reach, -0.018 * (1. - tap));
+                panel - rotation * hands::pointer(bind, true)
+            } else {
+                palm - rotation * rest
+            };
+            let wrist = relaxed.lerp(anchor, mix);
+            // Bring the outside shoulder forwards as the bar turns. The
+            // motion comes from the collar rather than a longer forearm.
+            let shoulder = if controls.is_some() {
+                let d = wrist - shoulder;
+                let extension =
+                    (d - d.clamp_length_max(0.978 * reach_length)).clamp_length_max(0.059);
+                let collar = shoulder - joints[arm - 1].translation;
+                joints[arm - 1].rotation =
+                    align(collar, collar + extension) * joints[arm - 1].rotation;
+                shoulder + extension
+            } else {
+                shoulder
+            };
             let elbow = hinge(
                 shoulder,
                 wrist,
@@ -676,12 +773,12 @@ impl Motion {
                 *joint = blend(*joint, frame, walk);
             }
         }
-        // Two bends per hand. Keep the thumb on the opposite side of the
-        // grasp. Idle fingers have a subtle curve even without a prop.
+        // Solve grip guides here. The individual fingers follow the final
+        // blended wrist pose after service motion has been applied.
         for side in [1., -1.] {
-            if phone || hacker || technician && side < 0. {
+            if phone && (!role.one_handed() || side < 0.) || hacker || technician && side < 0. {
                 let contact = if phone { 1. } else { w * (1. - walk) };
-                let grip = edge_flex(bind, side, 0.71);
+                let grip = edge_flex(bind, side, if phone { 0.62 } else { 0.71 });
                 curl(
                     &mut joints,
                     bind,
@@ -694,7 +791,7 @@ impl Motion {
             let grasp = if rider.is_some() || cabin.is_some() {
                 1.16
             } else if customer && side < 0. {
-                0.89
+                0.86
             } else if thief && side > 0. {
                 0.21 + 0.78 * w
             } else {
@@ -725,184 +822,4 @@ impl Motion {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn simultaneous_arrivals_cycle_through_faces_and_clothes() {
-        let mut active = Vec::new();
-        for _ in 0..8 {
-            let variant = customer(0, active.iter().copied(), false);
-            let role = Role::Customer(variant);
-            if active.len() < 4 {
-                assert!(!active.iter().any(|r| r.costume().0 == role.costume().0));
-            }
-            assert!(!active.contains(&role));
-            active.push(role);
-        }
-    }
-
-    #[test]
-    fn locomotion_palettes_wrap_for_all_speeds_and_walking_roles() {
-        for role in [
-            Role::Technician(TechnicianGender::Male),
-            Role::Technician(TechnicianGender::Female),
-            Role::Robber(RobberVariant::Pink),
-            Role::Hacker(HackerVariant::Green),
-        ] {
-            for running in [false, true] {
-                let start = gait(role, 0., running).unwrap();
-                assert_eq!(start, gait(role, TAU, running).unwrap());
-                for k in 0..97 {
-                    let sample = gait(role, k as f32 * TAU / 97., running).unwrap();
-                    assert!(
-                        sample
-                            .iter()
-                            .all(|j| j.is_finite() && j.rotation.is_normalized())
-                    );
-                    assert!((0.75..1.20).contains(&sample[0].translation.y));
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn sidewalk_walk_keeps_each_support_foot_planted_across_the_loop() {
-        let skin = Skin {
-            bind: sample_bind(),
-            joints: [Entity::PLACEHOLDER; N],
-            body: Entity::PLACEHOLDER,
-        };
-        for look in 0..8 {
-            let (stride, _) = sidewalk_clip(look);
-            assert!((1.25..1.70).contains(&stride));
-            let start = pedestrian(look, &skin, 0.);
-            assert_eq!(start, pedestrian(look, &skin, stride));
-            // Flat-sole intervals, excluding heel strike and toe-off.
-            // Right stance spans the seam from frame 24 back to frame 0.
-            for (foot, frame) in [(3, 8.), (7, 20.)] {
-                let planted = |i: f32| {
-                    let metres = (frame + i) * stride / WALK_FRAMES as f32;
-                    let pose = pedestrian(look, &skin, metres);
-                    assert!(pose.iter().all(Transform::is_finite));
-                    pose[foot].translation + Vec3::Z * metres
-                };
-                let anchor = planted(0.);
-                for i in 1..=28 {
-                    assert!(anchor.distance(planted(i as f32 * 0.25)) < 0.009);
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn hinge_respects_unequal_lengths_and_bend_plane() {
-        let a = vec3(0.1, 0.91, 0.);
-        let b = vec3(0.12, 0.24, 0.22);
-        let k = hinge(a, b, Vec3::Z, 0.4, 0.35);
-        assert!((a.distance(k) - 0.4).abs() < 1e-5);
-        assert!((b.distance(k) - 0.35).abs() < 1e-5);
-        assert!(k.z > 0.15);
-    }
-    fn sample_bind() -> [Vec3; N] {
-        let mut bind = [Vec3::ZERO; N];
-        bind[0] = vec3(0., 0.98, 0.);
-        bind[17] = vec3(0., 1.505, -0.025);
-        for (s, leg, arm) in [(1., 1, 13), (-1., 5, 21)] {
-            bind[leg] = vec3(0.1 * s, 0.89, 0.);
-            bind[leg + 1] = vec3(0.14 * s, 0.51, 0.07);
-            bind[leg + 2] = vec3(0.16 * s, 0.15, 0.04);
-            bind[arm] = vec3(0.2 * s, 1.38, -0.02);
-            bind[arm + 1] = vec3(0.31 * s, 1.15, -0.03);
-            bind[arm + 2] = vec3(0.48 * s, 0.95, 0.01);
-            let k = if s > 0. { 24 } else { 26 };
-            bind[k] = bind[arm + 2] + vec3(0.044 * s, -0.105, 0.015);
-            bind[k + 1] = bind[k] + vec3(0.01 * s, -0.047, -0.02);
-        }
-        bind
-    }
-
-    #[test]
-    fn drinking_keeps_the_lid_at_the_mouth_and_the_hand_on_the_sleeve() {
-        let bind = sample_bind();
-        for (variant, depth) in [(1, 0.112), (3, 0.201), (4, 0.112), (7, 0.201)] {
-            let role = Role::Customer(variant);
-            let mut motion = Motion::new(Vec3::ZERO, 0.);
-            let start = 0.39 + 0.11 * f32::from(variant);
-            motion.time = start;
-            let mut old = motion.solve(role, &bind).prop.translation;
-            for frame in 0..=130 {
-                let elapsed = frame as f32 / 60.;
-                motion.time = start + elapsed;
-                let pose = motion.solve(role, &bind);
-                let palm = pose.joints[26].translation;
-                assert!(
-                    palm.distance(pose.prop.transform_point(vec3(-0.059, -0.006, 0.019))) < 0.001
-                );
-                assert!(
-                    old.distance(pose.prop.translation) < 0.024,
-                    "customer {variant} frame {frame}"
-                );
-                if (0.76..1.27).contains(&elapsed) {
-                    let lips = pose.joints[17].transform_point(vec3(0., 0.035, depth));
-                    let rim = pose.prop.transform_point(vec3(0., 0.087, -0.042));
-                    assert!(lips.distance(rim) < 0.001);
-                }
-                old = pose.prop.translation;
-            }
-        }
-    }
-
-    #[test]
-    fn glancing_up_from_the_tablet_keeps_both_hands_on_its_edges() {
-        let bind = sample_bind();
-        let mut motion = Motion::new(Vec3::ZERO, 0.);
-        motion.working = 1.;
-        let mut down = Vec3::ZERO;
-        for frame in 0..=16 {
-            motion.time = frame as f32 * TAU / (64. * 0.89);
-            let pose = motion.solve(Role::Hacker(HackerVariant::Green), &bind);
-            let head = pose.joints[17];
-            let gaze = head.rotation * Vec3::Z;
-            if frame == 0 {
-                let device = (pose.prop.translation - head.translation).normalize();
-                assert!(gaze.dot(device) > 0.9);
-                down = gaze;
-            } else if frame == 16 {
-                assert!(gaze.y > down.y + 0.15);
-            }
-            for (side, k) in [(1., 24), (-1., 26)] {
-                let local = pose.prop.rotation.inverse()
-                    * (pose.joints[k].translation - pose.prop.translation);
-                // Check the 268 × 182 × 16 mm tablet with room for fingers.
-                assert!((local.x * side - 0.134).abs() < 0.016);
-                assert!(local.y.abs() < 0.091 && local.z.abs() < 0.022);
-            }
-        }
-    }
-
-    #[test]
-    fn solve_uses_both_handlebars_and_boot_rest_heights() {
-        let bind = sample_bind();
-        for vehicle in [VehicleType::Motorcycle, VehicleType::Scooter] {
-            let role = Role::Rider(vehicle);
-            let bike = seat(role).unwrap();
-            for angle in [-0.55, -0.27, 0., 0.27, 0.55] {
-                let mut motion = Motion::new(Vec3::ZERO, 3.);
-                motion.steering = angle;
-                let pose = motion.solve(role, &bind);
-                for (s, leg, arm) in [(1., 1, 13), (-1., 5, 21)] {
-                    let k = if arm == 13 { 24 } else { 26 };
-                    let pivot = Vec3::Z * bike.fork_z;
-                    let center = pivot
-                        + Quat::from_rotation_y(-angle) * (pose.joints[k].translation - pivot)
-                        - vec3(0., 0.026, 0.021);
-                    assert!(center.distance(bike.grip * vec3(s, 1., 1.)) < 1e-4);
-                    assert!(pose.joints[k + 1].translation.y < bike.grip.y);
-                    assert!((pose.joints[leg + 2].translation.y - 0.15 - bike.sole.y).abs() < 1e-4);
-                }
-                assert!(pose.joints.iter().all(Transform::is_finite));
-            }
-        }
-    }
-}
+mod tests;

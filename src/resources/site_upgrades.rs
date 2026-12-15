@@ -25,7 +25,9 @@ pub const DEMAND_BOOST_DURATION_SECS: f32 = 14_400.0;
 pub const AGENTIC_SOC_TERMINATE_SECS: f32 = 300.0;
 
 /// O&M platform tiers - determines fault detection, auto-remediation, and repair capabilities
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize,
+)]
 pub enum OemTier {
     /// No O&M platform - faults detected only when a driver tries to use the charger
     #[default]
@@ -129,7 +131,7 @@ impl OemTier {
 }
 
 /// Tracks purchased site upgrades
-#[derive(Resource, Debug, Clone, Default)]
+#[derive(Resource, Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct SiteUpgrades {
     /// Smart Load Shedding - auto-throttles charger power when transformer overheats
     pub has_smart_load_shedding: bool,

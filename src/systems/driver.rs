@@ -35,7 +35,7 @@ use bevy::prelude::*;
 use bevy_northstar::prelude::*;
 
 use crate::components::VehicleFootprint;
-use crate::components::charger::{Charger, ChargerState, ChargerType};
+use crate::components::charger::{Charger, ChargerState, ChargerType, FaultType};
 use crate::components::driver::{
     ChargingSession, ConnectorOperation, Driver, DriverMood, DriverState, MovementPhase, PlugPhase,
     VehicleMovement, VehicleType,
@@ -104,7 +104,7 @@ fn score_charger_ocpi(charger: &Charger) -> f32 {
 
 /// Both ends of a bay-to-pad link are local to the same property. The tile
 /// owns the link, while the index owns the live entity at its destination.
-pub(super) fn charger_at_bay(
+pub(crate) fn charger_at_bay(
     index: &crate::hooks::ChargerIndex,
     site: &SiteState,
     bay: (i32, i32),
@@ -212,7 +212,7 @@ fn collect_charger_candidates(
 
 /// Northstar rebuilds its blocking map once per pathfinding tick. A fleet
 /// arrival can already be at the entrance before that map is refreshed.
-pub(super) type RoadTraffic<'w, 's> = Query<
+pub(crate) type RoadTraffic<'w, 's> = Query<
     'w,
     's,
     (
@@ -231,7 +231,7 @@ pub(super) fn entry_is_blocked(
     access_blocked(site, blocking, vehicles, site.grid.entry_pos)
 }
 
-fn access_blocked(
+pub(crate) fn access_blocked(
     site: &crate::resources::SiteState,
     blocking: &BlockingMap,
     vehicles: &RoadTraffic,
@@ -1394,6 +1394,29 @@ pub fn queue_assignment_system(
     }
 }
 
+/// The meter closes at the agreed price, even when the driver subsequently
+/// needs assistance. Keep the receipt until the actual departure so a change
+/// of tariff or the end of the day cannot settle the same kWh a second time.
+#[derive(Component)]
+pub struct MeteredDeparture(f32);
+
+pub fn finish_assisted_departures(
+    mut commands: Commands,
+    mut drivers: Query<(Entity, &mut Driver, &MeteredDeparture), Without<ConnectorOperation>>,
+    mut left: MessageWriter<DriverLeftEvent>,
+) {
+    for (id, mut driver, receipt) in &mut drivers {
+        driver.state = DriverState::Leaving;
+        left.write(DriverLeftEvent {
+            driver_entity: id,
+            driver_id: driver.id.clone(),
+            angry: false,
+            revenue: receipt.0,
+        });
+        commands.entity(id).try_remove::<MeteredDeparture>();
+    }
+}
+
 /// Handle charging sessions - deliver energy and complete
 pub fn charging_system(
     mut commands: Commands,
@@ -1593,7 +1616,14 @@ pub fn charging_system(
                 rf_jam,
             );
 
-            if jammed {
+            if jammed && charger.connectors.jammed {
+                fault_events.write(ChargerFaultEvent {
+                    charger_entity,
+                    charger_id: charger.id.clone(),
+                    fault_type: FaultType::StuckConnector,
+                    auto_remediated: false,
+                });
+            } else if jammed {
                 info!(
                     "Connector jammed on {} during {} session - customer unable to disconnect!",
                     charger.id, driver.id
@@ -1654,7 +1684,8 @@ pub fn charging_system(
                 continue; // Skip the successful completion logic below
             }
 
-            // No jam - proceed with successful session completion
+            // The driver has received the requested energy. The vehicle can
+            // still be locked to this bay after the payment completes.
             let price_per_kwh = site_state.service_strategy.pricing.effective_price(
                 game_clock.game_time,
                 &site_state.site_energy_config,
@@ -1764,6 +1795,13 @@ pub fn charging_system(
                 energy_delivered: driver.charge_received_kwh,
                 revenue,
             });
+
+            if charger.connectors.jammed {
+                commands
+                    .entity(driver_entity)
+                    .try_insert(MeteredDeparture(revenue));
+                continue;
+            }
 
             // Driver leaves
             left_events.write(DriverLeftEvent {

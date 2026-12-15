@@ -9,18 +9,20 @@ pub(crate) fn day_end_system(
     keyboard: Res<ButtonInput<KeyCode>>,
     mut next_state: ResMut<NextState<AppState>>,
     continue_query: Query<&Interaction, (Changed<Interaction>, With<DayEndContinueButton>)>,
+    week: Option<Res<crate::weekly::Weekly>>,
 ) {
-    for interaction in &continue_query {
-        if *interaction == Interaction::Pressed {
-            next_state.set(AppState::Playing);
-        }
-    }
-
-    if keyboard.just_pressed(KeyCode::Space)
-        || keyboard.just_pressed(KeyCode::Enter)
-        || keyboard.just_pressed(KeyCode::Escape)
+    if continue_query
+        .iter()
+        .any(|press| *press == Interaction::Pressed)
+        || keyboard.any_just_pressed([KeyCode::Space, KeyCode::Enter, KeyCode::Escape])
     {
-        next_state.set(AppState::Playing);
+        next_state.set(
+            if week.as_deref().is_some_and(crate::weekly::Weekly::finished) {
+                AppState::Loading
+            } else {
+                AppState::Playing
+            },
+        );
     }
 }
 
@@ -161,6 +163,7 @@ pub(crate) fn on_exit_day_end(
     mut environment: ResMut<crate::resources::EnvironmentState>,
     mut carbon_market: ResMut<crate::resources::site_energy::CarbonCreditMarket>,
     mut fleet_mgr: ResMut<crate::resources::FleetContractManager>,
+    morning: Option<Res<MorningRate>>,
 ) {
     for entity in &query {
         commands.entity(entity).try_despawn();
@@ -181,36 +184,65 @@ pub(crate) fn on_exit_day_end(
     }
 
     for mut charger in &mut chargers {
-        charger.is_charging = false;
-        charger.current_power_kw = 0.0;
-        charger.requested_power_kw = 0.0;
-        charger.allocated_power_kw = 0.0;
-        charger.session_start_game_time = None;
-        charger.energy_delivered_kwh_today = 0.0;
+        clear_session(&mut charger);
     }
-
-    multi_site.reset_all_sites_for_new_day();
-
-    game_state.daily_history.current_day = crate::resources::game_state::CurrentDayTracker {
-        site_id: multi_site.viewed_site_id,
-        starting_reputation: game_state.reputation,
-        ..Default::default()
-    };
-
-    game_clock.start_new_day();
-    fleet_mgr.reset_daily();
-
-    game_state.ledger.current_date = game_clock.ledger_date();
-
-    environment.reset_for_new_day();
-
+    advance_morning(
+        &mut game_clock,
+        &mut multi_site,
+        &mut game_state,
+        &mut environment,
+        &mut fleet_mgr,
+    );
     build_state.is_open = false;
-
-    let mut rng = rand::rng();
-    carbon_market.fluctuate(&mut rng);
+    if let Some(rate) = morning {
+        *carbon_market = rate.0.clone();
+        commands.remove_resource::<MorningRate>();
+    } else {
+        carbon_market.fluctuate(&mut rand::rng());
+    }
     info!(
         "Starting Day {} - Carbon credit rate: ${:.2}/kWh",
         game_clock.day,
         carbon_market.rate_per_kwh()
     );
+}
+
+/// Sampled once at settlement so Continue, retries and a reload all see
+/// the same opening quote without mutating the report being reviewed.
+#[derive(Resource)]
+pub(crate) struct MorningRate(pub crate::resources::CarbonCreditMarket);
+
+pub(crate) fn clear_session(charger: &mut crate::components::Charger) {
+    charger.is_charging = false;
+    charger.current_power_kw = 0.0;
+    charger.requested_power_kw = 0.0;
+    charger.allocated_power_kw = 0.0;
+    charger.session_start_game_time = None;
+    charger.energy_delivered_kwh_today = 0.0;
+    charger.pending_ad_revenue = 0.0;
+    // The emergency wind-down limit can discard an unroutable vehicle.
+    // Never restore a request to free a driver who no longer exists.
+    charger.cancel_stuck_connector();
+    charger.connectors.engaged = None;
+    charger.connectors.jammed = false;
+}
+
+/// The report and the live transition must agree, including at year end.
+pub(crate) fn advance_morning(
+    game_clock: &mut crate::resources::GameClock,
+    multi_site: &mut crate::resources::MultiSiteManager,
+    game_state: &mut crate::resources::GameState,
+    environment: &mut crate::resources::EnvironmentState,
+    fleet_mgr: &mut crate::resources::FleetContractManager,
+) {
+    multi_site.reset_all_sites_for_new_day();
+    game_state.daily_history.current_day = crate::resources::game_state::CurrentDayTracker {
+        site_id: multi_site.viewed_site_id,
+        starting_reputation: game_state.reputation,
+        ..Default::default()
+    };
+    game_clock.start_new_day();
+    fleet_mgr.reset_daily();
+    game_state.ledger.current_date = game_clock.ledger_date();
+    environment.reset_for_new_day();
 }

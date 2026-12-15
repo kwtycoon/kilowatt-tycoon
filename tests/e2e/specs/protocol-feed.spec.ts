@@ -315,6 +315,27 @@ test("a receipt keeps the tariff published when that visit closed", async ({ pag
   await expect(detail).not.toContainText("0.95");
 });
 
+test("the curtain tab clears the charger repair controls while the inspector is open", async ({ page }) => {
+  const inspect = (open: boolean) => page.evaluate(visible => {
+    (window as any).__kwtycoon_bridge = {
+      app_state: "Playing",
+      elements: visible ? { "Button_Close inspector": { width: 24 } } : {},
+    };
+  }, open);
+  await button(page, "Close nerd curtain").click();
+  const tab = button(page, "Open nerd curtain");
+  const x = () => tab.evaluate(el => el.getBoundingClientRect().x);
+  const middle = page.viewportSize()!.width / 2;
+  await expect.poll(x).toBeGreaterThan(middle);
+  await inspect(true);
+  await expect.poll(x).toBe(0);
+  await tab.click();
+  await expect(page.locator("#protocol-feed")).toBeVisible();
+  await inspect(false);
+  await button(page, "Close nerd curtain").click();
+  await expect.poll(x).toBeGreaterThan(middle);
+});
+
 test("photo mode hides the curtain and keeps collecting data", async ({ page }) => {
   const hud = (hidden: boolean) => page.evaluate(hud_hidden => {
     (window as any).__kwtycoon_bridge = { app_state: "Playing", hud_hidden };

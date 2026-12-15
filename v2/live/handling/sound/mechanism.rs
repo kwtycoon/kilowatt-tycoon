@@ -92,6 +92,17 @@ pub(super) fn samples(cue: Cue, light: bool) -> Vec<f32> {
             body.strike(0.012, 0.076, 2.31);
             body.strike(0.023, 0.026, 1.21);
         }
+        Cue::Contactors => {
+            // The cabinet is several metres behind the driver. Two dull
+            // knocks, quieter than the catch immediately under the lens.
+            body.strike(0.003, 0.074, 0.59);
+            body.strike(0.071, 0.056, 0.53);
+        }
+        Cue::Unlock => {
+            body.rub(0., 0.102, 0.107, 126.);
+            body.strike(0.083, 0.126, 1.63);
+            body.strike(0.096, 0.086, 0.92);
+        }
         Cue::Seat => {
             body.rub(0., 0.060, 0.12, 110.);
             body.strike(0.021, 0.24, 0.69);

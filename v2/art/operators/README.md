@@ -18,6 +18,8 @@ During play, select your operator or press **O** with the selection tool active.
 
 For a group photo, press **G** during the visit. A moving operator stops to pose and resumes the route after the photo. The guests only appear during the photo and do not grant additional perks. Press **Esc** to leave the photo, then **O** or **Esc** to return to your previous camera.
 
+During a **Connector stuck** call, click **Watch** to follow the work at the vehicle. The [service rig](../../live/host/motion/release.rs) moves the wrist, fingers and thumb of a shared [glove](service.glb) separately. Ant has two additional pairs of arm segments so she can put away the connector from her portrait and support the live plug.
+
 ## Check the bundled models
 
 From the repository root, run these checks with Node.js 24 and a GPU-capable desktop.
@@ -48,6 +50,8 @@ python3.13 -m venv "$HOME/.venvs/kw-operators"
 python -m pip install bpy==5.3.1 numpy==2.5.5
 python v2/tools/operators/studio.py ant --draft --preview --close --yaw 16 --pitch 6
 ```
+
+Run `python v2/tools/operators/service.py` to rebuild the shared glove, tester and sleeves in `service.glb`. Run `node v2/tools/operators/check.mjs` to check its eight pivots along with the three operator models. The tester attaches to the palm. Keep the centre of its rubber face aligned with `SENSOR` in [release.rs](../../live/host/motion/release.rs).
 
 Ant’s source geometry is included for offline builds. To restore it from the original Grab3D download, run `python v2/tools/operators/extract_head.py /path/to/cache/business-woman.glb`. The [extractor](../../tools/operators/extract_head.py) checks the SHA-256 hash and keeps the embedded JPEGs and UV coordinates intact.
 

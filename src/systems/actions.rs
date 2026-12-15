@@ -29,6 +29,13 @@ pub fn try_execute_action(
     action: RemoteAction,
     success_roll: f32,
 ) -> ChargeOpsResult<ActionExecutionResult> {
+    if charger.connectors.jammed && action == RemoteAction::ReleaseConnector {
+        return Ok(ActionExecutionResult {
+            success: false,
+            fault_resolved: false,
+            message: "Connector stuck in vehicle. Send your hero or a technician.".into(),
+        });
+    }
     // Validate action can be performed
     if charger.is_on_cooldown(action) {
         return Err(ChargeOpsError::ActionFailed {
@@ -62,7 +69,7 @@ pub fn try_execute_action(
     // Execute the action
     let (fault_resolved, message) = match action {
         RemoteAction::SoftReboot | RemoteAction::HardReboot => execute_reboot(charger, action),
-        RemoteAction::ReleaseConnector => execute_release_connector(charger),
+        RemoteAction::ReleaseConnector => (false, "No jammed connector to release".to_string()),
         RemoteAction::Disable => execute_disable(charger),
         RemoteAction::Enable => execute_enable(charger),
     };
@@ -83,25 +90,16 @@ fn execute_reboot(charger: &mut Charger, action: RemoteAction) -> (bool, String)
                 charger.reboot_attempts = 0;
                 (true, format!("{action:?} succeeded, fault cleared"))
             }
-            FaultType::CableDamage | FaultType::GroundFault | FaultType::CableTheft => (
+            FaultType::CableDamage
+            | FaultType::GroundFault
+            | FaultType::CableTheft
+            | FaultType::StuckConnector => (
                 false,
                 format!("{action:?} succeeded but fault {fault:?} requires technician"),
             ),
         }
     } else {
         (false, format!("{action:?} succeeded, no fault to clear"))
-    }
-}
-
-fn execute_release_connector(charger: &mut Charger) -> (bool, String) {
-    // A release can free a jammed latch, but it cannot replace a cut lead.
-    if charger.current_fault == Some(FaultType::CableDamage) && charger.connectors.jammed {
-        charger.connectors.jammed = false;
-        charger.current_fault = None;
-        charger.fault_discovered = false;
-        (true, "Connector released successfully".to_string())
-    } else {
-        (false, "No jammed connector to release".to_string())
     }
 }
 

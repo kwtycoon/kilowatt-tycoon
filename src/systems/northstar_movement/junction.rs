@@ -98,13 +98,13 @@ impl Junction {
             if next == plan.goal {
                 continue;
             }
-            // Don't back up into a follower already entering our origin.
-            // The other end of this cycle can yield instead.
+            // Preserve the approach reservation during the entire retreat.
             if car.progress > 0.
-                && cars.iter().any(|other| {
+                && cars.iter().enumerate().any(|(k, other)| {
                     other.entity != car.entity
                         && other.site == car.site
                         && other.reserved() == Some(start)
+                        && !(candidates.contains(&k) && room_to_reverse(car, other, start, next))
                 })
             {
                 continue;
@@ -145,6 +145,23 @@ impl Junction {
     }
 }
 
+// Both scooters can stop just past the line. In a straight, stationary
+// queue the leader can roll back at most 1 m with at least 3 m still
+// between centres. Keep the full exclusion on turns and for longer vehicles.
+fn room_to_reverse(
+    leader: &TrafficPosition,
+    follower: &TrafficPosition,
+    start: UVec3,
+    next: UVec3,
+) -> bool {
+    leader.gap == 1.
+        && follower.gap == 1.
+        && leader.progress <= 0.25
+        && follower.progress <= 0.25
+        && follower.backing_from.is_none()
+        && follower.cells[0].is_some_and(|behind| behind + next == start + start)
+}
+
 fn in_cycle(i: usize, waiting: &[usize], cars: &[TrafficPosition], merging: &[bool]) -> bool {
     let mut open = vec![i];
     let mut visited = vec![false; cars.len()];
@@ -170,6 +187,39 @@ fn in_cycle(i: usize, waiting: &[usize], cars: &[TrafficPosition], merging: &[bo
 mod tests {
     use super::*;
     use crate::resources::{GameSpeed, SiteId, TileContent, create_northstar_grid};
+
+    #[test]
+    fn short_rollback_keeps_clear_of_turns_long_vehicles_and_tight_followers() {
+        let start = UVec3::new(28, 3, 0);
+        let next = start + UVec3::Y;
+        let rider = |at| {
+            let mut cells = [None; 10];
+            cells[0] = Some(at);
+            cells[1] = Some(at + UVec3::Y);
+            TrafficPosition {
+                entity: Entity::PLACEHOLDER,
+                site: SiteId(1),
+                cells,
+                gap: 1.,
+                progress: 0.25,
+                backing_from: None,
+                sweep: None,
+                tail: [None; 2],
+            }
+        };
+        let mut front = rider(start);
+        let mut back = rider(start - UVec3::Y);
+        assert!(room_to_reverse(&front, &back, start, next));
+        assert!(!room_to_reverse(&front, &back, start, start + UVec3::X));
+        back.progress = 0.26;
+        assert!(!room_to_reverse(&front, &back, start, next));
+        back.progress = 0.12;
+        back.gap = 1.5;
+        assert!(!room_to_reverse(&front, &back, start, next));
+        back.gap = 1.;
+        front.gap = 1.5;
+        assert!(!room_to_reverse(&front, &back, start, next));
+    }
 
     #[test]
     fn blocked_triangle_yields_once_and_keeps_its_three_reserved_bays() {

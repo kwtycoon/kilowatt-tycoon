@@ -81,6 +81,9 @@ pub enum Phase {
 #[serde(rename_all = "snake_case")]
 pub enum FaultType {
     CommunicationError,
+    /// The meter has closed but the latch is still holding a customer's
+    /// vehicle. On-site assistance can free it without replacing the lead.
+    StuckConnector,
     CableDamage,
     PaymentError,
     GroundFault,
@@ -92,6 +95,7 @@ impl FaultType {
     pub fn display_name(&self) -> &'static str {
         match self {
             FaultType::CommunicationError => "Communication Error",
+            FaultType::StuckConnector => "Connector stuck",
             FaultType::CableDamage => "Cable Damage",
             FaultType::PaymentError => "Payment Error",
             FaultType::GroundFault => "Ground Fault",
@@ -104,18 +108,19 @@ impl FaultType {
     pub fn reliability_penalty(&self) -> f32 {
         match self {
             FaultType::CommunicationError => 0.10, // Minor - 10%
-            FaultType::PaymentError => 0.12,       // Minor/medium - 12%
-            FaultType::FirmwareFault => 0.15,      // Medium - 15%
-            FaultType::GroundFault => 0.20,        // Serious - 20%
-            FaultType::CableDamage => 0.25,        // Severe - 25%
-            FaultType::CableTheft => 0.25,         // Severe - 25%
+            FaultType::StuckConnector => 0.10,
+            FaultType::PaymentError => 0.12,  // Minor/medium - 12%
+            FaultType::FirmwareFault => 0.15, // Medium - 15%
+            FaultType::GroundFault => 0.20,   // Serious - 20%
+            FaultType::CableDamage => 0.25,   // Severe - 25%
+            FaultType::CableTheft => 0.25,    // Severe - 25%
         }
     }
 
     /// Get the repair cost for this fault type (parts + dispatch)
     pub fn repair_cost(&self) -> f32 {
         match self {
-            FaultType::CommunicationError => 0.0,
+            FaultType::CommunicationError | FaultType::StuckConnector => 0.0,
             FaultType::PaymentError => 0.0,
             FaultType::FirmwareFault => 0.0,
             FaultType::GroundFault => 200.0,
@@ -142,8 +147,9 @@ impl FaultType {
             FaultType::PaymentError => 0.0,       // Instant (remote reboot)
             FaultType::FirmwareFault => 0.0,      // Instant (remote reboot)
             FaultType::GroundFault => 900.0,      // 15 minutes
-            FaultType::CableDamage => 1200.0,     // 20 minutes
-            FaultType::CableTheft => 1200.0,      // 20 minutes (cable replacement)
+            FaultType::StuckConnector => 360.0,
+            FaultType::CableDamage => 1200.0, // 20 minutes
+            FaultType::CableTheft => 1200.0,  // 20 minutes (cable replacement)
         }
     }
 
@@ -151,7 +157,10 @@ impl FaultType {
     pub fn requires_technician(&self) -> bool {
         matches!(
             self,
-            FaultType::GroundFault | FaultType::CableDamage | FaultType::CableTheft
+            FaultType::GroundFault
+                | FaultType::CableDamage
+                | FaultType::CableTheft
+                | FaultType::StuckConnector
         )
     }
 
@@ -161,9 +170,10 @@ impl FaultType {
             FaultType::CommunicationError | FaultType::FirmwareFault | FaultType::PaymentError => {
                 ChargerState::Warning
             }
-            FaultType::GroundFault | FaultType::CableDamage | FaultType::CableTheft => {
-                ChargerState::Offline
-            }
+            FaultType::GroundFault
+            | FaultType::CableDamage
+            | FaultType::CableTheft
+            | FaultType::StuckConnector => ChargerState::Offline,
         }
     }
 }
@@ -228,7 +238,7 @@ impl ChargerTier {
 }
 
 /// Remote action types
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum RemoteAction {
     SoftReboot,
     HardReboot,
@@ -262,7 +272,7 @@ impl RemoteAction {
 }
 
 /// Main charger component
-#[derive(Component, Debug, Clone)]
+#[derive(Component, Debug, Clone, Serialize, Deserialize)]
 pub struct Charger {
     pub id: String,
     pub name: String,

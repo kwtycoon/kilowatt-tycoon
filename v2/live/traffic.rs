@@ -59,7 +59,7 @@ pub(super) const TRAILER_FRONT: f32 = special::TRAILER_FRONT;
 pub(super) struct Track;
 
 #[derive(Component)]
-struct VehicleSource(Entity);
+pub(super) struct VehicleSource(pub(super) Entity);
 
 /// Roof swivel in cab space and water outlet in swivel space.
 pub(super) const FIRE_MONITOR: Vec3 = vec3(0., 2.931, 0.27);

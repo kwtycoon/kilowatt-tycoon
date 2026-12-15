@@ -794,6 +794,16 @@ pub(crate) fn latch(model: usize, amount: f32) -> Transform {
     Transform::from_translation(pivot + rotation * (rest - pivot)).with_rotation(rotation)
 }
 
+/// Centre of the raised ribs on the back paddle, in the plug frame.
+/// Both the tooth and the pressure point follow the same hinge.
+pub(crate) fn release_pad(model: usize, amount: f32) -> Vec3 {
+    latch(model, amount).transform_point(vec3(0., paddle_height(design(model)), 0.029))
+}
+
+fn paddle_height(style: Plug) -> f32 {
+    style.grip.y + 0.071
+}
+
 /// The tooth drops behind the strike on the vehicle ring. The curved
 /// stamped spine bridges the barrel, then widens into the thumb paddle.
 fn latch_arm(part: &mut Batch, style: Plug) {
@@ -860,7 +870,7 @@ pub(crate) fn rocker(model: usize) -> Mesh {
     };
     let style = design(model);
     let h = style.barrel;
-    let y = 0.063 - style.grip.y.abs();
+    let y = paddle_height(style) - 0.008;
     latch_arm(&mut part, style);
     // Curved hinge spine and a broad ridged thumb pad.
     let a = vec3(0., h + 0.008, -0.011);
@@ -928,8 +938,14 @@ pub(crate) fn lamp(model: usize) -> Mesh {
     part.finish()
 }
 
-pub(crate) fn lamps() -> [StandardMaterial; 3] {
-    [(0xd6edff, 0.58), (0xffbf53, 3.2), (0x76efb6, 2.8)].map(|(color, strength)| {
+pub(crate) fn lamps() -> [StandardMaterial; 4] {
+    [
+        (0xd6edff, 0.58),
+        (0xffbf53, 3.2),
+        (0x76efb6, 2.8),
+        (0xfd4220, 3.4),
+    ]
+    .map(|(color, strength)| {
         let rgb = tint(color);
         StandardMaterial {
             base_color: Color::LinearRgba(rgb),

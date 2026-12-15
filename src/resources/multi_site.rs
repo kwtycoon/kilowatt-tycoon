@@ -199,7 +199,7 @@ impl SiteArchetype {
 
 /// Temporary effects triggered by scenario scripted events (monsoon floods,
 /// battery-swap competitor, residential-ban demand surges).
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ScenarioEffects {
     /// Remaining seconds of monsoon-flood capacity penalty.
     pub monsoon_flood_remaining_secs: f32,
@@ -247,7 +247,7 @@ impl ScenarioEffects {
 ///
 /// Contains all per-site simulation state to enable concurrent operation.
 /// With concurrent architecture, entities persist and are just hidden/shown.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SiteState {
     pub id: SiteId,
     pub archetype: SiteArchetype,
@@ -266,9 +266,11 @@ pub struct SiteState {
     pub driver_count: usize,
 
     // Site root entity - all site entities are children of this for transform hierarchy
+    #[serde(skip)]
     pub root_entity: Option<Entity>,
 
     /// Tiled map entity for visual rendering (from bevy_ecs_tiled)
+    #[serde(skip)]
     pub tiled_map_entity: Option<Entity>,
 
     // === Per-Site Simulation State (Phase 1) ===
@@ -277,6 +279,7 @@ pub struct SiteState {
     pub voltage_state: VoltageState,
 
     // Driver/Queue management
+    #[serde(skip)]
     pub charger_queue: ChargerQueue,
     pub driver_schedule: DriverSchedule,
     pub demand_state: DemandState,
@@ -327,6 +330,7 @@ pub struct SiteState {
     pub scenario_effects: ScenarioEffects,
 
     /// RF environment state (noise floor, SNR, fault multipliers) — recomputed each frame.
+    #[serde(skip)]
     pub rf_environment: RfEnvironment,
 }
 
@@ -537,6 +541,7 @@ impl SiteState {
 
     pub fn reset_for_new_day(&mut self) {
         self.charger_queue.clear();
+        self.driver_count = 0;
         self.utility_meter.reset();
         self.grid_events.reset_daily();
         self.driver_schedule.next_driver_index = 0;
@@ -579,11 +584,12 @@ impl SiteListingInfo {
 }
 
 /// Resource managing all sites
-#[derive(Resource)]
+#[derive(Resource, Debug, Clone, Serialize, Deserialize)]
 pub struct MultiSiteManager {
     /// The site currently being viewed/displayed (all sites run concurrently)
     pub viewed_site_id: Option<SiteId>,
     pub owned_sites: HashMap<SiteId, SiteState>,
+    #[serde(skip)]
     pub available_sites: Vec<SiteListingInfo>,
     next_site_id: u32,
 }
@@ -601,6 +607,15 @@ impl Default for MultiSiteManager {
 }
 
 impl MultiSiteManager {
+    pub(crate) fn valid_site_ids(&self) -> bool {
+        self.next_site_id > 0
+            && self.next_site_id < u32::MAX
+            && self
+                .owned_sites
+                .iter()
+                .all(|(id, site)| *id == site.id && id.0 > 0 && id.0 < self.next_site_id)
+    }
+
     /// Populate available sites from the loaded template cache
     ///
     /// This should be called after SiteTemplateCache is fully loaded.

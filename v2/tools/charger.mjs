@@ -151,6 +151,11 @@ await label('QC   /   DRIVE','#e8e7df',270,816,147,21)
 for(const [i, word] of ['CHARGING EQUIPMENT','TYPE   04     /     OUTDOOR','KWT      15   03   04'].entries())
   await label(word,'#292e36',270,859+i*25,199,17)
 // White lane stencil and compact nameplate units.
+// Spare corner above the stencil. Live figures and bar are on the panel mesh.
+sprite(916,800,106,80,`<g transform="scale(.4140625 .4166667)">${slate('#ffba5e')}</g>
+  <rect x="6" y="65" width="94" height="8" rx="2" fill="#284558"/>`)
+await label('REPAIR','#ffcd81',930,806,45,9)
+await label('%','#b0ffdf',989,833,18,17,'contain')
 await label('EV','#ffffff',516,805,118,78)
 await label('kW AC','#24242b',644,810,174,48,'contain')
 await label('kW DC','#24242b',644,866,174,48,'contain')

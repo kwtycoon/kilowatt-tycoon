@@ -38,6 +38,7 @@ struct Quad {
 #[derive(Default)]
 struct Pool {
     plane: Option<Handle<Mesh>>,
+    wrench: Option<Handle<Image>>,
     quads: Vec<Quad>,
 }
 
@@ -61,16 +62,18 @@ fn draw(
     mode: Res<super::ViewMode>,
     selected: Res<kilowatt_tycoon::resources::SelectedChargerEntity>,
     sites: Res<MultiSiteManager>,
-    assets: Res<ImageAssets>,
+    (assets, server): (Res<ImageAssets>, Res<AssetServer>),
     camera: Single<&GlobalTransform, With<super::Orbit>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut mats: ResMut<Assets<StandardMaterial>>,
     mut pool: Local<Pool>,
+    repairs: super::equipment::Repairs,
     anchors: Query<(
         &GlobalTransform,
         &BelongsToSite,
         Option<&InheritedVisibility>,
         Option<&Driver>,
+        Option<&kilowatt_tycoon::components::Charger>,
     )>,
     markers: Query<
         (
@@ -98,8 +101,13 @@ fn draw(
         Or<(With<FloatingMoney>, With<FloatingWrench>)>,
     >,
     transformers: Query<&Transformer>,
+    pins: Query<&super::welcome::assistance::InletPin>,
 ) {
-    let Pool { plane, quads } = &mut *pool;
+    let Pool {
+        plane,
+        wrench,
+        quads,
+    } = &mut *pool;
     let mut count = 0;
     if scene.active
         && mode.photo.is_none()
@@ -194,7 +202,8 @@ fn draw(
                 .or_else(|| spark.map(|i| i.charger_entity))
                 .or_else(|| hack.map(|i| i.hacker_entity))
                 .or_else(|| parent.map(ChildOf::parent));
-            let Some((gt, owner, visible, driver)) = actor.and_then(|id| anchors.get(id).ok())
+            let Some((gt, owner, visible, driver, unit)) =
+                actor.and_then(|id| anchors.get(id).ok())
             else {
                 continue;
             };
@@ -208,6 +217,13 @@ fn draw(
             if mood.is_some() && driver.is_none_or(|d| d.mood == DriverMood::Neutral) {
                 continue;
             }
+            // The active rescue already points to its handle. Leave other
+            // faults clickable even when two cars need help at once.
+            if (fault.is_some() || pulse.is_some())
+                && pins.iter().any(|pin| Some(pin.unit) == actor)
+            {
+                continue;
+            }
             // At inspection range the fault lamp, live caption and tools
             // replace the large alert rings that would cut through hands
             // on the lead. Keep the clickable fault marker overhead.
@@ -216,20 +232,47 @@ fn draw(
             {
                 continue;
             }
-            if bar.is_some() {
+            let repair = actor
+                .zip(unit)
+                .filter(|_| fault.is_some() || pulse.is_some())
+                .and_then(|(id, c)| repairs.progress(id, c, site));
+            if repair.is_some() && pulse.is_some() {
+                continue;
+            }
+            if bar.is_some() || repair.is_some() {
                 if mode.follow.enabled
                     || (selected.0.is_some() && camera.translation().distance(anchor) < 17.)
+                    || (repair.is_some() && camera.translation().distance(anchor) < 6.5)
                 {
                     // The inspector or caption already gives exact progress and power.
                     continue;
                 }
-                if let Some(driver) = driver
-                    && driver.state == DriverState::Charging
-                {
-                    let fill = driver.charge_progress();
+                let charge = driver
+                    .filter(|d| d.state == DriverState::Charging)
+                    .map(Driver::charge_progress);
+                if let Some(fill) = repair.or(charge) {
+                    let target = fault.map(|f| f.charger_entity);
+                    if repair.is_some() {
+                        let icon = wrench
+                            .get_or_insert_with(|| server.load("kw://v2/art/icons/wrench.png"));
+                        let center = anchor + up * 0.76 * s;
+                        for (offset, color) in [
+                            (-up * 0.036 * s, Color::srgb_u8(10, 21, 34)),
+                            (forward * 0.018, Color::srgb_u8(255, 202, 100)),
+                        ] {
+                            emit(
+                                &mut commands,
+                                target,
+                                center + offset,
+                                Vec2::splat(1.10 * s),
+                                Some(icon),
+                                color,
+                            );
+                        }
+                    }
                     emit(
                         &mut commands,
-                        None,
+                        target,
                         anchor,
                         vec2(1.98, 0.175) * s,
                         None,
@@ -239,7 +282,7 @@ fn draw(
                         let origin = anchor + forward * 0.018 - right * 0.91 * s * (1. - fill);
                         emit(
                             &mut commands,
-                            None,
+                            target,
                             origin,
                             vec2(1.82 * fill, 0.105) * s,
                             None,

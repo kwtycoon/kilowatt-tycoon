@@ -4,7 +4,7 @@ use super::{RepairRequestId, SiteId, SiteState};
 use crate::components::{Charger, FaultType};
 use bevy::prelude::*;
 
-#[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum HeroActivity {
     #[default]
     Idle,
@@ -13,10 +13,13 @@ pub enum HeroActivity {
     Repairing,
     Assisting,
     NeedsFunds,
+    /// Walking the last step or seating the tester. Work has yet to start.
+    Preparing,
 }
 
-#[derive(Resource, Default, Debug, Clone)]
+#[derive(Resource, Default, Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct HeroAssignment {
+    #[serde(skip)]
     target: Option<(SiteId, Entity)>,
     pub activity: HeroActivity,
     /// Work in seconds at normal speed, excluding time waiting for access.
@@ -29,6 +32,10 @@ pub struct HeroAssignment {
 }
 
 impl HeroAssignment {
+    pub(crate) fn reattach(&mut self, site: SiteId, charger: Entity) {
+        self.target = Some((site, charger));
+    }
+
     pub fn target(&self) -> Option<(SiteId, Entity)> {
         self.target
     }
@@ -71,6 +78,11 @@ impl HeroAssignment {
         } else {
             0.
         }
+    }
+
+    pub fn releasing_connector(&self) -> bool {
+        self.activity == HeroActivity::Repairing
+            && matches!(self.fault, Some((FaultType::StuckConnector, _)))
     }
 
     /// The same hardware parts prices used by the service team.

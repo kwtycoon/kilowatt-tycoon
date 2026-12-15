@@ -9,6 +9,7 @@ use chrono::NaiveDate;
 use rust_decimal::Decimal;
 use rustledger_core::{Amount, Posting, Transaction};
 use thiserror::Error;
+mod journal;
 
 // ============ Chart of Accounts ============
 
@@ -219,7 +220,7 @@ pub enum LedgerError {
 // ============ Daily financial snapshot ============
 
 /// All financial fields for a single day, derived from the ledger.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct DailyFinancials {
     pub charging_revenue: f32,
     pub ad_revenue: f32,
@@ -300,8 +301,9 @@ impl DailyFinancials {
 /// Records every financial transaction as a balanced beancount
 /// `Transaction` and maintains cached running totals for
 /// efficient per-frame UI reads.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Ledger {
+    #[serde(with = "journal")]
     pub journal: Vec<Transaction>,
     pub current_date: NaiveDate,
 

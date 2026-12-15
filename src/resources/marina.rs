@@ -16,7 +16,7 @@ pub const KZ: Vec4 = vec4(0.349, 1.714, 0.779, 3.135);
 pub const RATE: Vec4 = vec4(2.025, 4.342, 4.499, 5.585);
 pub const HEIGHT: Vec4 = vec4(0.092, 0.031, 0.018, 0.011);
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Waves {
     pub seconds: f32,
     pub strength: f32,
@@ -60,7 +60,7 @@ impl Waves {
     }
 }
 
-#[derive(Clone, Copy, Default, Debug)]
+#[derive(Clone, Copy, Default, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Lake {
     pub previous: Waves,
     pub now: Waves,

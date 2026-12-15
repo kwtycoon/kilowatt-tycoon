@@ -587,7 +587,7 @@ def foot(f,s,c):
 GRIP = Frame((0,-359,968), Euler((0,-.145,-.255)).to_quaternion())
 
 
-def arm(c, s):
+def arm(c, s, *, service=False):
     left = s > 0
     shoulder = Vector((s*SHOULDER[0], *SHOULDER[1:]))
     elbow = Vector((s*289,-57 if left else -43,1049 if left else 1029))
@@ -650,6 +650,10 @@ def arm(c, s):
                                (s*27,14+12*i,14)], 6 if i else 5,c.boot if i else c.edge)
     a.box("Loom clip",(s*54,22,123),(18,33,15),c.alloy,2)
 
+    if service:
+        # The service sleeves articulate independently of the demonstration
+        # lead. Keep the same bearings, axes and shell dimensions.
+        st.part("ForearmL" if left else "ForearmR", elbow*.001)
     # Local X follows the elbow hinge. Local -Y is the outer forearm surface.
     b, length = beam(wrist, elbow)
     e = b.local((0,0,length))
@@ -688,7 +692,8 @@ def arm(c, s):
     for i in range(3):
         b.wire("Flex jumper", [(s*26,11+12*i,95),(s*46,8+11*i,69),
                                (s*49,6+10*i,39),(s*33,3+8*i,0)],4,c.boot)
-    hand(c,s)
+    if not service or left:
+        hand(c,s)
 
 
 def finger_joint(f, c, size, thumb):

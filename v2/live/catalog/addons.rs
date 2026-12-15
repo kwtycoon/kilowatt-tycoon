@@ -148,7 +148,7 @@ fn lead(
         paint[1].clone(),
         pose.mul_transform(charger::latch(model, 0.)),
     ));
-    let [ring, _, _] = charger::lamps();
+    let [ring, ..] = charger::lamps();
     root.spawn((
         Mesh3d(meshes.add(charger::lamp(model))),
         MeshMaterial3d(materials.add(ring)),

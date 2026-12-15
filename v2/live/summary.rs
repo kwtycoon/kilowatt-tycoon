@@ -6,6 +6,8 @@ use kilowatt_tycoon::{
         Account, AchievementSnapshot, AchievementState, CharacterKind, DailyFinancials,
         ExpenseCategory, GameClock, GameResult, GameState, PlayerProfile,
     },
+    returns::ReturnVisits,
+    save::checkpoint_day_end,
     states::{
         AppState, DayEndContinueButton, DayEndScrollBody, DayEndUI, GameOverButton, GameOverUI,
         day_end::{
@@ -13,6 +15,7 @@ use kilowatt_tycoon::{
             report::{DayEndReport, prepare_day_end_report},
         },
     },
+    weekly::{Weekly, WeeklyChoice, WeeklyRecords, settle},
 };
 use rust_decimal::prelude::ToPrimitive;
 
@@ -29,7 +32,12 @@ const CORAL: Color = Color::srgb_u8(255, 141, 127);
 
 pub(super) fn install(app: &mut App) {
     app.insert_resource(CustomSummaryUi)
-        .add_systems(OnEnter(AppState::DayEnd), day.after(prepare_day_end_report))
+        .add_systems(
+            OnEnter(AppState::DayEnd),
+            day.after(prepare_day_end_report)
+                .after(settle)
+                .after(checkpoint_day_end),
+        )
         .add_systems(OnEnter(AppState::GameOver), game_over)
         .add_systems(
             Update,
@@ -216,7 +224,7 @@ impl<'a> Style<'a> {
     fn title(
         &self,
         p: &mut ChildSpawnerCommands,
-        clock: &GameClock,
+        caption: impl Into<String>,
         cash: f32,
         icon: &str,
         color: Color,
@@ -245,13 +253,7 @@ impl<'a> Style<'a> {
             })
             .with_children(|p| {
                 self.text(p, title, 30., IVORY);
-                self.note(
-                    p,
-                    format!(
-                        "Year {}   /   Month {}     ·     All stations",
-                        clock.year, clock.month
-                    ),
-                );
+                self.note(p, caption);
             });
             p.spawn(Node {
                 align_items: AlignItems::End,
@@ -283,6 +285,7 @@ impl<'a> Style<'a> {
         p.spawn((
             Button,
             marker,
+            Name::new(label.to_owned()),
             Control::Continue,
             Node {
                 height: px(46),
@@ -385,6 +388,28 @@ fn page(p: &mut ChildSpawnerCommands, page: Page, content: impl FnOnce(&mut Chil
     .with_children(content);
 }
 
+fn period(clock: &GameClock) -> String {
+    format!(
+        "Year {}   /   Month {}     ·     All stations",
+        clock.year, clock.month
+    )
+}
+
+// Always in view, including on shorter screens and itemized report tabs.
+fn update_line(p: &mut ChildSpawnerCommands, ui: &Style, icon: &str, note: String) {
+    p.spawn((
+        Node {
+            padding: UiRect::axes(px(28), px(11)),
+            ..row(10.)
+        },
+        BackgroundColor(MINT.with_alpha(0.075)),
+    ))
+    .with_children(|p| {
+        ui.icon(p, icon, 19., MINT);
+        ui.text(p, note, 17., MINT);
+    });
+}
+
 #[allow(clippy::too_many_arguments)]
 fn day(
     mut commands: Commands,
@@ -395,6 +420,9 @@ fn day(
     profile: Res<PlayerProfile>,
     badges: Res<AchievementState>,
     snapshot: Option<Res<AchievementSnapshot>>,
+    visits: Res<ReturnVisits>,
+    weekly: Res<Weekly>,
+    records: Res<WeeklyRecords>,
 ) {
     let ui = Style::new(&server);
     let r = &*report;
@@ -407,14 +435,34 @@ fn day(
         .expect("day settled before summary");
     let fleet = !r.fleet_contracts.is_empty();
     shell(&mut commands, DayEndUI, 804., |p| {
-        ui.title(
-            p,
-            &clock,
-            game.cash,
-            "reports",
-            MINT,
-            format!("Day {} complete", r.day),
-        );
+        if let Some(event) = weekly.challenge() {
+            let mode = if event.choice == WeeklyChoice::Current {
+                "Weekly challenge"
+            } else {
+                "Practice"
+            };
+            ui.title(
+                p,
+                format!("{mode}   ·   Day {} of 3   ·   {}", r.day, event.week),
+                game.cash,
+                "trophy",
+                GOLD,
+                event.title,
+            );
+            update_line(p, &ui, "trophy", weekly.outcome());
+        } else {
+            ui.title(
+                p,
+                period(&clock),
+                game.cash,
+                "reports",
+                MINT,
+                format!("Day {} complete", r.day),
+            );
+            if let Some(note) = visits.report() {
+                update_line(p, &ui, "clock", note);
+            }
+        }
         p.spawn((
             Node {
                 padding: UiRect::horizontal(px(12)),
@@ -452,7 +500,15 @@ fn day(
             ))
             .with_children(|p| {
                 page(p, Page::Overview, |p| {
-                    overview(p, &ui, r, profile.character, &badges, snapshot.as_deref());
+                    overview(
+                        p,
+                        &ui,
+                        r,
+                        profile.character,
+                        &badges,
+                        snapshot.as_deref(),
+                        weekly.finished(),
+                    );
                 });
                 page(p, Page::Finances, |p| {
                     finances(p, &ui, r, &record.financials)
@@ -476,8 +532,37 @@ fn day(
             ));
         });
         footer(p, |p| {
-            ui.note(p, format!("Day {}   ·   Build mode", r.day + 1));
-            ui.action(p, DayEndContinueButton, "Continue", "Enter");
+            if let Some(event) = weekly.challenge() {
+                if weekly.result_error().is_some() {
+                    super::menu::checkpoint::mount(p);
+                } else if weekly.finished() {
+                    if event.choice == WeeklyChoice::Current
+                        && let Some(best) = records.best(event)
+                    {
+                        ui.note(
+                            p,
+                            format!(
+                                "Personal best   ·   {}/{} on time   ·   {}",
+                                best.served,
+                                event.target,
+                                amount(best.profit)
+                            ),
+                        );
+                    } else {
+                        ui.note(p, "Practice complete. Your company is unchanged.");
+                    }
+                } else {
+                    ui.note(p, format!("Day {} of 3   ·   Build mode", r.day + 1));
+                }
+            } else {
+                super::menu::checkpoint::mount(p);
+            }
+            let label = if weekly.finished() {
+                "Return to menu"
+            } else {
+                "Continue"
+            };
+            ui.action(p, DayEndContinueButton, label, "Enter");
         });
     });
 }
@@ -525,6 +610,7 @@ fn overview(
     character: Option<CharacterKind>,
     badges: &AchievementState,
     snapshot: Option<&AchievementSnapshot>,
+    weekly_final: bool,
 ) {
     highlights(
         p,
@@ -707,7 +793,12 @@ fn overview(
         })
         .with_children(|p| {
             ui.text(p, title, 15., IVORY);
-            ui.text(p, operator_tip(r, character), 15., BODY);
+            let tip = if weekly_final {
+                format!("“{}”", r.pro_tip_text)
+            } else {
+                operator_tip(r, character)
+            };
+            ui.text(p, tip, 15., BODY);
         });
     });
 }
@@ -1078,6 +1169,7 @@ fn game_over(
     server: Res<AssetServer>,
     game: Res<GameState>,
     clock: Res<GameClock>,
+    weekly: Res<Weekly>,
 ) {
     let ui = Style::new(&server);
     let (title, icon, color) = match game.result {
@@ -1089,7 +1181,11 @@ fn game_over(
     };
     let net = game.ledger.net_revenue_f32();
     shell(&mut commands, GameOverUI, 752., |p| {
-        ui.title(p, &clock, game.cash, icon, color, title);
+        let caption = weekly.challenge().map_or_else(
+            || period(&clock),
+            |event| format!("{}   ·   {}", event.title, event.week),
+        );
+        ui.title(p, caption, game.cash, icon, color, title);
         p.spawn(Node {
             padding: UiRect::new(px(28), px(28), px(4), px(25)),
             ..column(22.)
@@ -1148,8 +1244,13 @@ fn game_over(
             );
         });
         footer(p, |p| {
-            ui.note(p, format!("Run ended on day {}", clock.day));
-            ui.action(p, GameOverButton::PlayAgain, "Play again", "Space");
+            if weekly.active() {
+                ui.note(p, "Attempt ended. Your company is unchanged.");
+                ui.action(p, GameOverButton::PlayAgain, "Return to menu", "Space");
+            } else {
+                ui.note(p, format!("Run ended on day {}", clock.day));
+                ui.action(p, GameOverButton::PlayAgain, "Play again", "Space");
+            }
         });
     });
 }

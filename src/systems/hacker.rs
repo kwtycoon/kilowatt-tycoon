@@ -542,6 +542,7 @@ pub fn hacker_attack_system(
             attack_events.write(HackerAttackEvent {
                 site_id: belongs.site_id,
                 attack_type: hacker.attack_type,
+                charger: target.map(|t| t.0),
             });
 
             let (text, color) = match hacker.attack_type {

@@ -223,6 +223,12 @@
                 splash.scrollTop = 0;
                 document.body.classList.add('gradient-bg', 'font-inter', 'text-white', 'overflow-x-hidden');
                 document.body.classList.remove('game-mode');
+                if (started && document.getElementById('game-launch').hidden) {
+                    document.getElementById('play-label').textContent = 'RETURN TO GAME';
+                    document.querySelector('#hero .hero-subtitle').textContent = 'Your game is still open.';
+                    document.querySelector('#hero .hero-desc').textContent =
+                        'Pick up where you left off. Reloading the page ends the session and keeps only saved progress.';
+                }
             }
         }
         
@@ -243,6 +249,12 @@
                 link.textContent = classic ? 'Play in 3D' : 'Play in 2D';
             }
             document.getElementById('play-mode').textContent = classic ? '2D' : '3D';
+            if (hasCompanyOnDevice()) {
+                document.getElementById('play-label').textContent = 'RETURN TO GAME';
+                document.querySelector('#hero .hero-subtitle').textContent = 'Welcome back. Your next shift is waiting.';
+                document.querySelector('#hero .hero-desc').textContent =
+                    'Continue your company or try this week’s three-day challenge. Your stations stay safe while you’re away.';
+            }
         });
     </script>
 </head>
@@ -375,7 +387,7 @@
                     <button onclick="startGame()" class="group relative bg-gradient-to-r from-yellow-500 to-orange-600 hover:from-[#DCF251] hover:to-orange-500 px-12 py-5 rounded-xl font-bold text-xl text-white transition-all duration-300 transform hover:scale-105 electric-glow">
                         <div class="flex items-center space-x-3">
                             <i class="fas fa-play text-2xl"></i>
-                            <span>PLAY NOW · <span id="play-mode">3D</span></span>
+                            <span><span id="play-label">PLAY NOW</span> · <span id="play-mode">3D</span></span>
                         </div>
                         <div class="absolute inset-0 bg-white/20 rounded-xl opacity-0 group-hover:opacity-100 transition-opacity duration-300"></div>
                     </button>

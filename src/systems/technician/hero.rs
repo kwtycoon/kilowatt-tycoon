@@ -10,6 +10,9 @@ pub(super) fn parts_bill(
     cable_cost: f32,
     warranty: WarrantyTier,
 ) -> f32 {
+    if fault == FaultType::StuckConnector {
+        return 0.;
+    }
     let gross = fault.parts_price(cable_cost);
     let net = gross * warranty.parts_cost_multiplier(fault);
     if fault == FaultType::CableTheft {
@@ -49,13 +52,15 @@ impl CompletedRepairs<'_> {
         game.record_reputation(crate::resources::ReputationSource::Repair);
         if let Some(fault) = c.current_fault.take() {
             c.repair_connector(fault);
+            if fault != FaultType::StuckConnector {
+                c.operating_hours = 0.;
+            }
         }
         c.fault_discovered = false;
         c.reboot_attempts = 0;
         c.fault_occurred_at = None;
         c.fault_detected_at = None;
         c.fault_is_detected = true;
-        c.operating_hours = 0.;
         commands.entity(id).try_remove::<SeveredCable>();
         registry.resolve_for_charger(id, now, RepairResolution::Resolved);
         self.repairs.write(RepairCompleteEvent {
@@ -81,7 +86,8 @@ pub fn hero_repair_system(
     mut hero: ResMut<HeroAssignment>,
     sites: Res<MultiSiteManager>,
     mut chargers: Query<(&mut Charger, &BelongsToSite)>,
-    handlers: Query<&ConnectorOperation>,
+    handlers: Query<(Entity, &ConnectorOperation)>,
+    contact: Option<Res<crate::resources::ServiceContact>>,
     tech: Res<TechnicianState>,
     approach: Option<Res<crate::resources::TechnicianApproach>>,
     profile: Res<crate::resources::PlayerProfile>,
@@ -102,7 +108,7 @@ pub fn hero_repair_system(
         hero.clear();
         return;
     };
-    if owner.site_id != site_id || clock.day_ending {
+    if owner.site_id != site_id || (clock.day_ending && !c.connectors.jammed) {
         hero.clear();
         return;
     }
@@ -115,23 +121,39 @@ pub fn hero_repair_system(
         }
         return;
     };
-    let busy = c.is_charging
-        || c.connectors.engaged.is_some()
-        || handlers.iter().any(|op| op.charger == id);
+    let operation = handlers.iter().find(|(_, op)| op.charger == id);
+    let busy = customer_blocks_phase(&c, operation.map(|(_, op)| op.phase));
+    // An operator already posted here can respond to a raised hand. There
+    // is no parts approval, and this grant expires with this occurrence.
+    if fault == FaultType::StuckConnector {
+        hero.requested = true;
+    }
+    let panel_ready = contact.as_ref().is_none_or(|a| a.at_panel(site_id, id));
     // Dispatch wins races against explicit solo repairs. Parts are already
     // on the truck or about to be ordered by the service team.
     if tech.is_charger_queued(id) {
         hero.guard_only();
-        if !busy
-            && approach.as_ref().is_none_or(|a| a.0 != Some(id))
+        let joint = !busy
+            && fault != FaultType::StuckConnector
             && tech.active_charger() == Some(id)
-            && tech.destination_site_id() == Some(site_id)
+            && tech.destination_site_id() == Some(site_id);
+        if joint
+            && panel_ready
+            && approach.as_ref().is_none_or(|a| a.0 != Some(id))
             && tech.status() == TechStatus::Repairing
         {
             hero.activity = HeroActivity::Assisting;
             hero.duration = duration(fault, site, &profile);
             hero.elapsed =
                 (hero.duration - tech.repair_remaining().unwrap_or_default() / 240.).max(0.);
+        } else if joint
+            && contact.as_ref().is_some_and(|a| a.viewed == Some(site_id))
+            && matches!(
+                tech.status(),
+                TechStatus::WalkingOnSite | TechStatus::Repairing
+            )
+        {
+            hero.activity = HeroActivity::Preparing;
         } else {
             hero.activity = HeroActivity::Waiting;
         }
@@ -186,13 +208,23 @@ pub fn hero_repair_system(
     hero.fault = Some((fault, c.fault_occurred_at));
     hero.cost = price;
     hero.duration = duration(fault, site, &profile);
-    if busy {
+    let reaching = fault == FaultType::StuckConnector
+        && operation.is_some_and(|(driver, _)| {
+            contact
+                .as_ref()
+                .is_some_and(|a| !a.permits(site_id, id, driver, false))
+        });
+    if busy || reaching {
         hero.activity = HeroActivity::Waiting;
         return;
     }
     if hero.cost > 0. && game.cash < hero.cost {
         hero.activity = HeroActivity::NeedsFunds;
         hero.requested = false;
+        return;
+    }
+    if fault != FaultType::StuckConnector && !panel_ready {
+        hero.activity = HeroActivity::Preparing;
         return;
     }
     hero.activity = HeroActivity::Repairing;

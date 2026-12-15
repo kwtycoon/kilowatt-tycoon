@@ -92,6 +92,11 @@ pub struct StatesPlugin;
 
 impl Plugin for StatesPlugin {
     fn build(&self, app: &mut App) {
+        #[cfg(target_arch = "wasm32")]
+        app.add_systems(
+            PreUpdate,
+            pause_behind_landing_page.run_if(in_state(AppState::Playing)),
+        );
         app.init_state::<AppState>()
             // Loading systems
             .add_systems(
@@ -132,7 +137,6 @@ impl Plugin for StatesPlugin {
             .add_systems(OnEnter(AppState::Playing), on_enter_playing)
             .add_systems(OnExit(AppState::Playing), on_exit_playing)
             // Paused state
-            .add_systems(OnEnter(AppState::Paused), on_enter_paused)
             .add_systems(OnExit(AppState::Paused), on_exit_paused)
             .add_systems(Update, pause_menu_system.run_if(in_state(AppState::Paused)))
             // DayEnd state
@@ -145,8 +149,11 @@ impl Plugin for StatesPlugin {
                         crate::systems::cleanup_technicians_on_day_end,
                     ),
                     prepare_day_end_report,
+                    crate::weekly::settle,
+                    crate::returns::prepare_visits,
+                    crate::save::checkpoint_day_end,
                     spawn_day_end_ui,
-                    auto_submit_score_on_day_end,
+                    auto_submit_score_on_day_end.run_if(crate::weekly::company_mode),
                 )
                     .chain(),
             )

@@ -36,7 +36,7 @@ impl CharacterPerk {
 }
 
 /// Available character types for player selection
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum CharacterKind {
     Ant,
     Mallard,
@@ -103,7 +103,7 @@ impl CharacterKind {
 }
 
 /// Resource tracking the player's character selection, name, and leaderboard data
-#[derive(Resource, Debug, Clone, Default)]
+#[derive(Resource, Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct PlayerProfile {
     /// Selected character (None until chosen)
     pub character: Option<CharacterKind>,

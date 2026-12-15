@@ -14,11 +14,15 @@ use kilowatt_tycoon::{
 };
 use std::collections::HashMap;
 
+mod greeting;
+mod latch;
 mod lens;
 mod path;
 mod plan;
+mod rescue;
+pub(super) use rescue::{Helper, Rescue, reset_contact};
 pub(super) mod sound;
-use plan::Plan;
+pub(super) use plan::Plan;
 
 #[derive(SystemSet, Debug, Copy, Clone, Eq, PartialEq, Hash)]
 pub(super) struct Stage;
@@ -27,6 +31,13 @@ pub(super) fn install(app: &mut App) {
     sound::install(app);
     app.insert_resource(PhysicalConnections)
         .init_resource::<Handling>()
+        .init_resource::<kilowatt_tycoon::resources::ServiceContact>()
+        .add_systems(
+            PostUpdate,
+            reset_contact
+                .after(super::sync_camera)
+                .before(TransformSystems::Propagate),
+        )
         .add_systems(
             PostUpdate,
             advance
@@ -49,10 +60,13 @@ pub(super) enum VisitStep {
     Carry,
     OpenCover,
     Insert,
+    Reseat,
+    Check,
     StepAway,
     Waiting,
     Retrieve,
     Extract,
+    Stuck,
     CloseCover,
     ReturnLead,
     Dock,
@@ -70,9 +84,12 @@ impl VisitStep {
             Self::OpenCover => "Opening charge port",
             Self::CloseCover => "Closing charge port",
             Self::Insert => "Plugging in",
+            Self::Reseat => "Loose fit · Trying again",
+            Self::Check => "Checking the latch",
             Self::StepAway | Self::Waiting => "Charging",
             Self::Retrieve => "Returning to vehicle",
             Self::Extract => "Unplugging",
+            Self::Stuck => "Connector stuck",
             Self::ReturnLead => "Bringing cable back",
             Self::Dock => "Stowing connector",
             Self::BackToDoor => "Walking back",
@@ -92,15 +109,34 @@ pub(super) struct HandlingPose {
     pub door: f32,
     pub lid: f32,
     pub latch: f32,
+    /// The controller still reports a locked head, even during a pull.
+    pub caught: bool,
+    pub rescue: Option<Rescue>,
     pub action: people::ServiceAction,
     pub step: VisitStep,
 }
 
 impl HandlingPose {
+    /// White at rest, amber while mating, green on confirmation and
+    /// red while assistance is required. Both ends change on the same frame.
+    pub fn indicator(&self) -> usize {
+        if self.caught {
+            3
+        } else if self.step == VisitStep::Stuck {
+            2 // The operator has released it and the driver is returning.
+        } else if self.latch > 0.1 || matches!(self.step, VisitStep::Reseat | VisitStep::Check) {
+            1
+        } else if self.stationed() {
+            2
+        } else {
+            0
+        }
+    }
+
     pub fn stationed(&self) -> bool {
         matches!(
             self.step,
-            VisitStep::Waiting | VisitStep::StepAway | VisitStep::Retrieve
+            VisitStep::Waiting | VisitStep::StepAway | VisitStep::Retrieve | VisitStep::Stuck
         )
     }
 }
@@ -112,11 +148,15 @@ struct Visit {
     powered: bool,
     interrupted: bool,
     turn: Option<plan::Turn>,
+    latch: latch::Handoff,
     seen: bool,
 }
 
 impl Visit {
     fn frame(&self, returning: bool) -> HandlingPose {
+        if let Some(frame) = self.latch.pose(&self.plan, self.cursor) {
+            return frame;
+        }
         if let Some(turn) = &self.turn {
             return self.plan.turning(self.cursor, turn);
         }
@@ -171,6 +211,8 @@ impl Visit {
 
 #[derive(Resource, Default)]
 pub(super) struct Handling {
+    exchange: Option<greeting::Exchange>,
+    quiet: f32,
     visits: HashMap<Entity, Visit>,
     poses: HashMap<Entity, HandlingPose>,
     cables: HashMap<Entity, Entity>,
@@ -236,7 +278,12 @@ fn pace(
         .filter(|_| !mode.flat && state.get().is_simulation_active() && !clock.day_ending)
         .map_or(1., |id| {
             if let Some(pose) = work.get(id) {
-                if pose.step == VisitStep::Waiting {
+                if pose.step == VisitStep::Stuck {
+                    work.visits
+                        .get(&id)
+                        .and_then(|v| v.latch.approach_rate)
+                        .unwrap_or(1.)
+                } else if pose.step == VisitStep::Waiting {
                     mode.follow.dwell_rate(id)
                 } else {
                     1. / ACTION_RATE
@@ -276,6 +323,8 @@ fn advance(
     state: Res<State<AppState>>,
     build: Res<BuildState>,
     time: Res<Time>,
+    crew: rescue::Crew,
+    mode: Res<ViewMode>,
 ) {
     let dt = if state.get().is_simulation_active() && (build.is_open || clock.day_ending) {
         time.delta_secs() * clock.speed.drama_multiplier() * ACTION_RATE
@@ -397,6 +446,7 @@ fn advance(
                 powered: existing.is_some_and(|v| v.powered),
                 interrupted: existing.is_some_and(|v| v.interrupted),
                 turn: existing.and_then(|v| v.turn),
+                latch: existing.map_or_else(default, |v| v.latch),
                 seen: true,
             };
             work.visits.insert(id, visit);
@@ -415,10 +465,29 @@ fn advance(
             let elapsed = if reset { 0. } else { dt };
             let was = op.phase;
             let mut phase = was;
-            if unit.connectors.jammed && was == PlugPhase::Seated {
-                visit.plan.catch_latch(&mut visit.cursor);
+            visit.latch.approach_rate = None;
+            if live && phase == PlugPhase::Stuck && unit.connectors.jammed {
+                let stance = visit.plan.service_stance();
+                let worker = match crew.present(&scene, pad, stance) {
+                    Some(rescue::Arrival::Near(rate)) if !mode.group_photo => {
+                        visit.latch.approach_rate = Some(rate);
+                        None
+                    }
+                    Some(rescue::Arrival::AtHandle(w))
+                        if w != Helper::Operator || !mode.group_photo =>
+                    {
+                        Some(w)
+                    }
+                    _ => None,
+                };
+                if matches!(worker, Some(Helper::Technician(_)))
+                    && visit.latch.tech_seconds.is_none()
+                {
+                    visit.latch.tech_seconds = crew.tech.repair_remaining();
+                }
+                visit.latch.attend(stance, worker, elapsed / ACTION_RATE);
             }
-            let finished = visit.advance(&mut phase, elapsed, release);
+            let finished = visit.handle(&mut phase, elapsed, release, unit.connectors.jammed);
             if was != phase {
                 op.phase = phase;
                 if phase == PlugPhase::Seated {
@@ -432,12 +501,25 @@ fn advance(
             {
                 release_connector(&mut unit, clock.total_game_time);
             }
+            if pier.is_some()
+                && phase == PlugPhase::Stuck
+                && elapsed > 0.
+                && let Some((x, y)) = pier
+            {
+                let slip = kilowatt_tycoon::resources::marina::berth(
+                    x,
+                    y,
+                    site.grid.width,
+                    site.grid.height,
+                );
+                unit.apply_wave_load(&clock.lake, slip, 1.);
+            }
             if finished {
                 commands.entity(id).try_remove::<ConnectorOperation>();
                 visit.seen = false;
                 continue;
             }
-            returning = op.phase == PlugPhase::Returning;
+            returning = matches!(op.phase, PlugPhase::Stuck | PlugPhase::Returning);
         } else if unit.is_charging {
             // A charging session that predates the 3D controller needs a
             // disconnection too. An existing engagement is idempotent.
@@ -451,6 +533,7 @@ fn advance(
         }
         if live && let Some(body) = visible {
             let mut frame = visit.frame(returning);
+            frame.caught = unit.connectors.jammed;
             if pier.is_some() {
                 visit.plan.follow_hull(&mut frame, body, visit.cursor);
             }
@@ -466,10 +549,28 @@ fn advance(
         if let Ok((mut unit, _)) = chargers.get_mut(v.charger)
             && unit.connectors.engaged.is_some()
         {
+            unit.cancel_stuck_connector();
             release_connector(&mut unit, clock.total_game_time);
         }
         false
     });
+    let nearby = crew
+        .host
+        .single()
+        .ok()
+        .filter(|_| !mode.group_photo && mode.portrait.is_none());
+    let beat = if mode.follow.enabled
+        && mode
+            .follow
+            .target
+            .and_then(|id| work.get(id))
+            .is_some_and(|p| !matches!(p.step, VisitStep::Stuck | VisitStep::Waiting))
+    {
+        dt
+    } else {
+        dt / ACTION_RATE
+    };
+    work.acknowledge(&crew.hero, nearby.map(|p| p.translation), beat);
 }
 
 #[cfg(test)]

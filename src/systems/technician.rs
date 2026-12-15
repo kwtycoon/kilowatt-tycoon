@@ -1,6 +1,7 @@
 //! Technician dispatch and repair systems
 //!
-//! Technicians now use bevy_northstar for pathfinding, similar to vehicles.
+//! The flat game uses Northstar. A live 3D site supplies a pedestrian route
+//! so technicians can walk up to a cabinet beside an occupied parking bay.
 
 use bevy::prelude::*;
 use bevy_northstar::prelude::*;
@@ -8,7 +9,7 @@ use bevy_northstar::prelude::*;
 use crate::components::charger::Charger;
 use crate::components::emotion::{TechnicianEmotion, TechnicianEmotionReason};
 use crate::components::technician::{Technician, TechnicianMovement, TechnicianPhase};
-use crate::components::{BelongsToSite, ConnectorOperation};
+use crate::components::{BelongsToSite, ConnectorOperation, FaultType, PlugPhase};
 use crate::events::{
     ChargerFaultEvent, ChargerFaultResolvedEvent, RepairCompleteEvent, RepairFailedEvent,
     SiteSoldEvent, TechnicianDispatchEvent,
@@ -23,6 +24,21 @@ use rand::Rng;
 
 mod hero;
 pub use hero::{CompletedRepairs, hero_repair_system};
+
+/// Only a trapped driver *asking* for help admits an on-site worker during
+/// handling. Even a second fault on the very same head has to wait until it
+/// is back on the rack. Never start the clock during the driver's own tries.
+fn customer_blocks_phase(charger: &Charger, phase: Option<PlugPhase>) -> bool {
+    if charger.is_charging {
+        return true;
+    }
+    if charger.current_fault == Some(FaultType::StuckConnector) {
+        return !charger.connectors.jammed
+            || charger.connectors.engaged.is_none()
+            || phase != Some(PlugPhase::Stuck);
+    }
+    charger.connectors.engaged.is_some() || phase.is_some()
+}
 
 /// Get a random technician failure message for family-friendly frustration
 fn get_failure_message() -> String {
@@ -46,6 +62,36 @@ fn resolve_technician_target_bay(grid: &SiteGrid, grid_pos: (i32, i32)) -> (i32,
 fn is_viewed_site_active_job(tech_state: &TechnicianState, multi_site: &MultiSiteManager) -> bool {
     tech_state.active_site_id().is_some()
         && tech_state.active_site_id() == multi_site.viewed_site_id
+}
+
+fn needs_release(registry: &RepairRequestRegistry, request: RepairRequestId) -> bool {
+    registry
+        .get(request)
+        .is_some_and(|r| r.status.is_open() && r.fault_type == FaultType::StuckConnector)
+}
+
+fn next_release(tech: &TechnicianState, registry: &RepairRequestRegistry) -> Option<usize> {
+    tech.dispatch_queue
+        .iter()
+        .position(|job| needs_release(registry, job.request_id))
+}
+
+/// Routine work waits for the player to look at the property. Once a
+/// driver is trapped, the worker must keep moving, even on a hidden site.
+/// Finish an in-progress job if it would block a queued rescue. The 3D
+/// pedestrian map works independently of the current camera and road grid.
+fn can_reach_job(
+    tech: &TechnicianState,
+    sites: &MultiSiteManager,
+    registry: &RepairRequestRegistry,
+    on_foot: bool,
+) -> bool {
+    is_viewed_site_active_job(tech, sites)
+        || (on_foot
+            && (tech
+                .active_request_id()
+                .is_some_and(|id| needs_release(registry, id))
+                || next_release(tech, registry).is_some()))
 }
 
 fn reprioritize_viewed_site_work(
@@ -84,6 +130,9 @@ fn reprioritize_viewed_site_work(
         return;
     };
 
+    if needs_release(repair_requests, request_id) {
+        return;
+    }
     if !repair_requests.set_status(request_id, RepairRequestStatus::Queued) {
         warn!(
             "Unable to reprioritize offscreen technician work for request {:?}",
@@ -115,6 +164,23 @@ fn despawn_technician_avatar(
     }
 }
 
+/// Destination reported to the shared arrival system once the avatar reaches
+/// its physical work spot. A pedestrian never claims a vehicle's occupied cell.
+#[derive(Component)]
+pub struct TechnicianWalk(pub (i32, i32));
+
+fn route_technician(
+    mut avatar: bevy::ecs::system::EntityCommands,
+    dest: (i32, i32),
+    on_foot: bool,
+) {
+    if on_foot {
+        avatar.try_insert(TechnicianWalk(dest));
+    } else {
+        avatar.try_insert(Pathfind::new_2d(dest.0 as u32, dest.1 as u32).mode(PathfindMode::AStar));
+    }
+}
+
 fn spawn_walking_avatar(
     commands: &mut Commands,
     tech_state: &TechnicianState,
@@ -122,12 +188,12 @@ fn spawn_walking_avatar(
     chargers: &Query<(&Charger, &Transform, &BelongsToSite)>,
     game_clock: &GameClock,
     technicians: &Query<(Entity, &Technician, &BelongsToSite)>,
+    on_foot: bool,
 ) {
     if !matches!(
         tech_state.status(),
         TechStatus::WaitingAtSite | TechStatus::WalkingOnSite | TechStatus::Repairing
-    ) || !is_viewed_site_active_job(tech_state, multi_site)
-    {
+    ) {
         return;
     }
 
@@ -160,11 +226,33 @@ fn spawn_walking_avatar(
         );
         resolve_technician_target_bay(&site.grid, SiteGrid::world_to_grid(charger_world))
     };
-    let entry_pos = site.grid.entry_pos;
+    spawn_technician(
+        commands,
+        game_clock,
+        site_root_entity,
+        *belongs,
+        charger_entity,
+        site.grid.entry_pos,
+        target_bay,
+        on_foot,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn spawn_technician(
+    commands: &mut Commands,
+    game_clock: &GameClock,
+    site_root_entity: Entity,
+    belongs: BelongsToSite,
+    charger_entity: Entity,
+    entry_pos: (i32, i32),
+    target_bay: (i32, i32),
+    on_foot: bool,
+) {
     let start_world = SiteGrid::grid_to_world(entry_pos.0, entry_pos.1);
 
     commands.entity(site_root_entity).with_children(|parent| {
-        parent.spawn((
+        let avatar = parent.spawn((
             Technician {
                 target_charger: charger_entity,
                 phase: TechnicianPhase::WalkingToCharger,
@@ -176,21 +264,20 @@ fn spawn_walking_avatar(
                 speed: 60.0,
             },
             AgentPos(UVec3::new(entry_pos.0 as u32, entry_pos.1 as u32, 0)),
-            Pathfind::new_2d(target_bay.0 as u32, target_bay.1 as u32).mode(PathfindMode::AStar),
             Transform::from_xyz(start_world.x, start_world.y, 15.0),
             GlobalTransform::default(),
-            *belongs,
+            belongs,
             TechnicianEmotion::new(
                 TechnicianEmotionReason::ArrivingAtSite,
                 game_clock.total_real_time,
             ),
         ));
+        route_technician(avatar, target_bay, on_foot);
     });
 }
 
 fn technician_is_visibly_ready_to_repair(
     tech_state: &TechnicianState,
-    multi_site: &MultiSiteManager,
     technicians: &mut Query<(
         Entity,
         &mut Technician,
@@ -203,9 +290,6 @@ fn technician_is_visibly_ready_to_repair(
     let Some(site_id) = tech_state.destination_site_id() else {
         return false;
     };
-    if multi_site.viewed_site_id != Some(site_id) {
-        return false;
-    }
     let Some(charger_entity) = tech_state.active_charger() else {
         return false;
     };
@@ -381,7 +465,8 @@ struct JobResult {
     dispatch_cost: f32,
 }
 
-fn repair_duration(
+/// Total seconds of work used by both dispatch and the station's repair display.
+pub fn repair_duration(
     fault_type: crate::components::FaultType,
     site: Option<&crate::resources::SiteState>,
     profile: &crate::resources::PlayerProfile,
@@ -512,6 +597,40 @@ pub fn reconcile_repair_requests_system(
     }
 }
 
+/// A driver still attached at closing needs someone on the lot before the
+/// vehicle can leave. Use the real work queue, travel and billing paths.
+pub fn dispatch_closing_assistance(
+    clock: Res<GameClock>,
+    stuck: Query<&ConnectorOperation>,
+    registry: Res<RepairRequestRegistry>,
+    tech: Res<TechnicianState>,
+    hero: Option<Res<crate::resources::HeroAssignment>>,
+    mut jobs: MessageWriter<TechnicianDispatchEvent>,
+) {
+    if !clock.day_ending || clock.is_paused() {
+        return;
+    }
+    for op in &stuck {
+        if op.phase != PlugPhase::Stuck || tech.is_charger_queued(op.charger) {
+            continue;
+        }
+        let Some(request) = registry.active_for_charger(op.charger) else {
+            continue;
+        };
+        if request.fault_type == FaultType::StuckConnector
+            && !hero
+                .as_ref()
+                .is_some_and(|h| h.guards(request.site_id, op.charger))
+        {
+            jobs.write(TechnicianDispatchEvent {
+                charger_entity: op.charger,
+                charger_id: request.charger_id.clone(),
+                request_id: request.id,
+            });
+        }
+    }
+}
+
 /// O&M Optimize auto-dispatch system - automatically dispatches technician when a fault occurs.
 ///
 /// When O&M Optimize tier is active, this system listens for ChargerFaultEvent and
@@ -522,6 +641,7 @@ pub fn om_auto_dispatch_system(
     chargers: Query<(&Charger, &BelongsToSite)>,
     multi_site: Res<MultiSiteManager>,
     mut repair_requests: ResMut<RepairRequestRegistry>,
+    hero: Option<Res<crate::resources::HeroAssignment>>,
 ) {
     for event in fault_events.read() {
         // Check if charger still exists and get its site
@@ -535,7 +655,12 @@ pub fn om_auto_dispatch_system(
             .map(|site| site.site_upgrades.oem_tier.has_auto_dispatch())
             .unwrap_or(false);
 
-        if !has_auto_dispatch {
+        if !has_auto_dispatch
+            || (event.fault_type == FaultType::StuckConnector
+                && hero
+                    .as_ref()
+                    .is_some_and(|h| h.guards(belongs.site_id, event.charger_entity)))
+        {
             continue;
         }
 
@@ -745,8 +870,11 @@ pub fn start_next_queued_job(
         return;
     }
 
-    // Pop the next dispatch from the queue
-    let Some(next_dispatch) = tech_state.pop_next_dispatch_for_site(multi_site.viewed_site_id)
+    // Take the oldest trapped driver before elective work at any property.
+    let rescue = next_release(tech_state, repair_requests);
+    let Some(next_dispatch) = rescue
+        .and_then(|idx| tech_state.dispatch_queue.remove(idx))
+        .or_else(|| tech_state.pop_next_dispatch_for_site(multi_site.viewed_site_id))
     else {
         return;
     };
@@ -940,6 +1068,7 @@ pub fn technician_travel_system(
     mut game_state: ResMut<GameState>,
     profile: Res<crate::resources::PlayerProfile>,
     mut repair_requests: ResMut<RepairRequestRegistry>,
+    approach: Option<Res<crate::resources::TechnicianApproach>>,
 ) {
     if game_clock.is_paused() || tech_state.status() != TechStatus::EnRoute {
         return;
@@ -1046,7 +1175,12 @@ pub fn technician_travel_system(
             resolve_technician_target_bay(&site.grid, SiteGrid::world_to_grid(charger_world))
         };
 
-        if !is_viewed_site_active_job(&tech_state, &multi_site) {
+        if !can_reach_job(
+            &tech_state,
+            &multi_site,
+            &repair_requests,
+            approach.is_some(),
+        ) {
             tech_state.complete_job_at(site_id);
             let _ = tech_state.begin_waiting_at_site();
             if let Some(request_id) = tech_state.active_request_id() {
@@ -1059,44 +1193,17 @@ pub fn technician_travel_system(
             return;
         }
 
-        // Get starting position from entry
-        let entry_pos = site.grid.entry_pos;
-        let start_world = SiteGrid::grid_to_world(entry_pos.0, entry_pos.1);
-
-        // Create movement component (bevy_northstar handles pathfinding)
-        let movement = TechnicianMovement {
-            phase: TechnicianPhase::WalkingToCharger,
-            speed: 60.0, // Slow walking speed
-        };
-
-        // bevy_northstar components for pathfinding
-        let agent_pos = AgentPos(UVec3::new(entry_pos.0 as u32, entry_pos.1 as u32, 0));
-        let pathfind =
-            Pathfind::new_2d(target_bay.0 as u32, target_bay.1 as u32).mode(PathfindMode::AStar);
-
-        // Get site root entity for parenting
         if let Some(site_root_entity) = site.root_entity {
-            // Spawn technician entity as child of site root with northstar components
-            commands.entity(site_root_entity).with_children(|parent| {
-                parent.spawn((
-                    Technician {
-                        target_charger: charger_entity,
-                        phase: TechnicianPhase::WalkingToCharger,
-                        work_timer: 0.0,
-                        target_bay: Some(target_bay),
-                    },
-                    movement,
-                    agent_pos,
-                    pathfind,
-                    Transform::from_xyz(start_world.x, start_world.y, 15.0),
-                    GlobalTransform::default(),
-                    *belongs,
-                    TechnicianEmotion::new(
-                        TechnicianEmotionReason::ArrivingAtSite,
-                        game_clock.total_real_time,
-                    ),
-                ));
-            });
+            spawn_technician(
+                &mut commands,
+                &game_clock,
+                site_root_entity,
+                *belongs,
+                charger_entity,
+                site.grid.entry_pos,
+                target_bay,
+                approach.is_some(),
+            );
 
             // Transition to WalkingOnSite to prevent spawning duplicate entities
             tech_state.begin_walking_on_site();
@@ -1131,6 +1238,7 @@ pub fn sync_viewed_technician_avatar_system(
     chargers: Query<(&Charger, &Transform, &BelongsToSite)>,
     technicians: Query<(Entity, &Technician, &BelongsToSite)>,
     mut repair_requests: ResMut<RepairRequestRegistry>,
+    approach: Option<Res<crate::resources::TechnicianApproach>>,
 ) {
     if tech_state.status() == TechStatus::Idle || tech_state.status() == TechStatus::EnRoute {
         if !technicians.is_empty() {
@@ -1139,7 +1247,12 @@ pub fn sync_viewed_technician_avatar_system(
         return;
     }
 
-    if !is_viewed_site_active_job(&tech_state, &multi_site) {
+    if !can_reach_job(
+        &tech_state,
+        &multi_site,
+        &repair_requests,
+        approach.is_some(),
+    ) {
         if !technicians.is_empty() {
             despawn_technician_avatar(&mut commands, &technicians);
         }
@@ -1160,6 +1273,7 @@ pub fn sync_viewed_technician_avatar_system(
         &chargers,
         &game_clock,
         &technicians,
+        approach.is_some(),
     );
 }
 
@@ -1234,7 +1348,12 @@ pub fn technician_arrival_detection(
             &mut TechnicianEmotion,
             &BelongsToSite,
         ),
-        (Without<NextPos>, Without<Pathfind>, Without<Path>),
+        (
+            Without<NextPos>,
+            Without<Pathfind>,
+            Without<Path>,
+            Without<TechnicianWalk>,
+        ),
     >,
 ) {
     if !build_state.is_open {
@@ -1295,7 +1414,7 @@ pub fn technician_repair_system(
         Query<(&mut Charger, &GlobalTransform, &BelongsToSite)>,
         Query<(&Charger, &GlobalTransform, &BelongsToSite)>,
         Query<(&Charger, &BelongsToSite)>,
-        Query<&ConnectorOperation>,
+        Query<(Entity, &ConnectorOperation)>,
     )>,
     mut technicians: Query<(
         Entity,
@@ -1312,9 +1431,10 @@ pub fn technician_repair_system(
     profile: Res<crate::resources::PlayerProfile>,
     mut completion: CompletedRepairs,
     mut repair_failed_events: MessageWriter<RepairFailedEvent>,
-    (operator, approach): (
+    (operator, approach, contact): (
         Option<Res<crate::resources::HeroAssignment>>,
         Option<Res<crate::resources::TechnicianApproach>>,
+        Option<Res<crate::resources::ServiceContact>>,
     ),
     mut dispatch_events: MessageWriter<TechnicianDispatchEvent>,
     mut repair_requests: ResMut<RepairRequestRegistry>,
@@ -1359,29 +1479,60 @@ pub fn technician_repair_system(
         .as_ref()
         .and_then(|a| a.0)
         .is_some_and(|id| Some(id) == tech_state.active_charger())
-        || !technician_is_visibly_ready_to_repair(&tech_state, &multi_site, &mut technicians)
+        || !can_reach_job(
+            &tech_state,
+            &multi_site,
+            &repair_requests,
+            approach.is_some(),
+        )
+        || !technician_is_visibly_ready_to_repair(&tech_state, &mut technicians)
     {
         return;
     }
 
-    // Auto dispatch can put a technician on the pad while a driver is
-    // still freeing a jam. Never replace parts in the customer's hands
-    // or accrue repair time until the driver has finished stowing them.
-    if tech_state
-        .active_charger()
-        .is_some_and(|id| charger_queries.p3().iter().any(|op| op.charger == id))
-    {
+    let Some(id) = tech_state.active_charger() else {
+        return;
+    };
+    let visit = charger_queries
+        .p3()
+        .iter()
+        .find(|(_, op)| op.charger == id)
+        .map(|(driver, op)| (driver, op.phase));
+    let read = charger_queries.p2();
+    let Ok((unit, owner)) = read.get(id) else {
+        return;
+    };
+    if customer_blocks_phase(unit, visit.map(|(_, phase)| phase)) {
         return;
     }
 
-    let delta = time.delta_secs() * game_clock.speed.multiplier();
+    let releasing = unit.current_fault == Some(FaultType::StuckConnector);
+    if releasing
+        && let Some((driver, _)) = visit
+        && contact
+            .as_ref()
+            .is_some_and(|a| !a.permits(owner.site_id, id, driver, true))
+    {
+        return;
+    }
+    // Give both helpers the same visible time to work and signal the driver.
+    let delta = time.delta_secs()
+        * if releasing {
+            240. * game_clock.speed.drama_multiplier()
+        } else {
+            game_clock.speed.multiplier()
+        };
     tech_state.job_time_elapsed += delta;
     // Two people shorten the work at this one cabinet. Travel is unchanged,
     // and the service ledger still bills only the elapsed technician time.
-    let assisted = tech_state
-        .destination_site_id()
-        .zip(tech_state.active_charger())
-        .is_some_and(|(site, id)| operator.as_ref().is_some_and(|h| h.guards(site, id)));
+    let assisted = !releasing
+        && tech_state.destination_site_id() == Some(owner.site_id)
+        && operator
+            .as_ref()
+            .is_some_and(|h| h.guards(owner.site_id, id))
+        && contact
+            .as_ref()
+            .is_none_or(|a| a.at_panel(owner.site_id, id));
     let work = if assisted { delta * 2. } else { delta };
     let repair_remaining = tech_state.tick_repair(work).unwrap_or(0.0);
 
@@ -1453,7 +1604,7 @@ pub fn technician_repair_system(
             .unwrap_or(0.20);
 
         let mut rng = rand::rng();
-        let repair_failed = rng.random::<f32>() < failure_chance;
+        let repair_failed = !releasing && rng.random::<f32>() < failure_chance;
 
         if repair_failed {
             // Repair failed - charger stays broken (fault remains on charger)
@@ -1540,7 +1691,10 @@ pub fn technician_repair_system(
         // Check whether another job is already queued at the same site.  If so,
         // redirect the technician directly to the next charger instead of routing
         // them to the exit and re-entering from scratch.
-        let same_site_idx = tech_state.find_same_site_dispatch_index(completed_site_id);
+        let same_site_idx = match next_release(&tech_state, &repair_requests) {
+            Some(i) => (tech_state.dispatch_queue[i].site_id == completed_site_id).then_some(i),
+            None => tech_state.find_same_site_dispatch_index(completed_site_id),
+        };
 
         // Validate that the found dispatch still needs a technician before committing.
         let next_same_site = same_site_idx.and_then(|idx| {
@@ -1586,8 +1740,9 @@ pub fn technician_repair_system(
                     return;
                 };
 
-                let viewed_same_site = multi_site.viewed_site_id == Some(completed_site_id);
-                let next_status = if viewed_same_site {
+                let continue_on_site = multi_site.viewed_site_id == Some(completed_site_id)
+                    || (approach.is_some() && next_fault_type == FaultType::StuckConnector);
+                let next_status = if continue_on_site {
                     RepairRequestStatus::WalkingOnSite
                 } else {
                     RepairRequestStatus::WaitingAtSite
@@ -1618,7 +1773,7 @@ pub fn technician_repair_system(
                         next_dispatch.site_id,
                         job.repair_duration,
                     );
-                    if !viewed_same_site {
+                    if !continue_on_site {
                         tech_state.set_waiting_at_site_job(
                             next_dispatch.request_id,
                             next_dispatch.charger_entity,
@@ -1634,7 +1789,7 @@ pub fn technician_repair_system(
                     );
 
                     // Redirect the on-site technician entity to the new charger.
-                    if is_viewed_site_active_job(&tech_state, &multi_site) {
+                    if continue_on_site {
                         for (
                             tech_entity,
                             mut technician,
@@ -1653,9 +1808,10 @@ pub fn technician_repair_system(
                                     TechnicianEmotionReason::NextJob,
                                     game_clock.total_real_time,
                                 );
-                                commands.entity(tech_entity).try_insert(
-                                    Pathfind::new_2d(bay.0 as u32, bay.1 as u32)
-                                        .mode(PathfindMode::AStar),
+                                route_technician(
+                                    commands.entity(tech_entity),
+                                    bay,
+                                    approach.is_some(),
                                 );
                                 info!(
                                     "Technician pathfinding to next charger at ({}, {})",
@@ -1692,9 +1848,10 @@ pub fn technician_repair_system(
                         movement.phase = TechnicianPhase::WalkingToExit;
                         technician.phase = TechnicianPhase::WalkingToExit;
 
-                        commands.entity(tech_entity).try_insert(
-                            Pathfind::new_2d(exit_pos.0 as u32, exit_pos.1 as u32)
-                                .mode(PathfindMode::AStar),
+                        route_technician(
+                            commands.entity(tech_entity),
+                            exit_pos,
+                            approach.is_some(),
                         );
 
                         let emotion_reason = if repair_failed {

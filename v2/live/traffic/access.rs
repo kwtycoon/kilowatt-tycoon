@@ -345,11 +345,7 @@ fn illuminate(
             visibility.set_if_neq(Visibility::Hidden);
             continue;
         };
-        let state = if pose.latch > 0.1 {
-            2
-        } else {
-            usize::from(pose.stationed())
-        };
+        let state = pose.indicator();
         if material.0 != parts.indicators[state] {
             material.0 = parts.indicators[state].clone();
         }

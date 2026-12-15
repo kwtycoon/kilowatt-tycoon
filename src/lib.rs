@@ -65,9 +65,12 @@ mod protocol_feed;
 #[cfg(any(feature = "ocpp", feature = "ocpi"))]
 mod protocol_session;
 pub mod resources;
+pub mod returns;
+pub mod save;
 pub mod states;
 pub mod systems;
 pub mod ui;
+pub mod weekly;
 
 use bevy::prelude::*;
 use bevy_ecs_tiled::prelude::*;
@@ -116,6 +119,9 @@ impl Plugin for ChargeOpsPlugin {
         ));
         app.add_plugins((
             ApiPlugin,
+            weekly::WeeklyPlugin,
+            returns::ReturnsPlugin,
+            save::SavePlugin,
             #[cfg(feature = "ocpi")]
             OcpiPlugin,
             #[cfg(feature = "ocpp")]

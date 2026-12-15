@@ -8,7 +8,7 @@ use crate::components::charger::{ChargerType, FaultType};
 use super::{AmenityType, MultiSiteManager, SiteEnergyConfig, SiteGrid};
 
 /// Policy controlling when excess solar generation is exported to the grid.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub enum SolarExportPolicy {
     /// No export; excess solar is curtailed (wasted).
     #[default]
@@ -46,7 +46,7 @@ impl SolarExportPolicy {
 }
 
 /// Extended warranty tier — controls how much of the parts and labour cost is covered on dispatch.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub enum WarrantyTier {
     /// No coverage, no premium.
     #[default]
@@ -172,7 +172,7 @@ impl WarrantyTier {
 }
 
 /// Customer-facing pricing mode — controls how the energy sell price is computed each tick.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub enum PricingMode {
     /// Single fixed price (the original behaviour).
     #[default]
@@ -232,20 +232,20 @@ impl PricingMode {
 // === Dynamic Pricing sub-structs ===
 
 /// Flat pricing: a single fixed $/kWh.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct FlatPricing {
     pub price_kwh: f32,
 }
 
 /// TOU-linked pricing: separate prices that switch with the utility schedule.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct TouPricing {
     pub off_peak_price: f32,
     pub on_peak_price: f32,
 }
 
 /// Cost-plus pricing: automatic markup over the utility buy rate with floor/ceiling.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct CostPlusPricing {
     /// Markup percentage over utility buy rate (e.g. 200.0 = 200%)
     pub markup_pct: f32,
@@ -254,7 +254,7 @@ pub struct CostPlusPricing {
 }
 
 /// Demand-responsive (surge) pricing based on charger utilization.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct SurgePricing {
     pub base_price: f32,
     pub multiplier: f32,
@@ -267,7 +267,7 @@ pub struct SurgePricing {
 /// Lives on `ServiceStrategy` as `.pricing`. Separated so future buy-side
 /// TOU dynamics (grid import/export rates, event-driven tariffs) can live
 /// on `SiteEnergyConfig` without polluting this struct.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct DynamicPricingConfig {
     pub mode: PricingMode,
     pub flat: FlatPricing,
@@ -358,7 +358,7 @@ impl DynamicPricingConfig {
 // === ServiceStrategy ===
 
 /// Service strategy - the player's control panel for balancing price, quality, and customer satisfaction
-#[derive(Resource, Debug, Clone)]
+#[derive(Resource, Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct ServiceStrategy {
     // === Pricing ===
     pub pricing: DynamicPricingConfig,
@@ -546,7 +546,7 @@ pub fn sync_amenity_from_grid(mut multi_site: ResMut<MultiSiteManager>) {
 }
 
 /// Weather type enumeration
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub enum WeatherType {
     #[default]
     Sunny,
@@ -625,7 +625,7 @@ impl WeatherType {
 }
 
 /// Environment state - weather and news events
-#[derive(Resource, Debug, Clone)]
+#[derive(Resource, Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct EnvironmentState {
     /// Current weather type
     pub current_weather: WeatherType,

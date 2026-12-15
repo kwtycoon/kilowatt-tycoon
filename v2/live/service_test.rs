@@ -1,6 +1,6 @@
 //! Run the last visit on a worn assembly through real routing, metering,
 //! billing, mechanical release, manual dispatch and the shared repair queue.
-use super::{PLAN, PRICE, Run, drive, record::Recording};
+use super::{PLAN, PRICE, Run, drive};
 use crate::live::workshop::{self, Action, Workshop};
 use bevy::{
     prelude::*,
@@ -13,7 +13,7 @@ use kilowatt_tycoon::{
         MultiSiteManager, PricingMode, SelectedChargerEntity, TechnicianState,
     },
     states::AppState,
-    systems::{AmbientTrafficTimer, GameSystemSet, release_connector},
+    systems::{AmbientTrafficTimer, release_connector},
     ui::{RadialMenuAction, RadialMenuButton},
 };
 use std::path::PathBuf;
@@ -23,9 +23,6 @@ const OPEN: f32 = 8. * 3600.;
 
 #[derive(Default, Resource)]
 struct Trial {
-    jam: bool,
-    pulling: bool,
-    attempts: usize,
     unit: Option<Entity>,
     prior_selection: Option<Entity>,
     head: Option<usize>,
@@ -45,23 +42,7 @@ struct Trial {
 }
 
 pub(super) fn install(app: &mut App) {
-    let jam = std::env::args().any(|s| s == "--verify-jam");
-    if jam {
-        // The game multiplies the clamped chance by the radio factor.
-        // Fix only this trial's environment at unity to force the event.
-        app.add_systems(
-            Update,
-            (|mut sites: ResMut<MultiSiteManager>| {
-                if let Some(site) = sites.active_site_mut() {
-                    site.rf_environment.jam_multiplier = 1.;
-                }
-            })
-            .after(GameSystemSet::Environment)
-            .before(GameSystemSet::ChargingUpdate)
-            .run_if(in_state(AppState::Playing)),
-        );
-    }
-    app.insert_resource(Trial { jam, ..default() })
+    app.init_resource::<Trial>()
         .add_systems(
             Update,
             actions
@@ -72,13 +53,13 @@ pub(super) fn install(app: &mut App) {
         .add_systems(Last, check);
 }
 
-fn season(unit: &mut Charger) {
+pub(super) fn season(unit: &mut Charger, wear: f32) {
     // Put some service history on both heads in case the driver chooses
     // either side of the dispenser. The last few percent must happen live.
     unit.connector_jam_chance = 0.;
     for side in 0..2 {
         for _ in 0..60 {
-            if unit.connectors.heads[side].wear() >= 0.92 {
+            if unit.connectors.heads[side].wear() >= wear - 0.06 {
                 break;
             }
             unit.mate_connector(side, 10.);
@@ -86,10 +67,10 @@ fn season(unit: &mut Charger) {
             release_connector(unit, 0.);
         }
         unit.mate_connector(side, 10.);
-        let remaining = 0.981 - unit.connectors.heads[side].contacts[6];
+        let remaining = wear - unit.connectors.heads[side].contacts[6];
         unit.apply_contact_load(remaining * 3000., 150.);
         release_connector(unit, 0.);
-        assert!((0.98..0.982).contains(&unit.connectors.heads[side].wear()));
+        assert!((unit.connectors.heads[side].wear() - wear).abs() < 0.001);
     }
 }
 
@@ -139,19 +120,13 @@ fn actions(
                     mode.follow.target,
                     ops.iter().find(|(_, op)| op.charger == id).map(|v| v.0)
                 );
-                if !trial.jam {
-                    mode.follow.enabled = false;
-                    selected.0 = Some(id);
-                }
+                mode.follow.enabled = false;
+                selected.0 = Some(id);
             }
             _ => {}
         }
     }
     let handling = ops.iter().any(|(_, op)| op.charger == id);
-    if trial.jam && trial.faulted && mode.follow.enabled && !handling {
-        mode.follow.enabled = false;
-        selected.0 = Some(id);
-    }
     if trial.fault_frames < 8 || unit.current_fault.is_none() || handling {
         return;
     }
@@ -211,7 +186,6 @@ fn check(
     mut game: ResMut<GameState>,
     mut units: Query<(Entity, &mut Charger)>,
     active: Query<&Workshop>,
-    (handling, mut recording): (Res<crate::live::handling::Handling>, ResMut<Recording>),
     tech: Res<TechnicianState>,
     mut exit: MessageWriter<AppExit>,
 ) {
@@ -239,24 +213,19 @@ fn check(
     if t.unit.is_none() {
         // Following the next customer can leave a different cabinet selected.
         // Exercise that case as well as starting with nothing selected.
-        if !t.jam {
-            t.prior_selection = Some(
-                units
-                    .iter()
-                    .find(|(_, c)| c.grid_position != Some((8, 5)))
-                    .unwrap()
-                    .0,
-            );
-        }
+        t.prior_selection = Some(
+            units
+                .iter()
+                .find(|(_, c)| c.grid_position != Some((8, 5)))
+                .unwrap()
+                .0,
+        );
         let (id, mut c) = units
             .iter_mut()
             .find(|(_, c)| c.grid_position == Some((8, 5)))
             .unwrap();
         t.unit = Some(id);
-        season(&mut c);
-        if t.jam {
-            c.connector_jam_chance = 1.;
-        }
+        season(&mut c, 0.981);
         t.original = c.connectors.heads;
         game.first_technician_fault_injected = true;
         selected.0 = Some(id);
@@ -286,42 +255,13 @@ fn check(
     }
     let id = t.unit.unwrap();
     let (_, c) = units.get(id).unwrap();
-    let frame = if t.jam
-        && t.paused >= 24
-        && t.elapsed.is_multiple_of(2)
-        && handling.deployment(id).is_some()
-        && t.head.is_some_and(|i| {
-            c.connectors.heads[i].delivered_kwh - t.original[i].delivered_kwh >= 12.
-        }) {
-        recording.frame_entity(&mut commands)
-    } else {
-        None
-    };
+    let frame = None;
     if let Some(i) = c.connectors.engaged {
         t.head = Some(i);
         assert_eq!(c.connectors.heads[i].cycles, t.original[i].cycles + 1);
         // Reaching the wear limit while still connected cannot break
         // payment or create two jobs for the same session.
-        if c.connectors.jammed {
-            assert!(t.jam && t.received);
-            assert_eq!(c.current_fault, Some(FaultType::CableDamage));
-            assert!(!c.is_charging && c.current_power_kw == 0.);
-            assert_eq!(c.session_count, 0);
-            assert_eq!(site.total_revenue, 0.);
-            let delta = c.connectors.heads[i].delivered_kwh - t.original[i].delivered_kwh;
-            assert!((delta - KWH as f64).abs() < 0.0001);
-            let (_, pose) = handling.deployment(id).unwrap();
-            let pulling = pose.action.effort > 0.5;
-            if pulling && !t.pulling {
-                t.attempts += 1;
-                if t.attempts == 2 {
-                    snap(&mut commands, frame, "jammed");
-                }
-            }
-            t.pulling = pulling;
-        } else {
-            assert!(c.current_fault.is_none());
-        }
+        assert!(!c.connectors.jammed && c.current_fault.is_none());
         if c.current_power_kw > 0. && !t.received {
             assert!(c.current_power_kw < c.rated_power_kw * 0.78);
             println!(
@@ -346,16 +286,15 @@ fn check(
         assert!(clock.is_paused());
         let sample = (clock.game_time, game.cash, c.connectors.heads);
         assert_eq!(*t.before.get_or_insert(sample), sample);
-        if t.paused == 17 && !t.jam {
+        if t.paused == 17 {
             snap(&mut commands, frame, "connected");
         }
     }
     if !t.faulted && c.current_fault.is_some() && !c.connectors.jammed {
         assert_eq!(c.current_fault, Some(FaultType::CableDamage));
         assert!(c.connectors.engaged.is_none() && t.received);
-        assert_eq!(t.paid, !t.jam);
-        assert_eq!(t.attempts, if t.jam { 3 } else { 0 });
-        assert_eq!(c.session_count, u32::from(!t.jam));
+        assert!(t.paid);
+        assert_eq!(c.session_count, 1);
         t.faulted = true;
     }
     // The mechanical release runs after the UI update. Let the dock and
@@ -363,11 +302,7 @@ fn check(
     if t.faulted && c.current_fault.is_some() {
         t.fault_frames = t.fault_frames.saturating_add(1);
         if t.fault_frames == 6 {
-            snap(
-                &mut commands,
-                frame,
-                if t.jam { "disconnected" } else { "worn-out" },
-            );
+            snap(&mut commands, frame, "worn-out");
         }
     }
     if tech.active_charger() == Some(id) {
@@ -376,34 +311,24 @@ fn check(
     if t.faulted && c.current_fault.is_none() {
         t.repaired_frames = t.repaired_frames.saturating_add(1);
         if t.repaired_frames == 6 {
-            snap(
-                &mut commands,
-                frame,
-                if t.jam { "unstuck" } else { "repaired" },
-            );
+            snap(&mut commands, frame, "repaired");
         }
-        if t.written < 3 || !recording.complete() {
+        if t.written < 3 {
             return;
         }
         let used = t.head.unwrap();
         assert_eq!(c.connectors.heads[used], LeadWear::default());
         assert_eq!(c.connectors.heads[1 - used], t.original[1 - used]);
         assert!(c.can_accept_driver() && t.technician && t.dispatches > 0);
-        assert_eq!(game.sessions_completed, i32::from(!t.jam));
-        assert_eq!(game.sessions_failed, i32::from(t.jam));
+        assert_eq!(game.sessions_completed, 1);
+        assert_eq!(game.sessions_failed, 0);
         assert!(game.ledger.account_balance(Account::RepairParts) > rust_decimal::Decimal::ZERO);
         assert!(game.ledger.is_balanced());
         game.ledger.verify_cash(game.cash).unwrap();
         run.capture = true;
-        if t.jam {
-            println!(
-                "Verified jam at {KWH} kWh, two failed attempts then release, one failed session, no collection, successful service and balanced ledger."
-            );
-        } else {
-            println!(
-                "Verified final derated charge, I during Follow, blocked in-use replacement, paid {KWH} kWh, release before cable fault, technician repair, untouched spare lead and balanced ledger."
-            );
-        }
+        println!(
+            "Verified final derated charge, I during Follow, blocked in-use replacement, paid {KWH} kWh, release before cable fault, technician repair, untouched spare lead and balanced ledger."
+        );
         exit.write(AppExit::Success);
     }
 }

@@ -36,20 +36,25 @@ fn closing_approach(grid: &SiteGrid) -> f32 {
         .map(|(i, j, _)| i.abs_diff(x) + j.abs_diff(y))
         .max()
         .unwrap_or(0);
+    approach_seconds(longest)
+}
+
+/// Conservative time from the road or water entrance to a specific bay.
+pub(crate) fn approach_seconds(distance: u32) -> f32 {
     let seconds_per_tile = crate::resources::TILE_SIZE / APPROACH_SPEED
         * crate::resources::GameSpeed::Normal.multiplier()
         / crate::resources::GameSpeed::Normal.visual_multiplier();
     // Allow extra distance for the two bends off the public road, braking,
     // and the queue through the single entrance. A reservation never extends
     // the operating day or changes the contracted price.
-    (longest as f32 * 1.35 + 12.) * seconds_per_tile
+    (distance as f32 * 1.35 + 12.) * seconds_per_tile
 }
 
 /// Fill the nearest equally rated spaces from the far end. A convoy
 /// following the same route can peel off in sequence without stacking up
 /// behind a rider braking at the first slot. The final booking takes the
 /// shortest approach. Only reserve the one bay being assigned now.
-fn convoy_bay(
+pub(crate) fn convoy_bay(
     entry: (i32, i32),
     remaining: u32,
     candidates: impl Iterator<Item = (i32, i32, f32)>,
@@ -362,47 +367,19 @@ pub fn fleet_spawn_system(
             patience_level: PatienceLevel::High,
             patience: PatienceLevel::High.initial_patience(),
             charge_needed_kwh: charge_kwh,
-            assigned_bay: Some((bay_x, bay_y)),
             state: DriverState::Arriving,
             ..default()
         };
-        let movement = VehicleMovement {
-            speed: APPROACH_SPEED,
-            rolling_speed: APPROACH_SPEED,
-            phase: MovementPhase::Arriving,
-            waypoints: vec![world_pos],
-            ..default()
-        };
-        let footprint = VehicleFootprint {
-            length_tiles: vehicle_type.footprint_length_tiles(),
-        };
-        let agent_pos = AgentPos(UVec3::new(entry_pos.0 as u32, entry_pos.1 as u32, 0));
-        let pathfind = Pathfind::new_2d(bay_x as u32, bay_y as u32).mode(PathfindMode::AStar);
-
-        let mut entity = Entity::PLACEHOLDER;
-        commands.entity(root_entity).with_children(|parent| {
-            entity = parent
-                .spawn((
-                    driver,
-                    movement,
-                    footprint,
-                    fleet_marker,
-                    agent_pos,
-                    pathfind,
-                    Blocking,
-                    Transform::from_translation(pos),
-                    GlobalTransform::default(),
-                    Visibility::default(),
-                    crate::components::BelongsToSite::new(viewed_id),
-                ))
-                .id();
-        });
-
-        arrived_events.write(DriverArrivedEvent {
-            driver_entity: entity,
-            driver_id: driver_id.clone(),
-            target_charger_id: None,
-        });
+        spawn_at_bay(
+            &mut commands,
+            &mut arrived_events,
+            root_entity,
+            viewed_id,
+            driver,
+            (bay_x, bay_y),
+            entry_pos,
+            fleet_marker,
+        );
 
         info!(
             "[Fleet] {} ({:?}) from '{}' heading to bay ({}, {})",
@@ -415,6 +392,55 @@ pub fn fleet_spawn_system(
     if let Some(count) = contract.window_spawned.get_mut(window_idx) {
         *count += 1;
     }
+}
+
+/// Contracts and repeat retail customers use the same entrance, physical
+/// footprint and parking reservation. Only a contract carries a fleet tariff.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn spawn_at_bay(
+    commands: &mut Commands,
+    arrived: &mut MessageWriter<DriverArrivedEvent>,
+    root: Entity,
+    site: crate::resources::SiteId,
+    mut driver: Driver,
+    bay: (i32, i32),
+    entry: (i32, i32),
+    marker: impl Component,
+) {
+    let driver_id = driver.id.clone();
+    driver.assigned_bay = Some(bay);
+    let start = SiteGrid::grid_to_world(entry.0, entry.1);
+    let movement = VehicleMovement {
+        speed: APPROACH_SPEED,
+        rolling_speed: APPROACH_SPEED,
+        phase: MovementPhase::Arriving,
+        waypoints: vec![start],
+        ..default()
+    };
+    let footprint = VehicleFootprint {
+        length_tiles: driver.vehicle_type.footprint_length_tiles(),
+    };
+    let driver_entity = commands
+        .spawn((
+            ChildOf(root),
+            driver,
+            movement,
+            footprint,
+            marker,
+            AgentPos(UVec3::new(entry.0 as u32, entry.1 as u32, 0)),
+            Pathfind::new_2d(bay.0 as u32, bay.1 as u32).mode(PathfindMode::AStar),
+            Blocking,
+            Transform::from_translation(start.extend(1.)),
+            GlobalTransform::default(),
+            Visibility::default(),
+            crate::components::BelongsToSite::new(site),
+        ))
+        .id();
+    arrived.write(DriverArrivedEvent {
+        driver_entity,
+        driver_id,
+        target_charger_id: None,
+    });
 }
 
 /// Track fleet vehicle outcomes and apply SLA penalties.

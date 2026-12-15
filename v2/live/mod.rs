@@ -40,6 +40,7 @@ mod power_map;
 #[cfg(not(target_arch = "wasm32"))]
 mod record;
 mod records;
+mod regulars;
 mod response;
 mod restart;
 #[path = "../bevy/scenery.rs"]
@@ -131,6 +132,7 @@ pub fn install(app: &mut App) {
     menu::install(app);
     records::install(app);
     restart::install(app);
+    regulars::install(app);
     summary::install(app);
     locations::install(app);
     photo::install(app);

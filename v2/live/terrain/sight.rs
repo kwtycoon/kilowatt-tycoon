@@ -56,7 +56,7 @@ impl Obstacle {
         }
     }
 
-    pub(super) fn new(center: Vec3, width: f32, height: f32, depth: f32) -> Self {
+    pub(in crate::live) fn new(center: Vec3, width: f32, height: f32, depth: f32) -> Self {
         Self {
             center,
             half: vec3(width, height, depth) * 0.5,

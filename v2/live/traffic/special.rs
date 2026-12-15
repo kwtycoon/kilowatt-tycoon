@@ -269,7 +269,7 @@ pub(in crate::live) struct Parts {
     monitor: Model,
     sockets: [connector::Socket; 2],
     pin_samples: [Model; 7],
-    pub(super) indicators: [Handle<StandardMaterial>; 3],
+    pub(super) indicators: [Handle<StandardMaterial>; 4],
     wiper: Handle<Mesh>,
     fleet: HashMap<VehicleType, Assembly>,
 }

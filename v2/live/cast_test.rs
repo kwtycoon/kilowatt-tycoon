@@ -272,7 +272,12 @@ fn stage(
             }
             use VehicleType::*;
             let fleet: &[(VehicleType, f32)] = match frame {
-                56 => &[(Scooter, -3.), (Motorcycle, 0.25)],
+                56 => &[
+                    (Scooter, -5.05),
+                    (Motorcycle, -2.69),
+                    (Scooter, -0.32),
+                    (Motorcycle, 2.05),
+                ],
                 74 => &[(Pickup, -6.4), (Tractor, -0.7), (Firetruck, 5.3)],
                 92 => &[(Bus, -8.), (Semi, 2.)],
                 _ => &[(portrait.unwrap().vehicle, -1.6)],
@@ -314,7 +319,7 @@ fn stage(
             if let Some(view) = portrait {
                 aim(orbit, view.focus, view.distance, view.yaw, view.pitch);
             } else if frame == 56 {
-                aim(orbit, vec3(-1.5, 0.87, -1.6), 6.45, -0.49, 0.215);
+                aim(orbit, vec3(-1.5, 0.87, -1.6), 9.85, -0.62, 0.196);
             } else {
                 aim(orbit, vec3(-0.6, 1.05, -1.6), 22.6, -0.30, 0.35);
             }

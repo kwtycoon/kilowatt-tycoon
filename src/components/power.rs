@@ -7,7 +7,7 @@ use crate::resources::SiteId;
 
 /// Hysteresis-stabilized visual tier for the transformer sprite.
 /// Prevents flickering when temperature oscillates near threshold boundaries.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub enum TransformerVisualTier {
     #[default]
     Normal,
@@ -16,7 +16,7 @@ pub enum TransformerVisualTier {
 }
 
 /// Site transformer component - one entity per physical transformer
-#[derive(Component, Debug, Clone)]
+#[derive(Component, Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Transformer {
     /// Which site this transformer belongs to
     pub site_id: SiteId,
@@ -132,7 +132,7 @@ impl Transformer {
 }
 
 /// Tracks apparent power load (kVA) per electrical phase
-#[derive(Resource, Debug, Clone, Default)]
+#[derive(Resource, Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct PhaseLoads {
     pub phase_a_kva: f32,
     pub phase_b_kva: f32,
@@ -193,7 +193,7 @@ impl PhaseLoads {
 }
 
 /// Voltage state for derating calculations
-#[derive(Resource, Debug, Clone)]
+#[derive(Resource, Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct VoltageState {
     pub nominal_voltage: f32,
     pub current_voltage_pct: f32,

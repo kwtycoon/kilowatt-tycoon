@@ -10,7 +10,7 @@ use bevy::{
 };
 use bevy_ecs_tiled::prelude::TiledMapAsset;
 use kilowatt_tycoon::{
-    components::{BelongsToSite, Charger},
+    components::{BelongsToSite, Charger, ConnectorOperation},
     data::tiled_loader::{build_site_grid_from_map, extract_template_from_map},
     resources::{BuildState, GameDataAssets, GameState, MultiSiteManager, SiteArchetype, SiteId},
     systems::GameSystemSet,
@@ -193,14 +193,15 @@ fn refresh(
     game: Res<GameState>,
     build: Res<BuildState>,
     sites: Res<MultiSiteManager>,
-    chargers: Query<(&Charger, &BelongsToSite)>,
+    chargers: Query<(Entity, &Charger, &BelongsToSite)>,
+    leads: Query<&ConnectorOperation>,
     mut readings: Query<(&Reading, &mut Text, &mut TextColor)>,
 ) {
     use panel::{GOLD, MINT, PAPER, SUB};
     for (reading, mut text, mut color) in &mut readings {
         let (value, tint) = match *reading {
             Reading::Station(id) if build.is_open && sites.viewed_site_id == Some(id) => {
-                Bays::at(id, &chargers).status()
+                Bays::at(id, &chargers, &leads).status()
             }
             Reading::Station(id) => {
                 let Some(site) = sites.get_site(id) else {

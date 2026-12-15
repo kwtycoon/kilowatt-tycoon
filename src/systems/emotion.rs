@@ -195,6 +195,13 @@ fn evaluate_emotion_for_state(
                 (EmotionMood::Happy, EmotionReason::ChargingStarted)
             }
         }
+        DriverState::Complete
+            if driver
+                .assigned_charger
+                .is_some_and(|id| chargers.get(id).is_ok_and(|c| c.connectors.jammed)) =>
+        {
+            (EmotionMood::Frustrated, EmotionReason::WaitingTooLong)
+        }
         DriverState::Complete => (EmotionMood::VeryHappy, EmotionReason::ChargingComplete),
         DriverState::Leaving => {
             if driver.charge_received_kwh > 0.0 {
