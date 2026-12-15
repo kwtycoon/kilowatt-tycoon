@@ -11,8 +11,9 @@ use kilowatt_tycoon::{
     states::{AppState, SetupStep},
     systems::{
         BlockingModal,
-        build_input::{build_target, determine_sell_target, validate_placement},
-        world_input_enabled,
+        build_input::{build_target, determine_sell_target},
+        garage::Kit,
+        validate_placement_with_kit, world_input_enabled,
     },
     ui::PlacementGuide,
 };
@@ -87,6 +88,7 @@ fn footprint(
     tool: BuildTool,
     game: &GameState,
     decals: &Decals,
+    kit: Kit,
 ) -> Option<Hover> {
     let projection = view.site?;
     let grid = &site.grid;
@@ -115,7 +117,7 @@ fn footprint(
             )
         }
     } else {
-        let target = structures::layout(tool, grid, game, x, y);
+        let target = structures::layout(tool, grid, game, x, y, kit);
         structure = target.model.map(|(model, rotation)| {
             let center = projection.scene(target.center + offset, 0.);
             (
@@ -170,7 +172,7 @@ fn preview(
     ui: Query<&Interaction>,
     sites: Res<MultiSiteManager>,
     build: Res<BuildState>,
-    game: Res<GameState>,
+    (game, kit): (Res<GameState>, Res<Kit>),
     state: Res<State<AppState>>,
     setup: Option<Res<SetupStep>>,
     tutorial: Option<Res<TutorialState>>,
@@ -195,7 +197,11 @@ fn preview(
     {
         // Highlight legal click targets. Merge runs of adjacent anchor
         // cells to avoid hundreds of separate meshes on the fleet site.
-        let mut anchors = guide.anchors(site, tool);
+        let mut anchors = if tool.is_charger() && !game.can_afford_build(kit.price(tool)) {
+            &[][..]
+        } else {
+            guide.anchors(site, tool)
+        };
         // Ground guides go under the poured aprons of the moving sample.
         // Chargers and overhead roofs need markers above the existing pads.
         let guide_height = if tool.is_charger() || tool == BuildTool::PhotovoltaicCanopy {
@@ -244,7 +250,7 @@ fn preview(
                 area,
                 pad,
                 structure: proposal,
-            }) = footprint(&view, cursor, site, tool, &game, &decals)
+            }) = footprint(&view, cursor, site, tool, &game, &decals, *kit)
         {
             if let Some(proposal) = proposal {
                 structure = Some(proposal);
@@ -254,7 +260,7 @@ fn preview(
                 && let Some(shape) = equipment::BayFootprint::new(site, pad)
             {
                 let pose = equipment::mounting(&scene, site, pad);
-                placement = Some((model, shape, pose));
+                placement = Some((model, shape, pose, *kit));
                 // Do not wash out the two tyre tracks, printed instructions
                 // or slot number with the solid fill used for utility pads.
                 let depth = shape.head + shape.mouth;
@@ -338,19 +344,20 @@ struct Sample {
     root: Entity,
     model: usize,
     shape: equipment::BayFootprint,
+    kit: Kit,
     pose: Option<Transform>,
 }
 
 impl Sample {
     fn update(
         mut previous: Option<Self>,
-        placement: Option<(usize, equipment::BayFootprint, Transform)>,
+        placement: Option<(usize, equipment::BayFootprint, Transform, Kit)>,
         commands: &mut Commands,
         server: &AssetServer,
         meshes: &mut Assets<Mesh>,
         materials: &mut Assets<StandardMaterial>,
     ) -> Option<Self> {
-        let Some((model, shape, pose)) = placement else {
+        let Some((model, shape, pose, kit)) = placement else {
             let mut sample = previous?;
             if sample.pose.take().is_some() {
                 commands.entity(sample.root).insert(Visibility::Hidden);
@@ -358,7 +365,7 @@ impl Sample {
             return Some(sample);
         };
         if let Some(mut sample) = previous.take() {
-            if sample.model == model && sample.shape == shape {
+            if sample.model == model && sample.shape == shape && sample.kit == kit {
                 if sample.pose != Some(pose) {
                     commands
                         .entity(sample.root)
@@ -377,7 +384,7 @@ impl Sample {
                 Visibility::Inherited,
             ))
             .with_children(|parent| {
-                charger::spawn(
+                charger::spawn_configured(
                     parent,
                     meshes,
                     materials,
@@ -385,6 +392,7 @@ impl Sample {
                     0,
                     charger::Status::Available,
                     server.load("kw://v2/art/charger/atlas.png"),
+                    (kit.finish, kit.swivel),
                 );
                 parent.spawn((
                     Mesh3d(meshes.add(shape.mesh(0x47ffbb))),
@@ -401,6 +409,7 @@ impl Sample {
             root,
             model,
             shape,
+            kit,
             pose: Some(pose),
         })
     }

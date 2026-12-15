@@ -1,5 +1,6 @@
 //! Site energy resources for power dispatch, utility billing, solar, and battery storage.
 
+use super::game_clock::accumulate_tick;
 use bevy::math::ops;
 use bevy::prelude::*;
 use std::collections::VecDeque;
@@ -126,8 +127,35 @@ impl SiteEnergyConfig {
 /// Rolling demand sample for 15-minute average tracking
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 struct DemandSample {
-    pub game_time: f32,
-    pub power_kw: f32,
+    /// End of this contiguous interval in game seconds.
+    game_time: f32,
+    power_kw: f32,
+    /// Old saves represented each reading with equal weight.
+    #[serde(default = "one_second")]
+    seconds: f64,
+}
+
+fn one_second() -> f64 {
+    1.
+}
+
+/// Rolling integrals avoid rescanning up to 15 minutes at render rate.
+#[derive(Debug, Clone, Default)]
+struct DemandWindow {
+    seconds: f64,
+    kw_seconds: f64,
+}
+
+#[derive(Debug, Clone, Default)]
+pub(crate) struct MeterCarry {
+    off_peak: f64,
+    on_peak: f64,
+    cost: f64,
+    export: f64,
+    revenue: f64,
+    pub(crate) maintenance: f64,
+    pub(crate) amenity: f64,
+    pub(crate) warranty: f64,
 }
 
 /// Days in a billing period for demand charge amortization.
@@ -139,6 +167,10 @@ pub const DAYS_PER_BILLING_PERIOD: f32 = 30.0;
 pub struct UtilityMeter {
     /// Rolling samples for demand window averaging
     demand_samples: VecDeque<DemandSample>,
+    #[serde(skip)]
+    window: DemandWindow,
+    #[serde(skip)]
+    pub(crate) carry: MeterCarry,
     /// Current rolling average (kW)
     pub current_avg_kw: f32,
     /// Peak 15-minute demand this session (kW)
@@ -165,6 +197,8 @@ impl Default for UtilityMeter {
     fn default() -> Self {
         Self {
             demand_samples: VecDeque::new(),
+            window: default(),
+            carry: default(),
             current_avg_kw: 0.0,
             peak_demand_kw: 0.0,
             off_peak_kwh: 0.0,
@@ -179,44 +213,85 @@ impl Default for UtilityMeter {
 }
 
 impl UtilityMeter {
-    /// Add a demand sample and update rolling average
+    /// Uniform single-second readings, useful for fixed-rate telemetry.
     pub fn add_sample(&mut self, game_time: f32, power_kw: f32, window_seconds: f32) {
-        self.demand_samples.push_back(DemandSample {
-            game_time,
-            power_kw,
-        });
+        self.add_interval(game_time, power_kw, window_seconds, 1.);
+    }
 
-        // Remove samples older than the window
-        let cutoff = game_time - window_seconds;
-        while let Some(front) = self.demand_samples.front() {
-            if front.game_time < cutoff {
-                self.demand_samples.pop_front();
-            } else {
-                break;
+    /// Each reading is the average power during one simulation tick.
+    /// A frame in service can represent 1/2880 of a frame at Fast.
+    pub(crate) fn add_interval(
+        &mut self,
+        game_time: f32,
+        power_kw: f32,
+        window_seconds: f32,
+        delta_seconds: f32,
+    ) {
+        if delta_seconds <= 0. || window_seconds <= 0. {
+            return;
+        }
+        let window = &mut self.window;
+        if window.seconds == 0. {
+            // Rebuild the derived totals once after loading a meter.
+            for sample in &self.demand_samples {
+                window.seconds += sample.seconds;
+                window.kw_seconds += sample.seconds * f64::from(sample.power_kw);
             }
         }
 
-        // Calculate rolling average
-        if self.demand_samples.is_empty() {
-            self.current_avg_kw = 0.0;
+        let seconds = f64::from(delta_seconds);
+        // Merge equal adjacent readings, allowing for f32 timestamp rounding.
+        if let Some(last) = self.demand_samples.back_mut()
+            && last.power_kw == power_kw
+            && (game_time - last.game_time - delta_seconds).abs()
+                <= game_time.max(1.) * f32::EPSILON
+        {
+            last.game_time = game_time;
+            last.seconds += seconds;
         } else {
-            let sum: f32 = self.demand_samples.iter().map(|s| s.power_kw).sum();
-            self.current_avg_kw = sum / self.demand_samples.len() as f32;
+            self.demand_samples.push_back(DemandSample {
+                game_time,
+                power_kw,
+                seconds,
+            });
         }
+        window.seconds += seconds;
+        window.kw_seconds += seconds * f64::from(power_kw);
 
-        // Update peak if current average exceeds it
-        if self.current_avg_kw > self.peak_demand_kw {
-            self.peak_demand_kw = self.current_avg_kw;
+        // The oldest interval can straddle the boundary. Trim only the
+        // expired part, including when a large Fast tick follows a repair.
+        let cutoff = f64::from(game_time) - f64::from(window_seconds);
+        while let Some(first) = self.demand_samples.front_mut() {
+            let remaining = (f64::from(first.game_time) - cutoff).max(0.);
+            if remaining >= first.seconds {
+                break;
+            }
+            let expired = first.seconds - remaining;
+            window.seconds -= expired;
+            window.kw_seconds -= expired * f64::from(first.power_kw);
+            if remaining > 0. {
+                first.seconds = remaining;
+                break;
+            }
+            self.demand_samples.pop_front();
         }
+        self.current_avg_kw = (window.kw_seconds / window.seconds).max(0.) as f32;
+        self.peak_demand_kw = self.peak_demand_kw.max(self.current_avg_kw);
     }
 
-    /// Add imported energy and cost
+    /// Add imported energy and cost. At service speed individual ticks can
+    /// be smaller than the f32 resolution of the accumulated daily total.
     pub fn add_energy(&mut self, kwh: f32, tou_period: TouPeriod, rate: f32) {
-        match tou_period {
-            TouPeriod::OffPeak => self.off_peak_kwh += kwh,
-            TouPeriod::OnPeak => self.on_peak_kwh += kwh,
-        }
-        self.total_energy_cost += kwh * rate;
+        let (counter, leftover) = match tou_period {
+            TouPeriod::OffPeak => (&mut self.off_peak_kwh, &mut self.carry.off_peak),
+            TouPeriod::OnPeak => (&mut self.on_peak_kwh, &mut self.carry.on_peak),
+        };
+        accumulate_tick(counter, leftover, kwh);
+        accumulate_tick(
+            &mut self.total_energy_cost,
+            &mut self.carry.cost,
+            kwh * rate,
+        );
     }
 
     /// Update demand charge based on current peak (projected daily portion of monthly charge)
@@ -227,8 +302,12 @@ impl UtilityMeter {
 
     /// Add exported energy and revenue
     pub fn add_export(&mut self, kwh: f32, rate: f32) {
-        self.total_exported_kwh += kwh;
-        self.total_export_revenue += kwh * rate;
+        accumulate_tick(&mut self.total_exported_kwh, &mut self.carry.export, kwh);
+        accumulate_tick(
+            &mut self.total_export_revenue,
+            &mut self.carry.revenue,
+            kwh * rate,
+        );
     }
 
     /// Get total imported energy (kWh)
@@ -247,6 +326,81 @@ impl UtilityMeter {
     }
 }
 
+#[cfg(test)]
+mod meter_tests {
+    use super::*;
+
+    #[test]
+    fn ninety_percent_of_the_window_at_low_load_keeps_its_weight_during_service() {
+        for fps in [30, 120] {
+            let mut meter = UtilityMeter::default();
+            meter.add_interval(900., 10., 900., 900.);
+            for i in 1..=90 * fps {
+                let t = 900. + i as f32 / fps as f32;
+                meter.add_interval(t, 110., 900., 1. / fps as f32);
+            }
+            assert!((meter.current_avg_kw - 20.).abs() < 0.001);
+            assert!((meter.peak_demand_kw - 20.).abs() < 0.001);
+            assert_eq!(meter.demand_samples.len(), 2);
+            // The first 45 seconds of heavier demand now fall outside the window.
+            meter.add_interval(1845., 10., 900., 855.);
+            assert!((meter.current_avg_kw - 15.).abs() < 0.001);
+            assert!((meter.peak_demand_kw - 20.).abs() < 0.001);
+        }
+    }
+
+    #[test]
+    fn subsecond_energy_and_money_survive_a_busy_shift() {
+        let mut meter = UtilityMeter::default();
+        meter.add_energy(8192., TouPeriod::OffPeak, 0.25);
+        meter.add_export(8192., 0.125);
+        for _ in 0..5400 {
+            meter.add_energy(1. / 5400., TouPeriod::OffPeak, 0.25);
+            meter.add_export(1. / 5400., 0.125);
+        }
+        assert_eq!(meter.total_imported_kwh(), 8193.);
+        assert_eq!(meter.total_exported_kwh, 8193.);
+        assert_eq!(meter.total_energy_cost, 2048.25);
+        assert_eq!(meter.total_export_revenue, 1024.125);
+    }
+
+    #[test]
+    fn solar_and_storage_keep_small_real_time_allocations() {
+        let mut battery = BessState::default();
+        battery.add_capacity(1024., 50.);
+        let mut solar = SolarState::default();
+        solar.record_generation(512.);
+        let dt = 1. / 120.;
+        for _ in 0..5400 {
+            solar.record_generation(50. * dt / 3600.);
+            battery.charge(50. * dt / 3600., dt);
+        }
+        assert_eq!(solar.total_generated_kwh, 512.625);
+        assert_eq!(battery.soc_kwh, 512.5625);
+        assert!((battery.total_charged_kwh - 0.625).abs() < 0.00001);
+        for _ in 0..5400 {
+            battery.discharge(50. * dt / 3600., dt);
+        }
+        assert_eq!(battery.soc_kwh, 511.9375);
+        assert!((battery.total_discharged_kwh - 0.625).abs() < 0.00001);
+    }
+
+    #[test]
+    fn meters_from_older_saves_can_resume_with_timed_readings() {
+        let mut meter = UtilityMeter::default();
+        meter.add_sample(10., 90., 900.);
+        let mut data = serde_json::to_value(&meter).unwrap();
+        data["demand_samples"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("seconds");
+        let mut restored: UtilityMeter = serde_json::from_value(data).unwrap();
+        restored.add_interval(12., 30., 900., 2.);
+        assert_eq!(restored.current_avg_kw, 50.);
+        assert_eq!(restored.peak_demand_kw, 90.);
+    }
+}
+
 /// Solar array state - tracks installed capacity and current generation
 #[derive(Resource, Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct SolarState {
@@ -256,6 +410,8 @@ pub struct SolarState {
     pub current_generation_kw: f32,
     /// Total energy generated this session (kWh)
     pub total_generated_kwh: f32,
+    #[serde(skip)]
+    generated_carry: f64,
 }
 
 impl Default for SolarState {
@@ -264,11 +420,20 @@ impl Default for SolarState {
             installed_kw_peak: 0.0,
             current_generation_kw: 0.0,
             total_generated_kwh: 0.0,
+            generated_carry: 0.,
         }
     }
 }
 
 impl SolarState {
+    pub(crate) fn record_generation(&mut self, kwh: f32) {
+        accumulate_tick(
+            &mut self.total_generated_kwh,
+            &mut self.generated_carry,
+            kwh,
+        );
+    }
+
     /// Calculate current generation based on installed capacity and time of day
     pub fn update_generation(&mut self, generation_factor: f32) {
         self.current_generation_kw = self.installed_kw_peak * generation_factor;
@@ -340,6 +505,13 @@ impl BessMode {
     }
 }
 
+#[derive(Debug, Default, Clone)]
+struct BatteryCarry {
+    stored: f64,
+    charged: f64,
+    discharged: f64,
+}
+
 /// Battery Energy Storage System (BESS) state
 #[derive(Resource, Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct BessState {
@@ -351,6 +523,8 @@ pub struct BessState {
     pub max_discharge_kw: f32,
     /// Current state of charge (kWh)
     pub soc_kwh: f32,
+    #[serde(skip)]
+    carry: BatteryCarry,
     /// Round-trip efficiency (0.0-1.0)
     pub round_trip_efficiency: f32,
     /// Current charge/discharge power (positive = discharge, negative = charge)
@@ -374,6 +548,7 @@ impl Default for BessState {
             max_charge_kw: 0.0,
             max_discharge_kw: 0.0,
             soc_kwh: 0.0,
+            carry: default(),
             round_trip_efficiency: 0.90,
             current_power_kw: 0.0,
             mode: BessMode::PeakShaving,
@@ -386,6 +561,16 @@ impl Default for BessState {
 }
 
 impl BessState {
+    pub(crate) fn adjust_capacity(&mut self, capacity: f32, power: f32) {
+        self.capacity_kwh = capacity;
+        self.max_charge_kw = power;
+        self.max_discharge_kw = power;
+        if self.soc_kwh > capacity {
+            self.soc_kwh = capacity * 0.5;
+            self.carry.stored = 0.;
+        }
+    }
+
     /// Get state of charge as percentage (0-100)
     pub fn soc_percent(&self) -> f32 {
         if self.capacity_kwh > 0.0 {
@@ -410,8 +595,17 @@ impl BessState {
         let max_power_kwh = self.max_discharge_kw * (delta_seconds / 3600.0);
         let actual_kwh = requested_kwh.min(max_power_kwh).min(self.soc_kwh);
 
-        self.soc_kwh -= actual_kwh;
-        self.total_discharged_kwh += actual_kwh;
+        if actual_kwh >= self.soc_kwh {
+            self.soc_kwh = 0.;
+            self.carry.stored = 0.;
+        } else {
+            accumulate_tick(&mut self.soc_kwh, &mut self.carry.stored, -actual_kwh);
+        }
+        accumulate_tick(
+            &mut self.total_discharged_kwh,
+            &mut self.carry.discharged,
+            actual_kwh,
+        );
         self.current_power_kw = actual_kwh / (delta_seconds / 3600.0);
 
         actual_kwh
@@ -426,8 +620,18 @@ impl BessState {
             .min(max_power_kwh)
             .min(headroom / self.round_trip_efficiency);
 
-        self.soc_kwh += actual_kwh * self.round_trip_efficiency;
-        self.total_charged_kwh += actual_kwh;
+        let stored = actual_kwh * self.round_trip_efficiency;
+        if stored >= headroom {
+            self.soc_kwh = self.capacity_kwh;
+            self.carry.stored = 0.;
+        } else {
+            accumulate_tick(&mut self.soc_kwh, &mut self.carry.stored, stored);
+        }
+        accumulate_tick(
+            &mut self.total_charged_kwh,
+            &mut self.carry.charged,
+            actual_kwh,
+        );
         self.current_power_kw = -(actual_kwh / (delta_seconds / 3600.0));
 
         actual_kwh
@@ -448,12 +652,16 @@ impl BessState {
         self.max_charge_kw = (self.max_charge_kw - max_power_kw).max(0.0);
         self.max_discharge_kw = (self.max_discharge_kw - max_power_kw).max(0.0);
         // Clamp SOC to new capacity
-        self.soc_kwh = self.soc_kwh.min(self.capacity_kwh);
+        if self.soc_kwh >= self.capacity_kwh {
+            self.soc_kwh = self.capacity_kwh;
+            self.carry.stored = 0.;
+        }
     }
 
     /// Reset BESS for new session
     pub fn reset(&mut self) {
         self.soc_kwh = self.capacity_kwh * 0.5;
+        self.carry = default();
         self.current_power_kw = 0.0;
         self.total_discharged_kwh = 0.0;
         self.total_charged_kwh = 0.0;
@@ -468,8 +676,14 @@ pub struct GridImport {
     pub current_kw: f32,
     /// Current grid import apparent power (kVA) - what stresses infrastructure
     pub current_kva: f32,
-    /// Site load before solar/BESS - real power (kW)
+    /// AC input to the chargers, before solar and storage (kW).
     pub gross_load_kw: f32,
+    /// Vehicle-side output excludes converter losses and service tests.
+    #[serde(default)]
+    pub vehicle_kw: f32,
+    /// Output to an on-site test load, with no corresponding driver sale.
+    #[serde(default)]
+    pub service_kw: f32,
     /// Site load before solar/BESS - apparent power (kVA)
     pub gross_load_kva: f32,
     /// Solar contribution (kW) - solar produces real power

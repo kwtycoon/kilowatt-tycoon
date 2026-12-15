@@ -50,6 +50,10 @@ pub(super) fn studio(_thickness: f32) -> impl Bundle {
         #[cfg(not(target_arch = "wasm32"))]
         (
             bevy::core_pipeline::prepass::DeferredPrepass,
+            // An operator preview can disappear again in the same frame.
+            // Give the camera its lighting pass on spawn so Bevy never
+            // queues a later insert for a discarded preview.
+            bevy::pbr::deferred::PbrDeferredLightingDepthId::default(),
             bevy::pbr::ScreenSpaceAmbientOcclusion {
                 constant_object_thickness: _thickness,
                 ..default()

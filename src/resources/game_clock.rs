@@ -17,12 +17,14 @@ pub const DAY_LENGTH_SECONDS: f32 = 86400.0;
 /// Speed multiplier options
 /// Fast mode: 30 real seconds = 1 day (86400 game seconds)
 /// Normal mode: 60 real seconds = 1 day
+/// Service: on-site work runs at one game second per active second.
 #[derive(Debug, Clone, Copy, PartialEq, Default, serde::Serialize, serde::Deserialize)]
 pub enum GameSpeed {
     Paused,
     Normal,
     #[default]
     Fast,
+    Service,
 }
 
 impl GameSpeed {
@@ -31,6 +33,7 @@ impl GameSpeed {
             GameSpeed::Paused => 0.0,
             GameSpeed::Normal => 1440.0, // 86400 / 60 = 1440
             GameSpeed::Fast => 2880.0,   // 86400 / 30 = 2880
+            GameSpeed::Service => 1.0,
         }
     }
 
@@ -40,7 +43,7 @@ impl GameSpeed {
     pub fn drama_multiplier(&self) -> f32 {
         match self {
             GameSpeed::Paused => 0.0,
-            GameSpeed::Normal => 1.0,
+            GameSpeed::Normal | GameSpeed::Service => 1.0,
             GameSpeed::Fast => 2.0,
         }
     }
@@ -53,6 +56,7 @@ impl GameSpeed {
             GameSpeed::Paused => 0.0,
             GameSpeed::Normal => 45.0,
             GameSpeed::Fast => 90.0,
+            GameSpeed::Service => 1.0,
         }
     }
 
@@ -64,6 +68,7 @@ impl GameSpeed {
             GameSpeed::Paused => 0.0,
             GameSpeed::Normal => 3.0,
             GameSpeed::Fast => 6.0,
+            GameSpeed::Service => 1.0,
         }
     }
 
@@ -72,8 +77,28 @@ impl GameSpeed {
             GameSpeed::Paused => "Paused",
             GameSpeed::Normal => "1x",
             GameSpeed::Fast => "2x",
+            GameSpeed::Service => "Real time",
         }
     }
+}
+
+/// The public clock and existing save format use f32. A service frame is
+/// smaller than one representable step in total_game_time after a few days.
+/// Keep the remainder across frames, including pauses during an open job.
+#[derive(Debug, Clone, Default)]
+struct ServiceCarry {
+    day: f64,
+    total: f64,
+    real_day: f64,
+    real_total: f64,
+}
+
+/// Keep the fraction lost on rounding each frame. During a long shift a
+/// service tick can be smaller than one step on a clock or a power meter.
+pub(crate) fn accumulate_tick(counter: &mut f32, leftover: &mut f64, delta: f32) {
+    let total = f64::from(*counter) + f64::from(delta) + *leftover;
+    *counter = total as f32;
+    *leftover = total - f64::from(*counter);
 }
 
 /// Central game clock resource
@@ -95,6 +120,8 @@ pub struct GameClock {
     pub speed: GameSpeed,
     /// Speed to restore when unpausing (set by `pause()` / `toggle_pause()`).
     previous_speed: GameSpeed,
+    #[serde(skip)]
+    service_carry: ServiceCarry,
     /// Current day number (1-indexed, resets at 31)
     pub day: u32,
     /// Current month number (1-indexed, resets at 13)
@@ -121,6 +148,7 @@ impl Default for GameClock {
             lake: default(),
             speed: GameSpeed::Normal,
             previous_speed: GameSpeed::Fast,
+            service_carry: default(),
             day: 1,
             month: 1,
             year: 1,
@@ -131,6 +159,19 @@ impl Default for GameClock {
 }
 
 impl GameClock {
+    /// Preserve the player's speed across a job started from a paused view.
+    pub fn running_speed(&self) -> GameSpeed {
+        if self.is_paused() {
+            self.previous_speed
+        } else {
+            self.speed
+        }
+    }
+
+    pub fn in_service(&self) -> bool {
+        self.running_speed() == GameSpeed::Service
+    }
+
     pub fn is_paused(&self) -> bool {
         matches!(self.speed, GameSpeed::Paused)
     }
@@ -232,21 +273,27 @@ impl GameClock {
 
     /// Advance time by delta (real seconds)
     pub fn tick(&mut self, delta: f32) {
-        if !self.is_paused() {
-            // During day-ending wind-down, freeze the game clock so the UI shows
-            // 11:59 PM. Real time still advances so `visual_multiplier()` keeps
-            // vehicles moving.
-            if self.day_ending {
-                self.real_time += delta;
-                self.total_real_time += delta;
-                return;
+        if self.is_paused() {
+            return;
+        }
+        if self.speed == GameSpeed::Service {
+            let carry = &mut self.service_carry;
+            accumulate_tick(&mut self.real_time, &mut carry.real_day, delta);
+            accumulate_tick(&mut self.total_real_time, &mut carry.real_total, delta);
+            // Overtime counts towards the repair. The shop display holds
+            // at 23:59 and the closed shift no longer sells power.
+            accumulate_tick(&mut self.total_game_time, &mut carry.total, delta);
+            if !self.day_ending {
+                accumulate_tick(&mut self.game_time, &mut carry.day, delta);
             }
-
+            return;
+        }
+        self.real_time += delta;
+        self.total_real_time += delta;
+        if !self.day_ending {
             let speed_delta = delta * self.speed.multiplier();
-            self.real_time += delta; // Track real time separately (resets each day)
-            self.total_real_time += delta; // Track total real time (paused-aware, never resets)
             self.game_time += speed_delta;
-            self.total_game_time += speed_delta; // Monotonic game time (never resets)
+            self.total_game_time += speed_delta;
         }
     }
 
@@ -268,6 +315,7 @@ impl GameClock {
 
         self.game_time = 0.0;
         self.real_time = 0.0;
+        self.service_carry = default();
         self.speed = GameSpeed::Fast;
         self.previous_speed = GameSpeed::Fast;
         self.day_ending = false;
@@ -280,6 +328,7 @@ impl GameClock {
         self.total_game_time = 0.0;
         self.real_time = 0.0;
         self.total_real_time = 0.0;
+        self.service_carry = default();
         self.lake = default();
         self.speed = GameSpeed::Fast;
         self.previous_speed = GameSpeed::Fast;
@@ -296,14 +345,55 @@ mod tests {
     use super::*;
     #[test]
     fn displayed_speed_matches_elapsed_time() {
-        for (speed, seconds, label) in
-            [(GameSpeed::Normal, 60., "1x"), (GameSpeed::Fast, 30., "2x")]
-        {
+        for (speed, seconds, label) in [
+            (GameSpeed::Normal, 60., "1x"),
+            (GameSpeed::Fast, 30., "2x"),
+            (GameSpeed::Service, DAY_LENGTH_SECONDS, "Real time"),
+        ] {
             let mut clock = GameClock::default();
             clock.set_speed(speed);
             clock.tick(seconds);
             assert_eq!(clock.game_time, DAY_LENGTH_SECONDS);
             assert_eq!(speed.display_name(), label);
+        }
+    }
+
+    #[test]
+    fn service_seconds_are_consistent_across_frame_rates_and_pauses() {
+        let speed = GameSpeed::Service;
+        assert_eq!(speed.drama_multiplier(), 1.);
+        assert_eq!(speed.visual_multiplier(), 1.);
+        assert_eq!(speed.hack_multiplier(), 1.);
+        for fps in [30, 60, 120] {
+            let mut clock = GameClock {
+                game_time: 83_000.,
+                total_game_time: 8_000_000.,
+                real_time: 102.,
+                total_real_time: 80_000.,
+                ..default()
+            };
+            clock.set_speed(GameSpeed::Fast);
+            clock.pause();
+            let prior = clock.running_speed();
+            clock.set_speed(speed);
+            for i in 0..45 * fps {
+                if i == 41 {
+                    clock.pause();
+                    assert!(clock.in_service());
+                    clock.tick(600.);
+                    clock.resume();
+                }
+                clock.tick(1. / fps as f32);
+            }
+            assert_eq!(clock.game_time, 83_045.);
+            assert_eq!(clock.total_game_time, 8_000_045.);
+            assert_eq!(clock.real_time, 147.);
+            assert_eq!(clock.total_real_time, 80_045.);
+            clock.set_speed(prior);
+            clock.pause();
+            assert!(!clock.in_service());
+            clock.resume();
+            assert_eq!(clock.speed, GameSpeed::Fast);
         }
     }
 

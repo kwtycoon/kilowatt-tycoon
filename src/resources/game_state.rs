@@ -326,8 +326,14 @@ impl GameState {
 
     /// Add charging revenue from a completed session
     pub fn add_charging_revenue(&mut self, amount: f32) {
-        self.daily_history.current_day.charging_revenue += amount;
         self.daily_history.current_day.sessions += 1;
+        self.record_charging_payment(amount);
+    }
+
+    /// Post the metered amount without scoring a completed session.
+    /// Supply interruptions still earn the price of energy already delivered.
+    pub(crate) fn record_charging_payment(&mut self, amount: f32) {
+        self.daily_history.current_day.charging_revenue += amount;
         self.ledger
             .record_revenue(amount, Account::Charging, "Charging session");
         self.cash = self.ledger.cash_balance_f32();

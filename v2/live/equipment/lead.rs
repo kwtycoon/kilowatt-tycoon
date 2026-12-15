@@ -30,6 +30,8 @@ pub(crate) struct Station {
     pub active: Option<Deployment>,
     pub damage: Option<Damage>,
     pub wear: [Wear; 2],
+    pub out: [bool; 2],
+    pub service: bool,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -141,6 +143,7 @@ struct Reel {
     side: f32,
     moving: Option<Box<Moving>>,
     broken: Option<Box<severed::Broken>>,
+    out: bool,
 }
 
 struct Rig {
@@ -225,6 +228,7 @@ impl Rig {
                         side,
                         moving: None,
                         broken: None,
+                        out: false,
                     });
                 }
             })
@@ -442,7 +446,19 @@ impl Leads {
                         model,
                         station.damage,
                         dt / crate::live::handling::ACTION_RATE,
+                        station.service,
                     );
+                }
+                // Match the physical lead to the cassette on its rails.
+                // Keep the opposite reel and its condition untouched.
+                if reel.out != station.out[index] {
+                    reel.out = station.out[index];
+                    reel.show_handle(commands, !reel.out);
+                    commands.entity(reel.wire).insert(if reel.out {
+                        Visibility::Hidden
+                    } else {
+                        Visibility::Inherited
+                    });
                 }
             }
         }

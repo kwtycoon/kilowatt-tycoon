@@ -44,6 +44,8 @@ cargo test
 python3 tools/build_assets.py
 ```
 
+Run `cargo v2 --mute`, choose an operator and select **Service shift** on the welcome card to start a new company with an on-site repair. In an existing game, open **Manage → Garage** or press **J**. To rehearse without changing your company, use `cargo v2 --garage --mute` or [local Garage practice](http://127.0.0.1:8080/?garage=1&mute=1#play). The [Garage guide](v2/README.md#garage) walks through the first work order.
+
 Use `cargo v2 --mute` or `KW_MUTE=1 cargo run` to launch without speaker output. Native verification, captures and Codex runs are silent by default.
 
 ### WASM
@@ -153,3 +155,5 @@ Anyone and everyone is welcome to contribute! Please review the [CONTRIBUTING.md
 ## License
 
 GNU General Public License version 3 (GPL-3.0-only)
+
+The two in-game music recordings have [separate terms and credits](assets/sounds/README.md). Station effects are synthesized in Rust. The [audio tools](tools/audio/README.md) are optional. No API key is needed to build or play.

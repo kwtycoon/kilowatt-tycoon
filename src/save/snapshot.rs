@@ -1,15 +1,18 @@
 //! A checkpoint represents a closed station, ready to build. Transient traffic,
 //! rendering, pointer state and Bevy entities never enter persistent storage.
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use super::{AudioBackend, SaveSummary};
 use crate::{
     audio::SoundEnabled,
-    components::{BelongsToSite, Charger, Ticket, Transformer},
+    components::{BelongsToSite, Charger, FaultType, SeveredCable, Ticket, Transformer},
     resources::*,
     returns::ReturnVisits,
     states::day_end::interactions::{MorningRate, advance_morning, clear_session},
-    systems::scene::spawn_grid_charger,
+    systems::{
+        garage::{HeldWork, MorningWork},
+        scene::spawn_grid_charger,
+    },
 };
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -33,7 +36,13 @@ pub(super) struct Company {
 
 #[derive(Resource, Debug, Serialize, Deserialize)]
 pub(crate) struct Equipment {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) held: Option<HeldWork>,
     pub chargers: Vec<(SiteId, Charger)>,
+    /// CableDamage also covers ordinary wear. Remember actual cuts by
+    /// site and stable charger ID even before a worker accepts the job.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    severed: BTreeSet<(SiteId, String)>,
     pub transformers: Vec<Transformer>,
     pub repairs: Vec<RepairRequest>,
     pub technician: TechnicianState,
@@ -94,6 +103,7 @@ impl Company {
             || !(1..=12).contains(&c.month)
             || !(1..=100_000).contains(&c.year)
             || c.game_time != 0.
+            || c.in_service()
             || c.day_ending
             || !self.profile.is_complete()
             || self.game.result.is_ended()
@@ -119,6 +129,17 @@ impl Company {
                 return false;
             }
         }
+        if let Some(hold) = &self.equipment.held
+            && !hold.valid(
+                &self.sites,
+                &self.profile,
+                &self.equipment.chargers,
+                &self.equipment.repairs,
+                &self.equipment.technician,
+            )
+        {
+            return false;
+        }
         self.fleet.active.iter().all(|contract| {
             contract.def.time_windows.len() == contract.window_spawned.len()
                 && !contract.def.vehicle_types.is_empty()
@@ -128,20 +149,26 @@ impl Company {
     pub(super) fn summary(&self) -> Option<SaveSummary> {
         let site = self.sites.active_site()?;
         let offer = self
-            .visits
-            .card(site.id)
-            .map(|job| format!("{} · {}", job.title, job.detail))
-            .or_else(|| self.visits.progress(site.id))
+            .equipment
+            .held
+            .as_ref()
+            .map(|_| "Garage job on hold. Your worker and parts are waiting in 3D.".to_owned())
             .or_else(|| {
-                // A player can rent a second property after receiving a job.
-                // Keep their chosen property and point out where the job waits.
-                self.sites
-                    .owned_sites_list()
-                    .into_iter()
-                    .find_map(|(id, other)| {
-                        self.visits
-                            .progress(id)
-                            .map(|brief| format!("{}   ·   {brief}", other.name))
+                self.visits
+                    .card(site.id)
+                    .map(|job| format!("{} · {}", job.title, job.detail))
+                    .or_else(|| self.visits.progress(site.id))
+                    .or_else(|| {
+                        // A player can rent a second property after receiving a job.
+                        // Keep their chosen property and point out where the job waits.
+                        self.sites
+                            .owned_sites_list()
+                            .into_iter()
+                            .find_map(|(id, other)| {
+                                self.visits
+                                    .progress(id)
+                                    .map(|brief| format!("{}   ·   {brief}", other.name))
+                            })
                     })
             });
         Some(SaveSummary {
@@ -197,17 +224,32 @@ impl Company {
 
 impl Equipment {
     fn capture(world: &mut World) -> Self {
+        let mut severed = BTreeSet::new();
         let mut chargers: Vec<_> = world
-            .query::<(&BelongsToSite, &Charger)>()
+            .query::<(&BelongsToSite, &Charger, Has<SeveredCable>)>()
             .iter(world)
-            .filter(|(b, c)| {
-                c.grid_position.is_some()
-                    && world
+            .filter(|(b, c, _)| {
+                // A same-frame sale and replacement can leave the previous
+                // entity visible until sync. Only the new, paid order belongs
+                // in the save. Sync will consume it just as it would live.
+                c.grid_position.is_some_and(|pad| {
+                    world
                         .resource::<MultiSiteManager>()
                         .get_site(b.site_id)
-                        .is_some()
+                        .is_some_and(|s| !s.pending_charger_kits.iter().any(|p| p.pad == pad))
+                })
             })
-            .map(|(b, c)| (b.site_id, c.clone()))
+            .map(|(b, c, cut)| {
+                if cut
+                    && matches!(
+                        c.current_fault,
+                        Some(FaultType::CableDamage | FaultType::CableTheft)
+                    )
+                {
+                    severed.insert((b.site_id, c.id.clone()));
+                }
+                (b.site_id, c.clone())
+            })
             .collect();
         chargers.sort_by_key(|(site, c)| (*site, c.grid_position));
         let mut transformers: Vec<_> = world
@@ -239,7 +281,11 @@ impl Equipment {
             .target()
             .and_then(|(site, e)| Some((site, world.get::<Charger>(e)?.id.clone(), actor.clone())));
         Self {
+            held: world
+                .get_resource::<MorningWork>()
+                .and_then(|h| h.record.clone()),
             chargers,
+            severed,
             transformers,
             repairs,
             tickets,
@@ -252,6 +298,18 @@ impl Equipment {
     fn valid(&self, sites: &MultiSiteManager) -> bool {
         let mut ids = HashSet::new();
         let mut pads = HashSet::new();
+        // A queued purchase and an installed cabinet cannot both own a pad.
+        // Replaying a duplicate would silently replace the saved hardware.
+        for (&id, site) in &sites.owned_sites {
+            for p in &site.pending_charger_kits {
+                let (x, y) = p.pad;
+                if !pads.insert((id, x, y))
+                    || site.grid.get_tile(x, y).and_then(|t| t.charger_type) != Some(p.model)
+                {
+                    return false;
+                }
+            }
+        }
         for (site, c) in &self.chargers {
             let Some((x, y)) = c.grid_position else {
                 return false;
@@ -264,6 +322,7 @@ impl Equipment {
                 return false;
             };
             if pad.power_kw() != c.rated_power_kw
+                || !c.rack.valid(c.rack_spec().count)
                 || c.id.is_empty()
                 || c.connectors.engaged.is_some_and(|i| i >= c.lead_count())
                 || !ids.insert((*site, &c.id))
@@ -271,6 +330,13 @@ impl Equipment {
             {
                 return false;
             }
+        }
+        if self
+            .severed
+            .iter()
+            .any(|(site, id)| !ids.contains(&(*site, id)))
+        {
+            return false;
         }
         let mut positions = HashSet::new();
         self.transformers.iter().all(|t| {
@@ -293,15 +359,28 @@ pub(crate) fn restore_equipment(
     art: Res<ImageAssets>,
 ) {
     let Some(mut saved) = pending else { return };
+    let held = saved.held.take();
+    let severed = std::mem::take(&mut saved.severed);
+    let mut manual = None;
     let mut hardware = HashMap::new();
-    for (site_id, charger) in saved.chargers.drain(..) {
+    for (site_id, mut charger) in saved.chargers.drain(..) {
         let root = sites
             .get_site(site_id)
             .and_then(|s| s.root_entity)
             .expect("saved sites always receive a root before equipment");
         let id = charger.id.clone();
+        let order = held.as_ref().filter(|h| h.owns(site_id, &charger));
+        charger.connectors.service = order.is_some();
         let e = spawn_grid_charger(&mut commands, &art, &images, root, site_id, charger);
-        hardware.insert((site_id, id), e);
+        if order.is_some_and(|job| job.technician()) {
+            manual = Some(e);
+        }
+        let key = (site_id, id);
+        // Older checkpoints kept the marker only on a suspended job.
+        if severed.contains(&key) || order.is_some_and(|job| job.cut) {
+            commands.entity(e).insert(SeveredCable);
+        }
+        hardware.insert(key, e);
     }
     for transformer in saved.transformers.drain(..) {
         commands.spawn(transformer);
@@ -325,6 +404,7 @@ pub(crate) fn restore_equipment(
         requests.restore(request);
     }
     let mut tech = saved.technician.clone();
+    tech.manual = manual;
     let target = |id: &RepairRequestId| {
         requests
             .get(*id)
@@ -376,5 +456,11 @@ pub(crate) fn restore_equipment(
     }
     commands.insert_resource(tech);
     commands.insert_resource(requests);
+    if held.is_some() {
+        commands.insert_resource(MorningWork {
+            record: held,
+            leave: false,
+        });
+    }
     commands.remove_resource::<Equipment>();
 }

@@ -177,6 +177,19 @@ impl Models<'_> {
         parent: Entity,
         name: &str,
     ) -> Entity {
+        self.glove_part(commands, parent, name, None)
+    }
+
+    /// The service rig was authored for a right hand. Bake the left
+    /// reflection into the vertices so culling and lighting see the outer
+    /// surface on both gloves. The shared source mesh is never modified.
+    pub(super) fn glove_part(
+        &self,
+        commands: &mut Commands,
+        parent: Entity,
+        name: &str,
+        mut mirror: Option<&mut Assets<Mesh>>,
+    ) -> Entity {
         let file = self.files.get(&self.art.service).expect("service model");
         let node = self.nodes.get(&file.named_nodes[name]).unwrap();
         let parts = self.meshes.get(node.mesh.as_ref().unwrap()).unwrap();
@@ -190,7 +203,26 @@ impl Models<'_> {
             .with_children(|p| {
                 for prim in &parts.primitives {
                     p.spawn((
-                        Mesh3d(prim.mesh.clone()),
+                        Mesh3d(if let Some(meshes) = mirror.as_deref_mut() {
+                            let mut mirrored = meshes
+                                .get(&prim.mesh)
+                                .expect("loaded service surface")
+                                .clone();
+                            mirrored.scale_by(vec3(-1., 1., 1.));
+                            mirrored
+                                .invert_winding()
+                                .expect("indexed service triangles");
+                            if let Some(bevy::mesh::VertexAttributeValues::Float32x4(tangents)) =
+                                mirrored.attribute_mut(Mesh::ATTRIBUTE_TANGENT)
+                            {
+                                for tangent in tangents {
+                                    tangent[3] *= -1.;
+                                }
+                            }
+                            meshes.add(mirrored)
+                        } else {
+                            prim.mesh.clone()
+                        }),
                         MeshMaterial3d(prim.material.clone().unwrap()),
                         Pickable::IGNORE,
                     ));

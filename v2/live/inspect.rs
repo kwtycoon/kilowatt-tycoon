@@ -49,6 +49,7 @@ enum Field {
     Health,
     Reliability,
     Connector,
+    Garage,
     SessionTitle,
     Driver,
     Progress,
@@ -299,6 +300,38 @@ fn mount(
                         ))
                         .with_child(field(font, Field::Connector, 14.));
                 });
+                panel
+                    .spawn((
+                        Button,
+                        super::garage::Open,
+                        Name::new("Garage · work on site"),
+                        Node {
+                            width: percent(100.),
+                            height: px(42.),
+                            flex_shrink: 0.,
+                            align_items: AlignItems::Center,
+                            justify_content: JustifyContent::Center,
+                            column_gap: px(8.),
+                            ..default()
+                        },
+                        BackgroundColor(Color::srgb_u8(23, 71, 69)),
+                        BorderRadius::all(px(8.)),
+                    ))
+                    .with_children(|r| {
+                        r.spawn((
+                            ImageNode {
+                                color: MINT,
+                                ..ImageNode::new(assets.load("kw://v2/art/icons/wrench.png"))
+                            },
+                            Node {
+                                width: px(19.),
+                                height: px(19.),
+                                ..default()
+                            },
+                            Pickable::IGNORE,
+                        ));
+                        r.spawn(field(font, Field::Garage, 15.));
+                    });
                 panel.spawn(column(9.)).with_children(|session| {
                     session.spawn(row()).with_children(|r| {
                         r.spawn(field(font, Field::SessionTitle, 13.));
@@ -390,7 +423,28 @@ fn session(driver: &Driver) -> String {
 
 fn guidance(c: &Charger, queued: bool, can_guard: bool) -> (String, Color) {
     let Some(fault) = c.current_fault else {
-        return if c.is_disabled {
+        return if c.rack_degraded() {
+            let spec = c.rack_spec();
+            let i = c
+                .rack
+                .modules
+                .iter()
+                .take(spec.count)
+                .enumerate()
+                .min_by(|(_, a), (_, b)| a.factor().total_cmp(&b.factor()))
+                .unwrap()
+                .0;
+            (
+                format!(
+                    "P{} · {}. Rack output {:.1} of {:.1} kW. Open Garage to inspect.",
+                    i + 1,
+                    c.rack.modules[i].condition(),
+                    c.conversion().capacity_kw,
+                    spec.nominal_kw()
+                ),
+                GOLD,
+            )
+        } else if c.is_disabled {
             ("Charging is disabled.".into(), WARNING)
         } else if c.connectors.heads[c.inspection_head()].flex > 0. {
             let flex = c.connectors.heads[c.inspection_head()].flex;
@@ -420,6 +474,15 @@ fn guidance(c: &Charger, queued: bool, can_guard: bool) -> (String, Color) {
                 WARNING,
             )
         };
+    }
+    if !queued && kilowatt_tycoon::systems::garage::eligible(c) {
+        return (
+            format!(
+                "{}. Open Garage to replace the lead with your hero or technician.",
+                fault.display_name()
+            ),
+            WARNING,
+        );
     }
     let instruction = if queued {
         "Service requested. A hero at the panel doubles repair speed."
@@ -544,7 +607,39 @@ fn refresh(
                 PAPER,
             ),
             Field::Health => (format!("Health  {:.0}%", c.health * 100.), DIM),
+            Field::Reliability if c.rack_spec().count > 0 => {
+                let spec = c.rack_spec();
+                let label = if c.rack_degraded() {
+                    format!("Rack  {:.1} kW", c.conversion().capacity_kw)
+                } else if c.flow.output_kw > 0. {
+                    format!(
+                        "Loss  {:.1} kW",
+                        (c.flow.input_kw - c.flow.output_kw).max(0.)
+                    )
+                } else {
+                    format!("Modules  {}/{}", c.rack.online(spec.count), spec.count)
+                };
+                (label, if c.rack_degraded() { GOLD } else { DIM })
+            }
             Field::Reliability => (format!("Reliability  {:.0}%", c.reliability * 100.), DIM),
+            Field::Garage => {
+                if queued {
+                    ("Garage   ·   Technician assigned".into(), DIM)
+                } else if !kilowatt_tycoon::systems::garage::eligible(c) {
+                    ("Garage   ·   Resolve current fault first".into(), DIM)
+                } else if c.is_charging
+                    || c.connectors.engaged.is_some()
+                    || driver.is_some_and(|d| d.reserves_bay(false))
+                {
+                    ("Garage   ·   Clear bay    [J]".into(), GOLD)
+                } else if c.current_fault.is_some() {
+                    ("Garage   ·   Repair on site    [J]".into(), GOLD)
+                } else if c.rack_degraded() {
+                    ("Garage   ·   Restore power    [J]".into(), GOLD)
+                } else {
+                    ("Garage   ·   Customize & service    [J]".into(), MINT)
+                }
+            }
             Field::Connector => {
                 let i = c.inspection_head();
                 let wear = c.connectors.heads[i].wear();
@@ -685,6 +780,11 @@ fn action_text(action: Action, c: &Charger, queued: bool) -> String {
         Action::Reboot if c.current_fault == Some(FaultType::FirmwareFault) => "Hard reboot".into(),
         Action::Reboot => "Soft reboot".into(),
         Action::Dispatch if queued => "Dispatched".into(),
+        Action::Dispatch
+            if c.current_fault.is_some() && kilowatt_tycoon::systems::garage::eligible(c) =>
+        {
+            "Work as tech".into()
+        }
         Action::Dispatch => "Dispatch tech".into(),
         Action::UpgradeAntiTheft if c.anti_theft_cable => format!(
             "Sell anti-theft cable     +{}",

@@ -10,6 +10,7 @@ use kilowatt_tycoon::{
     states::AppState,
 };
 
+mod layout;
 mod model;
 use model::{COLUMNS, History, Readings};
 
@@ -27,7 +28,9 @@ const EXPORT: Color = Color::srgb_u8(92, 215, 220);
 const WARNING: Color = Color::srgb_u8(255, 131, 115);
 
 #[derive(Component)]
-pub(super) struct EnergyPanel;
+pub(super) struct EnergyPanel {
+    density: f32,
+}
 
 #[derive(Component)]
 struct Close;
@@ -36,6 +39,8 @@ struct Close;
 enum Field {
     Status,
     Load,
+    Total,
+    Charger(usize),
     Percent,
     Supply(usize),
     Use(usize),
@@ -64,11 +69,14 @@ enum Mark {
     Supply(usize),
     Use(usize),
     Column(usize),
+    TestCell,
 }
 
 pub(super) fn install(app: &mut App) {
-    app.add_systems(Startup, mount)
-        .add_systems(PostUpdate, refresh.before(UiSystems::Prepare));
+    app.add_systems(Startup, mount).add_systems(
+        PostUpdate,
+        (layout::fit, refresh).chain().before(UiSystems::Prepare),
+    );
 }
 
 fn rect(x: f32, y: f32, width: f32, height: f32) -> Node {
@@ -78,6 +86,24 @@ fn rect(x: f32, y: f32, width: f32, height: f32) -> Node {
         left: px(x),
         width: px(width),
         height: px(height),
+        ..default()
+    }
+}
+
+const LOAD_Y: f32 = 87.;
+const BALANCE_Y: f32 = 124.;
+const CHARGE_Y: f32 = 298.;
+const BASELINE: f32 = 413.;
+
+fn split_cell(show: bool) -> Node {
+    Node {
+        display: if show { Display::Flex } else { Display::None },
+        flex_grow: 1.,
+        flex_basis: px(0.),
+        min_width: px(0.),
+        flex_direction: FlexDirection::Column,
+        align_items: AlignItems::Center,
+        justify_content: JustifyContent::Center,
         ..default()
     }
 }
@@ -92,15 +118,15 @@ fn mount(mut commands: Commands, server: Res<AssetServer>) {
     // The core's UiScale uses a minimum 1600 x 900 design space.
     commands
         .spawn((
-            EnergyPanel,
+            EnergyPanel { density: 1. },
             Name::new("Energy dashboard"),
             GlobalZIndex(400),
             Node {
                 position_type: PositionType::Absolute,
-                top: px(170.),
-                right: px(16.),
-                width: px(366.),
-                height: px(650.),
+                top: px(layout::TOP),
+                right: px(layout::RIGHT),
+                width: px(layout::WIDTH),
+                height: px(layout::HEIGHT),
                 display: Display::None,
                 border: UiRect::all(px(1.)),
                 ..default()
@@ -206,10 +232,10 @@ fn mount(mut commands: Commands, server: Res<AssetServer>) {
             ));
 
             block(p, rect(0., 52., 364., 1.), LINE, 0.);
-            label(p, 18., 68., "Grid load", 16., PAPER);
-            value(p, Field::Load, 278., 69., 14., DIM);
-            value(p, Field::Percent, 346., 64., 20., GRID);
-            for (y, mark) in [(94., Mark::Load), (260., Mark::Charge)] {
+            label(p, 18., 60., "Grid load", 16., PAPER);
+            value(p, Field::Load, 278., 61., 14., DIM);
+            value(p, Field::Percent, 346., 57., 20., GRID);
+            for (y, mark) in [(LOAD_Y, Mark::Load), (CHARGE_Y, Mark::Charge)] {
                 block(p, rect(18., y, 328., 6.), LINE, 3.);
                 p.spawn((
                     mark,
@@ -225,7 +251,7 @@ fn mount(mut commands: Commands, server: Res<AssetServer>) {
             for (x, title, rows) in [
                 (
                     18.,
-                    "SUPPLY   /   kW",
+                    "SUPPLY",
                     &[
                         ("Grid import", GRID),
                         ("Solar", GOLD),
@@ -234,9 +260,9 @@ fn mount(mut commands: Commands, server: Res<AssetServer>) {
                 ),
                 (
                     192.,
-                    "USE   /   kW",
+                    "USE",
                     &[
-                        ("EV charging", MINT),
+                        ("Charger input", MINT),
                         ("Grid export", EXPORT),
                         ("Battery in", STORAGE),
                         ("Curtailed", WARNING),
@@ -244,10 +270,11 @@ fn mount(mut commands: Commands, server: Res<AssetServer>) {
                 ),
             ] {
                 let supply = x == 18.;
-                label(p, x, 114., title, 12., DIM);
-                block(p, rect(x, 135., 154., 9.), LINE, 2.);
+                label(p, x, 102., title, 12., DIM);
+                value(p, Field::Total, x + 154., 100., 14., PAPER);
+                block(p, rect(x, BALANCE_Y, 154., 8.), LINE, 2.);
                 for (i, &(name, color)) in rows.iter().enumerate() {
-                    let y = 151. + 20. * i as f32;
+                    let y = 139. + 20. * i as f32;
                     let (mark, field) = if supply {
                         (Mark::Supply(i), Field::Supply(i))
                     } else {
@@ -255,7 +282,7 @@ fn mount(mut commands: Commands, server: Res<AssetServer>) {
                     };
                     p.spawn((
                         mark,
-                        rect(x, 135., 0., 9.),
+                        rect(x, BALANCE_Y, 0., 8.),
                         BackgroundColor(color),
                         Pickable::IGNORE,
                     ));
@@ -264,24 +291,73 @@ fn mount(mut commands: Commands, server: Res<AssetServer>) {
                     value(p, field, x + 154., y - 1., 14., PAPER);
                 }
             }
-            label(p, 31., 211., "PV capacity", 13., DIM);
-            value(p, Field::SolarRating, 172., 211., 13., DIM);
-            label(p, 18., 237., "Battery", 14., PAPER);
-            value(p, Field::Battery, 169., 238., 13., STORAGE);
-            value(p, Field::Charge, 346., 237., 14., PAPER);
+            label(p, 31., 199., "PV capacity", 13., DIM);
+            value(p, Field::SolarRating, 172., 199., 13., DIM);
 
-            block(p, rect(18., 280., 328., 1.), LINE, 0.);
-            label(p, 18., 294., "Grid demand", 16., PAPER);
-            value(p, Field::Average, 346., 294., 15., GRID);
-            block(p, rect(18., 322., 328., 76.), INK, 7.);
-            for (i, y) in [390., 360., 330.].into_iter().enumerate() {
+            // Break down the mint charger-input row separately. Only a
+            // real diagnostic draw gets a third column. No double counting
+            // against the utility meter or the vehicle session total.
+            p.spawn((
+                rect(18., 221., 328., 49.),
+                BackgroundColor(TILE),
+                BorderRadius::all(px(8.)),
+                Pickable::IGNORE,
+            ))
+            .with_children(|strip| {
+                for (i, (title, tint)) in [
+                    ("To vehicles", MINT),
+                    ("Garage test", GOLD),
+                    ("Charger losses", PAPER),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let mut cell = strip.spawn((
+                        split_cell(i != 1),
+                        BackgroundColor(Color::NONE),
+                        Pickable::IGNORE,
+                    ));
+                    if i == 1 {
+                        cell.insert(Mark::TestCell);
+                    }
+                    cell.with_children(|c| {
+                        c.spawn((
+                            Text::new(title),
+                            face(13.),
+                            TextColor(DIM),
+                            TextLayout::new_with_no_wrap(),
+                            Pickable::IGNORE,
+                        ));
+                        c.spawn((
+                            Field::Charger(i),
+                            Text::new(""),
+                            face(16.),
+                            TextColor(tint),
+                            TextLayout::new_with_no_wrap(),
+                            Pickable::IGNORE,
+                        ));
+                    });
+                }
+            });
+            label(p, 18., 275., "Battery", 14., PAPER);
+            value(p, Field::Battery, 169., 276., 13., STORAGE);
+            value(p, Field::Charge, 346., 275., 14., PAPER);
+
+            block(p, rect(18., 314., 328., 1.), LINE, 0.);
+            label(p, 18., 320., "Grid demand", 16., PAPER);
+            value(p, Field::Average, 346., 320., 15., GRID);
+            block(p, rect(18., BASELINE - 68., 328., 76.), INK, 7.);
+            for (i, y) in [BASELINE, BASELINE - 30., BASELINE - 60.]
+                .into_iter()
+                .enumerate()
+            {
                 value(p, Field::Axis(i), 56., y - 7., 11., DIM);
                 block(p, rect(63., y, 275., 1.), LINE.with_alpha(0.6), 0.);
             }
             for i in 0..COLUMNS {
                 p.spawn((
                     Mark::Column(i),
-                    rect(26., 390., 0., 0.),
+                    rect(26., BASELINE, 0., 0.),
                     Pickable::IGNORE,
                     BackgroundGradient::from(LinearGradient::to_top(vec![
                         ColorStop::new(GRID.with_alpha(0.20), percent(0.)),
@@ -291,16 +367,16 @@ fn mount(mut commands: Commands, server: Res<AssetServer>) {
                     BorderRadius::all(px(1.5)),
                 ));
             }
-            value(p, Field::Empty, 264., 351., 13., DIM);
+            value(p, Field::Empty, 264., BASELINE - 39., 13., DIM);
             for (i, x) in [82., 216., 346.].into_iter().enumerate() {
-                value(p, Field::Time(i), x, 400., 12., DIM);
+                value(p, Field::Time(i), x, BASELINE + 10., 12., DIM);
             }
-            label(p, 18., 424., "Peak demand today", 14., DIM);
-            value(p, Field::Peak, 346., 423., 15., GOLD);
+            label(p, 18., 443., "Peak demand today", 14., DIM);
+            value(p, Field::Peak, 346., 442., 15., GOLD);
 
-            block(p, rect(18., 455., 328., 1.), LINE, 0.);
-            label(p, 18., 469., "Tariff", 16., PAPER);
-            value(p, Field::Tariff, 346., 470., 14., GOLD);
+            block(p, rect(18., 469., 328., 1.), LINE, 0.);
+            label(p, 18., 477., "Tariff", 16., PAPER);
+            value(p, Field::Tariff, 346., 478., 14., GOLD);
             for (i, (name, rate, amount)) in [
                 ("Import", Field::ImportRate, Field::EnergyCost),
                 ("Export", Field::ExportRate, Field::ExportCredit),
@@ -309,7 +385,7 @@ fn mount(mut commands: Commands, server: Res<AssetServer>) {
             .into_iter()
             .enumerate()
             {
-                let y = 501. + 26. * i as f32;
+                let y = 505. + 24. * i as f32;
                 label(p, 18., y, name, 14., DIM);
                 value(p, rate, 220., y, 14., DIM);
                 value(
@@ -353,7 +429,7 @@ fn refresh(
     build: Res<BuildState>,
     sites: Res<MultiSiteManager>,
     mut history: Local<History>,
-    mut root: Single<&mut Node, With<EnergyPanel>>,
+    mut root: Single<(&mut Node, &EnergyPanel)>,
     mut labels: Query<(&Field, &mut Text, &mut TextColor)>,
     mut marks: Query<
         (&Mark, &mut Node, &mut BackgroundColor),
@@ -367,13 +443,13 @@ fn refresh(
     let playing = *state.get() == AppState::Playing;
     let site = sites.active_site();
     let visible = playing && energy.open && site.is_some();
-    let display = if visible {
+    let visibility = if visible {
         Display::Flex
     } else {
         Display::None
     };
-    if root.display != display {
-        root.display = display;
+    if root.0.display != visibility {
+        root.0.display = visibility;
     }
     if !matches!(state.get(), AppState::Playing | AppState::Paused) {
         *history = History::default();
@@ -394,6 +470,8 @@ fn refresh(
     }
 
     let r = Readings::from_site(site, clock.game_time);
+    let display = r.display_power();
+    let density = root.1.density;
     let meter = &site.utility_meter;
     let battery = &site.bess_state;
     let tariff = &site.site_energy_config;
@@ -432,8 +510,27 @@ fn refresh(
                 r.loading
                     .map_or_else(|| "—".into(), |f| format!("{:.0}%", 100. * f))
             }
-            Field::Supply(i) => format!("{:.1}", r.supply[i]),
-            Field::Use(i) => format!("{:.1}", r.uses[i]),
+            Field::Total => format!("{:.1} kW", display.total as f32 / 10.),
+            Field::Charger(i) => {
+                if display.chargers[i] == 0 && r.chargers[i] >= 0.001 {
+                    "<0.1 kW".into()
+                } else {
+                    format!("{:.1} kW", display.chargers[i] as f32 / 10.)
+                }
+            }
+            Field::Supply(i) | Field::Use(i) => {
+                let power = if matches!(*field, Field::Supply(_)) {
+                    display.supply[i]
+                } else {
+                    display.uses[i]
+                };
+                color.set_if_neq(TextColor(if power == 0 { DIM } else { PAPER }));
+                if power == 0 && i != 0 {
+                    "—".into()
+                } else {
+                    format!("{:.1}", power as f32 / 10.)
+                }
+            }
             Field::SolarRating => format!("{:.0} kW", site.grid.total_solar_kw),
             Field::Battery => match site.grid_import.bess_kw {
                 _ if site.grid.total_battery_kwh == 0. => "Not installed",
@@ -512,9 +609,9 @@ fn refresh(
         let scale = if total > 0. { 154. / total } else { 0. };
         rect(
             left + values[..i].iter().sum::<f32>() * scale,
-            135.,
+            BALANCE_Y,
             values[i] * scale,
-            9.,
+            8.,
         )
     };
     for (mark, mut node, mut color) in &mut marks {
@@ -523,12 +620,18 @@ fn refresh(
                 color.set_if_neq(BackgroundColor(loading_tint));
                 rect(
                     18.,
-                    94.,
+                    LOAD_Y,
                     328. * r.loading.unwrap_or_default().clamp(0., 1.),
                     6.,
                 )
             }
-            Mark::Charge => rect(18., 260., 328. * battery.soc_percent() / 100., 6.),
+            Mark::Charge => rect(
+                18.,
+                CHARGE_Y,
+                328. * (battery.soc_percent() / 100.).clamp(0., 1.),
+                6.,
+            ),
+            Mark::TestCell => split_cell(r.chargers[1] > 0.),
             Mark::Supply(i) => segment(18., &r.supply, i),
             Mark::Use(i) => segment(192., &r.uses, i),
             Mark::Column(i) => {
@@ -537,7 +640,12 @@ fn refresh(
                 {
                     let width = 275. / chart.count as f32;
                     let height = (60. * kw / axis_max).clamp(1., 60.);
-                    rect(63. + width * i as f32, 390. - height, width - 1., height)
+                    rect(
+                        63. + width * i as f32,
+                        BASELINE - height,
+                        width - 1.,
+                        height,
+                    )
                 } else {
                     Node {
                         display: Display::None,
@@ -546,6 +654,6 @@ fn refresh(
                 }
             }
         };
-        node.set_if_neq(updated);
+        node.set_if_neq(layout::scaled(updated, density));
     }
 }

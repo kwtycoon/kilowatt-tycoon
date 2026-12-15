@@ -4,11 +4,11 @@
 set -eu
 cd "$(dirname "$0")/../.."
 if [ "$#" -eq 0 ]; then
-    set -- operators host mallard onboarding guided menus return smoke traffic wear service jam jam-tech jam-guard jam-overview jam-close management upgrades lighting parking cast people incidents hero sites open-days fleet fleet-fast bays marina connectors
+    set -- operators host mallard onboarding guided shift menus return smoke traffic wear service garage garage-practice garage-clear garage-ac garage-tech garage-live garage-fatal garage-touch garage-rework garage-fit garage-rack jam jam-tech jam-guard jam-overview jam-close management upgrades lighting parking cast people incidents hero sites open-days fleet fleet-fast bays marina connectors
 fi
 for stage do
     case "$stage" in
-        operators|host|mallard|onboarding|guided|menus|return|smoke|traffic|management|upgrades|lighting|parking|cast|people|incidents|hero|sites|wear|service|jam|jam-tech|jam-guard|jam-overview|jam-close|connectors|open-days|fleet|fleet-fast|marina|marina-rescue|bays) ;;
+        operators|host|mallard|onboarding|guided|shift|menus|return|smoke|traffic|management|upgrades|lighting|parking|cast|people|incidents|hero|sites|wear|service|garage|garage-practice|garage-clear|garage-ac|garage-tech|garage-live|garage-fatal|garage-touch|garage-rework|garage-fit|garage-rack|jam|jam-tech|jam-guard|jam-overview|jam-close|connectors|open-days|fleet|fleet-fast|marina|marina-rescue|bays) ;;
         *) printf 'Unknown native playtest "%s"\n' "$stage" >&2; exit 2 ;;
     esac
 done

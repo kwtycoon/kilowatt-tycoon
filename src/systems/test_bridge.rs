@@ -103,6 +103,7 @@ pub struct UiElementQueries<'w, 's> {
             &'static UiGlobalTransform,
             &'static ComputedNode,
             &'static Name,
+            &'static InheritedVisibility,
         ),
         With<Button>,
     >,
@@ -242,7 +243,8 @@ pub fn update_test_bridge(
     let mut snapshot = BridgeSnapshot {
         app_state: format!("{:?}", *app_state.get()),
         perspective: view.as_ref().is_some_and(|view| view.site.is_some()),
-        hud_hidden: hud.iter().any(|camera| !camera.is_active),
+        // The browser's protocol tab must leave the service controls clear.
+        hud_hidden: game_clock.in_service() || hud.iter().any(|camera| !camera.is_active),
         tutorial_step: tutorial.current_step.map(|s| format!("{s:?}")),
         day_number: game_clock.day,
         cash: game_state.cash,
@@ -263,8 +265,8 @@ pub fn update_test_bridge(
 
     // The two renderers can have separate buttons for the same action.
     // Never let a collapsed copy replace the visible control's bounds.
-    for (ugt, cn, name) in &ui.named_buttons {
-        if !cn.is_empty() {
+    for (ugt, cn, name, visible) in &ui.named_buttons {
+        if visible.get() && !cn.is_empty() {
             snapshot
                 .elements
                 .insert(format!("Button_{name}"), to_rect(ugt, cn, dpr));
@@ -313,6 +315,7 @@ pub fn update_test_bridge(
             crate::resources::GameSpeed::Normal => "SpeedButton_Normal",
             crate::resources::GameSpeed::Fast => "SpeedButton_Fast",
             crate::resources::GameSpeed::Paused => "SpeedButton_Paused",
+            crate::resources::GameSpeed::Service => "SpeedButton_Service",
         };
         snapshot.elements.insert(name.into(), to_rect(ugt, cn, dpr));
     }

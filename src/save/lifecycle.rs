@@ -62,6 +62,9 @@ pub(super) fn reset(world: &mut World, mut started: Local<bool>) {
     >(world);
     world.remove_resource::<SetupStep>();
     world.remove_resource::<super::snapshot::Equipment>();
+    if world.contains_resource::<super::MorningWork>() {
+        world.insert_resource(super::MorningWork::default());
+    }
     if let Some(before) = world.remove_resource::<AccountBeforeWeek>() {
         let mut profile = before.0;
         if profile.player_id.is_none() {
@@ -116,6 +119,7 @@ pub(super) fn reset(world: &mut World, mut started: Local<bool>) {
 }
 
 pub(super) fn launch(world: &mut World) {
+    let garage = world.contains_resource::<super::MorningWork>();
     let route = std::mem::take(&mut *world.resource_mut::<Launch>());
     let files = &mut *world.resource_mut::<Files>();
     let reviewed = files.company.revision();
@@ -133,6 +137,7 @@ pub(super) fn launch(world: &mut World) {
     let mut saves = CompanySaves::default();
     let company = match result {
         Ok(Some(c)) => {
+            saves.garage_only = c.equipment.held.is_some() && !garage;
             files.last_audio = c.audio;
             files.last_player_id.clone_from(&c.profile.player_id);
             saves.summary = c.summary();
@@ -177,6 +182,7 @@ pub(super) fn launch(world: &mut World) {
     }
     match route {
         Launch::Home => {}
+        Launch::Continue if saves.garage_only => {}
         Launch::Continue => {
             if let Some(company) = company {
                 saves.show_continue = false;
@@ -191,6 +197,7 @@ pub(super) fn launch(world: &mut World) {
         }
         Launch::New => {
             saves.show_continue = false;
+            saves.garage_only = false;
             if matches!(saves.status, SaveStatus::Saved | SaveStatus::Recovered) {
                 saves.status = SaveStatus::Idle;
             }

@@ -134,7 +134,13 @@ pub fn power_system(
     for (charger, belongs) in &chargers {
         if belongs.site_id == *site_id {
             // Calculate apparent power drawn from grid for this charger's output
-            let apparent_power_kva = charger.input_kva(charger.current_power_kw);
+            // Use the same interval as the utility. A final partial
+            // session may have closed its meter by this point.
+            let apparent_power_kva = if charger.flow.settled {
+                charger.flow.input_kva
+            } else {
+                charger.input_kva(charger.current_power_kw)
+            };
             site_state
                 .phase_loads
                 .add_load(charger.phase, apparent_power_kva);

@@ -454,6 +454,14 @@ pub fn ambient_to_customer_system(
         &crate::components::driver::Driver,
         &crate::components::BelongsToSite,
     )>,
+    chargers: Query<
+        (
+            Entity,
+            &crate::components::Charger,
+            &crate::components::BelongsToSite,
+        ),
+        Without<crate::components::Driver>,
+    >,
     transformers: Query<&crate::components::power::Transformer>,
     game_clock: Res<GameClock>,
 ) {
@@ -475,6 +483,7 @@ pub fn ambient_to_customer_system(
         .filter_map(|(d, _)| d.assigned_bay)
         .collect();
 
+    super::driver::reserve_service_bays(site, &chargers, &mut occupied_bays);
     for (entity, mut ambient, mut movement, cell, belongs) in &mut query {
         if belongs.site_id != site.id || !matches!(ambient.direction, TrafficDirection::LeftToRight)
         {
@@ -517,6 +526,7 @@ pub fn ambient_to_customer_system(
                 ambient.vehicle_type,
             ),
             charge_received_kwh: 0.0,
+            charge_carry_kwh: 0.0,
             target_charger_id: None,
             assigned_charger: None,
             assigned_bay: Some((bay_x, bay_y)),
@@ -637,6 +647,78 @@ mod tests {
                 .unwrap();
             assert_eq!((retail, ambient), (turn % 3 != 2, turn % 3 == 2));
             world.despawn(entity);
+        }
+    }
+
+    #[test]
+    fn an_open_garage_holds_its_bay_against_drive_bys_until_release() {
+        use crate::{
+            components::{BelongsToSite, Charger, Driver},
+            resources::{BuildState, SiteState, TileContent},
+        };
+        let id = SiteId(1);
+        let mut site = SiteState::new(
+            id,
+            SiteArchetype::ParkingLot,
+            "Work".into(),
+            500.,
+            1.,
+            1,
+            (16, 12),
+        );
+        site.grid
+            .set_tile_content(4, 5, TileContent::ParkingBaySouth);
+        site.grid.set_tile_content(4, 6, TileContent::Lot);
+        site.grid
+            .place_charger(4, 5, ChargerPadType::DCFC50)
+            .unwrap();
+        let entry = site.grid.entry_pos;
+        let mut sites = MultiSiteManager::default();
+        sites.owned_sites.insert(id, site);
+        sites.switch_to_site(id).unwrap();
+        let mut app = App::new();
+        app.insert_resource(sites)
+            .init_resource::<BuildState>()
+            .init_resource::<GameClock>()
+            .add_systems(Update, ambient_to_customer_system);
+        app.world_mut().resource_mut::<BuildState>().is_open = true;
+        let unit = app
+            .world_mut()
+            .spawn((
+                Charger {
+                    grid_position: Some((4, 6)),
+                    ..default()
+                },
+                BelongsToSite::new(id),
+            ))
+            .id();
+        for reserved in [true, false] {
+            app.world_mut()
+                .get_mut::<Charger>(unit)
+                .unwrap()
+                .connectors
+                .service = reserved;
+            let e = app
+                .world_mut()
+                .spawn((
+                    InterestedVehicle,
+                    AmbientVehicle {
+                        vehicle_type: VehicleType::Compact,
+                        direction: TrafficDirection::LeftToRight,
+                        mood: DriverMood::Neutral,
+                        is_interested: true,
+                        original_speed: 110.,
+                    },
+                    VehicleMovement::default(),
+                    AgentPos(UVec3::new((entry.0 + 1) as u32, entry.1 as u32, 0)),
+                    BelongsToSite::new(id),
+                ))
+                .id();
+            app.update();
+            assert_eq!(
+                app.world().get::<Driver>(e).and_then(|d| d.assigned_bay),
+                (!reserved).then_some((4, 5))
+            );
         }
     }
 

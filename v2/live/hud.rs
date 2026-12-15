@@ -7,6 +7,7 @@ use kilowatt_tycoon::{
 };
 
 mod cards;
+pub(super) mod kit;
 mod listing;
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) use listing::addon_slug;
@@ -31,6 +32,7 @@ const WARNING: Color = Color::srgb_u8(255, 131, 115);
 pub(super) struct Photographing;
 
 pub(super) fn install(app: &mut App) {
+    kit::install(app);
     let font = app
         .world()
         .resource::<AssetServer>()
@@ -486,21 +488,26 @@ fn build_row(
         } else {
             format!("${cost}")
         };
-        row.spawn((
-            Price,
-            Text::new(price),
-            TextLayout::new_with_no_wrap(),
-            TextFont {
-                font: font.clone(),
-                font_size: 15.,
-                ..default()
-            },
-            Node {
-                position_type: PositionType::Absolute,
-                ..default()
-            },
-            Pickable::IGNORE,
-        ));
+        let sticker = row
+            .spawn((
+                Price,
+                Text::new(price),
+                TextLayout::new_with_no_wrap(),
+                TextFont {
+                    font: font.clone(),
+                    font_size: 15.,
+                    ..default()
+                },
+                Node {
+                    position_type: PositionType::Absolute,
+                    ..default()
+                },
+                Pickable::IGNORE,
+            ))
+            .id();
+        if tool.is_charger() {
+            kit::mount(row, font, tool, sticker);
+        }
     });
 }
 

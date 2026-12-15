@@ -4,7 +4,7 @@ use super::*;
 use crate::components::{FaultType, SeveredCable};
 use crate::resources::{HeroActivity, HeroAssignment, SiteState, WarrantyTier};
 
-pub(super) fn parts_bill(
+pub(crate) fn parts_bill(
     game: &mut GameState,
     fault: FaultType,
     cable_cost: f32,
@@ -33,7 +33,7 @@ pub struct CompletedRepairs<'w> {
 }
 
 impl CompletedRepairs<'_> {
-    pub(super) fn finish(
+    pub fn finish(
         &mut self,
         commands: &mut Commands,
         id: Entity,
@@ -112,7 +112,7 @@ pub fn hero_repair_system(
         hero.clear();
         return;
     }
-    if clock.is_paused() {
+    if clock.is_paused() || c.connectors.service {
         return;
     }
     let Some(fault) = c.current_fault.filter(FaultType::requires_technician) else {

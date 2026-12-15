@@ -3,11 +3,17 @@
 use super::*;
 use crate::{
     components::{Charger, FaultType, Transformer},
+    events::{ChargerFaultResolvedEvent, RepairCompleteEvent},
     hooks::{ChargerIndex, HooksPlugin},
-    systems::{self, northstar_movement::queue_test::load_site},
+    systems::{
+        self,
+        garage::{Action, Assembly, Circuit, Desk, Location, Order},
+        northstar_movement::queue_test::load_site,
+    },
 };
-use bevy::ecs::system::RunSystemOnce;
+use bevy::ecs::system::{RunSystemOnce, SystemState};
 use std::path::PathBuf;
+mod shifts;
 
 struct TestFolder(PathBuf);
 
@@ -30,6 +36,10 @@ impl Drop for TestFolder {
 }
 
 fn boot(folder: &TestFolder, launch: Launch) -> App {
+    boot_in_view(folder, launch, false)
+}
+
+fn boot_in_view(folder: &TestFolder, launch: Launch, garage: bool) -> App {
     let mut app = App::new();
     app.add_plugins(HooksPlugin)
         .insert_resource(Files::new(folder.device()))
@@ -61,6 +71,12 @@ fn boot(folder: &TestFolder, launch: Launch) -> App {
         .insert_resource(State::new(AppState::Playing))
         .init_resource::<NextState<AppState>>()
         .insert_resource(launch);
+    if garage {
+        app.init_resource::<MorningWork>()
+            .add_message::<RepairCompleteEvent>()
+            .add_message::<ChargerFaultResolvedEvent>()
+            .add_message::<SaveAction>();
+    }
     lifecycle::launch(app.world_mut());
     app
 }
@@ -156,6 +172,289 @@ fn restore(world: &mut World) {
     world
         .run_system_once(systems::sync_transformers_with_grid)
         .unwrap();
+}
+
+fn open_work_order(world: &mut World) -> Order {
+    world.init_resource::<Messages<RepairCompleteEvent>>();
+    world.init_resource::<Messages<ChargerFaultResolvedEvent>>();
+    let id = charger(world, SiteId(1));
+    let mut state = SystemState::<Desk>::new(world);
+    let mut desk = state.get_mut(world);
+    let mut order = desk.start(id, 0, false).unwrap();
+    desk.clock.set_speed(GameSpeed::Service);
+    order.work.arrive(Location::Bay);
+    order
+}
+
+#[test]
+fn garage_practice_cannot_load_retry_or_replace_the_company() {
+    let folder = TestFolder::new();
+    let mut app = boot_in_view(&folder, Launch::New, true);
+    add_sites(app.world_mut(), &[SiteArchetype::ParkingLot]);
+    watch_build(app.world_mut());
+    let slot = folder.0.join("kwtycoon.company.a");
+    let paid = std::fs::read(&slot).unwrap();
+
+    temporary_company(&mut app);
+    let world = app.world_mut();
+    world.insert_resource(Launch::Home);
+    lifecycle::launch(world);
+    let saves = world.resource::<CompanySaves>();
+    assert_eq!(saves.status, SaveStatus::Disabled);
+    assert!(saves.summary.is_none() && !saves.show_continue && !saves.can_retry_service());
+    let files = world.resource::<Files>();
+    assert_eq!(files.company.revision(), None);
+    assert_eq!(files.weekly.revision(), None);
+
+    world.resource_mut::<GameState>().add_charging_revenue(53.);
+    watch_build(world);
+    assert!(!checkpoint(world, false, true));
+    assert_eq!(std::fs::read(slot).unwrap(), paid);
+    assert!(!folder.0.join("kwtycoon.company.b").exists());
+}
+
+#[test]
+fn a_configured_rebuild_is_paid_once_on_either_side_of_entity_sync() {
+    use crate::systems::{build_input::try_place_tile, garage::Kit};
+    let folder = TestFolder::new();
+    let mut app = boot_in_view(&folder, Launch::New, true);
+    let w = app.world_mut();
+    add_sites(w, &[SiteArchetype::ParkingLot]);
+    let old = charger(w, SiteId(1));
+    let (x, y) = w.get::<Charger>(old).unwrap().grid_position.unwrap();
+    let mut placement = SystemState::<(
+        ResMut<GameState>,
+        ResMut<MultiSiteManager>,
+        Query<&Transformer>,
+    )>::new(w);
+    let (mut game, mut manager, transformers) = placement.get_mut(w);
+    let site = manager.active_site_mut().unwrap();
+    let mut build = BuildState {
+        selected_tool: BuildTool::Sell,
+        ..default()
+    };
+    try_place_tile(
+        &mut build,
+        &mut game,
+        site,
+        Kit::default(),
+        &transformers,
+        x,
+        y,
+    );
+    let balance = game.cash;
+    let count = game.ledger.transaction_count();
+    build.selected_tool = BuildTool::ChargerDCFC150;
+    let kit = Kit {
+        finish: 1,
+        swivel: true,
+    };
+    try_place_tile(&mut build, &mut game, site, kit, &transformers, x, y);
+    assert_eq!(game.cash, balance - 80_170.);
+    assert_eq!(site.pending_charger_kits.len(), 1);
+    let mut duplicate = Company::capture(w, false);
+    assert!(duplicate.valid() && duplicate.equipment.chargers.is_empty());
+    duplicate
+        .equipment
+        .chargers
+        .push((SiteId(1), w.get::<Charger>(old).unwrap().clone()));
+    assert!(
+        !duplicate.valid(),
+        "one owner per pad, including pending kits"
+    );
+
+    // The toolkit can change independently while the paid cabinet waits.
+    w.insert_resource(Kit {
+        finish: 2,
+        swivel: false,
+    });
+    let verify = |world: &mut World| {
+        world
+            .run_system_once(systems::sync_chargers_with_grid)
+            .unwrap();
+        let mut chargers = world.query::<&Charger>();
+        let c = chargers.single(world).unwrap();
+        assert_eq!(c.connectors.finish, 1);
+        assert_eq!(c.connectors.reinforced_guide, [true, true]);
+        assert_eq!(c.connectors.heads[0].cycles, 0);
+        assert!(
+            world
+                .resource::<MultiSiteManager>()
+                .active_site()
+                .unwrap()
+                .pending_charger_kits
+                .is_empty()
+        );
+        let game = world.resource::<GameState>();
+        assert_eq!(game.cash, balance - 80_170.);
+        assert_eq!(game.ledger.transaction_count(), count + 1);
+    };
+    for _ in 0..2 {
+        assert!(checkpoint(w, false, false));
+        let mut cold = boot(&folder, Launch::Continue);
+        restore(cold.world_mut());
+        verify(cold.world_mut());
+        verify(w);
+        assert!(w.get::<Charger>(old).is_none());
+    }
+}
+
+fn perform(world: &mut World, order: &mut Order, steps: &[Action], roll: f32) {
+    let mut system = SystemState::<(Desk, Commands)>::new(world);
+    for &action in steps {
+        let (mut desk, mut commands) = system.get_mut(world);
+        desk.act(order, action, &mut commands, || roll).unwrap();
+        order.work.tick(order.work.remaining);
+        if let Some(to) = order.work.walking {
+            order.work.arrive(to);
+        }
+        system.apply(world);
+    }
+}
+
+#[test]
+fn a_closed_lot_saves_the_returned_assembly_and_fees_only_after_handback() {
+    use Action::{
+        ContinueLive, Door, Finish, Fit, Guide, HandBack, LoadTest, Remove, Retainer, Select,
+        Shield, Startup, Upgrade,
+    };
+    let folder = TestFolder::new();
+    let mut app = boot(&folder, Launch::New);
+    app.add_message::<SaveAction>();
+    let w = app.world_mut();
+    add_sites(w, &[SiteArchetype::ParkingLot]);
+    watch_build(w);
+    let balance = w.resource::<GameState>().cash;
+    let mut job = open_work_order(w);
+    perform(
+        w,
+        &mut job,
+        &[
+            Select(1),
+            Finish(2),
+            Upgrade,
+            Door,
+            ContinueLive,
+            Shield,
+            Guide,
+            Retainer,
+            Remove,
+            Fit,
+        ],
+        0.99,
+    );
+    assert_eq!(job.work.quote.target, 1);
+    let price = job.work.quote.connector + systems::garage::GUIDE_PRICE + 40.;
+    assert_eq!(w.resource::<GameState>().cash, balance - price);
+    assert_eq!(w.resource::<GameClock>().game_time, 0.);
+    watch_build(w);
+    assert!(!checkpoint(w, false, true));
+    checkpoint_day_end(w);
+    // A speed change alone may not turn a disassembled machine into a save.
+    w.resource_mut::<GameClock>().set_speed(GameSpeed::Fast);
+    assert!(!checkpoint(w, false, false));
+    w.resource_mut::<GameClock>().set_speed(GameSpeed::Service);
+    for request in [
+        SaveAction::Save,
+        SaveAction::Menu,
+        SaveAction::New,
+        SaveAction::Discard,
+        SaveAction::Continue,
+        SaveAction::RetryService,
+    ] {
+        w.write_message(request);
+        actions(w);
+        assert!(matches!(
+            w.resource::<NextState<AppState>>(),
+            NextState::Unchanged
+        ));
+    }
+    assert!(!folder.0.join("kwtycoon.company.b").exists());
+    assert_eq!(
+        boot(&folder, Launch::Continue)
+            .world()
+            .resource::<GameState>()
+            .cash,
+        balance
+    );
+    perform(
+        w,
+        &mut job,
+        &[Guide, Retainer, Shield, Door, Startup, LoadTest, HandBack],
+        0.99,
+    );
+    w.resource_mut::<GameClock>().pause();
+    watch_build(w);
+    assert!(!folder.0.join("kwtycoon.company.b").exists());
+    w.resource_mut::<GameClock>().set_speed(GameSpeed::Fast);
+    // No mouse edge or delayed debounce tick is needed.
+    watch_build(w);
+    let mut resumed = boot(&folder, Launch::Continue);
+    let w = resumed.world_mut();
+    restore(w);
+    let c = w.get::<Charger>(charger(w, SiteId(1))).unwrap();
+    assert_eq!(c.connectors.finish, 2);
+    assert_eq!(c.connectors.revision, [0, 1]);
+    assert_eq!(c.connectors.reinforced_guide, [false, true]);
+    assert_eq!(c.connectors.heads[0].cycles, 11);
+    assert!(c.can_accept_driver() && !c.connectors.service);
+    assert_eq!(c.total_repair_opex, price);
+    let game = w.resource::<GameState>();
+    assert_eq!(game.cash, balance - price);
+    let statement = game.ledger.daily_totals(game.ledger.current_date);
+    assert_eq!(statement.repair_labor, 40.);
+    assert_eq!(statement.repair_parts, price - 40.);
+    assert!(!w.resource::<GameClock>().in_service());
+}
+
+#[test]
+fn only_a_fatal_incident_can_retry_the_original_morning() {
+    let folder = TestFolder::new();
+    let mut app = boot(&folder, Launch::New);
+    app.add_message::<SaveAction>();
+    let w = app.world_mut();
+    add_sites(w, &[SiteArchetype::ParkingLot]);
+    watch_build(w);
+    let balance = w.resource::<GameState>().cash;
+    let mut job = open_work_order(w);
+    perform(w, &mut job, &[Action::Finish(1), Action::Door], 0.);
+    w.resource_mut::<GameClock>().pause();
+    w.write_message(SaveAction::RetryService);
+    actions(w);
+    assert!(matches!(
+        w.resource::<NextState<AppState>>(),
+        NextState::Unchanged
+    ));
+    w.resource_mut::<GameClock>().resume();
+    perform(w, &mut job, &[Action::ContinueLive], 0.);
+    assert!(w.resource::<GameClock>().is_paused());
+    assert!(w.resource::<GameState>().cash < balance);
+    for request in [SaveAction::Save, SaveAction::Continue, SaveAction::Menu] {
+        w.write_message(request);
+        actions(w);
+        assert!(matches!(
+            w.resource::<NextState<AppState>>(),
+            NextState::Unchanged
+        ));
+    }
+    assert!(w.resource::<CompanySaves>().can_retry_service());
+    w.write_message(SaveAction::RetryService);
+    actions(w);
+    assert!(matches!(
+        w.resource::<NextState<AppState>>(),
+        NextState::Pending(AppState::Loading)
+    ));
+    assert!(matches!(w.resource::<Launch>(), Launch::Continue));
+    assert!(!folder.0.join("kwtycoon.company.b").exists());
+    let mut resumed = boot(&folder, *w.resource::<Launch>());
+    let w = resumed.world_mut();
+    restore(w);
+    let c = w.get::<Charger>(charger(w, SiteId(1))).unwrap();
+    assert!(!c.connectors.service && c.can_accept_driver());
+    assert_eq!(c.connectors.finish, 0);
+    assert_eq!(w.resource::<GameState>().cash, balance);
+    assert!(!w.resource::<GameClock>().in_service());
+    assert!(w.resource::<TechnicianState>().is_available());
 }
 
 #[test]

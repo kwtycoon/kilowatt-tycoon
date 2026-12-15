@@ -7,13 +7,15 @@ use bevy::{
     render::view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk},
 };
 use kilowatt_tycoon::{
-    components::{Charger, ConnectorOperation, FaultType, LeadWear, PatienceLevel, VehicleType},
+    components::{
+        Charger, ConnectorOperation, DriverState, FaultType, LeadWear, PatienceLevel, VehicleType,
+    },
     resources::{
         Account, BuildState, DriverData, DriverSchedule, GameClock, GameSpeed, GameState,
         MultiSiteManager, PricingMode, SelectedChargerEntity, TechnicianState,
     },
     states::AppState,
-    systems::{AmbientTrafficTimer, release_connector},
+    systems::{AmbientTrafficTimer, garage::BayStatus, release_connector},
     ui::{RadialMenuAction, RadialMenuButton},
 };
 use std::path::PathBuf;
@@ -81,6 +83,7 @@ fn actions(
     mut selected: ResMut<SelectedChargerEntity>,
     chargers: Query<&Charger>,
     service: Res<TechnicianState>,
+    garage: Res<crate::live::garage::Garage>,
     mut sites: ResMut<MultiSiteManager>,
     mut keys: ResMut<ButtonInput<KeyCode>>,
     mut mode: ResMut<crate::live::ViewMode>,
@@ -93,7 +96,45 @@ fn actions(
     if run.capture {
         return;
     }
+    keys.release(KeyCode::Enter);
     let unit = chargers.get(id).unwrap();
+    // The connected lead offers "Open Garage". Check the handoff, then
+    // back out of the briefing without clearing the customer or buying a part.
+    if trial.paused == 24 {
+        let s = garage.active.as_ref().expect("occupied bay briefing");
+        assert!(s.briefing && s.unit() == id);
+        assert_eq!(Some(s.work().head), trial.head);
+        assert!(matches!(
+            s.occupancy,
+            BayStatus::Occupied(_, DriverState::Charging)
+        ));
+        assert!(unit.is_charging && unit.connectors.service);
+        keys.press(KeyCode::Escape);
+        trial.paused += 1;
+        return;
+    }
+    if trial.paused == 25 {
+        keys.release(KeyCode::Escape);
+        assert!(garage.active.is_none() && !unit.connectors.service);
+        assert!(unit.is_charging && unit.connectors.engaged == trial.head);
+        assert_eq!(unit.total_repair_opex, 0.);
+        assert_eq!(selected.0, Some(id));
+        trial.paused += 1;
+    }
+    if let Some(s) = garage.active.as_ref() {
+        assert_eq!(s.unit(), id);
+        if !s.briefing {
+            assert!(s.work().tech);
+            trial.technician = true;
+            if !s.work().complete() {
+                assert_eq!(service.manual, Some(id));
+            }
+        }
+        if !s.tool_input(&mut keys) && !s.travelling() && s.work().remaining <= 0. {
+            keys.press(KeyCode::Enter);
+        }
+        return;
+    }
     if unit.is_charging && trial.paused < 24 {
         trial.paused += 1;
         match trial.paused {
@@ -103,8 +144,9 @@ fn actions(
                 mode.follow.target = Some(ops.iter().find(|(_, op)| op.charger == id).unwrap().0);
                 keys.press(KeyCode::KeyI);
             }
-            2 => keys.release(KeyCode::KeyI),
-            8 | 12 => {
+            2 | 23 => keys.release(KeyCode::KeyI),
+            22 => keys.press(KeyCode::KeyI),
+            24 => {
                 let (mut button, ..) = buttons
                     .iter_mut()
                     .find(|(_, action, _)| *action == Some(&Action::Replace))
@@ -144,8 +186,7 @@ fn actions(
         selected.0 = Some(id);
         return;
     }
-    // The original technician can fail a job. Use the normal dispatch
-    // button again once the technician becomes available.
+    // A manual dispatch enters the cabinet with the paid worker selected.
     if let Some((mut button, ..)) = buttons
         .iter_mut()
         .find(|(_, _, b)| b.is_some_and(|r| r.action == RadialMenuAction::Dispatch))
@@ -197,7 +238,7 @@ fn check(
     }
     t.elapsed += 1;
     assert!(
-        t.elapsed < 2900,
+        t.elapsed < 8500,
         "last session stalled at {}, powered {}, paid {}, faulted {}, dispatches {}, technician {:?}",
         t.elapsed,
         t.received,
@@ -305,9 +346,7 @@ fn check(
             snap(&mut commands, frame, "worn-out");
         }
     }
-    if tech.active_charger() == Some(id) {
-        t.technician = true;
-    }
+    assert!(tech.active_charger().is_none(), "parallel technician job");
     if t.faulted && c.current_fault.is_none() {
         t.repaired_frames = t.repaired_frames.saturating_add(1);
         if t.repaired_frames == 6 {
@@ -327,7 +366,7 @@ fn check(
         game.ledger.verify_cash(game.cash).unwrap();
         run.capture = true;
         println!(
-            "Verified final derated charge, I during Follow, blocked in-use replacement, paid {KWH} kWh, release before cable fault, technician repair, untouched spare lead and balanced ledger."
+            "Verified final derated charge, I during Follow, cancelled Garage visit while connected, paid {KWH} kWh, release before cable fault, technician repair, untouched spare lead and balanced ledger."
         );
         exit.write(AppExit::Success);
     }

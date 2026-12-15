@@ -244,6 +244,7 @@ pub fn release_connector(charger: &mut Charger, game_time: f32) {
         && !charger.is_charging
     {
         inject_fault(charger, FaultType::CableDamage, game_time);
+        charger.connectors.damaged_head = Some(i);
     }
 }
 
@@ -283,7 +284,7 @@ pub fn replace_connector(
     let cost = connector_quote(charger, head, busy, game)?;
     game.add_repair_parts(cost as f32);
     charger.total_repair_opex += cost as f32;
-    charger.connectors.heads[head] = default();
+    charger.fit_new_lead(head);
     Ok(cost)
 }
 
@@ -444,7 +445,7 @@ pub fn stochastic_fault_system(
         }
 
         // Only check operating chargers without existing faults for fault injection
-        if charger.current_fault.is_some() || charger.is_disabled {
+        if charger.current_fault.is_some() || charger.is_disabled || charger.connectors.service {
             continue;
         }
 

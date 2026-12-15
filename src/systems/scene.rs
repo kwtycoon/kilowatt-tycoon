@@ -1309,11 +1309,12 @@ pub fn sync_chargers_with_grid(
             }
             if let Some(pos) = charger.grid_position {
                 // A sale and rebuild can land between two grid syncs. A
-                // different model on the same pad still needs a fresh entity.
-                if grid
-                    .get_tile(pos.0, pos.1)
-                    .and_then(|tile| tile.charger_type)
-                    .is_some_and(|pad| pad.power_kw() != charger.rated_power_kw)
+                // paid kit on the same model also needs a fresh cabinet.
+                if site.pending_charger_kits.iter().any(|p| p.pad == pos)
+                    || grid
+                        .get_tile(pos.0, pos.1)
+                        .and_then(|tile| tile.charger_type)
+                        .is_some_and(|pad| pad.power_kw() != charger.rated_power_kw)
                 {
                     replacements.push((pos, entity));
                 } else {
@@ -1366,6 +1367,10 @@ pub fn sync_chargers_with_grid(
         }
     };
 
+    let purchases = multi_site
+        .active_site_mut()
+        .map(|site| std::mem::take(&mut site.pending_charger_kits))
+        .unwrap_or_default();
     for (x, y, charger_pad_type) in diff.to_spawn.iter() {
         let power_kw = charger_pad_type.power_kw();
         let (bevy_charger_type, tier) = match charger_pad_type {
@@ -1387,7 +1392,7 @@ pub fn sync_chargers_with_grid(
             false
         };
 
-        let charger = Charger {
+        let mut charger = Charger {
             id: format!("chg_{next_charger_num:02}"),
             name: format!("Charger {next_charger_num}"),
             charger_type: bevy_charger_type,
@@ -1399,6 +1404,12 @@ pub fn sync_chargers_with_grid(
             video_ad_enabled,
             ..default()
         };
+        if let Some(installation) = purchases
+            .iter()
+            .find(|p| p.pad == (*x, *y) && p.model == *charger_pad_type)
+        {
+            installation.kit.install(&mut charger);
+        }
 
         spawn_grid_charger(
             &mut commands,

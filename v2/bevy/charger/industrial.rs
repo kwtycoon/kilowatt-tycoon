@@ -203,6 +203,37 @@ impl Parts {
             0.008,
             0x91928d,
         );
+        // A few broad stamped openings on the lid instead of an unbroken
+        // flat rectangle. The live camera spends much of its time above it.
+        let top = |x, z| vec3(x, h + 0.0093, z);
+        let cover_w = w - 0.22;
+        let count = if high { 2 } else { 1 };
+        for i in 0..count {
+            let x = if high {
+                (i as f32 - 0.5) * cover_w * 0.50
+            } else {
+                0.
+            };
+            let width = (cover_w - 0.017) / count as f32;
+            let depth = d * 0.42;
+            self.labels
+                .decal(Top, top(x, -0.013), width, depth, [768, 384, 256, 128]);
+            for j in -4..=4 {
+                let p = top(x, -0.013 + depth * j as f32 * 0.102) + Vec3::Y * 0.0004;
+                self.steel
+                    .fold(Top, p, width - 0.006, depth * 0.049, 0.00024, 0x949491);
+            }
+        }
+    }
+
+    pub(super) fn front_plate(&mut self, model: usize) {
+        use Plane::Front;
+        if model == 1 {
+            return;
+        }
+        let Size {
+            width: w, depth: d, ..
+        } = size(model);
         // Local isolation button with a recessed surround. The service
         // legend sits just beneath the original payment glass.
         let front = |x, y, z| vec3(x, y, d * 0.5 + z);
@@ -242,26 +273,5 @@ impl Parts {
             0.073,
             [128, 384, 256, 128],
         );
-        // A few broad stamped openings on the lid instead of an unbroken
-        // flat rectangle. The live camera spends much of its time above it.
-        let top = |x, z| vec3(x, h + 0.0093, z);
-        let cover_w = w - 0.22;
-        let count = if high { 2 } else { 1 };
-        for i in 0..count {
-            let x = if high {
-                (i as f32 - 0.5) * cover_w * 0.50
-            } else {
-                0.
-            };
-            let width = (cover_w - 0.017) / count as f32;
-            let depth = d * 0.42;
-            self.labels
-                .decal(Top, top(x, -0.013), width, depth, [768, 384, 256, 128]);
-            for j in -4..=4 {
-                let p = top(x, -0.013 + depth * j as f32 * 0.102) + Vec3::Y * 0.0004;
-                self.steel
-                    .fold(Top, p, width - 0.006, depth * 0.049, 0.00024, 0x949491);
-            }
-        }
     }
 }

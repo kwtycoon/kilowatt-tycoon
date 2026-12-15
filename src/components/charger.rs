@@ -4,7 +4,9 @@ use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 mod connector;
+mod power_rack;
 pub use connector::{CONTACT_NAMES, CONTACTS, Connectors, LeadWear};
+pub use power_rack::{Conversion, LoadPulse, MODULES, PowerFlow, PowerModule, PowerRack, RackSpec};
 
 /// Charger type enum
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
@@ -296,6 +298,12 @@ pub struct Charger {
     /// Connector jam chance (0.0 - 1.0)
     pub connector_jam_chance: f32,
     pub connectors: Connectors,
+    #[serde(default)]
+    pub rack: PowerRack,
+    #[serde(skip)]
+    pub flow: PowerFlow,
+    #[serde(skip)]
+    pub pulse: LoadPulse,
     /// Connector type string
     pub connector_type: String,
     /// Grid position if placed from build mode
@@ -371,6 +379,9 @@ impl Default for Charger {
             scripted_fault_type: None,
             connector_jam_chance: 0.0,
             connectors: Connectors::default(),
+            rack: Default::default(),
+            flow: Default::default(),
+            pulse: Default::default(),
             connector_type: "CCS".to_string(),
             grid_position: None,
             requested_power_kw: 0.0,
@@ -405,6 +416,8 @@ impl Charger {
             ChargerState::Disabled
         } else if let Some(fault) = self.current_fault {
             fault.to_charger_state()
+        } else if self.rack_offline() {
+            ChargerState::Offline
         } else if self.is_charging {
             ChargerState::Charging
         } else {
@@ -430,11 +443,17 @@ impl Charger {
         self.state() == ChargerState::Available
     }
 
+    /// A Garage reservation holds the next booking. The driver already
+    /// on the pad can still finish charging and put the plug back.
+    pub fn can_book(&self) -> bool {
+        !self.connectors.service && self.can_accept_driver()
+    }
+
     /// Check if the charger hardware is capable of delivering power.
     /// This is the single source of truth for operational status.
-    /// Returns false if disabled OR has any fault.
+    /// An empty conversion path cannot supply a customer.
     pub fn can_deliver_power(&self) -> bool {
-        !self.is_disabled && self.current_fault.is_none()
+        !self.is_disabled && self.current_fault.is_none() && !self.rack_offline()
     }
 
     /// Check if the charger is currently operational and actively charging.
@@ -448,7 +467,7 @@ impl Charger {
         let lead = self.engaged_head().map_or(1., |head| {
             head.power_factor(self.charger_type == ChargerType::DcFast)
         });
-        self.rated_power_kw * self.health * self.tier.efficiency() * lead
+        self.conversion().capacity_kw * lead
     }
 
     /// Get the effective connector jam chance (base * tier multiplier)
@@ -480,12 +499,7 @@ impl Charger {
     /// Formula: P_input_kW = P_output_kW / efficiency
     /// This accounts for conversion losses in the charger.
     pub fn input_kw(&self, output_kw: f32) -> f32 {
-        let efficiency = self.tier.efficiency();
-        if efficiency > 0.0 {
-            output_kw / efficiency
-        } else {
-            output_kw
-        }
+        self.conversion().input_kw(output_kw)
     }
 
     /// Session attraction multiplier based on reliability.
@@ -537,13 +551,7 @@ impl Charger {
     /// Formula: S_kVA = P_input_kW / PF = P_output_kW / (efficiency * PF)
     /// This is what actually loads the transformer and grid infrastructure.
     pub fn input_kva(&self, output_kw: f32) -> f32 {
-        let efficiency = self.tier.efficiency();
-        let power_factor = self.charger_type.power_factor();
-        if efficiency > 0.0 && power_factor > 0.0 {
-            output_kw / (efficiency * power_factor)
-        } else {
-            output_kw
-        }
+        self.input_kw(output_kw) / self.charger_type.power_factor()
     }
 
     /// Replacement-part cost when a cable is stolen, tiered by charger power.

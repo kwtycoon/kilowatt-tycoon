@@ -222,7 +222,8 @@ Each owned site maintains independent state:
 |----------|---------|
 | `TechnicianState` | Global technician status (travels between sites) |
 | `EnvironmentState` | Weather, news events, temperature |
-| `ImageAssets` / `AudioAssets` | Loaded image/sprite/sound handles |
+| `ImageAssets` | Loaded image and sprite handles |
+| `SoundEnabled` | Player preference for music and effects |
 | `SiteTemplateCache` | Parsed site template data |
 | `GameDataAssets` | Loaded JSON asset handles |
 | `TiledMapRegistry` | Tiled map tracking |
@@ -510,8 +511,10 @@ Levels are designed in Tiled and rendered using a hybrid approach:
 ## Additional Modules
 
 ### Audio (`src/audio.rs`)
-- `AudioPlugin`: Sound effects via `PlaySfx` event
-- `SoundEnabled` resource: Toggle sounds on/off
+
+`AudioPlugin` crossfades the [two looping arrangements](../assets/sounds/README.md) as speed changes. The normal arrangement plays quietly during service. Pausing holds both playheads. Silent launches skip playback systems.
+
+`src/audio/effects.rs` combines `PlaySfx` requests with charging, fault and repair messages. It selects one cue by priority and limits repeats in real time. Desktop and browser players cache the synthesized cues on first use. The [generation tools](../tools/audio/README.md) run separately from the game.
 
 ### API (`src/api/`)
 - `ApiPlugin`: Supabase integration for leaderboards

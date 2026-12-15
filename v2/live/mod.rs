@@ -19,6 +19,7 @@ mod drawer;
 mod effects;
 mod energy;
 mod equipment;
+mod garage;
 mod handling;
 mod host;
 mod hud;
@@ -142,6 +143,7 @@ pub fn install(app: &mut App) {
     management::install(app);
     inspect::install(app);
     workshop::install(app);
+    garage::install(app);
     energy::install(app);
     power_map::install(app);
     people::install(app);

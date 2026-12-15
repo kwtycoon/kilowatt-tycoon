@@ -563,17 +563,19 @@ pub fn northstar_move_vehicles(
         {
             boat.assigned_bay = None;
         }
-        // At closing, a new arrival cannot start a session. Finish the
-        // current segment and drive straight out instead of visiting an
-        // unusable charger first. Never turn halfway between grid cells.
-        if game_clock.day_ending
-            && movement.phase == MovementPhase::Arriving
+        // A driver turned away by the Garage or closing time finishes
+        // the current segment before changing route. Never turn halfway
+        // between cells or drive all the way into a reserved work area.
+        if movement.phase == MovementPhase::Arriving
             && let Some(d) = driver.as_deref_mut()
-            && d.state == DriverState::Arriving
+            && (d.state == DriverState::LeftAngry
+                || game_clock.day_ending && d.state == DriverState::Arriving)
             && transform.translation.truncate()
                 == SiteGrid::grid_to_world(agent_pos.0.x as i32, agent_pos.0.y as i32)
         {
-            d.state = DriverState::Leaving;
+            if d.state == DriverState::Arriving {
+                d.state = DriverState::Leaving;
+            }
             d.waiting_tile = None;
             d.assigned_bay = None;
             d.assigned_charger = None;

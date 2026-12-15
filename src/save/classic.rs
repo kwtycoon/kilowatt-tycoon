@@ -115,6 +115,7 @@ fn click(
         }
     }
     if saves.show_continue
+        && !saves.garage_only
         && setup.is_some()
         && *panel == Panel::Home
         && (keys.clear_just_pressed(KeyCode::Enter)
@@ -374,6 +375,10 @@ fn home(panel: Panel, saves: &CompanySaves, records: &WeeklyRecords) -> Content 
                 weekly,
                 ("New game", Action::New),
             ];
+            if saves.garage_only {
+                c.note = "Open the game in 3D to resume the Garage job.".to_owned();
+                c.actions.retain(|(_, action)| *action != Action::Proceed);
+            }
         }
     } else {
         c.place = Place::Top;

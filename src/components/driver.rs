@@ -191,6 +191,8 @@ pub struct Driver {
     pub patience_level: PatienceLevel,
     pub patience: f32,
     pub charge_needed_kwh: f32,
+    /// Fraction smaller than one f32 step during real-time service.
+    pub charge_carry_kwh: f64,
     pub charge_received_kwh: f32,
     pub state: DriverState,
     pub target_charger_id: Option<String>,
@@ -223,6 +225,7 @@ impl Default for Driver {
             patience: 75.0,
             charge_needed_kwh: 30.0,
             charge_received_kwh: 0.0,
+            charge_carry_kwh: 0.0,
             state: DriverState::Arriving,
             target_charger_id: None,
             assigned_charger: None,
@@ -237,6 +240,21 @@ impl Default for Driver {
 }
 
 impl Driver {
+    /// A small allocation can be below one representable step of a partly
+    /// filled battery. Track the remainder until it registers on the meter.
+    pub(crate) fn receive_energy(&mut self, kwh: f32) {
+        crate::resources::accumulate_tick(
+            &mut self.charge_received_kwh,
+            &mut self.charge_carry_kwh,
+            kwh,
+        );
+        // Avoid a second frame of revenue due to rounding on the last tick.
+        if self.charge_received_kwh >= self.charge_needed_kwh - 0.00001 {
+            self.charge_received_kwh = self.charge_needed_kwh;
+            self.charge_carry_kwh = 0.;
+        }
+    }
+
     pub fn reserves_bay(&self, handling: bool) -> bool {
         // A boat needs the entire single-width approach to back into the
         // fairway. Movement releases the assignment once its stern clears.

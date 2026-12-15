@@ -318,6 +318,11 @@ pub struct SiteState {
     /// Pending video ad charger positions - positions where newly placed chargers should have video ads enabled
     pub pending_video_ad_chargers: std::collections::HashSet<(i32, i32)>,
 
+    /// Already paid for but not spawned yet. The installed charger owns
+    /// its finish and guides after the next scene sync.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) pending_charger_kits: Vec<crate::systems::garage::Purchase>,
+
     /// Thermal throttle factor applied to available kVA in dispatch (1.0 = no throttle, 0.25 = severe)
     /// Written by power_system based on hottest transformer temperature, read by power_dispatch_system.
     pub thermal_throttle_factor: f32,
@@ -439,6 +444,7 @@ impl SiteState {
             pending_amenity: 0.0,
             pending_warranty: 0.0,
             pending_video_ad_chargers: std::collections::HashSet::new(),
+            pending_charger_kits: Vec::new(),
             thermal_throttle_factor: 1.0,
             hacker_overload_remaining_secs: 0.0,
             scenario_effects: ScenarioEffects::default(),

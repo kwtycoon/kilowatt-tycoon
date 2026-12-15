@@ -32,7 +32,7 @@ struct Trial {
     intruder: Option<Entity>,
     contact: usize,
     worked: usize,
-    preparing: usize,
+    prepared: bool,
     assisted: usize,
     owed: f32,
     shots: u32,
@@ -60,6 +60,7 @@ pub(super) fn install(app: &mut App) {
         Update,
         stage
             .after(drive)
+            .before(crate::live::garage::control)
             .before(photo::toggle)
             .before(GameSystemSet::TimeUpdate)
             .run_if(in_state(AppState::Playing)),
@@ -143,13 +144,13 @@ fn stage(
     ),
     mut sites: ResMut<MultiSiteManager>,
     mut units: Query<(Entity, &mut Charger)>,
-    (actors, hosts, patrol, hero, contact, notices): (
+    (actors, hosts, patrol, hero, contact, garage): (
         Res<Actors>,
         Query<&Transform, With<Host>>,
         Res<Patrol>,
         Res<HeroAssignment>,
         Res<ServiceContact>,
-        Query<&kilowatt_tycoon::ui::fire_toasts::CableCutNotice>,
+        Res<crate::live::garage::Garage>,
     ),
     (mut pointer, projection): (ResMut<GamePointer>, WorldProjection),
     mut keys: ResMut<ButtonInput<KeyCode>>,
@@ -209,6 +210,7 @@ fn stage(
         keys.press(key);
     };
     for key in [
+        KeyCode::Enter,
         KeyCode::KeyH,
         KeyCode::KeyF,
         KeyCode::KeyO,
@@ -469,91 +471,51 @@ fn stage(
                 *i = Interaction::Pressed;
             }
             if t == 110 {
-                assert!(patrol.walking_to(c) && !mode.drawer);
-                trial.snap = Some("en-route");
-            }
-            if t == 115 {
-                selected.0 = None;
-            }
-            if hero.activity == HeroActivity::Preparing {
-                trial.preparing += 1;
-                assert_eq!(hero.progress(), 0.);
-                assert!(leads.severed(c));
-                if trial.preparing == 7 {
-                    trial.snap = Some("tester");
-                }
-            }
-            if hero.activity == HeroActivity::Repairing {
-                assert!(hero.guards(site.id, c));
-                assert!(trial.preparing > 0);
-                assert_eq!(contact.panel, Some(c));
-                assert_eq!(hero.cost, trial.owed);
+                let s = garage
+                    .active
+                    .as_ref()
+                    .expect("manual repair from inspector");
+                assert!(s.briefing && !mode.drawer && s.unit() == c);
+                assert_eq!(s.work().next_price(), trial.owed);
+                trial.snap = Some("service-order");
                 trial.next();
             }
         }
         4 => {
-            if t == 3 {
-                selected.0 = Some(c);
-            }
-            if t == 14 {
-                trial.snap = Some("progress");
-            }
-            if t == 19 {
-                selected.0 = None;
-            }
-            if (22..=43).contains(&t) {
-                let base = pad(8);
-                let center = base.transform_point(vec3(0., 0.55, 0.63));
-                shot(
-                    &mut orbit,
-                    center + base.rotation * vec3(-3.65, 8.5, 10.4),
-                    center,
-                );
-                if t == 36 {
-                    trial.snap = Some("repair-map");
+            if let Some(s) = garage.active.as_ref() {
+                let w = s.work();
+                assert_eq!(s.unit(), c);
+                assert!(!w.tech && hero.activity != HeroActivity::Repairing);
+                if s.travelling() && t == 25 {
+                    trial.snap = Some("en-route");
                 }
-            }
-            if t == 44 {
-                press(KeyCode::F8, &mut keys);
-            }
-            if t >= 45 {
-                mode.focus = None;
-                let base = pad(8);
-                let center = base.transform_point(vec3(-0.20, 0.99, 0.38));
-                shot(
-                    &mut orbit,
-                    center + base.rotation * vec3(-3.10, 0.76, 0.52),
-                    center,
-                );
-            }
-            if t == 56 {
-                trial.snap = Some("repair");
-            }
-            if t == 74 {
-                trial.snap = Some("repair-stroke");
-            }
-            if t >= 80 {
-                let base = pad(8);
-                let center = base.transform_point(vec3(0.04, 1.22, 0.39));
-                shot(
-                    &mut orbit,
-                    center + base.rotation * vec3(0.51, 0.29, 0.96),
-                    center,
-                );
-                if t == 91 {
-                    trial.snap = Some("reader");
+                if w.verified && w.door && !w.shield_out && w.remaining <= 0. && !trial.prepared {
+                    trial.prepared = true;
+                    trial.snap = Some("repair");
                 }
-            }
-            if hero.activity == HeroActivity::Repairing {
-                assert_eq!(contact.panel, Some(c));
-                assert!(!notices.iter().any(|notice| notice.0 == c));
-                assert!(leads.severed(c));
-                trial.worked += 1;
+                if w.shield_out {
+                    trial.worked += 1;
+                    if trial.worked == 21 {
+                        trial.snap = Some("repair-stroke");
+                    }
+                }
+                if w.complete() {
+                    assert!(w.tested() && w.exposures == 0 && w.parts == trial.owed);
+                }
+                if !s.tool_input(&mut keys)
+                    && !s.travelling()
+                    && w.remaining <= 0.
+                    && t.is_multiple_of(5)
+                {
+                    press(KeyCode::Enter, &mut keys);
+                }
             } else {
-                assert!(trial.worked > 36 && hero.guards(site.id, c));
+                assert!(trial.prepared && trial.worked > 36 && hero.guards(site.id, c));
                 assert!(units.get(c).unwrap().1.current_fault.is_none());
                 assert!(!leads.severed(c));
                 game.ledger.verify_cash(game.cash).unwrap();
+                selected.0 = None;
+                press(KeyCode::F8, &mut keys);
                 trial.next();
             }
         }
@@ -681,7 +643,7 @@ fn verify(
         next.set(AppState::Loading);
     }
     assert!(
-        trial.elapsed < 2600 && trial.t < 580,
+        trial.elapsed < 6200 && trial.t < if trial.phase == 4 { 3600 } else { 580 },
         "hero stalled {}:{} at {} hero {:?} tech {:?} follow {:?} day {:.2}",
         trial.phase,
         trial.t,

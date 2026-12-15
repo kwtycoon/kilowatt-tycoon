@@ -59,7 +59,7 @@ type Marker = Or<(
 fn draw(
     mut commands: Commands,
     scene: Res<Scene>,
-    mode: Res<super::ViewMode>,
+    (mode, garage): (Res<super::ViewMode>, Res<super::garage::Garage>),
     selected: Res<kilowatt_tycoon::resources::SelectedChargerEntity>,
     sites: Res<MultiSiteManager>,
     (assets, server): (Res<ImageAssets>, Res<AssetServer>),
@@ -110,6 +110,7 @@ fn draw(
     } = &mut *pool;
     let mut count = 0;
     if scene.active
+        && garage.active.is_none()
         && mode.photo.is_none()
         && mode.detail.is_none()
         && let Some(site) = sites.active_site()

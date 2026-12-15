@@ -133,6 +133,9 @@ pub struct TechnicianState {
     pub job_time_elapsed: f32,
     /// Current technician mode, including the active request when one exists.
     pub mode: TechnicianMode,
+    /// A hands-on visit reserves the same crew as the dispatch queue.
+    #[serde(skip)]
+    pub manual: Option<Entity>,
     /// Queue of pending dispatch requests
     pub dispatch_queue: VecDeque<QueuedDispatch>,
 }
@@ -144,6 +147,7 @@ impl Default for TechnicianState {
             current_site_id: None,
             job_time_elapsed: 0.0,
             mode: TechnicianMode::Idle,
+            manual: None,
             dispatch_queue: VecDeque::new(),
         }
     }
@@ -163,7 +167,7 @@ impl TechnicianState {
 
     /// Check if technician is available for dispatch
     pub fn is_available(&self) -> bool {
-        matches!(self.mode, TechnicianMode::Idle)
+        self.manual.is_none() && matches!(self.mode, TechnicianMode::Idle)
     }
 
     pub fn active_request_id(&self) -> Option<crate::resources::RepairRequestId> {
@@ -444,7 +448,7 @@ impl TechnicianState {
     /// Check if a charger is already queued or being serviced
     pub fn is_charger_queued(&self, charger_entity: Entity) -> bool {
         // Check if it's the current target
-        if self.active_charger() == Some(charger_entity) {
+        if self.manual == Some(charger_entity) || self.active_charger() == Some(charger_entity) {
             return true;
         }
         // Check if it's in the queue

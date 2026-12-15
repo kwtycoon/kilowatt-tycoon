@@ -31,6 +31,12 @@ use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, TAU};
 )]
 mod connector;
 pub(super) use connector::*;
+#[path = "charger/garage.rs"]
+#[allow(
+    dead_code,
+    reason = "The independent showroom keeps its service doors closed"
+)]
+pub(super) mod garage;
 #[path = "charger/industrial.rs"]
 mod industrial;
 #[path = "charger/instruments.rs"]
@@ -334,10 +340,11 @@ struct Parts {
     led: Batch,
     labels: Batch,
     lcd: Batch,
+    wrap: Batch,
 }
 
 impl Parts {
-    fn cabinet(&mut self, model: usize) {
+    fn frame(&mut self, model: usize, hollow: bool) {
         use Plane::{Front, Left, Side, Top};
         let Size {
             width: w,
@@ -399,13 +406,22 @@ impl Parts {
             radius,
             BLACK,
         );
-        self.enamel.case(
-            Top,
-            vec3(0., middle, 0.),
-            vec3(w, cap - bottom, d),
-            radius,
-            if high_output { RED } else { IVORY },
-        );
+        // At arm's length the live garage substitutes folded walls and a
+        // hinged door. Distant and closed units keep one solid moulding.
+        if !hollow {
+            let casing = if high_output {
+                &mut self.wrap
+            } else {
+                &mut self.enamel
+            };
+            casing.case(
+                Top,
+                vec3(0., middle, 0.),
+                vec3(w, cap - bottom, d),
+                radius,
+                if high_output { 0xffffff } else { IVORY },
+            );
+        }
         self.rubber.case(
             Top,
             vec3(0., cap, 0.),
@@ -413,12 +429,12 @@ impl Parts {
             radius,
             0x392f2d,
         );
-        self.enamel.case(
+        self.wrap.case(
             Top,
             vec3(0., cap + band * 0.5, 0.),
             vec3(w + 0.019, band, d + 0.019),
             radius,
-            RED,
+            0xffffff,
         );
         self.stripes.case(
             Top,
@@ -454,23 +470,6 @@ impl Parts {
         if ac {
             return;
         }
-        // Two gasketed doors. Keep the reveal visible around the console and the air intake.
-        let door = w - 0.17;
-        let front = d * 0.5;
-        self.rubber.case(
-            Front,
-            vec3(0., middle, front - 0.004),
-            vec3(door + 0.017, cap - bottom - 0.025, 0.016),
-            0.013,
-            0x463d3b,
-        );
-        self.enamel.case(
-            Front,
-            vec3(0., middle, front + 0.005),
-            vec3(door, cap - bottom - 0.037, 0.017),
-            0.012,
-            IVORY,
-        );
         for (sign, side) in [(-1., Left), (1., Side)] {
             let at = |y: f32, z: f32| vec3(sign * w * 0.5, y, z);
             self.rubber.case(
@@ -480,20 +479,18 @@ impl Parts {
                 0.020,
                 0x4a4644,
             );
-            self.enamel.case(
+            let side_plate = if high_output {
+                &mut self.wrap
+            } else {
+                &mut self.enamel
+            };
+            side_plate.case(
                 side,
                 at(middle, 0.) + Vec3::X * sign * 0.004,
                 vec3(0.009, cap - bottom - 0.118, d - 0.197),
                 0.018,
-                if high_output { 0x8c1421 } else { 0xeee2ce },
+                if high_output { 0xefefef } else { 0xeee2ce },
             );
-            for dy in [bottom + 0.065, cap - 0.068, 0.904] {
-                self.steel.screw(
-                    Front,
-                    vec3(sign * (door * 0.5 - 0.026), dy, front + 0.014),
-                    0.013,
-                );
-            }
             for sy in [cap - 0.105, bottom + 0.103] {
                 for sz in [-1., 1.] {
                     self.steel.screw(
@@ -523,6 +520,47 @@ impl Parts {
                 0.063,
                 [128, 384, 256, 128],
             );
+        }
+    }
+
+    fn service_door(&mut self, model: usize) {
+        use Plane::Front;
+        if model == 1 {
+            return;
+        }
+        let Size {
+            width: w,
+            depth: d,
+            height: h,
+            ..
+        } = size(model);
+        let (bottom, cap) = (0.185, h - 0.168);
+        let middle = (cap + bottom) * 0.5;
+        // Two gasketed doors. Keep the reveal visible around the console and the air intake.
+        let door = w - 0.17;
+        let front = d * 0.5;
+        self.rubber.case(
+            Front,
+            vec3(0., middle, front - 0.004),
+            vec3(door + 0.017, cap - bottom - 0.025, 0.016),
+            0.013,
+            0x463d3b,
+        );
+        self.enamel.case(
+            Front,
+            vec3(0., middle, front + 0.005),
+            vec3(door, cap - bottom - 0.037, 0.017),
+            0.012,
+            IVORY,
+        );
+        for sign in [-1., 1.] {
+            for dy in [bottom + 0.065, cap - 0.068, 0.904] {
+                self.steel.screw(
+                    Front,
+                    vec3(sign * (door * 0.5 - 0.026), dy, front + 0.014),
+                    0.013,
+                );
+            }
         }
         let vent = vec3(door * 0.5 - 0.052, bottom + 0.10, front + 0.015);
         if model == 2 {
@@ -682,7 +720,7 @@ impl Parts {
         }
     }
 
-    fn into_batches(self) -> [Batch; 8] {
+    fn into_batches(self) -> [Batch; 9] {
         [
             self.enamel,
             self.stripes,
@@ -692,14 +730,17 @@ impl Parts {
             self.led,
             self.labels,
             self.lcd,
+            self.wrap,
         ]
     }
 }
 
-fn geometry(model: usize, id: usize, status: Status) -> [Batch; 8] {
+fn geometry(model: usize, id: usize, status: Status) -> [Batch; 9] {
     let mut parts = Parts::default();
-    parts.cabinet(model);
+    parts.frame(model, false);
+    parts.service_door(model);
     parts.hardware(model);
+    parts.front_plate(model);
     parts.console(model, id, status);
     if dual(model) {
         parts.dock(model, -1.);
@@ -746,9 +787,9 @@ pub(super) fn lead(path: &[(Vec3, f32)]) -> Mesh {
 // Its stanchion leaves the loop and the protective post unobstructed.
 pub(super) const DISPLAY: Vec3 = vec3(-0.826, 1.244, 0.093);
 
-fn monitor(batches: &mut [Batch; 8]) {
+fn monitor(batches: &mut [Batch; 9]) {
     use Plane::{Front, Top};
-    let [shell, _, steel, rubber, glass, _, labels, _] = batches;
+    let [shell, _, steel, rubber, glass, _, labels, ..] = batches;
     let at = |y, z| vec3(DISPLAY.x, y, z);
     steel.case(Top, at(0.035, 0.), vec3(0.38, 0.07, 0.30), 0.031, 0x666464);
     steel.case(Top, at(0.50, 0.), vec3(0.13, 0.88, 0.11), 0.021, 0x393c41);
@@ -774,6 +815,8 @@ fn monitor(batches: &mut [Batch; 8]) {
     }
 }
 
+// The native catalog and the showcase use the stock configuration.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(super) fn spawn(
     parent: &mut ChildSpawnerCommands,
     meshes: &mut Assets<Mesh>,
@@ -783,7 +826,52 @@ pub(super) fn spawn(
     status: Status,
     atlas: Handle<Image>,
 ) {
-    spawn_live(parent, meshes, materials, model, id, status, atlas);
+    spawn_configured(
+        parent,
+        meshes,
+        materials,
+        model,
+        id,
+        status,
+        atlas,
+        (0, false),
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn spawn_configured(
+    parent: &mut ChildSpawnerCommands,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<StandardMaterial>,
+    model: usize,
+    id: usize,
+    status: Status,
+    atlas: Handle<Image>,
+    (finish, swivel): (u8, bool),
+) {
+    let mut surfaces = finishes_for_unit(status, atlas);
+    surfaces[8].1 = coating(finish);
+    let mut batches = geometry(model, id, status);
+    if model == 5 {
+        monitor(&mut batches);
+    }
+    if swivel {
+        let material = MeshMaterial3d(materials.add(surfaces[2].1.clone()));
+        for i in 0..if dual(model) { 2 } else { 1 } {
+            parent.spawn((
+                Name::new("Roller guide"),
+                Mesh3d(meshes.add(roller_guide(model, i).finish())),
+                material.clone(),
+            ));
+        }
+    }
+    for (batch, (name, material)) in batches.into_iter().zip(surfaces) {
+        parent.spawn((
+            Name::new(name),
+            Mesh3d(meshes.add(batch.finish())),
+            MeshMaterial3d(materials.add(material)),
+        ));
+    }
     let parts = plug(model).map(|mesh| Mesh3d(meshes.add(mesh)));
     let paints = finishes().map(|m| MeshMaterial3d(materials.add(m)));
     let trigger = Mesh3d(meshes.add(rocker(model)));
@@ -828,10 +916,80 @@ fn signal(status: Status) -> StandardMaterial {
     }
 }
 
+/// Optional roller guide. Fits over the existing cast payout elbow and
+/// leaves its cable and handling datum unchanged on every cabinet.
+fn roller_guide(model: usize, head: usize) -> Batch {
+    let mut b = Batch::default();
+    let sign = if head == 0 { 1. } else { -1. };
+    let p = outlet(model) * vec3(sign, 1., 1.);
+    let side = if head == 0 { Plane::Side } else { Plane::Left };
+    b.case(
+        side,
+        p + vec3(-sign * 0.044, -0.012, 0.),
+        vec3(0.026, 0.097, 0.109),
+        0.012,
+        0x2a3841,
+    );
+    let accent = 0x32bdb5;
+    for sz in [-1., 1.] {
+        b.case(
+            side,
+            p + vec3(0., -0.011, sz * 0.053),
+            vec3(0.105, 0.069, 0.013),
+            0.011,
+            accent,
+        );
+        for dx in [-0.038, 0.038] {
+            let center = p + vec3(dx, -0.025, sz * 0.050);
+            b.turned(
+                center,
+                Vec3::Z * sz,
+                &[(0., 0.011), (0.011, 0.011), (0.014, 0.008)],
+                ALLOY,
+            );
+        }
+    }
+    for dx in [-0.038, 0.038] {
+        b.turned(
+            p + vec3(dx, -0.025, 0.),
+            Vec3::Z,
+            &[
+                (-0.048, 0.017),
+                (-0.024, 0.017),
+                (-0.012, 0.012),
+                (0.012, 0.012),
+                (0.024, 0.017),
+                (0.048, 0.017),
+            ],
+            0x233342,
+        );
+    }
+    b
+}
+
+pub(crate) fn finish_color(finish: u8) -> Color {
+    Color::LinearRgba(tint(match finish {
+        1 => 0x00656b,
+        2 => 0xe66620,
+        _ => RED,
+    }))
+}
+
+fn coating(finish: u8) -> StandardMaterial {
+    StandardMaterial {
+        base_color: finish_color(finish),
+        metallic: 0.13,
+        perceptual_roughness: 0.29,
+        clearcoat: 0.88,
+        clearcoat_perceptual_roughness: 0.135,
+        ..default()
+    }
+}
+
 fn finishes_for_unit(
     status: Status,
     atlas: Handle<Image>,
-) -> [(&'static str, StandardMaterial); 8] {
+) -> [(&'static str, StandardMaterial); 9] {
     let finish = |metallic, perceptual_roughness, clearcoat, clearcoat_perceptual_roughness| {
         StandardMaterial {
             metallic,
@@ -871,30 +1029,8 @@ fn finishes_for_unit(
                 ..finish(0., 0.23, 0.58, 0.16)
             },
         ),
+        ("Cabinet finish", coating(0)),
     ]
-}
-
-fn spawn_live(
-    parent: &mut ChildSpawnerCommands,
-    meshes: &mut Assets<Mesh>,
-    materials: &mut Assets<StandardMaterial>,
-    model: usize,
-    id: usize,
-    status: Status,
-    atlas: Handle<Image>,
-) {
-    let surfaces = finishes_for_unit(status, atlas);
-    let mut batches = geometry(model, id, status);
-    if model == 5 {
-        monitor(&mut batches);
-    }
-    for (batch, (name, material)) in batches.into_iter().zip(surfaces) {
-        parent.spawn((
-            Name::new(name),
-            Mesh3d(meshes.add(batch.finish())),
-            MeshMaterial3d(materials.add(material)),
-        ));
-    }
 }
 
 #[cfg(test)]

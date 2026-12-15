@@ -1,4 +1,4 @@
-//! Asset handles for preloaded PNG sprites and audio
+//! Asset handles for preloaded PNG sprites
 //!
 //! Note: The original SVG files are the source assets. PNGs are generated
 //! using `python3 tools/convert_svgs_to_pngs.py` (requires Inkscape).
@@ -228,20 +228,6 @@ impl ImageAssets {
     pub fn test() -> Self {
         Self::default()
     }
-}
-
-/// Resource holding all preloaded audio asset handles
-#[derive(Resource, Default)]
-pub struct AudioAssets {
-    pub alarm_theft: Handle<AudioSource>,
-}
-
-/// System to load all audio assets on startup
-pub fn load_audio_assets(mut commands: Commands, asset_server: Res<AssetServer>) {
-    let assets = AudioAssets {
-        alarm_theft: asset_server.load("sounds/alarm_theft.wav"),
-    };
-    commands.insert_resource(assets);
 }
 
 /// System to load all image assets on startup

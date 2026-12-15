@@ -140,6 +140,23 @@ pub struct Connectors {
     /// A failed disconnect holds the nose through retries and the wait for
     /// help. A generic cable fault or theft never sets this flag.
     pub jammed: bool,
+    /// Physical identity stays with this head even when the opposite cable
+    /// was the last one used. Older companies get the factory kit.
+    #[serde(default)]
+    pub revision: [u32; 2],
+    #[serde(default)]
+    pub reinforced_guide: [bool; 2],
+    #[serde(default)]
+    pub finish: u8,
+    #[serde(default)]
+    pub damaged_head: Option<usize>,
+    /// A running work order owns all disassembly. It cannot be written into
+    /// a morning snapshot as if the station were intact.
+    #[serde(skip)]
+    pub service: bool,
+    /// A neighbouring supply was opened during a session. Settle delivered energy once.
+    #[serde(skip)]
+    pub interrupted: bool,
     last: usize,
     load_factor: f32,
 }
@@ -208,10 +225,17 @@ impl Charger {
         self.connectors.last = head;
         self.connectors.engaged = Some(head);
         self.connectors.jammed = false;
+        let old_latch = self.connectors.heads[head].latch;
         self.connectors.heads[head].mate(
             self.charger_type == ChargerType::DcFast,
             self.connectors.load_factor,
         );
+        // The swivel bears the side load when pulling and re-stowing a
+        // connector. It does not improve the electrical contact surfaces.
+        if self.connectors.reinforced_guide[head] {
+            let latch = &mut self.connectors.heads[head].latch;
+            *latch = old_latch + (*latch - old_latch) * 0.7;
+        }
     }
 
     pub fn apply_contact_load(&mut self, kwh: f32, kw: f32) {
@@ -245,8 +269,29 @@ impl Charger {
         } else {
             0.065
         };
+        let fatigue = if self.connectors.reinforced_guide[i] {
+            fatigue * 0.55
+        } else {
+            fatigue
+        };
         let flex = &mut self.connectors.heads[i].flex;
         *flex = (*flex + travel * fatigue * self.connectors.load_factor).min(1.);
+    }
+
+    pub fn service_head(&self) -> usize {
+        self.connectors
+            .damaged_head
+            .filter(|&i| i < self.lead_count())
+            .unwrap_or_else(|| match self.current_fault {
+                Some(FaultType::CableTheft) => 0,
+                Some(FaultType::CableDamage) => self.connectors.last.min(self.lead_count() - 1),
+                _ => self.inspection_head(),
+            })
+    }
+
+    pub fn fit_new_lead(&mut self, head: usize) {
+        self.connectors.heads[head] = LeadWear::default();
+        self.connectors.revision[head] = self.connectors.revision[head].saturating_add(1);
     }
 
     pub fn repair_connector(&mut self, fault: FaultType) {
@@ -255,8 +300,12 @@ impl Charger {
             self.connectors.jammed = false;
         }
         if matches!(fault, FaultType::CableDamage | FaultType::CableTheft) {
-            let i = self.connectors.last;
-            self.connectors.heads[i] = LeadWear::default();
+            // A manual repair has already installed and invoiced the actual
+            // part. Shared completion still clears the fault exactly once.
+            if !self.connectors.service {
+                self.fit_new_lead(self.service_head());
+            }
+            self.connectors.damaged_head = None;
         }
     }
 

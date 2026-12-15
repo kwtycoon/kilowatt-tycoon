@@ -35,7 +35,7 @@ use bevy::prelude::*;
 use bevy_northstar::prelude::*;
 
 use crate::components::VehicleFootprint;
-use crate::components::charger::{Charger, ChargerState, ChargerType, FaultType};
+use crate::components::charger::{Charger, ChargerType, FaultType};
 use crate::components::driver::{
     ChargingSession, ConnectorOperation, Driver, DriverMood, DriverState, MovementPhase, PlugPhase,
     VehicleMovement, VehicleType,
@@ -111,6 +111,28 @@ pub(crate) fn charger_at_bay(
 ) -> Option<Entity> {
     let (x, y) = site.grid.get_tile(bay.0, bay.1)?.linked_charger_pad?;
     index.get_by_position(site.id, x, y)
+}
+
+/// A work order reserves the same physical stall as a vehicle. Keep it in
+/// the occupied list, so a full site can still direct arrivals to its queue.
+pub(super) fn reserve_service_bays(
+    site: &SiteState,
+    chargers: &Query<(Entity, &Charger, &crate::components::BelongsToSite), Without<Driver>>,
+    occupied: &mut Vec<(i32, i32)>,
+) {
+    occupied.extend(chargers.iter().filter_map(|(_, c, b)| {
+        if b.site_id != site.id || !c.connectors.service {
+            return None;
+        }
+        linked_bay(site, c)
+    }));
+}
+
+pub(super) fn linked_bay(site: &SiteState, c: &Charger) -> Option<(i32, i32)> {
+    let (x, y) = c.grid_position?;
+    let tile = site.grid.get_tile(x, y)?;
+    tile.linked_parking_bay
+        .or_else(|| tile.content.is_parking().then_some((x, y)))
 }
 
 /// Charger candidate snapshot for [`find_best_alternative_charger`].
@@ -203,7 +225,7 @@ fn collect_charger_candidates(
             entity: e,
             site_id: b.site_id,
             charger_type: c.charger_type,
-            can_accept: c.can_accept_driver(),
+            can_accept: c.can_book(),
             rated_power_kw: score_charger_ocpi(c),
             grid_position: c.grid_position,
         })
@@ -353,6 +375,8 @@ pub fn driver_spawn_system(
         .filter(|(d, _, handling)| d.reserves_bay(*handling))
         .filter_map(|(d, _, _)| d.assigned_bay)
         .collect();
+
+    reserve_service_bays(site_state, &chargers, &mut occupied_bays);
 
     // Compute occupied waiting tiles (tiles with drivers waiting for a bay)
     let mut occupied_waiting: Vec<(i32, i32)> = existing_drivers
@@ -1311,7 +1335,7 @@ pub fn queue_assignment_system(
             continue;
         }
 
-        if charger.state() != ChargerState::Available || charger.is_disabled {
+        if !charger.can_book() {
             continue;
         }
 
@@ -1417,6 +1441,81 @@ pub fn finish_assisted_departures(
     }
 }
 
+pub(super) const INTERRUPTION_REP: i32 = -3;
+
+pub(super) fn record_interruption(game: &mut GameState) {
+    game.record_reputation(ReputationSource::AngryDriver(INTERRUPTION_REP));
+    game.sessions_failed += 1;
+    game.daily_history.current_day.sessions_failed_today += 1;
+}
+
+/// One settlement path for full sessions, closing time and a deliberate
+/// supply interruption. The latter bills only energy already transferred
+/// and never qualifies as a successful customer or contract delivery.
+pub(super) fn settle_meter(
+    game: &mut GameState,
+    charger: &mut Charger,
+    site: Option<&mut SiteState>,
+    driver: &Driver,
+    fleet: Option<&crate::resources::FleetVehicle>,
+    time: f32,
+) -> f32 {
+    let price = site.as_ref().map_or(0., |s| {
+        s.service_strategy.pricing.effective_price(
+            time,
+            &s.site_energy_config,
+            s.charger_utilization,
+        )
+    });
+    let energy = driver.charge_received_kwh;
+    let revenue = crate::resources::fleet::session_revenue(fleet, energy, price);
+    let interrupted = std::mem::take(&mut charger.connectors.interrupted);
+
+    charger.is_charging = false;
+    charger.current_power_kw = 0.;
+    charger.requested_power_kw = 0.;
+    charger.allocated_power_kw = 0.;
+    charger.session_start_game_time = None;
+    if charger.pending_ad_revenue > 0. {
+        game.add_ad_revenue(charger.pending_ad_revenue);
+        charger.pending_ad_revenue = 0.;
+    }
+    if interrupted {
+        record_interruption(game);
+        if energy <= 0. {
+            return 0.;
+        }
+        if revenue > 0. {
+            game.record_charging_payment(revenue);
+        }
+    } else {
+        let recovery = site.as_ref().map_or(1., |s| {
+            s.site_upgrades.oem_tier.reliability_recovery_multiplier()
+        });
+        charger.recover_reliability_session(recovery);
+        charger.session_count += 1;
+        game.sessions_completed += 1;
+        game.record_reputation(ReputationSource::ChargingSession);
+        if revenue > 0. || driver.state == DriverState::Complete {
+            game.add_charging_revenue(revenue);
+        }
+    }
+
+    charger.total_energy_delivered_kwh += energy;
+    charger.energy_delivered_kwh_today += energy;
+    charger.total_revenue += revenue;
+    game.total_energy_delivered_kwh += energy;
+    if let Some(site) = site {
+        site.total_revenue += revenue;
+        if !interrupted {
+            site.total_sessions += 1;
+            site.sessions_today += 1;
+        }
+        site.energy_delivered_kwh_today += energy;
+    }
+    revenue
+}
+
 /// Handle charging sessions - deliver energy and complete
 pub fn charging_system(
     mut commands: Commands,
@@ -1447,12 +1546,6 @@ pub fn charging_system(
         return;
     }
 
-    // Stop delivering energy during end-of-day wind-down.
-    // Sessions are terminated with partial revenue by day_ending_system.
-    if game_clock.day_ending {
-        return;
-    }
-
     // Suppress connector jams during the FixCharger tutorial step
     let tutorial_fix_active = tutorial_state
         .as_ref()
@@ -1461,7 +1554,9 @@ pub fn charging_system(
     let delta_game_seconds = time.delta_secs() * game_clock.speed.multiplier();
 
     for (driver_entity, mut driver, belongs, fleet) in &mut drivers {
-        if driver.state != DriverState::Charging {
+        if driver.state != DriverState::Charging
+            || multi_site.viewed_site_id != Some(belongs.site_id)
+        {
             continue;
         }
 
@@ -1477,6 +1572,33 @@ pub fn charging_system(
             driver.state = DriverState::WaitingForCharger;
             continue;
         };
+
+        if charger.connectors.interrupted {
+            let revenue = settle_meter(
+                &mut game_state,
+                &mut charger,
+                multi_site.get_site_mut(belongs.site_id),
+                &driver,
+                fleet,
+                game_clock.game_time,
+            );
+            // The physical controller still owns the lead. Depart only once
+            // the customer has unplugged, stowed it and returned to the car.
+            driver.state = DriverState::LeftAngry;
+            driver.waiting_tile = None;
+            left_events.write(DriverLeftEvent {
+                driver_entity,
+                driver_id: driver.id.clone(),
+                angry: true,
+                revenue,
+            });
+            continue;
+        }
+
+        // Ordinary closing sessions are settled by day_ending_system.
+        if game_clock.day_ending {
+            continue;
+        }
 
         // Check if technician just arrived at this charger
         if is_technician_active_on_charger(&tech_state, charger_entity) {
@@ -1518,15 +1640,7 @@ pub fn charging_system(
 
         charger.current_power_kw = power_kw;
         let before = driver.charge_received_kwh;
-        let received = before + energy_kwh;
-        // Avoid an extra frame (or extra revenue) from f32 roundoff when
-        // converting the final partial kWh to average kW and back.
-        driver.charge_received_kwh = if received >= driver.charge_needed_kwh - 0.00001 {
-            driver.charge_needed_kwh
-        } else {
-            received
-        };
-
+        driver.receive_energy(energy_kwh);
         charger.apply_contact_load(driver.charge_received_kwh - before, power_kw);
         if driver.vehicle_type == VehicleType::Speedboat
             && let Some((x, y)) = driver.assigned_bay
@@ -1684,19 +1798,6 @@ pub fn charging_system(
                 continue; // Skip the successful completion logic below
             }
 
-            // The driver has received the requested energy. The vehicle can
-            // still be locked to this bay after the payment completes.
-            let price_per_kwh = site_state.service_strategy.pricing.effective_price(
-                game_clock.game_time,
-                &site_state.site_energy_config,
-                site_state.charger_utilization,
-            );
-            let revenue = crate::resources::fleet::session_revenue(
-                fleet,
-                driver.charge_received_kwh,
-                price_per_kwh,
-            );
-
             // Physical handling has a single release and already made
             // its jam roll above. Preserve the classic post-session event
             // for stations without the physical connection controller.
@@ -1717,59 +1818,21 @@ pub fn charging_system(
             // Complete the session (mood will be set by emotion system)
             driver.state = DriverState::Complete;
 
-            // End charging session (state computed from is_charging and current_fault)
-            charger.is_charging = false;
-            charger.current_power_kw = 0.0;
-            charger.requested_power_kw = 0.0;
-            charger.allocated_power_kw = 0.0;
-            charger.session_start_game_time = None;
-
-            // Recover reliability on successful session (OEM tier boosts recovery rate)
-            let oem_recovery = multi_site
-                .get_site(belongs.site_id)
-                .map(|s| s.site_upgrades.oem_tier.reliability_recovery_multiplier())
-                .unwrap_or(1.0);
-            charger.recover_reliability_session(oem_recovery);
-
-            // Update charger KPIs
-            charger.total_energy_delivered_kwh += driver.charge_received_kwh;
-            charger.energy_delivered_kwh_today += driver.charge_received_kwh;
-            charger.session_count += 1;
-            charger.total_revenue += revenue;
-
-            // Add charging revenue to game state (global)
-            game_state.add_charging_revenue(revenue);
-            game_state.sessions_completed += 1;
-
-            // Flush accumulated ad revenue for this session
-            if charger.pending_ad_revenue > 0.0 {
-                game_state.add_ad_revenue(charger.pending_ad_revenue);
-                charger.pending_ad_revenue = 0.0;
+            let is_commercial = matches!(
+                driver.vehicle_type,
+                VehicleType::Bus | VehicleType::Semi | VehicleType::Tractor
+            );
+            if is_commercial && site_state.archetype.is_fleet() {
+                game_state.fleet_sessions_without_fault += 1;
             }
-
-            game_state.record_reputation(ReputationSource::ChargingSession);
-
-            // Achievement tracking: cumulative energy delivered
-            game_state.total_energy_delivered_kwh += driver.charge_received_kwh;
-
-            // Track per-site cumulative revenue and sessions
-            if let Some(site_state) = multi_site.get_site_mut(belongs.site_id) {
-                site_state.total_revenue += revenue;
-                site_state.total_sessions += 1;
-                site_state.sessions_today += 1;
-                // Track energy delivered today for carbon credits
-                site_state.energy_delivered_kwh_today += driver.charge_received_kwh;
-
-                // Achievement tracking: fleet sessions without fault
-                let is_commercial = matches!(
-                    driver.vehicle_type,
-                    VehicleType::Bus | VehicleType::Semi | VehicleType::Tractor
-                );
-                let is_fleet_site = site_state.archetype.is_fleet();
-                if is_commercial && is_fleet_site {
-                    game_state.fleet_sessions_without_fault += 1;
-                }
-            }
+            let revenue = settle_meter(
+                &mut game_state,
+                &mut charger,
+                multi_site.get_site_mut(belongs.site_id),
+                &driver,
+                fleet,
+                game_clock.game_time,
+            );
 
             // Spawn floating money VFX at charger's world position
             spawn_floating_money(

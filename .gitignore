@@ -39,3 +39,6 @@ ocpp_datastream/
 # AI playground
 spec/levels/reimagined/
 .env
+
+# Raw ElevenLabs takes and work-in-progress mixes
+/.local-audio/

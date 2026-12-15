@@ -168,7 +168,9 @@ pub fn keyboard_shortcuts(
     keyboard: Res<ButtonInput<KeyCode>>,
     mut game_clock: ResMut<crate::resources::GameClock>,
 ) {
-    if keyboard.just_pressed(KeyCode::Space) {
+    // Garage owns space for the duration of a stroke, even when the
+    // player pauses, resumes or releases it in a later input frame.
+    if !game_clock.in_service() && keyboard.just_pressed(KeyCode::Space) {
         game_clock.toggle_pause();
         info!("Pause toggled via spacebar");
     }
@@ -177,6 +179,34 @@ pub fn keyboard_shortcuts(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_ratchet_stroke_cannot_toggle_the_service_clock() {
+        use crate::resources::{GameClock, GameSpeed};
+        let mut app = App::new();
+        app.init_resource::<GameClock>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .add_systems(Update, keyboard_shortcuts);
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::Space);
+        app.world_mut()
+            .resource_mut::<GameClock>()
+            .set_speed(GameSpeed::Service);
+        app.update();
+        assert_eq!(
+            app.world().resource::<GameClock>().speed,
+            GameSpeed::Service
+        );
+        app.world_mut().resource_mut::<GameClock>().pause();
+        app.update();
+        assert!(app.world().resource::<GameClock>().is_paused());
+        app.world_mut()
+            .resource_mut::<GameClock>()
+            .set_speed(GameSpeed::Normal);
+        app.update();
+        assert!(app.world().resource::<GameClock>().is_paused());
+    }
 
     #[test]
     fn photovoltaic_canopy_tool_blocks_pointer_charger_selection() {

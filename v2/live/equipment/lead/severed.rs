@@ -146,7 +146,7 @@ impl Reel {
         self.broken.is_some()
     }
 
-    fn show_handle(&self, commands: &mut Commands, visible: bool) {
+    pub(super) fn show_handle(&self, commands: &mut Commands, visible: bool) {
         let value = if visible {
             Visibility::Inherited
         } else {
@@ -164,6 +164,7 @@ impl Reel {
         model: usize,
         damage: Option<Damage>,
         dt: f32,
+        service: bool,
     ) {
         let Some(damage) = damage else {
             if let Some(broken) = self.broken.take() {
@@ -190,7 +191,14 @@ impl Reel {
             }));
         }
         let broken = self.broken.as_mut().unwrap();
-        let moved = broken.path.advance(dt);
+        let mut moved = broken.path.advance(dt);
+        if service && broken.path.elapsed < SETTLE {
+            // The cart comes in after the cut. A freshly restored fault
+            // may still be on the first frame of the falling loop.
+            while broken.path.elapsed < SETTLE {
+                moved |= broken.path.advance(0.25);
+            }
+        }
         let missing = damage == Damage::Stolen && broken.path.elapsed >= 0.78;
         let changed = missing != broken.missing;
         if (moved || changed)

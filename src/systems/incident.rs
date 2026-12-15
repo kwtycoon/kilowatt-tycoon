@@ -63,6 +63,7 @@ impl IncidentAccess<'_, '_> {
         owner: &BelongsToSite,
     ) -> bool {
         if owner.site_id != site.id
+            || c.connectors.service
             || !c.can_accept_driver()
             || self.busy(id, c)
             || self
@@ -96,6 +97,9 @@ pub(super) fn vulnerability(c: &Charger, site: &SiteState) -> f32 {
 
 pub(super) fn damage(c: &mut Charger, fault: FaultType, now: f32) {
     super::charger::inject_fault(c, fault, now);
+    // Both attack animations target the right holster, independent of the
+    // head used by the previous driver.
+    c.connectors.damaged_head = Some(0);
     // An observed physical cut is immediately actionable. A theft can
     // still go unnoticed until the usual O&M or customer inspection.
     if fault == FaultType::CableDamage {

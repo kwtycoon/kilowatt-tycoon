@@ -346,7 +346,7 @@ impl Parts {
 impl Batch {
     // End faces are flat. Splitting the normals at the rim prevents a
     // machined shaft or ferrule from shading like a rounded button.
-    fn turned(&mut self, origin: Vec3, axis: Vec3, profile: &[(f32, f32)], color: u32) {
+    pub(super) fn turned(&mut self, origin: Vec3, axis: Vec3, profile: &[(f32, f32)], color: u32) {
         let first = self.offset();
         self.bore(origin, axis, profile, color);
         let steps = (self.offset() - first) / profile.len() as u32;
@@ -369,7 +369,7 @@ impl Batch {
 
     // Turn a profile about an arbitrary axis. Reversing the first section
     // of the profile carves a recess with inward-facing bore normals.
-    fn bore(&mut self, origin: Vec3, axis: Vec3, profile: &[(f32, f32)], color: u32) {
+    pub(super) fn bore(&mut self, origin: Vec3, axis: Vec3, profile: &[(f32, f32)], color: u32) {
         let rgb = tint(color);
         let steps = if self.macro_lens {
             96

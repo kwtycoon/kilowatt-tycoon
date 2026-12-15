@@ -49,6 +49,8 @@ pub(super) fn model_for(charger: &Charger) -> usize {
 struct Cabinet {
     model: usize,
     rating: f32,
+    finish: u8,
+    upgraded: [bool; 2],
     number: usize,
     position: Vec3,
     rotation: Quat,
@@ -235,6 +237,7 @@ pub(super) fn sync(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut cache: Local<Cabinets>,
+    garage: Res<super::garage::Garage>,
 ) {
     let Cabinets {
         units,
@@ -251,10 +254,12 @@ pub(super) fn sync(
             Some((site, charger.grid_position?))
         });
     highlight.update(target, &scene, &mut commands, &mut meshes, &mut materials);
+    let manual = garage.active.as_ref().map(|s| s.unit());
     units.retain(|key, (entity, _, _)| {
-        if chargers
-            .get(*key)
-            .is_ok_and(|(_, _, owner)| Some(owner.site_id) == scene.site)
+        if Some(*key) != manual
+            && chargers
+                .get(*key)
+                .is_ok_and(|(_, _, owner)| Some(owner.site_id) == scene.site)
         {
             true
         } else {
@@ -290,7 +295,7 @@ pub(super) fn sync(
         index_visit(visits, driver, op);
     }
     for (entity, c, owner) in &chargers {
-        if owner.site_id != site.id {
+        if Some(entity) == manual || owner.site_id != site.id {
             continue;
         }
         let Some((x, y)) = c.grid_position else {
@@ -315,6 +320,8 @@ pub(super) fn sync(
         let cabinet = Cabinet {
             model,
             rating: c.rated_power_kw,
+            finish: c.connectors.finish,
+            upgraded: c.connectors.reinforced_guide,
             position,
             rotation,
             number,
@@ -346,6 +353,8 @@ pub(super) fn sync(
                     model,
                     number,
                     c.rated_power_kw,
+                    cabinet.finish,
+                    cabinet.upgraded,
                     site.archetype != kilowatt_tycoon::resources::SiteArchetype::Marina,
                     state,
                     server.load("kw://v2/art/charger/atlas.png"),
@@ -400,6 +409,7 @@ pub(super) fn leads(
     work: Res<handling::Handling>,
     people: Res<super::people::Actors>,
     mut cache: ResMut<lead::Leads>,
+    garage: Res<super::garage::Garage>,
     mut images: ResMut<Assets<Image>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
@@ -441,13 +451,26 @@ pub(super) fn leads(
                 actor: motion.board.is_none().then_some(feet),
             }
         });
+        use kilowatt_tycoon::systems::garage::Assembly;
+        let job = garage.active.as_ref().filter(|s| s.unit() == entity);
+        let heads = job.map_or([Assembly::Original; 2], |s| s.displayed_heads());
+        let wear = std::array::from_fn(|i| {
+            if heads[i] == Assembly::Replacement {
+                default()
+            } else {
+                c.connectors.heads[i].finishes()
+            }
+        });
         Some(lead::Station {
+            out: heads.map(|a| a == Assembly::Empty),
+            service: job.is_some(),
             damage: match c.current_fault {
+                _ if heads[0] != Assembly::Original => None,
                 Some(FaultType::CableDamage) if cut => Some(lead::Damage::Cut),
                 Some(FaultType::CableTheft) => Some(lead::Damage::Stolen),
                 _ => None,
             },
-            wear: c.connectors.heads.map(|head| head.finishes()),
+            wear,
             entity,
             model: model_for(c),
             base,

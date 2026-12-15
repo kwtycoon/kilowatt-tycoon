@@ -2,12 +2,14 @@
 //!
 //! Uses PNG assets for the placement cursor (generated from SVG source files).
 
+use crate::audio::{PlaySfx, SfxKind};
 use crate::components::power::Transformer;
 use crate::helpers::{GamePointer, WorldProjection, canopy_layout, canopy_scale};
 use crate::resources::{
     AmenityType, BuildState, BuildTool, ChargerPadType, GameState, ImageAssets, MultiSiteManager,
     SellResult, SiteGrid, SiteState, TileContent,
 };
+use crate::systems::garage::{Kit, Purchase};
 use bevy::prelude::*;
 use bevy::sprite::Anchor;
 
@@ -151,7 +153,9 @@ pub fn build_placement_system(
     camera_query: WorldProjection,
     ui_interactions: Query<&Interaction>,
     transformers: Query<&Transformer>,
+    kit: Option<Res<Kit>>,
     mut sold_at: Local<Option<Vec2>>,
+    mut effects: MessageWriter<PlaySfx>,
 ) {
     if pointer.just_released && !pointer.just_pressed {
         build_state.is_dragging = false;
@@ -171,7 +175,7 @@ pub fn build_placement_system(
         return;
     };
     let world_offset = site.world_offset();
-    let site_id = site.id;
+    let kit = kit.as_deref().copied().unwrap_or_default();
 
     // Building is allowed anytime in Playing state
 
@@ -202,10 +206,8 @@ pub fn build_placement_system(
     let grid_relative_pos = world_pos - world_offset;
     let (grid_x, grid_y) = SiteGrid::world_to_grid(grid_relative_pos);
 
-    let grid = &mut site.grid;
-    let pending_video_ad_chargers = &mut site.pending_video_ad_chargers;
     // Check if valid grid position
-    if !grid.is_valid(grid_x, grid_y) {
+    if !site.grid.is_valid(grid_x, grid_y) {
         return;
     }
 
@@ -213,48 +215,43 @@ pub fn build_placement_system(
     if pointer.just_pressed {
         build_state.is_dragging = !pointer.just_released;
         build_state.last_placed_tile = None;
-        try_place_tile(
-            &mut build_state,
-            &mut game_state,
-            grid,
-            pending_video_ad_chargers,
-            site_id,
-            &transformers,
-            grid_x,
-            grid_y,
-        );
+    } else if !pointer.pressed
+        || !build_state.is_dragging
+        || build_state.last_placed_tile == Some((grid_x, grid_y))
+    {
+        return;
     }
 
-    // Handle dragging (for roads especially)
-    if pointer.pressed && build_state.is_dragging {
-        // Only place if we moved to a new tile
-        if build_state.last_placed_tile != Some((grid_x, grid_y)) {
-            try_place_tile(
-                &mut build_state,
-                &mut game_state,
-                grid,
-                pending_video_ad_chargers,
-                site_id,
-                &transformers,
-                grid_x,
-                grid_y,
-            );
-        }
+    try_place_tile(
+        &mut build_state,
+        &mut game_state,
+        site,
+        kit,
+        &transformers,
+        grid_x,
+        grid_y,
+    );
+    if build_state.last_placed_tile == Some((grid_x, grid_y))
+        && build_state.selected_tool != BuildTool::Sell
+    {
+        effects.write(PlaySfx(SfxKind::Place));
     }
 }
 
 /// Try to place the currently selected tool at the given grid position
-fn try_place_tile(
+pub(crate) fn try_place_tile(
     build_state: &mut BuildState,
     game_state: &mut GameState,
-    grid: &mut crate::resources::SiteGrid,
-    pending_video_ad_chargers: &mut std::collections::HashSet<(i32, i32)>,
-    site_id: crate::resources::SiteId,
+    site: &mut SiteState,
+    kit: Kit,
     transformers: &Query<&Transformer>,
     x: i32,
     y: i32,
 ) {
     let tool = build_state.selected_tool;
+    let grid = &mut site.grid;
+    let pending_video_ad_chargers = &mut site.pending_video_ad_chargers;
+    let site_id = site.id;
 
     match tool {
         BuildTool::Select | BuildTool::Road | BuildTool::ParkingBay => {
@@ -275,10 +272,16 @@ fn try_place_tile(
                     _ => unreachable!(),
                 };
 
-                if game_state.can_afford_build(tool.cost())
+                let price = kit.price(tool);
+                if game_state.can_afford_build(price)
                     && grid.place_charger(bay_x, bay_y, charger_type).is_ok()
                 {
-                    game_state.try_spend_build(tool.cost());
+                    game_state.try_spend_build(price);
+                    site.pending_charger_kits.push(Purchase {
+                        pad: (x, y),
+                        model: charger_type,
+                        kit,
+                    });
                     build_state.last_placed_tile = Some((x, y));
 
                     // DC 100kW has built-in video ads - auto-enable
@@ -430,6 +433,8 @@ fn try_place_tile(
                         // reserved for this cabinet, including via its bay.
                         if let Some(pos) = charger_pad {
                             pending_video_ad_chargers.remove(&pos);
+                            site.pending_charger_kits
+                                .retain(|purchase| purchase.pad != pos);
                         }
                         // Refund charger costs (50% via refund function)
                         match charger_type {
@@ -474,6 +479,7 @@ fn try_place_tile(
 pub fn update_placement_cursor(
     mut commands: Commands,
     build_state: Res<BuildState>,
+    kit: Option<Res<Kit>>,
     multi_site: Res<MultiSiteManager>,
     game_state: Res<crate::resources::GameState>,
     image_assets: Res<ImageAssets>,
@@ -523,7 +529,14 @@ pub fn update_placement_cursor(
     let (grid_x, grid_y) = SiteGrid::world_to_grid(grid_relative_pos);
 
     // Validate placement and determine color
-    let is_valid = validate_placement(&tool, grid, &game_state, grid_x, grid_y);
+    let is_valid = validate_placement_with_kit(
+        &tool,
+        grid,
+        &game_state,
+        grid_x,
+        grid_y,
+        kit.as_deref().copied().unwrap_or_default(),
+    );
     let color = if is_valid {
         Color::srgba(0.2, 1.0, 0.2, 0.5) // Semi-transparent green
     } else {
@@ -604,6 +617,18 @@ pub fn validate_placement(
     x: i32,
     y: i32,
 ) -> bool {
+    validate_placement_with_kit(tool, grid, game_state, x, y, Kit::default())
+}
+
+/// The custom build preview and the purchase use the same installed price.
+pub fn validate_placement_with_kit(
+    tool: &BuildTool,
+    grid: &SiteGrid,
+    game_state: &GameState,
+    x: i32,
+    y: i32,
+    kit: Kit,
+) -> bool {
     // Check valid grid coordinates
     if !grid.is_valid(x, y) {
         return false;
@@ -611,7 +636,7 @@ pub fn validate_placement(
 
     let placement_cost = match tool {
         BuildTool::PhotovoltaicCanopy => canopy_placement_cost(grid, x, y).unwrap_or(tool.cost()),
-        _ => tool.cost(),
+        _ => kit.price(*tool),
     };
 
     // Check if we can afford it
@@ -991,10 +1016,86 @@ pub fn build_keyboard_shortcuts(
 mod tests {
     use super::*;
     use crate::data::tiled_loader::{build_site_grid_from_map, extract_template_from_map};
-    use crate::resources::{SiteId, create_northstar_grid};
+    use crate::resources::{SiteArchetype, SiteId, create_northstar_grid};
     use bevy::ecs::system::SystemState;
     use bevy_ecs_tiled::prelude::tiled;
-    use std::collections::HashSet;
+
+    #[test]
+    fn installed_price_and_cash_gate_match_the_actual_number_of_leads() {
+        use crate::systems::northstar_movement::queue_test::load_site;
+        let kit = Kit {
+            finish: 2,
+            swivel: true,
+        };
+        assert_eq!(
+            kit.price(BuildTool::BatteryStorage),
+            BuildTool::BatteryStorage.cost()
+        );
+        for (tool, extra) in [
+            (BuildTool::ChargerL2, 85),
+            (BuildTool::ChargerDCFC50, 170),
+            (BuildTool::ChargerDCFC100, 85),
+            (BuildTool::ChargerDCFC150, 170),
+            (BuildTool::ChargerDCFC350, 170),
+        ] {
+            let mut world = World::new();
+            let mut state = SystemState::<Query<&Transformer>>::new(&mut world);
+            let transformers = state.get(&world);
+            let mut site = load_site(SiteArchetype::ParkingLot);
+            let (x, y) = site
+                .grid
+                .get_parking_bays()
+                .into_iter()
+                .find_map(|(x, y)| {
+                    let (dx, dy) = site.grid.get_content(x, y).charger_offset()?;
+                    let pad = (x + dx, y + dy);
+                    site.grid.charger_bay_for_pad(pad.0, pad.1).map(|_| pad)
+                })
+                .unwrap();
+            let mut build = BuildState {
+                selected_tool: tool,
+                ..default()
+            };
+            let mut game = GameState::default();
+            let price = tool.cost() + extra;
+            assert_eq!(kit.price(tool), price);
+            assert_eq!(Kit::default().price(tool), tool.cost());
+            assert!(game.try_spend_build(game.cash as i32 - price + 1));
+            assert!(validate_placement(&tool, &site.grid, &game, x, y));
+            assert!(!validate_placement_with_kit(
+                &tool, &site.grid, &game, x, y, kit
+            ));
+            let revision = site.grid.revision;
+            try_place_tile(&mut build, &mut game, &mut site, kit, &transformers, x, y);
+            assert_eq!(site.grid.revision, revision);
+            assert!(site.pending_charger_kits.is_empty());
+            assert_eq!(game.cash, (price - 1) as f32);
+            game.add_charging_revenue(1.);
+            assert!(validate_placement_with_kit(
+                &tool, &site.grid, &game, x, y, kit
+            ));
+            let entries = game.ledger.transaction_count();
+            for _ in 0..2 {
+                try_place_tile(&mut build, &mut game, &mut site, kit, &transformers, x, y);
+            }
+            assert_eq!(game.cash, 0.);
+            assert_eq!(game.ledger.transaction_count(), entries + 1);
+            assert_eq!(site.pending_charger_kits.len(), 1);
+            let purchase = site.pending_charger_kits[0];
+            let mut unit = crate::components::Charger {
+                charger_type: purchase.model.to_charger_type(),
+                rated_power_kw: purchase.model.power_kw(),
+                ..default()
+            };
+            purchase.kit.install(&mut unit);
+            assert_eq!(unit.connectors.finish, 2);
+            assert_eq!(
+                unit.connectors.reinforced_guide,
+                [true, unit.lead_count() == 2]
+            );
+            assert_eq!(unit.lead_count() as i32 * 85, extra);
+        }
+    }
 
     #[test]
     fn charger_sales_keep_all_authored_islands_intact_and_out_of_traffic() {
@@ -1014,71 +1115,79 @@ mod tests {
                 .unwrap()
                 .initial_layout
                 .unwrap();
-            let mut grid =
+            let grid =
                 build_site_grid_from_map(&map, layout.entry_pos.unwrap(), layout.exit_pos.unwrap());
             let bays = grid.get_parking_bays();
+            let mut site = SiteState::new(
+                SiteId(1),
+                SiteArchetype::ParkingLot,
+                file.to_owned(),
+                500.,
+                1.,
+                1,
+                (grid.width, grid.height),
+            );
+            site.grid = grid;
             assert_eq!(bays.len(), count, "{file}");
             for &(x, y) in &bays {
-                let (dx, dy) = grid.get_content(x, y).charger_offset().unwrap();
+                let (dx, dy) = site.grid.get_content(x, y).charger_offset().unwrap();
                 let pad = (x + dx, y + dy);
                 let center = SiteGrid::grid_to_world(pad.0, pad.1);
                 let mut game = GameState::default();
                 let mut build = BuildState::default();
-                let mut ads = HashSet::new();
                 let tool = BuildTool::ChargerDCFC100;
                 for target in [(x, y), pad] {
                     let cash = game.cash;
-                    assert!(validate_placement(&tool, &grid, &game, pad.0, pad.1));
+                    assert!(validate_placement(&tool, &site.grid, &game, pad.0, pad.1));
                     build.selected_tool = tool;
                     try_place_tile(
                         &mut build,
                         &mut game,
-                        &mut grid,
-                        &mut ads,
-                        SiteId(1),
+                        &mut site,
+                        Kit::default(),
                         &transformers,
                         pad.0,
                         pad.1,
                     );
-                    assert!(ads.contains(&pad));
-                    assert!(!validate_placement(&tool, &grid, &game, pad.0, pad.1));
-                    let content = grid.get_content(target.0, target.1);
+                    assert!(site.pending_video_ad_chargers.contains(&pad));
+                    assert!(!validate_placement(&tool, &site.grid, &game, pad.0, pad.1));
+                    let content = site.grid.get_content(target.0, target.1);
                     assert_eq!(
-                        determine_sell_target(&grid, target.0, target.1, content),
+                        determine_sell_target(&site.grid, target.0, target.1, content),
                         (Some(true), (1, 1), (center.x, center.y))
                     );
                     build.selected_tool = BuildTool::Sell;
                     try_place_tile(
                         &mut build,
                         &mut game,
-                        &mut grid,
-                        &mut ads,
-                        SiteId(1),
+                        &mut site,
+                        Kit::default(),
                         &transformers,
                         target.0,
                         target.1,
                     );
                     assert_eq!(game.cash, cash - (tool.cost() / 2) as f32);
-                    assert!(ads.is_empty());
-                    assert_eq!(grid.get_content(pad.0, pad.1), TileContent::ChargerPad);
+                    assert!(site.pending_video_ad_chargers.is_empty());
+                    assert!(site.pending_charger_kits.is_empty());
+                    assert_eq!(site.grid.get_content(pad.0, pad.1), TileContent::ChargerPad);
                     assert_eq!(
-                        determine_sell_target(&grid, pad.0, pad.1, TileContent::ChargerPad).0,
+                        determine_sell_target(&site.grid, pad.0, pad.1, TileContent::ChargerPad).0,
                         None
                     );
-                    assert!(validate_placement(&tool, &grid, &game, pad.0, pad.1));
+                    assert!(validate_placement(&tool, &site.grid, &game, pad.0, pad.1));
                     assert!(!validate_placement(
                         &BuildTool::RfBooster,
-                        &grid,
+                        &site.grid,
                         &game,
                         pad.0,
                         pad.1
                     ));
                 }
             }
-            assert!(grid.get_charger_bays().is_empty());
-            let routes = create_northstar_grid(&grid);
+            assert!(site.grid.get_charger_bays().is_empty());
+            let routes = create_northstar_grid(&site.grid);
             for (x, y) in bays {
-                let (dx, dy) = grid.get_content(x, y).charger_offset().unwrap();
+                let (dx, dy) = site.grid.get_content(x, y).charger_offset().unwrap();
                 assert!(routes.is_passable(UVec3::new(x as u32, y as u32, 0)));
                 assert!(!routes.is_passable(UVec3::new((x + dx) as u32, (y + dy) as u32, 0)));
             }

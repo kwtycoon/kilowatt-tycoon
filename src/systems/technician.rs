@@ -23,6 +23,7 @@ use crate::resources::{
 use rand::Rng;
 
 mod hero;
+pub(crate) use hero::parts_bill;
 pub use hero::{CompletedRepairs, hero_repair_system};
 
 /// Only a trapped driver *asking* for help admits an on-site worker during
@@ -727,6 +728,9 @@ pub fn dispatch_technician_system(
             continue;
         };
 
+        if charger.connectors.service {
+            continue;
+        }
         // Check if charger has a fault that requires technician
         let Some(fault_type) = charger.current_fault else {
             warn!(
@@ -827,6 +831,9 @@ pub fn recover_dispatchable_requests_system(
         let Ok((charger, belongs)) = chargers.get(request.charger_entity) else {
             continue;
         };
+        if charger.connectors.service {
+            continue;
+        }
 
         let Some(fault_type) = charger.current_fault else {
             continue;
@@ -1452,7 +1459,13 @@ pub fn technician_repair_system(
             charger_entity,
             site_id,
         } => {
-            let _ = (request_id, charger_entity, site_id);
+            let _ = (request_id, site_id);
+            if charger_query
+                .get(charger_entity)
+                .is_ok_and(|(c, _)| c.connectors.service)
+            {
+                return;
+            }
         }
         ActiveJobValidation::Invalid {
             request_id,

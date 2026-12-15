@@ -183,12 +183,14 @@ pub fn fleet_spawn_system(
         return;
     }
 
-    let occupied_bays: Vec<(i32, i32)> = existing_drivers
+    let mut occupied_bays: Vec<(i32, i32)> = existing_drivers
         .iter()
         .filter(|(_, b, _)| b.site_id == viewed_id)
         .filter(|(d, _, handling)| d.reserves_bay(*handling))
         .filter_map(|(d, _, _)| d.assigned_bay)
         .collect();
+
+    super::driver::reserve_service_bays(site_state, &chargers, &mut occupied_bays);
 
     let compatible_bays: Vec<_> = charger_bays
         .iter()
@@ -351,7 +353,7 @@ pub fn fleet_spawn_system(
         let candidates = available_compatible.iter().map(|bay| {
             let power = super::driver::charger_at_bay(&charger_index, site_state, (bay.0, bay.1))
                 .and_then(|e| chargers.get(e).ok())
-                .filter(|(_, c, _)| c.can_accept_driver())
+                .filter(|(_, c, _)| c.can_book())
                 .map_or(0., |(_, c, _)| c.rated_power_kw);
             (bay.0, bay.1, power)
         });

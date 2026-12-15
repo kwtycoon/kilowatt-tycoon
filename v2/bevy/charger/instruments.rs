@@ -182,9 +182,8 @@ impl Readout {
     }
 }
 
-fn address(model: usize, id: usize, rating: f32, road_stencil: bool) -> Mesh {
-    use Plane::*;
-    let mut b = Batch::default();
+pub(super) fn face_label(b: &mut Batch, model: usize, id: usize, rating: f32) {
+    use Plane::Front;
     let unit = format!("{id:02}");
     let c = Console::for_model(model);
     let s = size(model);
@@ -228,7 +227,14 @@ fn address(model: usize, id: usize, rating: f32, road_stencil: bool) -> Mesh {
         0.027 * k,
         [644, if c.ac { 810 } else { 866 }, 174, 48],
     );
+}
 
+pub(super) fn rear_label(b: &mut Batch, model: usize, id: usize) {
+    use Plane::Rear;
+    let unit = format!("{id:02}");
+    let c = Console::for_model(model);
+    let s = size(model);
+    let cap = s.height - if c.ac { 0.088 } else { 0.168 };
     // Repeat the same unit number for the approach lane behind the cabinet.
     let cover = s.depth * 0.5 + 0.014;
     b.number(
@@ -239,6 +245,14 @@ fn address(model: usize, id: usize, rating: f32, road_stencil: bool) -> Mesh {
         if c.ac { 0.144 } else { 0.220 },
         0x182029,
     );
+}
+
+fn address(model: usize, id: usize, rating: f32, road_stencil: bool) -> Mesh {
+    use Plane::*;
+    let mut b = Batch::default();
+    let unit = format!("{id:02}");
+    face_label(&mut b, model, id, rating);
+    rear_label(&mut b, model, id);
     // Piers and pull-throughs have their own berth identification.
     // A perpendicular road marking would otherwise float over the lake.
     if !road_stencil {
@@ -271,10 +285,14 @@ fn address(model: usize, id: usize, rating: f32, road_stencil: bool) -> Mesh {
 pub(crate) struct Stock {
     shells: HashMap<usize, Shell>,
     lenses: HashMap<Status, MeshMaterial3d<StandardMaterial>>,
+    wraps: HashMap<u8, MeshMaterial3d<StandardMaterial>>,
 }
 struct Shell {
     fixed: Vec<(&'static str, Mesh3d, MeshMaterial3d<StandardMaterial>)>,
     lens: Mesh3d,
+    wrap: Mesh3d,
+    guides: [Option<Mesh3d>; 2],
+    steel: MeshMaterial3d<StandardMaterial>,
     paper: MeshMaterial3d<StandardMaterial>,
     glass: MeshMaterial3d<StandardMaterial>,
 }
@@ -292,27 +310,34 @@ impl Shell {
         }
         let mut surfaces = finishes_for_unit(Status::Available, atlas);
         let lens = Mesh3d(meshes.add(std::mem::take(&mut batches[5]).finish()));
+        let wrap = Mesh3d(meshes.add(std::mem::take(&mut batches[8]).finish()));
+        let guides = std::array::from_fn(|head| {
+            (head == 0 || dual(model))
+                .then(|| Mesh3d(meshes.add(roller_guide(model, head).finish())))
+        });
         // Numerals occupy their own quads in front of the dark display.
         surfaces[7].1.alpha_mode = AlphaMode::Mask(0.42);
         surfaces[7].1.emissive = LinearRgba::WHITE * 1.32;
         surfaces[7].1.perceptual_roughness = 0.28;
         let glass = MeshMaterial3d(mats.add(std::mem::take(&mut surfaces[7].1)));
         let paper = MeshMaterial3d(mats.add(std::mem::take(&mut surfaces[6].1)));
+        let steel = MeshMaterial3d(mats.add(std::mem::take(&mut surfaces[2].1)));
         let mut fixed = Vec::new();
         for (index, (batch, (name, material))) in batches.into_iter().zip(surfaces).enumerate() {
-            if index == 5 || index == 7 {
-                continue;
-            }
-            let skin = if index == 6 {
-                paper.clone()
-            } else {
-                MeshMaterial3d(mats.add(material))
+            let skin = match index {
+                5 | 7 | 8 => continue,
+                2 => steel.clone(),
+                6 => paper.clone(),
+                _ => MeshMaterial3d(mats.add(material)),
             };
             fixed.push((name, Mesh3d(meshes.add(batch.finish())), skin));
         }
         Self {
             fixed,
             lens,
+            wrap,
+            guides,
+            steel,
             paper,
             glass,
         }
@@ -347,17 +372,32 @@ impl Stock {
         model: usize,
         id: usize,
         rating: f32,
+        finish: u8,
+        upgraded: [bool; 2],
         road_stencil: bool,
         state: Readout,
         atlas: Handle<Image>,
     ) -> Instrument {
         let lens = self.lens(state.status, mats);
+        let paint = self
+            .wraps
+            .entry(finish)
+            .or_insert_with(|| MeshMaterial3d(mats.add(coating(finish))))
+            .clone();
         let shell = self
             .shells
             .entry(model)
             .or_insert_with(|| Shell::new(model, meshes, mats, atlas));
         for (name, mesh, material) in &shell.fixed {
             parent.spawn((Name::new(*name), mesh.clone(), material.clone()));
+        }
+        parent.spawn((Name::new("Cabinet finish"), shell.wrap.clone(), paint));
+        for (kit, fitted) in shell.guides.iter().zip(upgraded) {
+            if let Some(mesh) = kit
+                && fitted
+            {
+                parent.spawn((Name::new("Roller guide"), mesh.clone(), shell.steel.clone()));
+            }
         }
         parent.spawn((
             Name::new("Station identity"),

@@ -275,7 +275,12 @@ fn pace(
         })
     };
     let factor = subject
-        .filter(|_| !mode.flat && state.get().is_simulation_active() && !clock.day_ending)
+        .filter(|_| {
+            !mode.flat
+                && state.get().is_simulation_active()
+                && !clock.day_ending
+                && !clock.in_service()
+        })
         .map_or(1., |id| {
             if let Some(pose) = work.get(id) {
                 if pose.step == VisitStep::Stuck {

@@ -1,0 +1,874 @@
+//! Physical service of one installed cable assembly. One accepted gesture
+//! mutates a work order once. The renderer can animate or revisit that
+//! gesture without spending again or sampling another incident.
+//!
+//! This is fictional game hardware. The probabilities are game tuning.
+use crate::{
+    components::{Charger, FaultType, LeadWear},
+    resources::{
+        BuildTool, ChargerPadType, GameState, RepairRequestId, SiteState, TECHNICIAN_HOURLY_RATE,
+        WarrantyTier,
+    },
+};
+use serde::{Deserialize, Serialize};
+
+mod modules;
+pub use modules::RackJob;
+mod settlement;
+pub use settlement::*;
+#[cfg(test)]
+mod tests;
+
+pub const GUIDE_PRICE: f32 = 85.;
+pub const HEAD: [&str; 2] = ["A", "B"];
+
+/// Selection for the next purchase. Each placement copies its own kit so
+/// changing the toolbar cannot recolour equipment awaiting entity creation.
+#[derive(
+    bevy::prelude::Resource, Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize,
+)]
+pub struct Kit {
+    pub finish: u8,
+    pub swivel: bool,
+}
+
+impl Kit {
+    pub fn price(self, tool: BuildTool) -> i32 {
+        let count = match tool {
+            BuildTool::ChargerL2 | BuildTool::ChargerDCFC100 => 1,
+            BuildTool::ChargerDCFC50 | BuildTool::ChargerDCFC150 | BuildTool::ChargerDCFC350 => 2,
+            _ => 0,
+        };
+        tool.cost()
+            + if self.swivel {
+                count * GUIDE_PRICE as i32
+            } else {
+                0
+            }
+    }
+
+    pub(crate) fn install(self, c: &mut Charger) {
+        c.connectors.finish = if self.finish <= 2 { self.finish } else { 0 };
+        let count = c.lead_count();
+        c.connectors.reinforced_guide = std::array::from_fn(|i| self.swivel && i < count);
+    }
+}
+
+/// Consumed exactly once by the scene sync, keyed within the owning site.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub(crate) struct Purchase {
+    pub pad: (i32, i32),
+    pub model: ChargerPadType,
+    pub kit: Kit,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Location {
+    Bay,
+    Panel,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Circuit {
+    Bay,
+    Neighbour,
+    Both,
+}
+
+impl Circuit {
+    pub fn index(self) -> usize {
+        match self {
+            Self::Bay => 0,
+            Self::Neighbour => 1,
+            Self::Both => 2,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Assembly {
+    #[default]
+    Original,
+    Empty,
+    Replacement,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Slot {
+    pub assembly: Assembly,
+    pub loose: bool,
+    pub free: bool,
+    pub purchased: bool,
+    /// A paid replacement stopped short of the end of its rails.
+    #[serde(default)]
+    pub proud: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Incident {
+    Trip,
+    Damage,
+    Injury,
+    Fatal,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Test {
+    #[default]
+    Pending,
+    Failed(&'static str),
+    Startup,
+    Loaded,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Status {
+    #[default]
+    Working,
+    /// The player must choose a separate, explicit action.
+    Warning,
+    Incident(Incident),
+    HandedBack,
+    Cancelled,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Action {
+    Select(usize),
+    PowerJob,
+    Drawer(usize),
+    ModuleSwitch(usize),
+    ReplaceModule(usize),
+    Finish(u8),
+    Upgrade,
+    Suspend,
+    Barriers,
+    Go(Location),
+    Directory,
+    SelectCircuit(Circuit),
+    Switch,
+    Lock,
+    Tag,
+    Check,
+    Door,
+    ContinueLive,
+    Back,
+    Shield,
+    Retainer,
+    Guide,
+    Remove,
+    Fit,
+    FitProud,
+    Seat,
+    Slip,
+    Refit,
+    Startup,
+    LoadTest,
+    HandBack,
+    Cancel,
+}
+
+impl Action {
+    /// Time for the gesture to read clearly, independent of frame rate.
+    pub fn duration(self) -> f32 {
+        use Action::*;
+        match self {
+            Select(_) | SelectCircuit(_) | Finish(_) | Upgrade | Back | PowerJob => 0.,
+            Drawer(_) => 1.25,
+            ModuleSwitch(_) => 0.72,
+            ReplaceModule(_) => 1.9,
+            Go(_) => 0., // Worker travel has its own actual route.
+            Check => 1.5,
+            Startup => 1.7,
+            LoadTest => 2.8,
+            Directory | Door | ContinueLive => 1.35,
+            Shield => 1.65,
+            Remove | Fit | FitProud | Refit => 2.1,
+            Seat => 0.64,
+            Slip => 0.5,
+            Guide | Retainer | Switch | Lock | Tag => 0.86,
+            Barriers => 0.75,
+            _ => 0.48,
+        }
+    }
+}
+
+/// Kept with the ticket so changes in a site setting cannot change the
+/// price after authorization, or transfer the warranty to another lead.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct Quote {
+    pub fault: Option<FaultType>,
+    pub occurred: Option<f32>,
+    pub request: Option<RepairRequestId>,
+    pub target: usize,
+    pub prepaid: bool,
+    pub warranty: WarrantyTier,
+    pub connector: f32,
+    pub hardware: f32,
+    pub net: f32,
+}
+
+impl Quote {
+    pub fn new(c: &Charger, site: &SiteState, head: usize, prepaid: bool) -> Self {
+        let connector = c.connector_price() as f32;
+        let warranty = site.service_strategy.warranty_tier;
+        let hardware = c.current_fault.map_or(connector, |fault| {
+            fault.parts_price(c.cable_replacement_cost())
+        });
+        let net = if prepaid {
+            0.
+        } else {
+            hardware
+                * c.current_fault
+                    .map_or(1., |f| warranty.parts_cost_multiplier(f))
+        };
+        Self {
+            fault: c.current_fault,
+            occurred: c.fault_occurred_at,
+            request: None,
+            target: if c.current_fault.is_some() {
+                c.service_head()
+            } else {
+                head.min(c.lead_count() - 1)
+            },
+            prepaid,
+            warranty,
+            connector,
+            hardware,
+            net,
+        }
+    }
+}
+
+/// Only the isolated, untested state can cross a morning boundary. Elapsed
+/// labour and accepted mechanical gestures survive, camera and animation
+/// state, warnings, incident rolls and successful tests never do.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Work {
+    pub quote: Quote,
+    #[serde(default)]
+    pub power: RackJob,
+    #[serde(skip)]
+    pub pulse: Option<crate::components::LoadPulse>,
+    pub count: usize,
+    pub original: [LeadWear; 2],
+    pub revision: [u32; 2],
+    pub guides: [bool; 2],
+    pub stock: [bool; 2],
+    pub slots: [Slot; 2],
+    pub finish: u8,
+    pub head: usize,
+    pub tech: bool,
+    #[serde(skip)]
+    pub status: Status,
+    #[serde(skip)]
+    pub test: Test,
+    pub location: Location,
+    #[serde(skip)]
+    pub walking: Option<Location>,
+    pub suspended: bool,
+    pub barriers: bool,
+    pub directory: bool,
+    pub neighbour: bool,
+    pub circuit: Circuit,
+    pub off: bool,
+    pub lock: bool,
+    pub tag: bool,
+    pub verified: bool,
+    pub door: bool,
+    pub shield_out: bool,
+    pub elapsed: f32,
+    pub parts: f32,
+    pub fees: f32,
+    pub interrupted: usize,
+    pub trips: usize,
+    #[serde(default)]
+    pub adjustments: u32,
+    pub local_trip: bool,
+    pub exposures: usize,
+    pub skipped_zone: bool,
+    pub ticket_step: u32,
+    #[serde(skip)]
+    pub last: Option<Action>,
+    #[serde(skip)]
+    pub remaining: f32,
+    #[serde(skip)]
+    pub facts: &'static str,
+    checked_before_open: bool,
+    opened: bool,
+}
+
+impl Work {
+    pub fn new(c: &Charger, quote: Quote, tech: bool, neighbour: bool) -> Self {
+        let guides = c.connectors.reinforced_guide;
+        Self {
+            quote,
+            power: RackJob::new(c),
+            pulse: None,
+            tech,
+            neighbour,
+            count: c.lead_count(),
+            original: c.connectors.heads,
+            revision: c.connectors.revision,
+            guides,
+            stock: guides,
+            slots: [Slot::default(); 2],
+            finish: c.connectors.finish,
+            head: quote.target,
+            status: Status::Working,
+            test: Test::Pending,
+            location: Location::Bay,
+            walking: Some(Location::Bay),
+            suspended: false,
+            barriers: false,
+            directory: false,
+            circuit: Circuit::Bay,
+            off: false,
+            lock: false,
+            tag: false,
+            verified: false,
+            door: false,
+            shield_out: false,
+            elapsed: 0.,
+            parts: 0.,
+            fees: 0.,
+            interrupted: 0,
+            trips: 0,
+            adjustments: 0,
+            local_trip: false,
+            exposures: 0,
+            skipped_zone: false,
+            ticket_step: 0,
+            last: None,
+            remaining: 0.,
+            facts: "Meet the worker at the service door.",
+            checked_before_open: false,
+            opened: false,
+        }
+    }
+
+    pub fn complete(&self) -> bool {
+        matches!(
+            self.status,
+            Status::HandedBack | Status::Cancelled | Status::Incident(Incident::Fatal)
+        )
+    }
+
+    pub fn powered(&self) -> bool {
+        !self.local_trip && (!self.off || self.circuit == Circuit::Neighbour)
+    }
+
+    pub fn neighbour_off(&self) -> bool {
+        self.off && self.circuit != Circuit::Bay
+    }
+
+    pub fn blocked(&self) -> bool {
+        !matches!(self.status, Status::HandedBack | Status::Cancelled)
+            && (self.suspended || self.barriers || !self.powered() || self.door || self.opened)
+    }
+
+    pub fn tested(&self) -> bool {
+        matches!(self.test, Test::Startup | Test::Loaded)
+    }
+
+    pub fn skipped_check(&self) -> bool {
+        self.opened && !self.checked_before_open
+    }
+
+    pub fn labour(&self) -> f32 {
+        if self.tech {
+            self.elapsed * TECHNICIAN_HOURLY_RATE / 3600.
+                * self.quote.warranty.labor_cost_multiplier()
+        } else {
+            0.
+        }
+    }
+
+    pub fn next_price(&self) -> f32 {
+        if self.slots[self.head].purchased {
+            return 0.;
+        }
+        let price = if self.head == self.quote.target {
+            self.quote.net
+        } else {
+            self.quote.connector
+        };
+        price
+            + if self.stock[self.head] && !self.guides[self.head] {
+                GUIDE_PRICE
+            } else {
+                0.
+            }
+    }
+
+    pub fn can_cancel(&self) -> bool {
+        !self.door
+            && self.power.drawer.is_none()
+            && !self.off
+            && !self.barriers
+            && self
+                .slots
+                .iter()
+                .all(|s| s.assembly == Assembly::Original && !s.loose && !s.free)
+    }
+
+    pub fn tick(&mut self, dt: f32) {
+        if self.complete() {
+            return;
+        }
+        self.elapsed += dt;
+        self.remaining = (self.remaining - dt).max(0.);
+    }
+
+    pub fn progress(&self) -> f32 {
+        let d = self.last.map_or(0., Action::duration);
+        if d <= 0. {
+            1.
+        } else {
+            (1. - self.remaining / d).clamp(0., 1.)
+        }
+    }
+
+    pub fn arrive(&mut self, target: Location) {
+        if self.walking != Some(target) {
+            return;
+        }
+        self.walking = None;
+        self.location = target;
+        self.facts = match target {
+            Location::Bay if self.verified => "Isolation verified. The door is ready.",
+            Location::Bay if self.opened => "Check the head you worked on.",
+            Location::Bay => "Block the bay, then find its panel.",
+            Location::Panel if self.off => "The lock owner is here for handback.",
+            Location::Panel => "Match the branch number to the bay.",
+        };
+    }
+
+    /// Eligibility is tested before drawing a risk sample or spending.
+    /// An interrupted pointer gesture is not an attempt.
+    pub fn act(
+        &mut self,
+        action: Action,
+        funds: f32,
+        roll: impl FnOnce() -> f32,
+    ) -> Result<(), &'static str> {
+        use Action::*;
+        if self.complete() || self.walking.is_some() || self.remaining > 0. {
+            return Err("Wait for the current movement.");
+        }
+        match self.status {
+            Status::Warning if !matches!(action, Back | ContinueLive | Cancel) => {
+                return Err("Choose whether to proceed.");
+            }
+            Status::Incident(_) if action != Back => return Err("Acknowledge the incident first."),
+            Status::Working if matches!(action, Back | ContinueLive) => {
+                return Err("No warning to confirm.");
+            }
+            _ => {}
+        }
+        let bay = self.location == Location::Bay;
+        let at_panel = !bay && self.directory;
+        let access = bay && self.door && self.shield_out;
+        let head = self.head;
+        let slot = self.slots[head];
+        let target = self.quote.target;
+        let mut exposure = false;
+        let note = match action {
+            Select(i) if i < self.count && bay => {
+                self.head = i;
+                if self.quote.fault.is_none()
+                    && self.slots.iter().all(|slot| *slot == Slot::default())
+                {
+                    // A preventative order belongs to the chosen assembly.
+                    // Once work has started, inspecting its twin is harmless.
+                    self.quote.target = i;
+                    "This lead is selected for preventive service."
+                } else if i == target {
+                    "This is the head on the ticket."
+                } else {
+                    "Spare head. A swap here will not fix the ticket."
+                }
+            }
+            PowerJob
+                if bay
+                    && !self.opened
+                    && self.power.spec.count > 0
+                    && self.quote.fault.is_none() =>
+            {
+                self.power.power_only = !self.power.power_only;
+                if self.power.power_only {
+                    "Check the power rack. No new cable required."
+                } else {
+                    "Cable service selected."
+                }
+            }
+            Drawer(i) if bay && self.door && !self.shield_out => {
+                exposure = true;
+                self.power.slide(i)?
+            }
+            ModuleSwitch(i) if bay && self.door && !self.shield_out => {
+                let note = self.power.toggle(i)?;
+                self.power.power_only |= self.quote.fault.is_none();
+                exposure = true;
+                note
+            }
+            ReplaceModule(i) if bay && self.door && !self.shield_out => {
+                self.parts += self.power.replace(i, funds)?;
+                self.power.power_only |= self.quote.fault.is_none();
+                exposure = true;
+                "New module fitted. Check its output after startup."
+            }
+            Finish(index) if index < 3 && bay => {
+                self.finish = index;
+                "Fascia selected. The finish is included."
+            }
+            Upgrade if bay && !slot.purchased && !self.guides[head] => {
+                self.stock[head] = !self.stock[head];
+                if self.stock[head] {
+                    "Swivel guide selected. Less flex and latch wear."
+                } else {
+                    "Factory guide selected."
+                }
+            }
+            Suspend if bay && !self.suspended => {
+                self.suspended = true;
+                "Bookings stopped. The electrical supply is unchanged."
+            }
+            Barriers if bay && (!self.barriers || !self.door) => {
+                self.barriers = !self.barriers;
+                if self.barriers {
+                    "The work area is marked."
+                } else {
+                    "The approach is clear."
+                }
+            }
+            Go(to) if self.location != to && !self.door => {
+                self.walking = Some(to);
+                "Walking to the work area."
+            }
+            Directory if !bay => {
+                // Moving the door must never reset an interlock, change
+                // the selected feed, or imply an isolation check.
+                self.directory = !self.directory;
+                if self.directory {
+                    "Check the directory against the number on the ticket."
+                } else if self.verified {
+                    "Panel closed. The bay remains isolated."
+                } else if self.off {
+                    "Panel closed. Isolation is unverified."
+                } else {
+                    "Panel closed. The supply is on."
+                }
+            }
+            SelectCircuit(c) if at_panel && !self.off && (self.neighbour || c == Circuit::Bay) => {
+                self.circuit = c;
+                match c {
+                    Circuit::Bay => "Only this bay will lose power.",
+                    Circuit::Neighbour => "Different bay selected. The job will still be live.",
+                    Circuit::Both => "This feed serves both bays.",
+                }
+            }
+            Switch if at_panel && !self.lock && !self.tag => {
+                self.off = !self.off;
+                if self.local_trip {
+                    self.local_trip = false;
+                    self.off = true;
+                    self.circuit = Circuit::Bay;
+                }
+                self.verified = false;
+                if !self.off {
+                    "Supply restored. Check the station."
+                } else if self.powered() {
+                    "Wrong branch. The work bay is still live."
+                } else {
+                    "Supply switched off. Isolation unverified."
+                }
+            }
+            Lock if at_panel && self.off && !self.tag => {
+                self.lock = !self.lock;
+                self.verified = false;
+                if self.lock {
+                    "Personal lock fitted."
+                } else {
+                    "Owner removed the lock."
+                }
+            }
+            Tag if at_panel && self.lock => {
+                self.tag = !self.tag;
+                self.verified = false;
+                if self.tag {
+                    "The worker signed the tag."
+                } else {
+                    "Owner collected the tag."
+                }
+            }
+            Check if at_panel && self.tag && self.lock && self.off => {
+                self.verified = !self.powered() && self.circuit != Circuit::Neighbour;
+                if self.verified {
+                    "Checks passed for this bay."
+                } else {
+                    "Verification failed. Wrong branch isolated."
+                }
+            }
+            Door if bay && !self.door && !self.verified => {
+                self.status = Status::Warning;
+                self.facts = "Unverified equipment. Opening can be fatal.";
+                return Ok(());
+            }
+            Door | ContinueLive if bay && !self.door => {
+                self.door = true;
+                self.checked_before_open =
+                    self.verified && (!self.opened || self.checked_before_open);
+                self.opened = true;
+                self.skipped_zone |= !self.barriers || !self.suspended;
+                self.status = Status::Working;
+                self.test = Test::Pending;
+                self.pulse = None;
+                exposure = true;
+                if !self.barriers || !self.suspended {
+                    "Unsecured approach. A site callout will be billed."
+                } else {
+                    "Find the cover above the cable cassettes."
+                }
+            }
+            Back => {
+                self.status = Status::Working;
+                "Inspect the supply and the work area."
+            }
+            Door | Shield if self.power.drawer.is_some() => {
+                return Err("Stow the extended power drawer first.");
+            }
+            Door if bay && self.door && !self.shield_out => {
+                self.door = false;
+                "Door latched. Run the station checks once power returns."
+            }
+            Shield if bay && self.door => {
+                if self.shield_out
+                    && let Some((i, slot)) = self.slots[..self.count]
+                        .iter()
+                        .enumerate()
+                        .find(|(_, s)| s.loose || s.assembly == Assembly::Empty)
+                {
+                    return Err(if slot.assembly == Assembly::Empty {
+                        [
+                            "Slot A is empty. Fit a cassette first.",
+                            "Slot B is empty. Fit a cassette first.",
+                        ][i]
+                    } else {
+                        [
+                            "Tighten the retainer on cable A first.",
+                            "Tighten the retainer on cable B first.",
+                        ][i]
+                    });
+                }
+                self.shield_out = !self.shield_out;
+                exposure = true;
+                if self.shield_out {
+                    "The output cassettes are accessible."
+                } else {
+                    "Cover seated. Close the service door."
+                }
+            }
+            Retainer if access && slot.assembly != Assembly::Empty => {
+                self.slots[head].loose = !slot.loose;
+                exposure = true;
+                if slot.loose {
+                    "Retainer seated."
+                } else if !slot.free {
+                    "Retainer released. The cable guide is still clipped."
+                } else {
+                    "Retainer released. The cassette can slide out."
+                }
+            }
+            Slip if access && slot.loose && slot.assembly != Assembly::Empty => {
+                self.adjustments = self.adjustments.saturating_add(1);
+                exposure = true;
+                "The tool slipped. The retainer is still loose."
+            }
+            Guide if access => {
+                self.slots[head].free = !slot.free;
+                exposure = true;
+                if slot.free {
+                    "Guide seated. The jacket is supported."
+                } else {
+                    "Guide released. The cable is unsupported."
+                }
+            }
+            Remove if access && slot.assembly != Assembly::Empty => {
+                if !slot.loose {
+                    return Err("The captive retainer is still holding it.");
+                }
+                if !slot.free {
+                    return Err("The cable guide is holding the lead.");
+                }
+                self.slots[head].assembly = Assembly::Empty;
+                self.slots[head].proud = false;
+                exposure = true;
+                "Slot empty. Compare the old part with the spare."
+            }
+            Fit | FitProud | Refit if access && slot.assembly == Assembly::Empty => {
+                if !slot.free {
+                    return Err("Release the guide before fitting a cassette.");
+                }
+                if action != Refit {
+                    let price = self.next_price();
+                    if price > 0. && (!funds.is_finite() || funds < price) {
+                        return Err("Not enough cash. Refit the original or change the kit.");
+                    }
+                    self.parts += price;
+                    self.slots[head].purchased = true;
+                    self.slots[head].assembly = Assembly::Replacement;
+                } else {
+                    self.slots[head].assembly = Assembly::Original;
+                }
+                self.slots[head].proud = action == FitProud;
+                exposure = true;
+                if action == FitProud {
+                    self.adjustments = self.adjustments.saturating_add(1);
+                    "Cassette stopped short. Press it fully into place."
+                } else if action == Refit {
+                    "Original refitted. Its history is preserved."
+                } else {
+                    "Replacement seated. Secure the guide and retainer."
+                }
+            }
+            Seat if access
+                && slot.proud
+                && slot.purchased
+                && slot.assembly == Assembly::Replacement =>
+            {
+                if !slot.loose || !slot.free {
+                    return Err("Release the retainer and guide before reseating.");
+                }
+                self.slots[head].proud = false;
+                exposure = true;
+                "Cassette seated. Secure the guide and retainer."
+            }
+            Startup
+                if bay
+                    && !self.door
+                    && self.powered()
+                    && self.opened
+                    && self.test == Test::Pending =>
+            {
+                self.test = if self.power.spec.count > 0 && self.power.available_kw() <= 0. {
+                    Test::Failed("Rack offline. No module responded at startup.")
+                } else if self.slots[0].proud {
+                    Test::Failed("Lead A stopped short. Reseat its cassette.")
+                } else if self.slots[1].proud {
+                    Test::Failed("Lead B stopped short. Reseat its cassette.")
+                } else if self.power.power_only && !self.serviced() {
+                    Test::Failed("Power rack unchecked. Inspect a drawer first.")
+                } else if !self.serviced() {
+                    Test::Failed("Original on the ticket. Fit the new assembly.")
+                } else {
+                    Test::Startup
+                };
+                self.test_note()
+            }
+            LoadTest if bay && self.tested() && !self.door && self.powered() => {
+                self.test = if let Some(i) = self.slots.iter().position(|s| s.free) {
+                    Test::Failed(
+                        [
+                            "Strain test failed. Clip cable A into its guide.",
+                            "Strain test failed. Clip cable B into its guide.",
+                        ][i],
+                    )
+                } else {
+                    Test::Loaded
+                };
+                self.test_note()
+            }
+            HandBack if bay && self.tested() && !self.door && !self.off && !self.barriers => {
+                self.status = Status::HandedBack;
+                "Station released. The next driver can book it."
+            }
+            Cancel if self.can_cancel() => {
+                self.status = Status::Cancelled;
+                "Job closed. Installed parts and charges stay on the station."
+            }
+            Remove | Fit | FitProud | Refit | Seat | Retainer | Slip | Guide if !access => {
+                return Err("Open the door and lift the cover first.");
+            }
+            Switch if self.lock => return Err("The disconnect is locked."),
+            Door if self.shield_out => return Err("Restore the protective cover first."),
+            Go(_) if self.door => return Err("Close the service door before leaving."),
+            Check if !at_panel => {
+                return Err("Open the directory at the power panel to check this bay.");
+            }
+            Check if !self.off => {
+                return Err("The selected feed is still on. Check the bay number at the panel.");
+            }
+            Check if !self.lock => {
+                return Err("Isolation check blocked. The personal lock and tag are missing.");
+            }
+            Check => return Err("Isolation check blocked. Attach the signed tag to this lock."),
+            _ => return Err("That action is unavailable in this position."),
+        };
+        self.last = Some(action);
+        self.remaining = action.duration();
+        self.ticket_step += 1;
+        self.facts = note;
+        if exposure && !self.verified {
+            self.expose(roll);
+        }
+        if self.complete() || matches!(self.status, Status::Incident(_)) {
+            self.remaining = 0.;
+        }
+        Ok(())
+    }
+
+    fn test_note(&self) -> &'static str {
+        match self.test {
+            Test::Failed(reason) => reason,
+            Test::Startup => "Startup passed. Run a load test to check the guide.",
+            Test::Loaded => "Loaded, held and released. No customer charge.",
+            Test::Pending => "Run the station checks.",
+        }
+    }
+
+    /// Sample once per physical action. No roll for reading a label, opening
+    /// a menu, an already isolated branch, or extra frames of an animation.
+    fn expose(&mut self, roll: impl FnOnce() -> f32) {
+        let outcome = if !self.powered() {
+            // An unsecured branch can be restored by another worker. A
+            // missing signature by itself never creates electrical energy.
+            if self.lock && self.circuit != Circuit::Neighbour || self.local_trip {
+                return;
+            }
+            let x = roll();
+            if x >= 0.08 {
+                return;
+            }
+            self.off = false;
+            x / 0.08
+        } else {
+            roll()
+        };
+        self.exposures += 1;
+        let incident = if outcome < 0.022 {
+            self.facts = "Fatal electrical incident. The crew has secured the area.";
+            Incident::Fatal
+        } else if outcome < 0.04 {
+            self.facts = "Worker injured. The site response team intervened.";
+            Incident::Injury
+        } else if outcome < 0.065 {
+            self.facts = "The controller was damaged. Emergency parts billed.";
+            Incident::Damage
+        } else if outcome < 0.10 {
+            self.facts = "Protection tripped. The station has lost power.";
+            Incident::Trip
+        } else {
+            return;
+        };
+        if self.off {
+            self.local_trip = true;
+        } else {
+            self.circuit = Circuit::Bay;
+            self.off = true;
+        }
+        self.trips += 1;
+        self.status = Status::Incident(incident);
+    }
+}

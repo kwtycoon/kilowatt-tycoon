@@ -61,6 +61,8 @@ mod parking_test;
 #[path = "wear_test.rs"]
 mod wear_test;
 
+#[path = "garage_test.rs"]
+mod garage_test;
 #[path = "rescue_test.rs"]
 mod rescue_test;
 #[path = "service_test.rs"]
@@ -98,6 +100,9 @@ pub(super) fn install(app: &mut App) {
         Update,
         kilowatt_tycoon::systems::RandomIncidents.run_if(|| false),
     );
+    if std::env::args().any(|s| s == "--verify-garage-practice") {
+        return;
+    }
     if std::env::args().any(|s| s == "--verify-return") {
         return_test::install(app);
         return;
@@ -109,7 +114,7 @@ pub(super) fn install(app: &mut App) {
         operator_test::install(app);
         return;
     }
-    if std::env::args().any(|s| s == "--verify-onboarding") {
+    if std::env::args().any(|s| matches!(s.as_str(), "--verify-onboarding" | "--verify-shift")) {
         onboarding_test::install(app);
         return;
     }
@@ -155,7 +160,9 @@ pub(super) fn install(app: &mut App) {
             .before(GameSystemSet::Input)
             .run_if(in_state(AppState::Playing)),
     );
-    if std::env::args().any(|s| s == "--verify-wear") {
+    if std::env::args().any(|s| s.starts_with("--verify-garage")) {
+        garage_test::install(app);
+    } else if std::env::args().any(|s| s == "--verify-wear") {
         wear_test::install(app);
     } else if std::env::args().any(|s| s.starts_with("--verify-jam")) {
         rescue_test::install(app);

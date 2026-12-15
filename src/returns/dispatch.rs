@@ -157,7 +157,7 @@ pub(super) fn arrivals(
             let entity = driver::charger_at_bay(&index, site, (x, y))?;
             let c = chargers.get(entity).ok()?;
             let kw = planning::available_kw(site, c);
-            if !c.can_accept_driver() || kw <= 0. {
+            if !c.can_book() || kw <= 0. {
                 return None;
             }
             // A new or replacement unit can serve too. Prefer a bay

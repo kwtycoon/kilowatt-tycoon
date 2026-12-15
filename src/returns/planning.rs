@@ -9,13 +9,16 @@ use crate::{
 
 pub(super) fn available_kw(site: &SiteState, charger: &Charger) -> f32 {
     let dc = charger.charger_type == ChargerType::DcFast;
-    if !charger.can_deliver_power() || (dc && !site.grid.has_transformer()) {
+    if !charger.can_deliver_power()
+        || charger.connectors.service
+        || (dc && !site.grid.has_transformer())
+    {
         return 0.;
     }
     let lead = charger.connectors.heads[charger.inspection_head()].power_factor(dc);
     // Don't depend on a temporary boost, a full battery or sunrise.
     let density = site.service_strategy.target_power_density.clamp(0., 1.);
-    charger.rated_power_kw * charger.health * charger.tier.efficiency() * lead * density
+    charger.conversion().capacity_kw * lead * density
 }
 
 fn invitation(

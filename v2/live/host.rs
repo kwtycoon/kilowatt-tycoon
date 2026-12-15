@@ -33,7 +33,7 @@ mod host_test;
 mod motion;
 mod orders;
 mod status;
-mod walk;
+pub(super) mod walk;
 pub(super) use orders::{Order, Patrol, call_sign};
 pub(super) const WALK_SPEED: f32 = 1.86;
 pub(super) const STEP_SPEED: f32 = 1.45;
@@ -336,7 +336,7 @@ fn focus_lens(
     }
 }
 
-fn entrance(scene: &Scene, site: &SiteState) -> Vec3 {
+pub(super) fn entrance(scene: &Scene, site: &SiteState) -> Vec3 {
     // streets::layout pours level paving 13 cm high down the left side.
     // Stand clear of the EV sign and hydrant. The crossing is two metres
     // north of the entry tile's centre.

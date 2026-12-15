@@ -118,7 +118,7 @@ pub(super) fn play(
         track.bed = desired.map(|bed| (bed.samples(), 0));
     } else if let (Some(bed), Some(bank), Some(assets)) = (desired, &mut bank, &mut assets) {
         let handle = bank.beds.entry(bed).or_insert_with(|| {
-            let pcm = mechanism::wav(&bed.samples());
+            let pcm = wav(&bed.samples());
             assets.add(AudioSource { bytes: pcm.into() })
         });
         playing.source = Some(

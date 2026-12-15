@@ -566,6 +566,7 @@ pub(super) fn refresh(
     let touching = studio::mating(w, lead);
     let mated = touching.iter().filter(|&&contact| contact).count();
     let quote = connector_quote(c, w.head, service.busy(w.unit), &game);
+    let garage = service.needs_garage(w.unit, c);
     let wear = lead.wear();
     let dc = w.model != 1;
     let name = if w.head == 0 { "A" } else { "B" };
@@ -627,7 +628,7 @@ pub(super) fn refresh(
             _ => false,
         };
         let (mut bg, mut edge) = match action {
-            Action::Replace if quote.is_err() => (INK, TILE),
+            Action::Replace if quote.is_err() && !garage => (INK, TILE),
             Action::Replace if w.confirming => (GOLD, GOLD),
             Action::Replace => (BUTTON, MINT.with_alpha(0.7)),
             _ if selected => (TILE.mix(&GOLD, 0.125), GOLD),
@@ -635,7 +636,7 @@ pub(super) fn refresh(
             Action::Pin(_) => (TILE, TILE),
             _ => (TILE, LINE),
         };
-        if *i != Interaction::None && !(*action == Action::Replace && quote.is_err()) {
+        if *i != Interaction::None && !(*action == Action::Replace && quote.is_err() && !garage) {
             bg = bg.mix(
                 &PAPER,
                 if *i == Interaction::Pressed {
@@ -797,7 +798,7 @@ pub(super) fn refresh(
                 )
             }
             Field::Status if w.confirming => (
-                format!("Replace only lead {name} and book the cost as parts?"),
+                format!("Work on lead {name} in the garage? Parts are billed when fitted."),
                 GOLD,
             ),
             Field::Status if w.bare_pin() => {
@@ -826,7 +827,7 @@ pub(super) fn refresh(
                 ("The moving boat flexes the cable at the grip.".into(), DIM)
             }
             Field::Status if c.connectors.engaged == Some(w.head) && w.pin.is_none() => (
-                "Vehicle connected. Wait for the driver to return the plug.".into(),
+                "Vehicle connected. Open Garage to manage this bay.".into(),
                 DIM,
             ),
             Field::Status if dc && w.pin.is_some_and(|i| i < 2) => {
@@ -914,18 +915,13 @@ pub(super) fn refresh(
             Field::Tip if w.has_motion() => ("Drag the timeline to inspect the fit".into(), DIM),
             Field::Tip if w.pin.is_some() => ("Select again to zoom out".into(), GOLD),
             Field::Tip => ("Select a contact to inspect".into(), DIM),
-            Field::Pay => {
-                if let Some(cost) = w.receipt {
-                    (format!("Lead {name} replaced     ·     ${cost} paid"), MINT)
-                } else {
-                    match quote {
-                        Ok(cost) if w.confirming => (format!("Confirm     ·     ${cost}"), INK),
-                        Ok(cost) => (format!("Replace connector     ·     ${cost}"), MINT),
-                        Err("New connector") => ("No replacement needed".into(), MUTED),
-                        Err(reason) => (format!("Replace     ·     {reason}"), MUTED),
-                    }
-                }
-            }
+            Field::Pay if garage => ("Open Garage".into(), MINT),
+            Field::Pay => match quote {
+                Ok(_) if w.confirming => ("Go to garage".into(), INK),
+                Ok(cost) => (format!("Replace connector     ·     ${cost}"), MINT),
+                Err("New connector") => ("No replacement needed".into(), MUTED),
+                Err(reason) => (format!("Replace     ·     {reason}"), MUTED),
+            },
             Field::Play => (if w.playing { "Pause" } else { "Play" }.into(), PAPER),
         };
         text.set_if_neq(Text::new(value));

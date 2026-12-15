@@ -7,9 +7,11 @@ mod storage;
 
 use crate::{
     audio::SoundEnabled,
+    components::Charger,
     resources::*,
     returns::ReturnVisits,
     states::{AppState, SetupStep, day_end::interactions::MorningRate},
+    systems::garage::{MorningWork, ServiceFatality},
     weekly::{Weekly, WeeklyChoice, WeeklyRecords},
 };
 use bevy::prelude::*;
@@ -47,11 +49,16 @@ pub struct CompanySaves {
     pub show_continue: bool,
     pub status: SaveStatus,
     unreadable: bool,
+    garage_only: bool,
 }
 
 impl CompanySaves {
     pub fn needs_confirmation_save(&self) -> bool {
         self.unreadable
+    }
+
+    pub fn can_retry_service(&self) -> bool {
+        self.summary.is_some() && matches!(self.status, SaveStatus::Saved | SaveStatus::Recovered)
     }
 
     pub fn note(&self) -> Option<String> {
@@ -70,6 +77,7 @@ impl CompanySaves {
 #[derive(Debug, Clone, Copy, Message)]
 pub enum SaveAction {
     Continue,
+    RetryService,
     New,
     Save,
     RetryScore,
@@ -138,7 +146,14 @@ struct BuildWatch {
     stamp: Option<u32>,
     open: bool,
     restoring: bool,
+    after_service: bool,
     next_check: f64,
+}
+
+/// Select a disposable company for an explicitly requested training
+/// session. Do this during plugin setup, before any player data is read.
+pub fn temporary_company(app: &mut App) {
+    app.insert_resource(Files::new(Device::Off));
 }
 
 pub struct SavePlugin;
@@ -166,6 +181,9 @@ impl Plugin for SavePlugin {
 /// Runs after the final ledger entries, fleet payments and earned opportunities.
 /// A player can close on the report without pressing Continue first.
 pub fn checkpoint_day_end(world: &mut World) {
+    if service_active(world) {
+        return;
+    }
     if world.resource::<Weekly>().active() {
         if world.resource::<Files>().week_cache != *world.resource::<WeeklyRecords>() {
             world.resource_scope(|world, mut attempt: Mut<Weekly>| {
@@ -190,8 +208,36 @@ pub fn checkpoint_day_end(world: &mut World) {
     });
 }
 
+/// The service flag also guards the frame between reserving a dispenser
+/// and entering the slower clock. Neither the hold nor a fatality is a
+/// playable morning, even with a closed lot and a zero game clock.
+fn service_active(world: &mut World) -> bool {
+    if world.resource::<GameClock>().in_service() {
+        return true;
+    }
+    // Only the checked, stationary hold can carry a reservation into a
+    // morning. Company::valid validates it against the complete equipment.
+    if held_for_morning(world) {
+        return false;
+    }
+    world.resource::<TechnicianState>().manual.is_some()
+        || world
+            .query::<&Charger>()
+            .iter(world)
+            .any(|c| c.connectors.service)
+}
+
+fn held_for_morning(world: &World) -> bool {
+    world
+        .get_resource::<MorningWork>()
+        .is_some_and(|m| m.record.is_some())
+}
+
 fn checkpoint(world: &mut World, closing: bool, manual: bool) -> bool {
-    if world.resource::<Weekly>().active() || world.contains_resource::<SetupStep>() {
+    if service_active(world)
+        || world.resource::<Weekly>().active()
+        || world.contains_resource::<SetupStep>()
+    {
         return false;
     }
     if !world.resource::<Files>().device.enabled() {
@@ -248,7 +294,21 @@ fn remember_player_id(world: &mut World) {
 }
 
 fn actions(world: &mut World) {
-    let Some(request) = world.resource_mut::<Messages<SaveAction>>().drain().last() else {
+    let request = world.resource_mut::<Messages<SaveAction>>().drain().last();
+    // A player explicitly leaving a closed lot must be able to get back
+    // to the same job immediately if storage rejects the checkpoint.
+    if let Some(mut memory) = world.get_resource_mut::<MorningWork>()
+        && std::mem::take(&mut memory.leave)
+    {
+        if checkpoint(world, false, false) {
+            world.insert_resource(Launch::Home);
+            world
+                .resource_mut::<NextState<AppState>>()
+                .set(AppState::Loading);
+        }
+        return;
+    }
+    let Some(request) = request else {
         return;
     };
     let state = *world.resource::<State<AppState>>().get();
@@ -256,6 +316,23 @@ fn actions(world: &mut World) {
     let closing = state == AppState::DayEnd;
     let challenge = world.resource::<Weekly>().active();
     let open = world.resource::<BuildState>().is_open;
+    if !closing && held_for_morning(world) {
+        return;
+    }
+    let servicing = service_active(world);
+    if servicing
+        && (!matches!(request, SaveAction::RetryService | SaveAction::Discard)
+            || state != AppState::Playing
+            || setup
+            || !world.resource::<GameClock>().in_service()
+            || !world.resource::<GameClock>().is_paused()
+            || !world
+                .query_filtered::<&Charger, With<ServiceFatality>>()
+                .iter(world)
+                .any(|c| c.connectors.service))
+    {
+        return;
+    }
     let launch = match request {
         SaveAction::RetryScore => {
             if closing && world.resource::<Weekly>().result_error().is_some() {
@@ -269,10 +346,19 @@ fn actions(world: &mut World) {
             }
             return;
         }
-        SaveAction::Continue if setup && world.resource::<CompanySaves>().summary.is_some() => {
+        SaveAction::Continue
+            if setup
+                && !world.resource::<CompanySaves>().garage_only
+                && world.resource::<CompanySaves>().summary.is_some() =>
+        {
             Launch::Continue
         }
-        SaveAction::Continue => return,
+        SaveAction::RetryService
+            if servicing && !challenge && world.resource::<CompanySaves>().can_retry_service() =>
+        {
+            Launch::Continue
+        }
+        SaveAction::Continue | SaveAction::RetryService => return,
         SaveAction::New => Launch::New,
         SaveAction::Weekly(choice) => Launch::Weekly(choice),
         SaveAction::Discard => Launch::Home,
@@ -350,6 +436,8 @@ fn build_stamp(world: &mut World) -> u32 {
             c.video_ad_enabled,
             c.anti_theft_cable,
             c.health,
+            c.total_repair_opex,
+            c.rack,
             c.connectors
         ));
     }
@@ -377,6 +465,11 @@ fn watch_build(world: &mut World) {
     {
         return;
     }
+    if world.resource::<GameClock>().in_service() || held_for_morning(world) {
+        world.resource_mut::<BuildWatch>().after_service = true;
+        return;
+    }
+    let after_service = std::mem::take(&mut world.resource_mut::<BuildWatch>().after_service);
     let open = world.resource::<BuildState>().is_open;
     let clock = world.resource::<GameClock>();
     if open && (world.resource::<BuildWatch>().open || clock.game_time > 0.) {
@@ -389,7 +482,7 @@ fn watch_build(world: &mut World) {
         || world
             .get_resource::<ButtonInput<KeyCode>>()
             .is_some_and(|b| b.get_just_released().next().is_some());
-    if !open && !clicked && now < world.resource::<BuildWatch>().next_check {
+    if !open && !after_service && !clicked && now < world.resource::<BuildWatch>().next_check {
         return;
     }
     let stamp = build_stamp(world);
@@ -398,7 +491,7 @@ fn watch_build(world: &mut World) {
     let first_open = open && !watch.open;
     watch.open = open;
     let changed = watch.stamp.replace(stamp) != Some(stamp);
-    if std::mem::take(&mut watch.restoring) && !first_open {
+    if std::mem::take(&mut watch.restoring) && !first_open && !after_service {
         return;
     }
     if (changed || first_open) && !world.resource::<CompanySaves>().needs_confirmation_save() {

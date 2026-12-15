@@ -25,6 +25,7 @@ pub(super) struct Specification;
 #[allow(clippy::type_complexity)]
 pub(super) fn expand(
     build: Res<BuildState>,
+    mode: Res<crate::live::ViewMode>,
     mut rows: Query<(&mut Card, &mut Node, &Children)>,
     mut parts: Query<
         (
@@ -35,13 +36,19 @@ pub(super) fn expand(
             Has<Price>,
             Has<ui::AmenityInfoButton>,
             Has<Specification>,
+            Has<kit::Options>,
         ),
         Without<Card>,
     >,
 ) {
     for (mut card, mut row, children) in &mut rows {
         let selected = build.selected_tool == card.tool;
-        if !card.is_added() && card.expanded == selected {
+        let show_kit = selected && card.tool.is_charger() && !mode.flat;
+        let extra_height = if show_kit { kit::HEIGHT } else { 0. };
+        if !card.is_added()
+            && card.expanded == selected
+            && !(card.tool.is_charger() && selected && row.padding.bottom != px(extra_height))
+        {
             continue;
         }
         card.expanded = selected;
@@ -63,14 +70,25 @@ pub(super) fn expand(
             (46., 56., 42.)
         };
         let left = px(photo_w + if selected { 8. } else { 12. });
-        row.height = px(height);
+        row.height = px(height + extra_height);
+        row.padding.bottom = px(extra_height);
         row.padding.left = left;
         for child in children.iter() {
-            let Ok((mut node, product, title, detail, price, info, extra)) = parts.get_mut(child)
+            let Ok((mut node, product, title, detail, price, info, extra, options)) =
+                parts.get_mut(child)
             else {
                 continue;
             };
-            if let Some((shot, mut image)) = product {
+            if options {
+                node.display = if show_kit {
+                    Display::Flex
+                } else {
+                    Display::None
+                };
+            } else if let Some((shot, mut image)) = product {
+                if charger {
+                    node.top = px((height - photo_h) * 0.5);
+                }
                 node.width = px(photo_w);
                 node.height = px(photo_h);
                 image.image = if selected {

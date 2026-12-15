@@ -166,7 +166,7 @@ fn input(
             Without<workshop::panel::Scrubber>,
         ),
     >,
-    active: Query<&Workshop>,
+    (active, garage): (Query<&Workshop>, Res<crate::live::garage::Garage>),
     mut surface: Query<
         &mut bevy::ui::RelativeCursorPosition,
         (
@@ -187,6 +187,35 @@ fn input(
 ) {
     if run.frame < PLAN.len() + 25 {
         return;
+    }
+    // A confirmed replacement now lands at the installed cabinet. Play
+    // the verified path and reopen the bench to examine the new head.
+    if visit.frame == 1495 {
+        keys.release(KeyCode::Enter);
+        if let Some(s) = garage.active.as_ref() {
+            if run.elapsed.is_multiple_of(480) {
+                eprintln!(
+                    "Inspect to Garage at {:.1} seconds, step {}. {:?} {}",
+                    s.work().elapsed,
+                    s.work().ticket_step,
+                    s.primary(),
+                    s.work().facts
+                );
+            }
+            if !s.tool_input(&mut keys)
+                && !s.travelling()
+                && s.work().remaining <= 0.
+                && run.elapsed.is_multiple_of(3)
+            {
+                keys.press(KeyCode::Enter);
+            }
+            return;
+        }
+        if active.is_empty() {
+            keys.press(KeyCode::KeyI);
+            return;
+        }
+        keys.release(KeyCode::KeyI);
     }
     visit.frame += 1;
     let frame = visit.frame;
@@ -394,7 +423,7 @@ fn check(
     }
     run.elapsed += 1;
     assert!(
-        run.elapsed < 4024,
+        run.elapsed < 8600,
         "wear inspection stalled at frame {}",
         visit.frame
     );
@@ -402,7 +431,7 @@ fn check(
         next.set(AppState::Loading);
     }
     let t = visit.frame;
-    if t == 0 {
+    if t == 0 || (t == 1495 && active.is_empty()) {
         return;
     }
     let dc = chargers.get(visit.dc.unwrap()).unwrap();

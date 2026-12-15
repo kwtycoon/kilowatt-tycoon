@@ -18,9 +18,11 @@ pub struct CustomPauseUi;
 #[cfg(target_arch = "wasm32")]
 pub(super) fn pause_behind_landing_page(
     build: Res<crate::resources::BuildState>,
+    work: Query<(), With<crate::systems::garage::OnSite>>,
     mut next: ResMut<NextState<AppState>>,
 ) {
-    if build.is_open
+    if work.is_empty()
+        && build.is_open
         && matches!(*next, NextState::Unchanged)
         && let Some(window) = web_sys::window()
         && window.location().hash().is_ok_and(|hash| hash != "#play")

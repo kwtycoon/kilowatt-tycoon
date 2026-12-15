@@ -3,6 +3,7 @@
 //! customers or scrubbing backwards never replays a stale click.
 mod mechanism;
 mod scene;
+mod service;
 
 use super::{Handling, HandlingPose, VisitStep};
 use crate::live::{
@@ -17,7 +18,7 @@ use kilowatt_tycoon::{audio::SoundEnabled, resources::GameClock, states::AppStat
 #[cfg(not(target_arch = "wasm32"))]
 use std::{io::Write, path::Path};
 
-const RATE: usize = 48000;
+use kilowatt_tycoon::audio::pcm::{RATE, wav};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 enum Cue {
@@ -169,6 +170,8 @@ pub(super) fn install(app: &mut App) {
 fn play(
     mut commands: Commands,
     mut before: Local<Option<Sample>>,
+    mut contact: Local<service::Latch>,
+    garage: Res<crate::live::garage::Garage>,
     work: Res<Handling>,
     mode: Res<ViewMode>,
     clock: Res<GameClock>,
@@ -197,23 +200,44 @@ fn play(
         None
     };
     let prev = std::mem::replace(&mut *before, now);
-    let Some((current, last)) = now.zip(prev) else {
-        return;
-    };
-    current.events(last, |cue| {
-        let light = !current.heavy;
+    let mut play_cue = |cue, light: bool| {
         if let Some(track) = &mut film {
             track.voices.push((mechanism::samples(cue, light), 0));
         } else if let (Some(bank), Some(assets)) = (&mut bank, &mut assets) {
             let sample = bank.sources.entry((cue, light)).or_insert_with(|| {
-                let bytes = mechanism::wav(&mechanism::samples(cue, light));
+                let bytes = wav(&mechanism::samples(cue, light));
                 assets.add(AudioSource {
                     bytes: bytes.into(),
                 })
             });
             commands.spawn((AudioPlayer::new(sample.clone()), PlaybackSettings::DESPAWN));
         }
-    });
+    };
+    if let Some(s) = &garage.active {
+        if sound.0 && !clock.is_paused() && *state.get() == AppState::Playing {
+            use crate::live::garage::Click;
+            let light = s.light_lead();
+            if let Some(hit) = s.service_click() {
+                play_cue(
+                    match hit {
+                        Click::PickUp => Cue::Cover,
+                        Click::Detent => Cue::Click,
+                        Click::Ratchet => Cue::Unlock,
+                        Click::Stop => Cue::Withdraw,
+                    },
+                    light,
+                );
+            }
+            contact.advance(s.unit(), s.work(), s.placed_by_hand(), |cue| {
+                play_cue(cue, light)
+            });
+        }
+    } else {
+        *contact = default();
+        if let Some((current, last)) = now.zip(prev) {
+            current.events(last, |cue| play_cue(cue, !current.heavy));
+        }
+    }
 }
 
 // During a fixed-rate export, mix one block per *captured* frame. Neither
@@ -257,7 +281,7 @@ impl Track {
             });
             track
                 .output
-                .write_all(&mechanism::pcm(&mix))
+                .write_all(&kilowatt_tycoon::audio::pcm::pcm(&mix))
                 .expect("sound export");
             track.gap = 0;
         }
@@ -379,7 +403,7 @@ mod tests {
                 assert!((0.025..0.87).contains(&peak), "{cue:?} {light} {peak}");
                 assert_eq!(samples[0], 0.);
                 assert!(samples.last().unwrap().abs() < 0.0005);
-                let wave = mechanism::wav(&samples);
+                let wave = wav(&samples);
                 assert_eq!(&wave[..4], b"RIFF");
                 assert_eq!(wave.len(), 44 + 2 * samples.len());
             }

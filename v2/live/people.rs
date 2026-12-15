@@ -263,7 +263,11 @@ fn sync(
     ),
     sites: Res<MultiSiteManager>,
     poses: Res<traffic::Poses>,
-    (ports, work): (Res<traffic::Ports>, Res<super::handling::Handling>),
+    (ports, work, garage): (
+        Res<traffic::Ports>,
+        Res<super::handling::Handling>,
+        Res<super::garage::Garage>,
+    ),
     mut live: ResMut<Actors>,
     people: Query<
         (
@@ -271,6 +275,7 @@ fn sync(
             &BelongsToSite,
             &GlobalTransform,
             Option<&Technician>,
+            Has<super::garage::Mechanic>,
             Option<&Robber>,
             Option<&Hacker>,
             Option<&HackerTarget>,
@@ -280,6 +285,7 @@ fn sync(
         ),
         Or<(
             With<Technician>,
+            With<super::garage::Mechanic>,
             With<Robber>,
             With<Hacker>,
             With<Driver>,
@@ -311,8 +317,15 @@ fn sync(
     approach.0 = None;
     let locate = |gt: &GlobalTransform| scene.map(gt.translation().truncate());
     let charger = |entity| transforms.get(entity).ok().map(|(gt, _)| locate(gt));
-    for (entity, site, gt, tech, robber, hacker, attack, driver, ambient, movement) in &people {
-        let time = clock.total_real_time + (entity.index() % 53) as f32 * 0.423;
+    for (entity, site, gt, tech, manual, robber, hacker, attack, driver, ambient, movement) in
+        &people
+    {
+        let seconds = if manual {
+            garage.active.as_ref().map_or(0., |s| s.work().elapsed)
+        } else {
+            clock.total_real_time
+        };
+        let time = seconds + (entity.index() % 53) as f32 * 0.423;
         let mut fixed = None;
         let mut service = None;
         let mut cabin = None;
@@ -332,7 +345,15 @@ fn sync(
                 super::equipment::mounting(&scene, sites.active_site()?, charger.grid_position?);
             Some(grinder::Target::new(base, model?))
         });
-        let (role, task, target, radius) = if let Some(tech) = tech {
+        let (role, task, target, radius) = if manual {
+            let Some(s) = garage.active.as_ref().filter(|s| s.show_worker()) else {
+                continue;
+            };
+            if !s.travelling() {
+                fixed = Some(s.worker_pose);
+            }
+            (Role::Technician(staff.gender), false, None, 0.)
+        } else if let Some(tech) = tech {
             if tech.phase == TechnicianPhase::Exited {
                 continue;
             }
@@ -460,7 +481,11 @@ fn sync(
         {
             anchor.y = h.base_y;
         }
-        let pos = scene.map(anchor);
+        let pos = if manual {
+            garage.active.as_ref().unwrap().worker_pose.translation
+        } else {
+            scene.map(anchor)
+        };
         let actor = match actors.entry(entity) {
             std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
             std::collections::hash_map::Entry::Vacant(entry) => {

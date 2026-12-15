@@ -1,6 +1,16 @@
 # Kilowatt Tycoon 2 · The garage
 
-*Initial research and design proposal · December 2026*
+*First playable repair and design notes · December 2026*
+
+## Playable in 3D
+
+Run `cargo v2 --mute` and choose **Service shift** after operator setup for a regular First Street company. **J** or **Manage → Garage** opens the selected bay or offers a job at the current property. Use `cargo v2 --garage --mute` for disposable practice. See the [first work order](v2/README.md#first-street-work-order) for controls.
+
+The work order tracks the cable and power rack independently. Bay 04 begins with damaged cable A and a worn, tripped P2. Each installed drawer supplies a share of the dispenser’s output. A reset leaves wear intact. A purchased replacement changes the serial, share and conversion loss of that drawer alone. The [rack model](src/components/charger/power_rack.rs) feeds [dispatch](src/systems/power_dispatch.rs) and the energy dashboard. The load test consumes spare capacity without generating a sale. Ratings, wear thresholds, costs and hazards are game parameters.
+
+The [simulation](src/systems/garage.rs), [on-site controls](v2/live/garage.rs), [precision work](v2/live/garage/tool.rs) and [cabinet rig](v2/bevy/charger/garage.rs) are separate so animation and cancelled gestures cannot settle a bill. The [service desk](src/systems/garage/settlement.rs) owns authorization, the installed hardware and the ledger. It shares the regular repair registry, technician, warranty and driver pipeline. Other cabinet faults still use existing service systems. Additional jobs and inventories below are design proposals.
+
+## Original design and research
 
 **The charger you build is the charger you open.** Choose a cable reel at purchase and it occupies a real mounting point behind the side cover. Months later, a driver reports a lead that won’t reach. Walk over, pull the lead, watch the reel bind, open the same cover and decide whether the problem is the guide, the reel or the lead. The next driver should be able to prove you fixed it.
 

@@ -13,8 +13,15 @@ pub(super) struct Layout {
     pub model: Option<(DisplayStructure, Quat)>,
 }
 
-pub(super) fn layout(tool: BuildTool, grid: &SiteGrid, game: &GameState, x: i32, y: i32) -> Layout {
-    let valid = validate_placement(&tool, grid, game, x, y);
+pub(super) fn layout(
+    tool: BuildTool,
+    grid: &SiteGrid,
+    game: &GameState,
+    x: i32,
+    y: i32,
+    kit: Kit,
+) -> Layout {
+    let valid = validate_placement_with_kit(&tool, grid, game, x, y, kit);
     let mut anchor = (x, y);
     let mut dimensions = tool.footprint_size().dimensions();
     let mut rotation = Quat::IDENTITY;
@@ -193,7 +200,7 @@ mod tests {
                 grid.set_tile_content(1, 2, TileContent::Lot);
             }
             let before = grid.revision;
-            let target = layout(tool, &grid, &game, 1, 2);
+            let target = layout(tool, &grid, &game, 1, 2, Kit::default());
             let (model, rot) = target.model.unwrap_or_else(|| panic!("expected {tool:?}"));
             assert_eq!(model.0, tool);
             assert_eq!(rot, Quat::IDENTITY);
@@ -206,11 +213,23 @@ mod tests {
                 map.scene(target.center + offset, 0.),
                 vec3(2. * (w - 1) as f32, 0., -2. * (d - 1) as f32)
             );
-            assert!(layout(tool, &grid, &bankrupt, 1, 2).model.is_none());
-            assert!(layout(tool, &grid, &game, 10, 9).model.is_none());
+            assert!(
+                layout(tool, &grid, &bankrupt, 1, 2, Kit::default())
+                    .model
+                    .is_none()
+            );
+            assert!(
+                layout(tool, &grid, &game, 10, 9, Kit::default())
+                    .model
+                    .is_none()
+            );
             assert_eq!(before, grid.revision);
             grid.set_tile_content(w, d + 1, TileContent::BatteryPad);
-            assert!(layout(tool, &grid, &game, 1, 2).model.is_none());
+            assert!(
+                layout(tool, &grid, &game, 1, 2, Kit::default())
+                    .model
+                    .is_none()
+            );
         }
     }
 
@@ -224,7 +243,8 @@ mod tests {
             let mut grid = SiteGrid::new(8, 9);
             grid.set_tile_content(2, 3, bay);
             grid.set_tile_content(2, 3 + dy, TileContent::Lot);
-            let hover = |g: &SiteGrid, y| layout(PhotovoltaicCanopy, g, &game, 2, y);
+            let hover =
+                |g: &SiteGrid, y| layout(PhotovoltaicCanopy, g, &game, 2, y, Kit::default());
             assert!(hover(&grid, 3).model.is_none());
             grid.place_charger(2, 3, ChargerPadType::DCFC150).unwrap();
             let map = SiteProjection {

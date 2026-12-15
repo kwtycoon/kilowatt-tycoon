@@ -70,6 +70,7 @@ pub(in crate::live) struct Patrol {
     recheck: f32,
     freeing_plug: bool,
     pub(super) service_gear: bool,
+    in_garage: bool,
     pub(super) panel: Option<Panel>,
     restored: Option<(Entity, f32)>,
     notice: Option<(&'static str, f32)>,
@@ -95,7 +96,7 @@ impl Patrol {
         self.notice.map(|n| n.0)
     }
 
-    fn notify(&mut self, text: &'static str) {
+    pub(in crate::live) fn notify(&mut self, text: &'static str) {
         self.notice = Some((text, 2.5));
     }
 
@@ -177,6 +178,8 @@ impl Patrol {
             if !present && !c.connectors.jammed {
                 return format!("Send {name}   ·   2× repair speed   [H]");
             }
+        } else if c.current_fault.is_some() && kilowatt_tycoon::systems::garage::eligible(c) {
+            return format!("Garage with {name}   [H]");
         } else if let Some(quote) = HeroAssignment::quote(site, c) {
             return format!("Repair with {name}   ·   ${quote:.0}   [H]");
         }
@@ -508,7 +511,8 @@ pub(super) fn advance(
     (clock, time, build): (Res<GameClock>, Res<Time>, Res<BuildState>),
     mode: Res<ViewMode>,
     state: Res<State<AppState>>,
-    mut hosts: Query<(&Host, &mut Transform, &mut Action)>,
+    mut hosts: Query<(&Host, &mut Transform, &mut Action, &mut Visibility)>,
+    garage: Res<crate::live::garage::Garage>,
     units: Query<(&Charger, &BelongsToSite)>,
     traffic: Res<traffic::Poses>,
     handling: Res<crate::live::handling::Handling>,
@@ -556,9 +560,31 @@ pub(super) fn advance(
             hero.clear();
         }
     }
-    let Ok((host, mut pose, mut action)) = hosts.single_mut() else {
+    let Ok((host, mut pose, mut action, mut visible)) = hosts.single_mut() else {
         return;
     };
+    if let Some(s) = garage.active.as_ref()
+        && let Some(at) = s.walking_pose()
+    {
+        map.surface(&scene, site);
+        *pose = at;
+        *action = if s.travelling() {
+            Action::Walk
+        } else {
+            Action::Idle
+        };
+        *visible = if s.show_worker() {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+        patrol.in_garage = true;
+        patrol.service_gear = true;
+        return;
+    }
+    if std::mem::take(&mut patrol.in_garage) {
+        *visible = Visibility::Inherited;
+    }
     if closing && host.site == site.id {
         pose.translation = super::entrance(&scene, site);
         pose.rotation = Quat::from_rotation_y(HOST_YAW);

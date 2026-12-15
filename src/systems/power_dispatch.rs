@@ -7,7 +7,7 @@
 use bevy::prelude::*;
 
 use crate::components::charger::{Charger, ChargerState};
-use crate::components::{BelongsToSite, Driver, DriverState};
+use crate::components::{BelongsToSite, Driver, DriverState, PowerFlow};
 use crate::resources::SiteId;
 use crate::resources::{
     EnvironmentState, GameClock, GameState, MultiSiteManager, SiteConfig, SolarExportPolicy,
@@ -45,6 +45,9 @@ pub fn power_dispatch_system(
 
     let delta_game_seconds = time.delta_secs() * game_clock.speed.multiplier();
 
+    if delta_game_seconds <= 0. {
+        return;
+    }
     let Some(viewed_id) = multi_site.viewed_site_id else {
         return;
     };
@@ -59,13 +62,10 @@ pub fn power_dispatch_system(
         site_state.solar_state.installed_kw_peak = site_state.grid.total_solar_kw;
     }
     if (site_state.bess_state.capacity_kwh - site_state.grid.total_battery_kwh).abs() > 0.1 {
-        site_state.bess_state.capacity_kwh = site_state.grid.total_battery_kwh;
-        site_state.bess_state.max_charge_kw = site_state.grid.total_battery_kw;
-        site_state.bess_state.max_discharge_kw = site_state.grid.total_battery_kw;
-        // Initialize SOC to 50% if capacity changed
-        if site_state.bess_state.soc_kwh > site_state.bess_state.capacity_kwh {
-            site_state.bess_state.soc_kwh = site_state.bess_state.capacity_kwh * 0.5;
-        }
+        site_state.bess_state.adjust_capacity(
+            site_state.grid.total_battery_kwh,
+            site_state.grid.total_battery_kw,
+        );
     }
 
     // Grid connection is the hard dispatch limit; transformer overload is
@@ -118,29 +118,49 @@ pub fn power_dispatch_system(
         }
     }
     for (entity, mut charger, belongs) in &mut chargers {
-        if belongs.site_id == *site_id && charger.allocated_power_kw != 0. {
-            charger.allocated_power_kw = 0.;
+        if belongs.site_id != *site_id {
+            continue;
         }
-        // Only include chargers that:
-        // 1. Belong to this site
-        // 2. Have an active charging session
-        // 3. Can actually deliver power (not disabled, not faulted)
-        if belongs.site_id == *site_id && charger.is_charging && charger.can_deliver_power() {
-            let start_time = charger.session_start_game_time.unwrap_or(0.0);
-            // Apply strategy and environment multipliers to requested power
-            let base_requested = charger.requested_power_kw;
-            let requested_kw = session_demand(
-                base_requested * effective_mult,
+        // A load test uses the repaired path while the public socket is
+        // blocked. It joins the back of the same queue as real sessions.
+        let service =
+            charger.connectors.service && !charger.is_charging && charger.pulse.seconds_left > 0.;
+        charger.allocated_power_kw = 0.;
+        charger.flow = PowerFlow {
+            settled: true,
+            service,
+            ..default()
+        };
+        let (start_time, requested_kw) = if service {
+            let slice = (charger.pulse.seconds_left / delta_game_seconds).min(1.);
+            let request = charger
+                .pulse
+                .target_kw
+                .min(charger.conversion().capacity_kw);
+            (f32::INFINITY, request * slice)
+        } else if charger.is_charging
+            && charger.can_deliver_power()
+            && !charger.connectors.interrupted
+        {
+            // A drawer can trip or cool between ticks. Apply the physical
+            // limit before density (the game's deliberate overdrive) and
+            // before solar, battery dispatch or the final fractional step.
+            let request = charger.requested_power_kw.min(charger.get_derated_power());
+            let kw = session_demand(
+                request * effective_mult,
                 remaining.get(&entity).copied(),
                 delta_game_seconds,
             );
-            // Calculate apparent power (kVA) for infrastructure limits
+            (charger.session_start_game_time.unwrap_or(0.), kw)
+        } else {
+            continue;
+        };
+        if requested_kw > 0. {
             let requested_kva = charger.input_kva(requested_kw);
-            if requested_kw > 0.0 {
-                active_sessions.push((entity, start_time, requested_kw, requested_kva));
-                total_requested_kw += requested_kw;
-                total_requested_kva += requested_kva;
-            }
+            charger.flow.request_kw = requested_kw;
+            active_sessions.push((entity, start_time, requested_kw, requested_kva));
+            total_requested_kw += charger.input_kw(requested_kw);
+            total_requested_kva += requested_kva;
         }
     }
 
@@ -351,13 +371,24 @@ pub fn power_dispatch_system(
         if let Ok((_, mut charger, _)) = chargers.get_mut(*entity) {
             // Limit allocation based on remaining kVA capacity
             let kva_ratio = if *requested_kva > 0.0 {
-                remaining_kva.max(0.0) / *requested_kva
+                // A short final pulse can use only its own fraction of
+                // the remaining capacity. Otherwise dividing its energy
+                // by the pulse duration would invent a higher peak.
+                let duty = if charger.flow.service {
+                    (charger.pulse.seconds_left / delta_game_seconds).min(1.)
+                } else {
+                    1.
+                };
+                remaining_kva.max(0.0) * duty / *requested_kva
             } else {
                 1.0
             };
             let allocation_ratio = kva_ratio.min(1.0);
             let allocation_kw = *requested_kw * allocation_ratio;
-            charger.allocated_power_kw = allocation_kw;
+            if !charger.flow.service {
+                charger.allocated_power_kw = allocation_kw;
+            }
+            charger.flow.output_kw = allocation_kw;
 
             // Deduct the kVA used
             let used_kva = charger.input_kva(allocation_kw);
@@ -365,25 +396,44 @@ pub fn power_dispatch_system(
         }
     }
 
-    // Clear stale requests for non-charging chargers at this site
+    // Freeze the conversion point before heating or ageing a drawer.
+    // Billing, transformer loading, and the cabinet all consume this same
+    // interval. Only the customer term reaches the sales ledger.
+    let mut actual_charger_load_kw = 0.;
+    let mut actual_charger_load_kva = 0.;
+    let mut vehicle_kw = 0.;
+    let mut service_kw = 0.;
     for (_, mut charger, belongs) in &mut chargers {
-        if belongs.site_id == *site_id && !charger.is_charging {
-            charger.requested_power_kw = 0.0;
+        if belongs.site_id != *site_id {
+            continue;
         }
-    }
-
-    // Calculate actual grid import for this site (both kW and kVA)
-    let mut actual_charger_load_kw: f32 = 0.0;
-    let mut actual_charger_load_kva: f32 = 0.0;
-    for (_, charger, belongs) in chargers.iter() {
-        if belongs.site_id == *site_id {
-            actual_charger_load_kw += charger.allocated_power_kw;
-            actual_charger_load_kva += charger.input_kva(charger.allocated_power_kw);
+        if !charger.is_charging {
+            charger.requested_power_kw = 0.;
         }
+        let spec = charger.rack_spec();
+        let mut flow = charger.flow;
+        if flow.output_kw > 0. {
+            let conversion = charger.conversion();
+            flow.input_kw = conversion.input_kw(flow.output_kw);
+            flow.input_kva = flow.input_kw / charger.charger_type.power_factor();
+            flow.slot_kw = conversion.share.map(|v| v * flow.output_kw);
+            charger.flow = flow;
+        }
+        if flow.service {
+            service_kw += flow.output_kw;
+            charger.pulse.advance(flow, delta_game_seconds);
+        } else {
+            vehicle_kw += flow.output_kw;
+        }
+        actual_charger_load_kw += flow.input_kw;
+        actual_charger_load_kva += flow.input_kva;
+        charger.rack.run(spec, &flow, delta_game_seconds);
     }
 
     // Update grid import resource for this site (both kW for billing and kVA for infrastructure)
     site_state.grid_import.gross_load_kw = actual_charger_load_kw;
+    site_state.grid_import.vehicle_kw = vehicle_kw;
+    site_state.grid_import.service_kw = service_kw;
     site_state.grid_import.gross_load_kva = actual_charger_load_kva;
     site_state.grid_import.solar_kw = solar_kw;
     site_state.grid_import.bess_kw = bess_contribution_kw;
@@ -396,7 +446,9 @@ pub fn power_dispatch_system(
 
     // Track solar generation
     if delta_game_seconds > 0.0 {
-        site_state.solar_state.total_generated_kwh += solar_kw * (delta_game_seconds / 3600.0);
+        site_state
+            .solar_state
+            .record_generation(solar_kw * (delta_game_seconds / 3600.0));
     }
 }
 

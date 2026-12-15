@@ -13,7 +13,7 @@ const STEP: f32 = bay::PITCH / 10.;
 const PAD: f32 = 0.31;
 
 /// Spend the frame's travel distance, including any remaining after a turn.
-pub(super) fn step(current: Vec2, route: &mut Vec<Vec2>, mut budget: f32) -> Vec2 {
+pub(in crate::live) fn step(current: Vec2, route: &mut Vec<Vec2>, mut budget: f32) -> Vec2 {
     let mut p = current;
     while let Some(&waypoint) = route.last() {
         let delta = waypoint - p;
@@ -29,7 +29,7 @@ pub(super) fn step(current: Vec2, route: &mut Vec<Vec2>, mut budget: f32) -> Vec
 }
 
 #[derive(Clone)]
-pub(super) struct Floor {
+pub(in crate::live) struct Floor {
     origin: Vec2,
     size: IVec2,
     solid: Vec<bool>,

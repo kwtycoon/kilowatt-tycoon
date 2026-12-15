@@ -7,7 +7,7 @@ Run `cargo v2 --mute` for a silent session or open [the local game without sound
 ## Your first station
 
 1. Pick Optimus Ant, Mallard McCharge or Doc Volt Raccoon. **Rotate models** pulls back to show the three full figures. Scroll over a detail to zoom in, drag to turn or reframe the model and right-click to reset. Use the arrow keys or click a card, then press Enter. Keep the suggested name or type a new one. Esc returns to the operator picker.
-2. Start the tutorial or skip it. You begin with First Street Station and $1,000,000. Choose **Build → Chargers → Level 2** and click a marked pad. Level 2 can run without a transformer here. For a DC charger, follow the in-game power requirements and place a transformer under **Build → Power**.
+2. Choose **Service shift** to buy an equipped lot and start with a repair, or start the tutorial or skip it to build from scratch. First Street Station has a $1,000,000 starting budget. Choose **Build → Chargers → Level 2** and click a marked pad. Level 2 can run without a transformer here. For a DC charger, follow the in-game power requirements and place a transformer under **Build → Power**.
 3. Press Esc to put down the tool. **Start day** lets drivers in. If the station is missing something, the prompt opens the relevant build tools. You can keep building during service.
 4. Click a customer, charger or person to inspect them. Choose **Hero** to send your operator to a spot or charger. Click the operator or press **O** to meet them. Use **G** for a group photo with all three operators, or **F8** to hide the interface for a solo portrait.
 5. At closing, review **Overview**, **Income & costs**, **Operations** and **Fleet contracts**. Continue to the next day to change stations. The shared game is an open-ended sandbox.
@@ -48,6 +48,7 @@ Choose **Weekly challenge** to take on three shifts with a fixed budget, weather
 | X, Backspace or minus | Sell equipment |
 | Space | Pause or resume the open day |
 | Esc | Cancel a tool, back out of the current panel or pause the game |
+| J or Manage → Garage | Service the selected charger or open the highest-priority available job at this site. |
 | F8 or Camera → Photo mode | Hide the interface. In a solo portrait, C cycles through the face, hands, equipment, shoes and full figure. Click, press Esc or press F8 to return |
 | F6 | Toggle the 3D and overhead views during play |
 | F2 or Nerds (browser) | Open the [nerd curtain](../README.md#nerd-curtain) to trace a visit across OCPP, OCPI and OpenADR |
@@ -83,7 +84,9 @@ Choose **Hero** and click the pavement to walk there, or pick a charger to guard
 
 Press **F** to follow an intruder. Use **Send hero** or press **H** while following to send the operator to that charger. If the hero arrives before the damage occurs, the intruder leaves. An uninterrupted grinder attack can sever the cable and put the charger out of service. Cable theft takes the loose section and plug as well.
 
-Select damaged equipment to see the parts price. **Repair with Ant**, **Repair with Mallard** or **Repair with Doc** authorizes one repair. Payment occurs on completion. A different fault or a higher quote during the walk needs fresh approval.
+Select a charger with a damaged or missing cable and choose the hero or technician to open [Garage](#garage). You control the work with either character. When your own operator reopens the bay, they stay to guard it.
+
+Other faults still use the normal repair and dispatch systems. Select equipment to see the price. The following tester and assistance behavior applies to those jobs.
 
 Watch the hero press the tester against the reader. The cabinet light turns amber and its screen counts up the repair percentage. From above, the wrench and bar mark the same work. When the unit is available again, its light turns green.
 
@@ -144,11 +147,32 @@ Each insertion wears the active sockets, latch and housing. Delivered kWh and po
 | 80% | The lead is marked **Replace soon**. The driver has to seat the plug a second time before charging |
 | 100% | The final session settles once. After the contacts clear the inlet, a separate cable fault requires service |
 
-To replace a lead before it fails, wait for the driver to leave it in the holster. Choose **Replace connector**, check the price and confirm. **Esc** cancels the quote. The journal books repair parts once, and only the selected lead resets. Prices are $55 for AC, $145 for DC through 150 kW and $220 for higher power. A failed unit needs technician service through the regular dispatch queue.
+To replace a lead before it fails, wait for the driver to return it to the holster. Choose **Replace connector**, check the quote and choose **Go to garage**. **Esc** cancels the quote. Prices are $55 for AC, $145 for DC through 150 kW and $220 for higher power. A cable fault has a separate hardware and warranty quote.
 
 The dimensions, wear rates and service costs are tuned for the game. [Physical handling](live/handling.rs) and [wear](../src/components/charger/connector.rs) stay active when you use **F6** or change sites in a 3D run. The standalone 2D game retains its original handoffs.
 
-See the [garage design proposal](../GARAGE.md) for planned charger customization, opening cabinets and real-time repairs.
+### Garage
+
+**New company.** Run `cargo v2 --mute`, pick an operator and confirm your name. On the welcome card, choose **Service shift**. First Street buys four 50 kW bays and a transformer for $240,000 from your starting cash. You start a few steps from bay 04 while a pickup uses bay 03. On later jobs, the operator walks from their current position. The regular company save and ledger apply.
+
+**Existing company.** Choose **Manage → Garage** or press **J**. Select a specific charger first to open its work order. Otherwise the desk prioritizes faults and reduced output on this site. An occupied bay stays reserved for you. Let the driver finish or choose **Send driver away** for −3 reputation. They pay for the energy already delivered. Wait for the cable and vehicle to clear before starting.
+
+**Practice.** Run `cargo v2 --garage --mute` or open [Garage practice](http://127.0.0.1:8080/?garage=1&mute=1#play) under `trunk serve`. Practice uses the same equipment and controls with saves and scores disabled.
+
+#### First Street work order
+
+Bay 04 has **two separate problems**. The cut cable A blocks handback. The tripped P2 module limits output. You can leave the rack at reduced power and return to it later. Use **Show hints** or **G** for the next suggested action. With hints on, **Enter** takes that action. The other choices stay available. The clock runs in real time during service.
+
+1. Choose your operator or the technician. In the game, stop bookings and place barriers. **Walk to panel** and **Open panel door**. Match the bay number, switch off that branch, fit the personal lock and attach the signed tag. Use **Verify isolation** or the round **CHECK** control. The green result stays with the bay when you close the panel door. Choosing a shared feed can interrupt the next customer's session.
+2. Return to the bay and open the cabinet. In the power rack, P2 can be reset for free or replaced for $220. The displayed capacity goes from 22.0 kW to 31.2 kW after a reset or 44.0 kW with a new module. The difference comes from the equipment tier and wear. Stow the drawer to return to the cabinet.
+3. **Cable A is under the lower cover.** Click the gold labels attached to the parts or use the same actions on the card. Lift the cover. Unclip the cable guide and release the retainer. Slide out A, then choose **Fit new A** on the cart. Use the arrows or drag to align the marks. Press the part home. An amber stripe means it stopped short. Clip the cable into the guide and hold the retainer control until the indicator enters the green band, then release. Refit the cover and latch the cabinet. The ticket shows the state of the target cable throughout.
+4. Return to the panel, open its door, collect the tag, remove the lock and restore the supply. Close the panel door and walk back to the bay. Run startup and the load test on the charger display. The live LCD shows the measured kW left for the test after paying customers. The upper bar shows the share of requested power delivered, and the lower bar shows elapsed time. The station pays for test energy and earns no revenue from it. A closed site shows **SIM** for the bench check. Clear the barriers and reopen the bay. The next driver receives the capacity you left installed.
+
+**Camera and tools.** Drag empty space to orbit, scroll to zoom, press **F** to reset and **V** for the lot. Use **A** or **B** to select a cable. **C** changes the fascia. **U** switches the replacement guide. A swivel guide costs $85 per cable, reduces latch wear by 30% and reduces wave flex wear by 45%. A previously paid part can be reseated without a second charge. **Esc** puts the tool down.
+
+**Pause and return.** Press **P** to pause. Packing up walks you through restoring the original cables before leaving. Between shifts, a secured, verified job can be saved at the bay after physical work, once the worker puts the tool down. Paid parts, removed originals, extended drawers and the simulated isolation state survive the handover. Weekly challenges and practice have no overnight handover.
+
+The hardware and risks are fictional. Opening an unverified unit requires a separate warning. **Enter** and **Esc** back out of that warning. Deliberately working live can cause a trip, equipment damage, injury or a fatal incident. A fatality ends the shift and leaves the previous company checkpoint intact. See [the design notes](../GARAGE.md) for the research and remaining ideas.
 
 ### Energy and simulation
 
@@ -183,6 +207,9 @@ The [native checks](tools/verify-live.sh) use a hidden window and require a work
 | onboarding, guided, menus | Profile input, tutorial, placement, first customer, repairs, shortcuts, pricing, records, settings, pause, restart and a simulated game-over transition |
 | return | Two separate launches in a disposable save folder. Review the day-two offer, cancel replacement, resume an interrupted trial, earn a taxi stand, leave a challenge, complete a three-day event and verify the saved company and weekly result. |
 | smoke, traffic, management | Projected input, 2D switching, two routed customers, service actions, storage, tariffs, metering and ledger settlement |
+| shift, garage-rack, garage-clear | Paid First Street opening, 15 part-label clicks, concurrent metered traffic, module replacement and load test, deliberate customer dismissal and departure |
+| garage, garage-ac, garage-touch, garage-tech, garage-practice | Customer payment after a real repair, keyboard and touch, labour, isolated practice |
+| garage-fit, garage-rework, garage-live, garage-fatal | Incomplete fit, over-tightening, reversible movement, loose guides, rework, exposure and incident recovery |
 | wear, service | 42 inspection views, three cable and inlet pairings, projected contact selection, clearance wells, unmated pins, mating order, spring motion, sample wear, lead replacement, the last paid session, interrupted release, technician repair and journal reconciliation |
 | jam, jam-tech, jam-guard, jam-close, jam-overview | Worn insertion, latch check, stuck lock, calls to a walking hero or technician, posted guard, closing response, overhead progress, one payment, stowing and departure |
 | connectors | Follow visits through all 16 regular stages on five sites, checking the physical connection, bay reservation, metered kWh and wear on the correct lead |
@@ -206,6 +233,8 @@ With FFmpeg installed, use these scripts to capture the native game at 1080p and
 | `v2/tools/record-route.sh marina` | `marina.mp4` | A speedboat approach, docking, connection, rocking at berth and departure, followed by a camper visit |
 | `v2/tools/record-route.sh marina-rescue` | `marina-rescue.mp4` | Two stuck plugs, first on a moving boat and then on a camper. Follow both from the initial tug to the return of the lead. |
 | `v2/tools/record-route.sh mallard` | `mallard.mp4` | A continuous camera move past the bill, crown, cheeks and full suit |
+| `v2/tools/record-route.sh garage` | `garage.mp4` | From the work order through the first customer, with mechanical sound |
+| `v2/tools/record-route.sh garage-rack` | `garage-rack.mp4` | Reset and replace P2, change cable A, check the live meter and hand the bay back to a paying customer |
 | `v2/tools/record-route.sh hero` | `hero.mp4` | Guard duty, an interrupted attack, cable damage, repairs and assistance |
 | `v2/tools/record-route.sh inspection` | `inspection.mp4` | AC and DC pinouts, a J1772 plug on a combo inlet, contact sequence, cutaway, sample wear and paid replacement using a dispenser with prior cycles |
 | `v2/tools/record-route.sh jam` | `jam.mp4` | A worn plug sticks on removal. The driver signals for help, the player sends a hero, and the driver returns the lead. |

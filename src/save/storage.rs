@@ -15,7 +15,6 @@ const NEWER: &str = "This save needs a newer version of Kilowatt Tycoon.";
 
 #[derive(Debug, Clone)]
 pub(super) enum Device {
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     Off,
     #[cfg(not(target_arch = "wasm32"))]
     Folder(std::path::PathBuf),
@@ -254,6 +253,10 @@ impl Slot {
         self.last_json = None;
         self.recovered = false;
         self.protected = false;
+        // A training session has no slots and needs no browser storage access.
+        if !device.enabled() {
+            return Ok(None);
+        }
         let pair = self.read_pair(device)?;
         self.observed = Some(fingerprints(&pair));
         let mut record = None;

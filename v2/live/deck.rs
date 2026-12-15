@@ -26,6 +26,7 @@ pub(super) enum Action {
     Close,
     Guide,
     Activity,
+    Garage,
     Weather,
     Start,
     Speed(GameSpeed),
@@ -288,33 +289,40 @@ fn spawn(mut commands: Commands, assets: Res<AssetServer>) {
                     BoxShadow::new(Color::BLACK.with_alpha(0.38), px(0), px(5), px(2), px(16)),
                 ))
                 .with_children(|menu| {
-                    for (tab, title, detail, glyph, tint) in [
+                    for (choice, title, detail, glyph, tint) in [
                         (
-                            Tab::StrategyPricing,
+                            Action::Garage,
+                            "Garage    [J]",
+                            "Work on a charger or take the next repair",
+                            "wrench",
+                            MINT,
+                        ),
+                        (
+                            Action::Open(Tab::StrategyPricing),
                             "Pricing",
                             "Rates, power limits and running costs",
                             "coins",
                             GOLD,
                         ),
                         (
-                            Tab::StatsOperations,
+                            Action::Open(Tab::StatsOperations),
                             "Operations",
-                            "Chargers, faults and repairs",
-                            "wrench",
+                            "Crews, open faults and warranties",
+                            "zap",
                             MINT,
                         ),
                         (
-                            Tab::StatsSummary,
+                            Action::Open(Tab::StatsSummary),
                             "Reports",
                             "Finances, energy and leaderboard",
                             "reports",
                             Color::srgb_u8(136, 203, 255),
                         ),
                     ] {
-                        menu.spawn((
+                        let mut item = menu.spawn((
                             Name::new(title),
                             Button,
-                            Action::Open(tab),
+                            choice,
                             Node {
                                 width: percent(100),
                                 height: px(65),
@@ -324,8 +332,11 @@ fn spawn(mut commands: Commands, assets: Res<AssetServer>) {
                                 ..default()
                             },
                             BorderRadius::all(px(9)),
-                        ))
-                        .with_children(|entry| {
+                        ));
+                        if choice == Action::Garage {
+                            item.insert(super::garage::Open);
+                        }
+                        item.with_children(|entry| {
                             entry
                                 .spawn((
                                     Node {
@@ -773,6 +784,7 @@ fn readings(
             }
             Action::Guide | Action::Weather => false,
             Action::Activity => mode.drawer && nav.secondary == Tab::StatsOperations,
+            Action::Garage => false,
         };
         let color = if *action == Action::Start && on {
             match (opening.is_some(), *interaction == Interaction::None) {

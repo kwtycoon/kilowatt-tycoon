@@ -2,7 +2,12 @@
 //! ordinary input pipeline. No preselected operator, scheduled drivers,
 //! changes to cash, clock, tutorial or equipment, or injected faults.
 //! Add --guided to finish the walkthrough and repair its scripted fault.
-use super::super::{ViewMode, deck::Action, traffic::Ports};
+use super::super::{
+    ViewMode,
+    deck::Action,
+    garage::{self, shift},
+    traffic::Ports,
+};
 use bevy::{
     input::{
         ButtonState, InputSystems,
@@ -20,17 +25,28 @@ use kilowatt_tycoon::{
     helpers::WorldProjection,
     resources::*,
     states::{AppState, CharacterCard, NameInputText, NextButton, SetupStep},
+    systems::garage::Action as Repair,
     ui::{self, SecondaryNav as Tab},
 };
 use std::{path::PathBuf, time::Duration};
 
 pub(super) fn install(app: &mut App) {
+    let shift = std::env::args().any(|arg| arg == "--verify-shift");
+    if shift {
+        app.add_systems(
+            Update,
+            play_shift
+                .before(garage::control)
+                .run_if(in_state(AppState::Playing)),
+        );
+    }
     app.insert_resource(Visit {
+        shift,
         guided: std::env::args().any(|arg| arg == "--guided"),
         ..default()
     })
     .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
-        1. / 24.,
+        if shift { 1. / 12. } else { 1. / 24. },
     )))
     .add_systems(
         PreUpdate,
@@ -44,6 +60,12 @@ pub(super) fn install(app: &mut App) {
 #[derive(Resource, Default)]
 struct Visit {
     guided: bool,
+    shift: bool,
+    step: u8,
+    exited: Option<usize>,
+    concurrent_kwh: f32,
+    tag: Option<(garage::ButtonAction, Vec2)>,
+    part_clicks: Vec<Repair>,
     elapsed: usize,
     frame: usize,
     pressed: bool,
@@ -60,7 +82,13 @@ fn capture(commands: &mut Commands, visit: &mut Visit, name: &str) {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("v2/captures");
     std::fs::create_dir_all(&dir).unwrap();
     visit.shots += 1;
-    let flow = if visit.guided { "guided" } else { "onboarding" };
+    let flow = if visit.shift {
+        "shift"
+    } else if visit.guided {
+        "guided"
+    } else {
+        "onboarding"
+    };
     commands
         .spawn(Screenshot::primary_window())
         .observe(save_to_disk(dir.join(format!("{flow}-{name}.png"))))
@@ -81,6 +109,7 @@ fn input(
             Option<&CharacterCard>,
             Has<NextButton>,
             Has<ui::TutorialNextButton>,
+            Has<shift::ServiceShift>,
             Has<ui::TutorialSkipButton>,
             Has<ui::TutorialDoneButton>,
             Option<&ui::RadialMenuButton>,
@@ -89,6 +118,15 @@ fn input(
             Option<&ui::BuildToolButton>,
         ),
         With<Button>,
+    >,
+    labels: Query<
+        (
+            &ComputedNode,
+            &UiGlobalTransform,
+            &InheritedVisibility,
+            &garage::ButtonAction,
+        ),
+        With<garage::Callout>,
     >,
     projection: WorldProjection,
     sites: Res<MultiSiteManager>,
@@ -106,6 +144,42 @@ fn input(
             state: ButtonState::Released,
             window: window_id,
         });
+        return;
+    }
+    if test.shift && frame > 59 {
+        let Some((action, ring)) = test.tag.take() else {
+            return;
+        };
+        let (node, pos, _, _) = labels
+            .iter()
+            .find(|(_, _, visible, a)| visible.get() && **a == action)
+            .unwrap_or_else(|| panic!("missing part label for {action:?}"));
+        let center = pos.translation / window.scale_factor();
+        let half = node.size() * 0.5 / window.scale_factor();
+        let area = Rect::from_center_half_size(center, half);
+        assert!(
+            half.min_element() > 8.
+                && area.min.min_element() >= 0.
+                && area.max.cmple(window.size()).all()
+        );
+        // The spare's button must be directly above or below it, never over
+        // the other cable. Click the label alone, outside the part's hit area.
+        if matches!(action, garage::ButtonAction::Do(Repair::Fit)) {
+            assert!(
+                (center.x - ring.x).abs() <= half.x,
+                "spare at {ring}, label at {center}"
+            );
+        }
+        assert!(!area.contains(ring) && ring.distance(center) > 25.);
+        window
+            .bypass_change_detection()
+            .set_cursor_position(Some(center));
+        mouse.write(MouseButtonInput {
+            button: MouseButton::Left,
+            state: ButtonState::Pressed,
+            window: window_id,
+        });
+        test.pressed = true;
         return;
     }
     // Exercise wraparound, then return to the same operator with Back.
@@ -191,12 +265,13 @@ fn input(
             .unwrap()
     } else {
         let mut target = None;
-        for (node, pos, visible, card, next, start, skip, done, repair, action, tab, tool) in
+        for (node, pos, visible, card, next, start, shift, skip, done, repair, action, tab, tool) in
             &buttons
         {
             let wanted = match frame {
                 12 => card.is_some_and(|card| card.kind == CharacterKind::Mallard),
                 19 => next,
+                59 if test.shift => shift,
                 59 => start,
                 64 if !test.guided => skip,
                 68 | 113 => action == Some(&Action::Open(Tab::BuildChargers)),
@@ -258,7 +333,7 @@ fn observe(
     test.elapsed += 1;
     let frame = test.frame;
     assert!(
-        test.elapsed < 2100,
+        test.elapsed < if test.shift { 4400 } else { 2100 },
         "onboarding timeout at {frame}, state {:?}, {} arrivals",
         state.get(),
         test.arrivals.len()
@@ -279,6 +354,56 @@ fn observe(
         .expect("automatically rented starter site");
     assert_eq!(sites.owned_sites.len(), 1);
     assert_eq!(site.archetype, SiteArchetype::ParkingLot);
+    if test.shift && frame >= 59 {
+        if frame >= 61 {
+            assert!(tutorial.skipped && !tutorial.is_active());
+            assert_eq!(site.grid.get_charger_bays().len(), 4);
+            assert!(site.grid.validate_for_open().can_open);
+            assert!(site.demand_state.enabled);
+            assert_eq!(build.selected_tool, BuildTool::Select);
+        }
+        if frame == 61 {
+            assert_eq!(
+                game.cash,
+                (LotTemplate::Large.starting_budget() - shift::price()) as f32
+            );
+        }
+        if clock.in_service() {
+            // A charger's lifetime counter settles when the customer leaves.
+            // Read the in-flight driver's meter while the repair is running.
+            if let Some(kwh) = drivers.iter().find_map(|(_, d, _, _)| {
+                (d.id == "Opening pickup" && d.assigned_bay == Some((8, 8)))
+                    .then_some(d.charge_received_kwh)
+            }) {
+                test.concurrent_kwh = test.concurrent_kwh.max(kwh);
+            }
+        }
+        if let Some(at) = test.exited {
+            assert!(build.is_open && !clock.in_service());
+            let (target, _) = chargers
+                .iter()
+                .find(|(c, _)| c.grid_position == Some((10, 9)))
+                .unwrap();
+            assert!(target.current_fault.is_none() && !target.connectors.service);
+            assert_eq!(target.connectors.revision, [1, 0]);
+            assert!(target.rack.modules[1].online() && target.rack.modules[1].worn());
+            assert!(
+                test.concurrent_kwh > 0.,
+                "No delivery on the neighbouring bay during repair"
+            );
+            game.ledger.verify_cash(game.cash).unwrap();
+            if frame == at + 5 {
+                capture(&mut commands, &mut test, "returned");
+            }
+            if frame > at + 12 && test.shots == test.saved {
+                println!(
+                    "Verified a real company service shift from operator selection, equipment purchase and guided reset through metered traffic and handback."
+                );
+                exit.write(AppExit::Success);
+            }
+        }
+        return;
+    }
     if frame < 82 {
         assert!(
             site.grid.get_charger_bays().is_empty(),
@@ -435,5 +560,131 @@ fn observe(
             "Verified first play, name shortcuts, tutorial, starter rental, 3D placement, procedural charging and revenue in {frame} frames."
         );
         exit.write(AppExit::Success);
+    }
+}
+
+// Use the keyboard for hints and precision tools, and click the moving
+// cable labels through normal UI input. No edits to the player or the order.
+fn play_shift(
+    mut commands: Commands,
+    mut test: ResMut<Visit>,
+    garage: Res<garage::Garage>,
+    mut keys: ResMut<ButtonInput<KeyCode>>,
+    mut dwell: Local<u32>,
+) {
+    if test.frame < 60 || test.exited.is_some() {
+        return;
+    }
+    keys.release(KeyCode::Enter);
+    keys.release(KeyCode::KeyG);
+    let Some(s) = garage.active.as_ref() else {
+        if test.step == 3 {
+            test.exited = Some(test.frame);
+        }
+        return;
+    };
+    let w = s.work();
+    if s.tool_input(&mut keys) || w.remaining > 0. || s.travelling() {
+        *dwell = 0;
+        return;
+    }
+    *dwell += 1;
+    if test.frame.is_multiple_of(240) {
+        eprintln!(
+            "Shift frame {} · {:?} · {}",
+            test.frame,
+            s.primary(),
+            w.facts
+        );
+    }
+    if *dwell < 5 {
+        return;
+    }
+    *dwell = 0;
+    match test.step {
+        0 => {
+            assert!(s.briefing && !s.guided);
+            assert!(w.power.rack.modules[1].tripped);
+            capture(&mut commands, &mut test, "order");
+            keys.press(KeyCode::KeyG);
+            test.step = 1;
+        }
+        1 => {
+            assert!(s.guided);
+            keys.press(KeyCode::Enter);
+            test.step = 2;
+        }
+        2 if w.complete() => {
+            let pulse = w.pulse.expect("the live shift should meter the load test");
+            assert!(pulse.peak_kw > 0. && pulse.input_kwh > pulse.delivered_kwh);
+            assert_eq!(w.parts, 350.);
+            use Repair::*;
+            assert_eq!(
+                test.part_clicks,
+                [
+                    Check,
+                    Directory,
+                    Drawer(1),
+                    Shield,
+                    Guide,
+                    Retainer,
+                    Remove,
+                    Fit,
+                    Guide,
+                    Retainer,
+                    Shield,
+                    Door,
+                    Directory,
+                    Startup,
+                    LoadTest
+                ]
+            );
+            capture(&mut commands, &mut test, "handback");
+            test.step = 3;
+        }
+        _ => {
+            use Repair::*;
+            if s.primary() == Some(garage::ButtonAction::Do(Suspend)) {
+                assert!(
+                    w.elapsed < 5.,
+                    "an opening shift starts beside the damaged charger"
+                );
+            }
+            if let Some(a @ garage::ButtonAction::Do(part)) = s.primary()
+                && match part {
+                    Directory => w.directory,
+                    Door => w.door,
+                    Drawer(_) => w.power.drawer.is_some(),
+                    Check | Shield | Guide | Retainer | Remove | Fit | Startup | LoadTest => true,
+                    _ => false,
+                }
+            {
+                let ring = s
+                    .marker(a)
+                    .unwrap_or_else(|| panic!("missing marker for {a:?}"));
+                test.tag = Some((a, ring));
+                test.part_clicks.push(part);
+                let shot = match part {
+                    Check => Some("verify"),
+                    Directory if w.verified => Some("close"),
+                    Fit => Some("cart"),
+                    Shield if w.shield_out => Some("cover"),
+                    Door => Some("latch"),
+                    Startup => {
+                        assert!(
+                            !s.show_worker(),
+                            "camera returned to panel search after repair"
+                        );
+                        Some("startup")
+                    }
+                    _ => None,
+                };
+                if let Some(label) = shot {
+                    capture(&mut commands, &mut test, label);
+                }
+            } else {
+                keys.press(KeyCode::Enter);
+            }
+        }
     }
 }

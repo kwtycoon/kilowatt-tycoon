@@ -3,6 +3,7 @@
 use super::super::{
     Orbit, ViewMode,
     deck::Action,
+    hud::kit::Pick,
     management::EnergyView,
     menu::{Choice, Page},
     view_bar::Lens,
@@ -76,6 +77,7 @@ fn click(
     mut keys: MessageWriter<KeyboardInput>,
     mut wheel: MessageWriter<MouseWheel>,
     help: Query<&ui::AmenityInfoButton>,
+    kit: Query<&Pick>,
     guide: Res<ui::PlacementGuide>,
     layout: Query<
         (
@@ -264,6 +266,8 @@ fn click(
             let matches = match frame {
                 8 | 180 => action == Some(&Action::Start),
                 13 => tool.is_some_and(|b| b.tool == BuildTool::ChargerL2),
+                15 => kit.get(entity).ok() == Some(&Pick::Finish(2)),
+                17 => kit.get(entity).ok() == Some(&Pick::Swivel),
                 30 | 55 | 207 => action == Some(&Action::Close),
                 33 | 45 | 50 | 194 | 224 => action == Some(&Action::Manage),
                 35 => action == Some(&Action::Open(Tab::StrategyPricing)),
@@ -354,7 +358,7 @@ fn check(
     ),
     (setup, profile): (Option<Res<SetupStep>>, Res<PlayerProfile>),
     (chargers, roots, drivers): (
-        Query<Entity, With<Charger>>,
+        Query<&Charger>,
         Query<Entity, With<SiteRoot>>,
         Query<Entity, With<Driver>>,
     ),
@@ -400,13 +404,22 @@ fn check(
             assert!(mode.compact && !mode.drawer);
         }
         11 => assert!(mode.drawer && !build.is_open),
-        17 => {
+        19 => {
             assert_eq!(build.selected_tool, BuildTool::ChargerL2);
+            test.cash = game.cash;
             capture(&mut commands, &mut test, "build");
         }
         24 => {
             assert_eq!(site.grid.get_charger_bays().len(), 1);
             assert!(site.grid.validate_for_open().can_open);
+            let installed = chargers.single().expect("customized charger");
+            assert_eq!(installed.connectors.finish, 2);
+            assert_eq!(installed.connectors.reinforced_guide, [true, false]);
+            assert_eq!(
+                test.cash - game.cash,
+                (BuildTool::ChargerL2.cost() + 85) as f32
+            );
+            game.ledger.verify_cash(game.cash).unwrap();
             test.cash = game.cash;
         }
         28 => {

@@ -129,7 +129,9 @@ fn input(
             c.current_fault = Some(match frame {
                 76 => FaultType::CommunicationError,
                 81 => FaultType::FirmwareFault,
-                _ => FaultType::CableDamage,
+                // Ground faults still use the ordinary dispatch queue.
+                // A cable fault instead opens the on-site job in service_test.
+                _ => FaultType::GroundFault,
             });
             c.fault_discovered = true;
             c.fault_is_detected = true;
@@ -255,7 +257,10 @@ fn verify_readings(
             assert!(shows(*dashboard, &format!("${net:.2}")));
         }
         98 => {
-            assert!(shows(inspector.single().unwrap(), "Cable Damage"));
+            assert!(shows(
+                inspector.single().unwrap(),
+                FaultType::GroundFault.display_name()
+            ));
             if let Some(news) = &environment.active_news {
                 assert_eq!(&ticker.0, news);
             } else {

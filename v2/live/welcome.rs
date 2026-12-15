@@ -729,9 +729,25 @@ fn welcome(
                     });
                 });
         }
-        let message = "Build a profitable charging network. The tutorial walks you through \
-            installing a charger, opening the station and fixing your first fault.";
-        panel.spawn(label(face, message, 20., BODY));
+        use super::garage::shift;
+        if sites.active_site().is_some_and(shift::available) {
+            panel.spawn((Node {
+                padding: UiRect::all(px(16)),
+                border: UiRect::all(px(1)),
+                ..row(14.)
+            }, surface(INK, 12.))).with_children(|choice| {
+                choice.spawn(Node { flex_grow: 1., flex_basis: px(0), ..column(5.) }).with_children(|copy| {
+                    copy.spawn(label(face, "Take over a working station", 19., MINT));
+                    copy.spawn(label(face, format!(
+                        "Buy 4 DC bays and a transformer for ${}k. Open now with a damaged cable and a power fault.",
+                        shift::price() / 1000
+                    ), 16., PAPER));
+                });
+                action(choice, face, Control::Primary, "Service shift", "J",
+                    (shift::ServiceShift, Name::new("Open a company on service shift")));
+            });
+        }
+        panel.spawn(label(face, "Or build from scratch, on your own or with a guided first day.", 17., BODY));
         panel.spawn(spread()).with_children(|buttons| {
             action(
                 buttons,

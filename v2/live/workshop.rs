@@ -1,6 +1,6 @@
 //! A paused inspection of one installed lead. The moving sample uses the
 //! same plug, latch and vehicle inlet as live sessions. Only an explicit
-//! replacement changes the station's equipment or accounts.
+//! handoff to the live garage can replace parts on a station.
 pub(super) mod maintenance;
 pub(super) mod panel;
 mod pinout;
@@ -24,9 +24,7 @@ use kilowatt_tycoon::{
         SelectedChargerEntity, TechnicianState, TutorialState,
     },
     states::{self, AppState, SetupStep},
-    systems::{
-        BlockingModal, ConnectorInspection, GameSystemSet, connector_quote, replace_connector,
-    },
+    systems::{BlockingModal, ConnectorInspection, GameSystemSet, connector_quote},
 };
 
 #[derive(Component)]
@@ -101,7 +99,6 @@ pub(super) struct Workshop {
     follows_driver: bool,
     preview: Option<preview::Preview>,
     prior: GameSpeed,
-    receipt: Option<i32>,
     model: usize,
     yaw: f32,
     pitch: f32,
@@ -190,7 +187,6 @@ impl Workshop {
             confirming: false,
             follows_driver: false,
             preview: None,
-            receipt: None,
             yaw: 0.,
             pitch: 0.,
             zoom: 1.,
@@ -300,6 +296,16 @@ impl Service<'_, '_> {
         } else {
             cable
         }
+    }
+
+    fn needs_garage(&self, unit: Entity, charger: &Charger) -> bool {
+        kilowatt_tycoon::systems::garage::eligible(charger)
+            && !self.tech.blocks_charger(unit)
+            && !self.tech.is_charger_queued(unit)
+            && (charger.is_charging
+                || charger.current_fault.is_some()
+                || charger.connectors.engaged.is_some()
+                || self.handling.iter().any(|(o, _)| o.charger == unit))
     }
 
     fn busy(&self, unit: Entity) -> bool {
@@ -462,9 +468,9 @@ pub(super) fn control(
     other: Query<(), (BlockingModal, Without<ConnectorInspection>)>,
     mut input: Input,
     mut clock: ResMut<GameClock>,
-    mut game: ResMut<GameState>,
+    (game, mut garage): (Res<GameState>, ResMut<super::garage::Garage>),
     service: Service,
-    mut chargers: Query<(&mut Charger, &BelongsToSite)>,
+    chargers: Query<(&Charger, &BelongsToSite)>,
     mut active: Query<(Entity, &mut Workshop)>,
     mut images: ResMut<Assets<Image>>,
     assets: Res<AssetServer>,
@@ -523,7 +529,7 @@ pub(super) fn control(
             }
         } else {
             clock.pause();
-            let (mut charger, _) = chargers.get_mut(w.unit).unwrap();
+            let (charger, _) = chargers.get(w.unit).unwrap();
             if escape || action == Some(Action::Cancel) {
                 w.confirming = false;
                 w.preview = None;
@@ -535,7 +541,6 @@ pub(super) fn control(
                     Action::Head(i) if i < charger.lead_count() => {
                         w.preview = None;
                         w.head = i;
-                        w.receipt = None;
                     }
                     Action::Pin(i) => w.select_pin(i),
                     Action::Inlet(inlet) => w.select_inlet(inlet),
@@ -549,7 +554,7 @@ pub(super) fn control(
                             && let Some(site) = sites.active_site()
                         {
                             w.preview = Some(preview::Preview::new(
-                                &charger,
+                                charger,
                                 w.head,
                                 site.service_strategy.maintenance_investment,
                             ));
@@ -558,12 +563,13 @@ pub(super) fn control(
                     }
                     Action::Replace if !w.testing() => {
                         let busy = service.busy(w.unit);
-                        if w.confirming {
-                            w.receipt =
-                                replace_connector(&mut charger, w.head, busy, &mut game).ok();
-                            w.confirming = false;
+                        let available = connector_quote(charger, w.head, busy, &game).is_ok();
+                        if service.needs_garage(w.unit, charger) || w.confirming && available {
+                            garage.request = Some((w.unit, w.head));
+                            commands.entity(id).despawn();
+                            clock.set_speed(w.prior);
                         } else {
-                            w.confirming = connector_quote(&charger, w.head, busy, &game).is_ok();
+                            w.confirming = available;
                         }
                     }
                     Action::Reset => {

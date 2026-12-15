@@ -15,6 +15,7 @@ pub mod emotion;
 pub mod environment;
 pub mod fleet;
 pub mod gameplay_tips;
+pub mod garage;
 pub mod hacker;
 #[cfg(test)]
 mod hero_incidents;
@@ -121,6 +122,7 @@ pub struct ConnectorInspection;
 /// don't carry Interaction but still cover the world underneath.
 pub type BlockingModal = Or<(
     With<ConnectorInspection>,
+    With<garage::OnSite>,
     With<crate::ui::LedgerModalUI>,
     With<crate::ui::LeaderboardModalUI>,
     With<crate::ui::AchievementModalUI>,
@@ -782,15 +784,52 @@ pub fn compute_ui_scale(window_width: f32, window_height: f32) -> f32 {
 /// Keeps `UiScale` in sync with the window size so all Bevy UI shrinks proportionally
 /// on screens smaller than the 1600x900 design resolution (e.g. tablets).
 /// Never upscales beyond 1.0 so desktop users see no change.
-fn update_ui_scale(windows: Query<&Window, With<PrimaryWindow>>, mut ui_scale: ResMut<UiScale>) {
+fn update_ui_scale(
+    windows: Query<&Window, With<PrimaryWindow>>,
+    mut ui_scale: ResMut<UiScale>,
+    garage: Query<(), With<garage::OnSite>>,
+) {
     let Some(window) = windows.iter().next() else {
         return;
     };
     let w = window.resolution.width();
     let h = window.resolution.height();
-    let scale = compute_ui_scale(w, h);
+    // An open work area hides the desktop chrome and has its own
+    // top/bottom phone layout. Preserve finger-sized controls.
+    let scale = if garage.is_empty() {
+        compute_ui_scale(w, h)
+    } else {
+        service_ui_scale(w, h)
+    };
     if (ui_scale.0 - scale).abs() > 0.001 {
         ui_scale.0 = scale;
+    }
+}
+
+fn service_ui_scale(width: f32, height: f32) -> f32 {
+    if width < 840. && height > width {
+        (width / 375.).min(height / 810.).clamp(0.74, 1.)
+    } else {
+        (width / 1040.).min(height / 635.).clamp(0.58, 1.)
+    }
+}
+
+#[test]
+fn service_card_remains_readable_in_portrait_and_landscape() {
+    for (w, h) in [
+        (390., 844.),
+        (360., 740.),
+        (375., 667.),
+        (844., 390.),
+        (1280., 800.),
+    ] {
+        let scale = service_ui_scale(w, h);
+        assert!(scale >= compute_ui_scale(w, h) && scale <= 1.);
+        if w < h {
+            assert!(w / scale >= 360. && h / scale >= 800.);
+        } else {
+            assert!(w / scale >= 1000. && h / scale >= 600.);
+        }
     }
 }
 

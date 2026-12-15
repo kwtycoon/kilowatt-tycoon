@@ -13,6 +13,7 @@ interface ElementRect {
 interface BridgeState {
   app_state: string;
   perspective: boolean;
+  hud_hidden: boolean;
   tutorial_step: string | null;
   day_number: number;
   cash: number;
@@ -380,6 +381,40 @@ test.describe("Full gameplay flow", () => {
     await press("End attempt", "Continue company");
     expect(await copies()).toEqual(saved);
     await reloadCompany(page, built, 1);
+  });
+
+  test("3D service shift buys one site and reopens its repair on a cold start", async ({ page }, info) => {
+    test.skip(info.project.name !== "iphone-14-landscape");
+    test.setTimeout(480_000);
+    await page.goto("/?mute=1#play", { waitUntil: "domcontentloaded" });
+    await waitForElement(page, "NextButton", 120_000);
+    await tapElementUntil(page, "NextButton", "Choose operator", b => !!b?.elements.StartButton?.width);
+    await tapElementUntil(page, "StartButton", "Open welcome card", b =>
+      !!b?.elements["Button_Open a company on service shift"]?.width);
+    const initial = (await bridge(page))!;
+    await tapElementUntil(page, "Button_Open a company on service shift", "Take over First Street", b =>
+      !!b?.hud_hidden && !!b.elements["Button_Back to station"]?.width, 90_000);
+    const opened = (await bridge(page))!;
+    expect(opened.perspective).toBe(true);
+    expect(opened.cash).toBe(initial.cash - 240_000);
+    expect(opened.num_owned_sites).toBe(1);
+    await expect(page.locator("#nerd-curtain-tab")).toBeHidden();
+    await waitForElement(page, "Button_Cable A · Cut");
+    await page.keyboard.press("Enter");
+    await waitForElement(page, "Button_Stop bookings", 90_000);
+    await page.keyboard.press("p");
+    await waitForElement(page, "Button_Resume job");
+    const paused = (await bridge(page))!.game_time;
+    await tapElementUntil(page, "Button_Resume job", "Resume service", b =>
+      !!b?.elements["Button_Stop bookings"]?.width && b.game_time > paused);
+
+    // A live day restarts at its morning checkpoint. J should find the
+    // damaged charger without buying the site again or running the tutorial.
+    await reloadCompany(page, opened, 1);
+    await page.keyboard.press("j");
+    await waitForElement(page, "Button_Cable A · Cut");
+    expect((await bridge(page))?.cash).toBe(opened.cash);
+    expect((await bridge(page))?.hud_hidden).toBe(true);
   });
 
   test("3D game builds a station, changes views and opens for charging", async ({ page }, info) => {

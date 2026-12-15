@@ -13,6 +13,7 @@ use crate::components::BelongsToSite;
 use crate::components::charger::Charger;
 use crate::resources::{
     CharacterPerk, EnvironmentState, GameClock, ImageAssets, MultiSiteManager, PlayerProfile,
+    accumulate_tick,
 };
 
 /// Minimum challenge level required for grid events.
@@ -134,10 +135,11 @@ pub fn utility_billing_system(
     site_state.utility_meter.current_grid_import_kw = grid_kw;
 
     // Add demand sample for rolling average
-    site_state.utility_meter.add_sample(
+    site_state.utility_meter.add_interval(
         game_clock.game_time,
         grid_kw,
         site_state.site_energy_config.demand_window_seconds,
+        delta_game_seconds,
     );
 
     // Calculate energy imported this tick
@@ -200,11 +202,19 @@ pub fn utility_billing_system(
     let tick_hours = delta_game_seconds / 3600.0;
     let maint_this_tick = site_state.service_strategy.hourly_maintenance_cost() * tick_hours;
     if maint_this_tick > 0.0 {
-        site_state.pending_maintenance += maint_this_tick;
+        accumulate_tick(
+            &mut site_state.pending_maintenance,
+            &mut site_state.utility_meter.carry.maintenance,
+            maint_this_tick,
+        );
     }
     let amenity_this_tick = site_state.service_strategy.amenity_cost_per_hour() * tick_hours;
     if amenity_this_tick > 0.0 {
-        site_state.pending_amenity += amenity_this_tick;
+        accumulate_tick(
+            &mut site_state.pending_amenity,
+            &mut site_state.utility_meter.carry.amenity,
+            amenity_this_tick,
+        );
     }
 
     // Accumulate warranty on site (flushed to ledger at day-end)
@@ -218,7 +228,11 @@ pub fn utility_billing_system(
         );
     let warranty_this_tick = warranty_hourly * (delta_game_seconds / 3600.0);
     if warranty_this_tick > 0.0 {
-        site_state.pending_warranty += warranty_this_tick;
+        accumulate_tick(
+            &mut site_state.pending_warranty,
+            &mut site_state.utility_meter.carry.warranty,
+            warranty_this_tick,
+        );
     }
 }
 

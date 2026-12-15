@@ -82,7 +82,7 @@ pub fn update_operations_panel(
     // Collect faulted chargers
     let mut faulted: Vec<(Entity, &Charger, Option<&str>)> = chargers
         .iter()
-        .filter(|(_, c, _)| c.current_fault.is_some())
+        .filter(|(_, c, _)| c.current_fault.is_some() || c.rack_degraded())
         .map(|(e, c, owner)| {
             let other = (Some(owner.site_id) != multi_site.viewed_site_id).then(|| {
                 multi_site
@@ -711,8 +711,13 @@ fn spawn_fault_row(
     tech_state: &TechnicianState,
     image_assets: &ImageAssets,
 ) {
-    let Some(fault) = charger.current_fault else {
-        return;
+    let reason = match charger.current_fault {
+        Some(fault) => fault.display_name().to_string(),
+        None if charger.rack_degraded() => format!(
+            "Power rack · {:.1} kW available",
+            charger.conversion().capacity_kw
+        ),
+        None => return,
     };
 
     let status_color = match charger.state() {
@@ -742,8 +747,8 @@ fn spawn_fault_row(
         // Charger ID and fault name
         row.spawn((
             Text::new(match other_site {
-                Some(name) => format!("{name} · {} · {}", charger.id, fault.display_name()),
-                None => format!("{} · {}", charger.id, fault.display_name()),
+                Some(name) => format!("{name} · {} · {reason}", charger.id),
+                None => format!("{} · {reason}", charger.id),
             }),
             TextFont {
                 font_size: 12.0,
@@ -787,7 +792,7 @@ pub fn handle_fault_row_clicks(
         if *interaction == Interaction::Pressed
             && let Ok((charger, owner)) = chargers.get(row.0)
             && Some(owner.site_id) == sites.viewed_site_id
-            && charger.current_fault.is_some()
+            && (charger.current_fault.is_some() || charger.rack_degraded())
         {
             selected.0 = Some(row.0);
         }
