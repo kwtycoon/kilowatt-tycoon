@@ -338,7 +338,7 @@ pub fn update_test_bridge(
         snapshot.elements.insert(name, to_rect(ugt, cn, dpr));
     }
 
-    // Secondary navigation tabs (Chargers, Infra, Amenities, Upgrades, etc.)
+    // Secondary navigation tabs for the current section
     for (ugt, cn, tab) in &ui.secondary_tabs {
         let name = format!("SubTab_{}", tab.tab.display_name());
         snapshot.elements.insert(name, to_rect(ugt, cn, dpr));
@@ -352,11 +352,12 @@ pub fn update_test_bridge(
         snapshot.day_end_scroll_y = Some(scroll_pos.y);
     }
 
-    // Primary navigation buttons (Location, Build, Strategy, Stats)
+    // Primary navigation buttons
     for (ugt, cn, nav_btn) in &ui.nav_btns {
         let name = match nav_btn.nav {
             PrimaryNav::Rent => "NavButton_Rent",
             PrimaryNav::Build => "NavButton_Build",
+            PrimaryNav::Upgrades => "NavButton_Upgrades",
             PrimaryNav::Strategy => "NavButton_Strategy",
             PrimaryNav::Stats => "NavButton_Stats",
         };

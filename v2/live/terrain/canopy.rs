@@ -1,7 +1,51 @@
 //! One purchased module per bay. Neighbouring modules can share an enamel
 //! surround over an empty aisle. Only purchased modules carry solar cells.
 use super::*;
+use crate::live::bay;
 use bevy::light::NotShadowCaster;
+
+const SETBACK: f32 = 1.36;
+const POST_Z: f32 = bay::PV_POST.y - (bay::PITCH - SETBACK);
+const PANEL_HEIGHT: f32 = 4.90;
+
+/// A single fascia may span several bays. Only the purchased panels above
+/// the individual chargers are selectable, never the walkway between them.
+#[derive(Component)]
+pub(in crate::live) struct CanopyDeck {
+    panels: Vec<((i32, i32), Vec2)>,
+}
+
+impl CanopyDeck {
+    pub(in crate::live) fn hit(&self, ray: Ray3d) -> Option<(i32, i32)> {
+        if ray.direction.y >= 0. {
+            return None;
+        }
+        let t = ray.intersect_plane(Vec3::Y * PANEL_HEIGHT, InfinitePlane3d::new(Vec3::Y))?;
+        let at = ray.get_point(t).xz();
+        self.panels.iter().find_map(|&(pad, center)| {
+            (at - center)
+                .abs()
+                .cmple(vec2(1.97, 3.5))
+                .all()
+                .then_some(pad)
+        })
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn a_joined_roof_selects_each_bay_but_not_the_walkway_or_underside() {
+    let roof = CanopyDeck {
+        panels: vec![((8, 9), vec2(-4., 0.)), ((10, 9), vec2(4., 0.))],
+    };
+    let down = |x| Ray3d::new(vec3(x, 14., 0.), Dir3::NEG_Y);
+    assert_eq!(roof.hit(down(-4.)), Some((8, 9)));
+    assert_eq!(roof.hit(down(4.)), Some((10, 9)));
+    assert_eq!(roof.hit(down(0.)), None);
+    assert_eq!(roof.hit(down(6.1)), None);
+    assert_eq!(roof.hit(Ray3d::new(vec3(4., 1., 0.), Dir3::Y)), None);
+    assert_eq!(roof.hit(Ray3d::new(vec3(4., 1., 0.), Dir3::NEG_Y)), None);
+}
 
 fn join(grid: &SiteGrid, left: (i32, i32, i32), right: (i32, i32, i32)) -> bool {
     let (y, dy, x) = left;
@@ -34,31 +78,45 @@ pub(in super::super) fn build(
                 .map(|(&(x, y), &(_, j))| (y, j - y, x))
         })
         .collect();
+    if modules.is_empty() {
+        return;
+    }
+    // Share the geometry, but cut away each post independently. A camera
+    // looking in from one side should still see the other side of the bay.
+    let support = Mesh3d(meshes.add(column()));
+    let finish = MeshMaterial3d(mats.add(StandardMaterial {
+        perceptual_roughness: 0.38,
+        metallic: 0.33,
+        ..default()
+    }));
     modules.sort_unstable();
     for row in modules.chunk_by(|&a, &b| join(grid, a, b)) {
         let (y, dy, x) = row[0];
         let end = row.last().unwrap().2;
-        let pivot = (center(x, y) + center(end, y)) * 0.5 - Vec3::Z * (dy as f32) * 1.36;
-        let turn = if dy > 0 { 0. } else { std::f32::consts::PI };
-        let radius = ((end - x) as f32 * 4. + 3.94) / 2.;
+        let pivot = (center(x, y) + center(end, y)) * 0.5 - Vec3::Z * (dy as f32) * SETBACK;
+        let rotation = Quat::from_rotation_y(if dy > 0 { 0. } else { std::f32::consts::PI });
+        let radius = ((end - x) as f32 * bay::PITCH + 3.94) / 2.;
         parent
             .spawn((
-                Transform::from_translation(pivot).with_rotation(Quat::from_rotation_y(turn)),
+                Transform::from_translation(pivot).with_rotation(rotation),
                 Visibility::default(),
             ))
             .with_children(|root| {
-                let mut supports = Block::default();
                 let mut frame = Block::default();
                 let mut pv = Batch::default();
                 for &(_, _, i) in row {
                     let local_x = (center(i, y).x - pivot.x) * dy as f32;
                     for side in [-1., 1.] {
-                        column(&mut supports, local_x + side * 1.657, -2.78);
+                        let local = vec3(local_x + side * bay::PV_POST.x, 0., POST_Z);
+                        root.spawn((
+                            Transform::from_translation(local),
+                            support.clone(),
+                            finish.clone(),
+                            Obstacle::canopy_post(pivot + rotation * local),
+                        ));
                     }
                     module(&mut frame, &mut pv, root, local_x);
                 }
-                // The supports and lighting stay in place during a roof cutaway.
-                bake(supports, root, meshes, mats, server);
                 for gap in row.windows(2) {
                     let left = gap[0].2;
                     if gap[1].2 == left + 2 {
@@ -101,6 +159,12 @@ pub(in super::super) fn build(
                     Transform::IDENTITY,
                     Visibility::Inherited,
                     Obstacle::new(pivot + Vec3::Y * 4.39, radius * 2., 1.19, 7.3),
+                    CanopyDeck {
+                        panels: row
+                            .iter()
+                            .map(|&(j, dy, i)| ((i, j + dy), vec2(center(i, j).x, pivot.z)))
+                            .collect(),
+                    },
                 ))
                 .with_children(|deck| {
                     bake(frame, deck, meshes, mats, server);
@@ -119,10 +183,10 @@ pub(in super::super) fn build(
     }
 }
 
-fn column(b: &mut Block, x: f32, z: f32) {
-    let metal = &mut b.fixtures;
+fn column() -> Mesh {
+    let mut metal = Batch::default();
     for (start, top, radius, tint) in [
-        (0., 0.074, 0.225, 0x575351),
+        (0., 0.074, bay::PV_FOOT, 0x575351),
         (0.074, 0.095, 0.209, 0x777775),
         (0.095, 0.16, 0.149, 0x363938),
         (0.16, 0.26, 0.173, 0x303132),
@@ -133,18 +197,19 @@ fn column(b: &mut Block, x: f32, z: f32) {
         (0.842, 3.814, 0.128, 0xbeb6a9),
         (3.814, 3.877, 0.156, 0x5a5e5e),
     ] {
-        metal.post(x, z, start, top, radius, tint);
+        metal.post(0., 0., start, top, radius, tint);
     }
     for k in 0..4 {
         let (s, c) = ((k as f32 + 0.5) * std::f32::consts::FRAC_PI_2).sin_cos();
-        metal.post(x + 0.181 * s, z + 0.181 * c, 0.095, 0.134, 0.017, 0xaaaeb1);
+        metal.post(0.181 * s, 0.181 * c, 0.095, 0.134, 0.017, 0xaaaeb1);
     }
     // Rainwater pipe and straps down the back of the post.
-    metal.post(x, z - 0.18, 0.1, 3.86, 0.042, 0x999996);
+    metal.post(0., -0.18, 0.1, 3.86, 0.042, 0x999996);
     for h in [0.83, 1.89, 3.17] {
-        metal.post(x, z - 0.18, h, h + 0.059, 0.049, STEEL);
-        metal.block([x, h + 0.03, z - 0.136], [0.082, 0.04, 0.105], STEEL);
+        metal.post(0., -0.18, h, h + 0.059, 0.049, STEEL);
+        metal.block([0., h + 0.03, -0.136], [0.082, 0.04, 0.105], STEEL);
     }
+    metal.0.unwrap()
 }
 
 // Only gaps between purchased modules receive these unpowered service
@@ -182,8 +247,8 @@ fn walkway(b: &mut Block, x: f32) {
 fn module(b: &mut Block, glass: &mut Batch, root: &mut ChildSpawnerCommands, x: f32) {
     // Columns stand either side of the equipment, clear of both doors.
     for side in [-1., 1.] {
-        let u = x + side * 1.657;
-        let z = -2.78;
+        let u = x + side * bay::PV_POST.x;
+        let z = POST_Z;
         b.fixtures
             .block([u, 3.88, -0.12], [0.21, 0.15, 6.12], STEEL);
         b.fixtures
@@ -218,17 +283,13 @@ fn module(b: &mut Block, glass: &mut Batch, root: &mut ChildSpawnerCommands, x: 
         let u = x + (lane as f32 - 1.5) * 0.905;
         for rank in -1..=1 {
             let v = rank as f32 * 2.11;
-            let cell = [0x162c48, 0x1c344f, 0x132c46, 0x19304e][(lane + rank + 1) as usize % 4];
-            glass.block([u, 4.895, v], [0.888, 0.047, 2.082], cell);
-            b.fixtures
-                .block([u, 4.921, v], [0.012, 0.008, 2.08], 0x8f99a2);
-            for line in -3..=3 {
-                b.fixtures.block(
-                    [u, 4.921, v + line as f32 * 0.264],
-                    [0.89, 0.008, 0.008],
-                    0x727f8b,
-                );
-            }
+            utilities::laminate(
+                glass,
+                vec3(u, PANEL_HEIGHT, v),
+                vec2(0.888, 2.082),
+                Quat::IDENTITY,
+                (lane + rank + 1) as usize,
+            );
         }
     }
 }

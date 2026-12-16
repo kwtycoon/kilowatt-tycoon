@@ -73,12 +73,24 @@ pub(in super::super) fn battery(b: &mut Block, x: f32, z: f32) {
         );
         label(
             &mut b.windows,
-            "BATTERY",
+            "200 kWh",
             vec3(x, 2.296, panel + s * 0.013),
-            vec2(0.907, 0.175),
+            vec2(0.999, 0.222),
             facing(s),
         );
 
+        // Carry the roof cap down to the plinth and mark the lift points.
+        for t in [-1., 1.] {
+            let corner = x + t * 2.911;
+            b.fixtures
+                .block([corner, 1.57, face], [0.132, 2.514, 0.205], TEAL);
+            for y in [0.436, 2.677] {
+                b.fixtures
+                    .block([corner, y, face + s * 0.107], [0.122, 0.121, 0.021], ZINC);
+                b.paint
+                    .block([corner, y, face + s * 0.122], [0.066, 0.055, 0.014], SLATE);
+            }
+        }
         let u = x + s * 2.93;
         b.fixtures
             .block([u, 1.575, z], [0.128, 2.395, 3.216], SHELL);

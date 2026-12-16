@@ -2,7 +2,7 @@
 //! the clock, assigns sessions, dispatches energy, or issues transactions.
 use bevy::{
     asset::io::AssetSourceBuilder,
-    input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollUnit},
+    camera::{primitives::Frustum, visibility::VisibilitySystems},
     prelude::*,
 };
 use kilowatt_tycoon::{resources::*, states::AppState, systems::WorldCamera};
@@ -33,6 +33,7 @@ mod management;
 mod menu;
 mod meters;
 mod mipmaps;
+mod navigation;
 mod observe;
 mod operators;
 mod people;
@@ -64,13 +65,29 @@ const fn mm(length: u16) -> f32 {
     length as f32 / 1000.
 }
 
+#[cfg(target_arch = "wasm32")]
+mod web_assets;
+
 pub fn register_assets(app: &mut App) {
     #[cfg(not(target_arch = "wasm32"))]
-    let root = env!("CARGO_MANIFEST_DIR");
-    // Resolve kw://v2/... alongside index.html, including subdirectory deploys.
+    app.register_asset_source(
+        "kw",
+        AssetSourceBuilder::platform_default(env!("CARGO_MANIFEST_DIR"), None),
+    );
     #[cfg(target_arch = "wasm32")]
-    let root = ".";
-    app.register_asset_source("kw", AssetSourceBuilder::platform_default(root, None));
+    {
+        // A 3D game can switch to the overhead view at any time. Keep the
+        // same handles for that view without delaying the operator picker.
+        let web = |root| {
+            AssetSourceBuilder::default().with_reader(move || {
+                Box::new(web_assets::WebAssets(
+                    bevy::asset::io::wasm::HttpWasmAssetReader::new(root),
+                ))
+            })
+        };
+        app.register_asset_source("kw", web("."));
+        app.register_asset_source(bevy::asset::io::AssetSourceId::Default, web("assets"));
+    }
 }
 
 #[derive(Resource, Default)]
@@ -92,10 +109,27 @@ pub fn install(app: &mut App) {
     // WebGL2 uses Bevy's default forward renderer.
     #[cfg(not(target_arch = "wasm32"))]
     app.insert_resource(bevy::pbr::DefaultOpaqueRendererMethod::deferred());
-    app.add_systems(Update, mipmaps::botany);
+    app.add_systems(Update, mipmaps::surface_maps);
     app.init_resource::<Scene>()
         .init_resource::<ViewMode>()
+        .init_resource::<navigation::TouchFocus>()
+        .add_systems(
+            PreUpdate,
+            (
+                navigation::touch_focus
+                    .after(bevy::input::InputSystems)
+                    .before(bevy::ui::UiSystems::Focus),
+                navigation::restore_cursor.after(bevy::ui::UiSystems::Focus),
+            ),
+        )
         .add_systems(Startup, toolbar)
+        .add_systems(
+            Update,
+            navigation::read
+                .after(photo::toggle)
+                .before(kilowatt_tycoon::systems::GameSystemSet::BuildInput)
+                .before(kilowatt_tycoon::systems::GameSystemSet::Input),
+        )
         .add_systems(
             PostUpdate,
             (
@@ -109,7 +143,17 @@ pub fn install(app: &mut App) {
         .add_systems(PostStartup, share_target)
         .add_systems(
             PostUpdate,
-            (sync_camera, terrain::draw, equipment::sync)
+            match_sub_view
+                .after(VisibilitySystems::UpdateFrusta)
+                .before(VisibilitySystems::CheckVisibility),
+        )
+        .add_systems(
+            PostUpdate,
+            (
+                sync_camera,
+                terrain::draw.after(garage::ServiceCamera),
+                equipment::sync,
+            )
                 .chain()
                 .before(bevy::camera::CameraUpdateSystems)
                 .before(TransformSystems::Propagate),
@@ -149,7 +193,6 @@ pub fn install(app: &mut App) {
     people::install(app);
     traffic::install(app);
     handling::install(app);
-    meters::install(app);
     #[cfg(not(target_arch = "wasm32"))]
     if std::env::args().any(|s| matches!(s.as_str(), "--catalog-assets" | "--catalog-addons")) {
         catalog::install(app);
@@ -162,8 +205,27 @@ pub fn install(app: &mut App) {
         PostUpdate,
         equipment::leads
             .after(people::SkinStage)
-            .before(bevy::camera::visibility::VisibilitySystems::CheckVisibility),
+            .before(VisibilitySystems::CheckVisibility),
     );
+}
+
+/// Bevy's default frustum uses the aspect of the whole window. When the
+/// service tray shifts the image, that can cull levers and lamps that are
+/// still on screen. Cull the orbit view with the same matrix as the renderer.
+fn match_sub_view(
+    mut views: Query<(&Camera, &GlobalTransform, &Projection, &mut Frustum), With<Orbit>>,
+) {
+    for (camera, eye, lens, mut frustum) in &mut views {
+        if camera.sub_camera_view.is_some() && camera.logical_viewport_size().is_some() {
+            let clip = camera.clip_from_view() * eye.affine().inverse();
+            *frustum = Frustum::from_clip_from_world_custom_far(
+                &clip,
+                &eye.translation(),
+                &eye.back(),
+                lens.far(),
+            );
+        }
+    }
 }
 
 #[derive(Component, Copy, Clone)]
@@ -187,6 +249,14 @@ impl Default for Orbit {
 }
 
 impl Orbit {
+    fn lot_extent(grid: &SiteGrid) -> Vec2 {
+        vec2(grid.width as f32, grid.height as f32) * input::SiteProjection::TILE_METERS / 2.
+    }
+
+    fn lot_distance(extent: Vec2, aspect: f32) -> f32 {
+        ((extent.x + extent.y * 0.23) / aspect).max((extent.y + extent.x * 0.19) * 0.82) * 3.8
+    }
+
     /// Move along the shortest arc. Return true when the camera has settled.
     fn approach(&mut self, target: Self, dt: f32) -> bool {
         let t = 1. - (-dt * 12.).exp();
@@ -214,6 +284,11 @@ fn setup(mut commands: Commands, server: Res<AssetServer>) {
     use bevy::light::EnvironmentMapLight;
     commands.spawn((
         Camera3d::default(),
+        // On Metal, indirect draws intermittently lose a cabinet from
+        // the sun pass or a moving lead from the main pass. As in the
+        // inspection studio, use direct draws for this view and its shadows.
+        #[cfg(target_os = "macos")]
+        bevy::render::view::NoIndirectDrawing,
         Camera {
             is_active: false,
             ..default()
@@ -229,7 +304,7 @@ fn setup(mut commands: Commands, server: Res<AssetServer>) {
         lighting::lens(),
         lighting::target(),
         Projection::Perspective(PerspectiveProjection {
-            fov: 0.63,
+            fov: navigation::FOV,
             ..default()
         }),
         Transform::from_xyz(0., 60., 60.).looking_at(Vec3::ZERO, Vec3::Y),
@@ -255,9 +330,7 @@ fn sync_camera(
         Without<WorldCamera>,
     >,
     keyboard: Res<ButtonInput<KeyCode>>,
-    (mouse, motion): (Res<ButtonInput<MouseButton>>, Res<AccumulatedMouseMotion>),
-    toolbar: Query<&Interaction, Or<(With<view_bar::Toolbar>, With<view_bar::Lens>)>>,
-    wheel: Res<AccumulatedMouseScroll>,
+    visit: Res<host::VisitCamera>,
     ui_scale: Res<UiScale>,
     time: Res<Time<Real>>,
     window: Single<&Window>,
@@ -266,7 +339,12 @@ fn sync_camera(
     let site = sites.active_site();
     let change = scene.site != sites.viewed_site_id;
     scene.site = sites.viewed_site_id;
-    scene.active = !mode.flat && state.get().is_game_visible() && site.is_some();
+    // The browser picker covers the lot. Keep the UI camera and defer the
+    // first district, shadows and traffic until the player enters the site.
+    scene.active = !mode.flat
+        && state.get().is_game_visible()
+        && site.is_some()
+        && !(cfg!(target_arch = "wasm32") && setup.is_some());
     flat.0.is_active = !scene.active;
     let (camera, transform, orbit, projection) = &mut *live;
     camera.is_active = scene.active;
@@ -312,21 +390,20 @@ fn sync_camera(
         camera.sub_camera_view = None;
     }
     let Some(site) = site else { return };
-    let size = vec2(site.grid.width as f32, site.grid.height as f32);
+    let extent = Orbit::lot_extent(&site.grid);
     scene.center =
         site.world_offset() + SiteGrid::footprint_center(0, 0, site.grid.width, site.grid.height);
     projection.center = scene.center;
-    let extent = size * input::SiteProjection::TILE_METERS / 2.;
     let aspect = camera
         .sub_camera_view
         .as_ref()
         .map_or(1.6, |v| v.full_size.x as f32 / v.full_size.y.max(1) as f32);
-    let fit =
-        ((extent.x + extent.y * 0.23) / aspect).max((extent.y + extent.x * 0.19) * 0.82) * 3.8;
+    let fit = Orbit::lot_distance(extent, aspect);
     let controls = !mode.manage
         && *state.get() == AppState::Playing
         && kilowatt_tycoon::systems::world_input_enabled(setup, Some(tutorial), modals);
     if change || mode.reset || (controls && keyboard.just_pressed(KeyCode::Home)) {
+        mode.nav = default();
         mode.reset = false;
         mode.focus = None;
         mode.detail = None;
@@ -346,75 +423,27 @@ fn sync_camera(
     if !scene.active {
         return;
     }
-    let axis = |p, n| {
-        if controls {
-            f32::from(keyboard.pressed(p)) - f32::from(keyboard.pressed(n))
-        } else {
-            0.
-        }
-    };
     let dt = time.delta_secs();
-    let hovering = controls
-        && toolbar.iter().all(|i| *i == Interaction::None)
-        && window.cursor_position().is_some_and(|p| {
-            camera.sub_camera_view.as_ref().is_none_or(|v| {
-                let local = p * window.scale_factor() + v.offset;
-                Rect::from_corners(Vec2::ZERO, v.full_size.as_vec2()).contains(local)
-            })
-        });
-    if hovering {
-        let scroll = wheel.delta.y
-            * if wheel.unit == MouseScrollUnit::Line {
-                0.14
-            } else {
-                0.003
-            };
-        if scroll != 0. {
-            orbit.distance = (orbit.distance * (-scroll).exp()).clamp(mode.closest(), fit * 1.2);
-        }
-        if mouse.pressed(MouseButton::Middle) {
-            orbit.yaw -= motion.delta.x * 0.006;
-            orbit.pitch = (orbit.pitch + motion.delta.y * 0.005)
-                .clamp(if mode.photo.is_some() { 0.06 } else { 0.18 }, 1.52);
-        }
-    }
-    if (hovering && (wheel.delta.y != 0. || mouse.pressed(MouseButton::Middle)))
-        || controls
-            && keyboard.any_pressed([
-                KeyCode::KeyE,
-                KeyCode::KeyQ,
-                KeyCode::KeyW,
-                KeyCode::KeyA,
-                KeyCode::KeyS,
-                KeyCode::KeyD,
-                KeyCode::ArrowUp,
-                KeyCode::ArrowDown,
-                KeyCode::ArrowLeft,
-                KeyCode::ArrowRight,
-            ])
-    {
-        mode.focus = None;
-        mode.detail = None;
-        mode.follow.manual = mode.follow.enabled;
-    }
+    let on_foot = visit.meeting() && mode.photo.is_none();
+    let area = navigation::viewport(&window, camera);
+    navigation::drive(&mut mode, orbit, &keyboard, area, dt, on_foot, controls);
     if let Some(target) = mode.focus
         && orbit.approach(target, dt)
     {
         mode.focus = None;
     }
-    orbit.yaw += axis(KeyCode::KeyE, KeyCode::KeyQ) * dt;
-    let turn = Quat::from_rotation_y(orbit.yaw);
-    let delta = turn
-        * vec3(
-            axis(KeyCode::KeyD, KeyCode::KeyA) + axis(KeyCode::ArrowRight, KeyCode::ArrowLeft),
-            0.,
-            axis(KeyCode::KeyS, KeyCode::KeyW) + axis(KeyCode::ArrowDown, KeyCode::ArrowUp),
-        );
-    let sidewalk = if mode.portrait.is_some() { 3. } else { 0. };
-    orbit.focus = (orbit.focus + delta * orbit.distance * dt * 0.46).clamp(
+    let sidewalk = if mode.portrait.is_some() || on_foot {
+        3.
+    } else {
+        0.
+    };
+    orbit.focus = orbit.focus.clamp(
         vec3(-extent.x - sidewalk, 0., -extent.y),
-        vec3(extent.x, 2., extent.y),
+        vec3(extent.x, 2., extent.y + sidewalk * 3.5),
     );
+    if on_foot {
+        visit.keep_clear(orbit);
+    }
     **transform = Transform::from_translation(orbit.eye()).looking_at(orbit.focus, Vec3::Y);
 }
 
@@ -437,7 +466,7 @@ struct ViewMode {
     focus: Option<Orbit>,
     follow: observe::Follow,
     reset: bool,
-    touch: Option<(Vec2, f32)>,
+    nav: navigation::Navigation,
 }
 impl ViewMode {
     fn closest(&self) -> f32 {
@@ -448,7 +477,7 @@ impl ViewMode {
         } else if self.photo.is_some() {
             3.
         } else {
-            6.
+            3.5
         }
     }
 }
@@ -468,7 +497,55 @@ fn share_target(mut commands: Commands, cameras: Query<Entity, With<Camera2d>>) 
 
 #[cfg(test)]
 #[test]
+fn portrait_service_view_keeps_outer_breakers_in_the_camera_frustum() {
+    use bevy::camera::{RenderTargetInfo, SubCameraView, primitives::Sphere};
+    let view = SubCameraView {
+        size: UVec2::new(390, 844),
+        full_size: UVec2::new(390, 318),
+        offset: vec2(0., -64.),
+    };
+    let mut lens = Projection::default();
+    lens.update(390., 844.);
+    let eye = GlobalTransform::IDENTITY;
+    let mut cam = Camera::default();
+    cam.computed.target_info = Some(RenderTargetInfo {
+        physical_size: view.size,
+        ..default()
+    });
+    cam.computed.clip_from_view = lens.get_clip_from_view_for_sub(&view);
+    cam.sub_camera_view = Some(view);
+    let visible = |frustum: &Frustum, x| {
+        frustum.intersects_sphere(
+            &Sphere {
+                center: vec3(x, 0., -2.).into(),
+                radius: 0.02,
+            },
+            true,
+        )
+    };
+    let before = lens.compute_frustum(&eye);
+    assert!(!visible(&before, 0.75));
+    let mut app = App::new();
+    app.add_systems(PostUpdate, match_sub_view);
+    let id = app
+        .world_mut()
+        .spawn((Orbit::default(), cam, lens, eye, before))
+        .id();
+    app.update();
+    let after = app.world().get::<Frustum>(id).unwrap();
+    for side in [-1., 1.] {
+        assert!(visible(after, side * 0.75));
+        assert!(!visible(after, side * 1.3));
+    }
+}
+
+#[cfg(test)]
+#[test]
 fn modals_freeze_camera_shortcuts_wheel_orbit_and_focus_until_dismissed() {
+    use bevy::input::{
+        gestures::{PinchGesture, RotationGesture},
+        mouse::AccumulatedMouseScroll,
+    };
     use kilowatt_tycoon::ui;
     let mut app = App::new();
     let id = SiteId(1);
@@ -493,7 +570,13 @@ fn modals_freeze_camera_shortcuts_wheel_orbit_and_focus_until_dismissed() {
         .init_resource::<ViewMode>()
         .init_resource::<ButtonInput<KeyCode>>()
         .init_resource::<ButtonInput<MouseButton>>()
-        .init_resource::<AccumulatedMouseMotion>()
+        .init_resource::<host::VisitCamera>()
+        .init_resource::<BuildState>()
+        .init_resource::<kilowatt_tycoon::helpers::GamePointer>()
+        .init_resource::<Touches>()
+        .add_message::<PinchGesture>()
+        .add_message::<RotationGesture>()
+        .add_systems(Update, navigation::read)
         .init_resource::<AccumulatedMouseScroll>()
         .init_resource::<UiScale>()
         .init_resource::<Time<Real>>()
@@ -527,13 +610,22 @@ fn modals_freeze_camera_shortcuts_wheel_orbit_and_focus_until_dismissed() {
     world
         .resource_mut::<ButtonInput<MouseButton>>()
         .press(MouseButton::Middle);
-    world.resource_mut::<AccumulatedMouseMotion>().delta = vec2(100., 20.);
+
     world.resource_mut::<AccumulatedMouseScroll>().delta = Vec2::Y;
     let dialog = world.spawn(ui::LedgerModalUI).id();
     app.update();
     assert_eq!(*app.world().get::<Transform>(camera).unwrap(), initial);
     assert!(app.world().resource::<ViewMode>().focus.is_some());
     app.world_mut().despawn(dialog);
+    // The next frame receives a new drag, not the Home edge from the modal.
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .clear();
+    app.update();
+    let world = app.world_mut();
+    world.resource_mut::<ButtonInput<MouseButton>>().clear();
+    let mut window = world.query::<&mut Window>().single_mut(world).unwrap();
+    window.set_cursor_position(Some(vec2(740., 380.)));
     app.update();
     let view = app.world().get::<Orbit>(camera).unwrap();
     assert!(view.distance < view.fit && view.pitch > Orbit::default().pitch);

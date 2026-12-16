@@ -12,6 +12,10 @@ use bevy::prelude::*;
 #[derive(Component)]
 pub struct PanelContent(pub ActivePanel);
 
+/// The docked view already identifies the page in its fixed header.
+#[derive(Component)]
+pub struct SidebarHeading;
+
 // ============ Spawn Helpers ============
 
 /// Spawn a panel container with the given marker and content
@@ -355,12 +359,11 @@ pub fn handle_info_button_clicks(
             continue;
         }
         for (help, mut node) in &mut help_texts {
-            if help.0 == info_btn.0 {
-                node.display = match node.display {
-                    Display::None => Display::Flex,
-                    _ => Display::None,
-                };
-            }
+            node.display = if help.0 == info_btn.0 && node.display == Display::None {
+                Display::Flex
+            } else {
+                Display::None
+            };
         }
     }
 }

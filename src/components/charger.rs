@@ -1,12 +1,32 @@
 //! Charger component and related types
 
+use crate::resources::CharacterKind;
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 mod connector;
 mod power_rack;
-pub use connector::{CONTACT_NAMES, CONTACTS, Connectors, LeadWear};
-pub use power_rack::{Conversion, LoadPulse, MODULES, PowerFlow, PowerModule, PowerRack, RackSpec};
+pub use connector::{CONTACT_NAMES, CONTACTS, Connectors, LeadWear, ServiceHold, ServiceTask};
+pub use power_rack::{
+    AirFilter, Conversion, LoadPulse, MODULES, PowerFlow, PowerModule, PowerRack, RackSpec,
+};
+
+// The first local Garage build stored a flag for Doc alone.
+fn read_hero_service<'de, D: serde::Deserializer<'de>>(
+    data: D,
+) -> Result<Option<CharacterKind>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum History {
+        Hero(CharacterKind),
+        Doc(bool),
+    }
+    Ok(match Option::<History>::deserialize(data)? {
+        Some(History::Hero(hero)) => Some(hero),
+        Some(History::Doc(true)) => Some(CharacterKind::Raccoon),
+        Some(History::Doc(false)) | None => None,
+    })
+}
 
 /// Charger type enum
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
@@ -345,6 +365,14 @@ pub struct Charger {
     pub total_revenue: f32,
     /// Total repair OpEx costs for this charger ($)
     pub total_repair_opex: f32,
+    /// Service history stays with this installation, not the pad or site.
+    #[serde(
+        default,
+        alias = "doc_worked_here",
+        deserialize_with = "read_hero_service",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub last_hero_service: Option<CharacterKind>,
 
     // === Video Advertisement ===
     /// Whether video advertisements are enabled on this charger
@@ -400,6 +428,7 @@ impl Default for Charger {
             session_count: 0,
             total_revenue: 0.0,
             total_repair_opex: 0.0,
+            last_hero_service: None,
             video_ad_enabled: false,
             total_ad_revenue: 0.0,
             pending_ad_revenue: 0.0,
@@ -446,7 +475,13 @@ impl Charger {
     /// A Garage reservation holds the next booking. The driver already
     /// on the pad can still finish charging and put the plug back.
     pub fn can_book(&self) -> bool {
-        !self.connectors.service && self.can_accept_driver()
+        !self.reserved_for_service() && self.can_accept_driver()
+    }
+
+    pub fn reserved_for_service(&self) -> bool {
+        self.connectors.service
+            || self.connectors.callout.is_some()
+            || self.connectors.after_visit.is_some()
     }
 
     /// Check if the charger hardware is capable of delivering power.

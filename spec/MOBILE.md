@@ -370,6 +370,7 @@ Each entry is a CSS-pixel rect `{ x, y, width, height }`.
 | `BuildTool_{:?}` | `BuildToolButton` | Playing (always in sidebar) |
 | `NavButton_Rent` | `PrimaryNavButton` | Playing (top nav bar) |
 | `NavButton_Build` | `PrimaryNavButton` | Playing (top nav bar) |
+| `NavButton_Upgrades` | `PrimaryNavButton` | Playing (top nav bar) |
 | `NavButton_Strategy` | `PrimaryNavButton` | Playing (top nav bar) |
 | `NavButton_Stats` | `PrimaryNavButton` | Playing (top nav bar) |
 | `CarouselButton_Previous` | `CarouselButton` | Rent panel active (zero-size, see section 6) |

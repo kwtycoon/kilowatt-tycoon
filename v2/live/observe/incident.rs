@@ -14,7 +14,7 @@ pub(super) struct Threat {
 
 impl Subjects<'_, '_> {
     pub(super) fn threat(&self, id: Entity) -> Option<Threat> {
-        if let Ok(thief) = self.thieves.get(id) {
+        if let Ok((thief, _)) = self.thieves.get(id) {
             return Some(Threat {
                 charger: thief.target_charger,
                 cutting: true,
@@ -192,7 +192,8 @@ impl Shot {
         let threat = subjects.threat(id).filter(|t| t.cutting)?;
         let actor = subjects.actors.exterior.get(&id)?.translation;
         let charger = subjects.chargers.get(threat.charger).ok()?;
-        let base = equipment::mounting(scene, sites.active_site()?, charger.grid_position?);
+        let site = sites.active_site()?;
+        let base = equipment::mounting(scene, site, charger.grid_position?);
         let contact = subjects.actors.grinding.get(&id).copied();
         // Give the wide shot time to establish the person and the unit.
         // Pull out quickly when a dispatched guard interrupts the event.
@@ -202,12 +203,10 @@ impl Shot {
         } else {
             (self.close - dt * 3.65).max(0.)
         };
-        let cut = contact.unwrap_or_else(|| {
-            base.transform_point(equipment::lead::cut_point(equipment::model_for(charger)))
-        });
+        // Track the station, not the high-frequency vibration of the rim.
+        let cut = base.transform_point(equipment::lead::cut_point(equipment::model_for(charger)));
         // Preserve the physical break, including the spring lifting the
-        // hanger and the released end dropping. An interrupted theft has
-        // no falling lead, so return to the fleeing actor immediately.
+        // hanger and the released end dropping.
         use kilowatt_tycoon::components::FaultType;
         let tick = dt * subjects.clock.speed.drama_multiplier().min(1.);
         let broken = matches!(
@@ -223,6 +222,51 @@ impl Shot {
             self.reverse = true;
         } else {
             self.reverse = false;
+        }
+        // Show the last few strides and the interruption together from
+        // the front aisle. Hold on the guarded bay as the thief exits.
+        if !broken
+            && (subjects.hero.guards(site.id, threat.charger)
+                || (threat.working && subjects.patrol.walking_to(threat.charger)))
+            && let Ok(host) = subjects.hosts.single()
+            && host.translation.distance_squared(base.translation) < 6.1 * 6.1
+        {
+            self.reverse = true;
+            return Some(intercept(base, host.translation, actor, fit));
+        }
+        if threat.escaping
+            && let Some(load) = subjects.actors.loot.get(&threat.charger)
+            && load.carrier == id
+            && (load.elapsed > 0.43 || !self.reverse)
+        {
+            self.reverse = false;
+            let grip = load.lead.plug.transform_point(
+                crate::live::charger::grip(equipment::model_for(charger)).translation,
+            );
+            let away = (actor - base.translation).xz().length();
+            if away < 1.43 {
+                let eye = base.rotation * vec3(0.26, 0., -1.);
+                return Some(Orbit {
+                    focus: grip.lerp(actor + Vec3::Y * 0.87, 0.35),
+                    distance: 2.06 + 0.94 * ease((load.elapsed - 0.88) / 0.59),
+                    pitch: 0.081,
+                    yaw: eye.x.atan2(eye.z),
+                    fit,
+                });
+            }
+            // Stay on the loaded side during the run. Leave room below
+            // the boots and behind the runner for the severed end.
+            let root = subjects.actors.exterior[&id];
+            let left = root.rotation * Vec3::X;
+            let forward = root.rotation * Vec3::Z;
+            let side = left + forward * (0.82 - 1.26 * ease((away - 2.) / 8.));
+            return Some(Orbit {
+                focus: actor + Vec3::Y * 0.88 + left * 0.16 + forward * 0.23,
+                distance: 3.52 + 0.63 * ease((away - 3.) / 7.),
+                pitch: 0.186,
+                yaw: side.x.atan2(side.z),
+                fit,
+            });
         }
         if self.reverse {
             let detail = insert(base, cut, (self.held - INSERT).max(0.), fit);
@@ -247,6 +291,26 @@ impl Shot {
 fn ease(t: f32) -> f32 {
     let u = t.clamp(0., 1.);
     u * u * (3. - 2. * u)
+}
+
+fn intercept(base: Transform, hero: Vec3, actor: Vec3, fit: f32) -> Orbit {
+    let local = |p: Vec3| base.rotation.inverse() * (p - base.translation);
+    let guard = local(hero);
+    let runner = local(actor);
+    // Include the cabinet even if both people approach from the same side.
+    // Limit the pan once the runner has left the pad.
+    let left = guard.x.min(-1.04);
+    let right = guard.x.max(runner.x.clamp(1.04, 2.32));
+    let span = right - left - 2.08;
+    let center = vec3(0.5 * (left + right), 0.90, 0.32 + (guard.z - 0.635) * 0.5);
+    let eye = base.rotation * vec3(0.72, 0.80 + (guard.z - 0.635).abs(), 3.68 + span);
+    Orbit {
+        focus: base.transform_point(center),
+        distance: eye.length(),
+        pitch: (eye.y / eye.length()).asin(),
+        yaw: eye.x.atan2(eye.z),
+        fit,
+    }
 }
 
 fn compose(
@@ -277,10 +341,10 @@ fn compose(
     // The forward handle and the supporting palm mask the wheel from
     // the usual holster view. Approach between the post and the back
     // of the cabinet, looking past the returning leg of the cable.
-    let look = base.rotation * Quat::from_rotation_y(2.70 + 0.16 * close) * Vec3::Z;
+    let look = base.rotation * Quat::from_rotation_y(3.17 - 0.068 * close) * Vec3::Z;
     Orbit {
         focus: mid.lerp(tight, close),
-        distance: (3.81 + 1.56 * establish + 1.42 * behind).lerp(1.70, close),
+        distance: (2.51 + 2.86 * establish + 1.42 * behind).lerp(1.70, close),
         pitch: (0.218 + 0.17 * establish + 0.54 * behind).lerp(0.237, close),
         yaw: look.x.atan2(look.z),
         fit,
@@ -290,14 +354,14 @@ fn compose(
 // This reverse angle looks down the free side of the cable. Stop just
 // short of the wheel, then widen with the falling end so both cuts read.
 fn insert(base: Transform, cut: Vec3, elapsed: f32, fit: f32) -> Orbit {
-    let push = ease(elapsed / 1.88);
-    let distance = 1.12 - 0.248 * push;
-    let center = vec3(0.157 - 0.034 * push, 0.013, 0.041);
+    let push = ease(elapsed / 2.45);
+    let distance = 1.03 - 0.485 * push;
+    let center = vec3(0.135 - 0.071 * push, 0.012, 0.012);
     let angle = (-(center.x - 0.009) / distance).asin();
     let look = base.rotation * Quat::from_rotation_y(angle) * Vec3::Z;
     Orbit {
         focus: cut + base.rotation * center,
-        pitch: 0.118 - 0.097 * push,
+        pitch: -0.28 - 0.13 * (push * std::f32::consts::PI).sin() + 0.112 * push,
         yaw: look.x.atan2(look.z),
         distance,
         fit,
@@ -309,9 +373,14 @@ fn insert(base: Transform, cut: Vec3, elapsed: f32, fit: f32) -> Orbit {
 // settling time. A tethered and an untethered lead trace different arcs.
 fn release(base: Transform, detail: Orbit, [stub, loose]: [Vec3; 2], drop: f32) -> Orbit {
     let span = loose - stub;
-    let open = ease(drop / 0.244);
+    let open = ease(drop / 0.20);
     let center = stub.lerp(loose, 0.594) + vec3(0.044, -0.075, 0.065);
-    let pullback = 1.16 + 1.38 * span.length() + 0.70 * span.y.abs();
+    // Lead the acceleration just before ground contact. At 2x the
+    // displayed position trails the physics by two normal-speed frames.
+    let pullback = 1.29
+        + 1.48 * span.length()
+        + 0.70 * span.y.abs()
+        + 0.48 * ease(drop / 0.36) * (1. - ease((drop - 0.46) / 0.33));
     let front = base.rotation * Vec3::Z;
     let yaw = front.x.atan2(front.z);
     // Express the insert yaw relative to the row to avoid wrapping at pi.
@@ -332,6 +401,30 @@ fn release(base: Transform, detail: Orbit, [stub, loose]: [Vec3; 2], drop: f32) 
 mod tests {
     use super::*;
     use crate::live::{bay, charger};
+
+    #[test]
+    fn follow_keeps_the_approaching_guard_and_the_thief_in_view() {
+        let half_fov = (crate::live::navigation::FOV * 0.5).tan();
+        for quarter in 0..4 {
+            let base = Transform::from_xyz(-16., 0.055, 7.).with_rotation(Quat::from_rotation_y(
+                quarter as f32 * std::f32::consts::FRAC_PI_2,
+            ));
+            let thief = base.transform_point(vec3(1.04, 0., 0.46));
+            for x in [-6., -4., -2., -1.04, 2., 4., 6.] {
+                let hero = base.transform_point(vec3(x, 0., 0.635));
+                let view = intercept(base, hero, thief, 80.);
+                let cam = Transform::from_translation(view.eye()).looking_at(view.focus, Vec3::Y);
+                for feet in [hero, thief, base.translation] {
+                    for y in [0., 1.8] {
+                        let p = cam.rotation.inverse() * (feet + Vec3::Y * y - cam.translation);
+                        assert!(p.y.abs() < -p.z * half_fov);
+                        assert!(p.x.abs() + 0.35 < -p.z * half_fov * 16. / 9.);
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn contact_clears_the_housing_and_guard_from_all_four_mounting_angles() {
         for model in 1..=5 {

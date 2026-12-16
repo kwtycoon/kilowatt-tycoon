@@ -260,7 +260,7 @@
 </head>
 <body class="gradient-bg font-inter text-white overflow-x-hidden">
 
-<section id="game-launch" aria-label="Starting Kilowatt Tycoon" data-engine-bytes="0" data-model-bytes="0" hidden>
+<section id="game-launch" aria-label="Starting Kilowatt Tycoon" data-engine-bytes="0" data-packed="" hidden>
     <div class="launch-photos" aria-hidden="true"></div>
     <div class="launch-header">
         <img class="launch-logo" src="assets/ui/logo_full.png" alt="Kilowatt Tycoon">
@@ -286,6 +286,12 @@
         </div>
     </div>
 </section>
+
+<aside id="model-retry" role="status" hidden>
+    <span>Some 3D models couldn’t load.</span>
+    <button type="button">Retry models</button>
+    <a class="alternate-view" href="?view=2d#play">Play in 2D</a>
+</aside>
 
 <!-- A direct play link starts before the landing page can flash on screen. -->
 <script src="assets/js/launch.js"></script>

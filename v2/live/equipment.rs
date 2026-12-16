@@ -77,6 +77,7 @@ struct Visit {
 pub(super) struct Repairs<'w> {
     hero: Res<'w, HeroAssignment>,
     tech: Res<'w, TechnicianState>,
+    requests: Res<'w, kilowatt_tycoon::resources::RepairRequestRegistry>,
     approach: Res<'w, TechnicianApproach>,
     profile: Res<'w, PlayerProfile>,
 }
@@ -87,9 +88,15 @@ pub(super) fn repair_percent(progress: f32) -> u8 {
 }
 
 impl Repairs<'_> {
+    pub(super) fn booking(&self, c: &Charger) -> Option<(f32, bool)> {
+        let request = self.requests.get(c.connectors.callout?)?;
+        let after_visit =
+            request.status == kilowatt_tycoon::resources::RepairRequestStatus::WaitingForBay;
+        Some((request.service?.total(), after_visit))
+    }
+
     pub(super) fn progress(&self, id: Entity, c: &Charger, site: &SiteState) -> Option<f32> {
-        let fault = c.current_fault?;
-        if c.connectors.jammed || !fault.requires_technician() {
+        if c.connectors.jammed {
             return None;
         }
         if self.tech.active_charger() == Some(id)
@@ -97,11 +104,18 @@ impl Repairs<'_> {
             && self.tech.status() == TechStatus::Repairing
             && self.approach.0 != Some(id)
         {
-            let total = kilowatt_tycoon::systems::repair_duration(fault, Some(site), &self.profile);
+            let total = if let Some(request) = c.connectors.callout {
+                self.requests.get(request)?.service?.work_seconds
+            } else {
+                let fault = c.current_fault.filter(|f| f.requires_technician())?;
+                kilowatt_tycoon::systems::repair_duration(fault, Some(site), &self.profile)
+            };
             let remaining = self.tech.repair_remaining()?;
             return (remaining < total).then(|| (1. - remaining / total).clamp(0., 1.));
         }
-        (self.hero.guards(site.id, id) && self.hero.activity == HeroActivity::Repairing)
+        (c.current_fault.is_some_and(|f| f.requires_technician())
+            && self.hero.guards(site.id, id)
+            && self.hero.activity == HeroActivity::Repairing)
             .then(|| self.hero.progress())
     }
 }
@@ -464,6 +478,8 @@ pub(super) fn leads(
         Some(lead::Station {
             out: heads.map(|a| a == Assembly::Empty),
             service: job.is_some(),
+            loot: people.loot.get(&entity).map(|t| t.lead),
+            grind: people.cuts.get(&entity).copied(),
             damage: match c.current_fault {
                 _ if heads[0] != Assembly::Original => None,
                 Some(FaultType::CableDamage) if cut => Some(lead::Damage::Cut),

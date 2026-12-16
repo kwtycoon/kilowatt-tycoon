@@ -3,12 +3,32 @@ use super::*;
 use crate::live::inspect::{DIM, GOLD, INK, LINE, MINT, PAPER, TILE, WARNING};
 use ButtonAction::*;
 use bevy::ui::FocusPolicy;
-use kilowatt_tycoon::components::{FaultType, LeadWear};
+mod actions;
+mod quote;
+use actions::BASE;
+use kilowatt_tycoon::{
+    components::{BelongsToSite, DriverState, FaultType, LeadWear},
+    resources::{GameClock, GameState, MultiSiteManager},
+};
 
 #[derive(Component)]
 pub(super) struct Readout;
 #[derive(Component)]
 pub(super) struct Clock;
+#[derive(Component)]
+pub(super) enum Live {
+    Station,
+    Lot,
+    Load,
+    Output,
+    Payments,
+    Cash,
+    ExitActivity,
+    ExitCabinet,
+    ExitSupply,
+    ExitBarriers,
+    Resume,
+}
 #[derive(Component)]
 pub(super) struct Progress;
 #[derive(Component)]
@@ -69,21 +89,33 @@ fn compact(window: &Window, _scale: f32) -> bool {
 fn card_width(w: &Window, scale: f32) -> f32 {
     (w.width() / scale * 0.31).clamp(305., 360.)
 }
-pub(super) fn canvas(w: &Window, scale: f32) -> Rect {
+fn reserve(s: &Session) -> f32 {
+    if s.work().location == Location::Panel && s.breakers.len() > 8 && !s.wide {
+        212.
+    } else {
+        BASE
+    }
+}
+pub(super) fn canvas(w: &Window, scale: f32, s: &Session) -> Rect {
     let (width, height) = (w.width(), w.height());
     if compact(w, scale) {
-        Rect::new(0., 40. * scale, width, height * 0.44)
+        let top = if s.work().location == Location::Panel {
+            64.
+        } else {
+            40.
+        };
+        Rect::new(0., top * scale, width, height * 0.44)
     } else {
         Rect::new(
             0.,
             24. * scale,
             width - card_width(w, scale) * scale - 16. * scale,
-            height - 32. * scale,
+            height - reserve(s) * scale,
         )
     }
 }
-pub(super) fn in_scene(i: &Input, p: Vec2) -> bool {
-    canvas(&i.window, i.scale.0).contains(p)
+pub(super) fn in_scene(i: &Input, p: Vec2, s: &Session) -> bool {
+    canvas(&i.window, i.scale.0, s).contains(p)
 }
 fn col(gap: f32) -> Node {
     Node {
@@ -165,8 +197,20 @@ impl Style<'_> {
         kind: usize,
         small: bool,
     ) {
+        if matches!(a, Hero | Hire)
+            && let Some(call) = s.estimate
+        {
+            quote::role(p, self, s, a, call, small);
+            return;
+        }
         let danger = matches!(a, Do(Action::ContinueLive) | SendAway(_));
-        let badge = if a == PutDown || (s.briefing && a == Exit && s.occupancy != BayStatus::Free) {
+        // Keep the normal shortcut. This is a consequence of the player's
+        // choice, not one of the confirmation dialogs that is bound to Y.
+        let outage = a == Do(Action::Switch) && !s.work().off && s.readings.at_risk > 0;
+        let badge = if a == PutDown
+            || (s.briefing && a == Exit)
+            || (a == Resume && s.leave_prompt && kind != 0)
+        {
             "Esc".to_string()
         } else if danger {
             "Y".to_string()
@@ -175,22 +219,25 @@ impl Style<'_> {
         } else {
             kind.to_string()
         };
-        let fill = if danger {
+        let leave = !s.briefing
+            && !s.work().complete()
+            && (matches!(a, PackAndLeave | Exit) || a == Pack && s.leave_prompt && !s.packing());
+        let fill = if a == AfterVisit || leave {
+            MINT
+        } else if danger || outage {
             Color::srgb_u8(127, 39, 35)
         } else if kind == 0 {
             GOLD
         } else {
             TILE
         };
-        let text = if kind == 0 { INK } else { PAPER };
-        let label = s.label(a);
-        let height = if kind == 0 {
-            if small { 39. } else { 48. }
-        } else if small {
-            32.
+        let text = if (kind == 0 && !outage) || a == AfterVisit || leave {
+            INK
         } else {
-            37.
+            PAPER
         };
+        let label = s.label(a);
+        let height = if small { 39. } else { 48. };
         p.spawn((
             Button,
             a,
@@ -205,11 +252,22 @@ impl Style<'_> {
             BorderRadius::all(px(8.)),
         ))
         .with_children(|r| {
-            r.spawn(self.label(label, if kind == 0 { 16. } else { 14. }, text));
+            let size = if !small {
+                17.
+            } else if label.chars().count() > 16 {
+                13.5
+            } else {
+                15.
+            };
+            r.spawn(self.label(label, size, text));
             r.spawn(self.label(
                 badge,
                 12.,
-                if kind == 0 { INK.with_alpha(0.75) } else { DIM },
+                if (kind == 0 && !outage) || a == AfterVisit || leave {
+                    INK.with_alpha(0.75)
+                } else {
+                    DIM
+                },
             ));
         });
     }
@@ -245,6 +303,42 @@ impl Style<'_> {
         ))
         .with_child(self.label(label, 13., if selected { INK } else { PAPER }));
     }
+    fn leave_button(&self, parent: &mut ChildSpawnerCommands, s: &Session, compact: bool) {
+        let fill = Color::srgb_u8(22, 57, 63);
+        parent
+            .spawn((
+                Button,
+                Name::new("Leave repair"),
+                Leave,
+                Ink(fill),
+                Node {
+                    height: px(38.),
+                    padding: UiRect::horizontal(px(if compact { 6. } else { 11. })),
+                    align_items: AlignItems::Center,
+                    column_gap: px(if compact { 3. } else { 8. }),
+                    border: UiRect::all(px(1.)),
+                    ..default()
+                },
+                BackgroundColor(fill),
+                BorderColor::all(MINT.with_alpha(0.55)),
+                BorderRadius::all(px(8.)),
+            ))
+            .with_children(|r| {
+                r.spawn((
+                    self.icon("arrow", if compact { 14. } else { 18. }, MINT),
+                    UiTransform::from_rotation(Rot2::PI),
+                ));
+                r.spawn(self.label(
+                    if compact { "Leave" } else { "Leave repair" },
+                    if compact { 14. } else { 16. },
+                    PAPER,
+                ));
+                if !compact && !s.wide && s.detail.is_none() && !s.breaker_close && s.tool.is_none()
+                {
+                    r.spawn(self.label("Esc", 13., MINT));
+                }
+            });
+    }
     fn metric(&self, p: &mut ChildSpawnerCommands, name: &str, value: String, color: Color) {
         p.spawn(spaced()).with_children(|r| {
             r.spawn(self.label(name, 13., DIM));
@@ -259,11 +353,20 @@ impl Session {
         if self.fatal() {
             return ("Fatal incident", "alert", WARNING);
         }
+        if w.complete() && self.order.was_disabled() {
+            return ("Repaired · disabled", "check", GOLD);
+        }
         if w.complete() {
             return ("Back in service", "check", MINT);
         }
         if self.paused {
-            return ("Work paused", "pause", PAPER);
+            if self.leave_prompt {
+                return ("Leave repair?", "wrench", GOLD);
+            }
+            return ("Repair paused", "pause", PAPER);
+        }
+        if self.leaving() {
+            return ("Returning to station", "clock", MINT);
         }
         if let Some(t) = self.tool {
             return if t.align() {
@@ -278,7 +381,18 @@ impl Session {
                 BayStatus::Clearing => return ("Clearing bay", "clock", MINT),
                 BayStatus::Free => {}
             }
-            if w.power.power_only {
+            if w.power.task == ServiceTask::Filter {
+                return (
+                    "Air filter",
+                    "wrench",
+                    if w.power.rack.filter_due() {
+                        GOLD
+                    } else {
+                        MINT
+                    },
+                );
+            }
+            if w.power.task == ServiceTask::Power {
                 return ("Power service", "zap", MINT);
             }
             return match w.quote.fault {
@@ -291,10 +405,14 @@ impl Session {
             return ("On the way", "pin", MINT);
         }
         if self.wide {
-            return ("Work area", "sites", PAPER);
+            return ("Station overview", "sites", PAPER);
         }
-        if self.packing && w.status == Status::Working {
-            return ("Packing up", "wrench", GOLD);
+        if self.packing() && w.status == Status::Working {
+            return if w.exit_step().is_some() {
+                ("Ready to leave", "check", MINT)
+            } else {
+                ("Pack up to leave", "wrench", GOLD)
+            };
         }
         if self.locating() {
             return ("Find the panel", "pin", GOLD);
@@ -305,6 +423,33 @@ impl Session {
             Status::Incident(Incident::Injury) => return ("Worker injured", "alert", WARNING),
             Status::Incident(_) => return ("Protection tripped", "alert", WARNING),
             _ => {}
+        }
+        if self.rear_view() {
+            return (
+                match self.detail {
+                    Some(cabinet::Part::Inlet) => "Incoming supply",
+                    Some(cabinet::Part::Output) => match self.model {
+                        4 => "Liquid cooling",
+                        5 => "Media and output",
+                        _ => "Output contactors",
+                    },
+                    _ if w.power.guard_up => "Module switches",
+                    _ => "Rear power bay",
+                },
+                "zap",
+                MINT,
+            );
+        }
+        if self.cooling_open() {
+            return (
+                if w.power.filter_out {
+                    "Intake filter"
+                } else {
+                    "Cooling assembly"
+                },
+                "eye",
+                MINT,
+            );
         }
         if self.rack_open() {
             return ("Power rack", "zap", MINT);
@@ -346,11 +491,30 @@ impl Session {
                 ("Test the charger", "zap", GOLD)
             };
         }
+        if w.tag && !w.verified {
+            return if w.last == Some(Action::Check) && w.remaining <= 0. {
+                ("Wrong breaker", "warning", WARNING)
+            } else {
+                ("Charger test", "detect", GOLD)
+            };
+        }
         if w.verified {
             return ("Isolated", "lock", MINT);
         }
         ("Prepare the bay", "shield", PAPER)
     }
+    fn controller_description(&self) -> &'static str {
+        match self.model {
+            2 => "The controller shares power between two drawers and monitors both cables.",
+            3 => "The controller balances three power drawers across two cable outlets.",
+            4 => {
+                "The controller monitors the cooling loop and shares the rack between two high-power cables."
+            }
+            5 => "The media controller drives the display. All three drawers feed one cable.",
+            _ => "The harness links the display and reader to the controller.",
+        }
+    }
+
     fn guidance(&self) -> String {
         let w = self.work();
         if self.fatal() {
@@ -365,13 +529,8 @@ impl Session {
                 }
             );
         }
-        if self.paused && self.hold.is_some() {
-            return "The bay is secured. The same worker can resume with the lock, tag and parts in place.".into();
-        }
-        if self.paused {
-            return if w.can_cancel() {"Leaving keeps any charges and leaves the ticket open."}
-              else if self.packing {"Return to the repair at any time. Parts already purchased stay paid for during this job."}
-              else {"Packing up guides you through restoring the original hardware. Charges already incurred still apply."}.into();
+        if self.paused || self.leaving() {
+            return self.exit_message();
         }
         if let Some(t) = self.tool {
             return if t.align() {
@@ -386,14 +545,32 @@ impl Session {
         if self.briefing {
             use kilowatt_tycoon::components::DriverState;
             match self.occupancy {
+                BayStatus::Occupied(..) if self.can_defer => return "Service after visit lets this driver finish and pay. You can run the station while you wait.".into(),
                 BayStatus::Occupied(_, DriverState::Charging) => return "Wait for the charge to finish, or end it now. The driver pays for energy already delivered.".into(),
                 BayStatus::Occupied(_, DriverState::Arriving) => return "A driver is on the way. Let them finish their visit or turn them away before they park.".into(),
                 BayStatus::Occupied(..) => return "Wait for the driver to leave or send them away to start work sooner.".into(),
                 BayStatus::Clearing => return "Work can start once the lead is stowed and the vehicle pulls clear.".into(),
                 BayStatus::Free => {}
             }
-            if w.power.power_only {
-                return "Inspect the DC drawers. Each one changes the power available to the next driver.".into();
+            if w.power.task == ServiceTask::Filter {
+                let rack = w.power.rack;
+                if rack.filter.dirtiest().is_some() && rack.filter.embedded >= 0.005 {
+                    return format!(
+                        "Cleaning is free. Only a new filter clears the {:.0}% embedded dust.",
+                        rack.filter.embedded * 100.
+                    );
+                }
+                return if rack.filter.dirtiest().is_some() {
+                    "Knock dust off or sweep the filter for free. The element is reusable."
+                } else if rack.filter.embedded > 0. {
+                    "Only embedded dirt remains. Inspect for free or fit a new filter."
+                } else {
+                    "The filter is clear. Inspect it for free or choose another job."
+                }
+                .into();
+            }
+            if w.power.task == ServiceTask::Power {
+                return "Check the drawers feeding this bay. A reset is free. Replacing a module costs extra.".into();
             }
             if w.quote.fault.is_some() && w.power.rack.degraded(w.power.spec.count) {
                 return format!(
@@ -422,12 +599,15 @@ impl Session {
         }
         if w.status == Status::Warning {
             return format!(
-                "{} could die opening this cabinet. Return to the panel to verify isolation, or deliberately accept the risk.",
+                "{} could die opening this cabinet. Back out to test isolation at the charger, or deliberately accept the risk.",
                 self.name()
             );
         }
         if self.incident() {
             return w.facts.into();
+        }
+        if self.packing() && !self.wide && !self.travelling() && w.remaining <= 0. {
+            return self.exit_message();
         }
         if self.travelling() {
             return format!(
@@ -441,7 +621,10 @@ impl Session {
             );
         }
         if self.wide {
-            return "Choose the cabinet or its panel on the lot. Close the door before leaving the bay.".into();
+            return format!(
+                "The lot runs in real time. Return to the job to continue work on bay {:02}.",
+                self.number
+            );
         }
         // A drawer keeps the rack close-up throughout its animation.
         // Describe the move in progress before showing inspection hints.
@@ -454,9 +637,54 @@ impl Session {
                 }
                 Action::LoadTest => "Bench check. The site is closed.".into(),
                 Action::Startup => "Checking controls, latch and cassette seating.".into(),
+                Action::Check => format!("Testing the socket on charger {:02}…", self.number),
                 Action::ContinueLive => "Opening the service door with unverified power.".into(),
                 _ => format!("{}…", self.label_for(Do(a), &self.before)),
             };
+        }
+        if self.rear_view() {
+            if w.powered() {
+                return "Power is live. Handling the rear equipment risks a fatal incident.".into();
+            }
+            if self.packing() {
+                return if w.power.guard_up {
+                    "Lower the module guard."
+                } else {
+                    "Latch the rear door and return to the front."
+                }
+                .into();
+            }
+            return match self.detail {
+                Some(cabinet::Part::Rear)=>"The rear hatch opens onto the supply, module switches and outputs.",
+                Some(cabinet::Part::Inlet)=>"The incoming contactor follows this bay’s breaker. The smaller fuses serve the auxiliary circuits.",
+                Some(cabinet::Part::Output)=>match self.model {
+                    4=>"Two liquid-cooled leads share the pump. The intake fans move air through the radiator.",
+                    5=>"One contactor feeds cable A. The display controller occupies the second output position.",
+                    3=>"The copper links connect two contactors to a shared three-module rack.",
+                    _=>"Two contactors route power from the compact rack to cables A and B.",
+                },
+                _ if w.power.guard_up=>"Each switch controls the matching drawer. Standby removes its share of the rack. Resetting a trip leaves wear in place.",
+                _=>"Lift the guard to operate the module switches. Close the rear door to return to the drawers."
+            }.into();
+        }
+        if self.cooling_open() {
+            return if w.powered() {
+                "Power is still on. Moving the tray risks a fatal incident."
+            } else if self.packing() && w.power.filter_out {
+                "Slide the filter back into the cabinet to pack up."
+            } else if w.power.filter_out && w.power.rack.filter.dirtiest().is_some() {
+                "Tap a dark patch to knock off dust. Swipe right to brush all three sections for free."
+            } else if w.power.filter_out && w.power.rack.filter.embedded>0. {
+                "Only embedded dirt remains. Reuse the filter or buy a new one to clear it."
+            } else if w.power.filter_out {
+                "Intake clear. Slide the tray back in to reach the other parts."
+            } else if w.power.rack.filter_due() {
+                "Airflow is restricted. Pull out the filter to clear the intake."
+            } else if self.model==4 {
+                "The fans draw air through the radiator. Dust makes it harder to cool the liquid loop."
+            } else {
+                "Dust builds up as you deliver power. Reduced airflow makes the modules run hotter."
+            }.into();
         }
         if self.rack_open() {
             if w.shield_out {
@@ -482,6 +710,24 @@ impl Session {
             }
             return self.evidence();
         }
+        if !w.door && !w.serviced() && w.tag && !self.packing() && !w.verified {
+            if w.location == Location::Panel {
+                return format!(
+                    "Breaker tagged. Test isolation at charger {:02}.",
+                    self.number
+                );
+            }
+            if w.last == Some(Action::Check) {
+                return format!(
+                    "Bay {:02} failed the check. Return to the panel and correct the breaker.",
+                    self.number
+                );
+            }
+            return format!(
+                "Use the test point on charger {:02}. The cabinet is still closed.",
+                self.number
+            );
+        }
         if self.deciding()
             || (self.guided
                 && w.location == Location::Bay
@@ -489,7 +735,7 @@ impl Session {
                 && !w.complete()
                 && !w.tested()
                 && self.detail.is_none()
-                && !self.packing)
+                && !self.packing())
         {
             return self.evidence();
         }
@@ -499,47 +745,29 @@ impl Session {
                 self.number
             );
         }
-        if let Some(part) = self.detail {
-            return match part {
-                cabinet::Part::Fan=>"Twin impellers draw air through a replaceable filter. The fan bank stops when the supply is off.",
-                _=>"The door harness connects the reader and display to this controller. The loom bends as the door swings.",
-            }.into();
+        if self.detail == Some(cabinet::Part::Controller) {
+            return self.controller_description().into();
         }
-        if w.door && w.shield_out && !self.packing && w.slots[w.head].proud {
+        if w.door && w.shield_out && !self.packing() && w.slots[w.head].proud {
             return "The amber stripe is showing. Reseat the cassette or risk a failed startup."
                 .into();
         }
-        if self.packing {
-            if w.door && w.powered() {
-                return "Live cabinet. Handling parts still risks a fatal incident.".into();
-            }
-            return if w.can_cancel() {"Originals restored. The job will remain open and any costs already incurred will stand."}
-                else {"Restore the original parts and clear the site. Pause to return to the repair."}.into();
-        }
         if w.location == Location::Panel && w.directory && !w.off && self.chosen {
-            return match w.circuit {
-                Circuit::Bay => format!(
-                    "Bay {:02} selected. Other chargers keep their supply.",
-                    self.number
-                ),
-                other => format!(
-                    "{} bay {:02} at {:.1} kW. {}",
-                    if other == Circuit::Both {
-                        "Also affects"
-                    } else {
-                        "Only affects"
-                    },
-                    self.other.unwrap_or(0),
-                    self.adjacent_load,
-                    if other == Circuit::Neighbour {
-                        "Your bay stays live."
-                    } else {
-                        "Shared outage."
-                    }
-                ),
-            };
+            return self.selection_message();
         }
-        if w.complete() && w.power.power_only {
+        if w.complete() && w.power.task != ServiceTask::Cable {
+            if w.power.task == ServiceTask::Filter {
+                return if w.power.rack.filter_due() {
+                    "Airflow is still restricted. The bay can run with reduced cooling."
+                } else if w.power.filter_replaced {
+                    "Fresh filter installed. The bay is ready for its next driver."
+                } else if w.power.filter_cleaned {
+                    "Filter cleaned and reused. No filter charge."
+                } else {
+                    "Filter checked. No loose dust or parts charge."
+                }
+                .into();
+            }
             return "Power service complete. The next customer uses the installed rack.".into();
         }
         if w.tested() && !w.complete() {
@@ -583,7 +811,7 @@ fn ticket(p: &mut ChildSpawnerCommands, ui: &Style, s: &Session, compact: bool) 
         Pickable::IGNORE,
     ))
     .with_children(|line| {
-        if !w.power.power_only {
+        if w.power.task == ServiceTask::Cable {
             let (part, color) = match slot.assembly {
                 Assembly::Original if s.cut => ("Cut", WARNING),
                 Assembly::Original if w.quote.fault.is_some() => ("Damaged", WARNING),
@@ -595,6 +823,15 @@ fn ticket(p: &mut ChildSpawnerCommands, ui: &Style, s: &Session, compact: bool) 
             };
             line.spawn(ui.label(format!("Cable {}  ·  {part}", HEAD[i]), size, color));
         }
+        if w.power.task == ServiceTask::Filter {
+            let rack = w.power.rack;
+            let color = if rack.filter_due() { GOLD } else { MINT };
+            line.spawn(ui.label(
+                format!("Airflow  {:.0}%", rack.airflow() * 100.),
+                size,
+                color,
+            ));
+        }
         if w.power.spec.count > 0 {
             let spec = w.power.spec;
             let color = if w.power.rack.degraded(spec.count) {
@@ -602,7 +839,7 @@ fn ticket(p: &mut ChildSpawnerCommands, ui: &Style, s: &Session, compact: bool) 
             } else {
                 MINT
             };
-            if !w.power.power_only {
+            if w.power.task != ServiceTask::Power {
                 line.spawn(ui.label("│", size, DIM));
             }
             line.spawn(ui.label(
@@ -661,27 +898,23 @@ fn part_tags(p: &mut ChildSpawnerCommands, ui: &Style, s: &Session, compact: boo
             ));
         });
     };
+    if s.locating() {
+        pin(Go(Location::Panel), "Walk to panel");
+        return;
+    }
     if w.location == Location::Panel {
-        if w.directory {
-            if w.lock && w.tag && !w.verified {
-                pin(
-                    Check,
-                    if compact {
-                        "Verify"
-                    } else {
-                        "Verify isolation"
-                    },
-                );
-            } else if w.verified || (!w.off && (w.serviced() || s.packing)) {
-                pin(
-                    Directory,
-                    if compact {
-                        "Close door"
-                    } else {
-                        "Close panel door"
-                    },
-                );
-            }
+        if w.directory
+            && ((w.lock && w.tag && !w.serviced() && !s.packing())
+                || (!w.off && (w.serviced() || s.packing())))
+        {
+            pin(
+                Directory,
+                if compact {
+                    "Close door"
+                } else {
+                    "Close panel door"
+                },
+            );
         }
         return;
     }
@@ -689,11 +922,12 @@ fn part_tags(p: &mut ChildSpawnerCommands, ui: &Style, s: &Session, compact: boo
         pin(Drawer(i), &format!("Stow P{}", i + 1));
         return;
     }
-    if s.detail.is_some() || s.packing {
+    if s.detail.is_some() || s.packing() {
         return;
     }
     if !w.door {
         match s.primary() {
+            Some(Do(Check)) => pin(Check, "Verify isolation"),
             Some(Do(Action::Startup)) => pin(Action::Startup, "Run startup"),
             Some(Do(LoadTest)) => pin(LoadTest, "Run load test"),
             _ => (),
@@ -703,7 +937,7 @@ fn part_tags(p: &mut ChildSpawnerCommands, ui: &Style, s: &Session, compact: boo
     if !w.shield_out {
         if w.serviced() {
             pin(Door, "Latch cabinet");
-        } else if !w.power.power_only {
+        } else if w.power.task == ServiceTask::Cable {
             pin(
                 Shield,
                 &format!("Cable {}  ·  Lift cover", HEAD[w.quote.target]),
@@ -718,14 +952,14 @@ fn part_tags(p: &mut ChildSpawnerCommands, ui: &Style, s: &Session, compact: boo
     if let Some(Do(Select(i))) = s.primary() {
         pin(Select(i), &format!("Select cable {}", HEAD[i]));
     } else if slot.assembly == Assembly::Empty {
-        if w.head == w.quote.target || w.power.power_only {
+        if w.head == w.quote.target || w.power.task != ServiceTask::Cable {
             pin(Fit, &s.label(Do(Fit)));
         } else {
             pin(Refit, &s.label(Do(Refit)));
         }
     } else if (slot.assembly == Assembly::Original
         && w.head == w.quote.target
-        && !w.power.power_only)
+        && w.power.task == ServiceTask::Cable)
         || slot.proud
     {
         if !slot.free {
@@ -754,15 +988,52 @@ fn part_tags(p: &mut ChildSpawnerCommands, ui: &Style, s: &Session, compact: boo
     }
 }
 
+// At this point the important facts are what prevents departure. A
+// verified isolation is still an open breaker, even with the panel shut.
+fn exit_status(p: &mut ChildSpawnerCommands, ui: &Style) {
+    let items = [
+        ("Cabinet", Live::ExitCabinet),
+        ("Supply", Live::ExitSupply),
+        ("Barriers", Live::ExitBarriers),
+    ];
+    p.spawn((
+        Node {
+            padding: UiRect::axes(px(12.), px(8.)),
+            ..spaced()
+        },
+        BackgroundColor(TILE),
+        BorderRadius::all(px(7.)),
+    ))
+    .with_children(|row| {
+        for (part, field) in items {
+            row.spawn(col(2.)).with_children(|cell| {
+                cell.spawn(ui.label(part, 13., DIM));
+                cell.spawn((field, ui.label("", 15., GOLD)));
+            });
+        }
+    });
+}
+
 fn sheet(p: &mut ChildSpawnerCommands, ui: &Style, s: &Session, small: bool, portrait: bool) {
     let w = s.work();
+    // A full four-strip board needs space for all of its actions without
+    // scrolling. Keep the clock and live status beside the short preview.
+    let directory = portrait && actions::choosing(s);
     let (title, icon, tint) = s.title();
-    let (primary, options) = s.actions();
     p.spawn(row(10.)).with_children(|r| {
         r.spawn(ui.icon(icon, 23., tint));
         r.spawn(ui.label(title, if small { 21. } else { 24. }, PAPER));
+        if s.can_inspect_breaker() {
+            let mut label = s.label(BreakerView);
+            if !portrait {
+                label.push_str("   Z");
+            }
+            ui.small(r, &label, BreakerView, s.breaker_close);
+        }
     });
-    if !s.briefing && !w.complete() && !s.incident() {
+    if !s.briefing && !w.complete() && !s.incident() && (s.paused || s.packing()) {
+        exit_status(p, ui);
+    } else if !s.briefing && !w.complete() && !s.incident() {
         let (state, tint) = if w.remaining > 0. && w.last == Some(Action::Check) {
             ("Checking…", GOLD)
         } else if w.verified {
@@ -798,7 +1069,16 @@ fn sheet(p: &mut ChildSpawnerCommands, ui: &Style, s: &Session, small: bool, por
             r.spawn(ui.label(state, 13., tint));
         });
     }
+    let warn_circuit = !s.paused
+        && !s.packing()
+        && w.location == Location::Panel
+        && w.directory
+        && !s.wide
+        && !s.travelling()
+        && (w.off || s.chosen)
+        && (!w.feeds_ticket() || s.readings.at_risk > 0);
     let color = if s.note.is_some()
+        || warn_circuit
         || w.status == Status::Warning
         || s.fatal()
         || matches!(w.test, Test::Failed(_))
@@ -808,118 +1088,47 @@ fn sheet(p: &mut ChildSpawnerCommands, ui: &Style, s: &Session, small: bool, por
         DIM
     };
     p.spawn(ui.label(s.guidance(), if small { 14. } else { 15. }, color));
+    if portrait && !s.practice && !s.paused && !directory && w.status != Status::HandedBack {
+        p.spawn((Live::Station, ui.label("", 14., MINT)));
+    }
     if portrait && !s.briefing && !s.paused {
         p.spawn((Clock, ui.label("", 14., PAPER)));
+    }
+    if directory {
+        actions::portrait_actions(p, ui, s, small);
+        return;
     }
     if let Some(t) = s.tool
         && !s.paused
     {
-        instrument(p, ui, s, t, small);
+        if portrait {
+            instrument(p, ui, s, t, small);
+            ui.action(p, s, Apply, 0, small);
+            ui.action(p, s, PutDown, 1, small);
+        } else if t.action == Action::Fit {
+            ui.metric(p, "Parts on fit", format!("${:.0}", w.next_price()), GOLD);
+        }
         return;
     }
-    if s.briefing && !s.paused && s.occupancy != BayStatus::Free {
-        p.spawn(ui.label("Bay reserved. No new bookings until you leave.", 13., MINT));
+    if s.leaving() || s.packing() && w.exit_step().is_some() {
+        // The exit checklist replaces the normal inspection readouts.
     } else if s.briefing && !s.paused {
-        if w.power.spec.count > 0 {
-            rack_card(p, ui, s, w.power.power_only);
-            if w.quote.fault.is_none() {
-                p.spawn(row(6.)).with_children(|r| {
-                    ui.small(
-                        r,
-                        &s.label(Do(Action::PowerJob)),
-                        Do(Action::PowerJob),
-                        false,
-                    )
-                });
+        quote::sheet(p, ui, s);
+    } else if s.wide && !s.paused && !s.incident() {
+        for (title, field) in [
+            ("Drivers", Live::Lot),
+            ("Grid load", Live::Load),
+            ("Payments during job", Live::Payments),
+            ("Company cash", Live::Cash),
+        ] {
+            if s.practice && matches!(field, Live::Payments | Live::Cash) {
+                continue;
             }
+            p.spawn(spaced()).with_children(|row| {
+                row.spawn(ui.label(title, 14., DIM));
+                row.spawn((field, ui.label("", 14., PAPER)));
+            });
         }
-        p.spawn(Node {
-            padding: UiRect::vertical(px(2.)),
-            ..col(8.)
-        })
-        .with_children(|q| {
-            if w.power.power_only {
-                ui.metric(q, "Reset", "Free".into(), MINT);
-                ui.metric(
-                    q,
-                    "New module",
-                    format!("${:.0} each", w.power.spec.module_price()),
-                    GOLD,
-                );
-                return;
-            }
-            q.spawn(row(6.)).with_children(|r| {
-                for i in 0..w.count {
-                    let state = if i == w.quote.target && s.cut {
-                        if w.quote.fault == Some(FaultType::CableTheft) {
-                            "Missing".into()
-                        } else {
-                            "Cut".into()
-                        }
-                    } else {
-                        format!("{}% worn", LeadWear::display_percent(w.original[i].wear()))
-                    };
-                    ui.small(
-                        r,
-                        &format!("Cable {}   ·   {state}", HEAD[i]),
-                        Do(Action::Select(i)),
-                        w.head == i,
-                    );
-                }
-            });
-            q.spawn(row(6.)).with_children(|r| {
-                for i in 0..3 {
-                    let a = Do(Action::Finish(i));
-                    ui.small(r, &s.label(a), a, w.finish == i);
-                }
-            });
-            if !w.guides[w.head] {
-                q.spawn(row(6.)).with_children(|r| {
-                    ui.small(
-                        r,
-                        if w.stock[w.head] {
-                            "Swivel selected    +$85   ·   Remove"
-                        } else {
-                            "Add swivel guide    +$85"
-                        },
-                        Do(Action::Upgrade),
-                        w.stock[w.head],
-                    );
-                });
-            }
-            if w.stock[w.head] {
-                q.spawn(ui.label("30% less latch wear, 45% less wave flex", 13., MINT));
-            }
-            if s.practice {
-                q.spawn(ui.label(
-                    "Practice only. Your company save stays unchanged.",
-                    13.,
-                    DIM,
-                ));
-            }
-            ui.metric(q, "Parts", format!("\u{24}{:.0}", w.next_price()), GOLD);
-            if w.quote.hardware > w.quote.net {
-                ui.metric(
-                    q,
-                    "Warranty credit",
-                    format!("\u{24}{:.0}", w.quote.hardware - w.quote.net),
-                    MINT,
-                );
-            }
-            ui.metric(
-                q,
-                "Labour",
-                if s.tech_available {
-                    format!(
-                        "Hero free  ·  Tech \u{24}{:.0}/h",
-                        150. * w.quote.warranty.labor_cost_multiplier()
-                    )
-                } else {
-                    "Technician busy".into()
-                },
-                PAPER,
-            );
-        });
     } else if w.complete() && !s.fatal() {
         let t = w.quote.target;
         rack_card(p, ui, s, false);
@@ -945,7 +1154,7 @@ fn sheet(p: &mut ChildSpawnerCommands, ui: &Style, s: &Session, small: bool, por
             .into(),
             if w.test == Test::Loaded { MINT } else { GOLD },
         );
-        if !w.power.power_only {
+        if w.power.task == ServiceTask::Cable {
             ui.metric(
                 p,
                 "Fit",
@@ -961,9 +1170,42 @@ fn sheet(p: &mut ChildSpawnerCommands, ui: &Style, s: &Session, small: bool, por
                 if w.adjustments == 0 { MINT } else { PAPER },
             );
         }
+        if w.power.filter_cleaned {
+            let outcome = if w.power.filter_replaced {
+                "New element"
+            } else {
+                "Reused"
+            };
+            let rack = w.power.rack;
+            let airflow = w.power.airflow_change();
+            let color = if rack.filter_due() { GOLD } else { MINT };
+            if portrait {
+                ui.metric(
+                    p,
+                    "Filter",
+                    format!("{outcome}  ·  {airflow} airflow"),
+                    color,
+                );
+            } else {
+                ui.metric(p, "Filter", outcome.into(), MINT);
+                ui.metric(p, "Airflow", airflow, color);
+            }
+        }
         ui.metric(p, "Interruptions", w.interrupted.to_string(), PAPER);
         ui.metric(p, "Parts", format!("\u{24}{:.2}", w.parts), PAPER);
-        ui.metric(p, "Labour", format!("\u{24}{:.2}", w.labour()), PAPER);
+        if !w.tech
+            && w.serviced()
+            && let Some(quote) = s.estimate
+        {
+            ui.metric(
+                p,
+                "DIY labour",
+                format!("$0  ·  ${:.2} saved", quote.labour()),
+                MINT,
+            );
+        } else {
+            ui.metric(p, "Labour", format!("${:.2}", w.labour()), PAPER);
+        }
         if w.fees > 0. {
             ui.metric(p, "Callouts", format!("\u{24}{:.0}", w.fees), WARNING);
         }
@@ -973,6 +1215,9 @@ fn sheet(p: &mut ChildSpawnerCommands, ui: &Style, s: &Session, small: bool, por
             format!("\u{24}{:.2}", w.parts + w.labour() + w.fees),
             GOLD,
         );
+        if !s.practice {
+            p.spawn((Live::Resume, ui.label("", 14., MINT)));
+        }
     } else if w.status == Status::Warning {
         ui.metric(p, "Worker", s.name().into(), PAPER);
         ui.metric(
@@ -1008,6 +1253,138 @@ fn sheet(p: &mut ChildSpawnerCommands, ui: &Style, s: &Session, small: bool, por
                 PAPER,
             );
         }
+    } else if !s.paused && !s.travelling() && !s.wide && !s.incident() && s.rear_view() {
+        if w.power.guard_up {
+            rack_card(p, ui, s, true);
+        } else {
+            ui.metric(
+                p,
+                "Cabinet",
+                format!(
+                    "{} kW   ·   {} {}",
+                    w.power.spec.rated_kw,
+                    w.count,
+                    if w.count == 1 { "lead" } else { "leads" }
+                ),
+                PAPER,
+            );
+            ui.metric(
+                p,
+                "Supply",
+                if w.powered() {
+                    "Live".into()
+                } else {
+                    "Off".into()
+                },
+                if w.powered() { WARNING } else { MINT },
+            );
+            rack_card(p, ui, s, false);
+        }
+    } else if !s.paused && !s.travelling() && !s.wide && !s.incident() && s.cooling_open() {
+        let rack = w.power.rack;
+        let tint = if rack.filter_due() { GOLD } else { MINT };
+        ui.metric(
+            p,
+            "Filter load",
+            format!("{:.0}% dust", rack.filter.loading() * 100.),
+            tint,
+        );
+        ui.metric(p, "Airflow", w.power.airflow_change(), tint);
+        if w.power.filter_out {
+            let f = rack.filter;
+            p.spawn(row(6.)).with_children(|r| {
+                for (i, side) in ["Left", "Center", "Right"].into_iter().enumerate() {
+                    let clean = f.loose(i) <= 0.;
+                    let mut segment = r.spawn((
+                        Node {
+                            flex_basis: px(0.),
+                            flex_grow: 1.,
+                            min_width: px(0.),
+                            padding: UiRect::all(px(7.)),
+                            ..col(5.)
+                        },
+                        BorderRadius::all(px(6.)),
+                        BackgroundColor(if clean { INK } else { TILE }),
+                    ));
+                    if !clean && w.remaining <= 0. {
+                        segment.insert((
+                            Button,
+                            Ink(TILE),
+                            Name::new(format!("Knock {}", side.to_lowercase())),
+                            Do(Action::KnockFilter(i)),
+                        ));
+                    }
+                    segment.with_children(|cell| {
+                        cell.spawn(ui.label(
+                            format!("{}  {:.0}%", side, f.zones[i] * 100.),
+                            13.,
+                            if clean { MINT } else { PAPER },
+                        ));
+                        cell.spawn((
+                            Node {
+                                width: percent(100.),
+                                height: px(5.),
+                                ..default()
+                            },
+                            BackgroundColor(if clean { TILE } else { INK }),
+                            Pickable::IGNORE,
+                        ))
+                        .with_children(|track| {
+                            track.spawn((
+                                Pickable::IGNORE,
+                                Node {
+                                    width: percent((f.zones[i] * 100.) as f32),
+                                    height: px(5.),
+                                    ..default()
+                                },
+                                BackgroundColor(if clean { MINT } else { GOLD }),
+                            ));
+                        });
+                    });
+                }
+            });
+        }
+        let peak = rack
+            .modules
+            .iter()
+            .take(w.power.spec.count)
+            .map(|m| m.heat)
+            .fold(0.0_f32, f32::max);
+        ui.metric(
+            p,
+            "Hottest module",
+            format!("{:.0}% heat", 100. * peak),
+            if peak > 0.8 { GOLD } else { PAPER },
+        );
+    } else if !s.paused
+        && !s.travelling()
+        && !s.wide
+        && !s.incident()
+        && s.detail == Some(cabinet::Part::Controller)
+    {
+        ui.metric(
+            p,
+            "Supply",
+            if w.powered() {
+                "Live".into()
+            } else {
+                "Off".into()
+            },
+            if w.powered() { WARNING } else { PAPER },
+        );
+        if w.power.spec.count > 0 {
+            ui.metric(
+                p,
+                "Online modules",
+                format!(
+                    "{} of {}",
+                    w.power.rack.online(w.power.spec.count),
+                    w.power.spec.count
+                ),
+                PAPER,
+            );
+            rack_card(p, ui, s, false);
+        }
     } else if !s.paused && !s.travelling() && !s.wide && !s.incident() && s.detail.is_none() {
         if w.location == Location::Bay && w.tested() {
             rack_card(p, ui, s, false);
@@ -1016,6 +1393,40 @@ fn sheet(p: &mut ChildSpawnerCommands, ui: &Style, s: &Session, small: bool, por
             rack_card(p, ui, s, false);
         }
         if w.location == Location::Panel && w.directory {
+            p.spawn(spaced()).with_children(|r| {
+                for (name, field) in [("Grid load", Live::Load), ("EV output", Live::Output)] {
+                    r.spawn(col(2.)).with_children(|data| {
+                        data.spawn(ui.label(name, 13., DIM));
+                        data.spawn((field, ui.label("", 17., PAPER)));
+                    });
+                }
+            });
+            p.spawn(row(7.)).with_children(|r| {
+                r.spawn((
+                    Node {
+                        width: px(10.),
+                        height: px(10.),
+                        ..default()
+                    },
+                    BorderRadius::MAX,
+                    BackgroundColor(GOLD),
+                ));
+                r.spawn(ui.label("Supply on", 14., PAPER));
+                r.spawn((
+                    Node {
+                        width: px(16.),
+                        height: px(5.),
+                        margin: UiRect::left(px(12.)),
+                        ..default()
+                    },
+                    BorderRadius::MAX,
+                    BackgroundColor(MINT),
+                ));
+                r.spawn(ui.label("Drawing power", 14., PAPER));
+            });
+            if w.interrupted > 0 {
+                ui.metric(p, "Job interruptions", w.interrupted.to_string(), GOLD);
+            }
             let lock = if w.lock && w.tag {
                 if w.verified && w.remaining <= 0. {
                     "Locked and tagged"
@@ -1066,7 +1477,10 @@ fn sheet(p: &mut ChildSpawnerCommands, ui: &Style, s: &Session, small: bool, por
         }
     }
     let running = w.remaining > 0. && !s.paused && !w.complete();
-    if running || s.travelling() {
+    if portrait && s.leaving() && !s.paused {
+        p.spawn((Live::ExitActivity, ui.label("", 16., PAPER)));
+    }
+    if portrait && (running || s.travelling() || s.leaving() && !s.paused) {
         p.spawn((
             Node {
                 height: px(5.),
@@ -1087,11 +1501,8 @@ fn sheet(p: &mut ChildSpawnerCommands, ui: &Style, s: &Session, small: bool, por
             BorderRadius::all(px(3.)),
         ));
     }
-    if let Some(a) = primary {
-        ui.action(p, s, a, 0, small);
-    }
-    for (i, a) in options.iter().enumerate() {
-        ui.action(p, s, *a, i + 1, small);
+    if (portrait && w.status != Status::HandedBack) || actions::modal(s) {
+        actions::portrait_actions(p, ui, s, small);
     }
 }
 
@@ -1109,29 +1520,49 @@ pub(super) fn refresh(
         return;
     };
     let w = s.work();
-    let key = format!(
-        "{:?}|{}|{:?}|{:?}|{}|{:?}|{}|{}|{:?}|{:?}|{}|{}|{}",
-        s.ui_root,
-        w.ticket_step,
-        (
-            s.guided,
-            s.primary(),
-            w.power.power_only,
-            s.occupancy,
-            w.pulse
-                .map(|p| ((p.peak_kw * 10.) as u32, (p.input_kwh * 10000.) as u32))
-        ),
-        (s.options(), w.power.rack.modules.map(|m| m.condition())),
-        s.guidance(),
-        window.physical_size(),
-        scale.0,
-        w.remaining > 0.,
-        s.detail,
-        w.status,
-        s.paused,
-        s.wide,
-        s.travelling()
-    );
+    // Keep the same Stop button under the pointer across every cleanup
+    // animation. Only the live fields and progress bar change during a walk.
+    let key = if s.leaving() && !s.paused && w.status == Status::Working {
+        format!(
+            "leaving|{:?}|{:?}|{}",
+            s.ui_root,
+            window.physical_size(),
+            scale.0
+        )
+    } else {
+        format!(
+            "{:?}|{}|{:?}|{:?}|{}|{:?}|{}|{}|{:?}|{:?}|{}|{}|{}",
+            s.ui_root,
+            w.ticket_step,
+            (
+                s.guided,
+                s.pack,
+                s.breaker_close,
+                if actions::choosing(s) {
+                    s.readings.drawing
+                } else {
+                    0
+                },
+                s.primary(),
+                s.briefing
+                    .then_some((s.estimate, s.tech_available, s.affordable)),
+                w.power.task,
+                s.occupancy,
+                w.pulse
+                    .map(|p| ((p.peak_kw * 10.) as u32, (p.input_kwh * 10000.) as u32))
+            ),
+            (s.options(), w.power.rack.modules.map(|m| m.condition())),
+            s.guidance(),
+            window.physical_size(),
+            scale.0,
+            w.remaining > 0.,
+            s.detail,
+            w.status,
+            s.paused,
+            s.wide,
+            s.travelling()
+        )
+    };
     if *prior == key {
         return;
     }
@@ -1150,7 +1581,10 @@ pub(super) fn refresh(
         .with_children(|root| {
             toolbar(root, &ui, s, compact, show, window.width() / scale.0);
             work_card(root, &ui, s, compact, small, width);
-            if show && !s.briefing && s.tool.is_none() && w.remaining <= 0. {
+            if !compact {
+                actions::dock(root, &ui, s, window.width() / scale.0);
+            }
+            if show && !s.leaving() && !s.briefing && s.tool.is_none() && w.remaining <= 0. {
                 targets(root, &ui, s, compact);
             }
         });
@@ -1167,38 +1601,44 @@ fn toolbar(
     let w = s.work();
     let title = if compact {
         format!("BAY {:02}", s.number)
-    } else if w.power.power_only {
-        format!("BAY {:02}    /    DC", s.number)
+    } else if w.power.task == ServiceTask::Filter {
+        format!("BAY {:02}    /    FILTER", s.number)
+    } else if w.power.task == ServiceTask::Power {
+        format!("BAY {:02}    /    RACK", s.number)
     } else {
         format!("BAY {:02}   /   {}", s.number, HEAD[w.quote.target])
     };
     root.spawn((
         Node {
             position_type: PositionType::Absolute,
-            left: px(16.),
+            left: px(if compact { 8. } else { 16. }),
             top: px(14.),
-            padding: UiRect::axes(px(14.), px(10.)),
+            padding: UiRect::axes(px(if compact { 5. } else { 10. }), px(4.)),
             width: auto(),
-            height: px(47.),
+            height: px(48.),
             align_items: AlignItems::Center,
             border: UiRect::all(px(1.)),
-            column_gap: px(11.),
+            column_gap: px(if compact { 6. } else { 11. }),
             ..default()
         },
         badge(),
     ))
     .with_children(|r| {
-        if !compact {
+        let active = show && !s.briefing && !s.leaving();
+        if active {
+            ui.leave_button(r, s, compact);
+        } else if !compact {
             r.spawn(ui.icon("wrench", 20., GOLD));
         }
-        r.spawn(ui.label(if s.practice { "PRACTICE" } else { "GARAGE" }, 15., GOLD));
+        if !compact || !active {
+            r.spawn(ui.label(if s.practice { "PRACTICE" } else { "GARAGE" }, 15., GOLD));
+        }
         r.spawn(ui.label(title, 14., PAPER));
         if s.can_guide() && w.remaining <= 0. && !s.travelling() {
             ui.small(
                 r,
                 match (s.guided, compact) {
-                    (true, true) => "Hints on",
-                    (false, true) => "Hints",
+                    (_, true) => "Hints",
                     (true, false) => "Hints on   G",
                     (false, false) => "Show hints   G",
                 },
@@ -1207,16 +1647,19 @@ fn toolbar(
             );
         }
     });
-    if show && !s.briefing {
+    // On phones the raised guard sits just under the toolbar. The rear
+    // inspection card already reports rack capacity, so leave the grip clear.
+    let single_row = !s.wide && (w.location == Location::Panel || compact && s.behind());
+    if show && !s.leaving() && !s.briefing && !single_row {
         ticket(root, ui, s, compact);
     }
     if compact && show && !s.briefing {
-        if !s.travelling() && s.tool.is_none() && w.remaining <= 0. {
+        if !s.leaving() && !s.travelling() && s.tool.is_none() && w.remaining <= 0. {
             root.spawn((
                 Node {
                     position_type: PositionType::Absolute,
-                    top: px(67.),
-                    right: px(9.),
+                    top: px(if single_row { 14. } else { 67. }),
+                    right: px(if single_row { 87. } else { 9. }),
                     height: px(40.),
                     align_items: AlignItems::Center,
                     padding: UiRect::horizontal(px(4.)),
@@ -1248,11 +1691,18 @@ fn toolbar(
         .with_children(|p| ui.small(p, "Pause", Pause, false));
     }
     if !compact {
+        let over_door = w.door && !s.wide && view_width >= 850.;
         root.spawn((
             Node {
                 position_type: PositionType::Absolute,
-                left: px(16.),
-                bottom: px(14.),
+                left: if over_door { auto() } else { px(16.) },
+                right: if over_door { px(16.) } else { auto() },
+                top: if over_door { px(14.) } else { auto() },
+                bottom: if over_door {
+                    auto()
+                } else {
+                    px(reserve(s) + 4.)
+                },
                 padding: UiRect::axes(px(13.), px(9.)),
                 align_items: AlignItems::Center,
                 column_gap: px(10.),
@@ -1263,9 +1713,14 @@ fn toolbar(
         ))
         .with_children(|r| {
             r.spawn(ui.icon("clock", 17., MINT));
-            r.spawn((Clock, ui.label("", 14., PAPER)));
+            r.spawn(col(3.)).with_children(|stack| {
+                if !s.practice {
+                    stack.spawn((Live::Station, ui.label("", 14., MINT)));
+                }
+                stack.spawn((Clock, ui.label("", 14., PAPER)));
+            });
             if show && !s.briefing {
-                if !s.travelling() && s.tool.is_none() && w.remaining <= 0. {
+                if !s.leaving() && !s.travelling() && s.tool.is_none() && w.remaining <= 0. {
                     ui.small(
                         r,
                         if s.wide { "Return" } else { "Lot view" },
@@ -1305,8 +1760,8 @@ fn work_card(
     small: bool,
     width: f32,
 ) {
-    let w = s.work();
-    let center = w.status == Status::Warning || s.paused || s.incident();
+    let center = actions::modal(s);
+    let receipt = compact && s.work().status == Status::HandedBack && !center;
     if compact {
         root.spawn((
             Node {
@@ -1322,6 +1777,21 @@ fn work_card(
             BorderColor::all(LINE),
             Pickable::IGNORE,
         ));
+    }
+    // A receipt can grow when a filter, an extra callout or a correction
+    // is billed. Keep the way back to the lot outside the scrolling totals.
+    let mut bottom = if compact || center { 12. } else { reserve(s) };
+    if receipt {
+        root.spawn(Node {
+            position_type: PositionType::Absolute,
+            left: px(10.),
+            right: px(10.),
+            bottom: px(bottom),
+            flex_direction: FlexDirection::Column,
+            ..default()
+        })
+        .with_children(|p| ui.action(p, s, Exit, 0, false));
+        bottom += 48. + 8.;
     }
     root.spawn((
         Node {
@@ -1341,7 +1811,7 @@ fn work_card(
                 px(18.)
             },
             top: if compact { percent(45.) } else { px(12.) },
-            bottom: px(12.),
+            bottom: px(bottom),
             width: if !compact && !center {
                 px(width)
             } else {
@@ -1372,7 +1842,13 @@ fn work_card(
                     overflow: Overflow::scroll_y(),
                     padding: UiRect::all(px(if small { 13. } else { 18. })),
                     border: UiRect::all(px(1.)),
-                    ..col(if small { 7. } else { 11. })
+                    ..col(if receipt {
+                        4.
+                    } else if small {
+                        7.
+                    } else {
+                        11.
+                    })
                 },
                 badge(),
                 Interaction::None,
@@ -1384,7 +1860,7 @@ fn work_card(
 
 fn targets(root: &mut ChildSpawnerCommands, ui: &Style, s: &Session, compact: bool) {
     part_tags(root, ui, s, compact);
-    for i in 0..12 {
+    for i in 0..(s.work().board.switch_count() + 3).max(12) {
         root.spawn((
             Marker(i),
             Pickable::IGNORE,
@@ -1474,6 +1950,84 @@ fn tag_position(
     Some((vec2(x, centered.y), line))
 }
 
+/// These values move with the live lot. Updating a text node must never
+/// replace a button under a held finger or reset a gesture in progress.
+pub(super) fn station(
+    garage: Res<Garage>,
+    sites: Res<MultiSiteManager>,
+    (clock, build, game): (Res<GameClock>, Res<BuildState>, Res<GameState>),
+    chargers: Query<(&Charger, &BelongsToSite)>,
+    drivers: Query<(&Driver, &BelongsToSite)>,
+    mut fields: Query<(&Live, &mut Text, &mut TextColor)>,
+) {
+    let Some(s) = garage.active.as_ref() else {
+        return;
+    };
+    let Some(site) = sites.get_site(s.order.site) else {
+        return;
+    };
+    let charging = chargers
+        .iter()
+        .filter(|(c, b)| b.site_id == site.id && c.is_charging && !c.connectors.interrupted)
+        .count();
+    let open = build.is_open && !clock.day_ending;
+    let w = s.work();
+    for (field, mut text, mut color) in &mut fields {
+        let mut state = |pending: bool, blocked: &str, clear: &str| {
+            color.set_if_neq(TextColor(if pending { GOLD } else { MINT }));
+            if pending {
+                blocked.to_owned()
+            } else {
+                clear.to_owned()
+            }
+        };
+        let line = match field {
+            Live::ExitActivity => s.exit_activity(),
+            Live::ExitCabinet => state(w.door, "Open", "Closed"),
+            Live::ExitSupply => state(w.off, "Off", "On"),
+            Live::ExitBarriers => state(w.barriers, "In place", "Clear"),
+            Live::Station if clock.day_ending => {
+                format!("Day {}   ·   Closing the station", clock.day)
+            }
+            Live::Station if !open => format!("Day {}   ·   Before opening", clock.day),
+            Live::Station => format!(
+                "Day {}   ·   {}   ·   {charging} charging",
+                clock.day,
+                clock.time_of_day_12h()
+            ),
+            Live::Lot => {
+                // One driver can be in both AC and DC queues.
+                let waiting = drivers
+                    .iter()
+                    .filter(|(d, b)| {
+                        b.site_id == site.id
+                            && matches!(
+                                d.state,
+                                DriverState::Queued | DriverState::WaitingForCharger
+                            )
+                    })
+                    .count();
+                format!("{charging} charging   ·   {waiting} waiting")
+            }
+            Live::Load => format!("{:.0} kVA", site.phase_loads.total_load()),
+            Live::Output => format!("{:.0} kW", s.readings.output_kw),
+            Live::Payments => format!(
+                "${:.2}",
+                (site.total_revenue - s.site_revenue_at_entry).max(0.)
+            ),
+            Live::Cash => crate::live::deck::money(game.cash),
+            Live::Resume if s.order.was_disabled() => "Enable this bay to take bookings.".into(),
+            Live::Resume if clock.day_ending => "Return to finish the day.".into(),
+            Live::Resume if !open => "Ready for the next opening.".into(),
+            Live::Resume if s.prior.paused => "The station will stay paused.".into(),
+            Live::Resume => format!("Station resumes at {} speed.", s.prior.speed.display_name()),
+        };
+        if text.0 != line {
+            text.0 = line;
+        }
+    }
+}
+
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub(super) fn paint(
     garage: Res<Garage>,
@@ -1511,6 +2065,15 @@ pub(super) fn paint(
     let time = w.elapsed as u32;
     for e in &times {
         if let Ok(mut t) = text.get_mut(e) {
+            if s.briefing && !s.paused {
+                let price = if w.power.task == ServiceTask::Cable {
+                    s.estimate.map_or(w.next_price(), |q| q.parts)
+                } else {
+                    0.
+                };
+                t.0 = format!("DIY from   ·   ${price:.2}");
+                continue;
+            }
             t.0 = format!(
                 "{}    {:02}:{:02}    ·    {}    ·    \u{24}{:.2}",
                 if s.paused {
@@ -1544,19 +2107,38 @@ pub(super) fn paint(
         };
         bg.0 = c.0.mix(&Color::WHITE, f);
     }
-    let active = s.hot.or_else(|| {
-        s.targets
-            .iter()
-            .copied()
-            .find(|t| Some(t.action) == s.suggested_spot())
-    });
+    let rect = canvas(&window, scale.0, s);
+    let brush = s.drag.and_then(|d| d.brush_hint(scale.0, rect));
+    // Keep the stroke cue above the work. Moving over the next pleat
+    // during a swipe shouldn't offer another knock under the brush.
+    let active = if brush.is_some() {
+        s.drag.and_then(|d| d.target)
+    } else {
+        s.hot.or_else(|| {
+            s.targets
+                .iter()
+                .copied()
+                .find(|t| Some(t.action) == s.suggested_spot())
+        })
+    };
     let pinned = |a| callouts.iter().any(|(_, _, _, _, p)| p.copied() == Some(a));
     for (m, mut n, mut b, mut v) in &mut markers {
-        let Some(t) = s.targets.get(m.0) else {
+        let Some(t) = s.targets.get(m.0).filter(|_| brush.is_none()) else {
             *v = Visibility::Hidden;
             continue;
         };
         let selected = active == Some(*t);
+        if !selected
+            && matches!(
+                t.point,
+                Point::Directory(panel::Part::Switch(_) | panel::Part::Lock | panel::Part::Tag)
+            )
+        {
+            // The physical labels and red handles are the targets. Extra
+            // white dots would obscure the numbers on a dense board.
+            *v = Visibility::Hidden;
+            continue;
+        }
         let r = if selected { 13. } else { 6.5 };
         n.left = px(t.pos.x / scale.0 - r);
         n.top = px(t.pos.y / scale.0 - r);
@@ -1570,7 +2152,6 @@ pub(super) fn paint(
         *v = Visibility::Inherited;
     }
     let hover = active.filter(|t| !pinned(t.action));
-    let rect = canvas(&window, scale.0);
     let limit = rect.max / scale.0;
     for (mut n, computed, children, mut v, pin) in &mut callouts {
         let target = match pin {
@@ -1604,7 +2185,28 @@ pub(super) fn paint(
             *v = Visibility::Inherited;
             continue;
         }
+        if let Some(hint) = brush {
+            let size = computed.size() * computed.inverse_scale_factor();
+            n.left = px((rect.center().x / scale.0 - size.x * 0.5).max(4.));
+            let top = t
+                .plate
+                .map_or(y, |q| q.iter().map(|v| v.y / scale.0).fold(y, f32::min));
+            n.top = px((top - 40.).max(72.));
+            if let Ok(mut text) = text.get_mut(children[0]) {
+                text.0 = hint.into();
+            }
+            *v = Visibility::Inherited;
+            continue;
+        }
         let label = match t.action {
+            Do(Action::KnockFilter(i)) => {
+                let side = ["left", "center", "right"][i];
+                if w.power.rack.filter.loose(i) > 0. {
+                    format!("Knock {side}")
+                } else {
+                    "Cleared".to_string()
+                }
+            }
             Inspect(cabinet::Part::Fan) => "Cooling bank".to_string(),
             Inspect(cabinet::Part::Controller) => "Control shelf".to_string(),
             Inspect(cabinet::Part::Rack) => "Power rack".to_string(),
@@ -1629,7 +2231,13 @@ pub(super) struct Needle;
 #[derive(Component)]
 pub(super) struct Hint;
 
-fn instrument(p: &mut ChildSpawnerCommands, ui: &Style, s: &Session, t: tool::Tool, small: bool) {
+fn instrument(
+    p: &mut ChildSpawnerCommands,
+    ui: &Style,
+    s: &Session,
+    t: tool::Tool,
+    portrait: bool,
+) {
     let w = s.work();
     let (lo, hi) = t.band();
     p.spawn((
@@ -1708,7 +2316,7 @@ fn instrument(p: &mut ChildSpawnerCommands, ui: &Style, s: &Session, t: tool::To
             });
         }
     });
-    if t.action == Action::Fit {
+    if portrait && t.action == Action::Fit {
         ui.metric(
             p,
             "Parts on fit",
@@ -1716,8 +2324,6 @@ fn instrument(p: &mut ChildSpawnerCommands, ui: &Style, s: &Session, t: tool::To
             GOLD,
         );
     }
-    ui.action(p, s, Apply, 0, small);
-    ui.action(p, s, PutDown, 1, small);
 }
 
 pub(super) fn needle(

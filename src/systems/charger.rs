@@ -445,7 +445,11 @@ pub fn stochastic_fault_system(
         }
 
         // Only check operating chargers without existing faults for fault injection
-        if charger.current_fault.is_some() || charger.is_disabled || charger.connectors.service {
+        if charger.current_fault.is_some()
+            || charger.is_disabled
+            || charger.connectors.service
+            || charger.connectors.callout.is_some()
+        {
             continue;
         }
 

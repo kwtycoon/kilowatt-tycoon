@@ -9,7 +9,6 @@ use super::{
 };
 use bevy::{
     camera::visibility::RenderLayers,
-    input::mouse::AccumulatedMouseScroll,
     light::NotShadowCaster,
     math::bounding::{Aabb3d, RayCast3d},
     post_process::dof::DepthOfField,
@@ -30,11 +29,13 @@ mod crew;
 #[cfg(not(target_arch = "wasm32"))]
 #[path = "host_test.rs"]
 mod host_test;
+mod locator;
 mod motion;
 mod orders;
+mod sightline;
 mod status;
 pub(super) mod walk;
-pub(super) use orders::{Order, Patrol, call_sign};
+pub(super) use orders::{Order, Orders, Patrol, UnitOrder, call_sign};
 pub(super) const WALK_SPEED: f32 = 1.86;
 pub(super) const STEP_SPEED: f32 = 1.45;
 
@@ -60,16 +61,31 @@ struct PortraitLight;
 pub(super) struct Visit;
 
 #[derive(Component)]
-struct Caption;
+struct Caption {
+    command: Order,
+    compact: bool,
+    scale: f32,
+}
+
+#[derive(Component)]
+struct Activity;
+#[derive(Component)]
+struct HeroButton;
 
 #[derive(Resource, Default)]
 pub(super) struct VisitCamera {
     prior: Option<Orbit>,
     toggle: bool,
     tracking: Option<f32>,
+    manual: Option<Orbit>,
+    view: sightline::View,
 }
 
 impl VisitCamera {
+    pub(super) fn keep_clear(&self, orbit: &mut Orbit) {
+        self.view.lift(orbit);
+    }
+
     pub(super) fn meeting(&self) -> bool {
         self.prior.is_some()
     }
@@ -80,6 +96,7 @@ pub(super) fn install(app: &mut App) {
     motion::install(app);
     orders::install(app);
     status::install(app);
+    locator::install(app);
     app.init_resource::<VisitCamera>()
         .init_resource::<Grounding>()
         .add_systems(
@@ -100,7 +117,7 @@ pub(super) fn install(app: &mut App) {
         )
         .add_systems(
             PostUpdate,
-            (place, guests, caption, portrait_fill)
+            (place, guests, caption.after(orders::advance), portrait_fill)
                 .chain()
                 .after(super::sync_camera)
                 .before(TransformSystems::Propagate)
@@ -273,12 +290,14 @@ fn portrait_fill(
 #[allow(clippy::type_complexity)]
 fn carry_detail(
     mut mode: ResMut<ViewMode>,
-    visit: Res<VisitCamera>,
+    mut visit: ResMut<VisitCamera>,
     hosts: Query<(&Transform, &GlobalTransform), (With<Host>, Changed<Transform>)>,
     mut camera: Single<(&mut Orbit, &mut Transform), Without<Host>>,
 ) {
     let detail = mode.portrait.is_some_and(|s| s != Shot::Full);
-    if !detail && (!visit.meeting() || visit.tracking.is_none() || mode.group_photo) {
+    let following = visit.meeting()
+        && (visit.tracking.is_some() || visit.manual.is_some() && mode.photo.is_none());
+    if !detail && (!following || mode.group_photo) {
         return;
     }
     let Ok((pose, previous)) = hosts.single() else {
@@ -296,6 +315,12 @@ fn carry_detail(
     };
     let (lens, eye) = &mut *camera;
     carry(lens);
+    // The operator has just advanced this frame. Recheck from their new
+    // position before rendering, especially on fast-forward and at low FPS.
+    if mode.photo.is_none() && !detail {
+        visit.view.moved_to(pose.translation);
+        visit.keep_clear(lens);
+    }
     **eye = Transform::from_translation(lens.eye()).looking_at(lens.focus, Vec3::Y);
     if let Some(target) = &mut mode.focus {
         carry(target);
@@ -456,13 +481,35 @@ fn portrait(pose: &Transform, fit: f32) -> Orbit {
 fn follow_operator(
     visit: &mut VisitCamera,
     patrol: &Patrol,
-    working: bool,
+    post: Option<Transform>,
     pose: &Transform,
     fit: f32,
 ) -> Orbit {
     if !patrol.away {
         visit.tracking = None;
         return portrait(pose, fit);
+    }
+    if let Some(base) = post
+        && patrol.destination().is_none()
+    {
+        visit.tracking = None;
+        let local = base.rotation.inverse() * (pose.translation - base.translation);
+        if local.xz().length() < 1.95 {
+            // The operator stands opposite the active lead. Mirror the
+            // composition when the customer changes sides. At the reader
+            // move further around to see the hands beside the controls.
+            let work = local.x.abs() < 0.64;
+            let side = local.x.signum();
+            let yaw = base.rotation.to_euler(EulerRot::YXZ).0
+                + if work { 1.15 * side } else { -0.16 * side };
+            return Orbit {
+                focus: pose.translation.lerp(base.translation, 0.34) + Vec3::Y * 0.98,
+                distance: if work { 4.3 } else { 4.85 },
+                pitch: if work { 0.30 } else { 0.23 },
+                yaw,
+                fit,
+            };
+        }
     }
     let facing = pose.rotation.to_euler(EulerRot::YXZ).0;
     let yaw = if let Some(target) = patrol.destination() {
@@ -472,19 +519,10 @@ fn follow_operator(
         })
     } else {
         visit.tracking = None;
-        if working {
-            facing + 1.33
-        } else {
-            facing - 0.40
-        }
-    };
-    let point = if working {
-        vec3(0., 0.90, 0.37)
-    } else {
-        vec3(0., 0.97, 0.)
+        facing - 0.40
     };
     Orbit {
-        focus: pose.transform_point(point),
+        focus: pose.translation + Vec3::Y * 0.97,
         distance: if visit.tracking.is_some() { 4.84 } else { 3.95 },
         pitch: if visit.tracking.is_some() { 0.31 } else { 0.18 },
         yaw,
@@ -576,6 +614,7 @@ fn input(
     mut pointer: ResMut<GamePointer>,
     projection: WorldProjection,
     hosts: Query<&Transform, With<Host>>,
+    mut patrol: ResMut<Patrol>,
     controls: Query<(Ref<Interaction>, Has<Visit>)>,
     build: Res<BuildState>,
     selected: Res<SelectedChargerEntity>,
@@ -584,7 +623,11 @@ fn input(
     if !scene.active || mode.photo.is_some() || mode.flat {
         return;
     }
-    if visit.prior.is_some() && keys.just_pressed(KeyCode::Escape) {
+    if visit.prior.is_some()
+        && !mode.view_controls
+        && !mode.manage
+        && keys.just_pressed(KeyCode::Escape)
+    {
         keys.clear_just_pressed(KeyCode::Escape);
         visit.toggle = true;
         return;
@@ -602,6 +645,7 @@ fn input(
             .iter()
             .any(|(v, action)| action && v.is_changed() && *v == Interaction::Pressed)
     {
+        patrol.choosing = false;
         visit.toggle = true;
         return;
     }
@@ -635,12 +679,12 @@ fn aim(
     sites: Res<MultiSiteManager>,
     state: Res<State<AppState>>,
     keys: Res<ButtonInput<KeyCode>>,
-    mouse: Res<ButtonInput<MouseButton>>,
-    wheel: Res<AccumulatedMouseScroll>,
+    time: Res<Time<Real>>,
     controls: Query<(&Interaction, &Lens), Changed<Interaction>>,
     selected: Res<SelectedChargerEntity>,
     build: Res<BuildState>,
     energy: Res<EnergyView>,
+    scenery: sightline::Scenery,
 ) {
     let toggle = std::mem::take(&mut visit.toggle);
     if !toggle && visit.prior.is_none() {
@@ -657,7 +701,7 @@ fn aim(
     if mode.photo.is_some() {
         if patrol.destination().is_some() && mode.portrait == Some(Shot::Full) {
             mode.focus = Some(follow_operator(
-                &mut visit, &patrol, false, transform, orbit.fit,
+                &mut visit, &patrol, None, transform, orbit.fit,
             ));
         }
         return;
@@ -688,52 +732,66 @@ fn aim(
         visit.prior = None;
         return;
     }
-    if mode.touch.is_some()
-        || mode.reset
-        || wheel.delta.y != 0.
-        || mouse.pressed(MouseButton::Middle)
-        || keys.any_pressed([
-            KeyCode::Home,
-            KeyCode::KeyA,
-            KeyCode::KeyS,
-            KeyCode::KeyD,
-            KeyCode::KeyW,
-            KeyCode::KeyE,
-            KeyCode::KeyQ,
-            KeyCode::ArrowUp,
-            KeyCode::ArrowDown,
-            KeyCode::ArrowLeft,
-            KeyCode::ArrowRight,
-        ])
-        || controls.iter().any(|(press, lens)| {
-            *press == Interaction::Pressed
-                && matches!(
-                    lens,
-                    Lens::Closer | Lens::Wider | Lens::Left | Lens::Right | Lens::Fit
-                )
-        })
+    if mode.reset
+        || keys.just_pressed(KeyCode::Home)
+        || super::navigation::direction(&keys, true) != Vec2::ZERO
     {
         if visit.prior.take().is_some() {
             mode.focus = None;
         }
-    } else {
-        if toggle {
-            mode.view_controls = false;
-            visit.tracking = None;
-            if let Some(prior) = visit.prior.take() {
-                mode.focus = Some(prior);
-                return;
-            }
-            visit.prior = Some(**orbit);
-        }
-        mode.focus = Some(follow_operator(
-            &mut visit,
-            &patrol,
-            hero.target().is_some(),
-            transform,
-            orbit.fit,
-        ));
+        return;
     }
+    if toggle {
+        mode.view_controls = false;
+        visit.tracking = None;
+        visit.manual = None;
+        visit.view = default();
+        if let Some(prior) = visit.prior.take() {
+            mode.focus = Some(prior);
+            return;
+        }
+        visit.prior = Some(**orbit);
+    }
+    let Some(site) = sites.active_site() else {
+        return;
+    };
+    let post = visit.view.survey(
+        transform.translation,
+        &scene,
+        site,
+        &scenery,
+        hero.target().map(|(_, id)| id),
+    );
+    let mut shot = follow_operator(&mut visit, &patrol, post, transform, orbit.fit);
+    let automatic = visit.manual.is_none();
+    shot = visit.view.frame(shot, automatic);
+    let motion = mode.nav.frame;
+    let turn = f32::from(keys.pressed(KeyCode::KeyE)) - f32::from(keys.pressed(KeyCode::KeyQ));
+    if motion.adjusting() || turn != 0. || motion.walk != Vec2::ZERO || patrol.redirect {
+        // Pivot around the moving body, even at the entrance, where the
+        // portrait's original aim point is behind the operator.
+        let manual = visit.manual.get_or_insert_with(|| {
+            shot.distance = shot.eye().distance(transform.translation + Vec3::Y * 0.96);
+            if motion.walk != Vec2::ZERO || patrol.redirect {
+                shot.pitch = 0.61;
+                shot.distance = 7.8;
+                shot.yaw = orbit.yaw;
+            }
+            shot
+        });
+        manual.yaw += motion.turn.x + turn * time.delta_secs().min(0.1) * 1.65;
+        manual.pitch = (manual.pitch + motion.turn.y).clamp(0.09, 1.46);
+        manual.distance = (manual.distance * (-motion.magnification()).exp()).clamp(2.25, 32.);
+    }
+    if let Some(manual) = visit.manual {
+        shot = Orbit {
+            focus: transform.translation + Vec3::Y * 0.96,
+            fit: orbit.fit,
+            ..manual
+        };
+        visit.view.anticipate(&mut shot);
+    }
+    mode.focus = Some(shot);
 }
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
@@ -741,49 +799,69 @@ fn caption(
     mut commands: Commands,
     visit: Res<VisitCamera>,
     mode: Res<ViewMode>,
-    hosts: Query<&Host>,
-    profile: Res<PlayerProfile>,
+    hosts: Query<(&Host, &Transform, &motion::Action)>,
+    patrol: Res<Patrol>,
+    hero: Res<kilowatt_tycoon::resources::HeroAssignment>,
+    units: Query<&kilowatt_tycoon::components::Charger>,
+    (window, scale): (Single<&Window>, Res<UiScale>),
     modals: Query<(), BlockingModal>,
     server: Res<AssetServer>,
-    overlay: Query<Entity, With<Caption>>,
-    mut buttons: Query<
-        (&Interaction, &mut BackgroundColor),
-        (
-            Or<(
-                With<Visit>,
-                With<super::photo::GroupButton>,
-                With<super::photo::PhotoButton>,
-            )>,
-            Without<Lens>,
-        ),
-    >,
+    overlay: Query<(Entity, &Caption)>,
+    mut buttons: Query<(&Interaction, &mut BackgroundColor), With<HeroButton>>,
+    mut lines: Query<&mut Text, With<Activity>>,
 ) {
-    let showing =
-        visit.prior.is_some() && mode.photo.is_none() && !mode.view_controls && modals.is_empty();
-    if !showing || hosts.is_empty() {
-        for entity in &overlay {
+    let showing = visit.meeting()
+        && mode.photo.is_none()
+        && !mode.view_controls
+        && !mode.manage
+        && modals.is_empty();
+    let Some((host, pose, activity)) = hosts.single().ok().filter(|_| showing) else {
+        for (entity, _) in &overlay {
             commands.entity(entity).try_despawn();
         }
         return;
-    }
-    if !overlay.is_empty() {
+    };
+    let compact = window.width() < 1000. || window.height() < 580.;
+    let size = if compact { status::size(&scale) } else { 1. };
+    let (command, action) = if patrol.destination().is_some() {
+        (Order::Stop, "Stop here")
+    } else if patrol.away || hero.target().is_some() {
+        (Order::Recall, "Recall")
+    } else {
+        (Order::Move, "Set route")
+    };
+    let status = patrol
+        .message()
+        .map(String::from)
+        .or_else(|| patrol.journey(pose.translation.xz(), &units))
+        .or_else(|| (*activity == motion::Action::Walk).then(|| "Walking".into()))
+        .or_else(|| patrol.status(&hero))
+        .unwrap_or_else(|| "On foot".into());
+    let title = format!("{}   ·   {status}", host.kind.call_sign());
+    for (entity, old) in &overlay {
+        if old.command != command || old.compact != compact || old.scale != size {
+            commands.entity(entity).try_despawn();
+            continue;
+        }
+        for mut line in &mut lines {
+            line.set_if_neq(Text::new(&title));
+        }
         for (press, mut color) in &mut buttons {
-            color.0 = if *press == Interaction::None {
+            color.set_if_neq(BackgroundColor(if *press == Interaction::None {
                 Color::srgb_u8(31, 55, 72)
             } else {
                 Color::srgb_u8(48, 82, 101)
-            };
+            }));
         }
         return;
     }
-    let Ok(host) = hosts.single() else { return };
     let font = server.load("kw://v2/art/Lato-Bold.ttf");
-    let text = |s: String, size, color| {
+    let text = |s: String, font_size: f32, color| {
         (
             Text::new(s),
             TextFont {
                 font: font.clone(),
-                font_size: size,
+                font_size: font_size * size,
                 ..default()
             },
             TextColor(color),
@@ -792,14 +870,21 @@ fn caption(
     };
     commands
         .spawn((
-            Caption,
+            Caption {
+                command,
+                compact,
+                scale: size,
+            },
             Node {
                 position_type: PositionType::Absolute,
                 right: px(16),
+                max_width: percent(96.),
+                flex_wrap: FlexWrap::Wrap,
+                row_gap: px(8.),
                 bottom: px(84),
                 align_items: AlignItems::Center,
-                column_gap: px(12),
-                padding: UiRect::axes(px(16), px(12)),
+                column_gap: px(if compact { 6. * size } else { 12. }),
+                padding: UiRect::axes(px(if compact { 8. * size } else { 16. }), px(12)),
                 border: UiRect::all(px(1)),
                 ..default()
             },
@@ -817,28 +902,47 @@ fn caption(
                 ..default()
             })
             .with_children(|labels| {
-                labels.spawn(text(
-                    host.kind.display_name().to_owned(),
-                    19.,
-                    Color::srgb_u8(246, 245, 237),
-                ));
-                labels.spawn(text(
-                    format!("{}   ·   {}", profile.name, host.kind.perk().name()),
-                    15.,
-                    Color::srgb_u8(177, 202, 219),
-                ));
+                labels.spawn((Activity, text(title, 18., Color::srgb_u8(246, 245, 237))));
+                let instruction = if compact {
+                    "Tap to walk or guard   ·   Drag to orbit"
+                } else {
+                    "WASD to walk   ·   Click to move or guard   ·   Drag to orbit"
+                };
+                labels.spawn(text(instruction.into(), 14., Color::srgb_u8(177, 202, 219)));
             });
-            for (key, label) in [
-                (KeyCode::KeyH, "H   Move"),
-                (KeyCode::F8, "F8   Portrait   ·   C for details"),
-                (KeyCode::KeyG, "G   Group photo"),
-                (KeyCode::KeyO, "O   Return"),
+            for (key, label, name) in [
+                (KeyCode::KeyH, action, action),
+                (
+                    KeyCode::F8,
+                    if compact { "Portrait" } else { "Portrait   F8" },
+                    "Hero portrait",
+                ),
+                (
+                    KeyCode::KeyG,
+                    if compact { "Group" } else { "Group photo   G" },
+                    "Group photo",
+                ),
+                (
+                    KeyCode::KeyO,
+                    if compact { "Map" } else { "Back to map   Esc" },
+                    "Back to map",
+                ),
             ] {
+                // Hero in the permanent toolbar already opens the map
+                // picker. Leave the space by the hero's feet free on mobile.
+                if compact && key == KeyCode::KeyH && command == Order::Move {
+                    continue;
+                }
                 let mut button = p.spawn((
                     Button,
+                    HeroButton,
+                    Name::new(name),
                     Node {
                         border: UiRect::all(px(1)),
-                        padding: UiRect::axes(px(12), px(9)),
+                        padding: UiRect::axes(
+                            px(if compact { 9. * size } else { 12. }),
+                            px(9. * size),
+                        ),
                         ..default()
                     },
                     BorderRadius::all(px(8)),
@@ -846,7 +950,7 @@ fn caption(
                     BackgroundColor(Color::srgb_u8(31, 55, 72)),
                 ));
                 if key == KeyCode::KeyH {
-                    button.insert(Order::Move);
+                    button.insert(command);
                 } else if key == KeyCode::F8 {
                     button.insert(super::photo::PhotoButton);
                 } else if key == KeyCode::KeyG {

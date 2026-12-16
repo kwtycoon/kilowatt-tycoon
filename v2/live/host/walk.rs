@@ -76,12 +76,22 @@ impl Floor {
                     let pose = equipment::mounting(scene, site, (x, y));
                     // Leave the aisle in front of the controls accessible.
                     floor.block(p, Vec2::splat(0.70));
+                    let covered = grid.canopy_at_charger_pad(x, y).is_some();
                     for side in [-1., 1.] {
                         floor.block(
                             pose.transform_point(vec3(bay::POST.x * side, 0., bay::POST.y))
                                 .xz(),
                             Vec2::splat(0.45),
                         );
+                        if covered {
+                            // Round out to the next cell so a smoothed route
+                            // cannot graze the column foot or its downpipe.
+                            let post = vec3(bay::PV_POST.x * side, 0., bay::PV_POST.y);
+                            floor.block(
+                                pose.transform_point(post).xz(),
+                                Vec2::splat(bay::PV_FOOT + PAD + STEP * 0.5),
+                            );
+                        }
                     }
                     if grid.charger_bay_for_pad(x, y).is_some_and(|(i, j)| {
                         matches!(grid.get_content(i, j), ParkingBayNorth | ParkingBaySouth)
@@ -118,6 +128,15 @@ impl Floor {
             }
         }
         floor
+    }
+
+    pub(in crate::live) fn service_pad(&mut self, at: Transform, width: f32) {
+        let side = (at.rotation * Vec3::X).xz().abs();
+        let front = (at.rotation * Vec3::Z).xz().abs();
+        self.block(
+            at.translation.xz(),
+            side * (width * 0.5 + PAD) + front * (0.38 + PAD),
+        );
     }
 
     fn block(&mut self, center: Vec2, half: Vec2) {
@@ -202,6 +221,31 @@ impl Floor {
         (1..=n).all(|i| self.id(self.cell(a.lerp(b, i as f32 / n as f32))).is_some())
     }
 
+    /// Resolve a stride in small increments, sliding along the walkable
+    /// side of an obstruction. Do not cut diagonally between two obstacles.
+    pub(super) fn slide(&self, start: Vec2, delta: Vec2) -> Vec2 {
+        let steps = (delta.length() / (STEP * 0.3)).ceil().max(1.) as usize;
+        let step = delta / steps as f32;
+        let mut p = start;
+        let free = |v| self.id(self.cell(v)).is_some();
+        for _ in 0..steps {
+            let x = p + Vec2::X * step.x;
+            let z = p + Vec2::Y * step.y;
+            let along_x = free(x);
+            let along_z = free(z);
+            if free(p + step) && (along_x || along_z) {
+                p += step;
+            } else if along_x && (!along_z || step.x.abs() > step.y.abs()) {
+                p = x;
+            } else if along_z {
+                p = z;
+            } else {
+                break;
+            }
+        }
+        p
+    }
+
     fn nearest(&self, p: Vec2) -> Option<usize> {
         let xy = self.cell(p);
         (-2..=2)
@@ -234,14 +278,17 @@ impl Floor {
             if at == goal {
                 let mut corners = vec![to];
                 let mut i = at;
+                // Reconstruct backwards, but sample each shortcut in the
+                // direction the operator will walk. At a column corner the
+                // opposite lerp can round onto the other side of a cell.
                 while i != start {
                     let prev = parent[i];
-                    if !self.clear(*corners.last().unwrap(), self.point(prev)) {
+                    if !self.clear(self.point(prev), *corners.last().unwrap()) {
                         corners.push(self.point(i));
                     }
                     i = prev;
                 }
-                if !self.clear(*corners.last().unwrap(), from) {
+                if !self.clear(from, *corners.last().unwrap()) {
                     corners.push(self.point(start));
                 }
                 return Some(corners);

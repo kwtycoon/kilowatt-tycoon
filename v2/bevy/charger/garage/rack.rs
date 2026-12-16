@@ -18,7 +18,7 @@ pub(super) fn build(l: Layout, groups: &mut Vec<Group>) {
         fan(l, &mut cool, i);
         groups.push(impeller(i));
     }
-    filter(l, &mut cool);
+    cooling::build(l, &mut cool, groups);
     power::build(l, groups);
     groups.push(cool);
 }
@@ -324,73 +324,4 @@ fn impeller(head: usize) -> Group {
         }
     }
     g
-}
-
-fn filter(l: Layout, g: &mut Group) {
-    let k = l.k;
-    let w = l.width - 0.045;
-    let a = l.fan(0).with_x(0.) + vec3(0., -0.128, 0.037) * k;
-    let p = &mut g.parts;
-    p.steel
-        .case(Front, a, vec3(w, 0.052 * k, 0.045 * k), 0.006, 0x96a1a4);
-    p.rubber.case(
-        Front,
-        a + Vec3::Z * 0.023 * k,
-        vec3(w - 0.013, 0.039 * k, 0.003 * k),
-        0.002,
-        0x253844,
-    );
-    // Folded pleats across the replaceable filter medium. Alternate
-    // light and dark faces catch the inspection lamp as the camera orbits.
-    for i in 0..46 {
-        let pitch = (w - 0.042) / 46.;
-        let dx = (i as f32 - 22.5) * pitch;
-        let q = a + vec3(dx, 0., 0.0245 * k);
-        let base = p.steel.offset();
-        for (x, z, c) in [
-            (-0.39, 0., 0x464e49),
-            (-0.17, 0.005, 0xc2cabb),
-            (0.17, 0.005, 0x99a899),
-            (0.39, 0., 0x465654),
-        ] {
-            let norm = vec3(x, 0., 0.36).normalize();
-            for y in [-0.017, 0.017] {
-                p.steel
-                    .vertex(q + vec3(x * pitch, y * k, z * k), norm, tint(c));
-            }
-        }
-        for col in 0..3 {
-            let j = base + col * 2;
-            p.steel
-                .indices
-                .extend([j, j + 2, j + 1, j + 1, j + 2, j + 3]);
-        }
-    }
-    for side in [-1_f32, 1.] {
-        let clip = a + vec3(side * (w * 0.5 - 0.015), 0., 0.026 * k);
-        p.steel
-            .case(Front, clip, vec3(0.019, 0.043 * k, 0.008), 0.003, 0x93a4a7);
-        p.steel.screw(Front, clip + Vec3::Z * 0.004, 0.006 * k);
-    }
-    p.rubber.case(
-        Front,
-        a + Vec3::Z * 0.033 * k,
-        vec3(0.128, 0.046, 0.011) * k,
-        0.004,
-        0x1b2e36,
-    );
-    g.ink.decal(
-        Front,
-        a + Vec3::Z * 0.039 * k,
-        0.097 * k,
-        0.036 * k,
-        [768, 192, 256, 96],
-    );
-    g.accent.case(
-        Front,
-        a + vec3(0., -0.022, 0.04) * k,
-        vec3(0.116, 0.004, 0.002) * k,
-        0.001,
-        0xffffff,
-    );
 }

@@ -5,7 +5,11 @@ use crate::live::inspect::{DIM, MINT, PANEL, PAPER, TILE};
 use kilowatt_tycoon::resources::HeroAssignment;
 
 #[derive(Component)]
-struct Prompt;
+struct Prompt(f32);
+
+pub(super) fn size(scale: &UiScale) -> f32 {
+    (0.78 / scale.0).clamp(1., 2.2)
+}
 #[derive(Component)]
 struct Hint;
 #[derive(Component)]
@@ -23,7 +27,7 @@ pub(super) fn install(app: &mut App) {
     );
 }
 
-fn visible(scene: &Scene, mode: &ViewMode, state: &State<AppState>) -> bool {
+pub(super) fn visible(scene: &Scene, mode: &ViewMode, state: &State<AppState>) -> bool {
     scene.active
         && *state.get() == AppState::Playing
         && mode.photo.is_none()
@@ -40,15 +44,28 @@ fn prompt(
     server: Res<AssetServer>,
     (scene, mode, state): (Res<Scene>, Res<ViewMode>, Res<State<AppState>>),
     patrol: Res<Patrol>,
-    hero: Res<HeroAssignment>,
+    (hero, units): (
+        Res<HeroAssignment>,
+        Query<&kilowatt_tycoon::components::Charger>,
+    ),
     visit: Res<VisitCamera>,
     selected: Res<SelectedChargerEntity>,
     modals: Query<(), BlockingModal>,
-    hosts: Query<&Host>,
-    pins: Query<&crate::live::welcome::assistance::InletPin>,
-    overlay: Query<Entity, With<Prompt>>,
+    hosts: Query<(&Host, &motion::Action, &Transform)>,
+    pins: Query<&crate::live::welcome::assistance::LotPin>,
+    overlay: Query<(Entity, &Prompt)>,
+    scale: Res<UiScale>,
     mut lines: Query<&mut Text, With<Hint>>,
-    mut controls: Query<(&mut Order, &Children, &Interaction, &mut BackgroundColor), With<Control>>,
+    mut controls: Query<
+        (
+            &mut Order,
+            &Children,
+            &Interaction,
+            &mut BackgroundColor,
+            &mut Name,
+        ),
+        With<Control>,
+    >,
     mut watches: Query<
         (&mut Node, &Interaction, &mut BackgroundColor),
         (With<Watch>, Without<Control>),
@@ -64,7 +81,7 @@ fn prompt(
                 && modals.is_empty()
                 && selected.0.is_none()
         })
-        .and_then(|host| {
+        .and_then(|(host, action, pose)| {
             let name = orders::call_sign(host.kind);
             if patrol.choosing {
                 let prompt = patrol
@@ -78,24 +95,38 @@ fn prompt(
             } else if pins.iter().any(|pin| pin.operator) {
                 // Watch and Recall already belong to the active call.
                 None
+            } else if let Some(task) = patrol.journey(pose.translation.xz(), &units) {
+                Some((format!("{name}   ·   {task}"), Order::Stop, "Stop here"))
+            } else if *action == motion::Action::Observe {
+                Some((
+                    format!("{name}   ·   Watching the technician"),
+                    Order::Recall,
+                    "Recall",
+                ))
             } else if let Some(status) = patrol.status(&hero) {
                 Some((format!("{name}   ·   {status}"), Order::Recall, "Recall"))
             } else {
                 None
             }
         });
-    let Some((title, cmd, button)) = display else {
-        for root in &overlay {
+    let scale = size(&scale);
+    let mut keep = false;
+    for (root, prompt) in &overlay {
+        if display.is_none() || prompt.0 != scale {
             commands.entity(root).try_despawn();
+        } else {
+            keep = true;
         }
+    }
+    let Some((title, cmd, button)) = display else {
         return;
     };
-    let watch = if cmd == Order::Recall {
+    let watch = if matches!(cmd, Order::Recall | Order::Stop) {
         Display::Flex
     } else {
         Display::None
     };
-    if !overlay.is_empty() {
+    if keep {
         for mut line in &mut lines {
             line.set_if_neq(Text::new(&title));
         }
@@ -109,7 +140,10 @@ fn prompt(
                 TILE.mix(&MINT, 0.2)
             }));
         }
-        for (mut order, children, i, mut bg) in &mut controls {
+        for (mut order, children, i, mut bg, mut name) in &mut controls {
+            if name.as_str() != button {
+                *name = Name::new(button);
+            }
             order.set_if_neq(cmd);
             bg.set_if_neq(BackgroundColor(if *i != Interaction::None {
                 TILE.mix(&DIM, 0.25)
@@ -126,12 +160,12 @@ fn prompt(
     }
     let font = TextFont {
         font: server.load("kw://v2/art/Lato-Bold.ttf"),
-        font_size: 16.,
+        font_size: 16. * scale,
         ..default()
     };
     commands
         .spawn((
-            Prompt,
+            Prompt(scale),
             GlobalZIndex(29),
             FocusPolicy::Block,
             Interaction::None,
@@ -145,7 +179,7 @@ fn prompt(
                 max_width: percent(90),
                 padding: UiRect::axes(px(11), px(8)),
                 border: UiRect::all(px(1)),
-                column_gap: px(12),
+                column_gap: px(12. * scale),
                 align_items: AlignItems::Center,
                 ..default()
             },
@@ -154,8 +188,8 @@ fn prompt(
             p.spawn((
                 ImageNode::new(server.load("kw://v2/art/icons/shield.png")).with_color(MINT),
                 Node {
-                    width: px(20),
-                    height: px(20),
+                    width: px(20. * scale),
+                    height: px(20. * scale),
                     ..default()
                 },
                 Pickable::IGNORE,
@@ -168,7 +202,7 @@ fn prompt(
                 Pickable::IGNORE,
             ));
             p.spawn((
-                Name::new("Watch operator"),
+                Name::new("View operator"),
                 Watch,
                 Visit,
                 Button,
@@ -176,12 +210,16 @@ fn prompt(
                 BorderRadius::all(px(8)),
                 Node {
                     display: watch,
-                    padding: UiRect::axes(px(12), px(8)),
+                    padding: UiRect::axes(px(12. * scale), px(8. * scale)),
                     ..default()
                 },
             ))
             .with_child((
-                Text::new("Watch   O"),
+                Text::new(if scale > 1.16 {
+                    "View"
+                } else {
+                    "Hero view   O"
+                }),
                 font.clone(),
                 TextColor(MINT),
                 Pickable::IGNORE,
@@ -189,11 +227,12 @@ fn prompt(
             p.spawn((
                 Control,
                 Button,
+                Name::new(button),
                 cmd,
                 BackgroundColor(TILE),
                 BorderRadius::all(px(8)),
                 Node {
-                    padding: UiRect::axes(px(12), px(8)),
+                    padding: UiRect::axes(px(12. * scale), px(8. * scale)),
                     ..default()
                 },
             ))

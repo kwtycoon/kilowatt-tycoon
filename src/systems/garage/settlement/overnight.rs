@@ -36,7 +36,7 @@ impl Boundary<'_> {
         self.held.as_deref().is_some_and(|m| m.record.is_some())
     }
 
-    fn operator(&self) -> Option<CharacterKind> {
+    pub(super) fn operator(&self) -> Option<CharacterKind> {
         self.profile.as_deref()?.character
     }
 
@@ -52,11 +52,29 @@ pub(crate) struct HeldWork {
     pub(crate) site: SiteId,
     operator: CharacterKind,
     cabinet: Cabinet,
-    peer: Option<Cabinet>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    peer: Option<Cabinet>, // old two-bay checkpoints only
     installed: [u32; 2],
-    disabled: [bool; 2],
+    disabled: SavedSupply,
+    #[serde(default)]
+    outages: Vec<(Cabinet, bool)>,
     pub(crate) cut: bool,
     work: Work,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(untagged)]
+enum SavedSupply {
+    Ticket(bool),
+    Legacy([bool; 2]),
+}
+
+struct ResumeSupply {
+    board: Board,
+    circuit: Circuit,
+    disabled: bool,
+    outages: Vec<(usize, bool)>,
+    release_legacy: bool,
 }
 
 impl Work {
@@ -74,8 +92,7 @@ impl Work {
             && self.tag
             && self.verified
             && !self.local_trip
-            && matches!(self.circuit, Circuit::Bay | Circuit::Both)
-            && (self.circuit != Circuit::Both || self.neighbour)
+            && self.feeds_ticket()
     }
 }
 
@@ -102,10 +119,10 @@ impl HeldWork {
             || !eligible(c)
             || w.count != c.lead_count()
             || !w.power.valid(c)
-            || (w.power.drawer.is_some() && (!w.door || w.shield_out))
+            || ((w.power.drawer.is_some() || w.power.filter_out || w.power.rear_open)
+                && (!w.door || w.shield_out))
             || w.head >= w.count
             || q.target >= w.count
-            || w.neighbour != self.peer.is_some()
             || q.fault != c.current_fault
             || q.occurred != c.fault_occurred_at
             || (q.fault.is_some() && q.target != c.service_head())
@@ -139,8 +156,13 @@ impl HeldWork {
         if q.hardware != gross || q.net != net || q.connector != connector {
             return false;
         }
-        let mut spent =
-            w.power.spec.module_price() * w.power.purchased.iter().filter(|&&v| v).count() as f32;
+        let mut spent = w.power.spec.module_price()
+            * w.power.purchased.iter().filter(|&&v| v).count() as f32
+            + if w.power.filter_replaced {
+                w.power.spec.filter_price()
+            } else {
+                0.
+            };
         for (i, s) in w.slots.iter().enumerate() {
             if (i >= w.count && *s != Slot::default())
                 || w.guides[i] && !w.stock[i]
@@ -176,6 +198,75 @@ impl HeldWork {
         (w.parts - spent).abs() < 0.01
     }
 
+    /// Validate every affected identity in the same order as the printed
+    /// board. Entity IDs are deliberately absent from the checkpoint.
+    fn supply(&self, slots: usize, mut units: Vec<&Charger>) -> Option<ResumeSupply> {
+        units.sort_unstable_by_key(|c| Cabinet::new(c).key());
+        let ticket = units.iter().position(|c| self.cabinet.matches(c))?;
+        let board = Board::new(slots, units.len(), ticket);
+        let circuit = self.work.circuit;
+        let mut supply = ResumeSupply {
+            board,
+            circuit,
+            disabled: false,
+            outages: Vec::new(),
+            release_legacy: false,
+        };
+        match &self.disabled {
+            SavedSupply::Ticket(disabled) => {
+                if board != self.work.board
+                    || self.peer.is_some()
+                    || self.work.legacy_neighbour.is_some()
+                {
+                    return None;
+                }
+                let mut saved = self.outages.iter();
+                supply.disabled = *disabled;
+                for i in board.range(circuit)?.filter(|&i| i != ticket) {
+                    let (cabinet, previous) = saved.next()?;
+                    if !cabinet.matches(units[i]) || !units[i].is_disabled {
+                        return None;
+                    }
+                    supply.outages.push((i, *previous));
+                }
+                if saved.next().is_some() {
+                    return None;
+                }
+            }
+            SavedSupply::Legacy([ticket, other]) => {
+                if !self.outages.is_empty()
+                    || self.work.legacy_neighbour != Some(self.peer.is_some())
+                    || !matches!(circuit, Circuit::Bay | Circuit::Main)
+                {
+                    return None;
+                }
+                supply.disabled = *ticket;
+                if let Some(peer) = &self.peer {
+                    let i = units.iter().position(|c| peer.matches(c))?;
+                    if i == board.ticket {
+                        return None;
+                    }
+                    if circuit == Circuit::Main {
+                        if !units[i].is_disabled {
+                            return None;
+                        }
+                        supply.outages.push((i, *other));
+                        // On a larger lot, never convert an old paired
+                        // outage into a site outage. Keep the ticket locked
+                        // and release the redundant hold after validation.
+                        if board.count > 2 {
+                            supply.circuit = Circuit::Bay;
+                            supply.release_legacy = true;
+                        }
+                    }
+                } else if circuit == Circuit::Main {
+                    return None;
+                }
+            }
+        }
+        Some(supply)
+    }
+
     /// A mismatched generation is rejected by the ordinary two-copy save
     /// reader before it spawns any hardware or takes another payment.
     pub(crate) fn valid(
@@ -198,9 +289,16 @@ impl HeldWork {
             return false;
         };
         if !self.kit_matches(unit)
-            || self.peer.as_ref().is_some_and(|p| {
-                p.name == self.cabinet.name
-                    || get(p).is_none_or(|c| self.work.neighbour_off() && !c.is_disabled)
+            || sites.get_site(self.site).is_none_or(|s| {
+                self.supply(
+                    s.grid.get_parking_bays().len(),
+                    chargers
+                        .iter()
+                        .filter(|(id, c)| *id == self.site && c.grid_position.is_some())
+                        .map(|(_, c)| c)
+                        .collect(),
+                )
+                .is_none()
             })
             || self.technician() && tech.active_charger().is_some()
         {
@@ -214,7 +312,7 @@ impl HeldWork {
             (None, None) => true,
             (Some(id), Some(r)) => {
                 r.id == id
-                    && Some(r.fault_type) == q.fault
+                    && r.fault_type == q.fault
                     && Some(r.occurred_at) == q.occurred
                     && r.dispatch_costs_recorded == q.prepaid
                     && open.next().is_none()
@@ -259,9 +357,14 @@ impl Desk<'_, '_> {
             site: order.site,
             operator: self.morning.operator().ok_or("Operator unavailable.")?,
             cabinet: order.cabinet.clone(),
-            peer: order.peer.clone(),
+            peer: None,
             installed: order.installed,
-            disabled: order.disabled,
+            disabled: SavedSupply::Ticket(order.disabled),
+            outages: order
+                .outages
+                .iter()
+                .map(|&(i, previous)| (order.board[i].1.clone(), previous))
+                .collect(),
             cut: self.cuts.contains(order.unit),
             work,
         };
@@ -303,35 +406,46 @@ impl Desk<'_, '_> {
             .as_deref()
             .and_then(|m| m.record.clone())
             .ok_or("No held order.")?;
-        let adjacent = held.peer.as_ref().and_then(|p| {
-            self.units
-                .iter()
-                .find_map(|(e, c, b)| (b.site_id == held.site && p.matches(c)).then_some(e))
-        });
+        let site = self.sites.get_site(held.site).ok_or("Site unavailable.")?;
+        let supply = held
+            .supply(
+                site.grid.get_parking_bays().len(),
+                self.units
+                    .iter()
+                    .filter(|(_, c, b)| b.site_id == held.site && c.grid_position.is_some())
+                    .map(|(_, c, _)| c)
+                    .collect(),
+            )
+            .ok_or("The saved breaker schedule no longer matches this site.")?;
         let (_, c, _) = self.units.get(unit).map_err(|_| "Station removed.")?;
-        if self.morning.operator() != Some(held.operator)
-            || !held.kit_matches(c)
-            || held.peer.is_some() != adjacent.is_some()
-        {
+        if self.morning.operator() != Some(held.operator) || !held.kit_matches(c) {
             return Err("The saved hardware changed. The bay remains closed.");
         }
         let mut order = Order {
             unit,
-            adjacent,
+            outages: supply.outages,
             site: held.site,
+            board: self.directory(held.site),
             cabinet: held.cabinet,
-            peer: held.peer,
             installed: held.installed,
-            disabled: held.disabled,
-            work: held.work,
+            disabled: supply.disabled,
+            work: Work {
+                board: supply.board,
+                circuit: supply.circuit,
+                legacy_neighbour: None,
+                ..held.work
+            },
             can_park: false,
             closed: false,
         };
         if order.work.power.spec.rated_kw == 0. {
-            order.work.power = RackJob::new(c);
+            order.work.power = RackJob::new(c, order.work.quote.target);
         }
         if !self.current(&order) {
             return Err("The ticket changed. The bay remains closed.");
+        }
+        if supply.release_legacy {
+            self.restore_outages(&mut order);
         }
         order.work.facts = "Job resumed. The lock, tag and original parts are still in place.";
         if let Some(memory) = self.morning.held.as_deref_mut() {

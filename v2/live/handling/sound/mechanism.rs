@@ -78,6 +78,9 @@ pub(super) fn samples(cue: Cue, light: bool) -> Vec<f32> {
         samples: vec![
             0.;
             index(match cue {
+                Cue::Bristles => 0.59,
+                Cue::SpinUp => 0.34,
+                Cue::Sever | Cue::Coast => 0.86,
                 Cue::Reel => 0.67,
                 Cue::Withdraw => 0.32,
                 _ => 0.26,
@@ -87,6 +90,33 @@ pub(super) fn samples(cue: Cue, light: bool) -> Vec<f32> {
         pitch: if light { 1.24 } else { 1. },
     };
     match cue {
+        Cue::SpinUp | Cue::Sever | Cue::Coast => {
+            let rise = cue == Cue::SpinUp;
+            let mut phase = 0.;
+            let size = body.samples.len() as f32;
+            for (i, sample) in body.samples.iter_mut().enumerate() {
+                let t = i as f32 / RATE as f32;
+                let speed = if rise {
+                    1. - (-14. * t).exp()
+                } else {
+                    (-4.2 * t).exp()
+                };
+                phase += TAU * 184. * speed / RATE as f32;
+                let gain = (t * 120.).min(1.) * speed * ((1. - i as f32 / size) * 5.).min(1.);
+                *sample = gain
+                    * (0.036 * phase.sin()
+                        + 0.022 * (phase * 5.).sin()
+                        + 0.015 * (phase * 9.).sin()
+                        + 0.026 * random(&mut body.seed));
+            }
+            if cue == Cue::Sever {
+                body.strike(0.003, 0.17, 0.84);
+                body.strike(0.026, 0.092, 1.68);
+                body.rub(0.008, 0.23, 0.095, 47.);
+                body.strike(0.446, 0.091, 0.41);
+                body.rub(0.445, 0.22, 0.038, 27.);
+            }
+        }
         Cue::Click => {
             body.strike(0., 0.102, 1.94);
             body.strike(0.012, 0.076, 2.31);
@@ -110,6 +140,12 @@ pub(super) fn samples(cue: Cue, light: bool) -> Vec<f32> {
             body.strike(0.055, 0.146, 1.69);
             body.strike(0.062, 0.069, 1.39);
             body.strike(0.083, 0.024, 0.817);
+        }
+        Cue::Footfall => {
+            body.rub(0., 0.118, 0.083, 11.);
+            body.strike(0.018, 0.093, 0.279);
+            body.strike(0.042, 0.044, 0.387);
+            body.rub(0.073, 0.142, 0.039, 31.);
         }
         Cue::Withdraw => {
             body.rub(0., 0.156, 0.17, 93.);
@@ -140,6 +176,18 @@ pub(super) fn samples(cue: Cue, light: bool) -> Vec<f32> {
                     0.51 + (i as f32 * 1.817).sin() * 0.067,
                 );
             }
+        }
+        Cue::FilterTap => {
+            // A dull glove impact, then the sprung lip hitting its stops.
+            body.strike(0., 0.178, 0.54);
+            body.strike(0.012, 0.052, 1.24);
+            body.strike(0.071, 0.046, 0.83);
+            body.rub(0.009, 0.201, 0.086, 67.);
+        }
+        Cue::Bristles => {
+            // The stiff leading edge catches on individual pleats.
+            body.rub(0., 0.551, 0.126, 41.);
+            body.rub(0.035, 0.481, 0.088, 109.);
         }
         Cue::Cover => {
             body.strike(0., 0.095, 1.36);

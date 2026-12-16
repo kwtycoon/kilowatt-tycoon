@@ -51,12 +51,12 @@ pub(super) fn geometry() -> [Mesh; 3] {
     // Cast head and bearing housing. Countersunk pads pick up highlights
     // at the seam where the bare alloy meets the overmould.
     let neck = vec3(0., 0.057, -0.109);
-    axis(&mut metal, Vec3::Y * 0.024, Vec3::Y, 0.031, 0.037, STEEL);
-    axis(&mut metal, Vec3::Y * 0.035, Vec3::Y, 0.039, 0.013, ALLOY);
+    axis(&mut metal, Vec3::Y * 0.024, Vec3::Y, 0.024, 0.037, STEEL);
+    axis(&mut metal, Vec3::Y * 0.035, Vec3::Y, 0.0245, 0.013, ALLOY);
     bead(
         &mut metal,
-        vec3(0., 0.052, -0.014),
-        vec3(0.041, 0.034, 0.052),
+        vec3(0., 0.052, -0.021),
+        vec3(0.037, 0.034, 0.043),
         ALLOY,
     );
     axis(
@@ -208,10 +208,12 @@ pub(super) fn geometry() -> [Mesh; 3] {
     axis(&mut disc, Vec3::ZERO, Vec3::Y, RADIUS, 0.003, 0x4f4841);
     for s in [-1., 1.] {
         for (y, r, col) in [
-            (0.0016, 0.062, INK),
-            (0.0018, 0.051, AMBER),
-            (0.002, 0.048, 0x22343c),
-            (0.0022, 0.029, 0xdbd7c6),
+            (0.00155, 0.069, 0x928575),
+            (0.00168, 0.0675, 0x3d3938),
+            (0.0018, 0.062, INK),
+            (0.00197, 0.051, AMBER),
+            (0.00214, 0.048, 0x22343c),
+            (0.00235, 0.029, 0xdbd7c6),
         ] {
             axis(&mut disc, Vec3::Y * (y * s), Vec3::Y, r, 0.0002, col);
         }
@@ -219,7 +221,7 @@ pub(super) fn geometry() -> [Mesh; 3] {
             let rot = Quat::from_rotation_y(i as f32 * TAU * 0.25);
             stripe(
                 &mut disc,
-                rot * vec3(0., s * 0.0021, 0.038),
+                rot * vec3(0., s * 0.00228, 0.038),
                 vec3(0.022, 0.00045, 0.006),
                 rot,
                 if i == 3 { GOLD } else { 0xded7c8 },

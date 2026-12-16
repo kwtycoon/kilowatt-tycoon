@@ -122,7 +122,7 @@ impl Cycle {
         let targets = [
             moving,
             action == Action::Repair,
-            action == Action::Assist,
+            action == Action::Observe,
             action == Action::Guard,
         ]
         .map(|on| if on { 1_f32 } else { 0. });
@@ -150,7 +150,7 @@ impl Cycle {
     }
 
     pub fn on(&self, kind: CharacterKind, height: impl Fn(Vec3) -> f32) -> Body {
-        let [walk, repair, assist, guard] = self.blend;
+        let [walk, repair, observe, guard] = self.blend;
         let t = self.seconds;
         let cycle = self.phase * TAU;
         let pulse = (cycle * 2.).cos();
@@ -165,7 +165,7 @@ impl Cycle {
         };
         let scan = lookout(t - 0.26) * guard;
         let tool = (t * 2.86 + 0.53 * (t * 2.14).sin()).sin() * repair;
-        let check = (t * 2.17).sin() * assist;
+        let check = (t * 2.17).sin() * observe;
         let legs = legs(kind);
         let feet = std::array::from_fn(|i| {
             let phase = (self.phase + 0.5 * i as f32).fract();
@@ -173,7 +173,7 @@ impl Cycle {
         });
         let mut body = Body {
             feet,
-            scanner: repair + assist > 0.30,
+            scanner: repair > 0.30,
             ..default()
         };
         for (i, leg) in legs.into_iter().enumerate() {
@@ -210,7 +210,7 @@ impl Cycle {
         pelvis.translation += vec3(
             -0.028 * weight + 0.024 * scan - 0.029 * repair,
             -(0.042 + 0.028 * pulse) * walk - drop * repair + 0.012 * tool
-                - 0.031 * assist
+                - 0.010 * observe
                 - 0.008 * guard,
             -0.026 * repair + 0.015 * walk,
         );
@@ -223,12 +223,12 @@ impl Cycle {
             pelvis.translation.y -= (delta.y - max_height).max(0.);
         }
         body.pelvis = pelvis;
-        let amount = walk + repair + assist + guard;
+        let amount = walk + repair + observe + guard;
         for (i, leg) in legs.into_iter().enumerate() {
             body.bones[i] = solve(leg, pelvis, body.feet[i], amount);
         }
         let chest_yaw = -0.162 * step + 0.24 * scan + reach * repair + 0.042 * tool + 0.104 * check;
-        let chest_lean = 0.078 * walk + lean * repair + 0.035 * tool + 0.136 * assist;
+        let chest_lean = 0.078 * walk + lean * repair + 0.035 * tool + 0.052 * observe;
         body.chest = Quat::from_euler(
             EulerRot::YXZ,
             chest_yaw,
@@ -242,8 +242,8 @@ impl Cycle {
             -0.053 * walk
                 + 0.131 * repair
                 + 0.087 * tool
-                + 0.048 * assist
-                + (t * 5.3).sin() * 0.052 * assist,
+                + 0.048 * observe
+                + (t * 5.3).sin() * 0.052 * observe,
             0.015 * weight - 0.042 * scan,
         );
         match kind {
@@ -251,20 +251,19 @@ impl Cycle {
                 // Never articulate the gauntlets independently. Both
                 // shoulder bearings are on one axis through the grip.
                 let q = Quat::from_rotation_x(
-                    -0.082 * walk + 0.035 * step
-                        - 0.316 * repair
-                        - 0.053 * tool
-                        - 0.222 * assist
-                        - 0.051 * check
+                    -0.082 * walk + 0.035 * step - 0.316 * repair - 0.053 * tool + 0.244 * observe
+                        - 0.026 * check
                         - 0.038 * guard,
                 );
                 body.arm = [q, q];
             }
             Mallard => {
+                // Let the coffee rest at his hip while he watches. The
+                // wrist keeps the cup upright as the shoulder swings down.
                 body.arm[0] = Quat::from_euler(
                     EulerRot::YXZ,
                     0.091 * check + 0.224 * repair,
-                    0.066 * step - 0.146 * repair - 0.095 * assist,
+                    0.066 * step - 0.146 * repair + 0.59 * observe,
                     0.043 * repair - 0.028 * walk,
                 );
                 body.elbow = Quat::from_rotation_x(0.244 * repair + 0.116 * tool - 0.108 * check);
@@ -276,11 +275,11 @@ impl Cycle {
                 body.arm[0] = Quat::from_euler(
                     EulerRot::YXZ,
                     0.250 * repair - 0.125 * check,
-                    0.158 * step - 0.401 * repair - 0.136 * assist,
+                    0.158 * step - 0.401 * repair + 0.188 * observe,
                     -0.058 * walk + 0.038 * repair,
                 );
                 body.elbow = Quat::from_rotation_x(
-                    0.218 * repair + 0.138 * tool - 0.264 * assist + 0.054 * check - 0.066 * step,
+                    0.218 * repair + 0.138 * tool + 0.345 * observe + 0.042 * check - 0.066 * step,
                 );
                 body.meter = Quat::from_euler(
                     EulerRot::YXZ,
@@ -339,7 +338,7 @@ impl Body {
         let toward = root.rotation.inverse() * (signal.target - root.translation);
         let yaw = toward.x.atan2(toward.z).clamp(-1.48, 1.48);
         let w = signal.amount;
-        let working = matches!(action, Action::Repair | Action::Assist | Action::Walk);
+        let working = matches!(action, Action::Repair | Action::Observe | Action::Walk);
         let lean = if working { 0.12 } else { 0.37 };
         let beat = (signal.beat * 6.87 - 1.06).sin();
         let nod = if signal.urgent { 0.234 } else { 0.174 };

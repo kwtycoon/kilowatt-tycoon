@@ -6,11 +6,16 @@ use flate2::{Compression, read::ZlibDecoder, write::ZlibEncoder};
 use serde::{Serialize, de::DeserializeOwned};
 use std::io::{Read, Write};
 
-const FORMAT: &str = "KWT1";
+// Bump the relevant writer whenever an older build could lose state on
+// re-save, including new fields for which serde supplies defaults on read.
+// Keep the two streams independent. Weekly scores have no cabinet state.
+const COMPANY_VERSION: u32 = 2;
+const WEEKLY_VERSION: u32 = 1;
 const MAX_PLAIN: u64 = 128 * 1024 * 1024;
 const MAX_ENCODED: u64 = 48 * 1024 * 1024;
 const CONFLICT: &str = "Another game saved here. Reopen to load its changes.";
 const DAMAGED: &str = "Could not read the save. Save manually to replace it.";
+const INCOMPATIBLE: &str = "This version can't restore your save. Both copies are protected.";
 const NEWER: &str = "This save needs a newer version of Kilowatt Tycoon.";
 
 #[derive(Debug, Clone)]
@@ -159,14 +164,19 @@ impl Device {
 
 /// The sequence number and data share an integrity check so a damaged header
 /// cannot cause a good backup to be overwritten.
-fn checksum(sequence: u64, data: &[u8]) -> u32 {
+fn checksum(version: u32, sequence: u64, data: &[u8]) -> u32 {
     let mut h = crc32fast::Hasher::new();
+    // KWT1 only covered the sequence and data. Protect the version too
+    // from KWT2 onward without changing the checksum of existing saves.
+    if version >= 2 {
+        h.update(&version.to_le_bytes());
+    }
     h.update(&sequence.to_le_bytes());
     h.update(data);
     h.finalize()
 }
 
-fn encode(sequence: u64, json: &[u8]) -> Result<String, String> {
+fn encode(version: u32, sequence: u64, json: &[u8]) -> Result<String, String> {
     if json.len() as u64 > MAX_PLAIN {
         return Err("Company exceeds the save limit.".into());
     }
@@ -176,8 +186,8 @@ fn encode(sequence: u64, json: &[u8]) -> Result<String, String> {
         .and_then(|()| z.finish())
         .map_err(|_| "Could not compress the save.".to_owned())?;
     let s = format!(
-        "{FORMAT}:{sequence}:{}:{}",
-        checksum(sequence, &bytes),
+        "KWT{version}:{sequence}:{}:{}",
+        checksum(version, sequence, &bytes),
         STANDARD.encode(bytes)
     );
     if s.len() as u64 > MAX_ENCODED {
@@ -186,18 +196,17 @@ fn encode(sequence: u64, json: &[u8]) -> Result<String, String> {
     Ok(s)
 }
 
-fn decode<T: DeserializeOwned>(raw: &str) -> Option<(u64, T)> {
+/// A damaged envelope can be recovered from the other copy. Intact bytes
+/// with an unsupported schema need migration and must not be rotated out.
+fn decode<T: DeserializeOwned>(version: u32, raw: &str) -> Option<(u64, serde_json::Result<T>)> {
     if raw.len() as u64 > MAX_ENCODED {
         return None;
     }
-    let mut parts = raw.splitn(4, ':');
-    if parts.next()? != FORMAT {
-        return None;
-    }
+    let mut parts = raw.splitn(3, ':');
     let seq: u64 = parts.next()?.parse().ok()?;
     let check: u32 = parts.next()?.parse().ok()?;
     let bytes = STANDARD.decode(parts.next()?).ok()?;
-    if checksum(seq, &bytes) != check {
+    if checksum(version, seq, &bytes) != check {
         return None;
     }
     let mut json = Vec::new();
@@ -208,29 +217,37 @@ fn decode<T: DeserializeOwned>(raw: &str) -> Option<(u64, T)> {
     if json.len() as u64 > MAX_PLAIN {
         return None;
     }
-    serde_json::from_slice(&json)
-        .ok()
-        .map(|record| (seq, record))
+    Some((seq, serde_json::from_slice(&json)))
 }
 
 #[derive(Debug)]
 pub(super) struct Slot {
+    version: u32,
     keys: [String; 2],
     observed: Option<[Option<u32>; 2]>,
     newest: Option<(usize, u64)>,
     last_json: Option<u32>,
-    protected: bool,
+    protected: Option<&'static str>,
     pub recovered: bool,
 }
 
 impl Slot {
-    pub(super) fn new(name: &str) -> Self {
+    pub(super) fn company() -> Self {
+        Self::new("company", COMPANY_VERSION)
+    }
+
+    pub(super) fn weekly() -> Self {
+        Self::new("weekly", WEEKLY_VERSION)
+    }
+
+    pub(super) fn new(name: &str, version: u32) -> Self {
         Self {
+            version,
             keys: ["a", "b"].map(|letter| format!("kwtycoon.{name}.{letter}")),
             observed: None,
             newest: None,
             last_json: None,
-            protected: false,
+            protected: None,
             recovered: false,
         }
     }
@@ -246,13 +263,13 @@ impl Slot {
     pub(super) fn read<T: DeserializeOwned>(
         &mut self,
         device: &Device,
-        valid: impl Fn(&T) -> bool,
+        prepare: impl Fn(u32, &mut T) -> bool,
     ) -> Result<Option<T>, String> {
         self.observed = None;
         self.newest = None;
         self.last_json = None;
         self.recovered = false;
-        self.protected = false;
+        self.protected = None;
         // A training session has no slots and needs no browser storage access.
         if !device.enabled() {
             return Ok(None);
@@ -260,27 +277,43 @@ impl Slot {
         let pair = self.read_pair(device)?;
         self.observed = Some(fingerprints(&pair));
         let mut record = None;
+        let mut unsupported: Option<u64> = None;
         for (i, raw) in pair.iter().enumerate() {
             let Some(raw) = raw else { continue };
-            if let Some(version) = raw
-                .split(':')
-                .next()
-                .and_then(|id| id.strip_prefix("KWT"))
-                .and_then(|n| n.parse::<u32>().ok())
-                && version > 1
-            {
-                self.protected = true;
+            let (tag, payload) = raw.split_once(':').unwrap_or((raw, ""));
+            let Some(version) = tag.strip_prefix("KWT").and_then(|n| n.parse::<u32>().ok()) else {
+                self.recovered = true;
+                continue;
+            };
+            if version > self.version {
+                self.protected = Some(NEWER);
                 self.recovered = false;
                 return Err(NEWER.into());
             }
-            if let Some((seq, item)) = decode::<T>(raw).filter(|(_, t)| valid(t)) {
+            let Some((seq, decoded)) =
+                decode::<T>(version, payload).filter(|(seq, _)| *seq > 0 && version > 0)
+            else {
+                self.recovered = true;
+                continue;
+            };
+            let result = decoded.inspect_err(|e| {
+                bevy::log::warn!("Incompatible checkpoint {}: {e}", self.keys[i]);
+            });
+            if let Ok(mut item) = result
+                && prepare(version, &mut item)
+            {
                 if self.newest.is_none_or(|(_, latest)| seq > latest) {
                     self.newest = Some((i, seq));
                     record = Some(item);
                 }
             } else {
-                self.recovered = true;
+                unsupported = Some(unsupported.map_or(seq, |old| old.max(seq)));
             }
+        }
+        if unsupported.is_some_and(|seq| self.newest.is_none_or(|(_, latest)| seq >= latest)) {
+            self.protected = Some(INCOMPATIBLE);
+            self.recovered = false;
+            return Err(INCOMPATIBLE.into());
         }
         if self.recovered && record.is_none() {
             return Err(DAMAGED.into());
@@ -294,8 +327,8 @@ impl Slot {
         item: &T,
         manual: bool,
     ) -> Result<(), String> {
-        if self.protected {
-            return Err(NEWER.into());
+        if let Some(reason) = self.protected {
+            return Err(reason.into());
         }
         if self.recovered && self.newest.is_none() && !manual {
             return Err(DAMAGED.into());
@@ -312,7 +345,7 @@ impl Slot {
             "Could not verify the save. The previous copy is safe.".to_owned()
         })?;
         let digest = crc32fast::hash(&json);
-        let data = encode(seq, &json)?;
+        let data = encode(self.version, seq, &json)?;
         #[cfg(not(target_arch = "wasm32"))]
         let _guard = device.lock()?;
         let mut seen = fingerprints(&self.read_pair(device)?);

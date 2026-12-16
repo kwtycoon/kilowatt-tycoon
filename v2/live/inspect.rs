@@ -6,14 +6,18 @@ use bevy::{
 };
 use kilowatt_tycoon::{
     components::{
-        BelongsToSite, Charger, ChargerState, Driver, DriverState, FaultType, LeadWear, VehicleType,
+        BelongsToSite, Charger, ChargerState, Driver, DriverState, FaultType, LeadWear,
+        ServiceTask, VehicleType,
     },
     resources::{
-        GameClock, GameState, HeroActivity, HeroAssignment, MultiSiteManager, PlayerProfile,
-        TECHNICIAN_HOURLY_RATE, TechnicianState,
+        BuildState, GameClock, HeroActivity, MultiSiteManager,
+        PHOTOVOLTAIC_CANOPY_FAULT_MULTIPLIER, PHOTOVOLTAIC_CANOPY_KW_PER_CHARGER, PlayerProfile,
+        TechnicianRate,
     },
     ui::{self, DockedInspector, RadialMenu, RadialMenuAction as Action, RadialMenuButton},
 };
+
+use super::host::{Orders, Patrol, UnitOrder};
 
 pub(super) const INK: Color = Color::srgb_u8(13, 22, 34);
 pub(super) const PANEL: Color = Color::srgb_u8(19, 31, 47);
@@ -48,6 +52,7 @@ enum Field {
     Power,
     Health,
     Reliability,
+    Coverage,
     Connector,
     Garage,
     SessionTitle,
@@ -71,10 +76,26 @@ enum Gauge {
 pub(super) fn install(app: &mut App) {
     app.add_systems(
         PostUpdate,
-        (mount, refresh, style_buttons)
+        (mount, visibility, refresh, style_buttons)
             .chain()
+            .after(super::lens_controls)
             .before(UiSystems::Prepare),
     );
+}
+
+// Remember the selected charger for Manage → Garage. Hide its controls
+// while the player chooses an action or uses the camera in the same corner.
+fn visibility(mode: Res<super::ViewMode>, mut inspectors: Query<&mut Node, With<DockedInspector>>) {
+    let display = if mode.manage || mode.view_controls {
+        Display::None
+    } else {
+        Display::Flex
+    };
+    for mut node in &mut inspectors {
+        if node.display != display {
+            node.display = display;
+        }
+    }
 }
 
 fn row() -> Node {
@@ -100,8 +121,8 @@ fn column(gap: f32) -> Node {
 fn card() -> impl Bundle {
     (
         Node {
-            padding: UiRect::axes(px(14.), px(12.)),
-            ..column(9.)
+            padding: UiRect::axes(px(14.), px(10.)),
+            ..column(7.)
         },
         BackgroundColor(TILE),
         BorderRadius::all(px(10.)),
@@ -194,11 +215,11 @@ fn mount(
                     bottom: px(68.),
                     width: px(352.),
                     max_height: px(703.),
-                    padding: UiRect::all(px(16.)),
+                    padding: UiRect::axes(px(16.), px(14.)),
                     border: UiRect::all(px(1.)),
                     overflow: Overflow::scroll_y(),
                     justify_content: JustifyContent::SpaceBetween,
-                    ..column(9.)
+                    ..column(7.)
                 },
                 GlobalZIndex(400),
                 Interaction::None,
@@ -279,6 +300,13 @@ fn mount(
                         r.spawn(field(font, Field::Health, 14.));
                         r.spawn(field(font, Field::Reliability, 14.));
                     });
+                    power.spawn((
+                        field(font, Field::Coverage, 13.),
+                        Node {
+                            display: Display::None,
+                            ..default()
+                        },
+                    ));
                     power
                         .spawn((
                             Button,
@@ -387,6 +415,45 @@ pub(super) fn power(kw: f32) -> String {
     format!("{kw:.1}").trim_end_matches(".0").to_owned()
 }
 
+/// Keep the live plug in focus during a visit. Once damage is known, the
+/// inspector, cable camera and bench should open the lead on the ticket,
+/// even when the other lead has accumulated more wear.
+pub(super) fn lead(c: &Charger) -> usize {
+    if c.connectors.engaged.is_none()
+        && c.fault_is_detected
+        && matches!(
+            c.current_fault,
+            Some(FaultType::CableDamage | FaultType::CableTheft)
+        )
+    {
+        c.service_head()
+    } else {
+        c.inspection_head()
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn inspect_follows_known_damage_then_returns_to_the_most_worn_lead() {
+    let mut c = Charger::default();
+    c.connectors.heads[1].latch = 0.43;
+    c.current_fault = Some(FaultType::CableDamage);
+    c.connectors.damaged_head = Some(0);
+    c.fault_is_detected = false;
+    assert_eq!(lead(&c), 1);
+    c.fault_is_detected = true;
+    assert_eq!(lead(&c), 0);
+    c.connectors.engaged = Some(1);
+    assert_eq!(lead(&c), 1);
+    c.connectors.engaged = None;
+    c.current_fault = Some(FaultType::CableTheft);
+    assert_eq!(lead(&c), 0);
+    c.current_fault = Some(FaultType::CableDamage);
+    c.repair_connector(FaultType::CableDamage);
+    c.current_fault = None;
+    assert_eq!(lead(&c), 1);
+}
+
 fn progress(driver: &Driver) -> f32 {
     if driver.charge_needed_kwh > 0. {
         driver.charge_progress()
@@ -421,9 +488,35 @@ fn session(driver: &Driver) -> String {
     format!("{vehicle}  ·  {state}")
 }
 
-fn guidance(c: &Charger, queued: bool, can_guard: bool) -> (String, Color) {
+fn guidance(c: &Charger, queued: bool, can_guard: bool, rate: TechnicianRate) -> (String, Color) {
+    let hourly = rate.hourly();
+    if c.connectors.callout.is_some() {
+        return (
+            "Technician booked. You can leave this bay and keep managing the station.".into(),
+            MINT,
+        );
+    }
     let Some(fault) = c.current_fault else {
-        return if c.rack_degraded() {
+        let head = super::garage::flow::head(c);
+        let task = c.service_task(head);
+        return if task == ServiceTask::Filter {
+            let current = 100. * c.rack.airflow();
+            let free = 100. * c.rack.airflow_after_sweep();
+            let message = if c.rack.filter.dirtiest().is_none() && c.rack.filter.embedded > 0. {
+                format!("{current:.0}% airflow. A new filter clears the embedded dirt.")
+            } else if free.round() > current.round() {
+                format!("{current:.0}% airflow. A free sweep restores {free:.0}%.")
+            } else {
+                format!("{current:.0}% airflow. Check the filter in Garage.")
+            };
+            (message, if c.rack.filter_due() { GOLD } else { DIM })
+        } else if task == ServiceTask::Cable && c.connectors.heads[head].wear() >= LeadWear::URGENT
+        {
+            (
+                format!("Cable {} is worn. Replace it in Garage.", ["A", "B"][head]),
+                GOLD,
+            )
+        } else if c.rack_degraded() {
             let spec = c.rack_spec();
             let i = c
                 .rack
@@ -469,7 +562,7 @@ fn guidance(c: &Charger, queued: bool, can_guard: bool) -> (String, Color) {
         } else {
             (
                 format!(
-                    "Plug stuck in the vehicle. Hero help is free. Technician ${TECHNICIAN_HOURLY_RATE:.0}/h before coverage."
+                    "Plug stuck in the vehicle. Hero help is free. Technician ${hourly:.0}/h before coverage."
                 ),
                 WARNING,
             )
@@ -478,18 +571,18 @@ fn guidance(c: &Charger, queued: bool, can_guard: bool) -> (String, Color) {
     if !queued && kilowatt_tycoon::systems::garage::eligible(c) {
         return (
             format!(
-                "{}. Open Garage to replace the lead with your hero or technician.",
+                "{}. Open Garage to do it yourself or hire a technician.",
                 fault.display_name()
             ),
             WARNING,
         );
     }
     let instruction = if queued {
-        "Service requested. A hero at the panel doubles repair speed."
+        "Technician booked. Your hero can guard another bay."
     } else if ui::is_action_recommended(Action::Dispatch, c) {
         return (
             format!(
-                "{}. Pay only for parts with a hero. Technician ${TECHNICIAN_HOURLY_RATE:.0}/h before coverage.",
+                "{}. Pay only for parts with a hero. Technician ${hourly:.0}/h before coverage.",
                 fault.display_name()
             ),
             WARNING,
@@ -502,7 +595,8 @@ fn guidance(c: &Charger, queued: bool, can_guard: bool) -> (String, Color) {
 
 #[allow(clippy::too_many_arguments)]
 fn refresh(
-    hero: Res<HeroAssignment>,
+    orders: Orders,
+    patrol: Res<Patrol>,
     profile: Res<PlayerProfile>,
     repairs: super::equipment::Repairs,
     menu: Query<&RadialMenu, With<DockedInspector>>,
@@ -510,9 +604,9 @@ fn refresh(
     drivers: Query<&Driver>,
     sites: Res<MultiSiteManager>,
     clock: Res<GameClock>,
-    tech: Res<TechnicianState>,
+    build: Res<BuildState>,
     mode: Res<super::ViewMode>,
-    mut fields: Query<(&Field, &mut Text, &mut TextColor)>,
+    mut fields: Query<(&Field, &mut Text, &mut TextColor, &mut Node), Without<Gauge>>,
     mut bars: Query<(&Gauge, &mut Node)>,
 ) {
     let Ok(menu) = menu.single() else { return };
@@ -528,11 +622,21 @@ fn refresh(
             _ if finished(d) => 2,
             _ => 1,
         });
-    let queued = tech.is_charger_queued(entity);
-    let repair = sites
+    let tech = &orders.tech;
+    let hero = &orders.hero;
+    let offer = sites
         .get_site(belongs.site_id)
-        .and_then(|site| repairs.progress(entity, c, site));
-    for (field, mut text, mut color) in &mut fields {
+        .filter(|_| profile.character.is_some())
+        .map(|site| patrol.command(entity, c, site, &orders));
+    let rate = TechnicianRate::quote(c, profile.character, hero.guards(belongs.site_id, entity));
+    let booking = repairs.booking(c);
+    let queued = booking.is_some() || tech.is_charger_queued(entity);
+    let site = sites.get_site(belongs.site_id);
+    let repair = site.and_then(|site| repairs.progress(entity, c, site));
+    let covered = site
+        .zip(c.grid_position)
+        .is_some_and(|(site, (x, y))| site.grid.canopy_at_charger_pad(x, y).is_some());
+    for (field, mut text, mut color, mut node) in &mut fields {
         let (value, tint) = match field {
             Field::Name => (
                 c.id.strip_prefix("chg_")
@@ -585,6 +689,9 @@ fn refresh(
             }
             Field::Status if repair.is_some() => ("Repair in progress".into(), GOLD),
             Field::Status if c.connectors.jammed => ("Plug locked".into(), GOLD),
+            Field::Status if c.reserved_for_service() && c.can_accept_driver() => {
+                ("Held for service".into(), GOLD)
+            }
             Field::Status => (
                 c.state().display_name().to_string(),
                 match c.state() {
@@ -622,46 +729,94 @@ fn refresh(
                 (label, if c.rack_degraded() { GOLD } else { DIM })
             }
             Field::Reliability => (format!("Reliability  {:.0}%", c.reliability * 100.), DIM),
+            Field::Coverage => {
+                let display = if covered {
+                    Display::Flex
+                } else {
+                    Display::None
+                };
+                if node.display != display {
+                    node.display = display;
+                }
+                if !covered {
+                    continue;
+                }
+                let reduction = (1. - PHOTOVOLTAIC_CANOPY_FAULT_MULTIPLIER) * 100.;
+                (
+                    format!(
+                        "PV canopy {PHOTOVOLTAIC_CANOPY_KW_PER_CHARGER} kW peak  ·  −{reduction:.0}% random faults"
+                    ),
+                    MINT,
+                )
+            }
             Field::Garage => {
-                if queued {
+                if let Some((max, _)) = booking {
+                    (format!("View job   ·   Up to ${max:.2}   [J]"), MINT)
+                } else if queued {
                     ("Garage   ·   Technician assigned".into(), DIM)
                 } else if !kilowatt_tycoon::systems::garage::eligible(c) {
                     ("Garage   ·   Resolve current fault first".into(), DIM)
+                } else if c.connectors.after_visit.is_some() {
+                    ("Garage   ·   View reservation    [J]".into(), GOLD)
                 } else if c.is_charging
                     || c.connectors.engaged.is_some()
                     || driver.is_some_and(|d| d.reserves_bay(false))
                 {
-                    ("Garage   ·   Clear bay    [J]".into(), GOLD)
+                    ("Garage   ·   Plan service    [J]".into(), GOLD)
                 } else if c.current_fault.is_some() {
                     ("Garage   ·   Repair on site    [J]".into(), GOLD)
-                } else if c.rack_degraded() {
+                } else if c.service_task(super::garage::flow::head(c)) == ServiceTask::Filter {
+                    (
+                        "Garage   ·   Air filter    [J]".into(),
+                        if c.rack.filter_due() { GOLD } else { MINT },
+                    )
+                } else if c.service_task(super::garage::flow::head(c)) == ServiceTask::Power {
                     ("Garage   ·   Restore power    [J]".into(), GOLD)
                 } else {
                     ("Garage   ·   Customize & service    [J]".into(), MINT)
                 }
             }
             Field::Connector => {
-                let i = c.inspection_head();
+                let i = lead(c);
                 let wear = c.connectors.heads[i].wear();
                 let lead = if c.lead_count() == 2 {
                     [" A", " B"][i]
                 } else {
                     ""
                 };
-                (
-                    format!(
-                        "Inspect {}{lead}    ·    {}% wear       [I]",
-                        c.connector_name(),
-                        LeadWear::display_percent(wear)
-                    ),
-                    if wear >= LeadWear::URGENT {
-                        WARNING
-                    } else if wear >= LeadWear::WORN {
-                        GOLD
+                if c.fault_is_detected
+                    && let Some(fault @ (FaultType::CableDamage | FaultType::CableTheft)) =
+                        c.current_fault
+                    && i == c.service_head()
+                {
+                    let condition = if fault == FaultType::CableTheft {
+                        "Missing"
                     } else {
-                        MINT
-                    },
-                )
+                        "Damaged"
+                    };
+                    (
+                        format!(
+                            "Inspect {}{lead}    ·    {condition}       [I]",
+                            c.connector_name()
+                        ),
+                        WARNING,
+                    )
+                } else {
+                    (
+                        format!(
+                            "Inspect {}{lead}    ·    {}% wear       [I]",
+                            c.connector_name(),
+                            LeadWear::display_percent(wear)
+                        ),
+                        if wear >= LeadWear::URGENT {
+                            WARNING
+                        } else if wear >= LeadWear::WORN {
+                            GOLD
+                        } else {
+                            MINT
+                        },
+                    )
+                }
             }
             Field::SessionTitle => (
                 if c.connectors.jammed {
@@ -715,15 +870,37 @@ fn refresh(
             Field::Lifetime => (format!("{:.1} kWh", c.total_energy_delivered_kwh), PAPER),
             Field::Sessions => (c.session_count.to_string(), PAPER),
             Field::Revenue => (format!("${:.2}", c.total_revenue), MINT),
+            Field::Tech if queued && !build.is_open && !matches!(booking, Some((_, true))) => {
+                ("Booked for opening".into(), GOLD)
+            }
             Field::Tech if tech.active_charger() == Some(entity) => (tech.eta_string(), GOLD),
+            Field::Tech if matches!(booking, Some((_, true))) => {
+                ("Booked after visit".into(), GOLD)
+            }
             Field::Tech if queued => ("Service queued".to_string(), GOLD),
             Field::Tech if tech.is_available() => (tech.eta_string(), MINT),
             Field::Tech => ("Busy on another job".to_string(), DIM),
+            Field::Guidance if let Some(UnitOrder::Short { price, .. }) = offer => {
+                let fault = c.current_fault.unwrap().display_name();
+                let hint = if build.is_open {
+                    "Retry when funded."
+                } else {
+                    "Start day to earn more."
+                };
+                (
+                    format!(
+                        "{fault}. Parts ${price:.0}. {hint} Tech ${:.0}/h plus parts.",
+                        rate.hourly()
+                    ),
+                    WARNING,
+                )
+            }
+            Field::Guidance if queued && !build.is_open && !matches!(booking, Some((_, true))) => {
+                ("Start day to send the technician.".into(), GOLD)
+            }
+            Field::Guidance if booking.is_some() => guidance(c, queued, false, rate),
             Field::Guidance if hero.guards(belongs.site_id, entity) => match hero.activity {
                 HeroActivity::Preparing => ("Connecting the tester to the panel".into(), GOLD),
-                HeroActivity::Assisting => {
-                    ("The technician works twice as fast with help.".into(), MINT)
-                }
                 HeroActivity::Repairing if hero.releasing_connector() => (
                     format!(
                         "Freeing the connector   {:.0}%   ·   No parts required",
@@ -747,9 +924,9 @@ fn refresh(
                     "Your hero stops theft and hacking here and frees stuck plugs.".into(),
                     MINT,
                 ),
-                _ => guidance(c, queued, false),
+                _ => guidance(c, queued, false, rate),
             },
-            Field::Guidance => guidance(c, queued, profile.character.is_some()),
+            Field::Guidance => guidance(c, queued, profile.character.is_some(), rate),
         };
         text.set_if_neq(Text::new(value));
         color.set_if_neq(TextColor(tint));
@@ -768,7 +945,7 @@ fn refresh(
     }
 }
 
-fn action_text(action: Action, c: &Charger, queued: bool) -> String {
+fn action_text(action: Action, c: &Charger, queued: bool, open: bool) -> String {
     let dollars = |cost: i32| {
         if cost >= 1000 {
             format!("${},{:03}", cost / 1000, cost % 1000)
@@ -779,12 +956,14 @@ fn action_text(action: Action, c: &Charger, queued: bool) -> String {
     match action {
         Action::Reboot if c.current_fault == Some(FaultType::FirmwareFault) => "Hard reboot".into(),
         Action::Reboot => "Soft reboot".into(),
+        Action::Dispatch if queued && !open => "Booked".into(),
         Action::Dispatch if queued => "Dispatched".into(),
         Action::Dispatch
             if c.current_fault.is_some() && kilowatt_tycoon::systems::garage::eligible(c) =>
         {
-            "Work as tech".into()
+            "Tech quote".into()
         }
+        Action::Dispatch if !open => "Book tech".into(),
         Action::Dispatch => "Dispatch tech".into(),
         Action::UpgradeAntiTheft if c.anti_theft_cable => format!(
             "Sell anti-theft cable     +{}",
@@ -799,15 +978,11 @@ fn action_text(action: Action, c: &Charger, queued: bool) -> String {
 
 #[allow(clippy::type_complexity)]
 fn style_buttons(
-    (sites, hero, patrol, profile): (
-        Res<MultiSiteManager>,
-        Res<HeroAssignment>,
-        Res<super::host::Patrol>,
-        Res<PlayerProfile>,
-    ),
+    sites: Res<MultiSiteManager>,
+    (orders, patrol, profile): (Orders, Res<Patrol>, Res<PlayerProfile>),
     menu: Query<&RadialMenu, With<DockedInspector>>,
     chargers: Query<&Charger>,
-    (tech, game, mode): (Res<TechnicianState>, Res<GameState>, Res<super::ViewMode>),
+    (build, mode): (Res<BuildState>, Res<super::ViewMode>),
     mut buttons: Query<
         (
             &Interaction,
@@ -827,6 +1002,11 @@ fn style_buttons(
     let Ok(menu) = menu.single() else { return };
     let entity = menu.charger_entity;
     let Ok(c) = chargers.get(entity) else { return };
+    let tech = &orders.tech;
+    let offer = sites
+        .active_site()
+        .zip(profile.character)
+        .map(|(s, k)| (patrol.command(entity, c, s, &orders), k));
     for (interaction, children, command, open, action, flash, order, mut bg, mut border) in
         &mut buttons
     {
@@ -838,7 +1018,7 @@ fn style_buttons(
         let mut stroke = LINE;
         let mut enabled = true;
         if let Some(button) = action {
-            enabled = ui::is_action_enabled(button.action, c, entity, &tech, Some(&game));
+            enabled = ui::is_action_enabled(button.action, c, entity, tech, Some(&orders.game));
             if !enabled {
                 fill = INK;
                 tint = MUTED;
@@ -851,10 +1031,16 @@ fn style_buttons(
                 tint = if c.anti_theft_cable { PAPER } else { MINT };
             }
         } else if order {
-            enabled = profile.character.is_some();
-            fill = Color::srgb_u8(23, 71, 69);
-            stroke = Color::srgb_u8(37, 100, 89);
-            tint = MINT;
+            enabled = offer.is_some_and(|(cmd, _)| !matches!(cmd, UnitOrder::Short { .. }));
+            if enabled {
+                fill = Color::srgb_u8(23, 71, 69);
+                stroke = Color::srgb_u8(37, 100, 89);
+                tint = MINT;
+            } else {
+                fill = INK;
+                stroke = TILE;
+                tint = if offer.is_some() { GOLD } else { MUTED };
+            }
         } else if command == Some(&Command::Focus) {
             tint = GOLD;
         } else if matches!(command, Some(Command::Meter | Command::Cable)) {
@@ -883,14 +1069,17 @@ fn style_buttons(
         for child in children.iter() {
             if let Ok((mut text, mut color)) = labels.get_mut(child) {
                 if order {
-                    let title = sites
-                        .active_site()
-                        .zip(profile.character)
-                        .map(|(s, k)| patrol.command(entity, c, s, &tech, &hero, k))
+                    let title = offer
+                        .map(|(cmd, k)| cmd.title(k))
                         .unwrap_or_else(|| "No hero selected".to_string());
                     text.set_if_neq(Text::new(title));
                 } else if let Some(button) = action {
-                    let title = action_text(button.action, c, tech.is_charger_queued(entity));
+                    let title = action_text(
+                        button.action,
+                        c,
+                        tech.is_charger_queued(entity),
+                        build.is_open,
+                    );
                     text.set_if_neq(Text::new(title));
                 } else if let Some(cmd @ (Command::Meter | Command::Cable)) = command {
                     text.set_if_neq(Text::new(match (cmd, active) {

@@ -196,7 +196,7 @@ impl Session {
         let w = self.work();
         if self.tool.is_some()
             || self.paused
-            || self.packing
+            || self.packing()
             || self.wide
             || self.briefing
             || !w.door
@@ -330,7 +330,7 @@ impl Session {
                 .any(|(i, b)| *b == a && *i == Interaction::Pressed)
         };
         let cursor = input.pointer.screen_position;
-        let on_part = cursor.is_some_and(|p| overlay::in_scene(input, p));
+        let on_part = cursor.is_some_and(|p| overlay::in_scene(input, p, self));
         if !t.returning
             && on_part
             && input.pointer.just_pressed

@@ -3,6 +3,8 @@
 use super::*;
 use std::f32::consts::FRAC_PI_2;
 
+mod roofs;
+
 const IRON: u32 = 0x1c3035;
 const OAK: u32 = 0xa36b3b;
 
@@ -26,7 +28,7 @@ pub(in super::super) fn amenity(b: &mut Block, p: Vec3, kind: TileContent) {
         AmenityWifiRestrooms => (0x12549c, 0x71cbdb, "WI-FI + RESTROOMS"),
         AmenityRestaurant => (0xaf291c, 0xffb54f, "RESTAURANT"),
         AmenityLoungeSnacks => (0x085e48, 0xd5af75, "LOUNGE + SNACKS"),
-        AmenityDriverRestLounge => (0x85441b, 0xf9ae3f, "DRIVER REST"),
+        AmenityDriverRestLounge => (0x754126, 0xffba60, "DRIVER REST"),
         _ => unreachable!("amenity anchor"),
     };
     b.stone
@@ -43,7 +45,7 @@ pub(in super::super) fn amenity(b: &mut Block, p: Vec3, kind: TileContent) {
         title,
     };
     house.shell(b);
-    house.roof(b);
+    roofs::build(&house, b);
     for s in [-1., 1.] {
         house.porch(b, s);
         house.front(b, s);
@@ -74,8 +76,13 @@ impl House {
             .block([x, 3.839, z], [w + 0.21, 0.711, d + 0.188], trim);
         for s in [-1., 1.] {
             let u = x + s * (w * 0.5 - 0.159);
-            b.brick
-                .block([u, 1.521, z], [0.341, 2.983, d + 0.122], wall);
+            let side = [u, 1.521, z];
+            let size = [0.341, 2.983, d + 0.122];
+            match self.kind {
+                AmenityWifiRestrooms => b.walls.block(side, size, 0xc6dee0),
+                AmenityDriverRestLounge => b.walls.block(side, size, OAK),
+                _ => b.brick.block(side, size, wall),
+            }
             let edge = u + s * 0.198;
             b.fixtures.block(
                 [edge, crate::live::mm(318), z],
@@ -124,46 +131,6 @@ impl House {
             b.fixtures
                 .post(t, z - d * 0.5 - 0.143, 0.094, 3.081, 0.074, STEEL);
         }
-    }
-
-    fn roof(&self, b: &mut Block) {
-        let &Self {
-            x,
-            z,
-            w,
-            d,
-            trim,
-            accent,
-            ..
-        } = self;
-        b.fixtures
-            .block([x, 4.177, z], [w + 0.396, 0.131, d + 0.362], 0x535e5c);
-        for k in 0..w as i32 {
-            let u = x - w * 0.5 + 0.56 + k as f32;
-            b.fixtures
-                .block([u, 4.25, z], [0.041, 0.038, d - 0.071], 0x777f7a);
-        }
-        for s in [-1., 1.] {
-            b.fixtures.block(
-                [x + s * (w * 0.5 + 0.183), 4.275, z],
-                [0.116, 0.169, d + 0.38],
-                accent,
-            );
-        }
-        let hvac = x + w * 0.257;
-        b.fixtures
-            .block([hvac, 4.416, z], [2.252, 0.375, 3.919], 0xb2b6af);
-        for t in [-1., 1.] {
-            fan(b, vec3(hvac, 4.586, z + 0.947 * t), 0.801);
-        }
-        b.fixtures
-            .block([x + w * 0.391, 4.311, z], [0.177, 0.134, d - 0.477], STEEL);
-        // A low relief roundel on the flat centre of the standing-seam roof.
-        let u = x - w * 0.18;
-        let a = vec3(u, 4.384, z);
-        b.fixtures.post(u, z, 4.231, 4.31, 2.183, accent);
-        b.paint.post(u, z, 4.306, 4.351, 2.094, trim);
-        emblem(&mut b.windows, a, self.kind);
     }
 
     fn porch(&self, b: &mut Block, s: f32) {
@@ -291,6 +258,8 @@ impl House {
                         facing(s),
                     );
                 }
+            } else if kind == AmenityDriverRestLounge {
+                recliner(b, reveal, s, step);
             } else if kind == AmenityLoungeSnacks && i.abs() == n {
                 counter(b, reveal, s, step);
             } else {
@@ -304,11 +273,13 @@ impl House {
         );
         for t in [-1., 1.] {
             let u = x + t * (w * 0.5 - 0.971);
-            planter(b, u, face + s * 0.584);
+            planter(b, u, 0.094, face + s * 0.584);
             let u = x + t * (w * 0.5 - 2.931);
             if kind == AmenityLoungeSnacks {
-                table(b, u, face + s * 1.028);
-            } else if kind != AmenityRestaurant {
+                table(b, u, 0.094, face + s * 1.028);
+            } else if kind == AmenityRestaurant {
+                menu_board(b, x + t * 1.699, face + s * 0.959, s);
+            } else {
                 bench(b, u, face + s * 0.629, s);
             }
         }
@@ -348,7 +319,6 @@ fn seating(b: &mut Block, at: Vec3, s: f32, kind: TileContent) {
     let v = z - s * 0.862;
     let leather = match kind {
         AmenityRestaurant => 0xa73526,
-        AmenityDriverRestLounge => 0x664939,
         _ => 0x29735a,
     };
     for t in [-1., 1.] {
@@ -365,13 +335,80 @@ fn seating(b: &mut Block, at: Vec3, s: f32, kind: TileContent) {
     b.fixtures.post(x, v, 2.354, 2.98, 0.014, IRON);
     b.fixtures.post(x, v, 2.267, 2.371, 0.138, IRON);
     b.lights.post(x, v, 2.19, 2.27, 0.117, IVORY);
-    if kind == AmenityDriverRestLounge {
-        for k in 0..7 {
-            b.walls.block(
-                [x, 2.782 - 0.16 * k as f32, z - s * 0.129],
-                [1.86, 0.105, 0.093],
-                OAK,
+    for t in [-1., 1.] {
+        // Small place settings in the diner, mugs in the café.
+        if kind == AmenityRestaurant {
+            b.fixtures.post(x + t * 0.154, v, 0.89, 0.919, 0.141, IVORY);
+        } else {
+            b.fixtures.post(x + t * 0.182, v, 0.89, 1.011, 0.062, IVORY);
+            b.paint.post(x + t * 0.182, v, 1.01, 1.018, 0.053, 0x432519);
+        }
+    }
+}
+
+fn recliner(b: &mut Block, at: Vec3, s: f32, step: f32) {
+    let Vec3 { x, z, .. } = at;
+    let v = z - 0.882 * s;
+    let fabric = 0x456270;
+    // Place a reclining chair just inside each window, with a raised
+    // headrest, a foot cushion and a timber privacy screen between beds.
+    b.fixtures.block([x, 0.288, v], [1.437, 0.397, 0.806], IRON);
+    b.walls.block([x, 0.524, v], [1.284, 0.202, 0.953], fabric);
+    let tilt = Quat::from_rotation_z(0.87 * s);
+    let back = vec3(x + s * 0.563, 0.812, v);
+    panel(&mut b.walls, back, vec3(0.938, 0.181, 0.964), tilt, fabric);
+    panel(
+        &mut b.walls,
+        back + tilt * vec3(0.233 * s, 0.126, 0.),
+        vec3(0.297, 0.126, 0.738),
+        tilt,
+        IVORY,
+    );
+    b.walls
+        .block([x - 0.477 * s, 0.647, v], [0.469, 0.088, 0.966], 0xb55c30);
+    let screen = x - step * s * 0.5;
+    b.walls
+        .block([screen, 0.819, v], [0.082, 1.475, 1.421], OAK);
+    b.lights
+        .block([screen, 1.594, v], [0.088, 0.076, 1.42], 0xffc879);
+    for k in 0..7 {
+        b.walls.block(
+            [x, 2.782 - 0.161 * k as f32, z - s * 0.129],
+            [step - 0.073, 0.105, 0.093],
+            OAK,
+        );
+    }
+}
+
+fn menu_board(b: &mut Block, x: f32, z: f32, s: f32) {
+    for side in [-1., 1.] {
+        let q = facing(side) * Quat::from_rotation_x(-0.209);
+        let at = |y, f| vec3(x, 0.772, z + side * 0.151) + q * vec3(0., y, f);
+        panel(&mut b.walls, at(0., 0.), vec3(0.94, 1.357, 0.064), q, OAK);
+        panel(
+            &mut b.fixtures,
+            at(0.094, 0.033),
+            vec3(0.809, 0.993, 0.036),
+            q,
+            IRON,
+        );
+        if side == s {
+            label(
+                &mut b.windows,
+                "MENU",
+                at(0.418, 0.055),
+                vec2(0.673, 0.182),
+                q,
             );
+            for k in 0..4 {
+                panel(
+                    &mut b.paint,
+                    at(0.177 - k as f32 * 0.126, 0.055),
+                    vec3(0.597, 0.026, 0.013),
+                    q,
+                    0xffd593,
+                );
+            }
         }
     }
 }
@@ -404,16 +441,18 @@ fn counter(b: &mut Block, at: Vec3, s: f32, w: f32) {
         .block([x, 2.343, z - 1.238 * s], [w - 0.215, 0.065, 0.179], IVORY);
 }
 
-fn planter(b: &mut Block, x: f32, z: f32) {
-    b.stone.block([x, 0.304, z], [1.212, 0.425, 0.757], STONE);
+fn planter(b: &mut Block, x: f32, base: f32, z: f32) {
+    let base = base - 0.094;
+    b.stone
+        .block([x, base + 0.304, z], [1.212, 0.425, 0.757], STONE);
     b.walls
-        .block([x, 0.529, z], [1.142, 0.056, 0.684], 0x433429);
+        .block([x, base + 0.529, z], [1.142, 0.056, 0.684], 0x433429);
     let leaves = [0x466531, 0x6a893d, 0x345232, 0x9eaf4d];
     for k in 0..72 {
         let u = x - 0.342 + (k % 3) as f32 * 0.342;
         let theta = k as f32 * 2.398;
         b.foliage.blade(
-            vec3(u, 0.497, z),
+            vec3(u, base + 0.497, z),
             theta,
             0.64 + 0.57 * theta.sin().abs(),
             0.41 + 0.19 * theta.cos().abs(),
@@ -423,15 +462,20 @@ fn planter(b: &mut Block, x: f32, z: f32) {
     }
 }
 
-fn table(b: &mut Block, x: f32, z: f32) {
-    b.fixtures.post(x, z, 0.096, 0.166, 0.21, IRON);
-    b.fixtures.post(x, z, 0.106, 0.886, 0.049, IRON);
-    b.walls.post(x, z, 0.839, 0.91, 0.373, OAK);
+fn table(b: &mut Block, x: f32, base: f32, z: f32) {
+    let base = base - 0.094;
+    b.fixtures
+        .post(x, z, base + 0.096, base + 0.166, 0.21, IRON);
+    b.fixtures
+        .post(x, z, base + 0.106, base + 0.886, 0.049, IRON);
+    b.walls.post(x, z, base + 0.839, base + 0.91, 0.373, OAK);
     for s in [-1., 1.] {
         let u = x + s * 0.627;
-        b.fixtures.post(u, z, 0.092, 0.532, 0.057, IRON);
-        b.fixtures.post(u, z, 0.091, 0.146, 0.171, IRON);
-        b.walls.post(u, z, 0.519, 0.579, 0.206, OAK);
+        b.fixtures
+            .post(u, z, base + 0.092, base + 0.532, 0.057, IRON);
+        b.fixtures
+            .post(u, z, base + 0.091, base + 0.146, 0.171, IRON);
+        b.walls.post(u, z, base + 0.519, base + 0.579, 0.206, OAK);
     }
 }
 
@@ -470,7 +514,14 @@ fn emblem(batch: &mut Batch, center: Vec3, kind: TileContent) {
                     stroke(batch, point(i), point(i + 1));
                 }
             }
-            batch.post(center.x, center.z + 1.136, 4.313, 4.497, 0.219, IVORY);
+            batch.post(
+                center.x,
+                center.z + 1.136,
+                center.y - 0.071,
+                center.y + 0.113,
+                0.219,
+                IVORY,
+            );
         }
         AmenityRestaurant => {
             for dx in [-0.99, -0.649, -0.308] {
@@ -481,8 +532,8 @@ fn emblem(batch: &mut Batch, center: Vec3, kind: TileContent) {
             batch.post(
                 center.x + 0.624,
                 center.z - 0.579,
-                4.318,
-                4.481,
+                center.y - 0.066,
+                center.y + 0.097,
                 0.435,
                 IVORY,
             );
@@ -516,8 +567,8 @@ fn emblem(batch: &mut Batch, center: Vec3, kind: TileContent) {
             batch.post(
                 center.x - 0.812,
                 center.z - 0.131,
-                4.305,
-                4.478,
+                center.y - 0.079,
+                center.y + 0.094,
                 0.291,
                 IVORY,
             );

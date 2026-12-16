@@ -1,6 +1,6 @@
 //! Live site geometry and camera. No duplicate scene or time scale.
 use super::*;
-use kilowatt_tycoon::resources::{SiteGrid, SiteState, TileContent};
+use kilowatt_tycoon::resources::{SiteArchetype, SiteGrid, SiteState, TileContent};
 
 #[derive(Component)]
 pub(in crate::live) struct Mechanic;
@@ -56,7 +56,10 @@ impl Models<'_> {
                 Visibility::default(),
                 Name::new("Lot distribution"),
             ))
-            .with_children(|p| panel::spawn(p, meshes, mats, assets, [Some(s.number), s.other]));
+            .with_children(|p| {
+                let numbers: Vec<_> = s.breakers.iter().map(|&(n, _)| n).collect();
+                panel::spawn(p, meshes, mats, assets, &numbers, s.panel_layout())
+            });
         commands
             .spawn((
                 s.barriers(),
@@ -65,7 +68,7 @@ impl Models<'_> {
                 Visibility::Hidden,
                 Name::new("Service barriers"),
             ))
-            .with_children(|p| panel::barriers(p, meshes, mats, assets));
+            .with_children(|p| panel::barriers(p, meshes, mats, assets, s.berth));
         commands.spawn((
             ChildOf(s.root),
             Lamp,
@@ -85,58 +88,175 @@ impl Models<'_> {
     }
 }
 
-/// Put the panel on a clear, walkable verge. Exclude parking spaces,
-/// traffic lanes and other building footprints. An island with no dry
-/// verge uses its own maintenance edge.
-pub(super) fn panel_at(
+/// One site, one service pad. Coordinates are in the authored TMX grid.
+/// The twin bay rows have a service gap. The two street lots use the
+/// verge, and the marina faces inland from the centre of the quay.
+pub(in crate::live) fn panel_at(
     scene: &Scene,
     site: &SiteState,
-    grid: (i32, i32),
-    base: Transform,
-    floor: &host::walk::Floor,
+    board: panel::Layout,
+    floor: &mut host::walk::Floor,
 ) -> Transform {
-    let origin = base.transform_point(vec3(0., 0., 1.25));
-    let mut choice = None;
-    let mut cost = (f32::MAX, i32::MAX, i32::MAX);
-    for ((x, y), tile) in site.grid.iter_tiles() {
-        if !matches!(
-            tile.content,
-            TileContent::Empty | TileContent::Grass | TileContent::Dock
-        ) || (x, y) == grid
-        {
-            continue;
-        }
-        let mut at = scene.map(site.world_offset() + SiteGrid::grid_to_world(x, y));
-        let delta = origin - at;
-        let distance = delta.xz().length();
-        if !(3.3..=14.5).contains(&distance) {
-            continue;
-        }
-        // Stable tie-breaker keeps the same board on a restored site.
-        let score = (
-            (distance - 5.5).abs() + f32::from(tile.content == TileContent::Grass) * 2.8,
-            x,
-            y,
-        );
-        if score >= cost {
-            continue;
-        }
-        let angle = delta.x.atan2(delta.z);
-        let rot = Quat::from_rotation_y(angle);
-        at.y = floor.height(at.xz());
-        let goal = (at + rot * Vec3::Z * 1.25).xz();
-        if !floor.clear(at.xz(), goal) || floor.path(origin.xz(), goal).is_none() {
-            continue;
-        }
-        cost = score;
-        choice = Some(Transform::from_translation(at).with_rotation(rot));
+    use SiteArchetype::*;
+    let (x, y, south) = match site.archetype {
+        ParkingLot => (7., 3., false),
+        GasStation => (3., 0., false),
+        FleetDepot => (13.5, 16.5, true),
+        ScooterHub => (14.5, 11., true),
+        Marina => (11.5, 13., true),
+    };
+    let point = |x, y| scene.map(site.world_offset() + SiteGrid::grid_to_world(x, y));
+    let mut center =
+        point(0, 0) + (point(1, 0) - point(0, 0)) * x + (point(0, 1) - point(0, 0)) * y;
+    center.y = floor.height(center.xz());
+    let pose = Transform::from_translation(center).with_rotation(if south {
+        Quat::IDENTITY
+    } else {
+        Quat::from_rotation_y(std::f32::consts::PI)
+    });
+    // A custom build can occupy an authored verge. Never put the board
+    // through a purchased transformer or outside a smaller custom map.
+    let fits = |at: Transform| {
+        let point = |x, z| at.transform_point(vec3(x, 0., z)).xz();
+        let reach = board.width() * 0.5 + 0.22;
+        [-0.38, 0., 0.44, 1.16, 1.56]
+            .into_iter()
+            .all(|z| floor.clear(point(-reach, z), point(reach, z)))
+    };
+    let at = if fits(pose) {
+        pose
+    } else {
+        site.grid
+            .iter_tiles()
+            .filter(|(_, t)| {
+                matches!(
+                    t.content,
+                    TileContent::Empty | TileContent::Grass | TileContent::Dock
+                )
+            })
+            .map(|((i, j), _)| {
+                let mut p = point(i, j);
+                p.y = floor.height(p.xz());
+                Transform::from_translation(p).with_rotation(pose.rotation)
+            })
+            .filter(|&at| fits(at))
+            .min_by(|a, b| {
+                let da = a.translation.distance_squared(center);
+                let db = b.translation.distance_squared(center);
+                da.total_cmp(&db)
+                    .then_with(|| a.translation.x.total_cmp(&b.translation.x))
+                    .then_with(|| a.translation.z.total_cmp(&b.translation.z))
+            })
+            .unwrap_or(pose)
+    };
+    floor.service_pad(at, board.width());
+    at
+}
+
+// Frame the entire trip in the usable part of the screen. Travel is
+// predominantly horizontal on wide displays. On portrait phones, fit the
+// endpoints in depth as well as height: the near one is enlarged.
+fn overview(a: Vec3, b: Vec3, aspect: f32) -> (f32, f32, f32) {
+    let d = b - a;
+    let yaw = if d.length() < 8. || aspect < 1.15 {
+        -0.27
+    } else {
+        let side = if d.x < 0. { -d } else { d };
+        (-side.z).atan2(side.x)
+    };
+    let pitch = 0.86;
+    let rotation = Quat::from_rotation_y(yaw) * Quat::from_rotation_x(-pitch);
+    let half = (rotation.inverse() * d).abs() * 0.5;
+    let fit = ((half.x + 2.65) / aspect.max(0.2)).max(half.y + 2.72);
+    (yaw, pitch, (half.z + fit / 0.265 + 1.8).max(16.))
+}
+
+pub(super) fn is_berth(site: &SiteState, pad: (i32, i32)) -> bool {
+    site.grid
+        .get_tile(pad.0, pad.1)
+        .and_then(|tile| tile.linked_parking_bay)
+        .or_else(|| site.grid.charger_bay_for_pad(pad.0, pad.1))
+        .is_some_and(|(x, y)| site.grid.get_content(x, y) == TileContent::BoatSlip)
+}
+
+// Boat slips have no road apron. A narrow folding gate sits on the
+// quay, across the entrance to the finger beside this boat.
+fn barrier_offset(berth: bool) -> Transform {
+    if berth {
+        Transform::from_xyz(2.19, 0., 1.035)
+    } else {
+        Transform::from_xyz(0., 0., 4.82)
     }
-    choice.unwrap_or_else(|| {
-        let mut point = base.transform_point(vec3(-1.72, 0., -0.96));
-        point.y = floor.height(point.xz());
-        Transform::from_translation(point)
-            .with_rotation(base.rotation * Quat::from_rotation_y(0.25))
-    })
+}
+
+fn stand_at(base: Transform) -> Vec2 {
+    base.transform_point(vec3(0.12, 0., 1.18)).xz()
+}
+
+#[cfg(test)]
+pub(in crate::live) fn verify_service_routes(scene: &Scene, site: &SiteState) {
+    let n = site.grid.get_parking_bays().len();
+    let layout = panel::Layout {
+        site: site.archetype,
+        schedule: Board::new(n, n, 0),
+    };
+    let mut floor = host::walk::Floor::new(scene, site);
+    let board = panel_at(scene, site, layout, &mut floor);
+    let control = stand_at(board);
+    let name = &site.name;
+    let pads = site.grid.get_charger_bays();
+    assert_eq!(pads.len(), n);
+    for (i, j, _) in pads {
+        let pad = site
+            .grid
+            .get_tile(i, j)
+            .unwrap()
+            .linked_charger_pad
+            .unwrap();
+        let bay = equipment::mounting(scene, site, pad);
+        let charger = stand_at(bay);
+        let berth = is_berth(site, pad);
+        assert_eq!(berth, site.grid.get_content(i, j) == TileContent::BoatSlip);
+        if berth {
+            let gate = bay.mul_transform(barrier_offset(true));
+            for x in [-0.84, 0., 0.84] {
+                let back = gate.transform_point(vec3(x, 0., -0.34)).xz();
+                let front = gate.transform_point(vec3(x, 0., 0.34)).xz();
+                assert!(floor.clear(back, front), "wet gate at {name} {pad:?}");
+            }
+        }
+        for (a, b) in [(control, charger), (charger, control)] {
+            let mut prev = a;
+            let path = floor
+                .path(a, b)
+                .unwrap_or_else(|| panic!("no service route at {name}, {pad:?}, {a:?} to {b:?}"));
+            for next in path.into_iter().rev() {
+                assert!(
+                    floor.clear(prev, next),
+                    "{name} crossed an obstacle, {pad:?}"
+                );
+                prev = next;
+            }
+            assert!(prev.distance(b) < 0.01);
+        }
+        for aspect in [0.72, 1., 1.5, 2.2] {
+            let (a, b) = (board.translation, bay.translation);
+            let (yaw, pitch, distance) = overview(a, b, aspect);
+            let center = a.midpoint(b).with_y(0.85);
+            let view = (Quat::from_rotation_y(yaw) * Quat::from_rotation_x(-pitch)).inverse();
+            for p in [a, b] {
+                for h in [0., 2.2] {
+                    let d = view * (p + Vec3::Y * h - center);
+                    let projected =
+                        vec2(d.x / aspect, d.y).abs() / ((distance - d.z) * (0.63f32 * 0.5).tan());
+                    assert!(
+                        projected.max_element() < 0.91,
+                        "{name} {pad:?} {aspect} {projected:?}"
+                    );
+                }
+            }
+        }
+    }
 }
 
 fn eased(t: f32) -> f32 {
@@ -146,7 +266,7 @@ fn eased(t: f32) -> f32 {
 
 impl Session {
     fn barriers(&self) -> Transform {
-        let mut pose = self.bay.mul_transform(Transform::from_xyz(0., 0., 4.82));
+        let mut pose = self.bay.mul_transform(barrier_offset(self.berth));
         pose.translation.y = self.floor.height(pose.translation.xz());
         pose
     }
@@ -161,7 +281,7 @@ impl Session {
             self.distribution
         };
         let here = self.worker_pose.translation.xz();
-        let goal = base.transform_point(vec3(0.12, 0., 1.18)).xz();
+        let goal = stand_at(base);
         if self.route_to != Some(loc) {
             let mut walk = self.floor.clone();
             walk.traffic(&input.traffic, drivers, &input.handling);
@@ -202,7 +322,11 @@ impl Session {
     pub(super) fn poses(&self) -> (cabinet::Pose, panel::Pose) {
         let w = self.moving();
         let b = self.starting_pose();
-        let t = eased((w.progress() - 0.23) / 0.55);
+        let t = if w.last == Some(Action::Switch) {
+            panel::stroke(w.progress())
+        } else {
+            eased((w.progress() - 0.23) / 0.55)
+        };
         let blend = |was: bool, yes: bool| {
             if was == yes {
                 f32::from(yes)
@@ -258,7 +382,50 @@ impl Session {
                 w.power.rack.modules[i]
             }
         };
+        let sweeping = w.last == Some(Action::CleanFilter) && w.remaining > 0.;
+        let knock = match w.last {
+            Some(Action::KnockFilter(i)) if w.remaining > 0. => {
+                let loose = b.power.rack.filter.loose(i);
+                Some((
+                    i,
+                    w.progress(),
+                    (loose - w.power.rack.filter.loose(i)).max(0.) as f32,
+                ))
+            }
+            _ => None,
+        };
+        let swap = if w.last == Some(Action::ReplaceFilter) && w.remaining > 0. {
+            w.progress()
+        } else {
+            0.
+        };
+        let original = sweeping
+            || knock.is_some_and(|(_, t, _)| t < 0.26)
+            || (0.0..0.5).contains(&swap) && swap > 0.;
+        let filter = (if original { b } else { w }).power.rack.filter;
         let mut pose = cabinet::Pose {
+            rear: blend(b.power.rear_open, w.power.rear_open),
+            guard: blend(b.power.guard_up, w.power.guard_up),
+            branch: std::array::from_fn(|i| {
+                let setting = |w: &Work| {
+                    let m = w.power.rack.modules[i];
+                    if m.tripped {
+                        0_f32
+                    } else if m.isolated {
+                        -1.
+                    } else {
+                        1.
+                    }
+                };
+                let turn = eased(((t - 0.30) / 0.39).clamp(0., 1.));
+                setting(b) + (setting(w) - setting(b)) * turn
+            }),
+            filter_travel: blend(b.power.filter_out, w.power.filter_out),
+            filter_sweep: sweeping.then_some(w.progress()),
+            filter_dust: filter.zones.map(|v| v as f32),
+            embedded: filter.embedded as f32,
+            knock,
+            filter_swap: swap,
             module_swap: std::array::from_fn(|i| {
                 if w.remaining > 0. && w.last == Some(Action::ReplaceModule(i)) {
                     w.progress()
@@ -306,6 +473,11 @@ impl Session {
             upgraded: w.stock,
             original_upgraded: w.guides,
             powered: w.powered(),
+            isolation: if w.last == Some(Action::Check) && w.progress() >= 0.64 {
+                Some(w.verified)
+            } else {
+                (w.verified && w.last != Some(Action::Check)).then_some(true)
+            },
             tested: w.tested() && w.remaining == 0.,
             seconds: w.elapsed,
             finish: w.finish,
@@ -331,16 +503,16 @@ impl Session {
         }
         let panel = panel::Pose {
             door: blend(b.directory, w.directory),
-            selected: w.circuit.index(),
-            off: std::array::from_fn(|i| {
-                blend(
-                    (b.off && b.circuit.index() == i) || (i == 0 && b.local_trip),
-                    (w.off && w.circuit.index() == i) || (i == 0 && w.local_trip),
-                )
-            }),
+            selected: self.breaker_index(w.circuit),
+            layout: self.panel_layout(),
+            load: 0.,
+            output_kw: 0.,
+            drawing: 0,
+            chosen: self.chosen || w.off,
+            off: blend(b.off, w.off),
+            trip: blend(b.local_trip, w.local_trip),
             lock: blend(b.lock, w.lock),
             tag: blend(b.tag, w.tag),
-            verified: w.verified && !(w.remaining > 0. && w.last == Some(Action::Check)),
             seconds: w.elapsed,
             owner: (!w.tech).then_some(self.worker),
         };
@@ -369,7 +541,7 @@ impl Session {
     ) -> Orbit {
         let w = self.work();
         let panel = w.location == Location::Panel;
-        let rect = overlay::canvas(window, scale);
+        let rect = overlay::canvas(window, scale, self);
         let aspect = rect.width().max(1.) / rect.height().max(1.);
         let outer = if self.model == 1 {
             0.89
@@ -380,23 +552,28 @@ impl Session {
         };
         let test = matches!(w.last, Some(Action::LoadTest | Action::Startup)) && w.remaining > 0.;
         let startup = self.primary() == Some(ButtonAction::Do(Action::Startup));
-        let (base, focus, angle, pitch, distance, min_aspect) = if self.wide
-            || self.fatal()
-            || self.locating()
-        {
-            let center = self
-                .bay
-                .translation
-                .lerp(self.distribution.translation, 0.43)
-                .with_y(0.55);
+        let (base, focus, angle, pitch, distance, min_aspect) = if self.wide {
+            // Frame the property beside the work card, even when the
+            // cabinet and panel are on the same pad.
             (
                 Transform::IDENTITY,
-                center,
-                -0.27,
-                0.83,
-                ((self.bay.translation - self.distribution.translation).length() * 1.7 + 7.)
-                    .clamp(17., 35.),
-                1.44,
+                Vec3::ZERO,
+                -0.28,
+                0.82,
+                Orbit::lot_distance(self.lot_extent, aspect),
+                0.,
+            )
+        } else if self.fatal() || self.locating() {
+            let a = self.bay.translation;
+            let b = self.distribution.translation;
+            let (yaw, pitch, range) = overview(a, b, aspect);
+            (
+                Transform::IDENTITY,
+                a.midpoint(b).with_y(0.85),
+                yaw,
+                pitch,
+                range,
+                0.,
             )
         } else if self.travelling() {
             let dest = if w.walking == Some(Location::Bay) {
@@ -407,6 +584,65 @@ impl Session {
             let offset = (dest.translation - self.worker_pose.translation).clamp_length_max(3.8);
             let p = self.worker_pose.translation + offset * 0.30 + Vec3::Y * 0.82;
             (Transform::IDENTITY, p, -0.36, 0.49, 7.5, 1.)
+        } else if self.behind() || pose.rear > 0. {
+            use cabinet::Part as C;
+            let rear = std::f32::consts::PI;
+            let at = |p| cabinet::target(self.model, pose, p);
+            let centre = at(C::Branch(0)).with_x(0.);
+            match self.detail {
+                Some(C::Inlet) => (
+                    self.bay,
+                    at(C::Inlet),
+                    rear + 0.12,
+                    0.12,
+                    0.99 * outer,
+                    1.07,
+                ),
+                Some(C::Output) => (
+                    self.bay,
+                    at(C::Output) + Vec3::Y * 0.040 * outer,
+                    rear - 0.13,
+                    0.135,
+                    0.82 * outer,
+                    1.22,
+                ),
+                _ if w.power.guard_up || pose.guard > 0. => (
+                    self.bay,
+                    centre - Vec3::Y * 0.023 * outer,
+                    rear - 0.045,
+                    0.06,
+                    0.57 * outer,
+                    1.47,
+                ),
+                _ => (
+                    self.bay,
+                    centre - Vec3::X * (pose.rear * 0.135 * outer),
+                    rear + 0.085,
+                    0.095,
+                    2.74 * outer,
+                    1.,
+                ),
+            }
+        } else if self.cooling_open() || pose.filter_travel > 0. {
+            let bank = cabinet::target(self.model, pose, cabinet::Part::Fan).with_x(0.);
+            let tray = cabinet::target(
+                self.model,
+                &cabinet::Pose {
+                    filter_sweep: None,
+                    filter_swap: 0.,
+                    ..*pose
+                },
+                cabinet::Part::FilterMedia,
+            );
+            let t = eased(pose.filter_travel);
+            (
+                self.bay,
+                (bank - Vec3::Y * 0.041 * outer).lerp(tray, t),
+                -0.10 - 0.08 * t,
+                0.12 + 0.24 * t,
+                (0.73 - 0.05 * t) * outer,
+                1.34,
+            )
         } else if self.rack_open() || pose.module_travel.iter().any(|&v| v > 0.) {
             let center = cabinet::target(self.model, pose, cabinet::Part::Rack);
             if let Some(i) = w
@@ -414,14 +650,18 @@ impl Session {
                 .drawer
                 .or_else(|| pose.module_travel.iter().position(|&t| t > 0.))
             {
-                let handle = cabinet::target(self.model, pose, cabinet::Part::Module(i));
+                // Lean over the extended drawer as the rails come out.
+                // Anchor the view on the stationary switch, even during a
+                // swap, so the worker can lift the core out of frame.
+                let top = cabinet::target(self.model, pose, cabinet::Part::ModuleControl(i));
+                let t = eased(pose.module_travel[i]);
                 (
                     self.bay,
-                    vec3(0.016, handle.y + 0.029, center.z + 0.148 * outer),
-                    0.39,
-                    0.50,
-                    1.11 * outer,
-                    1.23,
+                    center.lerp(top.with_x(0.) - Vec3::Y * 0.044 * outer, t),
+                    0.15 + 0.065 * t,
+                    0.19 + 0.60 * t,
+                    (1.15 - 0.43 * t) * outer,
+                    1.21 + 0.20 * t,
                 )
             } else {
                 (self.bay, center, 0.15, 0.19, 1.15 * outer, 1.21)
@@ -432,8 +672,8 @@ impl Session {
                 cabinet::target(self.model, pose, part),
                 0.08,
                 0.125,
-                1.25 * outer,
-                1.,
+                0.70 * outer,
+                1.46,
             )
         } else if (self.preview.is_none() || self.tool.is_some())
             && let Some(p) = self.reach(pose, dir)
@@ -459,7 +699,7 @@ impl Session {
                 }
                 Some(Action::Guide | Action::Retainer | Action::Slip) => (-0.14, 0.14, 0.98),
                 Some(Action::LoadTest | Action::Startup) => (-0.27, 0.10, 0.80 * outer),
-                Some(Action::Check) => (-0.39, 0.07, 1.02),
+                Some(Action::Check) => (-0.43, 0.09, 0.64 * outer),
                 _ => (-0.13, 0.12, 1.12),
             };
             (
@@ -470,14 +710,44 @@ impl Session {
                 framing.2,
                 1.08,
             )
-        } else if panel {
+        } else if panel && self.breaker_close && w.directory {
+            // Stay on the hinge side of the lever. Lean in from the middle
+            // of the board on outer bays to keep both doors clear of the lens.
+            let at = dir.layout.mount(dir.selected);
+            let side = if at.translation.x > 0. { -1. } else { 1. };
             (
                 self.distribution,
-                vec3(-0.14, 1.19, 0.23),
-                0.21,
-                0.073,
-                2.62,
-                1.14,
+                at.transform_point(vec3(0., 0.002, 0.022)),
+                side * 0.156,
+                0.096,
+                0.828 * at.scale.x,
+                1.05,
+            )
+        } else if panel {
+            let b = self.panel_layout();
+            let height = b.height() - 0.21;
+            let depth = if w.directory { 0.136 } else { 0.36 };
+            let dist = height / 0.65;
+            (
+                self.distribution,
+                vec3(0., b.center(), depth),
+                if w.directory { -0.012 } else { 0.17 },
+                if w.directory { 0.025 } else { 0.103 },
+                dist,
+                (b.width() + 0.27) / height,
+            )
+        } else if w.tag && !w.door && !w.serviced() && !w.verified {
+            let test = cabinet::target(self.model, pose, cabinet::Part::Isolation);
+            let latch = cabinet::target(self.model, pose, cabinet::Part::Door);
+            let center =
+                test.midpoint(latch) + Vec3::Y * if self.model == 1 { 0.045 } else { 0.11 };
+            (
+                self.bay,
+                center,
+                -0.12,
+                0.08,
+                if self.model == 1 { 0.80 } else { 1.26 },
+                1.04,
             )
         } else if (!self.briefing || self.occupancy != BayStatus::Free)
             && w.test == Test::Pending
@@ -614,7 +884,32 @@ impl Session {
         } else {
             actions.extend(self.primary());
             actions.extend(self.options());
-            if self.work().door && self.detail.is_none() && self.work().power.drawer.is_none() {
+            let w = self.work();
+            if w.power.filter_out {
+                // Never make a purchase by pressing the part. Only the
+                // visible price button buys an element.
+                actions.retain(|a| {
+                    !matches!(
+                        a,
+                        ButtonAction::Do(Action::ReplaceFilter | Action::CleanFilter)
+                    )
+                });
+                if w.power.rack.filter.dirtiest().is_some() {
+                    actions.extend((0..3).map(|i| ButtonAction::Do(Action::KnockFilter(i))));
+                }
+            }
+            if w.location == Location::Panel && w.directory && !w.off {
+                actions.extend(
+                    (0..w.board.switch_count())
+                        .map(|i| ButtonAction::Do(Action::SelectCircuit(w.board.switch(i)))),
+                );
+            }
+            if w.door
+                && !self.rear_view()
+                && self.detail.is_none()
+                && w.power.drawer.is_none()
+                && !w.power.filter_out
+            {
                 if !self.work().shield_out {
                     for i in 0..self.work().power.spec.count {
                         actions.push(ButtonAction::Do(Action::Drawer(i)));
@@ -636,7 +931,7 @@ impl Session {
                 }
             }
         }
-        let rect = overlay::canvas(win, scale);
+        let rect = overlay::canvas(win, scale, self);
         let center = rect.center();
         let focal = rect.height() * 0.5 / (0.63f32 * 0.5).tan();
         for a in actions {
@@ -651,10 +946,89 @@ impl Session {
             if !rect.contains(xy) || self.targets.iter().any(|t| t.point == point) {
                 continue;
             }
+            let plate = match point {
+                Point::Directory(panel::Part::Switch(i)) if !self.work().off => {
+                    let view = dir.layout.legend(i).map(|p| {
+                        eye.rotation.inverse()
+                            * (self.distribution.transform_point(p) - eye.translation)
+                    });
+                    view.iter()
+                        .all(|p| p.z < -0.05)
+                        .then(|| view.map(|p| center + vec2(p.x, -p.y) * focal / (-p.z)))
+                }
+                Point::Equipment(cabinet::Part::Module(_)) if !self.rack_open() => None,
+                Point::Equipment(part) => {
+                    cabinet::contact(self.model, cab, part).and_then(|corners| {
+                        let view = corners.map(|p| {
+                            eye.rotation.inverse() * (self.bay.transform_point(p) - eye.translation)
+                        });
+                        view.iter()
+                            .all(|p| p.z < -0.05)
+                            .then(|| view.map(|p| center + vec2(p.x, -p.y) * focal / (-p.z)))
+                    })
+                }
+                _ => None,
+            };
+            // Project both ends so a pull follows the lever even after
+            // rotating or moving close. A press remembers its initial arc.
+            let stroke = match point {
+                Point::Directory(panel::Part::Switch(i)) => {
+                    let to = panel::other_end(dir, i);
+                    let p = eye.rotation.inverse()
+                        * (self.distribution.transform_point(to) - eye.translation);
+                    (p.z < -0.05).then(|| center + vec2(p.x, -p.y) * focal / (-p.z) - xy)
+                }
+                Point::Equipment(cabinet::Part::Pleats(_)) => plate.map(|q| (q[1] - q[0]) * 1.96),
+                Point::Equipment(part @ (cabinet::Part::Branch(_) | cabinet::Part::Guard)) => {
+                    let mut end = *cab;
+                    if let cabinet::Part::Branch(i) = part {
+                        end.branch[i] = if cab.branch[i] > 0. { -1. } else { 1. };
+                    } else {
+                        end.guard = 1. - cab.guard;
+                    }
+                    let p = eye.rotation.inverse()
+                        * (self
+                            .bay
+                            .transform_point(cabinet::target(self.model, &end, part))
+                            - eye.translation);
+                    let slide = center + vec2(p.x, -p.y) * focal / (-p.z).max(0.05) - xy;
+                    Some(slide.clamp_length(36. * scale, 92. * scale))
+                }
+                Point::Equipment(part @ (cabinet::Part::Filter | cabinet::Part::Module(_))) => {
+                    let mut end = *cab;
+                    let out = if let cabinet::Part::Module(i) = part {
+                        end.module_travel[i] = 1. - cab.module_travel[i];
+                        end.module_travel[i] > 0.5
+                    } else {
+                        end.filter_travel = 1. - cab.filter_travel;
+                        end.filter_travel > 0.5
+                    };
+                    let p = eye.rotation.inverse()
+                        * (self
+                            .bay
+                            .transform_point(cabinet::target(self.model, &end, part))
+                            - eye.translation);
+                    let line = center + vec2(p.x, -p.y) * focal / (-p.z).max(0.05) - xy;
+                    // Straight-on, a depth pull has almost no projected
+                    // motion. Use down to withdraw and up to seat.
+                    Some(if line.length() < 38. * scale {
+                        Vec2::Y * (if out { 64. } else { -64. }) * scale
+                    } else {
+                        line.clamp_length_max(98. * scale)
+                    })
+                }
+                _ => None,
+            };
+            let mut radius = (scale * 25.).max(15.);
+            if matches!(point, Point::Directory(_)) {
+                radius = radius.max(stroke.map_or(0., |v| v.length() * 0.74));
+            }
             self.targets.push(Target {
                 point,
+                plate,
+                stroke,
                 pos: xy,
-                radius: (scale * 25.).max(15.),
+                radius,
                 action: a,
             });
         }
@@ -691,15 +1065,29 @@ pub(super) fn project(
     mut camera: Single<(&mut Orbit, &mut Camera, &mut Transform)>,
     mut units: Query<&mut cabinet::Pose>,
     mut panel: Query<&mut panel::Pose>,
+    utilities: Res<kilowatt_tycoon::resources::MultiSiteManager>,
+    chargers: Query<&Charger>,
     mut items: Query<
-        (&mut Transform, &mut Visibility, Has<Lamp>),
+        (&mut Transform, &mut Visibility, Option<&mut PointLight>),
         (Without<Orbit>, Or<(With<Barriers>, With<Lamp>)>),
     >,
 ) {
     let Some(s) = garage.active.as_mut() else {
         return;
     };
-    let (pose, dir) = s.poses();
+    let (pose, mut dir) = s.poses();
+    if let Some(site) = utilities.get_site(s.order.site) {
+        dir.load = site.phase_loads.total_load() / site.grid_capacity_kva.max(1.);
+    }
+    let mut readings = panel::Readings::default();
+    for (i, (id, _)) in s.order.breakers().enumerate() {
+        if let Ok(unit) = chargers.get(id) {
+            readings.record(i, s.work().board.feeds(s.work().circuit, i), unit);
+        }
+    }
+    s.readings = readings;
+    dir.drawing = readings.drawing;
+    dir.output_kw = readings.output_kw;
     if let Ok(mut p) = units.single_mut() {
         p.set_if_neq(pose);
     }
@@ -707,7 +1095,7 @@ pub(super) fn project(
         *p = dir;
     }
     let (orbit, cam, eye) = &mut *camera;
-    let rect = overlay::canvas(&window, scale.0);
+    let rect = overlay::canvas(&window, scale.0, s);
     let factor = window.scale_factor();
     cam.sub_camera_view = Some(bevy::camera::SubCameraView {
         full_size: (rect.size() * factor).round().max(Vec2::ONE).as_uvec2(),
@@ -724,18 +1112,37 @@ pub(super) fn project(
     **eye = Transform::from_translation(orbit.eye()).looking_at(orbit.focus, Vec3::Y);
     let w = s.work();
     for (mut xf, mut show, lamp) in &mut items {
-        if lamp {
-            let base = if w.location == Location::Bay {
-                s.bay
+        if let Some(mut lamp) = lamp {
+            // The wider panel is recessed behind two shade-casting doors.
+            // Back the work light up so the far strips stay legible too.
+            let (base, offset, intensity) = if w.location == Location::Panel {
+                (s.distribution, vec3(-0.28, 1.59, 1.78), 94000.)
+            } else if s.behind() || pose.rear > 0. {
+                let y = match s.detail {
+                    Some(cabinet::Part::Output) => 1.85,
+                    Some(cabinet::Part::Inlet) => 0.85,
+                    _ => 1.35,
+                };
+                (s.bay, vec3(0.25, y, -1.37), 42500.)
+            } else if let Some(i) = w.power.drawer {
+                let top = cabinet::target(s.model, &pose, cabinet::Part::ModuleControl(i));
+                (s.bay, vec3(-0.19, top.y + 0.78, 1.28), 41200.)
             } else {
-                s.distribution
+                let height = if w.shield_out && s.model != 1 {
+                    0.94
+                } else {
+                    1.43
+                };
+                if w.door || w.last == Some(Action::Door) && w.remaining > 0. {
+                    (s.bay, vec3(-0.32, height + 0.15, 1.44), 37400.)
+                } else {
+                    (s.bay, vec3(-0.24, height, 1.09), 2950.)
+                }
             };
-            let height = if w.shield_out && s.model != 1 {
-                0.94
-            } else {
-                1.43
-            };
-            xf.translation = base.transform_point(vec3(-0.24, height, 1.09));
+            if lamp.intensity != intensity {
+                lamp.intensity = intensity;
+            }
+            xf.translation = base.transform_point(offset);
             *show = if s.travelling() || s.wide || s.locating() {
                 Visibility::Hidden
             } else {

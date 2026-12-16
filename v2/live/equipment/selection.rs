@@ -1,7 +1,11 @@
 //! One set of pick and selection bounds in each cabinet's local frame.
 //! A long fleet slot can extend beyond its grid cell in the driving aisle.
 use super::*;
-use crate::live::{bay, scenery::Batch, terrain::stall_extent};
+use crate::live::{
+    bay,
+    scenery::Batch,
+    terrain::{CanopyDeck, stall_extent},
+};
 use bevy::ecs::system::SystemParam;
 use kilowatt_tycoon::ui::{DockedInspector, RadialMenu};
 
@@ -104,9 +108,27 @@ pub(in crate::live) struct BayPicker<'w, 's> {
     sites: Res<'w, MultiSiteManager>,
     chargers: Query<'w, 's, (Entity, &'static Charger, &'static BelongsToSite)>,
     inspector: Query<'w, 's, &'static RadialMenu, With<DockedInspector>>,
+    roofs: Query<'w, 's, (&'static CanopyDeck, &'static InheritedVisibility)>,
 }
 
 impl BayPicker<'_, '_> {
+    /// A roof cut away by the current camera must also stop taking taps.
+    pub(in crate::live) fn covered(&self, ray: Ray3d) -> Option<Entity> {
+        let site = self.sites.active_site()?;
+        let pad = self
+            .roofs
+            .iter()
+            .filter(|(_, visible)| visible.get())
+            .find_map(|(roof, _)| roof.hit(ray))?;
+        self.chargers.iter().find_map(|(id, c, owner)| {
+            (owner.site_id == site.id && c.grid_position == Some(pad)).then_some(id)
+        })
+    }
+
+    pub(in crate::live) fn toggle(&self, id: Entity) -> Option<Entity> {
+        (!self.inspector.iter().any(|v| v.charger_entity == id)).then_some(id)
+    }
+
     /// Called only if the pointer missed the fault badge, cabinet, people
     /// and vehicles. A second click on the same slot closes its inspector.
     pub(in crate::live) fn pick(&self, ray: Ray3d) -> Option<Entity> {
@@ -126,7 +148,7 @@ impl BayPicker<'_, '_> {
                     .contains(local.xz())
                     .then_some(id)
             })
-            .filter(|id| !self.inspector.iter().any(|v| v.charger_entity == *id))
+            .and_then(|id| self.toggle(id))
     }
 }
 

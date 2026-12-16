@@ -651,7 +651,7 @@ mod tests {
     }
 
     #[test]
-    fn an_open_garage_holds_its_bay_against_drive_bys_until_release() {
+    fn drive_bys_respect_holds_and_known_outages_but_can_discover_a_hidden_fault() {
         use crate::{
             components::{BelongsToSite, Charger, Driver},
             resources::{BuildState, SiteState, TileContent},
@@ -692,12 +692,31 @@ mod tests {
                 BelongsToSite::new(id),
             ))
             .id();
-        for reserved in [true, false] {
-            app.world_mut()
-                .get_mut::<Charger>(unit)
-                .unwrap()
-                .connectors
-                .service = reserved;
+        for (condition, bookable) in [
+            ("on site", false),
+            ("held", false),
+            ("disabled", false),
+            ("offline", false),
+            ("reported", false),
+            ("discovered", false),
+            ("hidden", true),
+            ("restored", true),
+        ] {
+            let mut c = app.world_mut().get_mut::<Charger>(unit).unwrap();
+            c.connectors.service = condition == "on site";
+            c.connectors.after_visit =
+                (condition == "held").then_some(crate::components::ServiceHold {
+                    head: 0,
+                    task: crate::components::ServiceTask::Filter,
+                });
+            c.is_disabled = condition == "disabled";
+            for m in &mut c.rack.modules {
+                m.isolated = condition == "offline";
+            }
+            c.current_fault = matches!(condition, "reported" | "discovered" | "hidden")
+                .then_some(crate::components::FaultType::CableDamage);
+            c.fault_is_detected = condition == "reported";
+            c.fault_discovered = condition == "discovered";
             let e = app
                 .world_mut()
                 .spawn((
@@ -717,8 +736,10 @@ mod tests {
             app.update();
             assert_eq!(
                 app.world().get::<Driver>(e).and_then(|d| d.assigned_bay),
-                (!reserved).then_some((4, 5))
+                bookable.then_some((4, 5)),
+                "{condition}"
             );
+            app.world_mut().despawn(e);
         }
     }
 

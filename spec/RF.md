@@ -172,7 +172,7 @@ The RF Booster is a small antenna/repeater unit that players can build to improv
 | Cost          | $25,000                |
 | Footprint     | 1×1 tile               |
 | Tile Content  | `BoosterPad`           |
-| Build Panel   | Infrastructure         |
+| Build Panel   | Security & RF          |
 | Sell Refund   | 50% ($12,500)          |
 | Max per Site  | No hard limit (diminishing returns provide soft cap) |
 
@@ -182,7 +182,7 @@ A small antenna post with signal wave indicators. Similar in visual footprint to
 
 ### 5.4 Placement Rules
 
-- Requires an empty `Lot` tile (same as other infrastructure)
+- Requires an empty paved `Lot` tile
 - No adjacency requirements
 - Multiple boosters can be placed anywhere on the lot
 - Boosters are purely passive infrastructure — no maintenance, no faults, no power draw
@@ -290,7 +290,7 @@ This makes the Restaurant a net positive for reliability despite its high RF noi
 
 ### 7.1 RF Environment Section
 
-A new section in the Operations sidebar panel, placed between "O&M Statistics" and the fault list. Header: **"RF ENVIRONMENT"**.
+Open **Manage → Operations** to see **Radio signal** below the equipment summary.
 
 ### 7.2 Stats Display
 

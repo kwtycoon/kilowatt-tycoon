@@ -2,6 +2,7 @@
 //! pair of slide rails. Telemetry is read-only from the site simulation.
 use super::*;
 use Plane::{Front, Left, Rear, Side, Top};
+use detail::strip;
 
 /// Width and height are fractions of this slot. Depth is measured from
 /// the front flange, scaled with the depth of the cooling compartment.
@@ -61,12 +62,10 @@ fn rocker(l: Layout, slot: usize, p: &mut Parts) -> Group {
     let face = &mut g.parts.steel;
     face.case(Top, Vec3::ZERO, vec3(0.044, 0.003, 0.036), 0.003, 0x859093);
     for j in -2..=2 {
-        detail::stamp(
+        strip(
             face,
-            Top,
-            vec3(0.004 * j as f32, 0.0018, 0.),
-            0.0018,
-            0.022,
+            vec3(0.004 * j as f32, 0.0019, 0.),
+            vec3(0.0018, 0.0012, 0.022),
             0x283843,
         );
     }
@@ -218,16 +217,49 @@ fn pocket(d: Drawer, origin: Vec3, p: &mut Parts) {
         0.111 * k,
         0x14252e,
     );
+    // The outgoing keyed terminal pads mate against these short fingers.
+    // All of the springs lie within the 3 mm clearance under a seated core.
     for j in 0..10 {
         let x = (j as f32 - 4.5) * 0.028 * d.w;
-        detail::stamp(
+        let tip = bed + vec3(x, 0.0012 * k, -0.026 * k);
+        strip(
             &mut p.steel,
-            Top,
-            bed + vec3(x, 0.001 * k, -0.026 * k),
-            0.012 * d.w,
-            0.034 * k,
-            0xb48f65,
+            tip,
+            vec3(0.012 * d.w, 0.001 * k, 0.034 * k),
+            0xbd804b,
         );
+        strip(
+            &mut p.steel,
+            tip + vec3(0., 0.0008, 0.010) * k,
+            vec3(0.012 * d.w, 0.0009 * k, 0.008 * k),
+            0xf7c683,
+        );
+        if j < 9 {
+            strip(
+                &mut p.rubber,
+                tip + Vec3::X * 0.014 * d.w,
+                vec3(0.007 * d.w, 0.002 * k, 0.040 * k),
+                0x334350,
+            );
+        }
+    }
+    // Two individual sockets, with a central alignment key.
+    for side in [-1_f32, 1.] {
+        let at = bed + vec3(0.073 * d.w * side, 0.00115 * k, 0.026 * k);
+        strip(
+            &mut p.rubber,
+            at,
+            vec3(0.122 * d.w, 0.001 * k, 0.034 * k),
+            0x39515a,
+        );
+        for pin in -3..=3 {
+            strip(
+                &mut p.steel,
+                at + vec3(pin as f32 * 0.014 * d.w, 0.0008 * k, 0.),
+                vec3(0.0045 * d.w, 0.001 * k, 0.019 * k),
+                0xebae63,
+            );
+        }
     }
     for sign in [-1_f32, 1.] {
         detail::stamp(
@@ -265,6 +297,29 @@ fn core(l: Layout, d: Drawer, i: usize) -> Group {
             b.screw(Top, vec3(sign * 0.195 * w, 0.003 * k, z * k), 0.004 * k);
         }
     }
+    // Crimped seams catch the light as the old module clears the pocket.
+    for side in [-1_f32, 1.] {
+        let x = side * 0.187 * w;
+        strip(
+            b,
+            vec3(x, 0.0036 * k, -0.002 * k),
+            vec3(0.004 * k, 0.0021 * k, 0.060 * k),
+            0x697780,
+        );
+        for j in 0..6 {
+            let center = vec3(side * 0.210 * w, -0.032 * k, (j as f32 - 2.5) * 0.014 * k);
+            strip(b, center, vec3(0.003 * w, 0.043 * k, 0.005 * k), 0xa4b2af);
+        }
+    }
+    for j in 0..10 {
+        let x = (j as f32 - 4.5) * 0.028 * d.w;
+        strip(
+            b,
+            vec3(x, -0.0617 * k, -0.026 * k),
+            vec3(0.012 * w, 0.0014 * k, 0.032 * k),
+            0xc89565,
+        );
+    }
     let grip = l.core_pull();
     b.case(
         Top,
@@ -283,7 +338,14 @@ fn core(l: Layout, d: Drawer, i: usize) -> Group {
             0xf0b45a,
         );
     }
-    detail::stamp(b, Top, grip, 0.072 * k, 0.004 * k, 0x849594);
+    for j in -6..=6 {
+        strip(
+            b,
+            grip + Vec3::X * j as f32 * 0.006 * k,
+            vec3(0.002, 0.0016, 0.014) * k,
+            0x73828b,
+        );
+    }
     g.ink = Markings::default().core_label(l, i);
     g
 }
@@ -361,6 +423,24 @@ fn chassis(d: Drawer, p: &mut Parts) {
                 if j == 3 { 0xeea950 } else { 0x273740 },
             );
         }
+    }
+    // Fins behind the lift-out unit leave a visible gap beneath each
+    // blade. The row stops short of the actuator and its rating plate.
+    let sink = vec3(-0.115 * d.w, height, -0.185 * k);
+    strip(
+        &mut p.rubber,
+        sink,
+        vec3(0.428 * d.w, 0.0016 * k, 0.066 * k),
+        0x273d47,
+    );
+    for j in -10..=10 {
+        let at = sink + vec3(j as f32 * 0.020 * d.w, 0.003 * k, 0.);
+        strip(
+            &mut p.steel,
+            at,
+            vec3(0.003 * k, 0.006 * k, 0.059 * k),
+            0xb3bebb,
+        );
     }
     // One shallow flange below the faceplate seals against the slot.
     p.rubber.case(
@@ -451,6 +531,16 @@ fn fascia(l: Layout, d: Drawer, g: &mut Group) {
         0xffffff,
     );
 
+    // Rounded grip rings leave the center of the handle easy to read.
+    for j in -2..=2 {
+        let y = j as f32 * d.h * 0.039;
+        p.rubber.bore(
+            grip,
+            Vec3::Y,
+            &[(y - 0.0009 * k, 0.0122 * k), (y + 0.0009 * k, 0.0122 * k)],
+            0x35454d,
+        );
+    }
     // Signal lens and the separate smoked glass over the load meter.
     let lamp = v(0.307, 0.173, 0.);
     let r = (0.038 * d.w).min(0.10 * d.h);

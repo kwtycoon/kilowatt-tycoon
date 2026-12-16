@@ -30,6 +30,12 @@ enum Cue {
     Cover,
     Contactors,
     Unlock,
+    FilterTap,
+    Bristles,
+    SpinUp,
+    Coast,
+    Sever,
+    Footfall,
 }
 
 #[derive(Default, Resource)]
@@ -160,16 +166,24 @@ pub(super) fn install(app: &mut App) {
     app.add_systems(
         PostUpdate,
         (
-            play.after(super::Stage),
+            play.after(crate::live::people::SkinStage),
             scene::play.after(crate::live::people::SkinStage),
         ),
     );
 }
 
+type FollowAudio<'s> = (
+    Local<'s, Option<(Entity, Entity)>>,
+    Local<'s, Option<(Entity, f32, bool)>>,
+);
+
 #[allow(clippy::too_many_arguments)]
 fn play(
     mut commands: Commands,
     mut before: Local<Option<Sample>>,
+    (mut motor, mut carrying): FollowAudio,
+    actors: Res<crate::live::people::Actors>,
+    units: Query<&kilowatt_tycoon::components::Charger>,
     mut contact: Local<service::Latch>,
     garage: Res<crate::live::garage::Garage>,
     work: Res<Handling>,
@@ -213,6 +227,56 @@ fn play(
             commands.spawn((AudioPlayer::new(sample.clone()), PlaybackSettings::DESPAWN));
         }
     };
+    // Compare power only for the same followed actor. Switching cameras
+    // or guarding the unit must never sound like a successful cut.
+    let followed = mode.follow.target.filter(|_| {
+        mode.follow.enabled
+            && !mode.flat
+            && sound.0
+            && *state.get() == AppState::Playing
+            && inspection.is_empty()
+    });
+    if !clock.is_paused() {
+        use kilowatt_tycoon::components::FaultType;
+        // The plug clicks free before the retractor runs home. Time the
+        // loaded footfalls to the actual change of supporting foot.
+        let load = followed.and_then(|id| {
+            let take = actors.loot.values().find(|t| t.carrier == id)?;
+            let legs = take.lead.legs?;
+            Some((id, take.elapsed, legs[0][2].y < legs[1][2].y))
+        });
+        if let (Some((id, t, foot)), Some((prior, last, other))) = (load, *carrying)
+            && id == prior
+        {
+            if last < 0.80 && t >= 0.80 {
+                play_cue(Cue::Withdraw, false);
+            }
+            if last < 0.92 && t >= 0.92 {
+                play_cue(Cue::Reel, false);
+            }
+            if t > kilowatt_tycoon::components::StolenCable::PICKUP && foot != other {
+                play_cue(Cue::Footfall, foot);
+            }
+        }
+        *carrying = load;
+        let powered = followed.and_then(|id| Some((id, *actors.motors.get(&id)?)));
+        if *motor != powered {
+            if powered.is_some() {
+                play_cue(Cue::SpinUp, false);
+            } else if let Some((actor, unit)) = *motor
+                && followed == Some(actor)
+            {
+                let parted = units.get(unit).is_ok_and(|c| {
+                    matches!(
+                        c.current_fault,
+                        Some(FaultType::CableDamage | FaultType::CableTheft)
+                    )
+                });
+                play_cue(if parted { Cue::Sever } else { Cue::Coast }, false);
+            }
+            *motor = powered;
+        }
+    }
     if let Some(s) = &garage.active {
         if sound.0 && !clock.is_paused() && *state.get() == AppState::Playing {
             use crate::live::garage::Click;
@@ -396,6 +460,12 @@ mod tests {
             Cue::Cover,
             Cue::Contactors,
             Cue::Unlock,
+            Cue::FilterTap,
+            Cue::Bristles,
+            Cue::SpinUp,
+            Cue::Coast,
+            Cue::Sever,
+            Cue::Footfall,
         ] {
             for light in [true, false] {
                 let samples = mechanism::samples(cue, light);

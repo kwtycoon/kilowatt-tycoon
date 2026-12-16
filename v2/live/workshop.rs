@@ -565,7 +565,7 @@ pub(super) fn control(
                         let busy = service.busy(w.unit);
                         let available = connector_quote(charger, w.head, busy, &game).is_ok();
                         if service.needs_garage(w.unit, charger) || w.confirming && available {
-                            garage.request = Some((w.unit, w.head));
+                            garage.open_cable(w.unit, w.head);
                             commands.entity(id).despawn();
                             clock.set_speed(w.prior);
                         } else {
@@ -596,7 +596,7 @@ pub(super) fn control(
             .map(|r| r.head)
             .or(followed.map(|(_, i)| i))
             .filter(|&i| i < c.lead_count())
-            .unwrap_or_else(|| c.inspection_head());
+            .unwrap_or_else(|| super::inspect::lead(c));
         let mut inspect = Workshop::new(unit, head, equipment::model_for(c), clock.speed, image);
         inspect.inlet = service.inlet_for(unit, inspect.cable());
         inspect.follows_driver = followed.is_some();

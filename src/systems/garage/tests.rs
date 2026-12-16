@@ -18,7 +18,7 @@ use bevy::{
 
 const SITE: SiteId = SiteId(1);
 const SECURE: &[Action] = &[Suspend, Barriers, Go(Panel), Directory];
-const VERIFY: &[Action] = &[Switch, Lock, Tag, Check, Go(Bay)];
+const VERIFY: &[Action] = &[Switch, Lock, Tag, Go(Bay), Check];
 const ACCESS: &[Action] = &[Door, Shield, Retainer, Guide, Remove];
 const CLOSE: &[Action] = &[Guide, Retainer, Shield, Door];
 const RESTORE: &[Action] = &[Go(Panel), Tag, Lock, Switch, Go(Bay), Startup];
@@ -53,7 +53,34 @@ fn stolen() -> Charger {
 
 fn ticket() -> Work {
     let c = stolen();
-    Work::new(&c, Quote::new(&c, &site(), 1, false), false, true)
+    Work::new(
+        &c,
+        Quote::new(&c, &site(), 1, false),
+        false,
+        Board::new(2, 2, 0),
+    )
+}
+
+#[test]
+fn adding_solar_cover_does_not_erase_a_fault_or_discount_its_repair() {
+    use crate::resources::{ChargerPadType, TileContent};
+
+    let mut site = site();
+    site.grid
+        .set_tile_content(4, 2, TileContent::ParkingBaySouth);
+    site.grid.set_tile_content(4, 3, TileContent::Lot);
+    site.grid
+        .place_charger(4, 2, ChargerPadType::DCFC150)
+        .unwrap();
+    let c = stolen();
+    let before = Quote::new(&c, &site, 1, false);
+    site.grid.place_photovoltaic_canopy(4, 3).unwrap();
+    let covered = Quote::new(&c, &site, 1, false);
+    assert_eq!(covered.fault, Some(FaultType::CableTheft));
+    assert_eq!(covered.target, 0);
+    assert_eq!(covered.net, before.net);
+    assert_eq!(covered.hourly_rate(), before.hourly_rate());
+    assert!(covered.net > 0.);
 }
 
 fn no_risk() -> f32 {
@@ -212,7 +239,11 @@ fn the_panel_door_is_independent_of_the_switch_lock_tag_and_test() {
     for action in [Check, Tag, Lock, Switch] {
         blocked(&mut w, action);
     }
-    play(&mut w, &[Directory, Check, Directory, Go(Bay)], no_risk);
+    play(&mut w, &[Directory], no_risk);
+    blocked(&mut w, Check);
+    play(&mut w, &[Directory, Go(Bay)], no_risk);
+    assert!(!w.verified);
+    play(&mut w, &[Check], no_risk);
     assert!(w.verified && !w.directory && w.off && !w.powered());
     play(
         &mut w,
@@ -243,8 +274,8 @@ fn verified_replacement_requires_travel_access_and_a_passing_test() {
     );
     blocked(&mut w, Switch);
     blocked(&mut w, Check);
-    play(&mut w, &[Tag, Check, Go(Bay), Door, Shield], no_risk);
-    assert!(w.verified && !w.powered() && !w.neighbour_off());
+    play(&mut w, &[Tag, Go(Bay), Check, Door, Shield], no_risk);
+    assert!(w.verified && !w.powered() && w.circuit == Circuit::Bay);
     blocked(&mut w, Go(Panel));
     blocked(&mut w, Remove);
     play(&mut w, &[Retainer], no_risk);
@@ -276,13 +307,13 @@ fn verified_replacement_requires_travel_access_and_a_passing_test() {
 }
 
 #[test]
-fn wrong_branch_cannot_pass_verification_and_the_common_feed_affects_both() {
+fn wrong_branch_cannot_pass_verification_and_the_main_covers_every_bay() {
     let mut w = ticket();
     w.arrive(Bay);
     play(&mut w, SECURE, no_risk);
-    play(&mut w, &[SelectCircuit(Circuit::Neighbour)], no_risk);
+    play(&mut w, &[SelectCircuit(Circuit::Branch(1))], no_risk);
     play(&mut w, VERIFY, no_risk);
-    assert!(w.powered() && w.neighbour_off() && !w.verified);
+    assert!(w.powered() && w.off && w.board.feeds(w.circuit, 1) && !w.verified);
     play(&mut w, &[Door], no_risk);
     assert_eq!(w.status, Status::Warning);
     assert!(!w.door);
@@ -291,11 +322,11 @@ fn wrong_branch_cannot_pass_verification_and_the_common_feed_affects_both() {
     blocked(&mut w, SelectCircuit(Circuit::Bay));
     play(
         &mut w,
-        &[Tag, Lock, Switch, SelectCircuit(Circuit::Both)],
+        &[Tag, Lock, Switch, SelectCircuit(Circuit::Main)],
         no_risk,
     );
     play(&mut w, VERIFY, no_risk);
-    assert!(!w.powered() && w.neighbour_off() && w.verified);
+    assert!(!w.powered() && w.off && w.board.feeds(w.circuit, 1) && w.verified);
 }
 
 #[test]
@@ -349,7 +380,7 @@ fn a_trip_requires_recovery_and_fatal_exposure_cannot_be_replayed() {
             blocked(&mut w, Shield);
             play(
                 &mut w,
-                &[Back, Door, Go(Panel), Directory, Lock, Tag, Check, Go(Bay)],
+                &[Back, Door, Go(Panel), Directory, Lock, Tag, Go(Bay), Check],
                 no_risk,
             );
             play(&mut w, ACCESS, no_risk);
@@ -386,11 +417,16 @@ fn a_missing_support_fails_the_loaded_test_and_a_single_lead_has_no_b_slot() {
         charger_type: ChargerType::AcLevel2,
         ..default()
     };
-    let mut w = Work::new(&c, Quote::new(&c, &site(), 1, false), false, false);
+    let mut w = Work::new(
+        &c,
+        Quote::new(&c, &site(), 1, false),
+        false,
+        Board::default(),
+    );
     w.arrive(Bay);
     blocked(&mut w, Select(1));
     play(&mut w, SECURE, no_risk);
-    blocked(&mut w, SelectCircuit(Circuit::Both));
+    blocked(&mut w, SelectCircuit(Circuit::Row(0)));
     play(&mut w, VERIFY, no_risk);
     play(&mut w, ACCESS, no_risk);
     play(&mut w, &[Fit, Retainer, Shield, Door], no_risk);
@@ -445,7 +481,7 @@ impl Job {
         let mut state = SystemState::<Desk>::new(&mut world);
         let mut desk = state.get_mut(&mut world);
         let mut order = desk.start(unit, 1, tech).unwrap();
-        assert_eq!(order.adjacent, Some(other));
+        assert_eq!(order.breakers().nth(1), Some((other, Circuit::Branch(1))));
         assert!(desk.start(unit, 0, false).is_err());
         order.work.arrive(Bay);
         Self {
@@ -552,6 +588,27 @@ fn correcting_a_short_fit_preserves_the_invoice_serial_and_pending_ticket() {
     assert_eq!(invoice.repair_parts, GUIDE_PRICE);
     assert_eq!(invoice.cable_theft_cost, job.order.work.quote.hardware);
     assert_eq!(invoice.warranty_recovery, invoice.cable_theft_cost);
+}
+
+#[test]
+fn urgent_cable_work_precedes_module_wear_but_not_a_missing_power_stage() {
+    let mut unit = Charger::default();
+    unit.rack.modules[1].wear = 0.83;
+    unit.connectors.heads[1].latch = LeadWear::URGENT;
+    let ticket = |unit: &Charger, lead| {
+        Work::new(
+            unit,
+            Quote::new(unit, &site(), lead, false),
+            false,
+            Board::default(),
+        )
+    };
+    assert_eq!(ticket(&unit, 0).power.task, ServiceTask::Power);
+    let urgent = ticket(&unit, 1);
+    assert_eq!(urgent.power.task, ServiceTask::Cable);
+    assert_eq!(urgent.head, 1);
+    unit.rack.modules[1].tripped = true;
+    assert_eq!(ticket(&unit, 1).power.task, ServiceTask::Power);
 }
 
 #[test]
@@ -723,10 +780,10 @@ fn physical_occupancy_pausing_and_a_superseding_ticket_stop_a_stale_order() {
     assert!(job.try_action(Door, no_risk).is_err());
     job.play(&[Go(Panel), Directory]);
     assert!(job.try_action(Switch, no_risk).is_err());
-    job.play(&[SelectCircuit(Circuit::Both)]);
+    job.play(&[SelectCircuit(Circuit::Main)]);
     assert!(job.try_action(Switch, no_risk).is_err());
     job.play(&[
-        SelectCircuit(Circuit::Neighbour),
+        SelectCircuit(Circuit::Branch(1)),
         Switch,
         Switch,
         SelectCircuit(Circuit::Bay),
@@ -766,7 +823,7 @@ fn superseded_shared_work_releases_its_worker_and_only_its_own_holds_once() {
         let mut job = Job::new(true, WarrantyTier::None);
         job.play(SECURE);
         job.world.get_mut::<Charger>(job.other).unwrap().is_disabled = was_disabled;
-        job.play(&[SelectCircuit(Circuit::Both)]);
+        job.play(&[SelectCircuit(Circuit::Main)]);
         assert_eq!(
             job.world.get::<Charger>(job.other).unwrap().is_disabled,
             was_disabled
@@ -849,7 +906,7 @@ fn wrong_branch_marks_only_the_neighbour_for_partial_settlement() {
         other.current_power_kw = 80.;
     }
     job.play(SECURE);
-    job.play(&[SelectCircuit(Circuit::Neighbour), Switch]);
+    job.play(&[SelectCircuit(Circuit::Branch(1)), Switch]);
     assert_eq!(job.order.work.interrupted, 1);
     assert!(job.order.work.powered());
     assert!(!job.unit().connectors.interrupted);
@@ -940,22 +997,294 @@ fn fatality_leaves_the_machine_unavailable_and_never_resolves_the_request() {
     );
 }
 
+fn full_panel() -> (Job, Entity) {
+    let mut job = Job::new(false, WarrantyTier::None);
+    job.play(&[Cancel]);
+    let mut extra = vec![];
+    for n in (6..=39).rev() {
+        extra.push(
+            job.world
+                .spawn((
+                    Charger {
+                        id: format!("chg_{n:02}"),
+                        grid_position: Some((n, 3)),
+                        ..default()
+                    },
+                    BelongsToSite::new(SITE),
+                ))
+                .id(),
+        );
+    }
+    let remote = job
+        .world
+        .spawn((
+            Charger {
+                id: "chg_05".into(),
+                grid_position: Some((7, 4)),
+                ..default()
+            },
+            BelongsToSite::new(SiteId(2)),
+        ))
+        .id();
+    let mut state = SystemState::<Desk>::new(&mut job.world);
+    job.order = state
+        .get_mut(&mut job.world)
+        .start(job.order.unit, 0, false)
+        .unwrap();
+    job.order.work.arrive(Bay);
+    let branches = job.order.breakers().collect::<Vec<_>>();
+    assert_eq!(branches.len(), 36);
+    assert_eq!(branches[0], (job.order.unit, Circuit::Bay));
+    assert_eq!(branches[1], (job.other, Circuit::Branch(1)));
+    assert_eq!(branches[35].0, extra[0]);
+    (job, remote)
+}
+
+#[test]
+fn leaving_from_the_closed_panel_takes_real_time_and_keeps_the_fault() {
+    for circuit in [Circuit::Bay, Circuit::Row(0), Circuit::Main] {
+        let (mut job, _) = full_panel();
+        let before = job.game().cash;
+        let other = job.other;
+        job.world.get_mut::<Charger>(other).unwrap().is_disabled = true;
+        job.play(SECURE);
+        job.play(&[
+            SelectCircuit(circuit),
+            Switch,
+            Lock,
+            Tag,
+            Directory,
+            Go(Bay),
+            Check,
+            Go(Panel),
+        ]);
+        let w = &job.order.work;
+        assert!(w.verified && w.barriers && w.off && !w.directory);
+        let time = w.elapsed;
+        let request = w.quote.request.unwrap();
+        let cleanup = [
+            Directory,
+            Tag,
+            Lock,
+            Switch,
+            Directory,
+            Go(Bay),
+            Barriers,
+            Cancel,
+        ];
+        for action in cleanup {
+            assert_eq!(job.order.work.exit_step(), Some(action));
+            assert!(job.unit().connectors.service && job.unit().is_disabled);
+            job.play(&[action]);
+        }
+        let w = &job.order.work;
+        assert_eq!(w.status, Status::Cancelled);
+        assert!(w.exit_step().is_none());
+        assert!(!w.verified && !w.lock && !w.tag && !w.off && !w.barriers && !w.directory);
+        assert!(w.elapsed - time >= 6.);
+        assert_eq!(job.game().cash, before);
+        assert_eq!(job.unit().current_fault, Some(FaultType::CableTheft));
+        assert_eq!(job.unit().last_hero_service, None);
+        assert_eq!(job.unit().connectors.revision, [4, 7]);
+        assert_eq!(
+            job.world
+                .resource::<RepairRequestRegistry>()
+                .active_for_charger(job.order.unit)
+                .unwrap()
+                .id,
+            request
+        );
+        for (id, _) in job.order.breakers() {
+            let c = job.world.get::<Charger>(id).unwrap();
+            assert!(!c.connectors.service);
+            assert_eq!(c.is_disabled, id == other);
+        }
+        assert!(job.try_action(Cancel, no_risk).is_err());
+        assert!(
+            job.world
+                .resource::<Messages<RepairCompleteEvent>>()
+                .is_empty()
+        );
+    }
+}
+
+#[test]
+fn leaving_never_opens_the_cabinet_or_discards_a_bought_lead() {
+    let mut job = Job::new(false, WarrantyTier::None);
+    assert_eq!(job.order.work.exit_step(), Some(Cancel));
+    job.play(&[Door]);
+    assert_eq!(job.order.work.status, Status::Warning);
+    assert!(job.order.work.exit_step().is_none());
+    job.play(&[Back]);
+    job.play(SECURE);
+    job.play(VERIFY);
+    for &action in ACCESS.iter().chain(&[Fit]).chain(CLOSE) {
+        job.play(&[action]);
+        assert!(job.order.work.exit_step().is_none());
+    }
+    let paid = job.game().cash;
+    job.play(ACCESS);
+    job.play(&[Refit]);
+    job.play(CLOSE);
+    for action in [
+        Go(Panel),
+        Tag,
+        Lock,
+        Switch,
+        Directory,
+        Go(Bay),
+        Barriers,
+        Cancel,
+    ] {
+        assert_eq!(job.order.work.exit_step(), Some(action));
+        job.play(&[action]);
+    }
+    assert_eq!(job.game().cash, paid);
+    assert_eq!(job.unit().connectors.revision, [4, 7]);
+    assert_eq!(job.unit().current_fault, Some(FaultType::CableTheft));
+}
+
+#[test]
+fn a_row_only_interrupts_that_strip_and_the_main_preserves_individual_holds() {
+    let (mut job, remote) = full_panel();
+    let ids = job.order.breakers().map(|(id, _)| id).collect::<Vec<_>>();
+    for id in [ids[1], ids[9], ids[17], ids[18], remote] {
+        let mut c = job.world.get_mut::<Charger>(id).unwrap();
+        c.is_charging = true;
+        c.current_power_kw = 40.;
+        c.allocated_power_kw = 41.;
+        c.requested_power_kw = 55.;
+    }
+    job.world.get_mut::<Charger>(ids[12]).unwrap().is_disabled = true;
+    job.play(SECURE);
+    assert!(
+        job.try_action(SelectCircuit(Circuit::Row(4)), no_risk)
+            .is_err()
+    );
+    job.play(&[SelectCircuit(Circuit::Row(1))]);
+    assert!(job.order.affected().eq(ids[9..18].iter().copied()));
+    job.play(VERIFY);
+    assert_eq!(job.order.work.interrupted, 2);
+    assert!(!job.order.work.verified && job.order.work.powered());
+    for (i, &id) in ids.iter().enumerate() {
+        let c = job.world.get::<Charger>(id).unwrap();
+        assert_eq!(c.is_disabled, i == 0 || (9..18).contains(&i));
+        assert_eq!(c.connectors.interrupted, [9, 17].contains(&i));
+        if c.connectors.interrupted {
+            assert_eq!(
+                (
+                    c.current_power_kw,
+                    c.allocated_power_kw,
+                    c.requested_power_kw
+                ),
+                (0., 0., 0.)
+            );
+        }
+    }
+    job.play(&[Go(Panel), Tag, Lock, Switch, SelectCircuit(Circuit::Row(0))]);
+    job.play(VERIFY);
+    assert!(job.order.work.verified && !job.order.work.powered());
+    assert_eq!(job.order.work.interrupted, 3);
+    job.play(&[Go(Panel), Tag, Lock, Switch, SelectCircuit(Circuit::Main)]);
+    job.play(VERIFY);
+    assert!(job.order.work.verified && !job.order.work.powered());
+    assert_eq!(
+        job.order.work.interrupted, 4,
+        "second cutoff cannot double count a visit"
+    );
+    assert!(
+        ids.iter()
+            .all(|&id| job.world.get::<Charger>(id).unwrap().is_disabled)
+    );
+    let outside = job.world.get::<Charger>(remote).unwrap();
+    assert!(!outside.is_disabled && !outside.connectors.interrupted);
+    assert_eq!(outside.current_power_kw, 40.);
+    job.play(&[Go(Panel), Tag, Lock, Switch, Go(Bay), Barriers, Cancel]);
+    for (i, &id) in ids.iter().enumerate() {
+        assert_eq!(job.world.get::<Charger>(id).unwrap().is_disabled, i == 12);
+    }
+}
+
+#[test]
+fn a_stale_row_only_releases_original_members() {
+    let (mut job, _) = full_panel();
+    let ids = job.order.breakers().map(|(id, _)| id).collect::<Vec<_>>();
+    job.play(SECURE);
+    job.play(&[SelectCircuit(Circuit::Row(2)), Switch]);
+    job.world.get_mut::<Charger>(ids[23]).unwrap().id = "replacement".into();
+    assert!(job.try_action(Switch, no_risk).is_err());
+    let mut state = SystemState::<Desk>::new(&mut job.world);
+    assert!(
+        state
+            .get_mut(&mut job.world)
+            .cancel_if_stale(&mut job.order)
+    );
+    for (i, &id) in ids.iter().enumerate() {
+        assert_eq!(job.world.get::<Charger>(id).unwrap().is_disabled, i == 23);
+    }
+}
+
+#[test]
+fn all_installed_bays_have_independent_breakers_and_only_the_ticket_can_pass() {
+    let (mut job, _) = full_panel();
+    let (last, selector) = job.order.breakers().nth(35).unwrap();
+    job.play(SECURE);
+    for i in [0, 36, usize::MAX] {
+        assert!(
+            job.try_action(SelectCircuit(Circuit::Branch(i)), no_risk)
+                .is_err()
+        );
+    }
+    for entity in [job.other, last] {
+        let mut unit = job.world.get_mut::<Charger>(entity).unwrap();
+        unit.is_charging = true;
+        unit.current_power_kw = 40.;
+    }
+    job.play(&[SelectCircuit(selector), Switch, Lock, Tag]);
+    assert!(job.try_action(Check, no_risk).is_err());
+    job.play(&[Go(Bay), Check]);
+    assert!(!job.order.work.verified && job.order.work.powered());
+    assert_eq!(job.order.work.interrupted, 1);
+    let wrong = job.world.get::<Charger>(last).unwrap();
+    assert!(wrong.is_disabled && wrong.connectors.interrupted);
+    assert_eq!(wrong.current_power_kw, 0.);
+    assert_eq!(
+        job.world
+            .get::<Charger>(job.other)
+            .unwrap()
+            .current_power_kw,
+        40.
+    );
+    job.play(&[Go(Panel), Tag, Lock, Switch, SelectCircuit(Circuit::Bay)]);
+    assert!(!job.world.get::<Charger>(last).unwrap().is_disabled);
+    job.play(VERIFY);
+    assert!(job.order.work.verified);
+    assert_eq!(job.order.work.interrupted, 1);
+    assert_eq!(
+        job.world
+            .get::<Charger>(job.other)
+            .unwrap()
+            .current_power_kw,
+        40.
+    );
+}
+
 #[test]
 fn a_local_trip_preserves_the_other_branch_lock_and_cannot_prove_isolation() {
     let mut w = ticket();
     w.arrive(Bay);
     play(&mut w, SECURE, no_risk);
-    play(&mut w, &[SelectCircuit(Circuit::Neighbour)], no_risk);
+    play(&mut w, &[SelectCircuit(Circuit::Branch(1))], no_risk);
     play(&mut w, VERIFY, no_risk);
     play(&mut w, &[Door], no_risk);
     play(&mut w, &[ContinueLive], || 0.08);
     assert_eq!(w.status, Status::Incident(Incident::Trip));
-    assert!(!w.powered() && w.neighbour_off() && w.lock && w.tag);
-    play(&mut w, &[Back, Door, Go(Panel), Check], no_risk);
+    assert!(!w.powered() && w.off && w.board.feeds(w.circuit, 1) && w.lock && w.tag);
+    play(&mut w, &[Back, Door, Check, Go(Panel)], no_risk);
     assert!(!w.verified);
     play(&mut w, &[Tag, Lock, Switch], no_risk);
-    assert!(!w.neighbour_off() && !w.powered());
-    play(&mut w, &[Lock, Tag, Check], no_risk);
+    assert!(w.circuit == Circuit::Bay && !w.powered());
+    play(&mut w, &[Lock, Tag, Go(Bay), Check], no_risk);
     assert!(w.verified);
 }
 
@@ -1034,6 +1363,77 @@ fn a_blocked_cable_job_can_send_away_only_its_own_driver_once() {
     assert!(job.try_action(Suspend, no_risk).is_err());
     job.world.get_mut::<AgentPos>(car).unwrap().0.x += 1;
     job.play(&[Suspend, Barriers]);
+}
+
+#[test]
+fn holding_the_next_opening_preserves_the_guest_meter_and_the_requested_lead() {
+    use crate::components::{Driver, DriverState};
+    let mut job = Job::new(false, WarrantyTier::None);
+    job.play(&[Cancel]);
+    let unit = job.other;
+    let mut c = job.world.get_mut::<Charger>(unit).unwrap();
+    c.rated_power_kw = 150.;
+    c.charger_type = crate::components::ChargerType::DcFast;
+    c.mate_connector(0, 10.);
+    c.is_charging = true;
+    c.current_power_kw = 24.;
+    let car = job
+        .world
+        .spawn((
+            Driver {
+                assigned_charger: Some(unit),
+                state: DriverState::Charging,
+                charge_received_kwh: 5.,
+                ..default()
+            },
+            BelongsToSite::new(SITE),
+        ))
+        .id();
+    let mut state = SystemState::<(Desk, Commands)>::new(&mut job.world);
+    let (mut desk, mut commands) = state.get_mut(&mut job.world);
+    let before = (desk.game.reputation, desk.game.cash);
+    let mut order = desk.start(unit, 1, false).unwrap();
+    order.work.walking = None;
+    assert_eq!(order.work.power.task, ServiceTask::Cable);
+    desk.act(
+        &mut order,
+        Plan(ServiceTask::Filter),
+        &mut commands,
+        no_risk,
+    )
+    .unwrap();
+    desk.after_visit(&mut order, &mut commands).unwrap();
+    assert!(desk.after_visit(&mut order, &mut commands).is_err());
+    assert_eq!(order.work.status, Status::Cancelled);
+    assert_eq!((desk.game.reputation, desk.game.cash), before);
+    assert_eq!(desk.drivers.get(car).unwrap().charge_received_kwh, 5.);
+    assert!(desk.tech.is_available());
+    let mut unit_ref = desk.units.get_mut(unit).unwrap().1;
+    assert!(unit_ref.is_operational() && !unit_ref.connectors.service);
+    assert_eq!(unit_ref.connectors.engaged, Some(0));
+    assert_eq!(unit_ref.current_power_kw, 24.);
+    let held = Some(ServiceHold {
+        head: 1,
+        task: ServiceTask::Filter,
+    });
+    assert_eq!(unit_ref.connectors.after_visit, held);
+    assert_eq!(unit_ref.total_repair_opex, 0.);
+    // Unplugging frees the hardware, but does not sell the next booking.
+    crate::systems::release_connector(&mut unit_ref, 10.);
+    unit_ref.is_charging = false;
+    assert!(unit_ref.can_accept_driver() && !unit_ref.can_book());
+    assert!(desk.start(unit, 1, true).is_err());
+    assert_eq!(desk.units.get(unit).unwrap().1.connectors.after_visit, held);
+    desk.drivers.get_mut(car).unwrap().state = DriverState::Complete;
+    let mut resumed = desk.start(unit, 1, false).unwrap();
+    assert_eq!(resumed.work.head, 1);
+    assert_eq!(resumed.work.power.task, ServiceTask::Filter);
+    assert_eq!(desk.units.get(unit).unwrap().1.connectors.after_visit, None);
+    resumed.work.walking = None;
+    assert!(desk.after_visit(&mut resumed, &mut commands).is_err());
+    desk.act(&mut resumed, Cancel, &mut commands, no_risk)
+        .unwrap();
+    assert!(desk.units.get(unit).unwrap().1.can_book());
 }
 
 #[test]
@@ -1154,3 +1554,309 @@ fn a_free_reset_recovers_only_the_remaining_capacity_and_a_wrong_swap_costs_mone
     assert_eq!(job.unit().total_repair_opex, 440.);
     job.game().ledger.verify_cash(job.game().cash).unwrap();
 }
+
+#[test]
+fn sweeping_cleans_only_the_filter_and_never_completes_a_cable_ticket() {
+    let mut job = Job::new(false, WarrantyTier::None);
+    let id = job.order.unit;
+    let mut c = job.world.get_mut::<Charger>(id).unwrap();
+    c.rack.filter.zones = [0.94; 3];
+    c.rack.modules[1].wear = 0.79;
+    c.rack.modules[1].tripped = true;
+    let before = c.rack;
+    job.play(SECURE);
+    job.play(VERIFY);
+    job.play(&[Door]);
+    assert!(job.try_action(CleanFilter, no_risk).is_err());
+    job.play(&[Filter]);
+    for a in [Shield, Door, RearDoor, Drawer(0)] {
+        assert!(job.try_action(a, no_risk).is_err());
+    }
+    job.play(&[Filter]);
+    assert_eq!(job.unit().rack.filter, before.filter);
+    job.play(&[Filter, CleanFilter]);
+    assert!(job.try_action(CleanFilter, no_risk).is_err());
+    assert_eq!(job.unit().rack.filter.loading(), 0.);
+    assert_eq!(job.unit().rack.modules[1].wear, before.modules[1].wear);
+    assert!(job.unit().rack.modules[1].tripped);
+    assert!(!job.order.work.serviced());
+    assert!(job.unit().current_fault.is_some());
+    assert_eq!(job.order.work.parts, 0.);
+    job.play(&[Filter, Door]);
+    assert!(!job.order.work.power.filter_out);
+}
+
+#[test]
+fn both_faces_share_one_power_rack_and_a_saved_open_guard_is_recoverable() {
+    let mut job = Job::new(false, WarrantyTier::None);
+    job.play(SECURE);
+    job.play(VERIFY);
+    job.play(&[Door, RearDoor]);
+    let capacity = job.unit().get_derated_power();
+    for a in [
+        Filter,
+        Drawer(0),
+        Shield,
+        Door,
+        ModuleSwitch(0),
+        ReplaceModule(0),
+    ] {
+        assert!(job.try_action(a, no_risk).is_err());
+    }
+    job.play(&[BranchGuard, ModuleSwitch(0)]);
+    assert!(job.unit().rack.modules[0].isolated);
+    assert!(job.unit().get_derated_power() < capacity);
+    assert!(job.try_action(RearDoor, no_risk).is_err());
+    assert!(job.try_action(ModuleSwitch(9), no_risk).is_err());
+    let doc = serde_json::to_vec(&job.order.work).unwrap();
+    let mut resumed: Work = serde_json::from_slice(&doc).unwrap();
+    assert!(resumed.power.rear_open && resumed.power.guard_up);
+    assert!(resumed.power.valid(job.unit()));
+    play(
+        &mut resumed,
+        &[
+            BranchGuard,
+            RearDoor,
+            Drawer(0),
+            ModuleSwitch(0),
+            Drawer(0),
+            Door,
+        ],
+        no_risk,
+    );
+    assert!(!resumed.power.rack.modules[0].isolated);
+    job.play(&[BranchGuard, RearDoor, Drawer(0), ModuleSwitch(0)]);
+    assert_eq!(job.unit().get_derated_power(), capacity);
+    assert!(!job.order.work.serviced());
+    assert_eq!(job.order.work.parts, 0.);
+}
+
+#[test]
+fn a_filter_only_job_needs_no_part_purchase_and_ac_has_no_dc_service_actions() {
+    let mut c = Charger::default();
+    c.rack.filter.zones = [0.86; 3];
+    let mut w = Work::new(
+        &c,
+        Quote::new(&c, &site(), 0, false),
+        false,
+        Board::new(2, 2, 0),
+    );
+    assert_eq!(w.power.task, ServiceTask::Filter);
+    w.arrive(Bay);
+    play(&mut w, SECURE, no_risk);
+    play(&mut w, VERIFY, no_risk);
+    play(&mut w, &[Door, Filter, CleanFilter, Filter, Door], no_risk);
+    assert!(w.serviced());
+    play(&mut w, RESTORE, no_risk);
+    assert_eq!(w.test, Test::Startup);
+    assert_eq!(w.parts, 0.);
+    let ac = Charger {
+        charger_type: crate::components::ChargerType::AcLevel2,
+        ..default()
+    };
+    let mut w = Work::new(
+        &ac,
+        Quote::new(&ac, &site(), 0, false),
+        false,
+        Board::new(2, 2, 0),
+    );
+    w.arrive(Bay);
+    play(&mut w, SECURE, no_risk);
+    play(&mut w, VERIFY, no_risk);
+    play(&mut w, &[Door], no_risk);
+    for a in [
+        Filter,
+        KnockFilter(0),
+        ReplaceFilter,
+        CleanFilter,
+        Drawer(0),
+        RearDoor,
+        BranchGuard,
+        ModuleSwitch(0),
+    ] {
+        blocked(&mut w, a);
+    }
+}
+
+#[test]
+fn taps_clear_only_the_hit_section_and_the_optional_replacement_is_billed_once() {
+    let mut job = Job::new(false, WarrantyTier::None);
+    let id = job.order.unit;
+    let mut c = job.world.get_mut::<Charger>(id).unwrap();
+    c.rack.filter.zones = [0.90, 0.76, 0.88];
+    c.rack.filter.embedded = 0.18;
+    let before = c.rack;
+    job.play(SECURE);
+    job.play(VERIFY);
+    job.play(&[Door]);
+    assert!(job.try_action(KnockFilter(0), no_risk).is_err());
+    job.play(&[Filter]);
+    let cash = job.game().cash;
+    assert!(job.try_action(KnockFilter(3), no_risk).is_err());
+    job.play(&[KnockFilter(1)]);
+    let hit = job.unit().rack;
+    assert_eq!(hit.filter.zones[0], 0.90);
+    assert!(hit.filter.zones[1] < 0.76);
+    assert_eq!(hit.filter.zones[2], 0.88);
+    assert!(hit.airflow() > before.airflow());
+    assert_eq!(job.order.work.parts, 0.);
+    let mut held = job.order.work.clone();
+    let cost = held.power.spec.filter_price();
+    assert!(held.act(ReplaceFilter, cost - 1., no_risk).is_err());
+    assert_eq!(held.power.rack, hit);
+    job.play(&[Filter, Filter, KnockFilter(1), CleanFilter]);
+    assert_eq!(job.game().cash, cash);
+    assert_eq!(job.unit().rack.filter.zones, [0.18; 3]);
+    assert!(job.try_action(KnockFilter(1), no_risk).is_err());
+    job.play(&[ReplaceFilter]);
+    assert_eq!(job.game().cash, cash - cost);
+    assert_eq!(job.order.work.parts, cost);
+    assert_eq!(job.unit().rack.filter.revision, 1);
+    assert!(job.order.work.power.valid(job.unit()));
+    assert_eq!(job.unit().rack.filter.loading(), 0.);
+    assert!(job.try_action(ReplaceFilter, no_risk).is_err());
+    assert_eq!(job.game().cash, cash - cost);
+    assert_eq!(job.unit().rack.modules, before.modules);
+    job.game().ledger.verify_cash(job.game().cash).unwrap();
+}
+
+#[test]
+fn a_stale_gesture_cannot_charge_for_a_filter_someone_else_already_replaced() {
+    let mut job = Job::new(false, WarrantyTier::None);
+    let id = job.order.unit;
+    job.world.get_mut::<Charger>(id).unwrap().rack.filter.zones = [0.78; 3];
+    job.play(SECURE);
+    job.play(VERIFY);
+    job.play(&[Door, Filter]);
+    let balance = job.game().cash;
+    let mut c = job.world.get_mut::<Charger>(id).unwrap();
+    c.rack.filter.revision += 1;
+    c.rack.filter.zones = [0.03; 3];
+    for action in [KnockFilter(0), CleanFilter, ReplaceFilter] {
+        assert!(job.try_action(action, no_risk).is_err());
+    }
+    assert_eq!(job.game().cash, balance);
+    assert_eq!(job.unit().rack.filter.zones, [0.03; 3]);
+    assert_eq!(job.order.work.power.rack.filter.revision, 0);
+}
+
+#[test]
+fn a_walk_up_cleaning_can_end_without_buying_a_cable_but_never_clears_an_urgent_lead() {
+    for urgent in [false, true] {
+        let mut c = Charger::default();
+        c.rack.filter.zones = [0.37; 3];
+        if urgent {
+            c.connectors.heads[0].latch = LeadWear::URGENT;
+        }
+        let mut w = Work::new(
+            &c,
+            Quote::new(&c, &site(), 0, false),
+            false,
+            Board::new(2, 2, 0),
+        );
+        w.arrive(Bay);
+        play(&mut w, SECURE, no_risk);
+        play(&mut w, VERIFY, no_risk);
+        play(
+            &mut w,
+            &[Door, Filter, KnockFilter(1), Filter, Door],
+            no_risk,
+        );
+        assert_eq!(w.serviced(), !urgent);
+        assert_eq!(w.parts, 0.);
+    }
+}
+
+#[test]
+fn a_planned_filter_visit_handles_fresh_or_embedded_dirt_without_purchasing_anything() {
+    for dust in [0., 0.46, 0.79] {
+        let mut c = Charger::default();
+        c.rack.filter.zones = [dust; 3];
+        c.rack.filter.embedded = dust;
+        let mut w = Work::new(
+            &c,
+            Quote::new(&c, &site(), 0, false),
+            false,
+            Board::new(2, 2, 0),
+        );
+        w.arrive(Bay);
+        play(
+            &mut w,
+            &[
+                Plan(ServiceTask::Cable),
+                Plan(ServiceTask::Power),
+                Plan(ServiceTask::Filter),
+            ],
+            no_risk,
+        );
+        assert_eq!(w.power.task, ServiceTask::Filter);
+        assert_eq!(w.elapsed, 0.);
+        play(&mut w, SECURE, no_risk);
+        play(&mut w, VERIFY, no_risk);
+        play(&mut w, &[Door], no_risk);
+        blocked(&mut w, Plan(ServiceTask::Cable));
+        assert!(!w.serviced());
+        play(&mut w, &[Filter, Filter, Door], no_risk);
+        play(&mut w, RESTORE, no_risk);
+        assert_eq!(w.test, Test::Startup);
+        assert!(w.serviced() && !w.power.filter_cleaned && !w.power.filter_replaced);
+        assert_eq!(w.power.rack, c.rack);
+        assert_eq!(w.parts, 0.);
+    }
+}
+
+#[test]
+fn free_cleaning_forecast_uses_embedded_dirt_and_preserves_the_actual_before_reading() {
+    let mut c = Charger::default();
+    c.rack.filter.zones = [0.78, 0.96, 0.89];
+    c.rack.filter.embedded = 0.41;
+    let before = c.rack.airflow();
+    let forecast = c.rack.airflow_after_sweep();
+    assert!(forecast > before && forecast < 1.);
+    let mut w = Work::new(
+        &c,
+        Quote::new(&c, &site(), 0, false),
+        false,
+        Board::new(2, 2, 0),
+    );
+    w.arrive(Bay);
+    play(&mut w, SECURE, no_risk);
+    play(&mut w, VERIFY, no_risk);
+    play(
+        &mut w,
+        &[
+            Door,
+            Filter,
+            KnockFilter(0),
+            Filter,
+            Filter,
+            CleanFilter,
+            Filter,
+        ],
+        no_risk,
+    );
+    assert_eq!(w.power.initial_airflow, Some(before));
+    assert_eq!(w.power.rack.airflow(), forecast);
+    assert_eq!(w.power.rack.filter.revision, 0);
+    assert_eq!(w.parts, 0.);
+    let mut faulty = ticket();
+    faulty.arrive(Bay);
+    blocked(&mut faulty, Plan(ServiceTask::Filter));
+    blocked(&mut faulty, Plan(ServiceTask::Power));
+}
+
+#[test]
+fn legacy_power_only_jobs_keep_their_original_target_on_reload() {
+    for (old, expected) in [(true, ServiceTask::Power), (false, ServiceTask::Cable)] {
+        let mut json = serde_json::to_value(RackJob::default()).unwrap();
+        let job = json.as_object_mut().unwrap();
+        job.remove("task");
+        job.remove("initial_airflow");
+        job.insert("power_only".into(), old.into());
+        let loaded: RackJob = serde_json::from_value(json).unwrap();
+        assert_eq!(loaded.task, expected);
+        assert!(loaded.initial_airflow.is_none());
+    }
+}
+
+mod callouts;

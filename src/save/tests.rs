@@ -13,6 +13,7 @@ use crate::{
 };
 use bevy::ecs::system::{RunSystemOnce, SystemState};
 use std::path::PathBuf;
+mod compat;
 mod shifts;
 
 struct TestFolder(PathBuf);
@@ -808,12 +809,12 @@ fn concurrent_save_failed_write_and_newer_formats_preserve_disk_data() {
     assert!(!checkpoint(stale.world_mut(), false, true));
     let head = folder.0.join("kwtycoon.company.b");
     assert_eq!(std::fs::read(&backup).unwrap(), original);
-    std::fs::write(&head, b"KWT2:newer").unwrap();
+    std::fs::write(&head, b"KWT3:newer").unwrap();
     let mut old_version = boot(&folder, Launch::New);
     let w = old_version.world_mut();
     add_sites(w, &[SiteArchetype::Marina]);
     assert!(!checkpoint(w, false, true));
-    assert_eq!(std::fs::read(&head).unwrap(), b"KWT2:newer");
+    assert_eq!(std::fs::read(&head).unwrap(), b"KWT3:newer");
     assert_eq!(std::fs::read(&backup).unwrap(), original);
 }
 

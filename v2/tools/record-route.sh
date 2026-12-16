@@ -1,6 +1,6 @@
 #!/bin/sh
 # Record live visits or the interactive maintenance demo.
-# Usage: v2/tools/record-route.sh [driver|parking|marina|marina-rescue|hero|mallard|people|garage|garage-rack|connectors|inspection|jam|jam-guard|jam-tech|jam-overview]
+# Usage: v2/tools/record-route.sh [driver|parking|marina|marina-rescue|theft|prevention|work-order|cut|hero|mallard|people|garage|garage-rack|connectors|inspection|jam|jam-guard|jam-tech|jam-overview]
 set -eu
 cd "$(dirname "$0")/../.."
 command -v ffmpeg >/dev/null || { echo 'Install ffmpeg to encode a movie.' >&2; exit 1; }
@@ -10,6 +10,8 @@ case "$movie" in
     parking) set -- --verify-traffic --photo-visit ;;
     marina) set -- --verify-marina ;;
     hero) set -- --verify-hero ;;
+    theft|prevention|work-order) set -- --verify-hero "--film-$movie" ;;
+    cut) set -- --verify-hero --film-cut ;;
     mallard) set -- --verify-mallard ;;
     connectors) set -- --verify-connectors ;;
     inspection) set -- --verify-wear ;;
@@ -21,7 +23,7 @@ case "$movie" in
             ant|mallard) movie="$movie-$KW_HERO" ;;
         esac
         ;;
-    *) echo 'Choose driver, parking, marina, marina-rescue, hero, mallard, people, garage, garage-rack, connectors, inspection, jam, jam-guard, jam-tech or jam-overview.' >&2; exit 2 ;;
+    *) echo 'Choose driver, parking, marina, marina-rescue, theft, prevention, work-order, cut, hero, mallard, people, garage, garage-rack, connectors, inspection, jam, jam-guard, jam-tech or jam-overview.' >&2; exit 2 ;;
 esac
 mkdir -p v2/captures
 frames=$(mktemp -d "$PWD/v2/captures/route.XXXXXX")
@@ -63,7 +65,7 @@ cat "$frames/play.log"
 wait "$encoder"
 encoder=
 test -s "$frames/video.mp4"
-if [ "$movie" = mallard ] || [ "$movie" = people ]; then
+if [ "$movie" = mallard ] || [ "$movie" = people ] || [ "$movie" = work-order ]; then
     # No charging audio during this portrait. Omit the silent track.
     ffmpeg -nostdin -y -loglevel error -i "$frames/video.mp4" \
         -c:v copy -an -movflags +faststart "$frames/movie.mp4"

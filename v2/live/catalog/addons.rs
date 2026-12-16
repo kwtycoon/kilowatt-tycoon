@@ -7,15 +7,16 @@ use kilowatt_tycoon::resources::{
     BuildTool, ChargerPadType, SiteGrid,
     TileContent::{self, *},
 };
+use kilowatt_tycoon::ui::build_catalog;
 
 #[derive(Clone, Copy)]
 enum Product {
-    Ground(TileContent),
+    Ground(TileContent, f32),
     Canopy,
     Lead,
 }
 
-const TOOLS: [BuildTool; 10] = [
+const TOOLS: [BuildTool; 13] = [
     BuildTool::AmenityWifiRestrooms,
     BuildTool::AmenityLoungeSnacks,
     BuildTool::AmenityRestaurant,
@@ -25,7 +26,10 @@ const TOOLS: [BuildTool; 10] = [
     BuildTool::BatteryStorage,
     BuildTool::SolarCanopy,
     BuildTool::PhotovoltaicCanopy,
+    BuildTool::Transformer100kVA,
+    BuildTool::Transformer500kVA,
     BuildTool::Transformer1000kVA,
+    BuildTool::Transformer2500kVA,
 ];
 pub(super) const COUNT: usize = TOOLS.len() + 1;
 pub(super) const WIDTH: u32 = 640;
@@ -37,9 +41,12 @@ fn subject(index: usize) -> (&'static str, Product) {
     };
     let product = match tool {
         BuildTool::PhotovoltaicCanopy => Product::Canopy,
-        _ => Product::Ground(hud::addon_tile(tool).unwrap()),
+        _ => Product::Ground(
+            hud::addon_tile(tool).unwrap(),
+            tool.transformer_kva().unwrap_or_default(),
+        ),
     };
-    (hud::addon_slug(tool).unwrap(), product)
+    (build_catalog::key(tool).unwrap(), product)
 }
 
 fn orientation(product: Product) -> Transform {
@@ -48,15 +55,15 @@ fn orientation(product: Product) -> Transform {
     let (span, yaw, pitch) = match product {
         Product::Canopy => (vec3(4., 5., 7.36), -0.715_f32, 0.483_f32),
         Product::Lead => (vec3(0.575, 0.411, 0.28), -0.327, 0.178),
-        Product::Ground(BoosterPad) => (vec3(3.6, 6.65, 3.6), -0.608, 0.315),
-        Product::Ground(SecurityPad) => (vec3(8., 5.5, 8.), -0.535, 0.363),
-        Product::Ground(BatteryPad) => (vec3(8., 3.5, 8.), -0.476, 0.369),
-        Product::Ground(TransformerPad) => (vec3(8., 4., 8.), -0.485, 0.38),
+        Product::Ground(BoosterPad, _) => (vec3(3.6, 6.65, 3.6), -0.608, 0.315),
+        Product::Ground(SecurityPad, _) => (vec3(8., 5.5, 8.), -0.535, 0.363),
+        Product::Ground(BatteryPad, _) => (vec3(8., 3.5, 8.), -0.476, 0.369),
+        Product::Ground(TransformerPad, _) => (vec3(8., 4.3, 8.), -0.468, 0.351),
         // The conversion cabinet sits on the left post, below the eave.
-        Product::Ground(SolarPad) => (vec3(12., 3.3, 8.), 0.594, 0.335),
-        Product::Ground(tile) => {
+        Product::Ground(SolarPad, _) => (vec3(12., 4., 8.), 0.522, 0.398),
+        Product::Ground(tile, _) => {
             let (w, d) = tile.structure_size().unwrap().dimensions();
-            (vec3(4. * w as f32, 5., 4. * d as f32), -0.465, 0.404)
+            (vec3(4. * w as f32, 6.5, 4. * d as f32), -0.435, 0.36)
         }
     };
     let center = if matches!(product, Product::Lead) {
@@ -180,8 +187,8 @@ pub(super) fn setup(
                 },
             ))
             .with_children(|root| match product {
-                Product::Ground(tile) => scenery::bake(
-                    terrain::catalog_block(tile, 1000.),
+                Product::Ground(tile, kva) => scenery::bake(
+                    terrain::catalog_block(tile, kva),
                     root,
                     meshes,
                     materials,
@@ -260,9 +267,11 @@ pub(super) fn save(source: RgbaImage, index: usize) {
     let cutout = thumbnail(source);
     cutout.save(&path).unwrap();
     if !matches!(product, Product::Lead) {
-        miniature(&cutout)
-            .save(dir.join(format!("{slug}-thumb.png")))
-            .unwrap();
+        let small = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("assets")
+            .join(build_catalog::thumbnail(slug));
+        std::fs::create_dir_all(small.parent().unwrap()).unwrap();
+        miniature(&cutout).save(small).unwrap();
     }
     info!("Catalog add-on saved to {}", path.display());
 }

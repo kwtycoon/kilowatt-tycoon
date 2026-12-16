@@ -63,6 +63,7 @@ fn service_meshes_and_variants_match_every_shell() {
                 );
             }
         }
+        eprintln!("Service geometry {model} · {draws} draws · {triangles} triangles");
         assert!(
             draws < 145 && triangles < 180_000,
             "model {model} needs {draws} draws and {triangles} triangles"
@@ -737,6 +738,125 @@ fn module_core_lifts_clear_before_turning_and_returns_to_its_own_bed() {
                     assert!((offset.abs() - half).max(Vec3::ZERO).length() > 0.0126 * l.k);
                 }
             }
+        }
+    }
+}
+
+#[test]
+fn every_dc_shell_has_a_reversible_intake_and_a_branch_per_drawer() {
+    for model in 1..=5 {
+        let l = Layout::new(model);
+        let groups = components(model, 3, [0; 2], 100.);
+        for joint in [Joint::Filter, Joint::Rear, Joint::Guard, Joint::Brush] {
+            assert_eq!(groups.iter().any(|g| g.joint == joint), !l.ac);
+        }
+        let levers = groups
+            .iter()
+            .filter(|g| matches!(g.joint, Joint::Branch(_)))
+            .count();
+        assert_eq!(levers, l.modules());
+        if l.ac {
+            continue;
+        }
+        for step in 0..=40 {
+            let t = step as f32 / 40.;
+            let p = Pose {
+                rear: t,
+                filter_travel: t,
+                ..default()
+            };
+            let h = l.rear_hinge();
+            assert!(l.frame(&p, Joint::Rear).transform_point(h).distance(h) < 1e-5);
+            let points = contact(model, &p, Part::FilterMedia).unwrap();
+            let center = (points[0] + points[1] + points[2] + points[3]) * 0.25;
+            assert!(target(model, &p, Part::FilterMedia).distance(center) < 0.004);
+            // The carrier cannot tip until the back has cleared the frame.
+            if (points[0].y - points[2].y).abs() > 1e-5 {
+                assert!(points.iter().all(|p| p.z > l.front));
+            }
+            assert!(points.iter().all(|p| p.x.abs() < 0.5 * l.width));
+        }
+        for i in 0..l.modules() {
+            let hand = |state| {
+                target(
+                    model,
+                    &Pose {
+                        branch: [state; 3],
+                        ..default()
+                    },
+                    Part::Branch(i),
+                )
+            };
+            assert!(hand(1.).y > hand(0.).y && hand(0.).y > hand(-1.).y);
+            assert!(hand(0.).z > -l.front && hand(0.).x.abs() < l.width * 0.5);
+        }
+        let dusty = |t| {
+            cooling::Loading::from_pose(&Pose {
+                filter_dust: [0.85; 3],
+                filter_sweep: t,
+                ..default()
+            })
+            .fold(l)
+        };
+        let clean = cooling::Loading::default().fold(l);
+        let cleared = dusty(Some(1.));
+        assert_eq!(cleared.colors, clean.colors);
+        assert_eq!(cleared.positions, clean.positions);
+        assert!(dusty(None).indices.len() > dusty(Some(0.5)).indices.len());
+        assert!(dusty(Some(0.5)).indices.len() > clean.indices.len());
+    }
+}
+
+#[test]
+fn knocking_a_pleat_keeps_touch_mesh_glove_and_particles_on_the_same_section() {
+    for model in 2..=5 {
+        let layout = Layout::new(model);
+        let resting = Pose {
+            filter_travel: 1.,
+            ..default()
+        };
+        let mut right: Option<Vec3> = None;
+        for i in 0..3 {
+            let pleats = Part::Pleats(i);
+            let target_at_rest = target(model, &resting, pleats);
+            let corners = contact(model, &resting, pleats).unwrap();
+            assert!(corners[0].midpoint(corners[2]).distance(target_at_rest) < 0.001);
+            if let Some(edge) = right {
+                assert!(corners[0].distance(edge) < 0.00001);
+            }
+            right = Some(corners[1]);
+
+            let strike = |t| Pose {
+                knock: Some((i, t, 0.52)),
+                ..resting
+            };
+            assert!(!Show::Dust.enabled(&strike(0.18)));
+            assert!(Show::Dust.enabled(&strike(0.52)));
+            assert!(!Show::Dust.enabled(&strike(1.)));
+            let pressed = target(model, &strike(0.26), pleats);
+            let axis = layout.frame(&resting, Joint::Filter).rotation * Vec3::Y;
+            assert!((pressed - target_at_rest).dot(axis) < -0.004);
+            assert_eq!(target(model, &strike(0.88), pleats), target_at_rest);
+
+            let puff = |t| {
+                cooling::Puff::from_pose(&strike(t))
+                    .unwrap()
+                    .particles(layout)
+            };
+            let first = puff(0.31);
+            let peak = puff(0.52);
+            assert_eq!(
+                peak.positions,
+                puff(0.52).positions,
+                "pause must freeze the burst"
+            );
+            assert_ne!(peak.positions, first.positions);
+            assert!(peak.colors.iter().any(|c| c[3] > 0.45));
+            assert!(peak.colors.iter().all(|c| (0.0..=1.).contains(&c[3])));
+            let centre =
+                first.positions.iter().map(|v| v[0]).sum::<f32>() / first.positions.len() as f32;
+            assert!((centre - layout.section(i).x).abs() < 0.03);
+            assert!(puff(1.).colors.iter().all(|c| c[3] < 0.001));
         }
     }
 }

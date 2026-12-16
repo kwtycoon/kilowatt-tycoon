@@ -380,7 +380,7 @@ pub struct ServiceStrategy {
     pub maintenance_investment: f32,
 
     // === Comfort (The "Ice") ===
-    /// Amenity counts: [WiFi+Restrooms, Lounge+Snacks, Restaurant]
+    /// Amenity counts in AmenityType::index order, including driver rest.
     /// Multiple amenities stack - patience multipliers compound multiplicatively,
     /// OPEX costs sum additively.
     pub amenity_counts: [u32; 4],
@@ -411,7 +411,7 @@ impl Default for ServiceStrategy {
 
 impl ServiceStrategy {
     /// Get the patience depletion multiplier based on placed amenities.
-    /// Each amenity compounds multiplicatively: 0.85^wifi * 0.70^lounge * 0.50^restaurant
+    /// Each additional amenity multiplies the remaining patience loss rate.
     pub fn patience_multiplier(&self) -> f32 {
         let [wifi, lounge, restaurant, rest_lounge] = self.amenity_counts;
         ops::powf(0.85, wifi as f32)
@@ -451,16 +451,16 @@ impl ServiceStrategy {
         let [wifi, lounge, restaurant, rest_lounge] = self.amenity_counts;
         let mut parts = Vec::new();
         if wifi > 0 {
-            parts.push(format!("{}x WiFi", wifi));
+            parts.push(format!("{wifi} × Wi-Fi & restrooms"));
         }
         if lounge > 0 {
-            parts.push(format!("{}x Lounge", lounge));
+            parts.push(format!("{lounge} × Lounge & snacks"));
         }
         if restaurant > 0 {
-            parts.push(format!("{}x Restaurant", restaurant));
+            parts.push(format!("{restaurant} × Restaurant"));
         }
         if rest_lounge > 0 {
-            parts.push(format!("{}x Driver Rest", rest_lounge));
+            parts.push(format!("{rest_lounge} × Driver rest"));
         }
         if parts.is_empty() {
             "None".to_string()
@@ -522,12 +522,7 @@ impl ServiceStrategy {
     fn count_amenities(amenities: &[(i32, i32, AmenityType)]) -> [u32; 4] {
         let mut counts = [0u32; 4];
         for (_, _, amenity_type) in amenities {
-            match amenity_type {
-                AmenityType::WifiRestrooms => counts[0] += 1,
-                AmenityType::LoungeSnacks => counts[1] += 1,
-                AmenityType::Restaurant => counts[2] += 1,
-                AmenityType::DriverRestLounge => counts[3] += 1,
-            }
+            counts[amenity_type.index()] += 1;
         }
         counts
     }

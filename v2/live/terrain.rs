@@ -8,7 +8,7 @@ use kilowatt_tycoon::resources::{MultiSiteManager, SiteGrid, SiteId, TileContent
 use rand::{Rng, SeedableRng, rngs::StdRng};
 
 mod canopy;
-pub(super) use canopy::build as catalog_canopy;
+pub(super) use canopy::{CanopyDeck, build as catalog_canopy};
 mod forecourt;
 pub(super) use kilowatt_tycoon::helpers::parking::stall_extent;
 mod guides;
@@ -87,6 +87,9 @@ pub(super) fn draw(
     mut rivers: ResMut<Assets<water::Surface>>,
     (pavement, tree_materials): (Res<paving::Paving>, Res<trees::Materials>),
 ) {
+    if cfg!(target_arch = "wasm32") && !scene.active {
+        return;
+    }
     let site = sites.active_site();
     let (camera, orbit) = *camera;
     for (obstacle, mut visibility) in &mut obstacles {

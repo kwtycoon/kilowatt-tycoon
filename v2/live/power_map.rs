@@ -21,14 +21,11 @@ const EV: Color = Color::srgb_u8(108, 227, 178);
 const EXPORT: Color = Color::srgb_u8(92, 215, 220);
 const NAVY: Color = Color::srgb_u8(13, 30, 53);
 const BUS: Color = Color::srgb_u8(131, 160, 183);
-const IDLE: f32 = 0.05;
-
-#[derive(SystemSet, Debug, Hash, PartialEq, Eq, Clone, Copy)]
-pub(super) struct Flow;
+pub(super) const IDLE: f32 = 0.05;
 
 pub(super) fn install(app: &mut App) {
     app.init_resource::<Readouts>()
-        .add_systems(Update, draw.after(GameSystemSet::UiUpdate).in_set(Flow));
+        .add_systems(Update, draw.after(GameSystemSet::UiUpdate));
 }
 
 #[derive(Resource, Default)]

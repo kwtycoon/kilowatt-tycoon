@@ -5,6 +5,8 @@ mod cabin;
 mod cast;
 mod handling;
 use handling::grinder;
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) use handling::work_order;
 pub(crate) use handling::{Action as ServiceAction, Signal, door_open};
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) mod portraits;
@@ -19,15 +21,13 @@ use kilowatt_tycoon::{
     components::{
         BelongsToSite, Charger, Driver, DriverMood, DriverState, Hacker, HackerAttackType,
         HackerPhase, HackerTarget, HackerVariant, MovementPhase, Robber, RobberPhase,
-        RobberVariant, Technician, TechnicianPhase, VehicleMovement, VehicleType,
+        RobberVariant, StolenCable, Technician, TechnicianPhase, VehicleMovement, VehicleType,
     },
     resources::{
         GameClock, HeroAssignment, MultiSiteManager, SiteGrid, TechnicianApproach,
         TechnicianGender, TechnicianState,
     },
-    systems::{
-        ambient_traffic::AmbientVehicle, power::EmergencyFiretruck, sprite::StolenCableSprite,
-    },
+    systems::{ambient_traffic::AmbientVehicle, power::EmergencyFiretruck},
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -35,12 +35,24 @@ use std::{
 };
 use tailor::geometry;
 
+pub(super) struct Loot {
+    pub carrier: Entity,
+    pub elapsed: f32,
+    pub lead: super::equipment::lead::Deployment,
+}
+
 /// Live 3D roots indexed by original ECS identity (including seated riders).
 #[derive(Resource, Default)]
 pub(super) struct Actors {
     pub exterior: HashMap<Entity, Transform>,
     /// Wheel/jacket contact in world space, only while the actor is working.
     pub grinding: HashMap<Entity, Vec3>,
+    /// A wheel can be spinning before the first spark.
+    pub motors: HashMap<Entity, Entity>,
+    /// Active groove by dispenser. Dropping contact restores an unbroken lead.
+    pub cuts: HashMap<Entity, super::equipment::lead::Grind>,
+    /// The original plug in the successful thief’s hand, by cabinet.
+    pub loot: HashMap<Entity, Loot>,
     /// Hip, knee, ankle and toe of each leg in the solver's world frame.
     pub legs: HashMap<Entity, [[Vec3; 4]; 2]>,
     /// Enclosed drivers stay separate so clicks on a windscreen select the car.
@@ -90,7 +102,6 @@ enum Role {
 enum Bone {
     Helmet,
     Visor,
-    Cable,
     Prop,
 }
 
@@ -188,7 +199,13 @@ impl Motion {
             && position.distance_squared(destination) < 0.01
             && self.work_face.is_none_or(|goal| goal.dot(facing) > 0.998);
         self.walking += ((if step > 0.001 && !on_task { 1. } else { 0. }) - self.walking) * blend;
-        self.working += ((if on_task { 1. } else { 0. }) - self.working) * blend;
+        if on_task && self.work_face.is_some() && matches!(role, Role::Hacker(_) | Role::Robber(_))
+        {
+            // A controlled two-handed lift. The tool solver eases both ends.
+            self.working = (self.working + dt / 0.49).min(1.);
+        } else {
+            self.working += ((if on_task { 1. } else { 0. }) - self.working) * blend;
+        }
         // At accelerated simulation speeds, cap the leg cadence for readability.
         let pace = if self.rush > 0.5 { 5.6 } else { 2.9 };
         let cycle = rig::stride(role, self.rush > 0.5);
@@ -240,9 +257,8 @@ struct Cast {
 fn actor_meshes(role: Role, meshes: &mut Assets<Mesh>) -> Vec<(Bone, Handle<Mesh>)> {
     let parts = match role {
         Role::Rider(..) => vec![Bone::Helmet, Bone::Visor],
-        Role::Cabin(_) => vec![],
+        Role::Cabin(_) | Role::Robber(_) => vec![],
         Role::Customer(_) | Role::Hacker(_) | Role::Technician(_) => vec![Bone::Prop],
-        Role::Robber(_) => vec![Bone::Cable],
     };
     parts
         .into_iter()
@@ -294,7 +310,7 @@ fn sync(
         )>,
     >,
     transforms: Query<(&GlobalTransform, Option<&Charger>)>,
-    cables: Query<&StolenCableSprite>,
+    stolen: Query<&StolenCable>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut mats: ResMut<Assets<StandardMaterial>>,
     mut cast: Local<Cast>,
@@ -311,6 +327,9 @@ fn sync(
     } = &mut *cast;
     live.exterior.clear();
     live.grinding.clear();
+    live.cuts.clear();
+    live.loot.clear();
+    live.motors.clear();
     live.legs.clear();
     live.cabin.clear();
     live.stationed.clear();
@@ -578,13 +597,25 @@ fn sync(
             0.
         };
         pose.impatience += (impatient - pose.impatience) * ((time - pose.time) * 6.).clamp(0., 1.);
+        let taking = stolen.get(entity).ok().zip(cut).zip(robber);
         let root = if let Some(root) = fixed {
             pose.time = time;
             pose.steering = poses.steering.get(&entity).copied().unwrap_or(0.);
             root
+        } else if let Some(((loot, goal), thief)) = taking {
+            goal.depart(
+                pose,
+                role,
+                pos,
+                scene.map(thief.move_target),
+                loot.elapsed,
+                time,
+            )
         } else {
+            let drawing_back = !task && actor.cutter.as_ref().is_some_and(|kit| kit.withdraw(time));
+            let planted = task || drawing_back;
             pose.work_face = if let Some(goal) = cut {
-                task.then_some(goal.face)
+                planted.then_some(goal.face)
             } else {
                 target.filter(|_| task && radius < 2.).and_then(|pad| {
                     let site = sites.active_site()?;
@@ -600,7 +631,14 @@ fn sync(
                     Some(vec3(if pair { -0.54 } else { 0.26 }, 0., -1.).normalize() * sign)
                 })
             };
-            pose.update(role, pos, target, task && !at_inlet, radius, time);
+            pose.update(
+                role,
+                if drawing_back { pose.position } else { pos },
+                target,
+                planted && !at_inlet,
+                radius,
+                time,
+            );
             if let Some(t) = tech
                 && (t.phase == TechnicianPhase::WalkingToCharger
                     || (task && !at_inlet && pose.working < 0.88))
@@ -630,7 +668,7 @@ fn sync(
                 0.
             } else if task && radius > 3. {
                 0.16
-            } else if task {
+            } else if planted {
                 0.055
             } else {
                 0.
@@ -682,11 +720,37 @@ fn sync(
             let solved = handling::visit(&actor.skin, 0, at, pose, frame.action, |_| None, |_| 0.);
             (at, solved)
         } else if let Some(kit) = &mut actor.cutter {
-            let (solved, hit, grip) = grinder::solve(&actor.skin, role, pose, root, cut);
+            let remaining = robber
+                .map(|r| r.steal_timer)
+                .or_else(|| hacker.map(|h| h.hack_timer));
+            let cut = cut.map(|goal| kit.advance(goal, remaining.filter(|_| task), pose));
+            let take = taking.map(|((loot, goal), _)| goal.take(root, pose, loot.elapsed));
+            let (solved, hit, grip) = grinder::solve(&actor.skin, role, pose, root, cut, take);
+            if let (Some(take), Some(((loot, _), thief))) = (take, taking) {
+                let legs = [1, 5].map(|i| {
+                    std::array::from_fn(|k| root.transform_point(solved.joints[i + k].translation))
+                });
+                live.loot.insert(
+                    thief.target_charger,
+                    Loot {
+                        carrier: entity,
+                        elapsed: loot.elapsed,
+                        lead: take.deployment(root, legs),
+                    },
+                );
+            }
             tool = Some(grip);
             let actual = hit.filter(|_| task);
-            if let Some(anchor) = actual {
-                live.grinding.insert(entity, anchor.translation);
+            let unit = robber
+                .map(|r| r.target_charger)
+                .or_else(|| attack.map(|a| a.0));
+            let powered = task && pose.working > 0.16 && cut.is_some();
+            if powered && let Some(unit) = unit {
+                live.motors.insert(entity, unit);
+                if let (Some(anchor), Some(goal)) = (actual, cut) {
+                    live.grinding.insert(entity, anchor.translation);
+                    live.cuts.insert(unit, goal.grind);
+                }
             }
             kit.display(
                 &mut commands,
@@ -694,6 +758,7 @@ fn sync(
                 root.mul_transform(solved.prop),
                 time,
                 actual,
+                powered,
             );
             (root, solved)
         } else {
@@ -796,7 +861,6 @@ fn sync(
                         .mul_transform(Transform::from_xyz(dx, dy, dz).with_scale(vec3(1., h, 1.)))
                 }
                 Bone::Prop => solved.prop,
-                Bone::Cable => solved.cable,
             };
             place(part, local);
         }
@@ -826,14 +890,6 @@ fn sync(
                     );
                 }
             }
-        }
-        if let Some((Bone::Cable, part)) = actor.parts.first() {
-            let carried = cables.iter().any(|c| c.robber_entity == entity);
-            commands.entity(*part).insert(if carried {
-                Visibility::Visible
-            } else {
-                Visibility::Hidden
-            });
         }
     }
     actors.retain(|_, actor| {

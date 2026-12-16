@@ -2,7 +2,7 @@
 //! obstacle-aware surface as the operator, then report the logical bay to
 //! dispatch. No vehicle path, reservation or collision tile changes hands.
 use super::{
-    orders::{MapCache, stand},
+    orders::{MapCache, Post, stand},
     walk, *,
 };
 use crate::live::{
@@ -96,7 +96,7 @@ fn approach(
             TechnicianPhase::WalkingToCharger => units
                 .get(tech.target_charger)
                 .ok()
-                .and_then(|c| stand(&scene, site, c, true, 1.))
+                .and_then(|c| stand(&scene, site, c, Post::Work))
                 .map_or(tile, |(p, _)| p),
             TechnicianPhase::WalkingToExit => tile,
             _ => continue,

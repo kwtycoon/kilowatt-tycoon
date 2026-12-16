@@ -28,6 +28,9 @@ mod incidents_test;
 #[path = "hero_test.rs"]
 mod hero_test;
 
+#[path = "navigation_test.rs"]
+mod navigation_test;
+
 #[path = "management_test.rs"]
 mod management_test;
 
@@ -114,7 +117,16 @@ pub(super) fn install(app: &mut App) {
         operator_test::install(app);
         return;
     }
-    if std::env::args().any(|s| matches!(s.as_str(), "--verify-onboarding" | "--verify-shift")) {
+    if std::env::args().any(|s| {
+        matches!(
+            s.as_str(),
+            "--verify-onboarding"
+                | "--verify-shift"
+                | "--verify-maintenance"
+                | "--verify-booked"
+                | "--verify-garage-tech"
+        )
+    }) {
         onboarding_test::install(app);
         return;
     }
@@ -134,7 +146,8 @@ pub(super) fn install(app: &mut App) {
     if !routes {
         record::Recording::install(app);
     }
-    let every_bay = std::env::args().any(|s| s == "--verify-bays");
+    let every_bay =
+        std::env::args().any(|s| matches!(s.as_str(), "--verify-bays" | "--verify-panels"));
     if every_bay
         || std::env::args().any(|s| {
             matches!(
@@ -170,6 +183,8 @@ pub(super) fn install(app: &mut App) {
         service_test::install(app);
     } else if std::env::args().any(|s| s == "--verify-incidents") {
         incidents_test::install(app);
+    } else if std::env::args().any(|s| s == "--verify-navigation") {
+        navigation_test::install(app);
     } else if std::env::args().any(|s| s == "--verify-hero") {
         hero_test::install(app);
     } else if routes {
@@ -205,7 +220,13 @@ pub(super) fn install(app: &mut App) {
 
 fn profile(mut profile: ResMut<PlayerProfile>, mut tutorial: ResMut<TutorialState>) {
     tutorial.skip();
-    profile.character = Some(CharacterKind::Raccoon);
+    profile.character = Some(if std::env::args().any(|arg| arg == "--hero=ant") {
+        CharacterKind::Ant
+    } else if std::env::args().any(|arg| arg == "--hero=mallard") {
+        CharacterKind::Mallard
+    } else {
+        CharacterKind::Raccoon
+    });
     profile.name = "Local playtest".into();
 }
 
@@ -218,12 +239,14 @@ pub(super) struct Run {
     frame: usize,
     elapsed: usize,
     initial_cash: f32,
+    cabinet: Option<BuildTool>,
     visible_frames: usize,
     powered: bool,
     capture: bool,
     management: bool,
     upgrades: bool,
     lighting: bool,
+    canopy: Option<(i32, i32)>,
     cast: bool,
 }
 
@@ -285,10 +308,49 @@ fn drive(
     let Some(i) = frame.checked_sub(16) else {
         return;
     };
-    let (tool, x, y, height) = if let Some(&(tool, x, y)) = PLAN.get(i) {
-        (tool, x, y, 0.)
+    if let Some(target) = run.canopy
+        && (PLAN.len() + 9..=PLAN.len() + 12).contains(&i)
+    {
+        // Exercise real roof picks on both sides of the lot. The two DC
+        // modules share one roof and have separate service tickets.
+        let pads = [
+            (8, 9),
+            if target == (4, 5) { (10, 9) } else { (4, 5) },
+            target,
+        ];
+        let k = i - PLAN.len() - 9;
+        if k > 0 {
+            let id = selected
+                .0
+                .expect("PV panel should select the covered charger");
+            assert_eq!(chargers.get(id).unwrap().grid_position, Some(pads[k - 1]));
+        }
+        if let Some(&(x, y)) = pads.get(k) {
+            let (u, v) = site
+                .grid
+                .get_tile(x, y)
+                .unwrap()
+                .linked_parking_bay
+                .unwrap();
+            let pad = SiteGrid::grid_to_world(x, y);
+            let at = pad.lerp(SiteGrid::grid_to_world(u, v), 0.66) + site.world_offset();
+            pointer.screen_position = Some(view.screen(at.extend(0.), 4.90).unwrap());
+            pointer.just_pressed = true;
+        }
+        return;
+    }
+    let planned = |&(tool, x, y): &(BuildTool, i32, i32)| {
+        // Keep the fixture budget unchanged for the large fleet cabinet.
+        match (run.cabinet, x, y) {
+            (Some(unit), 10, 9) => unit,
+            (Some(BuildTool::ChargerDCFC350), 10, 5) => BuildTool::ChargerDCFC50,
+            _ => tool,
+        }
+    };
+    let (tool, x, y, height) = if let Some(pad @ &(_, x, y)) = PLAN.get(i) {
+        (planned(pad), x, y, 0.)
     } else if i == PLAN.len() + 3 {
-        let spent = PLAN.iter().map(|(tool, _, _)| tool.cost()).sum::<i32>();
+        let spent = PLAN.iter().map(|pad| planned(pad).cost()).sum::<i32>();
         assert_eq!(
             game.cash,
             run.initial_cash - spent as f32,
@@ -300,6 +362,10 @@ fn drive(
         assert_eq!(site.grid.total_battery_kwh, 200.);
         assert!(site.grid.validate_for_open().can_open);
         (BuildTool::Select, 6, 9, 1.25)
+    } else if run.canopy.is_some() && (PLAN.len() + 5..=PLAN.len() + 7).contains(&i) {
+        // A joined DC row and one AC bay in the second row.
+        let (x, y) = [(10, 9), (8, 9), (4, 5)][i - PLAN.len() - 5];
+        (BuildTool::PhotovoltaicCanopy, x, y, 0.)
     } else if run.lighting && (PLAN.len() + 5..=PLAN.len() + 7).contains(&i) {
         (
             BuildTool::PhotovoltaicCanopy,

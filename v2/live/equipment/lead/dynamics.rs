@@ -58,7 +58,7 @@ impl Hull {
     }
 }
 
-struct Clearance {
+pub(super) struct Clearance {
     cabinet: Hull,
     hanger: Option<Vec2>,
     vehicle: Option<Hull>,
@@ -78,7 +78,7 @@ fn approach_weight(distance: f32) -> f32 {
 }
 
 impl Clearance {
-    fn new(model: usize, target: Deployment) -> Self {
+    pub(super) fn new(model: usize, target: Deployment) -> Self {
         let s = charger::size(model);
         let r = charger::radius(model);
         let vehicle = target.vehicle.map(|(pose, (min, max, width))| Hull {
@@ -241,7 +241,7 @@ impl Clearance {
         }
     }
 
-    fn project(&self, v: &mut Vec3) {
+    pub(super) fn project(&self, v: &mut Vec3) {
         *v = self.clear_legs(*v);
         let mut p = v.xz();
         let push = |p: Vec2, center: Vec2, radius: f32| {
@@ -297,7 +297,46 @@ impl Clearance {
                 half: Vec2::splat(0.175 + self.r),
                 right: Vec2::X,
             });
-        let hulls = [Some(self.cabinet), self.vehicle, legs];
+        Route::around([Some(self.cabinet), self.vehicle, legs], a, b)
+    }
+}
+
+// Round the dispenser and both bollards before joining the simulated
+// straight-line escape. The runner starts at the hands-on working stance,
+// while the original map sprite stands at the centre of the pad.
+pub(in crate::live) fn departure(
+    model: usize,
+    at: Vec2,
+    exit: Vec2,
+    distance: f32,
+) -> (Vec2, Vec2) {
+    const JOIN: f32 = 5.;
+    let forward = exit.normalize_or(Vec2::Y);
+    if distance >= JOIN {
+        return (forward * distance, forward);
+    }
+    let size = charger::size(model);
+    let bounds = |center, half| {
+        Some(Hull {
+            center,
+            half,
+            right: Vec2::X,
+        })
+    };
+    let post = |side| bounds(bay::POST * vec2(side, 1.), Vec2::splat(0.32));
+    let cabinet = bounds(
+        Vec2::ZERO,
+        0.5 * vec2(size.width, size.depth) + Vec2::splat(0.35),
+    );
+    let path = Route::around([cabinet, post(1.), post(-1.)], at, forward * JOIN);
+    (
+        path.at(distance * path.length / JOIN),
+        (path.at(0.1) - at).normalize_or(forward),
+    )
+}
+
+impl Route {
+    fn around(hulls: [Option<Hull>; 3], a: Vec2, b: Vec2) -> Self {
         let clear = |p, q| hulls.iter().flatten().all(|h| !h.blocks(p, q));
         if clear(a, b) {
             return Route::direct(a, b);

@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { inflateSync } from "node:zlib";
 import { test, expect, Page } from "@playwright/test";
 
 // ── Bridge helpers ──────────────────────────────────────────────────
@@ -113,7 +116,9 @@ async function waitForElement(
       return e && e.width > 1 && e.height > 1 ? e : null;
     },
     name,
-    { timeout },
+    // The first WebGL frame can block animation callbacks during shader
+    // compilation. Read the last published layout between frames too.
+    { timeout, polling: 100 },
   );
   return el.jsonValue() as Promise<ElementRect>;
 }
@@ -194,7 +199,9 @@ async function tapElementUntil(
 
   while (Date.now() < deadline) {
     attempt++;
-    const el = await waitForElement(page, name, Math.min(10_000, deadline - Date.now()));
+    // Use the action's existing deadline. A second, shorter timeout here
+    // could abort a tap before the first pointer event on slow renderers.
+    const el = await waitForElement(page, name, Math.max(1, deadline - Date.now()));
     const cx = el.x + el.width / 2;
     const cy = el.y + el.height / 2;
     await page.mouse.move(cx, cy);
@@ -257,7 +264,7 @@ async function skipTutorial(page: Page): Promise<void> {
 // Inspect the real save and use the same button as a returning player.
 async function reloadCompany(page: Page, expected: BridgeState, day: number): Promise<void> {
   await expect.poll(() => page.evaluate(() =>
-    ["a", "b"].some(slot => localStorage.getItem("kwtycoon.company." + slot)?.startsWith("KWT1:")),
+    ["a", "b"].some(slot => localStorage.getItem("kwtycoon.company." + slot)?.startsWith("KWT2:")),
   )).toBe(true);
   await page.reload({ waitUntil: "domcontentloaded" });
   await waitForElement(page, "Button_Continue company", 120_000);
@@ -296,6 +303,54 @@ function chooseAction(page: Page, button: string, next: string) {
 test.describe("Full gameplay flow", () => {
   test.setTimeout(480_000);
 
+  test("an older browser company upgrades on a purchase and survives another reload", async ({ page }, info) => {
+    test.skip(info.project.name !== "iphone-14-landscape");
+    const old = readFileSync(join(__dirname, "../../../src/save/tests/fixtures/pre-garage.kwt"), "utf8").trim();
+    await page.goto("/?mute=1", { waitUntil: "domcontentloaded" });
+    await page.evaluate(record => localStorage.setItem("kwtycoon.company.a", record), old);
+    await page.goto("/?view=2d&mute=1#play", { waitUntil: "domcontentloaded" });
+    await waitForElement(page, "Button_Continue company", 90_000);
+    await tapElementUntil(page, "Button_Continue company", "Continue original company", b =>
+      !!b && !b.elements["Button_Continue company"] && b.num_owned_sites === 1 && b.cash === 997_000);
+    expect(await companyCopies(page)).toEqual([old, null]);
+    await page.keyboard.press("Digit1");
+    await placeOnGrid(page, "Charger", "ChargerL2");
+    const built = (await bridge(page))!;
+    expect(built.cash).toBe(994_000);
+    await expect.poll(() => companyCopies(page)).toEqual([old, expect.stringMatching(/^KWT2:4:/)]);
+    const upgraded = await companyCopies(page);
+    await reloadCompany(page, built, 1);
+    expect(await companyCopies(page)).toEqual(upgraded);
+  });
+
+  test("3D Ant resumes an authorized Marina repair before opening and pays for it once", async ({ page }, info) => {
+    test.skip(info.project.name !== "iphone-14-landscape");
+    // A real browser checkpoint with $200 left and Ant 37% of the way through a $200 repair.
+    const job = readFileSync(join(__dirname, "../../../src/save/tests/fixtures/marina-ant.kwt"), "utf8").trim();
+    await page.goto("/?mute=1", { waitUntil: "domcontentloaded" });
+    await page.evaluate(record => localStorage.setItem("kwtycoon.company.a", record), job);
+    await page.goto("/?mute=1#play", { waitUntil: "domcontentloaded" });
+    await waitForElement(page, "Button_Continue company", 120_000);
+    await tapElementUntil(page, "Button_Continue company", "Resume Ant at bay 02", b =>
+      !!b && !b.elements["Button_Continue company"] && b.num_owned_sites === 1 && b.day_number === 2);
+    const latest = async () => {
+      const records = (await companyCopies(page)).filter((s): s is string => !!s);
+      const head = records.sort((a, b) => Number(b.split(":")[1]) - Number(a.split(":")[1]))[0];
+      const snapshot = JSON.parse(inflateSync(Buffer.from(head.split(":")[3], "base64")).toString());
+      const [, charger] = snapshot.equipment.chargers.find(
+        ([, c]: [number, { id: string }]) => c.id === "chg_02");
+      return { cash: snapshot.game.cash, time: snapshot.clock.game_time, charger };
+    };
+    const finished = {
+      cash: 0, time: 0,
+      charger: { current_fault: null, last_hero_service: "Ant", total_repair_opex: 200 },
+    };
+    await expect.poll(latest, { timeout: 90_000 }).toMatchObject(finished);
+    await reloadCompany(page, (await bridge(page))!, 2);
+    await waitForElement(page, "Button_Recall", 60_000);
+    expect(await latest()).toMatchObject(finished);
+  });
+
   test("a damaged copy falls back and two damaged copies need confirmation", async ({ page }, info) => {
     test.skip(info.project.name !== "iphone-14-landscape");
     await page.goto("/?view=2d#play", { waitUntil: "domcontentloaded" });
@@ -330,7 +385,7 @@ test.describe("Full gameplay flow", () => {
     await chooseAction(page, "Replace", "Save now");
     const fresh = (await bridge(page))!;
     await reloadCompany(page, fresh, 1);
-    expect((await companyCopies(page)).every(s => s?.startsWith("KWT1:1:"))).toBe(true);
+    expect((await companyCopies(page)).every(s => s?.startsWith("KWT2:1:"))).toBe(true);
   });
 
   test("a full browser keeps both saves until retry and a practice run leaves them alone", async ({ page }, info) => {
@@ -383,9 +438,268 @@ test.describe("Full gameplay flow", () => {
     await reloadCompany(page, built, 1);
   });
 
+  test("3D filter practice knocks a section clean and reuses the element without a purchase", async ({ page }, info) => {
+    test.skip(info.project.name !== "iphone-14-landscape");
+    test.setTimeout(330_000);
+    await page.goto("/?garage=1&dc=350&task=filter&mute=1#play", { waitUntil: "domcontentloaded" });
+    await waitForElement(page, "Button_Knock left", 120_000);
+    const before = (await bridge(page))!;
+    expect(before.hud_hidden).toBe(true);
+    const buy = Object.keys(before.elements).find(n => /^Button_New filter\s+·\s+\$38$/.test(n));
+    expect(buy).toBeTruthy();
+    await snap(page, "filter-practice");
+    const tap = async (name: string) => {
+      const button = "Button_" + name;
+      await tapElementUntil(page, button, name, b => !!b?.hud_hidden && !b.elements[button]?.width);
+      await waitForElement(page, "Button_Stow filter", 45_000);
+    };
+    // A badly clogged pleat needs a second or third hit. Only the
+    // segment you hit should lose its button once it is clean.
+    await tap("Knock left");
+    expect((await bridge(page))!.elements["Button_Knock left"]).toBeTruthy();
+    // Touch the projected left pleats on this fixed 844 × 390 viewport,
+    // without holding. A slow frame can receive down and up together.
+    for (let i = 0; i < 2 && (await bridge(page))!.elements["Button_Knock left"]; i++) {
+      await page.touchscreen.tap(206, 158);
+      await page.waitForFunction(() => {
+        const b: BridgeState | undefined = (window as any).__kwtycoon_bridge;
+        return b?.hud_hidden && (!b.elements["Button_Stow filter"]?.width ||
+          !b.elements["Button_Knock left"]?.width);
+      }, undefined, { timeout: 30_000, polling: 100 });
+      await waitForElement(page, "Button_Stow filter", 45_000);
+    }
+    const section = (await bridge(page))!;
+    expect(section.elements["Button_Knock left"]).toBeUndefined();
+    expect(section.elements["Button_Knock center"]).toBeTruthy();
+    expect(section.elements["Button_Knock right"]).toBeTruthy();
+    await snap(page, "filter-partial");
+    await tap("Sweep filter");
+    const swept = (await bridge(page))!;
+    expect(swept.elements["Button_Knock dust off"]).toBeUndefined();
+    expect(swept.elements[buy!]).toBeTruthy();
+    // Repeating the cleaning shortcuts must never select the paid part.
+    await page.keyboard.press("Digit1");
+    await page.keyboard.press("Digit2");
+    await tapElementUntil(page, "Button_Stow filter", "Reuse the element",
+      b => !!b?.hud_hidden && !b.elements["Button_Stow filter"]?.width);
+    await waitForElement(page, "Button_Inspect cooling", 45_000);
+    expect((await bridge(page))!.cash).toBeGreaterThanOrEqual(before.cash);
+    expect(await companyCopies(page)).toEqual([null, null]);
+  });
+
+  test("3D navigation keeps the dragged bay under the pointer and the hero under control", async ({ page }, info) => {
+    test.skip(info.project.name !== "iphone-14-landscape");
+    await page.goto("/?mute=1#play", { waitUntil: "domcontentloaded" });
+    await startClassicCompany(page);
+    await snap(page, "navigation-start");
+    await waitForElement(page, "Button_Find hero", 60_000);
+    const before = (await bridge(page))!;
+    expect(before.perspective).toBe(true);
+    const frame = () => page.evaluate(() => new Promise<void>(resolve =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+    // Placement hints are the projections of actual, stationary charger pads.
+    const center = (r: ElementRect) => ({ x: r.x + r.width / 2, y: r.y + r.height / 2 });
+    const pads = Object.keys(before.elements).filter(k => k.startsWith("PlacementHint_Charger_"));
+    const [pad, other] = pads;
+    const from = center(before.elements[pad]);
+    const dest = { x: from.x + 55, y: from.y + 28 };
+    const separation = (b: BridgeState) => {
+      const a = center(b.elements[pad]);
+      const z = center(b.elements[other]);
+      return Math.hypot(a.x - z.x, a.y - z.y);
+    };
+    const expectPadHere = async () => {
+      const p = center((await bridge(page))!.elements[pad]);
+      expect(Math.hypot(p.x - dest.x, p.y - dest.y)).toBeLessThan(2);
+    };
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await frame();
+    await page.mouse.move(dest.x, dest.y, { steps: 4 });
+    await frame();
+    await page.mouse.up();
+    await frame();
+    await expectPadHere();
+    const baseline = separation((await bridge(page))!);
+    await page.mouse.wheel(0, -135);
+    await expect.poll(async () => separation((await bridge(page))!), { timeout: 15_000 })
+      .toBeGreaterThan(baseline * 1.1);
+    await expectPadHere();
+    await snap(page, "navigation-zoom");
+    await page.keyboard.press("Home");
+    await frame();
+    const hero = center(await waitForElement(page, "Button_Find hero"));
+    await page.touchscreen.tap(hero.x, hero.y);
+    await waitForElement(page, "Button_Back to map");
+    await snap(page, "navigation-hero");
+    await page.keyboard.down("w");
+    try {
+      await waitForElement(page, "Button_Recall", 20_000);
+    } finally {
+      await page.keyboard.up("w");
+    }
+    await frame();
+    await snap(page, "navigation-walk");
+    await page.mouse.wheel(0, -68);
+    await page.keyboard.press("e");
+    await frame();
+    expect((await bridge(page))!.elements["Button_Back to map"]?.width).toBeGreaterThan(0);
+    await page.keyboard.press("Escape");
+    await waitForElement(page, "Button_Find hero");
+    await frame();
+    expect((await bridge(page))!.cash).toBe(before.cash);
+    await snap(page, "navigation-return");
+
+    // Build at the saved map projection. A shift-click on the cabinet
+    // should send the hero there, without opening the inspector.
+    await page.keyboard.press("Home");
+    await frame();
+    const key = "PlacementHint_Charger_0";
+    const bay = center(await waitForElement(page, key));
+    await page.keyboard.press("Digit2");
+    await expect.poll(async () => (await bridge(page))?.selected_build_tool,
+      { timeout: 30_000 }).toBe("ChargerDCFC50");
+    await frame(); // Let Build move the projected pads into its narrower viewport.
+    await tapElementUntil(page, key, "Build 50 kW charger", b => !!b && b.cash < before.cash);
+    // Escape first puts down the placement tool, then closes Build.
+    await page.keyboard.press("Escape");
+    await expect.poll(async () => (await bridge(page))?.selected_build_tool,
+      { timeout: 20_000 }).toBeNull();
+    await page.keyboard.press("Escape");
+    await waitForElement(page, "Button_Find hero");
+    await page.keyboard.press("Home");
+    await frame();
+    const built = (await bridge(page))!;
+    await page.mouse.move(bay.x, bay.y);
+    await page.keyboard.down("Shift");
+    try {
+      await page.mouse.down();
+      await frame();
+      await page.mouse.up();
+      await waitForElement(page, "Button_Stop here", 20_000);
+    } finally {
+      await page.keyboard.up("Shift");
+    }
+    await waitForElement(page, "Button_Recall", 180_000);
+    await frame();
+    await snap(page, "navigation-posted");
+    const posted = center(await waitForElement(page, "Button_Find hero"));
+    await page.touchscreen.tap(posted.x, posted.y);
+    const back = center(await waitForElement(page, "Button_Back to map"));
+    await frame();
+    await snap(page, "navigation-guard");
+    await page.touchscreen.tap(back.x, back.y);
+    await waitForElement(page, "Button_Find hero");
+    expect((await bridge(page))!.cash).toBe(built.cash);
+  });
+
+  test("3D garage can leave a verified bay from the closed panel without buying a repair", async ({ page }, info) => {
+    test.skip(info.project.name !== "iphone-14-landscape");
+    test.setTimeout(540_000);
+    // Start with a verified cabinet and an extended tray. Follow the same
+    // way out a player would use after putting the original part back.
+    await page.goto("/?garage=1&dc=350&task=filter&hero=ant&mute=1#play", { waitUntil: "domcontentloaded" });
+    await waitForElement(page, "Button_Stow filter", 120_000);
+    const before = (await bridge(page))!;
+    const step = async (name: string, next: string) => {
+      const button = "Button_" + name;
+      await tapElementUntil(page, button, name, b => !!b?.hud_hidden && !b.elements[button]?.width);
+      await waitForElement(page, "Button_" + next, 150_000);
+    };
+    await step("Leave repair", "Guide me out");
+    expect((await bridge(page))!.elements["Button_Pack up & leave"]).toBeUndefined();
+    await snap(page, "leave-tray");
+    await step("Guide me out", "Stow filter");
+    await step("Stow filter", "Latch cabinet door");
+    await step("Latch cabinet door", "Pack up & leave");
+    await snap(page, "leave-ready");
+    await step("Keep repairing", "Walk to panel");
+    await step("Walk to panel", "Open panel door");
+    await snap(page, "leave-panel");
+    await step("Leave repair", "Pack up & leave");
+    await snap(page, "leave-confirm");
+    await step("Resume job", "Open panel door");
+    await page.keyboard.press("Escape");
+    await waitForElement(page, "Button_Pack up & leave");
+    await step("Pack up & leave", "Stop packing");
+    await snap(page, "leave-progress");
+    // One press must stop cleanup even across a change of animation.
+    await tapElementUntil(page, "Button_Stop packing", "Stop packing",
+      b => !!b?.hud_hidden && !!b.elements["Button_Leave repair"]?.width, 15_000);
+    // The job must still be running under player control. Let the game
+    // process the release before starting another press on slow WebGL frames.
+    const stopped = (await bridge(page))!;
+    await page.waitForFunction(at => {
+      const b: BridgeState | undefined = (window as any).__kwtycoon_bridge;
+      return !!b?.hud_hidden && b.game_time > at && !!b.elements["Button_Leave repair"]?.width;
+    }, stopped.game_time, { timeout: 30_000 });
+    await tapElementUntil(page, "Button_Leave repair", "Leave after stopping",
+      b => !!b?.elements["Button_Pack up & leave"]?.width, 15_000);
+    await page.keyboard.press("Enter");
+    await waitForElement(page, "Button_Stop packing");
+    // A second Enter during the animation must not undo the confirmation.
+    await page.keyboard.press("Enter");
+    // No more input. Wait for the walk back and barrier removal to finish.
+    await page.waitForFunction(() => {
+      const b: BridgeState | undefined = (window as any).__kwtycoon_bridge;
+      return !!b && !b.hud_hidden && !b.elements["Button_Stop packing"];
+    }, undefined, { timeout: 180_000 });
+    const after = (await bridge(page))!;
+    expect(after.perspective).toBe(true);
+    expect(after.cash).toBeGreaterThanOrEqual(before.cash);
+    expect(await companyCopies(page)).toEqual([null, null]);
+    await snap(page, "leave-station");
+  });
+
+  for (const { hero, setup, bill, prefix, scenario } of [
+    { hero: "Doc", setup: "", bill: 475, prefix: "practice", scenario: "at the standard rate" },
+    { hero: "Doc", setup: "watch=1&", bill: 537.50, prefix: "practice-watch", scenario: "with Doc watching" },
+    { hero: "Ant", setup: "watch=1&", bill: 515, prefix: "practice-ant", scenario: "with Ant watching" },
+    { hero: "Mallard", setup: "revisit=1&", bill: 600, prefix: "practice-mallard", scenario: "after Mallard worked here" },
+  ]) {
+    test(`3D garage practice returns to selling power after a fully delegated repair ${scenario}`, async ({ page }, info) => {
+      test.skip(info.project.name !== "iphone-14-landscape");
+      test.setTimeout(420_000);
+      await page.goto(`/?garage=1&dc=350&hero=${hero.toLowerCase()}&${setup}mute=1#play`, { waitUntil: "domcontentloaded" });
+      await waitForElement(page, "Button_Call technician", 120_000);
+      const before = (await bridge(page))!;
+      expect(before.hud_hidden).toBe(true);
+      expect(before.elements[`Button_Repair as ${hero}`]?.width).toBeGreaterThan(0);
+      const company = await companyCopies(page);
+      await snap(page, `${prefix}-quote`);
+      await tapElementUntil(page, "Button_Call technician", "Hand off the cabinet", b =>
+        !!b && !b.hud_hidden && !!b.elements["Button_Hide technician progress"]?.width);
+      const booked = (await bridge(page))!;
+      expect(booked.elements["Button_Assist technician"]).toBeUndefined();
+      expect(booked.cash).toBe(before.cash);
+      if (setup === "watch=1&") {
+        // The hero is already posted. View controls the camera only.
+        await waitForElement(page, "Button_View operator");
+      }
+      await snap(page, `${prefix}-crew`);
+      // Leave the worker to finish, even with the progress card dismissed.
+      await tapElementUntil(page, "Button_Hide technician progress", "Close the work order", b =>
+        !!b && !b.elements["Button_Hide technician progress"]);
+      await waitForElement(page, "Button_Dismiss service update", 150_000);
+      const paid = (await bridge(page))!;
+      // The early pickup can pay $7.68 before the technician finishes.
+      expect(before.cash - paid.cash).toBeGreaterThanOrEqual(bill - 10);
+      expect(before.cash - paid.cash).toBeLessThanOrEqual(bill);
+      expect(paid.perspective && !paid.hud_hidden).toBe(true);
+      expect(paid.elements["Button_Hide technician progress"]).toBeUndefined();
+      await snap(page, `${prefix}-invoice`);
+      // The scheduled pickup and the first booking at the repaired cabinet
+      // both pay. Generated traffic stays off until this handback succeeds.
+      await page.waitForFunction(() => (window as any).__kwtycoon_bridge?.sessions_completed >= 2,
+        undefined, { timeout: 150_000 });
+      expect((await bridge(page))!.energy_kwh).toBeGreaterThanOrEqual(18.9);
+      expect(await companyCopies(page)).toEqual(company);
+    });
+  }
+
   test("3D service shift buys one site and reopens its repair on a cold start", async ({ page }, info) => {
     test.skip(info.project.name !== "iphone-14-landscape");
-    test.setTimeout(480_000);
+    test.setTimeout(720_000);
     await page.goto("/?mute=1#play", { waitUntil: "domcontentloaded" });
     await waitForElement(page, "NextButton", 120_000);
     await tapElementUntil(page, "NextButton", "Choose operator", b => !!b?.elements.StartButton?.width);
@@ -400,21 +714,176 @@ test.describe("Full gameplay flow", () => {
     expect(opened.num_owned_sites).toBe(1);
     await expect(page.locator("#nerd-curtain-tab")).toBeHidden();
     await waitForElement(page, "Button_Cable A · Cut");
-    await page.keyboard.press("Enter");
-    await waitForElement(page, "Button_Stop bookings", 90_000);
+    // Back out without dispatching. The regular station should offer the
+    // exact same job, without an inspector or a second equipment purchase.
+    await tapElementUntil(page, "Button_Back to station", "Return to lot", b =>
+      !b?.hud_hidden && !!b?.elements["Button_Open service job"]?.width);
+    const pin = await waitForElement(page, "Button_Locate bay 04");
+    expect(pin.width).toBeGreaterThanOrEqual(30);
+    await snap(page, "service-on-lot");
+    await tapElementUntil(page, "Button_Open service job", "Reopen bay from station", b =>
+      !!b?.hud_hidden && !!b.elements["Button_Cable A · Cut"]?.width);
+    const dispatch = (await bridge(page))!;
+    expect(dispatch.cash).toBe(opened.cash);
+    const names = Object.keys(dispatch.elements);
+    const operator = names.find(n => /^Button_Repair as (Ant|Doc|Mallard)$/.test(n));
+    const tech = names.find(n => /^Button_Call technician$/.test(n));
+    expect(operator).toBeTruthy();
+    expect(tech).toBeTruthy();
+    expect(dispatch.elements[operator!].x).toBeLessThan(dispatch.elements[tech!].x);
+    await snap(page, "service-options");
+    await tapElementUntil(page, operator!, "Choose hands-on operator repair", b =>
+      !!b?.elements["Button_Stop bookings"]?.width, 90_000);
     await page.keyboard.press("p");
     await waitForElement(page, "Button_Resume job");
     const paused = (await bridge(page))!.game_time;
     await tapElementUntil(page, "Button_Resume job", "Resume service", b =>
       !!b?.elements["Button_Stop bookings"]?.width && b.game_time > paused);
 
+    // Use the actual narrow-screen controls through a full isolation check.
+    // A selection is reversible, and only the charger can report a result.
+    const use = async (name: string, next: string) => {
+      // Release the pointer as soon as the job accepts the action. In
+      // software rendering a walk may last longer than a button press.
+      await tapElementUntil(page, "Button_" + name, name, b =>
+        !!b?.hud_hidden && !b.elements["Button_" + name]?.width);
+      // A real route has 14 seconds of walking at the capped simulation
+      // delta. SwiftShader may deliver fewer than one frame per second.
+      await waitForElement(page, "Button_" + next, name.startsWith("Walk to") ? 180_000 : 90_000);
+    };
+    await use("Stop bookings", "Place barriers");
+    await use("Place barriers", "Clear barriers");
+    await use("Walk to panel", "Open panel door");
+    await use("Open panel door", "Breaker 04");
+    const directory = (await bridge(page))!.elements;
+    expect(directory["Button_Verify isolation"]).toBeUndefined();
+    expect(directory["Button_Breaker 05"]).toBeUndefined();
+    const main = Object.keys(directory).find(n => /^Button_Main\s+·\s+All bays$/.test(n));
+    expect(main).toBeTruthy();
+    await tapElementUntil(page, main!, "Preview main", b =>
+      !!b?.elements["Button_Switch off all bays"]?.width);
+    await tapElementUntil(page, "Button_Row 1", "Preview row", b =>
+      !!b?.elements["Button_Switch off row 1"]?.width);
+    await tapElementUntil(page, "Button_Breaker 04", "Select bay 04", b =>
+      !!b?.elements["Button_Switch off bay 04"]?.width);
+    await snap(page, "service-breaker");
+    await tapElementUntil(page, "Button_Close-up Z", "Inspect selected breaker", b =>
+      !!b?.elements["Button_Full panel Z"]?.width);
+    await use("Switch off bay 04", "Fit personal lock");
+    await use("Fit personal lock", "Sign and attach tag");
+    await use("Sign and attach tag", "Collect tag");
+    await waitForElement(page, "Button_Full panel Z");
+    await snap(page, "service-tag");
+    await tapElementUntil(page, "Button_Full panel Z", "Return to full panel", b =>
+      !!b?.elements["Button_Close-up Z"]?.width);
+    expect((await bridge(page))!.elements["Button_Verify isolation"]).toBeUndefined();
+    await use("Close panel door", "Open panel door");
+    await use("Walk to bay 04", "Verify isolation");
+    await use("Verify isolation", "Verify again");
+    await snap(page, "service-verified");
+
+    await use("Open service door", "Inspect cooling");
+    await use("Inspect cooling", "Pull filter");
+    await use("Pull filter", "Knock dust off");
+    const intake = (await bridge(page))!;
+    expect(Object.keys(intake.elements).some(key => /^Button_New filter\s+·\s+\$18$/.test(key))).toBe(true);
+    await snap(page, "service-intake");
+    await use("Knock dust off", "Sweep filter");
+    await use("Sweep filter", "Stow filter");
+    expect((await bridge(page))!.elements["Button_Knock dust off"]).toBeUndefined();
+    await snap(page, "service-brushed");
+    await use("Stow filter", "Rear power bay");
+    await use("Rear power bay", "Open rear door");
+    await use("Open rear door", "Lift module guard");
+    await use("Lift module guard", "Lower module guard");
+    await snap(page, "service-branches");
+    await use("Lower module guard", "Close rear door");
+    await use("Close rear door", "Inspect power rack");
+
     // A live day restarts at its morning checkpoint. J should find the
     // damaged charger without buying the site again or running the tutorial.
     await reloadCompany(page, opened, 1);
+    await tapElementUntil(page, "Button_Service later", "Defer the damaged cable", b =>
+      !!b?.elements["Button_Locate bay 03"]?.width && !b.elements["Button_Locate bay 04"]);
+    // The occupied bay's filter was part of this company's purchase. No
+    // special practice flag is needed, even after reloading the morning.
+    await snap(page, "service-filter-notice");
+    await tapElementUntil(page, "Button_Open service job", "Quote the intake job", b =>
+      !!b?.hud_hidden && !!b.elements["Button_Air filter"]?.width);
+    await snap(page, "service-filter-quote");
+    await tapElementUntil(page, "Button_Cable", "Review cable costs", b =>
+      !!b?.elements["Button_Factory"]?.width);
+    await tapElementUntil(page, "Button_Air filter", "Return to filter service", b =>
+      !!b?.elements["Button_Air filter"]?.width && !b.elements["Button_Factory"]);
+    expect((await bridge(page))?.cash).toBe(opened.cash);
+    await tapElementUntil(page, "Button_Back to station", "Leave the quote", b =>
+      !b?.hud_hidden && !!b?.elements["Button_Locate bay 03"]?.width);
+    await tapElementUntil(page, "Button_Service later", "Defer the filter", b =>
+      !!b?.perspective && !b.elements["Button_Open service job"] && !b.elements["Button_Locate bay 03"]);
     await page.keyboard.press("j");
     await waitForElement(page, "Button_Cable A · Cut");
     expect((await bridge(page))?.cash).toBe(opened.cash);
     expect((await bridge(page))?.hud_hidden).toBe(true);
+
+    // Approve a contractor from the restored morning. The job should
+    // survive the opening checkpoint and finish on the regular lot.
+    await tapElementUntil(page, "Button_Call technician", "Delegate the cable job", b =>
+      !!b && !b.hud_hidden && !!b.elements["Button_Hide technician progress"]?.width);
+    expect((await bridge(page))?.cash).toBe(opened.cash);
+    await snap(page, "service-contractor");
+    await tapElementUntil(page, "StartDayButton", "Open with a hired crew", b => !!b && b.game_time > 0);
+    await waitForElement(page, "Button_Dismiss service update", 150_000);
+    const paid = (await bridge(page))!;
+    expect(paid.hud_hidden).toBe(false);
+    expect(paid.cash).toBeLessThan(opened.cash - 300);
+    expect(paid.elements["Button_Hide technician progress"]).toBeUndefined();
+    await snap(page, "service-contract-paid");
+  });
+
+  test("3D model recovery keeps the running company when a restart is cancelled", async ({ page }, info) => {
+    test.skip(info.project.name !== "iphone-14-landscape");
+    const service = /\/operators\/service\.glb(?:\.gz)?$/;
+    await page.route(service, route => route.abort());
+    await page.goto("/?mute=1#play", { waitUntil: "domcontentloaded" });
+    await startClassicCompany(page);
+    const notice = page.locator("#model-retry");
+    await expect(notice).toBeVisible({ timeout: 30_000 });
+    const original = await companyCopies(page);
+    const prompt = page.waitForEvent("dialog", { timeout: 15_000 });
+    const restart = notice.getByRole("link", { name: "Play in 2D" }).click();
+    const dialog = await prompt;
+    const warning = dialog.message();
+    await dialog.dismiss();
+    await restart;
+    expect(warning).toContain("last save");
+    await page.unroute(service);
+    const recovered = page.waitForResponse(r => service.test(r.url()) && r.ok());
+    await notice.getByRole("button", { name: "Retry models" }).click();
+    await recovered;
+    await expect(notice).toBeHidden();
+    expect((await bridge(page))?.perspective).toBe(true);
+    expect(await companyCopies(page)).toEqual(original);
+  });
+
+  test("3D operator portraits only fetch the full cast when Rotate models is pressed", async ({ page }, info) => {
+    test.skip(info.project.name !== "iphone-14-landscape");
+    const requested = new Set<string>();
+    const loaded = new Set<string>();
+    const figure = /\/operators\/(ant|doc|mallard)\.glb(?:\.gz)?$/;
+    page.on("request", request => {
+      const name = new URL(request.url()).pathname.match(figure)?.[1];
+      if (name) requested.add(name);
+    });
+    page.on("requestfinished", request => {
+      const name = new URL(request.url()).pathname.match(figure)?.[1];
+      if (name) loaded.add(name);
+    });
+    await page.goto("/?mute=1#play", { waitUntil: "domcontentloaded" });
+    await waitForElement(page, "Button_Rotate models", 120_000);
+    expect(requested.size).toBe(0);
+    await tapElementUntil(page, "Button_Rotate models", "Rotate operators", () => requested.size > 0);
+    await expect.poll(() => [...loaded].sort(), { timeout: 60_000 }).toEqual(["ant", "doc", "mallard"]);
+    await tapElementUntil(page, "NextButton", "Continue after preview", b => !!b?.elements.StartButton?.width);
   });
 
   test("3D game builds a station, changes views and opens for charging", async ({ page }, info) => {
@@ -426,7 +895,7 @@ test.describe("Full gameplay flow", () => {
     const wasm: string[] = [];
     page.on("request", request => {
       const path = new URL(request.url()).pathname;
-      if (path.endsWith(".wasm")) wasm.push(request.url());
+      if (/\.wasm(?:\.gz)?$/.test(path)) wasm.push(request.url());
       // Headless Chromium mutes speakers by itself. Check that opening the
       // station in an automated game never starts a music request either.
       if (path.includes("/sounds/background-sound")) failures.push(path);
@@ -439,7 +908,7 @@ test.describe("Full gameplay flow", () => {
     });
     page.on("response", response => {
       const path = new URL(response.url()).pathname;
-      if (path.endsWith(".glb")) models.add(path);
+      if (/\.glb(?:\.gz)?$/.test(path)) models.add(path);
       if (path.includes("/v2/") && !response.ok()) failures.push(path);
     });
     await page.goto("/", { waitUntil: "domcontentloaded" });
@@ -449,10 +918,11 @@ test.describe("Full gameplay flow", () => {
     await page.getByRole("button", { name: /PLAY NOW.*3D/ }).click({ timeout: 60_000 });
     await waitForElement(page, "NextButton", 120_000);
     expect(wasm).toHaveLength(1);
-    expect(models.size).toBeGreaterThan(0);
     await tapElementUntil(page, "NextButton", "Choose operator", b => !!b?.elements.StartButton?.width);
     await tapElementUntil(page, "StartButton", "Open tutorial", b => !!b?.tutorial_step);
     await tapElementUntil(page, "TutorialSkipButton", "Enter lot", b => !!b?.perspective && !b.tutorial_step);
+    await expect.poll(() => [...models].filter(m => /\/operators\/(ant|doc|mallard)\./.test(m)),
+      { timeout: 60_000 }).toHaveLength(1);
     const initial = (await bridge(page))!;
     await page.keyboard.press("Digit1");
     await expect.poll(async () => (await bridge(page))?.selected_build_tool, { timeout: 30_000 }).toBe("ChargerL2");

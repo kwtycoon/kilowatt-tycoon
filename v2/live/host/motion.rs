@@ -9,6 +9,8 @@ mod body;
 mod release;
 mod scanner;
 mod skin;
+#[cfg(not(target_arch = "wasm32"))]
+mod spot;
 
 #[derive(Component, Default, Copy, Clone, Debug, Eq, PartialEq)]
 pub(super) enum Action {
@@ -16,7 +18,7 @@ pub(super) enum Action {
     Idle,
     Walk,
     Repair,
-    Assist,
+    Observe,
     Guard,
 }
 
@@ -38,6 +40,23 @@ struct Rig {
 }
 
 pub(super) fn install(app: &mut App) {
+    #[cfg(not(target_arch = "wasm32"))]
+    if std::env::args().any(|arg| arg == "--verify-3d")
+        && std::env::args().any(|arg| arg == "--film-work-order")
+    {
+        app.add_systems(
+            PostUpdate,
+            spot::block_doc
+                .after(super::orders::advance)
+                .before(perform),
+        );
+        app.add_systems(
+            PostUpdate,
+            spot::direct_doc
+                .after(perform)
+                .before(TransformSystems::Propagate),
+        );
+    }
     app.add_systems(
         PostUpdate,
         (skin::bind, perform)
@@ -129,6 +148,7 @@ fn perform(
     mut hosts: Query<(&Host, &Action, &Transform, &mut Rig)>,
     mut joints: Joints,
     mut visible: Query<&mut Visibility>,
+    #[cfg(not(target_arch = "wasm32"))] take: Option<Res<work_order::Take>>,
 ) {
     let photo = mode.group_photo || mode.portrait.is_some();
     let elapsed = time.delta_secs().min(0.15);
@@ -139,6 +159,8 @@ fn perform(
     } else {
         elapsed * 3.
     };
+    #[cfg(not(target_arch = "wasm32"))]
+    let dt = if take.is_some() { elapsed } else { dt };
     for (host, &action, at, mut rig) in &mut hosts {
         // Preserve a frozen work pose behind the pause menu even though
         // other copies of this character still greet the player there.
@@ -182,9 +204,13 @@ fn perform(
             pose.acknowledge(host.kind, *at, signal, action);
         }
         rig.act(host.kind, &pose, &mut joints);
+        // Ant's spare lead and Doc's meter look like a second repair when
+        // held beside the real cable. Show their empty gloves while they
+        // watch. Mallard keeps his coffee.
         let geared = !photo
-            && patrol.service_gear
-            && matches!(action, Action::Walk | Action::Idle | Action::Guard);
+            && ((action == Action::Observe && host.kind != Mallard)
+                || (patrol.service_gear
+                    && matches!(action, Action::Walk | Action::Idle | Action::Guard)));
         rig.equip(&mut visible, stroke.is_some() || geared, panel.is_some());
         if geared && stroke.is_none() {
             rig.ready(host.kind, &mut joints);
@@ -236,3 +262,6 @@ fn perform(
         }
     }
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+use crate::live::people::work_order;

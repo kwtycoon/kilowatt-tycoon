@@ -8,7 +8,7 @@ use kilowatt_tycoon::{
     resources::{BuildState, BuildTool, MultiSiteManager, SelectedChargerEntity},
     states::{self, AppState, SetupStep},
     systems::GameSystemSet,
-    ui::{self, SecondaryNav},
+    ui,
 };
 
 mod views;
@@ -56,7 +56,13 @@ pub(super) fn install(app: &mut App) {
             reserve_panel
                 .after(super::observe::track)
                 .before(super::sync_camera)
-                .run_if(not(any_match_filter::<BlockingModal>))
+                // The inspector closes as soon as Garage takes over. Track
+                // that deselection now so it can't cancel the camera return
+                // on the first frame back at the station.
+                .run_if(not(any_match_filter::<(
+                    BlockingModal,
+                    Without<kilowatt_tycoon::systems::garage::OnSite>,
+                )>))
                 .before(UiSystems::Prepare),
         );
 }
@@ -66,6 +72,7 @@ pub(super) fn escape(
     mut mode: ResMut<ViewMode>,
     mut build: ResMut<BuildState>,
     mut input: ResMut<ButtonInput<KeyCode>>,
+    navigation: Res<ui::NavigationState>,
     mut energy: ResMut<EnergyView>,
     mut selected: ResMut<SelectedChargerEntity>,
     scene: Res<Scene>,
@@ -93,6 +100,10 @@ pub(super) fn escape(
         } else if mode.follow.enabled {
             mode.follow.enabled = false;
         } else if mode.compact && mode.drawer {
+            mode.manage = matches!(
+                navigation.primary,
+                ui::PrimaryNav::Strategy | ui::PrimaryNav::Stats
+            );
             mode.drawer = false;
             super::deck::cancel_tool(&mut build);
         } else {
@@ -120,7 +131,7 @@ fn commands(
     mut energy: ResMut<EnergyView>,
     mut mode: ResMut<ViewMode>,
     mut selected: ResMut<SelectedChargerEntity>,
-    build: Res<BuildState>,
+    mut build: ResMut<BuildState>,
     scene: Res<Scene>,
     state: Res<State<AppState>>,
     setup: Option<Res<SetupStep>>,
@@ -128,7 +139,6 @@ fn commands(
     sites: Res<MultiSiteManager>,
     keys: Res<ButtonInput<KeyCode>>,
     chargers: Query<(Entity, &Charger, &BelongsToSite)>,
-    mut navigation: ResMut<ui::NavigationState>,
     mut lens: Single<(&mut Orbit, &Camera)>,
     (handling, reels): (Res<super::handling::Handling>, Res<equipment::lead::Leads>),
     pressed: Query<
@@ -137,8 +147,7 @@ fn commands(
             Option<&inspect::Command>,
             Has<EnergyButton>,
             Option<&super::deck::Action>,
-            Has<PowerControls>,
-            Option<&ui::SecondaryTabButton>,
+            Option<&super::view_bar::Lens>,
             Option<&super::meters::ChargerBadge>,
             Option<&ui::FaultRow>,
         ),
@@ -181,8 +190,7 @@ fn commands(
         None
     };
     let mut toggle = keys.just_pressed(KeyCode::KeyP);
-    let mut power_tab = false;
-    for (press, cmd, button, metric, controls, tab, badge, fault) in &pressed {
+    for (press, cmd, button, metric, lens_button, badge, fault) in &pressed {
         if *press != Interaction::Pressed {
             continue;
         }
@@ -203,20 +211,21 @@ fn commands(
             action = Some(Focus);
         }
         toggle |= button || metric == Some(&super::deck::Action::Demand);
-        if controls && energy.open {
-            navigation.set_secondary(SecondaryNav::StrategyPower);
+        if lens_button == Some(&super::view_bar::Lens::Camera) {
+            energy.open = false;
         }
-        power_tab |= tab.is_some_and(|t| {
-            matches!(
-                t.tab,
-                SecondaryNav::StatsPower | SecondaryNav::StrategyPower
-            )
-        });
     }
-    if toggle || power_tab {
-        mode.manage = false;
-        energy.open = power_tab || !energy.open;
+    // The live energy map, report and power settings are separate pages.
+    // Switching to the map always puts away a pending purchase.
+    if toggle && mode.photo.is_none() {
+        energy.open = !energy.open;
         if energy.open {
+            super::deck::cancel_tool(&mut build);
+            mode.manage = false;
+            mode.drawer = false;
+            mode.locations = false;
+            mode.confirm_rental = None;
+            mode.view_controls = false;
             selected.0 = None;
             mode.follow.enabled = false;
         }
@@ -226,6 +235,11 @@ fn commands(
         return;
     };
     energy.open = false;
+    if selected.is_changed() && mode.compact {
+        // Inspecting a fault replaces the list so the bay has room to focus.
+        mode.drawer = false;
+        mode.view_controls = false;
+    }
     if action == Some(Close) {
         selected.0 = None;
         return;
@@ -267,7 +281,7 @@ fn commands(
         }
         let base = equipment::mounting(&scene, site, (x, y));
         let model = equipment::model_for(c);
-        let bay = views::Bay::new(unit, base, model, c.inspection_head(), &handling);
+        let bay = views::Bay::new(unit, base, model, super::inspect::lead(c), &handling);
         let mut prior = mode
             .detail
             .map_or_else(|| mode.focus.unwrap_or(**orbit), |d| d.prior);
@@ -328,7 +342,7 @@ fn reserve_panel(
         0.
     } else if energy.open {
         398.
-    } else if selected.0.is_some() {
+    } else if selected.0.is_some() && !mode.manage && !mode.view_controls {
         384.
     } else {
         0.

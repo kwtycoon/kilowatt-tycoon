@@ -4,11 +4,11 @@
 set -eu
 cd "$(dirname "$0")/../.."
 if [ "$#" -eq 0 ]; then
-    set -- operators host mallard onboarding guided shift menus return smoke traffic wear service garage garage-practice garage-clear garage-ac garage-tech garage-live garage-fatal garage-touch garage-rework garage-fit garage-rack jam jam-tech jam-guard jam-overview jam-close management upgrades lighting parking cast people incidents hero sites open-days fleet fleet-fast bays marina connectors
+    set -- operators host mallard onboarding guided shift maintenance booked menus return smoke traffic wear service garage garage-practice garage-hire garage-rates garage-clear garage-flow garage-ac garage-tech garage-live garage-fatal garage-touch garage-rework garage-fit garage-rack jam jam-tech jam-guard jam-overview jam-close management upgrades lighting parking cast people incidents hero navigation preopen sites open-days fleet fleet-fast bays panels marina connectors
 fi
 for stage do
     case "$stage" in
-        operators|host|mallard|onboarding|guided|shift|menus|return|smoke|traffic|management|upgrades|lighting|parking|cast|people|incidents|hero|sites|wear|service|garage|garage-practice|garage-clear|garage-ac|garage-tech|garage-live|garage-fatal|garage-touch|garage-rework|garage-fit|garage-rack|jam|jam-tech|jam-guard|jam-overview|jam-close|connectors|open-days|fleet|fleet-fast|marina|marina-rescue|bays) ;;
+        operators|host|mallard|onboarding|guided|shift|maintenance|booked|menus|return|smoke|traffic|management|upgrades|lighting|parking|cast|people|incidents|hero|navigation|preopen|sites|wear|service|garage|garage-canopy|garage-canopy-ac|garage-canopy-tech|garage-practice|garage-hire|garage-rates|garage-rates-ant|garage-rates-mallard|garage-exit|garage-clear|garage-flow|garage-ac|garage-tech|garage-live|garage-fatal|garage-touch|garage-rework|garage-fit|garage-rack|garage-filter|garage-50|garage-100|garage-150|garage-350|garage-350-touch|jam|jam-tech|jam-guard|jam-overview|jam-close|connectors|open-days|fleet|fleet-fast|marina|marina-rescue|bays|panels) ;;
         *) printf 'Unknown native playtest "%s"\n' "$stage" >&2; exit 2 ;;
     esac
 done
@@ -50,6 +50,20 @@ for stage do
     if [ "$stage" = fleet ]; then unset KW_FLEET_FAST; fi
     if [ "$stage" = smoke ]; then flag=""; fi
     if [ "$stage" = guided ]; then set -- --verify-onboarding --guided; else set -- ${flag:+"$flag"}; fi
+    case "$stage" in
+        navigation) set -- --verify-navigation "--hero=${KW_HERO:-doc}" --mute ;;
+        preopen) set -- --verify-panels --verify-marina --verify-preopen "--hero=${KW_HERO:-ant}" --mute ;;
+        garage-exit) set -- --verify-panels --verify-marina --hero=ant --mute ;;
+        garage-rates) set -- --verify-garage-practice --dc=350 --rates --mute ;;
+        garage-rates-ant|garage-rates-mallard)
+            set -- --verify-garage-practice --dc=350 --rates "--hero=${stage#garage-rates-}" --mute ;;
+        garage-canopy-ac) set -- --verify-garage-canopy --verify-garage-ac --mute ;;
+        garage-canopy-tech) set -- --verify-garage-canopy --verify-garage-tech --mute ;;
+        garage-hire) set -- --verify-garage-practice --dc=350 --delegate --mute ;;
+        garage-filter) set -- --verify-garage-practice --dc=350 --task=filter --mute ;;
+        garage-350-touch) set -- --verify-garage-rack --verify-garage-touch --dc=350 --mute ;;
+        garage-50|garage-100|garage-150|garage-350) set -- --verify-garage-rack "--dc=${stage#garage-}" --mute ;;
+    esac
     if ! run_stage "$@" >"$log" 2>&1 ||
         ! grep -q '^Verified' "$log" ||
         { [ "$stage" = return ] && [ "$(grep -c '^Verified' "$log")" -ne 2 ]; } ||

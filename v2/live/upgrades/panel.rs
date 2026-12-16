@@ -78,7 +78,6 @@ pub(super) enum Live {
     Balance(f32),
     Shortfall(f32),
     Remaining,
-    Countdown,
 }
 
 #[derive(Component)]
@@ -193,6 +192,22 @@ pub(super) fn spawn(commands: &mut Commands, art: &Art, page: &Page, site: &Site
                             },
                         ));
                     }
+                    if page.focus.is_none() {
+                        let installed = page.status.iter().filter(|&&s| s == Status::Owned).count();
+                        if installed > 0 {
+                            bar.spawn((
+                                art.label(format!("{installed} installed"), 14., MINT),
+                                Node {
+                                    margin: UiRect {
+                                        left: Val::Auto,
+                                        right: px(10),
+                                        ..default()
+                                    },
+                                    ..default()
+                                },
+                            ));
+                        }
+                    }
                     bar.spawn((
                         Button,
                         Control::Close,
@@ -254,6 +269,19 @@ pub(super) fn spawn(commands: &mut Commands, art: &Art, page: &Page, site: &Site
         });
 }
 
+/// Reuse the detail artwork with a tighter crop on the subject. The banners
+/// are all 1136 × 456. Keep their native aspect ratio inside the crop.
+fn thumbnail(id: UpgradeId) -> Rect {
+    use UpgradeId::*;
+    let center = match id {
+        DemandBoost | OemOptimize => 638.,
+        CyberFirewall | AgenticSoc => 694.,
+        DynamicPricing | OemDetect => 604.,
+        _ => 568.,
+    };
+    Rect::new(center - 252., 0., center + 252., 456.)
+}
+
 fn listing(parent: &mut ChildSpawnerCommands, art: &Art, offer: &Offer, status: Status) {
     let id = offer.id;
     parent
@@ -265,46 +293,94 @@ fn listing(parent: &mut ChildSpawnerCommands, art: &Art, offer: &Offer, status: 
             Style::Normal,
             Node {
                 width: percent(100),
-                padding: UiRect::horizontal(px(12)),
-                ..row(65., 6.)
+                padding: UiRect::horizontal(px(8)),
+                border: UiRect::all(px(1)),
+                ..row(94., 12.)
             },
-            BorderRadius::all(px(9)),
+            BorderRadius::all(px(11)),
         ))
         .with_children(|card| {
             card.spawn((
+                ImageNode::new(art.photos[&id].clone()).with_rect(thumbnail(id)),
+                Node {
+                    width: px(84),
+                    height: px(76),
+                    flex_shrink: 0.,
+                    ..default()
+                },
+                BorderRadius::all(px(7)),
+                Pickable::IGNORE,
+            ));
+            card.spawn((
                 Node {
                     flex_grow: 1.,
-                    ..column(4.)
+                    ..column(5.)
                 },
                 Pickable::IGNORE,
             ))
             .with_children(|words| {
-                words.spawn(art.label(id.display_name(), 16.5, PAPER));
+                words.spawn(art.label(id.display_name(), 16., PAPER));
                 words.spawn(art.label(offer.summary, 14., DIM));
+                words
+                    .spawn((row(22., 8.), Pickable::IGNORE))
+                    .with_children(|line| offer_status(line, art, id, status));
             });
-            match status {
-                Status::Active => {
-                    card.spawn((art.label("", 15., MINT), Live::Countdown));
-                }
-                Status::Owned => {
-                    card.spawn(art.icon("check", 21., MINT));
-                }
-                state => {
-                    if matches!(state, Status::Locked(_)) {
-                        card.spawn(art.icon("lock", 15., DIM));
-                    }
-                    card.spawn(art.label(
-                        money(SiteUpgrades::get_cost(id)),
-                        15.5,
-                        if state == Status::Unaffordable {
-                            ORANGE
-                        } else {
-                            PAPER
-                        },
-                    ));
-                }
-            }
         });
+}
+
+fn offer_status(line: &mut ChildSpawnerCommands, art: &Art, id: UpgradeId, status: Status) {
+    let (icon, text, tint) = match status {
+        Status::Owned => (Some("check"), "Installed".to_owned(), MINT),
+        Status::Active => (Some("clock"), "Active".to_owned(), MINT),
+        other => (
+            None,
+            money(SiteUpgrades::get_cost(id)),
+            match other {
+                Status::Unaffordable => ORANGE,
+                Status::Locked(_) => DIM,
+                _ => GOLD,
+            },
+        ),
+    };
+    line.spawn((
+        Node {
+            padding: UiRect::horizontal(px(7)),
+            ..row(22., 4.)
+        },
+        BackgroundColor(tint.with_alpha(0.13)),
+        BorderRadius::all(px(6)),
+        Pickable::IGNORE,
+    ))
+    .with_children(|badge| {
+        if let Some(icon) = icon {
+            badge.spawn(art.icon(icon, 14., tint));
+        }
+        badge.spawn(art.label(text, 14., tint));
+    });
+    match status {
+        Status::Active => {
+            line.spawn((art.label("", 14., MINT), Live::Remaining));
+        }
+        Status::Available => {
+            let term = if id == UpgradeId::DemandBoost {
+                "4 game hours"
+            } else {
+                "Permanent"
+            };
+            line.spawn(art.label(term, 13.5, DIM));
+        }
+        Status::Unaffordable => {
+            line.spawn((
+                art.label("", 13.5, ORANGE),
+                Live::Shortfall(SiteUpgrades::get_cost(id)),
+            ));
+        }
+        Status::Locked(required) => {
+            line.spawn(art.icon("lock", 13., GOLD));
+            line.spawn(art.label(format!("Needs {}", required.display_name()), 13., GOLD));
+        }
+        Status::Owned => {}
+    }
 }
 
 fn detail(
@@ -502,7 +578,6 @@ pub(super) fn refresh(
         let value = match *kind {
             Live::Balance(cost) => format!("{} after purchase", money(game.cash - cost)),
             Live::Shortfall(cost) => format!("{} short", money((cost - game.cash).ceil())),
-            Live::Countdown => site.site_upgrades.demand_boost_time_remaining_display(),
             Live::Remaining => format!(
                 "{} remaining",
                 site.site_upgrades.demand_boost_time_remaining_display()

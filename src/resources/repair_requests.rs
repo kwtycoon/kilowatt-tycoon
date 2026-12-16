@@ -1,4 +1,4 @@
-//! Durable repair request tracking for technician-required charger faults.
+//! Durable requests for technician repairs and elective Garage visits.
 
 use std::collections::HashMap;
 
@@ -30,6 +30,8 @@ pub enum RepairResolution {
 pub enum RepairRequestStatus {
     OpenUndiscovered,
     OpenDiscovered,
+    /// Approved work. The current driver still has the plug or parking bay.
+    WaitingForBay,
     Queued,
     EnRoute,
     WaitingAtSite,
@@ -53,7 +55,15 @@ pub struct RepairRequest {
     pub charger_entity: Entity,
     pub charger_id: String,
     pub site_id: crate::resources::SiteId,
-    pub fault_type: FaultType,
+    /// Elective service has no fault, downtime or repair reputation.
+    /// An old save's bare fault still deserializes as Some(fault).
+    pub fault_type: Option<FaultType>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service: Option<crate::systems::garage::ServiceCall>,
+    /// A regular dispatch has no Garage estimate. Lock its hourly rate
+    /// when the call is placed, including any time spent in the queue.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub field_rate: Option<super::TechnicianRate>,
     pub occurred_at: f32,
     pub discovered_at: Option<f32>,
     pub status: RepairRequestStatus,
@@ -118,17 +128,50 @@ impl RepairRequestRegistry {
         occurred_at: f32,
         source: RepairRequestSource,
     ) -> RepairRequestId {
-        if let Some(request_id) = self.active_by_charger.get(&charger_entity).copied()
+        if let Some(old) = self.active_for_charger(charger_entity)
+            && old.service.is_some()
+        {
+            // A repeated detection can acknowledge an existing order.
+            // A new incident must not inherit the customer's approval.
+            if old.site_id == site_id
+                && old.charger_id == charger_id
+                && old.fault_type == Some(fault_type)
+                && old.occurred_at == occurred_at
+            {
+                return old.id;
+            }
+            self.resolve_for_charger(charger_entity, occurred_at, RepairResolution::Cancelled);
+        } else if let Some(request_id) = self.active_by_charger.get(&charger_entity).copied()
             && let Some(request) = self.requests.get_mut(&request_id)
         {
             request.charger_id = charger_id;
             request.site_id = site_id;
-            request.fault_type = fault_type;
+            request.fault_type = Some(fault_type);
             request.occurred_at = occurred_at;
             request.source = source;
             return request_id;
         }
 
+        self.open(
+            charger_entity,
+            charger_id,
+            site_id,
+            Some(fault_type),
+            occurred_at,
+            source,
+        )
+    }
+
+    pub(crate) fn open(
+        &mut self,
+        charger_entity: Entity,
+        charger_id: String,
+        site_id: crate::resources::SiteId,
+        fault_type: Option<FaultType>,
+        occurred_at: f32,
+        source: RepairRequestSource,
+    ) -> RepairRequestId {
+        debug_assert!(!self.active_by_charger.contains_key(&charger_entity));
         let request_id = RepairRequestId(self.next_id);
         self.next_id += 1;
         let request = RepairRequest {
@@ -137,6 +180,8 @@ impl RepairRequestRegistry {
             charger_id,
             site_id,
             fault_type,
+            service: None,
+            field_rate: None,
             occurred_at,
             discovered_at: None,
             status: RepairRequestStatus::OpenUndiscovered,
@@ -292,7 +337,9 @@ impl RepairRequestRegistry {
             RepairResolution::Resolved => RepairRequestStatus::Resolved,
             RepairResolution::Cancelled => RepairRequestStatus::Cancelled,
         };
-        self.active_by_charger.remove(&request.charger_entity);
+        if self.active_by_charger.get(&request.charger_entity) == Some(&request_id) {
+            self.active_by_charger.remove(&request.charger_entity);
+        }
         true
     }
 

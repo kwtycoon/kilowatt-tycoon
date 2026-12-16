@@ -97,12 +97,6 @@ pub(super) fn install(app: &mut App) {
         )
         .add_systems(
             PostUpdate,
-            yield_to_camera
-                .after(super::observe::track)
-                .before(deck::layout),
-        )
-        .add_systems(
-            PostUpdate,
             (
                 menu,
                 panel::refresh,
@@ -133,25 +127,7 @@ fn back(
 }
 
 fn showing(mode: &ViewMode, nav: &ui::NavigationState) -> bool {
-    mode.compact && mode.drawer && nav.secondary == Tab::BuildUpgrades && mode.photo.is_none()
-}
-
-fn yield_to_camera(
-    mut mode: ResMut<ViewMode>,
-    nav: Res<ui::NavigationState>,
-    energy: Res<EnergyView>,
-    keys: Res<ButtonInput<KeyCode>>,
-) {
-    if !mode.compact || mode.flat {
-        return;
-    }
-    let visit = keys.any_just_pressed([KeyCode::KeyV, KeyCode::KeyC]);
-    if mode.manage && (visit || keys.just_pressed(KeyCode::KeyF)) {
-        mode.manage = false;
-    }
-    if showing(&mode, &nav) && (energy.open || mode.follow.enabled || mode.view_controls || visit) {
-        mode.drawer = false;
-    }
+    mode.compact && mode.drawer && nav.secondary == Tab::Upgrades && mode.photo.is_none()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -167,6 +143,12 @@ fn choose(
     buttons: Query<(&Interaction, &Control), Changed<Interaction>>,
     galleries: Query<(), With<Gallery>>,
 ) {
+    if mode.flat && keys.just_pressed(KeyCode::KeyU) {
+        build.cancel_placement();
+        selected.0 = None;
+        nav.set_secondary(Tab::Upgrades);
+        return;
+    }
     if !mode.compact || mode.flat || mode.photo.is_some() {
         return;
     }
@@ -179,7 +161,7 @@ fn choose(
     if keys.just_pressed(KeyCode::KeyU) {
         mode.drawer = !showing(&mode, &nav);
         if mode.drawer {
-            nav.set_secondary(Tab::BuildUpgrades);
+            nav.set_secondary(Tab::Upgrades);
         }
     } else if let Some(action) = action {
         match action {
@@ -194,7 +176,7 @@ fn choose(
             }
             Control::Preview(id) => {
                 focus.group = Some(Group::of(id));
-                nav.set_secondary(Tab::BuildUpgrades);
+                nav.set_secondary(Tab::Upgrades);
                 mode.drawer = true;
                 focus.focus = Some(id);
                 focus.site = Some(site.id);
@@ -202,14 +184,14 @@ fn choose(
             Control::Page(tab) => {
                 nav.set_secondary(tab);
                 mode.drawer = true;
-                energy.open = tab == Tab::StrategyPower;
+                energy.open = false;
             }
             Control::Close => mode.drawer = false,
             Control::Install(_) => {} // The shared purchase handler runs next.
         }
     }
     if showing(&mode, &nav) && (galleries.is_empty() || focus.site != Some(site.id)) {
-        // Also covers entry through the original Build > Upgrades sub-tab.
+        // Toolbar, hotkey, locked controls and advice all enter the same gallery.
         if focus.site != Some(site.id) {
             *focus = Selection {
                 site: Some(site.id),
@@ -219,6 +201,7 @@ fn choose(
         }
         deck::cancel_tool(&mut build);
         mode.view_controls = false;
+        mode.manage = false;
         mode.locations = false;
         mode.confirm_rental = None;
         mode.follow.enabled = false;

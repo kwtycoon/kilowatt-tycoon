@@ -46,15 +46,17 @@ await text('WORK ZONE',white,1190,45,564,101,'fill')
 plate(1792,0,256,128,white,Array.from({length:72},(_,j)=>
   `<path d="M${10+j*3.3} 11v68" stroke="${ink}" stroke-width="${1+(j*j%7)*.36}"/>`).join(''))
 await text('DP–800   •   2K2588–M',ink,1808,89,224,23,'fill')
-plate(1792,128,256,128,'#919da0')
-await text('SPARE',ink,1804,165,232,54,'fill')
+plate(1792,128,256,128,orange)
+await text('ALL BAYS',ink,1803,162,234,61,'fill')
 
 plate(0,256,960,128,white)
 for (let n=0;n<10;n++) await text(String(n),ink,96*n+9,270,78,100)
 plate(960,256,256,128,ink)
 await text('BAY',white,981,279,214,82,'fill')
 plate(1216,256,384,128,ink)
-await text('SHARED',white,1239,284,338,72,'fill')
+await text('ROW',orange,1244,277,328,86,'fill')
+plate(1600,256,448,128,ink)
+await text('EV   kW','#c9e8dc',1628,278,390,84)
 plate(0,384,1024,128,ink,`<rect x="12" y="12" width="104" height="104" rx="5" fill="${orange}"/>
   <g transform="translate(17 17) scale(.91)">${bolt}</g><path fill="${orange}" d="M934 18h20v92h-20zm30 0h20v92h-20zm30 0h10v92h-10z"/>`)
 await text('DISTRIBUTION',white,155,409,744,78,'fill')
@@ -74,16 +76,21 @@ await text('WORK RECORD',ink,1048,879,221,24,'fill')
 await text('SITE SERVICES',ink,1348,1001,165,14,'fill')
 
 plate(1536,384,256,128,ink)
-await text('CHECK',white,1548,414,232,68,'fill')
+await text('BAYS',white,1548,414,232,68,'fill')
 plate(1792,384,256,128,ink)
-await text('FEED',white,1810,415,220,66,'fill')
-plate(1536,512,256,256,white,`
-  <path d="M27 127A102 102 0 0 1 228 127" stroke="#1d7363" stroke-width="12" fill="none"/>
-  <path d="M199 69Q225 92 228 127" stroke="${red}" stroke-width="12" fill="none"/>
-  ${Array.from({length:25},(_,i)=>`<path d="M128 29v${i%4===0?24:13}" stroke="${ink}"
-    stroke-width="${i%4===0?5:3}" transform="rotate(${(i-12)*7.5},128,131)"/>`).join('')}
-`)
-await text('DP',ink,1622,681,84,44)
+await text('LOAD',white,1810,415,220,66,'fill')
+plate(1536,512,256,256,'#f3efd9',`
+  <path d="M18 132A110 110 0 0 1 238 132" stroke="#2f8376" stroke-width="12" fill="none"/>
+  <path d="M217 67A110 110 0 0 1 238 132" stroke="${red}" stroke-width="12" fill="none"/>
+  <path d="M25 207H231" stroke="#828675" stroke-width="2"/>
+  ${Array.from({length:21},(_,i)=>`<path d="M128 24v${i%5===0?23:12}" stroke="${ink}"
+    stroke-width="${i%5===0?5:3}" transform="rotate(${(i-10)*9},128,132)"/>`).join('')}
+  <circle cx="128" cy="132" r="20" fill="#d8d5c2" stroke="#808375" stroke-width="3"/>`)
+await text('0',ink,1550,658,22,25)
+await text('50',ink,1645,566,38,23)
+await text('100',ink,1726,658,56,25)
+await text('%',ink,1637,674,54,36)
+await text('GRID LOAD',ink,1592,729,144,20,'fill')
 for (const [i,label] of ['ON','OFF'].entries()) {
   plate(1792+128*i,512,128,128,ink)
   await text(label,white,1800+128*i,549,112,54,'fill')
@@ -114,15 +121,128 @@ for (const [i,name] of ['ANT','MALLARD','DOC','TECH'].entries()) {
 }
 plate(0,912,1024,112,orange,bar(1024,112,ink))
 
+// The lower sheet is for the fitted metalwork. All site plates have the
+// same physical height. Matching accent strips sit on the cabinet fascia.
+const sites = [
+  ['FIRST STREET', 'FS', '#c2432f'],
+  ['QUICKCHARGE', 'QC', '#197755'],
+  ['CENTRAL FLEET', 'CF', '#e29a25'],
+  ['SCOOTER ALLEY', 'SA', '#278e97'],
+  ['BREAKWATER', 'BM', '#176891'],
+]
+for (const [i,[name,letters,colour]] of sites.entries()) {
+  const top=1024+i*160
+  plate(0,top,1024,160,ink,`
+    <path d="M9 9h140v142H9z" fill="${colour}"/>
+    <path stroke="#7f989f" stroke-width="3" d="M180 109h809"/>
+    <circle cx="988" cy="27" r="6" fill="#6f868e"/>
+    <circle cx="988" cy="131" r="6" fill="#6f868e"/>`)
+  await text(letters,i===2?ink:white,25,top+44,106,72)
+  await text(name,white,179,top+22,775,70,'fill')
+  await text('STATION SERVICES    /    POWER DISTRIBUTION','#afd1d2',181,120+top,732,22,'fill')
+}
+
+// Plated rating decal, a circuit trace on the inner leaf and a louvred
+// wire duct. These stay sharp when the service lens is brought up close.
+plate(1024,1024,512,640,'#ced3c9',`
+  <rect width="512" height="92" fill="${ink}"/>
+  <path d="M40 121h432v271H40z" fill="#f0efdf" stroke="#5f767a" stroke-width="4"/>
+  <g fill="none" stroke="${ink}" stroke-width="5">
+    <path d="M24 481h464m-464 49h464m-464 49h464"/>
+  </g>
+  <path d="M24 615h256" stroke="#217f84" stroke-width="8"/>`)
+await text('SERVICE LOG',white,1069,1043,422,50,'fill')
+await text('DATE',ink,1050,1443,76,24,'fill')
+await text('WORK ORDER',ink,1190,1443,172,24,'fill')
+await text('SIGN',ink,1420,1443,70,24,'fill')
+plate(1536,1024,512,256,'#d9dcd3',`
+  <path d="M10 10h492v236H10z" fill="none" stroke="${ink}" stroke-width="5"/>
+  <path d="M16 92h480M16 135h480M16 181h480" stroke="${ink}" stroke-width="3"/>
+  ${Array.from({length:82},(_,j)=>`<path d="M${301+j*2.2} 192v42" stroke="${ink}" stroke-width="${1+j%5*.27}"/>`).join('')}`)
+await text('kW   /   STATION SYSTEMS',ink,1568,1050,443,43,'fill')
+await text('TYPE    DP        •        OUTDOOR',ink,1565,1125,430,25,'fill')
+await text('SERIES   0326        19–84–C',ink,1565,1172,432,22,'fill')
+await text('LOT    28F9',ink,1565,1222,207,28,'fill')
+plate(1536,1280,512,128,ink,'<path stroke="#81939a" stroke-width="3" d="M12 12h488v104H12z" fill="none"/>')
+await text('MAIN',white,1651,1306,282,75,'fill')
+plate(1536,1408,512,128,'#43525a','<path stroke="#9ea9a8" stroke-width="4" d="M30 64h83m286 0h83"/>')
+await text('SPARE','#d4d4c9',1666,1445,252,57,'fill')
+plate(1536,1536,512,128,ink,`<path stroke="#718489" stroke-width="4" d="M6 5h500v118H6z"/>
+  ${Array.from({length:24},(_,j)=>`<path stroke="#acb5af" stroke-width="${j%5+2}" d="M${363+5*j} 24v82"/>`).join('')}`)
+await text('KWT   •   DP',white,1563,1559,291,44,'fill')
+await text('STATION   SERIES','#afb7b3',1565,1616,288,22,'fill')
+plate(1024,1664,1024,128,'#10191e',Array.from({length:32},(_,i)=>
+  `<rect x="${32*i+5}" y="1" width="21" height="126" rx="4" fill="#636f73"/><path stroke="#9ba09d" stroke-width="4" d="M${32*i+7} 7v114"/>`).join(''))
+plate(0,1824,1024,224,ink,`<path fill="${orange}" d="M20 15h190v194H20z"/>
+  <g transform="translate(37 26) scale(1.65)">${bolt}</g>
+  <path stroke="#73919a" stroke-width="5" d="M244 147h739"/>`)
+await text('SWITCHBOARD',white,250,1858,730,85,'fill')
+await text('BAY   DISTRIBUTION',white,251,1993,492,35,'fill')
+plate(1024,1792,1024,256,'#36424d',`
+  <path d="M32 36h960M32 212h960" stroke="#879697" stroke-width="5"/>
+  ${Array.from({length:58},(_,i)=>`<path d="M${39+i*16.5} 64v119" stroke="#202830" stroke-width="9"/>`).join('')}`)
+
 // Light ink wear. Fixed seed keeps the generated image reproducible.
 let seed = 0x5e8
 const rand = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296)
-const scratches = Array.from({length:1700},()=>{
+const scratches = Array.from({length:3400},()=>{
   const len = rand()**4*15+1
   const opacity = 0.08+rand()*0.16
   return `<path stroke="${rand()<.5?'#eee4c8':'#4f4845'}" stroke-width="${1+rand()}" opacity="${opacity}"
-    d="M${rand()*2048} ${rand()*1024}l${len} ${len*(rand()-.5)}"/>`
+    d="M${rand()*2048} ${rand()*2048}l${len} ${len*(rand()-.5)}"/>`
 }).join('')
-plate(0,0,2048,1024,'none',scratches)
-await sharp({create:{width:2048,height:1024,channels:3,background:ink}})
+plate(0,0,2048,2048,'none',scratches)
+await sharp({create:{width:2048,height:2048,channels:3,background:ink}})
   .composite(pages).removeAlpha().png().toFile(resolve(art,'charger/panel.png'))
+
+// Powder-coat relief, scattered scuffs and variable gloss. The continuous
+// tile spans the case as one surface and is stretched along brushed parts.
+const size = 512
+const tile = size * size
+const pigment = Buffer.alloc(tile * 3), normal = Buffer.alloc(tile * 3), material = Buffer.alloc(tile * 3)
+const height = new Float32Array(tile)
+const field = period => {
+  const grid = Float32Array.from({length: period ** 2}, () => rand() * 2 - 1)
+  const sample = (i,j) => grid[(j%period)*period + i%period]
+  const smooth = t => t*t*(3-2*t)
+  const mix = (a,b,t) => a+(b-a)*t
+  return (x,y) => {
+    const u = x*period/size, v = y*period/size, i = Math.floor(u), j = Math.floor(v)
+    const a = smooth(u-i), b = smooth(v-j)
+    return mix(mix(sample(i,j),sample(i+1,j),a),mix(sample(i,j+1),sample(i+1,j+1),a),b)
+  }
+}
+const dust = field(12), speckle = field(61), enamel = field(195)
+const at = (x,y) => ((x+size)%size) + ((y+size)%size)*size
+const byte = x => Math.round(Math.min(255,Math.max(0,x)))
+for (let i=0;i<tile;i++) {
+  const x=i%size, y=Math.floor(i/size)
+  const wide=dust(x,y), mid=speckle(x,y), edge=enamel(x,y)
+  const fleck=rand()**120, grain=rand()-.5
+  const value=byte(244+4*wide+4*mid+5*edge+grain*10-fleck*42)
+  pigment.fill(value,3*i,3*i+3)
+  height[i]=wide*.35+mid*.24+edge*.10+grain*.068-fleck*.20
+  material.set([255,byte(177+wide*18+mid*10+grain*29+edge*12+fleck*39),255],3*i)
+}
+for (let j=0;j<64;j++) {
+  const x0=rand()*size, y0=rand()*size, t=rand()*Math.PI, d=4+rand()**3*61
+  const depth=rand()
+  for (let k=0;k<d;k++) {
+    const i=at(Math.round(x0+Math.cos(t)*k),Math.round(y0+Math.sin(t)*k))
+    const mask=Math.sin(Math.PI*k/d)*depth*(.65+rand()*.35)
+    height[i]-=0.31*mask
+    pigment.fill(byte(241-66*mask),3*i,3*i+3)
+    material[3*i+1]=byte(178-mask*119)
+  }
+}
+for (let y=0;y<size;y++) for (let x=0;x<size;x++) {
+  const dx=(height[at(x-1,y)]-height[at(x+1,y)])*.31
+  const dy=(height[at(x,y+1)]-height[at(x,y-1)])*.31
+  const k=127/Math.hypot(dx,dy,1)
+  normal.set([byte(128+k*dx),byte(128+k*dy),byte(128+k)],3*at(x,y))
+}
+for (const [name,bytes] of [['grain',pigment],['normal',normal],['rm',material]]) {
+  await sharp(bytes,{raw:{width:size,height:size,channels:3}})
+    .jpeg({quality:92,chromaSubsampling:'4:4:4'})
+    .toFile(resolve(art,'charger/panel-'+name+'.jpg'))
+}

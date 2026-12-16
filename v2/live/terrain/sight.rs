@@ -73,6 +73,16 @@ impl Obstacle {
         }
     }
 
+    pub(super) fn canopy_post(base: Vec3) -> Self {
+        // Clear the width of a work area around the focal point. A post
+        // can cover a fuse or the cable being handled just off centre.
+        let width = 2. * (crate::live::bay::PV_FOOT + 0.42);
+        Self {
+            clearance: 0.3,
+            ..Self::new(base + Vec3::Y * 1.94, width, 3.88, width)
+        }
+    }
+
     // Clip a finite segment, not a half-line. A building behind the selected
     // car or behind the lens must never vanish.
     pub(crate) fn obscures(&self, eye: Vec3, target: Vec3) -> bool {
@@ -118,6 +128,18 @@ impl Obstacle {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_side_view_of_a_repair_hides_only_the_nearer_canopy_post() {
+        let post = crate::live::bay::PV_POST;
+        let target = vec3(0., 1.1, 0.35);
+        for side in [-1., 1.] {
+            let column = Obstacle::canopy_post(vec3(post.x * side, 0., post.y));
+            assert!(column.obscures(vec3(3.6 * side, 1.7, 0.4), target));
+            assert!(!column.obscures(vec3(-3.6 * side, 1.7, 0.4), target));
+            assert!(!column.obscures(vec3(0., 1.9, 4.), target));
+            assert!(!column.obscures(vec3(0., 1.9, -4.), target));
+        }
+    }
     #[test]
     fn an_overhead_deck_cuts_away_only_for_close_obstructed_views() {
         let roof = Obstacle::new(vec3(0., 4.4, 0.), 20., 1.2, 7.2);

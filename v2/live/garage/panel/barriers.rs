@@ -7,11 +7,19 @@ pub(in crate::live) fn barriers(
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<StandardMaterial>,
     server: &AssetServer,
+    berth: bool,
 ) {
     let mut m = Layers::default();
-    for s in [-1., 1.] {
-        frame(&mut m, s * 0.515, s);
-        cone(&mut m.enamel, vec3(s * 1.097, 0., 0.303));
+    if berth {
+        frame(&mut m, 0., 1.);
+        for s in [-1., 1.] {
+            cone(&mut m.enamel, vec3(s * 0.688, 0., 0.128));
+        }
+    } else {
+        for s in [-1., 1.] {
+            frame(&mut m, s * 0.515, s);
+            cone(&mut m.enamel, vec3(s * 1.097, 0., 0.303));
+        }
     }
     m.draw(parent, meshes, &Finish::new(materials, server), None);
 }

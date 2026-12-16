@@ -13,6 +13,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 
 mod modules;
+pub use crate::components::{ServiceHold, ServiceTask};
 pub use modules::RackJob;
 mod settlement;
 pub use settlement::*;
@@ -68,22 +69,8 @@ pub enum Location {
     Panel,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Circuit {
-    Bay,
-    Neighbour,
-    Both,
-}
-
-impl Circuit {
-    pub fn index(self) -> usize {
-        match self {
-            Self::Bay => 0,
-            Self::Neighbour => 1,
-            Self::Both => 2,
-        }
-    }
-}
+mod board;
+pub use board::{Board, Circuit};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Assembly {
@@ -135,7 +122,13 @@ pub enum Status {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
     Select(usize),
-    PowerJob,
+    Plan(ServiceTask),
+    RearDoor,
+    BranchGuard,
+    Filter,
+    KnockFilter(usize),
+    CleanFilter,
+    ReplaceFilter,
     Drawer(usize),
     ModuleSwitch(usize),
     ReplaceModule(usize),
@@ -173,8 +166,13 @@ impl Action {
     pub fn duration(self) -> f32 {
         use Action::*;
         match self {
-            Select(_) | SelectCircuit(_) | Finish(_) | Upgrade | Back | PowerJob => 0.,
-            Drawer(_) => 1.25,
+            Select(_) | SelectCircuit(_) | Finish(_) | Upgrade | Back | Plan(_) => 0.,
+            Drawer(_) | Filter => 1.25,
+            RearDoor => 2.1,
+            BranchGuard => 0.82,
+            KnockFilter(_) => 0.58,
+            CleanFilter => 1.6,
+            ReplaceFilter => 2.15,
             ModuleSwitch(_) => 0.72,
             ReplaceModule(_) => 1.9,
             Go(_) => 0., // Worker travel has its own actual route.
@@ -209,6 +207,10 @@ pub struct Quote {
 }
 
 impl Quote {
+    pub fn hourly_rate(&self) -> f32 {
+        TECHNICIAN_HOURLY_RATE * self.warranty.labor_cost_multiplier()
+    }
+
     pub fn new(c: &Charger, site: &SiteState, head: usize, prepaid: bool) -> Self {
         let connector = c.connector_price() as f32;
         let warranty = site.service_strategy.warranty_tier;
@@ -270,7 +272,10 @@ pub struct Work {
     pub suspended: bool,
     pub barriers: bool,
     pub directory: bool,
-    pub neighbour: bool,
+    #[serde(default)]
+    pub board: Board,
+    #[serde(default, rename = "neighbour", skip_serializing_if = "Option::is_none")]
+    legacy_neighbour: Option<bool>,
     pub circuit: Circuit,
     pub off: bool,
     pub lock: bool,
@@ -300,14 +305,16 @@ pub struct Work {
 }
 
 impl Work {
-    pub fn new(c: &Charger, quote: Quote, tech: bool, neighbour: bool) -> Self {
+    pub fn new(c: &Charger, quote: Quote, tech: bool, board: Board) -> Self {
         let guides = c.connectors.reinforced_guide;
+        let power = RackJob::new(c, quote.target);
         Self {
             quote,
-            power: RackJob::new(c),
+            power,
             pulse: None,
             tech,
-            neighbour,
+            board,
+            legacy_neighbour: None,
             count: c.lead_count(),
             original: c.connectors.heads,
             revision: c.connectors.revision,
@@ -356,11 +363,11 @@ impl Work {
     }
 
     pub fn powered(&self) -> bool {
-        !self.local_trip && (!self.off || self.circuit == Circuit::Neighbour)
+        !self.local_trip && (!self.off || !self.feeds_ticket())
     }
 
-    pub fn neighbour_off(&self) -> bool {
-        self.off && self.circuit != Circuit::Bay
+    pub fn feeds_ticket(&self) -> bool {
+        self.board.feeds(self.circuit, self.board.ticket)
     }
 
     pub fn blocked(&self) -> bool {
@@ -378,8 +385,7 @@ impl Work {
 
     pub fn labour(&self) -> f32 {
         if self.tech {
-            self.elapsed * TECHNICIAN_HOURLY_RATE / 3600.
-                * self.quote.warranty.labor_cost_multiplier()
+            self.elapsed * self.quote.hourly_rate() / 3600.
         } else {
             0.
         }
@@ -402,15 +408,56 @@ impl Work {
             }
     }
 
-    pub fn can_cancel(&self) -> bool {
+    fn hardware_stowed(&self) -> bool {
         !self.door
+            && !self.shield_out
             && self.power.drawer.is_none()
-            && !self.off
-            && !self.barriers
+            && !self.power.filter_out
+            && !self.power.rear_open
+            && !self.power.guard_up
             && self
                 .slots
                 .iter()
                 .all(|s| s.assembly == Assembly::Original && !s.loose && !s.free)
+    }
+
+    pub fn can_cancel(&self) -> bool {
+        self.hardware_stowed() && !self.off && !self.barriers
+    }
+
+    /// The reversible part of leaving a job. The operator still has to
+    /// stow the hardware. This path can never fit a part, work inside the
+    /// cabinet, open a new outage, acknowledge an incident or pass a test.
+    /// Run each step through Desk::act and wait for the movement to finish.
+    pub fn exit_step(&self) -> Option<Action> {
+        use Action::*;
+        use Location::*;
+        if self.status != Status::Working || !self.hardware_stowed() {
+            return None;
+        }
+        Some(if (self.off || self.directory) && self.location != Panel {
+            Go(Panel)
+        } else if self.off {
+            if !self.directory {
+                Directory
+            } else if self.tag {
+                Tag
+            } else if self.lock {
+                Lock
+            } else {
+                Switch
+            }
+        } else if self.directory {
+            Directory
+        } else if self.barriers {
+            if self.location != Bay {
+                Go(Bay)
+            } else {
+                Barriers
+            }
+        } else {
+            Cancel
+        })
     }
 
     pub fn tick(&mut self, dt: f32) {
@@ -438,6 +485,7 @@ impl Work {
         self.location = target;
         self.facts = match target {
             Location::Bay if self.verified => "Isolation verified. The door is ready.",
+            Location::Bay if self.tag => "Test isolation at the charger before opening.",
             Location::Bay if self.opened => "Check the head you worked on.",
             Location::Bay => "Block the bay, then find its panel.",
             Location::Panel if self.off => "The lock owner is here for handback.",
@@ -490,18 +538,62 @@ impl Work {
                     "Spare head. A swap here will not fix the ticket."
                 }
             }
-            PowerJob
+            Plan(task)
                 if bay
                     && !self.opened
                     && self.power.spec.count > 0
                     && self.quote.fault.is_none() =>
             {
-                self.power.power_only = !self.power.power_only;
-                if self.power.power_only {
-                    "Check the power rack. No new cable required."
-                } else {
-                    "Cable service selected."
+                self.power.task = task;
+                match task {
+                    ServiceTask::Cable => "Cable service selected.",
+                    ServiceTask::Power => "Power rack inspection selected.",
+                    ServiceTask::Filter => "Filter inspection selected. Cleaning is free.",
                 }
+            }
+            RearDoor if bay && self.door && !self.shield_out && self.power.spec.count > 0 => {
+                if self.power.guard_up {
+                    return Err("Lower the branch guard before closing the rear door.");
+                }
+                if self.power.filter_out || self.power.drawer.is_some() {
+                    return Err("Stow the front tray before going around back.");
+                }
+                self.power.rear_open = !self.power.rear_open;
+                exposure = self.power.rear_open;
+                if self.power.rear_open {
+                    "Power compartment open. Branch numbers match the drawers."
+                } else {
+                    "Rear door latched."
+                }
+            }
+            BranchGuard if bay && self.power.rear_open => {
+                self.power.guard_up = !self.power.guard_up;
+                exposure = true;
+                if self.power.guard_up {
+                    "Module switches accessible."
+                } else {
+                    "Branch guard latched."
+                }
+            }
+            Door | Shield | Drawer(_) | Filter if self.power.rear_open => {
+                return Err("Close the rear door first.");
+            }
+            Filter if bay && self.door && !self.shield_out => {
+                exposure = true;
+                self.power.filter()?
+            }
+            KnockFilter(i) if bay && self.door && !self.shield_out => {
+                exposure = true;
+                self.power.knock_filter(i)?
+            }
+            ReplaceFilter if bay && self.door && !self.shield_out => {
+                self.parts += self.power.replace_filter(funds)?;
+                exposure = true;
+                "Fresh intake filter fitted."
+            }
+            CleanFilter if bay && self.door && !self.shield_out => {
+                exposure = true;
+                self.power.clean_filter()?
             }
             Drawer(i) if bay && self.door && !self.shield_out => {
                 exposure = true;
@@ -509,13 +601,17 @@ impl Work {
             }
             ModuleSwitch(i) if bay && self.door && !self.shield_out => {
                 let note = self.power.toggle(i)?;
-                self.power.power_only |= self.quote.fault.is_none();
+                if self.quote.fault.is_none() && self.power.task == ServiceTask::Cable {
+                    self.power.task = ServiceTask::Power;
+                }
                 exposure = true;
                 note
             }
             ReplaceModule(i) if bay && self.door && !self.shield_out => {
                 self.parts += self.power.replace(i, funds)?;
-                self.power.power_only |= self.quote.fault.is_none();
+                if self.quote.fault.is_none() && self.power.task == ServiceTask::Cable {
+                    self.power.task = ServiceTask::Power;
+                }
                 exposure = true;
                 "New module fitted. Check its output after startup."
             }
@@ -561,12 +657,16 @@ impl Work {
                     "Panel closed. The supply is on."
                 }
             }
-            SelectCircuit(c) if at_panel && !self.off && (self.neighbour || c == Circuit::Bay) => {
+            SelectCircuit(c) if at_panel && !self.off && self.board.range(c).is_some() => {
                 self.circuit = c;
                 match c {
                     Circuit::Bay => "Only this bay will lose power.",
-                    Circuit::Neighbour => "Different bay selected. The job will still be live.",
-                    Circuit::Both => "This feed serves both bays.",
+                    Circuit::Main => "Main selected. All chargers on this site will lose power.",
+                    Circuit::Row(_) if self.feeds_ticket() => {
+                        "Row selected. It includes the work bay."
+                    }
+                    Circuit::Row(_) => "Different row selected. The work bay will stay live.",
+                    Circuit::Branch(_) => "Different bay selected. The work bay will stay live.",
                 }
             }
             Switch if at_panel && !self.lock && !self.tag => {
@@ -598,17 +698,19 @@ impl Work {
                 self.tag = !self.tag;
                 self.verified = false;
                 if self.tag {
-                    "The worker signed the tag."
+                    "Tag attached. Return to the charger to test isolation."
                 } else {
                     "Owner collected the tag."
                 }
             }
-            Check if at_panel && self.tag && self.lock && self.off => {
-                self.verified = !self.powered() && self.circuit != Circuit::Neighbour;
+            Check if bay && !self.door && self.tag && self.lock && self.off => {
+                // Measure the ticketed cabinet, independent of the panel's
+                // switch position, a software shutdown, or a local trip.
+                self.verified = !self.powered() && self.feeds_ticket() && !self.local_trip;
                 if self.verified {
-                    "Checks passed for this bay."
+                    "Isolation verified at the charger."
                 } else {
-                    "Verification failed. Wrong branch isolated."
+                    "Isolation failed. The breaker does not match this charger."
                 }
             }
             Door if bay && !self.door && !self.verified => {
@@ -635,6 +737,9 @@ impl Work {
             Back => {
                 self.status = Status::Working;
                 "Inspect the supply and the work area."
+            }
+            Door | Shield if self.power.filter_out => {
+                return Err("Stow the cooling tray first.");
             }
             Door | Shield if self.power.drawer.is_some() => {
                 return Err("Stow the extended power drawer first.");
@@ -758,8 +863,12 @@ impl Work {
                     Test::Failed("Lead A stopped short. Reseat its cassette.")
                 } else if self.slots[1].proud {
                     Test::Failed("Lead B stopped short. Reseat its cassette.")
-                } else if self.power.power_only && !self.serviced() {
-                    Test::Failed("Power rack unchecked. Inspect a drawer first.")
+                } else if self.power.task != ServiceTask::Cable && !self.serviced() {
+                    Test::Failed(if self.power.task == ServiceTask::Filter {
+                        "Intake unchecked. Inspect cooling and pull the filter."
+                    } else {
+                        "Power rack unchecked. Inspect a drawer first."
+                    })
                 } else if !self.serviced() {
                     Test::Failed("Original on the ticket. Fit the new assembly.")
                 } else {
@@ -794,9 +903,10 @@ impl Work {
             Switch if self.lock => return Err("The disconnect is locked."),
             Door if self.shield_out => return Err("Restore the protective cover first."),
             Go(_) if self.door => return Err("Close the service door before leaving."),
-            Check if !at_panel => {
-                return Err("Open the directory at the power panel to check this bay.");
+            Check if !bay => {
+                return Err("Test isolation at the charger, back at the work bay.");
             }
+            Check if self.door => return Err("Close the cabinet to access the test point."),
             Check if !self.off => {
                 return Err("The selected feed is still on. Check the bay number at the panel.");
             }
@@ -806,6 +916,15 @@ impl Work {
             Check => return Err("Isolation check blocked. Attach the signed tag to this lock."),
             _ => return Err("That action is unavailable in this position."),
         };
+        // A walk-up inspection of a healthy bay can turn into a quick
+        // cleaning. A cut or urgently worn lead keeps its own work order.
+        if matches!(action, KnockFilter(_) | CleanFilter | ReplaceFilter)
+            && self.quote.fault.is_none()
+            && self.original[self.quote.target].wear() < LeadWear::URGENT
+            && self.slots[self.quote.target].assembly == Assembly::Original
+        {
+            self.power.task = ServiceTask::Filter;
+        }
         self.last = Some(action);
         self.remaining = action.duration();
         self.ticket_step += 1;
@@ -834,7 +953,7 @@ impl Work {
         let outcome = if !self.powered() {
             // An unsecured branch can be restored by another worker. A
             // missing signature by itself never creates electrical energy.
-            if self.lock && self.circuit != Circuit::Neighbour || self.local_trip {
+            if self.lock && self.feeds_ticket() || self.local_trip {
                 return;
             }
             let x = roll();

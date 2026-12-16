@@ -17,6 +17,8 @@ use kilowatt_tycoon::{
 struct Header;
 #[derive(Component)]
 struct Heading;
+#[derive(Component)]
+struct ManageBack;
 
 pub(super) fn install(app: &mut App) {
     app.add_systems(
@@ -63,7 +65,7 @@ fn open_tool(
     mut selected: ResMut<SelectedChargerEntity>,
     mut energy: ResMut<EnergyView>,
 ) {
-    if !mode.compact || mode.flat || build.selected_tool == BuildTool::Select {
+    if (!mode.compact && !mode.flat) || build.selected_tool == BuildTool::Select {
         return;
     }
     if mode.photo.is_some() {
@@ -71,17 +73,13 @@ fn open_tool(
         deck::cancel_tool(&mut build);
         return;
     }
-    let tool = build.selected_tool;
-    let tab = if tool.is_charger() || tool == BuildTool::Sell {
-        Tab::BuildChargers
-    } else if tool.is_amenity() {
-        Tab::BuildAmenities
-    } else {
-        Tab::BuildInfra
+    let Some(tab) = Tab::for_tool(build.selected_tool) else {
+        return;
     };
     build.is_dragging = false;
     build.last_placed_tile = None;
-    mode.drawer = true;
+    // Classic has a permanent sidebar. It should show the chosen tool too.
+    mode.drawer = !mode.flat;
     mode.locations = false;
     mode.manage = false;
     mode.confirm_rental = None;
@@ -161,6 +159,32 @@ fn mount(
                         ..default()
                     })
                     .with_children(|title| {
+                        title
+                            .spawn((
+                                Button,
+                                ManageBack,
+                                deck::Action::BackToManage,
+                                Name::new("Back to Manage"),
+                                Node {
+                                    width: px(34),
+                                    height: px(34),
+                                    margin: UiRect::right(px(9)),
+                                    justify_content: JustifyContent::Center,
+                                    align_items: AlignItems::Center,
+                                    ..default()
+                                },
+                                BorderRadius::all(px(9)),
+                                BackgroundColor(Color::srgb_u8(30, 46, 63)),
+                            ))
+                            .with_child((
+                                ImageNode::new(assets.load("kw://v2/art/icons/prev.png")),
+                                Node {
+                                    width: px(20),
+                                    height: px(20),
+                                    ..default()
+                                },
+                                Pickable::IGNORE,
+                            ));
                         title.spawn((
                             Heading,
                             Node {
@@ -254,26 +278,40 @@ fn pin(
     mut prev: Local<Option<Tab>>,
     header: Single<Entity, With<Header>>,
     board: Single<Entity, (With<ui::LeaderboardButton>, With<deck::Action>)>,
+    back: Single<Entity, With<ManageBack>>,
     side: Single<Entity, With<ui::SidebarRoot>>,
     tabs: Single<(Entity, &ChildOf), With<ui::SecondaryTabRow>>,
     mut nodes: Query<(&mut Node, &mut BorderRadius, Option<&mut ScrollPosition>)>,
     mut heading: Single<&mut Text, With<Heading>>,
 ) {
     let (row, parent) = *tabs;
-    let visible = mode.compact && mode.drawer && nav.secondary != Tab::BuildUpgrades;
+    let visible = mode.compact && mode.drawer && nav.secondary != Tab::Upgrades;
+    let reports = matches!(nav.secondary, Tab::StatsSummary | Tab::StatsPower);
+    let build = nav.primary == ui::PrimaryNav::Build;
+    let has_tabs = build || reports;
+    let height = px(if has_tabs { 104 } else { 60 });
     let (mut title, ..) = nodes.get_mut(*header).unwrap();
+    title.height = height;
     title.display = if visible {
         Display::Flex
     } else {
         Display::None
     };
+    // Operations and settings each have one destination in Manage.
+    // The classic sidebar still owns its full tab set when switching to 2D.
+    nodes.get_mut(row).unwrap().0.display =
+        if mode.compact && !has_tabs || nav.secondary == Tab::Upgrades {
+            Display::None
+        } else {
+            Display::Flex
+        };
     let (mut body, mut corners, scroll) = nodes.get_mut(*side).unwrap();
     if mode.compact {
         if parent.parent() != *header {
             commands.entity(*header).add_child(row);
         }
         body.width = px(380);
-        body.margin.top = px(104);
+        body.margin.top = height;
         *corners = BorderRadius::bottom(px(15));
     } else {
         if parent.parent() != *side {
@@ -294,19 +332,19 @@ fn pin(
         *prev = Some(nav.secondary);
     }
     let title = match nav.secondary {
-        Tab::BuildChargers | Tab::BuildInfra | Tab::BuildAmenities | Tab::BuildUpgrades => {
+        Tab::BuildChargers | Tab::BuildInfra | Tab::BuildAmenities | Tab::BuildSecurity => {
             "Build station"
         }
-        Tab::StrategyPricing | Tab::StrategyPower | Tab::StrategyOpex => "Pricing & costs",
         Tab::StatsSummary | Tab::StatsPower => "Reports",
-        Tab::StatsOperations => "Operations",
         Tab::RentLocations => "Sites",
+        tab => tab.display_name(),
     };
-    nodes.get_mut(*board).unwrap().0.display = if title == "Reports" {
+    nodes.get_mut(*board).unwrap().0.display = if reports {
         Display::Flex
     } else {
         Display::None
     };
+    nodes.get_mut(*back).unwrap().0.display = if build { Display::None } else { Display::Flex };
     if heading.0 != title {
         heading.0 = title.into();
     }
@@ -314,25 +352,28 @@ fn pin(
 
 fn labels(
     mode: Res<ViewMode>,
-    tabs: Query<(&ui::SecondaryTabButton, &Children)>,
-    mut fields: Query<(&mut Text, &mut TextFont)>,
+    tabs: Query<&Children, With<ui::SecondaryTabButton>>,
+    mut headings: Query<&mut Node, With<ui::SidebarHeading>>,
+    mut fields: Query<&mut TextFont>,
 ) {
-    for (button, children) in &tabs {
-        let label = match button.tab {
-            Tab::BuildInfra if mode.compact => "Power",
-            Tab::StatsPower if mode.compact => "Energy",
-            Tab::StrategyOpex if mode.compact => "Running costs",
-            _ => button.tab.display_name(),
-        };
+    // In 3D the drawer already names the page above the content.
+    let display = if mode.compact {
+        Display::None
+    } else {
+        Display::Flex
+    };
+    for mut heading in &mut headings {
+        if heading.display != display {
+            heading.display = display;
+        }
+    }
+    let size = if mode.compact { 14.5 } else { 13. };
+    for children in &tabs {
         for child in children.iter() {
-            if let Ok((mut field, mut font)) = fields.get_mut(child) {
-                if field.0 != label {
-                    field.0 = label.into();
-                }
-                let size = if mode.compact { 14.5 } else { 13. };
-                if font.font_size != size {
-                    font.font_size = size;
-                }
+            if let Ok(mut font) = fields.get_mut(child)
+                && font.font_size != size
+            {
+                font.font_size = size;
             }
         }
     }
@@ -424,5 +465,9 @@ mod tests {
             Transformer500kVA
         );
         assert!(!app.world().resource::<ViewMode>().drawer);
+        assert_eq!(
+            app.world().resource::<ui::NavigationState>().secondary,
+            Tab::BuildInfra
+        );
     }
 }

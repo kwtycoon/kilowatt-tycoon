@@ -34,6 +34,29 @@ pub(in crate::live) fn price() -> i32 {
     BuildTool::Transformer1000kVA.cost() + PADS.len() as i32 * BuildTool::ChargerDCFC50.cost()
 }
 
+// The rehearsal can use any of the four DC shells without changing
+// the starter purchase offered to an actual company.
+pub(in crate::live) fn practice_unit() -> Option<(BuildTool, ChargerPadType)> {
+    fn unit(arg: &str) -> Option<(BuildTool, ChargerPadType)> {
+        Some(match arg {
+            "dc=50" => (BuildTool::ChargerDCFC50, ChargerPadType::DCFC50),
+            "dc=100" => (BuildTool::ChargerDCFC100, ChargerPadType::DCFC100),
+            "dc=150" => (BuildTool::ChargerDCFC150, ChargerPadType::DCFC150),
+            "dc=350" => (BuildTool::ChargerDCFC350, ChargerPadType::DCFC350),
+            _ => return None,
+        })
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        std::env::args().find_map(|a| a.strip_prefix("--").and_then(unit))
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let q = web_sys::window()?.location().search().ok()?;
+        q.trim_start_matches('?').split('&').find_map(unit)
+    }
+}
+
 pub(in crate::live) fn available(site: &SiteState) -> bool {
     site.archetype == SiteArchetype::ParkingLot
         && !site.grid.has_transformer()
@@ -42,10 +65,15 @@ pub(in crate::live) fn available(site: &SiteState) -> bool {
 
 // Validate the entire purchase before debiting a single dollar. The normal
 // grid sync assigns equipment IDs and creates each charger and transformer.
-pub(super) fn equip(site: &mut SiteState, game: &mut GameState) -> Result<(), &'static str> {
+pub(super) fn equip(
+    site: &mut SiteState,
+    game: &mut GameState,
+    unit: Option<(BuildTool, ChargerPadType)>,
+) -> Result<(), &'static str> {
     if !available(site) {
         return Err("Service shift needs an empty First Street lot.");
     }
+    let (tool, pad) = unit.unwrap_or((BuildTool::ChargerDCFC50, ChargerPadType::DCFC50));
     let mut grid = site.grid.clone();
     grid.place_transformer(1, 6, 1000.)
         .map_err(|_| "No room for the transformer.")?;
@@ -53,13 +81,21 @@ pub(super) fn equip(site: &mut SiteState, game: &mut GameState) -> Result<(), &'
         let (bx, by) = grid
             .charger_bay_for_pad(x, y)
             .ok_or("Missing service bay.")?;
-        grid.place_charger(bx, by, ChargerPadType::DCFC50)
-            .map_err(|_| "Service bay unavailable.")?;
+        grid.place_charger(
+            bx,
+            by,
+            if (x, y) == TARGET {
+                pad
+            } else {
+                ChargerPadType::DCFC50
+            },
+        )
+        .map_err(|_| "Service bay unavailable.")?;
     }
     if !grid.validate_for_open().can_open {
         return Err("This site is not ready to open.");
     }
-    if !game.try_spend_build(price()) {
+    if !game.try_spend_build(price() + tool.cost() - BuildTool::ChargerDCFC50.cost()) {
         return Err("Insufficient funds for a service shift.");
     }
     site.grid = grid;
@@ -73,6 +109,8 @@ pub(super) fn fault(c: &mut Charger, at: f32) {
     // full share. Which state to leave for the next driver is your call.
     c.rack.modules[1].tripped = true;
     c.rack.modules[1].wear = 0.83;
+    c.rack.filter.zones = [0.61, 0.45, 0.56];
+    c.rack.filter.embedded = 0.08;
     c.fault_discovered = true;
     c.fault_is_detected = true;
     c.fault_occurred_at = Some(at);
@@ -119,7 +157,7 @@ fn purchase(
     let Some(site) = sites.active_site_mut() else {
         return;
     };
-    if let Err(reason) = equip(site, &mut game) {
+    if let Err(reason) = equip(site, &mut game, None) {
         patrol.notify(reason);
         return;
     }
@@ -158,8 +196,8 @@ fn start(
     {
         return;
     }
-    let Some(peer) = units.iter().find_map(|(_, c, owner)| {
-        (owner.site_id == site_id && c.grid_position == Some(PADS[2])).then(|| c.id.clone())
+    let Some((pickup, peer)) = units.iter().find_map(|(id, c, owner)| {
+        (owner.site_id == site_id && c.grid_position == Some(PADS[2])).then(|| (id, c.id.clone()))
     }) else {
         return;
     };
@@ -176,6 +214,11 @@ fn start(
     pending.0 = None;
     fault(&mut c, clock.total_game_time);
     commands.entity(id).insert(SeveredCable);
+    // Bay 03 is earning money. This optional, no-parts job gives the
+    // player a reason to reserve its next opening without ending the sale.
+    let (_, mut working, _) = units.get_mut(pickup).unwrap();
+    working.rack.filter.zones = [0.80, 0.62, 0.74];
+    working.rack.filter.embedded = 0.09;
     game.first_technician_fault_injected = true;
     // This opening booking competes for actual site power. Keep the
     // normal site demand and passing traffic running alongside it.
@@ -186,8 +229,10 @@ fn start(
     game.daily_history.current_day.site_id = Some(site.id);
     clock.set_speed(GameSpeed::Normal);
     build.start_day();
-    selected.0 = Some(id);
+    // This ticket comes directly from the shift offer. Back to station
+    // should return to the lot with a service prompt, without an inspector.
+    selected.0 = None;
     // Save the built station in Last with the clock still at zero. The
     // ordinary Garage controller picks up the request on the next frame.
-    garage.request = Some((id, 0));
+    garage.request = Some(flow::Request::Job(id, 0));
 }

@@ -1,8 +1,8 @@
-//! Inline power stats panel (Stats → Power)
+//! Grid usage, site capacity and tariffs in the station report.
 
 use super::{ActivePanel, colors, panel::*};
 use crate::components::charger::Charger;
-use crate::resources::{ImageAssets, SiteConfig};
+use crate::resources::ImageAssets;
 use bevy::ecs::hierarchy::ChildSpawnerCommands;
 use bevy::prelude::*;
 
@@ -36,6 +36,9 @@ pub struct PowerThresholdBar;
 
 #[derive(Component)]
 pub struct PowerThresholdBarFill;
+
+#[derive(Component)]
+pub struct PowerThresholdReading;
 
 #[derive(Component)]
 pub struct PowerSolarLabel;
@@ -74,12 +77,15 @@ pub fn spawn_power_panel(parent: &mut ChildSpawnerCommands, image_assets: &Image
     spawn_panel_container(parent, ActivePanel::Power, PowerPanel, false).with_children(|panel| {
         // Header with icon
         panel
-            .spawn(Node {
-                flex_direction: FlexDirection::Row,
-                column_gap: Val::Px(6.0),
-                align_items: AlignItems::Center,
-                ..default()
-            })
+            .spawn((
+                SidebarHeading,
+                Node {
+                    flex_direction: FlexDirection::Row,
+                    column_gap: Val::Px(6.0),
+                    align_items: AlignItems::Center,
+                    ..default()
+                },
+            ))
             .with_children(|header| {
                 header.spawn((
                     ImageNode::new(image_assets.icon_power.clone()),
@@ -90,7 +96,7 @@ pub fn spawn_power_panel(parent: &mut ChildSpawnerCommands, image_assets: &Image
                     },
                 ));
                 header.spawn((
-                    Text::new("POWER STATS"),
+                    Text::new("GRID & TARIFFS"),
                     TextFont {
                         font_size: 16.0,
                         ..default()
@@ -99,8 +105,8 @@ pub fn spawn_power_panel(parent: &mut ChildSpawnerCommands, image_assets: &Image
                 ));
             });
 
-        spawn_labeled_row(panel, "Grid Draw:", "0 kVA", PowerGridDrawLabel);
-        spawn_labeled_row(panel, "Peak Demand:", "0 kW | $0", PowerPeakDemandLabel);
+        spawn_labeled_row(panel, "Grid draw", "0 kVA", PowerGridDrawLabel);
+        spawn_labeled_row(panel, "Peak demand", "0 kW | $0", PowerPeakDemandLabel);
 
         // Progress bar for current load vs peak threshold
         panel
@@ -137,7 +143,8 @@ pub fn spawn_power_panel(parent: &mut ChildSpawnerCommands, image_assets: &Image
 
                 // Label below bar
                 bar_container.spawn((
-                    Text::new("0/0 kW - Safe"),
+                    Text::default(),
+                    PowerThresholdReading,
                     TextFont {
                         font_size: 10.0,
                         ..default()
@@ -146,38 +153,38 @@ pub fn spawn_power_panel(parent: &mut ChildSpawnerCommands, image_assets: &Image
                 ));
             });
 
-        spawn_labeled_row(panel, "Transformer:", "25C", PowerTransformerLabel);
+        spawn_labeled_row(panel, "Transformer", "Not installed", PowerTransformerLabel);
 
         spawn_separator(panel);
 
         // Capacity section
         panel.spawn((
-            Text::new("Capacity:"),
+            Text::new("Capacity"),
             TextFont {
-                font_size: 12.0,
+                font_size: 14.0,
                 ..default()
             },
-            TextColor(colors::TEXT_SECONDARY),
+            TextColor(colors::TEXT_PRIMARY),
         ));
 
-        spawn_labeled_row(panel, "Site Limit:", "0 kVA", PowerSiteCapacityLabel);
-        spawn_labeled_row(panel, "Chargers Max:", "0 kW", PowerChargerCapacityLabel);
+        spawn_labeled_row(panel, "Station limit", "0 kVA", PowerSiteCapacityLabel);
+        spawn_labeled_row(panel, "Charger capacity", "0 kW", PowerChargerCapacityLabel);
 
         spawn_separator(panel);
 
         // Resources section
         panel.spawn((
-            Text::new("Resources:"),
+            Text::new("Generation and storage"),
             TextFont {
-                font_size: 12.0,
+                font_size: 14.0,
                 ..default()
             },
-            TextColor(colors::TEXT_SECONDARY),
+            TextColor(colors::TEXT_PRIMARY),
         ));
 
         // Solar bar with generation indicator
         panel.spawn((
-            Text::new("Solar:"),
+            Text::new("Solar output"),
             TextFont {
                 font_size: 11.0,
                 ..default()
@@ -228,11 +235,11 @@ pub fn spawn_power_panel(parent: &mut ChildSpawnerCommands, image_assets: &Image
                 ));
             });
 
-        spawn_labeled_row(panel, "Solar Export:", "--", PowerSolarExportLabel);
+        spawn_labeled_row(panel, "Solar exports", "--", PowerSolarExportLabel);
 
         // Battery bar with SOC and rate indicator
         panel.spawn((
-            Text::new("Battery:"),
+            Text::new("Battery"),
             TextFont {
                 font_size: 11.0,
                 ..default()
@@ -287,101 +294,61 @@ pub fn spawn_power_panel(parent: &mut ChildSpawnerCommands, image_assets: &Image
 
         // Utility rates section
         panel.spawn((
-            Text::new("Utility Rates:"),
+            Text::new("Utility rates"),
             TextFont {
-                font_size: 12.0,
+                font_size: 14.0,
                 ..default()
             },
-            TextColor(colors::TEXT_SECONDARY),
+            TextColor(colors::TEXT_PRIMARY),
         ));
 
-        spawn_labeled_row(panel, "Off-Peak:", "$0.12/kWh", PowerOffPeakRateLabel);
-        spawn_labeled_row(panel, "On-Peak:", "$0.28/kWh", PowerOnPeakRateLabel);
-        spawn_labeled_row(panel, "Demand:", "$15/kW", PowerDemandChargeLabel);
-
-        spawn_separator(panel);
-
-        panel.spawn((
-            Text::new("Monitor your site's power consumption and grid connection."),
-            TextFont {
-                font_size: 11.0,
-                ..default()
-            },
-            TextColor(colors::TEXT_SECONDARY),
-        ));
+        spawn_labeled_row(panel, "Off-peak", "$0.12/kWh", PowerOffPeakRateLabel);
+        spawn_labeled_row(panel, "On-peak", "$0.28/kWh", PowerOnPeakRateLabel);
+        spawn_labeled_row(panel, "Demand", "$15/kW", PowerDemandChargeLabel);
     });
 }
 
 // ============ Update Systems ============
 
-/// Update the threshold progress bar (fill width and color)
-#[allow(clippy::type_complexity)]
+/// Compare like-for-like meter readings. A momentary spike is not a new
+/// billed peak until the rolling demand average reaches it.
 pub fn update_power_threshold_bar(
     multi_site: Res<crate::resources::MultiSiteManager>,
-    mut fill_query: Query<(&mut Node, &mut BackgroundColor), With<PowerThresholdBarFill>>,
-    mut label_query: Query<
-        &mut Text,
-        (
-            Without<PowerGridDrawLabel>,
-            Without<PowerPeakDemandLabel>,
-            Without<PowerTransformerLabel>,
-            Without<PowerSiteCapacityLabel>,
-            Without<PowerChargerCapacityLabel>,
-            Without<PowerSolarLabel>,
-            Without<PowerBatteryLabel>,
-            Without<PowerOffPeakRateLabel>,
-            Without<PowerOnPeakRateLabel>,
-            Without<PowerDemandChargeLabel>,
-        ),
-    >,
-    mut last_percentage: Local<f32>,
-    mut last_status: Local<u8>,
+    mut bars: Query<(&mut Node, &mut BackgroundColor), With<PowerThresholdBarFill>>,
+    mut labels: Query<&mut Text, With<PowerThresholdReading>>,
 ) {
-    // Get active site data
-    let Some(site_state) = multi_site.active_site() else {
+    let Some(site) = multi_site.active_site() else {
         return;
     };
-
-    let current_load = site_state.grid_import.current_kw;
-    let peak_kw = site_state.utility_meter.peak_demand_kw;
-
-    // Calculate percentage and color zone
-    let percentage = if peak_kw > 0.0 {
-        (current_load / peak_kw).min(1.5) // Cap at 150% for display
+    let meter = &site.utility_meter;
+    let current = meter.current_avg_kw;
+    let peak = meter.peak_demand_kw;
+    let fraction = if peak > 0. {
+        (current / peak).clamp(0., 1.)
     } else {
-        0.0
+        0.
     };
-
-    let (color, status_text, status_id) = if percentage < 0.70 {
-        (Color::srgb(0.3, 0.9, 0.3), "Safe", 0)
-    } else if percentage < 0.85 {
-        (Color::srgb(1.0, 0.9, 0.2), "Caution", 1)
-    } else if percentage < 1.0 {
-        (Color::srgb(1.0, 0.6, 0.2), "Risk", 2)
-    } else {
-        (Color::srgb(1.0, 0.2, 0.2), "NEW PEAK!", 3)
-    };
-
-    // Only update if changed significantly (prevents flicker at boundaries)
-    let percentage_changed = (percentage - *last_percentage).abs() > 0.02; // 2% hysteresis
-    let status_changed = status_id != *last_status;
-
-    if percentage_changed || status_changed {
-        // Update fill bar
-        for (mut node, mut bg_color) in &mut fill_query {
-            node.width = Val::Percent((percentage * 100.0).min(100.0));
-            *bg_color = BackgroundColor(color);
+    for (mut bar, mut color) in &mut bars {
+        let width = percent(fraction * 100.);
+        if bar.width != width {
+            bar.width = width;
         }
-
-        // Update label
-        for mut text in &mut label_query {
-            if text.0.contains(" kW -") || text.0.contains("kW - ") {
-                **text = format!("{current_load:.0}/{peak_kw:.0} kW - {status_text}");
-            }
-        }
-
-        *last_percentage = percentage;
-        *last_status = status_id;
+        color.set_if_neq(BackgroundColor(if fraction >= 0.85 {
+            Color::srgb(1., 0.78, 0.28)
+        } else {
+            colors::TYCOON_GREEN
+        }));
+    }
+    for mut label in &mut labels {
+        let caption = if peak > 0. {
+            format!(
+                "15-minute average  {current:.0} kW  ·  {:.0}% of peak",
+                fraction * 100.
+            )
+        } else {
+            "No demand recorded yet".to_owned()
+        };
+        label.set_if_neq(Text::new(caption));
     }
 }
 
@@ -389,7 +356,6 @@ pub fn update_power_threshold_bar(
 #[allow(clippy::type_complexity)]
 pub fn update_power_panel_basic(
     multi_site: Res<crate::resources::MultiSiteManager>,
-    _site_config: Res<SiteConfig>,
     transformers: Query<&crate::components::power::Transformer>,
     mut grid_draw: Query<&mut Text, With<PowerGridDrawLabel>>,
     mut peak_demand: Query<&mut Text, (With<PowerPeakDemandLabel>, Without<PowerGridDrawLabel>)>,
@@ -415,9 +381,8 @@ pub fn update_power_panel_basic(
     // Peak demand with cost
     for mut text in &mut peak_demand {
         let peak_kw = site_state.utility_meter.peak_demand_kw;
-        let demand_rate = site_state.site_energy_config.demand_rate_per_kw;
-        let cost = peak_kw * demand_rate;
-        **text = format!("{peak_kw:.0} kW | ${cost:.0}");
+        let cost = site_state.utility_meter.demand_charge;
+        **text = format!("{peak_kw:.0} kW  ·  ${cost:.2}/day");
     }
 
     // Transformer temp - find hottest transformer at this site
@@ -445,11 +410,16 @@ pub fn update_power_panel_basic(
     };
 
     for (mut text, mut color) in &mut transformer_label {
+        if transformer_count == 0 {
+            **text = "Not installed".into();
+            *color = TextColor(colors::TEXT_SECONDARY);
+            continue;
+        }
         // Show count if multiple transformers
         if transformer_count > 1 {
-            **text = format!("{transformer_count}x @ {temp:.0}C");
+            **text = format!("{transformer_count} installed  ·  {temp:.0} °C max");
         } else {
-            **text = format!("{temp:.0}C");
+            **text = format!("{temp:.0} °C");
         }
 
         if temp >= 90.0 {
@@ -492,8 +462,7 @@ pub fn update_power_panel_capacity(
     let total_charger_capacity: f32 = chargers
         .iter()
         .filter(|(_, owner)| Some(owner.site_id) == multi_site.viewed_site_id)
-        .map(|(c, _)| c.max_power_kw)
-        .sum();
+        .fold(0., |sum, (c, _)| sum + c.max_power_kw);
     for mut text in &mut charger_capacity {
         if site_limit_kva > 0.0 && total_charger_capacity > site_limit_kva {
             **text = format!("{total_charger_capacity:.0} kW (limited)");

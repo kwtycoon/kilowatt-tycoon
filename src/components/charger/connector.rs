@@ -131,6 +131,22 @@ impl LeadWear {
     }
 }
 
+/// The work the player came to do. This is independent of the selected
+/// cable, which is also needed for a DC load test.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum ServiceTask {
+    #[default]
+    Cable,
+    Power,
+    Filter,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ServiceHold {
+    pub head: usize,
+    pub task: ServiceTask,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Connectors {
     /// A is on the right when facing the screen. B is the second lead on
@@ -154,6 +170,15 @@ pub struct Connectors {
     /// a morning snapshot as if the station were intact.
     #[serde(skip)]
     pub service: bool,
+    /// A hired technician owns the next opening until this work order closes.
+    /// Unlike a briefing, this reservation survives the end of the shift.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub callout: Option<crate::resources::RepairRequestId>,
+    /// Reserve the next opening for a task and lead. The current visit
+    /// keeps the meter and the physical bay. No crew or parts are committed.
+    /// This expires with the shift and is never a saved, unfinished repair.
+    #[serde(skip)]
+    pub after_visit: Option<ServiceHold>,
     /// A neighbouring supply was opened during a session. Settle delivered energy once.
     #[serde(skip)]
     pub interrupted: bool,
@@ -195,6 +220,35 @@ impl Charger {
             "CCS1"
         } else {
             "J1772"
+        }
+    }
+
+    /// Pick the same work in the inspector, the station queue and the quote.
+    /// A cable fault or a fully offline rack can supersede an earlier booking.
+    pub fn service_task(&self, head: usize) -> ServiceTask {
+        let count = self.rack_spec().count;
+        if self.current_fault.is_some() || count == 0 {
+            ServiceTask::Cable
+        } else if self.rack_offline() {
+            ServiceTask::Power
+        } else if let Some(hold) = self.connectors.after_visit {
+            hold.task
+        } else if self.rack.online(count) < count {
+            ServiceTask::Power
+        } else if self.connectors.heads[head].wear() >= LeadWear::URGENT {
+            ServiceTask::Cable
+        } else if self.rack.filter_due() {
+            ServiceTask::Filter
+        } else if self.rack_degraded() {
+            ServiceTask::Power
+        } else if self.connectors.heads[head].wear() < LeadWear::WORN
+            && self.rack.airflow() < 0.995
+            && self.rack.filter.dirtiest().is_some()
+        {
+            // On a walk-up, offer free cleaning before a new, healthy cable.
+            ServiceTask::Filter
+        } else {
+            ServiceTask::Cable
         }
     }
 

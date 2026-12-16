@@ -463,6 +463,7 @@ fn choose(
             actions
                 .spawn((
                     Button,
+                    Name::new("Rotate models"),
                     super::operators::Rotate,
                     Control::Secondary,
                     Node {
@@ -579,6 +580,11 @@ fn setup(
         return;
     };
     for (root, old) in &added {
+        #[cfg(target_arch = "wasm32")]
+        commands.entity(root).insert(
+            ImageNode::new(assets.load("kw://v2/live/locations/first-street.jpg"))
+                .with_color(Color::srgb(0.37, 0.43, 0.50)),
+        );
         commands
             .entity(root)
             .insert(overlay())
@@ -739,7 +745,7 @@ fn welcome(
                 choice.spawn(Node { flex_grow: 1., flex_basis: px(0), ..column(5.) }).with_children(|copy| {
                     copy.spawn(label(face, "Take over a working station", 19., MINT));
                     copy.spawn(label(face, format!(
-                        "Buy 4 DC bays and a transformer for ${}k. Open now with a damaged cable and a power fault.",
+                        "Buy 4 DC bays and a transformer for ${}k. Fix the damaged charger yourself or hire a technician.",
                         shift::price() / 1000
                     ), 16., PAPER));
                 });

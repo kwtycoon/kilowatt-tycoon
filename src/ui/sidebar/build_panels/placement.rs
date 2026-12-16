@@ -1,6 +1,6 @@
 //! Placement advice shared by the sidebar and the 3D ground preview.
 //! Leave the build buttons selectable even if a site has no legal footprint.
-use super::ActivePanel;
+use super::{ActivePanel, Tab};
 use crate::resources::{
     BuildState, BuildTool, GameState, MultiSiteManager, SiteArchetype, SiteId, SiteState,
     StructureSize,
@@ -77,21 +77,8 @@ fn advice(
 ) -> (String, bool) {
     let grid = &site.grid;
     let has_power = grid.has_transformer();
-    let selected = match panel {
-        ActivePanel::BuildChargers => tool.is_charger() || tool == BuildTool::Sell,
-        ActivePanel::BuildAmenities => tool.is_amenity(),
-        _ => {
-            tool.is_transformer()
-                || matches!(
-                    tool,
-                    BuildTool::BatteryStorage
-                        | BuildTool::SecuritySystem
-                        | BuildTool::SolarCanopy
-                        | BuildTool::PhotovoltaicCanopy
-                        | BuildTool::RfBooster
-                )
-        }
-    };
+    let selected = Tab::for_tool(tool).map(ActivePanel::from_tab) == Some(panel);
+    let tool = if selected { tool } else { BuildTool::Select };
     if tool == BuildTool::Sell && selected {
         return (
             "Select equipment to sell it for half its purchase price.".into(),
@@ -135,6 +122,25 @@ fn advice(
         };
         return (format!("Free pads  {free}   ·   {help}"), false);
     }
+    if !selected && panel == ActivePanel::BuildSecurity {
+        let security = count_up_to_two(site, StructureSize::TwoByTwo) > 0;
+        let radio = grid.count_content(crate::resources::TileContent::Lot) > 0;
+        return match (security, radio) {
+            (true, true) => (
+                "Security needs open ground. RF boosters sit on pavement.".into(),
+                false,
+            ),
+            (false, true) => (
+                "Only an RF booster fits. Security needs a free 2 × 2 area.".into(),
+                false,
+            ),
+            (true, false) => (
+                "Only security fits. RF boosters need an open lot tile.".into(),
+                false,
+            ),
+            (false, false) => ("No room for security or RF equipment here.".into(), true),
+        };
+    }
     if !selected && panel == ActivePanel::BuildAmenities {
         return if count_up_to_two(site, StructureSize::ThreeByThree) == 0 {
             (
@@ -143,7 +149,7 @@ fn advice(
             )
         } else {
             (
-                "Choose an amenity to check its footprint and operating cost.".into(),
+                "Amenities slow patience loss while drivers wait.".into(),
                 false,
             )
         };
@@ -180,7 +186,7 @@ fn advice(
         count_up_to_two(site, size)
     };
     match count {
-        0 if size == StructureSize::TwoByTwo && !has_power => (
+        0 if panel == ActivePanel::BuildInfra && size == StructureSize::TwoByTwo && !has_power => (
             "No 2 × 2 space. Free a spot for a transformer to enable DC.".into(),
             true,
         ),
@@ -192,10 +198,17 @@ fn advice(
             format!("No room here. This equipment needs a free {w} × {h} area."),
             true,
         ),
-        1 if size == StructureSize::TwoByTwo && !has_power => (
-            "One 2 × 2 spot remains. Reserve it for a transformer if you want DC charging.".into(),
-            true,
-        ),
+        1 if panel == ActivePanel::BuildInfra
+            && size == StructureSize::TwoByTwo
+            && !has_power
+            && !tool.is_transformer() =>
+        {
+            (
+                "One 2 × 2 spot remains. Reserve it for a transformer if you want DC charging."
+                    .into(),
+                true,
+            )
+        }
         1 => (
             format!("Only one free {w} × {h} area fits this equipment."),
             false,
@@ -205,7 +218,7 @@ fn advice(
             false,
         ),
         _ => (
-            "Transformers, batteries and security systems each need a free 2 × 2 area.".into(),
+            "Transformers power DC chargers. Solar and storage reduce grid use.".into(),
             false,
         ),
     }
@@ -308,7 +321,7 @@ mod tests {
                     ActivePanel::BuildAmenities,
                     ground_solar,
                 ),
-                (BuildTool::RfBooster, ActivePanel::BuildInfra, booster),
+                (BuildTool::RfBooster, ActivePanel::BuildSecurity, booster),
             ] {
                 guide.refresh(&site, tool, &game);
                 assert_eq!(!guide.anchors.is_empty(), possible, "{file} {tool:?}");

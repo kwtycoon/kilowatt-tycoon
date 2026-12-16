@@ -123,6 +123,92 @@ impl Layout {
         self.controller() + vec3(0.098 * side(head), -0.246, -0.008) * self.k
     }
 
+    pub fn rear_hinge(&self) -> Vec3 {
+        vec3(-0.5 * self.width - 0.013, 0., -self.front - 0.018)
+    }
+
+    pub fn rear(&self, opening: f32) -> Transform {
+        let pivot = self.rear_hinge();
+        let turn = Quat::from_rotation_y(2.26 * ramp(opening, 0.10, 1.));
+        Transform::from_translation(pivot - turn * pivot).with_rotation(turn)
+    }
+    /// +X to the worker's right as seen from behind the cabinet.
+    pub fn distribution(&self) -> Transform {
+        let depth = if self.model == 2 {
+            0.059
+        } else {
+            0.098 * self.k
+        };
+        Transform::from_xyz(0., self.bottom, -self.front + depth)
+            .with_rotation(Quat::from_rotation_y(std::f32::consts::PI))
+            .with_scale(Vec3::splat(self.k))
+    }
+    pub fn span(&self) -> f32 {
+        (self.width - 0.042) / self.k
+    }
+
+    pub fn branch(&self, i: usize) -> Vec3 {
+        vec3(
+            0.127 * (i as f32 - 0.5 * (self.modules() as f32 - 1.)),
+            0.758,
+            0.027,
+        )
+    }
+
+    pub fn guard(&self) -> Vec3 {
+        vec3(0., 0.847, 0.049)
+    }
+
+    pub fn filter(&self) -> Vec3 {
+        self.fan(0).with_x(0.) + vec3(0., -0.128, 0.037) * self.k
+    }
+
+    fn carrier(&self, pose: &Pose) -> Transform {
+        let t = pose.filter_travel.clamp(0., 1.);
+        // The rear lip must first slide fully past the gasket. The stops
+        // then turn the carrier down towards the worker, like a writing desk.
+        let angle = 0.63 * ramp(t, 0.78, 1.);
+        let turn = Quat::from_rotation_x(angle);
+        let pivot = Vec3::Z * (0.183 * self.k);
+        let p = self.filter() + Vec3::Z * (0.352 * self.k * ramp(t, 0., 0.91));
+        Transform::from_translation(p + turn * pivot - pivot).with_rotation(turn)
+    }
+
+    pub fn section(&self, i: usize) -> Vec3 {
+        vec3(
+            (i as f32 - 1.) * (self.width - 0.045 - 0.043 * self.k) / 3.,
+            0.012 * self.k,
+            -0.101 * self.k,
+        )
+    }
+    fn element(&self, pose: &Pose) -> Transform {
+        let tray = self.carrier(pose);
+        if let Some((i, t, _)) = pose.knock {
+            // A short local deflection followed by two damped rebounds.
+            let hit = ramp(t, 0.13, 0.26) - ramp(t, 0.26, 0.39);
+            let return_stroke = ramp(t, 0.26, 0.39) - ramp(t, 0.39, 0.51);
+            let bounce = ramp(t, 0.39, 0.51) - ramp(t, 0.51, 0.65);
+            let travel = hit - 0.52 * return_stroke + 0.20 * bounce;
+            let roll = -(i as f32 - 1.) * 0.039 * travel;
+            return tray.mul_transform(
+                Transform::from_xyz(0., -0.006 * self.k * travel, 0.)
+                    .with_rotation(Quat::from_rotation_z(roll)),
+            );
+        }
+        let t = pose.filter_swap;
+        let leave = t < 0.5;
+        let u = if leave { 2. * t } else { 2. - 2. * t };
+        let side = if leave { -1. } else { 1. };
+        let clear = ramp(u, 0.11, 0.47);
+        let pass = ramp(u, 0.39, 0.93);
+        tray.mul_transform(
+            Transform::from_translation(
+                vec3(side * 0.87 * pass, 0.075 * clear - 0.12 * pass, 0.19 * pass) * self.k,
+            )
+            .with_rotation(Quat::from_rotation_z(-side * pass * 0.19)),
+        )
+    }
+
     pub fn rack(&self) -> Vec3 {
         let high = self.fan(0).y - 0.159 * self.k;
         let low = self.cover().y + 0.105 * self.k;
@@ -259,6 +345,17 @@ impl Layout {
         match joint {
             Joint::Frame => Transform::IDENTITY,
             Joint::Door => self.door(pose.door),
+            Joint::Rear => self.rear(pose.rear),
+            Joint::Guard => self.distribution().mul_transform(
+                Transform::from_translation(self.guard())
+                    .with_rotation(Quat::from_rotation_x(-1.90 * pose.guard.clamp(0., 1.))),
+            ),
+            Joint::Branch(i) => self.distribution().mul_transform(
+                Transform::from_translation(
+                    self.branch(i) + Vec3::Y * 0.011 * pose.branch[i].clamp(-1., 1.),
+                )
+                .with_rotation(Quat::from_rotation_x(-0.78 * pose.branch[i].clamp(-1., 1.))),
+            ),
             Joint::Latch => self
                 .door(pose.door)
                 .mul_transform(scaled(self.latch()).with_rotation(Quat::from_rotation_z(
@@ -307,6 +404,11 @@ impl Layout {
                 scaled(base + self.module_control()).with_rotation(Quat::from_rotation_z(angle))
             }
             Joint::Fan(i) => scaled(self.fan(i)),
+            Joint::Filter => self.carrier(pose),
+            Joint::Element => self.element(pose),
+            Joint::Brush => self
+                .carrier(pose)
+                .mul_transform(scaled(cooling::brush_at(*self, pose))),
         }
     }
 }
@@ -363,6 +465,9 @@ pub(super) fn gauge_angle(torque: f32) -> f32 {
 pub(super) enum Joint {
     Frame,
     Door,
+    Rear,
+    Guard,
+    Branch(usize),
     Latch,
     Shield,
     Retainer(usize),
@@ -375,6 +480,9 @@ pub(super) enum Joint {
     Control(usize),
     Core(usize),
     Fan(usize),
+    Filter,
+    Element,
+    Brush,
 }
 
 /// The hand and the click target follow precisely the same rigid part.
@@ -393,6 +501,7 @@ pub(crate) fn target(model: usize, pose: &Pose, part: Part) -> Vec3 {
                 vec3(0., -0.046, 0.023).lerp(vec3(0.019, 0., -0.065), transfer),
             )
         }
+        Part::Isolation => anchor(Joint::Door, instruments::isolation(model).0),
         Part::Reader => anchor(Joint::Door, instruments::reader(model)),
         Part::Display => {
             let c = instruments::Console::for_model(model);
@@ -413,11 +522,105 @@ pub(crate) fn target(model: usize, pose: &Pose, part: Part) -> Vec3 {
                 l.seat(i)
             }
         }
+        Part::Rear => anchor(
+            Joint::Rear,
+            vec3(
+                (l.width - 0.092) * 0.29,
+                1.,
+                -l.front - 0.024 + pose.rear * 0.037,
+            ),
+        ),
+        Part::Guard => anchor(Joint::Guard, vec3(0., -0.169, 0.003)),
+        Part::Branch(i) => anchor(Joint::Branch(i), Vec3::Z * 0.016),
+        Part::Inlet => l.distribution().transform_point(vec3(0., 0.354, 0.043)),
+        Part::Output => l.distribution().transform_point(vec3(0., 1.165, 0.038)),
         Part::Controller => l.controller() + Vec3::Z * 0.03,
         Part::Fan => l.fan(0) + Vec3::Z * 0.045,
+        Part::Filter => anchor(Joint::Filter, Vec3::Z * 0.051 * l.k),
+        Part::Pleats(i) => anchor(Joint::Element, l.section(i)),
+        Part::FilterMedia => {
+            if pose.filter_swap > 0. {
+                anchor(Joint::Element, l.section(1))
+            } else if pose.filter_sweep.is_some() {
+                anchor(Joint::Brush, vec3(0., 0.051, 0.))
+            } else {
+                anchor(Joint::Filter, vec3(0., 0.014, -0.104) * l.k)
+            }
+        }
         Part::Rack => l.rack() + Vec3::Z * 0.021,
         Part::Module(i) => anchor(Joint::Module(i), l.module_grip()),
         Part::ModuleCore(i) => anchor(Joint::Core(i), l.core_pull()),
         Part::ModuleControl(i) => anchor(Joint::Control(i), vec3(0., 0.002, 0.)),
     }
+}
+
+/// A projected face is easier to catch than a tiny reticle. These local
+/// rectangles follow their actual hinges and runners, including on touch.
+pub(crate) fn contact(model: usize, pose: &Pose, part: Part) -> Option<[Vec3; 4]> {
+    let l = Layout::new(model);
+    let k = l.k;
+    let (frame, center, x, y) = match part {
+        Part::Guard => (
+            Joint::Guard,
+            vec3(0., -0.16, 0.),
+            Vec3::X * (l.span() - 0.074),
+            Vec3::Y * 0.042,
+        ),
+        Part::Branch(i) => (
+            Joint::Branch(i),
+            vec3(0., 0., 0.015),
+            Vec3::X * 0.066,
+            Vec3::Y * 0.033,
+        ),
+        Part::Pleats(i) => (
+            Joint::Element,
+            l.section(i),
+            Vec3::X * (l.width - 0.045 - 0.043 * k) / 3.,
+            Vec3::NEG_Z * 0.156 * k,
+        ),
+        Part::FilterMedia => (
+            Joint::Filter,
+            vec3(0., 0.013, -0.101) * k,
+            Vec3::X * (l.width - 0.045 - 0.04 * k),
+            Vec3::NEG_Z * 0.156 * k,
+        ),
+        Part::Filter => (
+            Joint::Filter,
+            Vec3::Z * 0.042 * k,
+            Vec3::X * (l.width - 0.045),
+            Vec3::Y * 0.050 * k,
+        ),
+        // Include both stamped positions flanking the rocker. Keep the
+        // paid core swap on its small grip to prevent buying on a near miss.
+        Part::ModuleControl(i) => (
+            Joint::Module(i),
+            l.module_control(),
+            Vec3::X * 0.092 * k,
+            Vec3::NEG_Z * 0.056 * k,
+        ),
+        Part::Module(i) => (
+            Joint::Module(i),
+            Vec3::Z * 0.016 * k,
+            Vec3::X * l.cover_width(),
+            Vec3::Y * (l.module_pitch() - 0.006 * k),
+        ),
+        Part::Fan => (
+            Joint::Frame,
+            l.fan(0).with_x(0.) + Vec3::Z * 0.031 * k,
+            Vec3::X * 0.39 * k,
+            Vec3::Y * 0.19 * k,
+        ),
+        Part::Controller => (
+            Joint::Frame,
+            l.controller() + Vec3::Z * 0.048 * k,
+            Vec3::X * 0.365 * k,
+            Vec3::Y * 0.20 * k,
+        ),
+        _ => return None,
+    };
+    let t = l.frame(pose, frame);
+    Some(
+        [(-1., -1.), (1., -1.), (1., 1.), (-1., 1.)]
+            .map(|(u, v)| t.transform_point(center + (u * x + v * y) * 0.5)),
+    )
 }

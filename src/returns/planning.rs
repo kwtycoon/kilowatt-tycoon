@@ -11,6 +11,7 @@ pub(super) fn available_kw(site: &SiteState, charger: &Charger) -> f32 {
     let dc = charger.charger_type == ChargerType::DcFast;
     if !charger.can_deliver_power()
         || charger.connectors.service
+        || charger.connectors.callout.is_some()
         || (dc && !site.grid.has_transformer())
     {
         return 0.;

@@ -52,6 +52,24 @@ pub(crate) struct Equipment {
 }
 
 impl Company {
+    /// Upgrade a private copy before validating it. Keep the original
+    /// generation untouched until the player changes the business.
+    pub(super) fn prepare(version: u32, company: &mut Self) -> bool {
+        // In KWT1 an operator could reach a closed cabinet and stay there
+        // forever with an unpriced request. Enabling pre-opening work must
+        // not turn that stale order into a purchase on the player's return.
+        // Jobs already bound to a repair request retain their paid parts,
+        // accepted price and progress. New hardware uses its serde defaults.
+        if version == 1
+            && let Some((_, _, actor)) = &mut company.equipment.assignment
+            && actor.requested
+            && actor.request.is_none()
+        {
+            actor.guard_only();
+        }
+        company.valid()
+    }
+
     pub(super) fn capture(world: &mut World, closing: bool) -> Self {
         let mut company = Self {
             profile: world.resource::<PlayerProfile>().clone(),

@@ -221,7 +221,7 @@ pub(super) fn toolbar(mut commands: Commands, assets: Res<AssetServer>) {
                         (Lens::Fit, "Fit station", "fit", "Home"),
                         (Lens::Row, "Charging row", "plug", "V"),
                         (Lens::Neighborhood, "Neighborhood", "pin", "C"),
-                        (Lens::Operator, "Meet operator", "eye", "O"),
+                        (Lens::Operator, "Hero view", "eye", "O"),
                         (Lens::Photo, "Photo mode", "camera", "F8"),
                         (Lens::Toggle, "Switch to 2D", "layers", "F6"),
                     ] {
@@ -229,7 +229,7 @@ pub(super) fn toolbar(mut commands: Commands, assets: Res<AssetServer>) {
                     }
                     panel.spawn((
                         text(
-                            "Pan with WASD or the arrow keys.\nDrag the middle button to orbit.",
+                            "Drag to pan. Right or middle drag to orbit. Scroll or pinch to zoom.",
                             15.,
                             Color::srgb_u8(181, 199, 219),
                         ),
@@ -261,13 +261,12 @@ pub(super) fn lens_controls(
     ),
     units: Query<(&BelongsToSite, &Charger)>,
     tutorial: Res<TutorialState>,
-    mut orbit: Single<&mut Orbit>,
+    orbit: Single<&Orbit>,
     mut bars: Query<(&mut Node, &Toolbar)>,
     mut buttons: Query<
         (Ref<Interaction>, &Lens, &mut BackgroundColor, &mut Node),
         Without<Toolbar>,
     >,
-    touches: Res<Touches>,
     keyboard: Res<ButtonInput<KeyCode>>,
 ) {
     let show = scene.site.is_some()
@@ -283,7 +282,6 @@ pub(super) fn lens_controls(
             bar.display = Display::None;
         }
         mode.view_controls = false;
-        mode.touch = None;
         return;
     }
     let can_visit = !mode.flat
@@ -353,10 +351,11 @@ pub(super) fn lens_controls(
                     mode.reset = true;
                     mode.view_controls = false;
                 }
-                Lens::Closer => orbit.distance *= 0.78,
-                Lens::Wider => orbit.distance /= 0.78,
-                Lens::Left => orbit.yaw -= 0.34,
-                Lens::Right => orbit.yaw += 0.34,
+                Lens::Closer | Lens::Wider => {
+                    mode.nav.frame.zoom = if *button == Lens::Closer { 0.25 } else { -0.25 };
+                }
+                Lens::Left => mode.nav.frame.turn.x -= 0.34,
+                Lens::Right => mode.nav.frame.turn.x += 0.34,
             }
         }
     }
@@ -390,24 +389,6 @@ pub(super) fn lens_controls(
             Display::None
         };
     }
-    let mut pair = touches.iter().map(|f| f.position());
-    if !mode.flat
-        && let (Some(a), Some(b)) = (pair.next(), pair.next())
-    {
-        let center = (a + b) * 0.5;
-        let span = a.distance(b).max(1.);
-        if let Some((prev, dist)) = mode.touch {
-            mode.focus = None;
-            orbit.distance *= dist / span;
-            mode.follow.manual = mode.follow.enabled;
-            let drag = (center - prev) * orbit.distance * 0.001;
-            orbit.focus = orbit.focus - Quat::from_rotation_y(orbit.yaw) * vec3(drag.x, 0., drag.y);
-        }
-        mode.touch = Some((center, span));
-    } else {
-        mode.touch = None;
-    }
-    orbit.distance = orbit.distance.clamp(mode.closest(), orbit.fit * 1.2);
 }
 
 /// Frame a short run of bays looking in from its access aisle. Use the same

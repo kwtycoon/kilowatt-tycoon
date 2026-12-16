@@ -98,6 +98,27 @@ weekly score goes to the company leaderboard. **Previous week** offers four
 past events for practice. Ending an attempt or closing the game discards its
 in-progress station. Neither practice nor a scored attempt changes the company.
 
+## Game updates
+
+Continue opens an older company in memory. The installed version checks the
+calendar, ledger, sites and equipment before offering it. Opening the game or
+inspecting the company does not rewrite the save. The first change that triggers
+a checkpoint writes the updated company into the other slot. The previous
+generation remains available until the next successful rotation.
+
+Company saves use `KWT2` for charger internals, repair authorizations and held
+Garage work. The game also reads `KWT1`. Hardware missing from early saves
+starts in its original condition. Existing wear, accepted jobs and purchases
+carry over. An operator who was stuck at a closed station without a repair
+quote stays on guard. Select **Repair** again to approve the parts. A booked
+technician keeps the quoted rate and starts when the station opens.
+
+An older build that recognizes only `KWT1` cannot overwrite a `KWT2` company,
+even when one older generation still exists. If an intact latest record
+doesn't match the expected schema or fails validation, the game protects both
+copies. Use a build that supports that company. Weekly scores still use `KWT1`
+and remain independent of the company.
+
 ## Storage and recovery
 
 | Platform | Location |
@@ -130,6 +151,23 @@ Keep both generations together when making a backup.
   Simultaneous company edits cannot be merged. A weekly attempt checks the
   latest stored best again before writing its score.
 
+### When changing saved fields
+
+1. Keep persisted names stable. Add defaults or aliases for fields in old
+   records. Put semantic migrations in
+   [Company::prepare](../src/save/snapshot.rs) before validation.
+2. Increase the writer version in [storage.rs](../src/save/storage.rs) if
+   an earlier build could lose data by loading and saving again. This also
+   applies when serde would silently ignore an added field. Update the
+   landing page hint and check both directions of the upgrade.
+3. Keep the original [pre-Garage company](../src/save/tests/fixtures/pre-garage.kwt)
+   and [partially repaired Marina](../src/save/tests/fixtures/marina-ant.kwt).
+   The [compatibility tests](../src/save/tests/compat.rs) compare the current
+   writer's parsed JSON with the browser record, so a field silently dropped by
+   serde will fail the test. When the format changes, retain the old fixture as
+   a migration case and capture the new one with a disposable company. Verify
+   the first edit, a second cold start and attempted writes by the old build.
+
 ## Verification
 
 Run from the repository root. The native return test uses a temporary folder,
@@ -141,14 +179,16 @@ challenge days and a final comparison of both company files.
 cargo test --locked --features v2 --lib save::
 cargo test --locked --features v2 --lib returns::
 cargo test --locked --features v2 --lib weekly:: -- --include-ignored
-v2/tools/verify-live.sh return
+v2/tools/verify-live.sh preopen return
 ```
 
 The [browser tests](../tests/e2e/specs/gameplay-flow.spec.ts) reload actual
 2D and 3D games, restore a second property, simulate full storage and verify
 that practice keeps the company intact. They also damage one and then both
 copies, and check that an older tab cannot replace another tab's purchase
-through either **New game** or **Save now**.
+through either **New game** or **Save now**. The Marina case resumes Ant
+partway through a repair, checks the cabinet and company costs, then reloads
+the same morning a second time to check for a duplicate bill.
 
 ## What to measure next
 

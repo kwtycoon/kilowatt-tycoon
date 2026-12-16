@@ -19,7 +19,51 @@ pub(in crate::live) fn cut_point(model: usize) -> Vec3 {
 
 pub(in crate::live) fn cut_tangent(model: usize) -> Vec3 {
     let line = charger::retracted(model, 1.);
-    (line[CUT + 1] - line[CUT - 1]).normalize()
+    ((line[CUT] - line[CUT - 1]).normalize() + (line[CUT + 1] - line[CUT]).normalize()).normalize()
+}
+
+/// One cabinet-local sample drives the tool, groove and flex of the jacket.
+/// Keep the kerf in one plane while the operator rocks the motor around it.
+#[derive(Clone, Copy, PartialEq)]
+pub(in crate::live) struct Grind {
+    pub kerf: charger::Kerf,
+    pub flex: Vec3,
+}
+
+impl Grind {
+    pub(in crate::live) fn new(model: usize, progress: f32, time: f32) -> Self {
+        let tangent = cut_tangent(model);
+        let feed = vec3(-0.88, 0., -0.475)
+            .reject_from_normalized(tangent)
+            .normalize();
+        let r = charger::radius(model);
+        let p = progress.clamp(0., 1.);
+        let weight = (p * 9.).min(1.);
+        let pressure = 0.009 + 0.0035 * (time * 5.7).sin() + 0.0012 * (time * 31.).sin();
+        Self {
+            kerf: charger::Kerf {
+                index: CUT,
+                feed,
+                depth: 2. * r * p,
+            },
+            flex: feed * (weight * pressure),
+        }
+    }
+
+    pub(in crate::live) fn rim_offset(self, model: usize) -> Vec3 {
+        self.flex + self.kerf.feed * (self.kerf.depth - charger::radius(model))
+    }
+
+    fn line(self, model: usize) -> [Vec3; charger::NODES] {
+        let mut line = charger::retracted(model, 1.);
+        for (point, weight) in line[CUT - 1..]
+            .iter_mut()
+            .zip([0.68, 1., 0.68, 0.39, 0.15, 0.04])
+        {
+            *point += self.flex * weight;
+        }
+        line
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -29,6 +73,8 @@ pub(crate) struct Station {
     pub base: Transform,
     pub active: Option<Deployment>,
     pub damage: Option<Damage>,
+    pub loot: Option<Deployment>,
+    pub(in crate::live) grind: Option<Grind>,
     pub wear: [Wear; 2],
     pub out: [bool; 2],
     pub service: bool,
@@ -84,7 +130,7 @@ impl Deployment {
 
 mod dynamics;
 use bevy::camera::visibility::NoFrustumCulling;
-pub(in crate::live) use dynamics::Cable;
+pub(in crate::live) use dynamics::{Cable, departure};
 
 struct Stock {
     body: [Mesh3d; 3],
@@ -143,6 +189,7 @@ struct Reel {
     side: f32,
     moving: Option<Box<Moving>>,
     broken: Option<Box<severed::Broken>>,
+    scoring: Option<(Grind, Handle<Mesh>)>,
     out: bool,
 }
 
@@ -228,6 +275,7 @@ impl Rig {
                         side,
                         moving: None,
                         broken: None,
+                        scoring: None,
                         out: false,
                     });
                 }
@@ -253,6 +301,14 @@ impl Reel {
         }
     }
 
+    fn position_plug(&self, commands: &mut Commands, model: usize, pose: Transform, pressed: f32) {
+        self.place(commands, pose);
+        let latch = pose.mul_transform(charger::latch(model, pressed));
+        commands
+            .entity(self.trigger)
+            .insert((latch, self.mount.mul_transform(latch)));
+    }
+
     fn sync(
         &mut self,
         commands: &mut Commands,
@@ -272,15 +328,9 @@ impl Reel {
         });
         let pose = target.map_or(rest, |d| d.plug);
         let changed = self.moving.as_ref().map(|m| m.last.plug) != target.map(|d| d.plug);
-        if changed {
-            self.place(commands, pose);
-        }
         let pressed = active.map_or(0., |d| d.latch);
         if changed || self.pressed != pressed {
-            let latch = pose.mul_transform(charger::latch(model, pressed));
-            commands
-                .entity(self.trigger)
-                .insert((latch, self.mount.mul_transform(latch)));
+            self.position_plug(commands, model, pose, pressed);
             self.pressed = pressed;
         }
         // Confirm a successful return on the connector itself. All lights
@@ -444,9 +494,19 @@ impl Leads {
                         commands,
                         meshes,
                         model,
-                        station.damage,
+                        station,
                         dt / crate::live::handling::ACTION_RATE,
-                        station.service,
+                    );
+                }
+                if index == 0
+                    && station.damage.is_none()
+                    && (station.grind.is_some() || reel.scoring.is_some())
+                {
+                    reel.score(
+                        commands,
+                        meshes,
+                        model,
+                        station.grind.filter(|_| active.is_none()),
                     );
                 }
                 // Match the physical lead to the cassette on its rails.

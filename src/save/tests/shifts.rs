@@ -13,8 +13,8 @@ const EMPTY: &[Action] = &[
     Switch,
     Lock,
     Tag,
-    Check,
     Go(Bay),
+    Check,
     Door,
     Shield,
     Guide,
@@ -76,9 +76,14 @@ fn a_hold_requires_motion_to_finish_and_an_eligible_company() {
     let mut desk = SystemState::<Desk>::new(w);
     assert!(!desk.get_mut(w).can_suspend(&job));
     perform(w, &mut job, OPEN, 0.);
-    perform(w, &mut job, &[Switch, Lock, Tag, Check], 0.);
+    perform(w, &mut job, &[Switch, Lock, Tag], 0.);
     assert!(!desk.get_mut(w).can_suspend(&job));
-    perform(w, &mut job, &[Go(Bay), Door, Shield, Guide, Retainer], 0.);
+    perform(
+        w,
+        &mut job,
+        &[Go(Bay), Check, Door, Shield, Guide, Retainer],
+        0.,
+    );
     let mut system = SystemState::<(Desk, Commands)>::new(w);
     let (mut station, mut commands) = system.get_mut(w);
     station
@@ -128,7 +133,7 @@ fn a_cut_before_dispatch_survives_reloading_without_cutting_a_worn_cable_at_anot
 }
 
 #[test]
-fn shared_lock_and_empty_slot_resume_with_their_technician_and_one_invoice() {
+fn main_lock_and_empty_slot_resume_with_their_technician_and_one_invoice() {
     let folder = TestFolder::new();
     let mut app = boot_in_view(&folder, Launch::New, true);
     let w = app.world_mut();
@@ -157,7 +162,7 @@ fn shared_lock_and_empty_slot_resume_with_their_technician_and_one_invoice() {
     let mut job = desk.start(unit, 0, true).unwrap();
     job.work.arrive(Bay);
     perform(w, &mut job, OPEN, 0.);
-    perform(w, &mut job, &[SelectCircuit(Circuit::Both)], 0.);
+    perform(w, &mut job, &[SelectCircuit(Circuit::Main)], 0.);
     perform(w, &mut job, EMPTY, 0.);
     perform(w, &mut job, &[Finish(1), Upgrade, Fit, Remove], 0.);
     assert_eq!(job.work.slots[0].assembly, Assembly::Empty);
@@ -169,6 +174,12 @@ fn shared_lock_and_empty_slot_resume_with_their_technician_and_one_invoice() {
     clock.day_ending = true;
     park(w, &mut job);
     checkpoint_day_end(w);
+    let snapshot = Company::capture(w, true);
+    assert!(snapshot.valid(), "main state should be valid before saving");
+    let saved = serde_json::to_vec(&snapshot).unwrap();
+    let decoded: Company = serde_json::from_slice(&saved).unwrap();
+    assert!(decoded.valid(), "main state should read back");
+    assert_eq!(w.resource::<CompanySaves>().status, SaveStatus::Saved);
     assert_eq!(
         w.resource::<CompanySaves>().summary.as_ref().unwrap().day,
         2
@@ -205,11 +216,11 @@ fn shared_lock_and_empty_slot_resume_with_their_technician_and_one_invoice() {
         let work = &resumed.work;
         assert_eq!(work.elapsed, elapsed);
         assert!(work.tech && work.lock && work.tag && work.verified && work.barriers);
-        assert!(work.door && work.shield_out && work.neighbour_off());
+        assert!(work.door && work.shield_out && work.off && work.circuit == Circuit::Main);
         assert_eq!(work.slots[0].assembly, Assembly::Empty);
         assert_eq!(work.next_price(), 0.);
         assert_eq!(world.resource::<GameState>().cash, paid);
-        let adjacent = resumed.adjacent.unwrap();
+        let adjacent = resumed.affected().find(|&id| id != unit).unwrap();
         assert!(world.get::<Charger>(adjacent).unwrap().is_disabled);
         watch_build(world);
         perform(world, &mut resumed, CLOSE, 0.);
@@ -237,6 +248,140 @@ fn shared_lock_and_empty_slot_resume_with_their_technician_and_one_invoice() {
         .unwrap();
     assert!(c.can_accept_driver());
     assert_eq!(c.connectors.revision, [1, 0]);
+}
+
+#[test]
+fn grouped_cutoffs_survive_reload_with_per_bay_holds_and_reject_stale_members() {
+    for (circuit, size) in [(Circuit::Row(0), 4), (Circuit::Main, 8)] {
+        let folder = TestFolder::new();
+        let mut app = boot_in_view(&folder, Launch::New, true);
+        let w = app.world_mut();
+        add_sites(w, &[SiteArchetype::ParkingLot]);
+        let mut manager = w.resource_mut::<MultiSiteManager>();
+        let grid = &mut manager.active_site_mut().unwrap().grid;
+        for (x, y) in grid.get_parking_bays() {
+            let _ = grid.place_charger(x, y, ChargerPadType::DCFC150);
+        }
+        w.run_system_once(systems::sync_chargers_with_grid).unwrap();
+        let hold = w
+            .resource::<ChargerIndex>()
+            .get_by_id(SiteId(1), "chg_03")
+            .unwrap();
+        w.get_mut::<Charger>(hold).unwrap().is_disabled = true;
+        watch_build(w);
+        let mut order = open_work_order(w);
+        assert_eq!(order.breakers().count(), 8);
+        perform(w, &mut order, OPEN, 0.);
+        perform(w, &mut order, &[SelectCircuit(circuit)], 0.);
+        perform(w, &mut order, EMPTY, 0.);
+        park(w, &mut order);
+        let mut snapshot = Company::capture(w, false);
+        assert!(snapshot.valid());
+        let raw = serde_json::to_value(snapshot.equipment.held.take().unwrap()).unwrap();
+        assert_eq!(raw["outages"].as_array().unwrap().len(), size - 1);
+        for change in 0..3 {
+            let mut bad = raw.clone();
+            match change {
+                0 => bad["outages"][0][0]["name"] = "replacement".into(),
+                1 => {
+                    bad["outages"].as_array_mut().unwrap().pop();
+                }
+                _ => bad["work"]["board"]["slots"] = 9.into(),
+            }
+            snapshot.equipment.held = Some(serde_json::from_value(bad).unwrap());
+            assert!(
+                !snapshot.valid(),
+                "changed membership must not energize other equipment"
+            );
+        }
+        actions(w);
+        let mut cold = boot_in_view(&folder, Launch::Continue, true);
+        let world = cold.world_mut();
+        restore(world);
+        let mut resumed = resume(world);
+        assert_eq!(resumed.work.circuit, circuit);
+        assert!(resumed.work.verified && resumed.work.lock && resumed.work.tag);
+        let units = resumed.breakers().map(|(id, _)| id).collect::<Vec<_>>();
+        assert_eq!(units.len(), 8);
+        for (i, &id) in units.iter().enumerate() {
+            assert_eq!(world.get::<Charger>(id).unwrap().is_disabled, i < size);
+        }
+        perform(world, &mut resumed, CLOSE, 0.);
+        for (i, &id) in units.iter().enumerate() {
+            assert_eq!(world.get::<Charger>(id).unwrap().is_disabled, i == 2);
+        }
+    }
+}
+
+#[test]
+fn old_two_bay_checkpoints_never_cut_power_to_a_new_row() {
+    for count in [2, 4] {
+        let folder = TestFolder::new();
+        let mut app = boot_in_view(&folder, Launch::New, true);
+        let w = app.world_mut();
+        add_sites(w, &[SiteArchetype::ParkingLot]);
+        let mut manager = w.resource_mut::<MultiSiteManager>();
+        let grid = &mut manager.active_site_mut().unwrap().grid;
+        for (x, y) in grid.get_parking_bays() {
+            if grid.get_charger_bays().len() == count {
+                break;
+            }
+            let _ = grid.place_charger(x, y, ChargerPadType::DCFC150);
+        }
+        w.run_system_once(systems::sync_chargers_with_grid).unwrap();
+        watch_build(w);
+        let mut order = open_work_order(w);
+        let units = order.breakers().map(|(id, _)| id).collect::<Vec<_>>();
+        assert_eq!(units.len(), count);
+        perform(w, &mut order, OPEN, 0.);
+        perform(w, &mut order, &[SelectCircuit(Circuit::Main)], 0.);
+        perform(w, &mut order, EMPTY, 0.);
+        park(w, &mut order);
+
+        // Translate the fixture to the pre-directory format, which could
+        // only hold the ticket and one adjacent charger.
+        let held = w.resource_mut::<MorningWork>().record.take().unwrap();
+        let mut old = serde_json::to_value(held).unwrap();
+        old["work"].as_object_mut().unwrap().remove("board");
+        old["work"]["circuit"] = "Both".into();
+        old["work"]["neighbour"] = true.into();
+        old["peer"] = old["outages"][0][0].take();
+        old.as_object_mut().unwrap().remove("outages");
+        old["disabled"] = serde_json::json!([false, false]);
+        for &id in &units[2..] {
+            w.get_mut::<Charger>(id).unwrap().is_disabled = false;
+        }
+        w.resource_mut::<MorningWork>().record = Some(serde_json::from_value(old).unwrap());
+        assert!(Company::capture(w, false).valid());
+        actions(w);
+        let mut cold = boot_in_view(&folder, Launch::Continue, true);
+        let world = cold.world_mut();
+        restore(world);
+        let mut resumed = resume(world);
+        assert_eq!(
+            resumed.work.circuit,
+            if count == 2 {
+                Circuit::Main
+            } else {
+                Circuit::Bay
+            }
+        );
+        assert!(resumed.work.lock && resumed.work.verified && resumed.work.tag);
+        let restored = resumed.breakers().map(|(id, _)| id).collect::<Vec<_>>();
+        assert_eq!(restored.len(), count);
+        for (i, &id) in restored.iter().enumerate() {
+            assert_eq!(
+                world.get::<Charger>(id).unwrap().is_disabled,
+                i == 0 || count == 2
+            );
+        }
+        perform(world, &mut resumed, CLOSE, 0.);
+        assert!(
+            restored
+                .iter()
+                .all(|&id| !world.get::<Charger>(id).unwrap().is_disabled)
+        );
+    }
 }
 
 #[test]
@@ -362,14 +507,14 @@ fn a_paid_power_drawer_resumes_on_its_rails_without_buying_a_cable() {
     let unit = charger(w, SiteId(1));
     w.get_mut::<Charger>(unit).unwrap().rack.modules[1].tripped = true;
     let mut job = open_work_order(w);
-    assert!(job.work.power.power_only);
+    assert_eq!(job.work.power.task, crate::components::ServiceTask::Power);
     assert_eq!(job.work.power.spec.count, 3);
     let cash = w.resource::<GameState>().cash;
     perform(w, &mut job, OPEN, 0.);
     perform(
         w,
         &mut job,
-        &[Switch, Lock, Tag, Check, Directory, Go(Bay), Door],
+        &[Switch, Lock, Tag, Directory, Go(Bay), Check, Door],
         0.,
     );
     assert!(!job.work.directory && job.work.verified);
@@ -414,4 +559,159 @@ fn a_paid_power_drawer_resumes_on_its_rails_without_buying_a_cable() {
         .ledger
         .verify_cash(paid)
         .unwrap();
+}
+
+#[test]
+fn cold_boot_keeps_the_hit_section_and_the_filter_invoice_on_a_held_job() {
+    for buy in [false, true] {
+        let folder = TestFolder::new();
+        let mut app = boot_in_view(&folder, Launch::New, true);
+        let w = app.world_mut();
+        add_sites(w, &[SiteArchetype::ParkingLot]);
+        watch_build(w);
+        let unit = charger(w, SiteId(1));
+        let mut c = w.get_mut::<Charger>(unit).unwrap();
+        c.rack.filter.zones = [0.91, 0.83, 0.92];
+        c.rack.filter.embedded = 0.14;
+        let mut job = open_work_order(w);
+        let cash = w.resource::<GameState>().cash;
+        perform(w, &mut job, OPEN, 0.);
+        perform(
+            w,
+            &mut job,
+            &[
+                Switch,
+                Lock,
+                Tag,
+                Directory,
+                Go(Bay),
+                Check,
+                Door,
+                Action::Filter,
+                Action::KnockFilter(1),
+            ],
+            0.,
+        );
+        let hit = job.work.power.rack.filter;
+        assert!(hit.zones[1] < 0.5 && hit.zones[0] == 0.91 && hit.zones[2] == 0.92);
+        if buy {
+            perform(w, &mut job, &[Action::ReplaceFilter], 0.);
+        }
+        let paid = if buy {
+            job.work.power.spec.filter_price()
+        } else {
+            0.
+        };
+        let expected = job.work.power.rack.filter;
+        assert_eq!(w.resource::<GameState>().cash, cash - paid);
+        park(w, &mut job);
+        let mut snapshot = Company::capture(w, false);
+        assert!(snapshot.valid());
+        let mut record = serde_json::to_value(snapshot.equipment.held.take().unwrap()).unwrap();
+        record["work"]["power"]["rear_open"] = true.into();
+        snapshot.equipment.held = Some(serde_json::from_value(record).unwrap());
+        assert!(
+            !snapshot.valid(),
+            "a pulled intake cannot coexist with the rear compartment"
+        );
+        actions(w);
+        let mut cold = boot_in_view(&folder, Launch::Continue, true);
+        let world = cold.world_mut();
+        restore(world);
+        let mut job = resume(world);
+        let power = job.work.power;
+        assert!(power.filter_out && power.filter_checked && power.filter_cleaned);
+        assert_eq!(power.task, crate::components::ServiceTask::Filter);
+        assert!(power.initial_airflow.unwrap() < power.rack.airflow());
+        assert_eq!(power.filter_replaced, buy);
+        assert_eq!(power.rack.filter, expected);
+        assert_eq!(job.work.parts, paid);
+        if !buy {
+            perform(world, &mut job, &[Action::CleanFilter], 0.);
+        }
+        perform(
+            world,
+            &mut job,
+            &[Action::Filter, Door, Go(Panel), Directory],
+            0.,
+        );
+        perform(world, &mut job, &CLOSE[6..], 0.);
+        let c = world.get::<Charger>(job.unit).unwrap();
+        assert!(c.can_accept_driver());
+        assert_eq!(c.rack.filter.revision, u32::from(buy));
+        assert_eq!(c.rack.filter.zones, [if buy { 0. } else { 0.14 }; 3]);
+        assert_eq!(c.connectors.revision, [0, 0]);
+        let game = world.resource::<GameState>();
+        assert_eq!(game.cash, cash - paid);
+        game.ledger.verify_cash(game.cash).unwrap();
+    }
+}
+
+#[test]
+fn hired_maintenance_keeps_the_price_and_the_bay_after_closing_and_a_cold_start() {
+    use crate::{components::ServiceTask, resources::RepairRequestStatus};
+    let folder = TestFolder::new();
+    let mut app = boot_in_view(&folder, Launch::New, true);
+    let w = app.world_mut();
+    add_sites(w, &[SiteArchetype::ParkingLot]);
+    let unit = charger(w, SiteId(1));
+    let mut c = w.get_mut::<Charger>(unit).unwrap();
+    c.rack.filter.zones = [0.72; 3];
+    c.rack.filter.embedded = 0.11;
+    let previous = crate::resources::CharacterKind::Mallard;
+    c.last_hero_service = Some(previous);
+    let mut order = open_work_order(w);
+    order.work.power.task = ServiceTask::Filter;
+    let profile = w.resource::<PlayerProfile>().clone();
+    let mut state = SystemState::<Desk>::new(w);
+    let mut desk = state.get_mut(w);
+    let quote = desk.estimate(&order, &profile).unwrap();
+    assert_eq!(
+        quote.rate,
+        crate::resources::TechnicianRate::PriorWork(previous)
+    );
+    let request = desk.hire(&mut order, &profile, quote).unwrap();
+    assert_eq!(desk.game.daily_history.current_day.dispatches, 1);
+    desk.clock.set_speed(GameSpeed::Normal);
+    w.run_system_once(systems::cleanup_technicians_on_day_end)
+        .unwrap();
+    checkpoint_day_end(w);
+    assert_eq!(w.resource::<CompanySaves>().status, SaveStatus::Saved);
+    let mut cold = boot_in_view(&folder, Launch::Continue, true);
+    for _ in 0..19 {
+        cold.world_mut().spawn_empty();
+    }
+    restore(cold.world_mut());
+    let w = cold.world_mut();
+    let saved_unit = charger(w, SiteId(1));
+    assert_ne!(unit, saved_unit);
+    let cash = w.resource::<GameState>().cash;
+    assert_eq!(w.resource::<GameClock>().day, 2);
+    let c = w.get::<Charger>(saved_unit).unwrap();
+    assert_eq!(c.last_hero_service, Some(previous));
+    assert_eq!(c.connectors.callout, Some(request));
+    assert!(c.current_fault.is_none() && !c.can_book() && !c.connectors.service);
+    let req = w.resource::<RepairRequestRegistry>().get(request).unwrap();
+    assert_eq!(req.charger_entity, saved_unit);
+    assert_eq!(req.service, Some(quote));
+    assert_eq!(req.status, RepairRequestStatus::OpenDiscovered);
+    for _ in 0..2 {
+        w.run_system_once(systems::reconcile_repair_requests_system)
+            .unwrap();
+        w.run_system_once(systems::recover_dispatchable_requests_system)
+            .unwrap();
+    }
+    let tech = w.resource::<TechnicianState>();
+    assert_eq!(tech.dispatch_queue.len(), 1);
+    let next = tech.dispatch_queue.front().unwrap();
+    assert_eq!(next.charger_entity, saved_unit);
+    assert_eq!(next.request_id, request);
+    assert_eq!(w.resource::<GameState>().cash, cash);
+    assert_eq!(
+        w.resource::<GameState>()
+            .daily_history
+            .current_day
+            .dispatches,
+        0
+    );
 }

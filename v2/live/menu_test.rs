@@ -85,6 +85,7 @@ fn click(
             &ComputedNode,
             &UiGlobalTransform,
             &InheritedVisibility,
+            Option<&ui::PrimaryNavButton>,
         ),
         With<Button>,
     >,
@@ -186,11 +187,17 @@ fn click(
         }
         return;
     }
+    if matches!(frame, 400 | 401 | 414 | 415) {
+        send_key(KeyCode::F6, Key::F6, frame == 400 || frame == 414);
+        return;
+    }
     if matches!(frame, 354 | 355) {
         send_key(KeyCode::Home, Key::Home, frame == 354);
         return;
     }
-    for start in [25, 64, 102, 126, 153, 171, 175, 213, 227, 300, 322, 325] {
+    for start in [
+        25, 64, 102, 126, 153, 171, 175, 213, 227, 300, 322, 325, 366, 376, 390, 392,
+    ] {
         if frame == start || frame == start + 1 {
             send_key(KeyCode::Escape, Key::Escape, frame == start);
             return;
@@ -200,15 +207,17 @@ fn click(
         (304, KeyCode::Digit3, "3"),
         (308, KeyCode::Digit5, "5"),
         (320, KeyCode::KeyX, "x"),
+        (402, KeyCode::Digit7, "7"),
+        (410, KeyCode::KeyU, "u"),
     ] {
         if frame == start || frame == start + 1 {
             send_key(code, Key::Character(key.into()), frame == start);
             return;
         }
     }
-    if frame == 318 || frame == 310 {
+    let point = if matches!(frame, 310 | 318 | 384) {
         let site = sites.active_site().unwrap();
-        let tool = if frame == 318 {
+        let tool = if frame != 310 {
             BuildTool::AmenityWifiRestrooms
         } else {
             BuildTool::Transformer500kVA
@@ -227,12 +236,14 @@ fn click(
                     .total_cmp(&b.distance_squared(center))
             })
             .expect("buildable frontage");
-        window
-            .bypass_change_detection()
-            .set_cursor_position(Some(pos));
-        return;
-    }
-    let point = if frame == 20 {
+        if frame != 384 {
+            window
+                .bypass_change_detection()
+                .set_cursor_position(Some(pos));
+            return;
+        }
+        pos
+    } else if frame == 20 {
         let site = sites.active_site().unwrap();
         let pos = SiteGrid::grid_to_world(8, 5) + site.world_offset();
         projection
@@ -242,7 +253,7 @@ fn click(
             .expect("build pad")
     } else {
         let mut target = None;
-        for (entity, node, pose, visible) in &layout {
+        for (entity, node, pose, visible, primary) in &layout {
             if !visible.get() || node.size().min_element() <= 0. {
                 continue;
             }
@@ -269,21 +280,27 @@ fn click(
                 15 => kit.get(entity).ok() == Some(&Pick::Finish(2)),
                 17 => kit.get(entity).ok() == Some(&Pick::Swivel),
                 30 | 55 | 207 => action == Some(&Action::Close),
-                33 | 45 | 50 | 194 | 224 => action == Some(&Action::Manage),
+                33 | 45 | 50 | 194 | 224 | 358 | 374 | 394 => action == Some(&Action::Manage),
                 35 => action == Some(&Action::Open(Tab::StrategyPricing)),
                 40 => plus && pricing == Some(&ui::StrategyControl::EnergyPrice),
                 47 => action == Some(&Action::Open(Tab::StatsOperations)),
-                52 | 196 => action == Some(&Action::Open(Tab::StatsSummary)),
-                60 => action == Some(&Action::Demand),
-                70 | 91 | 108 | 329 => lens == Some(&Lens::Camera),
+                52 | 196 | 368 => action == Some(&Action::Open(Tab::StatsSummary)),
+                360 | 396 => action == Some(&Action::Open(Tab::StrategyOpex)),
+                362 => action == Some(&Action::BackToManage),
+                364 => action == Some(&Action::Open(Tab::StrategyPower)),
+                370 => tab.is_some_and(|b| b.tab == Tab::StatsPower),
+                60 | 372 => action == Some(&Action::Demand),
+                70 | 91 | 108 | 329 | 398 => lens == Some(&Lens::Camera),
                 333 => lens == Some(&Lens::Row),
                 76 => lens == Some(&Lens::Right),
                 81 => lens == Some(&Lens::Closer),
                 86 => lens == Some(&Lens::Fit),
                 96 => lens == Some(&Lens::Photo),
                 112 => lens == Some(&Lens::Toggle),
+                412 => primary.is_some_and(|b| b.nav == ui::PrimaryNav::Strategy),
+                114 => primary.is_some_and(|b| b.nav == ui::PrimaryNav::Upgrades),
                 117 => lens == Some(&Lens::Return),
-                122 | 288 => action == Some(&Action::Sites),
+                122 | 294 => action == Some(&Action::Sites),
                 132 | 230 => lens == Some(&Lens::Menu),
                 138 => choice == Some(&Choice::Sound),
                 142 => choice == Some(&Choice::Units),
@@ -302,14 +319,18 @@ fn click(
                 264 => next,
                 270 => start,
                 277 => skip,
-                281 => action == Some(&Action::Open(Tab::BuildChargers)),
+                281 | 378 => action == Some(&Action::Open(Tab::BuildChargers)),
                 285 => tab.is_some_and(|b| b.tab == Tab::BuildInfra),
-                312 => tab.is_some_and(|b| b.tab == Tab::BuildAmenities),
-                316 => tool.is_some_and(|b| b.tool == BuildTool::AmenityWifiRestrooms),
+                288 => tab.is_some_and(|b| b.tab == Tab::BuildSecurity),
+                290 => tool.is_some_and(|b| b.tool == BuildTool::RfBooster),
+                292 => tool.is_some_and(|b| b.tool == BuildTool::SecuritySystem),
+                312 | 380 | 405 => tab.is_some_and(|b| b.tab == Tab::BuildAmenities),
+                316 | 382 => tool.is_some_and(|b| b.tool == BuildTool::AmenityWifiRestrooms),
                 314 => help
                     .get(entity)
                     .is_ok_and(|b| b.tool == BuildTool::AmenityWifiRestrooms),
-                372 => matches!(replay, Some(states::GameOverButton::PlayAgain)),
+                407 => tool.is_some_and(|b| b.tool == BuildTool::AmenityRestaurant),
+                431 => matches!(replay, Some(states::GameOverButton::PlayAgain)),
                 _ => return,
             };
             if matches {
@@ -343,9 +364,10 @@ fn check(
     (mut game, build, clock): (ResMut<GameState>, Res<BuildState>, Res<GameClock>),
     camera: Single<&Orbit>,
     studio: Query<&Transform, With<super::super::operators::StudioLens>>,
-    (legacy, toolbar): (
+    (legacy, toolbar, sections): (
         Query<(), With<ui::OverlayRoot>>,
         Query<(&Action, &ComputedNode, &InheritedVisibility), With<Button>>,
+        Query<(&ui::SecondaryTabButton, &ComputedNode, &InheritedVisibility)>,
     ),
     sites: Res<MultiSiteManager>,
     nav: Res<ui::NavigationState>,
@@ -375,11 +397,50 @@ fn check(
     if in_pause {
         assert_eq!(*state.get(), AppState::Paused, "pause frame {frame}");
     }
+    if mode.compact {
+        let shown = [
+            mode.drawer,
+            mode.manage,
+            mode.locations,
+            mode.view_controls,
+            energy.open,
+        ];
+        assert!(
+            shown.iter().filter(|&&open| open).count() <= 1,
+            "overlapping menus at {frame}: {shown:?}"
+        );
+    }
+    let expected: Option<&[Tab]> = match frame {
+        44 | 49 | 115 | 361 | 365 | 411 => Some(&[]),
+        413 => Some(Tab::tabs_for_primary(ui::PrimaryNav::Strategy)),
+        54 | 371 => Some(&[Tab::StatsSummary, Tab::StatsPower]),
+        287 | 291 | 315 | 404 | 408 => Some(Tab::tabs_for_primary(ui::PrimaryNav::Build)),
+        _ => None,
+    };
+    if let Some(expected) = expected {
+        let visible: Vec<_> = sections
+            .iter()
+            .filter_map(|(button, node, vis)| {
+                (vis.get() && node.size().min_element() > 0.).then_some(button.tab)
+            })
+            .collect();
+        assert_eq!(
+            visible.len(),
+            expected.len(),
+            "extra tabs at {frame}: {visible:?}"
+        );
+        assert!(
+            expected.iter().all(|tab| visible.contains(tab)),
+            "wrong tabs at {frame}: {visible:?}"
+        );
+    }
     // Check the actual laid-out choices before and after Escape, and after
     // each selection. A hidden popup can still have mounted Button entities.
     if matches!(frame, 44 | 49 | 54 | 226 | 229) {
         for tab in [
             Tab::StrategyPricing,
+            Tab::StrategyPower,
+            Tab::StrategyOpex,
             Tab::StatsOperations,
             Tab::StatsSummary,
         ] {
@@ -452,7 +513,11 @@ fn check(
             capture(&mut commands, &mut test, "photo");
         }
         105 => assert!(mode.photo.is_none()),
-        115 => assert!(mode.flat),
+        115 => {
+            assert!(mode.flat);
+            assert_eq!(nav.secondary, Tab::Upgrades);
+            capture(&mut commands, &mut test, "classic-upgrades");
+        }
         120 => assert!(mode.compact && !mode.flat),
         124 => assert!(mode.locations),
         129 => assert!(!mode.locations),
@@ -549,7 +614,14 @@ fn check(
         262 => assert_eq!(profile.character, Some(CharacterKind::Ant)),
         279 => assert!(mode.compact && setup.is_none()),
         287 => assert_eq!(nav.secondary, Tab::BuildInfra),
+        289 => assert_eq!(nav.secondary, Tab::BuildSecurity),
+        291 => {
+            assert_eq!(build.selected_tool, BuildTool::RfBooster);
+            capture(&mut commands, &mut test, "security");
+        }
+        293 => assert_eq!(build.selected_tool, BuildTool::SecuritySystem),
         296 => {
+            assert_eq!(build.selected_tool, BuildTool::Select);
             assert!(mode.locations && !mode.drawer);
             capture(&mut commands, &mut test, "fresh-sites");
         }
@@ -599,15 +671,66 @@ fn check(
             capture(&mut commands, &mut test, "empty-row");
         }
         357 => assert!((camera.distance - camera.fit).abs() < 0.01),
+        359 | 363 | 367 | 375 => assert!(mode.manage),
+        361 => {
+            assert_eq!(nav.secondary, Tab::StrategyOpex);
+            capture(&mut commands, &mut test, "running-costs");
+        }
+        365 => assert_eq!(nav.secondary, Tab::StrategyPower),
+        369 => assert_eq!(nav.secondary, Tab::StatsSummary),
+        371 => {
+            assert_eq!(nav.secondary, Tab::StatsPower);
+            capture(&mut commands, &mut test, "grid-report");
+        }
+        373 => assert!(energy.open),
+        377 => assert!(!mode.manage),
+        383 => {
+            assert!(site.grid.amenities.is_empty());
+            test.cash = game.cash;
+        }
+        388 => {
+            assert_eq!(site.grid.amenities.len(), 1);
+            assert_eq!(site.grid.amenities[0].2, AmenityType::WifiRestrooms);
+            assert_eq!(
+                test.cash - game.cash,
+                BuildTool::AmenityWifiRestrooms.cost() as f32
+            );
+            capture(&mut commands, &mut test, "amenity-built");
+        }
+        397 => {
+            assert_eq!(nav.secondary, Tab::StrategyOpex);
+            assert_eq!(site.service_strategy.amenity_cost_per_hour(), 5.);
+            capture(&mut commands, &mut test, "costs-built");
+        }
+        399 => assert!(mode.view_controls && !mode.drawer),
+        404 => {
+            assert!(mode.flat && nav.secondary == Tab::BuildInfra);
+            assert_eq!(build.selected_tool, BuildTool::Transformer2500kVA);
+            capture(&mut commands, &mut test, "classic-power");
+        }
+        408 => {
+            assert!(mode.flat && nav.secondary == Tab::BuildAmenities);
+            assert_eq!(build.selected_tool, BuildTool::AmenityRestaurant);
+            capture(&mut commands, &mut test, "classic-amenities");
+        }
+        411 => {
+            assert!(mode.flat && nav.secondary == Tab::Upgrades);
+            assert_eq!(build.selected_tool, BuildTool::Select);
+        }
+        413 => {
+            assert!(mode.flat && nav.secondary == Tab::StrategyPricing);
+            capture(&mut commands, &mut test, "classic-manage");
+        }
+        417 => assert!(mode.compact && !mode.drawer),
         // The shared simulation is open-ended. Inject an end condition only
         // here, letting the normal transition and replay button handle it.
-        360 => game.result = GameResult::LostReputation,
-        368 => {
+        419 => game.result = GameResult::LostReputation,
+        427 => {
             assert_eq!(*state.get(), AppState::GameOver);
             assert!(legacy.is_empty(), "two end-of-run screens were spawned");
             capture(&mut commands, &mut test, "end");
         }
-        385.. if test.pending == 0 && !test.finished => {
+        444.. if test.pending == 0 && !test.finished => {
             assert_eq!(setup.as_deref(), Some(&SetupStep::CharacterSelection));
             assert_eq!(*state.get(), AppState::Playing);
             assert_eq!(game.result, GameResult::InProgress);

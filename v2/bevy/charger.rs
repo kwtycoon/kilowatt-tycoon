@@ -31,6 +31,8 @@ use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, TAU};
 )]
 mod connector;
 pub(super) use connector::*;
+#[path = "charger/finish.rs"]
+pub(super) mod finish;
 #[path = "charger/garage.rs"]
 #[allow(
     dead_code,
@@ -740,8 +742,10 @@ fn geometry(model: usize, id: usize, status: Status) -> [Batch; 9] {
     parts.frame(model, false);
     parts.service_door(model);
     parts.hardware(model);
+    parts.rear_hatch(model);
     parts.front_plate(model);
     parts.console(model, id, status);
+    parts.socket_at_distance(model);
     if dual(model) {
         parts.dock(model, -1.);
     }

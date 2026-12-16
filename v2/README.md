@@ -24,13 +24,15 @@ Choose **Weekly challenge** to take on three shifts with a fixed budget, weather
 
 | Control | Action |
 | --- | --- |
-| WASD, arrow keys or two-finger drag | Pan |
-| Wheel or pinch | Zoom |
-| Middle drag, Q or E | Orbit, with tilt on middle drag |
-| Home or Camera → Fit | Frame the station |
+| Drag on the map, WASD or arrow keys | Pan. Hold Shift to move faster with the keyboard |
+| Wheel or pinch | Zoom toward the pointer or pinch center. Move two fingers together to pan |
+| Right drag, middle drag or Option/Alt + drag | Orbit horizontally and tilt vertically. Use Q/E or twist two fingers to rotate |
+| Home or Camera → Fit station | Frame the station |
 | V or Camera → Charging row | Frame the busiest group of chargers, then cycle through the rows. Preview empty bays before you build |
 | C or Camera → Neighborhood | Cycle through three views around the station. C also works in photo mode with the camera free |
-| O or Camera → Meet operator | Follow your operator on foot or at work. Press again to return to the previous view |
+| Click your hero or their name, press O or choose Camera → Hero view | Follow the hero. Use O, Esc or Back to map to return to the previous view |
+| WASD in hero view | Walk relative to the screen. Drag to look around. Arrow keys leave the hero and pan the map |
+| Shift + click on the map | Send the hero to a spot or a charger without opening the Hero tool |
 | H or Hero | Choose a spot to walk to or a charger to guard. With a charger selected, take the action shown beside H. During an attack, follow the intruder and press H to send help. |
 | U or Upgrades | Open the four upgrade categories. Choose a card for its effect, price and requirements. |
 | G or Group photo | During a visit, bring all three operators together. Press G or Esc to return to your host |
@@ -57,13 +59,15 @@ The **Menu** pauses the game. Drag or zoom the selected operator just as in the 
 
 ### Managing a station
 
-- **Build** contains chargers, power equipment and amenities. The catalog shows the equipment you can place on the lot. Changing tabs drops an incompatible tool.
-- **Upgrades** groups nine investments by demand and pricing, power, maintenance and security. Open one group and select a card to see what changes. A linked prerequisite shows how to unlock the upgrade.
-- **Manage** opens pricing, operations, reports and sites.
-- **Pricing** contains prices, power policies and running costs. Advanced Power Management unlocks battery strategy, peak shaving and sellback controls.
-- **Operations** lists faults with local ones first. Use **Inspect** or click a warning marker to see output, reliability, health, the current session, prices and earnings. The [inspector](live/inspect.rs) uses the original reboot, technician, cable purchase and refund actions.
-- **Reports** shows the current day, recent profit history and company totals. Open the leaderboard here. Click your rating for achievements, the weather to change units or the balance for transactions.
-- **Sites** shows bay counts, connections, rent and equipment costs before confirmation. Only the active station takes new drivers. Rent during the day and switch after closing, or rent between days to visit immediately. Each property retains its equipment.
+- **Build** contains four tabs. Choose **Chargers** for a bay, **Power** for transformers, solar and storage, **Amenities** for driver services, or **Security & RF** for theft deterrence and signal boosters. Changing tabs puts the current tool away.
+- **Power** shows the station’s grid limit and installed transformer capacity. Select a transformer to check how much of its rating the grid connection can use. Ground solar takes a 3×2 area.
+- **PV canopies** fit over installed chargers. Each covered bay adds 6 kW of peak solar capacity and reduces the chance of random hardware and communication faults by 15%. Existing damage, connector wear, theft and service prices are unchanged. Select a roof panel in either view to inspect the charger below. In 3D, the crew walks around the posts and the camera hides roof sections that block the repair.
+- **Amenities** compares floor space, construction cost and hourly expense. Select a building to preview its effect on the whole station. Two Wi-Fi buildings cost $10/hr and slow patience loss by about 28%. Open the help icon on each card to check radio interference and staffing benefits.
+- **Upgrades** or **U** opens a separate catalog. Cards show prices, prerequisites and time remaining on a promotion. In 3D, choose a card to preview it and use **Install** or **Activate** to confirm. The classic sidebar buys an available upgrade when you select its card.
+- **Manage** groups settings and station activity. Select **Pricing** to set rates, **Power controls** to adjust charging and battery policies, or **Running costs** to review maintenance, amenities and warranty premiums. Use the back arrow or **Esc** to return to Manage. The close button returns to the map.
+- **Operations** lists faults, connector wear, technician status and radio conditions. Use **Inspect** or click a warning marker to see output, reliability, health, the current session, prices and earnings. Choose **Garage** to service a charger.
+- **Reports** has two tabs. **Overview** shows the current day, recent profit history and company totals. **Grid & tariffs** shows demand, equipment and utility rates. Open **Energy** for the live power map and bill estimate.
+- **Sites** opens from the station name. Check bay counts, connections, rent and equipment costs before confirming. Only the active station takes new drivers. Rent during the day and switch after closing, or rent between days to visit immediately. Each property retains its equipment.
 - **Follow** can track a charging customer or an intruder. It waits if the lot is empty. The caption shows the current activity. Zoom and orbit while tracking. Panning releases the camera.
 
 | Station | Charger bays | Service | Neighborhood |
@@ -80,17 +84,23 @@ Fleet offers appear at qualifying locations at 80 reputation or higher. Review t
 
 After placing a charger, press **Esc** once to put down the build tool. Select the new charger and choose **Send to guard** or press **H**. This closes the Build panel and keeps the charger inspector open so you can see when the guard arrives.
 
-Choose **Hero** and click the pavement to walk there, or pick a charger to guard it. The dots mark the route. Choose **Watch** on the assignment or press **O** to see the walk, guard shift or repair up close. Press **F8** and then **C** to follow a detail in motion. A group photo with **G** holds the walker in place until you leave the photo. Protection begins when your operator reaches that cabinet and ends when you send them elsewhere. A guard can turn back thieves or charger-targeted hackers. Other chargers and site-wide attacks still need their own defenses.
+Click your hero’s name on the map, even when the arrow points offscreen. In **Hero view**, use **WASD** to walk or tap a destination. Tap a charger to guard it. The camera looks for a clear angle past cabinets and traffic. Drag to orbit, or scroll to change the distance. The camera rises over obstacles when you turn and settles back down when the view clears.
 
-Press **F** to follow an intruder. Use **Send hero** or press **H** while following to send the operator to that charger. If the hero arrives before the damage occurs, the intruder leaves. An uninterrupted grinder attack can sever the cable and put the charger out of service. Cable theft takes the loose section and plug as well.
+From the map, choose **Hero** or press **H** and pick a destination. **Shift + click** sends a single order. The dots mark the route and the assignment shows the remaining walk. **Stop here** leaves your hero where they are. **Recall** sends them back to the entrance. **View** or **O** follows the walk, guard shift or repair. That camera control never changes the technician’s rate.
 
-Select a charger with a damaged or missing cable and choose the hero or technician to open [Garage](#garage). You control the work with either character. When your own operator reopens the bay, they stay to guard it.
+Press **F8** and then **C** to follow a detail in motion. A group photo with **G** holds the walker in place until you leave the photo. Protection begins when your operator reaches that cabinet and ends when you send them elsewhere. A guard can turn back thieves or charger-targeted hackers. Other chargers and site-wide attacks still need their own defenses.
 
-Other faults still use the normal repair and dispatch systems. Select equipment to see the price. The following tester and assistance behavior applies to those jobs.
+Press **F** to follow an intruder. Choose **Send hero** or press **H** to send the operator to that charger. Follow widens as your hero approaches. If they arrive before the cut, the thief leaves without the cable and the charger stays online. Your hero stays on guard.
 
-Watch the hero press the tester against the reader. The cabinet light turns amber and its screen counts up the repair percentage. From above, the wrench and bar mark the same work. When the unit is available again, its light turns green.
+For protection while your hero is elsewhere, open **Build → Security & RF**. One **Security System** reduces the chance of a random theft attempt by 75% across the site. You can also select a charger and choose **Install anti-theft cable**. If a thief reaches an unguarded charger, their chance of success is 60% with one security system, 40% with the upgraded cable, or 24% with both.
 
-If you already dispatched a technician, a hero working at the same panel doubles repair speed while the tester is connected. **Recall** returns the hero to the entrance. A technician can finish alone at normal speed. Only one person handles a stuck plug at the vehicle.
+If the thief finishes the cut and takes the cable, the charger goes out of service. The thief pulls the plug from its holster and runs off with the copper cable. Follow them with **F** to watch the cut end trail behind them. The charger keeps a short stub until repaired.
+
+Select a charger with a damaged or missing cable and open [Garage](#garage). Repair it yourself to save labour or book the technician and keep running the station. When your operator reopens the bay, they stay to guard it.
+
+For other faults, select the equipment to see the price. When your hero does the job, the tester touches the reader and the cabinet light turns amber. The screen and the wrench above it show progress. When service returns, the light turns green.
+
+If a technician takes the job, a hero posted there steps aside to watch or can leave to work elsewhere. Only one person handles a repair or frees a stuck plug.
 
 ### Connectors and wear
 
@@ -103,7 +113,7 @@ Drivers with a free hand can wave to a nearby hero. Ant nods over her tools, Doc
 A worn head can catch on the way in. The driver backs it out and tries again. Only the confirmed connection starts a wear cycle. At the end of a charge, a lock can also refuse to open. The driver tries twice, steps away and raises a hand. Both lights turn red. The car or boat stays in its bay with the cable attached and power off. The station charges once for the energy delivered.
 
 * Click the **lock** pointing at the handle or choose **Watch** on the **Connector stuck** card for a close view. Choose **Send** with your operator's name or press **H** to have them help for free. A hero guarding that charger responds automatically.
-* **Call tech** adds a service visit at the normal hourly rate. No parts are needed to free the latch. O&M Optimize can dispatch automatically. The visit continues if you switch views with **F6**. At closing, the crew responds to unanswered calls.
+* **Call tech** adds a service visit at the displayed hourly rate. No parts are needed to free the latch. O&M Optimize can dispatch automatically. The visit continues if you switch views with **F6**. At closing, the crew responds to unanswered calls.
 * In 3D the helper walks to the vehicle inlet, takes the weight of the handle and presses the release paddle. The ring around the lock fills only while the helper is pressing the paddle. **Recall** pulls your operator away and stops the work.
 * When the latch clears, the lock changes to a check mark, the inlet turns green and the handle springs back a centimetre. The card confirms who freed the plug.
 * Once the helper lets go, the driver takes the handle back, withdraws the plug, closes the flap and returns the lead. A hero on duty steps clear of the active holster. The customer gives them a nod of thanks on the walk back to the vehicle. The bay stays reserved until boarding, and the lead keeps its existing wear.
@@ -153,24 +163,96 @@ The dimensions, wear rates and service costs are tuned for the game. [Physical h
 
 ### Garage
 
+**Before opening.** For a fault such as Ground Fault, select the charger and choose **Repair with** your operator or press **H**. Your operator can finish before the day starts. Parts are charged once at completion. If you're short, the button shows the gap. Start the day, earn the difference and approve the repair again. **Book tech** reserves a technician at the quoted rate for opening.
+
 **New company.** Run `cargo v2 --mute`, pick an operator and confirm your name. On the welcome card, choose **Service shift**. First Street buys four 50 kW bays and a transformer for $240,000 from your starting cash. You start a few steps from bay 04 while a pickup uses bay 03. On later jobs, the operator walks from their current position. The regular company save and ledger apply.
 
-**Existing company.** Choose **Manage → Garage** or press **J**. Select a specific charger first to open its work order. Otherwise the desk prioritizes faults and reduced output on this site. An occupied bay stays reserved for you. Let the driver finish or choose **Send driver away** for −3 reputation. They pay for the energy already delivered. Wait for the cable and vehicle to clear before starting.
+**During a shift.** A wrench above a charger and a card under the site name point to the same job. Tap either the wrench or **Garage** to see the quote. **Later** quiets that issue for the shift. A driver with a stuck plug gets priority. You can also choose **Manage → Garage** or press **J**. A selected charger takes priority over the suggested job. Opening the quote costs nothing.
 
-**Practice.** Run `cargo v2 --garage --mute` or open [Garage practice](http://127.0.0.1:8080/?garage=1&mute=1#play) under `trunk serve`. Practice uses the same equipment and controls with saves and scores disabled.
+**Choose a job.** DC cabinets offer **Cable**, **Power rack** and **Air filter**. A cable fault takes priority. First Street starts with a damaged cable at 04 and a restricted filter at 03. The quote previews airflow after a free cleaning and the cost of a fresh filter. Select the cable and any optional swivel guide before accepting the price.
+
+| Choice | Who does the work | What you pay |
+| --- | --- | --- |
+| **Repair as your operator** (Enter) | Walk your hero to the equipment, work the controls and return the bay. Use **G** for hints. | No labour. You decide whether to clean, reset or fit parts. The receipt lists parts, penalties and labour saved. |
+| **Call technician** (T) | Keep managing the station. The worker travels, walks to the bay and completes the job. **Queue technician** puts it behind other work. | The displayed maximum covers the specified parts, travel and labour after warranty. Charges post on completion. A technician already on site saves the trip. |
+
+Close the technician card to keep the lot clear. Select that charger and choose **View job** or press **J** to bring the card back. The same booking continues, and your hero is free to work elsewhere.
+
+On a new First Street shift with Mallard, the cable costs $350. Calling out a technician for that job costs up to $475. The technician completes it alone, including checks and handback. The technician resets a cool tripped drawer during commissioning. A **Power rack** quote also covers replacing worn modules.
+
+**Air filter** cleaning is free when you do it yourself. A technician bills a minimum of 30 minutes for the job, even though the work normally takes 10 minutes. At the standard rate before warranty, that costs $75 if the technician is already on site or $150 with the first 30-minute trip. A new filter costs extra and is included only if cleaning would leave the filter due for service.
+
+**The technician’s rates** apply to all three heroes. Post Ant at the charger and the quote says **Ant is watching**. Have Mallard service that charger and the next quote says **Mallard worked here**, even if he has left. Each installed charger remembers the last hero who worked on it. A free filter clean counts. Opening a quote or looking inside the cabinet does not.
+
+| First Street cable job | Technician rate | Ant | Mallard or Doc |
+| --- | ---: | ---: | ---: |
+| Standard | $150/h | $460 | $475 |
+| Hero watching | $225/h | $515 | $537.50 |
+| Hero worked here | $300/h | $570 | $600 |
+
+The example includes $350 in parts and a 30-minute trip before warranty. Ant's efficiency perk shortens the repair from 20 to 14 minutes. Only the higher rate applies. Booking locks the hourly rate for travel and work. A shorter trip or service coverage can reduce the bill.
+
+**Occupied bay.** Choose **Book technician** (T) to send the worker automatically once the car and plug are clear. An approved job reserves its bay through closing and resumes from the next morning’s checkpoint. For DIY, choose **Service after visit** (1) to keep managing the lot at your previous speed. The driver can finish and pay normally. Once the connector and vehicle are clear, **Ready for service** takes you back to that bay. Looking at the quote and backing out keeps the hold. Use **Release bay** to allow new bookings. Holds expire at closing, on a site change or on switching to 2D. To interrupt the visit instead, choose **Send driver away** (Y) for −3 reputation. They pay for energy already delivered.
+
+**During DIY work.** The clock runs in real time and other bays keep charging. **Lot view** (V) shows live grid load, waiting drivers, payments during the job and company cash. Press **V** again to return to the same part. Your hints preference carries over to the next job in the session.
+
+**After handback.** Choose **Return to station** to resume at the previous speed, including pause. If the bay was disabled before the repair, **Enable bay** lets you reopen it once the station is open. **Watch** follows the first customer who actually uses the repaired bay. Their receipt shows the energy and payment recorded by the charger. A load test or interrupted visit doesn't count as a completed sale.
+
+**Practice.** Run `cargo v2 --garage --mute` or open [Garage practice](http://127.0.0.1:8080/?garage=1&mute=1#play) under `trunk serve`. Practice uses the same equipment and controls with saves and scores disabled. Do the repair yourself or call a technician. Both routes bring a paying customer to the repaired bay. Practice pauses unrelated failures and stuck plugs until that customer pays or you cancel the job. Reload to compare the other route.
+
+Try [Ant watching](http://127.0.0.1:8080/?garage=1&dc=350&hero=ant&watch=1&mute=1#play), [a return visit after Mallard](http://127.0.0.1:8080/?garage=1&dc=350&hero=mallard&revisit=1&mute=1#play) or [a standard call as Doc](http://127.0.0.1:8080/?garage=1&dc=350&hero=doc&mute=1#play). In practice, set `hero` to `ant`, `mallard` or `doc` (default). Add `watch=1` to post the hero at the bay or `revisit=1` to start with a prior repair on record. Native practice accepts the same options, e.g. `cargo v2 --garage --dc=350 --hero=ant --watch=1 --mute`.
+
+#### Power panel
+
+Every installed charger has its own numbered breaker. The main controls all charging bays on the current property. The amber switch at the left of each occupied row controls that row. A single-row cabinet has no extra row switch. Spare covers stay in place until a new charger is installed.
+
+| Property | Numbered positions | Rows at full build | Main |
+| --- | ---: | --- | ---: |
+| First Street Station | 8 | 01–04, 05–08 | 1 |
+| QuickCharge Express | 2 | Single strip | 1 |
+| Central Fleet Plaza | 24 | 01–06, 07–12, 13–18, 19–24 | 1 |
+| Scooter Alley | 36 | 01–09, 10–18, 19–27, 28–36 | 1 |
+| Breakwater Marina | 12 | 01–04, 05–08, 09–12 | 1 |
+
+An amber lamp means a bay has power. A green bar means a customer is drawing power. The kW display adds the power delivered to vehicles. The dial reflects the entire station's grid load, including other equipment.
+
+Select a printed label or its button below the cabinet. A mint outline shows which bays share the selected supply. Check how many sessions would stop and their current load before switching. Selecting a label twice keeps the selection.
+
+Press **Z** or tap **Close-up** to see the selected lever, lock and signed tag. Tap the lever, use **Switch off**, or pull the lever down and release. Slide it back before letting go to cancel. Pull up to restore power. **Full panel** returns to the entire board. Restoring a circuit preserves pre-existing closures.
+
+#### DC cabinets
+
+Open the service door to inspect the controller, cooling assembly and power rack. The AC pedestal has a smaller control shelf. To rehearse on a particular DC model, add `--dc=350` to the practice command or `&dc=350` before `#play` in the practice URL. The 50 kW unit is the default. To go straight to a dirty tray with the bay secured, open [Filter practice](http://127.0.0.1:8080/?garage=1&dc=350&task=filter&mute=1#play) or run `cargo v2 --garage --dc=350 --task=filter --mute`. You can hand back the bay and serve a customer after cleaning.
+
+| DC model | Drawers | Outlets | Rear equipment | Fresh filter |
+| --- | ---: | --- | --- | ---: |
+| 50 kW Compact | 2 | A and B | Twin contactors | $18 |
+| 100 kW Media | 3 | A | Display controller and one output | $26 |
+| 150 kW Stack | 3 | A and B | Paired copper links | $26 |
+| 350 kW Flow | 3 | A and B | Pump, radiator and coolant lines | $38 |
+
+Choose **Inspect cooling** and **Pull filter**. Tap any dirty third of the filter or its **Left**, **Center** or **Right** meter to knock off loose dust. Darker spots may need another hit. **Knock dust off** targets the dirtiest section. Swipe right across the fabric or choose **Sweep filter** to brush all three. The section meters show how much is left. Both methods are free. On the extended tray, **1** knocks, **2** sweeps, **3** stows and **4** buys a replacement. With hints on, **Enter** can perform the highlighted action. **New filter** buys a fresh element and clears the embedded dirt as well. Choose **Stow filter** or push the handle back to resume work.
+
+A restricted intake appears in the station service queue. Filter load builds up with delivered power. Restricted airflow makes the modules run hotter and wear faster. Cleaning restores airflow immediately. Hot modules still need time to cool. The game tracks dust, heat and permanent wear separately.
+
+Choose **Rear power bay** and **Open rear door** for the supply and output views. **Lift module guard** exposes one switch per drawer. Each switch operates the same module as the front control. Resetting a trip leaves any wear in place. A standby module contributes no output. Lower the guard and close the rear door to return to the front.
 
 #### First Street work order
 
 Bay 04 has **two separate problems**. The cut cable A blocks handback. The tripped P2 module limits output. You can leave the rack at reduced power and return to it later. Use **Show hints** or **G** for the next suggested action. With hints on, **Enter** takes that action. The other choices stay available. The clock runs in real time during service.
 
-1. Choose your operator or the technician. In the game, stop bookings and place barriers. **Walk to panel** and **Open panel door**. Match the bay number, switch off that branch, fit the personal lock and attach the signed tag. Use **Verify isolation** or the round **CHECK** control. The green result stays with the bay when you close the panel door. Choosing a shared feed can interrupt the next customer's session.
-2. Return to the bay and open the cabinet. In the power rack, P2 can be reset for free or replaced for $220. The displayed capacity goes from 22.0 kW to 31.2 kW after a reset or 44.0 kW with a new module. The difference comes from the equipment tier and wear. Stow the drawer to return to the cabinet.
-3. **Cable A is under the lower cover.** Click the gold labels attached to the parts or use the same actions on the card. Lift the cover. Unclip the cable guide and release the retainer. Slide out A, then choose **Fit new A** on the cart. Use the arrows or drag to align the marks. Press the part home. An amber stripe means it stopped short. Clip the cable into the guide and hold the retainer control until the indicator enters the green band, then release. Refit the cover and latch the cabinet. The ticket shows the state of the target cable throughout.
+1. Choose **Repair as** your operator. Stop bookings, place barriers, choose **Walk to panel** and **Open panel door**. Select breaker **04**, switch off the bay, fit the personal lock and attach the signed tag. Choose **Close panel door** and **Walk to bay 04**.
+2. At the charger, choose **Verify isolation** or tap the test point on the outside of the cabinet. A failed check sends you back to the panel. After a green result, open the service door. In the power rack, P2 can be reset for free or replaced for $220. The displayed capacity goes from 22.0 kW to 31.2 kW after a reset or 44.0 kW with a new module. The difference comes from the equipment tier and wear. Stow the drawer to return to the cabinet.
+3. **Cable A is under the lower cover.** Click the gold labels attached to the parts or use the buttons below the cabinet. Lift the cover. Unclip the cable guide and release the retainer. Slide out A, then choose **Fit new A** on the cart. Use the arrows or drag to align the marks. Press the part home. An amber stripe means it stopped short. Clip the cable into the guide and hold the retainer control until the indicator enters the green band, then release. Refit the cover and latch the cabinet. The ticket shows the state of the target cable throughout.
 4. Return to the panel, open its door, collect the tag, remove the lock and restore the supply. Close the panel door and walk back to the bay. Run startup and the load test on the charger display. The live LCD shows the measured kW left for the test after paying customers. The upper bar shows the share of requested power delivered, and the lower bar shows elapsed time. The station pays for test energy and earns no revenue from it. A closed site shows **SIM** for the bench check. Clear the barriers and reopen the bay. The next driver receives the capacity you left installed.
 
 **Camera and tools.** Drag empty space to orbit, scroll to zoom, press **F** to reset and **V** for the lot. Use **A** or **B** to select a cable. **C** changes the fascia. **U** switches the replacement guide. A swivel guide costs $85 per cable, reduces latch wear by 30% and reduces wave flex wear by 45%. A previously paid part can be reseated without a second charge. **Esc** puts the tool down.
 
-**Pause and return.** Press **P** to pause. Packing up walks you through restoring the original cables before leaving. Between shifts, a secured, verified job can be saved at the bay after physical work, once the worker puts the tool down. Paid parts, removed originals, extended drawers and the simulated isolation state survive the handover. Weekly challenges and practice have no overnight handover.
+**Leaving a repair.** Choose **Leave repair** in the top left or press **P** to pause. If the site is clear, **Leave unfinished** returns to the station. If the game still shows the supply off or barriers in place, **Pack up & leave** sends your operator to restore the selected circuit, shut the panel and clear the bay in real time. **Stop packing** gives you control again. The fault stays open and previous charges stand.
+
+If hardware is out, choose **Guide me out**. Follow the highlighted actions to secure the original cables, stow open equipment and latch the cabinet. You can then pack up and leave. The game never buys a part or accepts a warning for you.
+
+**Save for later.** Between shifts a secured, verified job can be saved at the bay after physical work, once the worker puts the tool down. Paid parts, removed originals, extended drawers and the simulated isolation state survive the handover. Weekly challenges and practice have no overnight handover.
 
 The hardware and risks are fictional. Opening an unverified unit requires a separate warning. **Enter** and **Esc** back out of that warning. Deliberately working live can cause a trip, equipment damage, injury or a fatal incident. A fatality ends the shift and leaves the previous company checkpoint intact. See [the design notes](../GARAGE.md) for the research and remaining ideas.
 
@@ -178,7 +260,7 @@ The hardware and risks are fictional. Opening an unverified unit requires a sepa
 
 The top bar shows active-site load in kVA. Open [Energy](live/energy.rs) to trace the [power map](live/power_map.rs) in kW. The grid is blue, solar gold, storage violet and chargers green. With the selection tool active, click a charger's kW label to focus its bay. With a build tool active, placement clicks pass through the labels.
 
-The utility view compares apparent grid import against the site's dispatch limit. The chart tracks the rolling meter average. The estimate combines energy and demand charges less export credits. **Controls** opens **Pricing → Power**. Resume time to see the next dispatch.
+The utility view compares apparent grid import against the site's dispatch limit. The chart tracks the rolling meter average. The estimate combines energy and demand charges less export credits. **Controls** opens **Manage → Power controls**. Resume time to see the next dispatch.
 
 - [SiteGrid](../src/resources/site_grid.rs) and the TMX maps drive the [terrain](live/terrain.rs). [Projection](../src/helpers/projection.rs) accounts for UI scale, the site offset and four metres per tile.
 - [Vehicles](live/traffic.rs), [people](live/people.rs) and [chargers](live/equipment.rs) follow game entities. Northstar handles paths and [traffic spacing](../src/systems/northstar_movement.rs) in both views. The renderer handles bends, wheels, articulated trailers, driver poses and cable attachment.
@@ -198,6 +280,8 @@ node v2/tools/vehicles.mjs
 v2/tools/verify-live.sh
 ```
 
+Run `v2/tools/verify-live.sh garage-exit` to replay Ant leaving Bay 03 at Breakwater Marina before opening. It checks the closed panel, the exit and pause defaults, and the automatic return to the lot. Use `KW_PANEL_TOUCH=portrait` or `KW_PANEL_TOUCH=landscape` for phone layouts.
+
 The [native checks](tools/verify-live.sh) use a hidden window and require a working GPU and display session. The runner builds the game once. Pass one or more stage names to narrow the run, for example `v2/tools/verify-live.sh operators host menus`. Logs and stills go to `v2/captures/`. Score submission and random incidents are disabled during verification.
 
 | Stages | Coverage |
@@ -207,15 +291,25 @@ The [native checks](tools/verify-live.sh) use a hidden window and require a work
 | onboarding, guided, menus | Profile input, tutorial, placement, first customer, repairs, shortcuts, pricing, records, settings, pause, restart and a simulated game-over transition |
 | return | Two separate launches in a disposable save folder. Review the day-two offer, cancel replacement, resume an interrupted trial, earn a taxi stand, leave a challenge, complete a three-day event and verify the saved company and weekly result. |
 | smoke, traffic, management | Projected input, 2D switching, two routed customers, service actions, storage, tariffs, metering and ledger settlement |
-| shift, garage-rack, garage-clear | Paid First Street opening, 15 part-label clicks, concurrent metered traffic, module replacement and load test, deliberate customer dismissal and departure |
-| garage, garage-ac, garage-touch, garage-tech, garage-practice | Customer payment after a real repair, keyboard and touch, labour, isolated practice |
+| panels | Opens all five full cabinets and exercises 82 bay breakers, 13 rows and 5 mains. Checks the highlighted bays, zoom, cancelled and completed lever pulls, lamp states, outages, restoration, worker travel and the test point on the charger. Set `KW_PANEL_TOUCH=1` for portrait or `KW_PANEL_TOUCH=landscape` for a sideways phone. |
+| garage-50, garage-100, garage-150, garage-350, garage-350-touch | Model-specific front and rear hardware, filter taps, reversible slides, module controls and a metered customer after handback. The 50 kW run uses taps alone. The 100 kW run also tests the paid alternative. |
+| garage-filter | A secured 350 kW rehearsal that uses the original element, restores service and completes a customer visit with saves disabled |
+| shift, garage-rack, garage-clear, garage-flow | Paid First Street opening, live session and outage preview, 15 part-label clicks, station overview during repair, module replacement, first visit and receipt, deliberate dismissal, booking hold through departure and explicit release |
+| garage, garage-ac, garage-touch, garage-practice | Customer payment after a real repair, keyboard and touch, isolated practice |
+| booked | Booking a technician during charging, waiting for the full sale and a clear bay, then completing the scheduled service |
+| maintenance | A full pickup visit followed by a reserved filter job, free cleaning, measured airflow and a return to the cable ticket |
+| garage-rates, garage-rates-ant, garage-rates-mallard | Compare the standard and watching prices, complete a repair as the selected hero, serve a customer and pay the 2× rate on the next call for the same fault. |
+| garage-hire | Hire a technician in 350 kW practice. Check the paid customer at the repaired bay and confirm that the company slot stays disabled. |
+| garage-tech | A technician completes a $475 cable repair and a $75 on-site filter cleaning. Checks both bills, sales, changed hardware and that the hero stays available. |
+| garage-canopy, garage-canopy-ac, garage-canopy-tech | Select covered bays by their roof panels, check close-up access, and complete AC, DC and hired service under installed canopies. |
 | garage-fit, garage-rework, garage-live, garage-fatal | Incomplete fit, over-tightening, reversible movement, loose guides, rework, exposure and incident recovery |
 | wear, service | 42 inspection views, three cable and inlet pairings, projected contact selection, clearance wells, unmated pins, mating order, spring motion, sample wear, lead replacement, the last paid session, interrupted release, technician repair and journal reconciliation |
 | jam, jam-tech, jam-guard, jam-close, jam-overview | Worn insertion, latch check, stuck lock, calls to a walking hero or technician, posted guard, closing response, overhead progress, one payment, stowing and departure |
 | connectors | Follow visits through all 16 regular stages on five sites, checking the physical connection, bay reservation, metered kWh and wear on the correct lead |
 | marina | In-water charging, a camper visit, cable alignment, paused inspection, wave wear and payment |
 | marina-rescue | Release a stuck plug on a moving speedboat and then on a camper, checking alignment, contact, wear, departure and payment |
-| hero | Walking orders, guarding, incident response, cable damage, solo repair, technician assistance and recall. Use `KW_HERO=ant` or `KW_HERO=mallard` to switch from Doc. |
+| navigation | Cursor-anchored pan and zoom, orbit, Home, hero selection, direct walking, map return, orders, stopping and a full orbit past a guarded charger. Use `KW_HERO=ant` or `KW_HERO=mallard` to change the operator |
+| hero | Walking orders, guarding, incident response, cable damage, solo repair, watching the technician and recall. Use `KW_HERO=ant` or `KW_HERO=mallard` to switch from Doc. |
 | people | Six groups of four at the station, with hand and shoe close-ups covering all 20 character models |
 | lighting, cast, incidents | Weather, time of day, all eleven road vehicle classes, people, staged theft, hacking, overload and emergency response |
 | sites, open-days | Five days with scheduled customers, vehicle, driver and row cameras, fifteen neighborhood views and a separate five-day run with procedural demand |
@@ -235,7 +329,11 @@ With FFmpeg installed, use these scripts to capture the native game at 1080p and
 | `v2/tools/record-route.sh mallard` | `mallard.mp4` | A continuous camera move past the bill, crown, cheeks and full suit |
 | `v2/tools/record-route.sh garage` | `garage.mp4` | From the work order through the first customer, with mechanical sound |
 | `v2/tools/record-route.sh garage-rack` | `garage-rack.mp4` | Reset and replace P2, change cable A, check the live meter and hand the bay back to a paying customer |
-| `v2/tools/record-route.sh hero` | `hero.mp4` | Guard duty, an interrupted attack, cable damage, repairs and assistance |
+| `v2/tools/record-route.sh hero` | `hero.mp4` | Guard duty, an interrupted attack, cable damage, DIY repairs and dispatch |
+| `v2/tools/record-route.sh theft` | `theft.mp4` | Follow Copper Jack from the first sparks through the pickup and escape, then inspect the empty holster and the exposed copper left behind. |
+| `v2/tools/record-route.sh prevention` | `prevention.mp4` | Send the hero during a theft, watch the thief flee without the cable and check the intact lead and green Ready light. |
+| `v2/tools/record-route.sh work-order` | `work-order.mp4` | Render the silent 15-second scene for *Bon de travail*. Doc interrupts a theft, the cutters fall and the thief takes off. This staged shoot uses its own camera and props. |
+| `v2/tools/record-route.sh cut` | `cut.mp4` | Follow the grinder through the cut, then see the hanger take up slack and inspect both exposed ends. |
 | `v2/tools/record-route.sh inspection` | `inspection.mp4` | AC and DC pinouts, a J1772 plug on a combo inlet, contact sequence, cutaway, sample wear and paid replacement using a dispenser with prior cycles |
 | `v2/tools/record-route.sh jam` | `jam.mp4` | A worn plug sticks on removal. The driver signals for help, the player sends a hero, and the driver returns the lead. |
 | `v2/tools/record-route.sh jam-guard` | `jam-guard.mp4` | The driver greets a hero on guard, then needs that hero’s help to get going again. |
@@ -246,7 +344,7 @@ With FFmpeg installed, use these scripts to capture the native game at 1080p and
 
 The Mallard portrait is silent. The route recordings include the same mechanical cues as the close-up view. The recorder mixes them at 48 kHz against the captured frames without recording the desktop or microphone. The wear and repair fixtures seed service history in disposable test stations. The jam fixtures also force a stuck lock at the end of their one paid visit.
 
-To regenerate transparent charger icons, run `cargo v2 --verify-3d --catalog-assets`.
+To regenerate transparent charger icons, run `cargo v2 --verify-3d --catalog-assets`. Run `cargo v2 --verify-3d --catalog-addons` to render the power equipment, amenities, security and RF models. The full images go to [v2/art/addons](art/addons). Both menus use the smaller [catalog images](../assets/ui/catalog).
 
 To capture the four original maps while keeping the existing 2D screenshots intact, use a separate capture directory.
 

@@ -26,6 +26,39 @@ pub(crate) fn parts_bill(
     net
 }
 
+/// Ordinary field jobs buy parts once, on dispatch or DIY completion.
+/// Garage work accounts for its own fitted parts at handback.
+pub(super) fn field_parts(
+    game: &mut GameState,
+    charger: &mut Charger,
+    fault: FaultType,
+    warranty: WarrantyTier,
+) -> f32 {
+    let net = parts_bill(game, fault, charger.cable_replacement_cost(), warranty);
+    charger.total_repair_opex += net;
+    net
+}
+
+/// The ledger needs the full expense and a single warranty credit.
+/// Receipts and per-charger OPEX show what the company actually paid.
+pub(crate) fn labour_bill(
+    game: &mut GameState,
+    theft: bool,
+    gross: f32,
+    warranty: WarrantyTier,
+) -> f32 {
+    let net = gross * warranty.labor_cost_multiplier();
+    if theft {
+        game.add_cable_theft_cost(gross);
+    } else {
+        game.add_repair_labor(gross);
+    }
+    if gross > net {
+        game.add_warranty_recovery(gross - net);
+    }
+    net
+}
+
 #[derive(bevy::ecs::system::SystemParam)]
 pub struct CompletedRepairs<'w> {
     repairs: MessageWriter<'w, RepairCompleteEvent>,
@@ -89,7 +122,6 @@ pub fn hero_repair_system(
     handlers: Query<(Entity, &ConnectorOperation)>,
     contact: Option<Res<crate::resources::ServiceContact>>,
     tech: Res<TechnicianState>,
-    approach: Option<Res<crate::resources::TechnicianApproach>>,
     profile: Res<crate::resources::PlayerProfile>,
     mut registry: ResMut<RepairRequestRegistry>,
     mut game: ResMut<GameState>,
@@ -115,6 +147,14 @@ pub fn hero_repair_system(
     if clock.is_paused() || c.connectors.service {
         return;
     }
+    // Dispatch wins races with a DIY order. Guarding the bay cannot
+    // authorize purchases, touch the equipment or accelerate a paid job.
+    if c.connectors.callout.is_some() || tech.is_charger_queued(id) {
+        if hero.requested || hero.activity != HeroActivity::Guarding {
+            hero.guard_only();
+        }
+        return;
+    }
     let Some(fault) = c.current_fault.filter(FaultType::requires_technician) else {
         if hero.requested || hero.activity != HeroActivity::Guarding {
             hero.guard_only();
@@ -129,36 +169,6 @@ pub fn hero_repair_system(
         hero.requested = true;
     }
     let panel_ready = contact.as_ref().is_none_or(|a| a.at_panel(site_id, id));
-    // Dispatch wins races against explicit solo repairs. Parts are already
-    // on the truck or about to be ordered by the service team.
-    if tech.is_charger_queued(id) {
-        hero.guard_only();
-        let joint = !busy
-            && fault != FaultType::StuckConnector
-            && tech.active_charger() == Some(id)
-            && tech.destination_site_id() == Some(site_id);
-        if joint
-            && panel_ready
-            && approach.as_ref().is_none_or(|a| a.0 != Some(id))
-            && tech.status() == TechStatus::Repairing
-        {
-            hero.activity = HeroActivity::Assisting;
-            hero.duration = duration(fault, site, &profile);
-            hero.elapsed =
-                (hero.duration - tech.repair_remaining().unwrap_or_default() / 240.).max(0.);
-        } else if joint
-            && contact.as_ref().is_some_and(|a| a.viewed == Some(site_id))
-            && matches!(
-                tech.status(),
-                TechStatus::WalkingOnSite | TechStatus::Repairing
-            )
-        {
-            hero.activity = HeroActivity::Preparing;
-        } else {
-            hero.activity = HeroActivity::Waiting;
-        }
-        return;
-    }
     // A repair order belongs to one occurrence. A replacement fault or a
     // closed request must never inherit progress or spending approval.
     let request = registry.active_for_charger(id);
@@ -179,7 +189,7 @@ pub fn hero_repair_system(
     }
     let now = clock.total_game_time;
     let request_id = match request {
-        Some(r) if r.site_id == site_id && r.fault_type == fault => r.id,
+        Some(r) if r.site_id == site_id && r.fault_type == Some(fault) => r.id,
         Some(_) => {
             hero.guard_only();
             return;
@@ -236,13 +246,19 @@ pub fn hero_repair_system(
     // Bill only after the work completes. Walking away or being called
     // elsewhere mid-job creates neither a part expense nor a dispatch.
     if !prepaid {
-        parts_bill(
+        field_parts(
             &mut game,
+            &mut c,
             fault,
-            c.cable_replacement_cost(),
             site.service_strategy.warranty_tier,
         );
         registry.mark_dispatch_costs_recorded(request_id);
+    }
+    // Freeing a customer's stuck plug does not service the cabinet.
+    if fault != FaultType::StuckConnector
+        && let Some(hero) = profile.character
+    {
+        c.last_hero_service = Some(hero);
     }
     completion.finish(
         &mut commands,

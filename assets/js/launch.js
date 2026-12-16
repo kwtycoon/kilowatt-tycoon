@@ -4,7 +4,7 @@ function hasCompanyOnDevice() {
   try {
     return ["a", "b"].some((slot) => {
       const value = localStorage.getItem("kwtycoon.company." + slot);
-      return value && /^KWT1:[1-9]\d*:\d+:[A-Za-z0-9+/]{16}/.test(value);
+      return value && /^KWT[12]:[1-9]\d*:\d+:[A-Za-z0-9+/]{16}/.test(value);
     });
   } catch {
     // A browser that disallows storage can still play a full session.
@@ -71,33 +71,101 @@ function showStationTips(classic) {
   };
 }
 
-// Trunk fetches the engine and Bevy fetches the models. Count the decoded
-// bytes as they pass through, without a second request, clone or full buffer.
-function trackDownloads(onBytes, onFailure) {
-  const original = window.fetch;
-  const base = new URL(".", document.baseURI).href;
-  async function measuredFetch(input, options) {
-    const url = new URL(input instanceof Request ? input.url : input, document.baseURI);
-    const request = original.call(window, input, options);
-    if (!url.href.startsWith(base) || !/\.(wasm|glb)$/.test(url.pathname)) return request;
-    const response = await request.catch(error => {
-      onFailure(error);
-      throw error;
-    });
-    if (!response.ok) onFailure(new Error(`Failed to load ${url.pathname} (${response.status})`));
-    if (!response.ok || !response.body || !window.TransformStream) return response;
-    const stream = response.body.pipeThrough(new TransformStream({
-      transform(chunk, controller) {
-        onBytes(chunk.byteLength);
-        controller.enqueue(chunk);
-      },
-    }));
-    return new Response(stream, response);
+// Trunk emits gzip siblings for large binaries. The plain URL also works
+// with an older build, a stale CDN node or a browser without streaming gzip.
+async function readGameAsset(path, consume, priority) {
+  const packed = document.getElementById("game-launch").dataset.packed;
+  if (packed === "gzip" && window.DecompressionStream) {
+    try {
+      const response = await fetch(path + ".gz", { priority });
+      if (response.ok && response.body) {
+        // A host may have already decoded a .gz via Content-Encoding.
+        const body = response.headers.get("content-encoding") === "gzip"
+          ? response.body
+          : response.body.pipeThrough(new DecompressionStream("gzip"));
+        return await consume(new Response(body));
+      }
+    } catch {
+      // An interrupted or invalid compressed stream gets one plain retry.
+    }
   }
-  window.fetch = measuredFetch;
-  return () => {
-    if (window.fetch === measuredFetch) window.fetch = original;
-  };
+  const response = await fetch(path, { priority });
+  if (!response.ok) throw new Error(`Failed to load ${path} (${response.status})`);
+  return consume(response);
+}
+
+// Let Bevy request handles at startup. None of these meshes are needed
+// to pick an operator, continue a company or enter a name.
+let showModels;
+const menuPainted = new Promise(resolve => { showModels = resolve; });
+function whenGameMenuReady() { return menuPainted; }
+let retryModels;
+
+// Give a chosen operator a clear path even on six-connection HTTP/1 hosts.
+// An idle picker can warm the fleet. Do not start more background downloads
+// while the player is waiting for a hero, or hold a slot across a retry.
+const pendingModels = [];
+let figures = 0;
+let scenery = 0;
+
+function admitModels() {
+  while (!figures && scenery < 3 && pendingModels.length) {
+    scenery++;
+    pendingModels.shift()();
+  }
+}
+
+async function fetchModel(path) {
+  const hero = /\/operators\/(ant|doc|mallard)\.glb$/.test(path);
+  if (hero) figures++;
+  else await new Promise(resolve => {
+    pendingModels.push(resolve);
+    admitModels();
+  });
+  try {
+    return await readGameAsset(path, async response => {
+      const data = new Uint8Array(await response.arrayBuffer());
+      const glb = new DataView(data.buffer);
+      if (data.length < 12 || glb.getUint32(0, true) !== 0x46546c67 ||
+          glb.getUint32(8, true) !== data.length) throw new Error("Invalid GLB");
+      return data;
+    }, hero ? "high" : "auto");
+  } finally {
+    if (hero) figures--;
+    else scenery--;
+    admitModels();
+  }
+}
+
+async function loadGameModel(path) {
+  await menuPainted;
+  for (;;) {
+    try {
+      return await fetchModel(path);
+    } catch {
+      // Share one in-place retry across all pending handles. Leave play,
+      // local saves and already loaded models alone during an outage.
+      if (!retryModels) {
+        const notice = document.getElementById("model-retry");
+        // This link loads the standalone game. A player can stay in the
+        // running company by retrying here or switching cameras with F6.
+        notice.querySelector("a").onclick = event => {
+          if (window.__kwtycoon_bridge?.num_owned_sites > 0 && !window.confirm(
+            "Restart in 2D? Progress since your last save will be lost. To keep playing, cancel and use Camera → Switch to 2D."
+          )) event.preventDefault();
+        };
+        notice.hidden = false;
+        retryModels = new Promise(resolve => {
+          notice.querySelector("button").onclick = () => {
+            notice.hidden = true;
+            retryModels = null;
+            resolve();
+          };
+        });
+      }
+      await retryModels;
+    }
+  }
 }
 
 async function launchGame(loadGame) {
@@ -107,7 +175,6 @@ async function launchGame(loadGame) {
   const meter = document.getElementById("launch-meter");
   const classic = new URLSearchParams(location.search).get("view") === "2d";
   const engine = Number(launch.dataset.engineBytes);
-  const total = engine + (classic ? 0 : Number(launch.dataset.modelBytes));
   const retry = document.getElementById("launch-retry");
   retry.onclick = () => location.reload();
   let bytes = 0;
@@ -146,7 +213,26 @@ async function launchGame(loadGame) {
   gl.getExtension("WEBGL_lose_context")?.loseContext();
 
   let failure;
-  const restoreFetch = trackDownloads(count => { bytes += count; }, error => { failure = error; });
+  function compileEngine(path) {
+    return readGameAsset(path, async response => {
+      let loaded = 0;
+      if (!response.body || !window.TransformStream || !WebAssembly.compileStreaming) {
+        const buffer = await response.arrayBuffer();
+        bytes = buffer.byteLength;
+        return WebAssembly.compile(buffer);
+      }
+      const stream = response.body.pipeThrough(new TransformStream({
+        transform(chunk, controller) {
+          loaded += chunk.byteLength;
+          bytes = Math.max(bytes, loaded);
+          controller.enqueue(chunk);
+        },
+      }));
+      return WebAssembly.compileStreaming(new Response(stream, {
+        headers: { "Content-Type": "application/wasm" },
+      }));
+    }, "high");
+  }
   const onError = event => {
     const error = event.error ?? event.reason;
     if (error instanceof WebAssembly.RuntimeError) failure = error;
@@ -157,19 +243,16 @@ async function launchGame(loadGame) {
   try {
     // Resolving the bindings only means the engine has started. Stay above
     // the canvas until Bevy leaves Loading and renders its first game frame.
-    loadGame().then(() => { started = true; }, error => { failure = error; });
+    loadGame(compileEngine).then(() => { started = true; }, error => { failure = error; });
     while (!failure) {
       const state = window.__kwtycoon_bridge?.app_state;
       if (started && state && state !== "Loading") break;
-      // Reserve the last tenth for scene assembly and GPU preparation.
-      const portion = total ? Math.min(bytes / total, 1) : 0;
+      const portion = engine ? Math.min(bytes / engine, 1) : 0;
       const value = Math.floor(portion * 90);
       if (!started) {
         report(engine && bytes >= engine ? "Starting game engine" : "Loading game engine", value);
-      } else if (classic || portion === 1) {
-        report("Preparing your station", state ? 95 : 90);
       } else {
-        report("Loading 3D models", value);
+        report("Preparing your station", state ? 95 : 90);
       }
       await new Promise(requestAnimationFrame);
     }
@@ -185,12 +268,13 @@ async function launchGame(loadGame) {
     }
     launch.hidden = true;
     stopTips();
+    performance.mark("kw-menu-ready");
+    showModels();
   } catch (error) {
     console.error(error);
     fail("Couldn’t load the game. Check your connection and try again.");
   } finally {
     window.removeEventListener("error", onError);
     window.removeEventListener("unhandledrejection", onError);
-    restoreFetch();
   }
 }

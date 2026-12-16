@@ -13,6 +13,8 @@ mod stance;
 #[cfg(test)]
 mod tests;
 mod waiting;
+#[cfg(not(target_arch = "wasm32"))]
+pub(in crate::live) mod work_order;
 pub(super) use boarding::board;
 pub(crate) use boarding::door_open;
 
@@ -122,7 +124,6 @@ impl Body<'_> {
         Pose {
             joints: self.j,
             prop: Transform::IDENTITY,
-            cable: Transform::IDENTITY,
         }
     }
 

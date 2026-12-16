@@ -58,13 +58,17 @@ impl PowerModule {
         if self.worn() { 0.84 } else { 1. }
     }
 
-    fn run(&mut self, fraction: f32, seconds: f32, can_trip: bool) -> bool {
+    fn run(&mut self, fraction: f32, seconds: f32, can_trip: bool, airflow: f32) -> bool {
         // An exact thermal response at constant load avoids making cooling
         // or overload depend on frame rate. A separate lower reset threshold
         // keeps the controller from cycling every frame.
         let stress = fraction * fraction;
-        let target = 0.50 * stress * if self.worn() { 1.7 } else { 1. };
-        let time_constant = if target > self.heat { 300. } else { 180. };
+        let target = 0.50 * stress * if self.worn() { 1.7 } else { 1. } / airflow;
+        let time_constant = if target > self.heat {
+            300.
+        } else {
+            180. / airflow
+        };
         let blend = 1. - bevy::math::ops::exp(-seconds / time_constant);
         self.heat = (self.heat + (target - self.heat) * blend).clamp(0., 1.);
         if self.heat >= 0.85 {
@@ -89,6 +93,59 @@ impl PowerModule {
 #[derive(Clone, Copy, Default, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PowerRack {
     pub modules: [PowerModule; MODULES],
+    /// Shared inlet loading, integrated from actual drawer use. This belongs
+    /// to the enclosure and survives swaps of individual conversion cores.
+    #[serde(default)]
+    pub filter: AirFilter,
+}
+
+/// Each third can be tapped independently. Embedded material stays in the
+/// fibres through repeated cleaning and is removed by a new element.
+#[derive(Clone, Copy, Default, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AirFilter {
+    /// Total fraction obstructed per section, including the embedded layer.
+    pub zones: [f64; 3],
+    pub embedded: f64,
+    pub revision: u32,
+}
+
+impl AirFilter {
+    pub fn loading(self) -> f64 {
+        self.zones.iter().sum::<f64>() / 3.
+    }
+    pub fn loose(self, index: usize) -> f64 {
+        self.zones
+            .get(index)
+            .map_or(0., |dust| dust - self.embedded)
+    }
+    pub fn dirtiest(self) -> Option<usize> {
+        (0..3)
+            .filter(|&i| self.loose(i) > 0.)
+            .max_by(|&a, &b| self.zones[a].total_cmp(&self.zones[b]))
+    }
+    fn valid(self) -> bool {
+        (0.0..=1.).contains(&self.embedded)
+            && self.zones.iter().all(|v| (self.embedded..=1.).contains(v))
+    }
+    fn collect(&mut self, amount: f64) {
+        self.embedded = (self.embedded + 0.14 * amount).min(1.);
+        for section in &mut self.zones {
+            *section = (*section + amount).min(1.);
+        }
+    }
+    pub(crate) fn sweep(&mut self) {
+        self.zones = [self.embedded; 3];
+    }
+    pub(crate) fn knock(&mut self, index: usize) -> bool {
+        let old = self.loose(index);
+        if old <= 0. {
+            return false;
+        }
+        // Two good knocks clear a typical section. A badly clogged
+        // section needs an extra hit. Never charge for tapping clean mesh.
+        self.zones[index] = self.embedded + (old * 0.39 - 0.085).max(0.);
+        true
+    }
 }
 
 /// Captured from the installed hardware, also used for the Garage bench
@@ -111,6 +168,18 @@ impl RackSpec {
             kw if kw <= 100. => 310.,
             kw if kw <= 150. => 440.,
             _ => 890.,
+        }
+    }
+
+    pub fn filter_price(self) -> f32 {
+        if self.count == 0 {
+            0.
+        } else if self.rated_kw > 150. {
+            38.
+        } else if self.count == 3 {
+            26.
+        } else {
+            18.
         }
     }
 
@@ -178,8 +247,31 @@ impl Conversion {
 }
 
 impl PowerRack {
+    /// Balancing parameters for the fictional inlet and its thermal model.
+    pub const FILTER_SERVICE: f64 = 0.65;
+    const FILTER_HOURS: f64 = 94.;
+
+    pub fn filter_due(self) -> bool {
+        self.filter.loading() >= Self::FILTER_SERVICE
+    }
+
+    /// Quote the same free result the installed element would give.
+    pub fn airflow_after_sweep(mut self) -> f32 {
+        self.filter.sweep();
+        self.airflow()
+    }
+
+    pub fn airflow(self) -> f32 {
+        // A fresh element has enough headroom for some dirt. Pressure loss
+        // becomes significant near the end of its service interval.
+        let blocked = ((self.filter.loading() - 0.20) / 0.80).clamp(0., 1.) as f32;
+        1. - 0.64 * blocked * blocked
+    }
+
     pub fn valid(self, count: usize) -> bool {
         count <= MODULES
+            && self.filter.valid()
+            && (count > 0 || self.filter == AirFilter::default())
             && self.modules.iter().enumerate().all(|(i, m)| {
                 if i >= count {
                     return *m == PowerModule::default();
@@ -207,6 +299,8 @@ impl PowerRack {
             return;
         }
         let mut online = self.online(spec.count);
+        let airflow = self.airflow();
+        let mut load = 0.;
         for (i, m) in self.modules.iter_mut().take(spec.count).enumerate() {
             let full = spec.slot_kw(*m);
             let fraction = if full > 0. {
@@ -214,10 +308,14 @@ impl PowerRack {
             } else {
                 0.
             };
-            if m.run(fraction, seconds, online > 1) {
+            load += fraction.clamp(0., 1.);
+            if m.run(fraction, seconds, online > 1, airflow) {
                 online -= 1;
             }
         }
+        let duty = f64::from(load) / spec.count as f64;
+        self.filter
+            .collect(duty * f64::from(seconds) / (3600. * Self::FILTER_HOURS));
     }
 }
 
@@ -430,7 +528,7 @@ mod tests {
                 ..Default::default()
             };
             for _ in 0..fps * 60 {
-                m.run(0.5, 1. / fps as f32, false);
+                m.run(0.5, 1. / fps as f32, false, 1.);
             }
             m.wear
         };
@@ -439,9 +537,83 @@ mod tests {
     }
 
     #[test]
+    fn filter_tracks_delivered_load_and_never_grows_on_ac_or_idle() {
+        let spec = Charger::default().rack_spec();
+        let mut rack = PowerRack::default();
+        let full = spec.slot_kw(rack.modules[0]);
+        let mut flow = PowerFlow {
+            slot_kw: [full; MODULES],
+            ..Default::default()
+        };
+        rack.run(RackSpec { count: 0, ..spec }, &flow, 3600.);
+        rack.run(spec, &PowerFlow::default(), 3600.);
+        assert_eq!(rack, PowerRack::default());
+        rack.run(spec, &flow, 3600.);
+        assert!((rack.filter.loading() - 1. / PowerRack::FILTER_HOURS).abs() < 1e-7);
+        flow.slot_kw = [full * 0.5; MODULES];
+        let before = rack.filter.loading();
+        for _ in 0..3600 {
+            rack.run(spec, &flow, 1.);
+        }
+        assert!((rack.filter.loading() - 1.5 * before).abs() < 1e-8);
+        assert!(!rack.filter_due());
+        assert!(!rack.valid(0));
+        assert!(rack.valid(spec.count));
+        for invalid in [-0.01, 1.01, f64::NAN] {
+            assert!(
+                !PowerRack {
+                    filter: AirFilter {
+                        zones: [invalid; 3],
+                        ..Default::default()
+                    },
+                    ..rack
+                }
+                .valid(spec.count)
+            );
+        }
+    }
+
+    #[test]
+    fn restricted_air_heats_real_slots_and_foldback_survives_until_cool() {
+        let spec = Charger::default().rack_spec();
+        let mut clean = PowerRack::default();
+        let mut dirty = PowerRack {
+            filter: AirFilter {
+                zones: [1.; 3],
+                ..Default::default()
+            },
+            ..clean
+        };
+        let flow = PowerFlow {
+            slot_kw: [spec.slot_kw(clean.modules[0]); MODULES],
+            ..Default::default()
+        };
+        for r in [&mut clean, &mut dirty] {
+            r.run(spec, &flow, 600.);
+        }
+        assert!(dirty.filter_due() && dirty.filter.loading() == 1.);
+        assert!(dirty.modules[0].limited && !clean.modules[0].limited);
+        assert!(dirty.modules[0].wear > clean.modules[0].wear);
+        assert!(spec.convert(dirty).capacity_kw < spec.convert(clean).capacity_kw);
+        let mut swept = dirty;
+        swept.filter = AirFilter::default();
+        assert_eq!(
+            spec.convert(swept).capacity_kw,
+            spec.convert(dirty).capacity_kw
+        );
+        for r in [&mut dirty, &mut swept] {
+            r.run(spec, &PowerFlow::default(), 200.);
+        }
+        assert!(dirty.modules[0].limited && !swept.modules[0].limited);
+        assert_eq!(dirty.modules[0].wear, swept.modules[0].wear);
+        close(spec.convert(swept).capacity_kw, spec.nominal_kw());
+    }
+
+    #[test]
     fn old_saves_get_healthy_drawers_and_live_readings_never_resume() {
         let mut unit = Charger::default();
         unit.rack.modules[1].isolated = true;
+        unit.rack.filter.collect(0.78);
         unit.flow.output_kw = 11.;
         unit.pulse.seconds_left = 1.;
         let mut doc = serde_json::to_value(&unit).unwrap();
@@ -449,6 +621,14 @@ mod tests {
         assert_eq!(loaded.rack, unit.rack);
         assert_eq!(loaded.flow, PowerFlow::default());
         assert_eq!(loaded.pulse, LoadPulse::default());
+        doc["rack"]
+            .as_object_mut()
+            .unwrap()
+            .remove("filter")
+            .unwrap();
+        let previous: Charger = serde_json::from_value(doc.clone()).unwrap();
+        assert_eq!(previous.rack.filter.loading(), 0.);
+        assert!(previous.rack.modules[1].isolated);
         doc.as_object_mut().unwrap().remove("rack").unwrap();
         let old: Charger = serde_json::from_value(doc).unwrap();
         assert_eq!(old.rack, PowerRack::default());

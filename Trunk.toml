@@ -7,9 +7,12 @@ locked = true
 pattern_preload = ""
 pattern_script = '''
 <script>
-    async function loadGame() {
-        const bindings = await import("{base}{js}");
-        const wasm = await bindings.default({ module_or_path: "{base}{wasm}" });
+    async function loadGame(compileEngine) {
+        const [bindings, module] = await Promise.all([
+            import("{base}{js}"),
+            compileEngine("{base}{wasm}"),
+        ]);
+        const wasm = await bindings.default({ module_or_path: module });
         window.wasmBindings = bindings;
         dispatchEvent(new CustomEvent("TrunkApplicationStarted", { detail: { wasm } }));
     }

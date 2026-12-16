@@ -3,9 +3,11 @@
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 
-use crate::components::charger::{Charger, ChargerSprite};
-use crate::helpers::{ChargerHitTarget, GamePointer, WorldProjection};
-use crate::resources::{BuildState, BuildTool, SelectedChargerEntity};
+use crate::components::{BelongsToSite, Charger, ChargerSprite};
+use crate::helpers::{ChargerHitTarget, GamePointer, WorldProjection, canopy_layout};
+use crate::resources::{
+    BuildState, BuildTool, ImageAssets, MultiSiteManager, SelectedChargerEntity,
+};
 use crate::systems::sprite::BrokenChargerIcon;
 use crate::ui::radial_menu::RadialMenuDismissLayer;
 
@@ -19,12 +21,14 @@ pub fn click_to_select_charger(
     markers: Query<(&ChargerHitTarget, &GlobalTransform)>,
     broken_icons: Query<(&BrokenChargerIcon, &GlobalTransform, &Sprite)>,
     charger_sprites: Query<(&ChargerSprite, &GlobalTransform, &Sprite)>,
-    chargers: Query<(Entity, &GlobalTransform), With<Charger>>,
+    chargers: Query<(Entity, &GlobalTransform, &Charger, Option<&BelongsToSite>)>,
     mut selected: ResMut<SelectedChargerEntity>,
     mut build_state: ResMut<BuildState>,
     // Exclude radial menu dismiss layer - it handles its own click-to-deselect
     ui_interactions: Query<&Interaction, Without<RadialMenuDismissLayer>>,
     images: Res<Assets<Image>>,
+    assets: Res<ImageAssets>,
+    sites: Res<MultiSiteManager>,
     windows: Query<&Window, With<PrimaryWindow>>,
 ) {
     // Pointer tap (mouse left-click or single touch) OR desktop right-click
@@ -78,7 +82,7 @@ pub fn click_to_select_charger(
                 .or_else(|| {
                     camera.charger_at(
                         cursor_position,
-                        chargers.iter().map(|(entity, transform)| {
+                        chargers.iter().map(|(entity, transform, ..)| {
                             (entity, transform.translation().truncate())
                         }),
                     )
@@ -116,19 +120,27 @@ pub fn click_to_select_charger(
         }
     }
 
-    if let Some(entity) = clicked_charger {
-        if selected.0 == Some(entity) {
-            // Clicking same charger - deselect
-            selected.0 = None;
-        } else {
-            selected.0 = Some(entity);
-        }
-    } else {
-        // Clicked on nothing - deselect
-        if selected.0.is_some() {
-            selected.0 = None;
-        }
+    // The fault marker and cabinet take precedence over the roof. Leave
+    // construction and sales to the active tool, including on touch.
+    if clicked_charger.is_none()
+        && build_state.selected_tool == BuildTool::Select
+        && let Some(site) = sites.active_site()
+        && let Some(image) = images.get(&assets.prop_photovoltaic_canopy)
+        && let Some(roof) = site
+            .grid
+            .photovoltaic_canopies
+            .iter()
+            .find(|roof| canopy_layout(roof).hit(world_position - site.world_offset(), image))
+    {
+        clicked_charger = chargers.iter().find_map(|(id, _, charger, owner)| {
+            (owner.is_some_and(|owner| owner.site_id == site.id)
+                && charger
+                    .grid_position
+                    .is_some_and(|pad| roof.covered_charger_positions.contains(&pad)))
+            .then_some(id)
+        });
     }
+    selected.0 = clicked_charger.filter(|&entity| selected.0 != Some(entity));
 }
 
 fn should_ignore_pointer_charger_selection(tool: BuildTool) -> bool {

@@ -12,28 +12,40 @@ use bevy::{
 
 use super::cast::FILES;
 
-#[derive(Resource)]
-struct Wardrobe([Handle<Gltf>; FILES.len()]);
+#[derive(Resource, Default)]
+struct Wardrobe([std::sync::OnceLock<Handle<Gltf>>; FILES.len()]);
 
-pub(super) fn preload(mut commands: Commands, server: Res<AssetServer>) {
-    commands.insert_resource(Wardrobe(
-        // Pose solving only needs the small bind palettes and material
-        // handles. Release the decoded mesh and image buffers after upload.
-        FILES.map(|name| {
+impl Wardrobe {
+    fn outfit(&self, server: &AssetServer, index: usize) -> &Handle<Gltf> {
+        self.0[index].get_or_init(|| {
+            // Only bind palettes and material handles are needed after upload.
             server.load_with_settings(
-                format!("kw://v2/art/people/{name}.glb"),
+                format!("kw://v2/art/people/{}.glb", FILES[index]),
                 |settings: &mut GltfLoaderSettings| {
                     settings.load_meshes = RenderAssetUsages::RENDER_WORLD;
                     settings.load_materials = RenderAssetUsages::RENDER_WORLD;
                 },
             )
-        }),
-    ));
+        })
+    }
+}
+
+pub(super) fn preload(mut commands: Commands, server: Res<AssetServer>) {
+    let wardrobe = Wardrobe::default();
+    // Desktop also uses this library for the full cast and contact tests.
+    // Web requests a body only for an actor actually present on the map.
+    if !cfg!(target_arch = "wasm32") {
+        for i in 0..FILES.len() {
+            wardrobe.outfit(&server, i);
+        }
+    }
+    commands.insert_resource(wardrobe);
 }
 
 #[derive(SystemParam)]
 pub(super) struct Library<'w> {
     wardrobe: Res<'w, Wardrobe>,
+    server: Res<'w, AssetServer>,
     files: Res<'w, Assets<Gltf>>,
     skins: Res<'w, Assets<GltfSkin>>,
     nodes: Res<'w, Assets<GltfNode>>,
@@ -55,12 +67,17 @@ pub(super) struct Skin {
 impl Library<'_> {
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn ready(&self) -> bool {
-        self.wardrobe.0.iter().all(|h| self.files.get(h).is_some())
+        self.wardrobe
+            .0
+            .iter()
+            .all(|h| h.get().is_some_and(|file| self.files.get(file).is_some()))
     }
 
     pub(super) fn spawn(&self, commands: &mut Commands, role: Role) -> Option<Skin> {
         let (model, dye) = role.costume();
-        let file = self.files.get(&self.wardrobe.0[model as usize])?;
+        let file = self
+            .files
+            .get(self.wardrobe.outfit(&self.server, model as usize))?;
         let skin = self.skins.get(&file.skins[0])?;
         debug_assert_eq!(skin.joints.len(), N);
         let mesh = &self.meshes.get(&file.meshes[0])?.primitives[0];
@@ -148,7 +165,6 @@ pub(super) fn shade(
 pub(super) struct Pose {
     pub joints: [Transform; N],
     pub prop: Transform,
-    pub cable: Transform,
 }
 
 pub(super) fn placed(p: Vec3, q: Quat) -> Transform {
@@ -812,12 +828,7 @@ impl Motion {
         } else {
             prop
         };
-        let cable = joints[11].mul_transform(Transform::from_xyz(0., -0.14, -0.459));
-        Pose {
-            joints,
-            prop,
-            cable,
-        }
+        Pose { joints, prop }
     }
 }
 

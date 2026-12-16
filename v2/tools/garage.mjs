@@ -245,3 +245,76 @@ for (const [i, [stroke, path]] of [
 await sharp({ create: { width: 1024, height: 1024, channels: 4, background: dark } })
   .composite(atlas).png({ compressionLevel: 9 })
   .toFile(resolve(art, 'charger/service.png'))
+
+// Screen prints on the distribution deck and the reverse of its door.
+// Four columns on a 64 px baseline, with padding for mipmapped close-ups.
+atlas.length = 0
+const bone = '#faf5df'
+const teal = '#1d645e'
+const orange = '#ed9a2f'
+const slate = '#21313a'
+const stock = '#dadcd1'
+for (const [row, words] of [
+  ['INCOMING', 'AUXILIARY', 'DC OUTPUT', 'BOND'],
+  ['P1', 'P2', 'P3', 'BUS'],
+  ['MAIN', 'AUX', 'FAN', 'PE'],
+  ['LIQUID LOOP', 'MEDIA I/O', 'OUT  A', 'OUT  B'],
+  ['PUMP', 'RETURN', 'SUPPLY', 'DATA'],
+  ['ON', 'STANDBY', 'TRIP', 'FUSES'],
+].entries()) {
+  for (const [col, word] of words.entries()) {
+    const x = 256 * col, y = row * 64
+    const bg = row === 1 ? stock : row === 5 ? [teal, slate, '#a02f29', slate][col] : slate
+    const ink = row === 1 ? dark : bone
+    plate(x, y, 256, 64, bg,
+      '<rect x="4" y="4" width="248" height="56" rx="5" fill="none" stroke="' + ink + '" stroke-opacity=".38" stroke-width="2"/>')
+    await label(word, ink, x + 12, y + 11, 232, 42, 'contain')
+  }
+}
+for (const [i, [series, kw, channels, color]] of [
+  ['COMPACT', 50, '2  PWR     /     A + B', '#bb6736'],
+  ['STACK', 150, '3  PWR     /     A + B', teal],
+  ['FLOW', 350, '3  PWR     /     LIQ', '#186a93'],
+  ['MEDIA', 100, '3  PWR     /     A', '#655779'],
+].entries()) {
+  const x = 256*i
+  plate(x,384,256,128,stock,
+    '<rect width="256" height="43" fill="'+color+'"/>'+stripes(149,52,93,38,189+i))
+  await label(series, bone, x+11,392,234,28,'contain')
+  await label(kw+' kW', dark,x+9,438,130,32,'contain')
+  await label(channels,dark,x+7,481,241,23,'contain')
+  const y = 512
+  const paths = kw === 50 ? [66,190] : [50,128,206]
+  const outlets = kw === 100 ? [128] : [70,186]
+  plate(x,y,256,320,bone,
+    '<rect width="256" height="49" fill="'+slate+'"/>'+
+    '<rect x="8" y="56" width="240" height="255" fill="#e3e4da"/>'+
+    '<path stroke="'+slate+'" stroke-width="4" fill="none" d="M128 69v22M'+paths[0]+' 91H'+paths.at(-1)+
+    ' M'+paths[0]+' 207H'+paths.at(-1)+'"/>'+
+    paths.map(p=>'<path stroke="'+slate+'" stroke-width="4" d="M'+p+' 90v116"/>'+
+    '<rect x="'+(p-30)+'" y="121" width="60" height="59" rx="6" fill="'+color+'"/>').join('')+
+    outlets.map(p=>'<path stroke="'+slate+'" stroke-width="4" d="M'+p+' 207v30"/>'+
+      '<circle cx="'+p+'" cy="261" r="27" fill="'+slate+'"/>').join(''))
+  await label(series + '   /   '+kw, bone, x+9, y+10,238,29,'contain')
+  for(const [j,p] of paths.entries()) await label('P'+(j+1),bone,x+p-23,y+138,46,25,'contain')
+  for(const [j,p] of outlets.entries()) await label(j===0?'A':'B',bone,x+p-13,y+247,26,28,'contain')
+}
+for(const [i,word] of ['MODULE GUARD', 'POWER BAY'].entries()) {
+  const x=512*i
+  const stripes=Array.from({length:7},(_,j)=>'<path d="M'+(j*82-32)+' 22l26-24h48l-27 24z"/>').join('')
+  plate(x,832,512,96,yellow,
+    '<g fill="'+slate+'">'+stripes+'</g><rect x="0" y="22" width="512" height="74" fill="'+slate+'"/>')
+  await label(word, bone,x+14,844+22,484,50,'contain')
+}
+plate(0,928,512,96,dark,'<path stroke="'+orange+'" stroke-width="5" d="M8 8H504V88H8Z" fill="none"/>')
+await label('LIFT', yellow,83,946,238,60,'contain')
+plate(351,936,122,80,dark,'<path d="M25 62L61 19l36 43" fill="none" stroke="'+yellow+'" stroke-width="15"/>')
+plate(512,928,256,96,stock,stripes(11,7,234,53,378))
+await label('QC    02   047',dark,521,993,238,24,'contain')
+plate(768,928,256,96,yellow,
+  '<path d="M51 8L98 87H5z" fill="none" stroke="'+dark+'" stroke-width="7"/>'+
+  '<path d="M48 32h16L52 50h12L39 78l7-21H35z" fill="'+dark+'"/>')
+await label('DC',dark,113+768,949,128,52,'contain')
+await sharp({create:{ width:1024,height:1024,channels:4,background:slate }})
+  .composite(atlas).removeAlpha().png({compressionLevel:9})
+  .toFile(resolve(art,'charger/distribution.png'))

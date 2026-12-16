@@ -30,6 +30,7 @@ struct Events {
     working: [bool; 2],
     escaping: [bool; 2],
     slashed: bool,
+    carried: bool,
     spraying: usize,
     returned: bool,
 }
@@ -176,6 +177,7 @@ fn verify(
     mut next: ResMut<NextState<AppState>>,
     sites: Res<MultiSiteManager>,
     actors: Res<Actors>,
+    leads: Res<crate::live::equipment::lead::Leads>,
     bodies: Res<Poses>,
     mode: Res<ViewMode>,
     chargers: Query<&Charger>,
@@ -219,6 +221,22 @@ fn verify(
         assert!(actors.exterior.contains_key(&thief));
         test.working[0] |= r.phase == RobberPhase::Stealing;
         test.escaping[0] |= r.phase == RobberPhase::Fleeing;
+        if let Some(load) = actors.loot.get(&r.target_charger) {
+            assert_eq!(r.phase, RobberPhase::Fleeing);
+            assert_eq!(load.carrier, thief);
+            let [stub, tail] = leads
+                .loose_ends(r.target_charger)
+                .expect("two separate cut faces");
+            if load.elapsed > StolenCable::PICKUP {
+                assert!(
+                    actors.exterior[&thief]
+                        .translation
+                        .distance(load.lead.plug.translation)
+                        < 1.65
+                );
+                test.carried |= stub.distance(tail) > 2.;
+            }
+        }
     }
     if let Ok(h) = hackers.get(hacker) {
         assert!(actors.exterior.contains_key(&hacker));
@@ -264,7 +282,12 @@ fn verify(
             }
             FiretruckPhase::Returning => test.returned = true,
         }
-    } else if test.returned && recording.complete() {
+    } else if test.returned && recording.complete() && thieves.get(thief).is_err() {
+        // A loaded runner can have further to travel than the engine.
+        // Wait for both arrivals before checking the abandoned rack.
+        let unit = test.stolen_from.unwrap();
+        assert!(test.carried && !actors.loot.contains_key(&unit));
+        assert!(leads.severed(unit) && leads.loose_ends(unit).is_none());
         let id = test.engine.unwrap();
         assert!(test.spraying > 50);
         assert!(!bodies.body.contains_key(&id) && !actors.cabin.contains_key(&id));

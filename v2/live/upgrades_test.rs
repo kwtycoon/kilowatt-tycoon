@@ -43,7 +43,6 @@ pub(super) fn install(app: &mut App) {
 enum Target {
     Manage,
     Bar(Tab),
-    Subtab(Tab),
     Row(UpgradeId),
     Link(Control),
 }
@@ -53,7 +52,7 @@ fn target(frame: usize) -> Option<Target> {
     use Target::*;
     Some(match frame {
         3 => Link(Preview(DemandBoost)),
-        93 => Bar(Tab::BuildUpgrades),
+        93 => Bar(Tab::Upgrades),
         5 | 11 | 21 | 38 | 55 => Link(Back),
         7 => Row(DemandBoost),
         9 | 103 => Link(Install(DemandBoost)),
@@ -80,7 +79,8 @@ fn target(frame: usize) -> Option<Target> {
         67 => Link(Preview(DynamicPricing)),
         69 => Link(Install(DynamicPricing)),
         72 => Link(Page(Tab::StrategyPricing)),
-        76 => Subtab(Tab::StrategyPower),
+        74 => Manage,
+        76 => Bar(Tab::StrategyPower),
         79 => Link(Preview(AdvancedPowerManagement)),
         82 => Link(Install(AdvancedPowerManagement)),
         85 => Link(Page(Tab::StrategyPower)),
@@ -105,7 +105,6 @@ fn input(
             &UiGlobalTransform,
             &InheritedVisibility,
             Option<&Action>,
-            Option<&ui::SecondaryTabButton>,
             Option<&Control>,
             Has<Listing>,
         ),
@@ -165,14 +164,13 @@ fn input(
     }
     let Some(request) = target(frame) else { return };
     let mut point = None;
-    for (node, pose, visible, action, tab, control, row) in &layout {
+    for (node, pose, visible, action, control, row) in &layout {
         if !visible.get() || node.size().min_element() <= 0. {
             continue;
         }
         let hit = match request {
             Target::Manage => action == Some(&Action::Manage),
             Target::Bar(tab) => action == Some(&Action::Open(tab)),
-            Target::Subtab(target) => tab.is_some_and(|t| t.tab == target),
             Target::Row(id) => row && control == Some(&Control::Preview(id)),
             Target::Link(link) => !row && control == Some(&link),
         };
@@ -228,7 +226,7 @@ fn assert_state(
     let open = !gallery.is_empty();
     assert_eq!(
         open,
-        mode.drawer && nav.secondary == Tab::BuildUpgrades,
+        mode.drawer && nav.secondary == Tab::Upgrades,
         "drawer {frame}"
     );
     let mut expected = test.before;
@@ -304,17 +302,21 @@ fn assert_state(
         2 => "toolbar",
         6 => "overview",
         8 => "demand",
+        12 => "timer",
         20 => "active",
         24 => "groups",
         26 => "prerequisite",
         37 => "security",
+        41 => "repair-cards",
         52 => "maintenance",
+        58 => "power-cards",
         60 => "load",
         64 => "manage",
         66 => "pricing-link",
         68 => "pricing",
         78 => "power-link",
         81 => "power",
+        96 => "budget",
         98 => "shortfall",
         _ => return,
     };

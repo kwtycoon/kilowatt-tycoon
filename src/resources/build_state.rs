@@ -1,6 +1,6 @@
 //! Build mode state and resources
 
-use super::site_grid::{PHOTOVOLTAIC_CANOPY_KW_PER_CHARGER, StructureSize};
+use super::site_grid::{AmenityType, PHOTOVOLTAIC_CANOPY_KW_PER_CHARGER, StructureSize};
 use bevy::prelude::*;
 
 /// Tool types available in build mode
@@ -106,23 +106,22 @@ impl BuildTool {
         }
     }
 
-    /// Help text shown when the info toggle is active on amenity buttons.
+    /// Context beyond the price and per-building effects on an amenity card.
     pub fn description(&self) -> Option<&'static str> {
-        match self {
-            BuildTool::AmenityWifiRestrooms => Some(
-                "Free WiFi and clean restrooms. Slows driver patience drain by 15% per building. 3\u{d7}3 tiles. $5/hr operating cost.",
-            ),
-            BuildTool::AmenityLoungeSnacks => Some(
-                "Comfortable seating, snacks, and coffee. Slows patience drain by 30% per building. 4\u{d7}4 tiles. $15/hr operating cost.",
-            ),
-            BuildTool::AmenityRestaurant => Some(
-                "Full-service dining experience. Slows patience drain by 50% per building. 5\u{d7}4 tiles. $35/hr operating cost.",
-            ),
-            BuildTool::AmenityDriverRestLounge => Some(
-                "Rest area for gig-economy drivers. Slows patience drain by 40% per building. 3\u{d7}3 tiles. $10/hr operating cost.",
-            ),
-            _ => None,
-        }
+        Some(match self.amenity_type()? {
+            AmenityType::WifiRestrooms => {
+                "Drivers get a restroom break and free Wi-Fi. Each hotspot adds a little radio noise."
+            }
+            AmenityType::LoungeSnacks => {
+                "Coffee, snacks and seating keep drivers comfortable. The lounge adds radio noise that RF boosters can offset."
+            }
+            AmenityType::Restaurant => {
+                "Staff help prevent and report faults. Dining equipment adds radio noise, so check the station signal."
+            }
+            AmenityType::DriverRestLounge => {
+                "A quiet place to sleep between trips. It slows patience loss without adding radio noise."
+            }
+        })
     }
 
     /// Check if this is any transformer type
@@ -183,15 +182,18 @@ impl BuildTool {
         )
     }
 
-    /// Check if this is an amenity building
+    pub fn amenity_type(&self) -> Option<AmenityType> {
+        Some(match self {
+            Self::AmenityWifiRestrooms => AmenityType::WifiRestrooms,
+            Self::AmenityLoungeSnacks => AmenityType::LoungeSnacks,
+            Self::AmenityRestaurant => AmenityType::Restaurant,
+            Self::AmenityDriverRestLounge => AmenityType::DriverRestLounge,
+            _ => return None,
+        })
+    }
+
     pub fn is_amenity(&self) -> bool {
-        matches!(
-            self,
-            BuildTool::AmenityWifiRestrooms
-                | BuildTool::AmenityLoungeSnacks
-                | BuildTool::AmenityRestaurant
-                | BuildTool::AmenityDriverRestLounge
-        )
+        self.amenity_type().is_some()
     }
 
     /// Get the structure size for multi-tile structures
@@ -204,11 +206,7 @@ impl BuildTool {
             BuildTool::SolarCanopy => Some(StructureSize::ThreeByTwo),
             BuildTool::BatteryStorage => Some(StructureSize::TwoByTwo),
             BuildTool::SecuritySystem => Some(StructureSize::TwoByTwo),
-            BuildTool::AmenityWifiRestrooms => Some(StructureSize::ThreeByThree),
-            BuildTool::AmenityLoungeSnacks => Some(StructureSize::FourByFour),
-            BuildTool::AmenityRestaurant => Some(StructureSize::FiveByFour),
-            BuildTool::AmenityDriverRestLounge => Some(StructureSize::ThreeByThree),
-            _ => None,
+            _ => self.amenity_type().map(|kind| kind.size()),
         }
     }
 
@@ -266,6 +264,13 @@ impl Default for BuildState {
 }
 
 impl BuildState {
+    /// Leaving the current tool also ends a drag that started on the lot.
+    pub fn cancel_placement(&mut self) {
+        self.selected_tool = BuildTool::Select;
+        self.is_dragging = false;
+        self.last_placed_tile = None;
+    }
+
     /// Check if we can place items.
     /// Building is now allowed both before and during the day.
     pub fn can_build(&self) -> bool {

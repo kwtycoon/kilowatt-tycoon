@@ -148,7 +148,7 @@ fn evaluate_tips(
     manual_reboots: u32,
     manual_dispatches: u32,
 ) -> Option<TipCandidate> {
-    let upgrades_path = SecondaryNav::BuildUpgrades.nav_path();
+    let upgrades_path = SecondaryNav::Upgrades.nav_path();
     let opex_path = SecondaryNav::StrategyOpex.nav_path();
     let pricing_path = SecondaryNav::StrategyPricing.nav_path();
 
@@ -629,7 +629,7 @@ mod tests {
         );
         let msg = tip.expect("should fire om_detect").message;
         assert!(
-            msg.contains(&SecondaryNav::BuildUpgrades.nav_path()),
+            msg.contains(&SecondaryNav::Upgrades.nav_path()),
             "expected nav path in message, got: {msg}"
         );
     }

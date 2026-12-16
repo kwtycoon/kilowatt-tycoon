@@ -8,7 +8,7 @@ use crate::live::{
     host::{Host, Order, Patrol},
     people::{Actors, PALETTE_SIZE, WornBy},
     photo,
-    welcome::assistance::{self, InletPin, Response},
+    welcome::assistance::{self, LotPin, Response},
 };
 use bevy::{
     prelude::*,
@@ -153,7 +153,7 @@ fn play(
         &mut Interaction,
         Option<&Order>,
         Option<&Response>,
-        Has<InletPin>,
+        Has<LotPin>,
     )>,
     recording: Res<Recording>,
 ) {

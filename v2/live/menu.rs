@@ -318,12 +318,12 @@ fn spawn(
                         panel.spawn(skin.label("Controls",31.,PAPER));
                         panel.spawn(column(6.)).with_children(|list|{
                             for (command,keys) in [
-                                ("Pan","WASD  /  arrows"),("Orbit","Middle drag  /  Q  E"),
+                                ("Pan map","Drag  /  WASD  /  arrows"),("Orbit","Right or middle drag  /  Q  E"),
                                 ("Zoom","Scroll  /  pinch"),("Fit station","Home"),
                                 ("Charging row  /  neighborhood","V  /  C"),
-                                ("Follow  /  next visitor","F  /  N"),("Meet operator  /  group photo","O  /  G"),("Focus selected charger","Z"),
+                                ("Follow  /  next visitor","F  /  N"),("Hero order  /  hero view","H  /  O"),("Walk in hero view","WASD  /  tap ground"),("Focus selected charger","Z"),
                                 ("Previous  /  next charger","[  /  ]"),("Inspect connector  /  cable  /  meter","I  /  K  /  M"),("Energy  /  station upgrades","P  /  U"),
-                                ("Pause or resume time","Space"),("Photo mode","F8"),
+                                ("Pause or resume time","Space"),("Photo mode  /  group photo","F8  /  G"),
                                 ("Switch 2D and 3D","F6"),("Cancel tool  /  back","Esc"),
                             ]{
                                 list.spawn(spread()).with_children(|line|{

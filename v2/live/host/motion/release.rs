@@ -361,6 +361,34 @@ mod tests {
     use crate::live::handling::{Helper, tests::every_installation};
 
     #[test]
+    fn observers_keep_their_working_hand_below_the_holster() {
+        for kind in [Ant, Raccoon, Mallard] {
+            let mut cycle = body::Cycle::new(Vec3::ZERO);
+            let arm = Limb::rest(kind);
+            let mid = waist(kind);
+            for frame in 0..240 {
+                cycle.update(kind, Vec3::ZERO, Action::Observe, 1. / 60.);
+                if frame < 30 {
+                    continue;
+                }
+                let pose = cycle.on(kind, |_| 0.);
+                let mut grip = arm.wrist - arm.shoulder;
+                if kind != Ant {
+                    grip = body::pivot(body::elbow(kind), pose.elbow).transform_point(grip);
+                }
+                let wrist = pose
+                    .pelvis
+                    .transform_point(mid + pose.chest * (arm.shoulder - mid + pose.arm[0] * grip));
+                assert!(!pose.scanner);
+                assert!(
+                    wrist.y < 1.15 && wrist.z < 0.25,
+                    "{kind:?} wrist at {wrist:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn every_service_probe_seats_flush_without_pulling_the_cuff_off() {
         for model in 1..=5 {
             let size = charger::size(model);

@@ -207,27 +207,6 @@ pub(super) fn geometry(bone: Bone, role: Role) -> Mesh {
     let mut p = Part::default();
     let customer = matches!(role, Role::Customer(_));
     match bone {
-        Bone::Cable => {
-            for (r, dz, offset) in [
-                (0.147, 0., 0.),
-                (0.155, 0.031, 0.003),
-                (0.161, 0.062, -0.004),
-                (0.149, 0.091, 0.002),
-            ] {
-                let mut coil = Torus::new(r - 0.014, r + 0.014)
-                    .mesh()
-                    .major_resolution(44)
-                    .minor_resolution(11)
-                    .build();
-                coil.rotate_by(Quat::from_rotation_x(TAU * 0.25));
-                p.add(coil, [offset, 0.016, -dz], [1., 1.09, 1.], DARK);
-            }
-            for y in [0.183, -0.15] {
-                p.case([0., y, -0.018], [0.046, 0.054, 0.187], 0.009, 0x99592a);
-                p.case([0., y, -0.113], [0.05, 0.035, 0.014], 0.004, 0x4c4841);
-                p.block([0., y + 0.001, -0.121], [0.031, 0.014, 0.004], DARK);
-            }
-        }
         Bone::Visor => p.shield(false),
         Bone::Helmet => {
             let shell = match role {

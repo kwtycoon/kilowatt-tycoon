@@ -101,7 +101,7 @@ fn draw(
         Or<(With<FloatingMoney>, With<FloatingWrench>)>,
     >,
     transformers: Query<&Transformer>,
-    pins: Query<&super::welcome::assistance::InletPin>,
+    pins: Query<&super::welcome::assistance::LotPin>,
 ) {
     let Pool {
         plane,
@@ -225,11 +225,11 @@ fn draw(
             {
                 continue;
             }
-            // At inspection range the fault lamp, live caption and tools
-            // replace the large alert rings that would cut through hands
-            // on the lead. Keep the clickable fault marker overhead.
+            // At inspection range the lamp, caption and grinder particles
+            // replace the alert rings and flashing map sprite. Keep the
+            // clickable fault marker overhead.
             if (mode.follow.enabled || camera.translation().distance(anchor) < 10.)
-                && (hack.is_some() || theft.is_some() || pulse.is_some())
+                && (hack.is_some() || theft.is_some() || pulse.is_some() || spark.is_some())
             {
                 continue;
             }

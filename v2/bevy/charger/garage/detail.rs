@@ -1,7 +1,7 @@
 //! Inspection geometry, in the same material batches as the parent part.
 //! Flat inlays sit beside raised hardware that catches the work light.
 use super::*;
-use Plane::Front;
+use Plane::{Front, Rear, Top};
 
 pub(super) fn stamp(batch: &mut Batch, axis: Plane, at: Vec3, w: f32, h: f32, paint: u32) {
     let base = batch.offset();
@@ -12,6 +12,21 @@ pub(super) fn stamp(batch: &mut Batch, axis: Plane, at: Vec3, w: f32, h: f32, pa
     batch
         .indices
         .extend([base, base + 1, base + 2, base, base + 2, base + 3]);
+}
+
+// A folded channel or contact finger needs a real silhouette but not
+// the rounded profile used for a breaker housing.
+pub(super) fn strip(b: &mut Batch, at: Vec3, size: Vec3, colour: u32) {
+    let [w, h, d] = size.to_array();
+    for (axis, a, u, v) in [
+        (Front, Vec3::Z * d, w, h),
+        (Rear, Vec3::NEG_Z * d, w, h),
+        (Top, Vec3::Y * h, w, d),
+        (Plane::Left, Vec3::NEG_X * w, d, h),
+        (Plane::Side, Vec3::X * w, d, h),
+    ] {
+        stamp(b, axis, at + a * 0.5, u, v, colour);
+    }
 }
 
 pub(super) fn tag(ink: &mut Batch, axis: Plane, at: Vec3, width: f32, index: usize) {

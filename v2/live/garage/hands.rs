@@ -215,8 +215,14 @@ pub(super) fn perform(
     let (pose, d) = s.poses();
     let grip = s.reach(&pose, &d);
     let progress = w.progress();
-    let swap = matches!(action, Some(Action::ReplaceModule(_)));
-    let weight = if swap {
+    let swap = matches!(
+        action,
+        Some(Action::ReplaceModule(_) | Action::ReplaceFilter)
+    );
+    let tapping = matches!(action, Some(Action::KnockFilter(_)));
+    let weight = if tapping {
+        ease(progress / 0.25) * ease((0.81 - progress) / 0.54)
+    } else if swap {
         ease(progress / 0.11) * ease((1. - progress) / 0.11)
     } else {
         ease(progress / 0.23) * ease((1. - progress) / 0.22)
@@ -233,14 +239,20 @@ pub(super) fn perform(
                     | Action::Shield
             )
         );
-    let base = if w.location == Location::Bay {
+    let base = if s.behind() {
+        s.bay
+            .mul_transform(Transform::from_rotation(Quat::from_rotation_y(
+                std::f32::consts::PI,
+            )))
+    } else if w.location == Location::Bay {
         s.bay
     } else {
         s.distribution
     };
     for (id, h) in &hands {
         let side = h.side;
-        let left = w.head == 0 && matches!(action, Some(Action::Retainer | Action::Slip));
+        let left = matches!(action, Some(Action::KnockFilter(0)))
+            || w.head == 0 && matches!(action, Some(Action::Retainer | Action::Slip));
         let Some(grip) = grip.filter(|_| both || (side < 0.) == left) else {
             for id in [id, h.sleeve] {
                 if let Ok((_, mut v)) = parts.get_mut(id) {
@@ -273,14 +285,18 @@ pub(super) fn perform(
         };
         let q = base.rotation
             * Quat::from_euler(EulerRot::YXZ, turn, pitch + 0.36 * (1. - weight), twist);
-        let width = if swap {
+        let width = if action == Some(Action::ReplaceFilter) {
+            if s.model == 2 { 0.143 } else { 0.207 }
+        } else if swap {
             0.04
         } else if action == Some(Action::Shield) {
             if s.model == 1 { 0.081 } else { 0.144 }
         } else {
             if s.model == 1 { 0.031 } else { 0.057 }
         };
-        let offset = if both {
+        let offset = if tapping {
+            vec3(0., 0.029, 0.028)
+        } else if both {
             vec3(side * width, -0.009, 0.032)
         } else if tester {
             vec3(0., -0.088, 0.077)
@@ -289,7 +305,11 @@ pub(super) fn perform(
         };
         // Lower the hands below the work as fingers relax. They travel
         // with the part after contact and release before leaving the frame.
-        let approach = vec3(side * 0.165, -0.57, 0.315) * (1. - weight);
+        let approach = if tapping {
+            vec3(side * 0.12, 0.085, 0.37)
+        } else {
+            vec3(side * 0.165, -0.57, 0.315)
+        } * (1. - weight);
         let pos = grip + base.rotation * (offset + approach);
         let wrist = Transform::from_translation(pos).with_rotation(q);
         let mut part = |id, transform, show| {

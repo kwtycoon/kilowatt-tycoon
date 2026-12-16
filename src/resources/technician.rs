@@ -1,5 +1,6 @@
 //! Technician resource for field repairs
 
+use super::CharacterKind;
 use std::collections::VecDeque;
 
 use bevy::prelude::*;
@@ -52,6 +53,80 @@ impl TechnicianGender {
 
 /// Technician hourly rate for OpEx calculations
 pub const TECHNICIAN_HOURLY_RATE: f32 = 150.0; // $/hour
+
+/// The technician's rate card. A booking freezes one rate before coverage
+/// is applied. Parts are billed separately and never inherit a multiplier.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
+pub enum TechnicianRate {
+    #[default]
+    Standard,
+    Watching(CharacterKind),
+    PriorWork(CharacterKind),
+}
+
+impl TechnicianRate {
+    pub fn quote(
+        charger: &crate::components::Charger,
+        operator: Option<CharacterKind>,
+        at_charger: bool,
+    ) -> Self {
+        if let Some(hero) = charger.last_hero_service {
+            Self::PriorWork(hero)
+        } else if let Some(hero) = operator.filter(|_| at_charger) {
+            Self::Watching(hero)
+        } else {
+            Self::Standard
+        }
+    }
+
+    pub fn multiplier(self) -> f32 {
+        match self {
+            Self::Standard => 1.,
+            Self::Watching(_) => 1.5,
+            Self::PriorWork(_) => 2.,
+        }
+    }
+
+    pub fn hourly(self) -> f32 {
+        TECHNICIAN_HOURLY_RATE * self.multiplier()
+    }
+
+    pub fn hero(self) -> Option<CharacterKind> {
+        match self {
+            Self::Standard => None,
+            Self::Watching(hero) | Self::PriorWork(hero) => Some(hero),
+        }
+    }
+
+    pub fn reason(self) -> Option<String> {
+        match self {
+            Self::Standard => None,
+            Self::Watching(hero) => Some(format!("{} is watching", hero.call_sign())),
+            Self::PriorWork(hero) => Some(format!("{} worked here", hero.call_sign())),
+        }
+    }
+}
+
+// Preserve rates already agreed in saves from the Doc-only preview.
+impl<'de> serde::Deserialize<'de> for TechnicianRate {
+    fn deserialize<D: serde::Deserializer<'de>>(data: D) -> Result<Self, D::Error> {
+        #[derive(serde::Deserialize)]
+        enum Saved {
+            Standard,
+            Watching(CharacterKind),
+            PriorWork(CharacterKind),
+            DocWatching,
+            AfterDoc,
+        }
+        Ok(match Saved::deserialize(data)? {
+            Saved::Standard => Self::Standard,
+            Saved::Watching(hero) => Self::Watching(hero),
+            Saved::PriorWork(hero) => Self::PriorWork(hero),
+            Saved::DocWatching => Self::Watching(CharacterKind::Raccoon),
+            Saved::AfterDoc => Self::PriorWork(CharacterKind::Raccoon),
+        })
+    }
+}
 
 /// Base travel time to reach site (game seconds)
 pub const BASE_TRAVEL_TIME: f32 = 1800.0; // 30 minutes

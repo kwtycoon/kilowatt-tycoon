@@ -3,11 +3,11 @@
 use super::{
     Scene,
     management::{self, EnergyView},
-    power_map::{self, Readouts},
+    power_map::{IDLE, Readouts},
 };
 use bevy::{prelude::*, ui::FocusPolicy};
 use kilowatt_tycoon::{
-    components::Transformer,
+    components::{BelongsToSite, Charger, Transformer},
     helpers::WorldProjection,
     resources::*,
     states::{AppState, SetupStep},
@@ -17,15 +17,11 @@ use kilowatt_tycoon::{
 pub(super) struct ChargerBadge(pub Entity);
 
 #[derive(Component)]
-struct Meter(Entity);
+pub(super) struct Meter(Entity);
 #[derive(Component)]
-struct MeterText;
+pub(super) struct MeterText;
 #[derive(Default)]
-struct Pool(Vec<Entity>);
-
-pub(super) fn install(app: &mut App) {
-    app.add_systems(Update, labels.after(power_map::Flow));
-}
+pub(super) struct Pool(Vec<Entity>);
 
 // Reset interaction whenever a frame changes owners. A press made on one
 // cabinet must never be replayed on a different one after the pool shifts.
@@ -46,7 +42,8 @@ fn set_target(commands: &mut Commands, entity: Entity, target: Option<Entity>) {
 }
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
-fn labels(
+pub(super) fn labels(
+    In(mut occupied): In<Vec<Rect>>,
     mut commands: Commands,
     mut pool: Local<Pool>,
     mut frames: Query<(
@@ -66,7 +63,7 @@ fn labels(
     scene: Res<Scene>,
     camera: WorldProjection,
     sites: Res<MultiSiteManager>,
-    transformers: Query<&Transformer>,
+    (transformers, chargers): (Query<&Transformer>, Query<(&Charger, &BelongsToSite)>),
     state: Res<State<AppState>>,
     setup: Option<Res<SetupStep>>,
     assets: Res<AssetServer>,
@@ -84,7 +81,6 @@ fn labels(
         && view.site.is_some()
     {
         let clip = management::playable_rect(&view, ui.0.max(0.01));
-        let mut occupied = Vec::new();
         let mut label = |world: Vec2,
                          h: f32,
                          text: String,
@@ -94,29 +90,19 @@ fn labels(
             let Some(pos) = view.overlay(world.extend(0.), 0., h) else {
                 return;
             };
-            let (min, width, border, background) = if mode.open {
-                let width = (text.chars().count() as f32 * 7. + 16.).clamp(62., 180.);
-                let Some(anchor) = place(pos, width, clip, &mut occupied) else {
-                    return;
-                };
+            let width = (text.chars().count() as f32 * 7. + 16.).clamp(62., 180.);
+            let Some(min) = place(pos, width, clip, &mut occupied) else {
+                return;
+            };
+            let (border, background) = if mode.open {
                 let stroke = if selected {
                     Color::srgb_u8(255, 196, 66)
                 } else {
                     tint.with_alpha(0.47)
                 };
-                (
-                    anchor,
-                    width,
-                    stroke,
-                    Color::srgba(0.036, 0.078, 0.132, 0.96),
-                )
+                (stroke, Color::srgba(0.036, 0.078, 0.132, 0.96))
             } else {
-                (
-                    pos - vec2(53., 21.),
-                    106.,
-                    Color::NONE,
-                    Color::srgba(0.045, 0.065, 0.09, 0.88),
-                )
+                (Color::NONE, Color::srgba(0.045, 0.065, 0.09, 0.88))
             };
             let node = Node {
                 position_type: PositionType::Absolute,
@@ -209,7 +195,7 @@ fn labels(
                 );
             }
         } else {
-            ordinary(site, &transformers, |p, h, t, c| {
+            ordinary(site, &transformers, &chargers, |p, h, t, c| {
                 label(site.world_offset() + p, h, t, c, false, None)
             });
         }
@@ -242,9 +228,20 @@ fn place(pos: Vec2, width: f32, clip: Option<Rect>, occupied: &mut Vec<Rect>) ->
     None
 }
 
+fn battery_label(pct: f32, kw: f32) -> String {
+    if kw.abs() <= IDLE {
+        format!("{pct:.0}%   Idle")
+    } else if kw.abs() < 1. {
+        format!("{pct:.0}%   {kw:+.1} kW")
+    } else {
+        format!("{pct:.0}%   {kw:+.0} kW")
+    }
+}
+
 fn ordinary(
     site: &SiteState,
     transformers: &Query<&Transformer>,
+    chargers: &Query<(&Charger, &BelongsToSite)>,
     mut label: impl FnMut(Vec2, f32, String, Color),
 ) {
     let amber = Color::srgb(1., 0.80, 0.3);
@@ -261,6 +258,16 @@ fn ordinary(
         );
     }
     for canopy in &site.grid.photovoltaic_canopies {
+        // A fault marker or repair bar already occupies this roof. Keep
+        // its hit area clear, including on small screens and joined rows.
+        if chargers.iter().any(|(c, owner)| {
+            owner.site_id == site.id
+                && (c.connectors.service || c.current_fault.is_some() && c.fault_is_detected)
+                && c.grid_position
+                    .is_some_and(|pad| canopy.covered_charger_positions.contains(&pad))
+        }) {
+            continue;
+        }
         let (x, y) = canopy.footprint_anchor();
         let (w, d) = canopy.footprint_dimensions();
         let kw = canopy.installed_kw_peak * fraction;
@@ -277,7 +284,7 @@ fn ordinary(
         label(
             SiteGrid::multi_tile_center(x, y, StructureSize::TwoByTwo),
             3.5,
-            format!("{pct:.0}%  {:+.0} kW", -b.current_power_kw),
+            battery_label(pct, -b.current_power_kw),
             if pct < 20. { red } else { green },
         );
     }
@@ -308,6 +315,13 @@ fn ordinary(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn battery_distinguishes_idle_from_a_small_real_flow() {
+        assert_eq!(battery_label(50., -0.), "50%   Idle");
+        assert_eq!(battery_label(50., 0.2), "50%   +0.2 kW");
+        assert_eq!(battery_label(50., -100.), "50%   -100 kW");
+    }
 
     #[test]
     fn recycling_a_badge_drops_its_old_press_and_releases_input() {

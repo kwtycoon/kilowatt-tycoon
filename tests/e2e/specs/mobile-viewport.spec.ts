@@ -27,7 +27,7 @@ test.describe("Splash page rendering", () => {
 test("an unavailable WebGL context gives a readable error before loading WASM", async ({ page }, info) => {
   test.skip(info.project.name !== "iphone-14-landscape");
   const wasm: string[] = [];
-  page.on("request", r => { if (r.url().endsWith(".wasm")) wasm.push(r.url()); });
+  page.on("request", r => { if (/\.wasm(?:\.gz)?$/.test(r.url())) wasm.push(r.url()); });
   await page.addInitScript(() => {
     HTMLCanvasElement.prototype.getContext = () => null;
   });

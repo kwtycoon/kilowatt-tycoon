@@ -214,11 +214,22 @@ impl Plugin for SystemsPlugin {
                 GameSystemSet::TicketUpdate,
                 GameSystemSet::PowerUpdate,
                 GameSystemSet::UtilityBilling,
-                GameSystemSet::ActionExecution,
-                GameSystemSet::WinLoseCheck,
             )
                 .chain()
                 .run_if(in_state(AppState::Playing).and(is_station_open)),
+        );
+        // The operator can work on a closed station. Keep the same ordering
+        // across Start day, without ticking the economy or evaluating a loss
+        // during setup. The pause menu still freezes the whole job.
+        app.configure_sets(
+            Update,
+            (
+                GameSystemSet::ActionExecution,
+                GameSystemSet::WinLoseCheck.run_if(is_station_open),
+            )
+                .chain()
+                .after(GameSystemSet::UtilityBilling)
+                .run_if(in_state(AppState::Playing)),
         );
 
         // Build phase systems - run during Playing state even when station is not yet open
@@ -531,16 +542,19 @@ impl Plugin for SystemsPlugin {
             Update,
             (
                 action_system,
-                reconcile_repair_requests_system,
-                handle_oem_upgrade_existing_faults,
-                om_auto_dispatch_system,
-                dispatch_closing_assistance
-                    .after(reconcile_repair_requests_system)
-                    .before(dispatch_technician_system),
-                recover_dispatchable_requests_system,
+                (
+                    reconcile_repair_requests_system,
+                    handle_oem_upgrade_existing_faults,
+                    om_auto_dispatch_system,
+                    dispatch_closing_assistance
+                        .after(reconcile_repair_requests_system)
+                        .before(dispatch_technician_system),
+                    recover_dispatchable_requests_system,
+                    technician_travel_system,
+                    technician_repair_system,
+                )
+                    .run_if(is_station_open),
                 dispatch_technician_system,
-                technician_travel_system,
-                technician_repair_system,
                 hero_repair_system
                     .after(reconcile_repair_requests_system)
                     .after(dispatch_technician_system)

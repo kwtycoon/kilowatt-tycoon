@@ -35,12 +35,20 @@ mod connectors;
 #[path = "sites_test/foliage.rs"]
 mod foliage;
 
+#[path = "sites_test/panels.rs"]
+mod panels;
+#[path = "sites_test/preopen.rs"]
+mod preopen;
+
 #[derive(Resource, Default)]
 struct Campaign {
     marina: bool,
     rescue: bool,
     request_help: bool,
     every_bay: bool,
+    // In the panel run the player changes properties without opening for
+    // traffic. The normal five-day test has no service fixture installed.
+    panels: Option<usize>,
     study: bool,
     watched: usize,
     outbound: usize,
@@ -187,7 +195,14 @@ pub(super) fn install(app: &mut App, every_bay: bool) {
             .run_if(in_state(AppState::Playing)),
         );
     }
+    let panels = std::env::args().any(|arg| arg == "--verify-panels");
+    if panels && std::env::args().any(|arg| arg == "--verify-preopen") {
+        preopen::install(app);
+    } else if panels {
+        panels::install(app);
+    }
     app.insert_resource(Campaign {
+        panels: panels.then_some(0),
         marina,
         rescue,
         every_bay,
@@ -199,7 +214,13 @@ pub(super) fn install(app: &mut App, every_bay: bool) {
         ..default()
     })
     .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
-        if filming { 1. / 30. } else { 1. / 24. },
+        if filming {
+            1. / 30.
+        } else if panels {
+            1. / 6.
+        } else {
+            1. / 24.
+        },
     )))
     .add_systems(
         PreUpdate,
@@ -289,7 +310,9 @@ fn snap(commands: &mut Commands, test: &mut Campaign, name: &str) {
     }
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("v2/captures")
-        .join(if test.marina {
+        .join(if test.panels.is_some() {
+            panels::capture_view().0
+        } else if test.marina {
             "marina"
         } else if test.study {
             "charging"
@@ -475,8 +498,11 @@ fn drive(
         }
         assert_eq!(count, 1, "visible control {c:?} on day {}", clock.day);
     };
-    if test.day != clock.day as usize {
-        test.day = clock.day as usize;
+    let stop_number = test
+        .panels
+        .map_or(clock.day as usize, |visited| visited + 1);
+    if test.day != stop_number {
+        test.day = stop_number;
         test.frame = 0;
         if test.day == 1 {
             // The five scripted openings exceed one large lot's budget.
@@ -495,6 +521,9 @@ fn drive(
         test.inspecting = 0;
         test.watched = 0;
         test.settled = false;
+    }
+    if test.panels.is_some() && (test.frame + 2 == test.opening_frame() || test.day > ROUTE.len()) {
+        return;
     }
     test.frame += 1;
     let frame = test.frame;
@@ -516,8 +545,12 @@ fn drive(
         match frame {
             8 => click(Click::Sites),
             11 | 15 => click(Click::Switch(stop.kind)),
-            10 if test.day == 3 || test.marina => snap(&mut commands, &mut test, "locations"),
-            14 if test.day == 3 || test.marina => snap(&mut commands, &mut test, "stations"),
+            10 if test.panels.is_none() && (test.day == 3 || test.marina) => {
+                snap(&mut commands, &mut test, "locations")
+            }
+            14 if test.panels.is_none() && (test.day == 3 || test.marina) => {
+                snap(&mut commands, &mut test, "stations")
+            }
             _ => {}
         }
     }
@@ -939,6 +972,9 @@ fn observe(
         ResMut<Recording>,
     ),
 ) {
+    if test.panels.is_some() {
+        return;
+    }
     test.elapsed += 1;
     assert!(
         test.elapsed

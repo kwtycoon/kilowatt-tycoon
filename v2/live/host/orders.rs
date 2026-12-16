@@ -8,7 +8,9 @@ use kilowatt_tycoon::{
         BelongsToSite, Charger, Driver, FaultType, Hacker, HackerPhase, HackerTarget, Robber,
         RobberPhase,
     },
-    resources::{GameClock, HeroActivity, HeroAssignment, TechnicianState},
+    resources::{
+        GameClock, GameState, HeroActivity, HeroAssignment, RepairRequestRegistry, TechnicianState,
+    },
 };
 
 #[derive(Component, Copy, Clone, Eq, PartialEq)]
@@ -18,6 +20,7 @@ pub(in crate::live) enum Order {
     Help(Entity, Entity),
     Intercept,
     Cancel,
+    Stop,
     Recall,
 }
 
@@ -29,10 +32,67 @@ pub(super) enum Target {
 
 /// A new failure of the same kind during the walk still needs a new quote.
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub(super) struct RepairQuote {
+pub(in crate::live) struct RepairQuote {
     fault: FaultType,
     occurred_at: Option<f32>,
     price: f32,
+}
+
+impl RepairQuote {
+    fn current(
+        site: &SiteState,
+        id: Entity,
+        c: &Charger,
+        requests: &RepairRequestRegistry,
+    ) -> Option<Self> {
+        let fault = c.current_fault?;
+        let mut price = HeroAssignment::quote(site, c)?;
+        // A technician may already have bought this part on a previous attempt.
+        if requests.active_for_charger(id).is_some_and(|r| {
+            r.site_id == site.id && r.fault_type == Some(fault) && r.dispatch_costs_recorded
+        }) {
+            price = 0.;
+        }
+        Some(Self {
+            fault,
+            occurred_at: c.fault_occurred_at,
+            price,
+        })
+    }
+}
+
+/// The inspector and both input paths use the same offer. A disabled
+/// purchase must never redirect the operator or revoke an existing post.
+#[derive(bevy::ecs::system::SystemParam)]
+pub(in crate::live) struct Orders<'w> {
+    pub(in crate::live) tech: Res<'w, TechnicianState>,
+    pub(in crate::live) hero: Res<'w, HeroAssignment>,
+    pub(in crate::live) game: Res<'w, GameState>,
+    requests: Res<'w, RepairRequestRegistry>,
+}
+
+#[derive(Clone, Copy)]
+pub(in crate::live) enum UnitOrder {
+    Recall(&'static str),
+    Guard,
+    Release,
+    Garage,
+    Repair(RepairQuote),
+    Short { price: f32, missing: f32 },
+}
+
+impl UnitOrder {
+    pub(in crate::live) fn title(self, kind: CharacterKind) -> String {
+        let name = call_sign(kind);
+        match self {
+            Self::Recall(reason) => format!("Recall {name}   ·   {reason}"),
+            Self::Guard => format!("Send {name} to guard   [H]"),
+            Self::Release => format!("Send {name} to free cable   [H]"),
+            Self::Garage => format!("Garage with {name}   [H]"),
+            Self::Repair(quote) => format!("Repair with {name}   ·   ${:.0}   [H]", quote.price),
+            Self::Short { missing, .. } => format!("{name}   ·   ${missing:.0} short for parts"),
+        }
+    }
 }
 
 impl Target {
@@ -64,6 +124,7 @@ pub(super) struct Panel {
 pub(in crate::live) struct Patrol {
     site: Option<SiteId>,
     pub(in crate::live) choosing: bool,
+    pub(super) redirect: bool,
     next: Option<Target>,
     trip: Option<Trip>,
     sidestep: Vec<Vec2>,
@@ -84,12 +145,42 @@ impl Patrol {
             .is_some_and(|t| t.target.unit() == Some(entity))
     }
 
-    pub(super) fn destination(&self) -> Option<Vec2> {
+    pub(in crate::live) fn destination(&self) -> Option<Vec2> {
         self.trip.as_ref().map(|t| t.goal)
     }
 
     pub(super) fn directions(&self) -> impl Iterator<Item = Vec2> + '_ {
         self.trip.iter().flat_map(|t| t.route.iter().rev().copied())
+    }
+
+    pub(super) fn journey(&self, at: Vec2, units: &Query<&Charger>) -> Option<String> {
+        let trip = self.trip.as_ref()?;
+        let mut previous = at;
+        let distance = self
+            .directions()
+            .map(|corner| {
+                let d = previous.distance(corner);
+                previous = corner;
+                d
+            })
+            .sum::<f32>();
+        if trip.route.is_empty() {
+            return Some("Waiting for a clear path".into());
+        }
+        let bay = trip
+            .target
+            .unit()
+            .and_then(|id| units.get(id).ok())
+            .and_then(|c| c.id.strip_prefix("chg_"));
+        let job = match (trip.target, bay) {
+            (Target::Unit(_, _), Some(bay)) if self.freeing_plug => {
+                format!("Free plug at bay {bay}")
+            }
+            (Target::Unit(_, None), Some(bay)) => format!("Guard bay {bay}"),
+            (Target::Unit(_, Some(_)), Some(bay)) => format!("Repair bay {bay}"),
+            _ => "Walking".into(),
+        };
+        Some(format!("{job}   ·   {:.0} m", distance.ceil()))
     }
 
     pub(super) fn message(&self) -> Option<&'static str> {
@@ -134,10 +225,6 @@ impl Patrol {
                 "Repairing   {}%",
                 equipment::repair_percent(hero.progress())
             ),
-            HeroActivity::Assisting => format!(
-                "Repairing with tech   ·   2×   ·   {}%",
-                equipment::repair_percent(hero.progress())
-            ),
             HeroActivity::Waiting => "Waiting for access".into(),
             HeroActivity::NeedsFunds => "Insufficient funds".into(),
         })
@@ -148,23 +235,25 @@ impl Patrol {
         entity: Entity,
         c: &Charger,
         site: &SiteState,
-        tech: &TechnicianState,
-        hero: &HeroAssignment,
-        kind: CharacterKind,
-    ) -> String {
-        let name = call_sign(kind);
+        orders: &Orders,
+    ) -> UnitOrder {
+        let hero = &orders.hero;
+        let tech = &orders.tech;
         if self.walking_to(entity) {
-            return format!("Recall {name}   ·   On the way");
+            return UnitOrder::Recall("On the way");
         }
         let present = hero.guards(site.id, entity);
-        if present && hero.activity == HeroActivity::Assisting {
-            return format!("Recall {name}   ·   Tech continues alone");
-        }
-        if present && hero.activity == HeroActivity::Repairing && !c.connectors.jammed {
-            return format!("Recall {name}   ·   Stop repair");
-        }
-        if c.connectors.jammed && !present && !tech.is_charger_queued(entity) {
-            return format!("Send {name} to free cable   [H]");
+        if c.connectors.callout.is_some() || tech.is_charger_queued(entity) {
+            return if present
+                && tech.active_charger() == Some(entity)
+                && tech.status() == kilowatt_tycoon::resources::TechStatus::Repairing
+            {
+                UnitOrder::Recall("Watching")
+            } else if present {
+                UnitOrder::Recall("On guard")
+            } else {
+                UnitOrder::Guard
+            };
         }
         if present
             && !matches!(
@@ -172,31 +261,41 @@ impl Patrol {
                 HeroActivity::Guarding | HeroActivity::NeedsFunds
             )
         {
-            return format!("{}   ·   Recall", self.status(hero).unwrap_or_default());
+            return UnitOrder::Recall(if c.connectors.jammed {
+                "Stop helping"
+            } else {
+                "Stop repair"
+            });
         }
-        if tech.is_charger_queued(entity) {
-            if !present && !c.connectors.jammed {
-                return format!("Send {name}   ·   2× repair speed   [H]");
+        if c.connectors.jammed {
+            return if present {
+                UnitOrder::Recall("On guard")
+            } else {
+                UnitOrder::Release
+            };
+        }
+        if c.current_fault.is_some() && kilowatt_tycoon::systems::garage::eligible(c) {
+            return UnitOrder::Garage;
+        }
+        if let Some(quote) = RepairQuote::current(site, entity, c, &orders.requests) {
+            if quote.price > 0. && orders.game.cash < quote.price {
+                return UnitOrder::Short {
+                    price: quote.price,
+                    missing: (quote.price - orders.game.cash).ceil(),
+                };
             }
-        } else if c.current_fault.is_some() && kilowatt_tycoon::systems::garage::eligible(c) {
-            return format!("Garage with {name}   [H]");
-        } else if let Some(quote) = HeroAssignment::quote(site, c) {
-            return format!("Repair with {name}   ·   ${quote:.0}   [H]");
+            return UnitOrder::Repair(quote);
         }
         if present {
-            format!("Recall {name}   ·   On guard")
+            UnitOrder::Recall("On guard")
         } else {
-            format!("Send {name} to guard   [H]")
+            UnitOrder::Guard
         }
     }
 }
 
 pub(in crate::live) fn call_sign(kind: CharacterKind) -> &'static str {
-    match kind {
-        CharacterKind::Ant => "Ant",
-        CharacterKind::Mallard => "Mallard",
-        CharacterKind::Raccoon => "Doc",
-    }
+    kind.call_sign()
 }
 
 pub(super) fn install(app: &mut App) {
@@ -205,7 +304,7 @@ pub(super) fn install(app: &mut App) {
         .add_systems(
             Update,
             order
-                .after(crate::live::photo::toggle)
+                .after(crate::live::navigation::read)
                 .before(super::input)
                 .before(GameSystemSet::BuildInput)
                 .before(states::toggle_pause)
@@ -232,14 +331,16 @@ fn order(
     projection: WorldProjection,
     picker: equipment::BayPicker,
     buttons: Query<(Ref<Interaction>, Option<&Order>)>,
-    (build, tech, energy): (Res<BuildState>, Res<TechnicianState>, Res<EnergyView>),
+    (build, energy): (Res<BuildState>, Res<EnergyView>),
     mut selected: ResMut<SelectedChargerEntity>,
     units: Query<(Entity, &Charger, &BelongsToSite)>,
     mut patrol: ResMut<Patrol>,
-    hero: Res<HeroAssignment>,
+    orders: Orders,
     threats: Query<(Option<&Robber>, Option<&Hacker>, Option<&HackerTarget>)>,
     drivers: Query<&kilowatt_tycoon::components::ConnectorOperation>,
 ) {
+    let hero = &orders.hero;
+    patrol.redirect = false;
     let Some(site) = sites.active_site() else {
         return;
     };
@@ -369,6 +470,14 @@ fn order(
         selected.0 = None;
         return;
     }
+    if cmd == Some(Order::Stop) {
+        // If the operator arrived while the button was down, leave the
+        // new post intact. Stopping a walk must never become a recall.
+        if patrol.trip.take().is_some() {
+            patrol.notice = None;
+        }
+        return;
+    }
     if cmd == Some(Order::Recall) {
         patrol.next = Some(Target::Point(super::entrance(&scene, site).xz()));
         patrol.choosing = false;
@@ -382,31 +491,49 @@ fn order(
         if owner.site_id != site.id {
             return;
         }
-        let repair = c
-            .current_fault
-            .zip(HeroAssignment::quote(site, c))
-            .map(|(fault, price)| RepairQuote {
-                fault,
-                occurred_at: c.fault_occurred_at,
-                price,
-            })
-            .filter(|_| !tech.is_charger_queued(id));
-        if patrol.walking_to(id)
-            || (hero.guards(site.id, id)
-                && (repair.is_none()
-                    || !matches!(
-                        hero.activity,
-                        HeroActivity::Guarding | HeroActivity::NeedsFunds
-                    )))
-        {
-            patrol.next = Some(Target::Point(super::entrance(&scene, site).xz()));
-        } else {
-            patrol.next = Some(Target::Unit(id, repair));
+        match patrol.command(id, c, site, &orders) {
+            UnitOrder::Recall(_) => {
+                patrol.next = Some(Target::Point(super::entrance(&scene, site).xz()))
+            }
+            UnitOrder::Guard | UnitOrder::Release => patrol.next = Some(Target::Unit(id, None)),
+            UnitOrder::Repair(quote) => patrol.next = Some(Target::Unit(id, Some(quote))),
+            UnitOrder::Short { .. } => patrol.notify("Not enough cash for parts"),
+            UnitOrder::Garage => return, // The Garage owns eligible cable jobs.
         }
         patrol.choosing = false;
         return;
     }
-    if !patrol.choosing
+    // The hero view stays attached after a destination is picked. On
+    // the map Shift-click issues one order without arming the Hero tool.
+    let with_hero = visit.meeting() && !visit.toggle;
+    let shortcut = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
+    let directing = with_hero || shortcut && !mode.view_controls;
+    let busy = matches!(
+        hero.activity,
+        HeroActivity::Repairing | HeroActivity::Preparing
+    ) || patrol.freeing_plug;
+    if with_hero
+        && !mode.manage
+        && !mode.view_controls
+        && !keys.any_pressed([
+            KeyCode::ControlLeft,
+            KeyCode::ControlRight,
+            KeyCode::SuperLeft,
+            KeyCode::SuperRight,
+        ])
+    {
+        let walk = crate::live::navigation::direction(&keys, false);
+        if walk != Vec2::ZERO {
+            if busy {
+                patrol.notify("Hands full   ·   Recall to leave the job");
+            } else {
+                mode.nav.frame.walk = walk.normalize_or_zero();
+            }
+            *pointer = default();
+            return;
+        }
+    }
+    if !(patrol.choosing || directing)
         || !pointer.just_pressed
         || buttons.iter().any(|(v, _)| *v != Interaction::None)
     {
@@ -421,10 +548,12 @@ fn order(
     let Some(ray) = camera.ray(cursor) else {
         return;
     };
-    let Some(world) = camera.world_at(cursor) else {
-        return;
-    };
     *pointer = GamePointer::default();
+    if directing && busy {
+        patrol.notify("Hands full   ·   Recall to leave the job");
+        return;
+    }
+    patrol.redirect = with_hero;
     let target = camera
         .charger_at(
             cursor,
@@ -436,6 +565,7 @@ fn order(
                 Some((id, site.world_offset() + SiteGrid::grid_to_world(x, y)))
             }),
         )
+        .or_else(|| picker.covered(ray))
         .or_else(|| picker.pick(ray));
     if let Some(id) = target {
         // A map tap is always free. For parts, first open the inspector
@@ -443,16 +573,23 @@ fn order(
         if let Ok((_, c, _)) = units.get(id)
             && !c.connectors.jammed
             && HeroAssignment::quote(site, c).is_some()
-            && !tech.is_charger_queued(id)
+            && !orders.tech.is_charger_queued(id)
         {
             selected.0 = Some(id);
             patrol.choosing = false;
-            patrol.notify("Choose Repair to approve the parts cost");
+            let notice = match patrol.command(id, c, site, &orders) {
+                UnitOrder::Short { .. } => "Not enough cash for parts",
+                UnitOrder::Garage => "Open Garage to inspect the cable",
+                _ => "Choose Repair to approve the parts cost",
+            };
+            patrol.notify(notice);
             return;
         }
         patrol.next = Some(Target::Unit(id, None));
-    } else {
+    } else if let Some(world) = camera.world_at(cursor) {
         patrol.next = Some(Target::Point(scene.map(world).xz()));
+    } else {
+        return;
     }
     patrol.choosing = false;
 }
@@ -477,26 +614,30 @@ impl MapCache {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Post {
+    Work,
+    Guard(f32),
+    Observe,
+}
+
 pub(super) fn stand(
     scene: &Scene,
     site: &SiteState,
     charger: &Charger,
-    work: bool,
-    lead: f32,
+    post: Post,
 ) -> Option<(Vec2, Quat)> {
     let base = equipment::mounting(scene, site, charger.grid_position?);
-    let shape = crate::live::charger::size(equipment::model_for(charger));
-    // The technician has a separate position at the panel during joint work.
-    let offset = if work {
-        vec3(-0.28, 0., shape.depth * 0.5 + 0.64)
-    } else {
-        guard_post(lead)
-    };
-    let face = if work {
-        vec3(-shape.width * 0.21, 0., shape.depth * 0.5) - offset
-    } else {
-        // Keep the open bays in sight while on guard.
-        vec3(0.95 * lead, 0., 0.65)
+    let (offset, face) = match post {
+        Post::Work => {
+            let shape = crate::live::charger::size(equipment::model_for(charger));
+            let at = vec3(-0.28, 0., shape.depth * 0.5 + 0.64);
+            (at, vec3(-shape.width * 0.21, 0., shape.depth * 0.5) - at)
+        }
+        Post::Guard(lead) => (guard_post(lead), vec3(0.95 * lead, 0., 0.65)),
+        // Step to the outside of the pad before the technician arrives.
+        // The holster, cable loop and the reader stay in the worker's reach.
+        Post::Observe => (vec3(-1.32, 0., 0.635), vec3(1., 0., 0.28)),
     };
     Some((
         base.transform_point(offset).xz(),
@@ -508,7 +649,7 @@ pub(super) fn stand(
 pub(super) fn advance(
     scene: Res<Scene>,
     sites: Res<MultiSiteManager>,
-    (clock, time, build): (Res<GameClock>, Res<Time>, Res<BuildState>),
+    (clock, time, build, orbit): (Res<GameClock>, Res<Time>, Res<BuildState>, Single<&Orbit>),
     mode: Res<ViewMode>,
     state: Res<State<AppState>>,
     mut hosts: Query<(&Host, &mut Transform, &mut Action, &mut Visibility)>,
@@ -516,7 +657,12 @@ pub(super) fn advance(
     units: Query<(&Charger, &BelongsToSite)>,
     traffic: Res<traffic::Poses>,
     handling: Res<crate::live::handling::Handling>,
-    tech: Res<TechnicianState>,
+    (tech, requests, actors, workers): (
+        Res<TechnicianState>,
+        Res<RepairRequestRegistry>,
+        Res<crate::live::people::Actors>,
+        Query<(Entity, &kilowatt_tycoon::components::Technician)>,
+    ),
     drivers: Query<&Driver>,
     mut hero: ResMut<HeroAssignment>,
     mut patrol: ResMut<Patrol>,
@@ -582,7 +728,16 @@ pub(super) fn advance(
         patrol.service_gear = true;
         return;
     }
-    if std::mem::take(&mut patrol.in_garage) {
+    // A paid worker owns the service camera. The operator can still
+    // patrol the live lot, but must not stand in the technician's shot.
+    if garage
+        .active
+        .as_ref()
+        .is_some_and(|s| s.work().tech && !s.briefing)
+    {
+        *visible = Visibility::Hidden;
+        patrol.in_garage = true;
+    } else if std::mem::take(&mut patrol.in_garage) {
         *visible = Visibility::Inherited;
     }
     if closing && host.site == site.id {
@@ -612,7 +767,18 @@ pub(super) fn advance(
             .filter(|(_, b)| b.site_id == site.id)
             .map(|(c, _)| c)
     };
-    let lead = |id| handling.deployment(id).map_or(1., |(_, pose)| pose.side);
+    let post = |id, work| {
+        if work {
+            Post::Work
+        } else if let Some((_, pose)) = handling.deployment(id) {
+            // During a vehicle visit stay opposite the deployed cable.
+            Post::Guard(pose.side)
+        } else if tech.active_charger() == Some(id) {
+            Post::Observe
+        } else {
+            Post::Guard(1.)
+        }
+    };
     let mark = |id, c: &Charger, work| {
         let releasing = c.connectors.jammed && !tech.is_charger_queued(id);
         let holding = holding.is_some_and(|(unit, ..)| unit == id);
@@ -621,7 +787,7 @@ pub(super) fn advance(
         {
             return Some((at.translation.xz(), at.rotation));
         }
-        stand(&scene, site, c, work && !c.connectors.jammed, lead(id))
+        stand(&scene, site, c, post(id, work && !c.connectors.jammed))
     };
     if let Some((_, id)) = hero.target()
         && charger(id).is_none()
@@ -636,12 +802,9 @@ pub(super) fn advance(
     {
         let work = matches!(
             hero.activity,
-            HeroActivity::Repairing
-                | HeroActivity::Waiting
-                | HeroActivity::Preparing
-                | HeroActivity::Assisting
+            HeroActivity::Repairing | HeroActivity::Waiting | HeroActivity::Preparing
         );
-        if let Some((position, facing)) = stand(&scene, site, c, work, lead(id)) {
+        if let Some((position, facing)) = stand(&scene, site, c, post(id, work)) {
             let height = map.surface(&scene, site).height(position);
             pose.translation = vec3(position.x, height, position.y);
             pose.rotation = facing;
@@ -677,7 +840,7 @@ pub(super) fn advance(
             patrol.away = true;
         } else {
             patrol.notify("No walking route here");
-            patrol.choosing = true;
+            patrol.choosing = !patrol.redirect;
         }
     }
     let dt = if build.is_open {
@@ -685,13 +848,43 @@ pub(super) fn advance(
     } else {
         elapsed * 3.
     };
+    // Walk in screen space using the same footprint, traffic, elevations
+    // and clock as a routed order. A blocked first step leaves a guard posted.
+    if mode.nav.frame.walk != Vec2::ZERO
+        && dt > 0.
+        && !mode.group_photo
+        && mode.photo.is_none()
+        && garage.active.is_none()
+        && !mode.follow.enabled
+    {
+        let direction = mode.nav.frame.walk;
+        let stride = Quat::from_rotation_y(orbit.yaw) * vec3(direction.x, 0., direction.y);
+        let mut floor = map.surface(&scene, site).clone();
+        floor.traffic(&traffic, &drivers, &handling);
+        let p = floor.slide(current, stride.xz() * WALK_SPEED * dt);
+        if p.distance_squared(current) > 1e-8 {
+            hero.clear();
+            patrol.trip = None;
+            patrol.panel = None;
+            patrol.notice = None;
+            patrol.sidestep.clear();
+            patrol.away = true;
+            move_body(&mut pose, current, p, floor.height(p), dt);
+            *action = Action::Walk;
+            return;
+        }
+        if patrol.trip.is_none() && hero.target().is_none() {
+            *action = Action::Idle;
+            return;
+        }
+    }
     // Disconnect before walking away. A recall immediately revokes all
     // work credit, even if the probe is still visible on its way down.
     let service = hero.target().map(|(_, id)| id).filter(|&id| {
         !mode.group_photo
             && matches!(
                 hero.activity,
-                HeroActivity::Preparing | HeroActivity::Repairing | HeroActivity::Assisting
+                HeroActivity::Preparing | HeroActivity::Repairing
             )
             && charger(id).is_some_and(|c| !c.connectors.jammed)
     });
@@ -754,6 +947,16 @@ pub(super) fn advance(
                 let step = p - current;
                 let yaw = if step.length_squared() > 1e-7 && p.distance(goal) > 0.26 {
                     Quat::from_rotation_y(step.x.atan2(step.y))
+                } else if !work
+                    && tech.active_charger() == Some(id)
+                    && let Some((worker, _)) = workers.iter().find(|(_, t)| t.target_charger == id)
+                    && let Some(at) = actors.exterior.get(&worker)
+                    && let towards = at.translation.xz() - p
+                    && (0.25..3.).contains(&towards.length())
+                {
+                    // Follow the technician from the guard post, leaving
+                    // the door and tools to the person doing the work.
+                    Quat::from_rotation_y(towards.x.atan2(towards.y))
                 } else {
                     facing
                 };
@@ -783,7 +986,14 @@ pub(super) fn advance(
         }
         let next = match hero.activity {
             HeroActivity::Preparing | HeroActivity::Repairing => Action::Repair,
-            HeroActivity::Assisting => Action::Assist,
+            HeroActivity::Guarding
+                if hero
+                    .target()
+                    .is_some_and(|(_, id)| tech.active_charger() == Some(id))
+                    && tech.status() == kilowatt_tycoon::resources::TechStatus::Repairing =>
+            {
+                Action::Observe
+            }
             HeroActivity::Idle => Action::Idle,
             _ => Action::Guard,
         };
@@ -833,14 +1043,8 @@ pub(super) fn advance(
         return;
     }
     let p = walk::step(current, &mut trip.route, dt * WALK_SPEED);
-    let travel = p - current;
-    if travel.length_squared() > 1e-7 {
-        let facing = Quat::from_rotation_y(travel.x.atan2(travel.y));
-        pose.rotation = pose.rotation.slerp(facing, 1. - (-11. * dt).exp());
-    }
     let h = floor.height(p);
-    let y = pose.translation.y + (h - pose.translation.y).clamp(-0.65 * dt, 0.65 * dt);
-    pose.translation = vec3(p.x, y, p.y);
+    move_body(&mut pose, current, p, h, dt);
     *action = Action::Walk;
     if !trip.route.is_empty() {
         return;
@@ -863,7 +1067,8 @@ pub(super) fn advance(
                 && let Some(c) = charger(id)
                 && c.current_fault == Some(quote.fault)
                 && c.fault_occurred_at == quote.occurred_at
-                && HeroAssignment::quote(site, c).is_some_and(|q| q <= quote.price)
+                && RepairQuote::current(site, id, c, &requests)
+                    .is_some_and(|q| q.price <= quote.price)
             {
                 hero.assign_repair(site.id, id);
             } else {
@@ -872,6 +1077,16 @@ pub(super) fn advance(
             *action = Action::Guard;
         }
     }
+}
+
+fn move_body(pose: &mut Transform, current: Vec2, p: Vec2, h: f32, dt: f32) {
+    let travel = p - current;
+    if travel.length_squared() > 1e-7 {
+        let facing = Quat::from_rotation_y(travel.x.atan2(travel.y));
+        pose.rotation = pose.rotation.slerp(facing, 1. - (-11. * dt).exp());
+    }
+    let y = pose.translation.y + (h - pose.translation.y).clamp(-0.65 * dt, 0.65 * dt);
+    pose.translation = vec3(p.x, y, p.y);
 }
 
 #[cfg(test)]
@@ -887,7 +1102,16 @@ mod tests {
 
     #[test]
     fn from_the_sidewalk_to_all_82_cabinets_with_dry_feet() {
+        use kilowatt_tycoon::resources::TileContent;
         let mut count = 0;
+        let mut covered = [0; 2];
+        let mut layouts = Vec::new();
+        let scene_for = |site: &SiteState| Scene {
+            active: true,
+            site: Some(site.id),
+            center: site.world_offset()
+                + SiteGrid::footprint_center(0, 0, site.grid.width, site.grid.height),
+        };
         for name in [
             "01_first_street",
             "02_quick_charge_express",
@@ -911,15 +1135,46 @@ mod tests {
             );
             site.grid =
                 build_site_grid_from_map(&map, layout.entry_pos.unwrap(), layout.exit_pos.unwrap());
-            let scene = Scene {
-                active: true,
-                site: Some(site.id),
-                center: site.world_offset()
-                    + SiteGrid::footprint_center(0, 0, site.grid.width, site.grid.height),
-            };
             for (x, y) in site.grid.get_parking_bays() {
                 site.grid.place_charger(x, y, ChargerPadType::L2).unwrap();
             }
+            count += site.grid.get_charger_bays().len();
+            crate::live::garage::verify_service_routes(&scene_for(&site), &site);
+            // At Fleet Plaza the two facing rows cannot both be roofed
+            // at once. Exercise each side in a legal installation.
+            let mut opposite = site.clone();
+            let mut covers = Vec::new();
+            for (x, y) in site.grid.get_parking_bays() {
+                if matches!(
+                    site.grid.get_content(x, y),
+                    TileContent::ParkingBayNorth | TileContent::ParkingBaySouth
+                ) {
+                    covers.push(site.grid.preview_photovoltaic_canopy_at(x, y).unwrap());
+                }
+            }
+            covers.sort_by_key(|c| c.anchor_bay_pos);
+            for cover in covers {
+                let (x, y) = cover.anchor_bay_pos;
+                let lot = if site
+                    .grid
+                    .photovoltaic_canopies
+                    .iter()
+                    .any(|c| c.overlaps_canopy(&cover))
+                {
+                    &mut opposite
+                } else {
+                    &mut site
+                };
+                lot.grid.place_photovoltaic_canopy(x, y).unwrap();
+            }
+            layouts.push((name, site));
+            if !opposite.grid.photovoltaic_canopies.is_empty() {
+                layouts.push((name, opposite));
+            }
+        }
+        for (name, site) in layouts {
+            let scene = scene_for(&site);
+            crate::live::garage::verify_service_routes(&scene, &site);
             let entrance = super::super::entrance(&scene, &site).xz();
             let gate = |(x, y)| {
                 scene
@@ -927,7 +1182,26 @@ mod tests {
                     .xz()
             };
             let floor = Floor::new(&scene, &site);
+            let sidewalk = floor.slide(entrance, vec2(0.9, -1.));
+            assert!(sidewalk.y < entrance.y - 0.95, "blocked entrance on {name}");
+            assert!(floor.clear(entrance, sidewalk));
+            let mut traffic = floor.clone();
+            traffic.customer(entrance - Vec2::Y * 2.);
+            let stop = traffic.slide(entrance, -Vec2::Y * 5.);
+            assert!(
+                (0.5..1.85).contains(&(entrance.y - stop.y)),
+                "cannot walk through a customer at {name}"
+            );
             if site.archetype == SiteArchetype::Marina {
+                let dock = vec2(-8.18, -17.);
+                for delta in [vec2(4., 0.), vec2(-4., 0.), vec2(0., -20.)] {
+                    let edge = floor.slide(dock, delta);
+                    assert!(
+                        floor.clear(dock, edge)
+                            && (edge.x - dock.x).abs() < 0.76
+                            && edge.y >= -19.61
+                    );
+                }
                 assert!(
                     floor.path(entrance, vec2(-6., -16.)).is_none(),
                     "cannot stand on a boat"
@@ -952,9 +1226,28 @@ mod tests {
                     grid_position: Some((x, y)),
                     ..default()
                 };
-                for work in [false, true] {
-                    let goal = stand(&scene, &site, &c, work, 1.).unwrap().0;
-                    let other = stand(&scene, &site, &c, false, -1.).unwrap().0;
+                let guard = stand(&scene, &site, &c, Post::Guard(1.)).unwrap().0;
+                let observer = stand(&scene, &site, &c, Post::Observe).unwrap().0;
+                let service = stand(&scene, &site, &c, Post::Work).unwrap().0;
+                if site.grid.canopy_at_charger_pad(x, y).is_some() {
+                    match site.grid.get_content(i, j) {
+                        TileContent::ParkingBayNorth => covered[0] += 1,
+                        TileContent::ParkingBaySouth => covered[1] += 1,
+                        _ => panic!("unexpected covered bay at {name} {i},{j}"),
+                    }
+                    let frame = equipment::mounting(&scene, &site, (x, y));
+                    let post = crate::live::bay::PV_POST;
+                    for side in [-1., 1.] {
+                        let edge = frame
+                            .transform_point(vec3(side * (post.x + 0.3), 0., post.y))
+                            .xz();
+                        assert!(!floor.clear(edge, edge), "column at {name} {x},{y}");
+                    }
+                }
+                assert!(floor.clear(guard, observer), "step aside {name} {x},{y}");
+                assert!(service.distance(observer) > 1.);
+                for (work, goal) in [(false, guard), (true, service)] {
+                    let other = stand(&scene, &site, &c, Post::Guard(-1.)).unwrap().0;
                     let route = floor.path(other, goal).expect("access from far corner");
                     let mut last = other;
                     let mut length = 0.;
@@ -967,7 +1260,7 @@ mod tests {
                     if work {
                         // Repeat the rescue with the bay occupied all the way
                         // to the stop, including long fleet noses and the pier.
-                        use kilowatt_tycoon::{components::VehicleType::*, resources::TileContent};
+                        use kilowatt_tycoon::components::VehicleType::*;
                         let (kind, variant) = match site.archetype {
                             SiteArchetype::FleetDepot => (Bus, None),
                             SiteArchetype::ScooterHub => (Motorcycle, None),
@@ -991,6 +1284,7 @@ mod tests {
                             Transform::from_xyz(0., 0., z)
                                 .with_rotation(Quat::from_rotation_y(yaw)),
                         );
+                        sightline::check_bay(&scene, &site, &c, mounting, (kind, pose));
                         let mut occupied = floor.clone();
                         occupied.vehicle(kind, &pose);
                         // A clear approach to the cabinet doesn't guarantee
@@ -1075,9 +1369,9 @@ mod tests {
                     }
                     assert_eq!(previous, goal);
                 }
-                count += 1;
             }
         }
         assert_eq!(count, 82);
+        assert_eq!(covered, [14, 56], "exercise both PV row orientations");
     }
 }

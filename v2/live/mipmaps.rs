@@ -84,7 +84,7 @@ pub(super) fn pyramid(image: &mut Image, role: Map) {
     });
 }
 
-pub(super) fn botany(
+pub(super) fn surface_maps(
     server: Res<AssetServer>,
     mut events: MessageReader<AssetEvent<Image>>,
     mut images: ResMut<Assets<Image>>,
@@ -97,11 +97,19 @@ pub(super) fn botany(
             continue;
         };
         let file = path.path();
-        if !file.starts_with("v2/art/botany") || !file.extension().is_some_and(|ext| ext == "jpg") {
+        if !file.extension().is_some_and(|ext| ext == "jpg")
+            || !(file.starts_with("v2/art/botany")
+                || file.starts_with("v2/art/charger")
+                    && file
+                        .file_name()
+                        .is_some_and(|f| f.to_string_lossy().starts_with("panel-")))
+        {
             continue;
         }
         let role = if file.to_string_lossy().ends_with("-normal.jpg") {
             Map::Normal
+        } else if file.to_string_lossy().ends_with("-rm.jpg") {
+            Map::Roughness
         } else {
             Map::Pigment
         };

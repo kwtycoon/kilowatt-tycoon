@@ -1,6 +1,9 @@
 //! A presentation pass over the original management UI. The game owns all
 //! entities, interactions, state, visibility and screen-space layout.
-use bevy::{prelude::*, ui::UiSystems};
+use bevy::{
+    prelude::*,
+    ui::{UiGlobalTransform, UiSystems},
+};
 use kilowatt_tycoon::{
     resources::{BuildTool, ImageAssets},
     ui,
@@ -9,8 +12,6 @@ use kilowatt_tycoon::{
 mod cards;
 pub(super) mod kit;
 mod listing;
-#[cfg(not(target_arch = "wasm32"))]
-pub(super) use listing::addon_slug;
 pub(super) use listing::{addon_tile, listing};
 
 const INK: Color = Color::srgb_u8(13, 22, 34);
@@ -31,6 +32,9 @@ const WARNING: Color = Color::srgb_u8(255, 131, 115);
 #[derive(Resource)]
 pub(super) struct Photographing;
 
+#[derive(SystemSet, Debug, Hash, PartialEq, Eq, Clone, Copy)]
+pub(super) struct WorldLabels;
+
 pub(super) fn install(app: &mut App) {
     kit::install(app);
     let font = app
@@ -42,11 +46,15 @@ pub(super) fn install(app: &mut App) {
         (
             prepare.run_if(not(resource_exists::<Photographing>)),
             cards::expand,
+            cards::specifications,
             palette,
             controls,
             captions,
             keep_grip_visible,
-            clear_sightline.after(super::sync_camera),
+            clear_sightline
+                .pipe(super::meters::labels)
+                .after(super::sync_camera)
+                .in_set(WorldLabels),
         )
             .chain()
             .before(UiSystems::Prepare),
@@ -65,19 +73,39 @@ fn keep_grip_visible(mode: Res<super::ViewMode>, mut hints: Query<&mut Node, Wit
     }
 }
 
-/// The core projects speech again each frame. Keep the operator overview
-/// for actionable feedback, with small talk visible up close. Never stack
-/// speech on top of another driver or a close-up of the connector.
+pub(super) fn marker_bounds(node: &Node, has_stem: bool) -> Option<Rect> {
+    if node.display == Display::None {
+        return None;
+    }
+    let (Val::Px(x), Val::Px(y), Val::Px(w), Val::Px(h)) =
+        (node.left, node.top, node.width, node.height)
+    else {
+        return None;
+    };
+    // The 40 px service pin also has a 24 px leader. Both scale on touch.
+    let height = if has_stem { h * 1.6 } else { h };
+    Some(Rect::from_corners(
+        vec2(x, y) - 4.,
+        vec2(x + w, y + height) + 4.,
+    ))
+}
+
+/// Projected controls have first choice of space. Show the most relevant
+/// comments next, then let the power meters use the remaining room.
 #[allow(clippy::type_complexity)]
 fn clear_sightline(
     mode: Res<super::ViewMode>,
     orbit: Single<&super::Orbit>,
     selected: Res<kilowatt_tycoon::resources::SelectedChargerEntity>,
     drivers: Query<&kilowatt_tycoon::components::DriverEmotion>,
+    alerts: Query<(&ComputedNode, &UiGlobalTransform), With<ui::ToastContainer>>,
     pins: Query<
-        &Node,
+        (&Node, Has<super::welcome::assistance::LotPin>),
         (
-            With<super::welcome::assistance::InletPin>,
+            Or<(
+                With<super::welcome::assistance::LotPin>,
+                With<super::host::Visit>,
+            )>,
             Without<ui::SpeechBubble>,
             Without<ui::TechnicianSpeechBubble>,
         ),
@@ -91,10 +119,25 @@ fn clear_sightline(
         ),
         Or<(With<ui::SpeechBubble>, With<ui::TechnicianSpeechBubble>)>,
     >,
-) {
+) -> Vec<Rect> {
     use kilowatt_tycoon::components::EmotionMood;
     if mode.flat {
-        return;
+        return Vec::new();
+    }
+    let mut occupied: Vec<_> = pins
+        .iter()
+        .filter_map(|(node, stem)| marker_bounds(node, stem))
+        .collect();
+    // The notification stack moves left when the inspector opens. Its
+    // actual layout includes multi-line tips and upgrade shortcuts.
+    for (node, transform) in &alerts {
+        if !node.is_empty() {
+            let scale = node.inverse_scale_factor();
+            occupied.push(Rect::from_center_size(
+                transform.translation * scale,
+                node.size() * scale + 8.,
+            ));
+        }
     }
     let quiet = mode.detail.is_some()
         || mode.follow.enabled
@@ -124,33 +167,78 @@ fn clear_sightline(
         if quiet || (wide && rank == 0) {
             node.display = Display::None;
         } else if let (Val::Px(x), Val::Px(y)) = (node.left, node.top) {
-            // A spoken line must not cover a live watch button or its
-            // leader to the port. Keep unrelated guests' comments visible.
-            let overlaps = pins.iter().any(|pin| {
-                pin.display != Display::None
-                    && matches!((pin.left,pin.top),(Val::Px(px), Val::Px(py)) if
-                        x < px + 44. && x + 124. > px && y < py + 68. && y + 65. > py)
-            });
-            if overlaps {
-                node.display = Display::None;
-            } else {
-                visible.push((rank, when, id, vec2(x, y)));
-            }
+            visible.push((rank, when, id, vec2(x, y)));
         }
     }
     // The newest actionable speech wins at each projected location.
     visible.sort_unstable_by(|a, b| b.0.cmp(&a.0).then(b.1.total_cmp(&a.1)).then(a.2.cmp(&b.2)));
-    let mut shown = Vec::<Vec2>::new();
+    let mut shown = 0;
     for (_, _, id, at) in visible {
-        if shown.len() >= 2
-            || shown
-                .iter()
-                .any(|&p| (p - at).abs().cmplt(vec2(130., 64.)).all())
-        {
+        let bounds = Rect::from_corners(at - 4., at + vec2(124., 61.));
+        if shown >= 2 || occupied.iter().any(|r| !r.intersect(bounds).is_empty()) {
             bubbles.get_mut(id).unwrap().1.display = Display::None;
         } else {
-            shown.push(at);
+            occupied.push(bounds);
+            shown += 1;
         }
+    }
+    occupied
+}
+
+#[test]
+fn map_controls_keep_speech_and_meters_clear_of_their_hit_area() {
+    use bevy::ecs::system::RunSystemOnce;
+    use kilowatt_tycoon::resources::SelectedChargerEntity;
+
+    let mut world = World::new();
+    world.init_resource::<super::ViewMode>();
+    world.init_resource::<SelectedChargerEntity>();
+    world.spawn(super::Orbit::default());
+    let marker = Node {
+        left: px(200.),
+        top: px(120.),
+        width: px(116.),
+        height: px(36.),
+        ..default()
+    };
+    let hero = world.spawn((super::host::Visit, marker)).id();
+    world.spawn((
+        ui::ToastContainer,
+        ComputedNode {
+            size: vec2(200., 120.),
+            inverse_scale_factor: 0.5,
+            ..default()
+        },
+        UiGlobalTransform::from(bevy::math::Affine2::from_translation(vec2(1400., 300.))),
+    ));
+    let mut speech = |x| {
+        world
+            .spawn((
+                ui::TechnicianSpeechBubble {
+                    technician_entity: hero,
+                    spawn_time: 1.,
+                },
+                Node {
+                    left: px(x),
+                    top: px(134.),
+                    ..default()
+                },
+            ))
+            .id()
+    };
+    let over_button = speech(112.);
+    let over_tip = speech(600.);
+    let clear = speech(400.);
+    let reserved = world.run_system_once(clear_sightline).unwrap();
+    assert_eq!(
+        world.get::<Node>(over_button).unwrap().display,
+        Display::None
+    );
+    assert_eq!(world.get::<Node>(clear).unwrap().display, Display::Flex);
+    assert_eq!(world.get::<Node>(over_tip).unwrap().display, Display::None);
+    assert_eq!(reserved.len(), 3);
+    for point in [vec2(310., 155.), vec2(460., 150.), vec2(700., 150.)] {
+        assert!(reserved.iter().any(|r| r.contains(point)));
     }
 }
 
@@ -305,8 +393,8 @@ fn prepare(
             node.column_gap = px(4.);
             node.margin = UiRect::ZERO;
         } else if power_tools {
-            // Nine entries share this tab. Keep all nine in reach at 900p.
-            node.row_gap = px(4.);
+            // Keep all seven power tools in reach at 900p.
+            node.row_gap = px(6.);
         } else if info.contains(e) {
             // Preserve the core's nested info target. Give it its own lane
             // so the price, the title and the affordance never overlap.
@@ -447,7 +535,7 @@ fn build_row(
     commands.entity(e).insert(cards::Card::new(tool));
     commands.entity(e).with_children(|row| {
         if let Some(entry) = listing(tool) {
-            let small = assets.load(entry.thumbnail());
+            let small = assets.load(entry.thumbnail);
             let large = assets.load(entry.image);
             row.spawn((
                 Name::new(entry.name),
@@ -478,7 +566,7 @@ fn build_row(
                     Pickable::IGNORE,
                 ));
                 if extra {
-                    line.insert(cards::Specification);
+                    line.insert(cards::Specification(tool));
                 }
             }
         }

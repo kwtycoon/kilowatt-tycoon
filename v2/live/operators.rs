@@ -1,6 +1,6 @@
-//! The operator cards are live 3D views. Their meshes and rest poses come
-//! from the same articulated GLBs used at the station. Studio lights and
-//! cameras exist only while a card is on screen and never light the lot.
+//! The operator cards use the same articulated GLBs as the station. The web
+//! picker starts on portraits taken by these cameras. Studio lights exist
+//! only while a model is on screen and never light the lot.
 use bevy::{
     camera::{
         Exposure,
@@ -47,6 +47,8 @@ pub(super) struct FullLength;
 #[derive(Resource)]
 struct Art {
     files: [Handle<Gltf>; 3],
+    #[cfg(target_arch = "wasm32")]
+    prints: [Handle<Image>; 3],
     service: Handle<Gltf>,
     plumage: Option<finishes::Plumage>,
     images: [Handle<Image>; 3],
@@ -56,11 +58,18 @@ struct Art {
     specular: Handle<Image>,
 }
 
+const FIGURES: [&str; 3] = ["ant", "mallard", "doc"];
+
 impl FromWorld for Art {
     fn from_world(world: &mut World) -> Self {
         let assets = world.resource::<AssetServer>();
-        let files = ["ant", "mallard", "doc"]
-            .map(|name| assets.load(format!("kw://v2/art/operators/{name}.glb")));
+        #[cfg(not(target_arch = "wasm32"))]
+        let files = FIGURES.map(|name| assets.load(format!("kw://v2/art/operators/{name}.glb")));
+        #[cfg(target_arch = "wasm32")]
+        let files = default();
+        #[cfg(target_arch = "wasm32")]
+        let prints =
+            FIGURES.map(|name| assets.load(format!("kw://v2/art/operators/{name}-portrait.jpg")));
         let service = assets.load("kw://v2/art/operators/service.glb");
         let diffuse = assets.load("kw://v2/art/lighting/street-diffuse.ktx2");
         let specular = assets.load("kw://v2/art/lighting/street-specular.ktx2");
@@ -84,6 +93,8 @@ impl FromWorld for Art {
         });
         Self {
             files,
+            #[cfg(target_arch = "wasm32")]
+            prints,
             service,
             plumage: None,
             images,
@@ -385,6 +396,7 @@ fn preview(
     mut view: ResMut<Preview>,
     time: Res<Time<Real>>,
     controls: Query<Ref<Interaction>, With<Rotate>>,
+    models: Models,
     mut labels: Query<(&mut Text, Has<RotateLabel>), PreviewLabels>,
 ) {
     if controls.is_empty() {
@@ -399,8 +411,10 @@ fn preview(
             Some(time.elapsed_secs())
         };
     }
+    let waiting = view.0.is_some() && !CharacterKind::all().into_iter().all(|k| models.ready(k));
     for (mut label, button) in &mut labels {
         let value = match (button, view.0.is_some()) {
+            (false, true) if waiting => "Loading 3D models…",
             (true, true) => "Show portraits",
             (true, false) => "Rotate models",
             (false, true) => "Drag to turn  ·  Scroll to zoom",
@@ -551,12 +565,25 @@ fn mount(
     mut commands: Commands,
     models: Models,
     grounding: Res<super::host::Grounding>,
+    #[cfg(target_arch = "wasm32")] view: Res<Preview>,
     mut cards: Query<(&Portrait, &mut ImageNode, Has<FullLength>, &Node)>,
     stages: Query<(Entity, &Studio)>,
 ) {
     let mut required = [None; 3];
     for (portrait, mut image, full, node) in &mut cards {
         let i = index(portrait.0);
+        // On web the initial deal uses frames from these exact cameras.
+        // Do not start three offscreen PBR passes behind still portraits.
+        #[cfg(target_arch = "wasm32")]
+        if !models.ready(portrait.0) || (!full && view.0.is_none()) {
+            if image.image != models.art.prints[i] {
+                image.image = models.art.prints[i].clone();
+                let size = PORTRAIT_SIZE.as_vec2() * 2.;
+                image.rect = (node.width == node.height)
+                    .then_some(Rect::from_center_size(size * 0.5, Vec2::splat(size.y)));
+            }
+            continue;
+        }
         required[i] = Some(full);
         if image.image != models.art.images[i] {
             image.image = models.art.images[i].clone();
@@ -810,11 +837,42 @@ fn pose(
     }
 }
 
-// On a slow connection the map can arrive well before the operators.
-// Include their files in the existing loading screen before showing cards.
+// Request the chosen figure while entering a name or reviewing Continue.
+// The other two can be tens of MB each. Only a turntable or group photo
+// needs all three. Once requested, the same handles serve every mode.
+#[cfg(target_arch = "wasm32")]
+fn request_figures(
+    mut art: ResMut<Art>,
+    assets: Res<AssetServer>,
+    profile: Res<PlayerProfile>,
+    setup: Option<Res<SetupStep>>,
+    saves: Res<kilowatt_tycoon::save::CompanySaves>,
+    view: Res<Preview>,
+    mode: Res<super::ViewMode>,
+) {
+    let selected = if saves.show_continue {
+        saves.summary.as_ref().map(|s| s.operator)
+    } else if matches!(setup.as_deref(), Some(SetupStep::CharacterSelection)) {
+        None
+    } else {
+        profile.character
+    };
+    for kind in CharacterKind::all() {
+        let i = index(kind);
+        if (selected == Some(kind) || view.0.is_some() || mode.group_photo)
+            && art.files[i].path().is_none()
+        {
+            let name = FIGURES[i];
+            art.files[i] = assets.load(format!("kw://v2/art/operators/{name}.glb"));
+        }
+    }
+}
+
+// Only the card photos are required for selection. The actual articulated
+// models load independently for the turntable and the station.
 #[cfg(target_arch = "wasm32")]
 fn track_portraits(art: Res<Art>, mut loading: ResMut<kilowatt_tycoon::states::LoadingData>) {
-    for file in &art.files {
+    for file in &art.prints {
         loading
             .tracked_assets
             .push(kilowatt_tycoon::states::TrackedAsset {
@@ -832,6 +890,13 @@ pub(super) fn install(app: &mut App) {
     app.add_systems(
         OnEnter(kilowatt_tycoon::states::AppState::Loading),
         track_portraits.after(kilowatt_tycoon::states::start_asset_loading),
+    )
+    .add_systems(
+        Update,
+        request_figures.run_if(
+            in_state(kilowatt_tycoon::states::AppState::Playing)
+                .or(in_state(kilowatt_tycoon::states::AppState::Paused)),
+        ),
     );
     app.add_plugins(MaterialPlugin::<finishes::Vane>::default())
         .init_resource::<Art>()

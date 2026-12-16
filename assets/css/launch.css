@@ -183,3 +183,29 @@ body:not(.game-mode) #game-launch, #game-launch[hidden], #game-launch [hidden] {
   #launch-meter::after, .launch-fill::after { display: none; }
   .launch-fill { transition: none; }
 }
+
+/* A missing model can be retried in place without restarting a shift. */
+#model-retry {
+  position: fixed;
+  z-index: 65;
+  top: max(12vh, 64px);
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: max-content;
+  max-width: 94vw;
+  padding: 10px 14px;
+  background: #0d1622;
+  color: #faf8ee;
+  font: 600 14px/1.4 Inter, system-ui, sans-serif;
+  border: 1px solid #ffca4f;
+  border-radius: 10px;
+}
+#model-retry button, #model-retry a {
+  color: #74e9b0;
+  cursor: pointer;
+  white-space: nowrap;
+}
+#model-retry[hidden], body:not(.game-mode) #model-retry { display: none; }

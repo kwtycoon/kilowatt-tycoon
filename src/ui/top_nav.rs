@@ -131,7 +131,7 @@ pub fn spawn_top_nav_content(parent: &mut ChildSpawnerCommands, image_assets: &I
             TopNavRoot,
         ))
         .with_children(|nav_parent| {
-            // Navigation Buttons with icons (Location, Build, Strategy, Stats)
+            // Station navigation
             let nav_items: Vec<(&str, PrimaryNav, Handle<Image>)> = vec![
                 (
                     PrimaryNav::Rent.display_name(),
@@ -142,6 +142,11 @@ pub fn spawn_top_nav_content(parent: &mut ChildSpawnerCommands, image_assets: &I
                     PrimaryNav::Build.display_name(),
                     PrimaryNav::Build,
                     image_assets.icon_plug.clone(),
+                ),
+                (
+                    PrimaryNav::Upgrades.display_name(),
+                    PrimaryNav::Upgrades,
+                    image_assets.icon_upgrade.clone(),
                 ),
                 (
                     PrimaryNav::Strategy.display_name(),
@@ -510,12 +515,17 @@ pub fn update_top_nav_visibility(
 }
 
 pub fn handle_primary_nav_clicks(
+    mut build: ResMut<BuildState>,
     mut nav_state: ResMut<NavigationState>,
     mut interaction_query: Query<(&Interaction, &PrimaryNavButton), Changed<Interaction>>,
 ) {
     for (interaction, nav_btn) in &mut interaction_query {
         if *interaction == Interaction::Pressed {
+            let previous = nav_state.secondary;
             nav_state.set_primary(nav_btn.nav);
+            if nav_state.secondary != previous {
+                build.cancel_placement();
+            }
             info!("Switched to primary nav: {:?}", nav_btn.nav);
         }
     }

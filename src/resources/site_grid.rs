@@ -103,6 +103,11 @@ impl AmenityType {
         }
     }
 
+    /// Slot in ServiceStrategy's amenity counts, independent of shop order.
+    pub fn index(self) -> usize {
+        (self.level() - 1) as usize
+    }
+
     /// Get the TileContent for this amenity's anchor tile
     pub fn tile_content(&self) -> TileContent {
         match self {
@@ -747,7 +752,8 @@ impl SiteGrid {
 
     /// Get total transformer capacity (sum of all kVA ratings)
     pub fn total_transformer_capacity(&self) -> f32 {
-        self.transformers.iter().map(|t| t.kva).sum()
+        // An empty f32 sum is -0.0, which leaks into capacity readouts.
+        self.transformers.iter().fold(0., |total, t| total + t.kva)
     }
 
     /// Get transformer count

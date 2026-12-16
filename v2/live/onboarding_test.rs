@@ -25,14 +25,54 @@ use kilowatt_tycoon::{
     helpers::WorldProjection,
     resources::*,
     states::{AppState, CharacterCard, NameInputText, NextButton, SetupStep},
-    systems::garage::Action as Repair,
+    systems::garage::{Action as Repair, Circuit},
     ui::{self, SecondaryNav as Tab},
 };
 use std::{path::PathBuf, time::Duration};
 
+#[path = "onboarding_test/callout.rs"]
+mod callout;
+#[path = "onboarding_test/maintenance.rs"]
+mod maintenance;
+
 pub(super) fn install(app: &mut App) {
-    let shift = std::env::args().any(|arg| arg == "--verify-shift");
-    if shift {
+    let booked = std::env::args().any(|arg| arg == "--verify-booked");
+    let maintenance = booked || std::env::args().any(|arg| arg == "--verify-maintenance");
+    let hired = std::env::args().any(|arg| arg == "--verify-garage-tech");
+    let canopy = hired && std::env::args().any(|arg| arg == "--verify-garage-canopy");
+    let shift = hired || maintenance || std::env::args().any(|arg| arg == "--verify-shift");
+    if hired || maintenance {
+        // The opening pickup is the customer whose sale these checks
+        // verify. Separate jam scenarios exercise a trapped driver.
+        app.add_systems(
+            Update,
+            move |mut units: Query<&mut Charger, Added<Charger>>| {
+                for mut c in &mut units {
+                    if hired || c.grid_position == Some((8, 9)) {
+                        c.connector_jam_chance = 0.;
+                    }
+                }
+            },
+        );
+    }
+    if canopy {
+        app.add_systems(Update, cover_shift.run_if(in_state(AppState::Playing)));
+    }
+    if hired {
+        app.add_systems(
+            Update,
+            callout::play
+                .before(garage::control)
+                .run_if(in_state(AppState::Playing)),
+        );
+    } else if maintenance {
+        app.add_systems(
+            Update,
+            maintenance::play
+                .before(garage::control)
+                .run_if(in_state(AppState::Playing)),
+        );
+    } else if shift {
         app.add_systems(
             Update,
             play_shift
@@ -41,12 +81,20 @@ pub(super) fn install(app: &mut App) {
         );
     }
     app.insert_resource(Visit {
+        maintenance,
+        booked,
+        hired,
+        canopy,
         shift,
         guided: std::env::args().any(|arg| arg == "--guided"),
         ..default()
     })
     .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
-        if shift { 1. / 12. } else { 1. / 24. },
+        if shift && !maintenance {
+            1. / 12.
+        } else {
+            1. / 24.
+        },
     )))
     .add_systems(
         PreUpdate,
@@ -57,15 +105,34 @@ pub(super) fn install(app: &mut App) {
     .add_systems(Last, observe);
 }
 
+// Fit a joined roof after the shift has opened and the fault already
+// exists. Both technician invoices must still match the uncovered shift.
+fn cover_shift(test: Res<Visit>, mut sites: ResMut<MultiSiteManager>, mut game: ResMut<GameState>) {
+    if test.frame == 62 {
+        let grid = &mut sites.active_site_mut().unwrap().grid;
+        for x in [8, 10] {
+            let module = grid.place_photovoltaic_canopy(x, 9).unwrap();
+            assert!(game.try_spend_build(BuildTool::canopy_cost_for_span(module.span_chargers)));
+        }
+    }
+}
+
 #[derive(Resource, Default)]
 struct Visit {
     guided: bool,
     shift: bool,
+    maintenance: bool,
+    booked: bool,
+    hired: bool,
+    canopy: bool,
     step: u8,
     exited: Option<usize>,
     concurrent_kwh: f32,
+    checked_lot: bool,
     tag: Option<(garage::ButtonAction, Vec2)>,
     part_clicks: Vec<Repair>,
+    plate: Option<Vec2>,
+    checked_load: bool,
     elapsed: usize,
     frame: usize,
     pressed: bool,
@@ -75,6 +142,39 @@ struct Visit {
     charging: Option<Entity>,
 }
 
+#[derive(bevy::ecs::system::SystemParam)]
+struct Controls<'w, 's> {
+    window: Single<'w, 's, &'static Window>,
+    buttons: Query<
+        'w,
+        's,
+        (
+            &'static Name,
+            &'static ComputedNode,
+            &'static UiGlobalTransform,
+            &'static InheritedVisibility,
+        ),
+        With<Button>,
+    >,
+}
+
+impl Controls<'_, '_> {
+    fn click(&self, t: &mut Visit, name: &str) {
+        let (_, node, pos, _) = self
+            .buttons
+            .iter()
+            .find(|(n, node, _, v)| n.as_str() == name && v.get() && node.size().min_element() > 0.)
+            .unwrap_or_else(|| panic!("Missing {name} at step {}", t.step));
+        let center = pos.translation / self.window.scale_factor();
+        let area = Rect::from_center_size(center, node.size() / self.window.scale_factor());
+        assert!(
+            area.min.min_element() >= 0. && area.max.cmple(self.window.size()).all(),
+            "{name} outside the window"
+        );
+        t.plate = Some(center);
+    }
+}
+
 const OPEN: usize = 120;
 const NAME: &str = "Alex Wells";
 
@@ -82,7 +182,15 @@ fn capture(commands: &mut Commands, visit: &mut Visit, name: &str) {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("v2/captures");
     std::fs::create_dir_all(&dir).unwrap();
     visit.shots += 1;
-    let flow = if visit.shift {
+    let flow = if visit.booked {
+        "booked"
+    } else if visit.canopy {
+        "contract-canopy"
+    } else if visit.hired {
+        "contract"
+    } else if visit.maintenance {
+        "maintenance"
+    } else if visit.shift {
         "shift"
     } else if visit.guided {
         "guided"
@@ -147,30 +255,35 @@ fn input(
         return;
     }
     if test.shift && frame > 59 {
-        let Some((action, ring)) = test.tag.take() else {
-            return;
-        };
-        let (node, pos, _, _) = labels
-            .iter()
-            .find(|(_, _, visible, a)| visible.get() && **a == action)
-            .unwrap_or_else(|| panic!("missing part label for {action:?}"));
-        let center = pos.translation / window.scale_factor();
-        let half = node.size() * 0.5 / window.scale_factor();
-        let area = Rect::from_center_half_size(center, half);
-        assert!(
-            half.min_element() > 8.
-                && area.min.min_element() >= 0.
-                && area.max.cmple(window.size()).all()
-        );
-        // The spare's button must be directly above or below it, never over
-        // the other cable. Click the label alone, outside the part's hit area.
-        if matches!(action, garage::ButtonAction::Do(Repair::Fit)) {
+        let center = if let Some(point) = test.plate.take() {
+            point
+        } else {
+            let Some((action, ring)) = test.tag.take() else {
+                return;
+            };
+            let (node, pos, _, _) = labels
+                .iter()
+                .find(|(_, _, visible, a)| visible.get() && **a == action)
+                .unwrap_or_else(|| panic!("missing part label for {action:?}"));
+            let center = pos.translation / window.scale_factor();
+            let half = node.size() * 0.5 / window.scale_factor();
+            let area = Rect::from_center_half_size(center, half);
             assert!(
-                (center.x - ring.x).abs() <= half.x,
-                "spare at {ring}, label at {center}"
+                half.min_element() > 8.
+                    && area.min.min_element() >= 0.
+                    && area.max.cmple(window.size()).all()
             );
-        }
-        assert!(!area.contains(ring) && ring.distance(center) > 25.);
+            // The spare's button must be directly above or below it, never over
+            // the other cable. Click the label alone, outside the part's hit area.
+            if matches!(action, garage::ButtonAction::Do(Repair::Fit)) {
+                assert!(
+                    (center.x - ring.x).abs() <= half.x,
+                    "spare at {ring}, label at {center}"
+                );
+            }
+            assert!(!area.contains(ring) && ring.distance(center) > 25.);
+            center
+        };
         window
             .bypass_change_detection()
             .set_cursor_position(Some(center));
@@ -326,7 +439,7 @@ fn observe(
     name: Query<&Text, With<NameInputText>>,
     drivers: Query<(Entity, &Driver, &VehicleMovement, &BelongsToSite)>,
     chargers: Query<(&Charger, &BelongsToSite)>,
-    ports: Res<Ports>,
+    (ports, orbit): (Res<Ports>, Single<&super::super::Orbit>),
     display: Query<(&super::super::input::DisplayUnit, &Transform, &Visibility)>,
     mut exit: MessageWriter<AppExit>,
 ) {
@@ -378,6 +491,34 @@ fn observe(
                 test.concurrent_kwh = test.concurrent_kwh.max(kwh);
             }
         }
+        if test.hired || test.maintenance {
+            if test.exited.is_some() && test.shots == test.saved {
+                game.ledger.verify_cash(game.cash).unwrap();
+                if test.canopy {
+                    assert_eq!(site.grid.protected_charger_count(), 2);
+                    assert_eq!(
+                        site.grid.total_solar_kw,
+                        2. * PHOTOVOLTAIC_CANOPY_KW_PER_CHARGER
+                    );
+                    println!("Verified both serviced bays retained their PV modules.");
+                }
+                if test.hired {
+                    println!(
+                        "Verified independent technician service, a $475 cable repair and a $75 follow-up filter while the hero stayed free."
+                    );
+                } else if test.booked {
+                    println!(
+                        "Verified an approved filter visit waits for a paying driver and an empty bay before automatic dispatch."
+                    );
+                } else {
+                    println!(
+                        "Verified a service shift with an occupied bay, full sale, reserved filter visit, free cleaning, load test and return to the lot."
+                    );
+                }
+                exit.write(AppExit::Success);
+            }
+            return;
+        }
         if let Some(at) = test.exited {
             assert!(build.is_open && !clock.in_service());
             let (target, _) = chargers
@@ -395,7 +536,17 @@ fn observe(
             if frame == at + 5 {
                 capture(&mut commands, &mut test, "returned");
             }
-            if frame > at + 12 && test.shots == test.saved {
+            if frame == at + 15 {
+                capture(&mut commands, &mut test, "station");
+                assert!(
+                    orbit.distance > orbit.fit * 0.65,
+                    "still in the cabinet at {:.2} of {:.2}, destination {:?}",
+                    orbit.distance,
+                    orbit.fit,
+                    mode.focus.map(|f| f.distance)
+                );
+            }
+            if frame > at + 18 && test.shots == test.saved {
                 println!(
                     "Verified a real company service shift from operator selection, equipment purchase and guided reset through metered traffic and handback."
                 );
@@ -577,6 +728,7 @@ fn play_shift(
     }
     keys.release(KeyCode::Enter);
     keys.release(KeyCode::KeyG);
+    keys.release(KeyCode::KeyV);
     let Some(s) = garage.active.as_ref() else {
         if test.step == 3 {
             test.exited = Some(test.frame);
@@ -614,7 +766,73 @@ fn play_shift(
             keys.press(KeyCode::Enter);
             test.step = 2;
         }
+        2 if !test.checked_load
+            && s.primary()
+                == Some(garage::ButtonAction::Do(Repair::SelectCircuit(
+                    Circuit::Bay,
+                ))) =>
+        {
+            // Preview a site outage while the opening pickup is charging.
+            // Click printed number plates through the ordinary input path.
+            if s.panel_load().0 > 0. {
+                test.plate = Some(s.printed_number(Circuit::Main).unwrap());
+                test.step = 6;
+            }
+        }
+        6 => {
+            assert_eq!(w.circuit, Circuit::Main);
+            assert!(!w.off);
+            let (output, count, affected) = s.panel_load();
+            assert!(
+                output > 0. && count == 1 && affected == output,
+                "main projection: {:?}",
+                s.panel_load()
+            );
+            assert_eq!(
+                s.primary(),
+                Some(garage::ButtonAction::Do(Repair::SelectCircuit(
+                    Circuit::Bay
+                )))
+            );
+            assert!(s.switch_stroke().is_some(), "main still operable");
+            capture(&mut commands, &mut test, "panel-load");
+            test.plate = Some(s.printed_number(Circuit::Bay).unwrap());
+            test.step = 7;
+        }
+        7 => {
+            assert_eq!(w.circuit, Circuit::Bay);
+            assert!(!w.off);
+            let (output, count, affected) = s.panel_load();
+            assert!(output > 0. && count == 0 && affected == 0.);
+            assert_eq!(s.primary(), Some(garage::ButtonAction::Do(Repair::Switch)));
+            keys.press(KeyCode::Enter);
+            test.step = 8;
+        }
+        8 => {
+            assert!(w.off && !w.lock);
+            assert!(s.panel_load().0 > 0.);
+            capture(&mut commands, &mut test, "panel-bay-off");
+            test.checked_load = true;
+            test.step = 2;
+        }
+        2 if !test.checked_lot && test.part_clicks.last() == Some(&Repair::Fit) => {
+            assert!(w.door && w.shield_out && w.parts == 350.);
+            keys.press(KeyCode::KeyV);
+            test.step = 4;
+        }
+        4 => {
+            assert_eq!(s.primary(), Some(garage::ButtonAction::Return));
+            assert!(w.door && w.shield_out && w.parts == 350.);
+            capture(&mut commands, &mut test, "lot");
+            test.step = 5;
+        }
+        5 => {
+            keys.press(KeyCode::KeyV);
+            test.checked_lot = true;
+            test.step = 2;
+        }
         2 if w.complete() => {
+            assert!(test.checked_lot && test.checked_load);
             let pulse = w.pulse.expect("the live shift should meter the load test");
             assert!(pulse.peak_kw > 0. && pulse.input_kwh > pulse.delivered_kwh);
             assert_eq!(w.parts, 350.);
@@ -622,8 +840,8 @@ fn play_shift(
             assert_eq!(
                 test.part_clicks,
                 [
-                    Check,
                     Directory,
+                    Check,
                     Drawer(1),
                     Shield,
                     Guide,
@@ -665,8 +883,12 @@ fn play_shift(
                 test.tag = Some((a, ring));
                 test.part_clicks.push(part);
                 let shot = match part {
-                    Check => Some("verify"),
-                    Directory if w.verified => Some("close"),
+                    Check => {
+                        assert_eq!(w.location, kilowatt_tycoon::systems::garage::Location::Bay);
+                        assert!(w.tag && w.lock && !w.verified && !w.directory);
+                        Some("verify")
+                    }
+                    Directory if w.tag => Some("close"),
                     Fit => Some("cart"),
                     Shield if w.shield_out => Some("cover"),
                     Door => Some("latch"),

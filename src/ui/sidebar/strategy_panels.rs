@@ -23,8 +23,6 @@ pub struct SuppliesPanel;
 #[derive(Component)]
 pub struct SummaryPanel;
 
-// Upgrades panel moved to build_panels.rs
-
 // ============ Label Components ============
 
 #[derive(Component)]
@@ -43,19 +41,15 @@ pub struct PowerDensityLabel;
 pub struct MaintenanceLabel;
 
 #[derive(Component)]
-pub struct AmenityLevelLabel;
-
-#[derive(Component)]
-pub struct HourlyOpexLabel;
-
-#[derive(Component)]
-pub struct WarrantyTierLabel;
-
-#[derive(Component)]
-pub struct WarrantyPremiumLabel;
-
-#[derive(Component)]
-pub struct WarrantyCoverageLabel;
+pub(crate) enum RunningCost {
+    WarrantyTier,
+    WarrantyPremium,
+    WarrantyCoverage,
+    Amenities,
+    Buildings,
+    HourlyTotal,
+    CompanyExpenses,
+}
 
 #[derive(Component)]
 pub struct BessModeLabel;
@@ -123,10 +117,6 @@ pub struct EffectivePriceLabel;
 #[derive(Component)]
 pub struct PowerControlsLockOverlay;
 
-/// Marker for the OPEX controls lock overlay (shown when no OEM tier purchased)
-#[derive(Component)]
-pub struct OpexControlsLockOverlay;
-
 /// Marker for the dynamic pricing lock overlay (shown when Dynamic Pricing Engine not purchased)
 #[derive(Component)]
 pub struct DynamicPricingLockOverlay;
@@ -142,8 +132,6 @@ pub struct HackedPowerOverlay;
 /// Marker for the effective-price indicator row (visible only when upgrade purchased)
 #[derive(Component)]
 pub struct EffectivePriceRow;
-
-// UpgradeButton moved to build_panels.rs
 
 // ============ Spawn Functions ============
 
@@ -176,7 +164,7 @@ fn spawn_summary_panel(parent: &mut ChildSpawnerCommands, image_assets: &ImageAs
                         },
                     ));
                     header.spawn((
-                        Text::new("DASHBOARD"),
+                        Text::new("OVERVIEW"),
                         TextFont {
                             font_size: 16.0,
                             ..default()
@@ -238,12 +226,12 @@ fn spawn_price_panel(parent: &mut ChildSpawnerCommands, image_assets: &ImageAsse
     spawn_panel_container(parent, ActivePanel::Pricing, PricePanel, false)
         .with_children(|panel| {
             // Header with icon
-            panel.spawn(Node {
+            panel.spawn((SidebarHeading, Node {
                 flex_direction: FlexDirection::Row,
                 column_gap: Val::Px(6.0),
                 align_items: AlignItems::Center,
                 ..default()
-            }).with_children(|header| {
+            })).with_children(|header| {
                 header.spawn((
                     ImageNode::new(image_assets.icon_cash.clone()),
                     Node {
@@ -263,7 +251,7 @@ fn spawn_price_panel(parent: &mut ChildSpawnerCommands, image_assets: &ImageAsse
             spawn_slider_control(panel, "Mode:", "Flat", StrategyControl::PricingMode, PricingModeLabel, image_assets, None);
 
             // Flat price slider (visible in Flat mode or when upgrade not purchased)
-            spawn_slider_control(panel, "Energy $/kWh:", "$0.45", StrategyControl::EnergyPrice, EnergyPriceLabel, image_assets, None);
+            spawn_slider_control(panel, "Price per kWh", "$0.45", StrategyControl::EnergyPrice, EnergyPriceLabel, image_assets, None);
 
             // Dynamic pricing lock overlay
             panel.spawn((
@@ -276,7 +264,7 @@ fn spawn_price_panel(parent: &mut ChildSpawnerCommands, image_assets: &ImageAsse
                 BackgroundColor(Color::srgba(0.1, 0.1, 0.1, 0.8)),
                 DynamicPricingLockOverlay,
             )).with_child((
-                Text::new("Purchase Dynamic Pricing Engine ($15k) in Build > Upgrades to unlock TOU, cost-plus, and surge pricing modes."),
+                Text::new("Purchase Dynamic Pricing Engine ($15k) in Upgrades to unlock TOU, cost-plus, and surge pricing modes."),
                 TextFont { font_size: 11.0, ..default() },
                 TextColor(Color::srgb(0.9, 0.7, 0.3)),
             ));
@@ -293,7 +281,7 @@ fn spawn_price_panel(parent: &mut ChildSpawnerCommands, image_assets: &ImageAsse
                 EffectivePriceRow,
             )).with_children(|row| {
                 row.spawn((
-                    Text::new("Effective Price:"),
+                    Text::new("Current price"),
                     TextFont { font_size: 12.0, ..default() },
                     TextColor(colors::TEXT_SECONDARY),
                 ));
@@ -304,8 +292,6 @@ fn spawn_price_panel(parent: &mut ChildSpawnerCommands, image_assets: &ImageAsse
                     EffectivePriceLabel,
                 ));
             });
-
-            spawn_separator(panel);
 
             // Demand-Responsive controls
             spawn_slider_control(panel, "Base Price:", "$0.35", StrategyControl::SurgeBasePrice, SurgeBasePriceLabel, image_assets, None);
@@ -324,11 +310,11 @@ fn spawn_price_panel(parent: &mut ChildSpawnerCommands, image_assets: &ImageAsse
             spawn_separator(panel);
 
             // Common controls
-            spawn_slider_control(panel, "Idle Fee $/min:", "$0.50", StrategyControl::IdleFee, IdleFeeLabel, image_assets, None);
-            spawn_slider_control(panel, "Sell Video Ad Space:", "$2.00/hr", StrategyControl::VideoAdPrice, VideoAdPriceLabel, image_assets, None);
+            spawn_slider_control(panel, "Idle fee per minute", "$0.50", StrategyControl::IdleFee, IdleFeeLabel, image_assets, None);
+            spawn_slider_control(panel, "Video ad rate", "$2.00/hr", StrategyControl::VideoAdPrice, VideoAdPriceLabel, image_assets, None);
 
             panel.spawn((
-                Text::new("Higher prices = more profit per session, but may scare away price-sensitive customers. Higher ad prices = more revenue but fewer advertisers."),
+                Text::new("Higher rates can turn drivers away. The percentage beside the ad rate is the chance of finding an advertiser."),
                 TextFont { font_size: 11.0, ..default() },
                 TextColor(colors::TEXT_SECONDARY),
             ));
@@ -372,12 +358,12 @@ fn spawn_power_strategy_panel(parent: &mut ChildSpawnerCommands, image_assets: &
     spawn_panel_container(parent, ActivePanel::StrategyPower, PowerStrategyPanel, false)
         .with_children(|panel| {
             // Header with icon
-            panel.spawn(Node {
+            panel.spawn((SidebarHeading, Node {
                 flex_direction: FlexDirection::Row,
                 column_gap: Val::Px(6.0),
                 align_items: AlignItems::Center,
                 ..default()
-            }).with_children(|header| {
+            })).with_children(|header| {
                 header.spawn((
                     ImageNode::new(image_assets.icon_power.clone()),
                     Node {
@@ -387,7 +373,7 @@ fn spawn_power_strategy_panel(parent: &mut ChildSpawnerCommands, image_assets: &
                     },
                 ));
                 header.spawn((
-                    Text::new("POWER MANAGEMENT"),
+                    Text::new("POWER CONTROLS"),
                     TextFont { font_size: 16.0, ..default() },
                     TextColor(colors::TEXT_PRIMARY),
                 ));
@@ -404,33 +390,33 @@ fn spawn_power_strategy_panel(parent: &mut ChildSpawnerCommands, image_assets: &
                 BackgroundColor(Color::srgba(0.1, 0.1, 0.1, 0.8)),
                 PowerControlsLockOverlay,
             )).with_child((
-                Text::new("Purchase Advanced Power Management ($25k) in Build > Upgrades to unlock these controls."),
+                Text::new("Purchase Advanced Power Management ($25k) in Upgrades to unlock these controls."),
                 TextFont { font_size: 11.0, ..default() },
                 TextColor(Color::srgb(0.9, 0.7, 0.3)),
             ));
 
             spawn_slider_control(
-                panel, "Power Density:", "100%",
+                panel, "Charging power", "100%",
                 StrategyControl::PowerDensity, PowerDensityLabel, image_assets,
-                Some("Higher = faster charging but more heat stress and demand charges. Lower = gentler on infrastructure."),
+                Some("Higher power speeds up charging but increases heat and demand charges."),
             );
 
             spawn_slider_control(
-                panel, "BESS Mode:", "Peak Shaving",
+                panel, "Battery mode", "Peak Shaving",
                 StrategyControl::BessMode, BessModeLabel, image_assets,
-                Some("Peak Shaving: shave demand spikes & store solar. TOU Arbitrage: charge off-peak, discharge on-peak. Spot Export: sell stored energy when spot prices spike. Backup: reserve for outages. Manual: idle."),
+                Some("Peak Shaving limits demand spikes. TOU Arbitrage shifts use to cheaper hours. Grid Export sells at high rates. Backup saves energy for outages. Manual leaves the battery idle."),
             );
 
             spawn_slider_control(
-                panel, "Peak Shave:", "65%",
+                panel, "Peak shaving threshold", "65%",
                 StrategyControl::PeakShaveThreshold, PeakShaveThresholdLabel, image_assets,
-                Some("Threshold (% of site capacity) above which the battery discharges to shave peaks. Lower = more aggressive shaving."),
+                Some("In Peak Shaving mode, the battery discharges when demand rises above this share of station capacity."),
             );
 
             spawn_slider_control(
-                panel, "Grid Sellback:", "Never",
+                panel, "Solar exports", "Never",
                 StrategyControl::SolarExportPolicy, SolarExportPolicyLabel, image_assets,
-                Some("Never: excess solar curtailed. Excess Only: export surplus after self-use & battery. Max Export: prioritize grid export over battery storage."),
+                Some("Excess Only sells surplus solar after charging the battery. Max Export sells it first. In Never mode, extra solar goes unused."),
             );
 
             // Hacked overlay - absolute positioned over all controls
@@ -472,12 +458,12 @@ fn spawn_opex_panel(parent: &mut ChildSpawnerCommands, image_assets: &ImageAsset
     spawn_panel_container(parent, ActivePanel::Opex, RecipePanel, false)
         .with_children(|panel| {
             // Header with icon
-            panel.spawn(Node {
+            panel.spawn((SidebarHeading, Node {
                 flex_direction: FlexDirection::Row,
                 column_gap: Val::Px(6.0),
                 align_items: AlignItems::Center,
                 ..default()
-            }).with_children(|header| {
+            })).with_children(|header| {
                 header.spawn((
                     ImageNode::new(image_assets.icon_briefcase.clone()),
                     Node {
@@ -487,70 +473,41 @@ fn spawn_opex_panel(parent: &mut ChildSpawnerCommands, image_assets: &ImageAsset
                     },
                 ));
                 header.spawn((
-                    Text::new("OPERATIONS (OPEX)"),
+                    Text::new("RUNNING COSTS"),
                     TextFont { font_size: 16.0, ..default() },
                     TextColor(colors::TEXT_PRIMARY),
                 ));
             });
 
-            // Locked overlay container - will be shown/hidden based on upgrade status
-            panel.spawn((
-                Node {
-                    width: Val::Percent(100.0),
-                    padding: UiRect::all(Val::Px(8.0)),
-                    margin: UiRect::bottom(Val::Px(8.0)),
-                    display: Display::None,
-                    ..default()
-                },
-                BackgroundColor(Color::srgba(0.1, 0.1, 0.1, 0.8)),
-                OpexControlsLockOverlay,
-            )).with_child((
-                Text::new("Optional: O&M upgrades add fault automation and faster recovery."),
-                TextFont { font_size: 11.0, ..default() },
-                TextColor(Color::srgb(0.9, 0.7, 0.3)),
-            ));
-
             // Maintenance
-            spawn_slider_control(panel, "Maintenance $/hr:", "$10", StrategyControl::Maintenance, MaintenanceLabel, image_assets, None);
+            spawn_slider_control(panel, "Maintenance per hour", "$10", StrategyControl::Maintenance, MaintenanceLabel, image_assets, None);
 
             // Warranty tier selector
-            spawn_slider_control(panel, "Warranty:", "None", StrategyControl::WarrantyTier, WarrantyTierLabel, image_assets, None);
+            spawn_slider_control(panel, "Warranty", "None", StrategyControl::WarrantyTier, RunningCost::WarrantyTier, image_assets, None);
 
-            // Warranty premium (read-only)
-            spawn_labeled_row(panel, "Warranty Premium:", "$0/mo", WarrantyPremiumLabel);
-
-            // Warranty coverage description
+            spawn_labeled_row(panel, "Warranty premium", "$0/mo", RunningCost::WarrantyPremium);
             panel.spawn((
-                Text::new("No warranty coverage"),
-                TextFont { font_size: 11.0, ..default() },
-                TextColor(colors::TEXT_SECONDARY),
-                WarrantyCoverageLabel,
-            ));
-
-            spawn_separator(panel);
-
-            // Hourly OPEX summary
-            spawn_labeled_row(panel, "Hourly OPEX:", "$10/hr", HourlyOpexLabel);
-
-            // Amenity level (read-only, set by buildings)
-            panel.spawn((
-                Text::new("Amenity Building:"),
+                Text::default(),
                 TextFont { font_size: 12.0, ..default() },
                 TextColor(colors::TEXT_SECONDARY),
+                RunningCost::WarrantyCoverage,
             ));
+            spawn_separator(panel);
+            spawn_labeled_row(panel, "Amenities", "$0/hr", RunningCost::Amenities);
             panel.spawn((
-                Text::new("None (build via Build Mode)"),
-                TextFont { font_size: 11.0, ..default() },
-                TextColor(colors::TYCOON_GREEN),
-                AmenityLevelLabel,
+                Text::default(),
+                TextFont { font_size: 12.0, ..default() },
+                TextColor(colors::TEXT_SECONDARY),
+                RunningCost::Buildings,
             ));
-
-            // Help text
+            spawn_labeled_row(panel, "Station service costs", "$10/hr", RunningCost::HourlyTotal);
             panel.spawn((
-                Text::new("Higher maintenance investment = better uptime and faster repairs. Amenities attract more customers but increase hourly costs."),
+                Text::new("Includes maintenance, amenities and the hourly share of warranty premiums. See the ledger for energy, rent and other expenses."),
                 TextFont { font_size: 11.0, ..default() },
                 TextColor(colors::TEXT_SECONDARY),
             ));
+            spawn_separator(panel);
+            spawn_labeled_row(panel, "Company operating expenses to date", "$0", RunningCost::CompanyExpenses);
         });
 }
 
@@ -587,29 +544,6 @@ pub fn update_strategy_panel_values(
             Without<PowerDensityLabel>,
         ),
     >,
-    mut amenity: Query<
-        &mut Text,
-        (
-            With<AmenityLevelLabel>,
-            Without<EnergyPriceLabel>,
-            Without<IdleFeeLabel>,
-            Without<VideoAdPriceLabel>,
-            Without<PowerDensityLabel>,
-            Without<MaintenanceLabel>,
-        ),
-    >,
-    mut opex: Query<
-        &mut Text,
-        (
-            With<HourlyOpexLabel>,
-            Without<EnergyPriceLabel>,
-            Without<IdleFeeLabel>,
-            Without<VideoAdPriceLabel>,
-            Without<PowerDensityLabel>,
-            Without<MaintenanceLabel>,
-            Without<AmenityLevelLabel>,
-        ),
-    >,
     mut solar_export: Query<
         &mut Text,
         (
@@ -619,8 +553,6 @@ pub fn update_strategy_panel_values(
             Without<VideoAdPriceLabel>,
             Without<PowerDensityLabel>,
             Without<MaintenanceLabel>,
-            Without<AmenityLevelLabel>,
-            Without<HourlyOpexLabel>,
         ),
     >,
 ) {
@@ -654,15 +586,6 @@ pub fn update_strategy_panel_values(
     for mut text in &mut maintenance {
         **text = format!("${:.0}", site_state.service_strategy.maintenance_investment);
     }
-    for mut text in &mut amenity {
-        **text = site_state.service_strategy.amenity_name();
-    }
-    for mut text in &mut opex {
-        **text = format!(
-            "${:.0}/hr",
-            site_state.service_strategy.hourly_maintenance_cost()
-        );
-    }
     for mut text in &mut solar_export {
         **text = site_state
             .service_strategy
@@ -690,11 +613,22 @@ pub fn update_bess_mode_label(
 /// `update_strategy_panel_values`).
 pub fn update_peak_shave_label(
     multi_site: Res<crate::resources::MultiSiteManager>,
+    mut sliders: Query<(&SliderContainer, &mut Node)>,
     mut label: Query<&mut Text, With<PeakShaveThresholdLabel>>,
 ) {
     let Some(site_state) = multi_site.active_site() else {
         return;
     };
+    // Other battery modes ignore the threshold.
+    for (slider, mut node) in &mut sliders {
+        if slider.0 == StrategyControl::PeakShaveThreshold {
+            let show = site_state.bess_state.mode == crate::resources::BessMode::PeakShaving;
+            let display = if show { Display::Flex } else { Display::None };
+            if node.display != display {
+                node.display = display;
+            }
+        }
+    }
     for mut text in &mut label {
         **text = format!(
             "{}%",
@@ -703,58 +637,43 @@ pub fn update_peak_shave_label(
     }
 }
 
-/// Update warranty-related labels (separate system to avoid query filter explosion in
-/// `update_strategy_panel_values`).
-pub fn update_warranty_labels(
-    multi_site: Res<crate::resources::MultiSiteManager>,
-    mut tier_label: Query<&mut Text, With<WarrantyTierLabel>>,
-    mut premium_label: Query<&mut Text, (With<WarrantyPremiumLabel>, Without<WarrantyTierLabel>)>,
-    mut coverage_label: Query<
-        &mut Text,
-        (
-            With<WarrantyCoverageLabel>,
-            Without<WarrantyTierLabel>,
-            Without<WarrantyPremiumLabel>,
-        ),
-    >,
+/// Keep cost previews on the same basis as utility billing, including
+/// warranty premiums for just the chargers that belong to this station.
+pub(crate) fn update_running_costs(
+    sites: Res<crate::resources::MultiSiteManager>,
+    game: Res<GameState>,
     chargers: Query<(
-        &crate::components::charger::Charger,
+        &crate::components::Charger,
         &crate::components::BelongsToSite,
     )>,
+    mut readings: Query<(&RunningCost, &mut Text)>,
 ) {
-    let Some(site_state) = multi_site.active_site() else {
+    let Some(site) = sites.active_site() else {
         return;
     };
-
-    for mut text in &mut tier_label {
-        **text = site_state
-            .service_strategy
-            .warranty_tier
-            .display_name()
-            .to_string();
-    }
-
-    let viewed_site_id = multi_site.viewed_site_id;
-    let monthly_premium: f32 =
-        if site_state.service_strategy.warranty_tier != crate::resources::WarrantyTier::None {
-            chargers
-                .iter()
-                .filter(|(_, b)| Some(b.site_id) == viewed_site_id)
-                .map(|(c, _)| c.warranty_premium(site_state.service_strategy.warranty_tier))
-                .sum()
-        } else {
-            0.0
+    let strategy = &site.service_strategy;
+    let warranty = strategy.hourly_warranty_cost_for_chargers(
+        chargers
+            .iter()
+            .filter(|(_, owner)| owner.site_id == site.id)
+            .map(|(charger, _)| (charger.charger_type, charger.rated_power_kw)),
+    );
+    let amenities = strategy.amenity_cost_per_hour();
+    let total = strategy.hourly_maintenance_cost() + amenities + warranty;
+    for (label, mut text) in &mut readings {
+        let value = match label {
+            RunningCost::WarrantyTier => strategy.warranty_tier.display_name().into(),
+            RunningCost::WarrantyPremium => format!("${:.0}/mo", warranty * 720.),
+            RunningCost::WarrantyCoverage => strategy.warranty_tier.description().into(),
+            RunningCost::Amenities => format!("${amenities:.0}/hr"),
+            RunningCost::Buildings if amenities == 0. => {
+                "Add driver services in Build → Amenities.".into()
+            }
+            RunningCost::Buildings => strategy.amenity_name(),
+            RunningCost::HourlyTotal => format!("${total:.2}/hr"),
+            RunningCost::CompanyExpenses => format!("${:.0}", game.ledger.total_opex_f32()),
         };
-    for mut text in &mut premium_label {
-        **text = format!("${:.0}/mo", monthly_premium);
-    }
-
-    for mut text in &mut coverage_label {
-        **text = site_state
-            .service_strategy
-            .warranty_tier
-            .description()
-            .to_string();
+        text.set_if_neq(Text::new(value));
     }
 }
 
@@ -1314,8 +1233,6 @@ pub fn update_summary_panel_values(
     }
 }
 
-// handle_upgrade_purchases moved to build_panels.rs
-
 // ============ Lock Overlay Systems ============
 
 /// Update Power panel lock overlay visibility based on Advanced Power Management upgrade
@@ -1336,17 +1253,6 @@ pub fn update_power_lock_overlay(
     }
 }
 
-/// Update OPEX panel lock overlay visibility based on OEM tier upgrade
-pub fn update_opex_lock_overlay(
-    _multi_site: Res<crate::resources::MultiSiteManager>,
-    mut overlay_query: Query<&mut Node, With<OpexControlsLockOverlay>>,
-) {
-    for mut node in &mut overlay_query {
-        node.display = Display::None;
-    }
-}
-
-/// Keep maintenance controls visually enabled regardless of OEM tier.
 pub fn update_maintenance_control_visual_state(
     _multi_site: Res<crate::resources::MultiSiteManager>,
     mut button_query: Query<(&StrategyControl, &mut BackgroundColor), With<Button>>,
@@ -1640,5 +1546,59 @@ pub fn update_hack_overlay_visibility(
         } else {
             Display::None
         };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::components::{BelongsToSite, Charger};
+    use crate::resources::{
+        AmenityType, MultiSiteManager, SiteArchetype, SiteId, SiteState, WarrantyTier,
+    };
+
+    #[test]
+    fn running_costs_cover_the_viewed_stations_amenities_and_warranty_only() {
+        let mut sites = MultiSiteManager::default();
+        let id = SiteId(1);
+        let mut site = SiteState::new(
+            id,
+            SiteArchetype::ParkingLot,
+            "Test".into(),
+            500.,
+            50.,
+            1,
+            (12, 12),
+        );
+        let strategy = &mut site.service_strategy;
+        strategy.maintenance_investment = 10.;
+        strategy.amenity_counts[AmenityType::WifiRestrooms.index()] = 1;
+        strategy.warranty_tier = WarrantyTier::Standard;
+        sites.viewed_site_id = Some(id);
+        sites.owned_sites.insert(id, site);
+
+        let mut app = App::new();
+        app.init_resource::<GameState>()
+            .insert_resource(sites)
+            .add_systems(Update, update_running_costs);
+        for station in [id, SiteId(2)] {
+            app.world_mut()
+                .spawn((Charger::default(), BelongsToSite::new(station)));
+        }
+        let readings = [
+            (RunningCost::Amenities, "$5/hr"),
+            (RunningCost::WarrantyPremium, "$60/mo"),
+            (RunningCost::HourlyTotal, "$15.08/hr"),
+        ]
+        .map(|(kind, expected)| {
+            (
+                app.world_mut().spawn((kind, Text::default())).id(),
+                expected,
+            )
+        });
+        app.update();
+        for (entity, expected) in readings {
+            assert_eq!(app.world().get::<Text>(entity).unwrap().0, expected);
+        }
     }
 }

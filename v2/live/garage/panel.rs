@@ -2,7 +2,10 @@
 //! A job owns the energy state; paint, meters and the hand targets just follow that pose.
 use crate::live::{lot, scenery::Batch};
 use bevy::prelude::*;
-use kilowatt_tycoon::resources::CharacterKind;
+use kilowatt_tycoon::{
+    resources::CharacterKind,
+    systems::garage::{Board, Circuit},
+};
 
 mod barriers;
 mod model;
@@ -10,15 +13,63 @@ mod paint;
 pub(in crate::live) use barriers::barriers;
 use paint::{Finish, Layers, Trim};
 
+mod layout;
+pub(in crate::live) use layout::Layout;
+
+/// Snapshot of the same installed chargers for the physical meter, button
+/// indicators and impact preview. A stalled visit can draw zero and still
+/// be interrupted. A visit already interrupted must not be counted twice.
+#[derive(Default, Clone, Copy)]
+pub(super) struct Readings {
+    pub output_kw: f32,
+    pub drawing: u64,
+    pub at_risk: usize,
+    pub interrupted_kw: f32,
+}
+
+impl Readings {
+    pub(super) fn record(
+        &mut self,
+        index: usize,
+        in_scope: bool,
+        unit: &kilowatt_tycoon::components::Charger,
+    ) {
+        if !unit.is_charging || unit.connectors.interrupted {
+            return;
+        }
+        let kw = unit.current_power_kw.max(0.);
+        if kw > 0.01 {
+            self.drawing |= 1u64.checked_shl(index as u32).unwrap_or(0);
+            self.output_kw += kw;
+        }
+        if in_scope {
+            self.at_risk += 1;
+            self.interrupted_kw += kw;
+        }
+    }
+    pub(super) fn active(self, board: Board, circuit: Circuit) -> bool {
+        board.range(circuit).is_some_and(|mut range| {
+            range.any(|i| self.drawing & 1u64.checked_shl(i as u32).unwrap_or(0) != 0)
+        })
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, Component)]
 pub(in crate::live) struct Pose {
     pub door: f32,
-    /// 0 and 1 are the paired branches. 2 is the feed common to both.
+    pub layout: Layout,
     pub selected: usize,
-    pub off: [f32; 3],
+    pub chosen: bool,
+    pub off: f32,
+    pub trip: f32,
+    /// Fraction of the utility contract drawn by the station's three phases.
+    pub load: f32,
+    /// Delivered charger output, independent of grid import and storage.
+    pub output_kw: f32,
+    /// One bit per bay drawing vehicle power. Supply lamps are independent.
+    pub drawing: u64,
     pub lock: f32,
     pub tag: f32,
-    pub verified: bool,
     pub seconds: f32,
     /// The technician uses the staff signature.
     pub owner: Option<CharacterKind>,
@@ -30,34 +81,54 @@ pub(in crate::live) enum Part {
     Switch(usize),
     Lock,
     Tag,
-    Verify,
 }
 
-const HINGE: Vec3 = Vec3::new(-0.436, 1.20, 0.297);
-const HANDLE: Vec3 = Vec3::new(0.786, 0., 0.052);
-const CHECK: Vec3 = Vec3::new(0.276, 1.46, 0.188);
-const GAUGE: Vec3 = Vec3::new(-0.276, 1.46, 0.157);
 const EYE: Vec3 = Vec3::new(-0.013, -0.013, 0.090);
 const GRIP: Vec3 = Vec3::new(0.011, 0., 0.080);
 const LOCK: Vec3 = Vec3::new(0., -0.063, 0.004);
-const CARD: Vec3 = Vec3::new(0.108, -0.122, 0.030);
-const EYELET: Vec3 = Vec3::new(0.108, -0.036, 0.033);
+// A short tether lets the tag hang in the gap above the next bay legend.
+const CARD: Vec3 = Vec3::new(0.099, -0.066, 0.030);
+const CARD_SIZE: Vec2 = Vec2::new(0.079, 0.124);
+const EYELET: Vec3 = Vec3::new(0.099, -0.013, 0.033);
 
-fn axle(i: usize) -> Vec3 {
-    match i {
-        0 => vec3(-0.196, 1.10, 0.161),
-        1 => vec3(0.196, 1.10, 0.161),
-        _ => vec3(0., 1.46, 0.161),
+fn door(pose: &Pose, side: f32) -> Transform {
+    Transform::from_translation(pose.layout.hinge(side))
+        .with_rotation(Quat::from_rotation_y(side * 1.966 * pose.door))
+}
+
+fn opening(pose: &Pose, i: usize) -> f32 {
+    let selected = if pose.selected == i { pose.off } else { 0. };
+    if i == pose.layout.schedule.ticket {
+        selected.max(pose.trip)
+    } else {
+        selected
     }
 }
 
-fn door(pose: &Pose) -> Transform {
-    Transform::from_translation(HINGE).with_rotation(Quat::from_rotation_y(-1.97 * pose.door))
+/// Load the spring, snap through the centre at the contactor sound and
+/// settle against the stop. A live pointer preview ends at the detent.
+pub(super) fn stroke(t: f32) -> f32 {
+    let ease = |t: f32| {
+        let t = t.clamp(0., 1.);
+        t * t * (3. - 2. * t)
+    };
+    0.36 * ease((t - 0.23) / 0.27) + 0.672 * ease((t - 0.515) / 0.112)
+        - 0.032 * ease((t - 0.627) / 0.079)
+}
+
+pub(super) fn other_end(pose: &Pose, i: usize) -> Vec3 {
+    let angle = if opening(pose, i) < 0.5 { 0.64 } else { -0.64 };
+    pose.layout
+        .mount(i)
+        .with_rotation(Quat::from_rotation_x(angle))
+        .transform_point(GRIP)
 }
 
 fn switch(pose: &Pose, i: usize) -> Transform {
-    let angle = 1.28 * (pose.off[i] - 0.5);
-    Transform::from_translation(axle(i)).with_rotation(Quat::from_rotation_x(angle))
+    let angle = 1.28 * (opening(pose, i) - 0.5);
+    pose.layout
+        .mount(i)
+        .with_rotation(Quat::from_rotation_x(angle))
 }
 
 /// The shackle and signed card swing from the actual hasp. The card has
@@ -74,21 +145,16 @@ fn hanging(pose: &Pose, card: bool) -> Transform {
         + (pose.seconds * 2.4 + phase).sin() * if card { 0.036 } else { 0.008 };
     Transform::from_translation(at + vec3(side, -0.14, 0.31) * travel)
         .with_rotation(Quat::from_rotation_z(swing))
+        .with_scale(pose.layout.mount(pose.selected).scale)
 }
 
-// At the shared feed the card hangs between the two bay numbers. Rotate the
-// cord down the same arc, leaving the card upright at its new eyelet.
-fn card(pose: &Pose, cord: bool) -> Transform {
-    let mut hanging = hanging(pose, true);
-    if pose.selected == 2 {
-        let eyelet = vec3(-EYELET.y, -EYELET.x, EYELET.z);
-        if cord {
-            hanging.rotation *= Quat::from_rotation_arc(EYELET.normalize(), eyelet.normalize());
-        } else {
-            hanging.translation += hanging.rotation * (eyelet - EYELET);
-        }
-    }
-    hanging
+/// Hold the loop at the eye while the body is pressed onto the free leg.
+fn lock_body(pose: &Pose) -> Transform {
+    let mut xf = hanging(pose, false);
+    let t = ((pose.lock - 0.68) / 0.32).clamp(0., 1.);
+    let lift = 0.022 * (1. - t * t * (3. - 2. * t));
+    xf.translation = xf.transform_point(Vec3::NEG_Y * lift);
+    xf
 }
 
 /// Before a prop appears the pointer should aim at its destination.
@@ -97,8 +163,9 @@ pub(in crate::live) fn target(pose: &Pose, part: Part) -> Vec3 {
         // The outside handle swings behind the open door, sometimes
         // completely off a phone screen. Let the player push the inside
         // of the leaf. The hand itself still follows the physical handle.
-        let inside = vec3(0.225, -0.39, -0.042);
-        return door(pose).transform_point(HANDLE.lerp(inside, pose.door));
+        // Put the close-door hint level with the plinth, below the labels.
+        let inside = vec3(-0.112, 0.536 - pose.layout.center(), -0.042);
+        return door(pose, 1.).transform_point(pose.layout.handle(1.).lerp(inside, pose.door));
     }
     let mut mounted = *pose;
     if mounted.lock == 0. {
@@ -113,46 +180,79 @@ pub(in crate::live) fn target(pose: &Pose, part: Part) -> Vec3 {
 /// Hands follow the full mounting arc, including entry into and exit from view.
 pub(in crate::live) fn grip(pose: &Pose, part: Part) -> Vec3 {
     match part {
-        Part::Door => door(pose).transform_point(HANDLE),
+        Part::Door => door(pose, 1.).transform_point(pose.layout.handle(1.)),
         Part::Switch(i) => switch(pose, i).transform_point(GRIP),
-        Part::Lock => hanging(pose, false).transform_point(LOCK),
-        Part::Tag => card(pose, false).transform_point(EYELET),
-        Part::Verify => CHECK,
+        Part::Lock => lock_body(pose).transform_point(LOCK),
+        Part::Tag => hanging(pose, true).transform_point(EYELET),
     }
 }
 
-#[derive(Clone, Copy, Component)]
+#[derive(Clone, Copy, Debug, PartialEq, Component)]
 pub(in crate::live) enum Movement {
-    Door,
+    Door(f32),
     Lever(usize),
     Line(usize),
+    Draw(usize),
+    Trace(usize),
     Frame,
     Gauge,
-    Light,
+    Segment(usize, usize),
     Padlock,
+    Shackle,
     Card,
-    Cord,
     Signature(Option<CharacterKind>),
 }
 
 impl Movement {
     fn placement(self, pose: &Pose) -> (Transform, bool) {
-        let live = |i: usize| pose.off[2] < 0.5 && pose.off[i] < 0.5;
+        let board = pose.layout;
+        let schedule = board.schedule;
+        let live = |i| {
+            if opening(pose, i) >= 0.5 || opening(pose, schedule.count) >= 0.5 {
+                return false;
+            }
+            if i < schedule.count && schedule.row_switches() > 0 {
+                let row = schedule.index(Circuit::Row(i / schedule.columns()));
+                return opening(pose, row) < 0.5;
+            }
+            true
+        };
         match self {
-            Self::Door => (door(pose), true),
+            Self::Door(side) => (door(pose, side), true),
             Self::Lever(i) => (switch(pose, i), true),
-            Self::Line(i) => (Transform::from_translation(axle(i)), live(i)),
-            Self::Frame => (Transform::from_translation(axle(pose.selected)), true),
+            Self::Line(i) => (board.mount(i), live(i)),
+            Self::Draw(i) => {
+                let powered = live(i)
+                    && schedule.range(schedule.switch(i)).is_some_and(|mut range| {
+                        range.any(|k| {
+                            live(k) && (pose.drawing & 1u64.checked_shl(k as u32).unwrap_or(0)) != 0
+                        })
+                    });
+                (board.mount(i), powered)
+            }
+            Self::Trace(i) => {
+                let scope = schedule.switch(pose.selected);
+                let selected =
+                    i == pose.selected || scope == Circuit::Main || schedule.feeds(scope, i);
+                (board.mount(i), pose.chosen && pose.off < 0.5 && selected)
+            }
+            Self::Frame => (board.mount(pose.selected), pose.chosen),
+            Self::Segment(place, bar) => (
+                model::led(board, place, bar),
+                model::lit(pose.output_kw, place, bar),
+            ),
             Self::Gauge => (
-                Transform::from_translation(GAUGE)
-                    .with_rotation(Quat::from_rotation_z(-0.47 + 1.90 * pose.off[2])),
+                Transform::from_translation(board.gauge()).with_rotation(Quat::from_rotation_z(
+                    std::f32::consts::PI * (0.5 - pose.load.clamp(0., 1.)),
+                )),
                 true,
             ),
-            Self::Light => (Transform::from_translation(CHECK), pose.verified),
-            Self::Padlock => (hanging(pose, false), pose.lock > 0.001),
-            Self::Card => (card(pose, false), pose.tag > 0.001),
-            Self::Cord => (card(pose, true), pose.tag > 0.001),
-            Self::Signature(owner) => (card(pose, false), pose.tag > 0.001 && pose.owner == owner),
+            Self::Shackle => (hanging(pose, false), pose.lock > 0.001),
+            Self::Padlock => (lock_body(pose), pose.lock > 0.001),
+            Self::Card => (hanging(pose, true), pose.tag > 0.001),
+            Self::Signature(owner) => {
+                (hanging(pose, true), pose.tag > 0.001 && pose.owner == owner)
+            }
         }
     }
 }
@@ -185,34 +285,56 @@ pub(in crate::live) fn spawn(
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<StandardMaterial>,
     server: &AssetServer,
-    numbers: [Option<usize>; 2],
+    numbers: &[usize],
+    board: Layout,
 ) {
     let finish = Finish::new(materials, server);
     let mut base = Layers::default();
-    model::enclosure(&mut base);
-    let mut moving =
-        |motion: Movement, part: Layers| part.draw(parent, meshes, &finish, Some(motion));
-    // A single-bay order only exposes one branch. The other two positions
-    // retain the steel blanks, with no fictitious, unpickable handles.
-    for (i, number) in numbers.into_iter().chain([None]).enumerate() {
-        let present = if i == 2 {
-            numbers[1].is_some()
-        } else {
-            number.is_some()
-        };
-        model::branch(&mut base, i, present, number);
-        if present {
-            moving(Movement::Lever(i), model::lever());
-            moving(Movement::Line(i), model::lamp());
+    model::enclosure(&mut base, board);
+    model::meter(&mut base, board);
+    let schedule = board.schedule;
+    let bar = model::segment().hardware(meshes, &finish);
+    for place in 0..5 {
+        for segment in 0..7 {
+            bar.draw(parent, Movement::Segment(place, segment));
         }
     }
-    moving(Movement::Door, model::door(numbers));
+    let red = model::lever(model::HandleType::Bay).hardware(meshes, &finish);
+    let amber = model::lever(model::HandleType::Row).hardware(meshes, &finish);
+    let main = model::lever(model::HandleType::Main).hardware(meshes, &finish);
+    let lamp = model::lamp().hardware(meshes, &finish);
+    let draw = model::drawing().hardware(meshes, &finish);
+    let trace = model::trace().hardware(meshes, &finish);
+    for i in 0..schedule.switch_count() {
+        let mut unit = Layers::default();
+        let circuit = schedule.switch(i);
+        let hardware = match circuit {
+            Circuit::Main => &main,
+            Circuit::Row(_) => &amber,
+            _ => &red,
+        };
+        model::branch(&mut unit, circuit, numbers.get(i).copied());
+        hardware.draw(parent, Movement::Lever(i));
+        trace.draw(parent, Movement::Trace(i));
+        draw.draw(parent, Movement::Draw(i));
+        lamp.draw(parent, Movement::Line(i));
+        base.append(unit, board.mount(i));
+    }
+    for i in schedule.count..schedule.slots {
+        let mut unit = Layers::default();
+        model::spare(&mut unit);
+        base.append(unit, board.slot(i));
+    }
+    let mut moving =
+        |motion: Movement, part: Layers| part.draw(parent, meshes, &finish, Some(motion));
+    for side in [-1., 1.] {
+        moving(Movement::Door(side), model::door(board, numbers, side));
+    }
     moving(Movement::Frame, model::outline());
     moving(Movement::Gauge, model::needle());
-    moving(Movement::Light, model::check_light());
+    moving(Movement::Shackle, model::shackle());
     moving(Movement::Padlock, model::padlock());
     moving(Movement::Card, model::tag());
-    moving(Movement::Cord, model::cord());
     use CharacterKind::{Ant, Mallard, Raccoon};
     for (index, owner) in [Some(Ant), Some(Mallard), Some(Raccoon), None]
         .into_iter()
@@ -241,22 +363,83 @@ mod tests {
     }
 
     #[test]
-    fn directory_clears_the_handles_in_both_rest_positions() {
-        let leaf = model::door([Some(4), Some(5)]);
-        let closed = door(&Pose::default());
-        let inside = surface(&leaf.ink, closed)
-            .map(|v| v.z)
-            .fold(f32::INFINITY, f32::min);
-        let lever = model::lever();
-        for off in [0., 1.] {
-            let pose = Pose {
-                off: [off; 3],
+    fn both_leaves_clear_the_numbered_levers_locks_and_tags() {
+        let shackle = model::shackle();
+        let padlock = model::padlock();
+        let tag = model::tag();
+        for count in [2, 8, 12, 24, 36] {
+            let layout = Layout {
+                schedule: Board::new(count, count, 0),
                 ..default()
             };
-            for i in 0..=2 {
-                let mount = switch(&pose, i);
-                for batch in [&lever.steel, &lever.enamel] {
-                    assert!(surface(batch, mount).all(|p| p.z < inside));
+            let mut pose = Pose {
+                layout,
+                ..default()
+            };
+            let mut inside = f32::INFINITY;
+            for side in [-1., 1.] {
+                let numbers = (1..=count).collect::<Vec<_>>();
+                let leaf = model::door(layout, &numbers, side);
+                let closed = door(&pose, side);
+                for batch in [&leaf.ink, &leaf.enamel, &leaf.steel] {
+                    inside = surface(batch, closed).map(|p| p.z).fold(inside, f32::min);
+                }
+            }
+            for i in 0..layout.schedule.switch_count() {
+                pose.selected = i;
+                let lever = model::lever(model::HandleType::for_circuit(layout.schedule.switch(i)));
+                for off in [0., 0.5, 1.] {
+                    pose.off = off;
+                    pose.tag = off;
+                    pose.lock = off;
+                    for batch in [&lever.steel, &lever.enamel] {
+                        assert!(
+                            surface(batch, switch(&pose, i)).all(|p| p.z < inside),
+                            "{count} {i} lever"
+                        );
+                    }
+                    if off == 1. {
+                        assert!(
+                            surface(&shackle.steel, hanging(&pose, false)).all(|p| p.z < inside),
+                            "{count} {i} shackle"
+                        );
+                        for batch in [&padlock.steel, &padlock.enamel, &padlock.ink] {
+                            assert!(
+                                surface(batch, lock_body(&pose)).all(|p| p.z < inside),
+                                "{count} {i} padlock"
+                            );
+                        }
+                        assert!(
+                            surface(&tag.enamel, hanging(&pose, true)).all(|p| p.z < inside),
+                            "{count} {i} card"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_board_never_renumbers_or_moves_when_the_ticket_changes() {
+        for slots in [2, 8, 12, 24, 36] {
+            let board = Layout {
+                schedule: Board::new(slots, slots, 0),
+                ..default()
+            };
+            let mut targets = Vec::<Vec3>::new();
+            for i in 0..board.schedule.switch_count() {
+                let at = board.mount(i);
+                assert!(targets.iter().all(|p| p.distance(at.translation) > 0.19));
+                targets.push(at.translation);
+                assert!(at.translation.x.abs() + at.scale.x * 0.17 < board.width() * 0.5 - 0.07);
+                if i < slots {
+                    for count in i + 1..=slots {
+                        let changed = Layout {
+                            schedule: Board::new(slots, count, count - 1),
+                            ..board
+                        };
+                        assert_eq!(at, changed.mount(i));
+                    }
                 }
             }
         }
@@ -269,14 +452,14 @@ mod tests {
                 selected,
                 ..default()
             };
-            pose.off[selected] = 1.;
+            pose.off = 1.;
             let mount = target(&pose, Part::Tag);
             let mut previous = grip(&pose, Part::Tag);
             for step in 0..=60 {
                 pose.tag = step as f32 / 60.;
                 let eye = grip(&pose, Part::Tag);
                 assert!(eye.distance(previous) < 0.017);
-                assert!(eye.distance(card(&pose, true).transform_point(EYELET)) < 1e-5);
+                assert!(eye.distance(hanging(&pose, true).transform_point(EYELET)) < 1e-5);
                 previous = eye;
             }
             assert!(previous.distance(mount) < 1e-5);
@@ -284,11 +467,122 @@ mod tests {
     }
 
     #[test]
-    fn shared_feed_controls_both_indicators_and_only_the_owner_signs() {
+    fn outage_preview_counts_waiting_sessions_but_only_meters_delivered_power() {
+        use kilowatt_tycoon::components::Charger;
+        let board = Board::new(36, 34, 1);
+        let mut r = Readings::default();
+        for (i, kw, active, interrupted) in [
+            (0, 18., true, false),
+            (2, 99., false, false),
+            (9, 11., true, false),
+            (10, 40., true, true),
+            (11, 0., true, false),
+            (33, 7.5, true, false),
+        ] {
+            let mut unit = Charger {
+                current_power_kw: kw,
+                is_charging: active,
+                ..default()
+            };
+            unit.connectors.interrupted = interrupted;
+            r.record(i, board.feeds(Circuit::Row(1), i), &unit);
+        }
+        assert_eq!((r.output_kw, r.at_risk, r.interrupted_kw), (36.5, 2, 11.));
+        assert!(r.active(board, Circuit::Main));
+        for i in 0..board.count {
+            assert_eq!(r.active(board, board.branch(i)), matches!(i, 0 | 9 | 33));
+        }
+        for i in 0..board.row_switches() {
+            assert_eq!(r.active(board, Circuit::Row(i)), i != 2);
+        }
+    }
+
+    #[test]
+    fn scope_follows_the_last_installed_bay_and_clears_on_the_throw() {
+        let schedule = Board::new(36, 31, 29);
+        let mut pose = Pose {
+            layout: Layout {
+                schedule,
+                ..default()
+            },
+            selected: schedule.index(Circuit::Row(3)),
+            ..default()
+        };
+        assert!(!Movement::Trace(29).placement(&pose).1);
+        pose.chosen = true;
+        for i in 0..schedule.switch_count() {
+            assert_eq!(
+                Movement::Trace(i).placement(&pose).1,
+                (27..31).contains(&i) || i == pose.selected
+            );
+        }
+        pose.off = stroke(0.5);
+        assert!(Movement::Trace(30).placement(&pose).1);
+        assert!(Movement::Line(30).placement(&pose).1);
+        pose.off = stroke(0.65);
+        assert!(!Movement::Trace(30).placement(&pose).1);
+        assert!(!Movement::Line(30).placement(&pose).1);
+        assert!(Movement::Line(26).placement(&pose).1);
+        assert!((stroke(1.) - 1.).abs() < 1e-6);
+    }
+
+    #[test]
+    fn load_and_supply_are_independent() {
+        let mut pose = Pose {
+            load: 0.5,
+            drawing: 0b10,
+            ..default()
+        };
+        assert!(Movement::Line(0).placement(&pose).1);
+        assert!(!Movement::Draw(0).placement(&pose).1);
+        assert!(Movement::Draw(1).placement(&pose).1);
+        assert_eq!(Movement::Gauge.placement(&pose).0.rotation, Quat::IDENTITY);
+        pose.selected = 2;
+        pose.off = 1.;
+        assert!(!Movement::Draw(1).placement(&pose).1);
+        // Other loads at the site can still keep the meter up.
+        assert_eq!(Movement::Gauge.placement(&pose).0.rotation, Quat::IDENTITY);
+        pose.load = 0.;
+        assert!((Movement::Gauge.placement(&pose).0.rotation * Vec3::Y).x < -0.99);
+    }
+
+    #[test]
+    fn isolating_a_row_drops_only_its_lamps_and_keeps_the_bay_levers_in_place() {
+        let schedule = Board::new(36, 32, 7);
+        let mut pose = Pose {
+            layout: Layout {
+                schedule,
+                ..default()
+            },
+            off: 1.,
+            drawing: u64::MAX,
+            ..default()
+        };
+        for row in 0..schedule.row_switches() {
+            pose.selected = schedule.index(Circuit::Row(row));
+            for i in 0..schedule.count {
+                assert_eq!(Movement::Line(i).placement(&pose).1, i / 9 != row);
+                assert_eq!(Movement::Draw(i).placement(&pose).1, i / 9 != row);
+                assert_eq!(opening(&pose, i), 0.);
+            }
+            assert!(
+                Movement::Line(schedule.index(Circuit::Main))
+                    .placement(&pose)
+                    .1
+            );
+        }
+        pose.selected = schedule.index(Circuit::Main);
+        for i in 0..schedule.switch_count() {
+            assert!(!Movement::Line(i).placement(&pose).1);
+        }
+    }
+
+    #[test]
+    fn main_controls_every_indicator_and_only_the_owner_signs() {
         let mut pose = Pose {
             door: 1.,
             selected: 1,
-            off: [0., 1., 0.],
+            off: 1.,
             lock: 1.,
             tag: 1.,
             owner: Some(CharacterKind::Ant),
@@ -298,10 +592,9 @@ mod tests {
         assert!(!Movement::Line(1).placement(&pose).1);
         assert!(Movement::Signature(pose.owner).placement(&pose).1);
         assert!(!Movement::Signature(None).placement(&pose).1);
-        assert!(!Movement::Light.placement(&pose).1);
         let right_lock = target(&pose, Part::Lock);
         pose.selected = 2;
-        pose.off = [0., 0., 1.];
+        pose.off = 1.;
         assert!(!(0..=2).any(|i| Movement::Line(i).placement(&pose).1));
         let main_lock = target(&pose, Part::Lock);
         assert!(main_lock.y > right_lock.y && main_lock.x < right_lock.x);

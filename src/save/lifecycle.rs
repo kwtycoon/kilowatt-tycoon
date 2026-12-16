@@ -129,7 +129,7 @@ pub(super) fn launch(world: &mut World) {
     let changed = reviewed != files.company.revision();
     let records = files
         .weekly
-        .read::<weekly::WeeklyRecords>(&files.device, |_| true)
+        .read::<weekly::WeeklyRecords>(&files.device, |_, _| true)
         .map_err(|e| warn!("Could not load weekly scores: {e}"))
         .unwrap_or_default()
         .unwrap_or_default();

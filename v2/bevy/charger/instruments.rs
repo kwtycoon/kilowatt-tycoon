@@ -71,6 +71,85 @@ impl Console {
     }
 }
 
+/// Front diagnostic socket. Its contact plane is also the probe's stop.
+/// The small pedestal has its socket beside the reader, the taller cabinets
+/// have a separate fitting between the instructions and the red control.
+pub(super) fn isolation(model: usize) -> (Vec3, f32) {
+    let depth = size(model).depth * 0.5;
+    if model == 1 {
+        (vec3(-0.086, 0.951, depth + 0.040), 0.63)
+    } else {
+        (
+            vec3(
+                if model == 2 { -0.111 } else { -0.151 },
+                0.762,
+                depth + 0.031,
+            ),
+            1.,
+        )
+    }
+}
+
+impl Parts {
+    pub(super) fn test_socket(&mut self, model: usize) {
+        use Plane::Front;
+        let (at, k) = isolation(model);
+        let rim = |x, y, z| at + vec3(x, y, z) * k;
+        self.rubber.case(
+            Front,
+            rim(0., 0., -0.014),
+            vec3(0.112, 0.086, 0.014) * k,
+            0.012 * k,
+            0x18232f,
+        );
+        for side in [-1., 1.] {
+            self.steel
+                .screw(Front, rim(side * 0.046, 0., -0.006), 0.005 * k);
+        }
+        self.steel.bore(
+            at,
+            Vec3::Z,
+            &[
+                (-0.009 * k, 0.037 * k),
+                (-0.003 * k, 0.037 * k),
+                (0.003 * k, 0.032 * k),
+                (0.003 * k, 0.029 * k),
+                (0., 0.028 * k),
+            ],
+            0xb8c3cd,
+        );
+        self.enamel
+            .bore(at, Vec3::Z, &[(0., 0.029 * k), (0., 0.024 * k)], 0xe8ad23);
+        self.rubber.bore(
+            at,
+            Vec3::Z,
+            &[
+                (0., 0.024 * k),
+                (0., 0.014 * k),
+                (-0.005 * k, 0.013 * k),
+                (-0.005 * k, 0.0005 * k),
+            ],
+            0x141c28,
+        );
+        self.steel.bore(
+            at,
+            Vec3::Z,
+            &[(-0.005 * k, 0.008 * k), (0., 0.007 * k), (0., 0.0005 * k)],
+            0xb69251,
+        );
+        for i in 0..8 {
+            let (sin, cos) = (i as f32 * std::f32::consts::FRAC_PI_4).sin_cos();
+            self.glass.case(
+                Front,
+                rim(0.020 * cos, 0.020 * sin, 0.0008),
+                Vec3::splat(0.004 * k),
+                0.001 * k,
+                0x475963,
+            );
+        }
+    }
+}
+
 /// Surface of the contactless reader, shared by the model and the tester.
 #[allow(dead_code, reason = "Only the live scene has a repair crew")]
 pub(crate) fn reader(model: usize) -> Vec3 {

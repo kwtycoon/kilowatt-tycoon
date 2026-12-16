@@ -168,7 +168,7 @@ fn input(
             5 => command == Some(&Meter),
             7 => command == Some(&Next),
             9 => command == Some(&Previous),
-            87 => secondary.is_some_and(|p| p.tab == ui::SecondaryNav::StatsOperations),
+            87 => primary == Some(&Deck::Open(ui::SecondaryNav::StatsOperations)),
             89 => fault.is_some_and(|r| Some(r.0) == test.faulty),
             17 => command == Some(&Next),
             19 => command == Some(&Previous),
@@ -178,20 +178,21 @@ fn input(
             32 | 36 => action.is_some_and(|a| a.action == Action::UpgradeAntiTheft),
             38 | 69 | 105 => energy && lens.is_some(),
             72 => badge.is_some_and(|b| Some(b.0) == test.charger),
-            57 | 84 => primary == Some(&Deck::Manage),
-            58 | 85 => primary == Some(&Deck::Open(ui::SecondaryNav::StatsSummary)),
+            57 | 85 => primary == Some(&Deck::Manage),
+            58 => primary == Some(&Deck::Open(ui::SecondaryNav::StatsSummary)),
             61 => secondary.is_some_and(|p| p.tab == ui::SecondaryNav::StatsPower),
             68 | 112 => primary == Some(&Deck::Open(ui::SecondaryNav::BuildChargers)),
             74 => command == Some(&Close),
             107 => controls,
             110 | 123 => plus && policy == Some(&ui::StrategyControl::BessMode),
-            114 => secondary.is_some_and(|p| p.tab == ui::SecondaryNav::BuildUpgrades),
+            114 => primary == Some(&Deck::Open(ui::SecondaryNav::Upgrades)),
             115 => upgrade == Some(&Upgrade::Expand(super::super::upgrades::Group::Power)),
             116 => {
                 listing && upgrade == Some(&Upgrade::Preview(UpgradeId::AdvancedPowerManagement))
             }
             117 => upgrade == Some(&Upgrade::Install(UpgradeId::AdvancedPowerManagement)),
             120 => upgrade == Some(&Upgrade::Page(ui::SecondaryNav::StrategyPower)),
+            128 => energy && lens.is_some(),
             130 => energy && lens.is_none(),
             _ => return,
         };
@@ -218,7 +219,7 @@ fn verify_readings(
     ticker: Single<&Text, With<ui::NewsTickerText>>,
     environment: Res<EnvironmentState>,
 ) {
-    if !matches!(test.frame, 15 | 16 | 21 | 52 | 64 | 73 | 98) {
+    if !matches!(test.frame, 15 | 16 | 21 | 52 | 73 | 98 | 129) {
         return;
     }
     let site = sites.active_site().unwrap();
@@ -242,7 +243,7 @@ fn verify_readings(
             assert!(shows(root, " m  ·  Connected"));
         }
         21 => assert!(shows(inspector.single().unwrap(), "Cable [K]")),
-        52 | 64 => {
+        52 | 129 => {
             let meter = &site.utility_meter;
             let net = meter.total_cost() - meter.total_export_revenue;
             assert_eq!(total.0, format!("{:.0} kVA", site.phase_loads.total_load()));
@@ -396,7 +397,7 @@ fn inspect_result(
             labels.0.len()
         ),
         64 => {
-            assert!(energy.open && !labels.0.is_empty());
+            assert!(mode.drawer && !energy.open && labels.0.is_empty());
             assert_eq!(tabs.secondary, ui::SecondaryNav::StatsPower);
         }
         75 => assert!(selected.0.is_none() && menu.is_empty()),
@@ -429,7 +430,7 @@ fn inspect_result(
             );
         }
         109 | 122 => {
-            assert!(energy.open);
+            assert!(mode.drawer && !energy.open && labels.0.is_empty());
             assert_eq!(tabs.secondary, ui::SecondaryNav::StrategyPower);
         }
         111 => {

@@ -23,8 +23,23 @@ use kilowatt_tycoon::{
 };
 use std::{path::PathBuf, time::Duration};
 
+// The dedicated film samples 90 Hz through the break, then eases back
+// to 30 Hz. The extra frames cover the same amount of simulated time.
+const EXTRA_DROP: u32 = 18;
+
+fn film_rate(commands: &mut Commands, normal: f32) {
+    let u = normal.clamp(0., 1.);
+    let seconds = (1. + 2. * u * u * (3. - 2. * u)) / 90.;
+    commands.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f32(
+        seconds,
+    )));
+}
+
 #[derive(Resource, Default)]
 struct Trial {
+    cut_film: bool,
+    theft: bool,
+    prevention: bool,
     elapsed: u32,
     phase: u32,
     t: u32,
@@ -33,7 +48,7 @@ struct Trial {
     contact: usize,
     worked: usize,
     prepared: bool,
-    assisted: usize,
+    tech_frames: usize,
     owed: f32,
     shots: u32,
     saved: u32,
@@ -43,6 +58,12 @@ struct Trial {
 }
 
 impl Trial {
+    // Let the previous guard's success notification expire before
+    // introducing a new incident in the visible Follow interface.
+    fn incident_tick(&self) -> u32 {
+        self.t.saturating_sub(if self.prevention { 36 } else { 0 })
+    }
+
     fn next(&mut self) {
         self.phase += 1;
         self.t = 0;
@@ -51,10 +72,33 @@ impl Trial {
 }
 
 pub(super) fn install(app: &mut App) {
+    if std::env::args().any(|arg| arg == "--film-work-order") {
+        use crate::live::people::work_order;
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
+            1. / 30.,
+        )))
+        .add_systems(OnEnter(AppState::Loading), choose.after(super::profile))
+        .add_systems(
+            Update,
+            set_location
+                .after(drive)
+                .before(photo::toggle)
+                .before(GameSystemSet::TimeUpdate)
+                .run_if(in_state(AppState::Playing)),
+        )
+        .add_systems(Last, export_short);
+        work_order::install(app);
+        return;
+    }
     app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
         1. / 30.,
     )))
-    .init_resource::<Trial>()
+    .insert_resource(Trial {
+        cut_film: std::env::args().any(|arg| matches!(arg.as_str(), "--film-cut" | "--film-theft")),
+        theft: std::env::args().any(|arg| arg == "--film-theft"),
+        prevention: std::env::args().any(|arg| arg == "--film-prevention"),
+        ..default()
+    })
     .add_systems(OnEnter(AppState::Loading), choose.after(super::profile))
     .add_systems(
         Update,
@@ -63,6 +107,13 @@ pub(super) fn install(app: &mut App) {
             .before(crate::live::garage::control)
             .before(photo::toggle)
             .before(GameSystemSet::TimeUpdate)
+            .run_if(in_state(AppState::Playing)),
+    )
+    .add_systems(
+        PostUpdate,
+        prevention_shot
+            .after(crate::live::observe::track)
+            .before(crate::live::sync_camera)
             .run_if(in_state(AppState::Playing)),
     )
     .add_systems(Last, verify);
@@ -82,6 +133,38 @@ fn shot(orbit: &mut Orbit, eye: Vec3, point: Vec3) {
     orbit.yaw = dir.x.atan2(dir.z);
     orbit.pitch = (dir.y / dir.length()).asin();
     orbit.distance = dir.length();
+}
+
+// Stay in normal Follow through the escape. Finish with an inspection
+// of the intact lead and the operator still on guard.
+fn prevention_shot(
+    trial: Res<Trial>,
+    scene: Res<Scene>,
+    sites: Res<MultiSiteManager>,
+    mut mode: ResMut<ViewMode>,
+    mut orbit: Single<&mut Orbit>,
+) {
+    if !trial.prevention || trial.phase != 3 || trial.t < 60 {
+        return;
+    }
+    let base = equipment::mounting(&scene, sites.active_site().unwrap(), (8, 9));
+    let t = trial.t;
+    let (focus, offset) = if t < 107 {
+        let u = (t - 60) as f32 / 47.;
+        (
+            vec3(0.426, 0.71, 0.042),
+            vec3(1.48 + 0.36 * u, 0.22, 1.22 + 0.12 * u),
+        )
+    } else {
+        let u = ((t - 107) as f32 / 53.).min(1.);
+        (
+            vec3(-0.30, 0.945, 0.23),
+            vec3(1.21 + 0.46 * u, 0.42, 3.24 + 0.31 * u),
+        )
+    };
+    let center = base.transform_point(focus);
+    shot(&mut orbit, center + base.rotation * offset, center);
+    mode.focus = Some(**orbit);
 }
 
 fn intruder(
@@ -144,13 +227,16 @@ fn stage(
     ),
     mut sites: ResMut<MultiSiteManager>,
     mut units: Query<(Entity, &mut Charger)>,
-    (actors, hosts, patrol, hero, contact, garage): (
+    (actors, hosts, patrol, hero, contact, garage, tech, approach, profile): (
         Res<Actors>,
         Query<&Transform, With<Host>>,
         Res<Patrol>,
         Res<HeroAssignment>,
         Res<ServiceContact>,
         Res<crate::live::garage::Garage>,
+        Res<TechnicianState>,
+        Res<TechnicianApproach>,
+        Res<PlayerProfile>,
     ),
     (mut pointer, projection): (ResMut<GamePointer>, WorldProjection),
     mut keys: ResMut<ButtonInput<KeyCode>>,
@@ -163,9 +249,9 @@ fn stage(
         Option<&RadialMenuButton>,
         Option<&Name>,
     )>,
-    (hackers, robbers, leads, technicians): (
+    (hackers, mut robbers, leads, technicians): (
         Query<&Hacker>,
-        Query<&Robber>,
+        Query<&mut Robber>,
         Res<Leads>,
         Query<(Entity, &Technician)>,
     ),
@@ -196,7 +282,10 @@ fn stage(
     let phase = trial.phase;
     // Leaving the incident camera restores the original guard post. Keep
     // the number and broken lead of the quoted charger beside its price.
-    if (phase == 3 && t >= 50) || (phase == 4 && t < 25) || (phase == 5 && (19..=44).contains(&t)) {
+    if (phase == 3 && t >= 50 && !trial.cut_film && !trial.prevention)
+        || (phase == 4 && t < 25)
+        || (phase == 5 && (19..=44).contains(&t))
+    {
         mode.focus = None;
         let base = pad(8);
         let center = base.transform_point(vec3(0.62, 0.98, 0.14));
@@ -282,9 +371,9 @@ fn stage(
                 let (mut watch, ..) = buttons
                     .iter_mut()
                     .find(|(_, _, _, name)| {
-                        name.is_some_and(|name| name.as_str() == "Watch operator")
+                        name.is_some_and(|name| name.as_str() == "View operator")
                     })
-                    .expect("walk status must offer Watch");
+                    .expect("walk status must offer View");
                 *watch = Interaction::Pressed;
             }
             68 | 120 => press(KeyCode::F8, &mut keys),
@@ -391,21 +480,66 @@ fn stage(
             }
         }
         2 => {
+            let t = trial.incident_tick();
             if t == 18 {
-                trial.intruder = Some(intruder(&mut commands, site, c, 8, false, 178.5));
+                let duration = if trial.prevention {
+                    4500. // Upper end of the ordinary theft countdown.
+                } else if trial.theft {
+                    5.2 * clock.speed.multiplier()
+                } else if trial.cut_film {
+                    234.
+                } else {
+                    178.5
+                };
+                trial.intruder = Some(intruder(
+                    &mut commands,
+                    site,
+                    c,
+                    8,
+                    trial.theft || trial.prevention,
+                    duration,
+                ));
                 trial.contact = 0;
             }
             if t == 22 {
                 press(KeyCode::KeyF, &mut keys);
             }
+            if trial.prevention && t == 34 {
+                // Slow the whole simulation equally for both actors.
+                film_rate(&mut commands, 0.25);
+            }
+            if trial.cut_film && t == 24 {
+                press(KeyCode::F8, &mut keys);
+            }
             if t > 22 {
                 let id = trial.intruder.unwrap();
                 if let Some(&p) = actors.grinding.get(&id) {
+                    if trial.cut_film {
+                        let seconds = if trial.theft {
+                            robbers.get(id).unwrap().steal_timer / clock.speed.multiplier()
+                        } else {
+                            hackers.get(id).unwrap().hack_timer / clock.speed.hack_multiplier()
+                        };
+                        if seconds < 0.4 {
+                            film_rate(&mut commands, (seconds - 0.16) / 0.24);
+                        }
+                    }
                     let frame = pad(8);
                     assert!(
                         p.distance(frame.transform_point(equipment::lead::cut_point(3))) < 0.035
                     );
                     trial.contact += 1;
+                    if trial.prevention {
+                        match trial.contact {
+                            40 => {
+                                assert_eq!(mode.follow.target, Some(id));
+                                assert!(hero.guards(site.id, b));
+                                press(KeyCode::KeyH, &mut keys);
+                            }
+                            68 => assert!(patrol.walking_to(c)),
+                            _ => {}
+                        }
+                    }
                     trial.snap = match trial.contact {
                         8 => Some("approach"),
                         44 => Some("grinder"),
@@ -414,7 +548,39 @@ fn stage(
                         _ => None,
                     };
                 }
-                if units.get(c).unwrap().1.current_fault == Some(FaultType::CableDamage) {
+                if trial.prevention {
+                    assert!(units.get(c).unwrap().1.current_fault.is_none());
+                    if let Ok(mut thief) = robbers.get_mut(id)
+                        && thief.phase == RobberPhase::Fleeing
+                    {
+                        assert!(hero.guards(site.id, c) && thief.steal_timer > 0.);
+                        assert!(trial.contact > 68 && !leads.severed(c));
+                        // Choose an exit down the clear aisle for the shot.
+                        let map = crate::live::input::SiteProjection {
+                            center: scene.center,
+                        };
+                        thief.move_target = map.world(pad(8).transform_point(vec3(40., 0., 14.)));
+                        trial.next();
+                    }
+                    return;
+                }
+                let fault = if trial.theft {
+                    FaultType::CableTheft
+                } else {
+                    FaultType::CableDamage
+                };
+                if units.get(c).unwrap().1.current_fault == Some(fault) {
+                    if trial.theft {
+                        // Pick the open aisle for the tracking shot. The
+                        // simulation owns the success, pickup and run.
+                        let mut thief = robbers.get_mut(id).unwrap();
+                        assert_eq!(thief.phase, RobberPhase::Fleeing);
+                        let map = crate::live::input::SiteProjection {
+                            center: scene.center,
+                        };
+                        thief.move_target = map.world(pad(8).transform_point(vec3(21., 0., 40.)));
+                        assert!(actors.loot.contains_key(&c));
+                    }
                     assert!(trial.contact >= 65);
                     assert!(leads.severed(c) && !leads.severed(b));
                     trial.next();
@@ -422,9 +588,120 @@ fn stage(
             }
         }
         3 => {
+            if trial.prevention {
+                assert!(hero.guards(site.id, c));
+                assert!(units.get(c).unwrap().1.current_fault.is_none());
+                assert!(!leads.severed(c) && !actors.loot.contains_key(&c));
+                assert!(!actors.cuts.contains_key(&c));
+                if t == 60 {
+                    let runner = actors.exterior[&trial.intruder.unwrap()];
+                    assert!(runner.translation.distance(pad(8).translation) > 2.);
+                    mode.follow = default();
+                    press(KeyCode::F8, &mut keys);
+                    film_rate(&mut commands, 1.);
+                }
+                return;
+            }
             if t == 10 {
                 assert!(mode.follow.enabled && leads.severed(c));
                 trial.snap = Some("break");
+            }
+            if trial.cut_film {
+                if trial.theft {
+                    let id = trial.intruder.unwrap();
+                    let base = pad(8);
+                    if (18..=36).contains(&t) {
+                        film_rate(&mut commands, 0.38 * (t - 18) as f32 / 18.);
+                    }
+                    if (96..=126).contains(&t) {
+                        film_rate(&mut commands, 0.38 + 0.62 * (t - 96) as f32 / 30.);
+                    }
+                    if t <= 171 {
+                        let loot = actors.loot.get(&c).expect("successful thief has the lead");
+                        assert_eq!(loot.carrier, id);
+                        let take = loot.lead;
+                        let [stub, loose] = leads.loose_ends(c).unwrap();
+                        let at = actors.exterior[&id].translation;
+                        if t == 45 {
+                            assert!(
+                                take.plug.translation.distance(base.transform_point(
+                                    crate::live::charger::holster(3, 1.).translation
+                                )) < 0.001
+                            );
+                        }
+                        if t > 125 {
+                            assert!(at.distance(take.plug.translation) < 1.6);
+                            assert!(loose.distance(stub) > 1.5);
+                            assert!(
+                                loose.distance(base.rotation.inverse() * (at - base.translation))
+                                    < 2.1
+                            );
+                        }
+                        return;
+                    }
+                    mode.follow = default();
+                    mode.focus = None;
+                    let [stub, loose] = leads.loose_ends(c).expect("lead travels with thief");
+                    assert!(stub.distance(loose) > 4.);
+                    let (focus, offset) = if t <= 214 {
+                        let u = (t - 172) as f32 / 42.;
+                        (
+                            stub + vec3(0., 0.009, 0.),
+                            vec3(0.134 - u * 0.066, -0.154, -0.131),
+                        )
+                    } else {
+                        let u = ((t - 215) as f32 / 51.).min(1.);
+                        (
+                            vec3(0.396, 1.015, 0.014),
+                            vec3(1.018 + 0.714 * u, 0.182, 0.729 + 0.48 * u),
+                        )
+                    };
+                    let center = base.transform_point(focus);
+                    shot(&mut orbit, center + base.rotation * offset, center);
+                    mode.focus = Some(**orbit);
+                    return;
+                }
+                if (18..=36).contains(&t) {
+                    film_rate(&mut commands, (t - 18) as f32 / 18.);
+                }
+                if t < 25 + EXTRA_DROP {
+                    return;
+                }
+                let t = t - EXTRA_DROP;
+                // Stay on the two physical ends after the actor leaves.
+                // The detail shots use the live solver, including settling.
+                mode.follow = default();
+                mode.focus = None;
+                let base = pad(8);
+                let [stub, tail] = leads.loose_ends(c).expect("both halves still mounted");
+                let (focus, offset) = if t < 75 {
+                    let u = (t - 25) as f32 / 50.;
+                    (vec3(0.54, 0.56, 0.13), vec3(1.72, 0.39, 1.22 - 0.53 * u))
+                } else if t < 124 {
+                    let u = (t - 75) as f32 / 49.;
+                    (
+                        stub + vec3(0., 0.009, 0.),
+                        vec3(0.134 - u * 0.066, -0.154, -0.131),
+                    )
+                } else if t < 166 {
+                    let u = (t - 124) as f32 / 42.;
+                    (
+                        tail + vec3(0., 0.019, 0.),
+                        vec3(0.165, -0.069, 0.227 - u * 0.074),
+                    )
+                } else {
+                    let u = ((t - 166) as f32 / 54.).min(1.);
+                    (
+                        vec3(0.36, 0.68, 0.12),
+                        vec3(1.55 + 0.24 * u, 0.48, 1.94 + 0.38 * u),
+                    )
+                };
+                let center = base.transform_point(focus);
+                shot(&mut orbit, center + base.rotation * offset, center);
+                // Keep the scripted lens while the manual photo controls
+                // would otherwise clamp the eye to a three-metre orbit.
+                mode.focus = Some(**orbit);
+                return;
             }
             if t == 26 && mode.follow.enabled {
                 press(KeyCode::Escape, &mut keys);
@@ -511,7 +788,9 @@ fn stage(
                 }
             } else {
                 assert!(trial.prepared && trial.worked > 36 && hero.guards(site.id, c));
-                assert!(units.get(c).unwrap().1.current_fault.is_none());
+                let unit = units.get(c).unwrap().1;
+                assert!(unit.current_fault.is_none());
+                assert_eq!(unit.last_hero_service, profile.character);
                 assert!(!leads.severed(c));
                 game.ledger.verify_cash(game.cash).unwrap();
                 selected.0 = None;
@@ -569,11 +848,11 @@ fn stage(
                     center + base.rotation * vec3(-1.46, 1.32, 3.87),
                     center,
                 );
-                if hero.activity == HeroActivity::Assisting {
-                    assert_eq!(contact.panel, Some(c));
-                    assert!(hero.progress() > 0.);
-                    trial.assisted += 1;
-                    if trial.assisted == 4 {
+                assert_eq!(hero.activity, HeroActivity::Guarding);
+                assert_ne!(contact.panel, Some(c));
+                if tech.status() == TechStatus::Repairing && approach.0 != Some(c) {
+                    trial.tech_frames += 1;
+                    if trial.tech_frames == 4 {
                         let (e, _) = technicians
                             .iter()
                             .find(|(_, t)| t.target_charger == c)
@@ -588,13 +867,15 @@ fn stage(
                             "technician still crossing the bay"
                         );
                         assert!(
-                            staff.distance(at.translation) > 0.51,
-                            "operator and technician overlap"
+                            staff.distance(at.translation) > 1.,
+                            "operator must leave the technician a clear work area"
                         );
-                        trial.snap = Some("assist");
+                        let look = (at.rotation * Vec3::Z).xz();
+                        assert!(look.dot((staff - at.translation).xz().normalize()) > 0.9);
+                        trial.snap = Some("watching");
                     }
-                } else if trial.assisted > 0 {
-                    assert!(trial.assisted >= 4);
+                } else if trial.tech_frames > 0 {
+                    assert!(trial.tech_frames >= 4);
                     press(KeyCode::KeyH, &mut keys);
                     trial.next();
                 }
@@ -668,6 +949,36 @@ fn verify(
                 });
         }
     }
+    if trial.cut_film || trial.prevention {
+        let end = if trial.prevention {
+            160
+        } else if trial.theft {
+            266
+        } else {
+            220 + EXTRA_DROP
+        };
+        if (trial.phase == 2 && trial.incident_tick() >= 36) || (trial.phase == 3 && trial.t <= end)
+        {
+            film.frame(&mut commands);
+        } else if trial.phase == 3 && trial.t > end && film.complete() {
+            assert!(
+                trial.contact >= 100 && film.frames() >= if trial.prevention { 300 } else { 350 }
+            );
+            println!(
+                "Verified grinder contact and {} in {} frames.",
+                if trial.prevention {
+                    "H dispatch, arrival before the break, empty-handed escape and intact cable"
+                } else if trial.theft {
+                    "escape with the severed lead"
+                } else {
+                    "both settled cable ends"
+                },
+                film.frames()
+            );
+            exit.write(AppExit::Success);
+        }
+        return;
+    }
     if film.active() && trial.phase < 7 && (trial.t > 0 || trial.phase > 0) {
         if trial.t == 1 {
             trial.phase_start = film.frames();
@@ -676,11 +987,78 @@ fn verify(
         film.frame(&mut commands);
     }
     if trial.phase == 7 && trial.saved == trial.shots && film.complete() {
-        assert!(trial.assisted > 0 && trial.contact >= 65 && trial.owed > 0.);
+        assert!(trial.tech_frames > 0 && trial.contact >= 65 && trial.owed > 0.);
         println!(
-            "Verified {:?}, ground orders, charger guard, blocked theft, interrupted hacker, grinder contact, severed cable, ${:.2} solo repair, restored jacket, technician assistance and recall.",
+            "Verified {:?}, ground orders, charger guard, blocked theft, interrupted hacker, grinder contact, severed cable, ${:.2} solo repair, restored jacket, technician dispatch and recall.",
             profile.character, trial.owed
         );
         exit.write(AppExit::Success);
+    }
+}
+
+// The French short shares the real station setup and native frame recorder,
+// but has its own cast blocking and never creates a game incident.
+#[allow(clippy::too_many_arguments)]
+fn set_location(
+    run: Res<Run>,
+    mut take: ResMut<crate::live::people::work_order::Take>,
+    mut clock: ResMut<GameClock>,
+    mut build: ResMut<BuildState>,
+    mut game: ResMut<GameState>,
+    mut ambient: ResMut<AmbientTrafficTimer>,
+    mut sites: ResMut<MultiSiteManager>,
+    scene: Res<Scene>,
+    mut mode: ResMut<ViewMode>,
+    mut selected: ResMut<SelectedChargerEntity>,
+    mut keys: ResMut<ButtonInput<KeyCode>>,
+) {
+    if run.frame < PLAN.len() + 48 {
+        return;
+    }
+    let site = sites.active_site_mut().unwrap();
+    if take.tick == 0 {
+        take.base = equipment::mounting(&scene, site, (8, 9));
+        selected.0 = None;
+        game.first_technician_fault_injected = true;
+        clock.set_speed(GameSpeed::Normal);
+        ambient.timer.pause();
+        site.demand_state.enabled = false;
+        site.driver_schedule = DriverSchedule::default();
+        build.start_day();
+        mode.drawer = false;
+    }
+    clock.game_time = 12.5 * 3600.;
+    clock.total_game_time = clock.game_time;
+    take.tick += 1;
+    if take.tick == 8 {
+        keys.press(KeyCode::F8);
+    }
+    if take.tick == 9 {
+        keys.release(KeyCode::F8);
+    }
+}
+
+fn export_short(
+    take: Res<crate::live::people::work_order::Take>,
+    state: Res<State<AppState>>,
+    mut next: ResMut<NextState<AppState>>,
+    mut commands: Commands,
+    mut film: ResMut<Recording>,
+    mut exit: MessageWriter<AppExit>,
+) {
+    if *state.get() == AppState::MainMenu {
+        next.set(AppState::Loading);
+    }
+    if let Some(index) = take.tick.checked_sub(45) {
+        if index < 450 {
+            if index % 60 == 0 {
+                println!("Work order frame {index}");
+            }
+            film.frame(&mut commands);
+        } else if film.complete() {
+            assert_eq!(film.frames(), 450);
+            println!("Verified 450 frames of the work order short.");
+            exit.write(AppExit::Success);
+        }
     }
 }

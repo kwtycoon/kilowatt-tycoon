@@ -18,6 +18,7 @@ pub(super) enum Action {
     Open(Tab),
     Sites,
     Manage,
+    BackToManage,
     DismissManage,
     Cash,
     Demand,
@@ -68,9 +69,9 @@ pub(super) fn install(app: &mut App) {
         )
         .add_systems(
             PostUpdate,
-            (layout, readings)
+            (yield_to_camera, layout, readings)
                 .chain()
-                .after(super::lens_controls)
+                .after(super::observe::track)
                 .before(super::sync_camera)
                 .before(UiSystems::Prepare),
         );
@@ -219,12 +220,12 @@ fn spawn(mut commands: Commands, assets: Res<AssetServer>) {
         .with_children(|row| {
             for (tab, name, glyph) in [
                 (Tab::BuildChargers, "Build", "hammer"),
-                (Tab::BuildUpgrades, "Upgrades", "upgrade"),
+                (Tab::Upgrades, "Upgrades", "upgrade"),
             ] {
                 row.spawn(button(Action::Open(tab))).with_children(|b| {
                     b.spawn(icon(glyph, GOLD));
                     b.spawn(text(name, 16., PAPER));
-                    if tab == Tab::BuildUpgrades {
+                    if tab == Tab::Upgrades {
                         b.spawn((
                             Node {
                                 width: px(21),
@@ -246,7 +247,6 @@ fn spawn(mut commands: Commands, assets: Res<AssetServer>) {
                 .with_children(|b| {
                     b.spawn(icon("tune", GOLD));
                     b.spawn(text("Manage", 16., PAPER));
-                    b.spawn((icon("down", PAPER), UiTransform::from_rotation(Rot2::PI)));
                 });
         });
     // Cover only the playing field. The toolbar and live header remain
@@ -265,8 +265,12 @@ fn spawn(mut commands: Commands, assets: Res<AssetServer>) {
                 width: percent(100),
                 top: px(76),
                 bottom: px(76),
-                align_items: AlignItems::FlexEnd,
-                padding: UiRect::left(px(16)),
+                align_items: AlignItems::FlexStart,
+                padding: UiRect {
+                    left: px(16),
+                    top: px(8),
+                    ..default()
+                },
                 ..default()
             },
         ))
@@ -276,97 +280,161 @@ fn spawn(mut commands: Commands, assets: Res<AssetServer>) {
                     FocusPolicy::Block,
                     Interaction::None,
                     Node {
-                        width: px(370),
-                        padding: UiRect::all(px(8)),
+                        width: px(380),
+                        padding: UiRect::all(px(14)),
                         border: UiRect::all(px(1)),
-                        row_gap: px(5),
+                        row_gap: px(6),
                         flex_direction: FlexDirection::Column,
                         ..default()
                     },
-                    BackgroundColor(Color::srgb_u8(9, 21, 35)),
-                    BorderColor::all(Color::srgb_u8(63, 86, 108)),
+                    BackgroundColor(Color::srgb_u8(10, 22, 36)),
+                    BorderColor::all(Color::srgb_u8(47, 68, 88)),
                     BorderRadius::all(px(15)),
-                    BoxShadow::new(Color::BLACK.with_alpha(0.38), px(0), px(5), px(2), px(16)),
+                    BoxShadow::new(Color::BLACK.with_alpha(0.35), px(0), px(5), px(2), px(14)),
                 ))
                 .with_children(|menu| {
-                    for (choice, title, detail, glyph, tint) in [
-                        (
-                            Action::Garage,
-                            "Garage    [J]",
-                            "Work on a charger or take the next repair",
-                            "wrench",
-                            MINT,
-                        ),
-                        (
-                            Action::Open(Tab::StrategyPricing),
-                            "Pricing",
-                            "Rates, power limits and running costs",
-                            "coins",
-                            GOLD,
-                        ),
-                        (
-                            Action::Open(Tab::StatsOperations),
-                            "Operations",
-                            "Crews, open faults and warranties",
-                            "zap",
-                            MINT,
-                        ),
-                        (
-                            Action::Open(Tab::StatsSummary),
-                            "Reports",
-                            "Finances, energy and leaderboard",
-                            "reports",
-                            Color::srgb_u8(136, 203, 255),
-                        ),
-                    ] {
-                        let mut item = menu.spawn((
-                            Name::new(title),
+                    menu.spawn(Node {
+                        width: percent(100),
+                        height: px(36),
+                        align_items: AlignItems::Center,
+                        justify_content: JustifyContent::SpaceBetween,
+                        ..default()
+                    })
+                    .with_children(|bar| {
+                        bar.spawn(text("Manage station", 23., PAPER));
+                        bar.spawn((
                             Button,
-                            choice,
+                            Action::DismissManage,
+                            Name::new("Close Manage"),
                             Node {
-                                width: percent(100),
-                                height: px(65),
+                                width: px(34),
+                                height: px(34),
                                 align_items: AlignItems::Center,
-                                column_gap: px(12),
-                                padding: UiRect::horizontal(px(14)),
+                                justify_content: JustifyContent::Center,
                                 ..default()
                             },
                             BorderRadius::all(px(9)),
+                        ))
+                        .with_child(icon("close", PAPER));
+                    });
+                    for (heading, tint, entries) in [
+                        (
+                            "SETTINGS",
+                            GOLD,
+                            [
+                                (
+                                    Action::Open(Tab::StrategyPricing),
+                                    "Pricing",
+                                    "Charging rates, idle fees and ads",
+                                    "coins",
+                                ),
+                                (
+                                    Action::Open(Tab::StrategyPower),
+                                    "Power controls",
+                                    "Charging limits, storage and sellback",
+                                    "battery",
+                                ),
+                                (
+                                    Action::Open(Tab::StrategyOpex),
+                                    "Running costs",
+                                    "Maintenance budget and warranty",
+                                    "wallet",
+                                ),
+                            ],
+                        ),
+                        (
+                            "STATION ACTIVITY",
+                            MINT,
+                            [
+                                (
+                                    Action::Open(Tab::StatsOperations),
+                                    "Operations",
+                                    "Check faults, wear and crew status",
+                                    "detect",
+                                ),
+                                (
+                                    Action::Garage,
+                                    "Garage",
+                                    "Service a charger or take the next job",
+                                    "wrench",
+                                ),
+                                (
+                                    Action::Open(Tab::StatsSummary),
+                                    "Reports",
+                                    "Income, visits and grid statistics",
+                                    "reports",
+                                ),
+                            ],
+                        ),
+                    ] {
+                        menu.spawn((
+                            text(heading, 13., tint),
+                            Node {
+                                margin: UiRect::new(px(3), px(0), px(12), px(3)),
+                                ..default()
+                            },
                         ));
-                        if choice == Action::Garage {
-                            item.insert(super::garage::Open);
+                        for (choice, title, detail, glyph) in entries {
+                            let mut item = menu.spawn((
+                                Name::new(title),
+                                Button,
+                                choice,
+                                Node {
+                                    width: percent(100),
+                                    height: px(63),
+                                    align_items: AlignItems::Center,
+                                    column_gap: px(11),
+                                    padding: UiRect::horizontal(px(12)),
+                                    ..default()
+                                },
+                                BorderRadius::all(px(9)),
+                            ));
+                            if choice == Action::Garage {
+                                item.insert(super::garage::Open);
+                            }
+                            item.with_children(|entry| {
+                                entry.spawn(icon(glyph, tint));
+                                entry
+                                    .spawn((
+                                        Node {
+                                            flex_direction: FlexDirection::Column,
+                                            flex_grow: 1.,
+                                            row_gap: px(3),
+                                            ..default()
+                                        },
+                                        Pickable::IGNORE,
+                                    ))
+                                    .with_children(|column| {
+                                        column
+                                            .spawn(Node {
+                                                align_items: AlignItems::Center,
+                                                column_gap: px(9),
+                                                ..default()
+                                            })
+                                            .with_children(|line| {
+                                                line.spawn(text(title, 17.5, PAPER));
+                                                if choice == Action::Garage {
+                                                    line.spawn((
+                                                        text("J", 13., tint),
+                                                        Node {
+                                                            padding: UiRect::horizontal(px(5)),
+                                                            border: UiRect::all(px(1)),
+                                                            ..default()
+                                                        },
+                                                        BorderColor::all(tint.with_alpha(0.5)),
+                                                        BorderRadius::all(px(4)),
+                                                    ));
+                                                }
+                                            });
+                                        column.spawn(text(
+                                            detail,
+                                            14.,
+                                            Color::srgb_u8(179, 199, 218),
+                                        ));
+                                    });
+                                entry.spawn(icon("next", PAPER));
+                            });
                         }
-                        item.with_children(|entry| {
-                            entry
-                                .spawn((
-                                    Node {
-                                        width: px(36),
-                                        height: px(36),
-                                        align_items: AlignItems::Center,
-                                        justify_content: JustifyContent::Center,
-                                        ..default()
-                                    },
-                                    BackgroundColor(tint.with_alpha(0.115)),
-                                    BorderRadius::all(px(10)),
-                                    Pickable::IGNORE,
-                                ))
-                                .with_child(icon(glyph, tint));
-                            entry
-                                .spawn((
-                                    Node {
-                                        flex_direction: FlexDirection::Column,
-                                        flex_grow: 1.,
-                                        row_gap: px(3),
-                                        ..default()
-                                    },
-                                    Pickable::IGNORE,
-                                ))
-                                .with_children(|column| {
-                                    column.spawn(text(title, 17.5, PAPER));
-                                    column.spawn(text(detail, 14., Color::srgb_u8(179, 199, 218)));
-                                });
-                            entry.spawn(icon("next", PAPER));
-                        });
                     }
                 });
         });
@@ -391,21 +459,16 @@ fn spawn(mut commands: Commands, assets: Res<AssetServer>) {
 
 fn active(tab: Tab, nav: &ui::NavigationState) -> bool {
     match tab {
-        Tab::StatsOperations | Tab::BuildUpgrades => nav.secondary == tab,
-        Tab::BuildChargers => nav.primary == tab.primary() && nav.secondary != Tab::BuildUpgrades,
-        Tab::StatsSummary => {
-            nav.primary == ui::PrimaryNav::Stats && nav.secondary != Tab::StatsOperations
-        }
-        _ => tab.primary() == nav.primary,
+        Tab::BuildChargers => nav.primary == ui::PrimaryNav::Build,
+        Tab::StatsSummary => matches!(nav.secondary, Tab::StatsSummary | Tab::StatsPower),
+        _ => nav.secondary == tab,
     }
 }
 
 /// Leaving a tool also ends its placement gesture. A held mouse button must
 /// never continue a sale or purchase on another page.
 pub(super) fn cancel_tool(build: &mut BuildState) {
-    build.selected_tool = BuildTool::Select;
-    build.is_dragging = false;
-    build.last_placed_tile = None;
+    build.cancel_placement();
 }
 
 #[allow(clippy::type_complexity)]
@@ -414,6 +477,8 @@ fn navigate(
     mut nav: ResMut<ui::NavigationState>,
     sites: Res<MultiSiteManager>,
     mut build: ResMut<BuildState>,
+    mut energy: ResMut<super::management::EnergyView>,
+    mut selected: ResMut<SelectedChargerEntity>,
     actions: Query<
         (
             &Interaction,
@@ -437,16 +502,11 @@ fn navigate(
                 mode.manage = false;
             }
         }
-        if power || tab.is_some_and(|button| button.tab != nav.secondary) {
-            cancel_tool(&mut build);
-        }
-        if power {
-            mode.locations = false;
-            mode.drawer = true;
-        }
+
         // There is nothing to inspect on a new lot. The empty status
         // opens the charger catalog just like the first-build prompt.
         let action = match action.copied() {
+            _ if power => Some(Action::Open(Tab::StrategyPower)),
             Some(Action::Activity)
                 if sites
                     .active_site()
@@ -457,8 +517,26 @@ fn navigate(
             Some(Action::Activity) => Some(Action::Open(Tab::StatsOperations)),
             other => other,
         };
+        if matches!(
+            action,
+            Some(
+                Action::Manage
+                    | Action::BackToManage
+                    | Action::Open(_)
+                    | Action::Sites
+                    | Action::Guide
+            )
+        ) {
+            energy.open = false;
+            mode.follow.enabled = false;
+            mode.confirm_rental = None;
+            // Keep the inspected bay as Garage's target while choosing.
+            if !matches!(action, Some(Action::Manage | Action::BackToManage)) {
+                selected.0 = None;
+            }
+        }
         match action {
-            Some(Action::Manage) => {
+            Some(Action::Manage | Action::BackToManage) => {
                 cancel_tool(&mut build);
                 mode.manage = !mode.manage;
                 mode.locations = false;
@@ -491,6 +569,9 @@ fn navigate(
                 if !build.is_open
                     && let Some((tab, _)) = sites.active_site().and_then(guide)
                 {
+                    energy.open = false;
+                    mode.follow.enabled = false;
+                    selected.0 = None;
                     nav.set_secondary(tab);
                     mode.drawer = true;
                 } else {
@@ -499,6 +580,28 @@ fn navigate(
             }
             _ => {}
         }
+    }
+}
+
+// The camera toolbar can be opened from any page, including the lot picker.
+// Never leave a purchase or sale armed behind it.
+fn yield_to_camera(
+    mut mode: ResMut<ViewMode>,
+    mut build: ResMut<BuildState>,
+    keys: Res<ButtonInput<KeyCode>>,
+) {
+    if !mode.compact || mode.flat || mode.photo.is_some() {
+        return;
+    }
+    let visit = mode.focus.is_some() && keys.any_just_pressed([KeyCode::KeyV, KeyCode::KeyC]);
+    if (mode.view_controls || mode.follow.enabled || visit)
+        && (mode.drawer || mode.locations || mode.manage)
+    {
+        cancel_tool(&mut build);
+        mode.drawer = false;
+        mode.locations = false;
+        mode.confirm_rental = None;
+        mode.manage = false;
     }
 }
 
@@ -552,7 +655,7 @@ pub(super) fn layout(
             if tickets {
                 continue;
             }
-            let sidebar = mode.drawer && nav.secondary != Tab::BuildUpgrades;
+            let sidebar = mode.drawer && nav.secondary != Tab::Upgrades;
             node.display = show(!mode.compact || (middle && sidebar));
             if middle {
                 node.width = if mode.compact { px(380) } else { percent(100) };
@@ -604,6 +707,7 @@ pub(super) struct Bays {
     charging: usize,
     handling: usize,
     ready: usize,
+    held: usize,
     faults: usize,
     worn: usize,
     disabled: usize,
@@ -626,6 +730,7 @@ impl Bays {
                 ChargerState::Available if leads.iter().any(|op| op.charger == entity) => {
                     b.handling += 1
                 }
+                ChargerState::Available if charger.reserved_for_service() => b.held += 1,
                 ChargerState::Available => b.ready += 1,
                 ChargerState::Charging => b.charging += 1,
                 ChargerState::Warning | ChargerState::Offline => b.faults += 1,
@@ -648,6 +753,9 @@ impl Bays {
         } else {
             format!("{} charging  ·  {} ready", self.charging, self.ready)
         };
+        if self.held > 0 {
+            info.push_str(&format!("  ·  {} held", self.held));
+        }
         if self.disabled > 0 {
             info.push_str(&format!("  ·  {} disabled", self.disabled));
         }
@@ -658,7 +766,7 @@ impl Bays {
         } else if self.worn > 0 {
             info.push_str(&format!("  ·  {} worn", self.worn));
             (info, GOLD)
-        } else if self.disabled > 0 {
+        } else if self.disabled > 0 || self.held > 0 {
             (info, GOLD)
         } else {
             (info, MINT)
@@ -778,7 +886,7 @@ fn readings(
                             ui::PrimaryNav::Strategy | ui::PrimaryNav::Stats
                         ))
             }
-            Action::DismissManage => false,
+            Action::DismissManage | Action::BackToManage => false,
             Action::Close | Action::Cash | Action::Demand | Action::Rating | Action::Leaders => {
                 false
             }
@@ -803,7 +911,14 @@ fn readings(
             Color::srgb_u8(23, 98, 87)
         } else if matches!(
             action,
-            Action::Open(Tab::StatsSummary | Tab::StatsOperations | Tab::StrategyPricing)
+            Action::Garage
+                | Action::Open(
+                    Tab::StatsSummary
+                        | Tab::StatsOperations
+                        | Tab::StrategyPricing
+                        | Tab::StrategyPower
+                        | Tab::StrategyOpex
+                )
         ) {
             Color::srgb_u8(23, 38, 56)
         } else {
@@ -840,6 +955,8 @@ mod tests {
             ..default()
         })
         .init_resource::<ui::NavigationState>()
+        .init_resource::<super::super::management::EnergyView>()
+        .init_resource::<SelectedChargerEntity>()
         .init_resource::<MultiSiteManager>()
         .add_systems(Update, (navigate, ui::handle_secondary_tab_clicks).chain());
         let tab = |app: &mut App, tab| {
@@ -852,6 +969,12 @@ mod tests {
         };
         for (tool, page, next) in [
             (BuildTool::Sell, Tab::BuildChargers, Tab::BuildInfra),
+            (BuildTool::RfBooster, Tab::BuildSecurity, Tab::BuildInfra),
+            (
+                BuildTool::SecuritySystem,
+                Tab::BuildSecurity,
+                Tab::BuildAmenities,
+            ),
             (
                 BuildTool::BatteryStorage,
                 Tab::BuildInfra,
@@ -860,7 +983,7 @@ mod tests {
             (
                 BuildTool::AmenityWifiRestrooms,
                 Tab::BuildAmenities,
-                Tab::BuildUpgrades,
+                Tab::BuildSecurity,
             ),
         ] {
             app.insert_resource(BuildState {
@@ -894,6 +1017,8 @@ mod tests {
             ..default()
         })
         .init_resource::<ui::NavigationState>()
+        .init_resource::<super::super::management::EnergyView>()
+        .init_resource::<SelectedChargerEntity>()
         .init_resource::<MultiSiteManager>()
         .init_resource::<BuildState>()
         .init_resource::<GameClock>()
@@ -923,7 +1048,15 @@ mod tests {
             app.update();
             app.world_mut().despawn(e);
         };
+        app.world_mut()
+            .resource_mut::<super::super::management::EnergyView>()
+            .open = true;
         press(&mut app);
+        assert!(
+            !app.world()
+                .resource::<super::super::management::EnergyView>()
+                .open
+        );
         assert!(!app.world().resource::<BuildState>().is_open);
         assert!(app.world().resource::<ViewMode>().drawer);
         assert_eq!(

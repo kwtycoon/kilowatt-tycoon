@@ -44,6 +44,15 @@ pub enum CharacterKind {
 }
 
 impl CharacterKind {
+    /// Short name for the station controls, work orders and receipts.
+    pub const fn call_sign(self) -> &'static str {
+        match self {
+            Self::Ant => "Ant",
+            Self::Mallard => "Mallard",
+            Self::Raccoon => "Doc",
+        }
+    }
+
     /// Get the full display name for this operator
     pub fn display_name(&self) -> &'static str {
         match self {

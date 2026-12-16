@@ -148,7 +148,15 @@ fn open_ring(mesh: &mut Batch, sides: u32) {
     }
 }
 
-fn sweep(mesh: &mut Batch, model: usize, frames: &[Frame]) {
+/// Distance through the circular cross section along the wheel's feed axis.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct Kerf {
+    pub index: usize,
+    pub feed: Vec3,
+    pub depth: f32,
+}
+
+fn sweep(mesh: &mut Batch, model: usize, frames: &[Frame], cut: Option<Kerf>) {
     // Concentrate vertices at the narrow inlaid braid on each third of
     // the profile. Vertex pigment keeps this visible in the CPU showroom.
     const EDGE: [f32; 8] = [0., 0.039, 0.127, 0.155, 0.198, 0.462, 0.731, 1.];
@@ -181,16 +189,49 @@ fn sweep(mesh: &mut Batch, model: usize, frames: &[Frame]) {
     }
     let r = radius(model);
     let length = frames.last().unwrap().distance;
-    for (i, &frame) in frames.iter().enumerate() {
+    let mut first = true;
+    let mut ring = |frame: Frame, inset: Option<(Kerf, f32)>| {
         let y = frame.y();
         let v = (length - frame.distance) / 0.186;
-        for &(cos, sin, u, color) in &profile {
+        for &(cos, sin, u, mut color) in &profile {
             let n = frame.x * cos + y * sin;
-            mesh.vertex(frame.p + n * r, n, color);
-            mesh.uvs.push([0.002 + 0.496 * u, v]);
+            let mut p = frame.p + n * r;
+            let mut normal = n;
+            let mut uv = [0.002 + 0.496 * u, v];
+            if let Some((cut, offset)) = inset {
+                let removed = cut.depth - r - n.dot(cut.feed) * r;
+                if removed > 0. {
+                    // Fold only the swept arc into the slit. The far side
+                    // still bridges the two shoulders until actual failure.
+                    let inside = offset.abs() <= 0.0026;
+                    if inside {
+                        p += cut.feed * removed;
+                        normal = -cut.feed;
+                        color = tint(0x421f13);
+                    } else if offset.abs() < 0.006 {
+                        normal = -offset.signum() * frame.t;
+                        color = tint(0xe39254);
+                    } else {
+                        color *= 0.38;
+                    }
+                    uv = POLYMER;
+                }
+            }
+            mesh.vertex(p, normal, color);
+            mesh.uvs.push(uv);
         }
-        if i > 0 {
+        if !first {
             open_ring(mesh, sides as u32);
+        }
+        first = false;
+    };
+    for (i, &frame) in frames.iter().enumerate() {
+        if let Some(cut) = cut.filter(|k| i == k.index * 2) {
+            for offset in [-0.008, -0.0033, -0.0025, 0.0025, 0.0033, 0.008] {
+                ring(at(frames, frame.distance + offset), Some((cut, offset)));
+            }
+        } else {
+            ring(frame, None);
         }
     }
 }
@@ -429,6 +470,14 @@ fn sling(mesh: &mut Batch, model: usize, side: f32, path: &[Frame], index: usize
 }
 
 pub(super) fn build(model: usize, side: f32, line: &[Vec3; NODES], viewer: bool) -> Mesh {
+    jacket(model, side, line, viewer, None)
+}
+
+pub(crate) fn scored_wire(model: usize, line: &[Vec3; NODES], kerf: Kerf) -> Mesh {
+    jacket(model, 1., line, false, Some(kerf))
+}
+
+fn jacket(model: usize, side: f32, line: &[Vec3; NODES], viewer: bool, cut: Option<Kerf>) -> Mesh {
     let path = frames(&wire_path(model, line), side);
     let vertices = if viewer {
         5200
@@ -445,7 +494,7 @@ pub(super) fn build(model: usize, side: f32, line: &[Vec3; NODES], viewer: bool)
         uvs: Vec::with_capacity(vertices),
         indices: Vec::with_capacity(6 * vertices),
     };
-    sweep(&mut mesh, model, &path);
+    sweep(&mut mesh, model, &path, cut);
     strain_relief(&mut mesh, model, &path, false);
     if !viewer {
         strain_relief(&mut mesh, model, &path, true);
@@ -460,47 +509,145 @@ pub(super) fn build(model: usize, side: f32, line: &[Vec3; NODES], viewer: bool)
     result
 }
 
-// Each cut end gets a dark inner rim and a small irregular glint at the
-// core. These surfaces are independent, so even the first opening frame
-// cannot contain triangles stretched across the break.
-fn torn_end(mesh: &mut Batch, frame: Frame, sign: f32, r: f32) {
+// A blackened lip around a lighter filler, two heavy conductors, earth
+// and two thin pilots. Match the pattern on opposite sides of the cut.
+// The rubber draws back from the cores as the two ends pull apart.
+fn torn_end(mesh: &mut Batch, frame: Frame, sign: f32, r: f32, exposed: f32) {
     let axis = frame.t * sign;
+    let p = frame.p;
     mesh.turned(
-        frame.p,
+        p,
         axis,
-        &[(-0.007, r), (-0.001, r * 1.04), (0.001, r * 0.92)],
-        CHARCOAL,
+        &[
+            (-0.68 * r, r * 0.99),
+            (-0.32 * r, r * 1.046),
+            (-0.08 * r, r * 1.015),
+            (0., r * 0.93),
+        ],
+        0x30231f,
+    );
+    mesh.turned(
+        p,
+        axis,
+        &[(-0.04 * r, r * 0.87), (0.02 * r, r * 0.81)],
+        0xcdad84,
     );
     mesh.uvs.resize(mesh.positions.len(), POLYMER);
-    for i in 0..6 {
-        let (s, c) = ops::sin_cos(i as f32 * 2.4);
-        let radial = (frame.x * c + frame.y() * s) * r;
-        let p = frame.p + radial * (0.25 + i as f32 * 0.086);
-        let length = (0.20 + 0.095 * (i * 5 % 4) as f32) * r;
+    for (i, (x, y, size, color, length)) in [
+        (-0.37, 0.16, 0.34, 0xbd482a, 0.54),
+        (0.37, 0.16, 0.34, 0x3991bd, 0.39),
+        (0.00, -0.43, 0.26, 0xe4b638, 0.68),
+        (-0.46, -0.35, 0.13, 0xe6ded3, 0.33),
+        (0.46, -0.35, 0.13, 0x41847b, 0.49),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let radial = frame.x * x + frame.y() * y;
+        let base = p + radial * r;
+        let out = (axis + radial * (0.36 * exposed)).normalize();
+        let bare = r * (0.04 + length * exposed);
+        let sleeve = bare * 0.54;
+        let gauge = r * size;
         mesh.turned(
-            p,
-            (axis + radial * 9.).normalize(),
-            &[(0., r * 0.155), (length, r * 0.136)],
-            if i % 2 == 0 { 0xec9453 } else { 0xbe6938 },
+            base,
+            out,
+            &[(-0.15 * r, gauge), (sleeve, gauge * 0.97)],
+            color,
         );
+        mesh.uvs.resize(mesh.positions.len(), POLYMER);
+        mesh.turned(
+            base,
+            out,
+            &[(sleeve * 0.74, gauge * 0.76), (bare, gauge * 0.68)],
+            0xde7437,
+        );
+        for j in 0..6 {
+            let (s, c) = ops::sin_cos(j as f32 * TAU / 6.);
+            let offset = frame.x * c + frame.y() * s;
+            let end = bare + exposed * gauge * (0.13 + 0.075 * ((i + j * 3) % 5) as f32);
+            mesh.turned(
+                base + offset * (0.42 * gauge) + out * (0.85 * bare),
+                (out + offset * (0.28 * exposed)).normalize(),
+                &[(0., gauge * 0.21), (end - 0.85 * bare, gauge * 0.18)],
+                if j % 2 == 0 { 0xffcc82 } else { 0xf0984c },
+            );
+        }
+        mesh.uvs.resize(mesh.positions.len(), METAL);
     }
-    mesh.uvs.resize(mesh.positions.len(), METAL);
+}
+
+// Keep the material samples (especially the sling) exact. Fair both
+// independent spans without ever borrowing a tangent across the break.
+fn split_frames(nodes: &[Vec3]) -> Vec<Frame> {
+    let mut path = Vec::with_capacity(nodes.len() * 2 - 1);
+    for (i, pair) in nodes.windows(2).enumerate() {
+        let (a, b) = (pair[0], pair[1]);
+        let left = if i == 0 {
+            b - a
+        } else {
+            (b - nodes[i - 1]) * 0.5
+        };
+        let right = nodes.get(i + 2).map_or(b - a, |p| (*p - a) * 0.5);
+        path.extend([
+            a,
+            a.midpoint(b) + ((left - right) * 0.125).clamp_length_max(0.004),
+        ]);
+    }
+    path.push(*nodes.last().unwrap());
+    frames(&path, 1.)
 }
 
 #[allow(dead_code, reason = "only built for an incident in the live renderer")]
-pub(crate) fn split_wire(model: usize, fixed: &[Vec3], tail: Option<&[Vec3]>) -> Mesh {
+pub(crate) fn split_wire(
+    model: usize,
+    fixed: &[Vec3],
+    tail: Option<&[Vec3]>,
+    eye: Option<Vec3>,
+) -> Mesh {
     let mut mesh = Batch::default();
-    let stub = frames(fixed, 1.);
-    sweep(&mut mesh, model, &stub);
+    let stub = split_frames(fixed);
+    let r = radius(model);
+    let tip = *stub.last().unwrap();
+    let exposed = tail.map_or(1., |line| {
+        ((tip.p.distance(line[0]) - 0.006) / (2. * r)).clamp(0., 1.)
+    });
+    sweep(&mut mesh, model, &stub, None);
     strain_relief(&mut mesh, model, &stub, true);
-    torn_end(&mut mesh, *stub.last().unwrap(), 1., radius(model));
+    torn_end(&mut mesh, tip, 1., r, exposed);
+    if model != 1
+        && let Some(eye) = eye
+    {
+        let reel = anchor(model, 1.);
+        let up = (reel - eye).normalize_or(Vec3::Y);
+        tether(&mut mesh, eye, reel, Vec3::X);
+        mesh.bore(
+            eye,
+            up,
+            &[(0., 0.018), (0.012, 0.027), (0.034, 0.019), (0.051, 0.008)],
+            ALLOY,
+        );
+        mesh.bore(
+            reel,
+            -up,
+            &[(0., 0.015), (0.031, 0.02), (0.076, 0.009)],
+            CHARCOAL,
+        );
+        mesh.uvs.resize(mesh.positions.len(), METAL);
+    }
     if let Some(hanging) = tail {
-        let looped = frames(hanging, 1.);
-        sweep(&mut mesh, model, &looped);
+        let looped = split_frames(hanging);
+        sweep(&mut mesh, model, &looped, None);
         strain_relief(&mut mesh, model, &looped, false);
-        torn_end(&mut mesh, looped[0], -1., radius(model));
-        if model != 1 {
-            sling(&mut mesh, model, 1., &looped, SUPPORT + 1 - fixed.len());
+        torn_end(&mut mesh, looped[0], -1., r, exposed);
+        if model != 1 && eye.is_none() {
+            sling(
+                &mut mesh,
+                model,
+                1.,
+                &looped,
+                (SUPPORT + 1 - fixed.len()) * 2,
+            );
         }
     }
     let mut result = mesh.finish();

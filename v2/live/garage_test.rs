@@ -2,16 +2,23 @@
 //! network, or company save. The deterministic incident choice is native only.
 use super::{PLAN, Run, drive};
 use crate::live::{
-    garage::{self, ButtonAction, Garage},
+    charger::garage::Part,
+    garage::{
+        self, ButtonAction, Garage,
+        flow::{Choice, ServiceFlow},
+    },
     record::Recording,
 };
 use bevy::{
     prelude::*,
     render::view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk},
     time::TimeUpdateStrategy,
+    ui::{CalculatedClip, UiGlobalTransform},
 };
 use kilowatt_tycoon::{
-    components::{Charger, FaultType, LeadWear, PatienceLevel, SeveredCable, VehicleType},
+    components::{
+        Charger, ChargerTier, FaultType, LeadWear, PatienceLevel, SeveredCable, VehicleType,
+    },
     helpers::GamePointer,
     resources::*,
     states::AppState,
@@ -42,8 +49,9 @@ struct Trial {
     stage: u8,
     live: bool,
     fatal: bool,
-    tech: bool,
     ac: bool,
+    canopy: bool,
+    enabled: bool,
     touch: bool,
     rework: bool,
     failed: bool,
@@ -52,7 +60,14 @@ struct Trial {
     pressed: Option<Stroke>,
     fit: bool,
     clear: bool,
+    defer: bool,
+    watched: Option<Entity>,
+    receipt_frames: usize,
+    watch_frames: usize,
+    reserved: bool,
     rack: bool,
+    dc: Option<u16>,
+    view: u8,
     initial_rep: i32,
     initial_failed: i32,
     reversed: bool,
@@ -82,15 +97,25 @@ pub(super) fn install(app: &mut App) {
             window.resolution.set(390., 844.);
         });
     }
+    let unit = flag("--verify-garage-rack")
+        .then(garage::shift::practice_unit)
+        .flatten();
+    let canopy = flag("--verify-garage-canopy");
+    let ac = flag("--verify-garage-ac");
+    let mut run = app.world_mut().resource_mut::<Run>();
+    run.cabinet = unit.map(|(tool, _)| tool);
+    run.canopy = canopy.then_some(if ac { (4, 5) } else { (10, 9) });
     app.insert_resource(Trial {
+        dc: unit.map(|(_, pad)| pad.power_kw() as u16),
         live: flag("--verify-garage-live") || flag("--verify-garage-fatal"),
         fatal: flag("--verify-garage-fatal"),
-        tech: flag("--verify-garage-tech"),
-        ac: flag("--verify-garage-ac"),
+        ac,
+        canopy,
         touch: flag("--verify-garage-touch"),
         rework: flag("--verify-garage-rework"),
         fit: flag("--verify-garage-fit"),
-        clear: flag("--verify-garage-clear"),
+        clear: flag("--verify-garage-clear") || flag("--verify-garage-flow"),
+        defer: flag("--verify-garage-flow"),
         rack: flag("--verify-garage-rack"),
         ..default()
     })
@@ -111,6 +136,21 @@ pub(super) fn install(app: &mut App) {
     .add_systems(Last, observe);
 }
 
+type ButtonBounds = (
+    &'static ButtonAction,
+    &'static ComputedNode,
+    &'static UiGlobalTransform,
+    Option<&'static CalculatedClip>,
+);
+
+type StationButton = (
+    &'static Choice,
+    &'static mut Interaction,
+    &'static InheritedVisibility,
+    &'static ComputedNode,
+    Has<crate::live::welcome::assistance::LotPin>,
+);
+
 #[allow(clippy::too_many_arguments)]
 fn press(
     mut t: ResMut<Trial>,
@@ -118,14 +158,98 @@ fn press(
     mut keys: ResMut<ButtonInput<KeyCode>>,
     mut pointer: ResMut<GamePointer>,
     mut ui: Query<(&ButtonAction, &mut Interaction)>,
+    bounds: Query<ButtonBounds>,
+    mut prompts: Query<StationButton, Without<ButtonAction>>,
+    flow: Res<ServiceFlow>,
+    mode: Res<crate::live::ViewMode>,
     tags: Query<(&ButtonAction, &InheritedVisibility, &ComputedNode), With<garage::Callout>>,
     window: Single<&Window>,
     clock: Res<GameClock>,
 ) {
-    if t.unit.is_none() {
+    let Some(unit) = t.unit else {
+        return;
+    };
+    let mut click = |choice, on_lot| {
+        if let Some((_, mut i, _, _, _)) = prompts.iter_mut().find(|(a, _, visible, node, pin)| {
+            **a == choice && *pin == on_lot && visible.get() && !node.is_empty()
+        }) {
+            *i = Interaction::Pressed;
+            true
+        } else {
+            false
+        }
+    };
+    if t.stage == 1 && t.rack && std::env::var_os("KW_TOUR_FRAMES").is_none() {
+        t.wait += 1;
+        if t.captured.iter().any(|s| s == "alert") && click(Choice::Open(unit), true) {
+            assert!(clock.is_paused());
+            t.wait = 0;
+            t.stage = 2;
+        }
+        return;
+    }
+    if t.stage == 6 {
+        if flow
+            .notice
+            .as_ref()
+            .is_some_and(|n| n.title == "Ready for service")
+            && click(Choice::Open(unit), false)
+        {
+            t.stage = 7;
+        }
+        return;
+    }
+    if t.stage == 7 {
+        let s = garage
+            .active
+            .as_ref()
+            .expect("reservation reopened the same work order");
+        assert!(s.briefing && s.unit() == unit && s.occupancy == BayStatus::Free);
+        keys.press(KeyCode::Escape);
+        t.stage = 8;
+        return;
+    }
+    if t.stage == 8 {
+        if click(Choice::Release(unit), false) {
+            t.stage = 10;
+        }
+        return;
+    }
+    if t.stage == 4 && t.ac && !t.enabled {
+        if t.captured.iter().any(|s| s == "disabled") && click(Choice::Enable(unit), false) {
+            t.enabled = true;
+        }
+        return;
+    }
+    if t.stage == 4
+        && t.watched.is_none()
+        && t.captured.iter().any(|s| s == "visitor")
+        && let Some(Choice::Watch(id, visitor)) = flow.notice.as_ref().and_then(|n| n.primary)
+        && click(Choice::Watch(id, visitor), false)
+    {
+        assert_eq!(id, unit);
+        t.watched = Some(visitor);
+        return;
+    }
+    if t.stage == 4
+        && flow
+            .notice
+            .as_ref()
+            .is_some_and(|n| n.title == "First visit complete")
+    {
+        if mode.follow.enabled {
+            keys.press(KeyCode::KeyF);
+        } else if t.receipt_frames > 10 && t.snaps == t.files && click(Choice::Dismiss(unit), false)
+        {
+            t.stage = 9;
+        }
         return;
     }
     if t.stage == 1 {
+        if t.canopy && t.wait < 6 {
+            t.wait += 1;
+            return;
+        }
         if t.touch {
             assert!(window.width() < window.height());
         }
@@ -157,11 +281,16 @@ fn press(
                 if t.wait == 3 {
                     keys.press(KeyCode::Enter);
                 } else if t.wait == 24 {
-                    let (_, mut button) = ui
-                        .iter_mut()
-                        .find(|(b, _)| **b == ButtonAction::SendAway(visitor))
-                        .unwrap();
+                    let action = if t.defer {
+                        ButtonAction::AfterVisit
+                    } else {
+                        ButtonAction::SendAway(visitor)
+                    };
+                    let (_, mut button) = ui.iter_mut().find(|(b, _)| **b == action).unwrap();
                     *button = Interaction::Pressed;
+                    if t.defer {
+                        t.stage = 6;
+                    }
                 }
             }
             BayStatus::Clearing => assert!(s.primary().is_none() && s.briefing),
@@ -297,6 +426,23 @@ fn press(
         return;
     }
     t.wait += 1;
+    if t.canopy && s.briefing && w.finish == 0 && (10..=15).contains(&t.wait) {
+        // Orbit across the near column, then restore the front view.
+        let from = vec2(window.width() * 0.12, window.height() * 0.28);
+        let turn = if (11..=13).contains(&t.wait) {
+            184.
+        } else {
+            0.
+        };
+        *pointer = GamePointer {
+            screen_position: Some(from + Vec2::X * turn),
+            just_pressed: t.wait == 10,
+            pressed: t.wait < 15,
+            just_released: t.wait == 15,
+            ..default()
+        };
+        return;
+    }
     let step = if std::env::var_os("KW_TOUR_FRAMES").is_some() {
         30
     } else {
@@ -319,7 +465,54 @@ fn press(
         } else if !w.stock[0] {
             action = ButtonAction::Do(Action::Upgrade);
         } else {
-            action = ButtonAction::Dispatch(t.tech);
+            action = ButtonAction::Hero;
+        }
+    } else if t.dc.is_some() && w.door && t.view < 18 {
+        action = match t.view {
+            0 => ButtonAction::Inspect(Part::Controller),
+            1 | 9 | 11 => ButtonAction::Return,
+            2 => ButtonAction::Inspect(Part::Fan),
+            5 if t.dc == Some(100) && !w.power.filter_replaced => {
+                ButtonAction::Do(Action::ReplaceFilter)
+            }
+            3 | 5 => ButtonAction::Do(Action::Filter),
+            4 if !w.power.filter_cleaned => ButtonAction::Do(Action::KnockFilter(0)),
+            4 if t.dc == Some(50) => {
+                let f = w.power.rack.filter;
+                if let Some(i) = f.dirtiest() {
+                    ButtonAction::Do(Action::KnockFilter(i))
+                } else {
+                    assert_eq!(f.zones, [0.12; 3]);
+                    assert_eq!(w.parts, 0.);
+                    t.view = 5;
+                    ButtonAction::Do(Action::Filter)
+                }
+            }
+            4 => {
+                let f = w.power.rack.filter;
+                assert!(f.zones[0] < 0.5 && f.zones[1] == 0.85 && f.zones[2] == 0.81);
+                assert!(!w.power.filter_replaced && w.parts == 0.);
+                ButtonAction::Do(Action::CleanFilter)
+            }
+            6 => ButtonAction::Inspect(Part::Rear),
+            7 | 16 => ButtonAction::Do(Action::RearDoor),
+            8 => ButtonAction::Inspect(Part::Inlet),
+            10 => ButtonAction::Inspect(Part::Output),
+            12 | 15 => ButtonAction::Do(Action::BranchGuard),
+            13 | 14 => {
+                assert!(w.power.guard_up && w.power.rear_open);
+                assert_eq!(w.power.rack.modules[0].online(), t.view == 13);
+                ButtonAction::Do(Action::ModuleSwitch(0))
+            }
+            _ => ButtonAction::Inspect(Part::Rack),
+        };
+        if (t.view != 3 || t.reversed)
+            && !matches!(
+                action,
+                ButtonAction::Do(Action::KnockFilter(_) | Action::ReplaceFilter)
+            )
+        {
+            t.view += 1;
         }
     } else if t.rack
         && w.power.drawer == Some(1)
@@ -405,12 +598,40 @@ fn press(
             assert!(t.picked >= 4, "expected taps on physical parts");
         }
         assert_eq!(w.status, Status::HandedBack);
+        if t.touch {
+            // A programmatic click can still hit an off-screen button.
+            // Require a full-size target outside the scrolling invoice.
+            let mut returns = bounds.iter().filter(|(a, ..)| **a == ButtonAction::Exit);
+            let (_, node, pose, clip) = returns.next().expect("return button on the receipt");
+            assert!(returns.next().is_none(), "duplicate return button");
+            let rect = Rect::from_center_size(pose.translation, node.size());
+            let screen = Rect::from_corners(Vec2::ZERO, window.physical_size().as_vec2());
+            let visible = clip.map_or(screen, |c| screen.intersect(c.clip));
+            assert!(node.size().y / window.scale_factor() >= 44.);
+            assert_eq!(rect.intersect(visible), rect, "receipt clipped the exit");
+        }
         assert_eq!(w.test, Test::Loaded);
         assert_eq!(w.exposures > 0, t.live);
-        assert_eq!(w.tech, t.tech);
+        assert!(!w.tech);
         assert!(w.parts >= 85.);
         if t.rack {
-            assert_eq!(w.parts, 435. + w.power.spec.module_price());
+            if t.dc.is_some() {
+                assert!(w.power.filter_cleaned && !w.power.filter_out && t.reversed);
+                assert!(w.power.rack.filter.loading() < 0.14);
+                assert_eq!(t.view, 18);
+                assert!(!w.power.rear_open && !w.power.guard_up);
+            }
+            assert_eq!(
+                w.parts,
+                w.quote.net
+                    + kilowatt_tycoon::systems::garage::GUIDE_PRICE
+                    + w.power.spec.module_price()
+                    + if t.dc == Some(100) {
+                        w.power.spec.filter_price()
+                    } else {
+                        0.
+                    }
+            );
             let load = w.pulse.expect("service on an open site uses dispatch");
             assert!(load.input_kwh > load.delivered_kwh && load.delivered_kwh > 0.);
             assert!(load.peak_kw > 0.99 * load.target_kw);
@@ -442,8 +663,22 @@ fn press(
         });
         return;
     }
-    if let Some(pos) = s.marker(action) {
+    if let Some(mut pos) = s.marker(action) {
         let offset = match action {
+            ButtonAction::Do(
+                Action::Filter
+                | Action::CleanFilter
+                | Action::Drawer(_)
+                | Action::BranchGuard
+                | Action::ModuleSwitch(_),
+            ) if t.dc.is_some()
+                && (!matches!(action, ButtonAction::Do(Action::ModuleSwitch(_)))
+                    || w.power.guard_up) =>
+            {
+                let (start, delta) = s.slide_stroke(action).expect("touchable slide");
+                pos = start;
+                delta
+            }
             ButtonAction::Do(Action::Remove) if w.verified => {
                 vec2(0., if t.touch { 44. } else { 100. })
             }
@@ -461,7 +696,9 @@ fn press(
             is_touch: t.touch,
             ..default()
         };
-        let reverse = t.fit && action == ButtonAction::Do(Action::Remove) && !t.reversed;
+        let reverse = !t.reversed
+            && ((t.fit && action == ButtonAction::Do(Action::Remove))
+                || (t.dc.is_some() && action == ButtonAction::Do(Action::Filter)));
         t.reversed |= reverse;
         let frames = if offset == Vec2::ZERO {
             1
@@ -493,10 +730,48 @@ fn snap(t: &mut Trial, commands: &mut Commands, video: Option<Entity>, name: &st
         return;
     }
     t.captured.push(name.to_string());
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("v2/captures/garage");
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(if t.canopy {
+        "v2/captures/garage-canopy"
+    } else {
+        "v2/captures/garage"
+    });
     std::fs::create_dir_all(&dir).unwrap();
-    let id = video.unwrap_or_else(|| commands.spawn(Screenshot::primary_window()).id());
-    let prefix = if t.rack {
+    let dc;
+    let prefix = if let Some(kw) = t.dc {
+        if !matches!(
+            name,
+            "alert"
+                | "interior"
+                | "controller"
+                | "cooling"
+                | "dust"
+                | "sweep"
+                | "clean"
+                | "rack"
+                | "tripped"
+                | "lift"
+                | "cassette"
+                | "receipt"
+                | "test"
+                | "protection"
+                | "inlet"
+                | "guard"
+                | "knock"
+                | "tapped"
+                | "new-filter"
+                | "profile"
+                | "output"
+                | "standby"
+                | "hatch"
+        ) {
+            return;
+        }
+        let suffix = if t.touch { "touch-" } else { "" };
+        dc = format!("dc-{kw}-{suffix}");
+        dc.as_str()
+    } else if t.defer {
+        "flow-"
+    } else if t.rack {
         "rack-"
     } else if t.clear {
         "clear-"
@@ -504,8 +779,6 @@ fn snap(t: &mut Trial, commands: &mut Commands, video: Option<Entity>, name: &st
         "fit-"
     } else if t.ac {
         "ac-"
-    } else if t.tech {
-        "tech-"
     } else if t.touch {
         "touch-"
     } else if t.rework {
@@ -517,6 +790,7 @@ fn snap(t: &mut Trial, commands: &mut Commands, video: Option<Entity>, name: &st
     } else {
         ""
     };
+    let id = video.unwrap_or_else(|| commands.spawn(Screenshot::primary_window()).id());
     commands
         .entity(id)
         .observe(save_to_disk(dir.join(format!("{prefix}{name}.png"))))
@@ -529,7 +803,7 @@ fn observe(
     mut commands: Commands,
     run: Res<Run>,
     mut t: ResMut<Trial>,
-    garage: Res<Garage>,
+    (garage, flow): (Res<Garage>, Res<ServiceFlow>),
     state: Res<State<AppState>>,
     mut next: ResMut<NextState<AppState>>,
     mut sites: ResMut<MultiSiteManager>,
@@ -541,9 +815,10 @@ fn observe(
     mut ambient: ResMut<AmbientTrafficTimer>,
     mut exit: MessageWriter<AppExit>,
     (mut record, mut strategy): (ResMut<Recording>, ResMut<TimeUpdateStrategy>),
-    (drivers, mut mode): (
+    (drivers, mode, orbit): (
         Query<(Entity, &kilowatt_tycoon::components::Driver)>,
-        ResMut<crate::live::ViewMode>,
+        Res<crate::live::ViewMode>,
+        Single<&crate::live::Orbit>,
     ),
 ) {
     t.ticks += 1;
@@ -551,17 +826,36 @@ fn observe(
     if *state.get() == AppState::MainMenu {
         next.set(AppState::Loading);
     }
-    if *state.get() != AppState::Playing || run.frame < PLAN.len() + 24 {
+    let ready = PLAN.len() + if t.canopy { 29 } else { 24 };
+    if *state.get() != AppState::Playing || run.frame < ready {
         return;
     }
     let site = sites.active_site_mut().unwrap();
+    if t.canopy {
+        let (x, y) = if t.ac { (4, 5) } else { (10, 9) };
+        assert!(site.grid.canopy_at_charger_pad(x, y).is_some());
+        assert_eq!(site.grid.protected_charger_count(), 3);
+        assert_eq!(
+            site.grid.total_solar_kw,
+            25. + 3. * PHOTOVOLTAIC_CANOPY_KW_PER_CHARGER
+        );
+        if t.stage == 1 && t.wait == 5 {
+            snap(&mut t, &mut commands, None, "covered");
+        }
+    }
     if t.stage == 0 {
         let grid = if t.ac { (4, 5) } else { (10, 9) };
         let (id, mut c) = units
             .iter_mut()
             .find(|(_, c)| c.grid_position == Some(grid))
             .unwrap();
-        if !t.ac && !t.clear {
+        if t.ac {
+            // The player took this bay offline before the job. Premium
+            // equipment makes the normal remote enable command deterministic.
+            c.is_disabled = true;
+            c.tier = ChargerTier::Premium;
+        }
+        if !t.ac && !t.clear && c.lead_count() > 1 {
             c.mate_connector(1, 10.);
             c.connectors.heads[1].latch = 0.43;
             kilowatt_tycoon::systems::release_connector(&mut c, 0.);
@@ -576,6 +870,12 @@ fn observe(
             commands.entity(id).insert(SeveredCable);
         }
         if t.rack {
+            if let Some(kw) = t.dc {
+                assert_eq!(c.rated_power_kw, kw as f32);
+                assert_eq!(c.lead_count(), if kw == 100 { 1 } else { 2 });
+                c.rack.filter.zones = [0.80, 0.85, 0.81];
+                c.rack.filter.embedded = 0.12;
+            }
             c.rack.modules[1].tripped = true;
             c.rack.modules[1].wear = 0.83;
         }
@@ -584,7 +884,12 @@ fn observe(
         t.unit = Some(id);
         t.stage = if t.clear { 5 } else { 1 };
         t.ledger = game.sessions_completed as usize;
-        selected.0 = Some(id);
+        if t.canopy {
+            assert_eq!(selected.0, Some(id), "repair must follow the panel pick");
+            assert_eq!(crate::live::inspect::lead(&c), c.service_head());
+        } else {
+            selected.0 = Some(id);
+        }
         ambient.timer.pause();
         site.demand_state.enabled = false;
         site.service_strategy.pricing.mode = PricingMode::Flat;
@@ -597,7 +902,9 @@ fn observe(
                 arrival_time: 8. * 3600.
                     + if t.clear {
                         1.
-                    } else if t.rework || t.fit {
+                    } else if t.ac {
+                        900.
+                    } else if t.rework || t.fit || t.dc.is_some() {
                         280.
                     } else {
                         180.
@@ -615,7 +922,23 @@ fn observe(
         clock.total_game_time = clock.game_time;
         clock.set_speed(GameSpeed::Normal);
         build.start_day();
+        if t.canopy {
+            // The first driver should arrive after service, even when the
+            // inspector remains open for a few frames before the briefing.
+            clock.pause();
+        }
+        if t.rack && std::env::var_os("KW_TOUR_FRAMES").is_none() {
+            selected.0 = None;
+            clock.pause();
+        }
         return;
+    }
+    if t.stage == 1
+        && t.rack
+        && t.wait >= 4
+        && flow.notice.as_ref().and_then(|n| n.primary) == t.unit.map(Choice::Open)
+    {
+        snap(&mut t, &mut commands, None, "alert");
     }
     if t.stage == 5 {
         if drivers
@@ -626,6 +949,46 @@ fn observe(
             t.initial_failed = game.sessions_failed;
             selected.0 = t.unit;
             t.stage = 1;
+        }
+        return;
+    }
+    if t.defer && matches!(t.stage, 6..=8 | 10) {
+        let id = t.unit.unwrap();
+        let (_, c) = units.get(id).unwrap();
+        assert_eq!(game.sessions_failed, t.initial_failed);
+        assert!(game.reputation >= t.initial_rep && c.total_repair_opex == 0.);
+        if t.stage == 6 {
+            assert!(!clock.in_service() && clock.speed == GameSpeed::Normal);
+            assert!(garage.active.is_none() && selected.0.is_none());
+            assert!(c.connectors.after_visit.is_some() && !c.connectors.service && !c.can_book());
+            if let Some(n) = &flow.notice {
+                if c.is_charging {
+                    t.reserved = true;
+                    snap(&mut t, &mut commands, None, "held");
+                }
+                if n.title == "Ready for service" {
+                    assert!(c.can_accept_driver() && c.connectors.engaged.is_none());
+                    assert!(
+                        orbit.distance > orbit.fit * 0.65,
+                        "failed to leave service view at {:.1} / {:.1}",
+                        orbit.distance,
+                        orbit.fit
+                    );
+                    snap(&mut t, &mut commands, None, "ready");
+                }
+            }
+        } else if t.stage == 8 {
+            assert!(garage.active.is_none() && !c.can_book() && c.connectors.after_visit.is_some());
+        } else if t.stage == 10 && t.files == t.snaps {
+            assert!(t.reserved && c.can_book() && garage.active.is_none());
+            assert_eq!(game.sessions_completed as usize, t.ledger + 1);
+            assert!((c.total_energy_delivered_kwh - 30.).abs() < 0.001);
+            assert!((c.total_revenue - 14.40).abs() < 0.001);
+            game.ledger.verify_cash(game.cash).unwrap();
+            println!(
+                "Verified hold at normal speed, full payment, physical departure, reopening from station and releasing the same bay."
+            );
+            exit.write(AppExit::Success);
         }
         return;
     }
@@ -662,6 +1025,10 @@ fn observe(
         }
         assert!(clock.in_service());
         let w = s.work();
+        if t.canopy && s.briefing && w.finish == 0 && t.wait == 12 {
+            assert!(orbit.yaw.cos().abs() < 0.15, "side-on service camera");
+            snap(&mut t, &mut commands, None, "side");
+        }
         let frame = record.frame_entity(&mut commands);
         let still = if w.status == Status::Incident(Incident::Fatal) {
             if t.wait > 15 { Some("incident") } else { None }
@@ -677,7 +1044,11 @@ fn observe(
                 _ => Some("align"),
             }
         } else if s.scrubbing() {
-            Some("pull")
+            if t.dc.is_some() && t.view == 5 {
+                t.pressed.filter(|p| p.at * 2 >= p.frames).map(|_| "sweep")
+            } else {
+                Some("pull")
+            }
         } else if w.last == Some(Action::Slip) && w.remaining <= 0. {
             Some("slip")
         } else if w.last == Some(Action::FitProud) && w.remaining <= 0. {
@@ -695,8 +1066,14 @@ fn observe(
             && (0.265..=0.32).contains(&w.progress())
         {
             Some("lift")
+        } else if w.last == Some(Action::Check) && w.remaining > 0. && w.progress() > 0.56 {
+            assert_eq!(w.location, Location::Bay);
+            assert!(!w.door);
+            Some("probe")
         } else if w.remaining > 0. && (0.35..=0.62).contains(&w.progress()) {
             match w.last {
+                Some(Action::KnockFilter(_)) => Some("knock"),
+                Some(Action::CleanFilter) => Some("sweep"),
                 Some(Action::Fit) => Some("install"),
                 Some(Action::Door) if w.door => Some("latch"),
                 Some(Action::Tag) => Some("tag"),
@@ -707,8 +1084,45 @@ fn observe(
                 Some(Action::Shield) => Some("cover"),
                 _ => None,
             }
-        } else if t.wait >= 4 && w.remaining == 0. && !s.travelling() && !s.briefing {
-            if let Some(i) = w.power.drawer {
+        } else if t.wait >= if t.dc.is_some() && w.door { 8 } else { 4 }
+            && w.remaining == 0.
+            && !s.travelling()
+            && !s.briefing
+        {
+            if t.dc.is_some() && w.door && w.power.filter_out {
+                Some(if w.power.filter_replaced {
+                    "new-filter"
+                } else if w.power.filter_cleaned {
+                    if w.power.rack.filter.dirtiest().is_some() {
+                        "tapped"
+                    } else {
+                        "clean"
+                    }
+                } else {
+                    "dust"
+                })
+            } else if t.dc.is_some() && w.door && t.view == 1 {
+                Some("controller")
+            } else if t.dc.is_some() && w.door && t.view == 3 {
+                Some("cooling")
+            } else if t.dc.is_some() && w.door && (7..=16).contains(&t.view) {
+                match t.view {
+                    7 => Some("hatch"),
+                    8 => Some("protection"),
+                    9 => Some("inlet"),
+                    11 => Some("output"),
+                    13 => Some("guard"),
+                    14 => Some("standby"),
+                    _ => None,
+                }
+            } else if t.dc.is_some()
+                && w.door
+                && t.view == 18
+                && w.power.drawer.is_none()
+                && !w.power.purchased[1]
+            {
+                Some("rack")
+            } else if let Some(i) = w.power.drawer {
                 Some(if w.power.purchased[i] {
                     "replaced"
                 } else if w.power.rack.modules[i].tripped {
@@ -720,7 +1134,16 @@ fn observe(
                 Some("receipt")
             } else if w.test == Test::Loaded {
                 Some("passed")
-            } else if w.location == Location::Panel && w.verified {
+            } else if w.location == Location::Bay && w.last == Some(Action::Check) && w.verified {
+                Some("verified")
+            } else if w.location == Location::Bay
+                && w.tag
+                && !w.verified
+                && !w.door
+                && !s.travelling()
+            {
+                Some("socket")
+            } else if w.location == Location::Panel && w.tag {
                 Some("lockout")
             } else if w.location == Location::Panel && w.directory {
                 Some("directory")
@@ -756,11 +1179,17 @@ fn observe(
     }
     if t.stage == 3 {
         let (_, c) = units.get(t.unit.unwrap()).unwrap();
+        if t.canopy || (t.rack && std::env::var_os("KW_TOUR_FRAMES").is_none()) {
+            assert!(clock.is_paused() && !clock.in_service());
+            clock.resume();
+        }
+        assert!(selected.0.is_none());
         assert_eq!(clock.speed, GameSpeed::Normal);
         assert_eq!(c.current_fault, None);
         assert_eq!(c.connectors.revision, [1, 0]);
         assert_eq!(c.connectors.heads[1], t.spare);
-        assert!(c.connectors.reinforced_guide[0] && !c.is_disabled && !c.connectors.service);
+        assert!(c.connectors.reinforced_guide[0] && !c.connectors.service);
+        assert_eq!(c.is_disabled, t.ac);
         assert_eq!(c.connectors.finish, 1);
         if t.rack {
             assert_eq!(c.rack.modules[1].revision, 1);
@@ -771,10 +1200,28 @@ fn observe(
         t.stage = 4;
     } else if t.stage == 4 {
         let (_, c) = units.get(t.unit.unwrap()).unwrap();
-        if let Some((id, _)) = drivers.iter().find(|(_, d)| d.assigned_charger == t.unit) {
-            mode.follow.target = Some(id);
-            mode.follow.enabled = true;
-            selected.0 = None;
+        if t.ac {
+            if !t.enabled
+                && flow.notice.as_ref().and_then(|n| n.primary) == t.unit.map(Choice::Enable)
+            {
+                assert!(c.is_disabled && !c.can_book());
+                snap(&mut t, &mut commands, None, "disabled");
+            }
+            if t.enabled {
+                assert!(!c.is_disabled);
+            }
+        }
+        if matches!(
+            flow.notice.as_ref().and_then(|n| n.primary),
+            Some(Choice::Watch(..))
+        ) {
+            t.watch_frames += 1;
+            if t.watch_frames >= 6 {
+                snap(&mut t, &mut commands, None, "visitor");
+            }
+        }
+        if t.watched.is_some() && c.is_charging {
+            assert!(mode.follow.enabled && mode.follow.target == t.watched);
         }
         let frame = if c.session_count == 0 {
             record.frame_entity(&mut commands)
@@ -789,17 +1236,34 @@ fn observe(
         }
         if c.session_count > 0
             && game.sessions_completed as usize > t.ledger
-            && t.snaps == t.files
-            && record.complete()
+            && flow
+                .notice
+                .as_ref()
+                .is_some_and(|n| n.title == "First visit complete")
+            && !mode.follow.enabled
         {
-            assert!(c.total_revenue > 0.);
-            println!(
-                "Verified {:.1} s garage repair, actual metered customer on the same charger, {} captures, {} frames.",
-                t.elapsed,
-                t.files,
-                record.frames()
+            assert!(c.total_revenue > 0. && t.watched.is_some());
+            assert!(
+                flow.notice
+                    .as_ref()
+                    .unwrap()
+                    .detail
+                    .contains(&format!("${:.2}", c.total_revenue))
             );
-            exit.write(AppExit::Success);
+            t.receipt_frames += 1;
+            if t.receipt_frames == 10 {
+                snap(&mut t, &mut commands, None, "paid");
+            }
         }
+    } else if t.stage == 9 && t.snaps == t.files && record.complete() {
+        assert!(flow.notice.is_none());
+        game.ledger.verify_cash(game.cash).unwrap();
+        println!(
+            "Verified {:.1} s garage repair, first driver, metered payment and receipt dismissal, {} captures, {} frames.",
+            t.elapsed,
+            t.files,
+            record.frames()
+        );
+        exit.write(AppExit::Success);
     }
 }

@@ -74,6 +74,8 @@ fn main() {
     let live = args.iter().any(|a| a == "--3d" || a == "--verify-3d");
     #[cfg(all(feature = "v2", target_arch = "wasm32"))]
     let live = start_in_3d();
+    #[cfg(not(feature = "v2"))]
+    let live = false;
     #[cfg(feature = "v2")]
     if live {
         live::register_assets(&mut app);
@@ -116,6 +118,9 @@ fn main() {
         }
     }
     app.add_plugins(ChargeOpsPlugin);
+    if !live {
+        kilowatt_tycoon::ui::build_catalog::install_classic(&mut app);
+    }
     #[cfg(feature = "v2")]
     if live {
         live::install(&mut app);

@@ -113,18 +113,24 @@ pub(crate) fn charger_at_bay(
     index.get_by_position(site.id, x, y)
 }
 
-/// A work order reserves the same physical stall as a vehicle. Keep it in
-/// the occupied list, so a full site can still direct arrivals to its queue.
+/// A work order, open breaker or known outage takes the stall out of
+/// circulation for new arrivals. A driver already heading there retains the
+/// reservation. Hidden faults can still be discovered at the charger.
 pub(super) fn reserve_service_bays(
     site: &SiteState,
     chargers: &Query<(Entity, &Charger, &crate::components::BelongsToSite), Without<Driver>>,
     occupied: &mut Vec<(i32, i32)>,
 ) {
     occupied.extend(chargers.iter().filter_map(|(_, c, b)| {
-        if b.site_id != site.id || !c.connectors.service {
+        if b.site_id != site.id {
             return None;
         }
-        linked_bay(site, c)
+        let reported = c.current_fault.is_some() && (c.fault_is_detected || c.fault_discovered);
+        if c.reserved_for_service() || c.is_disabled || c.rack_offline() || reported {
+            linked_bay(site, c)
+        } else {
+            None
+        }
     }));
 }
 

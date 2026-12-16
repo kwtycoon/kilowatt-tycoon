@@ -3,7 +3,7 @@
 # source tree, node_modules, prototype build, or playtest recordings.
 set -eu
 stage=${TRUNK_STAGING_DIR:?Run this hook through Trunk}
-find "$stage/assets" \( -name '*.svg' -o -name '*.hash' \) -delete
+find "$stage/assets" \( -name '*.svg' -o -name '*.hash' -o -name '.DS_Store' \) -delete
 
 # Both views use the launch screen. Keep it independent of the 3D asset path.
 mkdir -p "$stage/assets/ui/icons"
@@ -26,11 +26,23 @@ for folder in v2/art/*/; do
 done
 cp v2/live/locations/*.jpg "$stage/v2/live/locations/"
 
-# Fetch streams expose decoded bytes. Content-Length on Pages is the gzip
-# size, so take the engine and model totals from this build before serving.
+# Static hosts may serve .wasm and .glb without transfer compression.
+# Keep plain files for browsers without streaming gzip and for failed fetches.
 engine=$(wc -c "$stage"/*.wasm | awk 'END { print $1 }')
-models=$(wc -c "$stage"/v2/art/*/*.glb | awk 'END { print $1 }')
+packed=
+if command -v gzip >/dev/null; then
+    for file in "$stage"/*.wasm "$stage"/v2/art/*/*.glb; do
+        gzip -n -6 -c "$file" > "$file.gz"
+    done
+    packed=gzip
+fi
+
+# An older cached launcher must never be paired with different bindings.
+launcher=$(cksum < "$stage/assets/js/launch.js" | awk '{print $1}')
+style=$(cksum < "$stage/assets/css/launch.css" | awk '{print $1}')
 sed -e "s/data-engine-bytes=\"0\"/data-engine-bytes=\"$engine\"/" \
-    -e "s/data-model-bytes=\"0\"/data-model-bytes=\"$models\"/" \
+    -e "s/data-packed=\"\"/data-packed=\"$packed\"/" \
+    -e "s|assets/js/launch.js|assets/js/launch.js?v=$launcher|" \
+    -e "s|assets/css/launch.css|assets/css/launch.css?v=$style|" \
     "$stage/index.html" > "$stage/index.html.tmp"
 mv "$stage/index.html.tmp" "$stage/index.html"

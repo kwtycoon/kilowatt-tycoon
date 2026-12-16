@@ -172,8 +172,10 @@ fn guard_deters_approach_and_final_tick_at_the_selected_cabinet_only() {
             .get_mut::<Hacker>(price)
             .unwrap()
             .attack_type = HackerAttackType::PriceSlash;
-        thief(&mut app, next, RobberPhase::Stealing);
+        let successful = thief(&mut app, next, RobberPhase::Stealing);
         step(&mut app, 0.1);
+        assert!(app.world().get::<StolenCable>(successful).is_some());
+        assert!(app.world().get::<StolenCable>(t).is_none());
         for actor in [h, price] {
             assert_eq!(
                 app.world().get::<Hacker>(actor).unwrap().phase,
@@ -389,6 +391,7 @@ fn theft_uses_rated_replacement_and_warranty_with_no_charge_on_interruption() {
         step(&mut app, 7.);
         assert!(cabinet(&app, id).can_accept_driver());
         assert_eq!(cash(&app), initial - price);
+        assert_eq!(cabinet(&app, id).total_repair_opex, price);
         assert!(app.world().resource::<GameState>().ledger.is_balanced());
     }
 }
@@ -463,7 +466,7 @@ fn a_probe_on_the_wrong_panel_cannot_advance_or_pay_for_a_repair() {
 }
 
 #[test]
-fn operator_accelerates_only_matching_paid_dispatch_without_extra_billing() {
+fn paid_dispatch_works_alone_even_with_a_guard_at_the_panel() {
     let (mut app, id) = station();
     let next = charger(&mut app, SITE, 4);
     app.world_mut()
@@ -515,30 +518,23 @@ fn operator_accelerates_only_matching_paid_dispatch_without_extra_billing() {
     let tech = app.world().resource::<TechnicianState>();
     assert_eq!(tech.job_time_elapsed, 144.);
     assert_eq!(tech.repair_remaining(), Some(756.));
-    assert_eq!(hero(&app).activity, HeroActivity::Waiting);
+    assert_eq!(hero(&app).activity, HeroActivity::Guarding);
     app.insert_resource(crate::resources::TechnicianApproach(None));
     step(&mut app, 0.1);
     let tech = app.world().resource::<TechnicianState>();
-    assert_eq!(tech.repair_remaining(), Some(468.));
+    assert_eq!(tech.repair_remaining(), Some(612.));
     assert_eq!(tech.job_time_elapsed, 288.);
-    assert_eq!(hero(&app).activity, HeroActivity::Assisting);
+    assert_eq!(hero(&app).activity, HeroActivity::Guarding);
     app.insert_resource(ServiceContact {
         viewed: Some(SITE),
-        panel: Some(next),
+        panel: Some(id),
         ..default()
     });
-    step(&mut app, 0.05);
-    assert_eq!(
-        app.world().resource::<TechnicianState>().repair_remaining(),
-        Some(396.)
-    );
-    assert_eq!(hero(&app).activity, HeroActivity::Preparing);
-    app.world_mut().resource_mut::<ServiceContact>().panel = Some(id);
-    step(&mut app, 0.05);
+    step(&mut app, 0.1);
     let tech = app.world().resource::<TechnicianState>();
-    assert_eq!(tech.repair_remaining(), Some(252.));
+    assert_eq!(tech.repair_remaining(), Some(468.));
     assert_eq!(tech.job_time_elapsed, 432.);
-    assert_eq!(hero(&app).activity, HeroActivity::Assisting);
+    assert_eq!(hero(&app).activity, HeroActivity::Guarding);
     assert_eq!(cash(&app), initial);
     // A failed or interrupted technician attempt already bought the parts.
     app.world_mut().resource_mut::<TechnicianState>().set_idle();
@@ -709,5 +705,102 @@ fn trapped_vehicle_needs_a_local_helper_and_keeps_its_actual_connector() {
         assert_eq!(c.connectors.engaged, None);
         assert_eq!(c.connectors.heads, before);
         assert_eq!(cash(&app), initial);
+    }
+}
+
+#[test]
+fn standard_dispatch_locks_the_hero_rate_and_only_marks_up_time() {
+    use bevy::ecs::system::RunSystemOnce;
+    for kind in CharacterKind::all() {
+        for (worked, watching, stays, rate) in [
+            (false, false, false, TechnicianRate::Standard),
+            (false, true, false, TechnicianRate::Watching(kind)),
+            (false, true, true, TechnicianRate::Watching(kind)),
+            (true, false, false, TechnicianRate::PriorWork(kind)),
+            (true, true, true, TechnicianRate::PriorWork(kind)),
+        ] {
+            let (mut app, id) = station();
+            app.world_mut().resource_mut::<PlayerProfile>().character = Some(kind);
+            app.world_mut()
+                .resource_mut::<MultiSiteManager>()
+                .active_site_mut()
+                .unwrap()
+                .service_strategy
+                .warranty_tier = WarrantyTier::None;
+            if watching {
+                guarded(&mut app, id);
+            }
+            let w = app.world_mut();
+            let mut c = w.get_mut::<Charger>(id).unwrap();
+            c.current_fault = Some(FaultType::GroundFault);
+            c.last_hero_service = worked.then_some(kind);
+            c.fault_occurred_at = Some(0.);
+            let request = w
+                .resource_mut::<RepairRequestRegistry>()
+                .create_or_update_for_fault(
+                    id,
+                    "chg_2".into(),
+                    SITE,
+                    FaultType::GroundFault,
+                    0.,
+                    RepairRequestSource::ManualDispatch,
+                );
+            w.write_message(TechnicianDispatchEvent {
+                request_id: request,
+                charger_entity: id,
+                charger_id: "chg_2".into(),
+            });
+            let before = w.resource::<GameState>().cash;
+            w.run_system_once(super::dispatch_technician_system)
+                .unwrap();
+            assert_eq!(
+                w.resource::<RepairRequestRegistry>()
+                    .get(request)
+                    .unwrap()
+                    .field_rate,
+                Some(rate)
+            );
+            assert_eq!(w.resource::<GameState>().cash, before - 200.);
+            // Moving the hero cannot change the price. If they stay to watch,
+            // the technician still works the full 15 minutes on this job.
+            if !stays {
+                w.resource_mut::<HeroAssignment>().clear();
+            }
+            let mut tech = w.resource_mut::<TechnicianState>();
+            tech.mode = TechnicianMode::Repairing {
+                request_id: request,
+                charger_entity: id,
+                site_id: SITE,
+                repair_remaining: 900.,
+            };
+            w.resource_mut::<RepairRequestRegistry>()
+                .set_status(request, RepairRequestStatus::Repairing);
+            w.spawn((
+                Technician {
+                    target_charger: id,
+                    phase: TechnicianPhase::Working,
+                    work_timer: 0.,
+                    target_bay: None,
+                },
+                TechnicianMovement {
+                    phase: TechnicianPhase::Working,
+                    ..default()
+                },
+                TechnicianEmotion::default(),
+                BelongsToSite::new(SITE),
+            ));
+            step(&mut app, 0.1);
+            assert_eq!(
+                app.world().resource::<TechnicianState>().repair_remaining(),
+                Some(756.)
+            );
+            if stays {
+                assert_eq!(hero(&app).activity, HeroActivity::Guarding);
+            }
+            step(&mut app, 1.);
+            let game = app.world().resource::<GameState>();
+            assert_eq!(game.cash, before - 200. - rate.hourly() / 4.);
+            game.ledger.verify_cash(game.cash).unwrap();
+        }
     }
 }

@@ -73,6 +73,15 @@ impl Sweep {
             return None;
         }
         let (x, y) = driver.assigned_bay?;
+        // The driver retains the bay ID on the way to the exit. Once the
+        // rear has cleared the two-cell parking manoeuvre, a later bend
+        // near the same column is a normal forward turn. The ordinary
+        // merge and tail checks still protect that turn. Keep the wider
+        // swing for longer rigs or a driver who is still reversing.
+        let depth = u32::from(driver.vehicle_type.footprint_length_tiles().max(2));
+        if !motion.backing_out && (cells.first().copied().flatten()?.y as i32).abs_diff(y) > depth {
+            return None;
+        }
         let at = (0..cells.len().saturating_sub(1)).find(|&i| {
             let (Some(p), Some(q)) = (cells[i], cells[i + 1]) else {
                 return false;
@@ -231,6 +240,36 @@ mod tests {
             &car.cells,
         );
         car
+    }
+
+    #[test]
+    fn quickcharge_exit_turn_is_not_another_reverse_out_of_the_bay() {
+        // A QuickCharge bus has driven down the exit lane from bay (4, 2).
+        // An arriving SUV in the next aisle has no crossing with this bend.
+        let mut bus = position(
+            2,
+            VehicleType::Bus,
+            &[(3, 9), (3, 10), (3, 11), (4, 11), (5, 11)],
+            0.86,
+        );
+        bus.sweep = Sweep::upcoming(
+            &VehicleMovement {
+                phase: MovementPhase::DepartingHappy,
+                progress: 1.,
+                ..default()
+            },
+            &Driver {
+                vehicle_type: VehicleType::Bus,
+                assigned_bay: Some((4, 2)),
+                ..default()
+            },
+            &bus.cells,
+        );
+        let arriving = position(1, VehicleType::Suv, &[(1, 11), (1, 10), (1, 9)], 0.86);
+        assert!(bus.step_limit(&[arriving]).is_infinite());
+        // A real obstruction in the outbound lane must still stop the bus.
+        let lead = position(3, VehicleType::Sedan, &[(3, 11), (4, 11)], 0.);
+        assert_eq!(bus.step_limit(&[lead]), 0.);
     }
 
     #[test]

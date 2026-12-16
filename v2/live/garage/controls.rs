@@ -7,7 +7,10 @@ use Location::*;
 
 // One reversible action per gesture, even when the operator needs to
 // put the original assemblies back with no money left for the new kit.
-fn suggest(w: &Work, chosen: bool, packing: bool) -> Action {
+pub(super) fn suggest(w: &Work, chosen: bool, packing: bool) -> Action {
+    if packing && let Some(step) = w.exit_step() {
+        return step;
+    }
     let slot = w.slots[w.head];
     let new = w.serviced();
     let fail = matches!(w.test, Test::Failed(_));
@@ -23,20 +26,22 @@ fn suggest(w: &Work, chosen: bool, packing: bool) -> Action {
     let remove = if packing {
         slot.assembly == Assembly::Replacement
     } else {
-        slot.assembly == Assembly::Original && w.head == w.quote.target && !w.power.power_only
+        slot.assembly == Assembly::Original
+            && w.head == w.quote.target
+            && w.power.task == ServiceTask::Cable
     };
     if w.location == Panel {
         let done = if handback {
             !w.off
         } else {
-            w.verified && !w.powered() && !w.local_trip
+            w.lock && w.tag && !w.powered() && !w.local_trip
         };
         if done {
             if w.directory { Directory } else { Go(Bay) }
         } else if !w.directory {
             Directory
         } else if !w.off {
-            if !chosen || w.circuit == Circuit::Neighbour {
+            if !chosen || !w.feeds_ticket() {
                 SelectCircuit(Circuit::Bay)
             } else {
                 Switch
@@ -53,13 +58,27 @@ fn suggest(w: &Work, chosen: bool, packing: bool) -> Action {
             Lock
         } else if !w.tag {
             Tag
-        } else if !w.verified {
-            Check
         } else {
             Go(Bay)
         }
     } else if w.door {
-        if let Some(i) = w.power.drawer {
+        if w.power.guard_up {
+            BranchGuard
+        } else if w.power.rear_open {
+            RearDoor
+        } else if w.power.filter_out {
+            if !packing && let Some(i) = w.power.rack.filter.dirtiest() {
+                // Demonstrate one tap. The next hint can clear all remaining
+                // loose dust, even after crossing below the warning threshold.
+                if w.power.filter_cleaned {
+                    CleanFilter
+                } else {
+                    KnockFilter(i)
+                }
+            } else {
+                Filter
+            }
+        } else if let Some(i) = w.power.drawer {
             let module = w.power.rack.modules[i];
             if !packing && !module.online() && (!module.tripped || module.heat <= 0.8) {
                 ModuleSwitch(i)
@@ -106,14 +125,25 @@ fn suggest(w: &Work, chosen: bool, packing: bool) -> Action {
                 }
             }) {
                 Select(i)
-            } else if !packing && !new && !w.power.power_only {
+            } else if !packing && !new && w.power.task == ServiceTask::Cable {
                 Select(w.quote.target)
             } else {
                 Shield
             }
-        } else if !packing && let Some(i) = w.power.next_drawer() {
+        } else if !packing && w.power.task == ServiceTask::Filter && !new {
+            Filter
+        } else if !packing
+            && (w.power.task != ServiceTask::Filter || w.power.available_kw() <= 0.)
+            && let Some(i) = w.power.next_drawer()
+        {
             Drawer(i)
-        } else if !packing && w.power.power_only && !new {
+        } else if !packing
+            && !w.power.filter_cleaned
+            && w.power.rack.filter_due()
+            && (!w.power.filter_checked || w.power.rack.filter.dirtiest().is_some())
+        {
+            Filter
+        } else if !packing && w.power.task == ServiceTask::Power && !new {
             Drawer(0)
         } else if handback && w.slots.iter().all(|s| !s.free) {
             Door
@@ -139,13 +169,22 @@ fn suggest(w: &Work, chosen: bool, packing: bool) -> Action {
     } else if !w.barriers {
         Barriers
     } else if !w.verified {
-        Go(Panel)
+        if w.lock && w.tag && w.off && (w.feeds_ticket() || w.last != Some(Check)) {
+            Check
+        } else {
+            Go(Panel)
+        }
     } else {
         Door
     }
 }
 
 impl Session {
+    pub(super) fn can_hire(&self) -> bool {
+        self.estimate.is_some()
+            && (self.occupancy == BayStatus::Free || self.can_defer || self.reservation.is_some())
+    }
+
     pub(in crate::live) fn primary(&self) -> Option<ButtonAction> {
         let w = self.work();
         if self.fatal() {
@@ -155,13 +194,12 @@ impl Session {
             return Some(Exit);
         }
         if self.paused {
-            return Some(Resume);
+            return Some(self.pause_default());
         }
         if self.briefing {
-            return (self.occupancy == BayStatus::Free)
-                .then_some(Dispatch(self.tech_first && self.tech_available));
+            return (self.occupancy == BayStatus::Free).then_some(Hero);
         }
-        if self.travelling() || w.remaining > 0. {
+        if self.leaving() || self.travelling() || w.remaining > 0. {
             return None;
         }
         if w.status == Status::Warning || self.incident() {
@@ -173,22 +211,49 @@ impl Session {
         if self.wide {
             return Some(Return);
         }
+        // Leave the main/row available to operate deliberately. When another
+        // customer would lose service, the guided shortcut selects only the
+        // ticketed breaker and requires a separate gesture to throw it.
+        if self.guided
+            && w.location == Panel
+            && w.directory
+            && !w.off
+            && self.chosen
+            && w.circuit != Circuit::Bay
+            && self.readings.at_risk > 0
+            && !self.packing()
+            && !w.serviced()
+        {
+            return Some(Do(SelectCircuit(Circuit::Bay)));
+        }
+        if self.detail == Some(cabinet::Part::Rear) {
+            return Some(Do(RearDoor));
+        }
+        if self.cooling_open() {
+            return Some(Do(if w.power.filter_out {
+                suggest(w, self.chosen, self.packing())
+            } else {
+                Filter
+            }));
+        }
         if w.power.drawer.is_some() {
-            return Some(Do(suggest(w, self.chosen, self.packing)));
+            return Some(Do(suggest(w, self.chosen, self.packing())));
         }
         if self.detail == Some(cabinet::Part::Rack)
             && !w.shield_out
-            && let a @ Drawer(_) = suggest(w, self.chosen, self.packing)
+            && let a @ Drawer(_) = suggest(w, self.chosen, self.packing())
         {
             return Some(Do(a));
         }
         if self.detail.is_some() {
             return Some(Return);
         }
-        if self.packing && w.can_cancel() {
-            return Some(Exit);
+        if self.packing()
+            && let Some(next) = w.exit_step()
+        {
+            return Some(if next == Cancel { Exit } else { PackAndLeave });
         }
-        Some(Do(suggest(w, self.chosen, self.packing)))
+        Some(Do(suggest(w, self.chosen, self.packing())))
     }
 
     pub(super) fn options(&self) -> Vec<ButtonAction> {
@@ -204,21 +269,20 @@ impl Session {
             return list;
         }
         if self.paused {
-            if self.hold.is_some() {
-                list.push(Hold);
-            }
-            if w.can_cancel() {
-                list.push(Exit);
-            } else if w.status == Status::Working {
-                list.push(Pack);
-            }
+            return self.exit_options();
+        }
+        if self.leaving() {
             return list;
         }
         if self.briefing {
+            if self.occupancy != BayStatus::Free && self.can_defer {
+                list.push(AfterVisit);
+            }
+            if self.can_hire() {
+                list.push(Hire);
+            }
             if let BayStatus::Occupied(visitor, _) = self.occupancy {
                 list.push(SendAway(visitor));
-            } else if self.tech_available && self.occupancy == BayStatus::Free {
-                list.push(Dispatch(!self.tech_first));
             }
             list.push(Exit);
             return list;
@@ -231,6 +295,44 @@ impl Session {
         }
         if w.status == Status::Warning {
             return vec![Do(ContinueLive)];
+        }
+        if self.packing() && !self.wide && self.detail.is_none() {
+            return vec![Pack];
+        }
+        if self.rear_view() && !self.wide {
+            if self.detail == Some(cabinet::Part::Rear) {
+                return vec![Return];
+            }
+            if self.detail.is_some() {
+                return list;
+            }
+            if w.power.guard_up {
+                return (0..w.power.spec.count)
+                    .map(|i| Do(ModuleSwitch(i)))
+                    .collect();
+            }
+            return vec![
+                Do(BranchGuard),
+                Inspect(cabinet::Part::Inlet),
+                Inspect(cabinet::Part::Output),
+            ];
+        }
+        if self.cooling_open() && !self.wide {
+            if !w.power.filter_out {
+                list.push(Return);
+            } else {
+                let f = w.power.rack.filter;
+                if let Some(i) = f.dirtiest() {
+                    list.extend([Do(KnockFilter(i)), Do(CleanFilter)]);
+                }
+                if !w.power.filter_replaced && f.loading() > 0. {
+                    list.push(Do(ReplaceFilter));
+                }
+                list.push(Do(Filter));
+                let primary = self.primary();
+                list.retain(|a| Some(*a) != primary);
+            }
+            return list;
         }
         if self.rack_open() && !w.shield_out && !self.wide {
             return self.rack_actions();
@@ -248,12 +350,10 @@ impl Session {
         if w.location == Panel {
             if w.directory {
                 if !w.off {
-                    if w.neighbour {
-                        for c in [Circuit::Bay, Circuit::Neighbour, Circuit::Both] {
-                            if w.circuit != c || !self.chosen {
-                                push(SelectCircuit(c));
-                            }
-                        }
+                    // The physical board and its compact keypad show every
+                    // installed branch. Leave the main action list for work.
+                    if !self.chosen || w.circuit != Circuit::Main {
+                        push(SelectCircuit(Circuit::Main));
                     }
                     if self.chosen {
                         push(Switch);
@@ -267,9 +367,6 @@ impl Session {
                     push(Switch);
                     push(Lock);
                 }
-                // CHECK is a real control, even while its prerequisites
-                // are missing. An early press reports what blocked it.
-                push(Check);
             }
             push(Directory);
             push(Go(Bay));
@@ -293,6 +390,9 @@ impl Session {
                 {
                     push(Action::Startup);
                 }
+                if w.tag && !w.serviced() {
+                    push(Check);
+                }
                 push(Go(Panel));
                 push(Door);
                 if w.barriers && !w.off {
@@ -304,6 +404,13 @@ impl Session {
             push(Shield);
             if w.power.spec.count > 0 && (self.deciding() || !matches!(main, Some(Do(Drawer(_))))) {
                 list.push(Inspect(cabinet::Part::Rack));
+            }
+            if w.power.spec.count > 0 && !matches!(main, Some(Do(Filter))) {
+                list.push(Inspect(cabinet::Part::Fan));
+            }
+            list.push(Inspect(cabinet::Part::Controller));
+            if w.power.spec.count > 0 {
+                list.push(Inspect(cabinet::Part::Rear));
             }
         } else {
             if slot.assembly == Assembly::Empty {
@@ -335,35 +442,67 @@ impl Session {
     pub(super) fn label_for(&self, action: ButtonAction, w: &Work) -> String {
         let lead = HEAD[w.head];
         match action {
-            Dispatch(false) => return format!("Work as {}", host::call_sign(self.worker)),
-            Dispatch(true) => "Control technician",
+            Hero => return format!("Repair as {}", host::call_sign(self.worker)),
+            Hire if self.occupancy != BayStatus::Free => "Book technician",
+            Hire if self.tech_available => "Call technician",
+            Hire => "Queue technician",
+            AfterVisit => "Service after visit",
             SendAway(_) => return format!("Send driver away    {} rep", BayStatus::REPUTATION),
             Guidance if self.guided => "Hide hints",
             Guidance => "Show hints",
+            Leave => "Leave repair",
             Pause => "Pause",
             Apply if self.tool.is_some_and(|t| t.align()) => "Press into place",
             Apply => "Hold to tighten",
             Shift(-1) => "Move left",
             Shift(_) => "Move right",
             PutDown => "Put down",
+            Resume if self.leaving() => "Resume packing",
+            Resume if self.packing() => "Continue packing",
             Resume => "Resume job",
-            Pack if self.packing => "Keep working on repair",
-            Pack => "Guide me through packing up",
+            Pack if self.leaving() => "Stop packing",
+            Pack if self.packing() => "Keep repairing",
+            Pack => "Guide me out",
+            PackAndLeave => "Pack up & leave",
             Hold => self.hold.unwrap_or("Save job"),
             Overview => "Lot view",
+            BreakerView if self.breaker_close => "Full panel",
+            BreakerView => "Close-up",
             Return if self.rack_open() => "Back to the cabinet",
             Return => "Back to the job",
             Retry => "Retry from morning",
             Menu if self.practice => "Retry practice",
             Menu => "Company menu",
+            Exit if self.briefing && self.reservation.is_some() => "Back to station · Keep hold",
             Exit if self.briefing => "Back to station",
-            Exit if self.paused || self.packing => "Leave job unfinished",
+            Exit if self.paused || self.packing() => "Leave unfinished",
             Exit => "Return to station",
             Inspect(cabinet::Part::Rack) => "Inspect power rack",
+            Inspect(cabinet::Part::Fan) => "Inspect cooling",
+            Inspect(cabinet::Part::Controller) => "Inspect controller",
+            Inspect(cabinet::Part::Rear) => "Rear power bay",
+            Inspect(cabinet::Part::Inlet) => "Inspect supply",
+            Inspect(cabinet::Part::Output) => match self.model {
+                4 => "Pump and outputs",
+                5 => "Media and output",
+                _ => "Inspect outputs",
+            },
             Inspect(_) => "Inspect",
             Do(a) => match a {
-                PowerJob if w.power.power_only => "Service a cable",
-                PowerJob => "Service power rack",
+                Plan(ServiceTask::Cable) => "Cable",
+                Plan(ServiceTask::Power) => "Power rack",
+                Plan(ServiceTask::Filter) => "Air filter",
+                RearDoor if w.power.rear_open => "Close rear door",
+                RearDoor => "Open rear door",
+                BranchGuard if w.power.guard_up => "Lower module guard",
+                BranchGuard => "Lift module guard",
+                Filter if w.power.filter_out => "Stow filter",
+                Filter => "Pull filter",
+                KnockFilter(_) => "Knock dust off",
+                CleanFilter => "Sweep filter",
+                ReplaceFilter => {
+                    return format!("New filter   ·   ${:.0}", w.power.spec.filter_price());
+                }
                 Drawer(i) if w.power.drawer == Some(i) => return format!("Stow module P{}", i + 1),
                 Drawer(i) => {
                     return format!(
@@ -371,6 +510,9 @@ impl Session {
                         i + 1,
                         w.power.rack.modules[i].condition()
                     );
+                }
+                ModuleSwitch(i) if w.power.guard_up => {
+                    return format!("P{}   ·   {}", i + 1, w.power.switching(i));
                 }
                 ModuleSwitch(i) => w.power.switching(i),
                 ReplaceModule(i) => {
@@ -380,28 +522,24 @@ impl Session {
                 Barriers if w.barriers => "Clear barriers",
                 Barriers => "Place barriers",
                 Go(Bay) => return format!("Walk to bay {:02}", self.number),
-                Go(Panel) if w.off && (w.serviced() || self.packing) => {
+                Go(Panel) if w.off && (w.serviced() || self.packing()) => {
                     "Walk to panel   ·   Restore"
                 }
                 Go(Panel) => "Walk to panel",
                 Directory if w.directory => "Close panel door",
                 Directory => "Open panel door",
-                SelectCircuit(Circuit::Bay) => return format!("Select bay {:02}", self.number),
-                SelectCircuit(Circuit::Neighbour) => {
-                    return format!("Select bay {:02}", self.other.unwrap_or(0));
-                }
-                SelectCircuit(Circuit::Both) => "Select shared feed",
-                Switch if w.off => "Restore power",
-                Switch if w.circuit == Circuit::Both => "Switch off both bays",
+                SelectCircuit(Circuit::Main) => "Main   ·   All bays",
+                SelectCircuit(Circuit::Row(r)) => return format!("Select row {}", r + 1),
+                SelectCircuit(c) => return format!("Select bay {:02}", self.breaker_number(c)),
                 Switch => {
-                    return format!(
-                        "Switch off bay {:02}",
-                        if w.circuit == Circuit::Bay {
-                            self.number
-                        } else {
-                            self.other.unwrap_or(0)
-                        }
-                    );
+                    return match (w.off, w.circuit) {
+                        (true, Circuit::Main) => "Restore main power".into(),
+                        (false, Circuit::Main) => "Switch off all bays".into(),
+                        (true, Circuit::Row(r)) => format!("Restore row {}", r + 1),
+                        (false, Circuit::Row(r)) => format!("Switch off row {}", r + 1),
+                        (true, c) => format!("Restore bay {:02}", self.breaker_number(c)),
+                        (false, c) => format!("Switch off bay {:02}", self.breaker_number(c)),
+                    };
                 }
                 Lock if w.lock => "Remove personal lock",
                 Lock => "Fit personal lock",
@@ -415,7 +553,9 @@ impl Session {
                 Back if w.status == Status::Warning => "Back to safety",
                 Back => "Acknowledge incident",
                 Shield if w.shield_out => "Refit cover",
-                Shield if !w.power.power_only && !w.serviced() && !self.packing => {
+                Shield
+                    if w.power.task == ServiceTask::Cable && !w.serviced() && !self.packing() =>
+                {
                     return format!("Lift cover   ·   Cable {}", HEAD[w.quote.target]);
                 }
                 Shield => "Lift off cover",
@@ -428,7 +568,7 @@ impl Session {
                 Guide => "Unclip cable guide",
                 Remove => return format!("Slide out {lead}"),
                 Fit => return format!("Fit new {lead}   ·   \u{24}{:.0}", w.next_price()),
-                Refit if w.head == w.quote.target && !self.packing => {
+                Refit if w.head == w.quote.target && !self.packing() => {
                     return format!("Refit old {lead}   ·   Pack up");
                 }
                 Refit => return format!("Refit original {lead}"),
@@ -459,12 +599,12 @@ impl Session {
             } else {
                 Point::Panel
             }),
-            Do(SelectCircuit(c)) => Some(Point::Directory(P::Switch(c.index()))),
-            Do(Switch) => Some(Point::Directory(P::Switch(w.circuit.index()))),
+            Do(SelectCircuit(c)) => Some(Point::Directory(P::Switch(self.breaker_index(c)))),
+            Do(Switch) => Some(Point::Directory(P::Switch(self.breaker_index(w.circuit)))),
             Do(Directory) => Some(Point::Directory(P::Door)),
             Do(Lock) => Some(Point::Directory(P::Lock)),
             Do(Tag) => Some(Point::Directory(P::Tag)),
-            Do(Check) => Some(Point::Directory(P::Verify)),
+            Do(Check) => Some(Point::Equipment(C::Isolation)),
             Do(Go(Bay)) => Some(Point::Cabinet),
             Do(Suspend) => Some(Point::Equipment(C::Display)),
             Do(Action::Startup | LoadTest) => Some(Point::Equipment(C::Reader)),
@@ -472,8 +612,14 @@ impl Session {
             Do(Barriers) => Some(Point::Barricade),
             Do(Door | ContinueLive) => Some(Point::Equipment(C::Door)),
             Do(Shield) => Some(Point::Equipment(C::Shield)),
+            Do(RearDoor) => Some(Point::Equipment(C::Rear)),
+            Do(BranchGuard) => Some(Point::Equipment(C::Guard)),
+            Do(Filter) => Some(Point::Equipment(C::Filter)),
+            Do(KnockFilter(i)) => Some(Point::Equipment(C::Pleats(i))),
+            Do(CleanFilter | ReplaceFilter) => Some(Point::Equipment(C::FilterMedia)),
             Do(Drawer(i)) => Some(Point::Equipment(C::Module(i))),
             Do(ReplaceModule(i)) => Some(Point::Equipment(C::ModuleCore(i))),
+            Do(ModuleSwitch(i)) if w.power.guard_up => Some(Point::Equipment(C::Branch(i))),
             Do(ModuleSwitch(i)) => Some(Point::Equipment(C::ModuleControl(i))),
             Do(Retainer | Slip) => Some(Point::Equipment(C::Retainer(i))),
             Do(Guide) => Some(Point::Equipment(C::Guide(i))),
@@ -481,6 +627,8 @@ impl Session {
             Do(Select(j)) => Some(Point::Equipment(C::Cassette(j))),
             Do(Fit | FitProud) => Some(Point::Equipment(C::Spare(i))),
             Do(Refit) => Some(Point::Equipment(C::Old(i))),
+            // The reverse face is occluded from the front.
+            Inspect(C::Rear) => None,
             Inspect(p) => Some(Point::Equipment(p)),
             _ => None,
         }
@@ -498,18 +646,25 @@ fn pull(w: &Work, action: Action, length: f32) -> Option<Work> {
     let slot = &mut pose.slots[w.head];
     match action {
         Directory if w.location == Panel => pose.directory = !w.directory,
-        Drawer(i)
-            if w.door
-                && !w.shield_out
-                && w.verified
-                && i < w.power.spec.count
-                && w.power.drawer.is_none_or(|j| i == j) =>
+        // Reuse every mechanical interlock, including the thermal reset
+        // limit. This copy has no connection to the charger or ledger.
+        RearDoor | BranchGuard | Filter | CleanFilter | Drawer(_) | ModuleSwitch(_)
+            if w.verified && !w.powered() =>
         {
-            pose.power.drawer = w.power.drawer.is_none().then_some(i);
+            pose.act(action, 0., || 1.).ok()?;
         }
-        Door if (w.verified || w.door) && !w.shield_out => pose.door = !w.door,
+        Door | Shield if w.power.rear_open => return None,
+        Door if (w.verified || w.door)
+            && !w.shield_out
+            && !w.power.filter_out
+            && w.power.drawer.is_none() =>
+        {
+            pose.door = !w.door
+        }
         Shield
             if w.verified
+                && !w.power.filter_out
+                && w.power.drawer.is_none()
                 && (!w.shield_out
                     || w.slots
                         .iter()
@@ -529,15 +684,103 @@ fn pull(w: &Work, action: Action, length: f32) -> Option<Work> {
         }
         _ => return None,
     }
-    let limit = if matches!(action, Remove | Fit | Refit) {
-        0.46
-    } else {
-        0.69
+    let limit = match action {
+        Remove | Fit | Refit => 0.46,
+        CleanFilter => 0.92,
+        ModuleSwitch(_) => 0.50,
+        _ => 0.69,
     };
     let progress = ((length - 7.) / 146.).clamp(0., 1.) * limit;
     pose.remaining = action.duration() * (1. - progress);
     pose.last = Some(action);
     Some(pose)
+}
+
+// Sliding the chosen switch is reversible until release. Scale the
+// detent to the projected arc, with enough dead travel for phone taps.
+fn switch_pull(delta: Vec2, stroke: Vec2, scale: f32) -> f32 {
+    let direction = stroke.normalize_or_zero();
+    let along = direction.dot(delta);
+    if along <= 0. || delta.perp_dot(direction).abs() > along {
+        return 0.;
+    }
+    let dead = 6. * scale;
+    let stop = (stroke.length() * 0.65).max(22. * scale);
+    ((along - dead) / (stop - dead)).clamp(0., 1.)
+}
+
+impl Drag {
+    pub(super) fn brush_hint(self, scale: f32, canvas: Rect) -> Option<&'static str> {
+        let target = self.target?;
+        if !self.dragged || !matches!(target.action, Do(KnockFilter(_))) {
+            return None;
+        }
+        let amount = switch_pull(self.position - self.origin, target.stroke?, scale);
+        Some(if !canvas.contains(self.position) || amount == 0. {
+            "Release to cancel"
+        } else if amount < 1. {
+            "Keep swiping right"
+        } else {
+            "Release to clean"
+        })
+    }
+}
+
+fn switch_preview(w: &Work, amount: f32) -> Option<Work> {
+    if amount <= 0.
+        || w.lock
+        || w.tag
+        || !w.directory
+        || w.location != Panel
+        || w.remaining > 0.
+        || w.status != Status::Working
+        || w.local_trip
+    {
+        return None;
+    }
+    let mut p = w.clone();
+    p.off = !w.off;
+    p.last = Some(Switch);
+    p.remaining = Switch.duration() * (1. - (0.23 + amount * 0.27));
+    Some(p)
+}
+
+// On a slow WebGL frame a press, motion and release can all arrive
+// together. Pick the part at the start of that stroke, then measure
+// the pull to its last position. A pinch or a cancelled touch never fits
+// a part, even if a mouse cursor was previously over the work area.
+#[derive(Default)]
+struct ScenePointer {
+    start: Option<Vec2>,
+    position: Option<Vec2>,
+    pressed: bool,
+    released: bool,
+}
+
+fn scene_pointer(pointer: &GamePointer, touches: &Touches) -> ScenePointer {
+    let mut contacts = touches.iter().chain(touches.iter_just_released());
+    if touches.any_just_canceled() {
+        return ScenePointer::default();
+    }
+    if let Some(touch) = contacts.next() {
+        if contacts.next().is_some() {
+            return ScenePointer::default();
+        }
+        let id = touch.id();
+        let released = touches.just_released(id);
+        return ScenePointer {
+            start: touches.just_pressed(id).then(|| touch.start_position()),
+            position: Some(touch.position()),
+            pressed: !released,
+            released,
+        };
+    }
+    ScenePointer {
+        start: pointer.screen_position.filter(|_| pointer.just_pressed),
+        position: pointer.screen_position,
+        pressed: pointer.pressed,
+        released: pointer.just_released,
+    }
 }
 
 pub(super) fn read(s: &mut Session, input: &mut Input) -> Option<ButtonAction> {
@@ -568,6 +811,19 @@ pub(super) fn read(s: &mut Session, input: &mut Input) -> Option<ButtonAction> {
             }
         });
     }
+    if clicked == Some(Leave) && !s.paused && !s.briefing {
+        return Some(Leave);
+    }
+    if s.leaving() && !s.paused {
+        if esc || keys.just_pressed(KeyCode::KeyP) || clicked == Some(Pause) {
+            return Some(Pause);
+        }
+        // Repeating the confirmation key must not cancel the walk.
+        if clicked == Some(Pack) {
+            return Some(Pack);
+        }
+        return s.advance_exit();
+    }
     if s.tool.is_some() && !s.paused {
         if keys.just_pressed(KeyCode::KeyP) || clicked == Some(Pause) {
             return Some(Pause);
@@ -579,8 +835,10 @@ pub(super) fn read(s: &mut Session, input: &mut Input) -> Option<ButtonAction> {
             Resume
         } else if s.briefing && esc {
             Exit
-        } else if s.wide || s.detail.is_some() {
+        } else if esc && (s.wide || s.detail.is_some() || s.breaker_close) {
             Return
+        } else if esc && !s.incident() {
+            Leave
         } else {
             Pause
         });
@@ -595,7 +853,16 @@ pub(super) fn read(s: &mut Session, input: &mut Input) -> Option<ButtonAction> {
     if let Some(action) = clicked {
         return Some(action);
     }
+    // T is always the paid order. A driver clearing the bay on the same
+    // frame as 1 (free hold) must never turn that key into a purchase.
+    if s.briefing && !s.paused && s.can_hire() && keys.just_pressed(KeyCode::KeyT) {
+        keys.clear_just_pressed(KeyCode::KeyT);
+        return Some(Hire);
+    }
     if s.briefing && !s.paused && s.occupancy != BayStatus::Free {
+        if s.can_defer && keys.just_pressed(KeyCode::Digit1) {
+            return Some(AfterVisit);
+        }
         return match s.occupancy {
             BayStatus::Occupied(visitor, _) if keys.just_pressed(KeyCode::KeyY) => {
                 Some(SendAway(visitor))
@@ -623,12 +890,19 @@ pub(super) fn read(s: &mut Session, input: &mut Input) -> Option<ButtonAction> {
     .enumerate()
     {
         if keys.just_pressed(key) {
-            let a = s.actions().1.get(i).copied();
-            return a;
+            return s.numbered_actions().into_iter().find_map(|(a, number)| {
+                // Enter is also available for the highlighted action.
+                // A hint never steals one of the four tray keys.
+                (a != Hire && s.filter_key(a).unwrap_or(number) == i + 1).then_some(a)
+            });
         }
     }
     if s.paused || s.incident() || s.travelling() {
         return None;
+    }
+    if keys.just_pressed(KeyCode::KeyZ) && s.can_inspect_breaker() {
+        keys.clear_just_pressed(KeyCode::KeyZ);
+        return Some(BreakerView);
     }
     if keys.just_pressed(KeyCode::KeyV) {
         return Some(if s.wide { Return } else { Overview });
@@ -648,15 +922,37 @@ pub(super) fn read(s: &mut Session, input: &mut Input) -> Option<ButtonAction> {
     if keys.just_pressed(KeyCode::KeyC) {
         return Some(Do(Finish((w.finish + 1) % 3)));
     }
-    let cursor = input.pointer.screen_position;
-    let canvas = cursor.is_some_and(|p| overlay::in_scene(input, p));
-    s.hot = if canvas {
-        let p = cursor.unwrap();
-        s.targets
-            .iter()
-            .filter(|t| t.pos.distance(p) <= t.radius)
-            .min_by(|a, b| a.pos.distance(p).total_cmp(&b.pos.distance(p)))
-            .copied()
+    let pointer = scene_pointer(&input.pointer, &input.touches);
+    let cursor = pointer.position;
+    let canvas = cursor.is_some_and(|p| overlay::in_scene(input, p, s));
+    let pick = pointer
+        .start
+        .or(cursor)
+        .filter(|&p| overlay::in_scene(input, p, s));
+    s.hot = if let Some(p) = pick {
+        if let Some(t) = s.targets.iter().find(|t| t.plate_contains(p)) {
+            if let Point::Directory(panel::Part::Switch(i)) = t.point {
+                // The printed label only selects. Throwing a previously chosen
+                // breaker requires a deliberate tap on the lever or its button.
+                let branch = w.board.switch(i);
+                Some(Target {
+                    action: Do(SelectCircuit(branch)),
+                    ..*t
+                })
+            } else {
+                Some(*t)
+            }
+        } else {
+            s.targets
+                .iter()
+                .filter(|t| t.pos.distance(p) <= t.radius)
+                .min_by(|a, b| {
+                    a.pos
+                        .distance_squared(p)
+                        .total_cmp(&b.pos.distance_squared(p))
+                })
+                .copied()
+        }
     } else {
         None
     };
@@ -668,10 +964,7 @@ pub(super) fn read(s: &mut Session, input: &mut Input) -> Option<ButtonAction> {
         };
         s.zoom = (s.zoom * (-input.wheel.delta.y * k).exp()).clamp(0.53, 1.7);
     }
-    if canvas
-        && input.pointer.just_pressed
-        && let Some(p) = cursor
-    {
+    if let Some(p) = pointer.start.filter(|_| pick.is_some()) {
         s.drag = Some(Drag {
             origin: p,
             position: p,
@@ -685,35 +978,83 @@ pub(super) fn read(s: &mut Session, input: &mut Input) -> Option<ButtonAction> {
         drag.position = p;
         let length = p.distance(drag.origin) / input.scale.0.max(0.1);
         drag.dragged |= length > 12.;
-        if !input.pointer.pressed || input.pointer.just_released {
+        let pull_switch = drag
+            .target
+            .filter(|t| t.action == Do(Switch))
+            .and_then(|t| t.stroke)
+            .map(|stroke| switch_pull(p - drag.origin, stroke, input.scale.0.max(0.1)));
+        let slide = drag
+            .target
+            .filter(|t| {
+                matches!(
+                    t.action,
+                    Do(Drawer(_) | Filter | KnockFilter(_) | BranchGuard | ModuleSwitch(_))
+                )
+            })
+            .and_then(|t| t.stroke)
+            .map(|stroke| switch_pull(p - drag.origin, stroke, input.scale.0.max(0.1)));
+        if !pointer.pressed || pointer.released {
             let tap = !drag.dragged && length <= 12.;
             let target = drag.target;
             s.drag = None;
             if let Some(t) = target
                 && canvas
-                && input.pointer.just_released
+                && pointer.released
                 && (tap
+                    || pull_switch.or(slide).is_some_and(|amount| amount >= 1.)
                     || (length > 12.
                         && matches!(
                             t.action,
                             Do(Door
+                                | RearDoor
                                 | Remove
                                 | Fit
                                 | Refit
                                 | Barriers
                                 | Directory
-                                | Shield
-                                | Drawer(_))
+                                | Shield)
                         )))
             {
-                return Some(t.action);
+                // A tap knocks one section. A committed stroke across
+                // the element uses the brush, even on the same target.
+                return Some(if !tap && matches!(t.action, Do(KnockFilter(_))) {
+                    Do(CleanFilter)
+                } else {
+                    t.action
+                });
             }
             s.preview = None;
         } else if let Some(Target {
             action: Do(action), ..
         }) = drag.target
         {
-            s.preview = pull(&s.order.work, action, length);
+            if let Some(amount) = pull_switch {
+                if amount >= 1. && !s.preview.as_ref().is_some_and(|p| p.progress() >= 0.5) {
+                    s.feedback = Some(Click::Detent);
+                }
+                s.preview = switch_preview(&s.order.work, amount);
+            } else if let Some(amount) = slide {
+                let stop = match action {
+                    ModuleSwitch(_) => 0.499,
+                    KnockFilter(_) => 0.919,
+                    _ => 0.689,
+                };
+                if amount >= 1. && !s.preview.as_ref().is_some_and(|p| p.progress() >= stop) {
+                    s.feedback = Some(Click::Detent);
+                }
+                let motion = if matches!(action, KnockFilter(_)) {
+                    CleanFilter
+                } else {
+                    action
+                };
+                s.preview = if amount > 0. {
+                    pull(&s.order.work, motion, 7. + 146. * amount)
+                } else {
+                    None
+                };
+            } else {
+                s.preview = pull(&s.order.work, action, length);
+            }
         } else if drag.target.is_none() {
             s.yaw = (s.yaw - d.x * 0.007).clamp(-1.35, 1.35);
             s.pitch = (s.pitch + d.y * 0.005).clamp(-0.4, 0.85);
@@ -727,6 +1068,83 @@ mod tests {
     use super::*;
     use kilowatt_tycoon::resources::{SiteArchetype, SiteId, SiteState};
 
+    #[test]
+    fn a_quick_tap_or_brush_stroke_survives_a_single_slow_frame() {
+        use TouchPhase::{Canceled, Ended, Moved, Started};
+        use bevy::input::touch::{TouchInput, TouchPhase, touch_screen_input_system};
+
+        let mut app = App::new();
+        app.init_resource::<Touches>()
+            .add_message::<TouchInput>()
+            .add_systems(Update, touch_screen_input_system);
+        let a = vec2(180., 150.);
+        let b = vec2(420., 138.);
+        let cursor = GamePointer {
+            screen_position: Some(Vec2::ZERO),
+            ..default()
+        };
+        let mut frame = |events: &[(u64, TouchPhase, Vec2)]| {
+            for &(id, phase, position) in events {
+                app.world_mut().write_message(TouchInput {
+                    phase,
+                    window: Entity::PLACEHOLDER,
+                    position,
+                    force: None,
+                    id,
+                });
+            }
+            app.update();
+            scene_pointer(&cursor, app.world().resource::<Touches>())
+        };
+        let tap = frame(&[(0, Started, a), (0, Ended, a)]);
+        assert_eq!((tap.start, tap.position), (Some(a), Some(a)));
+        assert!(tap.released && !tap.pressed);
+        let brush = frame(&[(1, Started, a), (1, Moved, b), (1, Ended, b)]);
+        assert_eq!((brush.start, brush.position), (Some(a), Some(b)));
+        assert!(brush.released && !brush.pressed);
+        // The next frame has no deferred tap or replay.
+        assert!(frame(&[]).start.is_none());
+        let held = frame(&[(2, Started, a)]);
+        assert_eq!(held.start, Some(a));
+        assert!(held.pressed);
+        let last = frame(&[(2, Moved, b), (2, Ended, b)]);
+        assert_eq!((last.start, last.position), (None, Some(b)));
+        assert!(last.released);
+        let pinch = frame(&[(3, Started, a), (4, Started, b)]);
+        assert!(!pinch.pressed && pinch.start.is_none());
+        let cancelled = frame(&[(3, Canceled, a), (4, Ended, b)]);
+        assert!(!cancelled.released && cancelled.start.is_none());
+    }
+
+    #[test]
+    fn a_brush_cue_only_promises_a_sweep_inside_the_work_area_after_the_detent() {
+        let origin = vec2(105., 180.);
+        let canvas = Rect::new(0., 30., 410., 305.);
+        let mut drag = Drag {
+            origin,
+            position: origin,
+            dragged: false,
+            target: Some(Target {
+                action: Do(KnockFilter(0)),
+                point: Point::Equipment(cabinet::Part::Pleats(0)),
+                pos: origin,
+                radius: 12.,
+                plate: None,
+                stroke: Some(vec2(200., -8.)),
+            }),
+        };
+        assert_eq!(drag.brush_hint(1., canvas), None);
+        drag.dragged = true;
+        let mut cue = |x| {
+            drag.position = origin + vec2(x, 0.);
+            drag.brush_hint(1., canvas)
+        };
+        assert_eq!(cue(80.), Some("Keep swiping right"));
+        assert_eq!(cue(180.), Some("Release to clean"));
+        assert_eq!(cue(362.), Some("Release to cancel"));
+        assert_eq!(cue(-50.), Some("Release to cancel"));
+    }
+
     fn ticket(target: usize) -> Work {
         let site = SiteState::new(
             SiteId(1),
@@ -738,7 +1156,12 @@ mod tests {
             (8, 8),
         );
         let c = Charger::default();
-        let mut w = Work::new(&c, Quote::new(&c, &site, target, false), false, true);
+        let mut w = Work::new(
+            &c,
+            Quote::new(&c, &site, target, false),
+            false,
+            Board::new(2, 2, 0),
+        );
         assert_eq!(w.count, 2);
         w.arrive(Bay);
         w
@@ -790,6 +1213,79 @@ mod tests {
     }
 
     #[test]
+    fn lever_follows_the_camera_and_only_commits_on_release() {
+        let path = vec2(-32., 76.);
+        for scale in [0.7, 1., 2.] {
+            assert_eq!(switch_pull(path, path, scale), 1.);
+            assert_eq!(switch_pull(-path, path, scale), 0.);
+            assert_eq!(switch_pull(path.perp(), path, scale), 0.);
+            assert_eq!(switch_pull(-path, -path, scale), 1.);
+            assert_eq!(switch_pull(path.normalize() * 5. * scale, path, scale), 0.);
+        }
+        let mut w = ticket(0);
+        assert!(switch_preview(&w, 1.).is_none());
+        for a in [Suspend, Barriers, Go(Panel), Directory] {
+            act(&mut w, a, 0.);
+        }
+        let p = switch_preview(&w, 1.).unwrap();
+        assert!(p.off && p.progress() <= 0.5 && panel::stroke(p.progress()) < 0.5);
+        assert!(switch_preview(&w, 0.).is_none());
+        assert!(!w.off && w.powered());
+        act(&mut w, Switch, 0.);
+        assert!(!switch_preview(&w, 1.).unwrap().off);
+        act(&mut w, Lock, 0.);
+        assert!(switch_preview(&w, 1.).is_none());
+    }
+
+    #[test]
+    fn a_reversed_sweep_or_branch_pull_never_charges_or_changes_the_rack() {
+        let mut w = ticket(0);
+        w.power.rack.filter.zones = [0.8; 3];
+        assert!(pull(&w, Filter, 138.).is_none());
+        for a in [
+            Suspend,
+            Barriers,
+            Go(Panel),
+            Directory,
+            Switch,
+            Lock,
+            Tag,
+            Go(Bay),
+            Check,
+            Door,
+        ] {
+            act(&mut w, a, 0.);
+        }
+        assert_eq!(suggest(&w, true, false), Filter);
+        // An old element can have only embedded dirt. A free hint must
+        // neither auto-buy a replacement nor loop on the empty tray.
+        let mut old = w.clone();
+        old.power.task = ServiceTask::Filter;
+        old.power.rack.filter.embedded = 0.8;
+        assert_eq!(suggest(&old, true, false), Filter);
+        act(&mut old, Filter, 0.);
+        assert_eq!(suggest(&old, true, false), Filter);
+        act(&mut old, Filter, 0.);
+        assert_eq!(suggest(&old, true, false), Door);
+        assert_eq!(old.parts, 0.);
+        act(&mut w, Filter, 0.);
+        let p = pull(&w, CleanFilter, 94.).unwrap();
+        assert!(p.power.filter_cleaned && p.progress() > 0. && p.remaining > 0.);
+        assert!(!w.power.filter_cleaned && w.power.rack.filter_due());
+        assert!(pull(&w, RearDoor, 56.).is_none());
+        pack(w.clone(), true);
+        for a in [CleanFilter, Filter, RearDoor, BranchGuard] {
+            act(&mut w, a, 0.);
+        }
+        assert!(pull(&w, Drawer(0), 55.).is_none());
+        let p = pull(&w, ModuleSwitch(0), 200.).unwrap();
+        assert!(p.power.rack.modules[0].isolated);
+        assert!(!w.power.rack.modules[0].isolated);
+        assert_eq!(w.parts, 0.);
+        assert_eq!(w.exposures, 0);
+        pack(w, true);
+    }
+    #[test]
     fn unfinished_drags_neither_purchase_nor_expose_the_worker() {
         let mut w = ticket(0);
         assert!(pull(&w, Door, 100.).is_none());
@@ -801,8 +1297,8 @@ mod tests {
             Switch,
             Lock,
             Tag,
-            Check,
             Go(Bay),
+            Check,
             Door,
             Shield,
             Guide,

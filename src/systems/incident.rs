@@ -64,6 +64,7 @@ impl IncidentAccess<'_, '_> {
     ) -> bool {
         if owner.site_id != site.id
             || c.connectors.service
+            || c.connectors.callout.is_some()
             || !c.can_accept_driver()
             || self.busy(id, c)
             || self

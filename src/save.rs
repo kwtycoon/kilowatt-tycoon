@@ -112,15 +112,15 @@ impl Files {
     fn new(device: Device) -> Self {
         Self {
             device,
-            company: Slot::new("company"),
-            weekly: Slot::new("weekly"),
+            company: Slot::company(),
+            weekly: Slot::weekly(),
             week_cache: WeeklyRecords::default(),
             last_audio: None,
             last_player_id: None,
         }
     }
     fn read(&mut self) -> Result<Option<Company>, String> {
-        self.company.read(&self.device, Company::valid)
+        self.company.read(&self.device, Company::prepare)
     }
 
     fn save_score(&mut self, attempt: &mut Weekly) -> Result<WeeklyRecords, String> {
@@ -129,7 +129,7 @@ impl Files {
         }
         let mut latest = self
             .weekly
-            .read(&self.device, |_| true)?
+            .read(&self.device, |_, _| true)?
             .unwrap_or_default();
         if attempt.merge_result(&mut latest) {
             self.weekly.write(&self.device, &latest, false)?;

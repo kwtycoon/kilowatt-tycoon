@@ -8,10 +8,10 @@ use bevy::prelude::*;
 pub enum HeroActivity {
     #[default]
     Idle,
+    #[serde(alias = "Assisting")]
     Guarding,
     Waiting,
     Repairing,
-    Assisting,
     NeedsFunds,
     /// Walking the last step or seating the tester. Work has yet to start.
     Preparing,

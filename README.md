@@ -64,6 +64,8 @@ For a silent browser session, open [`?mute=1#play`](http://127.0.0.1:8080/?mute=
 
 Direct links work with [`#play`](http://127.0.0.1:8080/#play) for 3D and [`?view=2d#play`](http://127.0.0.1:8080/?view=2d#play) for classic mode. For deployment, run `trunk build --release` and serve the entire `dist/` directory over HTTP, including `assets/` and `v2/`.
 
+The landing page waits for **Play** to start the engine. The 3D picker shows portraits while the station loads. **Rotate models** requests all three full models. Going straight into a company loads only your chosen operator. Keep both the original binaries and their `.gz` siblings from [the staging script](tools/stage_web_assets.sh) when deploying. The loader streams the compressed engine and falls back to the original if needed.
+
 ### Returning to your company
 
 Choose **Continue company** to reopen your last station in build mode. Both views use the same local company. Build changes save automatically, **Menu → Save now** lets you confirm them, and **Start day** saves the opening layout. Leave during service and you'll replay that shift from the beginning. At closing, wait for **Saved on this device** on the report. You can then quit or choose **Company menu**. The next morning is ready and time away costs nothing.

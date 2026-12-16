@@ -75,7 +75,7 @@ impl TutorialStep {
                 "Choose a charger in Build, then click a marked pad. Level 2 works without a transformer."
             }
             TutorialStep::PlaceTransformer => {
-                "DC fast chargers need a transformer. In Build, open Infra and place one on a free 2 × 2 area."
+                "DC fast chargers need a transformer. In Build, open Power and place one on a free 2 × 2 area."
             }
             TutorialStep::StartDay => {
                 "Click Start Day to let drivers in. You can still build while the station is open."

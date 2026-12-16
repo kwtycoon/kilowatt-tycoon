@@ -7,6 +7,9 @@ pub(super) use kilowatt_tycoon::helpers::parking::HALF_WIDTH;
 pub(super) const DECK: f32 = 0.055;
 pub(super) const SLAB: Vec2 = vec2(1.6225, 0.879);
 pub(super) const POST: Vec2 = vec2(1.24, -0.076);
+/// Outboard PV columns, measured from the cabinet in the same frame as the bollards.
+pub(super) const PV_POST: Vec2 = vec2(1.657, -0.14);
+pub(super) const PV_FOOT: f32 = 0.225;
 pub(super) const STOP: f32 = 1.448;
 pub(super) const HALF_SPAN: f32 = 1.148;
 /// Outside half-depth and height at each break in the rubber extrusion.

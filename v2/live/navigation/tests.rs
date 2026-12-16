@@ -1,0 +1,193 @@
+use super::*;
+use bevy::input::touch::{TouchInput, TouchPhase, touch_screen_input_system};
+
+fn surface() -> Rect {
+    // Simulate an open drawer on a viewport with unequal insets.
+    Rect::from_corners(vec2(406., 80.), vec2(1500., 848.))
+}
+
+fn screen(orbit: &Orbit, area: Rect, p: Vec2) -> Vec2 {
+    let camera = Transform::from_translation(orbit.eye()).looking_at(orbit.focus, Vec3::Y);
+    let eye = camera.rotation.inverse() * (vec3(p.x, 0., p.y) - camera.translation);
+    area.center() - vec2(eye.x, -eye.y) * (area.height() / (2. * (FOV * 0.5).tan() * eye.z))
+}
+
+#[test]
+fn ground_drag_and_twist_keep_the_station_point_attached() {
+    let area = surface();
+    for (pitch, yaw) in [(0.31, 1.9), (0.76, -0.24), (1.52, 5.9)] {
+        let mut orbit = Orbit {
+            pitch,
+            yaw,
+            focus: vec3(13., 1.7, -2.5),
+            distance: 31.,
+            ..default()
+        };
+        let from = area.center() + vec2(189., 106.);
+        let to = from + vec2(-220., 82.);
+        let grabbed = ground(&orbit, area, from).unwrap();
+        assert!(screen(&orbit, area, grabbed).distance(from) < 0.01);
+        let mut nav = Navigation::default();
+        nav.frame.pan = Some((from, to));
+        nav.frame.pinch = 0.4;
+        nav.frame.turn = vec2(0.4, 0.);
+        nav.move_map(&mut orbit, area, 0.016, 3., false, false);
+        assert!(screen(&orbit, area, grabbed).distance(to) < 0.01);
+        assert!(orbit.distance < 21.);
+    }
+}
+
+#[test]
+fn wheel_keeps_the_bay_under_the_pointer_at_different_frame_rates() {
+    let area = surface();
+    let cursor = area.center() + vec2(251., -118.);
+    for hz in [12, 30, 60, 144] {
+        let mut view = Orbit::default();
+        let at = ground(&view, area, cursor).unwrap();
+        let mut nav = Navigation::default();
+        nav.frame.zoom = 0.61;
+        nav.frame.pointer = Some(cursor);
+        for _ in 0..hz {
+            nav.move_map(&mut view, area, 1. / hz as f32, 3.5, false, false);
+            assert!(screen(&view, area, at).distance(cursor) < 0.02);
+            nav.frame = default();
+        }
+        assert!((view.distance - view.fit * (-0.61_f32).exp()).abs() < 0.001);
+        assert_eq!(nav.coast, 0.);
+    }
+}
+
+#[test]
+fn a_low_horizon_and_follow_zoom_never_throw_the_focus_across_the_map() {
+    let mut view = Orbit {
+        pitch: 0.15,
+        distance: 8.,
+        ..default()
+    };
+    let mut nav = Navigation::default();
+    let sky = surface().center() - Vec2::Y * 370.;
+    assert!(ground(&view, surface(), sky).is_none());
+    nav.frame.zoom = 0.65;
+    nav.frame.pointer = Some(sky);
+    nav.move_map(&mut view, surface(), 0.033, 3.5, false, false);
+    assert_eq!(view.focus, Vec3::ZERO);
+    nav.frame.pointer = Some(surface().max);
+    nav.move_map(&mut view, surface(), 0.033, 0.85, true, false);
+    assert_eq!(view.focus, Vec3::ZERO);
+    assert!(view.distance < 7.);
+}
+
+fn fixture() -> App {
+    let mut app = App::new();
+    app.insert_resource(State::new(AppState::Playing))
+        .insert_resource(Scene {
+            active: true,
+            ..default()
+        })
+        .init_resource::<ViewMode>()
+        .init_resource::<BuildState>()
+        .init_resource::<TutorialState>()
+        .init_resource::<VisitCamera>()
+        .init_resource::<GamePointer>()
+        .init_resource::<ButtonInput<KeyCode>>()
+        .init_resource::<ButtonInput<MouseButton>>()
+        .init_resource::<AccumulatedMouseScroll>()
+        .init_resource::<Touches>()
+        .add_message::<PinchGesture>()
+        .add_message::<RotationGesture>()
+        .add_message::<TouchInput>()
+        .add_systems(PreUpdate, touch_screen_input_system)
+        .add_systems(Update, read);
+    app.world_mut().resource_mut::<BuildState>().selected_tool = BuildTool::Select;
+    app.world_mut().spawn(Window::default());
+    app.world_mut().spawn((Orbit::default(), Camera::default()));
+    app
+}
+
+fn tap(app: &mut App, id: u64, phase: TouchPhase, position: Vec2) {
+    let world = app.world_mut();
+    *world.resource_mut::<GamePointer>() = default();
+    world.write_message(TouchInput {
+        phase,
+        position,
+        window: Entity::PLACEHOLDER,
+        force: None,
+        id,
+    });
+    app.update();
+}
+
+#[test]
+fn a_pinch_cannot_select_the_bay_under_either_finger() {
+    use TouchPhase::*;
+    let mut app = fixture();
+    let at = vec2(250., 270.);
+    tap(&mut app, 9, Started, at);
+    assert!(!app.world().resource::<GamePointer>().just_pressed);
+    tap(&mut app, 2, Started, at + Vec2::X * 98.);
+    tap(&mut app, 2, Moved, at + vec2(151., 18.));
+    let frame = app.world().resource::<ViewMode>().nav.frame;
+    assert!(frame.pinch > 0.3 && frame.panning() && frame.turn.x.abs() > 0.1);
+    for finger in [9, 2] {
+        tap(&mut app, finger, Ended, at);
+        assert!(!app.world().resource::<GamePointer>().just_pressed);
+    }
+    tap(&mut app, 2, Started, at);
+    tap(&mut app, 2, Ended, at);
+    assert!(app.world().resource::<GamePointer>().just_pressed);
+}
+
+#[test]
+fn the_ui_owns_a_drag_that_starts_on_it_and_the_next_map_drag_cannot_order() {
+    use TouchPhase::*;
+    let mut app = fixture();
+    let ui = app.world_mut().spawn(Interaction::Pressed).id();
+    let at = vec2(420., 360.);
+    tap(&mut app, 1, Started, at);
+    app.world_mut().despawn(ui);
+    tap(&mut app, 1, Moved, at + Vec2::X * 120.);
+    assert!(!app.world().resource::<ViewMode>().nav.frame.panning());
+    tap(&mut app, 1, Ended, at);
+    assert!(!app.world().resource::<GamePointer>().just_pressed);
+    tap(&mut app, 2, Started, at);
+    tap(&mut app, 2, Moved, at - Vec2::Y * 88.);
+    assert!(app.world().resource::<ViewMode>().nav.frame.panning());
+    tap(&mut app, 2, Ended, at);
+    assert!(!app.world().resource::<GamePointer>().just_pressed);
+}
+
+#[test]
+fn quick_tap_finds_the_hero_even_with_a_parked_mouse() {
+    let mut app = fixture();
+    let old = vec2(412., 183.);
+    let at = vec2(122., 237.);
+    let mut window = app.world_mut().query::<&mut Window>();
+    window
+        .single_mut(app.world_mut())
+        .unwrap()
+        .set_cursor_position(Some(old));
+    app.init_resource::<TouchFocus>().add_systems(
+        PreUpdate,
+        (
+            touch_focus,
+            move |w: Single<&Window>| assert_eq!(w.cursor_position(), Some(at)),
+            restore_cursor,
+        )
+            .chain()
+            .after(touch_screen_input_system),
+    );
+    for phase in [TouchPhase::Started, TouchPhase::Ended] {
+        app.world_mut().write_message(TouchInput {
+            phase,
+            position: at,
+            window: Entity::PLACEHOLDER,
+            force: None,
+            id: 42,
+        });
+    }
+    app.update();
+    assert_eq!(
+        window.single(app.world()).unwrap().cursor_position(),
+        Some(old)
+    );
+}

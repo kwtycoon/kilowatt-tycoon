@@ -212,6 +212,10 @@ fn input(
             return;
         }
         if active.is_empty() {
+            // Handback returns to the lot with no selection. Inspect the
+            // same cabinet again after the live service clock stops.
+            selected.0 = visit.dc;
+            visit.time = clock.game_time;
             keys.press(KeyCode::KeyI);
             return;
         }
@@ -311,7 +315,8 @@ fn input(
         1210 => Action::Pin(6),
         1213 => Action::View(View::Plug),
         1285 => Action::Head(1),
-        1355 => Action::Head(0),
+        // After replacement the other head has more wear and opens first.
+        1355 | 1497 => Action::Head(0),
         1390 | 1428 | 1495 => Action::Replace,
         1561 => Action::Reset,
         1564 | 2699 => Action::View(View::Pinout),
@@ -470,6 +475,8 @@ fn check(
             1320 => assert_eq!(w.head, 1),
             1400 | 1463 => assert!(w.confirming),
             1417 => assert!(!w.confirming),
+            1496 => assert_eq!(w.head, 1),
+            1555 => assert_eq!((w.head, w.lead(dc)), (0, LeadWear::default())),
             1599 | 2724 => assert_eq!((w.view, w.pin), (View::Pinout, None)),
             1650 => assert_eq!(w.pin, Some(6)),
             1700 => assert_eq!(w.pin, Some(3)),

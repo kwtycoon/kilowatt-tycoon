@@ -7,7 +7,7 @@ use ButtonAction::*;
 impl Session {
     pub(super) fn can_guide(&self) -> bool {
         !self.paused
-            && !self.packing
+            && !self.packing()
             && !self.work().complete()
             && self.work().status == Status::Working
             && self.tool.is_none()
@@ -19,7 +19,10 @@ impl Session {
             && !self.briefing
             && !self.guided
             && !self.wide
-            && (self.detail.is_none() || self.detail == Some(cabinet::Part::Rack))
+            && (self.detail.is_none()
+                || self.rack_open()
+                || self.cooling_open()
+                || self.detail == Some(cabinet::Part::Rear))
     }
 
     pub(super) fn actions(&self) -> (Option<ButtonAction>, Vec<ButtonAction>) {
@@ -29,6 +32,9 @@ impl Session {
             return (primary, options);
         }
         options.extend(primary);
+        // In manual play choose from the full directory without suggesting
+        // the answer or displacing the remaining keyboard shortcuts.
+        options.retain(|a| !matches!(a, Do(SelectCircuit(c)) if *c != Circuit::Main));
         if !self.rack_open() {
             options.retain(|a| !matches!(a, Do(Drawer(_))));
         }
@@ -37,13 +43,17 @@ impl Session {
             Do(Door) => 1,
             Do(Barriers) => 2,
             Do(Directory) => 3,
-            Do(SelectCircuit(c)) => 4 + c.index(),
+            Do(SelectCircuit(_)) => 4,
             Do(Switch) => 7,
             Do(Lock) => 8,
             Do(Tag) => 9,
             Do(Check) => 10,
-            Do(Shield) => 11,
+            Do(Shield | RearDoor | BranchGuard) => 11,
             Inspect(cabinet::Part::Rack) => 12,
+            Inspect(cabinet::Part::Fan) | Do(KnockFilter(_)) => 13,
+            Do(CleanFilter) => 14,
+            Do(Filter) => 15,
+            Do(ReplaceFilter) => 16,
             Do(Drawer(i)) => 13 + i,
             Do(ModuleSwitch(_)) => 16,
             Do(ReplaceModule(_)) => 17,
@@ -62,12 +72,58 @@ impl Session {
         (None, options)
     }
 
+    pub(super) fn filter_key(&self, a: ButtonAction) -> Option<usize> {
+        if !self.work().power.filter_out {
+            return None;
+        }
+        match a {
+            Do(KnockFilter(_)) => Some(1),
+            Do(CleanFilter) => Some(2),
+            Do(Filter) => Some(3),
+            Do(ReplaceFilter) => Some(4),
+            _ => None,
+        }
+    }
+
+    /// Tapping until the last speck falls out removes both free actions.
+    /// Never move the purchase into a key formerly used for cleaning.
+    pub(super) fn numbered_actions(&self) -> Vec<(ButtonAction, usize)> {
+        let (primary, options) = self.actions();
+        let mut list = Vec::with_capacity(options.len() + 1);
+        if let Some(a) = primary {
+            list.push((a, 0));
+        }
+        for (i, a) in options.into_iter().enumerate() {
+            list.push((a, self.filter_key(a).unwrap_or(i + 1)));
+        }
+        if self.work().power.filter_out {
+            list.sort_by_key(|&(a, _)| self.filter_key(a).unwrap_or(5));
+        }
+        list
+    }
+
     pub(super) fn suggested_spot(&self) -> Option<ButtonAction> {
         if self.deciding() {
             None
         } else {
             self.primary()
         }
+    }
+
+    pub(super) fn rear_view(&self) -> bool {
+        self.work().power.rear_open
+            || matches!(
+                self.detail,
+                Some(cabinet::Part::Rear | cabinet::Part::Inlet | cabinet::Part::Output)
+            )
+    }
+
+    pub(super) fn behind(&self) -> bool {
+        self.rear_view() || self.work().last == Some(RearDoor) && self.work().remaining > 0.
+    }
+
+    pub(super) fn cooling_open(&self) -> bool {
+        self.work().power.filter_out || self.detail == Some(cabinet::Part::Fan)
     }
 
     pub(super) fn rack_open(&self) -> bool {
@@ -123,15 +179,14 @@ impl Session {
                 }
                 return format!("Panel closed   ·   Work order for bay {:02}", self.number);
             }
-            let route = if self.chosen || w.off {
-                match w.circuit {
-                    Circuit::Bay => format!("Bay {:02}", self.number),
-                    Circuit::Neighbour => format!("Bay {:02}", self.other.unwrap_or_default()),
-                    Circuit::Both => "Both bays".into(),
-                }
-            } else {
-                "No branch selected".into()
-            };
+            if !w.off {
+                return if self.chosen {
+                    self.selection_message()
+                } else {
+                    format!("Job for bay {:02}. Select a breaker.", self.number)
+                };
+            }
+            let route = self.circuit_name(w.circuit);
             let state = if w.verified {
                 "Verified"
             } else if w.tag {
@@ -143,15 +198,31 @@ impl Session {
             } else {
                 "Supply on"
             };
-            if w.last == Some(Check) && !w.verified {
+            if w.lock && w.tag && !w.verified {
+                return format!(
+                    "{route} tagged. Test isolation at charger {:02}.",
+                    self.number
+                );
+            }
+            return if w.feeds_ticket() {
+                format!("{route}   ·   {state}")
+            } else {
+                format!(
+                    "{route}   ·   {state}. Bay {:02} is still live.",
+                    self.number
+                )
+            };
+        }
+        if w.verified && !w.door && !w.serviced() && w.last == Some(Check) {
+            return format!("Bay {:02} passed the isolation test.", self.number);
+        }
+        if w.tag && !w.verified && !w.door {
+            if w.last == Some(Check) {
                 return w.facts.into();
             }
-            if w.lock && w.tag && !w.verified {
-                return format!("{route}   ·   Isolation untested. Use CHECK on the panel.");
-            }
             return format!(
-                "{route}   ·   {state}   ·   Next bay {:.1} kW",
-                self.adjacent_load
+                "Bay {:02}   ·   Use the test point on the charger.",
+                self.number
             );
         }
         if w.tested() {
@@ -224,14 +295,21 @@ impl Session {
             };
         }
         if w.door {
-            return if w.power.power_only && w.serviced() {
+            return if w.power.task == ServiceTask::Filter && w.serviced() {
+                format!(
+                    "Filter seated at {:.0}% airflow. Close the service door to finish.",
+                    w.power.rack.airflow() * 100.
+                )
+            } else if w.power.task == ServiceTask::Filter {
+                "The air filter slides out just below the cooling fans.".into()
+            } else if w.power.task == ServiceTask::Power && w.serviced() {
                 format!(
                     "Rack checked at {:.1} kW. The cabinet door is still open.",
                     w.power.available_kw()
                 )
             } else if w.serviced() {
                 format!("Cable {target} fitted. The cabinet door is still open.")
-            } else if w.power.power_only {
+            } else if w.power.task == ServiceTask::Power {
                 "The power drawers are behind the fan bank.".into()
             } else if w.quote.fault.is_some() {
                 format!(
@@ -250,7 +328,13 @@ impl Session {
                 "Cabinet latched. Startup is available on the front display.".into()
             };
         }
-        if w.power.power_only {
+        if w.power.task == ServiceTask::Filter {
+            return format!(
+                "Air filter   ·   {:.0}% airflow",
+                100. * w.power.rack.airflow()
+            );
+        }
+        if w.power.task == ServiceTask::Power {
             return "Work order   ·   Check converter output".into();
         }
         let subject = if self.cut { "Cut" } else { "Service" };

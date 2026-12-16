@@ -975,14 +975,23 @@ pub(crate) fn retracted(model: usize, side: f32) -> [Vec3; NODES] {
             (bottom, bottom - along, d - up * 0.42, d, f - 1.)
         };
         let u = 1. - t;
-        p * u * u * u + q * 3. * u * u * t + r * 3. * u * t * t + s * t * t * t
+        let mut point = p * u * u * u + q * 3. * u * u * t + r * 3. * u * t * t + s * t * t * t;
+        // The stiff jacket bows forward of the retractor line, leaving
+        // separate paths for the two cords. Keep the saddle tangent fixed.
+        if model != 1 && i < SUPPORT - 1 {
+            let rise = (i as f32 / 3.).min(1.);
+            let fall = (i as f32 - 3.).max(0.) / (SUPPORT - 4) as f32;
+            let smooth = |v: f32| v * v * (3. - 2. * v);
+            point.z += 0.083 * (smooth(rise) - smooth(fall));
+        }
+        point
     })
 }
 
 #[path = "connector/jacket.rs"]
 mod jacket;
 #[allow(unused_imports, reason = "the offline catalogue shows intact leads")]
-pub(crate) use jacket::split_wire;
+pub(crate) use jacket::{Kerf, scored_wire, split_wire};
 #[allow(unused_imports, reason = "live lead material and clearance checks")]
 pub(crate) use jacket::{jacket_material, wire_path};
 

@@ -35,23 +35,31 @@ impl BayStatus {
     pub const REPUTATION: i32 = driver::INTERRUPTION_REP;
 }
 
-impl Desk<'_, '_> {
-    pub fn bay_status(&self, id: Entity) -> BayStatus {
-        let Ok((_, c, owner)) = self.units.get(id) else {
-            return BayStatus::Clearing;
-        };
-        let bay = self
-            .sites
-            .get_site(owner.site_id)
-            .and_then(|s| driver::linked_bay(s, c));
+/// The briefing and the dispatcher must agree on the last instant of a
+/// visit, including stowing the cable and reversing out of the stall.
+#[derive(SystemParam)]
+pub struct Clearance<'w, 's> {
+    visitors: Visitors<'w, 's>,
+    handling: Query<'w, 's, &'static ConnectorOperation>,
+}
+
+impl Clearance<'_, '_> {
+    pub(crate) fn status(
+        &self,
+        id: Entity,
+        c: &Charger,
+        site: &SiteState,
+        drivers: &Query<&Driver>,
+    ) -> BayStatus {
+        let bay = driver::linked_bay(site, c);
         let mut occupied = c.is_charging
             || c.connectors.engaged.is_some()
             || self.handling.iter().any(|op| op.charger == id);
         for (entity, b, pos, _) in &self.visitors {
-            if b.site_id != owner.site_id {
+            if b.site_id != site.id {
                 continue;
             }
-            let Ok(d) = self.drivers.get(entity) else {
+            let Ok(d) = drivers.get(entity) else {
                 continue;
             };
             if d.assigned_charger != Some(id) && (bay.is_none() || d.assigned_bay != bay) {
@@ -75,9 +83,55 @@ impl Desk<'_, '_> {
             BayStatus::Free
         }
     }
+}
+impl Desk<'_, '_> {
+    pub fn bay_status(&self, id: Entity) -> BayStatus {
+        let Ok((_, c, owner)) = self.units.get(id) else {
+            return BayStatus::Clearing;
+        };
+        let Some(site) = self.sites.get_site(owner.site_id) else {
+            return BayStatus::Clearing;
+        };
+        self.clearance
+            .status(id, c, site, &self.drivers.as_readonly())
+    }
 
     pub fn busy(&self, id: Entity) -> bool {
         self.bay_status(id) != BayStatus::Free
+    }
+
+    /// Leave an occupied briefing without cancelling its next-booking hold.
+    /// A visit can finish between drawing the button and accepting the click.
+    /// In that case the player is already in the right place to start work.
+    pub fn after_visit(
+        &mut self,
+        order: &mut Order,
+        commands: &mut Commands,
+    ) -> Result<(), &'static str> {
+        if order.closed
+            || order.work.tech
+            || order.work.elapsed != 0.
+            || order.work.walking.is_some()
+            || !self.current(order)
+            || self.clock.day_ending
+        {
+            return Err("This job can no longer be put on hold.");
+        }
+        if !self.busy(order.unit) {
+            return Err("The bay is clear. Choose who will work on it.");
+        }
+        let hold = ServiceHold {
+            head: order.work.head,
+            task: order.work.power.task,
+        };
+        self.act(order, Action::Cancel, commands, rand::random)?;
+        self.units
+            .get_mut(order.unit)
+            .unwrap()
+            .1
+            .connectors
+            .after_visit = Some(hold);
+        Ok(())
     }
 
     /// Commit the driver's receipt now, before the technician or a second
@@ -100,6 +154,7 @@ impl Desk<'_, '_> {
             return Err("This driver has already left.");
         }
         let (_, _, _, fleet) = self
+            .clearance
             .visitors
             .get(visitor)
             .map_err(|_| "Driver unavailable.")?;

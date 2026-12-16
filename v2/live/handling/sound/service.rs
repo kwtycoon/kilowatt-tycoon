@@ -44,17 +44,22 @@ fn clips(action: Action, opening: bool, last: f32, p: f32, mut emit: impl FnMut(
     use Action::*;
     use Cue::*;
     match action {
-        Remove | Drawer(_) => {
+        Remove | Drawer(_) | Filter => {
             hit(0.24, Withdraw);
             hit(0.33, Reel);
             hit(0.75, Cue::Seat);
         }
-        Fit | Refit | ReplaceModule(_) => {
+        KnockFilter(_) => hit(0.26, FilterTap),
+        CleanFilter => {
+            hit(0.12, Bristles);
+            hit(0.46, Bristles);
+        }
+        Fit | Refit | ReplaceModule(_) | ReplaceFilter => {
             hit(0.26, Cover);
             hit(0.56, Withdraw);
             hit(0.73, Cue::Seat);
         }
-        Door | ContinueLive | Directory => {
+        Door | ContinueLive | Directory | RearDoor => {
             hit(
                 if opening || action == Directory {
                     0.28
@@ -68,7 +73,7 @@ fn clips(action: Action, opening: bool, last: f32, p: f32, mut emit: impl FnMut(
         Switch | ModuleSwitch(_) => hit(0.56, Contactors),
         Lock | Retainer => hit(0.55, Unlock),
         Tag | Guide => hit(0.55, Click),
-        Barriers | Shield => {
+        Barriers | Shield | BranchGuard => {
             hit(0.24, Cover);
             hit(0.74, Cue::Seat);
         }
@@ -83,6 +88,17 @@ fn clips(action: Action, opening: bool, last: f32, p: f32, mut emit: impl FnMut(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn intake_foley_follows_impact_and_brush_without_replaying_on_pause() {
+        let mut out = vec![];
+        for action in [Action::KnockFilter(2), Action::CleanFilter] {
+            for (from, to) in [(0., 0.24), (0.24, 0.4), (0.4, 0.4), (0.4, 1.)] {
+                clips(action, true, from, to, |cue| out.push(cue));
+            }
+        }
+        assert_eq!(out, [Cue::FilterTap, Cue::Bristles, Cue::Bristles]);
+    }
+
     #[test]
     fn three_physical_contacts_survive_slow_frames_and_pause() {
         for fps in [12, 30, 60, 120] {

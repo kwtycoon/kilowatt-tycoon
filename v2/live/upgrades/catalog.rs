@@ -15,33 +15,7 @@ pub(super) const ALL: [UpgradeId; 9] = [
     AgenticSoc,
 ];
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) enum Status {
-    Available,
-    Unaffordable,
-    Locked(UpgradeId),
-    Owned,
-    Active,
-}
-impl Status {
-    pub(super) fn at(up: &SiteUpgrades, id: UpgradeId, cash: f32) -> Self {
-        if up.is_purchased(id) {
-            Self::Owned
-        } else if id == DemandBoost && up.is_demand_boost_active() {
-            Self::Active
-        } else if !up.can_purchase_oem(id) {
-            Self::Locked(match id {
-                OemOptimize => OemDetect,
-                AgenticSoc => CyberFirewall,
-                _ => unreachable!("all gated upgrades must link to their prerequisite"),
-            })
-        } else if cash < SiteUpgrades::get_cost(id) {
-            Self::Unaffordable
-        } else {
-            Self::Available
-        }
-    }
-}
+pub(super) use kilowatt_tycoon::ui::UpgradeStatus as Status;
 
 pub(super) struct Offer {
     pub id: UpgradeId,
@@ -56,9 +30,9 @@ impl Offer {
         let (art, summary, detail, tip) = match id {
             DemandBoost => (
                 "blitz",
-                "Double demand for 4 hours",
+                "Double demand at this station",
                 "Double demand at this station for four game hours. Combine it with Marketing for a bigger rush.",
-                "Run it when bays are free. Drivers are less patient during a blitz.",
+                "Start when bays are free. Add amenities to help drivers wait through a rush.",
             ),
             Marketing => (
                 "marketing",
@@ -74,15 +48,15 @@ impl Offer {
             ),
             SmartLoadShedding => (
                 "load",
-                "Slow charging to limit heat",
+                "Reduce power above 75 °C",
                 "Automatically lower charging power above 75 °C to help protect the transformer. Power returns as it cools.",
                 "A hacker can bypass this protection. Cyber Firewall helps block the attack.",
             ),
             AdvancedPowerManagement => (
                 "power",
-                "Set power and battery limits",
+                "Adjust power and battery modes",
                 "Adjust charging power and decide when a battery should store energy, reduce demand peaks or sell back to the grid.",
-                "Set a limit in Manage → Pricing → Power. For battery controls, add storage in Build.",
+                "Set limits in Manage → Power controls. Add storage in Build → Power to use battery modes.",
             ),
             OemDetect => (
                 "detect",
@@ -92,7 +66,7 @@ impl Offer {
             ),
             OemOptimize => (
                 "optimize",
-                "Auto-dispatch and shorter repairs",
+                "Auto-dispatch · 25% less repair time",
                 "Send a technician when a fault needs hands-on work. Repairs take 25% less time and failed visits are retried.",
                 "Travel, parts and labor still cost money. Check the repair queue in Manage → Operations.",
             ),
@@ -106,7 +80,7 @@ impl Offer {
                 "soc",
                 "Block 98% of hacks",
                 "Block 98% of attacks. If a hacker cuts prices or overloads a transformer, the system ends the attack after five game minutes.",
-                "Protects against hackers. For cable theft, use physical security from Build.",
+                "Protects against hackers. For cable theft, use Build → Security & RF.",
             ),
         };
         Self {

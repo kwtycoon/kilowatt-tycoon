@@ -8,8 +8,7 @@ use kilowatt_tycoon::{
     components::{BelongsToSite, Charger, ConnectorOperation, FaultType, PlugPhase},
     events::TechnicianDispatchEvent,
     resources::{
-        HeroAssignment, RepairRequestRegistry, SiteId, TECHNICIAN_HOURLY_RATE, TechStatus,
-        TechnicianState,
+        HeroAssignment, RepairRequestRegistry, SiteId, TechStatus, TechnicianRate, TechnicianState,
     },
     systems::world_input_enabled,
 };
@@ -21,8 +20,9 @@ pub(in crate::live) enum Response {
 }
 
 #[derive(Component)]
-pub(in crate::live) struct InletPin {
-    driver: Entity,
+pub(in crate::live) struct LotPin {
+    pub(super) driver: Option<Entity>,
+    pub(super) zoom: f32,
     pub unit: Entity,
     pub operator: bool,
 }
@@ -39,6 +39,7 @@ pub(super) struct Call {
     status: String,
     hero: Option<&'static str>,
     dispatch: bool,
+    rate: TechnicianRate,
     overhead: bool,
     operator: bool,
 }
@@ -133,6 +134,7 @@ impl Calls<'_, '_> {
             status,
             hero: name.filter(|_| ready),
             dispatch: ready,
+            rate: TechnicianRate::quote(c, self.profile.character, self.hero.guards(site, id)),
             overhead: !mode.flat && !mode.follow.enabled,
             operator: !queued && visiting(id),
         })
@@ -169,59 +171,43 @@ fn control(
         .with_child(label(face, title, 15., if primary { INK } else { PAPER }));
 }
 
-impl Call {
-    /// In the overhead view the inlet can occupy less than one pixel.
-    /// A single watch target terminates on the actual trapped handle.
-    pub(super) fn pin(&self, commands: &mut Commands, assets: &AssetServer, tag: impl Component) {
-        let color = if self.released { MINT } else { AMBER };
+impl LotPin {
+    pub(super) fn spawn(
+        self,
+        commands: &mut Commands,
+        assets: &AssetServer,
+        tag: impl Component,
+        glyph: &str,
+        color: Color,
+    ) -> Entity {
+        let zoom = self.zoom;
         let mut pin = commands.spawn((
             tag,
-            ReleaseMeter(self.driver),
-            InletPin {
-                driver: self.driver,
-                unit: self.unit,
-                operator: self.operator,
-            },
-            Name::new("Locate stuck plug"),
+            self,
             GlobalZIndex(12),
             Node {
                 display: Display::None,
                 position_type: PositionType::Absolute,
-                width: px(40),
-                height: px(40),
+                width: px(40. * zoom),
+                height: px(40. * zoom),
                 align_items: AlignItems::Center,
                 justify_content: JustifyContent::Center,
-                border: UiRect::all(px(3)),
+                border: UiRect::all(px(3. * zoom)),
                 ..default()
             },
             BorderRadius::MAX,
             BackgroundColor(NAVY),
             BorderColor::all(color),
-            BorderGradient::default(),
         ));
-        if !self.released {
-            pin.insert((
-                Button,
-                FocusPolicy::Block,
-                Response::Watch(self.driver, self.unit),
-            ));
-        } else {
-            pin.insert(Pickable::IGNORE);
-        }
         pin.with_children(|p| {
-            p.spawn(icon(
-                assets,
-                if self.released { "check" } else { "lock" },
-                21.,
-                color,
-            ));
+            p.spawn(icon(assets, glyph, 21. * zoom, color));
             for (top, w, h) in [(37., 2., 24.), (57., 7., 7.)] {
                 p.spawn((
                     Node {
                         position_type: PositionType::Absolute,
-                        top: px(top),
-                        width: px(w),
-                        height: px(h),
+                        top: px(top * zoom),
+                        width: px(w * zoom),
+                        height: px(h * zoom),
                         ..default()
                     },
                     BorderRadius::MAX,
@@ -230,6 +216,41 @@ impl Call {
                 ));
             }
         });
+        pin.id()
+    }
+}
+
+impl Call {
+    /// In the overhead view the inlet can occupy less than one pixel.
+    /// A single watch target terminates on the actual trapped handle.
+    pub(super) fn pin(&self, commands: &mut Commands, assets: &AssetServer, tag: impl Component) {
+        let target = LotPin {
+            driver: Some(self.driver),
+            zoom: 1.,
+            unit: self.unit,
+            operator: self.operator,
+        };
+        let (glyph, color) = if self.released {
+            ("check", MINT)
+        } else {
+            ("lock", AMBER)
+        };
+        let id = target.spawn(commands, assets, tag, glyph, color);
+        let mut pin = commands.entity(id);
+        pin.insert((
+            Name::new("Locate stuck plug"),
+            ReleaseMeter(self.driver),
+            BorderGradient::default(),
+        ));
+        if self.released {
+            pin.insert(Pickable::IGNORE);
+        } else {
+            pin.insert((
+                Button,
+                FocusPolicy::Block,
+                Response::Watch(self.driver, self.unit),
+            ));
+        }
     }
 
     pub fn draw(&self, p: &mut ChildSpawnerCommands, face: &Face, assets: &AssetServer) {
@@ -309,7 +330,7 @@ impl Call {
                 control(
                     p,
                     face,
-                    &format!("Call tech   ${TECHNICIAN_HOURLY_RATE:.0}/h"),
+                    &format!("Call tech   ${:.0}/h", self.rate.hourly()),
                     Response::Dispatch(self.driver, self.unit),
                     self.hero.is_none(),
                 );
@@ -319,7 +340,7 @@ impl Call {
 }
 
 pub(super) fn install(app: &mut App) {
-    app.add_systems(Update, (track_pin, release_meters));
+    app.add_systems(Update, release_meters);
     app.add_systems(
         Update,
         respond
@@ -329,31 +350,48 @@ pub(super) fn install(app: &mut App) {
 }
 
 #[allow(clippy::type_complexity)]
-fn track_pin(
+pub(in crate::live) fn track_pin(
     mut pins: Query<(
-        &InletPin,
+        &LotPin,
         &mut Node,
         &mut BackgroundColor,
         Option<&Interaction>,
     )>,
     camera: kilowatt_tycoon::helpers::WorldProjection,
     work: Res<crate::live::handling::Handling>,
+    units: Query<(&Charger, &BelongsToSite)>,
+    sites: Res<MultiSiteManager>,
 ) {
     for (pin, mut node, mut bg, interaction) in &mut pins {
         let screen = camera.active().and_then(|view| {
-            let f = work.get(pin.driver)?;
-            let p = f
-                .plug
-                .transform_point(crate::live::charger::release_pad(f.action.model, f.latch));
-            view.overlay(view.site?.world(p).extend(0.), 0., p.y)
+            if let Some(driver) = pin.driver {
+                let f = work.get(driver)?;
+                let p = f
+                    .plug
+                    .transform_point(crate::live::charger::release_pad(f.action.model, f.latch));
+                view.overlay(view.site?.world(p).extend(0.), 0., p.y)
+            } else {
+                let (c, owner) = units.get(pin.unit).ok()?;
+                let site = sites.active_site().filter(|s| s.id == owner.site_id)?;
+                let (x, y) = c.grid_position?;
+                let world =
+                    site.world_offset() + kilowatt_tycoon::resources::SiteGrid::grid_to_world(x, y);
+                let height = if site.grid.canopy_covering_tile(x, y).is_some() {
+                    5.5
+                } else {
+                    crate::live::bay::DECK
+                        + crate::live::charger::size(crate::live::equipment::model_for(c)).height
+                };
+                view.overlay(world.extend(0.), 0., height)
+            }
         });
         let Some(point) = screen else {
             node.display = Display::None;
             continue;
         };
         node.display = Display::Flex;
-        node.left = px(point.x - 20.);
-        node.top = px(point.y - 62.);
+        node.left = px(point.x - 20. * pin.zoom);
+        node.top = px(point.y - 62. * pin.zoom);
         bg.0 = if interaction.is_some_and(|i| *i != Interaction::None) {
             HOVER
         } else {
@@ -424,7 +462,7 @@ pub(in crate::live) fn respond(
             }
             Response::Dispatch(..) => {
                 if let Some(r) = registry.active_for_charger(unit)
-                    && r.fault_type == FaultType::StuckConnector
+                    && r.fault_type == Some(FaultType::StuckConnector)
                     && !calls.tech.is_charger_queued(unit)
                     && !calls.patrol.walking_to(unit)
                     && !calls.hero.guards(owner.site_id, unit)

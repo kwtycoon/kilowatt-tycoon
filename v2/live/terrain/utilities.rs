@@ -14,170 +14,24 @@ fn apron(b: &mut Block, x: f32, z: f32) {
             b.fixtures.post(u, v, 0.138, 0.274, 0.18, STEEL);
             b.fixtures.post(u, v, 0.26, 1.171, 0.089, 0xf0ad1b);
             b.paint.post(u, v, 0.91, 1.02, 0.091, STEEL);
-        }
-    }
-}
-
-fn transformer_blocks(kva: f32) -> i32 {
-    if kva >= 2500. {
-        4
-    } else if kva >= 1000. {
-        3
-    } else if kva >= 500. {
-        2
-    } else {
-        1
-    }
-}
-
-pub(in super::super) fn transformer_size(kva: f32) -> (f32, f32) {
-    let count = transformer_blocks(kva) as f32;
-    (1.39 * count + 0.48, 1.91 + count * 0.26)
-}
-
-pub(super) fn transformer(b: &mut Block, x: f32, z: f32, kva: f32) {
-    apron(b, x, z);
-    let count = transformer_blocks(kva);
-    let (width, top) = transformer_size(kva);
-    b.fixtures
-        .block([x, 0.241, z], [width + 0.18, 0.198, 3.45], STEEL);
-    b.fixtures.block(
-        [x, (top + 0.313) * 0.5, z],
-        [width, top - 0.31, 3.08],
-        0x4c6457,
-    );
-    b.fixtures
-        .block([x, top, z], [width + 0.182, 0.142, 3.25], 0x748079);
-    for col in 0..count {
-        let u = x + (col as f32 - (count - 1) as f32 * 0.5) * 1.39;
-        for s in [-1., 1.] {
-            let v = z + s * 1.569;
-            b.fixtures
-                .block([u, top * 0.546, v], [1.34, top - 0.502, 0.092], 0x617c69);
-            for k in 0..8 {
-                b.fixtures.block(
-                    [u, 0.59 + 0.075 * k as f32, v + s * 0.061],
-                    [0.944, 0.036, 0.041],
-                    STEEL,
+            b.paint.post(u, v, 0.762, 0.829, 0.091, IVORY);
+            b.fixtures.post(u, v, 1.165, 1.195, 0.092, STEEL);
+            for i in 0..5 {
+                panel(
+                    &mut b.paint,
+                    vec3(x + s * (2.088 + i as f32 * 0.267), 0.152, z + t * 3.473),
+                    vec3(0.127, 0.01, 0.514),
+                    Quat::from_rotation_y(0.688 * s * t),
+                    0xe3a42a,
                 );
             }
-            b.paint.block(
-                [u, top - 0.62, v + s * 0.051],
-                [0.39, 0.28, 0.019],
-                0xffb82b,
-            );
-            b.fixtures.block(
-                [u + 0.54, 1.376, v + s * 0.095],
-                [0.038, 0.226, 0.088],
-                STEEL,
-            );
-        }
-        for t in [-1., 0., 1.] {
-            let v = z + t * 0.915;
-            b.fixtures.post(u, v, top, top + 0.68, 0.087, 0x4a4141);
-            for i in 0..4 {
-                let y = top + 0.176 + i as f32 * 0.117;
-                b.fixtures.post(u, v, y, y + 0.071, 0.163, 0x3e3230);
-            }
-            b.fixtures
-                .post(u, v, top + 0.642, top + 0.73, 0.093, 0xbe8654);
-        }
-    }
-    for s in [-1., 1.] {
-        for k in -8..=8 {
-            b.fixtures.block(
-                [
-                    x + s * (width / 2. + 0.151),
-                    top * 0.56,
-                    z + 0.145 * k as f32,
-                ],
-                [0.345, top - 0.85, 0.071],
-                0x394f44,
-            );
         }
     }
 }
 
-// Standalone ground array (3x2), separate from purchased parking roofs.
-pub(super) fn solar(b: &mut Block, x: f32, z: f32) {
-    let (w, d, h) = (11.45_f32, 7.5, 2.55);
-    b.fixtures.block([x, h, z], [w, 0.26, d], 0x90232a);
-    b.fixtures.block([x, h + 0.142, z], [w, 0.032, d], 0x989e9f);
-    b.lights
-        .block([x, h - 0.06, z + d / 2.], [w, 0.055, 0.04], IVORY);
-    for s in [-1., 1.] {
-        let u = x + s * (w / 2. - 0.15);
-        b.stone.block([u, 0.064, z], [0.719, 0.137, 1.07], STONE);
-        b.fixtures.post(u, z, 0.131, h, 0.10, STEEL);
-        b.fixtures.post(u, z, 0., 0.38, 0.146, 0x393939);
-        b.paint.post(u, z, 0.34, 0.398, 0.149, 0xe7a637);
-        b.fixtures
-            .block([u, h - 0.199, z], [0.17, 0.154, d - 0.24], 0x858586);
-        for dz in [-1., 1.] {
-            b.fixtures.rod(
-                vec3(u, h - 0.81, z),
-                vec3(u, h - 0.215, z + dz * 1.14),
-                0.061,
-                STEEL,
-            );
-        }
-    }
-    // Power conversion enclosure, weather hood and an enclosed raceway.
-    let u = x - w / 2. + 0.603;
-    b.fixtures
-        .block([u, 1.171, z], [0.703, 1.193, 0.904], 0xf0eee6);
-    b.fixtures
-        .block([u, 1.78, z], [0.754, 0.073, 1.061], 0x59696e);
-    b.fixtures.post(u, z, 1.802, h - 0.17, 0.059, STEEL);
-    for sign in [-1., 1.] {
-        let v = z + 0.461 * sign;
-        b.fixtures
-            .block([u, 1.317, v], [0.477, 0.305, 0.026], STEEL);
-        b.windows.block(
-            [u, 1.332, v + sign * 0.016],
-            [0.283, 0.094, 0.029],
-            0xa9cdb4,
-        );
-        for i in 0..4 {
-            b.fixtures.block(
-                [u, 0.738 + i as f32 * 0.062, v],
-                [0.447, 0.029, 0.036],
-                0x77746f,
-            );
-        }
-        b.fixtures
-            .post(u + sign * 0.105, z, 0., 0.591, 0.047, 0x615850);
-    }
-    b.fixtures
-        .block([x, h - 0.181, z], [w - 0.16, 0.129, 0.128], 0x878381);
-    for k in -8..=8 {
-        b.fixtures.block(
-            [x, h + 0.184, z + d * (k as f32 / 18.)],
-            [w - 0.046, 0.008, 0.012],
-            0x788694,
-        );
-    }
-    let n = (w / 0.87).floor();
-    for k in 0..n as i32 {
-        for side in [-1., 1.] {
-            let u = x - w / 2. + (k as f32 + 0.5) * w / n;
-            b.fixtures.block(
-                [u, h + 0.184, z + side * d / 4.],
-                [0.013, 0.008, d / 2. - 0.091],
-                0x526776,
-            );
-            b.fixtures.block(
-                [
-                    x - w / 2. + (k as f32 + 0.5) * w / n,
-                    h + 0.15,
-                    z + side * d / 4.,
-                ],
-                [w / n - 0.04, 0.06, d / 2. - 0.05],
-                0x172c42,
-            );
-        }
-    }
-}
+mod power;
+pub(in super::super) use power::transformer_size;
+pub(super) use power::{laminate, solar, transformer};
 
 mod amenities;
 mod equipment;
@@ -244,7 +98,7 @@ mod tests {
     use super::*;
     #[test]
     fn transformer_ratings_have_distinct_silhouettes_inside_two_tiles() {
-        let counts = [100., 500., 1000., 2500.].map(transformer_blocks);
+        let counts = [100., 500., 1000., 2500.].map(power::transformer_blocks);
         assert_eq!(counts, [1, 2, 3, 4]);
         for kva in [100., 500., 1000., 2500.] {
             let mut b = Block::default();

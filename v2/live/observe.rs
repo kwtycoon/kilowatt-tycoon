@@ -15,7 +15,8 @@ use bevy::{
 use kilowatt_tycoon::{
     components::{
         BelongsToSite, Charger, Driver, DriverState, Hacker, HackerAttackType, HackerPhase,
-        HackerTarget, LeadWear, Robber, RobberPhase, Technician, TechnicianPhase, VehicleType,
+        HackerTarget, LeadWear, Robber, RobberPhase, StolenCable, Technician, TechnicianPhase,
+        VehicleType,
     },
     helpers::{GamePointer, WorldProjection},
     resources::{
@@ -42,7 +43,7 @@ pub(super) struct Follow {
     pub enabled: bool,
     pub next: bool,
     pub target: Option<Entity>,
-    restore: Option<Orbit>,
+    pub(super) restore: Option<Orbit>,
     framed: Option<Framing>,
     pub person: bool,
     pub manual: bool,
@@ -178,7 +179,8 @@ pub(super) struct Subjects<'w, 's> {
     poses: Res<'w, Poses>,
     drivers: Query<'w, 's, (&'static Driver, &'static BelongsToSite)>,
     technicians: Query<'w, 's, &'static Technician>,
-    thieves: Query<'w, 's, &'static Robber>,
+    thieves: Query<'w, 's, (&'static Robber, Has<StolenCable>)>,
+    hosts: Query<'w, 's, &'static Transform, With<super::host::Host>>,
     hackers: Query<'w, 's, (&'static Hacker, Option<&'static HackerTarget>)>,
     patrol: Res<'w, super::host::Patrol>,
     hero: Res<'w, HeroAssignment>,
@@ -188,7 +190,7 @@ pub(super) struct Subjects<'w, 's> {
     chargers: Query<'w, 's, &'static Charger>,
 }
 
-fn body(kind: VehicleType) -> (Vec3, Vec3) {
+pub(super) fn body(kind: VehicleType) -> (Vec3, Vec3) {
     use VehicleType::*;
     let (nose, tail, width) = traffic::bounds(kind);
     // Mirrors extend beyond the body. Do not let their swept volume
@@ -234,15 +236,12 @@ impl Subjects<'_, '_> {
             .or_else(|| self.response.contains(id).then_some(VehicleType::Firetruck))
     }
 
-    fn pick(&self, ray: Ray3d) -> Option<(Entity, bool)> {
-        let people = self.actors.exterior.iter().filter_map(|(&id, pose)| {
-            depth(ray, pose, (Vec3::Y * 0.94, vec3(0.36, 0.94, 0.36))).map(|d| (d, id, true))
-        });
-        let vehicles = self.poses.body.iter().filter_map(|(&id, pose)| {
-            let kind = self.kind(id)?;
-            let hit = if let Some(trailer) = self.poses.trailers.get(&id) {
-                // Test the articulated volumes separately. The space swept
-                // by the outside of a turning trailer remains selectable.
+    /// The camera and tap picker use the same physical bodies. In particular,
+    /// a turning semi leaves real space between the tractor and trailer.
+    pub(super) fn vehicle_boxes(&self, mut visit: impl FnMut(Entity, &Transform, (Vec3, Vec3))) {
+        for (&id, pose) in &self.poses.body {
+            let Some(kind) = self.kind(id) else { continue };
+            if let Some(trailer) = self.poses.trailers.get(&id) {
                 let (nose, tail, _) = traffic::bounds(kind);
                 let box_for = |front: f32, rear: f32, bottom: f32, top: f32| {
                     (
@@ -250,27 +249,36 @@ impl Subjects<'_, '_> {
                         vec3(1.12, (top - bottom) * 0.5, (rear - front) * 0.5),
                     )
                 };
-                [
-                    depth(ray, pose, box_for(nose, 0.59, 0., 3.26)),
-                    depth(ray, pose, box_for(0.59, traffic::TRACTOR_END, 0., 0.97)),
-                    depth(
-                        ray,
-                        trailer,
-                        box_for(traffic::TRAILER_FRONT, tail, 0.22, 3.45),
-                    ),
-                ]
-                .into_iter()
-                .flatten()
-                .min_by(f32::total_cmp)
+                visit(id, pose, box_for(nose, 0.59, 0., 3.26));
+                visit(id, pose, box_for(0.59, traffic::TRACTOR_END, 0., 0.97));
+                visit(
+                    id,
+                    trailer,
+                    box_for(traffic::TRAILER_FRONT, tail, 0.22, 3.45),
+                );
             } else {
-                depth(ray, pose, body(kind))
-            };
-            hit.map(|d| (d, id, false))
+                visit(id, pose, body(kind));
+            }
+        }
+    }
+
+    fn pick(&self, ray: Ray3d) -> Option<(Entity, bool)> {
+        let mut nearest = self
+            .actors
+            .exterior
+            .iter()
+            .filter_map(|(&id, pose)| {
+                depth(ray, pose, (Vec3::Y * 0.94, vec3(0.36, 0.94, 0.36))).map(|d| (d, id, true))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0));
+        self.vehicle_boxes(|id, pose, bounds| {
+            if let Some(d) = depth(ray, pose, bounds)
+                && nearest.is_none_or(|hit| d < hit.0)
+            {
+                nearest = Some((d, id, false));
+            }
         });
-        people
-            .chain(vehicles)
-            .min_by(|a, b| a.0.total_cmp(&b.0))
-            .map(|(_, id, person)| (id, person))
+        nearest.map(|(_, id, person)| (id, person))
     }
 
     fn status(&self, id: Entity, person: bool) -> String {
@@ -366,11 +374,12 @@ impl Subjects<'_, '_> {
                 TechnicianPhase::WalkingToExit | TechnicianPhase::Exited => "Job complete",
             };
             format!("Technician    /    {phase}")
-        } else if let Ok(thief) = self.thieves.get(id) {
+        } else if let Ok((thief, stolen)) = self.thieves.get(id) {
             let phase = match thief.phase {
                 RobberPhase::WalkingToCharger => "Approaching the charger",
                 RobberPhase::Stealing => "Cable theft in progress",
-                RobberPhase::Fleeing | RobberPhase::Gone => "Leaving the site",
+                RobberPhase::Fleeing | RobberPhase::Gone if stolen => "Taking the cable for copper",
+                RobberPhase::Fleeing | RobberPhase::Gone => "Theft prevented · Cable intact",
             };
             format!("{}    /    {phase}", thief.name)
         } else if let Ok((hacker, _)) = self.hackers.get(id) {
@@ -466,7 +475,14 @@ fn select(
     else {
         return;
     };
+    // A vehicle underneath a visible panel cannot be seen from above.
+    // Keep explicit cabinet and fault-marker picks ahead of the roof.
     if selection.0.is_none()
+        && let Some(id) = spaces.covered(ray)
+    {
+        selection.0 = spaces.toggle(id);
+        mode.follow.enabled = false;
+    } else if selection.0.is_none()
         && let Some((id, person)) = subjects.pick(ray)
     {
         mode.follow.enabled = true;
@@ -508,16 +524,17 @@ pub(super) fn track(
         && !tutorial.current_step.is_some_and(|s| s.shows_modal());
     let reset =
         mode.reset || keys.just_pressed(KeyCode::Home) || sites.viewed_site_id != scene.site;
-    let pan = keys.any_pressed([
-        KeyCode::KeyW,
-        KeyCode::KeyS,
-        KeyCode::KeyA,
-        KeyCode::KeyD,
-        KeyCode::ArrowLeft,
-        KeyCode::ArrowRight,
-        KeyCode::ArrowUp,
-        KeyCode::ArrowDown,
-    ]);
+    let pan = mode.nav.frame.panning()
+        || keys.any_pressed([
+            KeyCode::KeyW,
+            KeyCode::KeyS,
+            KeyCode::KeyA,
+            KeyCode::KeyD,
+            KeyCode::ArrowLeft,
+            KeyCode::ArrowRight,
+            KeyCode::ArrowUp,
+            KeyCode::ArrowDown,
+        ]);
     let ViewMode { follow, focus, .. } = &mut *mode;
     if visible && keys.just_pressed(KeyCode::KeyF) {
         follow.enabled = !follow.enabled;

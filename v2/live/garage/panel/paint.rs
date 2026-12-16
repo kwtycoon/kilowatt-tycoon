@@ -1,6 +1,7 @@
 //! Use the same vertex-colour batcher as the street. Only independent moving parts
 //! and surface finishes need separate draws. Label UVs come from tools/panel.mjs.
 use super::*;
+use crate::live::charger::finish::{coated, grain};
 use bevy::{
     asset::RenderAssetUsages,
     mesh::{Indices, PrimitiveTopology, VertexAttributeValues},
@@ -10,9 +11,10 @@ pub(super) struct Finish([Handle<StandardMaterial>; 4]);
 
 impl Finish {
     pub(super) fn new(materials: &mut Assets<StandardMaterial>, server: &AssetServer) -> Self {
+        let surface = |roughness, metal| coated(server, lot::finish(0xffffff, roughness, metal));
         Self([
-            materials.add(lot::finish(0xffffff, 0.46, 0.13)),
-            materials.add(lot::finish(0xffffff, 0.30, 0.72)),
+            materials.add(surface(0.70, 0.12)),
+            materials.add(surface(0.46, 0.76)),
             materials.add(StandardMaterial {
                 base_color_texture: Some(server.load("kw://v2/art/charger/panel.png")),
                 perceptual_roughness: 0.52,
@@ -26,6 +28,23 @@ impl Finish {
     }
 }
 
+/// Share the same GPU buffers between all the moving breakers. Visibility
+/// and rotation remain per entity, including on the largest board.
+pub(super) struct Hardware(Vec<(Handle<Mesh>, Handle<StandardMaterial>)>);
+
+impl Hardware {
+    pub fn draw(&self, parent: &mut ChildSpawnerCommands, motion: Movement) {
+        for (mesh, surface) in &self.0 {
+            parent.spawn((
+                Mesh3d(mesh.clone()),
+                MeshMaterial3d(surface.clone()),
+                motion,
+                Visibility::Hidden,
+            ));
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Layers {
     pub enamel: Batch,
@@ -35,6 +54,43 @@ pub(super) struct Layers {
 }
 
 impl Layers {
+    /// Bake static breaker housings and their legends into one mesh per
+    /// finish. The animated levers use identical placement transforms.
+    pub fn append(&mut self, other: Self, at: Transform) {
+        for (dest, src) in [
+            (&mut self.enamel, other.enamel),
+            (&mut self.steel, other.steel),
+            (&mut self.ink, other.ink),
+            (&mut self.lit, other.lit),
+        ] {
+            if let Some(mut mesh) = src.0 {
+                mesh.transform_by(at);
+                if let Some(batch) = &mut dest.0 {
+                    batch.merge(&mesh).expect("panel surfaces");
+                } else {
+                    dest.0 = Some(mesh);
+                }
+            }
+        }
+    }
+
+    // Project after merging the fixed parts. A continuous finish across the
+    // sheet avoids stamping the same scratches beside every number.
+    pub fn hardware(self, meshes: &mut Assets<Mesh>, finish: &Finish) -> Hardware {
+        let mut parts = Vec::with_capacity(4);
+        for (index, batch) in [self.enamel, self.steel, self.ink, self.lit]
+            .into_iter()
+            .enumerate()
+        {
+            let Some(mut mesh) = batch.0 else { continue };
+            if index <= 1 {
+                grain(&mut mesh, index == 1);
+            }
+            parts.push((meshes.add(mesh), finish.0[index].clone()));
+        }
+        Hardware(parts)
+    }
+
     pub fn draw(
         self,
         parent: &mut ChildSpawnerCommands,
@@ -42,16 +98,10 @@ impl Layers {
         finish: &Finish,
         movement: Option<Movement>,
     ) {
-        for (batch, surface) in [self.enamel, self.steel, self.ink, self.lit]
-            .into_iter()
-            .zip(&finish.0)
-        {
-            if let Some(mesh) = batch.0 {
-                let mut child =
-                    parent.spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(surface.clone())));
-                if let Some(part) = movement {
-                    child.insert((part, Visibility::Hidden));
-                }
+        for (mesh, surface) in self.hardware(meshes, finish).0 {
+            let mut child = parent.spawn((Mesh3d(mesh), MeshMaterial3d(surface)));
+            if let Some(part) = movement {
+                child.insert((part, Visibility::Hidden));
             }
         }
     }
@@ -60,6 +110,7 @@ impl Layers {
 pub(super) trait Trim {
     fn plate(&mut self, pos: Vec3, size: Vec3, edge: f32, rgb: u32);
     fn screw(&mut self, pos: Vec3, radius: f32);
+    fn tube(&mut self, points: &[Vec3], radius: f32, rgb: u32);
     fn disc(&mut self, pos: Vec3, radius: f32, depth: f32, rgb: u32);
     fn label(&mut self, pos: Vec3, size: Vec2, back: bool, rect: [usize; 4]);
     fn number(&mut self, pos: Vec3, width: f32, back: bool, value: usize);
@@ -70,6 +121,44 @@ impl Trim for Batch {
         self.add(bevel(size, edge), pos, Vec3::ONE, Quat::IDENTITY, rgb);
     }
 
+    // Transport a ring along the centreline. Smooth normals continue
+    // through the bends, without caps touching at every join.
+    fn tube(&mut self, points: &[Vec3], radius: f32, rgb: u32) {
+        const N: usize = 12;
+        let mut xyz = Vec::with_capacity(points.len() * N);
+        let mut normals = Vec::with_capacity(points.len() * N);
+        let mut indices = Vec::with_capacity((points.len() - 1) * 6 * N);
+        let mut up = Vec3::Z;
+        for (i, &at) in points.iter().enumerate() {
+            let axis =
+                (points[(i + 1).min(points.len() - 1)] - points[i.saturating_sub(1)]).normalize();
+            let side = axis.cross(up).normalize_or(axis.any_orthonormal_vector());
+            up = side.cross(axis);
+            for j in 0..N {
+                let (sin, cos) = (std::f32::consts::TAU * j as f32 / N as f32).sin_cos();
+                let n = up * cos + side * sin;
+                xyz.push((at + n * radius).to_array());
+                normals.push(n.to_array());
+                if i == 0 {
+                    continue;
+                }
+                let a = ((i - 1) * N + j) as u32;
+                let b = ((i - 1) * N + (j + 1) % N) as u32;
+                let c = a + N as u32;
+                let d = b + N as u32;
+                indices.extend_from_slice(&[a, b, c, c, b, d]);
+            }
+        }
+        let pipe = Mesh::new(
+            PrimitiveTopology::TriangleList,
+            RenderAssetUsages::RENDER_WORLD,
+        )
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, xyz)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0.; 2]; points.len() * N])
+        .with_inserted_indices(Indices::U32(indices));
+        self.add(pipe, Vec3::ZERO, Vec3::ONE, Quat::IDENTITY, rgb);
+    }
     fn screw(&mut self, pos: Vec3, radius: f32) {
         self.disc(pos, radius, radius * 0.38, 0x858880);
         for (r, z, colour) in [(0.76, 0.31, 0xdfddd0), (0.36, 0.44, 0x373938)] {
@@ -104,7 +193,7 @@ impl Trim for Batch {
         };
         for [u, v] in uv {
             *u = (x as f32 + 0.5 + *u * (w as f32 - 1.)) / 2048.;
-            *v = (y as f32 + 0.5 + *v * (h as f32 - 1.)) / 1024.;
+            *v = (y as f32 + 0.5 + *v * (h as f32 - 1.)) / 2048.;
         }
         let turn = if back {
             Quat::from_rotation_y(std::f32::consts::PI)

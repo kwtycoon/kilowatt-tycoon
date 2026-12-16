@@ -328,6 +328,24 @@ fn inspect(
         (true, 208) => Some("operators-back"),
         _ => None,
     };
+    // Regenerate the first-paint cards from the actual portrait cameras.
+    // The web build can show them before the articulated meshes arrive.
+    if shot == Some("operators") {
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("v2/captures/details");
+        std::fs::create_dir_all(&dir).unwrap();
+        for (portrait, image, _) in &cards {
+            let id = match portrait.0 {
+                CharacterKind::Ant => "ant",
+                CharacterKind::Mallard => "mallard",
+                CharacterKind::Raccoon => "doc",
+            };
+            reel.pending += 1;
+            commands
+                .spawn(Screenshot::image(image.image.clone()))
+                .observe(save_to_disk(dir.join(format!("{id}-portrait.jpg"))))
+                .observe(|_: On<ScreenshotCaptured>, mut reel: ResMut<Reel>| reel.pending -= 1);
+        }
+    }
     if let Some(name) = shot {
         let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("v2/captures");
         std::fs::create_dir_all(&dir).unwrap();

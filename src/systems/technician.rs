@@ -17,14 +17,14 @@ use crate::events::{
 use crate::resources::{
     BASE_TRAVEL_TIME, GameClock, GameState, MultiSiteManager, QueuedDispatch, RepairRequestId,
     RepairRequestRegistry, RepairRequestSource, RepairRequestStatus, RepairResolution,
-    SelectedChargerEntity, SiteGrid, SiteId, TECHNICIAN_HOURLY_RATE, TechStatus, TechnicianState,
+    SelectedChargerEntity, SiteGrid, SiteId, TechStatus, TechnicianRate, TechnicianState,
     calculate_travel_time,
 };
 use rand::Rng;
 
 mod hero;
-pub(crate) use hero::parts_bill;
 pub use hero::{CompletedRepairs, hero_repair_system};
+pub(crate) use hero::{labour_bill, parts_bill};
 
 /// Only a trapped driver *asking* for help admits an on-site worker during
 /// handling. Even a second fault on the very same head has to wait until it
@@ -68,7 +68,7 @@ fn is_viewed_site_active_job(tech_state: &TechnicianState, multi_site: &MultiSit
 fn needs_release(registry: &RepairRequestRegistry, request: RepairRequestId) -> bool {
     registry
         .get(request)
-        .is_some_and(|r| r.status.is_open() && r.fault_type == FaultType::StuckConnector)
+        .is_some_and(|r| r.status.is_open() && r.fault_type == Some(FaultType::StuckConnector))
 }
 
 fn next_release(tech: &TechnicianState, registry: &RepairRequestRegistry) -> Option<usize> {
@@ -77,10 +77,15 @@ fn next_release(tech: &TechnicianState, registry: &RepairRequestRegistry) -> Opt
         .position(|job| needs_release(registry, job.request_id))
 }
 
-/// Routine work waits for the player to look at the property. Once a
-/// driver is trapped, the worker must keep moving, even on a hidden site.
-/// Finish an in-progress job if it would block a queued rescue. The 3D
-/// pedestrian map works independently of the current camera and road grid.
+fn hired(registry: &RepairRequestRegistry, id: RepairRequestId) -> bool {
+    registry
+        .get(id)
+        .is_some_and(|r| r.status.is_open() && r.service.is_some())
+}
+
+/// A paid visit or trapped driver keeps moving, even on a hidden site.
+/// Also finish an in-progress job that would block one in the queue.
+/// The 3D pedestrian map is independent of the camera and road grid.
 fn can_reach_job(
     tech: &TechnicianState,
     sites: &MultiSiteManager,
@@ -91,8 +96,10 @@ fn can_reach_job(
         || (on_foot
             && (tech
                 .active_request_id()
-                .is_some_and(|id| needs_release(registry, id))
-                || next_release(tech, registry).is_some()))
+                .is_some_and(|id| needs_release(registry, id) || hired(registry, id))
+                || tech.dispatch_queue.iter().any(|q| {
+                    needs_release(registry, q.request_id) || hired(registry, q.request_id)
+                })))
 }
 
 fn reprioritize_viewed_site_work(
@@ -131,7 +138,7 @@ fn reprioritize_viewed_site_work(
         return;
     };
 
-    if needs_release(repair_requests, request_id) {
+    if needs_release(repair_requests, request_id) || hired(repair_requests, request_id) {
         return;
     }
     if !repair_requests.set_status(request_id, RepairRequestStatus::Queued) {
@@ -395,6 +402,22 @@ fn validate_active_job(
         };
     }
 
+    if let Some(service) = request.service {
+        return if service.matches(request, charger, site_id) {
+            ActiveJobValidation::Valid {
+                request_id,
+                charger_entity,
+                site_id,
+            }
+        } else {
+            ActiveJobValidation::Invalid {
+                request_id: Some(request_id),
+                resolution: Some(RepairResolution::Cancelled),
+                reason: "the commissioned cabinet or fault changed",
+            }
+        };
+    }
+
     match charger.current_fault {
         None => ActiveJobValidation::Invalid {
             request_id: Some(request_id),
@@ -427,13 +450,15 @@ fn is_recoverable_request_status(
     status: RepairRequestStatus,
     last_dispatch_at: Option<f32>,
 ) -> bool {
-    matches!(status, RepairRequestStatus::NeedsRetry)
-        || matches!(status, RepairRequestStatus::OpenDiscovered) && last_dispatch_at.is_some()
+    matches!(
+        status,
+        RepairRequestStatus::NeedsRetry | RepairRequestStatus::WaitingForBay
+    ) || matches!(status, RepairRequestStatus::OpenDiscovered) && last_dispatch_at.is_some()
 }
 
 fn abort_invalid_active_job(
     tech_state: &mut TechnicianState,
-    chargers: &Query<(&Charger, &BelongsToSite)>,
+    chargers: &mut Query<(&mut Charger, &BelongsToSite)>,
     multi_site: &MultiSiteManager,
     game_state: &mut GameState,
     profile: &crate::resources::PlayerProfile,
@@ -472,7 +497,14 @@ pub fn repair_duration(
     site: Option<&crate::resources::SiteState>,
     profile: &crate::resources::PlayerProfile,
 ) -> f32 {
-    let base_repair = fault_type.repair_duration_secs();
+    work_duration(fault_type.repair_duration_secs(), site, profile)
+}
+
+pub(crate) fn work_duration(
+    base_repair: f32,
+    site: Option<&crate::resources::SiteState>,
+    profile: &crate::resources::PlayerProfile,
+) -> f32 {
     let downtime_mult = match profile.active_perk() {
         Some(crate::resources::CharacterPerk::EfficiencyFreak {
             downtime_multiplier,
@@ -482,26 +514,75 @@ pub fn repair_duration(
     base_repair * downtime_mult * site.map_or(1.0, |s| s.site_upgrades.repair_time_multiplier())
 }
 
-/// Shared job-setup helper used by both `start_next_queued_job` and same-site chaining.
-///
-/// Handles everything that is identical regardless of whether the technician
-/// is travelling to the site or is already standing on it:
-/// - Repair duration (with the operator perk and the destination's O&M tier)
-/// - Dispatch / parts cost (cable theft vs. regular)
-/// - Cost deduction and dispatch recording on `game_state`
-/// - Core `TechnicianState` field updates
-///
-/// The caller is responsible for setting status (`EnRoute` vs `WalkingOnSite`)
-/// and any travel-related fields.
+/// Quoting and dispatch use the same travel model. Only the first
+/// visit at a property includes the trip there.
+pub(crate) fn travel_seconds(
+    origin: Option<SiteId>,
+    destination: SiteId,
+    sites: &MultiSiteManager,
+) -> f32 {
+    let Some(origin) = origin else {
+        return BASE_TRAVEL_TIME;
+    };
+    if origin == destination {
+        return 0.;
+    }
+    let archetype = |id| {
+        sites
+            .get_site(id)
+            .map_or(crate::resources::SiteArchetype::ParkingLot, |s| s.archetype)
+    };
+    calculate_travel_time(archetype(origin), archetype(destination))
+}
+
+#[derive(Clone, Copy)]
+enum Job {
+    Fault(FaultType),
+    Service(f32),
+}
+
+fn queued_job(
+    dispatch: &QueuedDispatch,
+    c: &Charger,
+    site: SiteId,
+    registry: &RepairRequestRegistry,
+) -> Option<Job> {
+    let r = registry.get(dispatch.request_id)?;
+    if !r.status.is_open() || r.charger_entity != dispatch.charger_entity || r.site_id != site {
+        return None;
+    }
+    if let Some(call) = r.service {
+        return call
+            .matches(r, c, site)
+            .then_some(Job::Service(call.work_seconds));
+    }
+    c.current_fault
+        .filter(FaultType::requires_technician)
+        .map(Job::Fault)
+}
+
+/// Shared by travel and on-site chaining. An accepted service quote
+/// posts at completion, regular fault dispatch still buys parts up front.
 fn start_job(
     game_state: &mut GameState,
     profile: &crate::resources::PlayerProfile,
     dispatch: &QueuedDispatch,
-    fault_type: crate::components::charger::FaultType,
-    cable_replacement_cost: f32,
+    job: Job,
+    charger: &mut Charger,
     sites: &MultiSiteManager,
-    bill_dispatch_costs: bool,
+    registry: &mut RepairRequestRegistry,
 ) -> JobResult {
+    let fault_type = match job {
+        Job::Fault(fault) => fault,
+        Job::Service(repair_duration) => {
+            return JobResult {
+                charger_id: dispatch.charger_id.clone(),
+                repair_duration,
+                dispatch_cost: 0.,
+            };
+        }
+    };
+    let bill_dispatch_costs = registry.mark_dispatch_costs_recorded(dispatch.request_id);
     // A new job can be on another site even when the player is still looking
     // at the last one. O&M only reduces work at the cabinet, never the trip.
     let site = sites.get_site(dispatch.site_id);
@@ -510,12 +591,7 @@ fn start_job(
         .unwrap_or_default();
     let repair_duration = repair_duration(fault_type, site, profile);
     let dispatch_cost = if bill_dispatch_costs {
-        let cost = hero::parts_bill(
-            game_state,
-            fault_type,
-            cable_replacement_cost,
-            warranty_tier,
-        );
+        let cost = hero::field_parts(game_state, charger, fault_type, warranty_tier);
         game_state.record_dispatch();
         cost
     } else {
@@ -529,14 +605,29 @@ fn start_job(
 }
 
 pub fn reconcile_repair_requests_system(
-    chargers: Query<(Entity, &Charger, &BelongsToSite)>,
+    mut chargers: Query<(Entity, &mut Charger, &BelongsToSite)>,
     mut repair_requests: ResMut<RepairRequestRegistry>,
     game_clock: Res<GameClock>,
 ) {
     let mut live_chargers = std::collections::HashSet::new();
 
-    for (charger_entity, charger, belongs) in &chargers {
+    for (charger_entity, mut charger, belongs) in &mut chargers {
         live_chargers.insert(charger_entity);
+        if let Some(r) = repair_requests.active_for_charger(charger_entity)
+            && let Some(call) = r.service
+        {
+            if call.matches(r, &charger, belongs.site_id) {
+                continue;
+            }
+            repair_requests.resolve_for_charger(
+                charger_entity,
+                game_clock.total_game_time,
+                RepairResolution::Cancelled,
+            );
+        }
+        if charger.connectors.callout.is_some() {
+            charger.connectors.callout = None;
+        }
 
         let Some(fault_type) = charger.current_fault else {
             let _ = repair_requests.resolve_for_charger(
@@ -618,7 +709,7 @@ pub fn dispatch_closing_assistance(
         let Some(request) = registry.active_for_charger(op.charger) else {
             continue;
         };
-        if request.fault_type == FaultType::StuckConnector
+        if request.fault_type == Some(FaultType::StuckConnector)
             && !hero
                 .as_ref()
                 .is_some_and(|h| h.guards(request.site_id, op.charger))
@@ -709,8 +800,10 @@ pub fn om_auto_dispatch_system(
 /// even when the technician is busy.
 pub fn dispatch_technician_system(
     mut dispatch_events: MessageReader<TechnicianDispatchEvent>,
+    hero: Option<Res<crate::resources::HeroAssignment>>,
+    build: Option<Res<crate::resources::BuildState>>,
     mut tech_state: ResMut<TechnicianState>,
-    chargers: Query<(&Charger, &BelongsToSite)>,
+    mut chargers: Query<(&mut Charger, &BelongsToSite)>,
     multi_site: Res<MultiSiteManager>,
     mut game_state: ResMut<GameState>,
     profile: Res<crate::resources::PlayerProfile>,
@@ -728,7 +821,7 @@ pub fn dispatch_technician_system(
             continue;
         };
 
-        if charger.connectors.service {
+        if charger.connectors.service || charger.connectors.callout.is_some() {
             continue;
         }
         // Check if charger has a fault that requires technician
@@ -769,6 +862,17 @@ pub fn dispatch_technician_system(
             continue;
         }
 
+        if let Some(request) = repair_requests.get_mut(event.request_id) {
+            request.field_rate.get_or_insert_with(|| {
+                TechnicianRate::quote(
+                    charger,
+                    profile.character,
+                    hero.as_ref()
+                        .is_some_and(|h| h.guards(belongs.site_id, event.charger_entity)),
+                )
+            });
+        }
+
         // Queue the dispatch (skips duplicates)
         if tech_state.queue_dispatch(
             event.request_id,
@@ -788,9 +892,15 @@ pub fn dispatch_technician_system(
         }
     }
 
+    // A request made before opening must survive beyond the message's
+    // two frames. Match Garage bookings: no travel or parts bill until open.
+    if build.is_some_and(|b| !b.is_open) {
+        return;
+    }
+
     reprioritize_viewed_site_work(
         &mut tech_state,
-        &chargers,
+        &chargers.as_readonly(),
         &multi_site,
         &mut repair_requests,
     );
@@ -798,7 +908,7 @@ pub fn dispatch_technician_system(
     // Step 2: If technician is idle, start the next job from the queue
     start_next_queued_job(
         &mut tech_state,
-        &chargers,
+        &mut chargers,
         &multi_site,
         &mut game_state,
         &profile,
@@ -816,13 +926,18 @@ pub fn recover_dispatchable_requests_system(
     chargers: Query<(&Charger, &BelongsToSite)>,
     mut repair_requests: ResMut<RepairRequestRegistry>,
     game_clock: Res<GameClock>,
+    access: super::garage::Clearance,
+    drivers: Query<&crate::components::Driver>,
+    sites: Option<Res<MultiSiteManager>>,
 ) {
-    let candidate_ids: Vec<RepairRequestId> = repair_requests
+    let mut candidate_ids: Vec<RepairRequestId> = repair_requests
         .iter()
         .filter(|request| is_recoverable_request_status(request.status, request.last_dispatch_at))
         .map(|request| request.id)
         .collect();
 
+    // Same-frame openings and overnight requests retain booking order.
+    candidate_ids.sort_unstable_by_key(|id| id.0);
     for request_id in candidate_ids {
         let Some(request) = repair_requests.get(request_id).cloned() else {
             continue;
@@ -831,15 +946,30 @@ pub fn recover_dispatchable_requests_system(
         let Ok((charger, belongs)) = chargers.get(request.charger_entity) else {
             continue;
         };
-        if charger.connectors.service {
+        if charger.connectors.service || tech_state.is_charger_queued(request.charger_entity) {
             continue;
         }
+        if request.status == RepairRequestStatus::WaitingForBay {
+            let Some(site) = sites.as_deref().and_then(|s| s.get_site(request.site_id)) else {
+                continue;
+            };
+            if access.status(request.charger_entity, charger, site, &drivers)
+                != super::garage::BayStatus::Free
+            {
+                continue;
+            }
+        }
 
-        let Some(fault_type) = charger.current_fault else {
-            continue;
+        let valid = match request.service {
+            Some(call) => call.matches(&request, charger, belongs.site_id),
+            None => {
+                charger
+                    .current_fault
+                    .is_some_and(|f| f.requires_technician())
+                    && belongs.site_id == request.site_id
+            }
         };
-
-        if !fault_type.requires_technician() || belongs.site_id != request.site_id {
+        if !valid {
             continue;
         }
 
@@ -866,7 +996,7 @@ pub fn recover_dispatchable_requests_system(
 /// Called from dispatch_technician_system and cleanup_exited_technicians.
 pub fn start_next_queued_job(
     tech_state: &mut TechnicianState,
-    chargers: &Query<(&Charger, &BelongsToSite)>,
+    chargers: &mut Query<(&mut Charger, &BelongsToSite)>,
     multi_site: &MultiSiteManager,
     game_state: &mut GameState,
     profile: &crate::resources::PlayerProfile,
@@ -887,7 +1017,7 @@ pub fn start_next_queued_job(
     };
 
     // Validate charger still exists and needs repair
-    let Ok((charger, belongs)) = chargers.get(next_dispatch.charger_entity) else {
+    let Ok((mut charger, belongs)) = chargers.get_mut(next_dispatch.charger_entity) else {
         warn!(
             "Queued charger {} no longer exists, skipping",
             next_dispatch.charger_id
@@ -911,78 +1041,35 @@ pub fn start_next_queued_job(
         return;
     };
 
-    // Check if charger still has a fault requiring technician
-    let Some(fault_type) = charger.current_fault else {
-        info!(
-            "Queued charger {} no longer has a fault, skipping",
-            next_dispatch.charger_id
-        );
-        resolve_skipped_dispatch(
-            &next_dispatch,
-            repair_requests,
-            game_clock,
-            RepairResolution::Resolved,
-        );
-        // Try the next one in queue recursively
-        start_next_queued_job(
-            tech_state,
-            chargers,
-            multi_site,
-            game_state,
-            profile,
-            repair_requests,
-            game_clock,
-        );
-        return;
-    };
-
-    if !fault_type.requires_technician() {
-        info!(
-            "Queued charger {} fault {:?} no longer requires technician, skipping",
-            next_dispatch.charger_id, fault_type
-        );
-        resolve_skipped_dispatch(
-            &next_dispatch,
-            repair_requests,
-            game_clock,
-            RepairResolution::Cancelled,
-        );
-        // Try the next one in queue recursively
-        start_next_queued_job(
-            tech_state,
-            chargers,
-            multi_site,
-            game_state,
-            profile,
-            repair_requests,
-            game_clock,
-        );
-        return;
-    }
-
     let destination_site_id = belongs.site_id;
-
-    // Calculate travel time based on current location
-    let travel_time = if let Some(current_site) = tech_state.current_site_id {
-        let current_archetype = multi_site
-            .get_site(current_site)
-            .map(|s| s.archetype)
-            .unwrap_or(crate::resources::SiteArchetype::ParkingLot);
-        let dest_archetype = multi_site
-            .get_site(destination_site_id)
-            .map(|s| s.archetype)
-            .unwrap_or(crate::resources::SiteArchetype::ParkingLot);
-
-        if current_site == destination_site_id {
-            0.0
-        } else {
-            calculate_travel_time(current_archetype, dest_archetype)
+    let Some(job) = queued_job(
+        &next_dispatch,
+        &charger,
+        destination_site_id,
+        repair_requests,
+    ) else {
+        if let Some(request) = repair_requests.get(next_dispatch.request_id)
+            && request.status.is_open()
+        {
+            let resolution = if charger.current_fault.is_none() && request.service.is_none() {
+                RepairResolution::Resolved
+            } else {
+                RepairResolution::Cancelled
+            };
+            resolve_skipped_dispatch(&next_dispatch, repair_requests, game_clock, resolution);
         }
-    } else {
-        BASE_TRAVEL_TIME
+        start_next_queued_job(
+            tech_state,
+            chargers,
+            multi_site,
+            game_state,
+            profile,
+            repair_requests,
+            game_clock,
+        );
+        return;
     };
-
-    let bill_dispatch_costs = !repair_requests.dispatch_costs_recorded(next_dispatch.request_id);
+    let travel_time = travel_seconds(tech_state.current_site_id, destination_site_id, multi_site);
 
     if !repair_requests.set_status(next_dispatch.request_id, RepairRequestStatus::EnRoute) {
         warn!(
@@ -1005,14 +1092,11 @@ pub fn start_next_queued_job(
         game_state,
         profile,
         &next_dispatch,
-        fault_type,
-        charger.cable_replacement_cost(),
+        job,
+        &mut charger,
         multi_site,
-        bill_dispatch_costs,
+        repair_requests,
     );
-    if bill_dispatch_costs {
-        let _ = repair_requests.mark_dispatch_costs_recorded(next_dispatch.request_id);
-    }
     tech_state.begin_en_route(
         next_dispatch.request_id,
         next_dispatch.charger_entity,
@@ -1040,7 +1124,7 @@ pub fn start_next_queued_job(
 
 fn recover_from_travel_abort(
     tech_state: &mut TechnicianState,
-    chargers: &Query<(&Charger, &BelongsToSite)>,
+    chargers: &mut Query<(&mut Charger, &BelongsToSite)>,
     multi_site: &MultiSiteManager,
     game_state: &mut GameState,
     profile: &crate::resources::PlayerProfile,
@@ -1070,8 +1154,8 @@ pub fn technician_travel_system(
     game_clock: Res<GameClock>,
     time: Res<Time>,
     multi_site: Res<MultiSiteManager>,
-    chargers: Query<(&Charger, &Transform, &BelongsToSite)>,
-    dispatch_chargers: Query<(&Charger, &BelongsToSite)>,
+    transforms: Query<&Transform>,
+    mut dispatch_chargers: Query<(&mut Charger, &BelongsToSite)>,
     mut game_state: ResMut<GameState>,
     profile: Res<crate::resources::PlayerProfile>,
     mut repair_requests: ResMut<RepairRequestRegistry>,
@@ -1081,7 +1165,11 @@ pub fn technician_travel_system(
         return;
     }
 
-    match validate_active_job(&tech_state, &dispatch_chargers, &repair_requests) {
+    match validate_active_job(
+        &tech_state,
+        &dispatch_chargers.as_readonly(),
+        &repair_requests,
+    ) {
         ActiveJobValidation::Valid { .. } => {}
         ActiveJobValidation::Invalid {
             request_id,
@@ -1090,7 +1178,7 @@ pub fn technician_travel_system(
         } => {
             abort_invalid_active_job(
                 &mut tech_state,
-                &dispatch_chargers,
+                &mut dispatch_chargers,
                 &multi_site,
                 &mut game_state,
                 &profile,
@@ -1105,7 +1193,8 @@ pub fn technician_travel_system(
     }
 
     let delta = time.delta_secs() * game_clock.speed.multiplier();
-    tech_state.job_time_elapsed += delta;
+    tech_state.job_time_elapsed +=
+        delta.min(tech_state.travel_remaining().unwrap_or_default().max(0.));
     let travel_remaining = tech_state.tick_travel(delta).unwrap_or(0.0);
 
     if travel_remaining <= 0.0 {
@@ -1114,7 +1203,7 @@ pub fn technician_travel_system(
             warn!("Technician arrived but no target charger set");
             recover_from_travel_abort(
                 &mut tech_state,
-                &dispatch_chargers,
+                &mut dispatch_chargers,
                 &multi_site,
                 &mut game_state,
                 &profile,
@@ -1124,11 +1213,14 @@ pub fn technician_travel_system(
             return;
         };
 
-        let Ok((charger, charger_transform, belongs)) = chargers.get(charger_entity) else {
+        let (Ok((charger, belongs)), Ok(charger_transform)) = (
+            dispatch_chargers.get(charger_entity),
+            transforms.get(charger_entity),
+        ) else {
             warn!("Technician arrived but target charger not found");
             recover_from_travel_abort(
                 &mut tech_state,
-                &dispatch_chargers,
+                &mut dispatch_chargers,
                 &multi_site,
                 &mut game_state,
                 &profile,
@@ -1146,7 +1238,7 @@ pub fn technician_travel_system(
             warn!("Technician arrived but no destination site set");
             recover_from_travel_abort(
                 &mut tech_state,
-                &dispatch_chargers,
+                &mut dispatch_chargers,
                 &multi_site,
                 &mut game_state,
                 &profile,
@@ -1160,7 +1252,7 @@ pub fn technician_travel_system(
             warn!("Technician arrived but site not found");
             recover_from_travel_abort(
                 &mut tech_state,
-                &dispatch_chargers,
+                &mut dispatch_chargers,
                 &multi_site,
                 &mut game_state,
                 &profile,
@@ -1226,7 +1318,7 @@ pub fn technician_travel_system(
             warn!("Site root entity not found for technician spawn");
             recover_from_travel_abort(
                 &mut tech_state,
-                &dispatch_chargers,
+                &mut dispatch_chargers,
                 &multi_site,
                 &mut game_state,
                 &profile,
@@ -1419,8 +1511,7 @@ pub fn technician_repair_system(
     mut tech_state: ResMut<TechnicianState>,
     mut charger_queries: ParamSet<(
         Query<(&mut Charger, &GlobalTransform, &BelongsToSite)>,
-        Query<(&Charger, &GlobalTransform, &BelongsToSite)>,
-        Query<(&Charger, &BelongsToSite)>,
+        Query<(&mut Charger, &BelongsToSite)>,
         Query<(Entity, &ConnectorOperation)>,
     )>,
     mut technicians: Query<(
@@ -1438,8 +1529,7 @@ pub fn technician_repair_system(
     profile: Res<crate::resources::PlayerProfile>,
     mut completion: CompletedRepairs,
     mut repair_failed_events: MessageWriter<RepairFailedEvent>,
-    (operator, approach, contact): (
-        Option<Res<crate::resources::HeroAssignment>>,
+    (approach, contact): (
         Option<Res<crate::resources::TechnicianApproach>>,
         Option<Res<crate::resources::ServiceContact>>,
     ),
@@ -1452,8 +1542,8 @@ pub fn technician_repair_system(
         return;
     }
 
-    let charger_query = charger_queries.p2();
-    match validate_active_job(&tech_state, &charger_query, &repair_requests) {
+    let mut charger_query = charger_queries.p1();
+    match validate_active_job(&tech_state, &charger_query.as_readonly(), &repair_requests) {
         ActiveJobValidation::Valid {
             request_id,
             charger_entity,
@@ -1474,7 +1564,7 @@ pub fn technician_repair_system(
         } => {
             abort_invalid_active_job(
                 &mut tech_state,
-                &charger_query,
+                &mut charger_query,
                 &multi_site,
                 &mut game_state,
                 &profile,
@@ -1507,11 +1597,11 @@ pub fn technician_repair_system(
         return;
     };
     let visit = charger_queries
-        .p3()
+        .p2()
         .iter()
         .find(|(_, op)| op.charger == id)
         .map(|(driver, op)| (driver, op.phase));
-    let read = charger_queries.p2();
+    let read = charger_queries.p1();
     let Ok((unit, owner)) = read.get(id) else {
         return;
     };
@@ -1528,25 +1618,21 @@ pub fn technician_repair_system(
     {
         return;
     }
-    // Give both helpers the same visible time to work and signal the driver.
-    let delta = time.delta_secs()
-        * if releasing {
-            240. * game_clock.speed.drama_multiplier()
-        } else {
-            game_clock.speed.multiplier()
-        };
-    tech_state.job_time_elapsed += delta;
-    // Two people shorten the work at this one cabinet. Travel is unchanged,
-    // and the service ledger still bills only the elapsed technician time.
-    let assisted = !releasing
-        && tech_state.destination_site_id() == Some(owner.site_id)
-        && operator
-            .as_ref()
-            .is_some_and(|h| h.guards(owner.site_id, id))
-        && contact
-            .as_ref()
-            .is_none_or(|a| a.at_panel(owner.site_id, id));
-    let work = if assisted { delta * 2. } else { delta };
+    let callout = tech_state
+        .active_request_id()
+        .filter(|&req| hired(&repair_requests, req));
+    // Keep hands-on work visible at station speed. If the host is in
+    // Garage elsewhere, respect the real-time clock there too.
+    let mut rate = game_clock.speed.multiplier();
+    if releasing || callout.is_some() {
+        rate = rate.min(240. * game_clock.speed.drama_multiplier());
+    }
+    let delta = time.delta_secs() * rate;
+    // A posted hero is an observer. Only the technician's actual time
+    // advances this repair, with the agreed rate applied on completion.
+    let remaining = tech_state.repair_remaining().unwrap_or_default().max(0.);
+    let work = delta.min(remaining);
+    tech_state.job_time_elapsed += work;
     let repair_remaining = tech_state.tick_repair(work).unwrap_or(0.0);
 
     if repair_remaining <= 0.0 {
@@ -1578,16 +1664,12 @@ pub fn technician_repair_system(
         let completed_site_id = tech_state.destination_site_id().unwrap_or(belongs.site_id);
 
         // Calculate labor cost (travel + repair time at hourly rate)
-        let labor_cost = tech_state.calculate_job_cost();
-
-        // Apply warranty labour coverage (Premium covers 80%)
-        let warranty_tier = multi_site
-            .get_site(belongs.site_id)
-            .map(|s| s.service_strategy.warranty_tier)
+        let rate = active_request_id
+            .and_then(|id| repair_requests.get(id))
+            .and_then(|r| r.service.map(|c| c.rate).or(r.field_rate))
             .unwrap_or_default();
-        let labor_multiplier = warranty_tier.labor_cost_multiplier();
-        let effective_labor = labor_cost * labor_multiplier;
-        let labor_covered = labor_cost - effective_labor;
+        let base_labour = tech_state.calculate_job_cost();
+        let labor_cost = base_labour * rate.multiplier();
 
         // Capture fault info before potentially clearing
         let occurred_at = charger
@@ -1595,21 +1677,28 @@ pub fn technician_repair_system(
             .unwrap_or(game_clock.total_game_time);
         let resolved_at = game_clock.total_game_time;
         let downtime = resolved_at - occurred_at;
-        let was_cable_theft = matches!(
-            charger.current_fault,
-            Some(crate::components::charger::FaultType::CableTheft)
-        );
         let charger_id = charger.id.clone();
-
-        charger.total_repair_opex += labor_cost;
-        if was_cable_theft {
-            game_state.add_cable_theft_cost(effective_labor);
+        let repair_cost = if let Some(request) = callout.and_then(|id| repair_requests.get_mut(id))
+            && let Some(service) = &mut request.service
+        {
+            let paid = service.finish(
+                &mut charger,
+                &mut game_state,
+                base_labour,
+                request.dispatch_costs_recorded,
+            );
+            request.dispatch_costs_recorded = true;
+            paid
         } else {
-            game_state.add_repair_labor(effective_labor);
-        }
-        if labor_covered > 0.0 {
-            game_state.add_warranty_recovery(labor_covered);
-        }
+            let warranty = multi_site
+                .get_site(belongs.site_id)
+                .map(|s| s.service_strategy.warranty_tier)
+                .unwrap_or_default();
+            let theft = charger.current_fault == Some(FaultType::CableTheft);
+            let paid = labour_bill(&mut game_state, theft, labor_cost, warranty);
+            charger.total_repair_opex += paid;
+            paid
+        };
 
         let failure_chance = multi_site
             .get_site(belongs.site_id)
@@ -1617,7 +1706,9 @@ pub fn technician_repair_system(
             .unwrap_or(0.20);
 
         let mut rng = rand::rng();
-        let repair_failed = !releasing && rng.random::<f32>() < failure_chance;
+        // The Garage quote covers a completed job. Ordinary fault
+        // dispatch retains the service strategy's failure and retry rules.
+        let repair_failed = callout.is_none() && !releasing && rng.random::<f32>() < failure_chance;
 
         if repair_failed {
             // Repair failed - charger stays broken (fault remains on charger)
@@ -1629,7 +1720,7 @@ pub fn technician_repair_system(
                 failure_reason,
                 labor_cost,
                 tech_state.job_time_elapsed / 3600.0,
-                TECHNICIAN_HOURLY_RATE
+                rate.hourly()
             );
 
             // Send failure event
@@ -1668,16 +1759,25 @@ pub fn technician_repair_system(
                 }
             }
         } else {
-            completion.finish(
-                &mut commands,
-                charger_entity,
-                &mut charger,
-                multi_site.get_site(belongs.site_id),
-                game_clock.total_game_time,
-                &mut game_state,
-                &mut repair_requests,
-                labor_cost,
-            );
+            if charger.current_fault.is_none() {
+                // Elective work has no fault to clear or reputation to award.
+                repair_requests.resolve_for_charger(
+                    charger_entity,
+                    resolved_at,
+                    RepairResolution::Resolved,
+                );
+            } else {
+                completion.finish(
+                    &mut commands,
+                    charger_entity,
+                    &mut charger,
+                    multi_site.get_site(belongs.site_id),
+                    game_clock.total_game_time,
+                    &mut game_state,
+                    &mut repair_requests,
+                    repair_cost,
+                );
+            }
 
             // Spawn burst of floating wrenches at charger's world position
             crate::systems::sprite::spawn_wrench_burst(
@@ -1688,11 +1788,10 @@ pub fn technician_repair_system(
             );
 
             info!(
-                "Repair SUCCESS on {} - Labor cost: ${:.2} ({:.1} hours @ ${}/hour), downtime: {:.0}s, reliability: {:.2}",
+                "Repair SUCCESS on {} - Net repair cost: ${:.2}, elapsed: {:.1} hours, downtime: {:.0}s, reliability: {:.2}",
                 charger_id,
-                labor_cost,
+                repair_cost,
                 tech_state.job_time_elapsed / 3600.0,
-                TECHNICIAN_HOURLY_RATE,
                 downtime,
                 charger.reliability
             );
@@ -1712,16 +1811,9 @@ pub fn technician_repair_system(
         // Validate that the found dispatch still needs a technician before committing.
         let next_same_site = same_site_idx.and_then(|idx| {
             let queued = &tech_state.dispatch_queue[idx];
-            let charger_query = charger_queries.p1();
-            let Ok((next_charger, next_transform, belongs)) =
-                charger_query.get(queued.charger_entity)
-            else {
-                return None;
-            };
-            let fault = next_charger.current_fault?;
-            if !fault.requires_technician() {
-                return None;
-            }
+            let (next_charger, next_transform, belongs) =
+                charger_queries.p0().get_inner(queued.charger_entity).ok()?;
+            let job = queued_job(queued, &next_charger, belongs.site_id, &repair_requests)?;
             let target_bay = multi_site.get_site(belongs.site_id).map(|site| {
                 if let Some(pos) = next_charger.grid_position {
                     resolve_technician_target_bay(&site.grid, pos)
@@ -1736,17 +1828,12 @@ pub fn technician_repair_system(
                     )
                 }
             });
-            Some((
-                idx,
-                fault,
-                target_bay,
-                next_charger.cable_replacement_cost(),
-            ))
+            Some((idx, job, target_bay, next_charger))
         });
 
         let mut chained_to_next_job = false;
 
-        if let Some((idx, next_fault_type, next_target_bay, cable_cost)) = next_same_site {
+        if let Some((idx, next_job, next_target_bay, mut next_charger)) = next_same_site {
             // --- Same-site job chaining ---
             if let Some(bay) = next_target_bay {
                 let Some(next_dispatch) = tech_state.dispatch_queue.remove(idx) else {
@@ -1754,7 +1841,11 @@ pub fn technician_repair_system(
                 };
 
                 let continue_on_site = multi_site.viewed_site_id == Some(completed_site_id)
-                    || (approach.is_some() && next_fault_type == FaultType::StuckConnector);
+                    || (approach.is_some()
+                        && matches!(
+                            next_job,
+                            Job::Service(_) | Job::Fault(FaultType::StuckConnector)
+                        ));
                 let next_status = if continue_on_site {
                     RepairRequestStatus::WalkingOnSite
                 } else {
@@ -1771,15 +1862,11 @@ pub fn technician_repair_system(
                         &mut game_state,
                         &profile,
                         &next_dispatch,
-                        next_fault_type,
-                        cable_cost,
+                        next_job,
+                        &mut next_charger,
                         &multi_site,
-                        !repair_requests.dispatch_costs_recorded(next_dispatch.request_id),
+                        &mut repair_requests,
                     );
-                    if !repair_requests.dispatch_costs_recorded(next_dispatch.request_id) {
-                        let _ =
-                            repair_requests.mark_dispatch_costs_recorded(next_dispatch.request_id);
-                    }
                     tech_state.set_same_site_job(
                         next_dispatch.request_id,
                         next_dispatch.charger_entity,
@@ -1914,7 +2001,7 @@ pub fn cleanup_exited_technicians(
     mut commands: Commands,
     mut tech_state: ResMut<TechnicianState>,
     technicians: Query<(Entity, &Technician, &TechnicianMovement)>,
-    chargers: Query<(&Charger, &BelongsToSite)>,
+    mut chargers: Query<(&mut Charger, &BelongsToSite)>,
     multi_site: Res<MultiSiteManager>,
     mut game_state: ResMut<GameState>,
     profile: Res<crate::resources::PlayerProfile>,
@@ -1935,7 +2022,7 @@ pub fn cleanup_exited_technicians(
                 // Start next queued job if any
                 start_next_queued_job(
                     &mut tech_state,
-                    &chargers,
+                    &mut chargers,
                     &multi_site,
                     &mut game_state,
                     &profile,
@@ -1950,7 +2037,7 @@ pub fn cleanup_exited_technicians(
 pub fn recover_orphaned_leaving_technician_system(
     mut tech_state: ResMut<TechnicianState>,
     technicians: Query<Entity, With<Technician>>,
-    chargers: Query<(&Charger, &BelongsToSite)>,
+    mut chargers: Query<(&mut Charger, &BelongsToSite)>,
     multi_site: Res<MultiSiteManager>,
     mut game_state: ResMut<GameState>,
     profile: Res<crate::resources::PlayerProfile>,
@@ -1964,7 +2051,7 @@ pub fn recover_orphaned_leaving_technician_system(
     tech_state.set_idle();
     start_next_queued_job(
         &mut tech_state,
-        &chargers,
+        &mut chargers,
         &multi_site,
         &mut game_state,
         &profile,
@@ -1977,7 +2064,7 @@ pub fn cleanup_sold_site_technician_state(
     mut commands: Commands,
     mut sold_events: MessageReader<SiteSoldEvent>,
     mut tech_state: ResMut<TechnicianState>,
-    chargers: Query<(&Charger, &BelongsToSite)>,
+    mut chargers: Query<(&mut Charger, &BelongsToSite)>,
     technicians: Query<(Entity, &Technician, &BelongsToSite)>,
     multi_site: Res<MultiSiteManager>,
     mut game_state: ResMut<GameState>,
@@ -2017,7 +2104,7 @@ pub fn cleanup_sold_site_technician_state(
             tech_state.set_idle();
             start_next_queued_job(
                 &mut tech_state,
-                &chargers,
+                &mut chargers,
                 &multi_site,
                 &mut game_state,
                 &profile,
@@ -2043,7 +2130,7 @@ pub fn cleanup_sold_charger_references(
     mut commands: Commands,
     mut selected: ResMut<SelectedChargerEntity>,
     mut tech_state: ResMut<TechnicianState>,
-    chargers: Query<(&Charger, &BelongsToSite)>,
+    mut chargers: Query<(&mut Charger, &BelongsToSite)>,
     technicians: Query<(Entity, &Technician)>,
     multi_site: Res<MultiSiteManager>,
     mut game_state: ResMut<GameState>,
@@ -2114,7 +2201,7 @@ pub fn cleanup_sold_charger_references(
         // Try to start the next queued job (if any)
         start_next_queued_job(
             &mut tech_state,
-            &chargers,
+            &mut chargers,
             &multi_site,
             &mut game_state,
             &profile,

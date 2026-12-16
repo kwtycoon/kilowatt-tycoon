@@ -1,13 +1,14 @@
-//! Build panels: Chargers, Infrastructure, Amenities, Upgrades
+//! Station construction tools.
 
+mod amenities;
 mod placement;
+pub use amenities::amenity_benefit;
+pub(crate) use amenities::update_amenity_estimate;
 pub use placement::PlacementGuide;
 pub(crate) use placement::update_placement_guide;
 
-use super::{ActivePanel, colors, panel::*};
-use crate::resources::{
-    BuildState, BuildTool, GameState, ImageAssets, MultiSiteManager, SiteUpgrades, UpgradeId,
-};
+use super::{ActivePanel, SecondaryNav as Tab, build_catalog, colors, panel::*};
+use crate::resources::{BuildState, BuildTool, GameState, ImageAssets, MultiSiteManager};
 use bevy::ecs::hierarchy::ChildSpawnerCommands;
 use bevy::prelude::*;
 
@@ -23,7 +24,7 @@ pub struct BuildInfraPanel;
 pub struct BuildAmenitiesPanel;
 
 #[derive(Component)]
-pub struct UpgradesPanel;
+pub struct BuildSecurityPanel;
 
 // ============ Build Tool Button ============
 
@@ -35,40 +36,6 @@ pub struct BuildToolButton {
 #[derive(Component)]
 pub struct BuildToolButtonText {
     pub tool: BuildTool,
-}
-
-// Upgrade button
-#[derive(Component)]
-pub struct UpgradeButton {
-    pub upgrade_id: UpgradeId,
-}
-
-/// A reviewed purchase belongs to the station shown in its preview.
-#[derive(Component)]
-pub struct UpgradeStation(pub crate::resources::SiteId);
-
-/// Marker for the price/status text on upgrade buttons
-#[derive(Component)]
-pub struct UpgradeStatusText {
-    pub upgrade_id: UpgradeId,
-}
-
-/// Marker for the checkmark icon on active upgrade buttons
-#[derive(Component)]
-pub struct UpgradeStatusIcon {
-    pub upgrade_id: UpgradeId,
-}
-
-/// Marker for the upgrade name text (for locked/disabled styling)
-#[derive(Component)]
-pub struct UpgradeNameText {
-    pub upgrade_id: UpgradeId,
-}
-
-/// Marker for the upgrade description text (for locked/disabled styling)
-#[derive(Component)]
-pub struct UpgradeDescText {
-    pub upgrade_id: UpgradeId,
 }
 
 /// Clickable info icon on an amenity build button.
@@ -93,198 +60,92 @@ pub struct NoTransformerWarning;
 
 // ============ Spawn Functions ============
 
-/// Spawn all build panels (including upgrades)
-pub fn spawn_build_panels(parent: &mut ChildSpawnerCommands, image_assets: &ImageAssets) {
-    spawn_build_chargers_panel(parent, image_assets);
-    spawn_build_infra_panel(parent, image_assets);
-    spawn_build_amenities_panel(parent, image_assets);
-    spawn_upgrades_panel(parent, image_assets);
-}
-
-fn spawn_build_chargers_panel(parent: &mut ChildSpawnerCommands, image_assets: &ImageAssets) {
-    spawn_panel_container(
-        parent,
-        ActivePanel::BuildChargers,
-        BuildChargersPanel,
-        false,
-    )
-    .with_children(|panel| {
-        // Header with icon
-        panel
-            .spawn(Node {
-                flex_direction: FlexDirection::Row,
-                column_gap: Val::Px(6.0),
-                align_items: AlignItems::Center,
-                ..default()
-            })
-            .with_children(|header| {
-                header.spawn((
-                    ImageNode::new(image_assets.icon_plug.clone()),
-                    Node {
-                        width: Val::Px(20.0),
-                        height: Val::Px(20.0),
-                        ..default()
-                    },
-                ));
-                header.spawn((
-                    Text::new("CHARGERS"),
-                    TextFont {
-                        font_size: 16.0,
-                        ..default()
-                    },
-                    TextColor(colors::TEXT_PRIMARY),
-                ));
-            });
-
-        placement::spawn(panel, ActivePanel::BuildChargers);
-        spawn_build_tool_button(panel, BuildTool::ChargerL2);
-        spawn_build_tool_button(panel, BuildTool::ChargerDCFC50);
-        spawn_build_tool_button(panel, BuildTool::ChargerDCFC100);
-        spawn_build_tool_button(panel, BuildTool::ChargerDCFC150);
-        spawn_build_tool_button(panel, BuildTool::ChargerDCFC350);
-
-        spawn_separator(panel);
-
-        panel.spawn((
-            Text::new("OTHER"),
-            TextFont {
-                font_size: 12.0,
-                ..default()
-            },
-            TextColor(colors::TEXT_SECONDARY),
-        ));
-        spawn_build_tool_button(panel, BuildTool::Sell);
-    });
-}
-
-fn spawn_build_infra_panel(parent: &mut ChildSpawnerCommands, image_assets: &ImageAssets) {
-    spawn_panel_container(parent, ActivePanel::BuildInfra, BuildInfraPanel, false).with_children(
-        |panel| {
-            // Header with icon
+pub fn spawn_build_panels(parent: &mut ChildSpawnerCommands, images: &ImageAssets) {
+    for &tab in Tab::tabs_for_primary(super::PrimaryNav::Build) {
+        let section = ActivePanel::from_tab(tab);
+        let mut container = match tab {
+            Tab::BuildChargers => spawn_panel_container(parent, section, BuildChargersPanel, false),
+            Tab::BuildInfra => spawn_panel_container(parent, section, BuildInfraPanel, false),
+            Tab::BuildAmenities => {
+                spawn_panel_container(parent, section, BuildAmenitiesPanel, false)
+            }
+            Tab::BuildSecurity => spawn_panel_container(parent, section, BuildSecurityPanel, false),
+            _ => unreachable!("build tabs must have a placement panel"),
+        };
+        container.with_children(|panel| {
+            let icon = match tab {
+                Tab::BuildChargers => &images.icon_plug,
+                Tab::BuildInfra => &images.icon_power,
+                Tab::BuildAmenities => &images.icon_coffee,
+                _ => &images.icon_shield_indicator,
+            };
             panel
-                .spawn(Node {
-                    flex_direction: FlexDirection::Row,
-                    column_gap: Val::Px(6.0),
-                    align_items: AlignItems::Center,
-                    ..default()
-                })
+                .spawn((
+                    SidebarHeading,
+                    Node {
+                        column_gap: px(6),
+                        align_items: AlignItems::Center,
+                        ..default()
+                    },
+                ))
                 .with_children(|header| {
                     header.spawn((
-                        ImageNode::new(image_assets.icon_infrastructure.clone()),
+                        ImageNode::new(icon.clone()),
                         Node {
-                            width: Val::Px(20.0),
-                            height: Val::Px(20.0),
+                            width: px(20),
+                            height: px(20),
                             ..default()
                         },
                     ));
                     header.spawn((
-                        Text::new("INFRASTRUCTURE"),
+                        Text::new(tab.display_name().to_uppercase()),
                         TextFont {
-                            font_size: 16.0,
+                            font_size: 16.,
                             ..default()
                         },
                         TextColor(colors::TEXT_PRIMARY),
                     ));
                 });
-
-            // Utility max display
-            panel.spawn((
-                Text::new("Utility Max: -- kVA"),
-                TextFont {
-                    font_size: 12.0,
-                    ..default()
-                },
-                TextColor(colors::TEXT_SECONDARY),
-                UtilityMaxLabel,
-            ));
-
-            // No transformer warning (hidden by default, shown when no transformer placed)
-            panel
-                .spawn((
-                    Node {
-                        flex_direction: FlexDirection::Row,
-                        column_gap: Val::Px(4.0),
-                        align_items: AlignItems::Center,
-                        margin: UiRect::bottom(Val::Px(4.0)),
-                        ..default()
-                    },
-                    NoTransformerWarning,
-                    Visibility::Hidden,
-                ))
-                .with_children(|warning| {
-                    warning.spawn((
-                        ImageNode::new(image_assets.icon_warning.clone()),
-                        Node {
-                            width: Val::Px(12.0),
-                            height: Val::Px(12.0),
-                            ..default()
-                        },
-                    ));
-                    warning.spawn((
-                        Text::new("No transformer! Required for DCFC chargers."),
-                        TextFont {
-                            font_size: 10.0,
-                            ..default()
-                        },
-                        TextColor(Color::srgb(1.0, 0.6, 0.2)), // Warning orange
-                    ));
-                });
-
-            placement::spawn(panel, ActivePanel::BuildInfra);
-            spawn_build_tool_button(panel, BuildTool::Transformer100kVA);
-            spawn_build_tool_button(panel, BuildTool::Transformer500kVA);
-            spawn_build_tool_button(panel, BuildTool::Transformer1000kVA);
-            spawn_build_tool_button(panel, BuildTool::Transformer2500kVA);
-            spawn_build_tool_button(panel, BuildTool::SolarCanopy);
-            spawn_build_tool_button(panel, BuildTool::PhotovoltaicCanopy);
-            spawn_build_tool_button(panel, BuildTool::BatteryStorage);
-            spawn_build_tool_button(panel, BuildTool::SecuritySystem);
-            spawn_build_tool_button(panel, BuildTool::RfBooster);
-        },
-    );
-}
-
-fn spawn_build_amenities_panel(parent: &mut ChildSpawnerCommands, image_assets: &ImageAssets) {
-    spawn_panel_container(
-        parent,
-        ActivePanel::BuildAmenities,
-        BuildAmenitiesPanel,
-        false,
-    )
-    .with_children(|panel| {
-        // Header with icon
-        panel
-            .spawn(Node {
-                flex_direction: FlexDirection::Row,
-                column_gap: Val::Px(6.0),
-                align_items: AlignItems::Center,
-                ..default()
-            })
-            .with_children(|header| {
-                header.spawn((
-                    ImageNode::new(image_assets.icon_coffee.clone()),
-                    Node {
-                        width: Val::Px(20.0),
-                        height: Val::Px(20.0),
-                        ..default()
-                    },
-                ));
-                header.spawn((
-                    Text::new("AMENITIES"),
+            if tab == Tab::BuildInfra {
+                panel.spawn((
+                    UtilityMaxLabel,
+                    Text::default(),
                     TextFont {
-                        font_size: 16.0,
+                        font_size: 13.,
                         ..default()
                     },
                     TextColor(colors::TEXT_PRIMARY),
                 ));
-            });
-
-        placement::spawn(panel, ActivePanel::BuildAmenities);
-        spawn_amenity_tool_button(panel, BuildTool::AmenityWifiRestrooms, image_assets);
-        spawn_amenity_tool_button(panel, BuildTool::AmenityLoungeSnacks, image_assets);
-        spawn_amenity_tool_button(panel, BuildTool::AmenityRestaurant, image_assets);
-        spawn_amenity_tool_button(panel, BuildTool::AmenityDriverRestLounge, image_assets);
-    });
+                panel.spawn((
+                    NoTransformerWarning,
+                    Text::new("Add a transformer to run DC chargers."),
+                    TextFont {
+                        font_size: 12.,
+                        ..default()
+                    },
+                    TextColor(Color::srgb(1., 0.7, 0.3)),
+                    Node {
+                        display: Display::None,
+                        ..default()
+                    },
+                ));
+            }
+            if tab == Tab::BuildAmenities {
+                amenities::spawn(panel);
+            }
+            placement::spawn(panel, section);
+            for &tool in tab.tools() {
+                if tool == BuildTool::Sell {
+                    spawn_separator(panel);
+                }
+                if tool.is_amenity() {
+                    spawn_amenity_tool_button(panel, tool, images);
+                } else {
+                    spawn_build_tool_button(panel, tool);
+                }
+            }
+        });
+    }
 }
 
 fn spawn_build_tool_button(parent: &mut ChildSpawnerCommands, tool: BuildTool) {
@@ -295,7 +156,11 @@ fn spawn_build_tool_button(parent: &mut ChildSpawnerCommands, tool: BuildTool) {
         } else {
             format!("${cost}")
         };
-        format!("{} ({})", tool.display_name(), cost_str)
+        let name = build_catalog::title(tool);
+        match build_catalog::benefit(tool) {
+            Some(benefit) => format!("{name} ({cost_str})\n{benefit}"),
+            None => format!("{name} ({cost_str})"),
+        }
     } else {
         tool.display_name().to_string()
     };
@@ -332,23 +197,20 @@ fn spawn_amenity_tool_button(
     tool: BuildTool,
     image_assets: &ImageAssets,
 ) {
-    let cost_text = if tool.cost() > 0 {
-        let cost = tool.cost();
-        let cost_str = if cost >= 1000 {
-            format!("${}k", cost / 1000)
-        } else {
-            format!("${cost}")
-        };
-        format!("{} ({})", tool.display_name(), cost_str)
-    } else {
-        tool.display_name().to_string()
-    };
-
+    let kind = tool.amenity_type().expect("amenity tool");
+    let (w, h) = kind.size().dimensions();
+    let cost_text = format!(
+        "{} (${}k)\n{}\n{w}×{h} tiles",
+        build_catalog::title(tool),
+        tool.cost() / 1000,
+        amenity_benefit(kind)
+    );
     let help_text = tool.description();
 
     parent
         .spawn(Node {
             flex_direction: FlexDirection::Column,
+            flex_shrink: 0.,
             width: Val::Percent(100.0),
             ..default()
         })
@@ -358,7 +220,7 @@ fn spawn_amenity_tool_button(
                     Button,
                     Node {
                         width: Val::Percent(100.0),
-                        height: Val::Px(32.0),
+                        height: Val::Px(50.0),
                         flex_direction: FlexDirection::Row,
                         justify_content: JustifyContent::Center,
                         align_items: AlignItems::Center,
@@ -382,8 +244,8 @@ fn spawn_amenity_tool_button(
                         btn.spawn((
                             Button,
                             Node {
-                                width: Val::Px(14.0),
-                                height: Val::Px(14.0),
+                                width: Val::Px(26.0),
+                                height: Val::Px(26.0),
                                 justify_content: JustifyContent::Center,
                                 align_items: AlignItems::Center,
                                 ..default()
@@ -418,155 +280,6 @@ fn spawn_amenity_tool_button(
                     AmenityInfoHelpText { tool },
                 ));
             }
-        });
-}
-
-fn spawn_upgrades_panel(parent: &mut ChildSpawnerCommands, image_assets: &ImageAssets) {
-    spawn_panel_container(parent, ActivePanel::Upgrades, UpgradesPanel, false).with_children(
-        |panel| {
-            // Header with icon
-            panel
-                .spawn(Node {
-                    flex_direction: FlexDirection::Row,
-                    column_gap: Val::Px(6.0),
-                    align_items: AlignItems::Center,
-                    ..default()
-                })
-                .with_children(|header| {
-                    header.spawn((
-                        ImageNode::new(image_assets.icon_upgrade.clone()),
-                        Node {
-                            width: Val::Px(20.0),
-                            height: Val::Px(20.0),
-                            ..default()
-                        },
-                    ));
-                    header.spawn((
-                        Text::new("UPGRADES"),
-                        TextFont {
-                            font_size: 16.0,
-                            ..default()
-                        },
-                        TextColor(colors::TEXT_PRIMARY),
-                    ));
-                });
-
-            panel.spawn((
-                Text::new("Hardware:"),
-                TextFont {
-                    font_size: 12.0,
-                    ..default()
-                },
-                TextColor(colors::TEXT_SECONDARY),
-            ));
-
-            for info in SiteUpgrades::upgrade_info() {
-                spawn_upgrade_button(
-                    panel,
-                    image_assets,
-                    info.id,
-                    info.name,
-                    info.description,
-                    info.cost,
-                );
-            }
-
-            panel.spawn((
-                Text::new("Purchase upgrades to improve efficiency and reduce costs."),
-                TextFont {
-                    font_size: 11.0,
-                    ..default()
-                },
-                TextColor(colors::TEXT_SECONDARY),
-            ));
-        },
-    );
-}
-
-fn spawn_upgrade_button(
-    parent: &mut ChildSpawnerCommands,
-    image_assets: &ImageAssets,
-    upgrade_id: UpgradeId,
-    name: &str,
-    description: &str,
-    cost: f32,
-) {
-    let cost_text = if cost >= 1000.0 {
-        format!("${}k", (cost / 1000.0) as i32)
-    } else {
-        format!("${}", cost as i32)
-    };
-
-    parent
-        .spawn((
-            Button,
-            Node {
-                flex_direction: FlexDirection::Column,
-                padding: UiRect::all(Val::Px(8.0)),
-                margin: UiRect::bottom(Val::Px(4.0)),
-                width: Val::Percent(100.0),
-                ..default()
-            },
-            BackgroundColor(colors::BUTTON_NORMAL),
-            UpgradeButton { upgrade_id },
-        ))
-        .with_children(|btn| {
-            btn.spawn(Node {
-                flex_direction: FlexDirection::Row,
-                justify_content: JustifyContent::SpaceBetween,
-                width: Val::Percent(100.0),
-                ..default()
-            })
-            .with_children(|row| {
-                row.spawn((
-                    Text::new(name.to_string()),
-                    TextFont {
-                        font_size: 12.0,
-                        ..default()
-                    },
-                    TextColor(colors::TEXT_PRIMARY),
-                    UpgradeNameText { upgrade_id },
-                ));
-                // Status area: icon + text row
-                row.spawn(Node {
-                    flex_direction: FlexDirection::Row,
-                    align_items: AlignItems::Center,
-                    column_gap: Val::Px(4.0),
-                    ..default()
-                })
-                .with_children(|status_row| {
-                    // Checkmark icon (hidden by default, shown when active)
-                    status_row.spawn((
-                        ImageNode::new(image_assets.icon_success.clone()),
-                        Node {
-                            width: Val::Px(12.0),
-                            height: Val::Px(12.0),
-                            ..default()
-                        },
-                        Visibility::Hidden,
-                        UpgradeStatusIcon { upgrade_id },
-                    ));
-                    // Price/status text
-                    status_row.spawn((
-                        Text::new(cost_text),
-                        TextFont {
-                            font_size: 12.0,
-                            ..default()
-                        },
-                        TextColor(colors::TYCOON_GREEN),
-                        UpgradeStatusText { upgrade_id },
-                    ));
-                });
-            });
-            btn.spawn((
-                Text::new(description.to_string()),
-                TextFont {
-                    font_size: 10.0,
-                    ..default()
-                },
-                TextColor(colors::TEXT_SECONDARY),
-                UpgradeDescText { upgrade_id },
-            ));
         });
 }
 
@@ -621,170 +334,23 @@ pub fn update_build_tool_button_colors(
     }
 }
 
-/// Color for purchased/active upgrades - distinct dark teal
-const UPGRADE_ACTIVE_BG: Color = Color::srgb(0.1, 0.3, 0.35);
-/// Border/accent color for active upgrades
-const UPGRADE_ACTIVE_TEXT: Color = Color::srgb(0.4, 0.9, 0.95);
-/// Amber color for "LOCKED" status text
-const UPGRADE_LOCKED_TEXT: Color = Color::srgb(0.6, 0.5, 0.3);
-
-pub fn handle_upgrade_purchases(
-    mut game_state: ResMut<GameState>,
-    mut multi_site: ResMut<MultiSiteManager>,
-    upgrade_buttons: Query<
-        (&Interaction, &UpgradeButton, Option<&UpgradeStation>),
-        Changed<Interaction>,
-    >,
-    mut oem_events: MessageWriter<crate::events::OemUpgradeEvent>,
-) {
-    let Some(site_id) = multi_site.viewed_site_id else {
-        return;
-    };
-    let Some(site_state) = multi_site.active_site_mut() else {
-        return;
-    };
-
-    for (interaction, upgrade_btn, station) in &upgrade_buttons {
-        if *interaction != Interaction::Pressed || station.is_some_and(|s| s.0 != site_id) {
-            continue;
-        }
-        if site_state
-            .site_upgrades
-            .is_purchased(upgrade_btn.upgrade_id)
-        {
-            continue;
-        }
-        if !site_state
-            .site_upgrades
-            .can_purchase_oem(upgrade_btn.upgrade_id)
-        {
-            continue;
-        }
-        let cost = SiteUpgrades::get_cost(upgrade_btn.upgrade_id);
-        if game_state.cash < cost {
-            continue;
-        }
-        game_state.spend_upgrade(cost);
-        site_state.site_upgrades.purchase(upgrade_btn.upgrade_id);
-
-        if matches!(
-            upgrade_btn.upgrade_id,
-            UpgradeId::OemDetect | UpgradeId::OemOptimize
-        ) {
-            oem_events.write(crate::events::OemUpgradeEvent {
-                site_id,
-                new_tier: site_state.site_upgrades.oem_tier,
-            });
-        }
-
-        info!(
-            "Purchased upgrade: {:?} for ${:.0}",
-            upgrade_btn.upgrade_id, cost
-        );
-    }
-}
-
-/// Continuously sync upgrade button visuals with purchase/prerequisite state.
-/// Three visual states: Purchased, Locked (prerequisite missing), Available.
-pub fn update_upgrade_button_states(
-    multi_site: Res<MultiSiteManager>,
-    mut button_colors: Query<(&UpgradeButton, &mut BackgroundColor)>,
-    mut status_texts: Query<(&UpgradeStatusText, &mut Text, &mut TextColor)>,
-    mut status_icons: Query<(&UpgradeStatusIcon, &mut Visibility)>,
-    mut name_texts: Query<(&UpgradeNameText, &mut TextColor), Without<UpgradeStatusText>>,
-    mut desc_texts: Query<
-        (&UpgradeDescText, &mut TextColor),
-        (Without<UpgradeStatusText>, Without<UpgradeNameText>),
-    >,
-) {
-    let Some(site_state) = multi_site.active_site() else {
-        return;
-    };
-    let upgrades = &site_state.site_upgrades;
-
-    let boost_active = upgrades.is_demand_boost_active();
-
-    for (upgrade_btn, mut bg_color) in &mut button_colors {
-        let id = upgrade_btn.upgrade_id;
-        let is_active = upgrades.is_purchased(id) || (id == UpgradeId::DemandBoost && boost_active);
-        if is_active {
-            *bg_color = BackgroundColor(UPGRADE_ACTIVE_BG);
-        } else if !upgrades.can_purchase_oem(id) {
-            *bg_color = BackgroundColor(colors::BUTTON_DISABLED);
-        } else {
-            *bg_color = BackgroundColor(colors::BUTTON_NORMAL);
-        }
-    }
-
-    for (status_icon, mut visibility) in &mut status_icons {
-        let id = status_icon.upgrade_id;
-        let is_active = upgrades.is_purchased(id) || (id == UpgradeId::DemandBoost && boost_active);
-        *visibility = if is_active {
-            Visibility::Inherited
-        } else {
-            Visibility::Hidden
-        };
-    }
-
-    for (status_text, mut text, mut text_color) in &mut status_texts {
-        let id = status_text.upgrade_id;
-        if id == UpgradeId::DemandBoost && boost_active {
-            **text = upgrades.demand_boost_time_remaining_display();
-            *text_color = TextColor(UPGRADE_ACTIVE_TEXT);
-        } else if upgrades.is_purchased(id) {
-            **text = "ACTIVE".to_string();
-            *text_color = TextColor(UPGRADE_ACTIVE_TEXT);
-        } else if !upgrades.can_purchase_oem(id) {
-            **text = "LOCKED".to_string();
-            *text_color = TextColor(UPGRADE_LOCKED_TEXT);
-        } else {
-            let cost = SiteUpgrades::get_cost(id);
-            **text = if cost >= 1000.0 {
-                format!("${}k", (cost / 1000.0) as i32)
-            } else {
-                format!("${}", cost as i32)
-            };
-            *text_color = TextColor(colors::TYCOON_GREEN);
-        }
-    }
-
-    for (name_text, mut text_color) in &mut name_texts {
-        let id = name_text.upgrade_id;
-        let is_active = upgrades.is_purchased(id) || (id == UpgradeId::DemandBoost && boost_active);
-        if is_active {
-            *text_color = TextColor(UPGRADE_ACTIVE_TEXT);
-        } else if !upgrades.can_purchase_oem(id) {
-            *text_color = TextColor(colors::TEXT_DISABLED);
-        } else {
-            *text_color = TextColor(colors::TEXT_PRIMARY);
-        }
-    }
-
-    for (desc_text, mut text_color) in &mut desc_texts {
-        let id = desc_text.upgrade_id;
-        let is_active = upgrades.is_purchased(id) || (id == UpgradeId::DemandBoost && boost_active);
-        if is_active {
-            *text_color = TextColor(colors::TEXT_SECONDARY);
-        } else if !upgrades.can_purchase_oem(id) {
-            *text_color = TextColor(colors::TEXT_DISABLED);
-        } else {
-            *text_color = TextColor(colors::TEXT_SECONDARY);
-        }
-    }
-}
-
 /// Update the utility max label and transformer warning in the infrastructure panel
 pub fn update_utility_max_label(
     multi_site: Res<MultiSiteManager>,
     mut label_query: Query<&mut Text, With<UtilityMaxLabel>>,
-    mut warning_query: Query<&mut Visibility, With<NoTransformerWarning>>,
+    mut warning_query: Query<&mut Node, With<NoTransformerWarning>>,
 ) {
     let Some(site_state) = multi_site.active_site() else {
         return;
     };
 
     for mut text in &mut label_query {
-        **text = format!("Utility Max: {} kVA", site_state.grid_capacity_kva as i32);
+        let transformers = site_state.grid.total_transformer_capacity();
+        let grid = site_state.grid_capacity_kva;
+        let value = format!("Grid limit {grid:.0} kVA    ·    Installed {transformers:.0} kVA");
+        if **text != value {
+            **text = value;
+        }
     }
 
     // Show warning only when there are DCFC chargers but no transformer
@@ -795,12 +361,15 @@ pub fn update_utility_max_label(
         .get_charger_bays()
         .iter()
         .any(|(_, _, ct)| ct.is_dcfc());
-    for mut visibility in &mut warning_query {
-        *visibility = if !has_transformer && has_dcfc {
-            Visibility::Visible
+    for mut node in &mut warning_query {
+        let visible = if !has_transformer && has_dcfc {
+            Display::Flex
         } else {
-            Visibility::Hidden
+            Display::None
         };
+        if node.display != visible {
+            node.display = visible;
+        }
     }
 }
 
@@ -814,12 +383,11 @@ pub fn handle_amenity_info_clicks(
             continue;
         }
         for (help, mut node) in &mut help_texts {
-            if help.tool == info_btn.tool {
-                node.display = match node.display {
-                    Display::None => Display::Flex,
-                    _ => Display::None,
-                };
-            }
+            node.display = if help.tool == info_btn.tool && node.display == Display::None {
+                Display::Flex
+            } else {
+                Display::None
+            };
         }
     }
 }

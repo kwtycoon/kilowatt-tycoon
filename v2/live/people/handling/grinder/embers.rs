@@ -3,8 +3,9 @@
 //! the same arc. The luminous point and fading tail share one upload.
 use super::*;
 use bevy::{asset::RenderAssetUsages, mesh::Indices, render::render_resource::PrimitiveTopology};
+use std::collections::VecDeque;
 
-const N: usize = 258;
+const N: usize = 360;
 const INTERVAL: f32 = 0.58;
 const POINTS: usize = 6;
 
@@ -15,8 +16,8 @@ fn unit(i: u32) -> f32 {
 }
 
 fn intensity(time: f32) -> f32 {
-    let beat = (time * 6.91).sin() + 0.62 * (time * 15.6).sin() + 0.23 * (time * 61.3).sin();
-    0.61 + 0.39 * ease(beat, -1.32, 0.24)
+    let beat = (time * 5.7).sin() + 0.56 * (time * 15.6).sin() + 0.31 * (time * 31.).sin();
+    0.40 + 0.60 * ease(beat, -1.24, 0.44)
 }
 
 pub(super) fn empty() -> Mesh {
@@ -51,7 +52,32 @@ fn flight(v: Vec3, t: f32, h: f32) -> (Vec3, f32) {
     (fall(v, impact) + next, if next.y > 0. { 0.53 } else { 0. })
 }
 
-fn animate(mesh: &mut Mesh, height: f32, time: f32, first: f32, last: f32) {
+// Keep launched chips in the frame where they were born as the tool
+// vibrates and feeds through the cable. Retain only one lifetime of poses.
+#[derive(Default)]
+struct Trail(VecDeque<(f32, Vec3)>);
+
+impl Trail {
+    fn record(&mut self, time: f32, offset: Vec3) {
+        self.0.push_back((time, offset));
+        while self.0.len() > 1 && self.0[1].0 < time - INTERVAL {
+            self.0.pop_front();
+        }
+    }
+
+    fn origin(&self, birth: f32) -> Option<Vec3> {
+        let &(last, _) = self.0.back()?;
+        if birth > last || birth < self.0[0].0 {
+            return None;
+        }
+        let i = self.0.partition_point(|&(t, _)| t < birth);
+        let (end, b) = self.0[i];
+        let (start, a) = self.0[i.saturating_sub(1)];
+        Some(a.lerp(b, (birth - start) / (end - start).max(1e-6)))
+    }
+}
+
+fn animate(mesh: &mut Mesh, height: f32, time: f32, trail: &Trail) {
     let mut points = vec![[0.; 3]; POINTS * N];
     let mut colors = vec![[0.; 4]; POINTS * N];
     for i in 0..N {
@@ -62,9 +88,9 @@ fn animate(mesh: &mut Mesh, height: f32, time: f32, first: f32, last: f32) {
         let phase = (i as f32 + unit(i as u32)) / N as f32 * interval;
         let age = (time - phase).rem_euclid(interval);
         let birth = time - age;
-        if birth < first || birth > last {
+        let Some(origin) = trail.origin(birth) else {
             continue;
-        }
+        };
         let seed = ((birth / interval).round() as u32)
             .wrapping_mul(N as u32)
             .wrapping_add(i as u32);
@@ -82,19 +108,22 @@ fn animate(mesh: &mut Mesh, height: f32, time: f32, first: f32, last: f32) {
         if age > life {
             continue;
         }
-        let yaw = -0.48 + 0.59 * (noise(2) + noise(3) - 1.);
+        // The exposed rim travels toward the rear aisle. Mostly a narrow
+        // tangential fan with a few short fragments kicked out sideways.
+        let spread = if fleck { 1.21 } else { 0.58 };
+        let yaw = -0.83 + spread * (noise(2) + noise(3) - 1.);
         let speed = if fleck {
-            0.96 + 1.41 * noise(5)
+            0.41 + 1.12 * noise(5)
         } else {
             0.81 + 2.35 * noise(5) + 0.86 * long
         };
-        let launch = vec3(yaw.cos(), -1.03 + 1.51 * noise(4), yaw.sin()).normalize() * speed;
-        let (tip, loss) = flight(launch, age, height);
+        let launch = vec3(yaw.cos(), -0.94 + 1.22 * noise(4), yaw.sin()).normalize() * speed;
+        let (tip, loss) = flight(launch, age, height + origin.y);
         if loss == 0. {
             continue;
         }
         let dt = 0.009 + 0.031 * noise(6);
-        let (tail, _) = flight(launch, (age - dt).max(0.), height);
+        let (tail, _) = flight(launch, (age - dt).max(0.), height + origin.y);
         let light = (1. - age / life).sqrt() * loss;
         let axis = (tip - tail).normalize_or(Vec3::X);
         let spin = Quat::from_axis_angle(axis, age * (16. + 41. * noise(7)) + TAU * noise(9));
@@ -111,7 +140,7 @@ fn animate(mesh: &mut Mesh, height: f32, time: f32, first: f32, last: f32) {
         ];
         let j = POINTS * i;
         points[j..j + POINTS].copy_from_slice(
-            &[tip, tail, c + u, c + v, c - u, c - v].map(|p| (p + Vec3::X * 0.014).to_array()),
+            &[tip, tail, c + u, c + v, c - u, c - v].map(|p| (p + origin).to_array()),
         );
         colors[j..j + POINTS].fill(glow);
         colors[j] = [1., 0.61 + 0.34 * light, 0.37 * light, light];
@@ -125,7 +154,8 @@ pub(super) struct Shower {
     id: Entity,
     mesh: Handle<Mesh>,
     light: Entity,
-    emission: Option<(Transform, f32, f32)>,
+    anchor: Option<Transform>,
+    trail: Trail,
     prior: f32,
 }
 
@@ -159,7 +189,8 @@ impl Shower {
             id,
             mesh,
             light,
-            emission: None,
+            anchor: None,
+            trail: default(),
             prior: f32::NEG_INFINITY,
         }
     }
@@ -177,20 +208,23 @@ impl Shower {
         time: f32,
         active: Option<Transform>,
     ) {
-        if let Some(anchor) = active {
-            let state = self.emission.get_or_insert((anchor, time, time));
-            state.0 = anchor;
-            state.2 = time;
-        }
-        let Some((anchor, first, last)) = self.emission else {
-            return;
-        };
         if time == self.prior {
             return;
         }
         self.prior = time;
-        if time - last > INTERVAL {
-            self.emission = None;
+        if let Some(contact) = active {
+            let anchor = *self.anchor.get_or_insert(contact);
+            self.trail.record(time, local(anchor, contact.translation));
+        }
+        let Some(anchor) = self.anchor else { return };
+        if self
+            .trail
+            .0
+            .back()
+            .is_none_or(|&(t, _)| time - t > INTERVAL)
+        {
+            self.anchor = None;
+            self.trail.0.clear();
             commands.entity(self.id).insert(Visibility::Hidden);
             commands.entity(self.light).insert(Visibility::Hidden);
             return;
@@ -200,11 +234,12 @@ impl Shower {
                 mesh,
                 (anchor.translation.y - 0.06).max(0.1),
                 time,
-                first,
-                last,
+                &self.trail,
             );
         }
-        let hot = anchor.mul_transform(Transform::from_xyz(0.062, 0.043, 0.046));
+        let hot = active
+            .unwrap_or(anchor)
+            .mul_transform(Transform::from_xyz(0.033, -0.018, 0.032));
         let visible = if active.is_some() {
             Visibility::Inherited
         } else {
@@ -216,7 +251,7 @@ impl Shower {
             visible,
             PointLight {
                 color: lot::color(0xffb04b),
-                intensity: 192. * intensity(time) * (1.1 + 0.26 * (time * 85.7).sin()),
+                intensity: 148. * intensity(time) * (1.1 + 0.26 * (time * 85.7).sin()),
                 range: 1.14,
                 radius: 0.065,
                 ..default()
@@ -234,9 +269,24 @@ impl Shower {
 mod tests {
     use super::*;
     #[test]
+    fn chips_stay_at_the_origin_of_their_own_stroke() {
+        let mut trail = Trail::default();
+        trail.record(1., Vec3::ZERO);
+        trail.record(1.25, Vec3::X * 0.01);
+        let old = trail.origin(1.125).unwrap();
+        trail.record(1.5, Vec3::X * 0.035);
+        assert!(old.abs_diff_eq(Vec3::X * 0.005, 1e-6));
+        assert_eq!(trail.origin(1.125), Some(old));
+        assert_eq!(trail.origin(1.51), None);
+    }
+
+    #[test]
     fn airborne_metal_is_clocked_and_stops_at_the_paving() {
         let mut mesh = empty();
-        animate(&mut mesh, 0.80, 3.1, 1., 3.1);
+        let mut trail = Trail::default();
+        trail.record(1., Vec3::ZERO);
+        trail.record(3.1, Vec3::ZERO);
+        animate(&mut mesh, 0.80, 3.1, &trail);
         let points = |m: &Mesh| {
             m.attribute(Mesh::ATTRIBUTE_POSITION)
                 .unwrap()
@@ -247,9 +297,9 @@ mod tests {
         let one = points(&mesh);
         assert!(one.iter().any(|p| p[0] > 0.2));
         assert!(one.iter().all(|p| p[1] >= -0.805));
-        animate(&mut mesh, 0.80, 3.1, 1., 3.1);
+        animate(&mut mesh, 0.80, 3.1, &trail);
         assert_eq!(points(&mesh), one);
-        animate(&mut mesh, 0.80, 3.8, 1., 3.1);
+        animate(&mut mesh, 0.80, 3.8, &trail);
         assert!(points(&mesh).iter().all(|p| *p == [0.; 3]));
     }
 }

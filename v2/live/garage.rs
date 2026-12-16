@@ -8,7 +8,8 @@ use bevy::{
     ui::UiSystems,
 };
 use kilowatt_tycoon::{
-    components::{Charger, Driver},
+    components::{Charger, Driver, RemoteAction},
+    events::RemoteActionRequestEvent,
     helpers::GamePointer,
     resources::{
         BuildState, BuildTool, CharacterKind, GameSpeed, PlayerProfile, SelectedChargerEntity,
@@ -20,11 +21,18 @@ use kilowatt_tycoon::{
     ui::{RadialMenuAction, RadialMenuButton},
 };
 
-mod panel;
+pub(super) mod panel;
 mod stage;
 pub(super) use stage::Mechanic;
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq, SystemSet)]
+pub(super) struct ServiceCamera;
+#[cfg(test)]
+pub(super) use stage::verify_service_routes;
 mod choices;
 mod controls;
+mod leave;
+use leave::PackMode;
+pub(super) mod flow;
 mod tool;
 pub(super) use tool::Click;
 mod hands;
@@ -40,18 +48,28 @@ pub(super) struct Callout;
 /// The inspection bench can send the exact selected head here.
 #[derive(Resource, Default)]
 pub(super) struct Garage {
-    pub request: Option<(Entity, usize)>,
+    request: Option<flow::Request>,
     pub(super) active: Option<Session>,
+}
+
+impl Garage {
+    pub(super) fn open_cable(&mut self, unit: Entity, head: usize) {
+        self.request = Some(flow::Request::Cable(unit, head));
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Component)]
 pub(super) enum ButtonAction {
     Do(Action),
-    Dispatch(bool),
+    Hero,
+    Hire,
     SendAway(Entity),
+    AfterVisit,
     Guidance,
+    Leave,
     Pause,
     Overview,
+    BreakerView,
     Inspect(cabinet::Part),
     Return,
     Retry,
@@ -60,6 +78,7 @@ pub(super) enum ButtonAction {
     Resume,
     Hold,
     Pack,
+    PackAndLeave,
     Apply,
     Shift(i8),
     PutDown,
@@ -80,6 +99,27 @@ struct Target {
     action: ButtonAction,
     pos: Vec2,
     radius: f32,
+    // Project the four corners, not just the centre. A tilted or zoomed
+    // legend must never select the lever in the row above it.
+    plate: Option<[Vec2; 4]>,
+    /// Projected stroke from the resting grip to the other end of its arc.
+    stroke: Option<Vec2>,
+}
+
+impl Target {
+    fn plate_contains(self, p: Vec2) -> bool {
+        let Some(corners) = self.plate else {
+            return false;
+        };
+        let mut positive = false;
+        let mut negative = false;
+        for i in 0..4 {
+            let cross = (corners[(i + 1) % 4] - corners[i]).perp_dot(p - corners[i]);
+            positive |= cross > 0.;
+            negative |= cross < 0.;
+        }
+        positive != negative
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -103,11 +143,13 @@ pub(super) struct Session {
     model: usize,
     rating: f32,
     hold: Option<&'static str>,
-    tech_first: bool,
+    estimate: Option<ServiceCall>,
+    affordable: bool,
     practice: bool,
     number: usize,
-    other: Option<usize>,
-    adjacent_load: f32,
+    pub(super) breakers: Vec<(usize, Circuit)>,
+    board: panel::Layout,
+    readings: panel::Readings,
     cut: bool,
     route_length: f32,
     distance_left: f32,
@@ -118,16 +160,24 @@ pub(super) struct Session {
     pub(super) guided: bool,
     pub(super) module_kw: [f32; 3],
     pub(super) occupancy: BayStatus,
+    reservation: Option<ServiceHold>,
+    can_defer: bool,
+    site_revenue_at_entry: f32,
+    lot_extent: Vec2,
+    before_overview: Option<(Option<cabinet::Part>, f32, f32, f32, bool)>,
     paused: bool,
-    packing: bool,
+    leave_prompt: bool,
+    pack: PackMode,
     wide: bool,
     detail: Option<cabinet::Part>,
     chosen: bool,
+    pub(super) breaker_close: bool,
     note: Option<(&'static str, f32)>,
     prior: SavedView,
     root: Entity,
     bay: Transform,
-    distribution: Transform,
+    pub(super) distribution: Transform,
+    berth: bool,
     pub(super) worker_pose: Transform,
     path: Vec<Vec2>,
     route_to: Option<Location>,
@@ -152,6 +202,63 @@ pub(super) struct Session {
 }
 
 impl Session {
+    fn breaker_index(&self, c: Circuit) -> usize {
+        self.work().board.index(c)
+    }
+
+    fn breaker_number(&self, c: Circuit) -> usize {
+        self.breakers
+            .get(self.breaker_index(c))
+            .map_or(self.number, |&(n, _)| n)
+    }
+
+    fn circuit_name(&self, circuit: Circuit) -> String {
+        match circuit {
+            Circuit::Main if self.breakers.len() == 1 => {
+                format!("Main   ·   Bay {:02}", self.number)
+            }
+            Circuit::Main => format!("Main   ·   All {} bays", self.breakers.len()),
+            Circuit::Row(r) => {
+                let range = self.work().board.range(circuit).expect("installed row");
+                let first = self.breakers[range.start].0;
+                let last = self.breakers[range.end - 1].0;
+                if first == last {
+                    format!("Row {}   ·   Bay {first:02}", r + 1)
+                } else if last.checked_sub(first) == Some(range.len() - 1) {
+                    format!("Row {}   ·   Bays {first:02}–{last:02}", r + 1)
+                } else {
+                    format!("Row {}   ·   {} bays", r + 1, range.len())
+                }
+            }
+            _ => format!("Bay {:02}", self.breaker_number(circuit)),
+        }
+    }
+
+    fn selection_message(&self) -> String {
+        let w = self.work();
+        let scope = self.circuit_name(w.circuit);
+        let n = self.readings.at_risk;
+        let warning = if w.feeds_ticket() {
+            String::new()
+        } else {
+            format!(" Bay {:02} stays live.", self.number)
+        };
+        let impact = match n {
+            0 if warning.is_empty() => "No active sessions.".to_owned(),
+            0 => return format!("{scope}.{warning}"),
+            _ => format!(
+                "Stops {n} {} · {:.0} kW.",
+                if n == 1 { "session" } else { "sessions" },
+                self.readings.interrupted_kw
+            ),
+        };
+        format!("{scope}. {impact}{warning}")
+    }
+
+    pub(super) fn panel_layout(&self) -> panel::Layout {
+        self.board
+    }
+
     pub(super) fn light_lead(&self) -> bool {
         self.model == 1
     }
@@ -181,10 +288,51 @@ impl Session {
     }
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn marker(&self, button: ButtonAction) -> Option<Vec2> {
+        if button == ButtonAction::Do(Action::CleanFilter) {
+            return self.slide_stroke(button).map(|p| p.0);
+        }
         self.targets
             .iter()
             .find(|t| t.action == button)
             .map(|t| t.pos)
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn slide_stroke(&self, button: ButtonAction) -> Option<(Vec2, Vec2)> {
+        let contact = if button == ButtonAction::Do(Action::CleanFilter) {
+            ButtonAction::Do(Action::KnockFilter(0))
+        } else {
+            button
+        };
+        let t = self.targets.iter().find(|t| t.action == contact)?;
+        let line = t.stroke?;
+        if button == ButtonAction::Do(Action::CleanFilter) {
+            let q = t.plate?;
+            Some((q[0].midpoint(q[3]) + line * 0.09, line * 0.78))
+        } else {
+            Some((t.pos, line * 0.77))
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn panel_load(&self) -> (f32, usize, f32) {
+        let r = self.readings;
+        (r.output_kw, r.at_risk, r.interrupted_kw)
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn switch_stroke(&self) -> Option<(Vec2, Vec2)> {
+        self.targets
+            .iter()
+            .find(|t| t.action == ButtonAction::Do(Action::Switch))
+            .and_then(|t| Some((t.pos, t.stroke?)))
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn printed_number(&self, circuit: Circuit) -> Option<Vec2> {
+        let point = Point::Directory(panel::Part::Switch(self.breaker_index(circuit)));
+        let plate = self.targets.iter().find(|t| t.point == point)?.plate?;
+        Some(
+            plate[0]
+                .lerp(plate[1], 0.7)
+                .midpoint(plate[3].lerp(plate[2], 0.7)),
+        )
     }
     fn moving(&self) -> &Work {
         self.preview.as_ref().unwrap_or(self.work())
@@ -204,7 +352,7 @@ impl Session {
             && !w.off
             && !w.door
             && !w.serviced()
-            && !self.packing
+            && !self.packing()
             && !w.verified
             && !w.skipped_check()
             && w.status == Status::Working
@@ -212,7 +360,21 @@ impl Session {
             && !self.travelling()
             && w.test == Test::Pending
     }
+    fn can_inspect_breaker(&self) -> bool {
+        let w = self.work();
+        !self.leaving()
+            && !self.wide
+            && !self.travelling()
+            && !self.paused
+            && !self.briefing
+            && w.location == Location::Panel
+            && w.directory
+            && w.status == Status::Working
+            && (self.chosen || w.off)
+            && w.remaining <= 0.
+    }
     fn frame(&mut self) {
+        self.breaker_close = false;
         self.pitch = 0.;
         self.yaw = 0.;
         self.zoom = 1.;
@@ -264,6 +426,9 @@ pub(super) fn install(app: &mut App) {
     panel::install(app);
     app.init_resource::<Garage>()
         .init_resource::<MorningWork>()
+        .init_resource::<flow::ServiceFlow>()
+        .add_systems(OnEnter(AppState::Loading), flow::reset)
+        .add_systems(OnEnter(AppState::DayEnd), flow::end_day)
         .add_systems(
             Update,
             control
@@ -277,7 +442,7 @@ pub(super) fn install(app: &mut App) {
         )
         .add_systems(
             PostUpdate,
-            (stage::project, hands::perform)
+            (stage::project.in_set(ServiceCamera), hands::perform)
                 .chain()
                 .after(super::sync_camera)
                 .before(cabinet::animate)
@@ -289,6 +454,7 @@ pub(super) fn install(app: &mut App) {
             PostUpdate,
             (
                 overlay::refresh,
+                overlay::station,
                 overlay::paint,
                 overlay::needle,
                 overlay::isolate,
@@ -304,6 +470,7 @@ pub(super) fn install(app: &mut App) {
 
 type DispatchButton = (
     Changed<Interaction>,
+    Without<flow::Choice>,
     Without<Open>,
     Without<host::Order>,
     Without<ButtonAction>,
@@ -312,8 +479,21 @@ type DispatchButton = (
 #[derive(SystemParam)]
 pub(super) struct Input<'w, 's> {
     practice: Option<Res<'w, practice::Practice>>,
+    flow: ResMut<'w, flow::ServiceFlow>,
+    remote: MessageWriter<'w, RemoteActionRequestEvent>,
+    notice: Query<
+        'w,
+        's,
+        (
+            Ref<'static, Interaction>,
+            &'static flow::Choice,
+            &'static InheritedVisibility,
+        ),
+    >,
+    energy: ResMut<'w, super::management::EnergyView>,
     keys: ResMut<'w, ButtonInput<KeyCode>>,
     pointer: ResMut<'w, GamePointer>,
+    touches: Res<'w, Touches>,
     wheel: Res<'w, AccumulatedMouseScroll>,
     held: Query<'w, 's, (&'static Interaction, &'static ButtonAction)>,
     buttons: Query<'w, 's, (&'static Interaction, &'static ButtonAction), Changed<Interaction>>,
@@ -344,45 +524,6 @@ fn number(charger: &Charger) -> usize {
         .and_then(|n| n.parse().ok())
         .unwrap_or(1)
         .max(1)
-}
-
-/// Without a selection, offer the most urgent job at the current site.
-/// A briefing never spends money or sends anyone away.
-fn next_job(desk: &Desk) -> Option<Entity> {
-    let site = desk.sites.viewed_site_id?;
-    desk.units
-        .iter()
-        .filter(|(id, c, owner)| {
-            owner.site_id == site
-                && eligible(c)
-                && c.grid_position.is_some()
-                && !c.connectors.interrupted
-                && !c.connectors.service
-                && !desk.tech.is_charger_queued(*id)
-        })
-        .min_by_key(|(id, c, _)| {
-            let spec = c.rack_spec();
-            let priority = if c.current_fault.is_some() {
-                0
-            } else if c.rack_offline() {
-                1
-            } else if c.rack.degraded(spec.count) {
-                2
-            } else if c.connectors.heads[c.service_head()].wear()
-                >= kilowatt_tycoon::components::LeadWear::URGENT
-            {
-                3
-            } else {
-                4
-            };
-            (
-                priority,
-                desk.bay_status(*id) != BayStatus::Free,
-                spec.count == 0,
-                number(c),
-            )
-        })
-        .map(|(id, _, _)| id)
 }
 
 fn background_page() -> bool {
@@ -432,7 +573,43 @@ pub(super) fn control(
     mut patrol: ResMut<host::Patrol>,
 ) {
     let Some(s) = garage.active.as_mut() else {
-        let request = garage.request.take();
+        let mut choice = None;
+        let mut visible_time = 0.;
+        if scene.active && input.modal.is_empty() && input.setup.is_none() {
+            for (interaction, action, visible) in &input.notice {
+                if !visible.get() {
+                    continue;
+                }
+                if interaction.is_changed() && *interaction == Interaction::Pressed {
+                    choice = Some(*action);
+                }
+                // The receipt is still waiting when the player stops
+                // following the car or closes an inspector or a menu.
+                if matches!(action, flow::Choice::Dismiss(_)) {
+                    visible_time = input.clock.delta_secs();
+                }
+            }
+        }
+        let offer = input.flow.update(
+            &mut desk,
+            &mut mode,
+            input.build.is_open,
+            visible_time,
+            choice,
+        );
+        let offer = offer.or_else(|| garage.request.take());
+        let cable = matches!(offer, Some(flow::Request::Cable(..)));
+        let request = match offer {
+            Some(flow::Request::Enable(id)) => {
+                input.remote.write(RemoteActionRequestEvent {
+                    charger_entity: id,
+                    action: RemoteAction::Enable,
+                });
+                return;
+            }
+            Some(flow::Request::Job(id, head) | flow::Request::Cable(id, head)) => Some((id, head)),
+            None => None,
+        };
         let pending = desk.pending();
         let shortcut = !mode.follow.enabled
             && ((input.keys.just_pressed(KeyCode::KeyH)
@@ -448,14 +625,14 @@ pub(super) fn control(
                     .unit_order
                     .iter()
                     .any(|(i, a)| *i == Interaction::Pressed && *a == host::Order::Unit));
-        let tech_first = input
+        let tech_quote = input
             .dispatch
             .iter()
             .any(|(i, a)| *i == Interaction::Pressed && a.action == RadialMenuAction::Dispatch);
         let direct = request.is_some()
             || input.keys.just_pressed(KeyCode::KeyJ)
             || input.inspect.iter().any(|i| *i == Interaction::Pressed);
-        if pending.is_none() && !(direct || tech_first || shortcut) {
+        if pending.is_none() && !(direct || tech_quote || shortcut) {
             return;
         }
         if !scene.active
@@ -474,10 +651,13 @@ pub(super) fn control(
         {
             return;
         }
-        let id = pending
-            .or(request.map(|r| r.0))
-            .or(selected.0)
-            .or_else(|| if direct { next_job(&desk) } else { None });
+        let id = pending.or(request.map(|r| r.0)).or(selected.0).or_else(|| {
+            if direct {
+                input.flow.next_job(&desk)
+            } else {
+                None
+            }
+        });
         let Some(id) = id else {
             if direct {
                 patrol
@@ -488,28 +668,49 @@ pub(super) fn control(
         let Ok((_, c, _)) = desk.units.get(id) else {
             return;
         };
+        if direct
+            && pending.is_none()
+            && let Some(request) = c.connectors.callout
+            && desk.request(request).is_some_and(|r| {
+                r.status.is_open() && r.charger_entity == id && Some(r.site_id) == scene.site
+            })
+        {
+            // Reopen the progress card, including after dismissing it or
+            // visiting a different site. Never create another work order.
+            input.flow.show_visit(id, request);
+            selected.0 = None;
+            if let Some(detail) = mode.detail.take() {
+                mode.focus = Some(detail.prior);
+            }
+            mode.manage = false;
+            mode.drawer = false;
+            mode.follow.enabled = false;
+            input.energy.open = false;
+            input.pointer.just_pressed = false;
+            return;
+        }
         if !direct && pending.is_none() {
-            if !eligible(c) || c.current_fault.is_none() || desk.tech.is_charger_queued(id) {
+            if !eligible(c)
+                || c.current_fault.is_none()
+                || c.connectors.callout.is_some()
+                || desk.tech.is_charger_queued(id)
+            {
                 return;
             }
             // A cable call belongs to this job. Consume its dispatch here
             // before the shared classic menu can start a second worker.
-            if tech_first {
+            if tech_quote {
                 for (mut i, b) in &mut input.dispatch {
                     if b.action == RadialMenuAction::Dispatch && *i == Interaction::Pressed {
                         *i = Interaction::None;
                     }
-                }
-                if !desk.tech.is_available() {
-                    patrol.notify("Technician busy. Open Garage to work as your hero.");
-                    return;
                 }
             }
             if shortcut {
                 input.keys.clear_just_pressed(KeyCode::KeyH);
             }
         }
-        let head = request.map_or_else(|| c.service_head(), |r| r.1);
+        let head = request.map_or_else(|| flow::head(c), |r| r.1);
         let Some(worker) = input.profile.character else {
             return;
         };
@@ -522,6 +723,7 @@ pub(super) fn control(
         let cut = input.severed.contains(id)
             || c.current_fault == Some(kilowatt_tycoon::components::FaultType::CableTheft);
         let resuming = pending.is_some();
+        let reservation = c.connectors.after_visit;
         let mut order = match if resuming {
             desk.resume()
         } else {
@@ -533,13 +735,26 @@ pub(super) fn control(
                 return;
             }
         };
+        if cable && !resuming {
+            order.work.power.task = ServiceTask::Cable;
+        }
         order.work.walking = None;
-        let other = order
-            .adjacent
-            .and_then(|e| desk.units.get(e).ok())
-            .map(|(_, c, _)| number(c));
+        let breakers: Vec<_> = order
+            .breakers()
+            .map(|(id, branch)| {
+                let (_, charger, _) = desk.units.get(id).expect("installed breaker");
+                (number(charger), branch)
+            })
+            .collect();
         let prior = SavedView {
-            orbit: **orbit,
+            // A customer close-up or an energy overlay has its own
+            // temporary framing. Return to the player's regular lot view.
+            orbit: mode
+                .detail
+                .map(|d| d.prior)
+                .or(mode.follow.restore)
+                .or(mode.before_energy)
+                .unwrap_or(**orbit),
             selected: selected.0,
             speed: desk.clock.running_speed(),
             paused: desk.clock.is_paused(),
@@ -547,6 +762,7 @@ pub(super) fn control(
         commands.queue(|world: &mut World| {
             super::deck::cancel_tool(&mut world.resource_mut::<BuildState>());
         });
+        input.energy.open = false;
         mode.manage = false;
         desk.clock.set_speed(GameSpeed::Service);
         mode.follow.enabled = false;
@@ -559,8 +775,12 @@ pub(super) fn control(
         selected.0 = None;
         let site = desk.sites.active_site().unwrap();
         let bay = equipment::mounting(&scene, site, grid);
-        let floor = host::walk::Floor::new(&scene, site);
-        let distribution = stage::panel_at(&scene, site, grid, bay, &floor);
+        let board = panel::Layout {
+            site: site.archetype,
+            schedule: order.work.board,
+        };
+        let mut floor = host::walk::Floor::new(&scene, site);
+        let distribution = stage::panel_at(&scene, site, board, &mut floor);
         let worker_pose = input
             .hosts
             .single()
@@ -574,41 +794,59 @@ pub(super) fn control(
                 Name::new("Garage work area"),
             ))
             .id();
+        let estimate = if resuming {
+            None
+        } else {
+            desk.estimate(&order, &input.profile)
+        };
         let mut s = Session {
             before: order.work.clone(),
             order,
             model,
             rating,
             hold: None,
-            tech_first,
+            estimate,
+            affordable: estimate.is_some_and(|q| desk.can_cover(q)),
             practice: input.practice.is_some(),
             number: tag,
-            other,
+            breakers,
+            board,
             worker,
             prior,
             bay,
             distribution,
+            berth: stage::is_berth(site, grid),
             floor,
             root,
             ui_root,
             worker_pose,
             path: default(),
             route_to: None,
-            tech_available: desk.tech.is_available(),
+            tech_available: desk.tech.is_available() && desk.tech.dispatch_queue.is_empty(),
             retry: input.saves.can_retry_service() && !input.weekly.active(),
             cut,
             route_length: 0.,
             distance_left: 0.,
-            adjacent_load: 0.,
+            readings: default(),
             briefing: true,
-            guided: false,
+            guided: input.flow.guided,
             module_kw: [0.; 3],
             occupancy: desk.bay_status(id),
+            reservation,
+            can_defer: reservation.is_none()
+                && input.build.is_open
+                && !desk.clock.day_ending
+                && input.practice.is_none(),
+            site_revenue_at_entry: site.total_revenue,
+            lot_extent: Orbit::lot_extent(&site.grid),
+            before_overview: None,
             paused: false,
-            packing: false,
+            leave_prompt: false,
+            pack: PackMode::Repair,
             wide: false,
             detail: None,
             chosen: false,
+            breaker_close: false,
             note: None,
             pitch: 0.,
             yaw: 0.,
@@ -625,7 +863,11 @@ pub(super) fn control(
             #[cfg(not(target_arch = "wasm32"))]
             test_roll: None,
         };
-        if resuming {
+        let filter_practice = input
+            .practice
+            .as_ref()
+            .is_some_and(|p| p.filter_handover(id));
+        if resuming || filter_practice {
             s.briefing = false;
             s.chosen = true;
             s.worker_pose = s.bay.mul_transform(
@@ -640,7 +882,11 @@ pub(super) fn control(
                 *patrol = default();
                 desk.hero.clear();
             }
-            s.note("Morning handover. The work area is still secured.");
+            if filter_practice {
+                practice::handover(&mut s, &mut desk, &mut commands);
+            } else {
+                s.note("Morning handover. The work area is still secured.");
+            }
         }
         models.mount(&mut commands, &s);
         garage.active = Some(s);
@@ -648,27 +894,24 @@ pub(super) fn control(
         return;
     };
     let dt = input.clock.delta_secs();
-    s.tech_available = desk.tech.is_available();
     s.feedback = None;
     desk.read_power(&mut s.order);
     if let Ok((_, c, _)) = desk.units.get(s.unit()) {
         s.module_kw = c.flow.slot_kw;
     }
+    s.can_defer =
+        s.reservation.is_none() && input.build.is_open && !desk.clock.day_ending && !s.practice;
     s.occupancy = desk.bay_status(s.unit());
     s.hold = (s.tool.is_none() && desk.can_suspend(&s.order)).then_some(if desk.clock.day_ending {
         "Resume in morning"
     } else {
         "Save job and leave"
     });
-    s.adjacent_load = s
-        .order
-        .adjacent
-        .and_then(|e| desk.units.get(e).ok())
-        .map_or(0., |(_, c, _)| c.current_power_kw);
     let inactive =
         background_page() || !input.window.focused && input.window.visible && s.restore_focus;
     if inactive && !s.work().complete() {
         s.paused = true;
+        s.leave_prompt = false;
         s.release_pointer();
         s.restore_focus = false;
     } else if input.window.focused {
@@ -685,7 +928,7 @@ pub(super) fn control(
         || match pressed {
             Some(ButtonAction::Exit) if s.work().complete() && !s.fatal() => true,
             Some(ButtonAction::Exit)
-                if s.briefing || s.work().can_cancel() && (s.paused || s.packing) =>
+                if s.briefing || s.work().can_cancel() && (s.paused || s.packing()) =>
             {
                 desk.clock.set_speed(GameSpeed::Service);
                 s.order.work.walking = None;
@@ -717,44 +960,75 @@ pub(super) fn control(
                     }
                 }
             }
-            Some(ButtonAction::Pause) if !s.work().complete() => {
+            Some(ButtonAction::Pause | ButtonAction::Leave) if !s.work().complete() => {
                 s.paused = !s.paused;
+                s.leave_prompt = s.paused && pressed == Some(ButtonAction::Leave);
                 s.release_pointer();
                 false
             }
-            Some(ButtonAction::Pack) if s.paused => {
-                s.packing = !s.packing;
-                s.paused = false;
-                s.note = None;
-                s.wide = false;
-                s.frame();
+            Some(ButtonAction::Pack) if s.paused || s.packing() => {
+                s.set_pack(if s.packing() {
+                    PackMode::Repair
+                } else {
+                    PackMode::Guided
+                });
+                false
+            }
+            Some(ButtonAction::PackAndLeave)
+                if (s.paused || s.packing()) && s.work().exit_step().is_some() =>
+            {
+                s.set_pack(PackMode::Leaving);
                 false
             }
             Some(ButtonAction::Resume) => {
                 s.paused = false;
+                s.leave_prompt = false;
                 false
             }
             Some(ButtonAction::Guidance) if s.can_guide() => {
                 s.guided = !s.guided;
+                input.flow.guided = s.guided;
                 s.hot = None;
                 s.note = None;
                 s.release_pointer();
                 false
             }
             Some(ButtonAction::Overview) => {
-                s.wide = !s.wide;
+                s.before_overview = Some((s.detail, s.pitch, s.yaw, s.zoom, s.breaker_close));
+                s.wide = true;
+                s.note = None;
                 s.frame();
                 false
             }
             Some(ButtonAction::Return) => {
-                s.wide = false;
                 s.frame();
+                if s.wide
+                    && let Some(view) = s.before_overview.take()
+                {
+                    (s.detail, s.pitch, s.yaw, s.zoom, s.breaker_close) = view;
+                }
+                s.wide = false;
+                false
+            }
+            Some(ButtonAction::BreakerView) if s.can_inspect_breaker() => {
+                let close = !s.breaker_close;
+                s.frame();
+                s.breaker_close = close;
                 false
             }
             Some(ButtonAction::Inspect(part)) => {
                 s.frame();
                 s.detail = Some(part);
                 false
+            }
+            Some(ButtonAction::AfterVisit) if s.briefing && !s.paused && s.can_defer => {
+                match desk.after_visit(&mut s.order, &mut commands) {
+                    Ok(()) => true,
+                    Err(reason) => {
+                        s.note(reason);
+                        false
+                    }
+                }
             }
             Some(ButtonAction::SendAway(visitor)) if !s.paused && s.briefing => {
                 match desk.send_away(&mut s.order, visitor, &mut commands) {
@@ -766,28 +1040,31 @@ pub(super) fn control(
                 }
                 false
             }
-            Some(ButtonAction::Dispatch(tech))
-                if s.briefing && s.occupancy == BayStatus::Free && (!tech || s.tech_available) =>
-            {
-                if tech {
-                    desk.tech.manual = Some(s.unit());
-                    desk.game.record_dispatch();
-                    s.order.work.tech = true;
-                    s.worker_pose = Transform::from_translation(host::entrance(
-                        &scene,
-                        desk.sites.active_site().unwrap(),
-                    ));
-                    spawn_mechanic(&mut commands, s);
-                } else {
-                    *patrol = default();
+            Some(ButtonAction::Hire) if s.briefing && !s.paused && s.can_hire() => {
+                match s
+                    .estimate
+                    .ok_or("Ask for a fresh estimate.")
+                    .and_then(|price| desk.hire(&mut s.order, &input.profile, price))
+                {
+                    Ok(request) => {
+                        input.flow.show_visit(s.unit(), request);
+                        true
+                    }
+                    Err(reason) => {
+                        s.note(reason);
+                        false
+                    }
                 }
+            }
+            Some(ButtonAction::Hero)
+                if s.briefing && !s.paused && s.occupancy == BayStatus::Free =>
+            {
+                *patrol = default();
                 s.note = None;
                 if s.practice {
                     s.worker_pose = shift::approach(s.bay);
                 }
-                if !tech || desk.hero.guards(s.order.site, s.unit()) {
-                    desk.hero.clear();
-                }
+                desk.hero.clear();
                 s.order.work.walking = Some(Location::Bay);
                 s.briefing = false;
                 s.order.work.elapsed = 0.;
@@ -802,7 +1079,7 @@ pub(super) fn control(
                             Action::Upgrade
                                 | Action::Finish(_)
                                 | Action::Select(_)
-                                | Action::PowerJob
+                                | Action::Plan(_)
                         )) =>
             {
                 if s.begin_precision(action) {
@@ -820,7 +1097,7 @@ pub(super) fn control(
                         s.before = before;
                         s.note = None;
                         if action == Action::Refit && s.work().head == s.work().quote.target {
-                            s.packing = true;
+                            s.pack = PackMode::Guided;
                         }
                         if matches!(action, Action::SelectCircuit(_)) {
                             s.chosen = true;
@@ -829,13 +1106,25 @@ pub(super) fn control(
                             s.chosen = false;
                         }
                         if !matches!(action, Action::Finish(_) | Action::Upgrade) {
+                            // Stay at the selected device through the turn, lock and signature.
+                            let close = s.breaker_close
+                                && matches!(
+                                    action,
+                                    Action::SelectCircuit(_)
+                                        | Action::Switch
+                                        | Action::Lock
+                                        | Action::Tag
+                                );
                             s.wide = false;
                             s.frame();
+                            s.breaker_close = close;
                         }
                         // Stowing the drawer returns to the cabinet. Keep
                         // the remaining cable work in sight.
                         if s.work().power.drawer.is_some() {
                             s.detail = Some(cabinet::Part::Rack);
+                        } else if s.work().power.filter_out {
+                            s.detail = Some(cabinet::Part::Fan);
                         }
                         if s.work().complete() {
                             if s.work().status == Status::HandedBack && !s.work().tech {
@@ -845,6 +1134,10 @@ pub(super) fn control(
                         }
                     }
                     Err(error) => {
+                        // A changed site must never turn a declined action into a retry loop.
+                        if s.leaving() {
+                            s.set_pack(PackMode::Guided);
+                        }
                         s.tool = None;
                         s.preview = None;
                         if action == Action::Remove {
@@ -864,11 +1157,49 @@ pub(super) fn control(
         if s.prior.paused {
             desk.clock.pause();
         }
-        selected.0 = s.prior.selected;
-        **orbit = s.prior.orbit;
+        // Keep a cancelled inspection in context. Returning from a repair
+        // or booking a later visit puts the station back in charge of the UI.
+        let done = s.work().status == Status::HandedBack && !s.practice;
+        // Viewing a quote isn't a dispatch. Back keeps the opening until
+        // the player explicitly releases it on the lot.
+        let keep = s.briefing
+            && !stale
+            && !desk.clock.day_ending
+            && s.reservation.is_some()
+            && pressed == Some(ButtonAction::Exit);
+        if keep && let Ok((_, mut c, _)) = desk.units.get_mut(s.unit()) {
+            c.connectors.after_visit = s.reservation;
+        }
+        let deferred = keep
+            || matches!(pressed, Some(ButtonAction::AfterVisit | ButtonAction::Hire)) && !stale;
+        if done {
+            let power = s.work().power;
+            input
+                .flow
+                .handback(s.unit(), &desk, power.filter_cleaned.then_some(power));
+        }
+        selected.0 = if done || deferred {
+            None
+        } else {
+            s.prior.selected
+        };
+        if done || deferred {
+            // Pull back along the same arc as the station camera. The
+            // player can interrupt the move by panning or following a car.
+            mode.focus = Some(s.prior.orbit);
+        } else {
+            **orbit = s.prior.orbit;
+        }
         input.pointer.just_pressed = false;
         garage.active = None;
         return;
+    }
+    // A click approves the estimate visible on the preceding frame.
+    // Refresh after reading input so a changed trip cannot silently cost more.
+    if s.briefing {
+        s.estimate = desk.estimate(&s.order, &input.profile);
+        s.affordable = s.estimate.is_some_and(|q| desk.can_cover(q));
+        s.tech_available = desk.tech.is_available() && desk.tech.dispatch_queue.is_empty();
     }
     if s.paused || s.work().complete() {
         desk.clock.pause();
@@ -885,6 +1216,9 @@ pub(super) fn control(
         }
         if !s.briefing {
             s.order.work.tick(dt);
+            if s.breaker_close && !s.chosen && !s.work().off && s.work().remaining <= 0. {
+                s.frame();
+            }
             s.walk(dt, &input, &desk.drivers.as_readonly());
         }
     }

@@ -12,7 +12,7 @@ use super::incident::{self, IncidentAccess};
 use crate::audio::{PlaySfx, SfxKind};
 use crate::components::BelongsToSite;
 use crate::components::charger::{Charger, FaultType};
-use crate::components::robber::{ROBBER_NAMES, Robber, RobberPhase, RobberVariant};
+use crate::components::robber::{ROBBER_NAMES, Robber, RobberPhase, RobberVariant, StolenCable};
 use crate::resources::{GameClock, ImageAssets, MultiSiteManager};
 use crate::systems::scene::SecuritySystemVisual;
 use crate::systems::sprite::{
@@ -235,7 +235,7 @@ pub fn cable_theft_system(
 pub fn robber_movement_system(
     time: Res<Time>,
     game_clock: Res<GameClock>,
-    mut query: Query<(&mut Robber, &mut Transform)>,
+    mut query: Query<(&mut Robber, &mut Transform, Option<&mut StolenCable>)>,
 ) {
     if game_clock.is_paused() {
         return;
@@ -244,7 +244,7 @@ pub fn robber_movement_system(
     let dt = time.delta_secs();
     let speed_multiplier = game_clock.speed.visual_multiplier();
 
-    for (mut robber, mut transform) in query.iter_mut() {
+    for (mut robber, mut transform, loot) in query.iter_mut() {
         // Only move during walking / fleeing phases
         if robber.phase != RobberPhase::WalkingToCharger && robber.phase != RobberPhase::Fleeing {
             // Reset tilt when not walking (e.g. during Stealing phase)
@@ -252,6 +252,21 @@ pub fn robber_movement_system(
             continue;
         }
 
+        // Give the thief time to take the weight before setting off.
+        // Keep the loaded run near 4.4 m/s at normal speed. Unsuccessful
+        // attempts still turn and flee immediately.
+        let (dt, speed) = if let Some(mut loot) = loot {
+            loot.elapsed += dt;
+            if loot.elapsed <= StolenCable::PICKUP {
+                continue;
+            }
+            (
+                dt.min(loot.elapsed - StolenCable::PICKUP),
+                0.88 * game_clock.speed.drama_multiplier(),
+            )
+        } else {
+            (dt, speed_multiplier)
+        };
         let actor = &mut *robber;
         walking::step(
             &mut transform,
@@ -259,7 +274,7 @@ pub fn robber_movement_system(
             &mut actor.anim_timer,
             actor.move_target,
             dt,
-            speed_multiplier,
+            speed,
         );
     }
 }
@@ -439,6 +454,7 @@ pub fn robber_stealing_system(
             .insert(Sprite::from_image(walking_image));
 
         if theft_succeeded {
+            commands.entity(entity).insert(StolenCable::default());
             // Spawn stolen cable sprite (world-space, follows robber via update system)
             let cable_scale = if let Some(cable_img) = images.get(&image_assets.stolen_cable) {
                 let w = cable_img.size().x as f32;

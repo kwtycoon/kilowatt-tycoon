@@ -24,6 +24,17 @@ pub enum RobberVariant {
     Pink,
 }
 
+/// Only a completed theft gives the fleeing actor a lead. The time since
+/// the break also drives the hand-off from the cabinet to the runner.
+#[derive(Component, Debug, Default)]
+pub struct StolenCable {
+    pub elapsed: f32,
+}
+
+impl StolenCable {
+    pub const PICKUP: f32 = 1.48;
+}
+
 /// Robber entity component (spawned by the cable theft system)
 #[derive(Component, Debug, Clone)]
 pub struct Robber {
