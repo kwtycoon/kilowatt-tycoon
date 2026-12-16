@@ -4,7 +4,8 @@ use std::collections::HashMap;
 
 use bevy::prelude::*;
 
-use crate::components::charger::FaultType;
+use crate::components::charger::{Charger, FaultType};
+use crate::resources::SiteId;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct RepairRequestId(pub u64);
@@ -75,6 +76,19 @@ pub struct RepairRequest {
     pub dispatch_costs_recorded: bool,
 }
 
+impl RepairRequest {
+    /// Bay numbers repeat across sites and a new fault can occur on the
+    /// same entity. Some older companies have no occurrence timestamp.
+    pub(crate) fn matches_charger(&self, charger: &Charger, site: SiteId) -> bool {
+        self.site_id == site
+            && self.charger_id == charger.id
+            && self.fault_type == charger.current_fault
+            && charger
+                .fault_occurred_at
+                .is_none_or(|at| self.occurred_at == at)
+    }
+}
+
 #[derive(Resource, Debug, Default, Clone)]
 pub struct RepairRequestRegistry {
     next_id: u64,
@@ -119,6 +133,41 @@ impl RepairRequestRegistry {
         self.requests.values()
     }
 
+    /// Only live work belongs in frame-by-frame checks. Keep the full
+    /// history for reporting and checkpoints, even after years of play.
+    pub(crate) fn active(&self) -> impl Iterator<Item = &RepairRequest> {
+        self.active_by_charger.values().map(|id| &self.requests[id])
+    }
+
+    /// Observe a live fault without transferring an approval, a locked
+    /// hourly rate or a previous parts purchase to a different incident.
+    /// If a legacy charger lacks a time, retain its first observation.
+    pub(crate) fn observe_fault(
+        &mut self,
+        entity: Entity,
+        site: SiteId,
+        charger: &Charger,
+        now: f32,
+        source: RepairRequestSource,
+    ) -> Option<RepairRequestId> {
+        let fault = charger
+            .current_fault
+            .filter(FaultType::requires_technician)?;
+        if let Some(request) = self.active_for_charger(entity)
+            && request.matches_charger(charger, site)
+        {
+            return Some(request.id);
+        }
+        Some(self.create_or_update_for_fault(
+            entity,
+            charger.id.clone(),
+            site,
+            fault,
+            charger.fault_occurred_at.unwrap_or(now),
+            source,
+        ))
+    }
+
     pub fn create_or_update_for_fault(
         &mut self,
         charger_entity: Entity,
@@ -128,11 +177,7 @@ impl RepairRequestRegistry {
         occurred_at: f32,
         source: RepairRequestSource,
     ) -> RepairRequestId {
-        if let Some(old) = self.active_for_charger(charger_entity)
-            && old.service.is_some()
-        {
-            // A repeated detection can acknowledge an existing order.
-            // A new incident must not inherit the customer's approval.
+        if let Some(old) = self.active_for_charger(charger_entity) {
             if old.site_id == site_id
                 && old.charger_id == charger_id
                 && old.fault_type == Some(fault_type)
@@ -141,15 +186,6 @@ impl RepairRequestRegistry {
                 return old.id;
             }
             self.resolve_for_charger(charger_entity, occurred_at, RepairResolution::Cancelled);
-        } else if let Some(request_id) = self.active_by_charger.get(&charger_entity).copied()
-            && let Some(request) = self.requests.get_mut(&request_id)
-        {
-            request.charger_id = charger_id;
-            request.site_id = site_id;
-            request.fault_type = Some(fault_type);
-            request.occurred_at = occurred_at;
-            request.source = source;
-            return request_id;
         }
 
         self.open(
@@ -172,8 +208,12 @@ impl RepairRequestRegistry {
         source: RepairRequestSource,
     ) -> RepairRequestId {
         debug_assert!(!self.active_by_charger.contains_key(&charger_entity));
+        // An imported high ID must never wrap onto an existing receipt.
+        while self.requests.contains_key(&RepairRequestId(self.next_id)) {
+            self.next_id = self.next_id.wrapping_add(1);
+        }
         let request_id = RepairRequestId(self.next_id);
-        self.next_id += 1;
+        self.next_id = self.next_id.wrapping_add(1);
         let request = RepairRequest {
             id: request_id,
             charger_entity,
@@ -250,12 +290,9 @@ impl RepairRequestRegistry {
         let Some(request) = self.requests.get_mut(&request_id) else {
             return false;
         };
-        if !request.status.is_open()
-            && !matches!(
-                status,
-                RepairRequestStatus::Resolved | RepairRequestStatus::Cancelled
-            )
-        {
+        // Only resolve() can close a request. It also records the outcome
+        // and releases the charger from the active index.
+        if !request.status.is_open() || !status.is_open() {
             return false;
         }
         request.status = status;
@@ -292,9 +329,11 @@ impl RepairRequestRegistry {
         let Some(request) = self.requests.get_mut(&request_id) else {
             return false;
         };
-        let was_already_recorded = request.dispatch_costs_recorded;
+        if !request.status.is_open() || request.dispatch_costs_recorded {
+            return false;
+        }
         request.dispatch_costs_recorded = true;
-        !was_already_recorded
+        true
     }
 
     /// Normalize in-flight technician work to a re-dispatchable state at day end.
@@ -331,6 +370,9 @@ impl RepairRequestRegistry {
         let Some(request) = self.requests.get_mut(&request_id) else {
             return false;
         };
+        if !request.status.is_open() {
+            return false;
+        }
         request.resolved_at = Some(resolved_at);
         request.resolution = Some(resolution);
         request.status = match resolution {

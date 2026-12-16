@@ -6,7 +6,7 @@
 //! **This module never mutates game state or injects input events.**
 //! All test interactions still go through real browser input (touch, mouse, keyboard).
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
@@ -16,7 +16,7 @@ use wasm_bindgen::JsValue;
 
 use crate::helpers::WorldProjection;
 use crate::resources::{
-    BuildState, BuildTool, GameClock, GameState, MultiSiteManager, SiteGrid, TileContent,
+    BuildState, BuildTool, GameClock, GameState, MultiSiteManager, SiteGrid, SiteState,
     TutorialState,
 };
 use crate::states::{AppState, DayEndScrollBody, KpiToggleButton};
@@ -51,7 +51,9 @@ struct BridgeSnapshot {
     num_owned_sites: usize,
     viewed_site_id: Option<u32>,
     carousel_index: usize,
-    elements: HashMap<String, ElementRect>,
+    // Stable key order keeps identical frames byte-for-byte equal so we
+    // can skip rebuilding the JS object when the game is idle.
+    elements: BTreeMap<String, ElementRect>,
 }
 
 #[derive(Resource, Default)]
@@ -228,6 +230,7 @@ pub fn update_test_bridge(
     game_clock: Res<GameClock>,
     game_state: Res<GameState>,
     build_state: Res<BuildState>,
+    guide: Res<crate::ui::PlacementGuide>,
     multi_site: Res<MultiSiteManager>,
     carousel: Res<RentCarouselState>,
     mut bridge: ResMut<TestBridgeState>,
@@ -260,7 +263,7 @@ pub fn update_test_bridge(
         num_owned_sites: multi_site.owned_sites.len(),
         viewed_site_id: multi_site.viewed_site_id.map(|id| id.0),
         carousel_index: carousel.current_index,
-        elements: HashMap::new(),
+        elements: BTreeMap::new(),
     };
 
     // The two renderers can have separate buttons for the same action.
@@ -405,8 +408,9 @@ pub fn update_test_bridge(
         if let Some(site) = multi_site.active_site() {
             add_placement_hints(
                 &mut snapshot.elements,
-                &site.grid,
-                site.world_offset(),
+                site,
+                &guide,
+                build_state.selected_tool,
                 &camera,
             );
         }
@@ -414,80 +418,53 @@ pub fn update_test_bridge(
 
     if let Ok(json) = serde_json::to_string(&snapshot) {
         if json != bridge.json {
-            bridge.json.clone_from(&json);
             push_to_window(&json);
+            bridge.json = json;
         }
     }
 }
 
-/// Scan the active site grid for valid charger and transformer placement
-/// positions and insert them as screen-space `ElementRect`s in CSS pixels.
+/// Project the same targets the player can select. Camera tests also use
+/// free pads as stationary landmarks while no tool is selected.
 fn add_placement_hints(
-    elements: &mut HashMap<String, ElementRect>,
-    grid: &SiteGrid,
-    site_offset: Vec2,
+    elements: &mut BTreeMap<String, ElementRect>,
+    site: &SiteState,
+    guide: &crate::ui::PlacementGuide,
+    tool: BuildTool,
     camera: &crate::helpers::WorldView,
 ) {
-    let hint_size = 20.0;
-    let mut charger_idx: usize = 0;
-    let mut transformer_idx: usize = 0;
-
-    for ((x, y), tile) in grid.iter_tiles() {
-        if let Some((dx, dy)) = tile.content.charger_offset() {
-            let pad_x = x + dx;
-            let pad_y = y + dy;
-            if !grid.is_valid(pad_x, pad_y) {
-                continue;
-            }
-            let pad_content = grid.get_content(pad_x, pad_y);
-            let pad_free = matches!(
-                pad_content,
-                TileContent::ChargerPad
-                    | TileContent::Lot
-                    | TileContent::Grass
-                    | TileContent::Empty
-                    | TileContent::WheelStop
+    let offset = site.world_offset();
+    let mut project = |name: String, x: i32, y: i32| {
+        let world = SiteGrid::grid_to_world(x, y) + offset;
+        if let Some(css) = camera.screen(world.extend(0.), 0.) {
+            elements.insert(
+                name,
+                ElementRect {
+                    x: css.x - 10.,
+                    y: css.y - 10.,
+                    width: 20.,
+                    height: 20.,
+                },
             );
-            let bay_free = tile.linked_charger_pad.is_none() && !tile.has_adjacent_charger;
-            if pad_free && bay_free {
-                let world = SiteGrid::grid_to_world(pad_x, pad_y) + site_offset;
-                if let Some(css) = camera.screen(world.extend(0.0), 0.) {
-                    let name = format!("PlacementHint_Charger_{charger_idx}");
-                    elements.insert(
-                        name,
-                        ElementRect {
-                            x: css.x - hint_size / 2.0,
-                            y: css.y - hint_size / 2.0,
-                            width: hint_size,
-                            height: hint_size,
-                        },
-                    );
-                    charger_idx += 1;
-                }
-            }
         }
-
-        if tile.content == TileContent::Grass && !tile.is_locked {
-            if grid
-                .can_place_footprint(x, y, crate::resources::StructureSize::TwoByTwo)
-                .is_ok()
-            {
-                // Placement uses the clicked tile as the footprint's anchor.
-                // The center of a 2x2 structure is a corner shared by four tiles.
-                let anchor = SiteGrid::grid_to_world(x, y) + site_offset;
-                if let Some(css) = camera.screen(anchor.extend(0.0), 0.) {
-                    let name = format!("PlacementHint_Transformer_{transformer_idx}");
-                    elements.insert(
-                        name,
-                        ElementRect {
-                            x: css.x - hint_size / 2.0,
-                            y: css.y - hint_size / 2.0,
-                            width: hint_size,
-                            height: hint_size,
-                        },
-                    );
-                    transformer_idx += 1;
-                }
+    };
+    let grid = &site.grid;
+    let pads = grid
+        .iter_tiles()
+        .filter(|(_, tile)| tile.content.is_parking())
+        .filter_map(|((x, y), _)| grid.free_charger_pad(x, y).ok());
+    for (i, (x, y)) in pads.enumerate() {
+        project(format!("PlacementHint_Charger_{i}"), x, y);
+    }
+    if tool.is_transformer() {
+        for (i, &(x, y)) in guide.anchors(site, tool).iter().enumerate() {
+            project(format!("PlacementHint_Transformer_{i}"), x, y);
+        }
+    } else if tool == BuildTool::Sell {
+        for (i, unit) in grid.transformers.iter().enumerate() {
+            let (x, y) = unit.pos;
+            if grid.sale_target(x, y).is_some() {
+                project(format!("SaleHint_Transformer_{i}"), x, y);
             }
         }
     }

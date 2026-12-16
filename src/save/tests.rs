@@ -493,7 +493,13 @@ fn real_map_company_restores_hardware_and_site_scoped_dispatches() {
     assert!(contracts.accept_contract(&contract_id, 1));
     contracts.active[0].breaches_total = 2;
     let cash = w.resource::<GameState>().cash;
+    // The inactive sites need live equipment bindings too. A new
+    // world will have different entity IDs, even on an identical map.
     let count = w.query::<&Transformer>().iter(w).count();
+    assert!(count > 1);
+    for mut unit in w.query::<&mut Transformer>().iter_mut(w) {
+        unit.current_temp_c = 68.;
+    }
     let original = Company::capture(w, false);
     assert!(original.valid());
     let json = serde_json::to_vec(&original).unwrap();
@@ -517,6 +523,19 @@ fn real_map_company_restores_hardware_and_site_scoped_dispatches() {
     assert_ne!(old2, second);
     assert_eq!(w.resource::<ChargerIndex>().count(), 5);
     assert_eq!(w.query::<&Transformer>().iter(w).count(), count);
+    for (e, unit) in w.query::<(Entity, &Transformer)>().iter(w) {
+        let parent = w
+            .get::<ChildOf>(e)
+            .expect("a restored transformer belongs to its lot");
+        let site = w
+            .resource::<MultiSiteManager>()
+            .get_site(unit.site_id)
+            .unwrap();
+        assert_eq!(Some(parent.parent()), site.root_entity);
+        let (x, y) = unit.grid_pos;
+        assert_eq!(site.grid.get_transformer_at(x, y).unwrap().entity, Some(e));
+        assert_eq!(unit.current_temp_c, 68.);
+    }
     assert_eq!(w.resource::<GameState>().cash, cash);
     assert_eq!(w.resource::<PlayerProfile>().name, "Volt & Fils ⚡");
     assert_eq!(
@@ -552,6 +571,46 @@ fn real_map_company_restores_hardware_and_site_scoped_dispatches() {
         assert_eq!(c.connectors.heads[0].flex, 0.42);
         assert!(c.anti_theft_cable);
     }
+}
+
+#[test]
+fn a_checkpoint_cannot_overwrite_an_order_or_give_one_cabinet_two_live_jobs() {
+    let folder = TestFolder::new();
+    let mut app = boot(&folder, Launch::New);
+    let w = app.world_mut();
+    add_sites(w, &[SiteArchetype::ParkingLot]);
+    let site = SiteId(1);
+    let id = charger(w, site);
+    let mut unit = w.get_mut::<Charger>(id).unwrap();
+    unit.current_fault = Some(FaultType::CableDamage);
+    unit.fault_occurred_at = Some(1.);
+    let name = unit.id.clone();
+    let mut requests = w.resource_mut::<RepairRequestRegistry>();
+    let old = requests.create_or_update_for_fault(
+        id,
+        name.clone(),
+        site,
+        FaultType::CableDamage,
+        0.,
+        RepairRequestSource::ManualDispatch,
+    );
+    let new = requests.create_or_update_for_fault(
+        id,
+        name,
+        site,
+        FaultType::CableDamage,
+        1.,
+        RepairRequestSource::ManualDispatch,
+    );
+    let mut save = Company::capture(w, false);
+    assert!(save.valid(), "a closed order can share the same cabinet");
+    assert_eq!(save.equipment.repairs[0].id, old);
+    assert_eq!(save.equipment.repairs[1].id, new);
+    save.equipment.repairs[0].id = new;
+    assert!(!save.valid(), "duplicate receipt ID");
+    save.equipment.repairs[0] = save.equipment.repairs[1].clone();
+    save.equipment.repairs[0].id = old;
+    assert!(!save.valid(), "ambiguous active job on restore");
 }
 
 #[test]
@@ -699,6 +758,48 @@ fn a_late_ticket_has_the_same_remaining_time_and_single_penalty_after_reload() {
             );
         }
     }
+}
+
+#[test]
+fn both_decks_open_once_and_a_late_pause_preserves_the_opening_checkpoint() {
+    use crate::ui::sidebar::{StartDayButton, handle_start_day_button};
+    let folder = TestFolder::new();
+    let mut app = boot(&folder, Launch::New);
+    let w = app.world_mut();
+    add_sites(w, &[SiteArchetype::ParkingLot]);
+    watch_build(w);
+    let site_id = w.resource::<MultiSiteManager>().viewed_site_id;
+    let mut build = w.resource_mut::<BuildState>();
+    build.is_dragging = true;
+    build.last_placed_tile = Some((4, 5));
+    let mut game = w.resource_mut::<GameState>();
+    game.daily_history.current_day.site_id = None;
+    game.add_charging_revenue(31.);
+    let at_open = game.cash;
+    w.spawn((StartDayButton, Interaction::Pressed));
+    w.spawn((StartDayButton, Interaction::Pressed));
+    app.add_systems(Update, handle_start_day_button)
+        .add_systems(PostUpdate, |mut next: ResMut<NextState<AppState>>| {
+            crate::states::request_pause(&mut next);
+        })
+        .add_systems(Last, watch_build);
+    app.update();
+    let w = app.world();
+    let build = w.resource::<BuildState>();
+    assert!(build.is_open && !build.is_dragging && build.last_placed_tile.is_none());
+    assert!(!w.resource::<GameClock>().is_paused());
+    assert_eq!(
+        w.resource::<GameState>().daily_history.current_day.site_id,
+        site_id
+    );
+    assert!(matches!(
+        w.resource::<NextState<AppState>>(),
+        NextState::Pending(AppState::Paused)
+    ));
+    let loaded = boot(&folder, Launch::Continue);
+    assert_eq!(loaded.world().resource::<GameState>().cash, at_open);
+    assert!(!loaded.world().resource::<BuildState>().is_open);
+    assert_eq!(loaded.world().resource::<GameClock>().game_time, 0.);
 }
 
 #[test]

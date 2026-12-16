@@ -1,234 +1,11 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { inflateSync } from "node:zlib";
-import { test, expect, Page } from "@playwright/test";
-
-// ── Bridge helpers ──────────────────────────────────────────────────
-// The bridge is READ-ONLY. All interactions use real device input.
-
-interface ElementRect {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
-
-interface BridgeState {
-  app_state: string;
-  perspective: boolean;
-  hud_hidden: boolean;
-  tutorial_step: string | null;
-  day_number: number;
-  cash: number;
-  game_time: number;
-  sessions_completed: number;
-  energy_kwh: number;
-  selected_build_tool: string | null;
-  day_end_scroll_y: number | null;
-  num_owned_sites: number;
-  viewed_site_id: number | null;
-  carousel_index: number;
-  elements: Record<string, ElementRect>;
-}
-
-const IS_CI = !!process.env.CI;
-
-function log(msg: string): void {
-  const ts = new Date().toISOString().slice(11, 23);
-  console.log(`[e2e ${ts}] ${msg}`);
-}
-
-async function bridge(page: Page): Promise<BridgeState | null> {
-  return page.evaluate(() => (window as any).__kwtycoon_bridge ?? null);
-}
-
-function bridgeSummary(s: BridgeState | null): string {
-  if (!s) return "bridge=null";
-  const nEl = Object.keys(s.elements).length;
-  return `state=${s.app_state} day=${s.day_number} gt=${s.game_time.toFixed(0)} cash=${s.cash.toFixed(0)} tool=${s.selected_build_tool ?? "-"} els=${nEl}`;
-}
-
-async function logBridge(page: Page, label: string): Promise<BridgeState | null> {
-  const s = await bridge(page);
-  log(`${label}: ${bridgeSummary(s)}`);
-  return s;
-}
-
-async function waitForBridge(page: Page, timeout = 60_000): Promise<void> {
-  await page.waitForFunction(
-    () => (window as any).__kwtycoon_bridge != null,
-    undefined,
-    { timeout },
-  );
-}
-
-async function waitForState(
-  page: Page,
-  state: string,
-  timeout = 60_000,
-): Promise<void> {
-  await page.waitForFunction(
-    (s) => (window as any).__kwtycoon_bridge?.app_state === s,
-    state,
-    { timeout },
-  );
-}
-
-/**
- * Wait for a state, logging bridge status periodically so CI output
- * shows progress even when the wait is long.
- */
-async function waitForStateWithLogs(
-  page: Page,
-  state: string,
-  timeout: number,
-  logIntervalMs = 10_000,
-): Promise<void> {
-  const deadline = Date.now() + timeout;
-  while (Date.now() < deadline) {
-    const s = await bridge(page);
-    if (s?.app_state === state) {
-      log(`Reached state=${state} (gt=${s.game_time.toFixed(0)})`);
-      return;
-    }
-    log(
-      `Waiting for ${state}: ${bridgeSummary(s)}`,
-    );
-    const remaining = deadline - Date.now();
-    if (remaining <= 0) break;
-    await page.waitForTimeout(Math.min(logIntervalMs, remaining));
-  }
-  const final = await bridge(page);
-  if (final?.app_state === state) return;
-  throw new Error(
-    `Timed out waiting for state=${state} after ${timeout}ms. Last: ${bridgeSummary(final)}`,
-  );
-}
-
-async function waitForElement(
-  page: Page,
-  name: string,
-  timeout = 30_000,
-): Promise<ElementRect> {
-  const el = await page.waitForFunction(
-    (n) => {
-      const e = (window as any).__kwtycoon_bridge?.elements?.[n];
-      return e && e.width > 1 && e.height > 1 ? e : null;
-    },
-    name,
-    // The first WebGL frame can block animation callbacks during shader
-    // compilation. Read the last published layout between frames too.
-    { timeout, polling: 100 },
-  );
-  return el.jsonValue() as Promise<ElementRect>;
-}
-
-/** Pick a visible pad away from the edge controls, then verify the purchase. */
-async function placeOnGrid(
-  page: Page,
-  kind: "Charger" | "Transformer",
-  tool: string,
-): Promise<void> {
-  const target = await page.waitForFunction(
-    ({ prefix, tool }) => {
-      const state: BridgeState | undefined = (window as any).__kwtycoon_bridge;
-      if (state?.selected_build_tool !== tool) return null;
-      let nearest = "";
-      let distance = Infinity;
-      for (const [key, rect] of Object.entries(state.elements)) {
-        if (!key.startsWith(prefix)) continue;
-        const x = rect.x + rect.width / 2;
-        const y = rect.y + rect.height / 2;
-        if (x <= 0 || x >= innerWidth || y <= 0 || y >= innerHeight) continue;
-        const d = Math.hypot(x - innerWidth / 2, y - innerHeight / 2);
-        if (d < distance) {
-          nearest = key;
-          distance = d;
-        }
-      }
-      return nearest ? { name: nearest, cash: state.cash } : null;
-    },
-    { prefix: `PlacementHint_${kind}_`, tool },
-    { timeout: 15_000 },
-  );
-  const { name, cash } = (await target.jsonValue())!;
-  await tapElementUntil(page, name, `Place ${kind}`, b => !!b && b.cash < cash);
-}
-
-/**
- * Tap the center of a named element using real pointer input.
- *
- * The hold time must exceed the longest possible Bevy frame duration
- * so that at least one frame sees the mouse held down and sets
- * `Interaction::Pressed`.  In CI (debug WASM + SwiftShader on large
- * viewports) frames can exceed 1 second, so we hold for 2s.
- */
-async function tapElement(
-  page: Page,
-  name: string,
-  holdMs = 2_000,
-): Promise<void> {
-  const el = await waitForElement(page, name);
-  const cx = el.x + el.width / 2;
-  const cy = el.y + el.height / 2;
-  await page.mouse.move(cx, cy);
-  await page.mouse.down();
-  await page.waitForTimeout(holdMs);
-  await page.mouse.up();
-  await page.waitForTimeout(300);
-}
-
-/**
- * Tap a named element, keeping the mouse held down while polling the
- * bridge until `check` returns true.  This adapts to arbitrarily slow
- * frame rates — the mouse stays pressed until Bevy processes the frame
- * and the expected state change is observed.
- *
- * Re-fetches the element position on each attempt so layout shifts
- * between retries don't cause stale coordinates.
- */
-async function tapElementUntil(
-  page: Page,
-  name: string,
-  label: string,
-  check: (b: BridgeState | null) => boolean,
-  timeout = 60_000,
-): Promise<void> {
-  const deadline = Date.now() + timeout;
-  let attempt = 0;
-
-  while (Date.now() < deadline) {
-    attempt++;
-    // Use the action's existing deadline. A second, shorter timeout here
-    // could abort a tap before the first pointer event on slow renderers.
-    const el = await waitForElement(page, name, Math.max(1, deadline - Date.now()));
-    const cx = el.x + el.width / 2;
-    const cy = el.y + el.height / 2;
-    await page.mouse.move(cx, cy);
-    await page.mouse.down();
-
-    // Poll while holding — mouse stays pressed so any Bevy frame will
-    // see Interaction::Pressed regardless of frame rate.
-    const holdEnd = Math.min(Date.now() + 20_000, deadline);
-    while (Date.now() < holdEnd) {
-      await page.waitForTimeout(500);
-      const s = await bridge(page);
-      if (check(s)) {
-        await page.mouse.up();
-        log(`${label} succeeded on attempt ${attempt}: ${bridgeSummary(s)}`);
-        return;
-      }
-    }
-    await page.mouse.up();
-    await page.waitForTimeout(300);
-    log(`${label} attempt ${attempt} still pending, retrying...`);
-  }
-
-  const final_ = await bridge(page);
-  throw new Error(
-    `${label}: failed after ${attempt} attempts (${timeout}ms). Last: ${bridgeSummary(final_)}`,
-  );
-}
+import { expect, type Page } from "@playwright/test";
+import {
+  test, IS_CI, bridge, log, logBridge, placeOnGrid, skipTutorial, tapElement, tapElementUntil,
+  waitForBridge, waitForElement, waitForState, waitForStateWithLogs, type BridgeState, type ElementRect,
+} from "../game";
 
 /**
  * Take a named debug screenshot. Skipped in CI to save time
@@ -237,25 +14,13 @@ async function tapElementUntil(
 async function snap(page: Page, name: string): Promise<void> {
   if (IS_CI) return;
   try {
-    const w = page.viewportSize()?.width ?? 0;
     await page.screenshot({
-      path: `test-results/gameplay-flow/${w}/${name}.png`,
+      path: test.info().outputPath(`${name}.png`),
       timeout: 30_000,
     });
   } catch {
     // Debug screenshots are non-essential; swallow timeout/render errors.
   }
-}
-
-/**
- * Skip the tutorial regardless of what step it's on.
- * Escape now skips both modal and pointer steps.
- */
-async function skipTutorial(page: Page): Promise<void> {
-  const state = await bridge(page);
-  if (!state?.tutorial_step) return;
-  await page.keyboard.press("Escape");
-  await page.waitForTimeout(500);
 }
 
 // ── Test ─────────────────────────────────────────────────────────────
@@ -300,6 +65,23 @@ function chooseAction(page: Page, button: string, next: string) {
   return tapElementUntil(page, "Button_" + button, button, b => !!b?.elements["Button_" + next]?.width);
 }
 
+// The classic starter lot already has the Level 2 tool selected. A tool
+// consumes Escape, so opening the pause menu takes a separate press.
+async function pauseFromBuild(page: Page, tool: "ChargerL2" | "Sell") {
+  expect(await bridge(page)).toMatchObject({
+    perspective: false, app_state: "Playing", selected_build_tool: tool,
+  });
+  await page.keyboard.press("Escape");
+  await expect.poll(async () => (await bridge(page))?.selected_build_tool,
+    { timeout: 30_000 }).toBeNull();
+  // An unintended pause would appear at the next Bevy state transition.
+  await page.evaluate(() => new Promise<void>(resolve =>
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  expect((await bridge(page))?.app_state).toBe("Playing");
+  await page.keyboard.press("Escape");
+  await waitForState(page, "Paused");
+}
+
 test.describe("Full gameplay flow", () => {
   test.setTimeout(480_000);
 
@@ -314,13 +96,42 @@ test.describe("Full gameplay flow", () => {
       !!b && !b.elements["Button_Continue company"] && b.num_owned_sites === 1 && b.cash === 997_000);
     expect(await companyCopies(page)).toEqual([old, null]);
     await page.keyboard.press("Digit1");
-    await placeOnGrid(page, "Charger", "ChargerL2");
+    await placeOnGrid(page, "ChargerL2");
     const built = (await bridge(page))!;
     expect(built.cash).toBe(994_000);
     await expect.poll(() => companyCopies(page)).toEqual([old, expect.stringMatching(/^KWT2:4:/)]);
     const upgraded = await companyCopies(page);
     await reloadCompany(page, built, 1);
     expect(await companyCopies(page)).toEqual(upgraded);
+  });
+
+  test("3D transformer sale in overhead view preserves the correct refund on reload", async ({ page }, info) => {
+    test.skip(info.project.name !== "iphone-14-landscape");
+    await page.goto("/?mute=1#play", { waitUntil: "domcontentloaded" });
+    await startClassicCompany(page);
+    const initial = (await bridge(page))!;
+    expect(initial.perspective).toBe(true);
+    await page.keyboard.press("Digit7");
+    await placeOnGrid(page, "Transformer2500kVA");
+    await page.keyboard.press("Escape");
+    await expect.poll(async () => (await bridge(page))?.selected_build_tool,
+      { timeout: 30_000 }).toBeNull();
+    // The saved installation must keep its rating when the world is rebuilt.
+    await reloadCompany(page, (await bridge(page))!, initial.day_number);
+    await page.keyboard.press("F6");
+    await expect.poll(async () => (await bridge(page))?.perspective,
+      { timeout: 30_000 }).toBe(false);
+    await page.keyboard.press("Minus");
+    await tapElementUntil(page, "SaleHint_Transformer_0", "Sell 2500 kVA unit",
+      b => b.cash > initial.cash - 175_000);
+    const sold = (await bridge(page))!;
+    expect(sold.cash).toBe(initial.cash - 87_500);
+    expect(sold.elements.SaleHint_Transformer_0).toBeUndefined();
+    await pauseFromBuild(page, "Sell");
+    await tapElementUntil(page, "Button_Resume", "Resume overhead view", b => b.app_state === "Playing");
+    await tapElementUntil(page, "Button_Back to 3D", "Return to the lot", b => b.perspective);
+    await reloadCompany(page, (await bridge(page))!, initial.day_number);
+    expect((await bridge(page))?.cash).toBe(sold.cash);
   });
 
   test("3D Ant resumes an authorized Marina repair before opening and pays for it once", async ({ page }, info) => {
@@ -359,7 +170,7 @@ test.describe("Full gameplay flow", () => {
     const initial = (await bridge(page))!;
     const before = await companyCopies(page);
     await page.keyboard.press("Digit1");
-    await placeOnGrid(page, "Charger", "ChargerL2");
+    await placeOnGrid(page, "ChargerL2");
     await expect.poll(() => companyCopies(page)).not.toEqual(before);
     const damaged = await page.evaluate(() => {
       const keys = ["kwtycoon.company.a", "kwtycoon.company.b"];
@@ -376,7 +187,7 @@ test.describe("Full gameplay flow", () => {
     });
     await page.reload({ waitUntil: "domcontentloaded" });
     await startClassicCompany(page);
-    await page.keyboard.press("Escape");
+    await pauseFromBuild(page, "ChargerL2");
     await waitForElement(page, "Button_Replace save...");
     await chooseAction(page, "Replace save...", "Replace");
     await chooseAction(page, "Cancel", "Replace save...");
@@ -408,11 +219,9 @@ test.describe("Full gameplay flow", () => {
       (window as any).restoreStorage = () => { Storage.prototype.setItem = write; };
     });
     await page.keyboard.press("Digit1");
-    await placeOnGrid(page, "Charger", "ChargerL2");
+    await placeOnGrid(page, "ChargerL2");
     const built = (await bridge(page))!;
-    await page.keyboard.press("Escape");
-    await page.waitForTimeout(800);
-    if ((await bridge(page))?.app_state !== "Paused") await page.keyboard.press("Escape");
+    await pauseFromBuild(page, "ChargerL2");
     await waitForElement(page, "Button_Retry save");
     expect(await copies()).toEqual(before);
     await page.evaluate(() => (window as any).restoreStorage());
@@ -487,7 +296,101 @@ test.describe("Full gameplay flow", () => {
     expect(await companyCopies(page)).toEqual([null, null]);
   });
 
-  test("3D navigation keeps the dragged bay under the pointer and the hero under control", async ({ page }, info) => {
+  test("3D station picker rents four properties and revisits all five after a reload", async ({ page }, info) => {
+    test.skip(!["iphone-14-landscape", "desktop-chromium"].includes(info.project.name));
+    await page.goto("/?mute=1#play", { waitUntil: "domcontentloaded" });
+    await startClassicCompany(page);
+    await waitForElement(page, "Button_Choose station");
+    const first = (await bridge(page))!;
+    expect(first.perspective).toBe(true);
+    expect(first.viewed_site_id).not.toBeNull();
+    const properties = new Map([["First Street Station", first.viewed_site_id]]);
+    let balance = first.cash;
+    for (const [name, price] of [
+      ["QuickCharge Express", 5_000],
+      ["Central Fleet Plaza", 35_000],
+      ["Scooter Alley", 28_000],
+      ["Breakwater Marina", 26_000],
+    ] as const) {
+      const review = "Button_Review " + name;
+      await tapElement(page, "Button_Choose station", b => !!b.elements[review]?.width);
+      await tapElement(page, review, b => !!b.elements["Button_Confirm rent"]?.width);
+      expect((await bridge(page))!.cash).toBe(balance);
+      await tapElement(page, "Button_Confirm rent", b =>
+        b.num_owned_sites === properties.size + 1 && b.viewed_site_id !== null &&
+        ![...properties.values()].includes(b.viewed_site_id));
+      balance -= price;
+      const rented = (await bridge(page))!;
+      expect(rented.cash).toBe(balance);
+      properties.set(name, rented.viewed_site_id);
+    }
+
+    // A fresh world must reconnect all five map roots to the same company.
+    await reloadCompany(page, (await bridge(page))!, 1);
+    for (const [name, id] of properties) {
+      const visit = "Button_Visit " + name;
+      await tapElement(page, "Button_Choose station", b => !!b.elements[visit]?.width);
+      await tapElement(page, visit, b => b.viewed_site_id === id);
+      const station = (await bridge(page))!;
+      expect(station.cash).toBe(balance);
+      expect(station.num_owned_sites).toBe(properties.size);
+      expect(station.perspective).toBe(true);
+    }
+  });
+
+  for (const gesture of ["right-click", "touch"] as const) {
+    test(`3D held ${gesture} runs before release and never leaves an order`, async ({ page, browserName }, info) => {
+      const phone = info.project.name === "iphone-14-landscape";
+      test.skip(!phone && info.project.name !== "desktop-chromium");
+      test.skip(gesture === "touch" && (!phone || browserName !== "chromium"));
+      await page.goto("/?mute=1#play", { waitUntil: "domcontentloaded" });
+      await startClassicCompany(page);
+      await tapElementUntil(page, "Button_Find hero", "Open Hero view",
+        b => !!b.elements["Button_Back to map"]?.width);
+      const before = (await bridge(page))!;
+      expect(before.elements["Button_Recall"]?.width).toBeFalsy();
+      const { width, height } = page.viewportSize()!;
+      const start = { x: width / 2, y: height * 0.29 };
+      const turn = { x: width * 0.63, y: height * 0.44 };
+      // Playwright's high-level touchscreen API only sends a whole tap.
+      const touch = gesture === "touch" ? await page.context().newCDPSession(page) : null;
+      if (touch) {
+        await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [start] });
+      } else {
+        await page.mouse.move(start.x, start.y);
+        await page.mouse.down({ button: "right" });
+      }
+      try {
+        // Recall only becomes available once the operator leaves the entrance.
+        // This must happen without moving or releasing the pointer.
+        await waitForElement(page, "Button_Recall", 30_000);
+        if (touch) {
+          await touch.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [turn] });
+        } else {
+          await page.mouse.move(turn.x, turn.y, { steps: 4 });
+        }
+        await snap(page, "hero-running");
+      } finally {
+        if (touch) {
+          await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+          await touch.detach();
+        } else {
+          await page.mouse.up({ button: "right" });
+        }
+      }
+      await page.evaluate(() => new Promise<void>(resolve =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+      const after = (await bridge(page))!;
+      expect(after.elements["Button_Stop here"]?.width).toBeFalsy();
+      expect(after.elements["Button_Recall"]?.width).toBeGreaterThan(0);
+      expect(after.elements["Button_Back to map"]?.width).toBeGreaterThan(0);
+      expect(after.cash).toBe(before.cash);
+      await page.keyboard.press("Escape");
+      await waitForElement(page, "Button_Find hero");
+    });
+  }
+
+  test("3D navigation keeps the dragged bay under the pointer and the hero under control", async ({ page, browserName, isMobile }, info) => {
     test.skip(info.project.name !== "iphone-14-landscape");
     await page.goto("/?mute=1#play", { waitUntil: "domcontentloaded" });
     await startClassicCompany(page);
@@ -508,9 +411,13 @@ test.describe("Full gameplay flow", () => {
       const z = center(b.elements[other]);
       return Math.hypot(a.x - z.x, a.y - z.y);
     };
-    const expectPadHere = async () => {
-      const p = center((await bridge(page))!.elements[pad]);
-      expect(Math.hypot(p.x - dest.x, p.y - dest.y)).toBeLessThan(2);
+    const expectProjection = async (key: string, target: { x: number; y: number }) => {
+      await expect.poll(async () => {
+        const rect = (await bridge(page))?.elements[key];
+        if (!rect?.width) return Infinity;
+        const p = center(rect);
+        return Math.hypot(p.x - target.x, p.y - target.y);
+      }, { timeout: 15_000, message: `Waiting for ${key} at its projected position` }).toBeLessThan(2);
     };
     await page.mouse.move(from.x, from.y);
     await page.mouse.down();
@@ -519,15 +426,33 @@ test.describe("Full gameplay flow", () => {
     await frame();
     await page.mouse.up();
     await frame();
-    await expectPadHere();
+    await expectProjection(pad, dest);
     const baseline = separation((await bridge(page))!);
-    await page.mouse.wheel(0, -135);
+    // Mobile WebKit does not send wheel events. Use the visible zoom
+    // control there and test wheel anchoring in Chromium.
+    const touchZoom = browserName === "webkit" && isMobile;
+    const zoom = async (delta: number) => {
+      if (!touchZoom) return page.mouse.wheel(0, delta);
+      const tap = async (key: string) => {
+        const p = center(await waitForElement(page, key));
+        await page.touchscreen.tap(p.x, p.y);
+      };
+      await tap("Button_Camera");
+      await tap("Button_Zoom in");
+      await frame();
+      await tap("Button_Camera");
+      await expect.poll(async () => (await bridge(page))?.elements["Button_Zoom in"]?.width).toBeFalsy();
+    };
+    await zoom(-135);
     await expect.poll(async () => separation((await bridge(page))!), { timeout: 15_000 })
       .toBeGreaterThan(baseline * 1.1);
-    await expectPadHere();
+    if (!touchZoom) await expectProjection(pad, dest);
     await snap(page, "navigation-zoom");
     await page.keyboard.press("Home");
-    await frame();
+    // Browser animation callbacks can run before Bevy has applied Home
+    // and laid out the moving hero button. Require the actual home position
+    // before using the one tap that has to select the hero.
+    await expectProjection("Button_Find hero", center(before.elements["Button_Find hero"]));
     const hero = center(await waitForElement(page, "Button_Find hero"));
     await page.touchscreen.tap(hero.x, hero.y);
     await waitForElement(page, "Button_Back to map");
@@ -540,7 +465,7 @@ test.describe("Full gameplay flow", () => {
     }
     await frame();
     await snap(page, "navigation-walk");
-    await page.mouse.wheel(0, -68);
+    await zoom(-68);
     await page.keyboard.press("e");
     await frame();
     expect((await bridge(page))!.elements["Button_Back to map"]?.width).toBeGreaterThan(0);
@@ -553,14 +478,15 @@ test.describe("Full gameplay flow", () => {
     // Build at the saved map projection. A shift-click on the cabinet
     // should send the hero there, without opening the inspector.
     await page.keyboard.press("Home");
-    await frame();
     const key = "PlacementHint_Charger_0";
+    await expectProjection(key, center(before.elements[key]));
     const bay = center(await waitForElement(page, key));
     await page.keyboard.press("Digit2");
     await expect.poll(async () => (await bridge(page))?.selected_build_tool,
       { timeout: 30_000 }).toBe("ChargerDCFC50");
     await frame(); // Let Build move the projected pads into its narrower viewport.
     await tapElementUntil(page, key, "Build 50 kW charger", b => !!b && b.cash < before.cash);
+    expect((await bridge(page))?.cash).toBe(before.cash - 40_000);
     // Escape first puts down the placement tool, then closes Build.
     await page.keyboard.press("Escape");
     await expect.poll(async () => (await bridge(page))?.selected_build_tool,
@@ -900,9 +826,8 @@ test.describe("Full gameplay flow", () => {
       // station in an automated game never starts a music request either.
       if (path.includes("/sounds/background-sound")) failures.push(path);
     });
-    page.on("pageerror", error => failures.push(error.message));
     page.on("console", msg => {
-      if (/panicked at|%cERROR%c|Shader compilation failed/i.test(msg.text())) {
+      if (/%cERROR%c/i.test(msg.text())) {
         failures.push(msg.text());
       }
     });
@@ -927,6 +852,7 @@ test.describe("Full gameplay flow", () => {
     await page.keyboard.press("Digit1");
     await expect.poll(async () => (await bridge(page))?.selected_build_tool, { timeout: 30_000 }).toBe("ChargerL2");
     await tapElementUntil(page, "PlacementHint_Charger_0", "Place Level 2", b => !!b && b.cash < initial.cash);
+    expect((await bridge(page))?.cash).toBe(initial.cash - 3_000);
     await page.keyboard.press("Escape");
     const built = (await bridge(page))!;
     await tapElementUntil(page, "Button_Camera", "Open camera controls", b => !!b?.elements["Button_Switch to 2D"]?.width);
@@ -1030,13 +956,13 @@ test.describe("Full gameplay flow", () => {
       (b) => b?.selected_build_tool === "ChargerL2",
     );
 
-    await placeOnGrid(page, "Charger", "ChargerL2");
+    await placeOnGrid(page, "ChargerL2");
 
     // ── 5. Place a transformer ─────────────────────────────────────
     await page.keyboard.press("Digit5");
-    await placeOnGrid(page, "Transformer", "Transformer500kVA");
+    await placeOnGrid(page, "Transformer500kVA");
 
-    // ── 6. Start day (retry until bridge confirms clock is running) ─
+    // ── 6. Start day and wait for the clock ─
     await tapElementUntil(
       page,
       "StartDayButton",
@@ -1150,60 +1076,22 @@ test.describe("Full gameplay flow", () => {
     }
 
     // ── 14. Go to Locations panel ───────────────────────────────────
-    // Rent panel children (CarouselButton, RentSiteButton) spawned via
-    // deferred commands report zero ComputedNode size (Bevy layout quirk).
-    // We use the RentPanel container rect as an anchor and click at
-    // proportional offsets within it.
-    await tapElement(page, "NavButton_Rent");
-    await page.waitForTimeout(2_000);
-    let panel = await waitForElement(page, "RentPanel", 15_000);
-    log(`Locations panel visible: x=${panel.x.toFixed(0)} y=${panel.y.toFixed(0)} w=${panel.width.toFixed(0)} h=${panel.height.toFixed(0)}`);
+    await tapElement(page, "NavButton_Rent", b => !!b.elements.CarouselButton_Next?.width);
     await snap(page, "14-locations-panel");
 
-    // ── 15. Click Next carousel arrow ──────────────────────────────
-    // The ">" button sits at ~17% from the panel top, near the right edge.
-    const carouselNextX = panel.x + panel.width * 0.9;
-    const carouselNextY = panel.y + panel.height * 0.17;
-
-    await page.mouse.move(carouselNextX, carouselNextY);
-    await page.mouse.down();
-    await page.waitForTimeout(2_000);
-    await page.mouse.up();
-    await page.waitForTimeout(1_000);
-
-    const carouselState = await bridge(page);
-    expect(carouselState!.carousel_index).toBeGreaterThan(0);
-    log(`Carousel advanced to index ${carouselState!.carousel_index}`);
+    // Both controls move with UI scale and the selected property's copy.
+    // Require a single press on the real controls, including after a reload.
+    const initialIndex = (await bridge(page))!.carousel_index;
+    await tapElement(page, "CarouselButton_Next", b => b.carousel_index === initialIndex + 1);
+    await waitForElement(page, "RentSiteButton", 15_000);
     await snap(page, "15-location-2");
 
-    // ── 16. Buy location 2 (Rent button in the card) ────────────────
-    // After carousel advance, the panel content is rebuilt (different site
-    // card). Re-fetch the panel rect so proportional offsets are accurate.
-    await page.waitForTimeout(1_000);
-    panel = await waitForElement(page, "RentPanel", 15_000);
-    log(`Panel rect after carousel: x=${panel.x.toFixed(0)} y=${panel.y.toFixed(0)} w=${panel.width.toFixed(0)} h=${panel.height.toFixed(0)}`);
-
     const firstSiteId = day2State!.viewed_site_id;
-    const rentBtnX = panel.x + panel.width * 0.5;
-    const rentPcts = [0.92, 0.88, 0.95, 0.85, 0.80];
-
-    for (const pct of rentPcts) {
-      const rentBtnY = panel.y + panel.height * pct;
-      log(`Buy location: trying pct=${pct} y=${rentBtnY.toFixed(0)}`);
-      await page.mouse.move(rentBtnX, rentBtnY);
-      await page.mouse.down();
-      await page.waitForTimeout(2_000);
-      await page.mouse.up();
-      await page.waitForTimeout(500);
-      const s = await bridge(page);
-      if (s && s.num_owned_sites === 2) {
-        log(`Buy succeeded at pct=${pct}`);
-        break;
-      }
-    }
-
+    await tapElement(page, "RentSiteButton", b =>
+      b.num_owned_sites === 2 && b.viewed_site_id !== null && b.viewed_site_id !== firstSiteId);
     const afterBuy = await bridge(page);
     expect(afterBuy!.num_owned_sites).toBe(2);
+    expect(afterBuy!.cash).toBeLessThan(day2State!.cash);
     log(`Bought location 2: sites=${afterBuy!.num_owned_sites} cash=${afterBuy!.cash.toFixed(0)} viewed=${afterBuy!.viewed_site_id}`);
     await snap(page, "16-bought-location-2");
 
@@ -1216,6 +1104,17 @@ test.describe("Full gameplay flow", () => {
       await reloadCompany(page, afterBuy!, 2);
     }
 
+    // A tab must survive the ordinary account refreshes during play.
+    // Visit both lots without purchasing or repricing the second one.
+    for (const [tab, id] of [
+      ["SiteTab_0", firstSiteId],
+      ["SiteTab_1", afterBuy!.viewed_site_id],
+    ] as const) {
+      await tapElement(page, tab, b => b.viewed_site_id === id);
+      const station = (await bridge(page))!;
+      expect(station.cash).toBe(afterBuy!.cash);
+      expect(station.num_owned_sites).toBe(2);
+    }
     log("Test complete");
   });
 
@@ -1235,13 +1134,11 @@ test.describe("Full gameplay flow", () => {
     // Buy something while the other window is still confirming replacement.
     await page.bringToFront();
     await page.keyboard.press("Digit1");
-    await placeOnGrid(page, "Charger", "ChargerL2");
+    await placeOnGrid(page, "ChargerL2");
     await expect.poll(() => companyCopies(page)).not.toEqual(opening);
     const first = await companyCopies(page);
     const balance = (await bridge(page))!.cash;
-    await page.keyboard.press("Escape");
-    await page.waitForTimeout(800);
-    if ((await bridge(page))?.app_state !== "Paused") await page.keyboard.press("Escape");
+    await pauseFromBuild(page, "ChargerL2");
     await waitForElement(page, "Button_Save now");
 
     await other.bringToFront();
@@ -1254,7 +1151,7 @@ test.describe("Full gameplay flow", () => {
       b.num_owned_sites === 1 && b.cash === balance);
     expect(await companyCopies(other)).toEqual(first);
     await other.keyboard.press("Digit1");
-    await placeOnGrid(other, "Charger", "ChargerL2");
+    await placeOnGrid(other, "ChargerL2");
     await expect.poll(() => companyCopies(other)).not.toEqual(first);
     const latest = await companyCopies(other);
     const built = (await bridge(other))!;

@@ -189,7 +189,7 @@ pub fn hero_repair_system(
     }
     let now = clock.total_game_time;
     let request_id = match request {
-        Some(r) if r.site_id == site_id && r.fault_type == Some(fault) => r.id,
+        Some(r) if r.matches_charger(&c, site_id) => r.id,
         Some(_) => {
             hero.guard_only();
             return;

@@ -102,8 +102,8 @@ impl OemTier {
     pub fn upgrade_cost(&self) -> f32 {
         match self {
             OemTier::None => 0.0,
-            OemTier::Detect => upgrade_costs::OEM_DETECT,
-            OemTier::Optimize => upgrade_costs::OEM_OPTIMIZE,
+            OemTier::Detect => SiteUpgrades::get_cost(UpgradeId::OemDetect),
+            OemTier::Optimize => SiteUpgrades::get_cost(UpgradeId::OemOptimize),
         }
     }
 
@@ -248,64 +248,23 @@ impl SiteUpgrades {
         (base_uptime + oem_bonus + shedding_bonus).min(99.0)
     }
 
-    /// Get upgrade info for display
+    /// Classic sidebar order. Both views obtain the offer from the same ID.
     pub fn upgrade_info() -> Vec<UpgradeInfo> {
-        vec![
-            UpgradeInfo {
-                id: UpgradeId::DemandBoost,
-                name: UpgradeId::DemandBoost.display_name(),
-                description: "2x customer demand for 4 hours",
-                cost: upgrade_costs::DEMAND_BOOST,
-            },
-            UpgradeInfo {
-                id: UpgradeId::Marketing,
-                name: UpgradeId::Marketing.display_name(),
-                description: "+10% customer demand",
-                cost: upgrade_costs::MARKETING_CAMPAIGN,
-            },
-            UpgradeInfo {
-                id: UpgradeId::SmartLoadShedding,
-                name: UpgradeId::SmartLoadShedding.display_name(),
-                description: "Auto-throttles chargers when transformer overheats",
-                cost: upgrade_costs::SMART_LOAD_SHEDDING,
-            },
-            UpgradeInfo {
-                id: UpgradeId::DynamicPricing,
-                name: UpgradeId::DynamicPricing.display_name(),
-                description: "Unlocks TOU, cost-plus, and surge pricing modes",
-                cost: upgrade_costs::DYNAMIC_PRICING,
-            },
-            UpgradeInfo {
-                id: UpgradeId::AdvancedPowerManagement,
-                name: UpgradeId::AdvancedPowerManagement.display_name(),
-                description: "Unlocks power density + battery controls",
-                cost: upgrade_costs::ADVANCED_POWER_MANAGEMENT,
-            },
-            UpgradeInfo {
-                id: UpgradeId::OemDetect,
-                name: UpgradeId::OemDetect.display_name(),
-                description: "Detect faults in 10 seconds and try software resets",
-                cost: upgrade_costs::OEM_DETECT,
-            },
-            UpgradeInfo {
-                id: UpgradeId::OemOptimize,
-                name: UpgradeId::OemOptimize.display_name(),
-                description: "Auto-dispatch technicians and cut repair time by 25%",
-                cost: upgrade_costs::OEM_OPTIMIZE,
-            },
-            UpgradeInfo {
-                id: UpgradeId::CyberFirewall,
-                name: UpgradeId::CyberFirewall.display_name(),
-                description: "Blocks 50% of attempted hacks",
-                cost: upgrade_costs::CYBER_FIREWALL,
-            },
-            UpgradeInfo {
-                id: UpgradeId::AgenticSoc,
-                name: UpgradeId::AgenticSoc.display_name(),
-                description: "Blocks 98% of hacks and ends breaches after 5 minutes",
-                cost: upgrade_costs::AGENTIC_SOC,
-            },
+        use UpgradeId::*;
+        [
+            DemandBoost,
+            Marketing,
+            SmartLoadShedding,
+            DynamicPricing,
+            AdvancedPowerManagement,
+            OemDetect,
+            OemOptimize,
+            CyberFirewall,
+            AgenticSoc,
         ]
+        .into_iter()
+        .map(UpgradeId::info)
+        .collect()
     }
 
     /// Check if an upgrade is purchased (DemandBoost is never "purchased" — it's repeatable).
@@ -323,56 +282,79 @@ impl SiteUpgrades {
         }
     }
 
-    /// Purchase an upgrade (sets the flag to true, or activates the boost timer).
-    pub fn purchase(&mut self, id: UpgradeId) {
+    /// Apply and bill a real transaction only after rechecking the live site.
+    /// A preview never authorizes a later click or includes a prerequisite in the price.
+    pub fn try_purchase(
+        &mut self,
+        id: UpgradeId,
+        game: &mut super::GameState,
+    ) -> Result<f32, UpgradeStatus> {
+        let status = UpgradeStatus::at(self, id, game.cash);
+        if status != UpgradeStatus::Available {
+            return Err(status);
+        }
+        let cost = Self::get_cost(id);
+        self.apply(id);
+        game.spend_upgrade(cost);
+        Ok(cost)
+    }
+
+    /// Project the final benefits of a locked offer onto a copy. This does
+    /// not grant the required upgrades to the current station or charge cash.
+    pub fn preview(&self, id: UpgradeId) -> Self {
+        let mut projected = match id.info().prerequisite {
+            Some(required) if !self.is_purchased(required) => self.preview(required),
+            _ => self.clone(),
+        };
+        if UpgradeStatus::at(&projected, id, Self::get_cost(id)) == UpgradeStatus::Available {
+            projected.apply(id);
+        }
+        projected
+    }
+
+    fn apply(&mut self, id: UpgradeId) {
         match id {
             UpgradeId::SmartLoadShedding => self.has_smart_load_shedding = true,
             UpgradeId::AdvancedPowerManagement => self.has_advanced_power_management = true,
             UpgradeId::Marketing => self.has_marketing = true,
             UpgradeId::DynamicPricing => self.has_dynamic_pricing = true,
-            UpgradeId::OemDetect => {
-                if self.oem_tier == OemTier::None {
-                    self.oem_tier = OemTier::Detect;
-                }
-            }
-            UpgradeId::OemOptimize => {
-                if self.oem_tier.at_least(OemTier::Detect) {
-                    self.oem_tier = OemTier::Optimize;
-                }
-            }
+            UpgradeId::OemDetect => self.oem_tier = OemTier::Detect,
+            UpgradeId::OemOptimize => self.oem_tier = OemTier::Optimize,
             UpgradeId::DemandBoost => self.activate_demand_boost(),
             UpgradeId::CyberFirewall => self.has_cyber_firewall = true,
-            UpgradeId::AgenticSoc => {
-                if self.has_cyber_firewall {
-                    self.has_agentic_soc = true;
-                }
-            }
+            UpgradeId::AgenticSoc => self.has_agentic_soc = true,
         }
     }
 
-    /// Get the cost of an upgrade
     pub fn get_cost(id: UpgradeId) -> f32 {
-        match id {
-            UpgradeId::SmartLoadShedding => upgrade_costs::SMART_LOAD_SHEDDING,
-            UpgradeId::AdvancedPowerManagement => upgrade_costs::ADVANCED_POWER_MANAGEMENT,
-            UpgradeId::Marketing => upgrade_costs::MARKETING_CAMPAIGN,
-            UpgradeId::DynamicPricing => upgrade_costs::DYNAMIC_PRICING,
-            UpgradeId::OemDetect => upgrade_costs::OEM_DETECT,
-            UpgradeId::OemOptimize => upgrade_costs::OEM_OPTIMIZE,
-            UpgradeId::DemandBoost => upgrade_costs::DEMAND_BOOST,
-            UpgradeId::CyberFirewall => upgrade_costs::CYBER_FIREWALL,
-            UpgradeId::AgenticSoc => upgrade_costs::AGENTIC_SOC,
-        }
+        id.info().cost
     }
+}
 
-    /// Check if an OEM tier upgrade can be purchased (requires previous tier)
-    pub fn can_purchase_oem(&self, id: UpgradeId) -> bool {
-        match id {
-            UpgradeId::OemDetect => self.oem_tier == OemTier::None,
-            UpgradeId::OemOptimize => self.oem_tier == OemTier::Detect,
-            UpgradeId::AgenticSoc => self.has_cyber_firewall && !self.has_agentic_soc,
-            UpgradeId::CyberFirewall => !self.has_cyber_firewall,
-            _ => true,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UpgradeStatus {
+    Available,
+    Unaffordable,
+    Locked(UpgradeId),
+    Owned,
+    Active,
+}
+
+impl UpgradeStatus {
+    pub fn at(up: &SiteUpgrades, id: UpgradeId, cash: f32) -> Self {
+        let offer = id.info();
+        if up.is_purchased(id) {
+            Self::Owned
+        } else if id == UpgradeId::DemandBoost && up.is_demand_boost_active() {
+            Self::Active
+        } else if let Some(required) = offer.prerequisite
+            && !up.is_purchased(required)
+        {
+            Self::Locked(required)
+        } else if cash >= offer.cost {
+            Self::Available
+        } else {
+            Self::Unaffordable
         }
     }
 }
@@ -396,16 +378,73 @@ pub enum UpgradeId {
 
 impl UpgradeId {
     pub fn display_name(&self) -> &'static str {
-        match self {
-            UpgradeId::SmartLoadShedding => "Smart Load Shedding",
-            UpgradeId::AdvancedPowerManagement => "Advanced Power Management",
-            UpgradeId::Marketing => "Marketing Campaign",
-            UpgradeId::DynamicPricing => "Dynamic Pricing Engine",
-            UpgradeId::OemDetect => "O&M: Detect",
-            UpgradeId::OemOptimize => "O&M: Optimize",
-            UpgradeId::DemandBoost => "Demand Blitz",
-            UpgradeId::CyberFirewall => "Cyber Firewall",
-            UpgradeId::AgenticSoc => "Agentic SOC",
+        self.info().name
+    }
+
+    pub(crate) fn info(self) -> UpgradeInfo {
+        use UpgradeId::*;
+        let (name, description, cost, prerequisite) = match self {
+            DemandBoost => (
+                "Demand Blitz",
+                "2x customer demand for 4 hours",
+                upgrade_costs::DEMAND_BOOST,
+                None,
+            ),
+            Marketing => (
+                "Marketing Campaign",
+                "+10% customer demand",
+                upgrade_costs::MARKETING_CAMPAIGN,
+                None,
+            ),
+            SmartLoadShedding => (
+                "Smart Load Shedding",
+                "Auto-throttles chargers when transformer overheats",
+                upgrade_costs::SMART_LOAD_SHEDDING,
+                None,
+            ),
+            DynamicPricing => (
+                "Dynamic Pricing Engine",
+                "Unlocks TOU, cost-plus, and surge pricing modes",
+                upgrade_costs::DYNAMIC_PRICING,
+                None,
+            ),
+            AdvancedPowerManagement => (
+                "Advanced Power Management",
+                "Unlocks power density + battery controls",
+                upgrade_costs::ADVANCED_POWER_MANAGEMENT,
+                None,
+            ),
+            OemDetect => (
+                "O&M: Detect",
+                "Detect faults in 10 seconds and try software resets",
+                upgrade_costs::OEM_DETECT,
+                None,
+            ),
+            OemOptimize => (
+                "O&M: Optimize",
+                "Auto-dispatch technicians and cut repair time by 25%",
+                upgrade_costs::OEM_OPTIMIZE,
+                Some(OemDetect),
+            ),
+            CyberFirewall => (
+                "Cyber Firewall",
+                "Blocks 50% of attempted hacks",
+                upgrade_costs::CYBER_FIREWALL,
+                None,
+            ),
+            AgenticSoc => (
+                "Agentic SOC",
+                "Blocks 98% of hacks and ends breaches after 5 minutes",
+                upgrade_costs::AGENTIC_SOC,
+                Some(CyberFirewall),
+            ),
+        };
+        UpgradeInfo {
+            id: self,
+            name,
+            description,
+            cost,
+            prerequisite,
         }
     }
 }
@@ -417,4 +456,65 @@ pub struct UpgradeInfo {
     pub name: &'static str,
     pub description: &'static str,
     pub cost: f32,
+    pub prerequisite: Option<UpgradeId>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::resources::GameState;
+
+    #[test]
+    fn every_upgrade_rechecks_the_live_balance_and_station() {
+        let mut listed = std::collections::HashSet::new();
+        for offer in SiteUpgrades::upgrade_info() {
+            if let Some(required) = offer.prerequisite {
+                assert!(
+                    listed.contains(&required),
+                    "any prerequisite must appear before {:?}",
+                    offer.id
+                );
+            }
+            assert!(listed.insert(offer.id));
+        }
+        for offer in SiteUpgrades::upgrade_info() {
+            let id = offer.id;
+            let mut site = SiteUpgrades::default();
+            let mut game = GameState::default();
+            let original_entries = game.ledger.transaction_count();
+            let preview = site.preview(id);
+            if let Some(required) = offer.prerequisite {
+                assert!(!site.is_purchased(required));
+                assert!(preview.is_purchased(required));
+                assert_eq!(
+                    site.try_purchase(id, &mut game),
+                    Err(UpgradeStatus::Locked(required))
+                );
+                assert_eq!(game.ledger.transaction_count(), original_entries);
+                site.try_purchase(required, &mut game).unwrap();
+            }
+            assert!(!site.is_purchased(id));
+            assert!(!site.is_demand_boost_active());
+            game.reset_with_cash(offer.cost - 1.);
+            let entries = game.ledger.transaction_count();
+            assert_eq!(
+                site.try_purchase(id, &mut game),
+                Err(UpgradeStatus::Unaffordable)
+            );
+            assert_eq!(game.ledger.transaction_count(), entries);
+            game.add_charging_revenue(1.);
+            let entries = game.ledger.transaction_count();
+            assert_eq!(site.try_purchase(id, &mut game), Ok(offer.cost));
+            assert_eq!(game.cash, 0.);
+            let outcome = if id == UpgradeId::DemandBoost {
+                UpgradeStatus::Active
+            } else {
+                UpgradeStatus::Owned
+            };
+            assert_eq!(UpgradeStatus::at(&preview, id, 0.), outcome);
+            assert_eq!(site.try_purchase(id, &mut game), Err(outcome));
+            assert_eq!(game.ledger.transaction_count(), entries + 1);
+            game.ledger.verify_cash(game.cash).unwrap();
+        }
+    }
 }

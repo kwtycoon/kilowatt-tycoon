@@ -12,7 +12,7 @@ use crate::live::{
 };
 use bevy::{
     prelude::*,
-    render::view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk},
+    render::view::screenshot::{Screenshot, ScreenshotCaptured},
     time::TimeUpdateStrategy,
 };
 use kilowatt_tycoon::{
@@ -22,7 +22,7 @@ use kilowatt_tycoon::{
     states::AppState,
     systems::{AmbientTrafficTimer, GameSystemSet},
 };
-use std::{path::PathBuf, time::Duration};
+use std::time::Duration;
 
 const KWH: f32 = 40.;
 const OPEN: f32 = 8. * 3600.;
@@ -73,13 +73,12 @@ impl Trial {
         self.route == "jam-guard"
     }
     fn photo(&mut self, commands: &mut Commands, frame: Option<Entity>, stage: &str) {
-        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("v2/captures/charging");
-        std::fs::create_dir_all(&dir).unwrap();
         let shot = frame.unwrap_or_else(|| commands.spawn(Screenshot::primary_window()).id());
         commands
             .entity(shot)
-            .observe(save_to_disk(
-                dir.join(format!("{}-{stage}.png", self.route)),
+            .observe(super::save_still(
+                "charging",
+                format!("{}-{stage}.png", self.route),
             ))
             .observe(|_: On<ScreenshotCaptured>, mut t: ResMut<Trial>| t.written += 1);
         self.shots += 1;

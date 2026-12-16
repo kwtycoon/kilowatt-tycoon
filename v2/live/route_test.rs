@@ -11,7 +11,7 @@ use super::super::{
 use super::{PLAN, PRICE, Run, record::Recording};
 use bevy::{
     prelude::*,
-    render::view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk},
+    render::view::screenshot::{Screenshot, ScreenshotCaptured},
     time::TimeUpdateStrategy,
 };
 use bevy_northstar::prelude::AgentPos;
@@ -26,7 +26,7 @@ use kilowatt_tycoon::{
     states::AppState,
     systems::ambient_traffic::AmbientTrafficTimer,
 };
-use std::{path::PathBuf, time::Duration};
+use std::time::Duration;
 
 const CUSTOMERS: [&str; 2] = ["Route-01", "Route-02"];
 const START: f32 = 11. * 3600.;
@@ -78,11 +78,9 @@ pub(super) fn install(app: &mut App) {
 }
 
 fn capture(commands: &mut Commands, label: &str) {
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("v2/captures");
-    std::fs::create_dir_all(&dir).expect("capture directory");
     commands
         .spawn(Screenshot::primary_window())
-        .observe(save_to_disk(dir.join(format!("route-{label}.png"))))
+        .observe(super::save_still("", format!("route-{label}.png")))
         .observe(|_: On<ScreenshotCaptured>, mut test: ResMut<Test>| test.written += 1);
 }
 
@@ -327,14 +325,11 @@ fn verify(
                     _ => matches!(test.held, 2 | 8 | 14),
                 };
                 if shoot && !captured && !recording.active() {
-                    let dir =
-                        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("v2/captures/charging");
-                    std::fs::create_dir_all(&dir).unwrap();
                     let name =
                         format!("compact-{:?}-{:02}.png", frame.step, test.held).to_lowercase();
                     commands
                         .spawn(Screenshot::primary_window())
-                        .observe(save_to_disk(dir.join(name)))
+                        .observe(super::save_still("charging", name))
                         .observe(|_: On<ScreenshotCaptured>, mut test: ResMut<Test>| {
                             test.saved += 1
                         });

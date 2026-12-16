@@ -139,13 +139,14 @@ Ambient vehicles use `bevy_northstar` for pathfinding but:
 
 ### 3.1 Overview
 
-The site roots system manages parent entities for each site's entity hierarchy. This enables automatic transform propagation, efficient visibility toggling, and per-site pathfinding grids.
+Each site has a root for transform propagation, visibility and equipment cleanup. The viewed root also hosts the current pathfinding grid.
 
 ### 3.2 Entity Hierarchy
 
 ```
 SiteRoot (site_id, Transform at world_offset)
 ├── Charger entities (children)
+├── Transformer logic (children)
 ├── Driver entities (children)
 ├── Tile sprites (children via Tiled)
 └── Prop sprites (children)
@@ -154,15 +155,11 @@ SiteRoot (site_id, Transform at world_offset)
 ### 3.3 Components
 
 - `SiteRoot`: Marker component with `site_id`
-- `BelongsToSite`: Tags all site-specific entities for filtering
+- `BelongsToSite` lets queries filter chargers, drivers and visuals by site. A transformer also carries its own `site_id` and `grid_pos`.
 
 ### 3.4 Root Entity Spawning
 
-When a site is added to `MultiSiteManager.owned_sites`, the `spawn_missing_site_roots` system:
-
-1. Creates a root entity with `Transform` at the site's world offset
-2. Attaches `CardinalGrid` (pathfinding) only to the currently viewed site
-3. Stores the root entity reference in `SiteState.root_entity`
+[`spawn_missing_site_roots`](../src/systems/site_roots.rs) checks that each owned site's stored root still exists and belongs to the same property. It reuses a matching entity or creates one at the site's world offset. It stores the reference in `SiteState.root_entity` before equipment restoration.
 
 ### 3.5 World Offset
 
@@ -178,7 +175,7 @@ pub fn world_offset(&self) -> Vec2 {
 
 ### 3.6 Pathfinding Grid Management
 
-Only one site can have a `CardinalGrid` at a time (bevy_northstar limitation). The `ActivePathfindingGrid` resource and `transfer_pathfinding_grid_on_site_switch` system handle grid transfer between sites.
+Northstar uses one `CardinalGrid`. During [GridSync](../src/systems/schedule.rs), `sync_site_pathfinding` removes grids from inactive roots and ensures the viewed root has a grid before vehicle spawning and pathfinding. Missing grids are recreated even if the selected site has not changed. An existing grid is rebuilt only when its layout revision changes.
 
 ---
 

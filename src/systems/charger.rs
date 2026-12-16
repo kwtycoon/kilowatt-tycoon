@@ -248,6 +248,18 @@ pub fn release_connector(charger: &mut Charger, game_time: f32) {
     }
 }
 
+/// Both inspectors use the same equipment account and resale rule.
+pub(crate) fn toggle_cable_protection(charger: &mut Charger, game: &mut GameState) -> bool {
+    let price = charger.anti_theft_cable_price();
+    if charger.anti_theft_cable {
+        game.refund_build(price);
+    } else if !game.try_spend_build(price) {
+        return false;
+    }
+    charger.anti_theft_cable = !charger.anti_theft_cable;
+    true
+}
+
 /// Quote and payment use identical conditions. A service request or customer
 /// still handling a lead blocks preventive work on that dispenser.
 pub fn connector_quote(
@@ -889,16 +901,15 @@ pub fn handle_oem_upgrade_existing_faults(
                 && event.new_tier.has_auto_dispatch()
                 && fault_type.requires_technician()
             {
-                let request_id = repair_requests.create_or_update_for_fault(
+                let Some(request_id) = repair_requests.observe_fault(
                     entity,
-                    charger.id.clone(),
                     belongs.site_id,
-                    fault_type,
-                    charger
-                        .fault_occurred_at
-                        .unwrap_or(game_clock.total_game_time),
+                    &charger,
+                    game_clock.total_game_time,
                     crate::resources::RepairRequestSource::AutoDispatch,
-                );
+                ) else {
+                    continue;
+                };
                 let _ = repair_requests.mark_discovered(
                     entity,
                     charger

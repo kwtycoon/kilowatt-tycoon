@@ -15,7 +15,7 @@ use bevy::{
         mouse::{MouseButtonInput, MouseScrollUnit, MouseWheel},
     },
     prelude::*,
-    render::view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk},
+    render::view::screenshot::{Screenshot, ScreenshotCaptured},
     time::TimeUpdateStrategy,
     ui::UiGlobalTransform,
     window::PrimaryWindow,
@@ -28,7 +28,7 @@ use kilowatt_tycoon::{
     states::{self, AppState, SetupStep},
     ui::{self, SecondaryNav as Tab},
 };
-use std::{path::PathBuf, time::Duration};
+use std::time::Duration;
 
 pub(super) fn install(app: &mut App) {
     app.init_resource::<Probe>()
@@ -58,13 +58,11 @@ struct Probe {
 }
 
 fn capture(commands: &mut Commands, test: &mut Probe, name: &str) {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("v2/captures");
-    std::fs::create_dir_all(&path).unwrap();
     test.shots += 1;
     test.pending += 1;
     commands
         .spawn(Screenshot::primary_window())
-        .observe(save_to_disk(path.join(format!("menu-{name}.png"))))
+        .observe(super::save_still("", format!("menu-{name}.png")))
         .observe(|_: On<ScreenshotCaptured>, mut test: ResMut<Probe>| test.pending -= 1);
 }
 

@@ -458,9 +458,11 @@ fn watch_build(world: &mut World) {
         || world.contains_resource::<SetupStep>()
         || world.resource::<Weekly>().active()
         || !world.resource::<Files>().device.enabled()
+        // A menu press later in the opening frame keeps this company.
+        // Waiting until resume would miss the zero-time checkpoint.
         || !matches!(
             world.resource::<NextState<AppState>>(),
-            NextState::Unchanged
+            NextState::Unchanged | NextState::Pending(AppState::Paused)
         )
     {
         return;

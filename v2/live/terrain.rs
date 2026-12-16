@@ -3,7 +3,7 @@
 use super::{Orbit, Scene, lot, scenery::*};
 use bevy::prelude::*;
 use bevy_ecs_tiled::prelude::TiledMapAsset;
-use kilowatt_tycoon::resources::{BuildState, GameDataAssets, GameState, SiteArchetype};
+use kilowatt_tycoon::resources::{BuildState, GameDataAssets, SiteArchetype};
 use kilowatt_tycoon::resources::{MultiSiteManager, SiteGrid, SiteId, TileContent::*};
 use rand::{Rng, SeedableRng, rngs::StdRng};
 
@@ -72,7 +72,7 @@ pub(super) struct Cache {
 #[allow(clippy::too_many_arguments)]
 pub(super) fn draw(
     data: Res<GameDataAssets>,
-    game: Res<GameState>,
+    guide: Res<kilowatt_tycoon::ui::PlacementGuide>,
     build: Res<BuildState>,
     maps: Res<Assets<TiledMapAsset>>,
     mut commands: Commands,
@@ -104,7 +104,7 @@ pub(super) fn draw(
         &scene,
         site,
         build.selected_tool,
-        &game,
+        &guide,
         &mut commands,
         &mut meshes,
         &mut materials,

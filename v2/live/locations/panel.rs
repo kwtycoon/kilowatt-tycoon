@@ -298,13 +298,19 @@ fn card(p: &mut ChildSpawnerCommands, art: &Art, e: &Listing, choices: &Choices)
         if !current && !choices.running {
             tile.insert((
                 Button,
+                Name::new(format!("Visit {}", e.name)),
                 Control::Visit,
                 Destination(e.kind),
                 ui::SiteTab { site_id },
             ));
         }
     } else {
-        tile.insert((Button, Control::Review(e.kind), Destination(e.kind)));
+        tile.insert((
+            Button,
+            Name::new(format!("Review {}", e.name)),
+            Control::Review(e.kind),
+            Destination(e.kind),
+        ));
     }
     tile.with_children(|t| {
         t.spawn((row(58., 12.), Pickable::IGNORE))
@@ -532,10 +538,12 @@ fn quote(p: &mut ChildSpawnerCommands, art: &Art, e: &Listing, running: bool) {
                     button
                         .insert((
                             Button,
+                            Name::new("Confirm rent"),
                             Control::Confirm,
                             Destination(e.kind),
                             ui::RentSiteButton {
-                                listing_index: e.index,
+                                archetype: e.kind,
+                                rent_cost: e.rent,
                             },
                         ))
                         .with_child(art.label(

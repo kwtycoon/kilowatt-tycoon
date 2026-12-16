@@ -32,7 +32,10 @@ impl Plugin for WeeklyPlugin {
             .configure_sets(Update, RandomIncidents.run_if(company_mode))
             .add_systems(
                 OnEnter(AppState::Playing),
-                next_shift.after(on_enter_playing).run_if(in_challenge),
+                next_shift
+                    .in_set(crate::states::PlayingEntry::Shift)
+                    .after(on_enter_playing)
+                    .run_if(in_challenge),
             )
             .add_systems(PreUpdate, commission_chargers.run_if(in_challenge))
             .add_systems(

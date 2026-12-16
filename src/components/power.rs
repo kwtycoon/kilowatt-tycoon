@@ -64,6 +64,14 @@ impl Default for Transformer {
 }
 
 impl Transformer {
+    pub const FIRE_IGNITION_OVERLOAD_SECONDS: f32 = 30.0;
+
+    /// Fraction of the simulated overload countdown shared by the power
+    /// system and the gauge on this transformer.
+    pub fn overload_progress(&self) -> f32 {
+        self.overload_seconds / Self::FIRE_IGNITION_OVERLOAD_SECONDS
+    }
+
     pub fn load_percentage(&self) -> f32 {
         (self.current_load_kva / self.rating_kva * 100.0).clamp(0.0, 150.0)
     }

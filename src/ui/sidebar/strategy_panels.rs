@@ -1,7 +1,7 @@
 //! Strategy panels: Summary, Pricing, Power, OPEX
 
 use super::{ActivePanel, colors, panel::*};
-use crate::resources::{GameState, ImageAssets};
+use crate::resources::{GameState, ImageAssets, MultiSiteManager, UpgradeId, UpgradeInfo};
 use bevy::ecs::hierarchy::ChildSpawnerCommands;
 use bevy::prelude::*;
 use bevy::ui::FocusPolicy;
@@ -113,13 +113,12 @@ pub struct EffectivePriceLabel;
 
 // ============ Lock Overlay Markers ============
 
-/// Marker for the power controls lock overlay (shown when Advanced Power Management not purchased)
+/// The same offer controls visibility, classic text and the 3D preview button.
 #[derive(Component)]
-pub struct PowerControlsLockOverlay;
-
-/// Marker for the dynamic pricing lock overlay (shown when Dynamic Pricing Engine not purchased)
-#[derive(Component)]
-pub struct DynamicPricingLockOverlay;
+pub struct UpgradeLock {
+    pub offer: UpgradeInfo,
+    pub action: &'static str,
+}
 
 /// Marker for the hacked-pricing overlay (shown during active PriceSlash attack)
 #[derive(Component)]
@@ -222,6 +221,35 @@ fn spawn_summary_panel(parent: &mut ChildSpawnerCommands, image_assets: &ImageAs
     );
 }
 
+fn spawn_upgrade_lock(panel: &mut ChildSpawnerCommands, id: UpgradeId, action: &'static str) {
+    let offer = id.info();
+    let label = format!(
+        "{} · {} in Upgrades\n{}.",
+        offer.name,
+        crate::ui::whole_dollars(offer.cost),
+        offer.description
+    );
+    panel
+        .spawn((
+            Node {
+                width: percent(100),
+                padding: UiRect::all(px(8)),
+                margin: UiRect::bottom(px(8)),
+                ..default()
+            },
+            BackgroundColor(Color::srgba(0.1, 0.1, 0.1, 0.8)),
+            UpgradeLock { offer, action },
+        ))
+        .with_child((
+            Text::new(label),
+            TextFont {
+                font_size: 11.0,
+                ..default()
+            },
+            TextColor(Color::srgb(0.9, 0.7, 0.3)),
+        ));
+}
+
 fn spawn_price_panel(parent: &mut ChildSpawnerCommands, image_assets: &ImageAssets) {
     spawn_panel_container(parent, ActivePanel::Pricing, PricePanel, false)
         .with_children(|panel| {
@@ -253,21 +281,7 @@ fn spawn_price_panel(parent: &mut ChildSpawnerCommands, image_assets: &ImageAsse
             // Flat price slider (visible in Flat mode or when upgrade not purchased)
             spawn_slider_control(panel, "Price per kWh", "$0.45", StrategyControl::EnergyPrice, EnergyPriceLabel, image_assets, None);
 
-            // Dynamic pricing lock overlay
-            panel.spawn((
-                Node {
-                    width: Val::Percent(100.0),
-                    padding: UiRect::all(Val::Px(8.0)),
-                    margin: UiRect::bottom(Val::Px(8.0)),
-                    ..default()
-                },
-                BackgroundColor(Color::srgba(0.1, 0.1, 0.1, 0.8)),
-                DynamicPricingLockOverlay,
-            )).with_child((
-                Text::new("Purchase Dynamic Pricing Engine ($15k) in Upgrades to unlock TOU, cost-plus, and surge pricing modes."),
-                TextFont { font_size: 11.0, ..default() },
-                TextColor(Color::srgb(0.9, 0.7, 0.3)),
-            ));
+            spawn_upgrade_lock(panel, UpgradeId::DynamicPricing, "Unlock 3 pricing modes");
 
             // Effective price indicator
             panel.spawn((
@@ -379,21 +393,7 @@ fn spawn_power_strategy_panel(parent: &mut ChildSpawnerCommands, image_assets: &
                 ));
             });
 
-            // Locked overlay container - will be shown/hidden based on upgrade status
-            panel.spawn((
-                Node {
-                    width: Val::Percent(100.0),
-                    padding: UiRect::all(Val::Px(8.0)),
-                    margin: UiRect::bottom(Val::Px(8.0)),
-                    ..default()
-                },
-                BackgroundColor(Color::srgba(0.1, 0.1, 0.1, 0.8)),
-                PowerControlsLockOverlay,
-            )).with_child((
-                Text::new("Purchase Advanced Power Management ($25k) in Upgrades to unlock these controls."),
-                TextFont { font_size: 11.0, ..default() },
-                TextColor(Color::srgb(0.9, 0.7, 0.3)),
-            ));
+            spawn_upgrade_lock(panel, UpgradeId::AdvancedPowerManagement, "Unlock power and battery controls");
 
             spawn_slider_control(
                 panel, "Charging power", "100%",
@@ -514,7 +514,7 @@ fn spawn_opex_panel(parent: &mut ChildSpawnerCommands, image_assets: &ImageAsset
 // ============ Update Systems ============
 
 pub fn update_strategy_panel_values(
-    multi_site: Res<crate::resources::MultiSiteManager>,
+    multi_site: Res<MultiSiteManager>,
     mut energy_price: Query<&mut Text, With<EnergyPriceLabel>>,
     mut idle_fee: Query<&mut Text, (With<IdleFeeLabel>, Without<EnergyPriceLabel>)>,
     mut video_ad_price: Query<
@@ -598,7 +598,7 @@ pub fn update_strategy_panel_values(
 /// Update BESS mode label (separate system to avoid query filter explosion in
 /// `update_strategy_panel_values`).
 pub fn update_bess_mode_label(
-    multi_site: Res<crate::resources::MultiSiteManager>,
+    multi_site: Res<MultiSiteManager>,
     mut label: Query<&mut Text, With<BessModeLabel>>,
 ) {
     let Some(site_state) = multi_site.active_site() else {
@@ -612,7 +612,7 @@ pub fn update_bess_mode_label(
 /// Update peak shave threshold label (separate system to avoid query filter explosion in
 /// `update_strategy_panel_values`).
 pub fn update_peak_shave_label(
-    multi_site: Res<crate::resources::MultiSiteManager>,
+    multi_site: Res<MultiSiteManager>,
     mut sliders: Query<(&SliderContainer, &mut Node)>,
     mut label: Query<&mut Text, With<PeakShaveThresholdLabel>>,
 ) {
@@ -640,7 +640,7 @@ pub fn update_peak_shave_label(
 /// Keep cost previews on the same basis as utility billing, including
 /// warranty premiums for just the chargers that belong to this station.
 pub(crate) fn update_running_costs(
-    sites: Res<crate::resources::MultiSiteManager>,
+    sites: Res<MultiSiteManager>,
     game: Res<GameState>,
     chargers: Query<(
         &crate::components::Charger,
@@ -679,7 +679,7 @@ pub(crate) fn update_running_costs(
 
 /// Update dynamic pricing label text values (separate system to avoid query filter explosion).
 pub fn update_dynamic_pricing_labels(
-    multi_site: Res<crate::resources::MultiSiteManager>,
+    multi_site: Res<MultiSiteManager>,
     game_clock: Res<crate::resources::GameClock>,
     mut pricing_mode: Query<&mut Text, With<PricingModeLabel>>,
     mut tou_off_peak: Query<&mut Text, (With<TouOffPeakPriceLabel>, Without<PricingModeLabel>)>,
@@ -819,7 +819,7 @@ pub fn update_dynamic_pricing_labels(
 }
 
 pub fn handle_strategy_panel_buttons(
-    mut multi_site: ResMut<crate::resources::MultiSiteManager>,
+    mut multi_site: ResMut<MultiSiteManager>,
     mut interaction_query: Query<
         (&Interaction, &StrategyControl, Option<&MinusButton>),
         Changed<Interaction>,
@@ -994,7 +994,7 @@ pub fn handle_strategy_panel_buttons(
 
 /// Update slider fill bar widths based on ServiceStrategy values
 pub fn update_slider_fill_widths(
-    multi_site: Res<crate::resources::MultiSiteManager>,
+    multi_site: Res<MultiSiteManager>,
     mut slider_query: Query<(&SliderFill, &mut Node)>,
 ) {
     // Get active site data
@@ -1122,7 +1122,7 @@ pub fn update_slider_fill_widths(
 pub fn update_summary_panel_values(
     mut commands: Commands,
     game_state: Res<GameState>,
-    multi_site: Res<crate::resources::MultiSiteManager>,
+    multi_site: Res<MultiSiteManager>,
     image_assets: Res<ImageAssets>,
     mut cash: Query<&mut Text, With<SummaryCashLabel>>,
     mut revenue: Query<&mut Text, (With<SummaryRevenueLabel>, Without<SummaryCashLabel>)>,
@@ -1235,26 +1235,26 @@ pub fn update_summary_panel_values(
 
 // ============ Lock Overlay Systems ============
 
-/// Update Power panel lock overlay visibility based on Advanced Power Management upgrade
-pub fn update_power_lock_overlay(
-    multi_site: Res<crate::resources::MultiSiteManager>,
-    mut overlay_query: Query<&mut Node, With<PowerControlsLockOverlay>>,
+pub fn update_upgrade_locks(
+    sites: Res<MultiSiteManager>,
+    mut locks: Query<(&UpgradeLock, &mut Node)>,
 ) {
-    let has_upgrade = multi_site
-        .active_site()
-        .is_some_and(|site| site.site_upgrades.has_power_management());
-
-    for mut node in &mut overlay_query {
-        node.display = if has_upgrade {
+    let active = sites.active_site();
+    for (lock, mut node) in &mut locks {
+        let unlocked = active.is_some_and(|site| site.site_upgrades.is_purchased(lock.offer.id));
+        let display = if unlocked {
             Display::None
         } else {
             Display::Flex
         };
+        if node.display != display {
+            node.display = display;
+        }
     }
 }
 
 pub fn update_maintenance_control_visual_state(
-    _multi_site: Res<crate::resources::MultiSiteManager>,
+    _multi_site: Res<MultiSiteManager>,
     mut button_query: Query<(&StrategyControl, &mut BackgroundColor), With<Button>>,
     mut slider_fill_query: Query<
         (&SliderFill, &mut BackgroundColor),
@@ -1299,7 +1299,7 @@ pub fn update_maintenance_control_visual_state(
 /// Update power control visual state based on Advanced Power Management upgrade
 /// Dims buttons, sliders, and text when the upgrade is not purchased
 pub fn update_power_control_visual_state(
-    multi_site: Res<crate::resources::MultiSiteManager>,
+    multi_site: Res<MultiSiteManager>,
     mut button_query: Query<(&StrategyControl, &mut BackgroundColor), With<Button>>,
     mut slider_fill_query: Query<
         (&SliderFill, &mut BackgroundColor),
@@ -1425,36 +1425,17 @@ pub fn update_power_control_visual_state(
     }
 }
 
-/// Update dynamic pricing lock overlay and mode-specific control visibility.
-///
-/// Uses `SliderContainer` to toggle entire slider sections at once (hiding
-/// the parent container hides all children: labels, value text, buttons, bars).
+/// Hide whole slider sections when the active pricing mode doesn't use them.
 pub fn update_dynamic_pricing_visibility(
-    multi_site: Res<crate::resources::MultiSiteManager>,
-    mut lock_overlay: Query<&mut Node, With<DynamicPricingLockOverlay>>,
-    mut containers: Query<(&SliderContainer, &mut Node), Without<DynamicPricingLockOverlay>>,
-    mut effective_price_row: Query<
-        &mut Node,
-        (
-            With<EffectivePriceRow>,
-            Without<DynamicPricingLockOverlay>,
-            Without<SliderContainer>,
-        ),
-    >,
+    multi_site: Res<MultiSiteManager>,
+    mut containers: Query<(&SliderContainer, &mut Node)>,
+    mut effective_price_row: Query<&mut Node, (With<EffectivePriceRow>, Without<SliderContainer>)>,
 ) {
     let Some(site) = multi_site.active_site() else {
         return;
     };
     let has_upgrade = site.site_upgrades.has_dynamic_pricing();
     let mode = site.service_strategy.pricing.mode;
-
-    for mut node in &mut lock_overlay {
-        node.display = if has_upgrade {
-            Display::None
-        } else {
-            Display::Flex
-        };
-    }
 
     let should_show = |control: &StrategyControl| -> bool {
         use crate::resources::PricingMode;
@@ -1515,7 +1496,7 @@ fn is_dynamic_pricing_control(control: &StrategyControl) -> bool {
 
 /// Toggle hack overlay visibility based on active hacker effects.
 pub fn update_hack_overlay_visibility(
-    multi_site: Res<crate::resources::MultiSiteManager>,
+    multi_site: Res<MultiSiteManager>,
     mut pricing_overlay: Query<
         &mut Node,
         (With<HackedPricingOverlay>, Without<HackedPowerOverlay>),

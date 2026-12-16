@@ -13,7 +13,7 @@ use super::super::{
 use super::record::Recording;
 use bevy::{
     prelude::*,
-    render::view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk},
+    render::view::screenshot::{Screenshot, ScreenshotCaptured},
     time::TimeUpdateStrategy,
 };
 use bevy_northstar::prelude::{CardinalGrid, PathfindArgs};
@@ -28,7 +28,7 @@ use kilowatt_tycoon::{
     systems::{AmbientTrafficTimer, GameSystemSet, validate_placement},
     ui::{self, SecondaryNav as Tab},
 };
-use std::{collections::HashMap, path::PathBuf, time::Duration};
+use std::{collections::HashMap, time::Duration};
 
 #[path = "connector_test.rs"]
 mod connectors;
@@ -308,24 +308,21 @@ fn snap(commands: &mut Commands, test: &mut Campaign, name: &str) {
     if test.rescue && !name.starts_with("rescue-") {
         return;
     }
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("v2/captures")
-        .join(if test.panels.is_some() {
-            panels::capture_view().0
-        } else if test.marina {
-            "marina"
-        } else if test.study {
-            "charging"
-        } else if test.every_bay {
-            "full-lots"
-        } else {
-            "campaign"
-        });
-    std::fs::create_dir_all(&dir).unwrap();
+    let group = if test.panels.is_some() {
+        panels::capture_view().0
+    } else if test.marina {
+        "marina"
+    } else if test.study {
+        "charging"
+    } else if test.every_bay {
+        "full-lots"
+    } else {
+        "campaign"
+    };
     test.shots += 1;
     commands
         .spawn(Screenshot::primary_window())
-        .observe(save_to_disk(dir.join(format!("{name}.png"))))
+        .observe(super::save_still(group, format!("{name}.png")))
         .observe(|_: On<ScreenshotCaptured>, mut campaign: ResMut<Campaign>| campaign.written += 1);
 }
 
@@ -1027,6 +1024,7 @@ fn observe(
         assert_eq!(test.written, test.shots);
         assert!(game.ledger.is_balanced());
         game.ledger.verify_cash(game.cash).unwrap();
+        test.settled = true;
         println!(
             "Verified 5 days, 5 station layouts, 82 connected bays, {} paid visits, shared ledger, overnight cleanup and return to the first site.",
             game.sessions_completed
@@ -1248,6 +1246,9 @@ fn observe(
         assert!((site.total_revenue - kwh * cost_per_kwh).abs() < 0.03);
         assert!(game.ledger.is_balanced());
         game.ledger.verify_cash(game.cash).unwrap();
+        // A window can deliver another frame after AppExit. Publish settlement
+        // before either the marina exit or the next day's transition.
+        test.settled = true;
         println!(
             "Day {} settled {sessions} visits, {kwh:.2} kWh, ${:.2} collected",
             clock.day, site.total_revenue
@@ -1263,6 +1264,5 @@ fn observe(
             return;
         }
         clock.game_time = DAY_LENGTH_SECONDS - 1.;
-        test.settled = true;
     }
 }

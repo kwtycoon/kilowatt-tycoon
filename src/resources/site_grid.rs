@@ -4,6 +4,8 @@ use crate::components::driver::VehicleType;
 use bevy::prelude::*;
 use std::collections::HashMap;
 
+mod sale;
+
 /// Placement info for a transformer on the grid
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct TransformerPlacement {
@@ -30,6 +32,11 @@ pub const GRID_OFFSET_Y: f32 = 50.0;
 pub const PHOTOVOLTAIC_CANOPY_KW_PER_CHARGER: f32 = 6.0;
 /// Fault probability multiplier for chargers protected by a photovoltaic canopy.
 pub const PHOTOVOLTAIC_CANOPY_FAULT_MULTIPLIER: f32 = 0.85;
+
+/// Per-installation ratings used by previews, grid totals and site displays.
+pub(crate) const GROUND_SOLAR_ARRAY_KW_PEAK: f32 = 25.;
+pub(crate) const BATTERY_UNIT_KWH: f32 = 200.;
+pub(crate) const BATTERY_UNIT_KW: f32 = 100.;
 
 /// Structure sizes (width x height in tiles)
 /// All structures use bottom-left as anchor point
@@ -85,12 +92,9 @@ pub enum AmenityType {
 impl AmenityType {
     /// Get the structure size for this amenity
     pub fn size(&self) -> StructureSize {
-        match self {
-            AmenityType::WifiRestrooms => StructureSize::ThreeByThree,
-            AmenityType::LoungeSnacks => StructureSize::FourByFour,
-            AmenityType::Restaurant => StructureSize::FiveByFour,
-            AmenityType::DriverRestLounge => StructureSize::ThreeByThree,
-        }
+        self.tile_content()
+            .structure_size()
+            .expect("amenity footprint")
     }
 
     /// Get the amenity level (for strategy integration)
@@ -783,15 +787,9 @@ impl SiteGrid {
         anchor_x: i32,
         anchor_y: i32,
         size: StructureSize,
-    ) -> Vec<(i32, i32)> {
+    ) -> impl Iterator<Item = (i32, i32)> {
         let (width, height) = size.dimensions();
-        let mut tiles = Vec::with_capacity((width * height) as usize);
-        for dx in 0..width {
-            for dy in 0..height {
-                tiles.push((anchor_x + dx, anchor_y + dy));
-            }
-        }
-        tiles
+        (0..width).flat_map(move |dx| (0..height).map(move |dy| (anchor_x + dx, anchor_y + dy)))
     }
 
     /// Check if all tiles in a footprint can be placed on (are grass/empty and not locked)
@@ -826,29 +824,33 @@ impl SiteGrid {
         Ok(())
     }
 
-    /// Place a multi-tile structure, setting anchor and occupied tiles
+    /// Size and occupied tiles come from the same anchor as the preview.
     fn place_multi_tile(
         &mut self,
         anchor_x: i32,
         anchor_y: i32,
         anchor_content: TileContent,
-        occupied_content: TileContent,
-        size: StructureSize,
-    ) {
-        let tiles = Self::get_footprint_tiles(anchor_x, anchor_y, size);
-
-        for (i, (x, y)) in tiles.iter().enumerate() {
+    ) -> Result<(), String> {
+        let size = anchor_content
+            .structure_size()
+            .ok_or("Missing structure size")?;
+        let occupied_content = anchor_content
+            .occupied_variant()
+            .ok_or("Missing structure footprint")?;
+        self.can_place_footprint(anchor_x, anchor_y, size)?;
+        for (i, (x, y)) in Self::get_footprint_tiles(anchor_x, anchor_y, size).enumerate() {
             if i == 0 {
                 // First tile is the anchor
-                self.set_tile_content(*x, *y, anchor_content);
+                self.set_tile_content(x, y, anchor_content);
             } else {
                 // Other tiles are occupied and point back to anchor
-                self.set_tile_content(*x, *y, occupied_content);
-                if let Some(tile) = self.get_tile_mut(*x, *y) {
+                self.set_tile_content(x, y, occupied_content);
+                if let Some(tile) = self.get_tile_mut(x, y) {
                     tile.anchor_pos = Some((anchor_x, anchor_y));
                 }
             }
         }
+        Ok(())
     }
 
     /// Remove a multi-tile structure by its anchor position
@@ -1039,16 +1041,7 @@ impl SiteGrid {
     /// Place a transformer (2x2 tiles, anchor at bottom-left)
     /// Multiple transformers are allowed - their capacity is summed
     pub fn place_transformer(&mut self, x: i32, y: i32, kva: f32) -> Result<(), String> {
-        let size = StructureSize::TwoByTwo;
-        self.can_place_footprint(x, y, size)?;
-
-        self.place_multi_tile(
-            x,
-            y,
-            TileContent::TransformerPad,
-            TileContent::TransformerOccupied,
-            size,
-        );
+        self.place_multi_tile(x, y, TileContent::TransformerPad)?;
         self.transformers.push(TransformerPlacement {
             pos: (x, y),
             kva,
@@ -1059,51 +1052,24 @@ impl SiteGrid {
 
     /// Place a solar array (3x2 tiles, 25 kW per array)
     pub fn place_solar(&mut self, x: i32, y: i32) -> Result<(), String> {
-        let size = StructureSize::ThreeByTwo;
-        self.can_place_footprint(x, y, size)?;
-
-        self.place_multi_tile(
-            x,
-            y,
-            TileContent::SolarPad,
-            TileContent::SolarOccupied,
-            size,
-        );
+        self.place_multi_tile(x, y, TileContent::SolarPad)?;
         self.solar_positions.push((x, y));
-        self.total_solar_kw += 25.0; // 25 kW per 3x2 solar array
+        self.total_solar_kw += GROUND_SOLAR_ARRAY_KW_PEAK;
         Ok(())
     }
 
     /// Place a battery storage unit (2x2 tiles, 200 kWh / 100 kW per unit)
     pub fn place_battery(&mut self, x: i32, y: i32) -> Result<(), String> {
-        let size = StructureSize::TwoByTwo;
-        self.can_place_footprint(x, y, size)?;
-
-        self.place_multi_tile(
-            x,
-            y,
-            TileContent::BatteryPad,
-            TileContent::BatteryOccupied,
-            size,
-        );
+        self.place_multi_tile(x, y, TileContent::BatteryPad)?;
         self.battery_positions.push((x, y));
-        self.total_battery_kwh += 200.0; // 200 kWh per 2x2 battery
-        self.total_battery_kw += 100.0; // 100 kW charge/discharge rate
+        self.total_battery_kwh += BATTERY_UNIT_KWH;
+        self.total_battery_kw += BATTERY_UNIT_KW;
         Ok(())
     }
 
     /// Place a security system (2x2 tiles)
     pub fn place_security_system(&mut self, x: i32, y: i32) -> Result<(), String> {
-        let size = StructureSize::TwoByTwo;
-        self.can_place_footprint(x, y, size)?;
-
-        self.place_multi_tile(
-            x,
-            y,
-            TileContent::SecurityPad,
-            TileContent::SecurityOccupied,
-            size,
-        );
+        self.place_multi_tile(x, y, TileContent::SecurityPad)?;
         self.security_system_positions.push((x, y));
         Ok(())
     }
@@ -1125,16 +1091,7 @@ impl SiteGrid {
         y: i32,
         amenity_type: AmenityType,
     ) -> Result<(), String> {
-        let size = amenity_type.size();
-        self.can_place_footprint(x, y, size)?;
-
-        self.place_multi_tile(
-            x,
-            y,
-            amenity_type.tile_content(),
-            TileContent::AmenityOccupied,
-            size,
-        );
+        self.place_multi_tile(x, y, amenity_type.tile_content())?;
         self.amenities.push((x, y, amenity_type));
         Ok(())
     }
@@ -1150,7 +1107,11 @@ impl SiteGrid {
             .find(|&(bx, by)| self.free_charger_pad(bx, by) == Ok((x, y)))
     }
 
-    fn free_charger_pad(&self, bay_x: i32, bay_y: i32) -> Result<(i32, i32), &'static str> {
+    pub(crate) fn free_charger_pad(
+        &self,
+        bay_x: i32,
+        bay_y: i32,
+    ) -> Result<(i32, i32), &'static str> {
         if !self.is_valid(bay_x, bay_y) {
             return Err("Parking bay is out of bounds");
         }
@@ -1371,159 +1332,22 @@ impl SiteGrid {
         Some(canopy)
     }
 
-    /// Sell/remove equipment placed by the player
-    ///
-    /// Priority order:
-    /// 1. If the tile is covered by a photovoltaic canopy, remove just the canopy
-    /// 2. If the tile has a charger, remove just the charger (keep the parking bay)
-    /// 3. If the tile is a road or parking bay, cannot be sold (protected infrastructure)
-    /// 4. If the tile is locked (from template), cannot be removed
-    /// 5. If the tile is part of a multi-tile structure, remove the entire structure
-    /// 6. Otherwise, remove the single tile (revert to grass)
-    pub fn sell(&mut self, x: i32, y: i32) -> Result<SellResult, String> {
-        let content = self.get_content(x, y);
-
-        // Can't sell entry/exit
-        if matches!(content, TileContent::Entry | TileContent::Exit) {
-            return Err("Can't sell entry/exit".to_string());
-        }
-
-        // Canopy overlays sit on top of protected parking/charger infrastructure, so they
-        // must be removable before we reject the underlying tile as unsellable.
-        if let Some(canopy) = self.remove_photovoltaic_canopy_at(x, y) {
-            return Ok(SellResult::SoldPhotovoltaicCanopy(canopy.span_chargers));
-        }
-
-        // Sell the overlay before checking whether the ground beneath it
-        // is protected. Validate the target before mutating either tile.
-        if let Some((pos, kind)) = self.charger_for_sale(x, y) {
-            let pad = self.tiles.get_mut(&pos).expect("validated charger");
-            if let Some(surface) = pad.charger_surface.take() {
-                pad.content = surface;
-            }
-            pad.charger_type = None;
-            pad.charger_entity = None;
-            pad.has_adjacent_charger = false;
-            if let Some(bay_pos) = pad.linked_parking_bay.take()
-                && let Some(bay) = self.tiles.get_mut(&bay_pos)
-                && bay.linked_charger_pad == Some(pos)
-            {
-                bay.linked_charger_pad = None;
-                bay.has_adjacent_charger = false;
-            }
+    /// Locking a tile invalidates build and sell previews just like construction.
+    fn set_locked(&mut self, x: i32, y: i32, locked: bool) {
+        if let Some(tile) = self.get_tile_mut(x, y)
+            && tile.is_locked != locked
+        {
+            tile.is_locked = locked;
             self.mark_changed();
-            return Ok(SellResult::SoldCharger(kind));
         }
-
-        if matches!(
-            content,
-            TileContent::Road
-                | TileContent::ParkingBayNorth
-                | TileContent::ParkingBaySouth
-                | TileContent::Lot
-        ) {
-            return Err("Can't sell roads, parking bays, or lot surfaces".to_string());
-        }
-
-        if matches!(
-            content,
-            TileContent::ChargerPad | TileContent::Grass | TileContent::Empty
-        ) {
-            return Err("Nothing to sell".to_string());
-        }
-
-        // PRIORITY 3: Check if tile is locked (can't remove locked tiles)
-        let is_locked = self.get_tile(x, y).map(|t| t.is_locked).unwrap_or(false);
-        if is_locked {
-            return Err("This tile is locked and cannot be sold".to_string());
-        }
-
-        // PRIORITY 4: Handle multi-tile structures - find anchor and remove entire structure
-        if content.is_anchor() || content.is_occupied() {
-            let (anchor_x, anchor_y) = if content.is_anchor() {
-                (x, y)
-            } else {
-                // Get anchor from tile
-                self.get_tile(x, y)
-                    .and_then(|t| t.anchor_pos)
-                    .ok_or_else(|| "Occupied tile missing anchor reference".to_string())?
-            };
-
-            let anchor_content = self.get_content(anchor_x, anchor_y);
-
-            // Handle transformer removal (2x2)
-            if anchor_content == TileContent::TransformerPad {
-                self.remove_multi_tile(anchor_x, anchor_y, StructureSize::TwoByTwo);
-                self.transformers.retain(|t| t.pos != (anchor_x, anchor_y));
-                return Ok(SellResult::SoldEquipment(anchor_content));
-            }
-
-            // Handle solar removal (3x2)
-            if anchor_content == TileContent::SolarPad {
-                self.remove_multi_tile(anchor_x, anchor_y, StructureSize::ThreeByTwo);
-                self.solar_positions
-                    .retain(|pos| *pos != (anchor_x, anchor_y));
-                self.total_solar_kw = (self.total_solar_kw - 25.0).max(0.0);
-                return Ok(SellResult::SoldEquipment(anchor_content));
-            }
-
-            // Handle battery removal (2x2)
-            if anchor_content == TileContent::BatteryPad {
-                self.remove_multi_tile(anchor_x, anchor_y, StructureSize::TwoByTwo);
-                self.battery_positions
-                    .retain(|pos| *pos != (anchor_x, anchor_y));
-                self.total_battery_kwh = (self.total_battery_kwh - 200.0).max(0.0);
-                self.total_battery_kw = (self.total_battery_kw - 100.0).max(0.0);
-                return Ok(SellResult::SoldEquipment(anchor_content));
-            }
-
-            // Handle security system removal (2x2)
-            if anchor_content == TileContent::SecurityPad {
-                self.remove_multi_tile(anchor_x, anchor_y, StructureSize::TwoByTwo);
-                self.security_system_positions
-                    .retain(|pos| *pos != (anchor_x, anchor_y));
-                return Ok(SellResult::SoldEquipment(anchor_content));
-            }
-
-            // Handle amenity removal
-            if anchor_content.is_amenity()
-                && let Some(idx) = self
-                    .amenities
-                    .iter()
-                    .position(|(ax, ay, _)| *ax == anchor_x && *ay == anchor_y)
-            {
-                let (_, _, amenity_type) = self.amenities.remove(idx);
-                self.remove_multi_tile(anchor_x, anchor_y, amenity_type.size());
-                return Ok(SellResult::SoldEquipment(anchor_content));
-            }
-        }
-
-        // PRIORITY 5: Remove single tile (revert to grass)
-        let removed_content = content;
-        if let Some(tile) = self.get_tile_mut(x, y) {
-            tile.content = TileContent::Grass;
-            tile.charger_entity = None;
-            tile.charger_type = None;
-            tile.has_adjacent_charger = false;
-            tile.anchor_pos = None;
-        }
-        self.mark_changed();
-
-        Ok(SellResult::SoldEquipment(removed_content))
     }
 
-    /// Lock a tile to prevent selling
     pub fn lock_tile(&mut self, x: i32, y: i32) {
-        if let Some(tile) = self.get_tile_mut(x, y) {
-            tile.is_locked = true;
-        }
+        self.set_locked(x, y, true);
     }
 
-    /// Unlock a tile to allow selling
     pub fn unlock_tile(&mut self, x: i32, y: i32) {
-        if let Some(tile) = self.get_tile_mut(x, y) {
-            tile.is_locked = false;
-        }
+        self.set_locked(x, y, false);
     }
 
     /// Check if a tile is locked

@@ -397,7 +397,12 @@ fn test_cleanup_sold_site_cancels_leaving_site_and_starts_next_job() {
     app.add_message::<SiteSoldEvent>();
     app.add_systems(
         Update,
-        (emit_pending_site_sale, cleanup_sold_site_technician_state).chain(),
+        (
+            emit_pending_site_sale,
+            cleanup_sold_site_technician_state,
+            dispatch_technician_system,
+        )
+            .chain(),
     );
 
     let sold_site = SiteId(1);

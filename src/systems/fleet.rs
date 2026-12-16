@@ -1302,7 +1302,10 @@ mod tests {
         app.world_mut().spawn((
             Button,
             Interaction::Pressed,
-            RentSiteButton { listing_index: 0 },
+            RentSiteButton {
+                archetype: SiteArchetype::FleetDepot,
+                rent_cost: 500.,
+            },
         ));
         app.update();
         assert_eq!(banner_id(&mut app), None);
@@ -1315,7 +1318,10 @@ mod tests {
         app.world_mut().spawn((
             Button,
             Interaction::Pressed,
-            RentSiteButton { listing_index: 1 },
+            RentSiteButton {
+                archetype: SiteArchetype::ScooterHub,
+                rent_cost: 500.,
+            },
         ));
         app.update();
         assert_eq!(

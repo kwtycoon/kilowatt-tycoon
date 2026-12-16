@@ -71,6 +71,38 @@ mod rescue_test;
 #[path = "service_test.rs"]
 mod service_test;
 
+/// Keep verification screenshots separate from reference art and other
+/// runs when a directory is supplied. Direct launches retain the usual paths.
+fn capture_dir(group: &str) -> PathBuf {
+    let root = std::env::var_os("KW_VERIFY_DIR")
+        .filter(|path| !path.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("v2/captures"));
+    let dir = root.join(group);
+    std::fs::create_dir_all(&dir).unwrap_or_else(|e| {
+        panic!(
+            "Could not create the verification directory {} ({e})",
+            dir.display()
+        )
+    });
+    dir
+}
+
+/// Keep the same GPU readback and completion observers in both modes.
+/// Logs-only checks skip the image encoder and leave reference stills alone.
+pub(super) fn save_still(
+    group: &'static str,
+    name: impl AsRef<std::path::Path>,
+) -> impl FnMut(On<ScreenshotCaptured>) {
+    let logs_only = std::env::args_os().any(|arg| arg == "--verify-logs-only");
+    let mut write = (!logs_only).then(|| save_to_disk(capture_dir(group).join(name)));
+    move |frame| {
+        if let Some(write) = &mut write {
+            write(frame);
+        }
+    }
+}
+
 // At the large budget used by the full-lot test, two adjacent display
 // balances can be a quarter dollar apart. Check every cent in the same
 // decimal journal that actually paid for the property and equipment.
@@ -546,16 +578,14 @@ fn check(
     // A GLB can become available after the first simulation frames. Leave
     // time for the new hierarchy, pipelines and temporal AA to settle.
     run.visible_frames += 1;
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("v2/captures");
     if (run.management || run.lighting || run.cast || run.upgrades) && run.visible_frames == 18 {
         run.capture = true;
         return;
     }
     if run.visible_frames == 18 {
-        std::fs::create_dir_all(&dir).expect("capture directory");
         commands
             .spawn(Screenshot::primary_window())
-            .observe(save_to_disk(dir.join("live.png")));
+            .observe(save_still("", "live.png"));
     }
     if run.visible_frames == 23 {
         orbit.focus = vec3(-3., 0.95, 5.8);
@@ -584,10 +614,9 @@ fn check(
     assert!(game.ledger.is_balanced());
     assert!(game.ledger.verify_cash(game.cash).is_ok());
     run.capture = true;
-    let path = dir.join("live-close.png");
     commands
         .spawn(Screenshot::primary_window())
-        .observe(save_to_disk(path))
+        .observe(save_still("", "live-close.png"))
         .observe(
             |_: On<ScreenshotCaptured>, mut exit: MessageWriter<AppExit>| {
                 println!("Verified 3D construction, picking, F6, storage, utility billing, paid sessions and journal settlement");
@@ -624,11 +653,9 @@ fn light_study(
     study.frame += 1;
     let mut capture = |name: &str| {
         assert!(mode.photo.is_some() && !hud.is_active);
-        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("v2/captures");
-        std::fs::create_dir_all(&path).unwrap();
         commands
             .spawn(Screenshot::primary_window())
-            .observe(save_to_disk(path.join(format!("{name}.png"))));
+            .observe(save_still("", format!("{name}.png")));
     };
     match study.frame {
         1 => {

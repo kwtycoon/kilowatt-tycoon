@@ -40,9 +40,17 @@ cargo run --release
 # Run tests
 cargo test
 
+# Check the shared engine and 3D client without a window or audio
+cargo v2-check
+
+# Try local changes in a muted 3D session using the same build settings
+cargo v2-dev
+
 # Updated/generate assets
 python3 tools/build_assets.py
 ```
+
+Run the quick commands from the repository root. Start with `cargo v2-check schedule` when changing plugin setup or frame order. The [architecture guide](spec/ARCHITECTURE.md#small-verification-loops) pairs each area with focused tests and a live playthrough.
 
 Run `cargo v2 --mute`, choose an operator and select **Service shift** on the welcome card to start a new company with an on-site repair. In an existing game, open **Manage → Garage** or press **J**. To rehearse without changing your company, use `cargo v2 --garage --mute` or [local Garage practice](http://127.0.0.1:8080/?garage=1&mute=1#play). The [Garage guide](v2/README.md#garage) walks through the first work order.
 

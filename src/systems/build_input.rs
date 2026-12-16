@@ -6,12 +6,16 @@ use crate::audio::{PlaySfx, SfxKind};
 use crate::components::power::Transformer;
 use crate::helpers::{GamePointer, WorldProjection, canopy_layout, canopy_scale};
 use crate::resources::{
-    AmenityType, BuildState, BuildTool, ChargerPadType, GameState, ImageAssets, MultiSiteManager,
-    SellResult, SiteGrid, SiteState, TileContent,
+    BuildState, BuildTool, GameState, ImageAssets, MultiSiteManager, SiteGrid, SiteState,
+    TileContent,
 };
-use crate::systems::garage::{Kit, Purchase};
+use crate::systems::garage::Kit;
 use bevy::prelude::*;
 use bevy::sprite::Anchor;
+
+mod transaction;
+pub(crate) use transaction::try_place_tile;
+pub use transaction::{buy_opening, validate_placement, validate_placement_with_kit};
 
 /// Marker for the placement cursor preview
 #[derive(Component)]
@@ -48,40 +52,17 @@ fn get_tool_image(tool: BuildTool, assets: &ImageAssets) -> Option<Handle<Image>
 
 /// Get the visual scale for a build tool's preview sprite using actual PNG dimensions
 fn get_tool_visual_scale(tool: BuildTool, image: &Image) -> f32 {
-    use crate::components::charger::ChargerType;
     use crate::resources::sprite_metadata;
 
-    let intended_size = match tool {
-        BuildTool::Select | BuildTool::Road | BuildTool::ParkingBay | BuildTool::Sell => {
-            // These don't have visual previews
-            return 1.0;
-        }
-        // Chargers: use sprite metadata for intended world size
-        BuildTool::ChargerL2 => sprite_metadata::charger_world_size(ChargerType::AcLevel2, 11.5),
-        BuildTool::ChargerDCFC50 => sprite_metadata::charger_world_size(ChargerType::DcFast, 50.0),
-        BuildTool::ChargerDCFC100 => {
-            sprite_metadata::charger_world_size(ChargerType::DcFast, 100.0)
-        }
-        BuildTool::ChargerDCFC150 => {
-            sprite_metadata::charger_world_size(ChargerType::DcFast, 150.0)
-        }
-        BuildTool::ChargerDCFC350 => {
-            sprite_metadata::charger_world_size(ChargerType::DcFast, 350.0)
-        }
-        // Props: use tile-based sizing
-        BuildTool::Transformer100kVA
-        | BuildTool::Transformer500kVA
-        | BuildTool::Transformer1000kVA
-        | BuildTool::Transformer2500kVA => sprite_metadata::prop_world_size(2.0, 2.0),
-        BuildTool::SolarCanopy => sprite_metadata::prop_world_size(3.0, 2.0),
-        BuildTool::PhotovoltaicCanopy => sprite_metadata::photovoltaic_canopy_world_size(),
-        BuildTool::BatteryStorage => sprite_metadata::prop_world_size(2.0, 2.0),
-        BuildTool::SecuritySystem => sprite_metadata::prop_world_size(2.0, 2.0),
-        BuildTool::RfBooster => sprite_metadata::prop_world_size(1.0, 1.0),
-        BuildTool::AmenityWifiRestrooms => sprite_metadata::prop_world_size(3.0, 3.0),
-        BuildTool::AmenityLoungeSnacks => sprite_metadata::prop_world_size(4.0, 4.0),
-        BuildTool::AmenityRestaurant => sprite_metadata::prop_world_size(5.0, 4.0),
-        BuildTool::AmenityDriverRestLounge => sprite_metadata::prop_world_size(3.0, 3.0),
+    let intended_size = if let Some(model) = tool.charger_model() {
+        sprite_metadata::charger_world_size(model.to_charger_type(), model.power_kw())
+    } else if tool == BuildTool::PhotovoltaicCanopy {
+        sprite_metadata::photovoltaic_canopy_world_size()
+    } else if tool.equipment().is_some() {
+        let (w, h) = tool.footprint_size().dimensions();
+        sprite_metadata::prop_world_size(w as f32, h as f32)
+    } else {
+        return 1.;
     };
 
     intended_size.scale_for_image(image)
@@ -105,11 +86,6 @@ fn canopy_preview_scale(
 ) -> Vec3 {
     let layout = canopy_layout(canopy);
     canopy_scale(image, &layout)
-}
-
-fn canopy_placement_cost(grid: &SiteGrid, x: i32, y: i32) -> Option<i32> {
-    canopy_preview_placement(grid, x, y)
-        .map(|preview| BuildTool::canopy_cost_for_span(preview.span_chargers))
 }
 
 /// Use the same ray for placement, selling and cursor previews. Clicking the top
@@ -235,243 +211,6 @@ pub fn build_placement_system(
         && build_state.selected_tool != BuildTool::Sell
     {
         effects.write(PlaySfx(SfxKind::Place));
-    }
-}
-
-/// Try to place the currently selected tool at the given grid position
-pub(crate) fn try_place_tile(
-    build_state: &mut BuildState,
-    game_state: &mut GameState,
-    site: &mut SiteState,
-    kit: Kit,
-    transformers: &Query<&Transformer>,
-    x: i32,
-    y: i32,
-) {
-    let tool = build_state.selected_tool;
-    let grid = &mut site.grid;
-    let pending_video_ad_chargers = &mut site.pending_video_ad_chargers;
-    let site_id = site.id;
-
-    match tool {
-        BuildTool::Select | BuildTool::Road | BuildTool::ParkingBay => {
-            // Select mode or deprecated tools - don't place anything
-        }
-        BuildTool::ChargerL2
-        | BuildTool::ChargerDCFC50
-        | BuildTool::ChargerDCFC100
-        | BuildTool::ChargerDCFC150
-        | BuildTool::ChargerDCFC350 => {
-            if let Some((bay_x, bay_y)) = grid.charger_bay_for_pad(x, y) {
-                let charger_type = match tool {
-                    BuildTool::ChargerL2 => ChargerPadType::L2,
-                    BuildTool::ChargerDCFC50 => ChargerPadType::DCFC50,
-                    BuildTool::ChargerDCFC100 => ChargerPadType::DCFC100,
-                    BuildTool::ChargerDCFC150 => ChargerPadType::DCFC150,
-                    BuildTool::ChargerDCFC350 => ChargerPadType::DCFC350,
-                    _ => unreachable!(),
-                };
-
-                let price = kit.price(tool);
-                if game_state.can_afford_build(price)
-                    && grid.place_charger(bay_x, bay_y, charger_type).is_ok()
-                {
-                    game_state.try_spend_build(price);
-                    site.pending_charger_kits.push(Purchase {
-                        pad: (x, y),
-                        model: charger_type,
-                        kit,
-                    });
-                    build_state.last_placed_tile = Some((x, y));
-
-                    // DC 100kW has built-in video ads - auto-enable
-                    if charger_type.has_built_in_video_ads() {
-                        pending_video_ad_chargers.insert((x, y));
-                        info!(
-                            "Placed {:?} charger with built-in video ads at pad ({}, {}) for bay ({}, {})",
-                            charger_type, x, y, bay_x, bay_y
-                        );
-                    } else {
-                        info!(
-                            "Placed {:?} charger at pad ({}, {}) for bay ({}, {})",
-                            charger_type, x, y, bay_x, bay_y
-                        );
-                    }
-                }
-            }
-        }
-        BuildTool::Transformer100kVA
-        | BuildTool::Transformer500kVA
-        | BuildTool::Transformer1000kVA
-        | BuildTool::Transformer2500kVA => {
-            let kva = tool.transformer_kva().unwrap_or(500.0);
-            if game_state.can_afford_build(tool.cost()) && grid.place_transformer(x, y, kva).is_ok()
-            {
-                game_state.try_spend_build(tool.cost());
-                build_state.last_placed_tile = Some((x, y));
-                info!("Placed {} kVA transformer at ({}, {})", kva as i32, x, y);
-            }
-        }
-        BuildTool::SolarCanopy => {
-            if game_state.can_afford_build(tool.cost()) && grid.place_solar(x, y).is_ok() {
-                game_state.try_spend_build(tool.cost());
-                build_state.last_placed_tile = Some((x, y));
-                info!("Placed solar array at ({}, {})", x, y);
-            }
-        }
-        BuildTool::PhotovoltaicCanopy => {
-            if let Ok(preview) = grid.preview_photovoltaic_canopy_at(x, y) {
-                let cost = BuildTool::canopy_cost_for_span(preview.span_chargers);
-                if game_state.can_afford_build(cost) && grid.place_photovoltaic_canopy(x, y).is_ok()
-                {
-                    game_state.try_spend_build(cost);
-                    build_state.last_placed_tile = Some(preview.anchor_bay_pos);
-                    info!(
-                        "Placed photovoltaic canopy covering {} chargers at bay ({}, {})",
-                        preview.span_chargers, preview.anchor_bay_pos.0, preview.anchor_bay_pos.1
-                    );
-                }
-            }
-        }
-        BuildTool::BatteryStorage => {
-            if game_state.can_afford_build(tool.cost()) && grid.place_battery(x, y).is_ok() {
-                game_state.try_spend_build(tool.cost());
-                build_state.last_placed_tile = Some((x, y));
-                info!("Placed battery storage (2x2) at ({}, {})", x, y);
-            }
-        }
-        BuildTool::SecuritySystem => {
-            if game_state.can_afford_build(tool.cost()) && grid.place_security_system(x, y).is_ok()
-            {
-                game_state.try_spend_build(tool.cost());
-                build_state.last_placed_tile = Some((x, y));
-                info!("Placed security system (2x2) at ({}, {})", x, y);
-            }
-        }
-        BuildTool::RfBooster => {
-            if game_state.can_afford_build(tool.cost())
-                && grid.get_content(x, y) == TileContent::Lot
-            {
-                grid.set_tile_content(x, y, TileContent::BoosterPad);
-                game_state.try_spend_build(tool.cost());
-                build_state.last_placed_tile = Some((x, y));
-                info!("Placed RF booster at ({}, {})", x, y);
-            }
-        }
-        BuildTool::AmenityWifiRestrooms => {
-            if game_state.can_afford_build(tool.cost())
-                && grid.place_amenity(x, y, AmenityType::WifiRestrooms).is_ok()
-            {
-                game_state.try_spend_build(tool.cost());
-                build_state.last_placed_tile = Some((x, y));
-                info!("Placed WiFi+Restrooms (3x3) at ({}, {})", x, y);
-            }
-        }
-        BuildTool::AmenityLoungeSnacks => {
-            if game_state.can_afford_build(tool.cost())
-                && grid.place_amenity(x, y, AmenityType::LoungeSnacks).is_ok()
-            {
-                game_state.try_spend_build(tool.cost());
-                build_state.last_placed_tile = Some((x, y));
-                info!("Placed Lounge+Snacks (4x4) at ({}, {})", x, y);
-            }
-        }
-        BuildTool::AmenityRestaurant => {
-            if game_state.can_afford_build(tool.cost())
-                && grid.place_amenity(x, y, AmenityType::Restaurant).is_ok()
-            {
-                game_state.try_spend_build(tool.cost());
-                build_state.last_placed_tile = Some((x, y));
-                info!("Placed Restaurant (5x4) at ({}, {})", x, y);
-            }
-        }
-        BuildTool::AmenityDriverRestLounge => {
-            if game_state.can_afford_build(tool.cost())
-                && grid
-                    .place_amenity(x, y, AmenityType::DriverRestLounge)
-                    .is_ok()
-            {
-                game_state.try_spend_build(tool.cost());
-                build_state.last_placed_tile = Some((x, y));
-                info!("Placed Driver Rest Lounge (3x3) at ({}, {})", x, y);
-            }
-        }
-        BuildTool::Sell => {
-            // Burned transformers are forced demolition: $0 resale.
-            let destroyed_transformer_target = {
-                let content = grid.get_content(x, y);
-                if matches!(
-                    content,
-                    TileContent::TransformerPad | TileContent::TransformerOccupied
-                ) {
-                    let anchor = if content == TileContent::TransformerPad {
-                        Some((x, y))
-                    } else {
-                        grid.get_tile(x, y).and_then(|t| t.anchor_pos)
-                    };
-                    if let Some((ax, ay)) = anchor {
-                        transformers
-                            .iter()
-                            .any(|t| t.site_id == site_id && t.grid_pos == (ax, ay) && t.destroyed)
-                    } else {
-                        false
-                    }
-                } else {
-                    false
-                }
-            };
-
-            let charger_pad = grid.charger_for_sale(x, y).map(|(pos, _)| pos);
-            if let Ok(sold) = grid.sell(x, y) {
-                // Refund based on what was sold
-                let refund = match sold {
-                    SellResult::SoldPhotovoltaicCanopy(span) => {
-                        BuildTool::canopy_cost_for_span(span)
-                    }
-                    SellResult::SoldCharger(charger_type) => {
-                        // Selling before the entity sync cancels any ad roll
-                        // reserved for this cabinet, including via its bay.
-                        if let Some(pos) = charger_pad {
-                            pending_video_ad_chargers.remove(&pos);
-                            site.pending_charger_kits
-                                .retain(|purchase| purchase.pad != pos);
-                        }
-                        // Refund charger costs (50% via refund function)
-                        match charger_type {
-                            ChargerPadType::L2 => 3000,
-                            ChargerPadType::DCFC50 => 40000,
-                            ChargerPadType::DCFC100 => 60000,
-                            ChargerPadType::DCFC150 => 80000,
-                            ChargerPadType::DCFC350 => 150000,
-                        }
-                    }
-                    SellResult::SoldEquipment(content) => match content {
-                        TileContent::TransformerPad => {
-                            if destroyed_transformer_target {
-                                0
-                            } else {
-                                50000
-                            }
-                        } // 2x2 transformer
-                        TileContent::SolarPad => 24000,   // 3x2 solar
-                        TileContent::BatteryPad => 50000, // 2x2 battery
-                        TileContent::SecurityPad => 80000, // 2x2 security system
-                        TileContent::BoosterPad => 25000, // 1x1 RF booster
-                        TileContent::AmenityWifiRestrooms => 15000, // 3x3
-                        TileContent::AmenityLoungeSnacks => 50000, // 4x4
-                        TileContent::AmenityRestaurant => 150000, // 5x4
-                        TileContent::AmenityDriverRestLounge => 25000, // 3x3
-                        _ => 0,
-                    },
-                };
-                if refund > 0 {
-                    game_state.refund_build(refund); // refund function gives 50% of the passed cost
-                    let actual_refund = refund / 2;
-                    info!("Sold at ({}, {}), refunded ${}", x, y, actual_refund);
-                }
-                build_state.last_placed_tile = Some((x, y));
-            }
-        }
     }
 }
 
@@ -609,82 +348,6 @@ pub fn update_placement_cursor(
     }
 }
 
-/// Validate if a tool can be placed at the given position
-pub fn validate_placement(
-    tool: &BuildTool,
-    grid: &SiteGrid,
-    game_state: &crate::resources::GameState,
-    x: i32,
-    y: i32,
-) -> bool {
-    validate_placement_with_kit(tool, grid, game_state, x, y, Kit::default())
-}
-
-/// The custom build preview and the purchase use the same installed price.
-pub fn validate_placement_with_kit(
-    tool: &BuildTool,
-    grid: &SiteGrid,
-    game_state: &GameState,
-    x: i32,
-    y: i32,
-    kit: Kit,
-) -> bool {
-    // Check valid grid coordinates
-    if !grid.is_valid(x, y) {
-        return false;
-    }
-
-    let placement_cost = match tool {
-        BuildTool::PhotovoltaicCanopy => canopy_placement_cost(grid, x, y).unwrap_or(tool.cost()),
-        _ => kit.price(*tool),
-    };
-
-    // Check if we can afford it
-    if !game_state.can_afford_build(placement_cost) {
-        return false;
-    }
-
-    match tool {
-        BuildTool::Select | BuildTool::Road | BuildTool::ParkingBay | BuildTool::Sell => false,
-        BuildTool::ChargerL2
-        | BuildTool::ChargerDCFC50
-        | BuildTool::ChargerDCFC100
-        | BuildTool::ChargerDCFC150
-        | BuildTool::ChargerDCFC350 => grid.charger_bay_for_pad(x, y).is_some(),
-        BuildTool::Transformer100kVA
-        | BuildTool::Transformer500kVA
-        | BuildTool::Transformer1000kVA
-        | BuildTool::Transformer2500kVA => {
-            // Multiple transformers allowed - just check footprint
-            grid.can_place_footprint(x, y, crate::resources::StructureSize::TwoByTwo)
-                .is_ok()
-        }
-        BuildTool::SolarCanopy => grid
-            .can_place_footprint(x, y, crate::resources::StructureSize::ThreeByTwo)
-            .is_ok(),
-        BuildTool::PhotovoltaicCanopy => canopy_preview_placement(grid, x, y).is_some(),
-        BuildTool::BatteryStorage => grid
-            .can_place_footprint(x, y, crate::resources::StructureSize::TwoByTwo)
-            .is_ok(),
-        BuildTool::SecuritySystem => grid
-            .can_place_footprint(x, y, crate::resources::StructureSize::TwoByTwo)
-            .is_ok(),
-        BuildTool::RfBooster => grid.get_content(x, y) == TileContent::Lot,
-        BuildTool::AmenityWifiRestrooms => grid
-            .can_place_footprint(x, y, crate::resources::StructureSize::ThreeByThree)
-            .is_ok(),
-        BuildTool::AmenityLoungeSnacks => grid
-            .can_place_footprint(x, y, crate::resources::StructureSize::FourByFour)
-            .is_ok(),
-        BuildTool::AmenityRestaurant => grid
-            .can_place_footprint(x, y, crate::resources::StructureSize::FiveByFour)
-            .is_ok(),
-        BuildTool::AmenityDriverRestLounge => grid
-            .can_place_footprint(x, y, crate::resources::StructureSize::ThreeByThree)
-            .is_ok(),
-    }
-}
-
 /// Update/spawn sell cursor highlight overlay when Sell tool is active
 pub fn update_sell_cursor(
     mut commands: Commands,
@@ -809,164 +472,42 @@ pub fn determine_sell_target(
     y: i32,
     content: TileContent,
 ) -> (Option<bool>, (i32, i32), (f32, f32)) {
-    use crate::resources::StructureSize;
-
-    if let Some(canopy) = grid.canopy_covering_tile(x, y) {
-        let (anchor_x, anchor_y) = canopy.footprint_anchor();
-        let (width, height) = canopy.footprint_dimensions();
-        let center = SiteGrid::footprint_center(anchor_x, anchor_y, width, height);
-        return (Some(true), (width, height), (center.x, center.y));
+    if let Some(item) = grid.sale_target(x, y) {
+        let (ax, ay) = item.anchor;
+        let (w, h) = item.dimensions;
+        let mut center = SiteGrid::footprint_center(ax, ay, w, h);
+        if matches!(item.equipment, crate::resources::Equipment::Charger(_))
+            && grid.get_content(ax, ay).is_parking()
+        {
+            // Legacy layouts placed hardware on the upper edge of the bay.
+            center.y += crate::resources::TILE_SIZE / 2. - 8.;
+        }
+        return (Some(true), (w, h), (center.x, center.y));
     }
-
-    if let Some(((pad_x, pad_y), _)) = grid.charger_for_sale(x, y) {
-        let mut center = SiteGrid::grid_to_world(pad_x, pad_y);
-        if grid.get_content(pad_x, pad_y).is_parking() {
-            // Legacy layouts rendered the unit on the upper edge of the bay.
-            center.y += crate::resources::TILE_SIZE / 2.0 - 8.0;
-        }
-        return (Some(true), (1, 1), (center.x, center.y));
+    if matches!(
+        content,
+        TileContent::Grass | TileContent::Empty | TileContent::ChargerPad | TileContent::Lot
+    ) {
+        return (None, (1, 1), (0., 0.));
     }
-
-    // Check various content types
-    match content {
-        TileContent::Grass | TileContent::Empty => {
-            // Nothing to sell
-            (None, (1, 1), (0.0, 0.0))
-        }
-        TileContent::Fairway | TileContent::OpenWater | TileContent::Dock | TileContent::CamperBay | TileContent::BoatSlip | TileContent::Road | TileContent::ParkingBayNorth | TileContent::ParkingBaySouth => {
-            // Protected - cannot sell
-            let world_pos = SiteGrid::grid_to_world(x, y);
-            (Some(false), (1, 1), (world_pos.x, world_pos.y))
-        }
-        TileContent::Entry | TileContent::Exit => {
-            // Protected - cannot sell
-            let world_pos = SiteGrid::grid_to_world(x, y);
-            (Some(false), (1, 1), (world_pos.x, world_pos.y))
-        }
-        TileContent::TransformerPad => {
-            // Find anchor and highlight 2x2
-            let (anchor_x, anchor_y) = find_anchor(grid, x, y, content);
-            let center = SiteGrid::multi_tile_center(anchor_x, anchor_y, StructureSize::TwoByTwo);
-            (Some(true), (2, 2), (center.x, center.y))
-        }
-        TileContent::SolarPad => {
-            // Find anchor and highlight 3x2
-            let (anchor_x, anchor_y) = find_anchor(grid, x, y, content);
-            let center = SiteGrid::multi_tile_center(anchor_x, anchor_y, StructureSize::ThreeByTwo);
-            (Some(true), (3, 2), (center.x, center.y))
-        }
-        TileContent::BatteryPad => {
-            // Find anchor and highlight 2x2
-            let (anchor_x, anchor_y) = find_anchor(grid, x, y, content);
-            let center = SiteGrid::multi_tile_center(anchor_x, anchor_y, StructureSize::TwoByTwo);
-            (Some(true), (2, 2), (center.x, center.y))
-        }
-        TileContent::SecurityPad => {
-            // Find anchor and highlight 2x2
-            let (anchor_x, anchor_y) = find_anchor(grid, x, y, content);
-            let center = SiteGrid::multi_tile_center(anchor_x, anchor_y, StructureSize::TwoByTwo);
-            (Some(true), (2, 2), (center.x, center.y))
-        }
-        TileContent::AmenityWifiRestrooms => {
-            // Find anchor and highlight 3x3
-            let (anchor_x, anchor_y) = find_anchor(grid, x, y, content);
-            let center =
-                SiteGrid::multi_tile_center(anchor_x, anchor_y, StructureSize::ThreeByThree);
-            (Some(true), (3, 3), (center.x, center.y))
-        }
-        TileContent::AmenityLoungeSnacks => {
-            // Find anchor and highlight 4x4
-            let (anchor_x, anchor_y) = find_anchor(grid, x, y, content);
-            let center = SiteGrid::multi_tile_center(anchor_x, anchor_y, StructureSize::FourByFour);
-            (Some(true), (4, 4), (center.x, center.y))
-        }
-        TileContent::AmenityRestaurant => {
-            // Find anchor and highlight 5x4
-            let (anchor_x, anchor_y) = find_anchor(grid, x, y, content);
-            let center = SiteGrid::multi_tile_center(anchor_x, anchor_y, StructureSize::FiveByFour);
-            (Some(true), (5, 4), (center.x, center.y))
-        }
-        TileContent::AmenityDriverRestLounge => {
-            let (anchor_x, anchor_y) = find_anchor(grid, x, y, content);
-            let center =
-                SiteGrid::multi_tile_center(anchor_x, anchor_y, StructureSize::ThreeByThree);
-            (Some(true), (3, 3), (center.x, center.y))
-        }
-        TileContent::TransformerOccupied
-        | TileContent::SolarOccupied
-        | TileContent::BatteryOccupied
-        | TileContent::SecurityOccupied
-        | TileContent::AmenityOccupied => {
-            // This is part of a multi-tile structure, find its anchor
-            if let Some(tile) = grid.get_tile(x, y)
-                && let Some((anchor_x, anchor_y)) = tile.anchor_pos
-            {
-                let anchor_content = grid.get_content(anchor_x, anchor_y);
-                // Recursively check the anchor
-                return determine_sell_target(grid, anchor_x, anchor_y, anchor_content);
-            }
-            // Fallback
-            (None, (1, 1), (0.0, 0.0))
-        }
-        TileContent::BoosterPad => {
-            let world_pos = SiteGrid::grid_to_world(x, y);
-            (Some(true), (1, 1), (world_pos.x, world_pos.y))
-        }
-        TileContent::ChargerPad | TileContent::Lot => {
-            // These are other tile types that shouldn't normally be encountered
-            // or have specific handling elsewhere
-            (None, (1, 1), (0.0, 0.0))
-        }
-        // Gas station locked infrastructure - cannot sell
-        TileContent::StoreWall
-        | TileContent::StoreEntrance
-        | TileContent::Storefront
-        | TileContent::PumpIsland
-        | TileContent::Canopy
-        | TileContent::FuelCap
-        | TileContent::DumpsterPad
-        | TileContent::DumpsterOccupied
-        | TileContent::CanopyShadow
-        | TileContent::CanopyColumn
-        | TileContent::GasStationSign
-        | TileContent::Bollard
-        | TileContent::WheelStop
-        | TileContent::StreetTree
-        | TileContent::LightPole
-        | TileContent::AsphaltWorn
-        | TileContent::AsphaltSkid
-        // Site-specific locked infrastructure - cannot sell
-        | TileContent::GarageFloor
-        | TileContent::GaragePillar
-        | TileContent::MallFacade
-        | TileContent::ReservedSpot
-        | TileContent::OfficeBackdrop
-        | TileContent::LoadingZone
-        | TileContent::Concrete
-        | TileContent::Planter => {
-            // Protected infrastructure - cannot sell
-            let world_pos = SiteGrid::grid_to_world(x, y);
-            (Some(false), (1, 1), (world_pos.x, world_pos.y))
-        }
-    }
-}
-
-/// Find the anchor position for a tile (handles both anchor and occupied tiles)
-fn find_anchor(grid: &SiteGrid, x: i32, y: i32, content: TileContent) -> (i32, i32) {
-    if content.is_anchor() {
-        (x, y)
-    } else if let Some(tile) = grid.get_tile(x, y) {
-        tile.anchor_pos.unwrap_or((x, y))
-    } else {
-        (x, y)
-    }
+    let world = SiteGrid::grid_to_world(x, y);
+    (Some(false), (1, 1), (world.x, world.y))
 }
 
 /// Keyboard shortcuts for build mode
 pub fn build_keyboard_shortcuts(
     mut build_state: ResMut<BuildState>,
-    keyboard: Res<ButtonInput<KeyCode>>,
+    mut keyboard: ResMut<ButtonInput<KeyCode>>,
 ) {
+    // The active tool owns this press in either camera. Leave an idle
+    // Escape for the pause menu and clear the entire drag on cancellation.
+    if keyboard.just_pressed(KeyCode::Escape) {
+        if build_state.selected_tool != BuildTool::Select || build_state.is_dragging {
+            build_state.cancel_placement();
+            keyboard.clear_just_pressed(KeyCode::Escape);
+        }
+        return;
+    }
     // Number keys for tool selection
     // 1 = L2, 2 = DCFC 50kW, 3 = DCFC 150kW, 4 = DCFC 350kW
     // 5 = Xfmr 500kVA, 6 = Xfmr 1000kVA, 7 = Xfmr 2500kVA
@@ -1007,10 +548,10 @@ pub fn build_keyboard_shortcuts(
     if keyboard.just_pressed(KeyCode::KeyX) || keyboard.just_pressed(KeyCode::Backspace) {
         build_state.selected_tool = BuildTool::Sell;
     }
-    if keyboard.just_pressed(KeyCode::Escape) {
-        build_state.selected_tool = BuildTool::Select;
-    }
 }
+
+#[cfg(test)]
+mod economy_tests;
 
 #[cfg(test)]
 mod tests {

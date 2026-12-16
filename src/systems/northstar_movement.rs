@@ -226,10 +226,20 @@ pub fn vehicle_lane_preferences(
     }
 }
 
+/// A cancelled road arrival needs a cell centre to turn around, even
+/// when the last cell in its old route is no longer reachable.
+#[derive(Clone, Copy)]
+enum Destination {
+    Idle,
+    Reach(UVec3),
+    ReplanAtCenter,
+}
+
 #[derive(Clone, Copy)]
 struct TrafficPosition {
     entity: Entity,
     site: crate::resources::SiteId,
+    destination: Destination,
     cells: [Option<UVec3>; 10],
     gap: f32,
     progress: f32,
@@ -299,6 +309,11 @@ impl TrafficPosition {
             if let Some(next) = self.cells[1]
                 && Some(next) != self.cells[0]
                 && (other.reserved() == Some(next)
+                    // A stopped queue can make room by rolling back. Don't
+                    // reclaim that space until the leader can move again.
+                    || (self.progress == 0.
+                        && other.cells[0] == Some(next)
+                        && merging.is_some_and(|able| !able[id]))
                     // The driver reversing home owns both ends until the
                     // centre is reached, even if its detour leads back
                     // through our origin later in the forecast.
@@ -484,7 +499,6 @@ fn driving_speed(
 pub fn northstar_move_vehicles(
     mut commands: Commands,
     grid: Query<&CardinalGrid>,
-    plans: Query<&Pathfind>,
     parked: Option<Res<BlockingMap>>,
     mut junction: Local<junction::Junction>,
     time: Res<Time>,
@@ -499,6 +513,7 @@ pub fn northstar_move_vehicles(
         Option<&mut Path>,
         Option<&mut Driver>,
         Option<&crate::components::VehicleFootprint>,
+        Option<&Pathfind>,
     )>,
 ) {
     if game_clock.is_paused() {
@@ -517,7 +532,7 @@ pub fn northstar_move_vehicles(
     let traffic: Vec<_> = query
         .iter()
         .filter_map(
-            |(entity, pos, next, transform, movement, owner, path, driver, footprint)| {
+            |(entity, pos, next, transform, movement, owner, path, driver, footprint, plan)| {
                 if movement.phase == MovementPhase::Exited {
                     return None;
                 }
@@ -537,13 +552,17 @@ pub fn northstar_move_vehicles(
                 // Dropping it here can admit another vehicle into a turn
                 // while a through driver is already inside the swept area.
                 let mut route = path.map_or(&[][..], Path::path);
+                let mut destination =
+                    plan.map_or(Destination::Idle, |p| Destination::Reach(p.goal));
                 if let Some(d) = driver.filter(|d| turning_away(movement.phase, d)) {
                     // A cancelled boat still takes the same one-way fairway
                     // to the exit. Keep yielding to reversing sterns along
                     // that stretch, but drop the old turn into the slip.
-                    let keep = if d.vehicle_type == crate::components::VehicleType::Speedboat
-                        && next.is_some_and(|n| n.0.x > pos.0.x)
-                    {
+                    let boat = d.vehicle_type == crate::components::VehicleType::Speedboat;
+                    if !boat {
+                        destination = Destination::ReplanAtCenter;
+                    }
+                    let keep = if boat && next.is_some_and(|n| n.0.x > pos.0.x) {
                         route.iter().take_while(|p| p.y == pos.0.y).count()
                     } else {
                         0
@@ -557,6 +576,7 @@ pub fn northstar_move_vehicles(
                 Some(TrafficPosition {
                     entity,
                     site: owner?.site_id,
+                    destination,
                     cells,
                     gap: driver.map_or_else(
                         || footprint.map_or(1.5, |v| f32::from(v.length_tiles) + 0.5),
@@ -576,10 +596,9 @@ pub fn northstar_move_vehicles(
         speed_multiplier * time.delta_secs(),
         grid.single().ok(),
         parked.as_deref(),
-        &plans,
         &mut commands,
     );
-    for (entity, mut agent_pos, next_pos, mut transform, mut movement, _, path, mut driver, _) in
+    for (entity, mut agent_pos, next_pos, mut transform, mut movement, _, path, mut driver, _, _) in
         query.iter_mut()
     {
         // Handover is physical, not electrical. When the leading cell has
@@ -1172,6 +1191,7 @@ mod tests {
             site: SiteId(1),
             gap: 1.5,
             progress: 0.05,
+            destination: Destination::Idle,
             backing_from: None,
             sweep: None,
             tail: [None; 2],
@@ -1206,6 +1226,7 @@ mod tests {
             site: SiteId(1),
             gap: 2.5,
             progress: 0.98,
+            destination: Destination::Idle,
             backing_from: None,
             sweep: None,
             tail: [None; 2],
@@ -1240,6 +1261,7 @@ mod tests {
             cells: forecast(&[start, held, held + UVec3::Y]),
             gap: 3.5,
             progress: 0.,
+            destination: Destination::Idle,
             backing_from: None,
             sweep: None,
             tail: [None; 2],
@@ -1275,6 +1297,7 @@ mod tests {
             cells: forecast(&[east, crossing, north, north - UVec3::X]),
             gap: 1.,
             progress: 0.95,
+            destination: Destination::Idle,
             backing_from: None,
             sweep: None,
             tail: [None; 2],
@@ -1344,6 +1367,7 @@ mod tests {
             ]),
             gap: 1.,
             progress: 0.,
+            destination: Destination::Idle,
             backing_from: None,
             sweep: None,
             tail: [None; 2],
@@ -1370,6 +1394,7 @@ mod tests {
             gap: 1.5,
             cells: forecast(&[junction - UVec3::X, junction, junction + UVec3::X]),
             progress: 0.,
+            destination: Destination::Idle,
             backing_from: None,
             sweep: None,
             tail: [None; 2],

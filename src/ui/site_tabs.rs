@@ -5,9 +5,18 @@ use bevy::prelude::*;
 
 use crate::resources::{MultiSiteManager, SiteArchetype, SiteId};
 
-/// Marker component for the site tabs container
+/// The classic strip owns its controls for as long as the same properties
+/// are available. Income and selection change without replacing buttons.
+#[derive(Component, Default)]
+pub struct SiteTabsContainer(Option<Vec<SiteId>>);
+
+/// Only the overhead strip uses these labels. The 3D location sheet
+/// shares the input action but supplies its own visuals.
 #[derive(Component)]
-pub struct SiteTabsContainer;
+pub(super) struct TabLabels {
+    name: Entity,
+    income: Entity,
+}
 
 /// Component for individual site tab buttons
 #[derive(Component)]
@@ -23,185 +32,138 @@ pub struct SellSiteButton {
 
 /// Spawn the site switcher tabs container
 pub fn spawn_site_tabs(parent: &mut ChildSpawnerCommands) {
-    parent
-        .spawn((
-            SiteTabsContainer,
-            Node {
-                width: Val::Percent(100.0),
-                height: Val::Px(52.0),
-                flex_direction: FlexDirection::Row,
-                column_gap: Val::Px(4.0),
-                padding: UiRect::all(Val::Px(8.0)),
-                flex_shrink: 0.0,
-                ..default()
-            },
-            BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.3)),
-        ))
-        .with_children(|tabs_row| {
-            // Tabs will be dynamically added when sites are rented
-            tabs_row.spawn((
-                Text::new("Sites will appear here"),
+    parent.spawn((
+        SiteTabsContainer::default(),
+        Node {
+            width: Val::Percent(100.0),
+            height: Val::Px(52.0),
+            flex_direction: FlexDirection::Row,
+            column_gap: Val::Px(4.0),
+            padding: UiRect::all(Val::Px(8.0)),
+            flex_shrink: 0.0,
+            ..default()
+        },
+        BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.3)),
+    ));
+}
+
+/// Membership changes after a purchase, sale or company switch. Site IDs
+/// are unique within a company and establish the order of the tabs.
+pub fn update_site_tabs(
+    sites: Res<MultiSiteManager>,
+    mut commands: Commands,
+    mut containers: Query<(Entity, &mut SiteTabsContainer)>,
+) {
+    for (strip, mut tabs) in &mut containers {
+        if tabs.0.as_ref().is_some_and(|ids| {
+            ids.len() == sites.owned_sites.len()
+                && ids.iter().all(|id| sites.owned_sites.contains_key(id))
+        }) {
+            continue;
+        }
+        let mut ids: Vec<_> = sites.owned_sites.keys().copied().collect();
+        ids.sort_unstable();
+        commands.entity(strip).despawn_related::<Children>();
+        if ids.is_empty() {
+            commands.spawn((
+                ChildOf(strip),
+                Text::new("No sites owned. Visit Rent tab to get started."),
                 TextFont {
                     font_size: 12.0,
                     ..default()
                 },
-                TextColor(Color::srgb(0.5, 0.5, 0.5)),
+                TextColor(Color::srgb(0.6, 0.6, 0.6)),
             ));
-        });
-}
-
-/// Update site tabs when sites are added/removed
-pub fn update_site_tabs(
-    multi_site: Res<MultiSiteManager>,
-    game_state: Res<crate::resources::GameState>,
-    build_state: Res<crate::resources::BuildState>,
-    mut commands: Commands,
-    tabs_container: Query<Entity, With<SiteTabsContainer>>,
-    _existing_tabs: Query<Entity, With<SiteTab>>,
-    children_query: Query<&Children>,
-) {
-    if !multi_site.is_changed() && !game_state.is_changed() && !build_state.is_changed() {
-        return;
-    }
-
-    let day_running = build_state.is_open;
-
-    for container_entity in &tabs_container {
-        // Clear existing tabs
-        if let Ok(children) = children_query.get(container_entity) {
-            for child in children.iter() {
-                commands.entity(child).try_despawn();
-            }
         }
-
-        // Rebuild tabs
-        commands.entity(container_entity).with_children(|tabs_row| {
-            let owned_sites = multi_site.owned_sites_list();
-
-            if owned_sites.is_empty() {
-                tabs_row.spawn((
-                    Text::new("No sites owned. Visit Rent tab to get started."),
-                    TextFont {
-                        font_size: 12.0,
-                        ..default()
-                    },
-                    TextColor(Color::srgb(0.6, 0.6, 0.6)),
-                ));
-                return;
-            }
-
-            let can_sell = owned_sites.len() > 1;
-
-            for (site_id, site_state) in owned_sites {
-                let is_active = multi_site.viewed_site_id == Some(site_id);
-                let archetype_color = get_archetype_color(site_state.archetype);
-
-                // Container for tab + sell button
-                tabs_row
-                    .spawn(Node {
-                        flex_direction: FlexDirection::Row,
-                        column_gap: Val::Px(2.0),
+        for &site_id in &ids {
+            let button = commands
+                .spawn((
+                    ChildOf(strip),
+                    Button,
+                    SiteTab { site_id },
+                    Node {
+                        padding: UiRect::all(Val::Px(8.0)),
+                        column_gap: Val::Px(6.0),
                         align_items: AlignItems::Center,
                         ..default()
-                    })
-                    .with_children(|tab_row| {
-                        let locked = day_running && !is_active;
-                        let bg = if is_active {
-                            archetype_color
-                        } else if locked {
-                            Color::srgba(0.15, 0.15, 0.15, 0.5)
-                        } else {
-                            Color::srgb(0.2, 0.2, 0.2)
-                        };
-                        let text_color = if locked {
-                            Color::srgba(1.0, 1.0, 1.0, 0.35)
-                        } else {
-                            Color::WHITE
-                        };
-
-                        tab_row
-                            .spawn((
-                                Button,
-                                SiteTab { site_id },
-                                Node {
-                                    padding: UiRect::all(Val::Px(8.0)),
-                                    column_gap: Val::Px(6.0),
-                                    align_items: AlignItems::Center,
-                                    ..default()
-                                },
-                                BackgroundColor(bg),
-                                BorderRadius::all(Val::Px(6.0)),
-                            ))
-                            .with_children(|tab| {
-                                tab.spawn((
-                                    Text::new(&site_state.name),
-                                    TextFont {
-                                        font_size: 13.0,
-                                        ..default()
-                                    },
-                                    TextColor(text_color),
-                                ));
-
-                                // Revenue indicator (small) - only show for current day's site
-                                let is_todays_site = game_state
-                                    .daily_history
-                                    .current_day
-                                    .site_id
-                                    .map(|id| id == site_id)
-                                    .unwrap_or(false);
-                                if is_todays_site
-                                    && game_state.daily_history.current_day.total_revenue() > 0.0
-                                {
-                                    tab.spawn((
-                                        Text::new(format!(
-                                            "+${:.0}",
-                                            game_state.daily_history.current_day.total_revenue()
-                                        )),
-                                        TextFont {
-                                            font_size: 10.0,
-                                            ..default()
-                                        },
-                                        TextColor(Color::srgb(0.4, 0.9, 0.4)),
-                                    ));
-                                }
-                            });
-
-                        // Sell button hidden - too easy to accidentally lose a site
-                        // TODO: Re-enable with confirmation dialog
-                        // if can_sell {
-                        //     tab_row
-                        //         .spawn((
-                        //             Button,
-                        //             SellSiteButton { site_id },
-                        //             Node {
-                        //                 width: Val::Px(24.0),
-                        //                 height: Val::Px(24.0),
-                        //                 justify_content: JustifyContent::Center,
-                        //                 align_items: AlignItems::Center,
-                        //                 ..default()
-                        //             },
-                        //             BackgroundColor(Color::srgb(0.6, 0.2, 0.2)),
-                        //             BorderRadius::all(Val::Px(4.0)),
-                        //         ))
-                        //         .with_children(|btn| {
-                        //             btn.spawn((
-                        //                 Text::new("×"),
-                        //                 TextFont {
-                        //                     font_size: 16.0,
-                        //                     ..default()
-                        //                 },
-                        //                 TextColor(Color::WHITE),
-                        //             ));
-                        //         });
-                        // }
-                        let _ = can_sell; // Suppress unused variable warning
-                    });
-            }
-        });
+                    },
+                    BackgroundColor::default(),
+                    BorderRadius::all(Val::Px(6.0)),
+                ))
+                .id();
+            let name = commands
+                .spawn((
+                    ChildOf(button),
+                    Text::default(),
+                    TextFont {
+                        font_size: 13.0,
+                        ..default()
+                    },
+                    TextColor(Color::WHITE),
+                ))
+                .id();
+            let income = commands
+                .spawn((
+                    ChildOf(button),
+                    Text::default(),
+                    TextFont {
+                        font_size: 11.0,
+                        ..default()
+                    },
+                    TextColor(Color::srgb(0.4, 0.9, 0.4)),
+                ))
+                .id();
+            commands.entity(button).insert(TabLabels { name, income });
+        }
+        tabs.0 = Some(ids);
     }
 }
 
-/// Get color for site archetype (for tab highlighting)
+pub(super) fn refresh_site_tabs(
+    sites: Res<MultiSiteManager>,
+    game: Res<crate::resources::GameState>,
+    build: Res<crate::resources::BuildState>,
+    mut tabs: Query<(&SiteTab, &TabLabels, &mut BackgroundColor)>,
+    mut labels: Query<(&mut Text, &mut TextColor, &mut Node)>,
+) {
+    let today = &game.daily_history.current_day;
+    let revenue = today.total_revenue();
+    for (tab, fields, mut background) in &mut tabs {
+        let Some(site) = sites.get_site(tab.site_id) else {
+            continue;
+        };
+        let active = sites.viewed_site_id == Some(tab.site_id);
+        let locked = build.is_open && !active;
+        background.set_if_neq(BackgroundColor(if active {
+            get_archetype_color(site.archetype)
+        } else if locked {
+            Color::srgba(0.15, 0.15, 0.15, 0.5)
+        } else {
+            Color::srgb(0.2, 0.2, 0.2)
+        }));
+        if let Ok((mut name, mut color, _)) = labels.get_mut(fields.name) {
+            if **name != site.name {
+                name.0.clone_from(&site.name);
+            }
+            color.set_if_neq(TextColor(if locked {
+                Color::srgba(1.0, 1.0, 1.0, 0.35)
+            } else {
+                Color::WHITE
+            }));
+        }
+        if let Ok((mut text, _, mut node)) = labels.get_mut(fields.income) {
+            let show = today.site_id == Some(tab.site_id) && revenue > 0.;
+            let display = if show { Display::Flex } else { Display::None };
+            if node.display != display {
+                node.display = display;
+            }
+            if show {
+                text.set_if_neq(Text::new(format!("+${revenue:.0}")));
+            }
+        }
+    }
+}
+
 fn get_archetype_color(archetype: SiteArchetype) -> Color {
     match archetype {
         SiteArchetype::ParkingLot => Color::srgb(0.3, 0.5, 0.7), // Blue
@@ -237,12 +199,17 @@ pub fn handle_sell_site_clicks(
     mut multi_site: ResMut<MultiSiteManager>,
     mut game_state: ResMut<crate::resources::GameState>,
     mut sold_events: MessageWriter<crate::events::SiteSoldEvent>,
+    transformers: Query<&crate::components::power::Transformer>,
 ) {
     for (interaction, sell_btn) in &interaction_query {
         if *interaction == Interaction::Pressed {
             info!("Attempting to sell site {:?}", sell_btn.site_id);
 
-            match multi_site.sell_site(sell_btn.site_id) {
+            match multi_site.sell_site_with_condition(sell_btn.site_id, |entity| {
+                transformers
+                    .get(entity)
+                    .is_ok_and(|t| t.site_id == sell_btn.site_id && t.destroyed)
+            }) {
                 Ok(refund_amount) => {
                     info!("Site {:?} sold for ${:.0}", sell_btn.site_id, refund_amount);
 

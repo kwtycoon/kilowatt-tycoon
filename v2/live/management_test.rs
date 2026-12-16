@@ -12,7 +12,7 @@ use super::super::{
 use super::{Run, drive};
 use bevy::{
     prelude::*,
-    render::view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk},
+    render::view::screenshot::{Screenshot, ScreenshotCaptured},
     time::TimeUpdateStrategy,
 };
 use kilowatt_tycoon::{
@@ -23,7 +23,6 @@ use kilowatt_tycoon::{
     systems::GameSystemSet,
     ui::{self, RadialMenuAction as Action},
 };
-use std::path::PathBuf;
 
 #[derive(Resource, Default)]
 struct Probe {
@@ -273,11 +272,9 @@ fn verify_readings(
 }
 
 fn snap(commands: &mut Commands, name: &str) {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("v2/captures");
-    std::fs::create_dir_all(&path).unwrap();
     commands
         .spawn(Screenshot::primary_window())
-        .observe(save_to_disk(path.join(format!("{name}.png"))))
+        .observe(super::save_still("", format!("{name}.png")))
         .observe(|_: On<ScreenshotCaptured>, mut test: ResMut<Probe>| test.shots += 1);
 }
 

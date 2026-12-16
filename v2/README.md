@@ -26,12 +26,13 @@ Choose **Weekly challenge** to take on three shifts with a fixed budget, weather
 | --- | --- |
 | Drag on the map, WASD or arrow keys | Pan. Hold Shift to move faster with the keyboard |
 | Wheel or pinch | Zoom toward the pointer or pinch center. Move two fingers together to pan |
-| Right drag, middle drag or Option/Alt + drag | Orbit horizontally and tilt vertically. Use Q/E or twist two fingers to rotate |
+| Right drag on the map, middle drag or Option/Alt + drag | Orbit and tilt. Use Q/E or twist two fingers to rotate |
 | Home or Camera → Fit station | Frame the station |
 | V or Camera → Charging row | Frame the busiest group of chargers, then cycle through the rows. Preview empty bays before you build |
 | C or Camera → Neighborhood | Cycle through three views around the station. C also works in photo mode with the camera free |
 | Click your hero or their name, press O or choose Camera → Hero view | Follow the hero. Use O, Esc or Back to map to return to the previous view |
-| WASD in hero view | Walk relative to the screen. Drag to look around. Arrow keys leave the hero and pan the map |
+| WASD in Hero view | Walk relative to the screen. Hold Shift to run. Drag to look around. Arrow keys return to the map and pan |
+| Hold right-click in Hero view or with the Hero tool | Run toward the pointer, steer by moving it and release to stop. On the map, Shift + hold right-click works without the tool |
 | Shift + click on the map | Send the hero to a spot or a charger without opening the Hero tool |
 | H or Hero | Choose a spot to walk to or a charger to guard. With a charger selected, take the action shown beside H. During an attack, follow the intruder and press H to send help. |
 | U or Upgrades | Open the four upgrade categories. Choose a card for its effect, price and requirements. |
@@ -49,7 +50,7 @@ Choose **Weekly challenge** to take on three shifts with a fixed budget, weather
 | 8, 9 or 0 | Select ground solar, a photovoltaic canopy or storage |
 | X, Backspace or minus | Sell equipment |
 | Space | Pause or resume the open day |
-| Esc | Cancel a tool, back out of the current panel or pause the game |
+| Esc | Close the current panel or put down the active tool. Press again with the map clear to pause. |
 | J or Manage → Garage | Service the selected charger or open the highest-priority available job at this site. |
 | F8 or Camera → Photo mode | Hide the interface. In a solo portrait, C cycles through the face, hands, equipment, shoes and full figure. Click, press Esc or press F8 to return |
 | F6 | Toggle the 3D and overhead views during play |
@@ -84,7 +85,11 @@ Fleet offers appear at qualifying locations at 80 reputation or higher. Review t
 
 After placing a charger, press **Esc** once to put down the build tool. Select the new charger and choose **Send to guard** or press **H**. This closes the Build panel and keeps the charger inspector open so you can see when the guard arrives.
 
-Click your hero’s name on the map, even when the arrow points offscreen. In **Hero view**, use **WASD** to walk or tap a destination. Tap a charger to guard it. The camera looks for a clear angle past cabinets and traffic. Drag to orbit, or scroll to change the distance. The camera rises over obstacles when you turn and settles back down when the view clears.
+Click your hero’s name on the map, even when the arrow points offscreen. In **Hero view**, use **WASD** to walk or **Shift + WASD** to run. A quick click or tap sends the hero to a destination. Tap a charger to guard it.
+
+**Hold the right mouse button** to run. Move the pointer to steer and release to stop. In Hero view, aim away from the center of the screen. With the **Hero** tool on the map, the hero runs up to the pointer. You can also press and hold a finger or the left mouse button briefly before moving it. Drag immediately with a finger or left button to move the camera. Steering past a charger never orders a repair.
+
+The camera looks for a clear angle past cabinets and traffic. Drag to orbit, or scroll to change the distance. The camera rises over obstacles when you turn and settles back down when the view clears.
 
 From the map, choose **Hero** or press **H** and pick a destination. **Shift + click** sends a single order. The dots mark the route and the assignment shows the remaining walk. **Stop here** leaves your hero where they are. **Recall** sends them back to the entrance. **View** or **O** follows the walk, guard shift or repair. That camera control never changes the technician’s rate.
 
@@ -271,6 +276,17 @@ The utility view compares apparent grid import against the site's dispatch limit
 
 ## Verification and footage
 
+See the [runtime map and change guide](../spec/ARCHITECTURE.md) for the shared simulation, 3D client, opening checkpoints and where to add a system. The quick checks run without a window or audio device. Use the first command while changing phase order and the second for the engine and live client suites.
+
+```sh
+cargo v2-check schedule
+cargo v2-check --no-fail-fast
+```
+
+For a focused test use a filter such as `cargo v2-check hero_incidents`. Run `cargo v2-check -- --ignored` for extended traffic, weekly and cable coverage.
+
+For visual iteration, run `cargo v2-dev` from the repository root. This launches the game muted with the same lightweight build settings. Use `v2/tools/verify-live.sh --quick smoke sites` to replay those scenarios. Use the standard commands below for performance checks and debug symbols.
+
 ```sh
 cargo test --locked --features v2 --tests --example v2
 cargo clippy --locked --features v2 --all-targets --no-deps -- -D warnings
@@ -282,7 +298,16 @@ v2/tools/verify-live.sh
 
 Run `v2/tools/verify-live.sh garage-exit` to replay Ant leaving Bay 03 at Breakwater Marina before opening. It checks the closed panel, the exit and pause defaults, and the automatic return to the lot. Use `KW_PANEL_TOUCH=portrait` or `KW_PANEL_TOUCH=landscape` for phone layouts.
 
-The [native checks](tools/verify-live.sh) use a hidden window and require a working GPU and display session. The runner builds the game once. Pass one or more stage names to narrow the run, for example `v2/tools/verify-live.sh operators host menus`. Logs and stills go to `v2/captures/`. Score submission and random incidents are disabled during verification.
+The [native checks](tools/verify-live.sh) use a hidden window and require a working GPU and display session. The runner builds the game once. Score submission and random incidents are disabled during verification. Use `v2/tools/verify-live.sh --list` to see every stage without building. Pass one or more names to narrow a run, or use `--all` for the standard tour plus every variant.
+
+Logs and stills normally go to `v2/captures/`. For a separate comparison run, set `KW_VERIFY_DIR`. The runner writes logs under `checks/` and puts each stage's screenshots in its own folder. This preserves images with the same names across cabinet sizes, operators and builds.
+
+Use `--logs-only` before the stage names or `--all` for a smaller run on disk. The game still renders, reads back frames and runs the same assertions. It skips saving image files and leaves existing stills alone. To review a failure visually, rerun its stage without that option.
+
+```sh
+KW_VERIFY_DIR="$PWD/target/compare-a" v2/tools/verify-live.sh --quick smoke garage-50 garage-350
+KW_VERIFY_DIR="$PWD/target/preflight" v2/tools/verify-live.sh --quick --logs-only --all
+```
 
 | Stages | Coverage |
 | --- | --- |
@@ -308,7 +333,7 @@ The [native checks](tools/verify-live.sh) use a hidden window and require a work
 | connectors | Follow visits through all 16 regular stages on five sites, checking the physical connection, bay reservation, metered kWh and wear on the correct lead |
 | marina | In-water charging, a camper visit, cable alignment, paused inspection, wave wear and payment |
 | marina-rescue | Release a stuck plug on a moving speedboat and then on a camper, checking alignment, contact, wear, departure and payment |
-| navigation | Cursor-anchored pan and zoom, orbit, Home, hero selection, direct walking, map return, orders, stopping and a full orbit past a guarded charger. Use `KW_HERO=ant` or `KW_HERO=mallard` to change the operator |
+| navigation | Cursor-anchored pan and zoom, orbit, Home, hero selection, walking, held running, reversal, stopping on release, map return, orders and a full orbit past a guarded charger. Use `KW_HERO=ant` or `KW_HERO=mallard` to change the operator |
 | hero | Walking orders, guarding, incident response, cable damage, solo repair, watching the technician and recall. Use `KW_HERO=ant` or `KW_HERO=mallard` to switch from Doc. |
 | people | Six groups of four at the station, with hand and shoe close-ups covering all 20 character models |
 | lighting, cast, incidents | Weather, time of day, all eleven road vehicle classes, people, staged theft, hacking, overload and emergency response |

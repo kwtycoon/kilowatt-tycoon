@@ -2,11 +2,7 @@
 //! arrivals, effects, escape, equipment failure, dispatch and cleanup.
 use super::super::{Orbit, Scene, ViewMode, people::Actors, photo, traffic::Poses};
 use super::{PLAN, Run, drive, record::Recording};
-use bevy::{
-    prelude::*,
-    render::view::screenshot::{Screenshot, save_to_disk},
-    time::TimeUpdateStrategy,
-};
+use bevy::{prelude::*, render::view::screenshot::Screenshot, time::TimeUpdateStrategy};
 use kilowatt_tycoon::{
     components::*,
     helpers::{GamePointer, WorldProjection},
@@ -17,7 +13,7 @@ use kilowatt_tycoon::{
         power::{EmergencyFiretruck, FiretruckPhase},
     },
 };
-use std::{path::PathBuf, time::Duration};
+use std::time::Duration;
 
 #[derive(Resource, Default)]
 struct Events {
@@ -210,11 +206,9 @@ fn verify(
         if recording.active() {
             return;
         }
-        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("v2/captures");
-        std::fs::create_dir_all(&dir).unwrap();
         commands
             .spawn(Screenshot::primary_window())
-            .observe(save_to_disk(dir.join(format!("{label}.png"))));
+            .observe(super::save_still("", format!("{label}.png")));
     };
     let (thief, hacker) = (test.thief.unwrap(), test.hacker.unwrap());
     if let Ok(r) = thieves.get(thief) {

@@ -40,6 +40,14 @@ pub enum PauseMenuButton {
     Resume,
 }
 
+/// A menu click and the final tick of a shift can happen in either order.
+/// A pending day report or company change always takes precedence.
+pub fn request_pause(next: &mut NextState<AppState>) {
+    if matches!(next, NextState::Unchanged) {
+        next.set(AppState::Paused);
+    }
+}
+
 /// Toggle pause state with Escape key.
 pub fn toggle_pause(
     keyboard: Res<ButtonInput<KeyCode>>,
@@ -56,7 +64,7 @@ pub fn toggle_pause(
             return;
         }
         match current_state.get() {
-            AppState::Playing => next_state.set(AppState::Paused),
+            AppState::Playing => request_pause(&mut next_state),
             AppState::Paused => next_state.set(AppState::Playing),
             _ => {}
         }
@@ -89,5 +97,17 @@ pub fn pause_menu_system(
 pub fn on_exit_paused(mut commands: Commands, query: Query<Entity, With<PauseMenuUI>>) {
     for entity in &query {
         commands.entity(entity).try_despawn();
+    }
+}
+
+#[test]
+fn pause_does_not_replace_a_pending_transition() {
+    let mut next = NextState::Unchanged;
+    request_pause(&mut next);
+    assert!(matches!(next, NextState::Pending(AppState::Paused)));
+    for state in [AppState::DayEnd, AppState::GameOver, AppState::Loading] {
+        next.set(state);
+        request_pause(&mut next);
+        assert!(matches!(next, NextState::Pending(target) if target == state));
     }
 }

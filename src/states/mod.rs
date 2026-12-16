@@ -3,8 +3,7 @@
 //! This module implements a state machine for managing different phases of the game:
 //! - `MainMenu`: Initial menu screen
 //! - `Loading`: Asset loading with progress display
-//! - `CharacterSetup`: Character selection and name input
-//! - `Playing`: Active gameplay (time can be paused/running, building always allowed)
+//! - `Playing`: Operator setup and active gameplay
 //! - `Paused`: Game paused (time frozen, UI visible)
 //! - `DayEnd`: End of day summary screen
 //! - `GameOver`: End screen (win or lose)
@@ -36,13 +35,10 @@ pub use playing::*;
 ///
 /// # State Transitions
 /// ```text
-/// MainMenu -> Loading -> CharacterSetup -> Playing <-> Paused
-///                                             |
-///                                             v
-///                                          DayEnd -> Playing (next day)
-///                                             |
-///                                             v
-///                                          GameOver -> MainMenu
+/// Loading -> Playing (including setup) <-> Paused
+///               | -> DayEnd   -> Playing (next day)
+///               | -> GameOver -> Loading
+///               | -> Loading (change company)
 /// ```
 #[derive(States, Debug, Clone, Copy, Default, Eq, PartialEq, Hash)]
 pub enum AppState {
@@ -97,6 +93,8 @@ impl Plugin for StatesPlugin {
             PreUpdate,
             pause_behind_landing_page.run_if(in_state(AppState::Playing)),
         );
+        playing::install_entry(app);
+        character_setup::install_controls(app);
         app.init_state::<AppState>()
             // Loading systems
             .add_systems(
@@ -116,26 +114,6 @@ impl Plugin for StatesPlugin {
                 )
                     .run_if(in_state(AppState::Loading)),
             )
-            // Character setup systems
-            .add_systems(
-                Update,
-                (
-                    handle_character_selection,
-                    handle_character_card_hover,
-                    handle_next_button,
-                    (
-                        handle_name_input,
-                        cycle_placeholder_names,
-                        handle_start_button,
-                    )
-                        .chain(),
-                    animate_cursor,
-                )
-                    .run_if(in_state(AppState::Playing).and(resource_exists::<SetupStep>)),
-            )
-            // Playing state
-            .add_systems(OnEnter(AppState::Playing), on_enter_playing)
-            .add_systems(OnExit(AppState::Playing), on_exit_playing)
             // Paused state
             .add_systems(OnExit(AppState::Paused), on_exit_paused)
             .add_systems(Update, pause_menu_system.run_if(in_state(AppState::Paused)))
@@ -176,6 +154,8 @@ impl Plugin for StatesPlugin {
             .add_systems(
                 Update,
                 toggle_pause
+                    .after(crate::systems::GameSystemSet::BuildInput)
+                    .before(crate::systems::GameSystemSet::UiUpdate)
                     .run_if(in_state(AppState::Playing).or(in_state(AppState::Paused)))
                     .run_if(not(resource_exists::<SetupStep>)),
             );

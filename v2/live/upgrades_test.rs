@@ -14,7 +14,7 @@ use bevy::{
         mouse::MouseButtonInput,
     },
     prelude::*,
-    render::view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk},
+    render::view::screenshot::{Screenshot, ScreenshotCaptured},
     ui::UiGlobalTransform,
     window::PrimaryWindow,
 };
@@ -22,7 +22,6 @@ use kilowatt_tycoon::{
     resources::*,
     ui::{self, SecondaryNav as Tab},
 };
-use std::path::PathBuf;
 
 #[derive(Resource, Default)]
 struct Probe {
@@ -320,11 +319,9 @@ fn assert_state(
         98 => "shortfall",
         _ => return,
     };
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("v2/captures/upgrades");
-    std::fs::create_dir_all(&dir).unwrap();
     test.pending += 1;
     commands
         .spawn(Screenshot::primary_window())
-        .observe(save_to_disk(dir.join(format!("{name}.png"))))
+        .observe(super::save_still("upgrades", format!("{name}.png")))
         .observe(|_: On<ScreenshotCaptured>, mut test: ResMut<Probe>| test.pending -= 1);
 }

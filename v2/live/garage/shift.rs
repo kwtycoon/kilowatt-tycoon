@@ -5,8 +5,7 @@ use super::*;
 use kilowatt_tycoon::{
     components::{BelongsToSite, FaultType, SeveredCable, VehicleType},
     resources::{
-        ChargerPadType, GameClock, GameState, MultiSiteManager, SiteArchetype, SiteId, SiteState,
-        TutorialStep,
+        GameClock, GameState, MultiSiteManager, SiteArchetype, SiteId, SiteState, TutorialStep,
     },
     weekly::Weekly,
 };
@@ -30,20 +29,33 @@ pub(super) fn approach(bay: Transform) -> Transform {
     )
 }
 
-pub(in crate::live) fn price() -> i32 {
-    BuildTool::Transformer1000kVA.cost() + PADS.len() as i32 * BuildTool::ChargerDCFC50.cost()
+const STANDARD: BuildTool = BuildTool::ChargerDCFC50;
+
+fn layout(unit: Option<BuildTool>) -> impl Iterator<Item = (BuildTool, (i32, i32))> {
+    std::iter::once((BuildTool::Transformer1000kVA, (1, 6))).chain(PADS.into_iter().map(
+        move |pad| {
+            let tool = if pad == TARGET {
+                unit.unwrap_or(STANDARD)
+            } else {
+                STANDARD
+            };
+            (tool, pad)
+        },
+    ))
 }
 
-// The rehearsal can use any of the four DC shells without changing
-// the starter purchase offered to an actual company.
-pub(in crate::live) fn practice_unit() -> Option<(BuildTool, ChargerPadType)> {
-    fn unit(arg: &str) -> Option<(BuildTool, ChargerPadType)> {
-        Some(match arg {
-            "dc=50" => (BuildTool::ChargerDCFC50, ChargerPadType::DCFC50),
-            "dc=100" => (BuildTool::ChargerDCFC100, ChargerPadType::DCFC100),
-            "dc=150" => (BuildTool::ChargerDCFC150, ChargerPadType::DCFC150),
-            "dc=350" => (BuildTool::ChargerDCFC350, ChargerPadType::DCFC350),
-            _ => return None,
+pub(in crate::live) fn price() -> i32 {
+    layout(None).map(|(tool, _)| tool.cost()).sum()
+}
+
+// The rehearsal can use any DC shell without changing the starter purchase
+// offered to an actual company. Resolve the catalog model by its rating.
+pub(in crate::live) fn practice_unit() -> Option<BuildTool> {
+    fn unit(arg: &str) -> Option<BuildTool> {
+        let kw = arg.strip_prefix("dc=")?.parse::<u16>().ok()?;
+        BuildTool::all_placeables().iter().copied().find(|t| {
+            t.charger_model()
+                .is_some_and(|m| m.is_dcfc() && m.power_kw() == kw as f32)
         })
     }
     #[cfg(not(target_arch = "wasm32"))]
@@ -68,38 +80,12 @@ pub(in crate::live) fn available(site: &SiteState) -> bool {
 pub(super) fn equip(
     site: &mut SiteState,
     game: &mut GameState,
-    unit: Option<(BuildTool, ChargerPadType)>,
+    unit: Option<BuildTool>,
 ) -> Result<(), &'static str> {
     if !available(site) {
         return Err("Service shift needs an empty First Street lot.");
     }
-    let (tool, pad) = unit.unwrap_or((BuildTool::ChargerDCFC50, ChargerPadType::DCFC50));
-    let mut grid = site.grid.clone();
-    grid.place_transformer(1, 6, 1000.)
-        .map_err(|_| "No room for the transformer.")?;
-    for (x, y) in PADS {
-        let (bx, by) = grid
-            .charger_bay_for_pad(x, y)
-            .ok_or("Missing service bay.")?;
-        grid.place_charger(
-            bx,
-            by,
-            if (x, y) == TARGET {
-                pad
-            } else {
-                ChargerPadType::DCFC50
-            },
-        )
-        .map_err(|_| "Service bay unavailable.")?;
-    }
-    if !grid.validate_for_open().can_open {
-        return Err("This site is not ready to open.");
-    }
-    if !game.try_spend_build(price() + tool.cost() - BuildTool::ChargerDCFC50.cost()) {
-        return Err("Insufficient funds for a service shift.");
-    }
-    site.grid = grid;
-    Ok(())
+    kilowatt_tycoon::systems::build_input::buy_opening(site, game, layout(unit))
 }
 
 pub(super) fn fault(c: &mut Charger, at: f32) {
@@ -210,8 +196,11 @@ fn start(
     let Ok(mut worker) = hosts.single_mut() else {
         return;
     };
-    *worker = approach(equipment::mounting(&scene, site, TARGET));
     pending.0 = None;
+    if !kilowatt_tycoon::states::begin_shift(site, &mut build, &mut game) {
+        return;
+    }
+    *worker = approach(equipment::mounting(&scene, site, TARGET));
     fault(&mut c, clock.total_game_time);
     commands.entity(id).insert(SeveredCable);
     // Bay 03 is earning money. This optional, no-parts job gives the
@@ -226,9 +215,7 @@ fn start(
         0,
         practice::visit("Opening pickup", &peer, 0., VehicleType::Pickup, 16.),
     );
-    game.daily_history.current_day.site_id = Some(site.id);
     clock.set_speed(GameSpeed::Normal);
-    build.start_day();
     // This ticket comes directly from the shift offer. Back to station
     // should return to the lot with a service prompt, without an inspector.
     selected.0 = None;

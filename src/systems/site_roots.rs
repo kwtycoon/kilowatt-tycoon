@@ -12,167 +12,93 @@ use crate::resources::MultiSiteManager;
 use crate::resources::northstar_grid::{GridSyncRevision, create_northstar_grid, sync_grid_nav};
 use crate::resources::site_grid::{GRID_OFFSET_X, GRID_OFFSET_Y, TILE_SIZE};
 
-/// Spawn root entities for sites that don't have one yet
-///
-/// This system runs during the Playing state and creates a root entity for each
-/// owned site that doesn't already have one. The root entity is positioned at
-/// the site's world_offset and acts as a parent for all site entities.
-///
-/// Only the currently viewed site gets a CardinalGrid for pathfinding, since
-/// bevy_northstar's built-in systems expect exactly one grid in the world.
-pub fn spawn_missing_site_roots(mut commands: Commands, mut multi_site: ResMut<MultiSiteManager>) {
-    let viewed_site_id = multi_site.viewed_site_id;
-
-    for (site_id, site_state) in multi_site.owned_sites.iter_mut() {
-        // Skip if site already has a root entity
-        if site_state.root_entity.is_some() {
-            continue;
-        }
-
-        // Calculate world offset for this site
-        let world_offset = site_state.world_offset();
-
-        // Only create CardinalGrid for the currently viewed site
-        // bevy_northstar uses Single<&Grid<N>> which requires exactly one grid
-        let is_viewed = viewed_site_id == Some(*site_id);
-
-        let root_entity = if is_viewed {
-            // Create the bevy_northstar pathfinding grid from our SiteGrid
-            let grid = create_northstar_grid(&site_state.grid);
-            let revision = GridSyncRevision::new(site_state.grid.revision);
-
-            commands
-                .spawn((
-                    SiteRoot::new(*site_id),
-                    grid,     // CardinalGrid - only for viewed site
-                    revision, // Revision tracker for efficient rebuilds
-                    Transform::from_xyz(world_offset.x, world_offset.y, 0.0),
-                    GlobalTransform::default(),
-                    Visibility::Visible,
-                    InheritedVisibility::default(),
-                ))
-                .id()
-        } else {
-            // Non-viewed sites get root entity without CardinalGrid
-            commands
-                .spawn((
-                    SiteRoot::new(*site_id),
-                    Transform::from_xyz(world_offset.x, world_offset.y, 0.0),
-                    GlobalTransform::default(),
-                    Visibility::Visible,
-                    InheritedVisibility::default(),
-                ))
-                .id()
-        };
-
-        // Store the root entity in the site state
-        site_state.root_entity = Some(root_entity);
-
-        if is_viewed {
-            attach_debug_grid(&mut commands, root_entity, site_state);
-        }
-
-        info!(
-            "Spawned root entity for site {:?} ({}) at offset ({:.0}, {:.0}){}",
-            site_id,
-            site_state.name,
-            world_offset.x,
-            world_offset.y,
-            if is_viewed {
-                " [with pathfinding grid]"
-            } else {
-                ""
-            }
-        );
-    }
-}
-
-/// Rebuild pathfinding grids when site grids change.
-///
-/// This system checks if the SiteGrid has been modified (by tracking revision)
-/// and rebuilds the bevy_northstar CardinalGrid only when necessary.
-pub fn rebuild_site_pathfinding_grids(
-    multi_site: Res<MultiSiteManager>,
-    mut grids: Query<(&SiteRoot, &mut CardinalGrid, &mut GridSyncRevision)>,
+/// Attach each owned site to its root. A stored entity ID is a hint, not
+/// proof that the entity survived a load or a despawn. Leave change detection
+/// untouched on the common path where every root is present.
+pub fn spawn_missing_site_roots(
+    mut commands: Commands,
+    mut multi_site: ResMut<MultiSiteManager>,
+    roots: Query<(Entity, &SiteRoot)>,
 ) {
-    for (site_root, mut grid, mut revision) in grids.iter_mut() {
-        if let Some(site_state) = multi_site.get_site(site_root.site_id) {
-            // Only rebuild if the SiteGrid revision has changed
-            if site_state.grid.revision != revision.last_synced {
-                sync_grid_nav(&mut grid, &site_state.grid);
-                grid.build();
-                revision.last_synced = site_state.grid.revision;
-            }
+    let missing: Vec<_> = multi_site
+        .owned_sites
+        .iter()
+        .filter_map(|(&id, site)| {
+            let valid = site
+                .root_entity
+                .and_then(|e| roots.get(e).ok())
+                .is_some_and(|(_, root)| root.site_id == id);
+            (!valid).then_some(id)
+        })
+        .collect();
+    for id in missing {
+        let visible = multi_site.viewed_site_id == Some(id);
+        let site = multi_site.owned_sites.get_mut(&id).unwrap();
+        let root = roots
+            .iter()
+            .find(|(_, root)| root.site_id == id)
+            .map(|(entity, _)| entity)
+            .unwrap_or_else(|| {
+                commands
+                    .spawn((
+                        SiteRoot::new(id),
+                        Transform::from_translation(site.world_offset().extend(0.)),
+                        if visible {
+                            Visibility::Visible
+                        } else {
+                            Visibility::Hidden
+                        },
+                    ))
+                    .id()
+            });
+        if site.root_entity.is_some() {
+            // Invalidate revision-based equipment and tile projections when
+            // their previous parent disappeared.
+            site.grid.mark_changed();
         }
+        site.root_entity = Some(root);
     }
 }
 
-/// Resource to track which site currently has the pathfinding grid.
-#[derive(Resource, Default)]
-pub struct ActivePathfindingGrid {
-    pub site_id: Option<crate::resources::SiteId>,
-}
-
-/// Transfer the pathfinding grid when switching sites.
-///
-/// bevy_northstar requires exactly one CardinalGrid in the world. When the player
-/// switches to view a different site, we remove the grid from the old site's root
-/// entity and create a new one on the new site's root entity.
-pub fn transfer_pathfinding_grid_on_site_switch(
+/// Northstar needs a single grid, on the viewed site's actual root. Derive
+/// ownership from the world so a delayed root or a missing component is
+/// repaired on the next pass even if the viewed site hasn't changed.
+pub fn sync_site_pathfinding(
     mut commands: Commands,
     multi_site: Res<MultiSiteManager>,
-    mut active_grid: ResMut<ActivePathfindingGrid>,
-    site_roots: Query<(Entity, &SiteRoot)>,
-    grids: Query<Entity, With<CardinalGrid>>,
+    roots: Query<&SiteRoot>,
+    mut grids: Query<(Entity, &mut CardinalGrid, Option<&mut GridSyncRevision>)>,
     children: Query<&Children>,
     debug_grids: Query<Entity, With<DebugGrid>>,
 ) {
-    let viewed_site_id = multi_site.viewed_site_id;
-
-    // No change in viewed site
-    if active_grid.site_id == viewed_site_id {
-        return;
-    }
-
-    // Remove CardinalGrid from old site root (if any exists)
-    for grid_entity in grids.iter() {
-        commands
-            .entity(grid_entity)
-            .remove::<CardinalGrid>()
-            .remove::<GridSyncRevision>();
-    }
-
-    // Add CardinalGrid to new site root
-    if let Some(new_site_id) = viewed_site_id {
-        // Find the root entity for the new site
-        let new_root = site_roots
-            .iter()
-            .find(|(_, root)| root.site_id == new_site_id)
-            .map(|(entity, _)| entity);
-
-        if let Some(root_entity) = new_root {
-            // Get the site's grid to create the CardinalGrid
-            if let Some(site_state) = multi_site.get_site(new_site_id) {
-                let grid = create_northstar_grid(&site_state.grid);
-                let revision = GridSyncRevision::new(site_state.grid.revision);
-
-                commands.entity(root_entity).try_insert((grid, revision));
-
-                attach_debug_grid_checked(
-                    &mut commands,
-                    root_entity,
-                    site_state,
-                    &children,
-                    &debug_grids,
-                );
-
-                info!("Transferred pathfinding grid to site {:?}", new_site_id);
+    let target = multi_site.active_site().and_then(|site| {
+        let root = site.root_entity?;
+        (roots.get(root).ok()?.site_id == site.id).then_some((root, site))
+    });
+    let mut needs_grid = true;
+    for (entity, mut grid, revision) in &mut grids {
+        let Some((_, site)) = target.filter(|(root, _)| *root == entity) else {
+            commands
+                .entity(entity)
+                .remove::<(CardinalGrid, GridSyncRevision)>();
+            continue;
+        };
+        if let Some(mut revision) = revision {
+            if revision.last_synced != site.grid.revision {
+                sync_grid_nav(&mut grid, &site.grid);
+                grid.build();
+                revision.last_synced = site.grid.revision;
             }
+            needs_grid = false;
         }
     }
-
-    // Update tracking
-    active_grid.site_id = viewed_site_id;
+    if needs_grid && let Some((root, site)) = target {
+        commands.entity(root).insert((
+            create_northstar_grid(&site.grid),
+            GridSyncRevision::new(site.grid.revision),
+        ));
+        attach_debug_grid_checked(&mut commands, root, site, &children, &debug_grids);
+    }
 }
 
 fn attach_debug_grid(
@@ -211,4 +137,126 @@ fn attach_debug_grid_checked(
     }
 
     attach_debug_grid(commands, root_entity, site_state);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::resources::{SiteArchetype, SiteId};
+    use crate::systems::northstar_movement::queue_test::load_site;
+
+    fn lots() -> App {
+        let mut sites = MultiSiteManager::default();
+        for (id, kind) in [
+            (SiteId(1), SiteArchetype::Marina),
+            (SiteId(2), SiteArchetype::ScooterHub),
+        ] {
+            let mut site = load_site(kind);
+            site.id = id;
+            sites.owned_sites.insert(id, site);
+        }
+        sites.switch_to_site(SiteId(1)).unwrap();
+        let mut app = App::new();
+        app.insert_resource(sites);
+        app
+    }
+
+    fn active(world: &mut World) -> Entity {
+        let entity = world
+            .query_filtered::<Entity, With<CardinalGrid>>()
+            .single(world)
+            .unwrap();
+        let site = world.resource::<MultiSiteManager>().active_site().unwrap();
+        assert_eq!(site.root_entity, Some(entity));
+        assert_eq!(world.get::<SiteRoot>(entity).unwrap().site_id, site.id);
+        assert_eq!(
+            world.get::<GridSyncRevision>(entity).unwrap().last_synced,
+            site.grid.revision
+        );
+        entity
+    }
+
+    #[test]
+    fn switching_reuses_roots_and_only_refreshes_changed_navigation() {
+        let mut app = lots();
+        app.add_systems(
+            Update,
+            (spawn_missing_site_roots, sync_site_pathfinding).chain(),
+        );
+        app.update();
+        let first = active(app.world_mut());
+        let changed = |app: &App| {
+            app.world()
+                .entity(first)
+                .get_ref::<CardinalGrid>()
+                .unwrap()
+                .last_changed()
+        };
+        let initial = changed(&app);
+        app.update();
+        assert_eq!(changed(&app), initial);
+        app.world_mut()
+            .resource_mut::<MultiSiteManager>()
+            .active_site_mut()
+            .unwrap()
+            .grid
+            .mark_changed();
+        app.update();
+        assert_ne!(changed(&app), initial);
+        active(app.world_mut());
+        for id in [2, 1, 2, 1] {
+            app.world_mut()
+                .resource_mut::<MultiSiteManager>()
+                .switch_to_site(SiteId(id))
+                .unwrap();
+            app.update();
+            assert_eq!(active(app.world_mut()) == first, id == 1);
+        }
+        let world = app.world_mut();
+        assert_eq!(world.query::<&SiteRoot>().iter(world).count(), 2);
+        assert_eq!(world.query::<&DebugGrid>().iter(world).count(), 2);
+        world.resource_mut::<MultiSiteManager>().viewed_site_id = None;
+        app.update();
+        let world = app.world_mut();
+        assert_eq!(world.query::<&CardinalGrid>().iter(world).count(), 0);
+    }
+
+    #[test]
+    fn late_or_lost_grid_recovers_without_switching_sites() {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut app = lots();
+        app.add_systems(Update, sync_site_pathfinding);
+        app.update(); // No roots yet.
+        app.world_mut()
+            .run_system_once(spawn_missing_site_roots)
+            .unwrap();
+        app.update();
+        let first = active(app.world_mut());
+        app.world_mut().entity_mut(first).remove::<CardinalGrid>();
+        app.update();
+        assert_eq!(active(app.world_mut()), first);
+        app.world_mut()
+            .entity_mut(first)
+            .remove::<GridSyncRevision>();
+        app.update();
+        assert_eq!(active(app.world_mut()), first);
+
+        let world = app.world_mut();
+        let extra = create_northstar_grid(
+            &world
+                .resource::<MultiSiteManager>()
+                .active_site()
+                .unwrap()
+                .grid,
+        );
+        world.spawn(extra);
+        app.update();
+        assert_eq!(active(app.world_mut()), first);
+        app.world_mut().despawn(first);
+        app.world_mut()
+            .run_system_once(spawn_missing_site_roots)
+            .unwrap();
+        app.update();
+        assert_ne!(active(app.world_mut()), first);
+    }
 }

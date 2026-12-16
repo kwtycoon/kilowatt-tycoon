@@ -2,8 +2,7 @@
 //! palettes, handhelds and animation paths. Never runs during a player visit.
 use super::*;
 use crate::live::{Orbit, photo, record::Recording, verify};
-use bevy::render::view::screenshot::{Screenshot, save_to_disk};
-use std::path::PathBuf;
+use bevy::render::view::screenshot::Screenshot;
 
 pub(in crate::live) fn install(app: &mut App) {
     app.add_systems(
@@ -362,11 +361,12 @@ fn stage(
         if movie.active() {
             movie.frame(&mut commands);
         } else {
-            let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("v2/captures/people");
-            std::fs::create_dir_all(&dir).unwrap();
             commands
                 .spawn(Screenshot::primary_window())
-                .observe(save_to_disk(dir.join(format!("{label}-{part}.png"))));
+                .observe(crate::live::verify::save_still(
+                    "people",
+                    format!("{label}-{part}.png"),
+                ));
         }
     }
 }

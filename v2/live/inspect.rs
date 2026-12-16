@@ -946,13 +946,6 @@ fn refresh(
 }
 
 fn action_text(action: Action, c: &Charger, queued: bool, open: bool) -> String {
-    let dollars = |cost: i32| {
-        if cost >= 1000 {
-            format!("${},{:03}", cost / 1000, cost % 1000)
-        } else {
-            format!("${cost}")
-        }
-    };
     match action {
         Action::Reboot if c.current_fault == Some(FaultType::FirmwareFault) => "Hard reboot".into(),
         Action::Reboot => "Soft reboot".into(),
@@ -967,11 +960,11 @@ fn action_text(action: Action, c: &Charger, queued: bool, open: bool) -> String 
         Action::Dispatch => "Dispatch tech".into(),
         Action::UpgradeAntiTheft if c.anti_theft_cable => format!(
             "Sell anti-theft cable     +{}",
-            dollars(c.anti_theft_cable_refund())
+            ui::whole_dollars(c.anti_theft_cable_refund() as f32)
         ),
         Action::UpgradeAntiTheft => format!(
             "Install anti-theft cable     {}",
-            dollars(c.anti_theft_cable_price())
+            ui::whole_dollars(c.anti_theft_cable_price() as f32)
         ),
     }
 }

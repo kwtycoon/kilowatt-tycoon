@@ -4,8 +4,8 @@
 use super::*;
 use bevy::light::NotShadowCaster;
 use kilowatt_tycoon::{
-    resources::{BuildTool, GameState, SiteState},
-    systems::build_input::validate_placement,
+    resources::{BuildTool, SiteState},
+    ui::PlacementGuide,
 };
 
 #[derive(Default)]
@@ -21,17 +21,17 @@ impl Survey {
         scene: &Scene,
         site: Option<&SiteState>,
         tool: BuildTool,
-        game: &GameState,
+        guide: &PlacementGuide,
         commands: &mut Commands,
         meshes: &mut Assets<Mesh>,
         materials: &mut Assets<StandardMaterial>,
     ) {
         // The charger tool has its own pluses, canopy spans and sell already
         // have a contextual outline on hover. Never show a competing marker.
-        let selected = site.filter(|_| {
+        let selected = site.filter(|s| {
             scene.active
                 && (tool == BuildTool::RfBooster || tool.structure_size().is_some())
-                && game.can_afford_build(tool.cost())
+                && !guide.anchors(s, tool).is_empty()
         });
         let key = selected.map(|s| (s.id, s.grid.revision, tool));
         if key == self.active {
@@ -42,9 +42,9 @@ impl Survey {
             commands.entity(root).try_despawn();
         }
         let Some(site) = selected else { return };
-        let grid = &site.grid;
         let mut marks = Batch::default();
-        let valid = anchors(grid, tool, game);
+        let valid: std::collections::BTreeSet<_> =
+            guide.anchors(site, tool).iter().copied().collect();
         for &(x, y) in &valid {
             let p = scene.map(site.world_offset() + SiteGrid::grid_to_world(x, y));
             anchor(&mut marks, p, |dx, dy| valid.contains(&(x + dx, y + dy)));
@@ -93,22 +93,24 @@ fn anchor(marks: &mut Batch, p: Vec3, neighbor: impl Fn(i32, i32) -> bool) {
     }
 }
 
-fn anchors(
-    grid: &SiteGrid,
-    tool: BuildTool,
-    game: &GameState,
-) -> std::collections::BTreeSet<(i32, i32)> {
-    grid.iter_tiles()
-        .map(|(xy, _)| xy)
-        .filter(|&(x, y)| validate_placement(&tool, grid, game, x, y))
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use bevy_ecs_tiled::prelude::tiled;
     use kilowatt_tycoon::data::build_site_grid_from_map;
+
+    use kilowatt_tycoon::{resources::GameState, systems::build_input::validate_placement};
+
+    fn anchors(
+        grid: &SiteGrid,
+        tool: BuildTool,
+        game: &GameState,
+    ) -> std::collections::BTreeSet<(i32, i32)> {
+        grid.iter_tiles()
+            .map(|(xy, _)| xy)
+            .filter(|&(x, y)| validate_placement(&tool, grid, game, x, y))
+            .collect()
+    }
 
     #[test]
     fn actual_map_anchors_and_docking_space() {

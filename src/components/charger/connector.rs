@@ -201,10 +201,12 @@ impl Charger {
     }
 
     pub fn lead_count(&self) -> usize {
-        if self.charger_type == ChargerType::DcFast
-            && self.rated_power_kw as u32 != 100
-            && self.rated_power_kw > 20.
-        {
+        Self::leads_for(self.charger_type, self.rated_power_kw)
+    }
+
+    /// Both the build quote and the installed connector set use this rule.
+    pub(crate) fn leads_for(kind: ChargerType, kw: f32) -> usize {
+        if kind == ChargerType::DcFast && kw as u32 != 100 && kw > 20. {
             2
         } else {
             1

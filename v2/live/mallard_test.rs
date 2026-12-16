@@ -151,12 +151,13 @@ fn capture(
             "crown or cheeks unavailable at frame {f}"
         );
         assert!((lens.0.focal_distance - lens.1.distance).abs() < 0.012);
-        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("v2/captures/mallard");
-        std::fs::create_dir_all(&path).unwrap();
         let id = frame.unwrap_or_else(|| commands.spawn(Screenshot::primary_window()).id());
         commands
             .entity(id)
-            .observe(save_to_disk(path.join(format!("{label}.png"))))
+            .observe(crate::live::verify::save_still(
+                "mallard",
+                format!("{label}.png"),
+            ))
             .observe(|_: On<ScreenshotCaptured>, mut tour: ResMut<Turn>| tour.saved += 1);
     }
 }

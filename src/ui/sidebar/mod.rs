@@ -541,7 +541,7 @@ impl Plugin for SidebarPlugin {
                 update_dynamic_pricing_labels,
                 update_dynamic_pricing_visibility,
                 // Lock / hack overlay updates
-                (update_power_lock_overlay, update_hack_overlay_visibility),
+                (update_upgrade_locks, update_hack_overlay_visibility),
                 // Visual disabled state for upgrade-gated controls
                 update_maintenance_control_visual_state,
                 update_power_control_visual_state,
@@ -569,7 +569,9 @@ impl Plugin for SidebarPlugin {
                 // Rent panel updates
                 update_rent_panel,
                 // Start Day
-                handle_start_day_button,
+                handle_start_day_button
+                    .run_if(crate::states::is_playing)
+                    .run_if(not(resource_exists::<crate::states::SetupStep>)),
                 update_start_day_button,
                 animate_start_day_pulse,
             )

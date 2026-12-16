@@ -9,12 +9,31 @@ use super::CharacterSetupUI;
 use crate::helpers::ui_builders::colors;
 use crate::resources::{CharacterKind, ImageAssets, PlayerProfile, TutorialState};
 
-/// Internal step within the CharacterSetup state
+/// The current setup overlay during play. Removed once the player submits a name.
 #[derive(Resource, Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SetupStep {
     #[default]
     CharacterSelection,
     NameInput,
+}
+
+pub(super) fn install_controls(app: &mut App) {
+    // The shared condition is evaluated once for the whole set. Only
+    // submit after every system that reads the selection or needs SetupStep.
+    app.add_systems(
+        Update,
+        (
+            handle_character_card_hover,
+            handle_character_selection,
+            handle_next_button,
+            handle_name_input,
+            cycle_placeholder_names,
+            animate_cursor,
+            handle_start_button,
+        )
+            .chain()
+            .run_if(super::is_playing.and(resource_exists::<SetupStep>)),
+    );
 }
 
 /// Setup overlays live in Playing. Their keys belong to the overlay, as do
@@ -863,6 +882,7 @@ pub fn handle_start_button(
     }
     // Don't use the same Enter press to skip the welcome dialog.
     keyboard.clear_just_pressed(KeyCode::Enter);
+    keyboard.clear_just_pressed(KeyCode::NumpadEnter);
     profile.name = if cycler.active {
         PLACEHOLDER_NAMES[cycler.index].to_string()
     } else {
@@ -910,13 +930,15 @@ mod tests {
     fn setup_isolates_name_typing_from_gameplay_shortcuts() {
         let mut app = App::new();
         app.add_plugins(InputPlugin)
+            .insert_resource(State::new(crate::states::AppState::Playing))
+            .init_resource::<ImageAssets>()
+            .init_resource::<Time>()
             .insert_resource(PlayerProfile::new())
             .init_resource::<SetupStep>()
             .init_resource::<GameClock>()
             .init_resource::<BuildState>()
             .init_resource::<LedgerModalState>()
             .init_resource::<TutorialState>()
-            .add_systems(Update, (handle_name_input, handle_start_button).chain())
             .add_systems(
                 Update,
                 (
@@ -926,6 +948,7 @@ mod tests {
                 )
                     .run_if(gameplay_shortcuts_enabled),
             );
+        install_controls(&mut app);
         // A key on the character cards must not submit the default name.
         type_key(&mut app, KeyCode::Enter, Some("\r"));
         type_key(&mut app, KeyCode::KeyL, Some("l"));
@@ -933,17 +956,10 @@ mod tests {
         assert_eq!(app.world().resource::<PlayerProfile>().name, "Player");
         assert!(!app.world().resource::<TutorialState>().is_active());
 
-        app.insert_resource(SetupStep::NameInput);
-        app.world_mut().spawn((
-            NameInputText,
-            Text::default(),
-            TextColor::default(),
-            PlaceholderCycler {
-                timer: Timer::from_seconds(2., TimerMode::Repeating),
-                index: 0,
-                active: true,
-            },
-        ));
+        app.world_mut()
+            .spawn((NextButton, Interaction::Pressed, BackgroundColor::default()));
+        app.update();
+        assert_eq!(*app.world().resource::<SetupStep>(), SetupStep::NameInput);
         type_key(&mut app, KeyCode::Backspace, None);
         app.update();
         assert!(app.world().resource::<PlayerProfile>().name.is_empty());
@@ -968,6 +984,12 @@ mod tests {
         type_key(&mut app, KeyCode::NumpadEnter, Some("\r"));
         app.update();
         assert!(!app.world().contains_resource::<SetupStep>());
+        assert!(
+            !app.world()
+                .resource::<ButtonInput<KeyCode>>()
+                .just_pressed(KeyCode::NumpadEnter)
+        );
+        app.update();
         assert_eq!(
             app.world().resource::<TutorialState>().current_step,
             Some(crate::resources::TutorialStep::Welcome)

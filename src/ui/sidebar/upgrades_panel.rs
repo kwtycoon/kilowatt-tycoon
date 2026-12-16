@@ -22,34 +22,7 @@ pub struct UpgradeStatusText(UpgradeId);
 #[derive(Component)]
 pub struct UpgradeDescText(UpgradeId, &'static str);
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum UpgradeStatus {
-    Available,
-    Unaffordable,
-    Locked(UpgradeId),
-    Owned,
-    Active,
-}
-impl UpgradeStatus {
-    pub fn at(up: &SiteUpgrades, id: UpgradeId, cash: f32) -> Self {
-        use UpgradeId::*;
-        if up.is_purchased(id) {
-            Self::Owned
-        } else if id == DemandBoost && up.is_demand_boost_active() {
-            Self::Active
-        } else if !up.can_purchase_oem(id) {
-            Self::Locked(match id {
-                OemOptimize => OemDetect,
-                AgenticSoc => CyberFirewall,
-                _ => unreachable!("all gated upgrades must link to their prerequisite"),
-            })
-        } else if cash < SiteUpgrades::get_cost(id) {
-            Self::Unaffordable
-        } else {
-            Self::Available
-        }
-    }
-}
+pub use crate::resources::UpgradeStatus;
 
 pub(super) fn spawn_upgrades_panel(parent: &mut ChildSpawnerCommands, art: &ImageAssets) {
     use UpgradeId::*;
@@ -181,19 +154,16 @@ pub fn handle_upgrade_purchases(
             return;
         };
         let id = upgrade_btn.upgrade_id;
-        if UpgradeStatus::at(&site_state.site_upgrades, id, game_state.cash)
-            != UpgradeStatus::Available
-        {
+        let upgrades = &mut site_state.site_upgrades;
+        let previous_tier = upgrades.oem_tier;
+        let Ok(cost) = upgrades.try_purchase(id, &mut game_state) else {
             continue;
-        }
-        let cost = SiteUpgrades::get_cost(id);
-        game_state.spend_upgrade(cost);
-        site_state.site_upgrades.purchase(id);
+        };
 
-        if matches!(id, UpgradeId::OemDetect | UpgradeId::OemOptimize) {
+        if previous_tier != upgrades.oem_tier {
             oem_events.write(crate::events::OemUpgradeEvent {
                 site_id,
-                new_tier: site_state.site_upgrades.oem_tier,
+                new_tier: upgrades.oem_tier,
             });
         }
 
@@ -266,22 +236,68 @@ mod tests {
     use super::*;
     use crate::resources::{DEMAND_BOOST_DURATION_SECS, SiteArchetype, SiteState};
 
+    fn lot(id: SiteId) -> SiteState {
+        SiteState::new(
+            id,
+            SiteArchetype::ParkingLot,
+            "Lot".into(),
+            1000.,
+            1.,
+            1,
+            (12, 12),
+        )
+    }
+
+    #[test]
+    fn strategy_links_follow_the_catalog_and_the_viewed_station() {
+        use crate::ui::{UpgradeLock, spawn_strategy_panels, update_upgrade_locks, whole_dollars};
+        use UpgradeId::*;
+
+        let mut sites = MultiSiteManager::default();
+        let pricing = SiteId(1);
+        let power = SiteId(2);
+        for (site, owned) in [(pricing, DynamicPricing), (power, AdvancedPowerManagement)] {
+            let mut station = lot(site);
+            station.site_upgrades = station.site_upgrades.preview(owned);
+            sites.owned_sites.insert(site, station);
+        }
+        let mut app = App::new();
+        app.insert_resource(sites)
+            .add_systems(Startup, |mut commands: Commands| {
+                commands.spawn_empty().with_children(|parent| {
+                    spawn_strategy_panels(parent, &ImageAssets::default());
+                });
+            })
+            .add_systems(Update, update_upgrade_locks);
+        for (site, expected) in [
+            (pricing, AdvancedPowerManagement),
+            (power, DynamicPricing),
+            (pricing, AdvancedPowerManagement),
+        ] {
+            app.world_mut()
+                .resource_mut::<MultiSiteManager>()
+                .viewed_site_id = Some(site);
+            app.update();
+            let world = app.world_mut();
+            let mut locks = world.query::<(&UpgradeLock, &Node, &Children)>();
+            assert_eq!(locks.iter(world).count(), 2);
+            let mut visible = locks
+                .iter(world)
+                .filter(|(_, n, _)| n.display != Display::None);
+            let (lock, _, children) = visible.next().unwrap();
+            assert!(visible.next().is_none());
+            assert_eq!(lock.offer.id, expected);
+            let text = world.get::<Text>(children[0]).unwrap();
+            assert!(text.contains(expected.display_name()));
+            assert!(text.contains(&whole_dollars(SiteUpgrades::get_cost(expected))));
+        }
+    }
+
     #[test]
     fn a_purchase_rechecks_the_site_prerequisite_and_promotion_timer() {
         let mut sites = MultiSiteManager::default();
         let id = SiteId(1);
-        sites.owned_sites.insert(
-            id,
-            SiteState::new(
-                id,
-                SiteArchetype::ParkingLot,
-                "Lot".into(),
-                1000.,
-                1.,
-                1,
-                (12, 12),
-            ),
-        );
+        sites.owned_sites.insert(id, lot(id));
         sites.viewed_site_id = Some(id);
         let mut app = App::new();
         app.insert_resource(sites)

@@ -86,7 +86,11 @@ fn prompt(
             if patrol.choosing {
                 let prompt = patrol
                     .message()
-                    .unwrap_or("Pick a spot to move or a charger to guard");
+                    .unwrap_or(if *action == motion::Action::Run {
+                        "Running   ·   Release to stop"
+                    } else {
+                        "Tap to move or guard   ·   Hold to run"
+                    });
                 Some((
                     format!("{name}   ·   {prompt}"),
                     Order::Cancel,

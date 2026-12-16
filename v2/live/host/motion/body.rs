@@ -88,6 +88,7 @@ pub(super) struct Cycle {
     phase: f32,
     seconds: f32,
     blend: [f32; 4],
+    run: f32,
 }
 
 impl Cycle {
@@ -97,6 +98,7 @@ impl Cycle {
             phase: 0.17,
             seconds: 0.,
             blend: [0.; 4],
+            run: 0.,
         }
     }
     fn stride(kind: CharacterKind) -> f32 {
@@ -113,9 +115,15 @@ impl Cycle {
             return;
         }
         self.seconds += dt;
-        let moving = action == Action::Walk && distance > 1e-5;
-        if moving && distance < 2. {
-            self.phase = (self.phase + distance / Self::stride(kind)).fract();
+        let moving = action.moving() && distance > 1e-5;
+        let target = if moving && action == Action::Run {
+            1.
+        } else {
+            0.
+        };
+        self.run += (target - self.run).clamp(-dt * 5., dt * 5.);
+        if moving && distance < 4. {
+            self.phase = (self.phase + distance / self.stride_length(kind)).fract();
         } else if self.blend[0] == 0. {
             self.phase = 0.17;
         }
@@ -144,6 +152,10 @@ impl Cycle {
         }
     }
 
+    fn stride_length(&self, kind: CharacterKind) -> f32 {
+        Self::stride(kind) * (1. + 0.46 * self.run)
+    }
+
     #[cfg(test)]
     fn pose(&self, kind: CharacterKind) -> Body {
         self.on(kind, |_| 0.)
@@ -151,6 +163,7 @@ impl Cycle {
 
     pub fn on(&self, kind: CharacterKind, height: impl Fn(Vec3) -> f32) -> Body {
         let [walk, repair, observe, guard] = self.blend;
+        let run = self.run.min(walk);
         let t = self.seconds;
         let cycle = self.phase * TAU;
         let pulse = (cycle * 2.).cos();
@@ -169,7 +182,15 @@ impl Cycle {
         let legs = legs(kind);
         let feet = std::array::from_fn(|i| {
             let phase = (self.phase + 0.5 * i as f32).fract();
-            shoe(legs[i], Self::stride(kind), phase, walk, repair, guard)
+            shoe(
+                legs[i],
+                self.stride_length(kind),
+                phase,
+                walk,
+                self.run,
+                repair,
+                guard,
+            )
         });
         let mut body = Body {
             feet,
@@ -209,7 +230,9 @@ impl Cycle {
         let mut pelvis = pivot(center, tilt);
         pelvis.translation += vec3(
             -0.028 * weight + 0.024 * scan - 0.029 * repair,
-            -(0.042 + 0.028 * pulse) * walk - drop * repair + 0.012 * tool
+            -0.042 * walk - 0.028 * pulse * (walk - run) - drop * repair
+                + 0.012 * tool
+                + 0.045 * run * ((self.phase - 0.44) * TAU * 2.).cos()
                 - 0.010 * observe
                 - 0.008 * guard,
             -0.026 * repair + 0.015 * walk,
@@ -228,7 +251,8 @@ impl Cycle {
             body.bones[i] = solve(leg, pelvis, body.feet[i], amount);
         }
         let chest_yaw = -0.162 * step + 0.24 * scan + reach * repair + 0.042 * tool + 0.104 * check;
-        let chest_lean = 0.078 * walk + lean * repair + 0.035 * tool + 0.052 * observe;
+        let chest_lean =
+            0.078 * walk + 0.127 * run + lean * repair + 0.035 * tool + 0.052 * observe;
         body.chest = Quat::from_euler(
             EulerRot::YXZ,
             chest_yaw,
@@ -239,7 +263,7 @@ impl Cycle {
         body.head = Quat::from_euler(
             EulerRot::YXZ,
             0.092 * step + turn - reach * repair - 0.096 * check,
-            -0.053 * walk
+            -0.053 * walk - 0.105 * run
                 + 0.131 * repair
                 + 0.087 * tool
                 + 0.048 * observe
@@ -251,7 +275,8 @@ impl Cycle {
                 // Never articulate the gauntlets independently. Both
                 // shoulder bearings are on one axis through the grip.
                 let q = Quat::from_rotation_x(
-                    -0.082 * walk + 0.035 * step - 0.316 * repair - 0.053 * tool + 0.244 * observe
+                    -0.082 * walk - 0.089 * run + 0.035 * step - 0.316 * repair - 0.053 * tool
+                        + 0.244 * observe
                         - 0.026 * check
                         - 0.038 * guard,
                 );
@@ -269,13 +294,13 @@ impl Cycle {
                 body.elbow = Quat::from_rotation_x(0.244 * repair + 0.116 * tool - 0.108 * check);
                 // His heavy case trails the shoulder with a smaller arc.
                 body.arm[1] = Quat::from_rotation_z(0.099 * walk + 0.183 * repair + 0.068 * guard)
-                    * Quat::from_rotation_x(-0.288 * step + 0.067 * repair);
+                    * Quat::from_rotation_x(-(0.288 + 0.115 * run) * step + 0.067 * repair);
             }
             Raccoon => {
                 body.arm[0] = Quat::from_euler(
                     EulerRot::YXZ,
                     0.250 * repair - 0.125 * check,
-                    0.158 * step - 0.401 * repair + 0.188 * observe,
+                    (0.158 + 0.162 * run) * step - 0.401 * repair + 0.188 * observe,
                     -0.058 * walk + 0.038 * repair,
                 );
                 body.elbow = Quat::from_rotation_x(
@@ -338,7 +363,7 @@ impl Body {
         let toward = root.rotation.inverse() * (signal.target - root.translation);
         let yaw = toward.x.atan2(toward.z).clamp(-1.48, 1.48);
         let w = signal.amount;
-        let working = matches!(action, Action::Repair | Action::Observe | Action::Walk);
+        let working = action.moving() || matches!(action, Action::Repair | Action::Observe);
         let lean = if working { 0.12 } else { 0.37 };
         let beat = (signal.beat * 6.87 - 1.06).sin();
         let nod = if signal.urgent { 0.234 } else { 0.174 };
@@ -368,24 +393,35 @@ impl Body {
     }
 }
 
-fn shoe(leg: Leg, stride: f32, phase: f32, walk: f32, repair: f32, guard: f32) -> Transform {
-    const PLANTED: f32 = 0.566;
+fn shoe(
+    leg: Leg,
+    stride: f32,
+    phase: f32,
+    walk: f32,
+    run: f32,
+    repair: f32,
+    guard: f32,
+) -> Transform {
+    // A shorter stance leaves a brief flight phase between push-off and
+    // the opposite heel strike. Preserve the travel of each planted sole.
+    let stance = 0.566 - 0.182 * run;
     let side = leg.sole.x.signum();
-    let swing = ((phase - PLANTED) / (1. - PLANTED)).max(0.);
+    let swing = ((phase - stance) / (1. - stance)).max(0.);
     let rise = (PI * swing).sin().powi(2);
     // During stance each metre the body travels removes exactly a metre
     // from the local sole position. The swing has zero-bump endpoints.
-    let distance = (PLANTED * 0.5 - phase + ease(swing)) * stride;
+    let distance = (stance * 0.5 - phase + ease(swing)) * stride;
     let track = 0.073 + leg.sole.x.abs() * 0.28;
-    let center = leg
-        .sole
-        .lerp(vec3(side * track, 0.079 * rise, 0.048 + distance), walk)
-        + vec3(
-            side * (0.032 * guard + 0.035 * repair),
-            0.,
-            -side * 0.067 * repair,
-        );
-    let pitch = (-0.127 * (1. - ease(phase / 0.105)) + 0.253 * ease((phase - 0.41) / 0.19)
+    let center = leg.sole.lerp(
+        vec3(side * track, (0.079 + 0.132 * run) * rise, 0.048 + distance),
+        walk,
+    ) + vec3(
+        side * (0.032 * guard + 0.035 * repair),
+        0.,
+        -side * 0.067 * repair,
+    );
+    let roll = phase * 0.566 / stance;
+    let pitch = (-0.127 * (1. - ease(roll / 0.105)) + 0.253 * ease((roll - 0.41) / 0.19)
         - 0.38 * ease((swing - 0.19) / 0.69))
         * walk;
     let yaw = leg.yaw.lerp(side * 0.069, walk) + side * 0.064 * repair;
@@ -522,42 +558,56 @@ mod tests {
     #[test]
     fn gait_holds_stationary_sole_and_preserves_reach_at_all_phases() {
         for kind in [Ant, Mallard, Raccoon] {
-            let mut motion = Cycle::new(Vec3::ZERO);
-            motion.blend[0] = 1.;
-            let stride = Cycle::stride(kind);
-            let mut planted: Option<Vec3> = None;
-            for k in 0..300 {
-                motion.phase = k as f32 / 300.;
-                let pose = motion.pose(kind);
-                let mut lowest = f32::INFINITY;
-                for (i, leg) in legs(kind).into_iter().enumerate() {
-                    let [thigh, calf] = pose.bones[i];
-                    let boot = pose.feet[i];
-                    let hip = pose.pelvis.transform_point(leg.hip);
-                    let knee = thigh.transform_point(leg.knee);
-                    let ankle = calf.transform_point(leg.ankle);
-                    assert!(hip.distance(thigh.transform_point(leg.hip)) < 0.0001);
-                    assert!(knee.distance(calf.transform_point(leg.knee)) < 0.001);
-                    assert!(ankle.distance(boot.transform_point(leg.ankle)) < 0.001);
-                    for z in [-leg.heel, leg.toe] {
-                        let point = leg.sole + Quat::from_rotation_y(leg.yaw) * (Vec3::Z * z);
-                        let height = boot.transform_point(point).y;
-                        assert!(height >= -1e-5, "below ground {kind:?} at {k}");
-                        lowest = lowest.min(height);
+            for run in [0., 1.] {
+                let mut motion = Cycle::new(Vec3::ZERO);
+                motion.run = run;
+                let mut airborne = 0;
+                motion.blend[0] = 1.;
+                let stride = motion.stride_length(kind);
+                let mut planted: Option<Vec3> = None;
+                for k in 0..300 {
+                    motion.phase = k as f32 / 300.;
+                    let pose = motion.pose(kind);
+                    let mut lowest = f32::INFINITY;
+                    for (i, leg) in legs(kind).into_iter().enumerate() {
+                        let [thigh, calf] = pose.bones[i];
+                        let boot = pose.feet[i];
+                        let hip = pose.pelvis.transform_point(leg.hip);
+                        let knee = thigh.transform_point(leg.knee);
+                        let ankle = calf.transform_point(leg.ankle);
+                        assert!(hip.distance(thigh.transform_point(leg.hip)) < 0.0001);
+                        assert!(knee.distance(calf.transform_point(leg.knee)) < 0.001);
+                        assert!(ankle.distance(boot.transform_point(leg.ankle)) < 0.001);
+                        for z in [-leg.heel, leg.toe] {
+                            let point = leg.sole + Quat::from_rotation_y(leg.yaw) * (Vec3::Z * z);
+                            let height = boot.transform_point(point).y;
+                            assert!(height >= -1e-5, "below ground {kind:?} at {k}");
+                            lowest = lowest.min(height);
+                        }
+                        let planted_until = if run > 0. { 0.27 } else { 0.40 };
+                        if i == 0 && (0.12..planted_until).contains(&motion.phase) {
+                            let world =
+                                boot.transform_point(leg.sole) + Vec3::Z * motion.phase * stride;
+                            assert!(world.distance(*planted.get_or_insert(world)) < 0.0001);
+                        }
                     }
-                    if i == 0 && (0.12..0.40).contains(&motion.phase) {
-                        let world =
-                            boot.transform_point(leg.sole) + Vec3::Z * motion.phase * stride;
-                        assert!(world.distance(*planted.get_or_insert(world)) < 0.0001);
-                    }
+                    airborne += usize::from(lowest >= 0.001);
                 }
-                assert!(lowest < 0.001, "unplanted {kind:?} at {k}");
+                if run > 0. {
+                    assert!(
+                        (35..75).contains(&airborne),
+                        "{kind:?} airborne {airborne}/300 frames"
+                    );
+                } else {
+                    assert_eq!(airborne, 0, "walk lost contact {kind:?}");
+                }
+                let p = motion.pose(kind);
+                motion.update(kind, Vec3::ZERO, Action::Idle, 0.);
+                assert_eq!(motion.pose(kind).feet, p.feet);
+                motion.update(kind, Vec3::ZERO, Action::Idle, 0.5);
+                assert_eq!(motion.blend, [0.; 4]);
+                assert_eq!(motion.run, 0.);
             }
-            let p = motion.pose(kind);
-            motion.update(kind, Vec3::ZERO, Action::Idle, 0.);
-            assert_eq!(motion.pose(kind).feet, p.feet);
-            motion.update(kind, Vec3::ZERO, Action::Idle, 0.5);
-            assert_eq!(motion.blend, [0.; 4]);
         }
     }
 }

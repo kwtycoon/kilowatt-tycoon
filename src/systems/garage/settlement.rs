@@ -179,11 +179,7 @@ impl Desk<'_, '_> {
         // Reconciliation can lag a cabinet swap by one frame. A prepaid
         // occurrence never transfers to the next fault on the same entity.
         if let Some(prior) = self.registry.active_for_charger(id)
-            && (prior.site_id != site.id
-                || prior.charger_id != c.id
-                || prior.fault_type != c.current_fault
-                || c.fault_occurred_at
-                    .is_some_and(|at| prior.occurred_at != at))
+            && !prior.matches_charger(&c, site.id)
         {
             self.registry.resolve_for_charger(
                 id,

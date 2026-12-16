@@ -31,7 +31,6 @@ pub mod radial_menu;
 pub mod sidebar;
 pub mod site_tabs;
 pub mod speech_bubbles;
-pub mod template_picker;
 pub mod toast;
 pub mod top_nav;
 pub mod tutorial;
@@ -51,7 +50,6 @@ pub use radial_menu::*;
 pub use sidebar::*;
 pub use site_tabs::*;
 pub use speech_bubbles::*;
-pub use template_picker::*;
 pub use toast::*;
 pub use top_nav::*;
 pub use tutorial::*;
@@ -65,7 +63,6 @@ impl Plugin for UiPlugin {
         app.init_resource::<ActivePanel>()
             .init_resource::<PowerPanelState>()
             .init_resource::<RentCarouselState>()
-            .init_resource::<rent_panel::RentPanelDirty>()
             .init_resource::<TutorialFaultInjected>()
             .init_resource::<GifAnimationFrames>()
             .init_resource::<LeaderboardModalState>()
@@ -73,23 +70,19 @@ impl Plugin for UiPlugin {
             .init_resource::<LedgerModalState>()
             .init_resource::<crate::systems::gameplay_tips::GameplayTipsState>();
 
-        // Main game UI setup - runs when entering Playing state
-        // Initialization + HUD + character selection overlay (if first play)
+        // The lifecycle has already attached the company's sites and hardware.
         app.add_systems(
             OnEnter(AppState::Playing),
             (
-                initialize_game_on_first_play,
-                crate::systems::site_roots::spawn_missing_site_roots,
-                crate::save::restore_equipment,
                 setup_hud,
                 setup_overlay,
                 setup_power_panel,
-                setup_top_nav,
                 setup_tutorial,
                 toast::setup_toast_container,
                 crate::states::setup_character_selection,
             )
-                .chain(),
+                .chain()
+                .in_set(crate::states::PlayingEntry::View),
         );
 
         // Game UI updates - run when game is visible (Playing, Paused, GameOver)
@@ -213,12 +206,18 @@ impl Plugin for UiPlugin {
                     fire_toasts::handle_dismiss_overload_button,
                     fire_toasts::update_fire_toast_button_styles,
                     // Site tabs systems
-                    update_site_tabs,
-                    handle_site_tab_clicks,
-                    handle_sell_site_clicks,
+                    (
+                        handle_site_tab_clicks,
+                        handle_sell_site_clicks,
+                        update_site_tabs,
+                        site_tabs::refresh_site_tabs,
+                    )
+                        .chain(),
                     // Rent panel systems
-                    handle_carousel_navigation,
-                    handle_rent_button,
+                    handle_carousel_navigation.before(update_rent_panel),
+                    handle_rent_button
+                        .before(update_rent_panel)
+                        .run_if(crate::states::is_playing),
                 ),
             )
                 .in_set(crate::systems::GameSystemSet::UiUpdate)

@@ -12,8 +12,7 @@ use crate::events::{
 };
 use crate::resources::{GameClock, GameState, ImageAssets, MultiSiteManager, SiteConfig, SiteGrid};
 
-const FIRE_IGNITION_OVERLOAD_SECONDS: f32 = 30.0;
-const FIRE_INCIDENT_FINE: f32 = 5_000.0;
+pub(crate) const FIRE_INCIDENT_FINE: f32 = 5_000.0;
 const FIRETRUCK_SPEED: f32 = 300.0;
 const FIRE_SUPPRESSION_SECONDS: f32 = 10.0;
 const WATER_SPRAY_SPAWN_SECONDS: f32 = 0.1;
@@ -267,8 +266,14 @@ pub fn update_transformer_overload_fire_state(
 
     let delta_drama = time.delta_secs() * game_clock.speed.drama_multiplier();
 
+    // Only the operating lot received a fresh load and temperature in
+    // power_system. Do not advance other lots from yesterday's last sample.
+    let Some(site) = multi_site.active_site() else {
+        return;
+    };
+    let has_apm = site.site_upgrades.has_power_management();
     for mut transformer in &mut transformers {
-        if transformer.on_fire || transformer.destroyed {
+        if transformer.site_id != site.id || transformer.on_fire || transformer.destroyed {
             continue;
         }
 
@@ -290,12 +295,7 @@ pub fn update_transformer_overload_fire_state(
             }
         }
 
-        let overload_pct = transformer.overload_seconds / FIRE_IGNITION_OVERLOAD_SECONDS;
-
-        let has_apm = multi_site
-            .get_site(transformer.site_id)
-            .map(|s| s.site_upgrades.has_power_management())
-            .unwrap_or(false);
+        let overload_pct = transformer.overload_progress();
 
         if overload_pct >= 0.67 && transformer.last_warning_level < 2 {
             transformer.last_warning_level = 2;
@@ -315,19 +315,22 @@ pub fn update_transformer_overload_fire_state(
             });
         }
 
-        if transformer.overload_seconds >= FIRE_IGNITION_OVERLOAD_SECONDS {
+        if transformer.overload_seconds >= Transformer::FIRE_IGNITION_OVERLOAD_SECONDS {
             transformer.on_fire = true;
             transformer.firetruck_dispatched = false;
-            transformer.overload_seconds = FIRE_IGNITION_OVERLOAD_SECONDS;
+            transformer.overload_seconds = Transformer::FIRE_IGNITION_OVERLOAD_SECONDS;
             transformer.last_warning_level = 0;
             game_state.add_penalty(FIRE_INCIDENT_FINE);
-            game_state.record_reputation(crate::resources::ReputationSource::TransformerFire);
+            let incident = crate::resources::ReputationSource::TransformerFire;
+            game_state.record_reputation(incident);
             fire_events.write(TransformerFireEvent {
                 grid_pos: transformer.grid_pos,
             });
             warn!(
-                "Transformer at {:?} ignited after overload. Fine: ${:.0}, Rep: -10",
-                transformer.grid_pos, FIRE_INCIDENT_FINE
+                "Transformer at {:?} ignited after overload. Fine: ${:.0}, Rep: {}",
+                transformer.grid_pos,
+                FIRE_INCIDENT_FINE,
+                incident.delta()
             );
         }
     }

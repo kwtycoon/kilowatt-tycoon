@@ -1,13 +1,11 @@
-//! Site auto-initialization - rents the free starter site on Day 1
-//!
-//! This initializes the first site when the game starts (Day 1 only).
+//! Set up the first lot for a new company after the save selection has run.
 
 use crate::resources::{BuildState, GameState, LotTemplate, MultiSiteManager, SiteTemplateCache};
 use bevy::prelude::*;
 
 /// Auto-rent the free starter site on Day 1 when entering Playing state.
 /// On Day 2+, the site is already rented so this is a no-op.
-pub fn initialize_game_on_first_play(
+pub(crate) fn rent_starter_site(
     mut multi_site: ResMut<MultiSiteManager>,
     mut game_state: ResMut<GameState>,
     mut build_state: ResMut<BuildState>,
@@ -16,13 +14,8 @@ pub fn initialize_game_on_first_play(
     tiled_assets: Res<bevy::asset::Assets<bevy_ecs_tiled::prelude::TiledMapAsset>>,
     game_data: Res<crate::resources::GameDataAssets>,
 ) {
-    // Only initialize on Day 1
-    if game_clock.day > 1 {
-        return;
-    }
-
-    // Check if we already have a site (shouldn't happen, but defensive)
-    if !multi_site.owned_sites.is_empty() {
+    // Continued companies and weekly challenges supply their own lots.
+    if game_clock.day != 1 || !multi_site.owned_sites.is_empty() {
         return;
     }
 

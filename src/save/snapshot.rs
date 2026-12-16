@@ -11,7 +11,7 @@ use crate::{
     states::day_end::interactions::{MorningRate, advance_morning, clear_session},
     systems::{
         garage::{HeldWork, MorningWork},
-        scene::spawn_grid_charger,
+        scene::{spawn_grid_charger, spawn_grid_transformer},
     },
 };
 use bevy::prelude::*;
@@ -314,6 +314,18 @@ impl Equipment {
     }
 
     fn valid(&self, sites: &MultiSiteManager) -> bool {
+        // Reconstructing either registry index from ambiguous keys would
+        // silently transfer an approval or erase a receipt. Historical jobs
+        // can share a bay, and different sites can use the same charger ID.
+        let mut requests = HashSet::new();
+        let mut active = HashSet::new();
+        for r in &self.repairs {
+            if !requests.insert(r.id)
+                || (r.status.is_open() && !active.insert((r.site_id, &r.charger_id)))
+            {
+                return false;
+            }
+        }
         let mut ids = HashSet::new();
         let mut pads = HashSet::new();
         // A queued purchase and an installed cabinet cannot both own a pad.
@@ -372,7 +384,7 @@ impl Equipment {
 pub(crate) fn restore_equipment(
     mut commands: Commands,
     pending: Option<ResMut<Equipment>>,
-    sites: Res<MultiSiteManager>,
+    mut sites: ResMut<MultiSiteManager>,
     images: Res<Assets<Image>>,
     art: Res<ImageAssets>,
 ) {
@@ -401,7 +413,9 @@ pub(crate) fn restore_equipment(
         hardware.insert(key, e);
     }
     for transformer in saved.transformers.drain(..) {
-        commands.spawn(transformer);
+        if let Some(site) = sites.get_site_mut(transformer.site_id) {
+            spawn_grid_transformer(&mut commands, site, transformer);
+        }
     }
     for (site, ticket) in saved.tickets.drain(..) {
         let mut row = commands.spawn(ticket);

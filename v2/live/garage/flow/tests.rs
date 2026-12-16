@@ -1,7 +1,7 @@
 use super::*;
 use bevy::ecs::system::SystemState;
 use kilowatt_tycoon::{
-    components::BelongsToSite,
+    components::{BelongsToSite, Driver},
     events::{ChargerFaultResolvedEvent, RepairCompleteEvent},
     resources::{
         GameClock, GameState, HeroAssignment, MultiSiteManager, RepairRequestRegistry,
@@ -34,6 +34,8 @@ fn station(check: impl FnOnce(&mut Desk, &mut ServiceFlow, &mut ViewMode, Entity
     world.init_resource::<RepairRequestRegistry>();
     world.init_resource::<Messages<ChargerFaultResolvedEvent>>();
     world.init_resource::<Messages<RepairCompleteEvent>>();
+    // An unassigned visitor does not occupy either bay.
+    world.spawn((Driver::default(), BelongsToSite::new(site)));
     let [a, b] = [1, 2].map(|bay| {
         world
             .spawn((
@@ -182,6 +184,46 @@ fn enabling_a_repaired_bay_requires_a_current_explicit_request() {
 }
 
 #[test]
+fn an_immediate_booking_keeps_the_filter_result_until_the_first_sale() {
+    station(|desk, flow, mode, id, _| {
+        let mut filter = RackJob::default();
+        filter.initial_airflow = Some(0.52);
+        filter.filter_cleaned = true;
+        flow.handback(id, desk, Some(filter));
+        // Book before the very first frame back on the lot.
+        desk.drivers.single_mut().unwrap().assigned_charger = Some(id);
+        flow.update(desk, mode, true, 0.1, None);
+        let arrival = flow.notice.as_ref().unwrap();
+        assert_eq!(arrival.title, "Next driver");
+        let Some(Choice::Watch(unit, driver)) = arrival.primary else {
+            panic!("missing first driver");
+        };
+        assert_eq!(unit, id);
+        assert_eq!(arrival.detail, "Airflow 52% → 100%");
+        assert_eq!(arrival.secondary, Choice::Dismiss(id));
+        desk.drivers.get_mut(driver).unwrap().state = DriverState::Charging;
+        let (_, mut c, _) = desk.units.get_mut(id).unwrap();
+        c.is_charging = true;
+        c.current_power_kw = 41.;
+        flow.update(desk, mode, true, 0.1, None);
+        let charging = flow.notice.as_ref().unwrap();
+        assert_eq!(charging.title, "Back in use");
+        assert_eq!(charging.primary, Some(Choice::Watch(id, driver)));
+        assert!(charging.detail.contains("Airflow 52% → 100%"));
+        assert!(charging.detail.contains("41 kW"));
+        let (_, mut c, _) = desk.units.get_mut(id).unwrap();
+        c.session_count += 1;
+        c.total_energy_delivered_kwh += 6.;
+        c.total_revenue += 2.70;
+        flow.update(desk, mode, true, 0.1, None);
+        let receipt = flow.notice.as_ref().unwrap();
+        assert_eq!(receipt.title, "First visit complete");
+        assert!(receipt.detail.contains("6.0 kWh") && receipt.detail.contains("$2.70"));
+        assert!(receipt.primary.is_none());
+    });
+}
+
+#[test]
 fn handback_shows_only_the_first_new_payment_and_never_invents_a_visit() {
     station(|desk, flow, mode, a, _| {
         let (_, mut c, _) = desk.units.get_mut(a).unwrap();
@@ -225,6 +267,7 @@ fn handback_links_to_the_next_quote_without_moving_the_marker_or_reserving_it() 
         flow.update(desk, mode, true, 0., None);
         let receipt = flow.notice.as_ref().unwrap();
         assert_eq!(receipt.bay, 1);
+        assert_eq!(receipt.marker(), a);
         assert_eq!(receipt.secondary, Choice::Dismiss(a));
         let review = Some(Choice::Next(b, 2, ServiceTask::Filter));
         assert_eq!(receipt.primary, review);
@@ -307,6 +350,57 @@ fn viewing_a_delegated_job_never_orders_the_hero_or_books_a_second_time() {
         assert_eq!(desk.game.cash, before);
         assert_eq!(desk.game.daily_history.current_day.dispatches, 2);
         assert_eq!(desk.tech.dispatch_queue.len(), 2);
+    });
+}
+
+#[test]
+fn a_second_outage_keeps_the_paid_receipt_visible_and_the_new_bay_actionable() {
+    station(|desk, flow, mode, a, b| {
+        desk.clock.set_speed(GameSpeed::Service);
+        let mut order = desk.start(a, 0, false).unwrap();
+        order.work.arrive(Location::Bay);
+        let mut invoice = desk.estimate(&order, &PlayerProfile::default()).unwrap();
+        invoice.paid = Some(475.);
+        desk.units.get_mut(a).unwrap().1.connectors.service = false;
+        desk.clock.set_speed(GameSpeed::Normal);
+        flow.handback(a, desk, None);
+        flow.following.as_mut().unwrap().invoice = Some(invoice);
+        let (_, mut c, _) = desk.units.get_mut(b).unwrap();
+        c.current_fault = Some(FaultType::CableDamage);
+        c.fault_is_detected = true;
+        let cash = desk.game.cash;
+        flow.update(desk, mode, true, 0., None);
+        let card = flow.notice.as_ref().unwrap();
+        assert!(card.urgent);
+        assert_eq!(card.bay, 2);
+        assert_eq!(card.marker(), b);
+        assert_eq!(card.primary, Some(Choice::Open(b)));
+        assert_eq!(flow.next_job(desk), Some(b));
+        assert_eq!(card.secondary, Choice::Dismiss(a));
+        assert!(card.detail.contains("Bay 01") && card.detail.contains("$475.00"));
+        flow.update(desk, mode, true, 0., Some(Choice::Dismiss(a)));
+        let card = flow.notice.as_ref().unwrap();
+        assert_eq!(card.primary, Some(Choice::Open(b)));
+        assert_eq!(card.secondary, Choice::Later(b));
+        assert!(!card.detail.contains("$475.00"));
+        // A subsequent incident on the same bay must not imply that the
+        // completed repair was free or the cabinet is still available.
+        flow.handback(a, desk, None);
+        flow.following.as_mut().unwrap().invoice = Some(invoice);
+        desk.units.get_mut(b).unwrap().1.current_fault = None;
+        let (_, mut c, _) = desk.units.get_mut(a).unwrap();
+        c.current_fault = Some(FaultType::CableDamage);
+        c.fault_is_detected = true;
+        flow.update(desk, mode, true, 0., None);
+        let card = flow.notice.as_ref().unwrap();
+        assert_eq!(card.primary, Some(Choice::Open(a)));
+        assert_eq!(card.secondary, Choice::Dismiss(a));
+        assert!(card.detail.contains("$475.00") && card.urgent);
+        flow.update(desk, mode, true, 7., None);
+        let card = flow.notice.as_ref().unwrap();
+        assert!(card.urgent);
+        assert_eq!(card.secondary, Choice::Later(a));
+        assert_eq!(cash, desk.game.cash);
     });
 }
 

@@ -24,6 +24,59 @@ pub(in crate::live) enum Order {
     Recall,
 }
 
+const RUN_SPEED: f32 = 3.2;
+
+/// A manual stride only lives for one frame. A held pointer steers without
+/// creating a route or treating the charger under it as an assignment.
+#[derive(Clone, Copy)]
+pub(in crate::live) enum Stride {
+    Keys { axis: Vec2, run: bool },
+    Pointer { ray: Ray3d, following: bool },
+}
+
+impl Stride {
+    fn step(self, feet: Vec3, orbit: &Orbit, dt: f32) -> (Vec2, Action) {
+        match self {
+            Self::Keys { axis, run } => {
+                let heading = Quat::from_rotation_y(orbit.yaw) * vec3(axis.x, 0., axis.y);
+                let (speed, action) = if run {
+                    (RUN_SPEED, Action::Run)
+                } else {
+                    (WALK_SPEED, Action::Walk)
+                };
+                (heading.xz().normalize_or_zero() * speed * dt, action)
+            }
+            Self::Pointer { ray, following } => {
+                // In Hero view the pointer is a direction from screen centre.
+                // Measuring it from the moving body would feed camera lag back
+                // into steering. On the map, aim at the ground by the feet.
+                let centre = if following { orbit.focus } else { feet };
+                let budget = RUN_SPEED * dt;
+                let step = if ray.direction.y < -0.001 && ray.origin.y > centre.y {
+                    let t = (centre.y - ray.origin.y) / ray.direction.y;
+                    let offset = (ray.get_point(t) - centre).xz();
+                    let distance = if following {
+                        // A small neutral zone at every zoom level.
+                        if offset.length() < 0.018 * orbit.distance {
+                            0.
+                        } else {
+                            budget
+                        }
+                    } else {
+                        // Never overshoot a fixed point, even on a slow frame.
+                        budget.min((offset.length() - 0.15).max(0.))
+                    };
+                    offset.normalize_or_zero() * distance
+                } else {
+                    // Looking up past the horizon still means run forward.
+                    ray.direction.xz().normalize_or_zero() * budget
+                };
+                (step, Action::Run)
+            }
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(super) enum Target {
     Point(Vec2),
@@ -512,7 +565,7 @@ fn order(
         hero.activity,
         HeroActivity::Repairing | HeroActivity::Preparing
     ) || patrol.freeing_plug;
-    if with_hero
+    if (with_hero || patrol.choosing || shortcut)
         && !mode.manage
         && !mode.view_controls
         && !keys.any_pressed([
@@ -523,11 +576,26 @@ fn order(
         ])
     {
         let walk = crate::live::navigation::direction(&keys, false);
-        if walk != Vec2::ZERO {
+        let stride = if with_hero && walk != Vec2::ZERO {
+            Some(Stride::Keys {
+                axis: walk,
+                run: shortcut,
+            })
+        } else {
+            mode.nav
+                .frame
+                .steering
+                .and_then(|at| projection.active()?.ray(at))
+                .map(|ray| Stride::Pointer {
+                    ray,
+                    following: with_hero,
+                })
+        };
+        if let Some(stride) = stride {
             if busy {
                 patrol.notify("Hands full   ·   Recall to leave the job");
             } else {
-                mode.nav.frame.walk = walk.normalize_or_zero();
+                mode.nav.frame.stride = Some(stride);
             }
             *pointer = default();
             return;
@@ -848,20 +916,25 @@ pub(super) fn advance(
     } else {
         elapsed * 3.
     };
-    // Walk in screen space using the same footprint, traffic, elevations
-    // and clock as a routed order. A blocked first step leaves a guard posted.
-    if mode.nav.frame.walk != Vec2::ZERO
+    // Direct movement shares the footprint, traffic, elevations and clock
+    // of a routed order. A blocked first step leaves a guard posted.
+    if let Some(stride) = mode.nav.frame.stride
         && dt > 0.
+        && !patrol.freeing_plug
+        && holding.is_none()
+        && !matches!(
+            hero.activity,
+            HeroActivity::Preparing | HeroActivity::Repairing
+        )
         && !mode.group_photo
         && mode.photo.is_none()
         && garage.active.is_none()
         && !mode.follow.enabled
     {
-        let direction = mode.nav.frame.walk;
-        let stride = Quat::from_rotation_y(orbit.yaw) * vec3(direction.x, 0., direction.y);
+        let (delta, gait) = stride.step(pose.translation, &orbit, dt);
         let mut floor = map.surface(&scene, site).clone();
         floor.traffic(&traffic, &drivers, &handling);
-        let p = floor.slide(current, stride.xz() * WALK_SPEED * dt);
+        let p = floor.slide(current, delta);
         if p.distance_squared(current) > 1e-8 {
             hero.clear();
             patrol.trip = None;
@@ -870,7 +943,7 @@ pub(super) fn advance(
             patrol.sidestep.clear();
             patrol.away = true;
             move_body(&mut pose, current, p, floor.height(p), dt);
-            *action = Action::Walk;
+            *action = gait;
             return;
         }
         if patrol.trip.is_none() && hero.target().is_none() {
@@ -1099,6 +1172,61 @@ mod tests {
         },
         resources::{ChargerPadType, SiteArchetype},
     };
+
+    fn point_at(view: &Orbit, target: Vec3, following: bool) -> Stride {
+        Stride::Pointer {
+            ray: Ray3d::new(view.eye(), Dir3::new(target - view.eye()).unwrap()),
+            following,
+        }
+    }
+
+    #[test]
+    fn running_matches_camera_axes_even_when_the_camera_trails_the_hero() {
+        for (yaw, pitch, distance) in [(0., 0.09, 2.25), (1.4, 0.61, 7.8), (-2.4, 1.46, 32.)] {
+            let view = Orbit {
+                yaw,
+                pitch,
+                distance,
+                focus: vec3(6., 1.2, -8.),
+                ..default()
+            };
+            let feet = view.focus + vec3(1., -0.96, -0.6);
+            let at_rest = point_at(&view, view.focus, true);
+            assert_eq!(at_rest.step(feet, &view, 0.2).0, Vec2::ZERO);
+            for axis in [Vec2::X, -Vec2::Y, Vec2::ONE] {
+                let direction = Quat::from_rotation_y(yaw) * vec3(axis.x, 0., axis.y);
+                let pointer = point_at(&view, view.focus + direction, true);
+                let (run, action) = pointer.step(feet, &view, 0.4);
+                let (keys, _) = Stride::Keys { axis, run: true }.step(feet, &view, 0.4);
+                let (walk, _) = Stride::Keys { axis, run: false }.step(feet, &view, 0.4);
+                assert_eq!(action, Action::Run);
+                assert!(run.distance(keys) < 1e-4);
+                assert!((run.length() - 0.4 * RUN_SPEED).abs() < 1e-5);
+                assert!(walk.length() < run.length());
+                assert_eq!(pointer.step(feet, &view, 0.).0, Vec2::ZERO);
+            }
+        }
+    }
+
+    #[test]
+    fn map_run_stops_at_the_pointer_without_oscillating_or_reversing_at_the_horizon() {
+        let view = Orbit {
+            focus: Vec3::ZERO,
+            distance: 12.,
+            pitch: 0.8,
+            ..default()
+        };
+        let mut feet = vec3(5., 0.15, -3.);
+        let target = feet + Vec3::X * 0.5;
+        let aim = point_at(&view, target, false);
+        let (delta, _) = aim.step(feet, &view, 0.45);
+        assert!(delta.distance(vec2(0.35, 0.)) < 1e-5);
+        feet += vec3(delta.x, 0., delta.y);
+        assert!(aim.step(feet, &view, 0.45).0.length() < 1e-5);
+        let sky = point_at(&view, view.eye() + vec3(0., 1., -1.), true);
+        let (forward, _) = sky.step(feet, &view, 0.1);
+        assert!(forward.distance(-Vec2::Y * RUN_SPEED * 0.1) < 1e-5);
+    }
 
     #[test]
     fn from_the_sidewalk_to_all_82_cabinets_with_dry_feet() {

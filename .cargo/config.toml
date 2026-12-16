@@ -3,5 +3,15 @@
 run-native = "run --features native"
 # Two renderers on the original game. F6 switches views during play.
 v2 = "run --locked --features v2 --bin kilowatt_tycoon -- --3d"
+# From the workspace root, share the normal dependency cache for short
+# edit/play loops and for headless engine and live-client tests.
+v2-dev = [
+    "run", "--locked", "--features", "v2", "--bin", "kilowatt_tycoon",
+    "--config", ".cargo/v2-fast.toml", "--", "--3d", "--mute",
+]
+v2-check = [
+    "test", "--locked", "--features", "v2", "--lib", "--bin", "kilowatt_tycoon",
+    "--config", ".cargo/v2-fast.toml",
+]
 # Isolated Quick Charge Express art and motion reference.
 v2-showcase = "run --locked --features v2 --example v2 --"

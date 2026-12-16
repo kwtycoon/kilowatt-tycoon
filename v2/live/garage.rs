@@ -313,6 +313,10 @@ impl Session {
         }
     }
     #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn hire_quote(&self) -> Option<ServiceCall> {
+        self.estimate.filter(|_| self.briefing && self.can_hire())
+    }
+    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn panel_load(&self) -> (f32, usize, f32) {
         let r = self.readings;
         (r.output_kw, r.at_risk, r.interrupted_kw)

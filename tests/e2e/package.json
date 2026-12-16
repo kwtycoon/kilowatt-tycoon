@@ -5,10 +5,13 @@
     "test": "npx playwright test",
     "test:headed": "npx playwright test --headed",
     "test:ui": "npx playwright test --ui",
-    "update-snapshots": "npx playwright test --update-snapshots"
+    "update-snapshots": "npx playwright test --update-snapshots",
+    "check": "tsc --noEmit"
   },
   "devDependencies": {
     "@playwright/test": "^1.50.0",
-    "serve": "^14.0.0"
+    "@types/node": "24.19.5",
+    "serve": "^14.0.0",
+    "typescript": "6.0.3"
   }
 }

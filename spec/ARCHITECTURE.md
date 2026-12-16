@@ -1,163 +1,158 @@
-# Kilowatt Tycoon Architecture
+# Kilowatt Tycoon architecture
 
-This document describes the high-level architecture of Kilowatt Tycoon.
+## Where the game runs
 
-## Overview
+The desktop and browser games use one Bevy world. [The executable](../src/main.rs) installs [ChargeOpsPlugin](../src/lib.rs) for the simulation and shared UI. The 3D build adds [LivePlugin](../v2/live/mod.rs). Switching views with F6 keeps the company, entities, work orders and clock.
 
-Kilowatt Tycoon is a top-down 2D EV charging station management simulation built with the [Bevy](https://bevyengine.org/) game engine (v0.17+). It follows the Entity-Component-System (ECS) architectural pattern with event-driven communication.
+Start with the code that owns the decision. A player can reach the same operation from the classic sidebar, a 3D control, a shortcut or a saved company.
 
-## Core Concepts
+| Change | Shared state and rules | 3D entry points |
+| --- | --- | --- |
+| Start a shift, open a menu, continue tomorrow | [Playing lifecycle](../src/states/playing.rs), [day report](../src/states/day_end/), [checkpoints](../src/save.rs) | [Deck](../v2/live/deck.rs), [menu](../v2/live/menu.rs), [summary](../v2/live/summary.rs) |
+| Add a lot or change traffic | [TMX loader](../src/data/tiled_loader.rs), [site grid](../src/resources/site_grid.rs), [root and route ownership](../src/systems/site_roots.rs), [vehicles](../src/systems/northstar_movement.rs) | [Terrain](../v2/live/terrain.rs), [traffic](../v2/live/traffic.rs) |
+| Price, place or sell equipment | [Catalog](../src/resources/build_state.rs), [build transactions](../src/systems/build_input/transaction.rs), [sales](../src/resources/site_grid/sale.rs) | [Build preview](../v2/live/input.rs), [equipment](../v2/live/equipment.rs), [service opening](../v2/live/garage/shift.rs) |
+| Change an upgrade, promotion or prerequisite | [Station upgrades](../src/resources/site_upgrades.rs), [purchase controls](../src/ui/sidebar/upgrades_panel.rs) | [Comparison cards](../v2/live/upgrades/catalog.rs), [gallery](../v2/live/upgrades/panel.rs) |
+| Change rental prices or location controls | [Listings and ownership](../src/resources/multi_site.rs), [rent confirmation](../src/ui/sidebar/rent_panel.rs), [property tabs](../src/ui/site_tabs.rs) | [Locations sheet](../v2/live/locations.rs) |
+| Change actual kW, energy or receipts | [Dispatch](../src/systems/power_dispatch.rs), [sessions](../src/systems/driver.rs), [utility billing](../src/systems/utility_billing.rs), [ledger](../src/resources/ledger.rs) | [Energy view](../v2/live/energy.rs), [power map](../v2/live/power_map.rs) |
+| Change a fault, authorization, repair or price | [Requests](../src/resources/repair_requests.rs), [dispatch](../src/systems/technician/dispatch.rs), [technician](../src/systems/technician.rs), [hero](../src/systems/technician/hero.rs), [Garage settlement](../src/systems/garage/settlement.rs) | [Operator orders](../v2/live/host/orders.rs), [plug handling](../v2/live/handling.rs), [Garage](../v2/live/garage.rs) |
+| Change save data or repeat visits | [Snapshot](../src/save/snapshot.rs), [storage](../src/save/storage.rs), [regulars](../src/returns.rs), [weekly challenge](../src/weekly.rs) | [Welcome](../v2/live/welcome.rs), [regulars](../v2/live/regulars.rs) |
 
-### Entity-Component-System (ECS)
+The [showcase and earlier browser prototype](../v2/README.md#earlier-browser-prototype) are separate development tools. Some geometry is shared through explicit Rust module paths in LivePlugin. Inspect those imports before editing models.
 
-- **Entities**: Unique identifiers for game objects (chargers, drivers, vehicles, transformers)
-- **Components**: Data attached to entities (`Charger`, `Driver`, `Transform`, `BelongsToSite`)
-- **Systems**: Functions that process entities with specific components
-- **Resources**: Global shared data (`GameClock`, `GameState`, `MultiSiteManager`)
-- **Events**: Cross-system communication (`ChargerFaultEvent`, `SiteSwitchEvent`)
+## Small verification loops
 
-### Game Flow
+Run commands from the repository root. The [quick commands](../.cargo/config.toml) reuse the normal dependency cache. Their [build settings](../.cargo/v2-fast.toml) skip optimization and debug symbols for the game package. For profiling or debugging, use the regular `cargo v2 --mute` or omit `--quick` from the script. Release builds are unchanged.
 
-```
-                          ┌───────────────────┐
-┌─────────────┐     ┌─────────────┐     ┌─────────────┐
-│   Loading   │────>│ CharSetup   │────>│   Playing   │<───┐
-│  (default)  │     └─────────────┘     └──────┬──────┘    │
-└─────────────┘                                │           │
-       ^                                       v           │
-┌─────────────┐     ┌─────────────┐     ┌─────────────┐    │
-│  GameOver   │<────│   DayEnd    │<────│   Paused    │────┘
-└─────────────┘     └─────────────┘     └─────────────┘
-```
+Use `cargo v2-dev` for muted play with your normal native company. For a disposable playthrough use `KW_NO_SAVE=1 cargo v2-dev`. To test persistence without touching that company, set `KW_SAVE_DIR` to a separate folder for both launches. The [return check](../v2/tools/verify-live.sh) creates and cleans up its own test folder. Browser saves belong to the origin, so use the same hostname and port when testing a reload.
 
-**States (`AppState` in `src/states/mod.rs`):**
+Use `v2/tools/verify-live.sh --list` to find a rendered check. For routine verification, `v2/tools/verify-live.sh --quick --logs-only smoke upgrades` renders and reads back frames while skipping image encoding and storage. Omit `--logs-only` to inspect screenshots. Set `KW_VERIFY_DIR` to a fresh folder per run for isolated output.
 
-| State | Description | Key Systems |
-|-------|-------------|-------------|
-| `Loading` (default) | Asset loading, progress bar | `update_loading_progress`, `check_loading_complete` |
-| `CharacterSetup` | Character selection and name input | `character_setup_system` |
-| `Playing` | Active gameplay | All game systems (gated by `is_station_open`) |
-| `Paused` | Frozen state, ESC to toggle | `pause_menu_system` |
-| `DayEnd` | Daily summary modal | `day_end_system` |
-| `GameOver` | Win/lose screen | `game_over_system` |
+Register each new scenario once in the runner's standard or variant list. Attach [save_still](../v2/live/verify.rs) to the screenshot request. Keep checks and completion callbacks on `ScreenshotCaptured` so they run in both modes. A file write failure fails an image-producing run.
 
-> **Note**: `MainMenu` exists in code but is currently disabled. The game starts at `Loading`.
+| Change | First check | Follow-up |
+| --- | --- | --- |
+| Plugin registration or update order | `cargo v2-check schedule` | `v2/tools/verify-live.sh smoke` |
+| Operator setup, pause, continue, old saves | `cargo v2-check -- states::playing setup_isolates save::` | `v2/tools/verify-live.sh return menus` |
+| Traffic and site switching | `cargo v2-check -- site_roots queue_test scene::tests` | `v2/tools/verify-live.sh sites open-days` |
+| Equipment, resale or upgrades | `cargo v2-check -- build_input placement_guide guide_tracks_ upgrade radial_menu::tests` | `v2/tools/verify-live.sh shift upgrades management` and the browser test matching `3D transformer sale` |
+| Property listings and purchases | `cargo v2-check -- rent_panel fleet_offers_follow` | [Browser gameplay](../tests/e2e/specs/gameplay-flow.spec.ts) buys a second lot in 2D and revisits all five after a 3D reload |
+| World camera and controls | `cargo v2-check -- camera_controller overhead_camera navigation host::orders host::motion::body` | `v2/tools/verify-live.sh navigation management` |
+| Repair or billing | `cargo v2-check -- hero_incidents garage:: utility_billing` | `v2/tools/verify-live.sh preopen shift hero` |
+| Broader regression check | `cargo v2-check --no-fail-fast` | `cargo v2-check -- --ignored` for long traffic, weekly and cable sweeps |
+| Browser compatibility | `cargo check --locked --target wasm32-unknown-unknown --features v2 --bin kilowatt_tycoon` | Build with Trunk and exercise the [browser tests](../tests/e2e/) |
 
-States use `OnEnter`/`OnExit` schedules for setup and cleanup.
+The quick command runs library and live binary tests. CI also builds integration tests and the isolated showcase. The [core schedule tests](../src/systems/schedule/tests.rs) check selected shared writers and the state gates. The [client test](../v2/live/schedule_test.rs) initializes the actual plugin schedules without a GPU. A valid schedule can still produce a bad visual result or charge the wrong price. Use the live checks for player actions. The return check owns a disposable company across two native processes.
 
-## Module Structure
+### Browser checks
 
-### `src/lib.rs` - Main Plugin
+Run Playwright from `tests/e2e`. Install dependencies with `npm ci` and `npx playwright install chromium` on first use. `npm run check` type-checks the browser tests without a game build. By default the [browser configuration](../tests/e2e/playwright.config.ts) starts Trunk on port 8080 if needed and runs Chromium with SwiftShader. Set `BASE_URL` to point to another running build. Each test gets its own isolated browser storage.
 
-The `ChargeOpsPlugin` bundles all subsystems across two `add_plugins()` calls (Bevy's tuple limit is 15):
-
-```rust
-// First batch: core game systems
-app.add_plugins((
-    ErrorsPlugin,       // Global error handling (logs instead of panics)
-    StatesPlugin,       // Game state machine
-    AudioPlugin,        // Sound effects and music
-    ResourcesPlugin,    // Global resources initialization
-    ComponentsPlugin,   // Component registration
-    EventsPlugin,       // Event types
-    ObserversPlugin,    // Entity lifecycle observers
-    HooksPlugin,        // Component lifecycle hooks
-    HelpersPlugin,      // Utility systems (camera, debug, pointer)
-    DataPlugin,         // JSON and Tiled data loading
-    SystemsPlugin,      // Game logic systems
-    UiPlugin,           // User interface
-));
-
-// Second batch: external integrations
-app.add_plugins((
-    ApiPlugin,                                          // Supabase leaderboard API
-    #[cfg(feature = "ocpp")]
-    OcppPlugin,                                         // OCPP 1.6J protocol (feature-gated)
-    NorthstarPlugin::<CardinalNeighborhood>::default(),  // Pathfinding
-    TiledPlugin::default(),                             // Tiled map rendering
-));
+```sh
+cd tests/e2e
+npx playwright test --project=iphone-14-landscape --workers=1 -g '3D station picker'
 ```
 
----
+On a Mac, prefix the test command with `KW_E2E_MODE=metal` to use the GPU. For a second browser engine, install `npx playwright install webkit` and use `KW_E2E_MODE=webkit`. This mode runs only the landscape phone project. The simulated viewport still needs a separate check on physical hardware.
 
-## Components (`src/components/`)
+Use the [shared game fixture](../tests/e2e/game.ts) for gameplay tests. It catches uncaught exceptions and engine failures across tabs and reloads. The bridge exposes observations only. Press once, wait for the expected state and assert the exact charge after release. Check a reload or a second view for operations that should persist.
 
-### Charger (`charger.rs`)
-- `Charger`: Main charger data (id, type, state, fault, power allocation, reliability, tier)
-- `ChargerState`: `Available`, `Charging`, `Warning`, `Offline`, `Disabled`
-- `ChargerType`: `DcFast`, `AcLevel2`
-- `ChargerPadType`: `L2`, `DCFC50`, `DCFC100`, `DCFC150`, `DCFC350`
-- `ChargerTier`: `Value`, `Standard`, `Premium` (affects MTBF, efficiency, jam rate)
-- `FaultType`: `CommunicationError`, `CableDamage`, `PaymentError`, `GroundFault`, `FirmwareFault`, `CableTheft`
-- `RemoteAction`: `SoftReboot`, `HardReboot`, `ReleaseConnector`, `Disable`, `Enable`
+## Game flow
 
-### Driver (`driver.rs`)
-- `Driver`: Driver data (id, patience, charge needs, target charger, vehicle type)
-- `DriverState`: `Arriving`, `WaitingForCharger`, `Queued`, `Charging`, `Frustrated`, `Complete`, `Leaving`, `LeftAngry`, `DepartingHappy`, `DepartingAngry`
-- `DriverMood`: `Neutral`, `Impatient`, `Angry`, `Happy`
-- `VehicleType`: `Compact`, `Sedan`, `Suv`, `Crossover`, `Pickup`, `Bus`, `Semi`, `Tractor`, `Scooter`, `Motorcycle`
-- `PatienceLevel`: `VeryLow`, `Low`, `Medium`, `High`
+```text
+Loading ── company selection and restoration ──> Playing
+                                                 ├─ pause ────> Paused ── resume ──> Playing
+                                                 ├─ closing ──> DayEnd ── next day ─> Playing
+                                                 ├─ terminal result ──> GameOver ──> Loading
+                                                 └─ leave or change company ────────> Loading
+```
 
-### Power (`power.rs`)
-- `Transformer`: Site transformer with thermal modeling (rating, temperature, load)
-- `PhaseLoads`: Per-phase electrical load tracking (A, B, C)
-- `VoltageState`: Voltage tracking
+[Loading](../src/states/loading.rs) prepares assets. [Save lifecycle](../src/save/lifecycle.rs) resets the previous world on reentry and applies the chosen launch on exit. The operator picker is a `SetupStep` overlay during `Playing`. A new visit to `Playing` can mean three different things.
 
-### Ticket (`ticket.rs`)
-- `Ticket`: Support ticket data (type, SLA deadline, status, resolution)
-- `TicketType`: `BillingDispute`, `SessionDidntStart`, `ConnectorStuck`, `SlowCharging`, `AppError`
-- `TicketStatus`: `Created`, `Acknowledged`, `InProgress`, `Resolved`, `Escalated`, `Closed`
-- `TicketResolution`: `Acknowledge`, `Apologize`, `PartialRefund`, `FullRefund`, `DispatchTechnician`, `Ignore`
+| Previous state | Work on entering play |
+| --- | --- |
+| Loading | Use restored sites or rent the starter lot. Attach site roots before restoring equipment. Set the day baseline and build the view. |
+| DayEnd | The overnight advance has run. Take the new accounting and achievement baseline and open the next weekly shift if applicable. |
+| Paused | Keep the same shift, declined offers, navigation, work and achievement baseline. |
 
-### Technician (`technician.rs`)
-- `Technician`: Repair technician entity with target charger, phase, work timer
+The pause menu, clock speed, and whether the station is open are independent. An existing end result can still take the player to GameOver before opening or at zero speed. Before opening, players can build, authorize a repair or book a technician. A clock pause stops timed work. The menu suspends play and keeps the view visible. A pending report takes priority over a menu click.
 
-### Site (`site.rs`)
-- `BelongsToSite`: Tags entities to their owning site (critical for multi-site)
-- `SiteRoot`: Root entity for each site's entity hierarchy
+### Save boundary
 
-### Emotion (`emotion.rs`)
-- `DriverEmotion`: Detailed emotional state (mood, reason, duration, speech text)
-- `EmotionMood`: `VeryHappy`, `Happy`, `Neutral`, `Skeptical`, `Frustrated`, `Angry`
-- `EmotionReason`: `WaitingTooLong`, `ChargingStarted`, `ChargingAlmostDone`, `FrustrationBusy`, `FrustrationDidntWork`, `FrustrationTooExpensive`, etc.
-- `TechnicianEmotion`: Technician emotional state
+The durable position is a playable morning. The shared Start Day control and the service shift both use `begin_shift` to validate the site and attribute its receipts. The first live tick follows the opening checkpoint in `Last`. A menu press in that frame still permits the checkpoint. Leaving during an active shift restores the saved morning. At close, settlement runs before the next morning is captured.
 
-### Traffic (`traffic.rs`)
-- `VehicleFootprint`: Tile footprint for vehicles
-- `VehicleTileRoute`: Tile-based route data
+Keep runtime entity IDs out of saved relationships. Resolve hardware by site and charger ID after the new roots exist. A repair also belongs to a particular fault and occurrence time. Queues and avatars can be rebuilt from approved requests. Repeated input must never buy parts twice, and a replacement fault must receive its own authorization.
 
-### Robber (`robber.rs`)
-- `Robber`: Cable theft NPC entity
-- `RobberPhase`: `Approaching`, `Stealing`, `Fleeing`, etc.
-- `RobberVariant`: Visual variant selection
+[Storage](../src/save/storage.rs) retains two generations and checks compatibility. When changing serialized state, exercise the [old company fixtures](../src/save/tests/compat.rs), including the interrupted marina repair. A successful round trip of a newly created save alone cannot detect lost fields in old companies.
 
----
+## Architecture review and remaining work
+
+The main sources of fragile behavior were dependencies hidden in UI registration, multiple writers for derived state, duplicated pricing rules and tests that arranged systems differently from a live shift. The update schedule, company lifecycle, navigation grid, purchase logic and repair checks give those decisions specific owners.
+
+| Next boundary | Why it matters | How to verify a change |
+| --- | --- | --- |
+| Displayed and historical prices | The save format records installed models, so a later balance change can affect their resale value. | When repricing hardware, load an earlier company and compare the individual and whole-site sales. Decide whether existing models should retain historical prices. |
+| Physical contact in 3D | Hands, cables and technician movement cross the frame boundary. Moving a visual system can change when gameplay sees contact. Keep that handoff explicit in tests. | Replay the same repair paused, running, at low frame rates and after switching views. |
+| Large driver, technician and Garage modules | Pricing, journey state, input and drawing evolve for different reasons. Extract one decision at a time when changing it, retaining the public entry point. | Cover one complete customer or repair lifecycle first, including cancellation and recovery. |
+| Random incidents and routing | An unrecorded draw makes a rare failure hard to reproduce. Capture the layout, actor states, clock and random input with a failure. | Use a [fixed queue](../src/systems/northstar_movement/queue_test/closing.rs) alongside the randomized traffic checks. Incident replay still needs a reproducible input stream. |
+
+## Components and ownership
+
+| Authority | Owns | Common mistakes |
+| --- | --- | --- |
+| [Charger](../src/components/charger.rs) and [hardware](../src/components/charger/) | Fault, real power allocation, connector state, rack capacity, wear and installed parts | A displayed rating is a ceiling. Use the live allocation to meter power. Check which connector the customer holds. |
+| [Driver](../src/components/driver.rs), [traffic](../src/components/traffic.rs) and [emotion](../src/components/emotion.rs) | Visit, vehicle, parking reservation, route and patience | A parked driver can still be plugging in, withdrawing or asking for help. A free-looking model does not imply an available bay. |
+| [Power](../src/components/power.rs) and [site energy](../src/resources/site_energy.rs) | Transformer and site load, solar, batteries and demand | Keep instantaneous power, energy over a time interval and the peak used in billing distinct. |
+| [Ticket](../src/components/ticket.rs) and [repair registry](../src/resources/repair_requests.rs) | Customer support and authorization for physical work respectively | Resolving the complaint alone cannot buy parts, release a jammed lead or restore the cabinet. |
+| [Technician state](../src/resources/technician.rs) and [avatar](../src/components/technician.rs) | A global worker and its physical representation on a lot | Removing an avatar must leave the authorized work recoverable. Each worker gets one movement source at a time. |
+| [Site](../src/components/site.rs) and [charger index](../src/hooks/charger_hooks.rs) | Site root, ownership and lookup by site plus local ID or position | Bay labels and pad coordinates repeat. Store stable IDs in a checkpoint and rebind entities during restore. |
+| [Robber](../src/components/robber.rs) and [hacker](../src/components/hacker.rs) | Actor type, target and stage of the incident | Test intervention before and after physical contact. Replacing a target invalidates a pending interaction. |
+
+### Follow a purchase through the engine
+
+1. [BuildTool](../src/resources/build_state.rs) maps each tool to a model and base price. The model determines the anchor tile and footprint. The [cable kit](../src/systems/garage.rs) prices the same number of leads that the [installed charger](../src/components/charger/connector.rs) exposes.
+2. The [placement guide](../src/ui/sidebar/build_panels/placement.rs) caches legal anchors for the current site, grid revision, tool and affordability. Both 3D marker systems consume that list. The player can still select the base charger to remove an expensive option.
+3. [Placement](../src/systems/build_input/transaction.rs) resolves the tile and installed price again on each click. A failed placement leaves the ledger untouched. The service shift stages every item on a copy of the lot and commits one payment after the whole setup passes opening checks.
+4. [Sale targeting](../src/resources/site_grid/sale.rs) checks the installed layer and footprint before removal. A roof comes off before the charger beneath it. Selling a charger restores its original surface. A destroyed transformer has no resale value, and its replacement has a new installation identity.
+5. Resale currently pays half the **current catalog base price** per sellable item. Custom finishes and optional cable guides add no resale credit. A whole-site sale also credits 20% of that site's lifetime revenue. A noncatalog scenario transformer has no purchase price to refund. Saves keep the model and rating, so changing catalog prices also affects existing companies. Historical-cost refunds would require saving the amount paid and migrating older saves.
+6. [SiteUpgrades](../src/resources/site_upgrades.rs) owns prices, prerequisites, repeat promotions and billing. A [locked strategy control](../src/ui/sidebar/strategy_panels.rs) carries one offer for the overhead label and the 3D preview link. The viewed station determines which controls are unlocked. A card previews a copy. Buying a locked upgrade never purchases its prerequisites. The UI checks that the player is still viewing the reviewed site, then requests a purchase against the live balance.
+7. Both charger inspectors share the [button handler](../src/ui/radial_menu.rs). It ignores a press from a previous selection and consumes the current selection on success. [Cable protection](../src/systems/charger.rs) uses the equipment ledger and the same depreciation rule. [Interaction tests](../src/ui/radial_menu/tests.rs) cover simultaneous presses and changes of target.
+
+[Purchase tests](../src/systems/build_input/economy_tests.rs) exercise every tool at the exact price and one dollar short, repeated clicks, layered sales, a replacement on the same pad and a partially blocked opening order. [Browser gameplay](../tests/e2e/specs/gameplay-flow.spec.ts) crosses the view and save boundaries using real input.
+
+### Follow a repair through the engine
+
+1. A fault creates or reuses a [request](../src/resources/repair_requests.rs) on a specific charger. Repeated detection of the same incident preserves the request and payment history. A replacement incident cancels the earlier request. For a legacy fault with no occurrence time, the first observation supplies a stable time.
+2. [Dispatch](../src/systems/technician/dispatch.rs) verifies the request, charger and current incident before accepting a booking. A closed station can keep the booking. Paid travel and normal dispatch parts wait for an open, running shift. A manual [Garage callout](../src/systems/garage/settlement/callout.rs) has its own approved scope and completion bill.
+3. [Travel and field work](../src/systems/technician.rs) validate the active job. The [operator](../src/systems/technician/hero.rs) bills on completion. Both routes must agree on the current incident, any prepaid parts and who owns the job.
+4. [Cleanup](../src/systems/technician/cleanup.rs) retires missing targets and avatars. It has no access to the company balance. Dispatch can pick up a surviving booking later in that frame when play permits.
+5. Terminal requests stay available for history. Live scans use the active index. Closing a request goes through `resolve` so the outcome, timestamp and active index change together. [Checkpoint validation](../src/save/snapshot.rs) rejects duplicate request IDs and more than one current request for the same site and charger.
+6. The [service card](../v2/live/garage/flow.rs) can present a fresh invoice and a new outage together. The map pin and Open action target the outage. Dismiss clears the receipt without deferring the new job.
+
+The [incident checks](../src/systems/hero_incidents.rs) exercise wrong-site input, duplicate messages, replacement faults, selling hardware, and resuming with a lost queue. The [save tests](../src/save/tests.rs) check that those relationships survive loading into another world.
 
 ## Systems (`src/systems/`)
 
-Systems are organized into ordered `GameSystemSet`s:
+[The Update schedule](../src/systems/schedule.rs) owns frame order and the run conditions for each phase. Register simulation work in the appropriate set. Add an explicit dependency between operations inside a phase when one consumes the other's result. A skipped phase still orders its neighbours.
 
-```rust
-enum GameSystemSet {
-    TimeUpdate,       // Game clock advancement
-    Environment,      // Weather and environmental updates
-    BuildInput,       // Build mode placement/removal
-    Input,            // User input processing
-    DriverSpawn,      // Driver and transformer spawning
-    MovementUpdate,   // Vehicle pathfinding and movement
-    ChargerUpdate,    // Charger state, faults, cooldowns
-    PowerDispatch,    // Power allocation (FCFS with constraints)
-    ChargingUpdate,   // Charging sessions, queue assignment
-    PatienceUpdate,   // Driver patience and emotions
-    TicketUpdate,     // Ticket SLA tracking
-    PowerUpdate,      // Transformer temperature, phase loads
-    UtilityBilling,   // Energy costs, demand charges
-    ActionExecution,  // Remote actions, technician dispatch
-    WinLoseCheck,     // Win/lose condition evaluation
-    SpriteUpdate,     // Visual sprite updates
-    UiUpdate,         // UI updates
-}
-```
+| Order | Phase | Work |
+| --- | --- | --- |
+| 1 | SiteUpdate, Input | Switch properties, remove sold sites, ensure roots, read normal play controls. |
+| 2 | TimeUpdate, Environment | Advance an open, running station and its conditions. |
+| 3 | BuildInput, GridSync | Apply placement and sale, then update equipment and navigation before any new reservation. |
+| 4 | DriverSpawn, Northstar PathingSet, MovementUpdate, Arrival | Book bays, plan paths, move and only then process arrivals. |
+| 5 | ChargerUpdate, PowerDispatch, ChargingUpdate | Apply faults and capacity limits, allocate power and meter sessions. |
+| 6 | PatienceUpdate, TicketUpdate, PowerUpdate, UtilityBilling | Account for customer outcomes, equipment load and utility costs. |
+| 7 | ActionExecution | Process remote actions and requests. Dispatch takes priority over competing hero work. Closed stations can still accept bookings and hero repairs. |
+| 8 | WinLoseCheck, EndOfShift | Evaluate results and let departing traffic clear before the report. |
+| 9 | SpriteUpdate, UiUpdate | Present current state and accept Start Day after the simulation phases. |
+
+The client uses PreUpdate for gestures, PostUpdate for camera, handling and scene work, and Last for checkpoints and the read-only [browser bridge](../src/systems/test_bridge.rs). A browser animation callback can run before Bevy has projected the next camera frame. In a browser test, wait for the expected control or projected position before a single click. See the [navigation flow](../tests/e2e/specs/gameplay-flow.spec.ts).
+
+Each press of Escape should reach one handler. Once the visible panel has had a chance to close, [build input](../src/systems/build_input.rs) cancels an active tool or drag and consumes the press in either view. [Pause](../src/states/mod.rs) runs after build input. The [schedule regression](../src/systems/schedule/tests.rs) checks consecutive presses. The browser test `3D transformer sale` buys in 3D, reloads, sells in the overhead view, checks Escape twice and reloads again to verify the refund.
+
+A plugin can register systems at any time during setup. Establish dependencies in the schedule, including dependencies between systems that live in different plugins.
+
+Bevy evaluates a shared run condition once for a whole group. If one system removes a resource, the rest of the group can lose access during that same frame. The [operator picker](../src/states/character_setup.rs) reads the selection, handles Next and text input, and finally submits the name and removes `SetupStep`. The [native checks](../v2/tools/verify-live.sh) fail on system errors even if the rest of a playthrough succeeds.
 
 ### Key System Files
 
@@ -170,11 +165,12 @@ enum GameSystemSet {
 | `power.rs` | Transformer thermal model, phase balancing |
 | `utility_billing.rs` | Energy cost and demand charge calculation |
 | `ticket.rs` | Support ticket SLA tracking |
-| `technician.rs` | Technician dispatch, travel, and repair |
+| `technician.rs`, `technician/` | Dispatch, travel, field repairs, completion and cleanup |
 | `actions.rs` | Remote action processing |
 | `scene.rs` | Grid-to-entity synchronization, infrastructure gauges |
 | `northstar_movement.rs` | bevy_northstar pathfinding integration |
-| `site_switching.rs` | Multi-site switching and camera movement |
+| `site_switching.rs` | Multi-site switching and sale cleanup |
+| `world_camera.rs` | Overhead camera layout, framing and viewport scaling |
 | `site_visibility.rs` | Entity visibility per site |
 | `site_roots.rs` | Site root entity management |
 | `ambient_traffic.rs` | Background vehicle simulation |
@@ -185,7 +181,7 @@ enum GameSystemSet {
 | `achievements.rs` | Achievement checking |
 | `interaction.rs` | Charger click selection, keyboard shortcuts |
 | `sprite.rs` | All sprite spawn/update systems (vehicles, chargers, VFX) |
-| `build_input.rs` | Build mode placement and sell cursor |
+| `build_input.rs`, `build_input/transaction.rs` | Pointer, previews, purchases, starter orders and refunds |
 | `tiled_maps.rs` | Tiled map spawning and visibility |
 | `screenshot.rs` | Screenshot automation |
 | `environment.rs` | Weather, temperature, news events |
@@ -206,7 +202,7 @@ enum GameSystemSet {
 
 ### Per-Site State (in `SiteState`)
 
-Each owned site maintains independent state:
+Each owned site maintains independent state.
 - `SiteGrid`: Tile-based placement grid
 - `ChargerQueue`: Driver queues per charger type
 - `DriverSchedule`: Site-specific driver spawn schedule
@@ -236,101 +232,17 @@ Each owned site maintains independent state:
 
 ---
 
-## Events (`src/events/`)
+## Messages, observers and hooks
 
-Events use Bevy 0.17's `Event` derive for cross-system communication:
+- [Messages](../src/events/mod.rs) carry requests and notifications between systems. Many types still end in `Event`. Register a buffered message with `add_message` and use `MessageWriter` and `MessageReader`. A paused consumer can miss a transient message. Store accepted work in the responsible resource.
+- [Observers](../src/observers/mod.rs) handle triggered events such as `ChargerFaulted` and `TicketClosed`. Check which path already handles an outcome before adding a second charge or reward.
+- [Hooks](../src/hooks/) maintain indexes on component lifecycle changes. Spawn the owner tag with the charger. Use `ChargerIndex::get_by_id(site, id)` or `get_by_position(site, x, y)`.
 
-### Charger Events
-- `ChargerFaultEvent`: Fault occurred on charger
-- `ChargerFaultResolvedEvent`: Fault was resolved
-
-### Driver Events
-- `DriverArrivedEvent`: Driver entered site
-- `DriverLeftEvent`: Driver departed (with mood/revenue)
-- `ChargingCompleteEvent`: Session finished
-
-### Ticket Events
-- `TicketCreatedEvent`: New support ticket
-- `TicketResolvedEvent`: Ticket resolved
-- `TicketEscalatedEvent`: Ticket SLA breached
-
-### Economy Events
-- `CashChangedEvent`: Money added/removed
-- `ReputationChangedEvent`: Reputation changed
-
-### Site Events (`events/site.rs`)
-- `SiteSwitchEvent`: Player switched viewed site
-- `SiteSoldEvent`: Site was sold
-
-### Demand Events (`events/demand.rs`)
-- `PeakIncreasedEvent`: New peak demand recorded
-- `PeakRiskEvent`: Approaching peak threshold (defined but not currently emitted)
-- `BessSavedPeakEvent`: Battery prevented peak increase (defined but not currently emitted)
-- `BessLowSocEvent`: Battery SOC low during high load (defined but not currently emitted)
-- `DemandBurdenEvent`: High demand burden warning (the only demand event actively emitted)
-
-### Action Events
-- `RemoteActionRequestEvent`: Remote action requested
-- `RemoteActionResultEvent`: Remote action result
-
-### Game Events
-- `GameEndedEvent`: Game over triggered
-- `TransformerWarningEvent`: Transformer temperature warning
-- `SpeedChangedEvent`: Game speed changed
-- `ShowTooltipEvent` / `HideTooltipEvent`: Tooltip display
-
-### Technician Events
-- `TechnicianDispatchEvent`: Technician dispatched
-- `RepairCompleteEvent`: Repair finished
-- `RepairFailedEvent`: Repair failed
-
-### Other Events
-- `AchievementUnlockedEvent`: Achievement unlocked
-- `PlaySfx`: Sound effect trigger (`src/audio.rs`)
-
----
-
-## Observers (`src/observers/`)
-
-Observers provide entity-targeted event handling:
-
-```rust
-// Entity events (triggered on specific entities)
-ChargerFaulted      // When a charger develops a fault
-ChargerRepaired     // When a fault is resolved
-RemoteActionPerformed // When a remote action is taken
-ChargingStarted     // When a charging session begins
-ChargingCompleted   // When a charging session ends
-TicketOpened        // When a ticket is created
-TicketClosed        // When a ticket is resolved
-TicketEscalated     // When a ticket SLA is breached
-DriverArrived       // When a driver arrives
-DriverDeparted      // When a driver leaves
-```
-
-Key observers:
-- `on_charger_fault_global`: Creates tickets, updates stats
-- `on_charger_repair_global`: Logs repairs, updates stats
-- `on_ticket_created_global`: Initializes ticket tracking
-- `on_ticket_resolved_global`: Updates reputation, revenue
-
----
-
-## Hooks (`src/hooks/`)
-
-Component lifecycle hooks maintain data integrity:
-
-### ChargerIndex (`charger_hooks.rs`)
-Maintains a fast lookup from charger ID to entity:
-- `on_charger_added`: Adds to index when charger spawns
-- `on_charger_removed`: Removes from index when charger despawns
-
-### Transformer Hooks (`power_hooks.rs`)
-- `on_transformer_added`: Initializes transformer tracking
-
----
+A `TechnicianDispatchEvent` represents a request to book work. Look up the actual request and check its current state before acting. Do the same for remote commands that might arrive after a charger was sold.
 
 ## UI (`src/ui/`)
+
+Read pending input before replacing its control. Bevy stores `Interaction` on the button entity. Deleting a pressed button and creating an identical one can lose that click. The [rental panel](../src/ui/sidebar/rent_panel.rs) compares what the player can see, so an unrelated payment leaves its buttons intact. Both views send the property type and quoted price for validation. The [site tabs](../src/ui/site_tabs.rs) only rebuild when properties are added or removed. Income and selection update in place. The [regressions](../src/ui/sidebar/rent_panel/tests.rs) include a payment on the click frame.
 
 UI modules organized by feature:
 
@@ -351,7 +263,6 @@ UI modules organized by feature:
 | `speech_bubbles.rs` | Driver/technician dialogue bubbles |
 | `toast.rs` | Notification toasts |
 | `demand_toasts.rs` | Demand charge warning toasts |
-| `template_picker.rs` | Site selection carousel |
 | `overlay.rs` | Game info overlay |
 | `tutorial.rs` | Interactive tutorial system |
 | `achievement_modal.rs` | Achievement display modal |
@@ -365,8 +276,8 @@ UI modules organized by feature:
 Vehicle movement uses `bevy_northstar` for pathfinding:
 
 ### Integration
-- `src/resources/northstar_grid.rs`: Converts `SiteGrid` to pathfinding grid
-- `src/systems/northstar_movement.rs`: Movement systems
+- [Grid conversion](../src/resources/northstar_grid.rs) builds navigation from the site's logical tiles.
+- [Vehicle movement](../src/systems/northstar_movement.rs) applies the physical clearance and motion rules.
 
 ### Key Systems
 - `northstar_move_vehicles`: Smooth visual interpolation
@@ -379,110 +290,38 @@ Vehicle movement uses `bevy_northstar` for pathfinding:
 - `northstar_clear_cooldown_on_success`: Clear cooldowns on success
 
 ### Grid Management
-- Each site has its own pathfinding grid
-- Grids are rebuilt when chargers/structures are placed
-- `rebuild_site_pathfinding_grids`: Updates nav data on grid changes
-- `transfer_pathfinding_grid_on_site_switch`: Swaps active grid on site switch
 
----
+Each owned site retains its own logical `SiteGrid`. Northstar expects one `CardinalGrid` on the viewed root. [Site roots](../src/systems/site_roots.rs) reconciles the actual components on each pass. A site switch removes obsolete grids, an unchanged revision reuses navigation, and a missing grid is rebuilt even when the selected site ID stays the same.
 
-## Multi-Site Architecture
+### Replaying a blocked exit
 
-### Entity Tagging Pattern
+Run `cargo v2-check scooter_alley_clears -- --nocapture` for a sample of four operating days at 24, 30 and 60 fps. For 1,000 randomized days across the five sites, use `KW_TRAFFIC_RUNS=50 cargo v2-check queue_test:: -- --nocapture`. The [traffic test](../src/systems/northstar_movement/queue_test.rs) records the number stranded **when day end was first requested**. It keeps observing for diagnostics. A later exit cannot turn the original failure into a success.
 
-All site-specific entities are tagged with `BelongsToSite`:
+To reproduce a failed run, copy the involved vehicles into a [closing queue test](../src/systems/northstar_movement/queue_test/closing.rs). Use each vehicle's occupied cell, next waypoint, remaining route, fraction of the current step, direction of travel and bay. Include the vehicles immediately behind the blockage. Even a rider on a different route can occupy the only space for reversing. Run `cargo v2-check queue_test::closing` to check that every vehicle reaches the exit without skipping cells or crossing another vehicle's center.
 
-```rust
-commands.spawn((
-    Charger { ... },
-    BelongsToSite::new(site_id),
-    Transform::from_xyz(...),
-    Visibility::default(),
-));
-```
+Keep [turn clearance](../src/systems/northstar_movement/sweep.rs) separate from [deadlock recovery](../src/systems/northstar_movement/junction.rs). A stopped rider can reserve another driver's only retreat. The junction follows those reservations and chooses one safe move. Cancelled road arrivals can return to the centre they still own. A through driver at the entrance can back up and wait on the same route. Boats keep their separate fairway rules.
 
-### Concurrent Operation
+Grid positions alone miss the rear swing of a reversing model. Run `cargo v2-check reversing_rider_clears` for a [headless collision check](../v2/live/parking_test/clearance.rs) using the actual turning curve and body dimensions. Follow with `v2/tools/verify-live.sh --quick fleet fleet-fast` to check the rendered vehicles at both speeds.
 
-All owned sites simulate concurrently:
-- Power systems process all sites each frame
-- Drivers spawn and charge at their respective sites
-- Revenue accrues to global `GameState`
-- Only the "viewed" site is rendered
+## Multi-site architecture
 
-### Site Switching
+The [site manager](../src/resources/multi_site.rs) tracks every owned property and which one is viewed. Each property has its own grid, queue, demand and meter. The company balance and technician span properties. The site switch updates visibility and the camera. The single road grid follows the viewed root. A job can still refer to a different property.
 
-```
-User clicks site tab
-    ↓
-SiteSwitchEvent fired
-    ↓
-handle_site_switch()
-  - Updates viewed_site_id
-    ↓
-update_site_entity_visibility()
-  - Shows entities matching viewed site
-  - Hides other site entities
-    ↓
-update_camera_for_site()
-  - Pans camera to site world position
-```
+The [overhead camera](../src/systems/world_camera.rs) fits the map on first entry and when the selected lot changes. Payments, pause and the day report preserve the player's pan and zoom. The [3D camera](../v2/live/navigation.rs) has its own gestures. A hidden overhead camera ignores those controls.
 
-### Spatial Separation
+[Navigation](../v2/live/navigation.rs) decides once whether a press belongs to a tap, the camera or a run. Only a tap can emit a destination on release. [Hero orders](../v2/live/host/orders.rs) translates a held pointer or keyboard axis into movement for one frame. This uses the same floor and traffic as walking. In Hero view, steering uses the camera's center so camera lag cannot steer the hero. On the map it stops at the pointer. Input gestures and strides are transient and never belong in a company checkpoint.
 
-Sites are positioned 2000px apart in world space:
-```rust
-const SITE_SPACING: f32 = 2000.0;
-
-// Method on SiteState
-pub fn world_offset(&self) -> Vec2 {
-    Vec2::new(self.id.0 as f32 * SITE_SPACING, 0.0)
-}
-```
-
----
-
-## Data Flow
-
-### Gameplay Loop (per frame)
-
-1. **TimeUpdate**: Advance game clock
-2. **Environment**: Update weather and news events
-3. **BuildInput**: Process build mode placement/removal
-4. **Input**: Process user input
-5. **DriverSpawn**: Create new customers from schedule
-6. **MovementUpdate**: Pathfind and animate vehicles
-7. **ChargerUpdate**: Process faults, cooldowns, reliability
-8. **PowerDispatch**: Allocate power within constraints
-9. **ChargingUpdate**: Deliver energy, collect revenue
-10. **PatienceUpdate**: Track driver moods and emotions
-11. **TicketUpdate**: Check SLA deadlines
-12. **PowerUpdate**: Update transformer temperature
-13. **UtilityBilling**: Calculate energy/demand costs
-14. **ActionExecution**: Process remote actions
-15. **WinLoseCheck**: Evaluate end conditions (currently no-op)
-16. **SpriteUpdate**: Update visuals
-17. **UiUpdate**: Refresh UI
-
-### Event Flow Example
-
-```
-Charger develops fault
-    ↓
-Observer: on_charger_fault_global
-  ├── Creates Ticket entity
-  └── Fires ChargerFaultEvent
-    ↓
-UI systems receive event
-  └── Spawn toast notification
-```
-
----
+Use `SiteState::world_offset()` to map site-local coordinates to the shared world. Use the [shared projection](../src/helpers/projection.rs) for 3D coordinates and pointer conversion. Do not add the site offset a second time when a parent transform already supplies it.
 
 ## Level Rendering (`src/data/`, `bevy_ecs_tiled`)
 
 ### Tiled-Based Architecture
 
-Levels are designed in Tiled and rendered using a hybrid approach:
+Both views read the same Tiled map. The classic view uses the Tiled renderer. [3D terrain](../v2/live/terrain.rs) and [equipment](../v2/live/equipment.rs) use the same site data.
+
+The [overhead infrastructure layer](../src/systems/scene.rs) is a child of the viewed site root. Its revision lives on the layer itself so removing the layer also invalidates the cache. Match each transformer gauge by site and pad, even when several transformers share a rating. The warning gauge uses the same overload duration as the simulation.
+
+Transformer logic also belongs to the site root. A placement keeps its live entity until the unit is sold. A replacement on the same pad starts fresh, and restoring a checkpoint reconnects each saved unit to a new entity while retaining its condition. Only the operating site receives a fresh load and advances its overload countdown.
 
 - **bevy_ecs_tiled** renders all base tiles (terrain, walls, parking, decorations) from TMX files
 - **Entity overlays** handle infrastructure with dynamic state (transformers, solar, batteries, chargers)
@@ -495,16 +334,18 @@ Levels are designed in Tiled and rendered using a hybrid approach:
 | `assets/maps/01_first_street.tmx` | Level 1 Tiled map |
 | `assets/maps/02_quick_charge_express.tmx` | Level 2 Tiled map |
 | `assets/maps/03_central_fleet_plaza.tmx` | Level 3 Tiled map |
+| `assets/maps/04_scooter_alley.tmx` | Level 4 Tiled map |
+| `assets/maps/05_breakwater_marina.tmx` | Level 5 Tiled map |
 | `assets/data/chargers/mvp_chargers.chargers.json` | Charger definitions |
 | `assets/data/scenarios/mvp_drivers.scenario.json` | Driver schedules |
 
 ### Loading Flow
 
-1. `Loading` state entered
-2. `start_asset_loading`: Queue JSON and TMX assets
-3. `populate_template_cache`: Parse site templates from TMX properties
-4. `populate_game_data_from_assets`: Extract charger/driver data
-5. `check_loading_complete`: Transition to `CharacterSetup`
+1. The game enters `Loading`.
+2. `start_asset_loading` queues JSON and TMX assets.
+3. `populate_template_cache` parses site templates from TMX properties.
+4. `populate_game_data_from_assets` extracts charger and driver data.
+5. `check_loading_complete` transitions to `Playing` after the assets are ready.
 
 ---
 
@@ -521,7 +362,10 @@ Levels are designed in Tiled and rendered using a hybrid approach:
 - `SupabaseConfig` resource: API configuration
 - `leaderboard.rs`: Fetch and submit scores
 
-### OCPP (`src/ocpp/`, feature-gated)
+### Protocols
+
+[OCPP](../src/ocpp/), [OCPI](../src/ocpi/) and [OpenADR](../src/openadr/) are feature gated. The [browser feed tests](../tests/e2e/specs/protocol-feed.spec.ts) check identity across properties and transactions. The OCPP module includes the following features.
+
 - `OcppPlugin`: OCPP 1.6J protocol support
 - Generates OCPP messages from game events
 - WebSocket streaming to Central System
@@ -529,42 +373,38 @@ Levels are designed in Tiled and rendered using a hybrid approach:
 
 ---
 
-## Performance Considerations
+## Performance considerations
 
-- Systems run in parallel where data dependencies allow
-- Site filtering uses runtime `BelongsToSite` checks (efficient for <1000 entities)
-- Visibility system hides non-viewed sites (no rendering cost)
-- Change detection optimizes queries (`Changed<T>`, `Added<T>`)
-- State-gated systems avoid unnecessary work
-
----
+- Keep a grid revision stable on an unchanged lot. Walking a map, spawning models or rebuilding navigation every frame makes idle time depend on map size.
+- A hidden site can still have active simulation work. Gate each system by the state it needs, including when the view switches during travel.
+- Keep the browser snapshot deterministic. Stable element keys let identical frames reuse the last JS object.
+- Profile release builds separately from the faster development tests. The headless schedule test checks initialization and selected ordering edges. It does not render a frame.
 
 ## Extending the Game
 
 ### Adding a New Charger Type
 
-1. Add variant to `ChargerPadType` enum in `charger.rs`
-2. Update display name and pricing methods
-3. Add sprite loading in `asset_handles.rs`
-4. Update `ServiceStrategy` pricing
+1. Add the model, kW rating and hardware properties to [ChargerPadType](../src/resources/site_grid.rs). Check the connector count and tier used at spawn.
+2. Add the tool to `BuildTool::catalog_entry`, `BuildTool::all_placeables` and the appropriate [build tab](../src/ui/sidebar/mod.rs). A new model needs one base price for purchase and resale.
+3. Update the classic sprites and the live equipment model, including the cable and cabinet geometry. Review service pricing and parts for the new rating.
+4. Run `cargo v2-check -- build_input placement_guide scene::tests` and check a real sale after a reload.
 
 ### Adding a New Fault Type
 
 1. Add variant to `FaultType` enum
 2. Update `FaultType::display_name()` and repair cost/duration
 3. Map to `TicketType` in `TicketType::from_fault()`
-4. Add handling in `actions.rs`
+4. Decide who can resolve the fault and test repeated detection, dispatch, save and recovery.
 
 ### Adding a New Site Type
 
 1. Add variant to `SiteArchetype` enum in `multi_site.rs`
 2. Update display methods and site-specific parameters
 3. Create TMX map file in `assets/maps/`
-4. Update site tab colors in `site_tabs.rs`
+4. Check 3D terrain, service access and traffic coverage for every bay on the new map.
 
 ### Adding a New UI Panel
 
-1. Create module in `src/ui/`
-2. Add setup system with state condition
-3. Add update systems to `UiPlugin`
-4. Export from `src/ui/mod.rs`
+1. Put shared controls in `src/ui/` and a 3D-only presentation in `v2/live/`.
+2. Install the view through the relevant plugin and preserve setup and pause guards.
+3. Reuse the shared operation for shortcuts and clicks. Check that closing the panel restores camera and input ownership.

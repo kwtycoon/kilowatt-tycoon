@@ -8,7 +8,7 @@ use crate::live::workshop::{
 use crate::live::{deck, workshop::maintenance::InspectLead};
 use bevy::{
     prelude::*,
-    render::view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk},
+    render::view::screenshot::{Screenshot, ScreenshotCaptured},
 };
 use kilowatt_tycoon::{
     components::{Charger, LeadWear},
@@ -16,7 +16,6 @@ use kilowatt_tycoon::{
     states::AppState,
     systems::release_connector,
 };
-use std::path::PathBuf;
 
 #[derive(Resource, Default)]
 struct Visit {
@@ -602,12 +601,13 @@ fn check(
         None
     };
     if let Some(label) = shot {
-        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("v2/captures/charging");
-        std::fs::create_dir_all(&dir).expect("inspection directory");
         let id = frame.unwrap_or_else(|| commands.spawn(Screenshot::primary_window()).id());
         commands
             .entity(id)
-            .observe(save_to_disk(dir.join(format!("inspect-{label}.png"))))
+            .observe(super::save_still(
+                "charging",
+                format!("inspect-{label}.png"),
+            ))
             .observe(|_: On<ScreenshotCaptured>, mut v: ResMut<Visit>| v.done += 1);
         visit.shots += 1;
     }

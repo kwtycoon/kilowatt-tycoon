@@ -123,7 +123,7 @@ fn main() {
     }
     #[cfg(feature = "v2")]
     if live {
-        live::install(&mut app);
+        app.add_plugins(live::LivePlugin);
     }
 
     // WASM: use reactive update mode to avoid spinning the event loop far beyond

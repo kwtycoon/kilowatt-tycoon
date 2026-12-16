@@ -804,3 +804,196 @@ fn standard_dispatch_locks_the_hero_rate_and_only_marks_up_time() {
         }
     }
 }
+
+fn dispatch_station() -> (App, Entity) {
+    let (mut app, target) = station();
+    app.add_systems(
+        Update,
+        (
+            super::recover_dispatchable_requests_system,
+            super::dispatch_technician_system,
+        )
+            .chain()
+            .after(reconcile_repair_requests_system)
+            .before(technician_repair_system),
+    );
+    app.world_mut()
+        .resource_mut::<MultiSiteManager>()
+        .active_site_mut()
+        .unwrap()
+        .service_strategy
+        .warranty_tier = WarrantyTier::None;
+    (app, target)
+}
+
+fn fault_order(app: &mut App, target: Entity, at: Option<f32>) -> TechnicianDispatchEvent {
+    let mut charger = app.world_mut().get_mut::<Charger>(target).unwrap();
+    charger.current_fault = Some(FaultType::GroundFault);
+    charger.fault_occurred_at = at;
+    charger.fault_is_detected = false;
+    step(app, 0.);
+    let request = app
+        .world()
+        .resource::<RepairRequestRegistry>()
+        .active_for_charger(target)
+        .unwrap();
+    TechnicianDispatchEvent {
+        request_id: request.id,
+        charger_entity: target,
+        charger_id: request.charger_id.clone(),
+    }
+}
+
+#[test]
+fn repeated_detection_keeps_the_approval_but_a_new_incident_does_not() {
+    let (mut app, id) = dispatch_station();
+    let original = fault_order(&mut app, id, Some(7.));
+    app.world_mut()
+        .resource_mut::<RepairRequestRegistry>()
+        .mark_dispatch_costs_recorded(original.request_id);
+    let same = fault_order(&mut app, id, Some(7.));
+    assert_eq!(original.request_id, same.request_id);
+    let next = fault_order(&mut app, id, Some(12.));
+    assert_ne!(original.request_id, next.request_id);
+    let mut registry = app.world_mut().resource_mut::<RepairRequestRegistry>();
+    assert!(!registry.resolve(original.request_id, 15., RepairResolution::Resolved));
+    assert_eq!(
+        registry.get(original.request_id).unwrap().resolved_at,
+        Some(12.)
+    );
+    assert!(!registry.set_status(next.request_id, RepairRequestStatus::Resolved));
+    assert_eq!(
+        registry.active_request_id_for_charger(id),
+        Some(next.request_id)
+    );
+    assert_eq!(registry.active().count(), 1);
+    assert_eq!(registry.iter().count(), 2);
+    let before = cash(&app);
+    app.world_mut().write_message(original.clone());
+    step(&mut app, 1.);
+    let registry = app.world().resource::<RepairRequestRegistry>();
+    assert_eq!(
+        registry.get(original.request_id).unwrap().status,
+        RepairRequestStatus::Cancelled
+    );
+    assert!(!registry.dispatch_costs_recorded(next.request_id));
+    assert!(registry.get(next.request_id).unwrap().field_rate.is_none());
+    assert!(app.world().resource::<TechnicianState>().is_available());
+    assert_eq!(cash(&app), before);
+    app.world_mut().write_message(next);
+    step(&mut app, 1.);
+    assert_eq!(cash(&app), before - 200.);
+}
+
+#[test]
+fn dispatch_cannot_pair_a_request_with_the_same_bay_at_another_site() {
+    let (mut app, id) = dispatch_station();
+    let other = charger(&mut app, OTHER, 2);
+    let first = fault_order(&mut app, id, Some(0.));
+    let second = fault_order(&mut app, other, Some(0.));
+    let before = cash(&app);
+    app.world_mut().write_message(TechnicianDispatchEvent {
+        charger_entity: other,
+        ..first.clone()
+    });
+    step(&mut app, 1.);
+    let registry = app.world().resource::<RepairRequestRegistry>();
+    for request in [first, second] {
+        let job = registry.get(request.request_id).unwrap();
+        assert_eq!(job.status, RepairRequestStatus::OpenUndiscovered);
+        assert!(job.field_rate.is_none());
+    }
+    assert_eq!(cash(&app), before);
+}
+
+#[test]
+fn paused_booking_survives_a_lost_runtime_queue_and_bills_only_on_resume() {
+    let (mut app, id) = dispatch_station();
+    // Some earlier chargers have no timestamp. Their request must stay
+    // stable as the clock advances or a second payment becomes possible.
+    let order = fault_order(&mut app, id, None);
+    let before = cash(&app);
+    let world = app.world_mut();
+    world.resource_mut::<GameClock>().pause();
+    world.write_message(order.clone());
+    world.write_message(order.clone());
+    step(&mut app, 1.);
+    assert_eq!(cash(&app), before);
+    assert_eq!(app.world().resource::<TechnicianState>().queue_len(), 1);
+    app.insert_resource(TechnicianState::default());
+    step(&mut app, 1.);
+    assert_eq!(app.world().resource::<TechnicianState>().queue_len(), 1);
+    assert_eq!(cash(&app), before);
+
+    let mut clock = app.world_mut().resource_mut::<GameClock>();
+    clock.resume();
+    clock.total_game_time += 60.;
+    step(&mut app, 1.);
+    assert_eq!(
+        app.world()
+            .resource::<TechnicianState>()
+            .active_request_id(),
+        Some(order.request_id)
+    );
+    app.world_mut().write_message(order);
+    step(&mut app, 1.);
+    assert_eq!(cash(&app), before - 200.);
+    let game = app.world().resource::<GameState>();
+    game.ledger.verify_cash(game.cash).unwrap();
+}
+
+#[test]
+fn selling_the_active_charger_cannot_start_a_job_during_setup_or_pause() {
+    for open in [false, true] {
+        let (mut app, first) = dispatch_station();
+        app.init_resource::<SelectedChargerEntity>()
+            .init_resource::<BuildState>()
+            .add_systems(
+                Update,
+                super::cleanup_sold_charger_references.before(reconcile_repair_requests_system),
+            );
+        app.world_mut().resource_mut::<BuildState>().is_open = true;
+        let other = charger(&mut app, SITE, 4);
+        let active = fault_order(&mut app, first, Some(1.));
+        let queued = fault_order(&mut app, other, Some(2.));
+        app.world_mut().write_message(active.clone());
+        app.world_mut().write_message(queued.clone());
+        step(&mut app, 0.);
+        let before_sale = cash(&app);
+        let w = app.world_mut();
+        assert_eq!(
+            w.resource::<TechnicianState>().active_charger(),
+            Some(first)
+        );
+        assert_eq!(w.resource::<TechnicianState>().queue_len(), 1);
+        w.resource_mut::<BuildState>().is_open = open;
+        if open {
+            w.resource_mut::<GameClock>().pause();
+        }
+        w.despawn(first);
+        step(&mut app, 1.);
+        assert_eq!(cash(&app), before_sale, "station open = {open}");
+        let w = app.world_mut();
+        let requests = w.resource::<RepairRequestRegistry>();
+        assert_eq!(
+            requests.get(active.request_id).unwrap().status,
+            RepairRequestStatus::Cancelled
+        );
+        assert_eq!(
+            requests.get(queued.request_id).unwrap().status,
+            RepairRequestStatus::Queued
+        );
+        assert!(!requests.dispatch_costs_recorded(queued.request_id));
+        assert_eq!(w.resource::<TechnicianState>().queue_len(), 1);
+        assert!(w.resource::<TechnicianState>().is_available());
+        w.resource_mut::<BuildState>().is_open = true;
+        w.resource_mut::<GameClock>().resume();
+        step(&mut app, 1.);
+        step(&mut app, 1.);
+        assert_eq!(cash(&app), before_sale - 200.);
+        assert_eq!(
+            app.world().resource::<TechnicianState>().active_charger(),
+            Some(other)
+        );
+    }
+}

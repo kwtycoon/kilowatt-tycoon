@@ -7,34 +7,28 @@ use crate::resources::{
 };
 use bevy::prelude::*;
 
-fn addon(tool: BuildTool) -> Option<(&'static str, Option<TileContent>)> {
-    use BuildTool::*;
-    use TileContent as Tile;
-    let (key, tile) = match tool {
-        AmenityWifiRestrooms => ("wifi-restrooms", Tile::AmenityWifiRestrooms),
-        AmenityLoungeSnacks => ("lounge", Tile::AmenityLoungeSnacks),
-        AmenityRestaurant => ("restaurant", Tile::AmenityRestaurant),
-        AmenityDriverRestLounge => ("driver-rest", Tile::AmenityDriverRestLounge),
-        RfBooster => ("rf-booster", Tile::BoosterPad),
-        SecuritySystem => ("security", Tile::SecurityPad),
-        BatteryStorage => ("battery", Tile::BatteryPad),
-        SolarCanopy => ("solar", Tile::SolarPad),
-        PhotovoltaicCanopy => return Some(("pv-canopy", None)),
-        Transformer100kVA => ("transformer-100", Tile::TransformerPad),
-        Transformer500kVA => ("transformer-500", Tile::TransformerPad),
-        Transformer1000kVA => ("transformer-1000", Tile::TransformerPad),
-        Transformer2500kVA => ("transformer-2500", Tile::TransformerPad),
-        _ => return None,
-    };
-    Some((key, Some(tile)))
-}
-
 pub fn key(tool: BuildTool) -> Option<&'static str> {
-    addon(tool).map(|(key, _)| key)
+    use BuildTool::*;
+    Some(match tool {
+        AmenityWifiRestrooms => "wifi-restrooms",
+        AmenityLoungeSnacks => "lounge",
+        AmenityRestaurant => "restaurant",
+        AmenityDriverRestLounge => "driver-rest",
+        RfBooster => "rf-booster",
+        SecuritySystem => "security",
+        BatteryStorage => "battery",
+        SolarCanopy => "solar",
+        PhotovoltaicCanopy => "pv-canopy",
+        Transformer100kVA => "transformer-100",
+        Transformer500kVA => "transformer-500",
+        Transformer1000kVA => "transformer-1000",
+        Transformer2500kVA => "transformer-2500",
+        _ => return None,
+    })
 }
 
 pub fn tile(tool: BuildTool) -> Option<TileContent> {
-    addon(tool)?.1
+    tool.equipment()?.anchor()
 }
 
 pub fn thumbnail(key: &str) -> String {

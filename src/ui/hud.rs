@@ -618,7 +618,7 @@ pub fn update_hud(
 
     // Player Score (formatted with $ and commas, same as cash)
     for mut text in &mut player_score_q {
-        **text = format!("${}", format_with_commas(game_state.cash as i64));
+        **text = whole_dollars(game_state.cash);
     }
 
     // Achievement Count
@@ -628,7 +628,7 @@ pub fn update_hud(
 
     // Cash (formatted with $ and commas)
     for mut text in &mut cash_q {
-        **text = format!("${}", format_with_commas(game_state.cash as i64));
+        **text = whole_dollars(game_state.cash);
     }
 
     // power_system accumulates charger input per phase as apparent power.
@@ -687,27 +687,32 @@ pub fn handle_speed_buttons(
     }
 }
 
-/// Sync speed button colors to reflect current game speed
-/// Format a number with comma separators (e.g., 1234567 -> "1,234,567")
-pub(crate) fn format_with_commas(n: i64) -> String {
-    let is_negative = n < 0;
-    let n = n.unsigned_abs();
-    let s = n.to_string();
-    let mut result = String::new();
-    for (i, c) in s.chars().rev().enumerate() {
-        if i > 0 && i % 3 == 0 {
-            result.push(',');
-        }
-        result.push(c);
-    }
-    let formatted: String = result.chars().rev().collect();
-    if is_negative {
-        format!("-{formatted}")
-    } else {
-        formatted
-    }
+/// The cash bar and equipment offers show whole dollars in both views.
+pub fn whole_dollars(value: f32) -> String {
+    grouped_integer(value as i64, "$")
 }
 
+pub(crate) fn format_with_commas(value: i64) -> String {
+    grouped_integer(value, "")
+}
+
+fn grouped_integer(value: i64, prefix: &str) -> String {
+    let digits = value.unsigned_abs().to_string();
+    let mut out = String::with_capacity(digits.len() + prefix.len() + digits.len() / 3 + 1);
+    if value < 0 {
+        out.push('-');
+    }
+    out.push_str(prefix);
+    for (i, digit) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(digit);
+    }
+    out
+}
+
+/// Sync speed button colors to reflect current game speed
 pub fn sync_speed_button_colors(
     game_clock: Res<GameClock>,
     mut speed_btns: Query<(&SpeedButton, &mut BackgroundColor)>,

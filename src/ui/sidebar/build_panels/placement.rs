@@ -5,7 +5,7 @@ use crate::resources::{
     BuildState, BuildTool, GameState, MultiSiteManager, SiteArchetype, SiteId, SiteState,
     StructureSize,
 };
-use crate::systems::validate_placement;
+use crate::systems::{build_input::validate_placement_with_kit, garage::Kit};
 use bevy::prelude::*;
 
 #[derive(Component)]
@@ -45,18 +45,25 @@ impl PlacementGuide {
         }
     }
 
-    fn refresh(&mut self, site: &SiteState, tool: BuildTool, game: &GameState) {
-        let affordable = game.can_afford_build(tool.cost());
-        self.key = Some((site.id, site.grid.revision, tool, affordable));
-        self.anchors.clear();
-        if !affordable || matches!(tool, BuildTool::Select | BuildTool::Sell) {
-            return;
+    // Kit finish and cash changes that leave affordability unchanged do not
+    // change any anchors. Recompute only on a change that can move a marker.
+    fn refresh(&mut self, site: &SiteState, tool: BuildTool, game: &GameState, kit: Kit) -> bool {
+        let affordable = game.can_afford_build(kit.price(tool));
+        let key = (site.id, site.grid.revision, tool, affordable);
+        if self.key == Some(key) {
+            return false;
         }
-        self.anchors
-            .extend(site.grid.iter_tiles().filter_map(|((x, y), _)| {
-                validate_placement(&tool, &site.grid, game, x, y).then_some((x, y))
-            }));
-        self.anchors.sort_unstable_by_key(|&(x, y)| (y, x));
+        self.key = Some(key);
+        self.anchors.clear();
+        if affordable && tool.equipment().is_some() {
+            self.anchors
+                .extend(site.grid.iter_tiles().filter_map(|((x, y), _)| {
+                    validate_placement_with_kit(&tool, &site.grid, game, x, y, kit)
+                        .then_some((x, y))
+                }));
+            self.anchors.sort_unstable_by_key(|&(x, y)| (y, x));
+        }
+        true
     }
 }
 
@@ -81,7 +88,7 @@ fn advice(
     let tool = if selected { tool } else { BuildTool::Select };
     if tool == BuildTool::Sell && selected {
         return (
-            "Select equipment to sell it for half its purchase price.".into(),
+            "Sell equipment for half its base price. Destroyed units have no resale value.".into(),
             false,
         );
     }
@@ -228,23 +235,22 @@ pub(crate) fn update_placement_guide(
     sites: Res<MultiSiteManager>,
     build: Res<BuildState>,
     game: Res<GameState>,
+    kit: Option<Res<Kit>>,
     mut guide: ResMut<PlacementGuide>,
     mut hints: Query<(Ref<PlacementHint>, &mut Text, &mut TextColor)>,
 ) {
     let Some(site) = sites.active_site() else {
+        guide.key = None;
+        guide.anchors.clear();
         return;
     };
     let tool = build.selected_tool;
-    let key = (
-        site.id,
-        site.grid.revision,
+    let changed = guide.refresh(
+        site,
         tool,
-        game.can_afford_build(tool.cost()),
+        &game,
+        kit.as_deref().copied().unwrap_or_default(),
     );
-    let changed = guide.key != Some(key);
-    if changed {
-        guide.refresh(site, tool, &game);
-    }
     for (hint, mut text, mut color) in &mut hints {
         if !changed && !hint.is_added() {
             continue;
@@ -306,9 +312,9 @@ mod tests {
             ("04_scooter_alley.tmx", ScooterHub, 36, 36, true, true),
         ] {
             let site = authored_site(file, kind);
-            guide.refresh(&site, BuildTool::ChargerL2, &game);
+            guide.refresh(&site, BuildTool::ChargerL2, &game, Kit::default());
             assert_eq!(guide.anchors.len(), pads, "{file}");
-            guide.refresh(&site, BuildTool::Transformer500kVA, &game);
+            guide.refresh(&site, BuildTool::Transformer500kVA, &game, Kit::default());
             assert_eq!(guide.anchors.len(), transformer_sites, "{file}");
             for (tool, panel, possible) in [
                 (
@@ -323,7 +329,7 @@ mod tests {
                 ),
                 (BuildTool::RfBooster, ActivePanel::BuildSecurity, booster),
             ] {
-                guide.refresh(&site, tool, &game);
+                guide.refresh(&site, tool, &game, Kit::default());
                 assert_eq!(!guide.anchors.is_empty(), possible, "{file} {tool:?}");
                 assert_eq!(
                     advice(&site, panel, tool, &guide).1,
@@ -368,12 +374,47 @@ mod tests {
     }
 
     #[test]
+    fn guide_tracks_the_installed_price_and_reuses_unchanged_markers() {
+        let site = authored_site("02_quick_charge_express.tmx", SiteArchetype::GasStation);
+        let mut guide = PlacementGuide::default();
+        let mut game = GameState::default();
+        let tool = BuildTool::ChargerDCFC150;
+        let swivel = Kit {
+            swivel: true,
+            ..default()
+        };
+        game.reset_with_cash((swivel.price(tool) - 1) as f32);
+        assert!(guide.refresh(&site, tool, &game, Kit::default()));
+        assert_eq!(guide.anchors(&site, tool).len(), 2);
+        assert!(guide.refresh(&site, tool, &game, swivel));
+        assert!(guide.anchors(&site, tool).is_empty());
+        assert!(
+            advice(&site, ActivePanel::BuildChargers, tool, &guide)
+                .0
+                .contains("Insufficient funds")
+        );
+        assert!(!guide.refresh(&site, tool, &game, swivel));
+        game.add_charging_revenue(1.);
+        assert!(guide.refresh(&site, tool, &game, swivel));
+        assert_eq!(guide.anchors(&site, tool).len(), 2);
+        assert!(!guide.refresh(
+            &site,
+            tool,
+            &game,
+            Kit {
+                finish: 2,
+                ..swivel
+            }
+        ));
+    }
+
+    #[test]
     fn reserve_the_single_transformer_space_and_refresh_after_a_sale() {
         let mut site = authored_site("02_quick_charge_express.tmx", SiteArchetype::GasStation);
         let mut guide = PlacementGuide::default();
         let game = GameState::default();
         let tool = BuildTool::BatteryStorage;
-        guide.refresh(&site, tool, &game);
+        guide.refresh(&site, tool, &game, Kit::default());
         assert_eq!(guide.anchors(&site, tool), &[(14, 1)]);
         assert!(
             advice(&site, ActivePanel::BuildInfra, tool, &guide)
@@ -386,7 +427,7 @@ mod tests {
             "stale guides should disappear"
         );
         let transformer = BuildTool::Transformer500kVA;
-        guide.refresh(&site, transformer, &game);
+        guide.refresh(&site, transformer, &game, Kit::default());
         assert!(guide.anchors.is_empty());
         assert!(
             advice(&site, ActivePanel::BuildInfra, transformer, &guide)
@@ -394,12 +435,12 @@ mod tests {
                 .contains("No 2 × 2")
         );
         site.grid.sell(14, 1).unwrap();
-        guide.refresh(&site, transformer, &game);
+        guide.refresh(&site, transformer, &game, Kit::default());
         assert_eq!(guide.anchors(&site, transformer), &[(14, 1)]);
         site.grid
             .place_charger(2, 2, ChargerPadType::DCFC150)
             .unwrap();
-        guide.refresh(&site, BuildTool::PhotovoltaicCanopy, &game);
+        guide.refresh(&site, BuildTool::PhotovoltaicCanopy, &game, Kit::default());
         assert!(
             guide.anchors.contains(&(2, 2)),
             "charger canopy fits even where ground solar cannot"

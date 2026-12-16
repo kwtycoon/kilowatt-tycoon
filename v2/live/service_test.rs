@@ -4,7 +4,7 @@ use super::{PLAN, PRICE, Run, drive};
 use crate::live::workshop::{self, Action, Workshop};
 use bevy::{
     prelude::*,
-    render::view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk},
+    render::view::screenshot::{Screenshot, ScreenshotCaptured},
 };
 use kilowatt_tycoon::{
     components::{
@@ -12,13 +12,17 @@ use kilowatt_tycoon::{
     },
     resources::{
         Account, BuildState, DriverData, DriverSchedule, GameClock, GameSpeed, GameState,
-        MultiSiteManager, PricingMode, SelectedChargerEntity, TechnicianState,
+        MultiSiteManager, PricingMode, RepairRequestId, RepairRequestRegistry,
+        SelectedChargerEntity, TechnicianState,
     },
     states::AppState,
-    systems::{AmbientTrafficTimer, garage::BayStatus, release_connector},
+    systems::{
+        AmbientTrafficTimer,
+        garage::{BayStatus, ServiceCall},
+        release_connector,
+    },
     ui::{RadialMenuAction, RadialMenuButton},
 };
-use std::path::PathBuf;
 
 const KWH: f32 = 40.;
 const OPEN: f32 = 8. * 3600.;
@@ -35,8 +39,9 @@ struct Trial {
     paid: bool,
     faulted: bool,
     fault_frames: u8,
-    dispatches: usize,
-    cooldown: usize,
+    opened_quote: bool,
+    approved: Option<ServiceCall>,
+    request: Option<RepairRequestId>,
     technician: bool,
     repaired_frames: u8,
     elapsed: usize,
@@ -96,7 +101,7 @@ fn actions(
     if run.capture {
         return;
     }
-    keys.release(KeyCode::Enter);
+    keys.release(KeyCode::KeyT);
     let unit = chargers.get(id).unwrap();
     // The connected lead offers "Open Garage". Check the handoff, then
     // back out of the briefing without clearing the customer or buying a part.
@@ -123,16 +128,17 @@ fn actions(
     }
     if let Some(s) = garage.active.as_ref() {
         assert_eq!(s.unit(), id);
-        if !s.briefing {
-            assert!(s.work().tech);
-            trial.technician = true;
-            if !s.work().complete() {
-                assert_eq!(service.manual, Some(id));
-            }
-        }
-        if !s.tool_input(&mut keys) && !s.travelling() && s.work().remaining <= 0. {
-            keys.press(KeyCode::Enter);
-        }
+        assert!(trial.opened_quote && s.briefing);
+        assert_eq!(s.work().quote.fault, Some(FaultType::CableDamage));
+        assert_eq!(Some(s.work().head), trial.head);
+        // Enter chooses DIY. Explicitly accept the price once, then let
+        // the dispatched worker travel and complete the repair unaided.
+        let quote = s.hire_quote().expect("technician quote for failed lead");
+        assert!(
+            trial.approved.replace(quote).is_none(),
+            "quote was not accepted"
+        );
+        keys.press(KeyCode::KeyT);
         return;
     }
     if unit.is_charging && trial.paused < 24 {
@@ -172,8 +178,7 @@ fn actions(
     if trial.fault_frames < 8 || unit.current_fault.is_none() || handling {
         return;
     }
-    if trial.cooldown > 0 {
-        trial.cooldown -= 1;
+    if trial.opened_quote {
         return;
     }
     if service.active_charger().is_some()
@@ -186,7 +191,7 @@ fn actions(
         selected.0 = Some(id);
         return;
     }
-    // A manual dispatch enters the cabinet with the paid worker selected.
+    // Dispatch opens a review. No paid work may start until approval.
     if let Some((mut button, ..)) = buttons
         .iter_mut()
         .find(|(_, _, b)| b.is_some_and(|r| r.action == RadialMenuAction::Dispatch))
@@ -196,19 +201,16 @@ fn actions(
             .unwrap()
             .service_strategy
             .maintenance_investment = 30.;
-        trial.dispatches += 1;
-        trial.cooldown = 45;
+        trial.opened_quote = true;
         *button = Interaction::Pressed;
     }
 }
 
 fn snap(commands: &mut Commands, frame: Option<Entity>, name: &str) {
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("v2/captures/charging");
-    std::fs::create_dir_all(&dir).unwrap();
     let id = frame.unwrap_or_else(|| commands.spawn(Screenshot::primary_window()).id());
     commands
         .entity(id)
-        .observe(save_to_disk(dir.join(format!("service-{name}.png"))))
+        .observe(super::save_still("charging", format!("service-{name}.png")))
         .observe(|_: On<ScreenshotCaptured>, mut t: ResMut<Trial>| t.written += 1);
 }
 
@@ -227,7 +229,7 @@ fn check(
     mut game: ResMut<GameState>,
     mut units: Query<(Entity, &mut Charger)>,
     active: Query<&Workshop>,
-    tech: Res<TechnicianState>,
+    (tech, registry): (Res<TechnicianState>, Res<RepairRequestRegistry>),
     mut exit: MessageWriter<AppExit>,
 ) {
     if run.capture {
@@ -239,12 +241,12 @@ fn check(
     t.elapsed += 1;
     assert!(
         t.elapsed < 8500,
-        "last session stalled at {}, powered {}, paid {}, faulted {}, dispatches {}, technician {:?}",
+        "last session stalled at {}, powered {}, paid {}, faulted {}, quote opened {}, technician {:?}",
         t.elapsed,
         t.received,
         t.paid,
         t.faulted,
-        t.dispatches,
+        t.opened_quote,
         tech.status()
     );
     if *state.get() != AppState::Playing || run.frame < PLAN.len() + 24 {
@@ -346,7 +348,22 @@ fn check(
             snap(&mut commands, frame, "worn-out");
         }
     }
-    assert!(tech.active_charger().is_none(), "parallel technician job");
+    assert!(tech.manual.is_none(), "unexpected hands-on technician");
+    if let Some(request) = c.connectors.callout {
+        assert_eq!(*t.request.get_or_insert(request), request);
+        let booked = registry.get(request).unwrap();
+        assert_eq!(booked.charger_entity, id);
+        assert_eq!(
+            booked.service,
+            Some(t.approved.expect("paid work before approval"))
+        );
+        assert_eq!(game.daily_history.current_day.dispatches, 1);
+    }
+    if let Some(target) = tech.active_charger() {
+        assert_eq!(target, id);
+        assert_eq!(tech.active_request_id(), Some(t.request.unwrap()));
+        t.technician = true;
+    }
     if t.faulted && c.current_fault.is_none() {
         t.repaired_frames = t.repaired_frames.saturating_add(1);
         if t.repaired_frames == 6 {
@@ -358,7 +375,14 @@ fn check(
         let used = t.head.unwrap();
         assert_eq!(c.connectors.heads[used], LeadWear::default());
         assert_eq!(c.connectors.heads[1 - used], t.original[1 - used]);
-        assert!(c.can_accept_driver() && t.technician && t.dispatches > 0);
+        assert!(c.can_accept_driver() && t.technician && c.connectors.callout.is_none());
+        let receipt = registry.get(t.request.unwrap()).unwrap();
+        assert_eq!(
+            receipt.service.unwrap().paid,
+            Some(t.approved.unwrap().total())
+        );
+        assert_eq!(c.total_repair_opex, t.approved.unwrap().total());
+        assert_eq!(game.daily_history.current_day.dispatches, 1);
         assert_eq!(game.sessions_completed, 1);
         assert_eq!(game.sessions_failed, 0);
         assert!(game.ledger.account_balance(Account::RepairParts) > rust_decimal::Decimal::ZERO);

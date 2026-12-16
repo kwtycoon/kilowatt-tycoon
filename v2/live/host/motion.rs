@@ -17,9 +17,16 @@ pub(super) enum Action {
     #[default]
     Idle,
     Walk,
+    Run,
     Repair,
     Observe,
     Guard,
+}
+
+impl Action {
+    fn moving(self) -> bool {
+        matches!(self, Self::Walk | Self::Run)
+    }
 }
 
 #[derive(Component)]
@@ -171,7 +178,7 @@ fn perform(
             continue;
         }
         rig.cycle.update(host.kind, at.translation, action, dt);
-        let mut pose = if photo && action != Action::Walk {
+        let mut pose = if photo && !action.moving() {
             body::Body::default()
         } else {
             rig.cycle.on(host.kind, |foot| {
@@ -210,7 +217,7 @@ fn perform(
         let geared = !photo
             && ((action == Action::Observe && host.kind != Mallard)
                 || (patrol.service_gear
-                    && matches!(action, Action::Walk | Action::Idle | Action::Guard)));
+                    && (action.moving() || matches!(action, Action::Idle | Action::Guard))));
         rig.equip(&mut visible, stroke.is_some() || geared, panel.is_some());
         if geared && stroke.is_none() {
             rig.ready(host.kind, &mut joints);

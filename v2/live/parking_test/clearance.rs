@@ -224,3 +224,128 @@ pub(super) fn inspect(
         }
     }
 }
+
+// Replay the Scooter Alley fleet crossing without rendering a full day. A
+// legal gap between Northstar centres must also cover the curved rear swing.
+#[test]
+fn reversing_rider_clears_through_traffic_at_double_speed() {
+    use VehicleType::{Motorcycle, Scooter};
+    for fps in [12, 18, 24, 30, 60] {
+        for leaving in [Scooter, Motorcycle] {
+            for incoming in [Scooter, Motorcycle] {
+                check_rider_crossing(fps, leaving, incoming);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+fn check_rider_crossing(fps: u32, departing: VehicleType, passing: VehicleType) {
+    use crate::live::bends::{Guide, Leg};
+    use bevy_northstar::prelude::{AgentPos, NextPos, Path};
+    use kilowatt_tycoon::{
+        components::{BelongsToSite, DriverState, MovementPhase, VehicleMovement},
+        helpers::SiteProjection,
+        resources::{GameClock, GameSpeed, SiteId},
+        systems::northstar_move_vehicles,
+    };
+    let mut app = App::new();
+    let mut time = Time::<()>::default();
+    time.advance_by(std::time::Duration::from_secs_f32(1. / fps as f32));
+    let mut clock = GameClock::default();
+    clock.set_speed(GameSpeed::Fast);
+    app.insert_resource(time)
+        .insert_resource(clock)
+        .add_systems(Update, northstar_move_vehicles);
+    let point = |p: UVec3| SiteGrid::grid_to_world(p.x as i32, p.y as i32);
+    let turn = UVec3::new(5, 2, 0);
+    let map = SiteProjection {
+        center: point(turn),
+    };
+    let mut spawn = |outbound, route: &[UVec3], fraction| {
+        let start = point(route[0]).lerp(point(route[1]), fraction);
+        app.world_mut()
+            .spawn((
+                BelongsToSite::new(SiteId(1)),
+                AgentPos(route[0]),
+                NextPos(route[1]),
+                Path::from_slice(&route[2..], 0),
+                Transform::from_translation(start.extend(0.)),
+                Driver {
+                    vehicle_type: if outbound { departing } else { passing },
+                    state: if outbound {
+                        DriverState::Leaving
+                    } else {
+                        DriverState::Arriving
+                    },
+                    assigned_bay: outbound.then_some((5, 6)),
+                    ..default()
+                },
+                VehicleMovement {
+                    phase: if outbound {
+                        MovementPhase::DepartingHappy
+                    } else {
+                        MovementPhase::Arriving
+                    },
+                    progress: 1.,
+                    backing_out: outbound,
+                    rolling_speed: 150.,
+                    ..default()
+                },
+            ))
+            .id()
+    };
+    let leaving = spawn(true, &[turn + UVec3::Y, turn, turn + UVec3::X], 0.75);
+    let incoming = spawn(
+        false,
+        &[turn - UVec3::X * 2, turn - UVec3::X, turn, turn + UVec3::X],
+        0.125,
+    );
+    let leg = Leg {
+        start: Vec3::NEG_Z * bay::PITCH,
+        end: Vec3::ZERO,
+        next: Some(Vec3::X * bay::PITCH),
+    };
+    let mut guide = Guide::default();
+    let body = |kind, at, nose: Vec3| {
+        let (front, back, width) = traffic::bounds(kind);
+        Rect::body(
+            Transform::from_translation(at).looking_to(nose, Vec3::Y),
+            front,
+            back,
+            width,
+        )
+    };
+    for _ in 0..fps {
+        app.update();
+        let position = |id| {
+            map.scene(
+                app.world()
+                    .get::<Transform>(id)
+                    .unwrap()
+                    .translation
+                    .truncate(),
+                0.,
+            )
+        };
+        let raw = position(leaving);
+        let (at, tangent) = guide
+            .sample(raw, Vec3::NEG_Z, Some(leg), None, departing)
+            .unwrap();
+        let nose = if raw == leg.end { tangent } else { -tangent };
+        let other = position(incoming);
+        assert!(
+            other.x > -1.875 * bay::PITCH,
+            "through traffic must advance"
+        );
+        let gap = body(departing, at, nose).clearance(body(passing, other, Vec3::X));
+        assert!(
+            gap >= 0.,
+            "{departing:?} vs {passing:?} at {fps} fps, gap {gap} m at {raw:?}"
+        );
+        if raw == leg.end {
+            break;
+        }
+    }
+    assert_eq!(app.world().get::<AgentPos>(leaving).unwrap().0, turn);
+}

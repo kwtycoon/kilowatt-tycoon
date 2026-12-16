@@ -6,7 +6,7 @@ use bevy::prelude::*;
 use super::panel::spawn_panel_container;
 use super::{ActivePanel, NavigationState, PrimaryNav};
 use crate::events::SiteSwitchEvent;
-use crate::resources::{GameState, ImageAssets, MultiSiteManager};
+use crate::resources::{GameState, ImageAssets, MultiSiteManager, SiteArchetype, SiteListingInfo};
 
 /// Carousel state for browsing available sites
 #[derive(Resource, Debug, Clone, Default)]
@@ -14,9 +14,20 @@ pub struct RentCarouselState {
     pub current_index: usize,
 }
 
-/// Marker component for rent panel
-#[derive(Component)]
-pub struct RentPanel;
+/// Keep the displayed offer with its panel. A new panel always needs
+/// content, even if the player just changed companies on the same page.
+#[derive(Component, Default)]
+pub struct RentPanel {
+    displayed: Option<RentCard>,
+}
+
+struct RentCard {
+    index: usize,
+    count: usize,
+    listing: Option<SiteListingInfo>,
+    owned: bool,
+    shortfall: u32,
+}
 
 /// Carousel navigation buttons
 #[derive(Component, Debug, Clone, Copy)]
@@ -25,10 +36,12 @@ pub enum CarouselButton {
     Next,
 }
 
-/// Rent button component
+/// Both views confirm a specific property at the price the player saw.
+/// A carousel position alone cannot identify that offer after a refresh.
 #[derive(Component)]
 pub struct RentSiteButton {
-    pub listing_index: usize,
+    pub archetype: SiteArchetype,
+    pub rent_cost: f32,
 }
 
 /// Spawn the rent panel
@@ -36,7 +49,7 @@ pub fn spawn_rent_panel(parent: &mut ChildSpawnerCommands) {
     spawn_panel_container(
         parent,
         ActivePanel::Rent,
-        RentPanel,
+        RentPanel::default(),
         false, // Not visible by default
     )
     .with_children(|content| {
@@ -52,62 +65,58 @@ pub fn spawn_rent_panel(parent: &mut ChildSpawnerCommands) {
     });
 }
 
-/// Track whether the rent panel content is stale and needs a rebuild
-/// the next time the panel becomes visible.
-#[derive(Resource, Default)]
-pub struct RentPanelDirty(pub bool);
-
-/// Update the rent panel content when data changes and the panel is visible.
-///
-/// Children are only spawned while the panel has `Display::Flex`.
-/// Bevy's taffy layout reports zero-size for nodes first created under a
-/// `Display::None` parent and never recomputes them, so we defer content
-/// creation until the panel is actually visible. When data changes while
-/// hidden, we set a dirty flag and rebuild on the next frame the panel
-/// is shown.
+/// A meter tick can change the company and site manager every frame.
+/// Replacing the pressed control before its input is read loses the click.
+/// Only rebuild a visible card when the information on it changes.
 pub fn update_rent_panel(
-    multi_site: Res<MultiSiteManager>,
+    sites: Res<MultiSiteManager>,
     carousel: Res<RentCarouselState>,
-    game_state: Res<GameState>,
+    game: Res<GameState>,
     image_assets: Res<ImageAssets>,
-    panel_query: Query<(Entity, &Node), With<RentPanel>>,
-    children_query: Query<&Children>,
-    mut dirty: ResMut<RentPanelDirty>,
+    mut panels: Query<(Entity, &Node, &mut RentPanel)>,
     mut commands: Commands,
 ) {
-    if multi_site.is_changed() || carousel.is_changed() || game_state.is_changed() {
-        dirty.0 = true;
-    }
-
-    if !dirty.0 {
-        return;
-    }
-
-    for (entity, node) in &panel_query {
+    for (entity, node, mut panel) in &mut panels {
         if node.display == Display::None {
             continue;
         }
-
-        dirty.0 = false;
-
-        if let Ok(children) = children_query.get(entity) {
-            for child in children.iter() {
-                commands.entity(child).try_despawn();
-            }
+        let listings = sites.available_sites_list();
+        let index = carousel.current_index.min(listings.len().saturating_sub(1));
+        let listing = listings.get(index);
+        let owned = listing.is_some_and(|l| sites.owns_archetype(l.archetype));
+        let shortfall = listing
+            .filter(|_| !owned)
+            .map_or(0, |l| (l.rent_cost - game.cash).max(0.).ceil() as u32);
+        if panel.displayed.as_ref().is_some_and(|card| {
+            card.index == index
+                && card.count == listings.len()
+                && card.listing.as_ref() == listing
+                && card.owned == owned
+                && card.shortfall == shortfall
+        }) {
+            continue;
         }
 
-        commands.entity(entity).with_children(|panel| {
-            render_rent_panel_content(panel, &multi_site, &carousel, &game_state, &image_assets);
-        });
+        let card = RentCard {
+            index,
+            count: listings.len(),
+            listing: listing.cloned(),
+            owned,
+            shortfall,
+        };
+        commands
+            .entity(entity)
+            .despawn_related::<Children>()
+            .with_children(|parent| {
+                render_rent_panel_content(parent, &card, &image_assets);
+            });
+        panel.displayed = Some(card);
     }
 }
 
-/// Render the rent panel content
 fn render_rent_panel_content(
     panel: &mut ChildSpawnerCommands,
-    multi_site: &MultiSiteManager,
-    carousel: &RentCarouselState,
-    game_state: &GameState,
+    offer: &RentCard,
     image_assets: &ImageAssets,
 ) {
     // Title
@@ -129,9 +138,7 @@ fn render_rent_panel_content(
         TextColor(Color::srgb(0.6, 0.6, 0.6)),
     ));
 
-    let available_sites = multi_site.available_sites_list();
-
-    if available_sites.is_empty() {
+    let Some(current_site) = &offer.listing else {
         panel.spawn((
             Text::new("No sites available to rent."),
             TextFont {
@@ -141,9 +148,7 @@ fn render_rent_panel_content(
             TextColor(Color::srgb(0.7, 0.7, 0.7)),
         ));
         return;
-    }
-
-    let current_site = &available_sites[carousel.current_index];
+    };
 
     // Carousel navigation
     panel
@@ -155,7 +160,7 @@ fn render_rent_panel_content(
         })
         .with_children(|nav_row| {
             // Previous button
-            let can_go_prev = carousel.current_index > 0;
+            let can_go_prev = offer.index > 0;
             nav_row
                 .spawn((
                     Button,
@@ -185,11 +190,7 @@ fn render_rent_panel_content(
 
             // Site counter
             nav_row.spawn((
-                Text::new(format!(
-                    "{} / {}",
-                    carousel.current_index + 1,
-                    available_sites.len()
-                )),
+                Text::new(format!("{} / {}", offer.index + 1, offer.count)),
                 TextFont {
                     font_size: 14.0,
                     ..default()
@@ -198,7 +199,7 @@ fn render_rent_panel_content(
             ));
 
             // Next button
-            let can_go_next = carousel.current_index < available_sites.len() - 1;
+            let can_go_next = offer.index < offer.count - 1;
             nav_row
                 .spawn((
                     Button,
@@ -416,11 +417,11 @@ fn render_rent_panel_content(
             });
 
             // Rent button
-            let is_owned = multi_site.owns_archetype(current_site.archetype);
-            let can_afford = game_state.cash >= current_site.rent_cost;
+            let is_owned = offer.owned;
+            let can_afford = offer.shortfall == 0;
             let button_enabled = !is_owned && can_afford;
 
-            card.spawn((
+            let mut button = card.spawn((
                 Button,
                 Node {
                     width: Val::Percent(100.0),
@@ -438,18 +439,20 @@ fn render_rent_panel_content(
                     Color::srgb(0.5, 0.2, 0.2)
                 }),
                 BorderRadius::all(Val::Px(8.0)),
-                RentSiteButton {
-                    listing_index: carousel.current_index,
-                },
-            ))
-            .with_child((
+            ));
+            if button_enabled {
+                button.insert(RentSiteButton {
+                    archetype: current_site.archetype,
+                    rent_cost: current_site.rent_cost,
+                });
+            }
+            button.with_child((
                 Text::new(if is_owned {
                     "OWNED".to_string()
                 } else if !can_afford {
                     format!(
-                        "RENT - ${:.0} (Need ${:.0} more)",
-                        current_site.rent_cost,
-                        current_site.rent_cost - game_state.cash
+                        "RENT - ${:.0} (Need ${} more)",
+                        current_site.rent_cost, offer.shortfall
                     )
                 } else {
                     format!("RENT - ${:.0}", current_site.rent_cost)
@@ -469,26 +472,17 @@ pub fn handle_carousel_navigation(
     multi_site: Res<MultiSiteManager>,
     interaction_query: Query<(&Interaction, &CarouselButton), (Changed<Interaction>, With<Button>)>,
 ) {
-    for (interaction, button) in &interaction_query {
-        if *interaction == Interaction::Pressed {
-            let available_count = multi_site.available_sites_list().len();
-            if available_count == 0 {
-                continue;
-            }
-
-            match button {
-                CarouselButton::Previous => {
-                    if carousel.current_index > 0 {
-                        carousel.current_index -= 1;
-                    }
-                }
-                CarouselButton::Next => {
-                    if carousel.current_index < available_count - 1 {
-                        carousel.current_index += 1;
-                    }
-                }
-            }
-        }
+    let last = multi_site.available_sites_list().len().saturating_sub(1);
+    let current = carousel.current_index.min(last);
+    let next = interaction_query.iter().find_map(|(interaction, button)| {
+        (*interaction == Interaction::Pressed).then(|| match button {
+            CarouselButton::Previous => current.saturating_sub(1),
+            CarouselButton::Next => (current + 1).min(last),
+        })
+    });
+    let index = next.unwrap_or(current);
+    if index != carousel.current_index {
+        carousel.current_index = index;
     }
 }
 
@@ -505,13 +499,15 @@ pub fn handle_rent_button(
 ) {
     for (interaction, rent_button) in &interaction_query {
         if *interaction == Interaction::Pressed {
-            // Clone the listing data to avoid borrow issues
-            let listing = {
-                let available_sites = multi_site.available_sites_list();
-                if rent_button.listing_index >= available_sites.len() {
-                    continue;
-                }
-                available_sites[rent_button.listing_index].clone()
+            let Some(listing) = multi_site
+                .available_sites_list()
+                .iter()
+                .find(|l| {
+                    l.archetype == rent_button.archetype && l.rent_cost == rent_button.rent_cost
+                })
+                .cloned()
+            else {
+                continue;
             };
 
             // Check if already owned
@@ -546,6 +542,7 @@ pub fn handle_rent_button(
 
                     // Switch to build panel for the new site
                     nav_state.set_primary(PrimaryNav::Build);
+                    return;
                 }
                 Err(e) => {
                     error!("Failed to rent site: {}", e);
@@ -554,3 +551,6 @@ pub fn handle_rent_button(
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

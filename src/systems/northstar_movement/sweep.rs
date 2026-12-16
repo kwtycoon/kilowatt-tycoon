@@ -73,11 +73,10 @@ impl Sweep {
             return None;
         }
         let (x, y) = driver.assigned_bay?;
-        // The driver retains the bay ID on the way to the exit. Once the
-        // rear has cleared the two-cell parking manoeuvre, a later bend
-        // near the same column is a normal forward turn. The ordinary
-        // merge and tail checks still protect that turn. Keep the wider
-        // swing for longer rigs or a driver who is still reversing.
+        // The bay ID survives until the exit. After the parking manoeuvre
+        // a forward bend needs only normal merge and tail checks. While
+        // still reversing (even several cells away), the vehicle swings
+        // into the cross aisle before it straightens up.
         let depth = u32::from(driver.vehicle_type.footprint_length_tiles().max(2));
         if !motion.backing_out && (cells.first().copied().flatten()?.y as i32).abs_diff(y) > depth {
             return None;
@@ -219,6 +218,7 @@ mod tests {
             cells: std::array::from_fn(|n| route.get(n).map(|&(x, y)| UVec3::new(x, y, 0))),
             gap: vehicle_type.following_gap_tiles(),
             progress,
+            destination: Destination::Idle,
             backing_from: None,
             sweep: None,
             tail: [None; 2],
@@ -317,6 +317,34 @@ mod tests {
         };
         assert_eq!(car.step_limit(&[moving]), 0.);
         assert!(moving.step_limit(&[car]).is_infinite());
+    }
+
+    #[test]
+    fn riders_keep_their_reverse_swing_until_they_clear_the_crossing() {
+        // Scooter Alley, midway out of the bay at (5,6). The turn still
+        // requires more than one tile of space three cells from the bay.
+        // The live clearance test also checks the actual curved bodies.
+        for kind in [VehicleType::Scooter, VehicleType::Motorcycle] {
+            let mut rider = position(2, kind, &[(5, 3), (5, 2), (6, 2)], 0.75);
+            rider.sweep = Sweep::upcoming(
+                &VehicleMovement {
+                    phase: MovementPhase::DepartingHappy,
+                    progress: 1.,
+                    backing_out: true,
+                    ..default()
+                },
+                &Driver {
+                    vehicle_type: kind,
+                    assigned_bay: Some((5, 6)),
+                    ..default()
+                },
+                &rider.cells,
+            );
+            let through = position(1, kind, &[(3, 2), (4, 2), (5, 2), (6, 2)], 0.125);
+            let advance = through.step_limit(&[rider]) / TILE_SIZE;
+            assert!(advance > 0.);
+            assert!(through.progress + advance < 1., "{kind:?} entered the turn");
+        }
     }
 
     #[test]

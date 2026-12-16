@@ -61,7 +61,7 @@ fn amount(cost: i32) -> String {
     if cost % 1000 == 0 {
         format!("\u{24}{}k", cost / 1000)
     } else {
-        format!("\u{24}{},{:03}", cost / 1000, cost % 1000)
+        kilowatt_tycoon::ui::whole_dollars(cost as f32)
     }
 }
 

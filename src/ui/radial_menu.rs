@@ -286,54 +286,42 @@ pub fn spawn_radial_menu(
             // === Bottom Card: Power ===
             spawn_power_card(parent, charger);
 
-            // === Left Button: Reboot ===
-            let reboot_enabled = is_action_enabled(
-                RadialMenuAction::Reboot,
-                charger,
-                charger_entity,
-                &tech_state,
-                None,
-            );
+            let enabled = |action| {
+                is_action_enabled(
+                    action,
+                    charger,
+                    charger_entity,
+                    &tech_state,
+                    Some(&game_state),
+                )
+            };
             let reboot_recommended = is_action_recommended(RadialMenuAction::Reboot, charger);
             spawn_action_button(
                 parent,
                 RadialMenuAction::Reboot,
                 -MENU_RADIUS,
                 0.0,
-                reboot_enabled,
+                enabled(RadialMenuAction::Reboot),
                 reboot_recommended,
                 images.icon_action_soft_reboot.clone(),
                 "Reboot",
             );
 
             // === Right Button: Dispatch ===
-            let dispatch_enabled = is_action_enabled(
-                RadialMenuAction::Dispatch,
-                charger,
-                charger_entity,
-                &tech_state,
-                None as Option<&GameState>,
-            );
             let dispatch_recommended = is_action_recommended(RadialMenuAction::Dispatch, charger);
             spawn_action_button(
                 parent,
                 RadialMenuAction::Dispatch,
                 MENU_RADIUS,
                 0.0,
-                dispatch_enabled,
+                enabled(RadialMenuAction::Dispatch),
                 dispatch_recommended,
                 images.icon_action_dispatch.clone(),
                 "Dispatch",
             );
 
             // === Bottom Button: Upgrade anti-theft cable or Sell ===
-            let anti_theft_price = charger.anti_theft_cable_price();
-            let upgrade_enabled = if charger.anti_theft_cable {
-                true
-            } else {
-                game_state.can_afford_build(anti_theft_price)
-            };
-            let upgrade_label = anti_theft_button_label(charger.anti_theft_cable, anti_theft_price);
+            let upgrade_label = anti_theft_button_label(charger);
             let upgrade_icon = if charger.anti_theft_cable {
                 images.icon_action_refund.clone()
             } else {
@@ -344,33 +332,21 @@ pub fn spawn_radial_menu(
                 RadialMenuAction::UpgradeAntiTheft,
                 0.0,
                 MENU_RADIUS,
-                upgrade_enabled,
+                enabled(RadialMenuAction::UpgradeAntiTheft),
                 false,
                 upgrade_icon,
-                upgrade_label,
+                &upgrade_label,
             );
         });
 }
 
-/// Label for the anti-theft upgrade button (static strings to avoid allocation).
-fn anti_theft_button_label(installed: bool, price: i32) -> &'static str {
-    if installed {
-        // Sell refund = 50% of price
-        return match price {
-            800 => "Sell Protection ($400)",
-            3_200 => "Sell Protection ($1,600)",
-            6_000 => "Sell Protection ($3,000)",
-            10_000 => "Sell Protection ($5,000)",
-            _ => "Sell Protection",
-        };
-    }
-    match price {
-        800 => "Anti-theft ($800)",
-        3_200 => "Anti-theft ($3,200)",
-        6_000 => "Anti-theft ($6,000)",
-        10_000 => "Anti-theft ($10,000)",
-        _ => "Anti-theft",
-    }
+fn anti_theft_button_label(charger: &Charger) -> String {
+    let (action, amount) = if charger.anti_theft_cable {
+        ("Sell Protection", charger.anti_theft_cable_refund())
+    } else {
+        ("Anti-theft", charger.anti_theft_cable_price())
+    };
+    format!("{action} ({})", super::whole_dollars(amount as f32))
 }
 
 fn spawn_center_ring(parent: &mut ChildSpawnerCommands, charger: &Charger, images: &ImageAssets) {
@@ -811,13 +787,9 @@ pub fn is_action_enabled(
                 && !tech_state.is_charger_queued(charger_entity)
         }
         RadialMenuAction::UpgradeAntiTheft => {
-            if charger.anti_theft_cable {
-                true
-            } else {
-                game_state
-                    .map(|g| g.can_afford_build(charger.anti_theft_cable_price()))
-                    .unwrap_or(false)
-            }
+            charger.anti_theft_cable
+                || game_state
+                    .is_some_and(|game| game.can_afford_build(charger.anti_theft_cable_price()))
         }
     }
 }
@@ -869,6 +841,12 @@ pub fn handle_radial_menu_buttons(
         let Ok(menu) = menu_query.single() else {
             continue;
         };
+
+        // Selection can change before the previous menu is despawned.
+        // A successful press also consumes this selection for the frame.
+        if selected.0 != Some(menu.charger_entity) {
+            continue;
+        }
 
         let Ok(mut charger) = chargers.get_mut(menu.charger_entity) else {
             continue;
@@ -929,63 +907,30 @@ pub fn handle_radial_menu_buttons(
                             true
                         }
                         RadialMenuAction::Dispatch => {
-                            match (
-                                charger_sites.get(menu.charger_entity),
-                                charger.current_fault,
-                            ) {
-                                (Ok(belongs), Some(fault_type)) => {
-                                    let request_id = repair_requests.create_or_update_for_fault(
-                                        menu.charger_entity,
-                                        charger.id.clone(),
-                                        belongs.site_id,
-                                        fault_type,
-                                        charger.fault_occurred_at.unwrap_or_default(),
-                                        RepairRequestSource::ManualDispatch,
-                                    );
-                                    let _ = repair_requests.mark_discovered(
-                                        menu.charger_entity,
-                                        charger.fault_detected_at.unwrap_or_default(),
-                                        RepairRequestSource::ManualDispatch,
-                                    );
-                                    info!(
-                                        "Radial menu: Dispatching technician to charger {}",
-                                        charger.id
-                                    );
-                                    dispatch_events.write(TechnicianDispatchEvent {
-                                        request_id,
-                                        charger_entity: menu.charger_entity,
-                                        charger_id: charger.id.clone(),
-                                    });
-                                    true
-                                }
-                                _ => false,
+                            if let Ok(belongs) = charger_sites.get(menu.charger_entity)
+                                && let Some(request_id) = repair_requests.observe_fault(
+                                    menu.charger_entity,
+                                    belongs.site_id,
+                                    &charger,
+                                    charger.fault_detected_at.unwrap_or_default(),
+                                    RepairRequestSource::ManualDispatch,
+                                )
+                            {
+                                dispatch_events.write(TechnicianDispatchEvent {
+                                    request_id,
+                                    charger_entity: menu.charger_entity,
+                                    charger_id: charger.id.clone(),
+                                });
+                                true
+                            } else {
+                                false
                             }
                         }
                         RadialMenuAction::UpgradeAntiTheft => {
-                            if charger.anti_theft_cable {
-                                // Sell: refund 50% and remove upgrade
-                                let refund = charger.anti_theft_cable_refund();
-                                game_state.refund_build(charger.anti_theft_cable_price());
-                                charger.anti_theft_cable = false;
-                                info!(
-                                    "Radial menu: Sold anti-theft cable from charger {} (refund ${})",
-                                    charger.id, refund
-                                );
-                                true
-                            } else {
-                                // Buy: spend money and install upgrade
-                                let price = charger.anti_theft_cable_price();
-                                if game_state.try_spend_build(price) {
-                                    charger.anti_theft_cable = true;
-                                    info!(
-                                        "Radial menu: Upgraded charger {} to anti-theft cable (${})",
-                                        charger.id, price
-                                    );
-                                    true
-                                } else {
-                                    false
-                                }
-                            }
+                            crate::systems::charger::toggle_cable_protection(
+                                &mut charger,
+                                &mut game_state,
+                            )
                         }
                     }
                 } else {
@@ -1349,3 +1294,6 @@ pub fn update_gif_animations(
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

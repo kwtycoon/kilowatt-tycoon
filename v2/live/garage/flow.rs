@@ -55,6 +55,17 @@ pub(in crate::live) struct Notice {
     pub urgent: bool,
 }
 
+impl Notice {
+    /// A fault pins its own bay even when the dismiss button belongs
+    /// to a different receipt. A next-job shortcut keeps the receipt pinned.
+    pub fn marker(&self) -> Entity {
+        match self.primary {
+            Some(Choice::Open(id)) => id,
+            _ => self.secondary.unit(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Reason {
     Clear,
@@ -248,14 +259,31 @@ struct Return {
 }
 
 impl Return {
+    fn invoice_total(&self) -> Option<f32> {
+        if self.paid.is_some() || self.display_left <= 0. {
+            return None;
+        }
+        self.invoice?.paid
+    }
+
     fn update(&mut self, desk: &Desk, open: bool, dt: f32) -> Option<Notice> {
         let (_, c, owner) = desk.units.get(self.id).ok()?;
-        if Some(owner.site_id) != desk.sites.viewed_site_id
-            || c.current_fault.is_some()
-            || c.rack_offline()
-            || c.reserved_for_service()
-        {
+        if Some(owner.site_id) != desk.sites.viewed_site_id {
             return None;
+        }
+        if c.current_fault.is_some() || c.rack_offline() || c.reserved_for_service() {
+            // A new problem can end follow-up on the first customer.
+            // The invoice is still real even if the bay is offline again.
+            self.display_left = (self.display_left - dt).max(0.);
+            let amount = self.invoice_total()?;
+            return Some(Notice {
+                bay: number(c),
+                title: "Technician finished".into(),
+                detail: format!("${amount:.2} paid"),
+                primary: None,
+                secondary: Choice::Dismiss(self.id),
+                urgent: false,
+            });
         }
         if self.paid.is_none() && c.session_count > self.sessions {
             self.paid = Some(format!(
@@ -300,13 +328,24 @@ impl Return {
             )
         } else if let BayStatus::Occupied(driver, phase) = desk.bay_status(self.id) {
             primary = Some(Choice::Watch(self.id, driver));
+            // A driver can reserve the bay before the first frame back on
+            // the lot. Keep the cleaning result beside the visit until the
+            // first receipt takes over, even on a fully booked shift.
+            let airflow = self.airflow.as_deref();
             if phase == DriverState::Charging && c.current_power_kw > 0. {
                 (
                     "Back in use",
-                    format!("First driver   ·   {:.0} kW", c.current_power_kw),
+                    format!(
+                        "{}   ·   {:.0} kW",
+                        airflow.unwrap_or("First driver"),
+                        c.current_power_kw
+                    ),
                 )
             } else {
-                ("Next driver", "First visit after service".into())
+                (
+                    "Next driver",
+                    airflow.unwrap_or("First visit after service").into(),
+                )
             }
         } else {
             (
@@ -582,7 +621,19 @@ impl ServiceFlow {
         }
         self.notice = match (waiting, returned) {
             (Some((id, reason)), None) => Some(job(desk, id, reason)),
-            (Some((id, reason)), _) if reason <= Reason::Offline => Some(job(desk, id, reason)),
+            (Some((id, reason)), Some(receipt)) if reason <= Reason::Offline => {
+                // A second fault can arrive while the technician is on
+                // site. Keep the urgent bay's action and the paid bay's
+                // receipt together. Dismissing it exposes Later again.
+                let mut alert = job(desk, id, reason);
+                if matches!(alert.secondary, Choice::Later(_))
+                    && let Some(amount) = self.following.as_ref().and_then(Return::invoice_total)
+                {
+                    alert.detail = format!("Bay {:02} repair   ·   ${amount:.2} paid", receipt.bay);
+                    alert.secondary = receipt.secondary;
+                }
+                Some(alert)
+            }
             (Some((id, reason)), Some(mut receipt)) => {
                 // Keep the map marker on the completed job. The optional
                 // shortcut only opens a quote. Enabling and watching the

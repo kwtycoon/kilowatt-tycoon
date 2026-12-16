@@ -88,6 +88,8 @@ fn fixture() -> App {
         .init_resource::<BuildState>()
         .init_resource::<TutorialState>()
         .init_resource::<VisitCamera>()
+        .init_resource::<Patrol>()
+        .init_resource::<Time<Real>>()
         .init_resource::<GamePointer>()
         .init_resource::<ButtonInput<KeyCode>>()
         .init_resource::<ButtonInput<MouseButton>>()
@@ -115,6 +117,135 @@ fn tap(app: &mut App, id: u64, phase: TouchPhase, position: Vec2) {
         id,
     });
     app.update();
+}
+
+fn elapse(app: &mut App, millis: u64) {
+    app.world_mut()
+        .resource_mut::<Time<Real>>()
+        .advance_by(std::time::Duration::from_millis(millis));
+}
+
+fn right(app: &mut App, at: Vec2, down: bool, millis: u64) -> Motion {
+    elapse(app, millis);
+    let world = app.world_mut();
+    world
+        .query::<&mut Window>()
+        .single_mut(world)
+        .unwrap()
+        .set_cursor_position(Some(at));
+    *world.resource_mut::<GamePointer>() = default();
+    let mut mouse = world.resource_mut::<ButtonInput<MouseButton>>();
+    mouse.clear();
+    if down {
+        mouse.press(MouseButton::Right);
+    } else {
+        mouse.release(MouseButton::Right);
+    }
+    app.update();
+    app.world().resource::<ViewMode>().nav.frame
+}
+
+#[test]
+fn a_hero_tap_posts_once_but_a_hold_steers_before_release_and_never_posts() {
+    let mut app = fixture();
+    app.world_mut().resource_mut::<Patrol>().choosing = true;
+    let a = vec2(420., 305.);
+    let b = a + vec2(215., -33.);
+    assert!(right(&mut app, a, true, 0).steering.is_none());
+    assert!(right(&mut app, a, false, 70).steering.is_none());
+    assert!(app.world().resource::<GamePointer>().just_pressed);
+    assert!(right(&mut app, a, true, 1).steering.is_none());
+    assert!(right(&mut app, a, true, 80).steering.is_none());
+    for at in [a, b, a, b] {
+        let frame = right(&mut app, at, true, 50);
+        assert_eq!(frame.steering, Some(at));
+        assert!(!frame.panning() && !frame.adjusting());
+        assert!(!app.world().resource::<GamePointer>().just_pressed);
+    }
+    for _ in 0..2 {
+        let frame = right(&mut app, a, false, 16);
+        assert!(frame.steering.is_none() && !frame.adjusting());
+        assert!(!app.world().resource::<GamePointer>().just_pressed);
+    }
+}
+
+#[test]
+fn immediate_right_drag_orbits_the_map_but_steers_with_shift() {
+    let mut app = fixture();
+    let a = vec2(400., 210.);
+    let b = a + Vec2::X * 100.;
+    right(&mut app, a, true, 0);
+    let pan = right(&mut app, b, true, 20);
+    assert!(pan.adjusting() && pan.steering.is_none());
+    right(&mut app, b, false, 30);
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .press(KeyCode::ShiftLeft);
+    right(&mut app, a, true, 0);
+    let run = right(&mut app, b, true, 20);
+    assert_eq!(run.steering, Some(b));
+    assert!(!run.adjusting());
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .release(KeyCode::ShiftLeft);
+    assert!(right(&mut app, b, true, 10).steering.is_none());
+    right(&mut app, b, false, 10);
+    assert!(!app.world().resource::<GamePointer>().just_pressed);
+}
+
+#[test]
+fn switching_sites_losing_focus_or_leaving_hero_mode_cancels_the_hold() {
+    for interrupt in 0..4 {
+        let mut app = fixture();
+        let at = vec2(500., 310.);
+        app.world_mut().resource_mut::<Patrol>().choosing = true;
+        right(&mut app, at, true, 0);
+        assert_eq!(right(&mut app, at, true, 150).steering, Some(at));
+        let world = app.world_mut();
+        match interrupt {
+            0 => world.resource_mut::<Scene>().site = Some(super::super::SiteId(9)),
+            1 => {
+                world
+                    .query::<&mut Window>()
+                    .single_mut(world)
+                    .unwrap()
+                    .focused = false
+            }
+            2 => world.resource_mut::<Patrol>().choosing = false,
+            _ => world.resource_mut::<ViewMode>().manage = true,
+        }
+        assert!(right(&mut app, at, true, 50).steering.is_none());
+        assert!(right(&mut app, at, false, 50).steering.is_none());
+        assert!(!app.world().resource::<GamePointer>().just_pressed);
+    }
+}
+
+#[test]
+fn touch_can_hold_to_steer_drag_to_pan_or_pinch_to_take_over() {
+    use TouchPhase::*;
+    let mut app = fixture();
+    app.world_mut().resource_mut::<Patrol>().choosing = true;
+    let a = vec2(420., 210.);
+    let b = a + Vec2::X * 90.;
+    let frame = |app: &App| app.world().resource::<ViewMode>().nav.frame;
+    tap(&mut app, 1, Started, a);
+    tap(&mut app, 1, Moved, b);
+    assert!(frame(&app).panning());
+    elapse(&mut app, 500);
+    tap(&mut app, 1, Moved, a);
+    assert!(frame(&app).panning() && frame(&app).steering.is_none());
+    tap(&mut app, 1, Ended, a);
+    tap(&mut app, 2, Started, a);
+    elapse(&mut app, 260);
+    app.update();
+    assert_eq!(frame(&app).steering, Some(a));
+    tap(&mut app, 2, Moved, b);
+    assert_eq!(frame(&app).steering, Some(b));
+    tap(&mut app, 3, Started, a);
+    assert!(frame(&app).steering.is_none());
+    tap(&mut app, 3, Ended, a);
+    tap(&mut app, 2, Ended, b);
+    assert!(!app.world().resource::<GamePointer>().just_pressed);
 }
 
 #[test]

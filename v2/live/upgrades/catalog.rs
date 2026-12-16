@@ -15,7 +15,7 @@ pub(super) const ALL: [UpgradeId; 9] = [
     AgenticSoc,
 ];
 
-pub(super) use kilowatt_tycoon::ui::UpgradeStatus as Status;
+pub(super) use kilowatt_tycoon::resources::UpgradeStatus as Status;
 
 pub(super) struct Offer {
     pub id: UpgradeId,
@@ -96,16 +96,7 @@ impl Offer {
     /// other live upgrades, so players can see what stacking actually buys.
     pub(super) fn facts(&self, site: &SiteState) -> [(&'static str, String); 2] {
         let up = &site.site_upgrades;
-        let mut after = up.clone();
-        if self.id == AgenticSoc && !after.has_cyber_firewall {
-            after.purchase(CyberFirewall);
-        }
-        if self.id == OemOptimize && !after.is_purchased(OemDetect) {
-            after.purchase(OemDetect);
-        }
-        if !after.is_purchased(self.id) {
-            after.purchase(self.id);
-        }
+        let after = up.preview(self.id);
         let percent = |v: f32| format!("{:.0}%", v * 100.);
         let demand = |u: &SiteUpgrades| percent(u.demand_multiplier());
         let recovery = |tier: OemTier| format!("{:.1}×", tier.reliability_recovery_multiplier());
@@ -180,6 +171,7 @@ mod tests {
     #[test]
     fn every_listing_matches_the_engine_through_the_full_purchase_chain() {
         let mut site = SiteUpgrades::default();
+        let mut game = GameState::default();
         let catalog = SiteUpgrades::upgrade_info();
         assert_eq!(ALL.len(), catalog.len());
         for item in catalog {
@@ -198,7 +190,12 @@ mod tests {
             let cost = SiteUpgrades::get_cost(id);
             assert_eq!(Status::at(&site, id, cost - 0.5), Status::Unaffordable);
             assert_eq!(Status::at(&site, id, cost), Status::Available);
-            site.purchase(id);
+            let before = game.cash;
+            assert_eq!(site.try_purchase(id, &mut game), Ok(cost));
+            assert_eq!(game.cash, before - cost);
+            assert!(site.try_purchase(id, &mut game).is_err());
+            assert_eq!(game.cash, before - cost);
+            game.ledger.verify_cash(game.cash).unwrap();
             assert_eq!(
                 Status::at(&site, id, 0.),
                 if id == DemandBoost {

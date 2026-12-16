@@ -194,10 +194,64 @@ fn play(
                 trial.walking.distance(host.translation) < 0.01,
                 "continued walking on key up"
             );
+
+            // Keep the button down at one fixed screen position, then
+            // steer back along the same sidewalk without releasing.
+            trial.start = **orbit;
+            trial.cursor = screen(
+                view.site.unwrap().world(orbit.focus + Vec3::Z * 1.6),
+                orbit.focus.y,
+            );
+            assert!(rect.contains(trial.cursor));
+            point(trial.cursor, Right, true);
+        }
+        139..=149 => {
+            point(trial.cursor, Right, true);
+            if n == 149 {
+                let run = host.translation - trial.walking;
+                assert!(
+                    run.z > 1.2 && run.x.abs() < 0.15,
+                    "held button never ran along the sidewalk {run:?}"
+                );
+                assert!(patrol.destination().is_none() && hero.target().is_none());
+                trial.pending = Some("running");
+            }
+        }
+        150 => {
+            trial.walking = host.translation;
+            trial.cursor = screen(
+                view.site.unwrap().world(orbit.focus - Vec3::Z * 1.6),
+                orbit.focus.y,
+            );
+            point(trial.cursor, Right, true);
+        }
+        151..=157 => point(trial.cursor, Right, true),
+        158 => {
+            let run = host.translation - trial.walking;
+            assert!(
+                run.z < -1.2 && run.x.abs() < 0.15,
+                "pointer did not steer back {run:?}"
+            );
+            trial.walking = host.translation;
+            point(trial.cursor, Right, false);
+        }
+        170 => {
+            assert!(
+                visit.meeting() && (orbit.yaw - trial.start.yaw).abs() < 0.01,
+                "steering rotated the view"
+            );
+            assert!(
+                host.translation.distance(trial.walking) < 0.01,
+                "continued running on release"
+            );
+            assert!(
+                patrol.destination().is_none() && hero.target().is_none() && selection.0.is_none(),
+                "a run became an order"
+            );
             keys.press(Escape);
         }
-        139 => keys.release(Escape),
-        165 => {
+        171 => keys.release(Escape),
+        197 => {
             assert!(
                 !visit.meeting()
                     && orbit.focus.length() < 0.05
@@ -207,35 +261,35 @@ fn play(
             trial.cursor = screen(at(4, 9), 1.);
             point(trial.cursor, Left, true);
         }
-        166 => point(trial.cursor, Left, false),
-        167 => keys.release(ShiftLeft),
-        171 => {
+        198 => point(trial.cursor, Left, false),
+        199 => keys.release(ShiftLeft),
+        203 => {
             assert!(patrol.walking_to(trial.guard.unwrap()) && hero.target().is_none());
             trial.pending = Some("route");
         }
-        173 => click("Stop here"),
-        174 => {
+        205 => click("Stop here"),
+        206 => {
             trial.walking = host.translation;
         }
-        178 => {
+        210 => {
             assert!(trial.walking == host.translation && hero.target().is_none());
             keys.press(KeyH);
         }
-        179 => {
+        211 => {
             keys.release(KeyH);
             point(trial.cursor, Left, true);
         }
-        180 => point(trial.cursor, Left, false),
-        184 => {
+        212 => point(trial.cursor, Left, false),
+        216 => {
             assert!(patrol.walking_to(trial.guard.unwrap()));
             keys.press(KeyO);
         }
-        185 => keys.release(KeyO),
-        212 => {
+        217 => keys.release(KeyO),
+        244 => {
             assert!(visit.meeting() && hero.target().is_none());
             trial.pending = Some("follow");
         }
-        213.. => {
+        245.. => {
             let unit = trial.guard.unwrap();
             if hero.guards(site.id, unit) {
                 assert!(selection.0.is_none() && !mode.follow.enabled);
@@ -335,17 +389,15 @@ fn verify(
     assert!(trial.frames < 1500, "navigation stalled at {}", trial.step);
     if let Some(name) = trial.pending.take() {
         println!("Navigation {}  {name}", trial.step);
-        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("v2/captures/navigation");
-        std::fs::create_dir_all(&dir).unwrap();
         trial.shots += 1;
         commands
             .spawn(Screenshot::primary_window())
-            .observe(save_to_disk(dir.join(format!("{name}.png"))))
+            .observe(super::save_still("navigation", format!("{name}.png")))
             .observe(|_: On<ScreenshotCaptured>, mut t: ResMut<Trial>| t.shots -= 1);
     }
     if trial.finished && trial.shots == 0 {
         println!(
-            "Verified cursor pan and zoom, orbit, Home, hero focus, direct walk, map return, quick redirect, stop, guard on arrival, a full unobstructed orbit and hero re-selection at the live charger."
+            "Verified cursor pan and zoom, orbit, Home, hero focus, direct walk, hold to run, reverse, release, map return, quick redirect, stop, guard on arrival, a full unobstructed orbit and hero re-selection at the live charger."
         );
         exit.write(AppExit::Success);
     }

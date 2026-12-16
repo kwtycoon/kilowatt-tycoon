@@ -99,7 +99,6 @@ bevy = { version = "0.17", default-features = false, features = ["x11", "wayland
 
 # WASM-only dependencies
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-getrandom = { version = "0.2", features = ["js"] }
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
 console_error_panic_hook = "0.1"

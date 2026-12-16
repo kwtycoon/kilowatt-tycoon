@@ -211,7 +211,7 @@ fn draw(
         && let Some(notice) = &view.service
     {
         let (glyph, color) = service_icon(notice);
-        let unit = notice.secondary.unit();
+        let unit = notice.marker();
         let pin = assistance::LotPin {
             driver: None,
             zoom,

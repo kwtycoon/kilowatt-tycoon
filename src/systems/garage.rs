@@ -35,11 +35,10 @@ pub struct Kit {
 
 impl Kit {
     pub fn price(self, tool: BuildTool) -> i32 {
-        let count = match tool {
-            BuildTool::ChargerL2 | BuildTool::ChargerDCFC100 => 1,
-            BuildTool::ChargerDCFC50 | BuildTool::ChargerDCFC150 | BuildTool::ChargerDCFC350 => 2,
-            _ => 0,
-        };
+        let count = tool
+            .charger_model()
+            .map_or(0, |m| Charger::leads_for(m.to_charger_type(), m.power_kw()))
+            as i32;
         tool.cost()
             + if self.swivel {
                 count * GUIDE_PRICE as i32

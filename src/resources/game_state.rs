@@ -484,7 +484,7 @@ impl GameState {
         *self = Self::default();
     }
 
-    /// Reset with a specific starting cash amount (used by template picker).
+    /// Reset with the new company's starting cash.
     pub fn reset_with_cash(&mut self, starting_cash: f32) {
         *self = Self {
             cash: starting_cash,
@@ -497,26 +497,35 @@ impl GameState {
 
     /// Try to spend money on building, returns true if successful
     pub fn try_spend_build(&mut self, amount: i32) -> bool {
-        let cost = amount as f32;
-        if self.cash >= cost {
-            self.ledger.record_capex(cost, "Equipment purchase");
-            self.cash = self.ledger.cash_balance_f32();
-            true
-        } else {
-            false
-        }
+        self.try_build(amount, || true)
     }
 
-    /// Refund money when bulldozing (50% of original cost)
+    /// Hold the balance exclusively until the placement succeeds. The grid
+    /// operation must leave the site untouched on rejection.
+    pub(crate) fn try_build(&mut self, amount: i32, install: impl FnOnce() -> bool) -> bool {
+        if !self.can_afford_build(amount) || !install() {
+            return false;
+        }
+        self.ledger
+            .record_capex(amount as f32, "Equipment purchase");
+        self.cash = self.ledger.cash_balance_f32();
+        true
+    }
+
+    /// Apply the same depreciation to individual and whole-site sales.
+    pub fn build_refund(amount: i32) -> i32 {
+        amount / 2
+    }
+
     pub fn refund_build(&mut self, amount: i32) {
-        let refund = (amount / 2) as f32;
+        let refund = Self::build_refund(amount) as f32;
         self.ledger.record_capex_refund(refund, "Equipment sale");
         self.cash = self.ledger.cash_balance_f32();
     }
 
     /// Check if can afford a build cost
     pub fn can_afford_build(&self, amount: i32) -> bool {
-        self.cash >= amount as f32
+        amount >= 0 && self.cash >= amount as f32
     }
 
     // ============ Day-End: Flush Accumulated Site Costs ============

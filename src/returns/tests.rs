@@ -11,9 +11,8 @@ use crate::{
         builtin_fleet_contracts,
     },
     systems::{
-        AmbientTrafficTimer, charging_system, hero_repair_system,
+        AmbientTrafficTimer, hero_repair_system,
         northstar_movement::queue_test::{load_site, station_app},
-        time_system,
     },
 };
 use bevy::ecs::system::RunSystemOnce;
@@ -25,18 +24,9 @@ fn station(kind: SiteArchetype, units: &[(Pad, ChargerPadType)]) -> App {
     site.demand_state.enabled = false;
     site.driver_schedule.drivers.clear();
     let mut app = station_app(site, units, 30, GameSpeed::Paused);
-    app.insert_resource(State::new(AppState::Playing))
-        .init_resource::<SelectedChargerEntity>()
-        .init_resource::<FleetContractManager>()
+    app.init_resource::<SelectedChargerEntity>()
         .add_message::<SiteSoldEvent>()
-        .add_plugins(ReturnsPlugin)
-        .add_systems(
-            Update,
-            fleet_spawn_system
-                .after(time_system)
-                .before(driver_spawn_system),
-        )
-        .configure_sets(Update, GameSystemSet::PatienceUpdate.after(charging_system));
+        .add_plugins(ReturnsPlugin);
     let world = app.world_mut();
     world.resource_mut::<AmbientTrafficTimer>().timer.pause();
     world.resource_mut::<BuildState>().is_open = false;

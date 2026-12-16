@@ -1,6 +1,10 @@
-//! Controls for the playable area of the 3D lot. A press is either a tap
-//! or a camera gesture. Decide which before the world can act on the tap.
-use super::{Orbit, Scene, ViewMode, host::VisitCamera, management::BlockingModal};
+//! A press belongs to a tap, the camera or direct hero movement. Only a
+//! press that never became a gesture can order a visit on release.
+use super::{
+    Orbit, Scene, ViewMode,
+    host::{Patrol, Stride, VisitCamera},
+    management::BlockingModal,
+};
 use bevy::{
     input::{
         gestures::{PinchGesture, RotationGesture},
@@ -69,7 +73,8 @@ pub(super) struct Navigation {
 pub(super) struct Motion {
     pan: Option<(Vec2, Vec2)>,
     pub turn: Vec2,
-    pub walk: Vec2,
+    pub steering: Option<Vec2>,
+    pub stride: Option<Stride>,
     pub zoom: f32,
     pointer: Option<Vec2>,
     pinch: f32,
@@ -87,22 +92,54 @@ impl Motion {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum HeroControl {
+    View,
+    Tool,
+    Shortcut,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Gesture {
+    Pending,
+    Camera,
+    Run,
+}
+
 struct Drag {
+    site: Option<super::SiteId>,
     button: MouseButton,
     touch: Option<u64>,
     start: Vec2,
     last: Vec2,
     orbit: bool,
-    moved: bool,
+    hero: Option<HeroControl>,
+    started: f64,
+    gesture: Gesture,
 }
 
 impl Drag {
-    fn update(&mut self, at: Vec2, frame: &mut Motion) {
+    fn update(&mut self, at: Vec2, now: f64, down: bool, frame: &mut Motion) {
         let slop = if self.touch.is_some() { 9. } else { 5. };
-        if !self.moved && self.start.distance_squared(at) < slop * slop {
+        let moved = self.start.distance_squared(at) >= slop * slop;
+        if self.gesture == Gesture::Pending {
+            // Right-drag steers immediately. A stationary press has a short
+            // grace period for a destination tap. With a finger or primary
+            // button, dragging before the hold threshold still moves the camera.
+            let right = self.button == MouseButton::Right;
+            let held = now - self.started >= if right { 0.12 } else { 0.24 };
+            if self.hero.is_some() && (down && held || right && moved) {
+                self.gesture = Gesture::Run;
+            } else if moved {
+                self.gesture = Gesture::Camera;
+            } else {
+                return;
+            }
+        }
+        if self.gesture == Gesture::Run {
+            frame.steering = down.then_some(at);
             return;
         }
-        self.moved = true;
         if self.orbit {
             frame.turn = (at - self.last) * vec2(-0.006, 0.005);
         } else {
@@ -180,7 +217,7 @@ pub(super) fn read(
     mut twist: MessageReader<RotationGesture>,
     ui: Query<&Interaction, Without<RadialMenuDismissLayer>>,
     (window, lens): (Single<&Window>, Single<&Camera, With<Orbit>>),
-    visit: Res<VisitCamera>,
+    (visit, patrol, time): (Res<VisitCamera>, Res<Patrol>, Res<Time<Real>>),
 ) {
     let magnify: f32 = pinch.read().map(|g| g.0).sum();
     let angle: f32 = twist.read().map(|g| g.0).sum();
@@ -197,6 +234,18 @@ pub(super) fn read(
     let area = viewport(&window, &lens);
     let photo = mode.photo.is_some();
     let locked = visit.meeting() && !photo;
+    let alt = keys.any_pressed([KeyCode::AltLeft, KeyCode::AltRight]);
+    let hero = if alt || mode.drawer || mode.view_controls || mode.follow.enabled || photo {
+        None
+    } else if locked {
+        Some(HeroControl::View)
+    } else if patrol.choosing {
+        Some(HeroControl::Tool)
+    } else if keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]) {
+        Some(HeroControl::Shortcut)
+    } else {
+        None
+    };
     let clear = photo || !ui.iter().any(|i| *i != Interaction::None);
     let over = |p: Vec2| clear && area.contains(p);
     let nav = &mut mode.nav;
@@ -261,14 +310,18 @@ pub(super) fn read(
             .or(cursor)
             .filter(|&at| over(at))
             .map(|at| Drag {
+                site: scene.site,
                 button,
                 touch: finger.map(Touch::id),
                 start: at,
                 last: at,
-                orbit: button != MouseButton::Left
-                    || locked
-                    || keys.any_pressed([KeyCode::AltLeft, KeyCode::AltRight]),
-                moved: false,
+                orbit: button != MouseButton::Left || locked || alt,
+                hero: hero.filter(|control| {
+                    button == MouseButton::Right
+                        || button == MouseButton::Left && *control != HeroControl::Shortcut
+                }),
+                started: time.elapsed_secs_f64(),
+                gesture: Gesture::Pending,
             });
     }
     let Some(drag) = &mut nav.drag else { return };
@@ -281,16 +334,34 @@ pub(super) fn read(
         |id| touches.just_released(id),
     );
     // Losing the pointer or changing tools cannot turn a drag into a tap.
-    let valid =
-        cursor.is_some() && (down || released) && (select || drag.button == MouseButton::Middle);
+    let interrupted = drag.hero.is_some()
+        && (hero != drag.hero
+            || (window.visible && !window.focused)
+            || keys.just_pressed(KeyCode::Escape)
+            || keys.just_pressed(KeyCode::KeyO)
+            || keys.just_pressed(KeyCode::KeyH));
+    let valid = !interrupted
+        && drag.site == scene.site
+        && cursor.is_some()
+        && (down || released)
+        && (select || drag.button == MouseButton::Middle);
     if drag.button == MouseButton::Left {
         pointer.just_pressed = false;
         pointer.pressed = false;
         pointer.just_released = false;
     }
     if let Some(at) = cursor.filter(|_| valid) {
-        drag.update(at, &mut nav.frame);
-        if released && !drag.moved && drag.button != MouseButton::Middle && over(at) {
+        drag.update(
+            at,
+            time.elapsed_secs_f64(),
+            down && !released,
+            &mut nav.frame,
+        );
+        if released
+            && drag.gesture == Gesture::Pending
+            && drag.button != MouseButton::Middle
+            && over(at)
+        {
             *pointer = GamePointer {
                 screen_position: Some(at),
                 just_pressed: true,

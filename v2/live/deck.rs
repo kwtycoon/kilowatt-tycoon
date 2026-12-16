@@ -5,6 +5,7 @@ use bevy::{
     prelude::*,
     ui::{FocusPolicy, UiSystems},
 };
+pub(super) use kilowatt_tycoon::ui::whole_dollars as money;
 use kilowatt_tycoon::{
     components::{BelongsToSite, Charger, ChargerState, ConnectorOperation},
     resources::*,
@@ -145,11 +146,12 @@ fn spawn(mut commands: Commands, assets: Res<AssetServer>) {
             ..default()
         }))
         .with_children(|row| {
-            row.spawn(button(Action::Sites)).with_children(|b| {
-                b.spawn(icon("pin", GOLD));
-                b.spawn((text("", 18., PAPER), Label::Site));
-                b.spawn(icon("down", PAPER));
-            });
+            row.spawn((button(Action::Sites), Name::new("Choose station")))
+                .with_children(|b| {
+                    b.spawn(icon("pin", GOLD));
+                    b.spawn((text("", 18., PAPER), Label::Site));
+                    b.spawn(icon("down", PAPER));
+                });
             for (key, name, color, action) in [
                 (Label::Cash, "coins", MINT, Action::Cash),
                 (Label::Load, "zap", GOLD, Action::Demand),
@@ -928,20 +930,6 @@ fn readings(
     }
 }
 
-/// Keep dollar amounts aligned with the original HUD's whole-dollar cash.
-pub(super) fn money(value: f32) -> String {
-    let amount = value as i64;
-    let digits = amount.unsigned_abs().to_string();
-    let mut out = String::from(if amount < 0 { "-$" } else { "$" });
-    for (i, digit) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(digit);
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1023,6 +1011,7 @@ mod tests {
         .init_resource::<BuildState>()
         .init_resource::<GameClock>()
         .init_resource::<GameState>()
+        .init_resource::<NextState<AppState>>()
         .add_systems(Update, (navigate, ui::handle_start_day_button).chain());
         let id = SiteId(12);
         let mut site = SiteState::new(

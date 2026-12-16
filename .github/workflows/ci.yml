@@ -164,6 +164,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: tests/e2e/package-lock.json
+
+      - name: Check browser tests before building WASM
+        working-directory: tests/e2e
+        run: |
+          npm ci
+          npm run check
+
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -190,16 +203,9 @@ jobs:
       - name: Build WASM
         run: trunk build
 
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-
       - name: Install Playwright dependencies
         working-directory: tests/e2e
-        run: |
-          npm ci
-          npx playwright install --with-deps chromium
+        run: npx playwright install --with-deps chromium
 
       - name: Serve dist and run Playwright tests
         working-directory: tests/e2e

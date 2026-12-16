@@ -604,27 +604,24 @@ pub(super) struct Original {
 pub(super) fn links(
     mode: Res<ViewMode>,
     mut commands: Commands,
-    mut overlays: Query<
-        (
-            Entity,
-            &Children,
-            Has<ui::DynamicPricingLockOverlay>,
-            Option<&Original>,
-            &mut BackgroundColor,
-            &mut BorderRadius,
-        ),
-        Or<(
-            With<ui::PowerControlsLockOverlay>,
-            With<ui::DynamicPricingLockOverlay>,
-        )>,
-    >,
+    mut overlays: Query<(
+        Entity,
+        &Children,
+        &ui::UpgradeLock,
+        Option<&Original>,
+        &mut BackgroundColor,
+        &mut BorderRadius,
+    )>,
     mut labels: Query<(&mut Text, &mut TextFont, &mut TextColor)>,
 ) {
-    for (e, children, pricing, saved, mut bg, mut corners) in &mut overlays {
+    for (e, children, lock, saved, mut bg, mut corners) in &mut overlays {
         if mode.compact == saved.is_some() {
             continue;
         }
-        let Ok((mut text, mut font, mut color)) = labels.get_mut(children[0]) else {
+        let Some(&label) = children.first() else {
+            continue;
+        };
+        let Ok((mut text, mut font, mut color)) = labels.get_mut(label) else {
             continue;
         };
         if let Some(original) = saved {
@@ -637,11 +634,6 @@ pub(super) fn links(
                 .entity(e)
                 .remove::<(Original, Button, Interaction, Control, Style)>();
         } else {
-            let id = if pricing {
-                UpgradeId::DynamicPricing
-            } else {
-                UpgradeId::AdvancedPowerManagement
-            };
             commands.entity(e).insert((
                 Original {
                     label: text.to_string(),
@@ -651,19 +643,15 @@ pub(super) fn links(
                     corners: *corners,
                 },
                 Button,
-                Control::Preview(id),
+                Control::Preview(lock.offer.id),
                 Style::Link,
             ));
             *corners = BorderRadius::all(px(8));
-            let what = if pricing {
-                "Unlock 3 pricing modes"
-            } else {
-                "Unlock power and battery controls"
-            };
             **text = format!(
-                "{what}  ·  {}\nView {}  ›",
-                money(SiteUpgrades::get_cost(id)),
-                id.display_name()
+                "{}  ·  {}\nView {}  ›",
+                lock.action,
+                money(lock.offer.cost),
+                lock.offer.name
             );
             font.font_size = 14.5;
             color.0 = GOLD;

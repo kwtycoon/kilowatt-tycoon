@@ -335,7 +335,7 @@ pub(super) fn lens_controls(
                 }
                 Lens::Menu => {
                     mode.view_controls = false;
-                    next.set(AppState::Paused);
+                    kilowatt_tycoon::states::request_pause(&mut next);
                 }
                 Lens::Camera => mode.view_controls = !mode.view_controls,
                 Lens::Toggle | Lens::Return => {

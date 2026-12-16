@@ -197,11 +197,7 @@ fn preview(
     {
         // Highlight legal click targets. Merge runs of adjacent anchor
         // cells to avoid hundreds of separate meshes on the fleet site.
-        let mut anchors = if tool.is_charger() && !game.can_afford_build(kit.price(tool)) {
-            &[][..]
-        } else {
-            guide.anchors(site, tool)
-        };
+        let mut anchors = guide.anchors(site, tool);
         // Ground guides go under the poured aprons of the moving sample.
         // Chargers and overhead roofs need markers above the existing pads.
         let guide_height = if tool.is_charger() || tool == BuildTool::PhotovoltaicCanopy {

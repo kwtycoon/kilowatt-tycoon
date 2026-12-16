@@ -1,5 +1,6 @@
-//! A second view of ChargeOpsPlugin's ECS world. This plugin never advances
-//! the clock, assigns sessions, dispatches energy, or issues transactions.
+//! The 3D client of ChargeOpsPlugin. Both views share the same ECS world.
+//! Input and interaction systems submit gameplay decisions. Scene systems
+//! project the resulting state into 3D, including the Garage close-ups.
 use bevy::{
     asset::io::AssetSourceBuilder,
     camera::{primitives::Frustum, visibility::VisibilitySystems},
@@ -47,6 +48,8 @@ mod response;
 mod restart;
 #[path = "../bevy/scenery.rs"]
 mod scenery;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod schedule_test;
 mod summary;
 mod terrain;
 mod traffic;
@@ -105,7 +108,26 @@ impl Scene {
     }
 }
 
-pub fn install(app: &mut App) {
+/// Register asset sources before Bevy's AssetPlugin, then install this
+/// plugin after ChargeOpsPlugin. Changing view never installs a second world.
+pub struct LivePlugin;
+
+impl Plugin for LivePlugin {
+    fn build(&self, app: &mut App) {
+        scene(app);
+        interface(app);
+        field_work(app);
+        actors(app);
+        #[cfg(not(target_arch = "wasm32"))]
+        if std::env::args().any(|s| matches!(s.as_str(), "--catalog-assets" | "--catalog-addons")) {
+            catalog::install(app);
+        } else {
+            verify::install(app);
+        }
+    }
+}
+
+fn scene(app: &mut App) {
     // WebGL2 uses Bevy's default forward renderer.
     #[cfg(not(target_arch = "wasm32"))]
     app.insert_resource(bevy::pbr::DefaultOpaqueRendererMethod::deferred());
@@ -166,6 +188,9 @@ pub fn install(app: &mut App) {
     );
     lighting::install(app);
     terrain::install(app);
+}
+
+fn interface(app: &mut App) {
     input::install(app);
     hud::install(app);
     deck::install(app);
@@ -182,6 +207,9 @@ pub fn install(app: &mut App) {
     locations::install(app);
     photo::install(app);
     observe::install(app);
+}
+
+fn field_work(app: &mut App) {
     operators::install(app);
     host::install(app);
     management::install(app);
@@ -190,15 +218,12 @@ pub fn install(app: &mut App) {
     garage::install(app);
     energy::install(app);
     power_map::install(app);
+}
+
+fn actors(app: &mut App) {
     people::install(app);
     traffic::install(app);
     handling::install(app);
-    #[cfg(not(target_arch = "wasm32"))]
-    if std::env::args().any(|s| matches!(s.as_str(), "--catalog-assets" | "--catalog-addons")) {
-        catalog::install(app);
-    } else {
-        verify::install(app);
-    }
     effects::install(app);
     response::install(app);
     app.init_resource::<equipment::lead::Leads>().add_systems(
@@ -571,6 +596,7 @@ fn modals_freeze_camera_shortcuts_wheel_orbit_and_focus_until_dismissed() {
         .init_resource::<ButtonInput<KeyCode>>()
         .init_resource::<ButtonInput<MouseButton>>()
         .init_resource::<host::VisitCamera>()
+        .init_resource::<host::Patrol>()
         .init_resource::<BuildState>()
         .init_resource::<kilowatt_tycoon::helpers::GamePointer>()
         .init_resource::<Touches>()

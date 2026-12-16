@@ -3,10 +3,10 @@ use crate::{
     components::{ConnectorOperation, DriverState, PlugPhase},
     states::day_end::{interactions::on_exit_day_end, report::prepare_day_end_report},
     systems::{
-        AmbientTrafficTimer, PhysicalConnections, TransformerSyncRevision, charging_system,
+        AmbientTrafficTimer, PhysicalConnections, TransformerSyncRevision,
         northstar_movement::queue_test::{load_site, station_app},
-        power_dispatch_system, release_connector, sync_chargers_with_grid,
-        sync_transformers_with_grid, utility_billing_system,
+        release_connector, sync_chargers_with_grid, sync_transformers_with_grid,
+        utility_billing_system,
     },
 };
 use chrono::Days;
@@ -329,8 +329,8 @@ fn play_at_rates(weeks: u64, rates: &[(GameSpeed, usize, bool)]) {
             .add_systems(
                 Update,
                 (
-                    count_departures.after(charging_system),
-                    utility_billing_system.after(power_dispatch_system),
+                    count_departures.in_set(GameSystemSet::PatienceUpdate),
+                    utility_billing_system.in_set(GameSystemSet::UtilityBilling),
                 ),
             );
         let world = app.world_mut();

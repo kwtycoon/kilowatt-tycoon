@@ -24,7 +24,6 @@ use crate::resources::{
 use crate::states::AppState;
 use crate::systems::ambient_traffic::AmbientVehicle;
 use crate::systems::northstar_movement::RerouteCooldown;
-use crate::systems::site_roots::ActivePathfindingGrid;
 
 /// Plugin for debug overlay functionality
 pub struct DebugOverlayPlugin;
@@ -300,7 +299,7 @@ fn sync_debug_paths(
 fn print_traffic_debug(
     keyboard: Res<ButtonInput<KeyCode>>,
     multi_site: Res<MultiSiteManager>,
-    active_grid: Res<ActivePathfindingGrid>,
+    active_grid: Query<&crate::components::SiteRoot, With<CardinalGrid>>,
     game_clock: Res<GameClock>,
     blocking_map: Res<BlockingMap>,
     tech_state: Res<TechnicianState>,
@@ -358,7 +357,7 @@ fn print_traffic_debug(
         "Pause: {} | Viewed site: {:?} | Active grid: {:?}",
         if game_clock.is_paused() { "yes" } else { "no" },
         multi_site.viewed_site_id,
-        active_grid.site_id
+        active_grid.single().ok().map(|root| root.site_id)
     );
     let _ = writeln!(out);
 

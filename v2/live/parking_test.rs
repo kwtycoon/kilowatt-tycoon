@@ -4,13 +4,12 @@ use super::{Run, drive};
 use crate::live::{Orbit, ViewMode, photo, traffic::Poses};
 use bevy::{
     prelude::*,
-    render::view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk},
+    render::view::screenshot::{Screenshot, ScreenshotCaptured},
 };
 use kilowatt_tycoon::{
     components::{Charger, Driver, VehicleMovement},
     resources::{EnvironmentState, GameClock, WeatherType},
 };
-use std::path::PathBuf;
 #[path = "parking_test/clearance.rs"]
 mod clearance;
 
@@ -203,11 +202,9 @@ fn inspect(
                 chargers.iter().filter(|c| c.current_power_kw > 0.).count(),
                 7
             );
-            let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("v2/captures/parking");
-            std::fs::create_dir_all(&dir).unwrap();
             commands
                 .spawn(Screenshot::primary_window())
-                .observe(save_to_disk(dir.join(format!("{name}.png"))))
+                .observe(super::save_still("parking", format!("{name}.png")))
                 .observe(|_: On<ScreenshotCaptured>, mut study: ResMut<Study>| study.saved += 1);
         }
     } else if study.saved == VIEWS.len() {

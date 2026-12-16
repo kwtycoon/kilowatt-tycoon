@@ -285,19 +285,20 @@ fn spawn_amenity_tool_button(
 
 // ============ Update Systems ============
 
+// Keep the base model selectable so a player can turn off a costly kit.
+// Placement itself always requires the full installed price. Sell works in debt.
+fn selectable(game: &GameState, tool: BuildTool) -> bool {
+    tool.cost() == 0 || game.can_afford_build(tool.cost())
+}
+
 pub fn handle_build_tool_buttons(
     game_state: Res<GameState>,
     mut build_state: ResMut<BuildState>,
     mut interaction_query: Query<(&Interaction, &BuildToolButton), Changed<Interaction>>,
 ) {
     for (interaction, tool_btn) in &mut interaction_query {
-        if *interaction == Interaction::Pressed {
-            let cost = tool_btn.tool.cost();
-            let can_afford = cost == 0 || game_state.cash >= cost as f32;
-
-            if can_afford {
-                build_state.selected_tool = tool_btn.tool;
-            }
+        if *interaction == Interaction::Pressed && selectable(&game_state, tool_btn.tool) {
+            build_state.selected_tool = tool_btn.tool;
         }
     }
 }
@@ -309,8 +310,7 @@ pub fn update_build_tool_button_colors(
     mut text_query: Query<(&BuildToolButtonText, &mut TextColor)>,
 ) {
     for (tool_btn, mut bg) in &mut button_query {
-        let cost = tool_btn.tool.cost();
-        let can_afford = cost == 0 || game_state.cash >= cost as f32;
+        let can_afford = selectable(&game_state, tool_btn.tool);
         let is_selected = build_state.selected_tool == tool_btn.tool;
 
         if !can_afford {
@@ -323,8 +323,7 @@ pub fn update_build_tool_button_colors(
     }
 
     for (btn_text, mut text_color) in &mut text_query {
-        let cost = btn_text.tool.cost();
-        let can_afford = cost == 0 || game_state.cash >= cost as f32;
+        let can_afford = selectable(&game_state, btn_text.tool);
 
         if !can_afford {
             *text_color = TextColor(colors::TEXT_DISABLED);

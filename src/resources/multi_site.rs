@@ -558,7 +558,7 @@ impl SiteState {
 }
 
 /// Site listing for rental carousel
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct SiteListingInfo {
     pub archetype: SiteArchetype,
     pub name: String,
@@ -810,60 +810,34 @@ impl MultiSiteManager {
         }
     }
 
-    /// Calculate the sell value of a site (50% of equipment cost + 20% of total revenue)
+    /// Value detached sites at catalog rates. In the running game use
+    /// the linked transformer entities to exclude destroyed hardware.
     pub fn calculate_site_value(&self, site_id: SiteId) -> Result<f32, String> {
-        let site = self
-            .get_site(site_id)
-            .ok_or_else(|| "Site not owned".to_string())?;
-
-        let grid = &site.grid;
-        let mut equipment_value = 0.0;
-
-        // Transformer value (50% depreciation) - count all transformers
-        equipment_value += grid.transformer_count() as f32 * 50000.0; // 100k purchase, 50k resale each
-
-        // Charger values (50% depreciation)
-        for (_, _, charger_type) in grid.get_charger_bays() {
-            equipment_value += match charger_type {
-                crate::resources::ChargerPadType::L2 => 1500.0, // 3k → 1.5k
-                crate::resources::ChargerPadType::DCFC50 => 20000.0, // 40k → 20k
-                crate::resources::ChargerPadType::DCFC100 => 30000.0, // 60k → 30k
-                crate::resources::ChargerPadType::DCFC150 => 40000.0, // 80k → 40k
-                crate::resources::ChargerPadType::DCFC350 => 75000.0, // 150k → 75k
-            };
-        }
-
-        // Solar array values (50% depreciation)
-        equipment_value += grid.solar_positions.len() as f32 * 12000.0; // 24k → 12k each
-
-        // Battery storage values (50% depreciation)
-        equipment_value += grid.battery_positions.len() as f32 * 25000.0; // 50k → 25k each
-
-        // Amenity values (50% depreciation each)
-        for (_, _, amenity_type) in &grid.amenities {
-            equipment_value += match amenity_type {
-                crate::resources::AmenityType::WifiRestrooms => 7500.0, // 15k → 7.5k
-                crate::resources::AmenityType::LoungeSnacks => 25000.0, // 50k → 25k
-                crate::resources::AmenityType::Restaurant => 75000.0,   // 150k → 75k
-                crate::resources::AmenityType::DriverRestLounge => 12500.0, // 25k → 12.5k
-            };
-        }
-
-        // Add 20% of total revenue earned at this site
-        let revenue_bonus = site.total_revenue * 0.2;
-
-        Ok(equipment_value + revenue_bonus)
+        self.site_value(site_id, |_| false)
     }
 
-    /// Sell a site and return the refund amount
+    fn site_value(
+        &self,
+        site_id: SiteId,
+        destroyed: impl Fn(Entity) -> bool,
+    ) -> Result<f32, String> {
+        let site = self.get_site(site_id).ok_or("Site not owned")?;
+        Ok(site.grid.equipment_resale(destroyed) + site.total_revenue * 0.2)
+    }
+
     pub fn sell_site(&mut self, site_id: SiteId) -> Result<f32, String> {
-        // Validate not the last site
+        self.sell_site_with_condition(site_id, |_| false)
+    }
+
+    pub(crate) fn sell_site_with_condition(
+        &mut self,
+        site_id: SiteId,
+        destroyed: impl Fn(Entity) -> bool,
+    ) -> Result<f32, String> {
         if self.owned_sites.len() <= 1 {
             return Err("Cannot sell your last site".to_string());
         }
-
-        // Calculate sell value before removing
-        let sell_value = self.calculate_site_value(site_id)?;
+        let sell_value = self.site_value(site_id, destroyed)?;
 
         // Remove from owned sites
         let _site = self

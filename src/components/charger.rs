@@ -627,7 +627,7 @@ impl Charger {
 
     /// Refund amount when selling the anti-theft cable upgrade (50% of purchase price).
     pub fn anti_theft_cable_refund(&self) -> i32 {
-        self.anti_theft_cable_price() / 2
+        crate::resources::GameState::build_refund(self.anti_theft_cable_price())
     }
 
     /// Monthly warranty premium for this charger at the given tier.

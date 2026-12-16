@@ -103,13 +103,6 @@ mod colors {
 
 // ============ Setup ============
 
-/// Legacy standalone setup function - now delegates to spawn_top_nav_content
-pub fn setup_top_nav(mut commands: Commands) {
-    commands.insert_resource(NavigationState::default());
-    // This is now handled by the unified HUD hierarchy
-    // Keeping for backwards compatibility but the actual spawning is done via spawn_top_nav_content
-}
-
 /// Spawn the top navigation bar as a child of a parent container
 pub fn spawn_top_nav_content(parent: &mut ChildSpawnerCommands, image_assets: &ImageAssets) {
     parent

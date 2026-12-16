@@ -2,13 +2,13 @@
 use super::super::{deck::Action, locations::Destination, photo, record::Recording};
 use super::*;
 use bevy::{
-    render::view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk},
+    render::view::screenshot::{Screenshot, ScreenshotCaptured},
     time::TimeUpdateStrategy,
 };
 use kilowatt_tycoon::resources::{
     EnvironmentState, GameClock, SiteArchetype, TutorialState, WeatherType,
 };
-use std::{path::PathBuf, time::Duration};
+use std::time::Duration;
 
 #[path = "mallard_test.rs"]
 mod mallard;
@@ -280,13 +280,13 @@ fn inspect(
                 let expected = host.compose(pose, shot, orbit.fit, aspect);
                 assert!(orbit.focus.distance(expected.focus) < 0.009);
                 assert!((lens.focal_distance - expected.distance).abs() < 0.012);
-                let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("v2/captures");
                 let entity =
                     frame.unwrap_or_else(|| commands.spawn(Screenshot::primary_window()).id());
                 commands
                     .entity(entity)
-                    .observe(save_to_disk(
-                        path.join(format!("host-{label}-{}.png", tour.site + 1)),
+                    .observe(crate::live::verify::save_still(
+                        "",
+                        format!("host-{label}-{}.png", tour.site + 1),
                     ))
                     .observe(|_: On<ScreenshotCaptured>, mut tour: ResMut<Tour>| tour.written += 1);
             }
@@ -340,8 +340,6 @@ fn inspect(
             assert!(rect.contains(feet) && rect.contains(head));
             assert!((feet.y - head.y) > 0.58 * rect.height());
             assert!(at(PAVEMENT + 0.94).distance(rect.center()) < 0.04 * rect.height());
-            let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("v2/captures");
-            std::fs::create_dir_all(&path).unwrap();
             let label = if group {
                 "group-photo"
             } else if photo {
@@ -351,8 +349,9 @@ fn inspect(
             };
             commands
                 .spawn(Screenshot::primary_window())
-                .observe(save_to_disk(
-                    path.join(format!("{label}-{}.png", tour.site + 1)),
+                .observe(crate::live::verify::save_still(
+                    "",
+                    format!("{label}-{}.png", tour.site + 1),
                 ))
                 .observe(|_: On<ScreenshotCaptured>, mut tour: ResMut<Tour>| tour.written += 1);
             println!(

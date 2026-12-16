@@ -13,18 +13,23 @@ use crate::components::power::{Transformer, TransformerVisualTier};
 use crate::helpers::{canopy_layout, canopy_scale};
 use crate::resources::{
     AmenityType, ChargerPadType, GRID_HEIGHT, GRID_OFFSET_X, GRID_OFFSET_Y, GRID_WIDTH,
-    ImageAssets, SiteGrid, SiteId, StructureSize, TILE_SIZE, TileContent,
+    GROUND_SOLAR_ARRAY_KW_PEAK, ImageAssets, SiteGrid, SiteId, StructureSize, TILE_SIZE,
+    TileContent,
 };
 use crate::systems::sprite::get_charger_image;
+
+#[cfg(test)]
+mod tests;
 
 /// Resource tracking last processed grid revision per site for charger sync.
 /// Systems use this to detect when the grid has changed and needs re-sync.
 #[derive(Resource, Default)]
 pub struct ChargerSyncRevision(pub HashMap<SiteId, u64>);
 
-/// Resource tracking last processed grid revision per site for visual updates.
-#[derive(Resource, Default)]
-pub struct GridVisualRevision(pub HashMap<SiteId, u64>);
+/// One overhead infrastructure layer, attached to the viewed root. Keep
+/// its revision on the actual layer so deleting a layer invalidates it.
+#[derive(Component)]
+pub struct GridVisualRevision(u64);
 
 /// Resource tracking last processed grid revision per site for transformer sync.
 #[derive(Resource, Default)]
@@ -51,7 +56,9 @@ pub struct GridTileVisual {
 
 /// Marker for transformer visual
 #[derive(Component)]
-pub struct TransformerVisual;
+pub struct TransformerVisual {
+    pad: (i32, i32),
+}
 
 /// Marker for transformer load gauge bar fill
 #[derive(Component)]
@@ -186,76 +193,44 @@ pub fn spawn_grid_background(
     }
 }
 
-/// Update infrastructure overlays when grid changes.
-///
-/// **IMPORTANT**: Base tiles (grass, road, parking bays, walls, etc.) are rendered by
-/// bevy_ecs_tiled from TMX files. This system ONLY spawns entity overlays for
-/// interactive infrastructure:
-/// - Transformers (with gauge bars)
-/// - Solar arrays (with generation bars)
-/// - Batteries (with SOC bars)
-/// - Amenities (with custom state)
-///
-/// Uses revision-based change detection for robustness.
+/// Tiled renders the base map. Interactive props and gauges share a
+/// disposable parent so the whole layer follows the active site together.
 pub fn update_grid_visuals(
     mut commands: Commands,
     multi_site: Res<crate::resources::MultiSiteManager>,
     image_assets: Res<ImageAssets>,
     images: Res<Assets<Image>>,
-    existing_transformer: Query<Entity, With<TransformerVisual>>,
-    existing_solar: Query<Entity, With<SolarArrayVisual>>,
-    existing_canopy: Query<Entity, With<PhotovoltaicCanopyVisual>>,
-    existing_battery: Query<Entity, With<BatteryStorageVisual>>,
-    existing_security: Query<Entity, With<SecuritySystemVisual>>,
-    existing_booster: Query<Entity, With<RfBoosterVisual>>,
-    existing_amenity: Query<Entity, With<AmenityBuildingVisual>>,
-    mut visual_revision: ResMut<GridVisualRevision>,
+    layers: Query<(Entity, &ChildOf, &GridVisualRevision)>,
 ) {
-    // Get active site grid or return early
-    let Some(site) = multi_site.active_site() else {
+    let target = multi_site
+        .active_site()
+        .and_then(|site| Some((site.root_entity?, site)));
+    let mut current = false;
+    for (id, parent, revision) in &layers {
+        if !current
+            && target.is_some_and(|(root, site)| {
+                parent.parent() == root && revision.0 == site.grid.revision
+            })
+        {
+            current = true;
+        } else {
+            commands.entity(id).try_despawn();
+        }
+    }
+    let Some((root, site)) = target else { return };
+    if current {
         return;
-    };
+    }
+
     let grid = &site.grid;
-    let site_id = site.id;
-    let current_revision = grid.revision;
-
-    // Check if we've already processed this revision
-    let last_revision = visual_revision.0.get(&site_id).copied().unwrap_or(0);
-    if current_revision == last_revision {
-        return; // No changes since last update
-    }
-
-    // Get site root entity - required for spawning children
-    let Some(root_entity) = site.root_entity else {
-        warn!(
-            "Site {:?} has no root entity, skipping visual refresh",
-            site_id
-        );
-        return;
-    };
-
-    // Clear existing infrastructure visuals
-    for entity in &existing_transformer {
-        commands.entity(entity).try_despawn();
-    }
-    for entity in &existing_solar {
-        commands.entity(entity).try_despawn();
-    }
-    for entity in &existing_canopy {
-        commands.entity(entity).try_despawn();
-    }
-    for entity in &existing_battery {
-        commands.entity(entity).try_despawn();
-    }
-    for entity in &existing_security {
-        commands.entity(entity).try_despawn();
-    }
-    for entity in &existing_booster {
-        commands.entity(entity).try_despawn();
-    }
-    for entity in &existing_amenity {
-        commands.entity(entity).try_despawn();
-    }
+    let layer = commands
+        .spawn((
+            GridVisualRevision(grid.revision),
+            ChildOf(root),
+            Transform::default(),
+            Visibility::Inherited,
+        ))
+        .id();
 
     // Spawn entity overlays ONLY for infrastructure with dynamic state
     // All base tiles (grass, road, parking, walls, decorations) are rendered by Tiled
@@ -268,31 +243,23 @@ pub fn update_grid_visuals(
                     .get_transformer_at(x, y)
                     .map(|t| t.kva)
                     .unwrap_or(500.0);
-                spawn_transformer(
-                    &mut commands,
-                    root_entity,
-                    &image_assets,
-                    x,
-                    y,
-                    kva,
-                    site.id,
-                );
+                spawn_transformer(&mut commands, layer, &image_assets, x, y, kva, site.id);
             }
             TileContent::SolarPad => {
                 // Spawn solar array entity with generation bar overlay
-                spawn_solar_array(&mut commands, root_entity, &image_assets, x, y, site.id);
+                spawn_solar_array(&mut commands, layer, &image_assets, x, y, site.id);
             }
             TileContent::BatteryPad => {
                 // Spawn battery entity with SOC bar overlay
-                spawn_battery_storage(&mut commands, root_entity, &image_assets, x, y, site.id);
+                spawn_battery_storage(&mut commands, layer, &image_assets, x, y, site.id);
             }
             TileContent::SecurityPad => {
-                spawn_security_system(&mut commands, root_entity, &image_assets, x, y, site.id);
+                spawn_security_system(&mut commands, layer, &image_assets, x, y, site.id);
             }
             TileContent::BoosterPad => {
                 let world_pos = SiteGrid::grid_to_world(x, y);
                 let scale = TILE_SCALE * 0.25;
-                commands.entity(root_entity).with_children(|parent| {
+                commands.entity(layer).with_children(|parent| {
                     parent.spawn((
                         Sprite::from_image(image_assets.prop_rf_booster.clone()),
                         Transform::from_xyz(world_pos.x, world_pos.y, 2.0)
@@ -305,7 +272,7 @@ pub fn update_grid_visuals(
             TileContent::AmenityWifiRestrooms => {
                 spawn_amenity_building(
                     &mut commands,
-                    root_entity,
+                    layer,
                     &image_assets,
                     x,
                     y,
@@ -316,7 +283,7 @@ pub fn update_grid_visuals(
             TileContent::AmenityLoungeSnacks => {
                 spawn_amenity_building(
                     &mut commands,
-                    root_entity,
+                    layer,
                     &image_assets,
                     x,
                     y,
@@ -327,7 +294,7 @@ pub fn update_grid_visuals(
             TileContent::AmenityRestaurant => {
                 spawn_amenity_building(
                     &mut commands,
-                    root_entity,
+                    layer,
                     &image_assets,
                     x,
                     y,
@@ -338,7 +305,7 @@ pub fn update_grid_visuals(
             TileContent::AmenityDriverRestLounge => {
                 spawn_amenity_building(
                     &mut commands,
-                    root_entity,
+                    layer,
                     &image_assets,
                     x,
                     y,
@@ -354,16 +321,13 @@ pub fn update_grid_visuals(
     for canopy in &grid.photovoltaic_canopies {
         spawn_photovoltaic_canopy(
             &mut commands,
-            root_entity,
+            layer,
             &image_assets,
             &images,
             canopy,
             site.id,
         );
     }
-
-    // Update last processed revision
-    visual_revision.0.insert(site_id, current_revision);
 }
 
 // ============================================================================
@@ -406,7 +370,9 @@ fn spawn_transformer(
                 Sprite::from_image(assets.prop_transformer.clone()),
                 Transform::from_xyz(grid_center.x, grid_center.y, 2.0)
                     .with_scale(Vec3::splat(TILE_SCALE * 0.4)), // 2x2 footprint (256px PNG -> 128px)
-                TransformerVisual,
+                TransformerVisual {
+                    pad: (anchor_x, anchor_y),
+                },
                 crate::components::BelongsToSite::new(site_id),
             ))
             .with_children(|sprite_parent| {
@@ -487,7 +453,6 @@ const TRANSFORMER_GAUGE_BAR_WIDTH: f32 = 60.0;
 const TRANSFORMER_GAUGE_BAR_HEIGHT: f32 = 8.0;
 
 /// Solar array overlay layout constants
-const GROUND_SOLAR_ARRAY_KW_PEAK: f32 = 25.0;
 const SOLAR_LABEL_TEXT_Y: f32 = 18.0; // Above center
 const SOLAR_BAR_Y: f32 = -25.0; // Below center
 const SOLAR_BAR_WIDTH: f32 = 70.0;
@@ -512,72 +477,57 @@ const BATTERY_BAR_HEIGHT: f32 = 8.0;
 
 /// Update transformer load gauge bar and sprite state based on current site state
 pub fn update_transformer_gauges(
-    multi_site: Res<crate::resources::MultiSiteManager>,
     assets: Res<ImageAssets>,
-    mut load_bars: Query<
-        (&mut Sprite, &mut Transform),
-        (With<TransformerLoadBar>, Without<TransformerVisual>),
+    mut load_bars: Query<&mut Sprite, With<TransformerLoadBar>>,
+    mut visuals: Query<
+        (
+            &crate::components::BelongsToSite,
+            &TransformerVisual,
+            &Children,
+            &mut Sprite,
+        ),
+        Without<TransformerLoadBar>,
     >,
-    mut visuals: Query<&mut Sprite, (With<TransformerVisual>, Without<TransformerLoadBar>)>,
     transformers: Query<&Transformer>,
 ) {
-    let Some(site_state) = multi_site.active_site() else {
-        return;
-    };
-
-    // Calculate load percentage
-    let total_load = site_state.phase_loads.total_load();
-    let capacity = site_state.effective_capacity_kva();
-    let load_pct = if capacity > 0.0 {
-        (total_load / capacity).clamp(0.0, 1.0)
-    } else {
-        0.0
-    };
-
-    let bar_width = TRANSFORMER_GAUGE_BAR_WIDTH;
-
-    // Determine bar color based on overload countdown progress
-    let overload_progress = transformers
-        .iter()
-        .next()
-        .map(|t| t.overload_seconds / 90.0)
-        .unwrap_or(0.0);
-
-    let bar_color = if overload_progress > 0.67 {
-        Color::srgba(1.0, 0.2, 0.1, 1.0)
-    } else if overload_progress > 0.33 {
-        Color::srgba(1.0, 0.6, 0.1, 1.0)
-    } else if overload_progress > 0.0 {
-        Color::srgba(1.0, 0.85, 0.2, 1.0)
-    } else {
-        Color::srgba(0.15, 0.7, 1.0, 1.0)
-    };
-
-    for (mut sprite, _transform) in &mut load_bars {
-        let target_width = bar_width * load_pct;
-        let current_width = sprite.custom_size.map(|s| s.x).unwrap_or(0.0);
-        let fill_width = current_width + (target_width - current_width) * 0.15;
-        sprite.custom_size = Some(Vec2::new(fill_width, TRANSFORMER_GAUGE_BAR_HEIGHT));
-        sprite.color = bar_color;
-    }
-
-    if let Some(transformer) = transformers.iter().next() {
-        let new_image = if transformer.destroyed {
-            assets.prop_transformer_destroyed.clone()
-        } else if transformer.on_fire {
-            assets.prop_transformer_critical.clone()
-        } else {
-            match transformer.visual_tier {
-                TransformerVisualTier::Critical => assets.prop_transformer_critical.clone(),
-                TransformerVisualTier::Warning => assets.prop_transformer_hot.clone(),
-                TransformerVisualTier::Normal => assets.prop_transformer.clone(),
-            }
+    for (owner, visual, children, mut sprite) in &mut visuals {
+        let Some(unit) = transformers
+            .iter()
+            .find(|t| t.site_id == owner.site_id && t.grid_pos == visual.pad)
+        else {
+            continue;
         };
+        let image = if unit.destroyed {
+            &assets.prop_transformer_destroyed
+        } else if unit.on_fire || unit.visual_tier == TransformerVisualTier::Critical {
+            &assets.prop_transformer_critical
+        } else if unit.visual_tier == TransformerVisualTier::Warning {
+            &assets.prop_transformer_hot
+        } else {
+            &assets.prop_transformer
+        };
+        if sprite.image != *image {
+            sprite.image = image.clone();
+        }
 
-        for mut sprite in &mut visuals {
-            if sprite.image != new_image {
-                sprite.image = new_image.clone();
-            }
+        // Read the same transformer's own kVA and warning thresholds.
+        let overload = unit.overload_progress();
+        let color = if overload >= 0.67 {
+            Color::srgba(1.0, 0.2, 0.1, 1.0)
+        } else if overload >= 0.33 {
+            Color::srgba(1.0, 0.6, 0.1, 1.0)
+        } else if overload > 0.0 {
+            Color::srgba(1.0, 0.85, 0.2, 1.0)
+        } else {
+            Color::srgba(0.15, 0.7, 1.0, 1.0)
+        };
+        let width = TRANSFORMER_GAUGE_BAR_WIDTH * (unit.load_percentage() / 100.).min(1.);
+        let mut gauges = load_bars.iter_many_mut(children.iter());
+        while let Some(mut bar) = gauges.fetch_next() {
+            let current = bar.custom_size.map_or(0., |s| s.x);
+            let fill = current + (width - current) * 0.15;
+            bar.custom_size = Some(Vec2::new(fill, TRANSFORMER_GAUGE_BAR_HEIGHT));
+            bar.color = color;
         }
     }
 }
@@ -1279,8 +1229,7 @@ pub fn sync_chargers_with_grid(
         let advertiser_probability = site.service_strategy.advertiser_interest_probability();
 
         // Check if we've already processed this revision
-        let last_revision = sync_revision.0.get(&site_id).copied().unwrap_or(0);
-        if current_revision == last_revision {
+        if sync_revision.0.get(&site_id) == Some(&current_revision) {
             return; // No changes since last sync
         }
 
@@ -1525,12 +1474,28 @@ pub(crate) fn spawn_grid_charger(
     charger_entity
 }
 
+/// Both construction and checkpoint restoration bind the unit to its lot
+/// and its particular installation. A sale removes the placement, so a new
+/// transformer on the same pad never inherits the first unit's damage.
+pub(crate) fn spawn_grid_transformer(
+    commands: &mut Commands,
+    site: &mut crate::resources::SiteState,
+    transformer: Transformer,
+) {
+    let (x, y) = transformer.grid_pos;
+    let Some(root) = site.root_entity else { return };
+    let Some(pad) = site.grid.get_transformer_at_mut(x, y) else {
+        return;
+    };
+    pad.entity = Some(commands.spawn((transformer, ChildOf(root))).id());
+}
+
 /// Sync transformer logic entities with the grid.
 /// Mirrors `sync_chargers_with_grid`: uses revision-based change detection to despawn
 /// transformer entities that were sold and spawn new ones that were placed.
 pub fn sync_transformers_with_grid(
     mut commands: Commands,
-    multi_site: Res<crate::resources::MultiSiteManager>,
+    mut multi_site: ResMut<crate::resources::MultiSiteManager>,
     existing_transformers: Query<(Entity, &Transformer)>,
     mut sync_revision: ResMut<TransformerSyncRevision>,
 ) {
@@ -1542,16 +1507,23 @@ pub fn sync_transformers_with_grid(
     let grid = &site.grid;
     let current_revision = grid.revision;
 
-    let last_revision = sync_revision.0.get(&site_id).copied().unwrap_or(0);
-    if current_revision == last_revision {
+    if site.root_entity.is_none() || sync_revision.0.get(&site_id) == Some(&current_revision) {
         return;
     }
 
     let mut existing_positions: HashMap<(i32, i32), Entity> = HashMap::new();
     for (entity, transformer) in &existing_transformers {
-        if transformer.site_id == site_id {
-            existing_positions.insert(transformer.grid_pos, entity);
+        if transformer.site_id != site_id {
+            continue;
         }
+        let (x, y) = transformer.grid_pos;
+        if let Some(pad) = grid.get_transformer_at(x, y)
+            && (pad.entity != Some(entity) || pad.kva != transformer.rating_kva)
+        {
+            commands.entity(entity).try_despawn();
+            continue;
+        }
+        existing_positions.insert(transformer.grid_pos, entity);
     }
 
     let diff = compute_transformer_diff(grid, &existing_positions);
@@ -1564,6 +1536,9 @@ pub fn sync_transformers_with_grid(
         );
     }
 
+    let Some(site) = multi_site.active_site_mut() else {
+        return;
+    };
     for ((x, y), kva) in &diff.to_spawn {
         let transformer = Transformer {
             site_id,
@@ -1572,7 +1547,7 @@ pub fn sync_transformers_with_grid(
             thermal_limit_c: 110.0,
             ..default()
         };
-        commands.spawn(transformer);
+        spawn_grid_transformer(&mut commands, site, transformer);
         info!(
             "Spawned transformer logic entity at ({}, {}) with {} kVA for site {:?}",
             x, y, kva, site_id

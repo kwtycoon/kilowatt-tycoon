@@ -10,7 +10,7 @@ use crate::live::{
 };
 use bevy::{
     prelude::*,
-    render::view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk},
+    render::view::screenshot::{Screenshot, ScreenshotCaptured},
     time::TimeUpdateStrategy,
 };
 use kilowatt_tycoon::{
@@ -21,7 +21,7 @@ use kilowatt_tycoon::{
     systems::{AmbientTrafficTimer, GameSystemSet},
     ui::{RadialMenuAction, RadialMenuButton},
 };
-use std::{path::PathBuf, time::Duration};
+use std::time::Duration;
 
 // The dedicated film samples 90 Hz through the break, then eases back
 // to 30 Hz. The extra frames cover the same amount of simulated time.
@@ -936,14 +936,12 @@ fn verify(
     );
     if let Some(label) = trial.snap.take() {
         let name = std::env::var("KW_HERO").unwrap_or_else(|_| "doc".into());
-        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("v2/captures/hero");
-        std::fs::create_dir_all(&dir).unwrap();
         println!("At frame {} {label}", film.frames());
         if !film.active() {
             trial.shots += 1;
             commands
                 .spawn(Screenshot::primary_window())
-                .observe(save_to_disk(dir.join(format!("{name}-{label}.png"))))
+                .observe(super::save_still("hero", format!("{name}-{label}.png")))
                 .observe(|_: On<ScreenshotCaptured>, mut report: ResMut<Trial>| {
                     report.saved += 1;
                 });

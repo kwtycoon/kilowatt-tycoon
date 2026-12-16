@@ -2,10 +2,7 @@
 //! incidents and fleet visits never affect a user's save or random encounters.
 use super::super::{Orbit, input::SiteProjection, people::Actors, photo, traffic::Poses};
 use super::{Run, drive};
-use bevy::{
-    prelude::*,
-    render::view::screenshot::{Screenshot, save_to_disk},
-};
+use bevy::{prelude::*, render::view::screenshot::Screenshot};
 use kilowatt_tycoon::{
     components::*,
     resources::{GameClock, MultiSiteManager, SiteGrid, TILE_SIZE},
@@ -14,7 +11,7 @@ use kilowatt_tycoon::{
         power::{EmergencyFiretruck, FiretruckPhase},
     },
 };
-use std::{f32::consts::FRAC_PI_2, path::PathBuf};
+use std::f32::consts::FRAC_PI_2;
 
 /// Individual views after the group shots. Each vehicle occupies the same
 /// stretch of lane to keep comparisons free from foreground obstructions.
@@ -137,11 +134,9 @@ fn stage(
         orbit.pitch = pitch;
     };
     let capture = |commands: &mut Commands, name: &str| {
-        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("v2/captures");
-        std::fs::create_dir_all(&path).unwrap();
         commands
             .spawn(Screenshot::primary_window())
-            .observe(save_to_disk(path.join(format!("{name}.png"))));
+            .observe(super::save_still("", format!("{name}.png")));
     };
     let remove = |ids: Vec<Entity>, commands: &mut Commands| {
         for e in ids {

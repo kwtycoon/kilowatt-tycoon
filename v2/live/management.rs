@@ -95,8 +95,10 @@ pub(super) fn escape(
         } else if energy.open || selected.0.is_some() {
             energy.open = false;
             selected.0 = None;
-        } else if mode.compact && build.selected_tool != BuildTool::Select {
-            super::deck::cancel_tool(&mut build);
+        } else if build.selected_tool != BuildTool::Select || build.is_dragging {
+            // Shared build input cancels a tool before a later press can
+            // close the drawer or pause the shift.
+            return;
         } else if mode.follow.enabled {
             mode.follow.enabled = false;
         } else if mode.compact && mode.drawer {

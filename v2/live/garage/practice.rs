@@ -381,7 +381,7 @@ fn rehearse(
     if let Some(s) = garage.active.as_ref() {
         assert_eq!(s.number, 4);
         if option("rates") && s.briefing {
-            use bevy::render::view::screenshot::{Screenshot, save_to_disk};
+            use bevy::render::view::screenshot::Screenshot;
             use kilowatt_tycoon::resources::TechnicianRate;
             if !s.can_hire() {
                 return;
@@ -406,10 +406,9 @@ fn rehearse(
             };
             if rates.frames == 6 {
                 let hero_name = kind.call_sign().to_lowercase();
-                let file = format!("v2/captures/{hero_name}-{label}.png");
-                commands
-                    .spawn(Screenshot::primary_window())
-                    .observe(save_to_disk(file));
+                commands.spawn(Screenshot::primary_window()).observe(
+                    crate::live::verify::save_still("", format!("{hero_name}-{label}.png")),
+                );
             }
             if rates.frames < 14 {
                 return;

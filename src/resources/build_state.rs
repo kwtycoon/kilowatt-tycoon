@@ -1,6 +1,9 @@
 //! Build mode state and resources
 
-use super::site_grid::{AmenityType, PHOTOVOLTAIC_CANOPY_KW_PER_CHARGER, StructureSize};
+use super::site_grid::{
+    AmenityType, BATTERY_UNIT_KWH, ChargerPadType, GROUND_SOLAR_ARRAY_KW_PEAK,
+    PHOTOVOLTAIC_CANOPY_KW_PER_CHARGER, StructureSize, TileContent,
+};
 use bevy::prelude::*;
 
 /// Tool types available in build mode
@@ -31,6 +34,43 @@ pub enum BuildTool {
     Sell,
 }
 
+/// Hardware shared by the catalog, the placement rules and both sale paths.
+/// Keep this derived from the selected tool or installed hardware, out of saves.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum Equipment {
+    Charger(ChargerPadType),
+    Transformer(f32),
+    Solar,
+    Canopy,
+    Battery,
+    Security,
+    Booster,
+    Amenity(AmenityType),
+}
+
+impl Equipment {
+    /// Reverse lookup is only needed when valuing installed hardware. Custom
+    /// scenario equipment without a catalog entry has no purchase to refund.
+    pub(crate) fn catalog_cost(self) -> i32 {
+        BuildTool::all_placeables()
+            .iter()
+            .find(|tool| tool.equipment() == Some(self))
+            .map_or(0, BuildTool::cost)
+    }
+
+    pub(crate) fn anchor(self) -> Option<TileContent> {
+        match self {
+            Self::Transformer(_) => Some(TileContent::TransformerPad),
+            Self::Solar => Some(TileContent::SolarPad),
+            Self::Battery => Some(TileContent::BatteryPad),
+            Self::Security => Some(TileContent::SecurityPad),
+            Self::Amenity(kind) => Some(kind.tile_content()),
+            Self::Booster => Some(TileContent::BoosterPad),
+            Self::Charger(_) | Self::Canopy => None,
+        }
+    }
+}
+
 impl BuildTool {
     pub fn display_name(&self) -> &'static str {
         match self {
@@ -59,49 +99,58 @@ impl BuildTool {
         }
     }
 
-    /// Cost to place this item (0 for select/sell)
-    pub fn cost(&self) -> i32 {
+    // Every real tool has one model and one base price. The two legacy
+    // construction tools still have costs, but cannot be placed by players.
+    fn catalog_entry(&self) -> (Option<Equipment>, i32) {
+        use Equipment::*;
         match self {
-            BuildTool::Select => 0,
-            BuildTool::Road => 50,
-            BuildTool::ParkingBay => 100,
-            BuildTool::ChargerL2 => 3000,
-            BuildTool::ChargerDCFC50 => 40000,  // $40k budget DCFC
-            BuildTool::ChargerDCFC100 => 60000, // $60k DCFC with built-in video ads
-            BuildTool::ChargerDCFC150 => 80000, // $80k standard DCFC
-            BuildTool::ChargerDCFC350 => 150000, // $150k premium DCFC
-            BuildTool::Transformer100kVA => 25000, // $25k for 100 kVA
-            BuildTool::Transformer500kVA => 50000, // $50k for 500 kVA
-            BuildTool::Transformer1000kVA => 80000, // $80k for 1000 kVA
-            BuildTool::Transformer2500kVA => 175000, // $175k for 2500 kVA
-            BuildTool::SolarCanopy => 24000,    // $24k for 3x2 (25kW) solar array
-            BuildTool::PhotovoltaicCanopy => 18000, // $18k base cost per covered charger
-            BuildTool::BatteryStorage => 50000, // $50k for 2x2 (200kWh) battery
-            BuildTool::SecuritySystem => 80000, // $80k for 2x2 lot-wide security system
-            BuildTool::RfBooster => 25000,      // $25k for 1x1 RF signal booster
-            BuildTool::AmenityWifiRestrooms => 15000, // $15k for 3x3 WiFi+Restrooms
-            BuildTool::AmenityLoungeSnacks => 50000, // $50k for 4x4 Lounge+Snacks
-            BuildTool::AmenityRestaurant => 150000, // $150k for 5x4 Restaurant
-            BuildTool::AmenityDriverRestLounge => 25000, // $25k for 3x3 Driver Rest Lounge
-            BuildTool::Sell => 0,
+            Self::Select | Self::Sell => (None, 0),
+            Self::Road => (None, 50),
+            Self::ParkingBay => (None, 100),
+            Self::ChargerL2 => (Some(Charger(ChargerPadType::L2)), 3_000),
+            Self::ChargerDCFC50 => (Some(Charger(ChargerPadType::DCFC50)), 40_000),
+            Self::ChargerDCFC100 => (Some(Charger(ChargerPadType::DCFC100)), 60_000),
+            Self::ChargerDCFC150 => (Some(Charger(ChargerPadType::DCFC150)), 80_000),
+            Self::ChargerDCFC350 => (Some(Charger(ChargerPadType::DCFC350)), 150_000),
+            Self::Transformer100kVA => (Some(Transformer(100.)), 25_000),
+            Self::Transformer500kVA => (Some(Transformer(500.)), 50_000),
+            Self::Transformer1000kVA => (Some(Transformer(1000.)), 80_000),
+            Self::Transformer2500kVA => (Some(Transformer(2500.)), 175_000),
+            Self::SolarCanopy => (Some(Solar), 24_000),
+            Self::PhotovoltaicCanopy => (Some(Canopy), 18_000),
+            Self::BatteryStorage => (Some(Battery), 50_000),
+            Self::SecuritySystem => (Some(Security), 80_000),
+            Self::RfBooster => (Some(Booster), 25_000),
+            Self::AmenityWifiRestrooms => (Some(Amenity(AmenityType::WifiRestrooms)), 15_000),
+            Self::AmenityLoungeSnacks => (Some(Amenity(AmenityType::LoungeSnacks)), 50_000),
+            Self::AmenityRestaurant => (Some(Amenity(AmenityType::Restaurant)), 150_000),
+            Self::AmenityDriverRestLounge => (Some(Amenity(AmenityType::DriverRestLounge)), 25_000),
+        }
+    }
+
+    pub(crate) fn equipment(&self) -> Option<Equipment> {
+        self.catalog_entry().0
+    }
+
+    pub fn cost(&self) -> i32 {
+        self.catalog_entry().1
+    }
+
+    pub fn charger_model(&self) -> Option<ChargerPadType> {
+        match self.equipment()? {
+            Equipment::Charger(model) => Some(model),
+            _ => None,
         }
     }
 
     /// Capacity provided by this equipment
     pub fn capacity_info(&self) -> Option<(f32, &'static str)> {
-        match self {
-            BuildTool::ChargerDCFC50 => Some((50.0, "kW")),
-            BuildTool::ChargerDCFC100 => Some((100.0, "kW")),
-            BuildTool::ChargerDCFC150 => Some((150.0, "kW")),
-            BuildTool::ChargerDCFC350 => Some((350.0, "kW")),
-            BuildTool::Transformer100kVA => Some((100.0, "kVA")),
-            BuildTool::Transformer500kVA => Some((500.0, "kVA")),
-            BuildTool::Transformer1000kVA => Some((1000.0, "kVA")),
-            BuildTool::Transformer2500kVA => Some((2500.0, "kVA")),
-            BuildTool::SolarCanopy => Some((25.0, "kW")), // 3x2 solar = 25kW
-            BuildTool::PhotovoltaicCanopy => Some((PHOTOVOLTAIC_CANOPY_KW_PER_CHARGER, "kW")),
-            BuildTool::BatteryStorage => Some((200.0, "kWh")), // 2x2 battery = 200kWh
-            BuildTool::SecuritySystem => None, // Security system doesn't have a capacity metric
+        match self.equipment()? {
+            Equipment::Charger(model) if model.is_dcfc() => Some((model.power_kw(), "kW")),
+            Equipment::Transformer(kva) => Some((kva, "kVA")),
+            Equipment::Solar => Some((GROUND_SOLAR_ARRAY_KW_PEAK, "kW")),
+            Equipment::Canopy => Some((PHOTOVOLTAIC_CANOPY_KW_PER_CHARGER, "kW")),
+            Equipment::Battery => Some((BATTERY_UNIT_KWH, "kWh")),
             _ => None,
         }
     }
@@ -124,30 +173,18 @@ impl BuildTool {
         })
     }
 
-    /// Check if this is any transformer type
     pub fn is_transformer(&self) -> bool {
-        matches!(
-            self,
-            BuildTool::Transformer100kVA
-                | BuildTool::Transformer500kVA
-                | BuildTool::Transformer1000kVA
-                | BuildTool::Transformer2500kVA
-        )
+        self.transformer_kva().is_some()
     }
 
-    /// Get the kVA rating for transformer tools
     pub fn transformer_kva(&self) -> Option<f32> {
-        match self {
-            BuildTool::Transformer100kVA => Some(100.0),
-            BuildTool::Transformer500kVA => Some(500.0),
-            BuildTool::Transformer1000kVA => Some(1000.0),
-            BuildTool::Transformer2500kVA => Some(2500.0),
+        match self.equipment()? {
+            Equipment::Transformer(kva) => Some(kva),
             _ => None,
         }
     }
 
-    /// Get all placeable tools (excluding select)
-    /// Note: Road and ParkingBay are pre-built in templates, so only chargers + transformer are placeable by players
+    /// Player-purchasable equipment, excluding selection, sale and terrain.
     pub fn all_placeables() -> &'static [BuildTool] {
         &[
             BuildTool::ChargerL2,
@@ -171,43 +208,23 @@ impl BuildTool {
         ]
     }
 
-    /// Check if this is any DCFC charger type
     pub fn is_dcfc(&self) -> bool {
-        matches!(
-            self,
-            BuildTool::ChargerDCFC50
-                | BuildTool::ChargerDCFC100
-                | BuildTool::ChargerDCFC150
-                | BuildTool::ChargerDCFC350
-        )
+        self.charger_model().is_some_and(|model| model.is_dcfc())
     }
 
     pub fn amenity_type(&self) -> Option<AmenityType> {
-        Some(match self {
-            Self::AmenityWifiRestrooms => AmenityType::WifiRestrooms,
-            Self::AmenityLoungeSnacks => AmenityType::LoungeSnacks,
-            Self::AmenityRestaurant => AmenityType::Restaurant,
-            Self::AmenityDriverRestLounge => AmenityType::DriverRestLounge,
-            _ => return None,
-        })
+        match self.equipment()? {
+            Equipment::Amenity(amenity) => Some(amenity),
+            _ => None,
+        }
     }
 
     pub fn is_amenity(&self) -> bool {
         self.amenity_type().is_some()
     }
 
-    /// Get the structure size for multi-tile structures
     pub fn structure_size(&self) -> Option<StructureSize> {
-        match self {
-            BuildTool::Transformer100kVA
-            | BuildTool::Transformer500kVA
-            | BuildTool::Transformer1000kVA
-            | BuildTool::Transformer2500kVA => Some(StructureSize::TwoByTwo),
-            BuildTool::SolarCanopy => Some(StructureSize::ThreeByTwo),
-            BuildTool::BatteryStorage => Some(StructureSize::TwoByTwo),
-            BuildTool::SecuritySystem => Some(StructureSize::TwoByTwo),
-            _ => self.amenity_type().map(|kind| kind.size()),
-        }
+        self.equipment()?.anchor()?.structure_size()
     }
 
     /// Get the structure size for all tools (including single-tile items)
@@ -215,16 +232,8 @@ impl BuildTool {
         self.structure_size().unwrap_or(StructureSize::Single)
     }
 
-    /// Check if this is any charger type
     pub fn is_charger(&self) -> bool {
-        matches!(
-            self,
-            BuildTool::ChargerL2
-                | BuildTool::ChargerDCFC50
-                | BuildTool::ChargerDCFC100
-                | BuildTool::ChargerDCFC150
-                | BuildTool::ChargerDCFC350
-        )
+        self.charger_model().is_some()
     }
 
     /// Cost for a photovoltaic canopy spanning the given number of chargers.

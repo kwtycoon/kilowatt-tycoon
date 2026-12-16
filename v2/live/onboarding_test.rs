@@ -15,7 +15,7 @@ use bevy::{
         mouse::MouseButtonInput,
     },
     prelude::*,
-    render::view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk},
+    render::view::screenshot::{Screenshot, ScreenshotCaptured},
     time::TimeUpdateStrategy,
     ui::UiGlobalTransform,
     window::PrimaryWindow,
@@ -28,7 +28,7 @@ use kilowatt_tycoon::{
     systems::garage::{Action as Repair, Circuit},
     ui::{self, SecondaryNav as Tab},
 };
-use std::{path::PathBuf, time::Duration};
+use std::time::Duration;
 
 #[path = "onboarding_test/callout.rs"]
 mod callout;
@@ -179,8 +179,6 @@ const OPEN: usize = 120;
 const NAME: &str = "Alex Wells";
 
 fn capture(commands: &mut Commands, visit: &mut Visit, name: &str) {
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("v2/captures");
-    std::fs::create_dir_all(&dir).unwrap();
     visit.shots += 1;
     let flow = if visit.booked {
         "booked"
@@ -199,7 +197,7 @@ fn capture(commands: &mut Commands, visit: &mut Visit, name: &str) {
     };
     commands
         .spawn(Screenshot::primary_window())
-        .observe(save_to_disk(dir.join(format!("{flow}-{name}.png"))))
+        .observe(super::save_still("", format!("{flow}-{name}.png")))
         .observe(|_: On<ScreenshotCaptured>, mut test: ResMut<Visit>| test.saved += 1);
 }
 

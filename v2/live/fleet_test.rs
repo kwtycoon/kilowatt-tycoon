@@ -16,7 +16,7 @@ use bevy::{
         mouse::{MouseButtonInput, MouseScrollUnit, MouseWheel},
     },
     prelude::*,
-    render::view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk},
+    render::view::screenshot::{Screenshot, ScreenshotCaptured},
     time::TimeUpdateStrategy,
     ui::UiGlobalTransform,
     window::PrimaryWindow,
@@ -34,7 +34,6 @@ use kilowatt_tycoon::{
 use rust_decimal::Decimal;
 use std::{
     collections::{HashMap, HashSet},
-    path::PathBuf,
     time::Duration,
 };
 
@@ -122,13 +121,11 @@ struct Trial {
 
 impl Trial {
     fn snap(&mut self, commands: &mut Commands, stage: &str) {
-        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("v2/captures");
-        std::fs::create_dir_all(&dir).unwrap();
         self.pending += 1;
         let file = format!("fleet-{}-{stage}.png", route(self.day).operator);
         commands
             .spawn(Screenshot::primary_window())
-            .observe(save_to_disk(dir.join(file)))
+            .observe(super::save_still("", file))
             .observe(|_: On<ScreenshotCaptured>, mut test: ResMut<Trial>| test.pending -= 1);
     }
 }

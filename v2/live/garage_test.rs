@@ -11,7 +11,7 @@ use crate::live::{
 };
 use bevy::{
     prelude::*,
-    render::view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk},
+    render::view::screenshot::{Screenshot, ScreenshotCaptured},
     time::TimeUpdateStrategy,
     ui::{CalculatedClip, UiGlobalTransform},
 };
@@ -27,7 +27,7 @@ use kilowatt_tycoon::{
         garage::{Action, BayStatus, Incident, Location, Status, Test},
     },
 };
-use std::{path::PathBuf, time::Duration};
+use std::time::Duration;
 
 #[derive(Copy, Clone)]
 struct Stroke {
@@ -103,10 +103,12 @@ pub(super) fn install(app: &mut App) {
     let canopy = flag("--verify-garage-canopy");
     let ac = flag("--verify-garage-ac");
     let mut run = app.world_mut().resource_mut::<Run>();
-    run.cabinet = unit.map(|(tool, _)| tool);
+    run.cabinet = unit;
     run.canopy = canopy.then_some(if ac { (4, 5) } else { (10, 9) });
     app.insert_resource(Trial {
-        dc: unit.map(|(_, pad)| pad.power_kw() as u16),
+        dc: unit
+            .and_then(|tool| tool.charger_model())
+            .map(|pad| pad.power_kw() as u16),
         live: flag("--verify-garage-live") || flag("--verify-garage-fatal"),
         fatal: flag("--verify-garage-fatal"),
         ac,
@@ -730,12 +732,7 @@ fn snap(t: &mut Trial, commands: &mut Commands, video: Option<Entity>, name: &st
         return;
     }
     t.captured.push(name.to_string());
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(if t.canopy {
-        "v2/captures/garage-canopy"
-    } else {
-        "v2/captures/garage"
-    });
-    std::fs::create_dir_all(&dir).unwrap();
+    let group = if t.canopy { "garage-canopy" } else { "garage" };
     let dc;
     let prefix = if let Some(kw) = t.dc {
         if !matches!(
@@ -793,7 +790,7 @@ fn snap(t: &mut Trial, commands: &mut Commands, video: Option<Entity>, name: &st
     let id = video.unwrap_or_else(|| commands.spawn(Screenshot::primary_window()).id());
     commands
         .entity(id)
-        .observe(save_to_disk(dir.join(format!("{prefix}{name}.png"))))
+        .observe(super::save_still(group, format!("{prefix}{name}.png")))
         .observe(|_: On<ScreenshotCaptured>, mut t: ResMut<Trial>| t.files += 1);
     t.snaps += 1;
 }

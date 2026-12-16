@@ -5,7 +5,7 @@ use super::super::deck::Action;
 use bevy::{
     input::{ButtonState, InputSystems, mouse::MouseButtonInput},
     prelude::*,
-    render::view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk},
+    render::view::screenshot::{Screenshot, ScreenshotCaptured},
     time::TimeUpdateStrategy,
     ui::UiGlobalTransform,
     window::PrimaryWindow,
@@ -158,12 +158,10 @@ impl Probe {
     }
 
     fn capture(&mut self, commands: &mut Commands, label: &str) {
-        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("v2/captures");
-        fs::create_dir_all(&path).unwrap();
         self.pending += 1;
         commands
             .spawn(Screenshot::primary_window())
-            .observe(save_to_disk(path.join(format!("return-{label}.png"))))
+            .observe(super::save_still("", format!("return-{label}.png")))
             .observe(|_: On<ScreenshotCaptured>, mut probe: ResMut<Probe>| probe.pending -= 1);
     }
 }

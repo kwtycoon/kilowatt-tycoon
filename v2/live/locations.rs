@@ -56,7 +56,6 @@ enum Reading {
 
 #[derive(PartialEq)]
 struct Listing {
-    index: usize,
     kind: SiteArchetype,
     name: String,
     site: Option<SiteId>,
@@ -144,8 +143,7 @@ fn menu(
         let entries = sites
             .available_sites_list()
             .iter()
-            .enumerate()
-            .map(|(index, source)| {
+            .map(|source| {
                 let kind = source.archetype;
                 let owned = sites.owned_sites.values().find(|s| s.archetype == kind);
                 if let std::collections::hash_map::Entry::Vacant(slot) = counts.entry(kind) {
@@ -157,7 +155,6 @@ fn menu(
                     }
                 }
                 Listing {
-                    index,
                     kind,
                     name: source.name.clone(),
                     site: owned.map(|s| s.id),

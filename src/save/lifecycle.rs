@@ -104,8 +104,6 @@ pub(super) fn reset(world: &mut World, mut started: Local<bool>) {
         systems::DailyRobberyTracker,
         systems::ChargerSyncRevision,
         systems::TransformerSyncRevision,
-        systems::GridVisualRevision,
-        systems::ActivePathfindingGrid,
         systems::gameplay_tips::GameplayTipsState,
         ui::PowerPanelState,
         ui::TutorialFaultInjected,

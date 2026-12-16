@@ -3,21 +3,62 @@
 # Requires the same graphics support as cargo v2, including on build machines.
 set -eu
 cd "$(dirname "$0")/../.."
+quick=false
+logs_only=false
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --quick) quick=true ;;
+        --logs-only) logs_only=true ;;
+        *) break ;;
+    esac
+    shift
+done
+# Each stage is listed once. Keep the standard tour short enough to run
+# without repeating every cabinet size and operator combination.
+standard='operators host mallard onboarding guided shift maintenance booked menus return smoke
+traffic wear service garage garage-practice garage-hire garage-rates garage-clear
+garage-flow garage-ac garage-tech garage-live garage-fatal garage-touch
+garage-rework garage-fit garage-rack jam jam-tech jam-guard jam-overview jam-close
+management upgrades lighting parking cast people incidents hero navigation preopen
+sites open-days fleet fleet-fast bays panels marina connectors'
+variants='garage-canopy garage-canopy-ac garage-canopy-tech garage-rates-ant
+garage-rates-mallard garage-exit garage-filter garage-50 garage-100 garage-150
+garage-350 garage-350-touch marina-rescue'
 if [ "$#" -eq 0 ]; then
-    set -- operators host mallard onboarding guided shift maintenance booked menus return smoke traffic wear service garage garage-practice garage-hire garage-rates garage-clear garage-flow garage-ac garage-tech garage-live garage-fatal garage-touch garage-rework garage-fit garage-rack jam jam-tech jam-guard jam-overview jam-close management upgrades lighting parking cast people incidents hero navigation preopen sites open-days fleet fleet-fast bays panels marina connectors
+    set -- $standard
+elif [ "$#" -eq 1 ]; then
+    case "$1" in
+        --list) printf '%s\n' $standard $variants; exit 0 ;;
+        --all) set -- $standard $variants ;;
+    esac
 fi
 for stage do
-    case "$stage" in
-        operators|host|mallard|onboarding|guided|shift|maintenance|booked|menus|return|smoke|traffic|management|upgrades|lighting|parking|cast|people|incidents|hero|navigation|preopen|sites|wear|service|garage|garage-canopy|garage-canopy-ac|garage-canopy-tech|garage-practice|garage-hire|garage-rates|garage-rates-ant|garage-rates-mallard|garage-exit|garage-clear|garage-flow|garage-ac|garage-tech|garage-live|garage-fatal|garage-touch|garage-rework|garage-fit|garage-rack|garage-filter|garage-50|garage-100|garage-150|garage-350|garage-350-touch|jam|jam-tech|jam-guard|jam-overview|jam-close|connectors|open-days|fleet|fleet-fast|marina|marina-rescue|bays|panels) ;;
-        *) printf 'Unknown native playtest "%s"\n' "$stage" >&2; exit 2 ;;
-    esac
+    known=false
+    for name in $standard $variants; do
+        if [ "$stage" = "$name" ]; then
+            known=true
+            break
+        fi
+    done
+    if [ "$known" = false ]; then
+        printf 'Unknown native playtest "%s"\n' "$stage" >&2
+        exit 2
+    fi
 done
 
-cargo build --locked --features v2 --bin kilowatt_tycoon
+build_game() {
+    cargo build --locked --features v2 --bin kilowatt_tycoon "$@"
+}
+if [ "$quick" = true ]; then
+    build_game --config .cargo/v2-fast.toml
+else
+    build_game
+fi
 game="${CARGO_TARGET_DIR:-target}/debug/kilowatt_tycoon"
 export BEVY_ASSET_ROOT="$PWD" CARGO_MANIFEST_DIR="$PWD" RUST_LOG="${RUST_LOG:-warn}"
 unset KW_TOUR_FRAMES KW_SAVE_DIR
-logs=v2/captures/checks
+output=${KW_VERIFY_DIR:-}
+logs=${output:-v2/captures}/checks
 mkdir -p "$logs"
 cleanup_test_slot() {
     for file in "$KW_SAVE_DIR"/.kw-return-probe "$KW_SAVE_DIR"/.expected \
@@ -27,6 +68,16 @@ cleanup_test_slot() {
     rmdir "$KW_SAVE_DIR"
 }
 run_stage() (
+    # Several scenarios use the same screenshot names. A separate folder
+    # per stage preserves them all when collecting a full run.
+    if [ -n "$output" ]; then
+        export KW_VERIFY_DIR="$output/$stage"
+    fi
+    if [ "$stage" = fleet-fast ]; then
+        export KW_FLEET_FAST=1
+    else
+        unset KW_FLEET_FAST
+    fi
     if [ "$stage" = return ]; then
         # Both invocations get exactly this disposable slot. Never let an
         # inherited env var point a test at a player's actual company.
@@ -41,13 +92,14 @@ run_stage() (
         "$game" --3d --verify-3d "$@"
     fi
 )
-fatal='panicked at|wind-down force-ended|stuck .*forcing exit|ERROR bevy_(render|pbr|asset)|failed to process shader'
+# An invalid Bevy system parameter skips that system even when the rest
+# of the scenario runs to completion and prints its verification marker.
+fatal='panicked at|Encountered an error in system|wind-down force-ended|stuck .*forcing exit|ERROR bevy_(render|pbr|asset)|failed to process shader|Cannot save screenshot'
 for stage do
     log="$logs/$stage.log"
     echo "Running $stage"
     flag="--verify-$stage"
-    if [ "$stage" = fleet-fast ]; then flag=--verify-fleet; export KW_FLEET_FAST=1; fi
-    if [ "$stage" = fleet ]; then unset KW_FLEET_FAST; fi
+    if [ "$stage" = fleet-fast ]; then flag=--verify-fleet; fi
     if [ "$stage" = smoke ]; then flag=""; fi
     if [ "$stage" = guided ]; then set -- --verify-onboarding --guided; else set -- ${flag:+"$flag"}; fi
     case "$stage" in
@@ -64,6 +116,7 @@ for stage do
         garage-350-touch) set -- --verify-garage-rack --verify-garage-touch --dc=350 --mute ;;
         garage-50|garage-100|garage-150|garage-350) set -- --verify-garage-rack "--dc=${stage#garage-}" --mute ;;
     esac
+    if [ "$logs_only" = true ]; then set -- "$@" --verify-logs-only; fi
     if ! run_stage "$@" >"$log" 2>&1 ||
         ! grep -q '^Verified' "$log" ||
         { [ "$stage" = return ] && [ "$(grep -c '^Verified' "$log")" -ne 2 ]; } ||

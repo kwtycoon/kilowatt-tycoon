@@ -271,9 +271,10 @@ pub fn spawn_fire_started_toast(
                     });
 
                 parent.spawn((
-                    Text::new(
-                        "$5,000 fine for poor planning. Reputation damaged. Firetruck dispatched.",
-                    ),
+                    Text::new(format!(
+                        "{} fine for poor planning. Reputation damaged. Firetruck dispatched.",
+                        crate::ui::whole_dollars(crate::systems::power::FIRE_INCIDENT_FINE)
+                    )),
                     TextFont {
                         font_size: 13.0,
                         ..default()

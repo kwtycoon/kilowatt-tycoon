@@ -11,7 +11,7 @@ use bevy::{
     },
     mesh::morph::MeshMorphWeights,
     prelude::*,
-    render::view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk},
+    render::view::screenshot::{Screenshot, ScreenshotCaptured},
     time::TimeUpdateStrategy,
     ui::UiGlobalTransform,
     window::PrimaryWindow,
@@ -20,7 +20,7 @@ use kilowatt_tycoon::{
     resources::{CharacterKind, PlayerProfile},
     states::{AppState, SetupStep},
 };
-use std::{path::PathBuf, time::Duration};
+use std::time::Duration;
 
 // After the turntable, revisit each model. Each triplet holds the pointer
 // in card coordinates and the number of lines on the wheel.
@@ -239,13 +239,11 @@ fn inspect(
             .iter()
             .find(|(p, ..)| p.0 == CharacterKind::Mallard)
             .unwrap();
-        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("v2/captures/details");
-        std::fs::create_dir_all(&dir).unwrap();
         reel.drake_blink = true;
         reel.pending += 1;
         commands
             .spawn(Screenshot::image(image.image.clone()))
-            .observe(save_to_disk(dir.join("mallard-blink.png")))
+            .observe(super::save_still("details", "mallard-blink.png"))
             .observe(|_: On<ScreenshotCaptured>, mut reel: ResMut<Reel>| reel.pending -= 1);
     }
     // Check the actual cameras and figures. A working button label alone
@@ -284,21 +282,17 @@ fn inspect(
             .iter()
             .find(|(p, ..)| p.0 == CharacterKind::Ant)
             .unwrap();
-        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("v2/captures/details");
-        std::fs::create_dir_all(&dir).unwrap();
         reel.blink = true;
         reel.pending += 1;
         commands
             .spawn(Screenshot::image(image.image.clone()))
-            .observe(save_to_disk(dir.join("ant-blink.png")))
+            .observe(super::save_still("details", "ant-blink.png"))
             .observe(|_: On<ScreenshotCaptured>, mut reel: ResMut<Reel>| reel.pending -= 1);
     }
     if let Some(elapsed) = f.checked_sub(reel.detail_start())
         && elapsed % reel.hold() == reel.hold() - 1
         && let Some(&(name, _)) = DETAILS.get(elapsed / reel.hold())
     {
-        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("v2/captures/details");
-        std::fs::create_dir_all(&dir).unwrap();
         for camera in &lenses {
             assert!(camera.translation.z < 2.42, "failed to zoom {name}");
         }
@@ -311,7 +305,7 @@ fn inspect(
             reel.pending += 1;
             commands
                 .spawn(Screenshot::image(image.image.clone()))
-                .observe(save_to_disk(dir.join(format!("{id}-{name}.png"))))
+                .observe(super::save_still("details", format!("{id}-{name}.png")))
                 .observe(|_: On<ScreenshotCaptured>, mut reel: ResMut<Reel>| reel.pending -= 1);
         }
     }
@@ -331,8 +325,6 @@ fn inspect(
     // Regenerate the first-paint cards from the actual portrait cameras.
     // The web build can show them before the articulated meshes arrive.
     if shot == Some("operators") {
-        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("v2/captures/details");
-        std::fs::create_dir_all(&dir).unwrap();
         for (portrait, image, _) in &cards {
             let id = match portrait.0 {
                 CharacterKind::Ant => "ant",
@@ -342,18 +334,16 @@ fn inspect(
             reel.pending += 1;
             commands
                 .spawn(Screenshot::image(image.image.clone()))
-                .observe(save_to_disk(dir.join(format!("{id}-portrait.jpg"))))
+                .observe(super::save_still("details", format!("{id}-portrait.jpg")))
                 .observe(|_: On<ScreenshotCaptured>, mut reel: ResMut<Reel>| reel.pending -= 1);
         }
     }
     if let Some(name) = shot {
-        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("v2/captures");
-        std::fs::create_dir_all(&dir).unwrap();
         reel.pending += 1;
         let target = recording.unwrap_or_else(|| commands.spawn(Screenshot::primary_window()).id());
         commands
             .entity(target)
-            .observe(save_to_disk(dir.join(format!("{name}.png"))))
+            .observe(super::save_still("", format!("{name}.png")))
             .observe(|_: On<ScreenshotCaptured>, mut reel: ResMut<Reel>| reel.pending -= 1);
     }
     if f >= close && frames.complete() && reel.pending == 0 {

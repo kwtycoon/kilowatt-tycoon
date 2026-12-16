@@ -35,7 +35,7 @@ mod orders;
 mod sightline;
 mod status;
 pub(super) mod walk;
-pub(super) use orders::{Order, Orders, Patrol, UnitOrder, call_sign};
+pub(super) use orders::{Order, Orders, Patrol, Stride, UnitOrder, call_sign};
 pub(super) const WALK_SPEED: f32 = 1.86;
 pub(super) const STEP_SPEED: f32 = 1.45;
 
@@ -767,12 +767,12 @@ fn aim(
     shot = visit.view.frame(shot, automatic);
     let motion = mode.nav.frame;
     let turn = f32::from(keys.pressed(KeyCode::KeyE)) - f32::from(keys.pressed(KeyCode::KeyQ));
-    if motion.adjusting() || turn != 0. || motion.walk != Vec2::ZERO || patrol.redirect {
+    if motion.adjusting() || turn != 0. || motion.stride.is_some() || patrol.redirect {
         // Pivot around the moving body, even at the entrance, where the
         // portrait's original aim point is behind the operator.
         let manual = visit.manual.get_or_insert_with(|| {
             shot.distance = shot.eye().distance(transform.translation + Vec3::Y * 0.96);
-            if motion.walk != Vec2::ZERO || patrol.redirect {
+            if motion.stride.is_some() || patrol.redirect {
                 shot.pitch = 0.61;
                 shot.distance = 7.8;
                 shot.yaw = orbit.yaw;
@@ -834,7 +834,11 @@ fn caption(
         .message()
         .map(String::from)
         .or_else(|| patrol.journey(pose.translation.xz(), &units))
-        .or_else(|| (*activity == motion::Action::Walk).then(|| "Walking".into()))
+        .or_else(|| match activity {
+            motion::Action::Walk => Some("Walking".into()),
+            motion::Action::Run => Some("Running".into()),
+            _ => None,
+        })
         .or_else(|| patrol.status(&hero))
         .unwrap_or_else(|| "On foot".into());
     let title = format!("{}   ·   {status}", host.kind.call_sign());
@@ -904,9 +908,9 @@ fn caption(
             .with_children(|labels| {
                 labels.spawn((Activity, text(title, 18., Color::srgb_u8(246, 245, 237))));
                 let instruction = if compact {
-                    "Tap to walk or guard   ·   Drag to orbit"
+                    "Tap to go   ·   Hold to run   ·   Drag to orbit"
                 } else {
-                    "WASD to walk   ·   Click to move or guard   ·   Drag to orbit"
+                    "WASD to walk   ·   Hold right-click to run   ·   Drag to orbit"
                 };
                 labels.spawn(text(instruction.into(), 14., Color::srgb_u8(177, 202, 219)));
             });
