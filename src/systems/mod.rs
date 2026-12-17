@@ -163,6 +163,7 @@ impl Plugin for SystemsPlugin {
     fn build(&self, app: &mut App) {
         // Initialize revision tracking resources for grid change detection
         app.init_resource::<scene::ChargerSyncRevision>()
+            .init_resource::<demand_warnings::DemandWarnings>()
             .init_resource::<scene::TransformerSyncRevision>();
 
         schedule::install(app);

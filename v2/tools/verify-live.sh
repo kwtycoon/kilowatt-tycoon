@@ -15,7 +15,7 @@ while [ "$#" -gt 0 ]; do
 done
 # Each stage is listed once. Keep the standard tour short enough to run
 # without repeating every cabinet size and operator combination.
-standard='operators host mallard onboarding guided shift maintenance booked menus return smoke
+standard='operators host mallard onboarding guided shift maintenance booked menus notices return smoke
 traffic wear service garage garage-practice garage-hire garage-rates garage-clear
 garage-flow garage-ac garage-tech garage-live garage-fatal garage-touch
 garage-rework garage-fit garage-rack jam jam-tech jam-guard jam-overview jam-close

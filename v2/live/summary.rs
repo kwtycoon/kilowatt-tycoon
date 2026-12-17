@@ -710,7 +710,7 @@ fn overview(
         });
     }
 
-    if let Some((badge, image)) = &r.top_badge_data {
+    if let Some((badge, _)) = &r.top_badge_data {
         p.spawn((
             Node {
                 padding: UiRect::axes(px(16), px(12)),
@@ -723,10 +723,14 @@ fn overview(
         ))
         .with_children(|p| {
             p.spawn((
-                ImageNode::new(image.clone()),
+                ImageNode::new(
+                    ui.server
+                        .load(format!("kw://v2/art/awards/{}.png", badge.badge())),
+                ),
                 Node {
-                    width: px(44),
-                    height: px(44),
+                    width: px(64),
+                    height: px(64),
+                    flex_shrink: 0.,
                     ..default()
                 },
             ));
@@ -743,6 +747,7 @@ fn overview(
                     GOLD,
                 );
                 ui.text(p, badge.name(), 20., IVORY);
+                ui.note(p, badge.earned());
                 if let Some(snapshot) = snapshot {
                     let mut others = badges.newly_unlocked_since(&snapshot.unlocked_at_day_start);
                     others.retain(|other| other != badge);

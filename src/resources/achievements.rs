@@ -166,37 +166,77 @@ impl AchievementKind {
         }
     }
 
-    /// Returns true if this achievement's unlock condition is currently met.
-    pub fn is_met(&self, ctx: &AchievementContext) -> bool {
+    /// A permanent key for the illustrated pin, independent of display names.
+    pub fn badge(&self) -> &'static str {
         match self {
-            // Bronze
-            AchievementKind::PlugAndPlay => ctx.game_state.sessions_completed >= 1,
-            AchievementKind::LemonadeStand => ctx.game_state.ledger.gross_revenue_f32() >= 100.0,
-            AchievementKind::DinosaurTears => ctx.game_state.reputation <= 10,
-            AchievementKind::TheGoldenBean => ctx
-                .multi_site
-                .owned_sites
-                .values()
-                .any(|site| !site.grid.amenities.is_empty()),
-
-            // Silver
-            AchievementKind::PowerBaron => SiteArchetype::all_variants()
-                .iter()
-                .all(|&kind| ctx.multi_site.owns_archetype(kind)),
-            AchievementKind::OnePointTwentyOneGigawatts => {
-                ctx.game_state.total_energy_delivered_kwh >= 1000.0
-            }
-            AchievementKind::MadScientist => ctx
-                .multi_site
-                .owned_sites
-                .values()
-                .any(|site| site.site_upgrades.oem_tier == OemTier::Optimize),
-
-            // Gold
-            AchievementKind::FleetPerfection => ctx.game_state.fleet_sessions_without_fault >= 50,
-            AchievementKind::OopsTooManyPlugs => ctx.game_state.grid_overload_triggered,
-            AchievementKind::HamsterWheelTech => ctx.game_state.zero_grid_day_achieved,
+            Self::PlugAndPlay => "plug",
+            Self::LemonadeStand => "lemon",
+            Self::DinosaurTears => "dino",
+            Self::TheGoldenBean => "bean",
+            Self::PowerBaron => "baron",
+            Self::OnePointTwentyOneGigawatts => "gigawatts",
+            Self::MadScientist => "lab",
+            Self::FleetPerfection => "fleet",
+            Self::OopsTooManyPlugs => "overload",
+            Self::HamsterWheelTech => "wheel",
         }
+    }
+
+    /// A receipt for the player who just earned the badge.
+    pub fn earned(&self) -> &'static str {
+        match self {
+            Self::PlugAndPlay => "First charging session complete.",
+            Self::LemonadeStand => "You earned your first $100 in revenue.",
+            Self::DinosaurTears => "Your reputation fell to 10 or below.",
+            Self::TheGoldenBean => "Your first amenity is open.",
+            Self::PowerBaron => "You owned every station type at once.",
+            Self::OnePointTwentyOneGigawatts => "You delivered 1,000 kWh across your network.",
+            Self::MadScientist => "You upgraded a station to Optimize O&M.",
+            Self::FleetPerfection => "50 fleet charges without a charger fault.",
+            Self::OopsTooManyPlugs => "Demand exceeded a station’s grid limit.",
+            Self::HamsterWheelTech => "You charged vehicles for a day without grid power.",
+        }
+    }
+
+    /// The gallery and the unlock check use the exact same counters. A completed
+    /// badge stays earned even when a streak resets or a station is sold.
+    pub fn progress(&self, ctx: &AchievementContext) -> AchievementProgress {
+        use AchievementProgress::{Count, Goal};
+        let game = ctx.game_state;
+        let sites = ctx.multi_site;
+        match self {
+            Self::PlugAndPlay => Count(game.sessions_completed as f32, 1),
+            Self::LemonadeStand => Count(game.ledger.gross_revenue_f32(), 100),
+            Self::DinosaurTears => Goal(game.reputation <= 10),
+            Self::TheGoldenBean => Goal(
+                sites
+                    .owned_sites
+                    .values()
+                    .any(|site| !site.grid.amenities.is_empty()),
+            ),
+            Self::PowerBaron => {
+                let types = SiteArchetype::all_variants();
+                let owned = types
+                    .iter()
+                    .filter(|&&kind| sites.owns_archetype(kind))
+                    .count();
+                Count(owned as f32, types.len() as u32)
+            }
+            Self::OnePointTwentyOneGigawatts => Count(game.total_energy_delivered_kwh, 1000),
+            Self::MadScientist => Goal(
+                sites
+                    .owned_sites
+                    .values()
+                    .any(|site| site.site_upgrades.oem_tier == OemTier::Optimize),
+            ),
+            Self::FleetPerfection => Count(game.fleet_sessions_without_fault as f32, 50),
+            Self::OopsTooManyPlugs => Goal(game.grid_overload_triggered),
+            Self::HamsterWheelTech => Goal(game.zero_grid_day_achieved),
+        }
+    }
+
+    pub fn is_met(&self, ctx: &AchievementContext) -> bool {
+        self.progress(ctx).complete()
     }
 
     /// Returns achievements grouped by tier, in display order.
@@ -218,6 +258,22 @@ impl AchievementKind {
                 (*tier, achievements)
             })
             .collect()
+    }
+}
+
+/// Some challenges have a measurable target, others are single events.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum AchievementProgress {
+    Count(f32, u32),
+    Goal(bool),
+}
+
+impl AchievementProgress {
+    pub fn complete(self) -> bool {
+        match self {
+            Self::Count(value, goal) => value >= goal as f32,
+            Self::Goal(met) => met,
+        }
     }
 }
 

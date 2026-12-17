@@ -67,18 +67,6 @@ pub struct DemandBurdenEvent {
     pub site_id: crate::resources::SiteId,
     /// Current demand charge ($) for the site
     pub demand_charge: f32,
-    /// Current energy cost ($) for the site
-    pub energy_cost: f32,
-    /// Site revenue today ($)
-    pub revenue_today: f32,
-    /// Margin proxy ($) = revenue_today - energy_cost (clamped >= 1)
-    pub margin: f32,
-    /// demand_charge / revenue_today (revenue clamped to >= 1)
-    pub demand_share: f32,
-    /// Current grid draw (kVA) for context
-    pub grid_kva: f32,
-    /// Current peak demand (kW) for context
+    /// Peak recorded by the utility meter, in kW.
     pub peak_kw: f32,
-    /// Demand rate ($/kW)
-    pub demand_rate: f32,
 }

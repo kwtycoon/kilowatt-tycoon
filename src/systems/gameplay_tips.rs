@@ -10,7 +10,7 @@ use crate::resources::site_upgrades::{
     DEMAND_BOOST_DURATION_SECS, DEMAND_BOOST_MULTIPLIER, OemTier, UpgradeId, upgrade_costs,
 };
 use crate::resources::strategy::WarrantyTier;
-use crate::resources::{GameClock, GameState, ImageAssets, MultiSiteManager};
+use crate::resources::{GameClock, GameState, MultiSiteManager};
 use crate::ui::sidebar::SecondaryNav;
 use crate::ui::toast::{TipToast, ToastContainer, UpgradeHint, spawn_tip_toast};
 
@@ -46,8 +46,6 @@ pub fn check_gameplay_tips(
     game_state: Res<GameState>,
     multi_site: Res<MultiSiteManager>,
     chargers: Query<&Charger>,
-    image_assets: Res<ImageAssets>,
-    time: Res<Time>,
     mut tips_state: ResMut<GameplayTipsState>,
     existing_tips: Query<Entity, With<TipToast>>,
     container: Single<Entity, With<ToastContainer>>,
@@ -112,9 +110,7 @@ pub fn check_gameplay_tips(
             &mut commands,
             *container,
             &tip.message,
-            game_clock.game_time,
-            time.elapsed_secs(),
-            image_assets.icon_info.clone(),
+            site.id,
             &existing_tips,
         );
         let upgrade = match tip.kind {

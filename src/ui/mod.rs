@@ -70,6 +70,18 @@ impl Plugin for UiPlugin {
             .init_resource::<LedgerModalState>()
             .init_resource::<crate::systems::gameplay_tips::GameplayTipsState>();
 
+        app.add_systems(
+            PostUpdate,
+            (
+                toast::mount_notices,
+                toast::hover_controls,
+                toast::present_notices,
+            )
+                .chain()
+                .before(bevy::ui::UiSystems::Prepare)
+                .run_if(is_game_visible),
+        );
+
         // The lifecycle has already attached the company's sites and hardware.
         app.add_systems(
             OnEnter(AppState::Playing),
@@ -180,33 +192,22 @@ impl Plugin for UiPlugin {
             Update,
             (
                 (
-                    // Toast notification systems
+                    toast::handle_toast_clicks.run_if(in_state(AppState::Playing)),
                     spawn_fault_toasts,
                     spawn_repair_failed_toasts,
                     toast::spawn_achievement_toasts,
                     toast::spawn_fleet_terminated_toasts,
-                    update_toasts,
-                    handle_toast_clicks,
-                    toast::handle_sell_now_button,
-                    // Gameplay tip toast systems
                     crate::systems::gameplay_tips::check_gameplay_tips,
-                    toast::handle_dismiss_all_tips_button,
-                    // Demand warning toast systems
                     demand_toasts::spawn_demand_burden_toast,
-                    demand_toasts::update_toast_action_button_styles,
-                    demand_toasts::handle_reduce_load_button,
-                    demand_toasts::handle_dismiss_warning_button,
-                ),
-                (
-                    // Transformer fire toast systems
-                    fire_toasts::spawn_overload_warning_toast,
-                    fire_toasts::spawn_fire_started_toast,
-                    fire_toasts::handle_shed_load_button,
-                    // Hacker toast systems
+                    (
+                        fire_toasts::spawn_overload_warning_toast,
+                        fire_toasts::spawn_fire_started_toast,
+                    )
+                        .chain(),
                     fire_toasts::spawn_hacker_attack_toast,
                     fire_toasts::spawn_hacker_detected_toast,
-                    fire_toasts::handle_dismiss_overload_button,
-                    fire_toasts::update_fire_toast_button_styles,
+                ),
+                (
                     // Site tabs systems
                     (
                         handle_site_tab_clicks,

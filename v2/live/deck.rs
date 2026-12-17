@@ -202,6 +202,7 @@ fn spawn(mut commands: Commands, assets: Res<AssetServer>) {
             ..default()
         }))
         .with_children(|row| {
+            super::records::bell(row, &assets);
             row.spawn((button(Action::Weather), ui::UnitToggleButton))
                 .with_child((text("", 15., PAPER), Label::Weather));
             row.spawn((

@@ -200,6 +200,9 @@ fn commands(
             action = cmd.copied();
         }
         if fault.is_some_and(|row| Some(row.0) == selected.0) {
+            energy.open = false;
+            mode.manage = false;
+            mode.drawer = false;
             action = Some(Focus);
         }
         if let Some(badge) = badge

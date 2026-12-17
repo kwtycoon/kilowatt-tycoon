@@ -526,15 +526,13 @@ fn notify_failure(
     state: Res<State<AppState>>,
     setup: Option<Res<SetupStep>>,
     weekly: Res<Weekly>,
-    (clock, time): (Res<GameClock>, Res<Time>),
-    assets: Option<Res<ImageAssets>>,
     containers: Query<Entity, With<crate::ui::ToastContainer>>,
     notices: Query<Entity, With<SaveNotice>>,
 ) {
     let visible = *state.get() == AppState::Playing && setup.is_none() && !weekly.active();
     // A read error can predate the first live station. Keep it pending until
     // a toast can actually appear, then wait for recovery before repeating it.
-    let changed = if visible && assets.is_some() && containers.single().is_ok() {
+    let changed = if visible && containers.single().is_ok() {
         new_failure(&mut last, &saves.status)
     } else {
         if *state.get() == AppState::Loading || !matches!(saves.status, SaveStatus::Failed(_)) {
@@ -549,19 +547,15 @@ fn notify_failure(
     }
     if changed
         && visible
-        && let (Some(reason), Some(assets), Ok(container)) =
-            (last.as_ref(), assets, containers.single())
+        && let (Some(reason), Ok(container)) = (last.as_ref(), containers.single())
     {
-        let notice = crate::ui::spawn_toast_custom(
-            &mut commands,
-            format!("Company not saved\n{reason}"),
-            clock.game_time,
-            time.elapsed_secs(),
-            assets.icon_warning.clone(),
-            Color::srgba(0.82, 0.32, 0.23, 0.96),
-        );
+        let notice = crate::ui::ToastNotification::new(
+            crate::ui::NoticeKind::Save,
+            "Company not saved",
+            reason,
+        )
+        .post(&mut commands, container);
         commands.entity(notice).insert(SaveNotice);
-        commands.entity(container).add_child(notice);
     }
 }
 

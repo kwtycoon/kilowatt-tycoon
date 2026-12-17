@@ -53,7 +53,7 @@ pub(super) fn install(app: &mut App) {
             palette,
             controls,
             captions,
-            keep_grip_visible,
+            keep_grip_visible.before(ui::present_notices),
             clear_sightline
                 .pipe(super::meters::labels)
                 .after(super::sync_camera)
@@ -66,12 +66,24 @@ pub(super) fn install(app: &mut App) {
 
 /// Routine marketing hints can cover the hands in a close-up. Keep
 /// service calls and station alerts available throughout a visit.
-fn keep_grip_visible(mode: Res<super::ViewMode>, mut hints: Query<&mut Node, With<ui::TipToast>>) {
-    let close = !mode.flat && mode.follow.enabled;
-    for mut node in &mut hints {
-        let display = if close { Display::None } else { Display::Flex };
-        if node.display != display {
-            node.display = display;
+fn keep_grip_visible(
+    mode: Res<super::ViewMode>,
+    mut stack: Query<(&mut ui::NoticeHistory, &mut Node), With<ui::ToastContainer>>,
+) {
+    for (mut history, mut node) in &mut stack {
+        let tips = !mode.flat && mode.follow.enabled;
+        let cards = mode.photo.is_some() || mode.portrait.is_some() || mode.group_photo;
+        if history.hide_tips != tips || history.hide_cards != cards {
+            history.hide_tips = tips;
+            history.hide_cards = cards;
+        }
+        let top = px(if mode.flat || !mode.compact {
+            142.
+        } else {
+            82.
+        });
+        if node.top != top {
+            node.top = top;
         }
     }
 }
@@ -259,8 +271,6 @@ pub(super) struct Product {
     small: Handle<Image>,
     large: Handle<Image>,
 }
-#[derive(Component)]
-struct Notice(Color);
 
 // The projection systems own the bubble position and rely on its 120px
 // width. Keep the original anchor for both drivers and technicians.
@@ -325,12 +335,11 @@ fn prepare(
     assets: Res<AssetServer>,
     font: Res<HudFont>,
     images: Res<ImageAssets>,
-    roots: Query<(), Or<(With<ui::HudRoot>, With<ui::ToastContainer>)>>,
+    roots: Query<(), With<ui::HudRoot>>,
     parents: Query<&ChildOf>,
     sidebar: Query<(), With<ui::SidebarRoot>>,
     nav: Query<(), With<ui::TopNavRoot>>,
     sites: Query<(), With<ui::SiteTabsContainer>>,
-    toasts: Query<(), With<ui::ToastNotification>>,
     tools: Query<&ui::BuildToolButton>,
     info: Query<(), With<ui::AmenityInfoButton>>,
     secondary: Query<(), With<ui::SecondaryTabButton>>,
@@ -407,23 +416,6 @@ fn prepare(
             node.height = px(32.);
             *radius = BorderRadius::all(px(7.));
             bg.0 = BUTTON;
-        } else if toasts.contains(e) {
-            let c = bg.0.to_srgba();
-            let accent = if c.blue > c.red {
-                Color::srgb_u8(112, 192, 255)
-            } else if c.red > 0.65 && c.green < 0.5 {
-                WARNING
-            } else if c.green > c.red {
-                MINT
-            } else {
-                GOLD
-            };
-            commands.entity(e).insert(Notice(accent));
-            node.border = UiRect::left(px(3.));
-            node.padding = UiRect::axes(px(14.), px(12.));
-            node.width = px(340.);
-            bg.0 = PANEL.with_alpha(0.96);
-            *radius = BorderRadius::all(px(9.));
         } else if button && bg.0 != Color::NONE {
             *radius = BorderRadius::all(px(7.));
             if let Ok(tool) = tools.get(e) {
@@ -618,7 +610,7 @@ fn palette(
         With<Managed>,
     >,
     mut surfaces: Query<
-        (&mut BackgroundColor, &mut BorderColor, Option<&Notice>),
+        &mut BackgroundColor,
         (With<Managed>, Without<Button>, Changed<BackgroundColor>),
     >,
 ) {
@@ -659,11 +651,8 @@ fn palette(
         };
         color.set_if_neq(TextColor(tint));
     }
-    for (mut bg, mut edge, notice) in &mut surfaces {
-        if let Some(notice) = notice {
-            *edge = BorderColor::all(notice.0.with_alpha(bg.0.alpha()));
-        } else if bg.0 == Color::srgb(0.196, 0.804, 0.196) || bg.0 == Color::srgba(1., 1., 1., 0.2)
-        {
+    for mut bg in &mut surfaces {
+        if bg.0 == Color::srgb(0.196, 0.804, 0.196) || bg.0 == Color::srgba(1., 1., 1., 0.2) {
             bg.0 = LINE;
         } else if bg.0 == Color::srgb(0.2, 0.25, 0.2) {
             bg.0 = BUTTON;

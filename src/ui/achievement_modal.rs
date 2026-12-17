@@ -36,19 +36,39 @@ pub struct AchievementProgressFill;
 #[derive(Resource, Default, Debug)]
 pub struct AchievementModalState {
     pub is_open: bool,
+    pub page: RecordsPage,
+}
+
+/// The activity feed shares focus, Escape and world input guards with the collection.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RecordsPage {
+    #[default]
+    Collection,
+    Badge(AchievementKind),
+    Notifications,
 }
 
 impl AchievementModalState {
     pub fn open(&mut self) {
+        self.show(RecordsPage::Collection);
+    }
+
+    pub fn show(&mut self, page: RecordsPage) {
         self.is_open = true;
+        self.page = page;
     }
 
     pub fn close(&mut self) {
         self.is_open = false;
+        self.page = RecordsPage::Collection;
     }
 
     pub fn toggle(&mut self) {
-        self.is_open = !self.is_open;
+        if self.is_open {
+            self.close()
+        } else {
+            self.open()
+        }
     }
 }
 

@@ -101,6 +101,7 @@ pub(super) fn reset(world: &mut World, mut started: Local<bool>) {
         BuildWatch,
         systems::AmbientTrafficTimer,
         systems::DailyHackerTracker,
+        systems::demand_warnings::DemandWarnings,
         systems::DailyRobberyTracker,
         systems::ChargerSyncRevision,
         systems::TransformerSyncRevision,

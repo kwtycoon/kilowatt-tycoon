@@ -12,8 +12,7 @@ use bevy::prelude::*;
 use crate::components::charger::Charger;
 use crate::components::{BelongsToSite, Driver, DriverState};
 use crate::resources::{
-    CharacterPerk, EnvironmentState, GameClock, ImageAssets, MultiSiteManager, PlayerProfile,
-    accumulate_tick,
+    CharacterPerk, EnvironmentState, GameClock, MultiSiteManager, PlayerProfile, accumulate_tick,
 };
 
 /// Minimum challenge level required for grid events.
@@ -30,7 +29,6 @@ pub fn grid_event_system(
     mut multi_site: ResMut<MultiSiteManager>,
     game_clock: Res<GameClock>,
     time: Res<Time>,
-    image_assets: Res<ImageAssets>,
     environment: Res<EnvironmentState>,
     toast_container: Single<Entity, With<crate::ui::toast::ToastContainer>>,
     existing_grid_event_toasts: Query<Entity, With<crate::ui::toast::GridEventToast>>,
@@ -72,9 +70,7 @@ pub fn grid_event_system(
                 &existing_grid_event_toasts,
                 event,
                 weather,
-                game_clock.game_time,
-                time.elapsed_secs(),
-                image_assets.icon_bolt.clone(),
+                viewed_id,
                 has_pm,
             );
         }
@@ -90,14 +86,9 @@ pub fn grid_event_system(
                 format!("{event_name} ended.")
             };
             crate::ui::toast::dismiss_grid_event_toasts(&mut commands, &existing_grid_event_toasts);
-            crate::ui::toast::spawn_grid_event_end_toast(
-                &mut commands,
-                *toast_container,
-                &msg,
-                game_clock.game_time,
-                time.elapsed_secs(),
-                image_assets.icon_bolt.clone(),
-            );
+            crate::ui::ToastNotification::new(crate::ui::NoticeKind::Grid, "", msg)
+                .at(viewed_id)
+                .post(&mut commands, *toast_container);
         }
     }
 }

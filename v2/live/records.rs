@@ -5,14 +5,18 @@ use bevy::{ecs::hierarchy::ChildSpawnerCommands, prelude::*, ui::FocusPolicy};
 use kilowatt_tycoon::{
     api::SupabaseConfig,
     resources::{
-        Account, AchievementKind, AchievementState, AchievementTier, GameClock, GameState,
-        ImageAssets, LeaderboardData, Ledger,
+        Account, AchievementContext, AchievementKind, AchievementProgress, AchievementState,
+        AchievementTier, GameClock, GameState, LeaderboardData, Ledger, MultiSiteManager,
     },
     states::{self, AppState},
     systems::GameSystemSet,
     ui::{self, LedgerTab},
 };
 use rust_decimal::Decimal;
+use ui::{NoticeHistory, RecordsPage};
+
+mod awards;
+pub(super) use awards::bell;
 
 const INK: Color = Color::srgb_u8(10, 22, 36);
 const RAISED: Color = Color::srgb_u8(24, 40, 58);
@@ -36,7 +40,13 @@ pub(super) fn install(app: &mut App) {
         .add_systems(OnExit(AppState::Playing), close)
         .add_systems(
             Update,
-            (render, hover)
+            (
+                awards::navigate,
+                render,
+                awards::update_progress,
+                hover,
+                awards::highlight,
+            )
                 .chain()
                 .after(GameSystemSet::UiUpdate)
                 .run_if(in_state(AppState::Playing)),
@@ -81,7 +91,7 @@ fn close(
 #[derive(Component, PartialEq, Eq)]
 enum Sheet {
     Ledger(LedgerTab, usize, usize),
-    Badges(usize),
+    Badges(RecordsPage, usize, u64),
     Leaders(i64, u32),
 }
 
@@ -183,7 +193,7 @@ impl Face {
         ));
     }
 
-    fn bar(&self, p: &mut ChildSpawnerCommands, progress: f32, color: Color) {
+    fn bar(&self, p: &mut ChildSpawnerCommands, progress: f32, color: Color, binding: impl Bundle) {
         p.spawn((
             Node {
                 width: percent(100),
@@ -194,6 +204,7 @@ impl Face {
             BorderRadius::MAX,
         ))
         .with_child((
+            binding,
             Node {
                 width: percent(progress * 100.),
                 height: percent(100),
@@ -245,7 +256,8 @@ impl Sheet {
     fn meta(&self) -> (&str, &str, Color, f32) {
         match self {
             Self::Ledger(..) => ("General ledger", "ledger", MINT, 844.),
-            Self::Badges(_) => ("Achievements", "star", GOLD, 920.),
+            Self::Badges(RecordsPage::Notifications, ..) => ("Notifications", "bell", MINT, 810.),
+            Self::Badges(..) => ("Achievements", "trophy", GOLD, 964.),
             Self::Leaders(..) => ("Leaderboard", "trophy", GOLD, 694.),
         }
     }
@@ -273,7 +285,7 @@ impl Sheet {
         ));
         match self {
             Self::Ledger(..) => overlay.insert(ui::LedgerModalUI),
-            Self::Badges(_) => overlay.insert(ui::AchievementModalUI),
+            Self::Badges(..) => overlay.insert(ui::AchievementModalUI),
             Self::Leaders(..) => overlay.insert(ui::LeaderboardModalUI),
         };
         let (title, icon, tint, width) = self.meta();
@@ -310,11 +322,14 @@ impl Sheet {
                         },
                     ));
                     p.spawn((face.text(title, 30., PAPER), fill()));
+                    if let Self::Badges(page, ..) = self {
+                        awards::switch_page(p, &face, server, page);
+                    }
                     p.spawn(face.text("Esc", 14., BODY));
                     let close = ButtonKind::Close;
                     match self {
                         Self::Ledger(..) => face.button(p, close, "×", ui::LedgerCloseButton),
-                        Self::Badges(_) => face.button(p, close, "×", ui::AchievementCloseButton),
+                        Self::Badges(..) => face.button(p, close, "×", ui::AchievementCloseButton),
                         Self::Leaders(..) => face.button(p, close, "×", ui::LeaderboardCloseButton),
                     }
                 });
@@ -336,7 +351,8 @@ fn render(
     buttons: Query<(&Interaction, &ButtonKind), Changed<Interaction>>,
     game: Res<GameState>,
     awards: Res<AchievementState>,
-    images: Res<ImageAssets>,
+    sites: Res<MultiSiteManager>,
+    history: Query<&NoticeHistory>,
     data: Res<LeaderboardData>,
     service: Option<Res<SupabaseConfig>>,
     time: Res<Time>,
@@ -395,7 +411,9 @@ fn render(
             }
         });
     } else if badges.is_open {
-        let view = Sheet::Badges(awards.unlocked_count());
+        let history = history.single().ok();
+        let revision = history.map_or(0, NoticeHistory::revision);
+        let view = Sheet::Badges(badges.page, awards.unlocked_count(), revision);
         if previous == Some(&view) {
             return;
         }
@@ -403,7 +421,15 @@ fn render(
             commands.entity(entity).try_despawn();
         }
         view.frame(&mut commands, &server, |p, ui| {
-            achievements(p, ui, &awards, &images)
+            if badges.page == RecordsPage::Notifications {
+                awards::notifications(p, ui, &server, history);
+            } else {
+                let context = AchievementContext {
+                    game_state: &game,
+                    multi_site: &sites,
+                };
+                awards::collection(p, ui, &server, &awards, badges.page, history, &context);
+            }
         });
     } else if leaders.is_open {
         let score = game.calculate_cumulative_score();
@@ -641,112 +667,6 @@ fn balances(p: &mut ChildSpawnerCommands, ui: &Face, ledger: &Ledger) {
     p.spawn(ui.text(message, 16., tint));
 }
 
-fn achievements(
-    p: &mut ChildSpawnerCommands,
-    ui: &Face,
-    awards: &AchievementState,
-    images: &ImageAssets,
-) {
-    p.spawn(row(18.)).with_children(|p| {
-        p.spawn(ui.text(
-            format!(
-                "{} of {} badges earned",
-                awards.unlocked_count(),
-                awards.total_count()
-            ),
-            18.,
-            PAPER,
-        ));
-        p.spawn(fill())
-            .with_children(|p| ui.bar(p, awards.progress(), MINT));
-    });
-    scroll(p, 3., |p| {
-        for (tier, kinds) in AchievementKind::by_tier() {
-            let (icon, tone) = match tier {
-                AchievementTier::Bronze => {
-                    (&images.icon_medal_bronze, Color::srgb_u8(239, 167, 113))
-                }
-                AchievementTier::Silver => (&images.icon_medal_silver, BODY),
-                AchievementTier::Gold => (&images.icon_medal_gold, GOLD),
-            };
-            let earned = kinds
-                .iter()
-                .filter(|&&kind| awards.is_unlocked(kind))
-                .count();
-            p.spawn(Node {
-                justify_content: JustifyContent::SpaceBetween,
-                margin: UiRect::new(px(0), px(0), px(5), px(3)),
-                ..row(10.)
-            })
-            .with_children(|p| {
-                p.spawn(ui.text(tier.label(), 14., tone));
-                p.spawn(ui.text(format!("{earned} / {}", kinds.len()), 14., tone));
-            });
-            for kind in kinds {
-                let won = awards.is_unlocked(kind);
-                p.spawn((
-                    Node {
-                        padding: UiRect::axes(px(13), px(6)),
-                        ..row(14.)
-                    },
-                    BackgroundColor(if won {
-                        Color::srgb_u8(17, 49, 54)
-                    } else {
-                        RAISED
-                    }),
-                    BorderRadius::all(px(8)),
-                ))
-                .with_children(|p| {
-                    p.spawn((
-                        ImageNode::new(icon.clone()).with_color(if won {
-                            Color::WHITE
-                        } else {
-                            BODY.with_alpha(0.53)
-                        }),
-                        Node {
-                            width: px(32),
-                            height: px(32),
-                            flex_shrink: 0.,
-                            ..default()
-                        },
-                    ));
-                    p.spawn(Node {
-                        width: percent(36),
-                        ..col(1.)
-                    })
-                    .with_children(|p| {
-                        p.spawn(ui.text(kind.name(), 17., PAPER));
-                        p.spawn(ui.text(
-                            kind.quote(),
-                            13.,
-                            if won {
-                                MINT
-                            } else {
-                                Color::srgb_u8(161, 179, 202)
-                            },
-                        ));
-                    });
-                    p.spawn((ui.text(kind.description(), 15., BODY), fill()));
-                    let (status, color) = if won {
-                        ("Earned", MINT)
-                    } else {
-                        ("Locked", BODY)
-                    };
-                    p.spawn((
-                        ui.text(status, 14., color),
-                        Node {
-                            width: px(57),
-                            flex_shrink: 0.,
-                            ..default()
-                        },
-                        TextLayout::new_with_justify(Justify::Right),
-                    ));
-                });
-            }
-        }
-    });
-}
-
 fn ranking(
     p: &mut ChildSpawnerCommands,
     ui: &Face,
@@ -820,7 +740,7 @@ fn ranking(
                     width: px(120),
                     ..default()
                 })
-                .with_children(|p| ui.bar(p, progress, tone));
+                .with_children(|p| ui.bar(p, progress, tone, ()));
                 p.spawn((
                     ui.text(
                         usd(entry.score.into()),

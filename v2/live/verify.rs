@@ -40,6 +40,9 @@ mod management_test;
 #[path = "upgrades_test.rs"]
 mod upgrades_test;
 
+#[path = "notice_test.rs"]
+mod notice_test;
+
 #[path = "menu_test.rs"]
 mod menu_test;
 
@@ -247,6 +250,10 @@ pub(super) fn install(app: &mut App) {
             app.world_mut().resource_mut::<Run>().upgrades = true;
             upgrades_test::install(app);
         }
+        if std::env::args().any(|s| s == "--verify-notices") {
+            app.world_mut().resource_mut::<Run>().notices = true;
+            notice_test::install(app);
+        }
         if std::env::args().any(|s| s == "--verify-parking") {
             parking_test::install(app);
         } else if std::env::args().any(|s| s == "--verify-lighting") {
@@ -287,6 +294,7 @@ pub(super) struct Run {
     capture: bool,
     management: bool,
     upgrades: bool,
+    notices: bool,
     lighting: bool,
     canopy: Option<(i32, i32)>,
     cast: bool,
@@ -322,8 +330,8 @@ fn drive(
     chargers: Query<&Charger>,
 ) {
     let site = sites.active_site().expect("rented site");
-    if run.upgrades && run.capture {
-        return; // Use actual window events and hit testing for the store.
+    if (run.upgrades || run.notices) && run.capture {
+        return; // Use actual window events for these UI playtests.
     }
     if site.root_entity.is_none() {
         return;
@@ -611,7 +619,9 @@ fn check(
     // A GLB can become available after the first simulation frames. Leave
     // time for the new hierarchy, pipelines and temporal AA to settle.
     run.visible_frames += 1;
-    if (run.management || run.lighting || run.cast || run.upgrades) && run.visible_frames == 18 {
+    if (run.management || run.lighting || run.cast || run.upgrades || run.notices)
+        && run.visible_frames == 18
+    {
         run.capture = true;
         return;
     }

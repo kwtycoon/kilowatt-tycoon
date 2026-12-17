@@ -9,8 +9,8 @@ use bevy::prelude::*;
 use rand::Rng;
 
 use crate::components::charger::{Charger, FaultType};
-use crate::resources::{GameClock, GameState, GridEventType, ImageAssets, MultiSiteManager};
-use crate::ui::toast::{RealTimeToast, ToastContainer, ToastNotification};
+use crate::resources::{GameClock, GameState, GridEventType, MultiSiteManager};
+use crate::ui::toast::{NoticeKind, ToastContainer, ToastNotification};
 
 /// Duration (game-seconds) of a monsoon flood capacity reduction.
 const MONSOON_FLOOD_DURATION_SECS: f32 = 1800.0;
@@ -34,7 +34,6 @@ pub fn scenario_event_system(
     game_clock: Res<GameClock>,
     time: Res<Time>,
     mut game_state: ResMut<GameState>,
-    image_assets: Res<ImageAssets>,
     mut commands: Commands,
     toast_containers: Query<Entity, With<ToastContainer>>,
 ) {
@@ -116,16 +115,15 @@ pub fn scenario_event_system(
                     game_state.first_fault_seen = true;
                 }
 
-                spawn_scenario_toast(
-                    &mut commands,
-                    &toast_containers,
-                    &image_assets,
-                    &format!(
-                        "Monsoon flooding! Ground faults on {faulted} chargers. Capacity reduced 30%."
-                    ),
-                    game_time,
-                    Color::srgba(0.2, 0.3, 0.7, 0.95),
-                );
+                if let Ok(container) = toast_containers.single() {
+                    ToastNotification::new(
+                        NoticeKind::Scenario,
+                        "Monsoon flooding",
+                        format!("Ground faults on {faulted} chargers. Capacity down 30%."),
+                    )
+                    .at(viewed_id)
+                    .post(&mut commands, container);
+                }
                 info!(
                     "Scenario event: monsoon_flood severity {severity} — {faulted} chargers faulted — {notes}"
                 );
@@ -134,14 +132,15 @@ pub fn scenario_event_system(
                 site.grid_events.active_event = Some(GridEventType::Brownout);
                 site.grid_events.event_end_time = game_time + 2.0 * 3600.0;
 
-                spawn_scenario_toast(
-                    &mut commands,
-                    &toast_containers,
-                    &image_assets,
-                    "Grid brownout! Capacity reduced 40%, import prices spiking.",
-                    game_time,
-                    Color::srgba(0.6, 0.2, 0.1, 0.95),
-                );
+                if let Ok(container) = toast_containers.single() {
+                    ToastNotification::new(
+                        NoticeKind::Scenario,
+                        "Grid brownout",
+                        "Capacity down 40%. Import prices are rising.",
+                    )
+                    .at(viewed_id)
+                    .post(&mut commands, container);
+                }
                 info!("Scenario event: grid_brownout — {notes}");
             }
             "battery_swap_competitor" => {
@@ -149,28 +148,30 @@ pub fn scenario_event_system(
                 site.scenario_effects.battery_swap_demand_multiplier =
                     BATTERY_SWAP_DEMAND_MULTIPLIER;
 
-                spawn_scenario_toast(
-                    &mut commands,
-                    &toast_containers,
-                    &image_assets,
-                    "A battery swap station opened nearby! Impatient riders are switching.",
-                    game_time,
-                    Color::srgba(0.7, 0.5, 0.1, 0.95),
-                );
+                if let Ok(container) = toast_containers.single() {
+                    ToastNotification::new(
+                        NoticeKind::Scenario,
+                        "New battery swap station",
+                        "Riders are switching to a nearby competitor.",
+                    )
+                    .at(viewed_id)
+                    .post(&mut commands, container);
+                }
                 info!("Scenario event: battery_swap_competitor — {notes}");
             }
             "demand_surge" => {
                 site.scenario_effects.demand_surge_remaining_secs = DEMAND_SURGE_DURATION_SECS;
                 site.scenario_effects.demand_surge_multiplier = DEMAND_SURGE_MULTIPLIER;
 
-                spawn_scenario_toast(
-                    &mut commands,
-                    &toast_containers,
-                    &image_assets,
-                    "Apartment charging ban! Displaced riders flooding the station.",
-                    game_time,
-                    Color::srgba(0.1, 0.5, 0.6, 0.95),
-                );
+                if let Ok(container) = toast_containers.single() {
+                    ToastNotification::new(
+                        NoticeKind::Scenario,
+                        "Apartment charging ban",
+                        "More riders are looking for a public charger.",
+                    )
+                    .at(viewed_id)
+                    .post(&mut commands, container);
+                }
                 info!("Scenario event: demand_surge — {notes}");
             }
             other => {
@@ -275,59 +276,4 @@ fn inject_fault(charger: &mut Charger, fault_type: FaultType, game_time: f32) {
     charger.requested_power_kw = 0.0;
     charger.allocated_power_kw = 0.0;
     charger.session_start_game_time = None;
-}
-
-fn spawn_scenario_toast(
-    commands: &mut Commands,
-    toast_containers: &Query<Entity, With<ToastContainer>>,
-    image_assets: &ImageAssets,
-    message: &str,
-    game_time: f32,
-    bg_color: Color,
-) {
-    let Ok(container) = toast_containers.single() else {
-        return;
-    };
-    let icon = image_assets.icon_warning.clone();
-    let entity = commands
-        .spawn((
-            Node {
-                width: Val::Px(300.0),
-                padding: UiRect::all(Val::Px(15.0)),
-                flex_direction: FlexDirection::Row,
-                column_gap: Val::Px(10.0),
-                align_items: AlignItems::Center,
-                ..default()
-            },
-            BackgroundColor(bg_color),
-            BorderRadius::all(Val::Px(8.0)),
-            ToastNotification {
-                created_at: game_time,
-                duration: 80.0,
-            },
-            RealTimeToast {
-                created_at_real: 0.0,
-                duration_real: 8.0,
-            },
-        ))
-        .with_children(|parent| {
-            parent.spawn((
-                ImageNode::new(icon),
-                Node {
-                    width: Val::Px(24.0),
-                    height: Val::Px(24.0),
-                    ..default()
-                },
-            ));
-            parent.spawn((
-                Text::new(message.to_string()),
-                TextFont {
-                    font_size: 14.0,
-                    ..default()
-                },
-                TextColor(Color::srgb(1.0, 1.0, 1.0)),
-            ));
-        })
-        .id();
-    commands.entity(container).add_child(entity);
 }
