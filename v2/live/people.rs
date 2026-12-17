@@ -4,8 +4,8 @@ use super::{Scene, lot, traffic};
 mod cabin;
 mod cast;
 mod crew;
-pub(super) use crew::{PlantDriver,Worker,Headgear,Contact};
-pub(super) use cast::{FOREMAN,FITTER};
+pub(super) use cast::{FITTER, FOREMAN};
+pub(super) use crew::{Contact, Headgear, PlantDriver, Worker};
 mod handling;
 use handling::grinder;
 #[cfg(not(target_arch = "wasm32"))]
@@ -438,7 +438,7 @@ fn sync(
                     if kind == VehicleType::Firetruck {
                         cast::FIRE
                     } else if kind.is_quarry() {
-                        cast::quarry(seed,active)
+                        cast::quarry(seed, active)
                     } else if ride {
                         cast::rider(seed, active)
                     } else {

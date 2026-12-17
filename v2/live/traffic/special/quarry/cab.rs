@@ -33,11 +33,15 @@ impl Spec {
     /// the last landing is the catwalk, one spacing above the final rung.
     pub(in crate::live) fn tread(&self, index: usize) -> Vec3 {
         debug_assert!(index <= self.rungs + 1);
-        vec3(self.step_x, self.center.y * index as f32 / (self.rungs+1) as f32, self.step_z)
+        vec3(
+            self.step_x,
+            self.center.y * index as f32 / (self.rungs + 1) as f32,
+            self.step_z,
+        )
     }
 
-    pub(in crate::live) fn rail(&self, side:f32, height:f32) -> Vec3 {
-        self.tread(0) + vec3(0., height.clamp(0.256,self.center.y+0.735), side*0.32)
+    pub(in crate::live) fn rail(&self, side: f32, height: f32) -> Vec3 {
+        self.tread(0) + vec3(0., height.clamp(0.256, self.center.y + 0.735), side * 0.32)
     }
 
     pub(super) fn seat(&self) -> DriverSeat {
@@ -230,8 +234,8 @@ pub(super) fn fit(g: &mut Geometry, kind: VehicleType) {
     let frame = &mut g.undercarriage;
     for s in SIDES {
         let end = c.rail(s, p.y);
-        frame.tube(FRAME, c.rail(s,0.256), end, 0.037);
-        let top = c.rail(s,p.y+0.735);
+        frame.tube(FRAME, c.rail(s, 0.256), end, 0.037);
+        let top = c.rail(s, p.y + 0.735);
         frame.line(
             PAINT,
             &[end - Vec3::Y * 0.288, top, top + Vec3::X * 0.157],

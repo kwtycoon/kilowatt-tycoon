@@ -58,8 +58,8 @@ const STATIONS: [Station; 6] = [
     },
     Station {
         kind: SiteArchetype::Dirtworks,
-        transformer: Some((1,9)),
-        pads: &[(12,10),(16,10)],
+        transformer: Some((1, 9)),
+        pads: &[(12, 10), (16, 10)],
     },
 ];
 
@@ -187,7 +187,10 @@ fn drive(
     let Some(plan) = STATIONS.get(test.day - 1) else {
         return;
     };
-    let tool = if matches!(plan.kind,SiteArchetype::Marina|SiteArchetype::ParkingLot|SiteArchetype::GasStation) {
+    let tool = if matches!(
+        plan.kind,
+        SiteArchetype::Marina | SiteArchetype::ParkingLot | SiteArchetype::GasStation
+    ) {
         // Budget DC on the small lots keeps all six openings affordable
         // at the standard starting balance without a cash injection.
         BuildTool::ChargerDCFC50

@@ -1,17 +1,16 @@
 //! Deep chevron treads, two-piece rims, hubs and wet clay squeezed into
 //! the shoulders. Each assembly turns on its hub and casts a contact patch.
 use super::*;
-const HAUL_WIDTH: f32=0.729;
-fn nut(i:usize,m:Vec3,h:f32,r:f32)->Vec3 {
-    let (s,c)=(i as f32*TAU/14.).sin_cos();
-    m*h*0.857+vec3(0.,s,c)*r*0.281
+const HAUL_WIDTH: f32 = 0.729;
+fn nut(i: usize, m: Vec3, h: f32, r: f32) -> Vec3 {
+    let (s, c) = (i as f32 * TAU / 14.).sin_cos();
+    m * h * 0.857 + vec3(0., s, c) * r * 0.281
 }
-pub(in crate::live) fn stud(i:usize)->Vec3 {
-    let hub=hubs(HaulTruck)[0];
-    let m=Vec3::NEG_X;
-    hub.with_x(-hub.x)+nut(i,m,HAUL_WIDTH*0.5,hub.y)+m*0.052
+pub(in crate::live) fn stud(i: usize) -> Vec3 {
+    let hub = hubs(HaulTruck)[0];
+    let m = Vec3::NEG_X;
+    hub.with_x(-hub.x) + nut(i, m, HAUL_WIDTH * 0.5, hub.y) + m * 0.052
 }
-
 
 pub(super) fn tyres(g: &mut Geometry, kind: VehicleType) {
     for (i, hub) in hubs(kind).into_iter().enumerate() {
@@ -30,7 +29,7 @@ pub(super) fn tyres(g: &mut Geometry, kind: VehicleType) {
             let m = Vec3::X * side;
             let h = width * 0.5;
             tread(&mut k, Vec3::ZERO, m, h, r, side);
-            markings::tyre(&mut k,m,h,r);
+            markings::tyre(&mut k, m, h, r);
             if twin {
                 tread(&mut k, -m * (width + 0.055), m, h, r, -side);
             }
@@ -72,7 +71,7 @@ pub(super) fn tyres(g: &mut Geometry, kind: VehicleType) {
             for i in 0..14 {
                 let (s, c) = (i as f32 * TAU / 14.).sin_cos();
                 let normal = vec3(0., s, c);
-                let cap = nut(i,m,h,r);
+                let cap = nut(i, m, h, r);
                 k.lathe(
                     STEEL,
                     cap,

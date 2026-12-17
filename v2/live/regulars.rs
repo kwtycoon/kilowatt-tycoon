@@ -299,8 +299,12 @@ fn badge(customer: Customer, tall: bool) -> Block {
                 Customer::Quarry => (3.54, 3.197),
                 _ => (2.625, 0.13),
             };
-            let cx=if customer==Customer::Quarry {-0.274}else{0.};
-            for x in [cx-0.21, cx+0.21] {
+            let cx = if customer == Customer::Quarry {
+                -0.274
+            } else {
+                0.
+            };
+            for x in [cx - 0.21, cx + 0.21] {
                 b.paint.post(x, z, roof - 0.022, roof + 0.036, 0.055, STEEL);
             }
             b.paint

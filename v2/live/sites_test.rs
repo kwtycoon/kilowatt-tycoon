@@ -230,7 +230,7 @@ pub(super) fn install(app: &mut App, every_bay: bool) {
         panels: panels.then_some(0),
         marina,
         rescue,
-        depot_only: every_bay && std::env::args().any(|s| s=="--yard-only"),
+        depot_only: every_bay && std::env::args().any(|s| s == "--yard-only"),
         every_bay,
         study: marina || std::env::args().any(|s| s == "--verify-connectors"),
         filming,
@@ -385,7 +385,7 @@ fn check_pads(
                 VehicleType::Speedboat
             }
             TileContent::QuarryBay => {
-                assert_eq!((dx,dy),(-1,0));
+                assert_eq!((dx, dy), (-1, 0));
                 for kind in VehicleType::QUARRY_FLEET {
                     assert!(bay.accepts_vehicle(kind));
                 }
@@ -589,7 +589,10 @@ fn drive(
     if frame < 21 {
         return;
     }
-    assert_eq!(sites.owned_sites.len(), test.day + usize::from(test.marina || test.depot_only));
+    assert_eq!(
+        sites.owned_sites.len(),
+        test.day + usize::from(test.marina || test.depot_only)
+    );
     let site = sites.active_site_mut().unwrap();
     assert_eq!(site.archetype, stop.kind, "viewed site on day {}", test.day);
     if frame == 21 {
@@ -891,9 +894,10 @@ fn drive(
                     .count(),
                 n
             );
-            let spent =
-                stop.transformer.map_or(0, |(t, _, _)| t.cost())
-                + (0..n).map(|i| test.pad_tool(&site.grid, i).cost()).sum::<i32>();
+            let spent = stop.transformer.map_or(0, |(t, _, _)| t.cost())
+                + (0..n)
+                    .map(|i| test.pad_tool(&site.grid, i).cost())
+                    .sum::<i32>();
             let rent = sites
                 .available_sites_list()
                 .iter()
@@ -1068,7 +1072,10 @@ fn observe(
         assert_eq!(sites.owned_sites.len(), ROUTE.len());
         assert_eq!(
             game.sessions_completed,
-            ROUTE.iter().map(|stop| test.expected_visits(stop) as i32).sum::<i32>()
+            ROUTE
+                .iter()
+                .map(|stop| test.expected_visits(stop) as i32)
+                .sum::<i32>()
         );
         assert_eq!(test.written, test.shots);
         assert!(game.ledger.is_balanced());
@@ -1076,7 +1083,10 @@ fn observe(
         test.settled = true;
         println!(
             "Verified {} days, {} station layouts, {} connected bays, {} paid visits, shared ledger, overnight cleanup and return to the first site.",
-            ROUTE.len(),ROUTE.len(),ROUTE.iter().map(|s|s.bays).sum::<usize>(),game.sessions_completed
+            ROUTE.len(),
+            ROUTE.len(),
+            ROUTE.iter().map(|s| s.bays).sum::<usize>(),
+            game.sessions_completed
         );
         exit.write(AppExit::Success);
         return;
@@ -1202,7 +1212,7 @@ fn observe(
             let supply = position(pad.0, pad.1);
             assert!(site.grid.get_content(x, y).accepts_vehicle(d.vehicle_type));
             match d.vehicle_type {
-                kind if kind==VehicleType::Speedboat || kind.pulls_through() => {
+                kind if kind == VehicleType::Speedboat || kind.pulls_through() => {
                     let (heading, offset) = if d.vehicle_type == VehicleType::Speedboat {
                         (Vec3::Z, (0, -1))
                     } else {
@@ -1303,7 +1313,7 @@ fn observe(
             clock.day, site.total_revenue
         );
         if test.depot_only {
-            assert_eq!(game.sessions_completed,stop.bays as i32);
+            assert_eq!(game.sessions_completed, stop.bays as i32);
             println!("Verified all six Dirtworks paid visits, routes, clearances and ledger.");
             exit.write(AppExit::Success);
             return;

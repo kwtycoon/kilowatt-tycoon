@@ -103,10 +103,14 @@ impl Limb {
     }
 
     fn solve(self, shoulder: Vec3, wrist: Vec3) -> [Transform; 2] {
-        self.solve_toward(shoulder,wrist,vec3(self.shoulder.x.signum() * 0.53, -0.88, -0.74))
+        self.solve_toward(
+            shoulder,
+            wrist,
+            vec3(self.shoulder.x.signum() * 0.53, -0.88, -0.74),
+        )
     }
 
-    fn solve_toward(self, shoulder:Vec3, wrist:Vec3, pole:Vec3)->[Transform;2]{
+    fn solve_toward(self, shoulder: Vec3, wrist: Vec3, pole: Vec3) -> [Transform; 2] {
         let upper = self.elbow - self.shoulder;
         let lower = self.wrist - self.elbow;
         let ray = wrist - shoulder;
@@ -152,10 +156,16 @@ impl Stroke {
         frame: &HandlingPose,
         r: Rescue,
     ) -> Self {
-        Self::hold(kind,root,frame,r.reach(),r.pressure())
+        Self::hold(kind, root, frame, r.reach(), r.pressure())
     }
 
-    pub(super) fn hold(kind: CharacterKind,root: Transform,frame: &HandlingPose,reach:f32,press:f32)->Self {
+    pub(super) fn hold(
+        kind: CharacterKind,
+        root: Transform,
+        frame: &HandlingPose,
+        reach: f32,
+        press: f32,
+    ) -> Self {
         let model = frame.action.model;
         let point =
             |p| root.rotation.inverse() * (frame.plug.transform_point(p) - root.translation);
@@ -272,37 +282,63 @@ impl Stroke {
 impl Rig {
     // A free hand between service actions. Solve to the same wrist
     // bearing as the plug grip, including during the shoulder brush.
-    pub(super) fn present(&self,joints:&mut Joints,step:f32,brush:f32,sweep:f32,explain:f32) {
-        let gear=&self.service;
-        let Some([a,b])=gear.sleeves else {return;};
-        let chest=joints.get(self.base).unwrap().mul_transform(*joints.get(self.chest).unwrap());
-        let pivot=waist(Ant);
-        let shoulder=|limb:Limb|chest.transform_point(limb.shoulder-pivot);
-        let right=Limb::rest(Ant);
-        let left=Limb::SUPPORT;
-        let low=vec3(-0.249,0.841+step.max(0.)*0.078,0.084+step*0.238).lerp(vec3(-0.347,1.124,0.396),explain);
-        let high=vec3(0.069+0.114*sweep,1.349+0.064*sweep,0.129+0.034*sweep);
-        let wrist=low.lerp(high,brush)+Vec3::Z*0.116*(std::f32::consts::PI*brush).sin();
-        let q=Quat::from_euler(EulerRot::YXZ,std::f32::consts::PI+1.221*brush,
-            -0.731*(1.-brush)+1.048*explain,0.492*brush+1.218*explain);
-        let support=vec3(0.261,0.828+(-step).max(0.)*0.048,0.138-step*0.262);
-        let limit=|limb:Limb,p:Vec3|{
-            let s=shoulder(limb);
-            s+(p-s).clamp_length_max(limb.span()*0.996)
+    pub(super) fn present(
+        &self,
+        joints: &mut Joints,
+        step: f32,
+        brush: f32,
+        sweep: f32,
+        explain: f32,
+    ) {
+        let gear = &self.service;
+        let Some([a, b]) = gear.sleeves else {
+            return;
         };
-        let wrist=limit(right,wrist);
+        let chest = joints
+            .get(self.base)
+            .unwrap()
+            .mul_transform(*joints.get(self.chest).unwrap());
+        let pivot = waist(Ant);
+        let shoulder = |limb: Limb| chest.transform_point(limb.shoulder - pivot);
+        let right = Limb::rest(Ant);
+        let left = Limb::SUPPORT;
+        let low = vec3(-0.249, 0.841 + step.max(0.) * 0.078, 0.084 + step * 0.238)
+            .lerp(vec3(-0.347, 1.124, 0.396), explain);
+        let high = vec3(
+            0.069 + 0.114 * sweep,
+            1.349 + 0.064 * sweep,
+            0.129 + 0.034 * sweep,
+        );
+        let wrist = low.lerp(high, brush) + Vec3::Z * 0.116 * (std::f32::consts::PI * brush).sin();
+        let q = Quat::from_euler(
+            EulerRot::YXZ,
+            std::f32::consts::PI + 1.221 * brush,
+            -0.731 * (1. - brush) + 1.048 * explain,
+            0.492 * brush + 1.218 * explain,
+        );
+        let support = vec3(0.261, 0.828 + (-step).max(0.) * 0.048, 0.138 - step * 0.262);
+        let limit = |limb: Limb, p: Vec3| {
+            let s = shoulder(limb);
+            s + (p - s).clamp_length_max(limb.span() * 0.996)
+        };
+        let wrist = limit(right, wrist);
         // Raise the elbow in front of the jacket before crossing the
         // body. Keeping the cable-grip pole here buries it in the ribs.
-        let lead=body::ease((brush/0.648).min(1.));
-        let pole=vec3(-0.53,-0.88,-0.74).lerp(vec3(-0.382,-0.526,1.147),lead);
-        let arms=right.solve_toward(shoulder(right),wrist,pole);
-        let other=left.solve(shoulder(left),limit(left,support));
-        for (id,t) in a.into_iter().chain(b).zip(arms.into_iter().chain(other)){
-            *joints.get_mut(id).unwrap()=t;
+        let lead = body::ease((brush / 0.648).min(1.));
+        let pole = vec3(-0.53, -0.88, -0.74).lerp(vec3(-0.382, -0.526, 1.147), lead);
+        let arms = right.solve_toward(shoulder(right), wrist, pole);
+        let other = left.solve(shoulder(left), limit(left, support));
+        for (id, t) in a.into_iter().chain(b).zip(arms.into_iter().chain(other)) {
+            *joints.get_mut(id).unwrap() = t;
         }
-        *joints.get_mut(gear.palm).unwrap()=Transform::from_translation(wrist-q*WRIST).with_rotation(q);
-        *joints.get_mut(gear.fingers).unwrap()=Transform::from_translation(KNUCKLE).with_rotation(Quat::from_rotation_y(-0.556-0.599*brush-0.235*explain));
-        *joints.get_mut(gear.thumb).unwrap()=Transform::from_translation(SADDLE).with_rotation(Quat::from_rotation_z(-0.46)*Quat::from_rotation_y(0.183));
+        *joints.get_mut(gear.palm).unwrap() =
+            Transform::from_translation(wrist - q * WRIST).with_rotation(q);
+        *joints.get_mut(gear.fingers).unwrap() = Transform::from_translation(KNUCKLE)
+            .with_rotation(Quat::from_rotation_y(
+                -0.556 - 0.599 * brush - 0.235 * explain,
+            ));
+        *joints.get_mut(gear.thumb).unwrap() = Transform::from_translation(SADDLE)
+            .with_rotation(Quat::from_rotation_z(-0.46) * Quat::from_rotation_y(0.183));
     }
 
     /// Follow the existing arm swing and acknowledgement wave while

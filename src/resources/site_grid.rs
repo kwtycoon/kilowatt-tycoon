@@ -234,7 +234,7 @@ impl TileContent {
 
     /// A lane with the island alongside, an unobstructed exit and no wheel stop.
     pub fn pulls_through(self) -> bool {
-        matches!(self,Self::CamperBay|Self::QuarryBay)
+        matches!(self, Self::CamperBay | Self::QuarryBay)
     }
 
     /// Charger compatibility alone cannot distinguish a berth from a road bay.

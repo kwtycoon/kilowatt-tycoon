@@ -425,7 +425,7 @@ pub(in super::super) fn board(
             * window(t, 0.20, 0.33, 0.81, 0.966);
     }
     // Turn with the panel and lower the torso to the latch on compact cars.
-    let panel = here(d.handle_at(door_open(kind,t)));
+    let panel = here(d.handle_at(door_open(kind, t)));
     let close = if d.hinged && !kind.is_quarry() {
         window(t, 0.667, 0.814, 0.936, 1.)
     } else {
@@ -505,7 +505,7 @@ pub(in super::super) fn board(
     }
 
     if kind.is_quarry() {
-        ladder::brace(&mut traveller, relative(root,body),kind, panel,t);
+        ladder::brace(&mut traveller, relative(root, body), kind, panel, t);
     } else if d.hinged {
         latch(
             &mut traveller,
@@ -541,7 +541,7 @@ pub(in super::super) fn board(
         launch::brace(&mut traveller, relative(root, body), d, t);
     }
     let gaze = if kind.is_quarry() {
-        here(d.handle).lerp(here(d.ground),ease(t,0.11,0.32))
+        here(d.handle).lerp(here(d.ground), ease(t, 0.11, 0.32))
     } else if boat {
         here(d.grab)
             .lerp(here(d.sill), ease(t, 0.105, 0.267))

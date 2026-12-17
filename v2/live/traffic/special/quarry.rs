@@ -176,8 +176,8 @@ struct Rig {
 
 #[derive(Resource, Default)]
 pub(in crate::live) struct Library {
-    rigs: HashMap<VehicleType,Rig>,
-    finishes: [Handle<StandardMaterial>;7],
+    rigs: HashMap<VehicleType, Rig>,
+    finishes: [Handle<StandardMaterial>; 7],
     clay: Handle<StandardMaterial>,
 }
 
@@ -194,9 +194,9 @@ fn prepare(
     sites: Res<MultiSiteManager>,
     mut library: ResMut<Library>,
     mut meshes: ResMut<Assets<Mesh>>,
-    parts:Res<Parts>,
-    server:Res<AssetServer>,
-    mut materials:ResMut<Assets<StandardMaterial>>,
+    parts: Res<Parts>,
+    server: Res<AssetServer>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     if !library.rigs.is_empty()
         || !sites
@@ -207,15 +207,26 @@ fn prepare(
     }
     use crate::live::scenery::masonry;
     use geometry::Exposure;
-    library.finishes=parts.finishes.clone();
-    let mill=masonry(&server,"mill");
-    for (slot,roughness,metallic,coat) in [(0,0.794,0.02,0.),(1,0.353,0.733,0.079),(3,0.389,0.259,0.423)]{
-        library.finishes[slot]=materials.add(StandardMaterial{
-            perceptual_roughness:roughness,metallic,clearcoat:coat,clearcoat_perceptual_roughness:0.28,
+    library.finishes = parts.finishes.clone();
+    let mill = masonry(&server, "mill");
+    for (slot, roughness, metallic, coat) in [
+        (0, 0.794, 0.02, 0.),
+        (1, 0.353, 0.733, 0.079),
+        (3, 0.389, 0.259, 0.423),
+    ] {
+        library.finishes[slot] = materials.add(StandardMaterial {
+            perceptual_roughness: roughness,
+            metallic,
+            clearcoat: coat,
+            clearcoat_perceptual_roughness: 0.28,
             ..mill.clone()
         });
     }
-    library.clay=materials.add(StandardMaterial{perceptual_roughness:0.941,reflectance:0.19,..masonry(&server,"quarry")});
+    library.clay = materials.add(StandardMaterial {
+        perceptual_roughness: 0.941,
+        reflectance: 0.19,
+        ..masonry(&server, "quarry")
+    });
     for kind in VehicleType::QUARRY_FLEET {
         let geometry = Geometry::build(kind);
         let rig = Rig {
@@ -223,11 +234,11 @@ fn prepare(
                 .moving
                 .into_iter()
                 .map(|(link, kit)| {
-                    let wear=match link {
-                        Part::Load=>Exposure::Stone,
-                        Part::Roller{at,..}=>Exposure::Tyre(at.y),
-                        Part::Track(_)=>Exposure::Crawler,
-                        _=>Exposure::Body,
+                    let wear = match link {
+                        Part::Load => Exposure::Stone,
+                        Part::Roller { at, .. } => Exposure::Tyre(at.y),
+                        Part::Track(_) => Exposure::Crawler,
+                        _ => Exposure::Body,
                     };
                     (link, kit.weather(wear).bake(&mut meshes))
                 })
@@ -264,7 +275,9 @@ impl Library {
             let mut node = parent.spawn((idle.at(*part), Visibility::Inherited));
             if traffic {
                 match *part {
-                    Part::Load if kind==Excavator => {node.insert(Visibility::Hidden);}
+                    Part::Load if kind == Excavator => {
+                        node.insert(Visibility::Hidden);
+                    }
                     Part::Roller { at, steer } => {
                         node.insert((
                             vehicle::Wheel {
@@ -282,7 +295,7 @@ impl Library {
             } else {
                 node.insert(*part);
             }
-            node.with_children(|p| parts.draw_with(p, group, &self.clay,&self.finishes));
+            node.with_children(|p| parts.draw_with(p, group, &self.clay, &self.finishes));
         }
         let mut entry = parent.spawn((Transform::IDENTITY, Visibility::Inherited));
         if traffic {
@@ -290,7 +303,7 @@ impl Library {
         } else {
             entry.insert(Part::Rigid(Pin::House));
         }
-        entry.with_children(|p| parts.draw_with(p, &rig.door, &self.clay,&self.finishes));
+        entry.with_children(|p| parts.draw_with(p, &rig.door, &self.clay, &self.finishes));
         if traffic {
             Parts::lamp_pair(
                 parent,

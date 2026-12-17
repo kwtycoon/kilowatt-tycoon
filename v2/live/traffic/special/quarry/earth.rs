@@ -5,24 +5,33 @@ use rand::{Rng, SeedableRng, rngs::StdRng};
 
 fn rock(k: &mut Kit, p: Vec3, d: Vec3, shade: u32, ang: f32) {
     let mut base = [Vec3::ZERO; 7];
-    let mut lip=base;
-    let q=Quat::from_euler(EulerRot::ZYX,0.319*(ang*3.1).sin(),ang,0.438*(ang*7.9).cos());
-    let at=|a:Vec3|p+q*(a*d);
+    let mut lip = base;
+    let q = Quat::from_euler(
+        EulerRot::ZYX,
+        0.319 * (ang * 3.1).sin(),
+        ang,
+        0.438 * (ang * 7.9).cos(),
+    );
+    let at = |a: Vec3| p + q * (a * d);
     for j in 0..7 {
         let a = j as f32 * TAU / 7.;
         let (s, c) = a.sin_cos();
         let rough = 0.913 + 0.197 * (3. * a + ang * 27.).sin();
-        let bevel=0.685+0.162*(a*4.+ang*9.81).cos();
-        base[j] = at(vec3(c * rough, -0.421 + 0.108*c, s * rough));
-        lip[j] = at(vec3(c*bevel+0.073, 0.51+0.114*s+0.156*(2.*a+ang).cos(), s*bevel));
+        let bevel = 0.685 + 0.162 * (a * 4. + ang * 9.81).cos();
+        base[j] = at(vec3(c * rough, -0.421 + 0.108 * c, s * rough));
+        lip[j] = at(vec3(
+            c * bevel + 0.073,
+            0.51 + 0.114 * s + 0.156 * (2. * a + ang).cos(),
+            s * bevel,
+        ));
     }
-    let up=at(vec3(0.147,0.829,-0.071));
-    let bottom=at(vec3(-0.095,-0.64,0.072));
-    for j in 0..7{
-        let n=(j+1)%7;
-        k.quad((0,shade),[base[j],lip[j],lip[n],base[n]]);
-        k.quad((0,shade),[lip[j],up,lip[n],lip[j]]);
-        k.quad((0,shade),[base[j],base[n],bottom,base[j]]);
+    let up = at(vec3(0.147, 0.829, -0.071));
+    let bottom = at(vec3(-0.095, -0.64, 0.072));
+    for j in 0..7 {
+        let n = (j + 1) % 7;
+        k.quad((0, shade), [base[j], lip[j], lip[n], base[n]]);
+        k.quad((0, shade), [lip[j], up, lip[n], lip[j]]);
+        k.quad((0, shade), [base[j], base[n], bottom, base[j]]);
     }
 }
 
@@ -34,8 +43,9 @@ pub(super) fn load(p: Vec3, r: Vec3, n: usize) -> Kit {
     ];
     let profile = |u: f32, v: f32| {
         let taper = (1. - u.abs().powf(1.794)) * (1. - v.abs().powf(2.119));
-        let load=0.966+0.125*(v*4.521-u*3.738).sin()+0.071*(u*10.81+v*2.343).cos();
-        p + r * vec3(u, load*taper.max(0.), v)
+        let load =
+            0.966 + 0.125 * (v * 4.521 - u * 3.738).sin() + 0.071 * (u * 10.81 + v * 2.343).cos();
+        p + r * vec3(u, load * taper.max(0.), v)
     };
     let mut pts = Vec::new();
     for iz in 0..=18 {
@@ -61,35 +71,49 @@ pub(super) fn load(p: Vec3, r: Vec3, n: usize) -> Kit {
             a - Vec3::Y * 0.56
         }
     };
-    for (first, step, count) in [(0,1,10),(10,11,18),(208,-1,10),(198,-11,18)] {
+    for (first, step, count) in [(0, 1, 10), (10, 11, 18), (208, -1, 10), (198, -11, 18)] {
         for i in 0..count {
             let a = pts[(first + i * step) as usize];
             let b = pts[(first + (i + 1) * step) as usize];
             let shade = shades[rng.random_range(2..7)];
             k.quad((0, shade), [a, b, toe(b), toe(a)]);
-            if r.z<1. {
-                let along=(b-a).normalize_or_zero();
-                let outward=Vec3::Y.cross(along);
+            if r.z < 1. {
+                let along = (b - a).normalize_or_zero();
+                let outward = Vec3::Y.cross(along);
                 for _ in 0..3 {
-                    let v=a.lerp(b,rng.random_range(0.12..0.88));
-                    let p=v.lerp(toe(v),rng.random_range(0.1..0.86))-outward*0.022;
-                    let d=vec3(1.12,1.,0.85)*rng.random_range(0.042..0.117);
-                    rock(&mut k,p,d,shades[rng.random_range(0..8)],rng.random_range(0.0..TAU));
+                    let v = a.lerp(b, rng.random_range(0.12..0.88));
+                    let p = v.lerp(toe(v), rng.random_range(0.1..0.86)) - outward * 0.022;
+                    let d = vec3(1.12, 1., 0.85) * rng.random_range(0.042..0.117);
+                    rock(
+                        &mut k,
+                        p,
+                        d,
+                        shades[rng.random_range(0..8)],
+                        rng.random_range(0.0..TAU),
+                    );
                 }
             }
         }
     }
-    let fines=if cfg!(target_arch="wasm32"){0}else{n};
-    for i in 0..n+fines {
+    let fines = if cfg!(target_arch = "wasm32") { 0 } else { n };
+    for i in 0..n + fines {
         let u = rng.random_range(-0.919..0.919);
         let v = rng.random_range(-0.943..0.943);
-        let size = if i<n {0.041+rng.random::<f32>().powi(2)*0.177}else{rng.random_range(0.013..0.044)};
+        let size = if i < n {
+            0.041 + rng.random::<f32>().powi(2) * 0.177
+        } else {
+            rng.random_range(0.013..0.044)
+        };
         let scale = r.y.min(1.);
         let hue = shades[rng.random_range(0..shades.len())];
         rock(
             &mut k,
             profile(u, v),
-            vec3(1., rng.random_range(0.683..1.054), rng.random_range(0.771..1.263)) * (size * scale),
+            vec3(
+                1.,
+                rng.random_range(0.683..1.054),
+                rng.random_range(0.771..1.263),
+            ) * (size * scale),
             hue,
             rng.random_range(0.0..TAU),
         );

@@ -36,7 +36,7 @@ pub(in crate::live) struct Bay {
     pub model: usize,
     pub side: f32,
     pub socket: Option<Vec3>,
-    pub suspension:Suspension,
+    pub suspension: Suspension,
     pub plug: Vec3,
 }
 
@@ -46,7 +46,7 @@ impl Bay {
         base: Transform,
         model: usize,
         resting_head: usize,
-        suspension:Suspension,
+        suspension: Suspension,
         handling: &Handling,
     ) -> Self {
         let local = |p: Vec3| base.rotation.inverse() * (p - base.translation);
@@ -70,13 +70,15 @@ impl Bay {
         let heading = match self.socket {
             // Alongside heavy machinery, look down the walk from the
             // charger side. A line through the bed would hide the inlet.
-            Some(inlet) if self.suspension==Suspension::Gantry => vec3(inlet.x.signum(), 0., -0.33),
+            Some(inlet) if self.suspension == Suspension::Gantry => {
+                vec3(inlet.x.signum(), 0., -0.33)
+            }
             // Looking slightly back at the dispenser separates the handle
             // from the wheel hub and shows the face of the cabinet.
             Some(inlet) => vec3(inlet.x.signum(), 0., forward),
             // A truck may already be parked before the handoff begins.
             // Keep the retracted view inside the two-metre walkway, too.
-            None if self.suspension==Suspension::Gantry=>vec3(self.side,0.,0.112),
+            None if self.suspension == Suspension::Gantry => vec3(self.side, 0., 0.112),
             None => vec3(self.side, 0., 0.84),
         };
         heading.normalize()
@@ -142,7 +144,7 @@ impl Bay {
         let landmarks = [
             Vec3::ZERO,
             Vec3::Y * size.height,
-            self.suspension.pin(self.model,self.side),
+            self.suspension.pin(self.model, self.side),
             self.plug,
             end,
         ];

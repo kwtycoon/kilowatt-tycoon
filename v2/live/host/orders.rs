@@ -1265,7 +1265,11 @@ mod tests {
             site.grid =
                 build_site_grid_from_map(&map, layout.entry_pos.unwrap(), layout.exit_pos.unwrap());
             for (x, y) in site.grid.get_parking_bays() {
-                let unit=if site.archetype==SiteArchetype::Dirtworks {ChargerPadType::DCFC350} else {ChargerPadType::L2};
+                let unit = if site.archetype == SiteArchetype::Dirtworks {
+                    ChargerPadType::DCFC350
+                } else {
+                    ChargerPadType::L2
+                };
                 site.grid.place_charger(x, y, unit).unwrap();
             }
             count += site.grid.get_charger_bays().len();
@@ -1454,7 +1458,7 @@ mod tests {
                                 occupied.vehicle(vehicle, &body);
                                 // The short and long grips bound the whole
                                 // handle family, including single-head AC.
-                                for model in [if vehicle.is_quarry(){2}else{1}, 4] {
+                                for model in [if vehicle.is_quarry() { 2 } else { 1 }, 4] {
                                     let plan = crate::live::handling::Plan::new(
                                         body, vehicle, skin, model, mounting, None,
                                     );

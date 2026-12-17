@@ -92,7 +92,10 @@ pub fn register_assets(app: &mut App) {
             })
         };
         app.register_asset_source("kw", web(web_assets::art_root()));
-        app.register_asset_source(bevy::asset::io::AssetSourceId::Default, web("assets".into()));
+        app.register_asset_source(
+            bevy::asset::io::AssetSourceId::Default,
+            web("assets".into()),
+        );
     }
 }
 
@@ -463,10 +466,14 @@ fn sync_camera(
         mode.reset = false;
         mode.focus = None;
         mode.detail = None;
-        **orbit = if change && site.archetype==SiteArchetype::Dirtworks && dirtworks::preview(){
+        **orbit = if change && site.archetype == SiteArchetype::Dirtworks && dirtworks::preview() {
             dirtworks::opening(fit)
         } else {
-            Orbit { distance: fit, fit, ..default() }
+            Orbit {
+                distance: fit,
+                fit,
+                ..default()
+            }
         };
     } else if (fit - orbit.fit).abs() > 0.05 {
         // Reframe an overview when a dock opens. Keep a close inspection

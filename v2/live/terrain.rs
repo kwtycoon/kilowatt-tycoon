@@ -20,7 +20,7 @@ mod masts;
 use streets::lettering::sign as marina_sign;
 mod paving;
 mod quarry;
-pub(super) use quarry::{aggregate,windrow};
+pub(super) use quarry::{aggregate, windrow};
 mod sight;
 pub(super) use sight::Obstacle;
 mod streets;

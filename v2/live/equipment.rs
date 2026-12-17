@@ -478,7 +478,7 @@ pub(super) fn leads(
                 actor: motion.board.is_none().then_some(feet),
             }
         });
-        let active=active.or_else(||take.as_ref()?.lead(entity));
+        let active = active.or_else(|| take.as_ref()?.lead(entity));
         use kilowatt_tycoon::systems::garage::Assembly;
         let job = garage.active.as_ref().filter(|s| s.unit() == entity);
         let heads = job.map_or([Assembly::Original; 2], |s| s.displayed_heads());

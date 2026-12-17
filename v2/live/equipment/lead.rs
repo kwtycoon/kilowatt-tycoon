@@ -68,7 +68,7 @@ impl Grind {
 
 /// A common hard point for the physical counterweight, the jacket mesh,
 /// the cut-cable simulation and the castings on the overhead rail.
-#[derive(Clone,Copy,Debug,Default,PartialEq,Eq,Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub(in crate::live) enum Suspension {
     #[default]
     Cabinet,
@@ -76,30 +76,34 @@ pub(in crate::live) enum Suspension {
 }
 
 impl Suspension {
-    pub(in crate::live) fn at(site:&kilowatt_tycoon::resources::SiteState)->Self {
+    pub(in crate::live) fn at(site: &kilowatt_tycoon::resources::SiteState) -> Self {
         match site.archetype {
-            kilowatt_tycoon::resources::SiteArchetype::Dirtworks=>Self::Gantry,
-            _=>Self::Cabinet
+            kilowatt_tycoon::resources::SiteArchetype::Dirtworks => Self::Gantry,
+            _ => Self::Cabinet,
         }
     }
 
     #[cfg(test)]
-    pub(in crate::live) fn for_vehicle(vehicle:kilowatt_tycoon::components::VehicleType)->Self {
-        if vehicle.is_quarry(){Self::Gantry}else{Self::Cabinet}
-    }
-
-    pub(in crate::live) fn overhead(side:f32)->Vec3 {
-        vec3(0.827*side, 5.415, 0.895)
-    }
-    pub(in crate::live) fn pin(self,model:usize,side:f32)->Vec3 {
-        match self {
-            Self::Cabinet=>charger::anchor(model,side),
-            Self::Gantry=>Self::overhead(side),
+    pub(in crate::live) fn for_vehicle(vehicle: kilowatt_tycoon::components::VehicleType) -> Self {
+        if vehicle.is_quarry() {
+            Self::Gantry
+        } else {
+            Self::Cabinet
         }
     }
 
-    fn wire(self,model:usize,side:f32,points:&[Vec3;charger::NODES])->Mesh {
-        charger::suspended_wire(model,side,points,self.pin(model,side))
+    pub(in crate::live) fn overhead(side: f32) -> Vec3 {
+        vec3(0.827 * side, 5.415, 0.895)
+    }
+    pub(in crate::live) fn pin(self, model: usize, side: f32) -> Vec3 {
+        match self {
+            Self::Cabinet => charger::anchor(model, side),
+            Self::Gantry => Self::overhead(side),
+        }
+    }
+
+    fn wire(self, model: usize, side: f32, points: &[Vec3; charger::NODES]) -> Mesh {
+        charger::suspended_wire(model, side, points, self.pin(model, side))
     }
 }
 
@@ -232,7 +236,7 @@ struct Moving {
 }
 
 struct Reel {
-    pin:Vec3,
+    pin: Vec3,
     plug: [Entity; 3],
     wear: Wear,
     lamp: Entity,
@@ -251,7 +255,7 @@ struct Reel {
 }
 
 struct Rig {
-    suspension:Suspension,
+    suspension: Suspension,
     root: Entity,
     base: Transform,
     model: usize,
@@ -320,7 +324,7 @@ impl Rig {
                         ))
                         .id();
                     reels.push(Reel {
-                        pin:stock.suspension.pin(model,side),
+                        pin: stock.suspension.pin(model, side),
                         plug,
                         wear: default(),
                         lamp,
@@ -342,7 +346,7 @@ impl Rig {
             .id();
         Self {
             root,
-            suspension:station.suspension,
+            suspension: station.suspension,
             base: station.base,
             model,
             reels,
@@ -433,7 +437,9 @@ impl Reel {
             }
             moving.cable.advance(target, dt);
             if let Some(mesh) = meshes.get_mut(&moving.mesh) {
-                *mesh = stock.suspension.wire(model, self.side, &moving.cable.points);
+                *mesh = stock
+                    .suspension
+                    .wire(model, self.side, &moving.cable.points);
             }
         } else {
             let cable = Cable::suspended(model, target, self.pin);
@@ -466,15 +472,21 @@ pub(crate) struct Leads {
 impl Leads {
     /// Length paid out at a particular gantry above the parked mark.
     /// The drum follows the same SUPPORT node as the tension solver.
-    pub(in crate::live) fn payout(&self,base:Vec3,side:f32)->f32 {
-        let Some(rig)=self.rigs.values().find(|r| r.suspension==Suspension::Gantry &&
-            r.base.translation.distance_squared(base)<0.0001) else {return 0.;};
-        let Some(reel)=rig.reels.get(usize::from(side<0.)) else {return 0.;};
-        let Some(cable)=&reel.moving else {return 0.;};
-        let rest=charger::retracted(rig.model,side)[charger::SUPPORT];
-        reel.pin.distance(cable.cable.points[charger::SUPPORT])-reel.pin.distance(rest)
+    pub(in crate::live) fn payout(&self, base: Vec3, side: f32) -> f32 {
+        let Some(rig) = self.rigs.values().find(|r| {
+            r.suspension == Suspension::Gantry && r.base.translation.distance_squared(base) < 0.0001
+        }) else {
+            return 0.;
+        };
+        let Some(reel) = rig.reels.get(usize::from(side < 0.)) else {
+            return 0.;
+        };
+        let Some(cable) = &reel.moving else {
+            return 0.;
+        };
+        let rest = charger::retracted(rig.model, side)[charger::SUPPORT];
+        reel.pin.distance(cable.cable.points[charger::SUPPORT]) - reel.pin.distance(rest)
     }
-
 
     #[cfg(not(target_arch = "wasm32"))]
     pub(in crate::live) fn severed(&self, charger: Entity) -> bool {
@@ -532,7 +544,10 @@ impl Leads {
                 .rigs
                 .entry(station.entity)
                 .or_insert_with(|| Rig::new(commands, station, stock));
-            if rig.model != model || rig.base != station.base || rig.suspension!=station.suspension {
+            if rig.model != model
+                || rig.base != station.base
+                || rig.suspension != station.suspension
+            {
                 commands.entity(rig.root).try_despawn();
                 *rig = Rig::new(commands, station, stock);
             }

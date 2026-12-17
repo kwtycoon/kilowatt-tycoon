@@ -65,7 +65,7 @@ pub fn charger_world_size(charger_type: ChargerType, power_kw: f32) -> SpriteSiz
         ChargerType::DcFast if power_kw <= 125.0 => SpriteSize::width(38.0), // DCFC 100kW
         ChargerType::DcFast if power_kw <= 200.0 => SpriteSize::width(38.0), // DCFC 150kW
         ChargerType::DcFast if power_kw > 350.0 => SpriteSize::width(52.0),
-        ChargerType::DcFast => SpriteSize::width(42.0),                     // DCFC 350kW
+        ChargerType::DcFast => SpriteSize::width(42.0), // DCFC 350kW
     }
 }
 

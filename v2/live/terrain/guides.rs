@@ -131,11 +131,15 @@ mod tests {
             ),
             ("04_scooter_alley.tmx", 2, 36, [36, 30, 1, 0, 0, 2]),
             ("05_breakwater_marina.tmx", 2, 12, [47, 40, 15, 8, 4, 4]),
-            ("06_dirtworks_depot.tmx", 3, 6, [79,70,40,5,0,0]),
+            ("06_dirtworks_depot.tmx", 3, 6, [79, 70, 40, 5, 0, 0]),
         ] {
             let map = tiled::Loader::new().load_tmx_map(root.join(file)).unwrap();
             let grid = build_site_grid_from_map(&map, (0, road), (map.width as i32 - 1, road));
-            let charger = if file.starts_with("06") { ChargerDCFC350 } else { ChargerL2 };
+            let charger = if file.starts_with("06") {
+                ChargerDCFC350
+            } else {
+                ChargerL2
+            };
             assert_eq!(anchors(&grid, charger, &game).len(), pads, "{file}");
             let tools = [
                 Transformer500kVA,

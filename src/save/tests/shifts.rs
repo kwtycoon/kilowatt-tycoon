@@ -63,9 +63,18 @@ fn resume(w: &mut World) -> Order {
         "must advance before parking again"
     );
     assert!(order.work.recheck && !order.work.verified && order.work.lock && order.work.tag);
-    assert!(order.affected().all(|e| desk.units.get(e).unwrap().1.isolated));
+    assert!(
+        order
+            .affected()
+            .all(|e| desk.units.get(e).unwrap().1.isolated)
+    );
     assert!(order.work.act(Door, 0., || panic!("must recheck")).is_err());
-    assert!(order.work.act(Shield, 0., || panic!("must recheck")).is_err());
+    assert!(
+        order
+            .work
+            .act(Shield, 0., || panic!("must recheck"))
+            .is_err()
+    );
     perform(w, &mut order, &[Check], 0.);
     assert!(order.work.verified && !order.work.recheck);
     order

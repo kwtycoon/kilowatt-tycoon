@@ -375,7 +375,11 @@ impl Charger {
             rated_kw: self.rated_power_kw,
             // The AC pedestal has no conversion stage. Vehicle-side losses
             // are outside both the sale meter and the site energy balance.
-            efficiency: if count == 0 { 1. } else { self.tier.efficiency() },
+            efficiency: if count == 0 {
+                1.
+            } else {
+                self.tier.efficiency()
+            },
             health: self.health,
         }
     }

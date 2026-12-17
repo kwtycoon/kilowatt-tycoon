@@ -42,7 +42,7 @@ impl Action {
             lift: 0.,
             reach: 0.,
             curl: 0.,
-            loaded: if kind==Excavator {0.} else {1.},
+            loaded: if kind == Excavator { 0. } else { 1. },
         }
     }
 
@@ -95,8 +95,8 @@ impl Action {
             Part::Load => {
                 let (joint, bottom) = if self.kind == HaulTruck {
                     (Pin::Lift, 2.6)
-                } else if self.kind==Excavator {
-                    (Pin::Bucket,0.221)
+                } else if self.kind == Excavator {
+                    (Pin::Bucket, 0.221)
                 } else {
                     (Pin::Bucket, 0.32)
                 };

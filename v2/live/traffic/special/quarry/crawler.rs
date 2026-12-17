@@ -321,7 +321,10 @@ fn excavator(g: &mut Geometry) {
         0.093,
     );
     g.moving.push((Part::Rigid(Pin::Bucket), bucket));
-    g.moving.push((Part::Load,earth::load(vec3(BASE.x,0.601,-1.074),vec3(0.593,0.438,0.418),66)));
+    g.moving.push((
+        Part::Load,
+        earth::load(vec3(BASE.x, 0.601, -1.074), vec3(0.593, 0.438, 0.418), 66),
+    ));
 }
 
 fn dozer(g: &mut Geometry) {
@@ -395,7 +398,7 @@ fn dozer(g: &mut Geometry) {
         );
     }
     for s in SIDES {
-        let mast=vec3(s*1.113,1.329,0.286);
+        let mast = vec3(s * 1.113, 1.329, 0.286);
         g.ram(
             (Pin::Frame, mast + Vec3::Y * 1.109),
             (Pin::Lift, vec3(s * 1.137, 0.873, -1.392)),

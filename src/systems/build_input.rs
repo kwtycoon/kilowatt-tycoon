@@ -131,7 +131,10 @@ pub fn build_placement_system(
     ui_interactions: Query<&Interaction>,
     transformers: Query<&Transformer>,
     kit: Option<Res<Kit>>,
-    units: Query<(&crate::components::Charger, &crate::components::BelongsToSite)>,
+    units: Query<(
+        &crate::components::Charger,
+        &crate::components::BelongsToSite,
+    )>,
     mut sold_at: Local<Option<Vec2>>,
     mut effects: MessageWriter<PlaySfx>,
 ) {
@@ -153,7 +156,10 @@ pub fn build_placement_system(
         return;
     };
     // A layout edit would renumber the physical directory under the lock.
-    if units.iter().any(|(c, owner)| owner.site_id == site.id && c.isolated) {
+    if units
+        .iter()
+        .any(|(c, owner)| owner.site_id == site.id && c.isolated)
+    {
         return;
     }
     let world_offset = site.world_offset();

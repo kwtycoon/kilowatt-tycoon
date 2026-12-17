@@ -78,7 +78,7 @@ fn approach_weight(distance: f32) -> f32 {
 }
 
 impl Clearance {
-    pub(super) fn suspended(model: usize, target: Deployment, pin:Vec3) -> Self {
+    pub(super) fn suspended(model: usize, target: Deployment, pin: Vec3) -> Self {
         let s = charger::size(model);
         let r = charger::radius(model);
         let vehicle = target.vehicle.map(|(pose, (min, max, width))| Hull {
@@ -126,7 +126,7 @@ impl Clearance {
     // Test the actual swinging saddle, not just its static payout target.
     fn clear_tether(&self, saddle: &mut Vec3) {
         let Some(pin) = self.hanger else { return };
-        let pin=pin.xz();
+        let pin = pin.xz();
         let side = pin.x.signum();
         let edge = self.cabinet.half;
         if saddle.x * side > edge.x {
@@ -613,11 +613,11 @@ pub(in crate::live) struct Cable {
 
 impl Cable {
     #[cfg(test)]
-    pub(in crate::live) fn new(model:usize,target:Deployment)->Self {
-        Self::suspended(model,target,charger::anchor(model,target.side))
+    pub(in crate::live) fn new(model: usize, target: Deployment) -> Self {
+        Self::suspended(model, target, charger::anchor(model, target.side))
     }
 
-    pub(in crate::live) fn suspended(model:usize,target:Deployment,pin:Vec3)->Self {
+    pub(in crate::live) fn suspended(model: usize, target: Deployment, pin: Vec3) -> Self {
         let clearance = Clearance::suspended(model, target, pin);
         let mut guide = Guide::new(model, target, &clearance);
         if guide.extended > 0. {
@@ -635,14 +635,14 @@ impl Cable {
     }
 
     pub(in crate::live) fn advance(&mut self, target: Deployment, dt: f32) {
-        let pin=self.guide.clip.unwrap_or_default();
-        let clearance = Clearance::suspended(self.model, target,pin);
+        let pin = self.guide.clip.unwrap_or_default();
+        let clearance = Clearance::suspended(self.model, target, pin);
         let next = Guide::new(self.model, target, &clearance);
         if dt <= 0. && self.guide.points == next.points {
             return;
         }
         if dt <= 0. || next.extended == 0. || next.points[END].distance(self.points[END]) > 1.8 {
-            *self = Self::suspended(self.model, target,pin);
+            *self = Self::suspended(self.model, target, pin);
             return;
         }
         // Keep the impulses at normal speed even during simulation jumps.
@@ -821,7 +821,7 @@ mod tests {
             vec3(1.39, 0.055, 2.1),
         ];
         d.legs = Some([leg, leg.map(|p| p + Vec3::Z * 0.42)]);
-        let clearance = Clearance::suspended(4, d, charger::anchor(4,d.side));
+        let clearance = Clearance::suspended(4, d, charger::anchor(4, d.side));
         let mut line = [knee - vec3(0.065, 0., 0.145); NODES];
         line[12..].fill(knee - vec3(0.065, 0., -0.145));
         for _ in 0..7 {

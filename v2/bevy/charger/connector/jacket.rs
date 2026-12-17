@@ -470,21 +470,28 @@ fn sling(mesh: &mut Batch, model: usize, reel: Vec3, path: &[Frame], index: usiz
 }
 
 pub(super) fn build(model: usize, side: f32, line: &[Vec3; NODES], viewer: bool) -> Mesh {
-    jacket(model, side, line, viewer, None, anchor(model,side))
+    jacket(model, side, line, viewer, None, anchor(model, side))
 }
 
 /// Keep the swivel and saddle on the same path as the ordinary rack,
 /// with a site-specific retractor above the dispenser.
-#[allow(dead_code, reason="the offline catalogue only uses the cabinet reel")]
-pub(crate) fn suspended_wire(model:usize, side:f32, line:&[Vec3; NODES], reel:Vec3)->Mesh {
-    jacket(model,side,line,false,None,reel)
+#[allow(dead_code, reason = "the offline catalogue only uses the cabinet reel")]
+pub(crate) fn suspended_wire(model: usize, side: f32, line: &[Vec3; NODES], reel: Vec3) -> Mesh {
+    jacket(model, side, line, false, None, reel)
 }
 
-pub(crate) fn scored_wire(model: usize, line: &[Vec3; NODES], kerf: Kerf, reel:Vec3) -> Mesh {
-    jacket(model, 1., line, false, Some(kerf),reel)
+pub(crate) fn scored_wire(model: usize, line: &[Vec3; NODES], kerf: Kerf, reel: Vec3) -> Mesh {
+    jacket(model, 1., line, false, Some(kerf), reel)
 }
 
-fn jacket(model: usize, side: f32, line: &[Vec3; NODES], viewer: bool, cut: Option<Kerf>, reel:Vec3) -> Mesh {
+fn jacket(
+    model: usize,
+    side: f32,
+    line: &[Vec3; NODES],
+    viewer: bool,
+    cut: Option<Kerf>,
+    reel: Vec3,
+) -> Mesh {
     let path = frames(&wire_path(model, line), side);
     let vertices = if viewer {
         5200

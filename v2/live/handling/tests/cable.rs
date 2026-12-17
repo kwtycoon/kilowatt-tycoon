@@ -75,8 +75,8 @@ fn sweep(fps: f32) {
                 p.follow_hull(&mut frame, hull, t);
             }
             let deploy = target(p, frame);
-            let pin=Suspension::for_vehicle(kind).pin(p.model,p.side);
-            let chain = line.get_or_insert_with(|| Cable::suspended(p.model, deploy,pin));
+            let pin = Suspension::for_vehicle(kind).pin(p.model, p.side);
+            let chain = line.get_or_insert_with(|| Cable::suspended(p.model, deploy, pin));
             chain.advance(deploy, dt);
             let current = charger::wire_path(p.model, &chain.points);
             let (body, _) = deploy.vehicle.unwrap();
@@ -138,10 +138,7 @@ fn sweep(fps: f32) {
                 );
             }
             if p.model != 1 {
-                let tether = [
-                    pin,
-                    chain.points[charger::SUPPORT],
-                ];
+                let tether = [pin, chain.points[charger::SUPPORT]];
                 points(&tether, |q| {
                     let wall = (q.x.abs() - shape.width * 0.5).max(q.z.abs() - shape.depth * 0.5);
                     assert!(

@@ -297,7 +297,11 @@ fn follow_keeps_the_flexible_lead_visible_past_vehicle_panels() {
                 vehicle: Some((f.body, f.bounds)),
             }
             .local(plan.base, plan.model);
-            let lead = Cable::suspended(plan.model, deploy,Suspension::for_vehicle(kind).pin(plan.model,deploy.side));
+            let lead = Cable::suspended(
+                plan.model,
+                deploy,
+                Suspension::for_vehicle(kind).pin(plan.model, deploy.side),
+            );
             let shoulder = plan.base.transform_point(lead.points[charger::NODES - 2]);
             let handle = f
                 .plug
@@ -355,7 +359,7 @@ fn cable_lens_contains_hoist_entire_curve_and_socket_in_both_rows() {
             let stored = t == plan.lift;
             let socket = local(plan.socket.translation);
             let bay = Bay {
-                suspension:Suspension::for_vehicle(kind),
+                suspension: Suspension::for_vehicle(kind),
                 base: plan.base,
                 model,
                 side,
@@ -377,7 +381,7 @@ fn cable_lens_contains_hoist_entire_curve_and_socket_in_both_rows() {
                     vehicle: Some((frame.body, frame.bounds)),
                 }
                 .local(plan.base, model);
-                Cable::suspended(model, deployment,bay.suspension.pin(model,side)).points
+                Cable::suspended(model, deployment, bay.suspension.pin(model, side)).points
             };
             let points = charger::wire_path(model, &line);
             for aspect in [0.9, 4. / 3., 16. / 9.] {

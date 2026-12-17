@@ -57,7 +57,7 @@ impl Floor {
             pads: Vec::new(),
             west: -half.x,
             entry: center(0, grid.entry_pos.1).y,
-            quarry:site.archetype==SiteArchetype::Dirtworks,
+            quarry: site.archetype == SiteArchetype::Dirtworks,
         };
         // The operator starts on the public sidewalk. The perimeter
         // landscaping has one walk-through at the real entrance crossing.
@@ -81,7 +81,7 @@ impl Floor {
                     if floor.quarry {
                         // The rear pair of guards and the twin gantry
                         // uprights remain in place even with the unit sold.
-                        floor.block(p-Vec2::X*1.49,vec2(0.841,2.049));
+                        floor.block(p - Vec2::X * 1.49, vec2(0.841, 2.049));
                     }
                     let covered = grid.canopy_at_charger_pad(x, y).is_some();
                     for side in [-1., 1.] {
@@ -124,10 +124,12 @@ impl Floor {
             // Walk out to the visitor stripe in front of Fleet Service.
             // Keep the operator out of the dig face and crusher traffic.
             for id in 0..floor.solid.len() {
-                let p=floor.point(id);
-                if p.y < -24.23 && p.x>floor.west &&
-                    !(p.y> -27.46 && (20.32..37.32).contains(&p.x)){
-                    floor.solid[id]=true;
+                let p = floor.point(id);
+                if p.y < -24.23
+                    && p.x > floor.west
+                    && !(p.y > -27.46 && (20.32..37.32).contains(&p.x))
+                {
+                    floor.solid[id] = true;
                 }
             }
         }
@@ -209,7 +211,7 @@ impl Floor {
 
     pub fn height(&self, at: Vec2) -> f32 {
         if self.quarry && (16.1..39.91).contains(&at.x) && at.y < -25.15 {
-            return 0.083*((-at.y-25.15)/0.912).clamp(0.,1.);
+            return 0.083 * ((-at.y - 25.15) / 0.912).clamp(0., 1.);
         }
         if !self.quarry && at.x < self.west && (at.y - self.entry).abs() > 1.9 {
             return PAVEMENT;

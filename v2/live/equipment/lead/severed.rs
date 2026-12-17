@@ -16,7 +16,7 @@ const CLAMP: usize = SUPPORT + 1;
 const HALF_KERF: f32 = 0.003;
 
 struct Split {
-    pin:Vec3,
+    pin: Vec3,
     node: [Vec3; NODES + 1],
     prev: [Vec3; NODES + 1],
     length: [f32; NODES],
@@ -36,10 +36,10 @@ impl Split {
 
     #[cfg(test)]
     fn new(model: usize, grind: Option<Grind>) -> Self {
-        Self::suspended(model, grind, charger::anchor(model,1.))
+        Self::suspended(model, grind, charger::anchor(model, 1.))
     }
 
-    fn suspended(model:usize,grind:Option<Grind>,anchor:Vec3)->Self {
+    fn suspended(model: usize, grind: Option<Grind>, anchor: Vec3) -> Self {
         // Rest lengths come from the original loop. Carry over the last
         // deflected shape, never bake that stretch into the free spans.
         let line = charger::retracted(model, 1.);
@@ -62,7 +62,7 @@ impl Split {
         }
         let r = charger::radius(model);
         Self {
-            pin:anchor,
+            pin: anchor,
             prev,
             length: std::array::from_fn(|i| rest[i].distance(rest[i + 1])),
             hanger: (model != 1).then(|| (anchor, anchor.distance(node[CLAMP]))),
@@ -420,7 +420,7 @@ impl Reel {
             // Keep the scored mesh resident through the break. Switching
             // assets here can leave a frame with neither span drawn.
             let (grind, mesh) = self.scoring.take().unzip();
-            let path = Split::suspended(model, grind,self.pin);
+            let path = Split::suspended(model, grind, self.pin);
             let mesh = mesh.unwrap_or_else(|| {
                 let mesh = meshes.add(path.mesh(model, false));
                 commands

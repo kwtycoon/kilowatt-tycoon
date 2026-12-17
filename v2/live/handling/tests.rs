@@ -97,9 +97,12 @@ fn every_inlet_meets_the_nose_along_its_own_axis_in_both_rows() {
         for returning in [false, true] {
             // The quarry slider closes behind the operator as soon as
             // the catwalk is clear, well before the bottom rung.
-            let board = p.sample(p.exit * if kind.is_quarry(){0.232}else{0.5}, returning);
+            let board = p.sample(
+                p.exit * if kind.is_quarry() { 0.232 } else { 0.5 },
+                returning,
+            );
             if kind.is_quarry() {
-                assert_eq!(p.sample(p.exit*0.5, returning).door,0.);
+                assert_eq!(p.sample(p.exit * 0.5, returning).door, 0.);
             }
             assert_eq!(
                 board.door,

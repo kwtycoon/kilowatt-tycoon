@@ -138,7 +138,9 @@ pub(super) fn install(app: &mut App) {
         Update,
         kilowatt_tycoon::systems::RandomIncidents.run_if(|| false),
     );
-    if super::dirtworks::option("verify-dirtworks-film"){return;}
+    if super::dirtworks::option("verify-dirtworks-film") {
+        return;
+    }
     if std::env::args().any(|s| s == "--verify-dirtworks") {
         dirtworks::install(app);
         return;

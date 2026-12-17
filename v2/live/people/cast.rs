@@ -52,8 +52,8 @@ pub(super) const SKATER: u8 = DRIVERS + 1;
 pub(super) const FIRE: u8 = SKATER + 1;
 pub(super) const BIKE: u8 = FIRE + 1;
 pub(super) const KITS: u8 = 6;
-pub(in crate::live) const FOREMAN:u8=BIKE+KITS;
-pub(in crate::live) const FITTER:u8=FOREMAN+1;
+pub(in crate::live) const FOREMAN: u8 = BIKE + KITS;
+pub(in crate::live) const FITTER: u8 = FOREMAN + 1;
 const LOOKS: [(Model, usize); (FITTER + 1) as usize] = [
     (Motorist, 0),
     (Sweater, 0),
@@ -85,8 +85,8 @@ const LOOKS: [(Model, usize); (FITTER + 1) as usize] = [
     (Pilot, 2),
     (Skater, 2),
     (Mechanic, 2),
-    (Foreman,0),
-    (Technician,0),
+    (Foreman, 0),
+    (Technician, 0),
 ];
 
 impl Role {
@@ -141,18 +141,28 @@ pub(super) fn rider(seed: u8, active: impl Iterator<Item = Role>) -> u8 {
 /// outfit. A boat skipper needs flat soles and a clear back for the rail.
 /// Crew on site. Keep these two workwear outfits out of the general
 /// driver rotation, whose indices are also used for saved passenger looks.
-pub(super) fn quarry(seed:u8,active:impl Iterator<Item=Role>)->u8 {
-    let mut count=[0; LOOKS.len()];
-    let mut faces=[0; FILES.len()];
+pub(super) fn quarry(seed: u8, active: impl Iterator<Item = Role>) -> u8 {
+    let mut count = [0; LOOKS.len()];
+    let mut faces = [0; FILES.len()];
     for role in active {
-        if let Role::Customer(i)|Role::Cabin(i)=role {
-            count[i as usize]+=1;
-            faces[LOOKS[i as usize].0 as usize]+=1;
+        if let Role::Customer(i) | Role::Cabin(i) = role {
+            count[i as usize] += 1;
+            faces[LOOKS[i as usize].0 as usize] += 1;
         }
     }
-    [FOREMAN,FITTER,12,17,5,0,4,1].into_iter().enumerate()
-        .min_by_key(|&(k,i)| (faces[LOOKS[i as usize].0 as usize],count[i as usize],k/4,(k+seed as usize)%4))
-        .unwrap().1
+    [FOREMAN, FITTER, 12, 17, 5, 0, 4, 1]
+        .into_iter()
+        .enumerate()
+        .min_by_key(|&(k, i)| {
+            (
+                faces[LOOKS[i as usize].0 as usize],
+                count[i as usize],
+                k / 4,
+                (k + seed as usize) % 4,
+            )
+        })
+        .unwrap()
+        .1
 }
 
 pub(super) fn customer(

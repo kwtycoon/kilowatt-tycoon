@@ -399,11 +399,16 @@ impl Parts {
         ));
     }
     fn draw(&self, p: &mut ChildSpawnerCommands, model: &Model, paint: &Handle<StandardMaterial>) {
-        self.draw_with(p,model,paint,&self.finishes);
+        self.draw_with(p, model, paint, &self.finishes);
     }
 
-    fn draw_with(&self, p: &mut ChildSpawnerCommands, model: &Model, paint: &Handle<StandardMaterial>,
-        finishes:&[Handle<StandardMaterial>;7]) {
+    fn draw_with(
+        &self,
+        p: &mut ChildSpawnerCommands,
+        model: &Model,
+        paint: &Handle<StandardMaterial>,
+        finishes: &[Handle<StandardMaterial>; 7],
+    ) {
         for (mesh, slot) in model {
             let mut node = p.spawn((
                 Mesh3d(mesh.clone()),

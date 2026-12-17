@@ -1,9 +1,8 @@
 //! Weather, transformer fires and emergency response effects.
 //! One depth-ordered transparent mesh per active station. Simulation state
 //! owns the heat field, vehicles, timing and extinguishing outcome.
-mod precipitation;
 mod dust;
-pub(super) use dust::Dust;
+mod precipitation;
 use super::{
     Scene, terrain,
     traffic::{FIRE_MONITOR, FIRE_OUTLET, Poses, Track},
@@ -16,6 +15,7 @@ use bevy::{
     prelude::*,
     render::render_resource::{Extent3d, PrimitiveTopology, TextureDimension, TextureFormat},
 };
+pub(super) use dust::Dust;
 use kilowatt_tycoon::{
     components::Transformer,
     resources::{GameClock, MultiSiteManager, SiteGrid, StructureSize},
@@ -300,7 +300,7 @@ fn render(
     transformers: Query<(Entity, &Transformer)>,
     heat: Query<&PixelFire>,
     responders: Query<(Entity, &EmergencyFiretruck)>,
-    dust:Query<&Dust>,
+    dust: Query<&Dust>,
 ) {
     let Batch {
         mesh,
@@ -337,9 +337,11 @@ fn render(
         && let Some(site) = sites.active_site()
     {
         precipitation::draw(sprites, &scene, site, &weather, &camera, time);
-        if site.archetype==kilowatt_tycoon::resources::SiteArchetype::Dirtworks {
-            let wet=weather.current_weather==kilowatt_tycoon::resources::WeatherType::Rainy;
-            for cloud in &dust {cloud.append(sprites,clock.game_time/3600.,wet);}
+        if site.archetype == kilowatt_tycoon::resources::SiteArchetype::Dirtworks {
+            let wet = weather.current_weather == kilowatt_tycoon::resources::WeatherType::Rainy;
+            for cloud in &dust {
+                cloud.append(sprites, clock.game_time / 3600., wet);
+            }
         }
         for (id, transformer) in &transformers {
             if !transformer.on_fire || transformer.site_id != site.id {

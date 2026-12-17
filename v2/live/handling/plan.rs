@@ -493,7 +493,7 @@ impl Plan {
                 self.kind,
                 VehicleType::Scooter | VehicleType::Motorcycle | VehicleType::Speedboat
             ) {
-                door = people::door_open(self.kind,u);
+                door = people::door_open(self.kind, u);
             }
             step = if returning { Board } else { Exit };
         } else if t < self.lift {

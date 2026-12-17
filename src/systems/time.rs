@@ -195,7 +195,7 @@ pub fn day_ending_system(
     if let Some(site) = multi_site.active_site_mut() {
         site.charger_queue.clear();
         // Active visits just settled, and waiting customers cannot resume.
-        site.utility_meter.energy.open=0.;
+        site.utility_meter.energy.open = 0.;
     }
 
     // Block day transition while the fire sequence is still playing out
@@ -553,8 +553,8 @@ mod tests {
         let first = imported(&app);
         assert!(first > 0.);
         app.update();
-        let sold=imported(&app);
-        assert!((sold-2.*first).abs()<0.00001);
+        let sold = imported(&app);
+        assert!((sold - 2. * first).abs() < 0.00001);
         assert!(app.world().resource::<GameClock>().day_ending);
         assert_eq!(
             app.world().get::<Driver>(customer).unwrap().state,

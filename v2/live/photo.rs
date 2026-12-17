@@ -89,7 +89,7 @@ pub(super) fn toggle(
             mode.focus = Some(super::neighborhood::visit(
                 site.archetype,
                 mode.focus.as_ref().unwrap_or(&orbit),
-                keys.any_pressed([KeyCode::ShiftLeft,KeyCode::ShiftRight]),
+                keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]),
             ));
         }
         return;

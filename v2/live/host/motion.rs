@@ -154,7 +154,7 @@ fn perform(
     state: Res<State<AppState>>,
     handling: Res<crate::live::handling::Handling>,
     mut contact: ResMut<kilowatt_tycoon::resources::ServiceContact>,
-    rehearsal:Option<Res<crate::live::dirtworks::film::Take>>,
+    rehearsal: Option<Res<crate::live::dirtworks::film::Take>>,
     mut hosts: Query<(&Host, &Action, &Transform, &mut Rig)>,
     mut joints: Joints,
     mut visible: Query<&mut Visibility>,
@@ -180,10 +180,14 @@ fn perform(
             }
             continue;
         }
-        let shooting=rehearsal.as_deref().filter(|take|take.running()&&host.kind==Ant);
-        if shooting.is_none(){rig.cycle.update(host.kind, at.translation, action, dt);}
-        let mut pose = if let Some(take)=shooting {
-            body::Cycle::rehearsal(take.time,take.walk())
+        let shooting = rehearsal
+            .as_deref()
+            .filter(|take| take.running() && host.kind == Ant);
+        if shooting.is_none() {
+            rig.cycle.update(host.kind, at.translation, action, dt);
+        }
+        let mut pose = if let Some(take) = shooting {
+            body::Cycle::rehearsal(take.time, take.walk())
         } else if photo && !action.moving() {
             body::Body::default()
         } else {
@@ -197,13 +201,17 @@ fn perform(
         let rescue = handling
             .rescuer(crate::live::handling::Helper::Operator)
             .filter(|(_, _, _, r)| {
-                shooting.is_none() && !photo && at.translation.xz().distance(r.stance.translation.xz()) < 0.05
+                shooting.is_none()
+                    && !photo
+                    && at.translation.xz().distance(r.stance.translation.xz()) < 0.05
             });
-        let panel = patrol.panel.filter(|_| shooting.is_none() && !photo && rescue.is_none());
+        let panel = patrol
+            .panel
+            .filter(|_| shooting.is_none() && !photo && rescue.is_none());
         let stroke = rescue
             .map(|(_, _, frame, r)| release::Stroke::new(host.kind, *at, frame, r))
             .or_else(|| panel.map(|p| release::Stroke::tester(host.kind, *at, p.reader, p.reach)))
-            .or_else(|| shooting.and_then(|take|depot::grip(take,*at)));
+            .or_else(|| shooting.and_then(|take| depot::grip(take, *at)));
         if let Some(grip) = &stroke {
             grip.bend(
                 host.kind,

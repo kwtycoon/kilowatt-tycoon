@@ -110,12 +110,12 @@ impl Cycle {
     }
     // A rehearsal can jump to an arbitrary frame or pause in mid-step.
     // Derive the gait from distance, leaving the player's cycle intact.
-    pub(super) fn rehearsal(seconds:f32,(metres,walking):(f32,f32))->Body {
-        let mut scripted=Self::new(Vec3::ZERO);
-        scripted.seconds=seconds;
-        scripted.phase=0.17+(metres/Self::stride(Ant)).fract();
-        scripted.blend[0]=walking;
-        scripted.on(Ant,|_|0.)
+    pub(super) fn rehearsal(seconds: f32, (metres, walking): (f32, f32)) -> Body {
+        let mut scripted = Self::new(Vec3::ZERO);
+        scripted.seconds = seconds;
+        scripted.phase = 0.17 + (metres / Self::stride(Ant)).fract();
+        scripted.blend[0] = walking;
+        scripted.on(Ant, |_| 0.)
     }
 
     pub fn update(&mut self, kind: CharacterKind, at: Vec3, action: Action, dt: f32) {

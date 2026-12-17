@@ -343,14 +343,17 @@ fn illuminate(
     >,
 ) {
     for (parent, mut visibility, mut material) in &mut indicators {
-        let closing=take.as_ref().and_then(|t| {
-            let rig=staged.get(parent.parent()).ok()?;
-            (*rig==crate::live::dirtworks::film::Rig::Plug).then(||t.handoff()).flatten()
+        let closing = take.as_ref().and_then(|t| {
+            let rig = staged.get(parent.parent()).ok()?;
+            (*rig == crate::live::dirtworks::film::Rig::Plug)
+                .then(|| t.handoff())
+                .flatten()
         });
         let frame = roots
             .get(parent.parent())
             .ok()
-            .and_then(|source| handling.get(source.0)).or(closing.as_ref());
+            .and_then(|source| handling.get(source.0))
+            .or(closing.as_ref());
         let Some(pose) = frame.filter(|s| s.lid > 0.05) else {
             visibility.set_if_neq(Visibility::Hidden);
             continue;
@@ -385,13 +388,19 @@ fn animate(
 ) {
     for (id, parent, car_door, motion, children) in &pivots {
         let staged_pose;
-        let visit=if let Ok(source)=roots.get(parent.parent()) {
+        let visit = if let Ok(source) = roots.get(parent.parent()) {
             handling.get(source.0)
-        } else if let Some(take)=take.as_ref()
-            && matches!(staged.get(parent.parent()),Ok(crate::live::dirtworks::film::Rig::Plug)) {
-            staged_pose=take.handoff();
+        } else if let Some(take) = take.as_ref()
+            && matches!(
+                staged.get(parent.parent()),
+                Ok(crate::live::dirtworks::film::Rig::Plug)
+            )
+        {
+            staged_pose = take.handoff();
             staged_pose.as_ref()
-        } else {continue;};
+        } else {
+            continue;
+        };
         let next = match (car_door, motion) {
             (Some(d), _) => door(Sedan, Some(d.0)).motion(visit.map_or(0., |s| s.door)),
             (_, Some(m)) => m.pose(visit.map_or(0., |s| match m {
