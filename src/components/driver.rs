@@ -124,6 +124,10 @@ impl VehicleType {
     pub fn following_gap_tiles(&self) -> f32 {
         match self {
             VehicleType::Scooter | VehicleType::Motorcycle => 1.,
+            // The exit turns 90° at Dirtworks. The hauler's rear overhang
+            // still crosses the approach as its front advances down the
+            // next lane. Four leading-cell lengths leave room for the swing.
+            machine if machine.is_quarry() => 4.,
             _ => f32::from(self.footprint_length_tiles()) + 0.5,
         }
     }

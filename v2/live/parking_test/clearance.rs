@@ -229,6 +229,53 @@ pub(super) fn inspect(
     }
 }
 
+// Two machines can be well separated along the haul road and still touch
+// as the leader's rear axle swings through the right turn at the exit.
+#[test]
+fn quarry_convoys_clear_the_exit_bend_at_their_minimum_following_gap() {
+    use crate::live::bends::{Guide, Leg};
+
+    for steps in [4, 10, 40] {
+        let point =
+            |cell: i32| (Vec3::X * cell.min(0) as f32 + Vec3::Z * cell.max(0) as f32) * bay::PITCH;
+        let fleet = VehicleType::QUARRY_FLEET.map(|kind| {
+            let (front, back, width) = traffic::bounds(kind);
+            let mut guide = Guide::default();
+            let mut poses = Vec::new();
+            for cell in -7..7 {
+                let leg = Leg {
+                    start: point(cell),
+                    end: point(cell + 1),
+                    next: Some(point(cell + 2)),
+                };
+                for step in 0..steps {
+                    let p = leg.start.lerp(leg.end, step as f32 / steps as f32);
+                    let (at, axis) = guide.sample(p, Vec3::X, Some(leg), None, kind).unwrap();
+                    poses.push(Rect::body(
+                        Transform::from_translation(at).looking_to(axis, Vec3::Y),
+                        front,
+                        back,
+                        width,
+                    ));
+                }
+            }
+            (kind, poses)
+        });
+        for (leader, ahead) in &fleet {
+            let gap = (leader.following_gap_tiles() * steps as f32) as usize;
+            for (follower, behind) in &fleet {
+                for (a, b) in ahead.iter().skip(gap).zip(behind) {
+                    let clearance = a.clearance(*b);
+                    assert!(
+                        clearance > 0.2,
+                        "{follower:?} behind {leader:?} at {steps} steps per tile, {clearance:.3} m"
+                    );
+                }
+            }
+        }
+    }
+}
+
 // Replay the Scooter Alley fleet crossing without rendering a full day. A
 // legal gap between Northstar centres must also cover the curved rear swing.
 #[test]
