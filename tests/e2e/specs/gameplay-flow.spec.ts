@@ -399,6 +399,8 @@ test.describe("Full gameplay flow", () => {
     await waitForElement(page, "Button_Find hero", 60_000);
     const before = (await bridge(page))!;
     expect(before.perspective).toBe(true);
+    expect(before.elements["Button_Station operations"]?.width).toBeGreaterThan(0);
+    expect(Object.keys(before.elements).some(k => k.startsWith("Button_Station RF"))).toBe(false);
     const frame = () => page.evaluate(() => new Promise<void>(resolve =>
       requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
     // Placement hints are the projections of actual, stationary charger pads.
@@ -458,6 +460,15 @@ test.describe("Full gameplay flow", () => {
     await page.touchscreen.tap(hero.x, hero.y);
     await waitForElement(page, "Button_Back to map");
     await snap(page, "navigation-hero");
+    const portrait = center(await waitForElement(page, "Button_Hero portrait"));
+    expect((await bridge(page))!.elements["Button_Group photo"]).toBeUndefined();
+    await page.touchscreen.tap(portrait.x, portrait.y);
+    await expect.poll(async () => (await bridge(page))?.hud_hidden, { timeout: 15_000 }).toBe(true);
+    await frame();
+    const viewport = page.viewportSize()!;
+    await page.touchscreen.tap(viewport.width / 2, viewport.height / 2);
+    await expect.poll(async () => (await bridge(page))?.hud_hidden, { timeout: 15_000 }).toBe(false);
+    await waitForElement(page, "Button_Back to map");
     await page.keyboard.down("w");
     try {
       await waitForElement(page, "Button_Recall", 20_000);

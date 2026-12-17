@@ -106,16 +106,19 @@ fn fixture() -> App {
     app
 }
 
-fn tap(app: &mut App, id: u64, phase: TouchPhase, position: Vec2) {
-    let world = app.world_mut();
-    *world.resource_mut::<GamePointer>() = default();
-    world.write_message(TouchInput {
+fn finger(app: &mut App, id: u64, phase: TouchPhase, position: Vec2) {
+    app.world_mut().write_message(TouchInput {
         phase,
         position,
         window: Entity::PLACEHOLDER,
         force: None,
         id,
     });
+}
+
+fn tap(app: &mut App, id: u64, phase: TouchPhase, position: Vec2) {
+    *app.world_mut().resource_mut::<GamePointer>() = default();
+    finger(app, id, phase, position);
     app.update();
 }
 
@@ -285,6 +288,59 @@ fn the_ui_owns_a_drag_that_starts_on_it_and_the_next_map_drag_cannot_order() {
     assert!(app.world().resource::<ViewMode>().nav.frame.panning());
     tap(&mut app, 2, Ended, at);
     assert!(!app.world().resource::<GamePointer>().just_pressed);
+}
+
+#[test]
+fn a_photo_consumes_exit_taps_but_not_the_opening_finger_a_drag_or_a_pinch() {
+    use super::super::{management::EnergyView, photo};
+    use TouchPhase::*;
+    use kilowatt_tycoon::resources::{MultiSiteManager, SelectedChargerEntity};
+    let mut app = fixture();
+    app.init_resource::<MultiSiteManager>()
+        .init_resource::<SelectedChargerEntity>()
+        .init_resource::<EnergyView>()
+        .add_systems(Update, photo::toggle.before(read));
+    let hud = app
+        .world_mut()
+        .spawn((Camera::default(), IsDefaultUiCamera))
+        .id();
+    let button = app
+        .world_mut()
+        .spawn((photo::PhotoButton, Interaction::Pressed))
+        .id();
+    let photo_active = |app: &App| {
+        let active = app.world().resource::<ViewMode>().photo.is_some();
+        assert_ne!(app.world().get::<Camera>(hud).unwrap().is_active, active);
+        assert!(!app.world().resource::<GamePointer>().just_pressed);
+        active
+    };
+    let at = vec2(260., 170.);
+    tap(&mut app, 1, Started, at);
+    tap(&mut app, 1, Ended, at);
+    assert!(photo_active(&app));
+    tap(&mut app, 2, Started, at);
+    tap(&mut app, 2, Moved, at + Vec2::X * 80.);
+    tap(&mut app, 2, Moved, at);
+    tap(&mut app, 2, Ended, at);
+    assert!(photo_active(&app));
+    tap(&mut app, 3, Started, at);
+    tap(&mut app, 4, Started, at + Vec2::X * 60.);
+    tap(&mut app, 4, Moved, at + Vec2::X * 120.);
+    assert!(app.world().resource::<ViewMode>().nav.frame.pinch > 0.);
+    tap(&mut app, 4, Ended, at);
+    tap(&mut app, 3, Ended, at);
+    assert!(photo_active(&app));
+    // A browser tap can start and finish between two rendered frames.
+    finger(&mut app, 5, Started, at);
+    finger(&mut app, 5, Ended, at);
+    app.update();
+    assert!(!photo_active(&app));
+    *app.world_mut().get_mut::<Interaction>(button).unwrap() = Interaction::Pressed;
+    app.update();
+    tap(&mut app, 6, Started, at);
+    assert!(photo_active(&app));
+    tap(&mut app, 6, Ended, at);
+    assert!(!photo_active(&app));
 }
 
 #[test]

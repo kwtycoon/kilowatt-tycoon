@@ -26,6 +26,34 @@ pub(super) fn install(app: &mut App) {
     );
 }
 
+// Wait for a single finger to lift so a pinch never closes the photo.
+// A quick tap can start and end between two WebGL frames. Consume both
+// edges before navigation can interpret the same tap as a hero order.
+fn exit_tap(touches: &mut Touches, pending: &mut Option<u64>) -> bool {
+    let contacts = {
+        let mut fingers = touches.iter().chain(touches.iter_just_released());
+        (fingers.next(), fingers.next())
+    };
+    let (Some(finger), None) = contacts else {
+        *pending = None;
+        return false;
+    };
+    let id = finger.id();
+    if touches.any_just_canceled()
+        || finger.distance().length_squared() >= super::navigation::TOUCH_SLOP.powi(2)
+    {
+        *pending = None;
+    } else if touches.just_pressed(id) {
+        *pending = Some(id);
+    }
+    if touches.just_released(id) && pending.take() == Some(id) {
+        touches.clear_just_pressed(id);
+        touches.clear_just_released(id);
+        return true;
+    }
+    false
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn toggle(
     mut mode: ResMut<ViewMode>,
@@ -41,7 +69,11 @@ pub(super) fn toggle(
     selected: Res<SelectedChargerEntity>,
     energy: Res<EnergyView>,
     mut keys: ResMut<ButtonInput<KeyCode>>,
-    mut pointer: ResMut<GamePointer>,
+    (mut pointer, mut touches, mut pending): (
+        ResMut<GamePointer>,
+        ResMut<Touches>,
+        Local<Option<u64>>,
+    ),
     mut actions: Query<(&mut Interaction, Has<PhotoButton>)>,
     mut mouse: ResMut<ButtonInput<MouseButton>>,
 ) {
@@ -51,9 +83,11 @@ pub(super) fn toggle(
         && scene.site == sites.viewed_site_id;
     let aspect = hud.logical_target_size().map_or(1.6, |s| s.x / s.y.max(1.));
     if let Some(prior) = mode.photo {
+        let tap = exit_tap(&mut touches, &mut pending);
         let exit = !allowed
             || keys.any_just_pressed([KeyCode::F8, KeyCode::Escape, KeyCode::F6, KeyCode::KeyP])
-            || pointer.just_pressed
+            || tap
+            || (pointer.just_pressed && !pointer.is_touch && !touches.any_just_pressed())
             || mouse.just_pressed(MouseButton::Right);
         // A click to exit must not press an invisible button beneath the photo.
         for (mut action, _) in &mut actions {
@@ -99,6 +133,8 @@ pub(super) fn toggle(
     if !clicked && !keys.just_pressed(KeyCode::F8) {
         return;
     }
+    // The finger opening the portrait must lift before another tap can exit.
+    *pending = None;
     mode.view_controls = false;
     hud.is_active = false;
     let prior = mode.focus.unwrap_or(**orbit);

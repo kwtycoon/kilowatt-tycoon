@@ -22,6 +22,7 @@ use kilowatt_tycoon::{
 };
 
 pub(super) const FOV: f32 = 0.63;
+pub(super) const TOUCH_SLOP: f32 = 9.;
 
 /// In WebGL a tap can start and end before the next frame. Bevy's focus
 /// pass sees a press but no active finger, or picks a stale mouse position
@@ -120,7 +121,7 @@ struct Drag {
 
 impl Drag {
     fn update(&mut self, at: Vec2, now: f64, down: bool, frame: &mut Motion) {
-        let slop = if self.touch.is_some() { 9. } else { 5. };
+        let slop = if self.touch.is_some() { TOUCH_SLOP } else { 5. };
         let moved = self.start.distance_squared(at) >= slop * slop;
         if self.gesture == Gesture::Pending {
             // Right-drag steers immediately. A stationary press has a short
