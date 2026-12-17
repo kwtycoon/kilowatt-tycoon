@@ -10,8 +10,8 @@ const player = readFileSync(new URL("../../assets/js/audio.js", import.meta.url)
 const opening = readFileSync(new URL("../../assets/sounds/score/ignition.ogg", import.meta.url));
 const theme = "sounds/score/ignition.ogg";
 
-function loader({ forced = false, automated = false, saved = null, hold = false } = {}) {
-  const starts = [], requests = [], events = {};
+function loader({ forced = false, automated = false, saved = null, hold = false, drops = 0 } = {}) {
+  const starts = [], requests = [], events = {}, timers = [], warnings = [];
   const label = {};
   const button = {
     hidden: true, querySelector: () => label, setAttribute() {},
@@ -23,7 +23,7 @@ function loader({ forced = false, automated = false, saved = null, hold = false 
     addEventListener, body: { classList: { contains: () => true } },
     getElementById: id => id === "launch-audio" ? button : overlay,
   };
-  const window = { addEventListener };
+  const window = { addEventListener, setTimeout: callback => timers.push(callback) };
   let context, finish;
   const pending = new Promise(resolve => { finish = resolve; });
   const storage = {
@@ -55,14 +55,15 @@ function loader({ forced = false, automated = false, saved = null, hold = false 
   runInNewContext(player, {
     window, document, navigator: { webdriver: automated }, AudioContext: FakeContext,
     location: { search: forced ? "?mute=1" : "" }, localStorage: storage,
-    URLSearchParams, AbortController, console,
+    URLSearchParams, AbortController, console: { warn: (...args) => warnings.push(args) },
     fetch: async (url, options) => {
-      requests.push({ url, signal: options.signal });
+      requests.push({ url, signal: options.signal, cache: options.cache });
+      if (requests.length <= drops) throw new Error("Connection dropped");
       if (hold) await pending;
       return { ok: true, arrayBuffer: () => Uint8Array.from(opening).buffer };
     },
   });
-  return { audio: window.kwAudio, requests, starts, events, button, document, finish,
+  return { audio: window.kwAudio, requests, starts, events, button, document, finish, timers, warnings,
     context: () => context, prefs: () => JSON.parse(saved) };
 }
 
@@ -127,6 +128,60 @@ test("a cancelled load can finish late without starting sound", async () => {
   await tick();
   assert.equal(x.starts.length, 0);
   assert.equal(x.audio.claimLoader(), -1);
+});
+
+test("a dropped opening retries once unless muted or handed off", async () => {
+  for (const action of ["stay", "mute", "handoff"]) {
+    const x = loader({ drops: 1 });
+    x.events.click();
+    await tick();
+    assert.equal(x.timers.length, 1);
+    if (action === "mute") x.events.click();
+    if (action === "handoff") {
+      x.audio.claimLoader();
+      x.audio.release(theme);
+    }
+    x.timers.shift()();
+    await tick();
+    assert.equal(x.requests.length, action === "stay" ? 2 : 1);
+    assert.equal(x.starts.length, action === "stay" ? 1 : 0);
+    if (action === "stay") assert.equal(x.requests[1].cache, "reload");
+    assert.equal(x.warnings.length, 0);
+  }
+});
+
+test("a station outage cannot cause a fetch loop and recovers at the current level", async () => {
+  for (const trigger of ["online", "unmute"]) {
+    const x = loader({ drops: 2 });
+    const path = "sounds/score/express.ogg";
+    x.audio.claimLoader();
+    x.events.click();
+    assert.equal(x.audio.prepare(path), false);
+    await tick();
+    x.timers.shift()();
+    assert.equal(x.requests.length, 1);
+    assert.equal(x.audio.prepare(path), false);
+    await tick();
+    // Finish fading the outgoing cue after two failed attempts.
+    for (let i = 0; i < 120; i++) assert.equal(x.audio.prepare(path), true);
+    x.audio.mixMusic(path, 1);
+    x.audio.mixMusic(path, 0.4);
+    assert.equal(x.requests.length, 2);
+    assert.equal(x.warnings.length, 1);
+    assert.equal(x.starts.length, 0);
+    if (trigger === "online") x.events.online();
+    else x.audio.mixMusic(path, 0);
+    assert.equal(x.requests.length, 2);
+    assert.equal(x.audio.prepare(path), false);
+    await tick();
+    if (trigger === "unmute") {
+      assert.equal(x.starts.length, 0);
+      x.audio.mixMusic(path, 0.4);
+    }
+    assert.equal(x.requests.length, 3);
+    assert.equal(x.starts.length, 1);
+    assert.equal(x.starts[0].level.value, 0.4);
+  }
 });
 
 test("a music-only mute survives switching master off and on", async () => {

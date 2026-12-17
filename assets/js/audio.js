@@ -61,10 +61,13 @@ window.kwAudio = (() => {
   function prepare(path) {
     if (silent || !context || !inGame()) return false;
     const track = tracks.get(path);
-    if (track) return !!track.buffer || track.failed;
-    const next = { request: new AbortController(), offset: 0, gain: 0 };
+    if (track && !track.retry) return !!track.buffer || track.failed;
+    const next = track ?? { request: new AbortController(), offset: 0, gain: 0 };
+    next.retry = next.failed = false;
     tracks.set(path, next);
-    fetch("assets/" + path, { signal: next.request.signal, priority: "low" })
+    fetch("assets/" + path, {
+      signal: next.request.signal, priority: "low", cache: track ? "reload" : "default",
+    })
       .then(response => {
         if (!response.ok) throw new Error(String(response.status));
         return response.arrayBuffer();
@@ -78,18 +81,40 @@ window.kwAudio = (() => {
         next.seconds = Math.min(next.seconds, buffer.duration);
         next.buffer = buffer;
         if (!attached && path === loader) playLoader();
+        else if (next.wanted) mixMusic(path, next.wanted);
       })
       .catch(error => {
         if (tracks.get(path) !== next) return;
+        // Retry a dropped request once. Only the active screen calls
+        // prepare, so muting or changing stations cancels the retry.
+        if (!track) {
+          window.setTimeout(() => {
+            if (tracks.get(path) === next) allowRetry(next);
+          }, 750);
+          return;
+        }
         next.failed = true;
         console.warn("Music unavailable", path, error);
       });
     return false;
   }
 
+  function allowRetry(track) {
+    track.retry = true;
+    if (!attached && loading()) playLoader();
+  }
+
   function mixMusic(path, gain) {
     const track = tracks.get(path);
-    if (!track?.buffer || track.gain === gain) return;
+    if (!track) return;
+    // A failed channel can recover after the mixer has reached its
+    // target. Apply the latest level when its buffer finally arrives.
+    if (!track.buffer) {
+      track.wanted = gain;
+      if (!gain && track.failed) track.retry = true;
+      return;
+    }
+    if (track.gain === gain) return;
     const now = context.currentTime;
     track.gain = gain;
     if (!gain) {
@@ -188,6 +213,9 @@ window.kwAudio = (() => {
     window.addEventListener("pointerup", gesture, true);
     window.addEventListener("keydown", gesture, true);
     document.addEventListener("visibilitychange", visibility);
+    window.addEventListener("online", () => {
+      for (const track of tracks.values()) if (track.failed) allowRetry(track);
+    });
     window.addEventListener("pagehide", () => context?.suspend().catch(() => {}));
     window.addEventListener("pageshow", visibility);
   }
