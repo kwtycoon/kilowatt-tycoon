@@ -10,6 +10,8 @@ use kilowatt_tycoon::{
 };
 
 mod cards;
+mod crop;
+pub(super) use crop::PhotoCrop;
 pub(super) mod kit;
 mod listing;
 pub(super) use listing::{addon_tile, listing};
@@ -46,6 +48,7 @@ pub(super) fn install(app: &mut App) {
         (
             prepare.run_if(not(resource_exists::<Photographing>)),
             cards::expand,
+            crop::frame_photos,
             cards::specifications,
             palette,
             controls,

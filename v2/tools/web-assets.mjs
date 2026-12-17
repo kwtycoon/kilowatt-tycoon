@@ -96,7 +96,9 @@ for (const dir of ["lighting", "botany", "neighborhood", "addons", "upgrades"]) 
   for (const name of await readdir(join(art, dir))) {
     if (!/\.(png|jpg)$/.test(name)) continue;
     const file = join(art, dir, name);
-    await writeFile(file, await smallerTexture(await readFile(file), 256));
+    // Upgrade details span ~350 logical pixels. These banners load on demand.
+    const limit = dir === "upgrades" ? 512 : 256;
+    await writeFile(file, await smallerTexture(await readFile(file), limit));
   }
 }
 // Panel thumbnails and location previews are used at card size.

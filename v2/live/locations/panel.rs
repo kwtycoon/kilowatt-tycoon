@@ -1,4 +1,5 @@
 //! Presentation of the native station list and the separate rental review.
+use super::super::hud::PhotoCrop;
 use super::*;
 use kilowatt_tycoon::resources::BuildTool;
 
@@ -65,17 +66,10 @@ impl Art {
         )
     }
     fn photo(&self, kind: SiteArchetype, large: bool) -> impl Bundle {
-        // 696 × 348 source. The compact card shows the central 3:2 crop.
-        let (width, height, rect) = if large {
-            (348., 174., None)
-        } else {
-            (87., 58., Some(Rect::new(87., 0., 609., 348.)))
-        };
+        let (width, height) = if large { (348., 174.) } else { (87., 58.) };
         (
-            ImageNode {
-                rect,
-                ..ImageNode::new(self.photos[&kind].clone())
-            },
+            ImageNode::new(self.photos[&kind].clone()),
+            PhotoCrop::new(width / height, 0.5),
             Node {
                 width: px(width),
                 height: px(height),

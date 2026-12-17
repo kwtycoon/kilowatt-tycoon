@@ -1,3 +1,4 @@
+use super::super::hud::PhotoCrop;
 use super::*;
 use bevy::ui::FocusPolicy;
 use deck::money;
@@ -17,7 +18,7 @@ const ORANGE: Color = Color::srgb_u8(255, 152, 125);
 pub(super) struct Art {
     font: Handle<Font>,
     icons: HashMap<&'static str, Handle<Image>>,
-    photos: HashMap<UpgradeId, Handle<Image>>,
+    server: AssetServer,
 }
 
 pub(super) fn load(mut commands: Commands, server: Res<AssetServer>) {
@@ -28,22 +29,22 @@ pub(super) fn load(mut commands: Commands, server: Res<AssetServer>) {
     .into_iter()
     .map(|key| (key, server.load(format!("kw://v2/art/icons/{key}.png"))))
     .collect();
-    let photos = ALL
-        .into_iter()
-        .map(|id| {
-            let key = Offer::for_id(id).art;
-            (id, server.load(format!("kw://v2/art/upgrades/{key}.jpg")))
-        })
-        .collect();
-
     commands.insert_resource(Art {
         font: server.load("kw://v2/art/Lato-Bold.ttf"),
         icons,
-        photos,
+        server: server.clone(),
     });
 }
 
 impl Art {
+    // Only fetch the open group's banners. Selecting a card reuses its handle.
+    fn photo(&self, offer: &Offer) -> ImageNode {
+        ImageNode::new(
+            self.server
+                .load(format!("kw://v2/art/upgrades/{}.jpg", offer.art)),
+        )
+    }
+
     fn label(&self, text: impl Into<String>, size: f32, color: Color) -> impl Bundle {
         (
             Text::new(text),
@@ -269,9 +270,8 @@ pub(super) fn spawn(commands: &mut Commands, art: &Art, page: &Page, site: &Site
         });
 }
 
-/// Reuse the detail artwork with a tighter crop on the subject. The banners
-/// are all 1136 × 456. Keep their native aspect ratio inside the crop.
-fn thumbnail(id: UpgradeId) -> Rect {
+/// Focal points are authored on the 1136px masters.
+fn thumbnail(id: UpgradeId) -> PhotoCrop {
     use UpgradeId::*;
     let center = match id {
         DemandBoost | OemOptimize => 638.,
@@ -279,7 +279,7 @@ fn thumbnail(id: UpgradeId) -> Rect {
         DynamicPricing | OemDetect => 604.,
         _ => 568.,
     };
-    Rect::new(center - 252., 0., center + 252., 456.)
+    PhotoCrop::new(84. / 76., center / 1136.)
 }
 
 fn listing(parent: &mut ChildSpawnerCommands, art: &Art, offer: &Offer, status: Status) {
@@ -301,7 +301,8 @@ fn listing(parent: &mut ChildSpawnerCommands, art: &Art, offer: &Offer, status: 
         ))
         .with_children(|card| {
             card.spawn((
-                ImageNode::new(art.photos[&id].clone()).with_rect(thumbnail(id)),
+                art.photo(offer),
+                thumbnail(id),
                 Node {
                     width: px(84),
                     height: px(76),
@@ -392,7 +393,7 @@ fn detail(
 ) {
     let id = offer.id;
     parent.spawn((
-        ImageNode::new(art.photos[&id].clone()),
+        art.photo(offer),
         Node {
             width: percent(100),
             height: px(141),
