@@ -236,19 +236,38 @@ pub(in crate::live) fn verify_service_routes(scene: &Scene, site: &SiteState) {
                 assert!(floor.clear(back, front), "wet gate at {name} {pad:?}");
             }
         }
+        // Test the actual round trip, including the narrower gate on a finger.
+        let gate = bay.mul_transform(barrier_offset(berth));
+        let half = panel::barrier_half_size(berth);
+        let mut marked = floor.clone();
+        marked.barricade(gate, half);
         for (a, b) in [(control, charger), (charger, control)] {
-            let mut prev = a;
-            let path = floor
-                .path(a, b)
-                .unwrap_or_else(|| panic!("no service route at {name}, {pad:?}, {a:?} to {b:?}"));
-            for next in path.into_iter().rev() {
-                assert!(
-                    floor.clear(prev, next),
-                    "{name} crossed an obstacle, {pad:?}"
-                );
-                prev = next;
+            for (route_floor, barriers) in [(&floor, false), (&marked, true)] {
+                let mut prev = a;
+                let path = route_floor.path(a, b).unwrap_or_else(|| {
+                    panic!("no service route at {name}, {pad:?}, {a:?} to {b:?} with gate {gate:?}")
+                });
+                for next in path.into_iter().rev() {
+                    assert!(
+                        route_floor.clear(prev, next),
+                        "{name} crossed an obstacle, {pad:?}"
+                    );
+                    if barriers {
+                        let samples = (prev.distance(next) / 0.05).ceil().max(1.) as usize;
+                        for t in 0..=samples {
+                            let p = prev.lerp(next, t as f32 / samples as f32);
+                            let local =
+                                gate.rotation.inverse() * (vec3(p.x, 0., p.y) - gate.translation);
+                            assert!(
+                                (local.xz().abs() - half).max_element() > 0.25,
+                                "{name} clipped the gate near {pad:?} at {p:?}"
+                            );
+                        }
+                    }
+                    prev = next;
+                }
+                assert!(prev.distance(b) < 0.01);
             }
-            assert!(prev.distance(b) < 0.01);
         }
         for aspect in [0.72, 1., 1.5, 2.2] {
             let (a, b) = (board.translation, bay.translation);
@@ -293,23 +312,40 @@ impl Session {
         };
         let here = self.worker_pose.translation.xz();
         let goal = stand_at(base);
-        if self.route_to != Some(loc) {
+        let new_trip = self.route_to != Some(loc);
+        self.route_check -= dt;
+        if new_trip || self.route_check <= 0. {
             let mut walk = self.floor.clone();
+            if self.work().barriers {
+                walk.barricade(self.barriers(), panel::barrier_half_size(self.berth));
+            }
             walk.traffic(&input.traffic, drivers, &input.handling);
-            self.path = walk
-                .path(here, goal)
-                .or_else(|| self.floor.path(here, goal))
-                .unwrap_or_else(|| vec![goal]);
-            self.route_to = Some(loc);
-            self.route_length = std::iter::once(here)
-                .chain(self.path.iter().rev().copied())
-                .zip(self.path.iter().rev().copied())
-                .map(|(a, b)| a.distance(b))
-                .sum::<f32>();
-            self.distance_left = self.route_length;
+            if new_trip || self.path.last().is_none_or(|&p| !walk.clear(here, p)) {
+                self.path = walk.path(here, goal).unwrap_or_default();
+                self.route_to = Some(loc);
+                let distance = host::walk::length(here, &self.path);
+                let covered = if new_trip {
+                    0.
+                } else {
+                    self.route_length - self.distance_left
+                };
+                self.route_length = covered + distance;
+                self.distance_left = distance;
+            }
+            self.route_check = 0.24;
         }
-        let next = host::walk::step(here, &mut self.path, dt * host::WALK_SPEED);
-        self.distance_left = (self.distance_left - dt * host::WALK_SPEED).max(0.);
+        if self.path.is_empty() {
+            // A vehicle can briefly seal an aisle. Keep the trip pending,
+            // including during pack-up. Never substitute a straight line.
+            return;
+        }
+        let speed = if self.work().tech {
+            host::WALK_SPEED
+        } else {
+            host::walk::service_speed(self.distance_left)
+        };
+        let next = host::walk::step(here, &mut self.path, dt * speed);
+        self.distance_left = (self.distance_left - dt * speed).max(0.);
         let heading = next - here;
         let facing = if self.path.is_empty() {
             base.rotation * Quat::from_rotation_y(std::f32::consts::PI)
@@ -588,8 +624,12 @@ impl Session {
                 self.distribution
             };
             let offset = (dest.translation - self.worker_pose.translation).clamp_length_max(3.8);
-            let p = self.worker_pose.translation + offset * 0.30 + Vec3::Y * 0.82;
-            (Transform::IDENTITY, p, -0.36, 0.49, 7.5, 1.)
+            // Look out toward the sidewalk on entry so the EV sign is
+            // behind the worker, then ease over to the usual service side.
+            let at = self.worker_pose.translation;
+            let entry = 1. - eased((at.x + self.lot_extent.x) / 7.);
+            let p = at + offset * 0.18 + Vec3::Y * 0.88;
+            (Transform::IDENTITY, p, -0.36 + entry * 1.19, 0.64, 8.1, 1.)
         } else if w.recheck || w.measuring().is_some() {
             // A held repair can reopen with the drawer extended or the rear
             // hatch open. The test points still live on the front door.

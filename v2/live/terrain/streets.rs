@@ -1231,7 +1231,9 @@ fn boulevard(b: &mut Block, w: f32, d: f32, road: f32, side: f32) {
     }
     // A two-sided reflector sign placed entirely on the pavement. Keep
     // the camera side low enough to see the last pair of open stalls.
-    let x = side * (w + 1.16);
+    // The western route to the panel runs 1.32 m from the property line.
+    // Stand the sign on the curb side, clear of the running lane.
+    let x = side * (w + if side < 0. { 2.94 } else { 1.16 });
     let z = road + 5.096;
     b.fixtures.post(x, z, 0.12, 0.281, 0.154, STEEL);
     b.fixtures.post(x, z, 0.26, 2.782, 0.057, 0x72706c);

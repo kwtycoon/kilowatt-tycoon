@@ -16,7 +16,7 @@ pub(super) mod kit;
 pub(in crate::live) use kit::Piece as MeterPiece;
 mod model;
 mod paint;
-pub(in crate::live) use barriers::barriers;
+pub(in crate::live) use barriers::{barrier_half_size, barriers};
 use paint::{Finish, Layers, Trim};
 
 mod layout;

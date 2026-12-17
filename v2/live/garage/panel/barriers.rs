@@ -2,6 +2,21 @@
 use super::*;
 use std::f32::consts::FRAC_PI_2;
 
+fn cone_anchor(berth: bool) -> Vec3 {
+    if berth {
+        vec3(0.688, 0., 0.128)
+    } else {
+        vec3(1.097, 0., 0.303)
+    }
+}
+
+/// Cones sit outside the frames. Include the furthest corner of the rotated
+/// rubber foot, and the back legs when the smaller dock barrier is used.
+pub(in crate::live) fn barrier_half_size(berth: bool) -> Vec2 {
+    let extent = cone_anchor(berth).xz() + Vec2::splat(0.17);
+    extent.max(vec2(0.5, 0.32))
+}
+
 pub(in crate::live) fn barriers(
     parent: &mut ChildSpawnerCommands,
     meshes: &mut Assets<Mesh>,
@@ -12,14 +27,13 @@ pub(in crate::live) fn barriers(
     let mut m = Layers::default();
     if berth {
         frame(&mut m, 0., 1.);
-        for s in [-1., 1.] {
-            cone(&mut m.enamel, vec3(s * 0.688, 0., 0.128));
-        }
     } else {
         for s in [-1., 1.] {
             frame(&mut m, s * 0.515, s);
-            cone(&mut m.enamel, vec3(s * 1.097, 0., 0.303));
         }
+    }
+    for s in [-1., 1.] {
+        cone(&mut m.enamel, cone_anchor(berth) * vec3(s, 1., 1.));
     }
     m.draw(parent, meshes, &Finish::new(materials, server), None);
 }

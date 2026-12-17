@@ -660,9 +660,12 @@ impl Session {
         if self.packing() && !self.wide && !self.travelling() && w.remaining <= 0. {
             return self.exit_message();
         }
+        if self.travelling() && self.route_to.is_some() && self.path.is_empty() {
+            return "Waiting for a clear path. Travel resumes automatically.".into();
+        }
         if self.travelling() {
             return format!(
-                "{} is walking to {}. Service actions become available on arrival.",
+                "{} is heading to {}. Service actions become available on arrival.",
                 self.name(),
                 if w.walking == Some(Location::Panel) {
                     "the supply panel"
@@ -953,7 +956,7 @@ fn part_tags(p: &mut ChildSpawnerCommands, ui: &Style, s: &Session, compact: boo
         });
     };
     if s.locating() {
-        pin(Go(Location::Panel), "Walk to panel");
+        pin(Go(Location::Panel), "Go to panel");
         return;
     }
     if w.location == Location::Panel {
@@ -2192,7 +2195,11 @@ pub(super) fn paint(
     for mut n in &mut work {
         n.width = percent(
             100. * if s.travelling() {
-                1. - s.distance_left / s.route_length.max(0.001)
+                if s.route_length > 0. {
+                    1. - s.distance_left / s.route_length
+                } else {
+                    0.
+                }
             } else {
                 w.progress()
             },

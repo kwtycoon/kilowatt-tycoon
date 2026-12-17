@@ -90,8 +90,8 @@ impl Session {
             w.exit_step()
         };
         match a {
-            Some(Action::Go(Location::Panel)) => "Walking to the panel".into(),
-            Some(Action::Go(Location::Bay)) => format!("Walking to bay {:02}", self.number),
+            Some(Action::Go(Location::Panel)) => "Heading to the panel".into(),
+            Some(Action::Go(Location::Bay)) => format!("Heading to bay {:02}", self.number),
             // Directory toggles as soon as its animation starts.
             Some(Action::Directory) if w.directory == (w.remaining > 0.) => {
                 "Opening the panel".into()

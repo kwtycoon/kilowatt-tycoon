@@ -183,6 +183,7 @@ pub(super) struct Session {
     pub(super) worker_pose: Transform,
     path: Vec<Vec2>,
     route_to: Option<Location>,
+    route_check: f32,
     floor: host::walk::Floor,
     targets: Vec<Target>,
     hot: Option<Target>,
@@ -399,6 +400,12 @@ impl Session {
     }
     pub(super) fn travelling(&self) -> bool {
         !self.briefing && self.work().walking.is_some()
+    }
+    pub(super) fn running(&self) -> bool {
+        self.travelling()
+            && !self.work().tech
+            && !self.path.is_empty()
+            && host::walk::service_speed(self.distance_left) > host::WALK_SPEED + 0.4
     }
     pub(super) fn walking_pose(&self) -> Option<Transform> {
         (!self.briefing && !self.work().tech).then_some(self.worker_pose)
@@ -829,6 +836,7 @@ pub(super) fn control(
             worker_pose,
             path: default(),
             route_to: None,
+            route_check: 0.,
             tech_available: desk.tech.is_available() && desk.tech.dispatch_queue.is_empty(),
             retry: input.saves.can_retry_service() && !input.weekly.active(),
             cut,

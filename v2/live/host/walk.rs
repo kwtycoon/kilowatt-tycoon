@@ -12,6 +12,23 @@ use std::{cmp::Reverse, collections::BinaryHeap};
 const STEP: f32 = bay::PITCH / 10.;
 const PAD: f32 = 0.31;
 
+/// Respond at a run, easing into a short walking step at the tool position.
+/// Measured along the route so an obstacle beside the goal can't slow the
+/// entire approach. The rig's foot phase advances by metres travelled.
+pub(in crate::live) fn service_speed(metres_left: f32) -> f32 {
+    const RESPONSE_RUN: f32 = 4.2;
+    let t = ((metres_left - 0.38) / 1.12).clamp(0., 1.);
+    WALK_SPEED + (RESPONSE_RUN - WALK_SPEED) * t * t * (3. - 2. * t)
+}
+
+pub(in crate::live) fn length(from: Vec2, path: &[Vec2]) -> f32 {
+    std::iter::once(from)
+        .chain(path.iter().rev().copied())
+        .zip(path.iter().rev().copied())
+        .map(|(a, b)| a.distance(b))
+        .sum()
+}
+
 /// Spend the frame's travel distance, including any remaining after a turn.
 pub(in crate::live) fn step(current: Vec2, route: &mut Vec<Vec2>, mut budget: f32) -> Vec2 {
     let mut p = current;
@@ -157,6 +174,18 @@ impl Floor {
         self.block(
             at.translation.xz(),
             side * (width * 0.5 + PAD) + front * (0.38 + PAD),
+        );
+    }
+
+    /// Temporary service equipment in the same local X/Z frame as its mesh.
+    /// Account for the worker's radius and the distance from a cell's centre
+    /// to its edge so a shortcut cannot clip the ends of the folding gates.
+    pub(in crate::live) fn barricade(&mut self, at: Transform, half: Vec2) {
+        let x = (at.rotation * Vec3::X).xz().abs();
+        let z = (at.rotation * Vec3::Z).xz().abs();
+        self.block(
+            at.translation.xz(),
+            x * half.x + z * half.y + Vec2::splat(PAD + STEP * 0.5),
         );
     }
 

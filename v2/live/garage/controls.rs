@@ -533,11 +533,11 @@ impl Session {
                 Suspend => "Stop bookings",
                 Barriers if w.barriers => "Clear barriers",
                 Barriers => "Place barriers",
-                Go(Bay) => return format!("Walk to bay {:02}", self.number),
+                Go(Bay) => return format!("Go to bay {:02}", self.number),
                 Go(Panel) if w.off && (w.serviced() || self.packing()) => {
-                    "Walk to panel   ·   Restore"
+                    "Go to panel   ·   Restore"
                 }
-                Go(Panel) => "Walk to panel",
+                Go(Panel) => "Go to panel",
                 Directory if w.directory => "Close panel door",
                 Directory => "Open panel door",
                 SelectCircuit(Circuit::Main) => "Main   ·   All bays",

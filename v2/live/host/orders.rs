@@ -208,15 +208,7 @@ impl Patrol {
 
     pub(super) fn journey(&self, at: Vec2, units: &Query<&Charger>) -> Option<String> {
         let trip = self.trip.as_ref()?;
-        let mut previous = at;
-        let distance = self
-            .directions()
-            .map(|corner| {
-                let d = previous.distance(corner);
-                previous = corner;
-                d
-            })
-            .sum::<f32>();
+        let distance = walk::length(at, &trip.route);
         if trip.route.is_empty() {
             return Some("Waiting for a clear path".into());
         }
@@ -782,7 +774,9 @@ pub(super) fn advance(
     {
         map.surface(&scene, site);
         *pose = at;
-        *action = if s.travelling() {
+        *action = if s.running() {
+            Action::Run
+        } else if s.travelling() {
             Action::Walk
         } else {
             Action::Idle
@@ -981,6 +975,7 @@ pub(super) fn advance(
         }
         patrol.panel = None;
     }
+    let freeing_plug = patrol.freeing_plug;
     let Some(trip) = &mut patrol.trip else {
         // Leave the guard post for the actual point of work. A connector
         // on a long vehicle can be several metres past the cabinet.
@@ -1115,10 +1110,20 @@ pub(super) fn advance(
         *action = Action::Idle;
         return;
     }
-    let p = walk::step(current, &mut trip.route, dt * WALK_SPEED);
+    let response = matches!(trip.target, Target::Unit(_, Some(_))) || freeing_plug;
+    let speed = if response {
+        walk::service_speed(walk::length(current, &trip.route))
+    } else {
+        WALK_SPEED
+    };
+    let p = walk::step(current, &mut trip.route, dt * speed);
     let h = floor.height(p);
     move_body(&mut pose, current, p, h, dt);
-    *action = Action::Walk;
+    *action = if speed > WALK_SPEED + 0.4 {
+        Action::Run
+    } else {
+        Action::Walk
+    };
     if !trip.route.is_empty() {
         return;
     }
@@ -1177,6 +1182,28 @@ mod tests {
         Stride::Pointer {
             ray: Ray3d::new(view.eye(), Dir3::new(target - view.eye()).unwrap()),
             following,
+        }
+    }
+
+    #[test]
+    fn service_run_shortens_the_trip_and_walks_the_last_step() {
+        for fps in [10., 30., 60.] {
+            let mut path = vec![vec2(12., -8.), vec2(12., 0.)];
+            let mut feet = Vec2::ZERO;
+            let mut time = 0.;
+            let mut speed = 0.;
+            while !path.is_empty() {
+                let left = walk::length(feet, &path);
+                speed = walk::service_speed(left);
+                if left > 1.5 {
+                    assert!(speed >= RUN_SPEED);
+                }
+                feet = walk::step(feet, &mut path, speed / fps);
+                time += 1. / fps;
+                assert!(time < 0.55 * 20. / WALK_SPEED);
+            }
+            assert_eq!(feet, vec2(12., -8.));
+            assert_eq!(speed, WALK_SPEED);
         }
     }
 
