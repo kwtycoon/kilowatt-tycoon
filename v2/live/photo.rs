@@ -16,9 +16,6 @@ use kilowatt_tycoon::{
 #[derive(Component)]
 pub(super) struct PhotoButton;
 
-#[derive(Component)]
-pub(super) struct GroupButton;
-
 pub(super) fn install(app: &mut App) {
     app.add_systems(
         Update,
@@ -45,7 +42,7 @@ pub(super) fn toggle(
     energy: Res<EnergyView>,
     mut keys: ResMut<ButtonInput<KeyCode>>,
     mut pointer: ResMut<GamePointer>,
-    mut actions: Query<(&mut Interaction, Has<PhotoButton>, Has<GroupButton>)>,
+    mut actions: Query<(&mut Interaction, Has<PhotoButton>)>,
     mut mouse: ResMut<ButtonInput<MouseButton>>,
 ) {
     let allowed = scene.active
@@ -56,10 +53,10 @@ pub(super) fn toggle(
     if let Some(prior) = mode.photo {
         let exit = !allowed
             || keys.any_just_pressed([KeyCode::F8, KeyCode::Escape, KeyCode::F6, KeyCode::KeyP])
-            || (mode.group_photo && keys.just_pressed(KeyCode::KeyG))
             || pointer.just_pressed
             || mouse.just_pressed(MouseButton::Right);
-        for (mut action, ..) in &mut actions {
+        // A click to exit must not press an invisible button beneath the photo.
+        for (mut action, _) in &mut actions {
             action.set_if_neq(Interaction::None);
         }
         *pointer = GamePointer::default();
@@ -68,7 +65,6 @@ pub(super) fn toggle(
             keys.clear_just_pressed(KeyCode::Escape);
             hud.is_active = true;
             mode.photo = None;
-            mode.group_photo = false;
             mode.portrait = None;
             if !mode.follow.enabled {
                 mode.focus = None;
@@ -99,28 +95,18 @@ pub(super) fn toggle(
     }
     let clicked = actions
         .iter()
-        .any(|(a, photo, _)| photo && *a == Interaction::Pressed);
-    let group = visit.meeting()
-        && (keys.just_pressed(KeyCode::KeyG)
-            || actions
-                .iter()
-                .any(|(a, _, group)| group && *a == Interaction::Pressed));
-    if !group && !clicked && !keys.just_pressed(KeyCode::F8) {
+        .any(|(a, photo)| photo && *a == Interaction::Pressed);
+    if !clicked && !keys.just_pressed(KeyCode::F8) {
         return;
     }
     mode.view_controls = false;
     hud.is_active = false;
     let prior = mode.focus.unwrap_or(**orbit);
     mode.photo = Some(prior);
-    mode.group_photo = group;
     if visit.meeting() {
         if let Ok((host, transform)) = hosts.single() {
-            if group {
-                mode.focus = Some(super::host::group_portrait(transform, orbit.fit, aspect));
-            } else {
-                mode.portrait = Some(Shot::Full);
-                mode.focus = Some(host.compose(transform, Shot::Full, orbit.fit, aspect));
-            }
+            mode.portrait = Some(Shot::Full);
+            mode.focus = Some(host.compose(transform, Shot::Full, orbit.fit, aspect));
         }
         return;
     }

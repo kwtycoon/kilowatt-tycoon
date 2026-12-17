@@ -920,7 +920,6 @@ pub(super) fn advance(
             hero.activity,
             HeroActivity::Preparing | HeroActivity::Repairing
         )
-        && !mode.group_photo
         && mode.photo.is_none()
         && garage.active.is_none()
         && !mode.follow.enabled
@@ -948,17 +947,15 @@ pub(super) fn advance(
     // Disconnect before walking away. A recall immediately revokes all
     // work credit, even if the probe is still visible on its way down.
     let service = hero.target().map(|(_, id)| id).filter(|&id| {
-        !mode.group_photo
-            && matches!(
-                hero.activity,
-                HeroActivity::Preparing | HeroActivity::Repairing
-            )
-            && charger(id).is_some_and(|c| !c.connectors.jammed)
+        matches!(
+            hero.activity,
+            HeroActivity::Preparing | HeroActivity::Repairing
+        ) && charger(id).is_some_and(|c| !c.connectors.jammed)
     });
     if let Some(panel) = &mut patrol.panel
         && Some(panel.unit) != service
     {
-        if hero.guards(site.id, panel.unit) && !mode.group_photo && !helping {
+        if hero.guards(site.id, panel.unit) && !helping {
             panel.reach = (panel.reach - dt / 1.05).max(0.);
             let unit = panel.unit;
             let lowering = panel.reach > 0.;
@@ -980,7 +977,6 @@ pub(super) fn advance(
         // Leave the guard post for the actual point of work. A connector
         // on a long vehicle can be several metres past the cabinet.
         if dt > 0.
-            && !mode.group_photo
             && let Some((_, id)) = hero.target()
             && let Some(c) = charger(id)
         {
@@ -1074,13 +1070,6 @@ pub(super) fn advance(
         patrol.trip = None;
         patrol.notify("Charger no longer available");
         *action = Action::Idle;
-        return;
-    }
-    // The two guests pose alongside the operator for a group picture.
-    // Keep the route and re-check traffic when the player lets them go.
-    if mode.group_photo {
-        *action = Action::Idle;
-        trip.refresh = 0.;
         return;
     }
     if dt <= 0. {

@@ -1,12 +1,12 @@
 # Radio coverage and communication faults
 
-The **RF** button in the top bar shows the active station's weakest charger in both map and 3D views. Select it to open **Manage → Operations** and see which charger has the lowest signal-to-interference-plus-noise ratio (SINR). On an empty lot the HUD and Operations sample the centre at cabinet height. Doc's handheld follows his wrist, so it can give a different reading on the same 2.4 GHz network.
+Open **Manage → Operations** to find the charger with the lowest signal-to-interference-plus-noise ratio (SINR) at the current station. In 3D, selecting the charger counts in the top bar also opens Operations. On an empty lot, Operations samples the centre at cabinet height. Doc's handheld follows his wrist, so it can give a different reading on the same 2.4 GHz network.
 
 ## Reading the meter
 
 - The number is received signal power in **dBm**, with 0 dBm equal to 1 mW. A reading of −45 dBm is stronger than −65 dBm. See [Keysight's guide to decibels](https://helpfiles.keysight.com/csg/89600B/Webhelp/Subsystems/gettingstarted/content/concepts_decibels.htm).
 - The bars and colour show how far that signal rises above the combined interference and receiver noise. Operations reports both powers in dBm and their difference in **dB**. An interferer can turn the screen red while the digits hold steady.
-- Under **Build → Security & RF**, select the $25,000 booster and point at a legal tile. Compare the weakest SINR and the number of chargers above 20 dB before and after placement. The forecast holds current traffic and load fixed. It ranks every charger again because a different bay may become the weakest. The HUD keeps showing live coverage until you buy.
+- Under **Build → Security & RF**, select the $25,000 booster and point at a legal tile. Compare the weakest SINR and the number of chargers above 20 dB before and after placement. The forecast holds current traffic and load fixed. It ranks every charger again because a different bay may become the weakest. The preview leaves live coverage unchanged.
 - In a solo portrait, press **C** twice to see the glass. Doc samples every 0.35 real seconds. The operator picker uses a quiet reference link 24 m horizontally from the entrance radio. The pause portrait mirrors the field meter when Doc is on site.
 
 | SINR | Bars | Backlight | Signal fault risk |
@@ -102,4 +102,4 @@ A second test holds the load at 150 kW and walks a 1.3 m high receiver from the 
 
 A roof test places a quiet 3 × 3 rest lounge at (7, 5) between the entrance at (0, 6) and a receiver at (14, 6). The simulation predicts 22.3 dB of additional loss. Received power falls from −63.0 to −85.3 dBm with unchanged noise. A booster at (13, 6) restores a clear path. A separate two-charger test checks that the forecast matches the installed booster even when the weakest charger changes.
 
-Run `cargo v2-check resources::rf::tests` for the numerical references, `cargo v2-check rf_sources` for charger and vehicle isolation, and `cargo v2-check wrist_displays` for the handheld. Use `cargo v2-check radio_tracks` for map navigation and site switching, and `v2/tools/verify-live.sh --quick management` for the 3D HUD and placement preview.
+Run `cargo v2-check resources::rf::tests` for the numerical references, `cargo v2-check rf_sources` for charger and vehicle isolation, and `cargo v2-check wrist_displays` for the handheld. Use `v2/tools/verify-live.sh --quick management` to check the map, the 3D station shortcut, the Operations reading and the placement preview.

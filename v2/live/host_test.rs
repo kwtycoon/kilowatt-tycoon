@@ -13,7 +13,7 @@ use std::time::Duration;
 #[path = "mallard_test.rs"]
 mod mallard;
 
-// Keep the solo and group hours with their entrance so a new stop also
+// Keep both portrait hours with their entrance so a new stop also
 // has a lighting setup. Only the first three stops appear in the reel.
 const STOPS: [(SiteArchetype, CharacterKind, [f32; 2]); 6] = [
     (
@@ -48,7 +48,7 @@ struct Tour {
 }
 
 const HOST_FRAMES: usize = 84;
-const GROUP_FRAMES: usize = 90;
+const SECOND_LIGHT_FRAMES: usize = 90;
 const DETAIL_FRAMES: usize = 28;
 const SHOTS: [(Shot, &str); 5] = [
     (Shot::Face, "face"),
@@ -103,7 +103,6 @@ fn drive(
         &ComputedNode,
         Option<&Action>,
         Option<&Destination>,
-        Has<photo::GroupButton>,
         Has<photo::PhotoButton>,
     )>,
 ) {
@@ -117,7 +116,7 @@ fn drive(
     if *state.get() != AppState::Playing || tour.site == STOPS.len() {
         return;
     }
-    let (map, kind, [solo, group]) = STOPS[tour.site];
+    let (map, kind, [first, second]) = STOPS[tour.site];
     *pointer = GamePointer::default();
     for key in [
         KeyCode::KeyO,
@@ -153,7 +152,7 @@ fn drive(
     if movie.active()
         && tour.site == 0
         && tour.frame == 68
-        && tour.held < HOST_FRAMES + GROUP_FRAMES
+        && tour.held < HOST_FRAMES + SECOND_LIGHT_FRAMES
     {
         tour.held += 1;
         return;
@@ -182,7 +181,7 @@ fn drive(
         }
         // Keep the real solar rig active for both daylight and night portraits.
         17 | 64 => {
-            clock.game_time = if tour.frame == 17 { solo } else { group } * 3600.;
+            clock.game_time = if tour.frame == 17 { first } else { second } * 3600.;
             weather.current_weather = WeatherType::Sunny;
         }
         22 => {
@@ -204,27 +203,14 @@ fn drive(
         53 if tour.site == 2 => {
             let (mut press, ..) = buttons
                 .iter_mut()
-                .find(|(_, layout, _, _, _, portrait)| {
-                    *portrait && layout.size().min_element() > 0.
-                })
+                .find(|(_, layout, _, _, portrait)| *portrait && layout.size().min_element() > 0.)
                 .expect("missing Portrait button");
             *press = Interaction::Pressed;
         }
         53 | 63 => keys.press(KeyCode::F8),
-        66 if tour.site.is_multiple_of(2) => keys.press(KeyCode::KeyG),
-        66 => {
-            let (mut press, layout, ..) = buttons
-                .iter_mut()
-                .find(|(_, _, _, _, group, _)| *group)
-                .expect("missing Group photo button");
-            assert!(layout.size().min_element() > 0.);
-            *press = Interaction::Pressed;
-        }
-        95 => keys.press(if tour.site.is_multiple_of(2) {
-            KeyCode::KeyG
-        } else {
-            KeyCode::Escape
-        }),
+        65 => keys.press(KeyCode::KeyG),
+        66 => keys.press(KeyCode::F8),
+        95 => keys.press(KeyCode::Escape),
         99 => keys.press(if tour.site.is_multiple_of(2) {
             KeyCode::Escape
         } else {
@@ -246,7 +232,6 @@ fn inspect(
     mode: Res<ViewMode>,
     projection: WorldProjection,
     hosts: Query<(Entity, &Host, &Transform)>,
-    guests: Query<(Entity, &GlobalTransform), With<Guest>>,
     children: Query<&Children>,
     meshes: Query<&ViewVisibility, (With<Mesh3d>, Without<NotShadowCaster>)>,
     (captions, lights): (Query<(), With<Caption>>, Query<(), With<PortraitLight>>),
@@ -259,10 +244,10 @@ fn inspect(
             assert!(
                 !movie.active()
                     || movie.frames()
-                        == 3 * HOST_FRAMES + GROUP_FRAMES + DETAIL_FRAMES * SHOTS.len()
+                        == 3 * HOST_FRAMES + SECOND_LIGHT_FRAMES + DETAIL_FRAMES * SHOTS.len()
             );
             println!(
-                "Verified all six entrances, three operators, O and pointer focus, solo portraits, 30 detail shots, group photos, Escape, camera return and F6."
+                "Verified all six entrances, three operators, O and pointer focus, solo portraits, 30 detail shots, alternate lighting, Escape, camera return and F6."
             );
             exit.write(AppExit::Success);
         }
@@ -278,7 +263,7 @@ fn inspect(
             let (shot, label) = SHOTS[(tour.detail - 1) / DETAIL_FRAMES];
             assert_eq!(mode.portrait, Some(shot));
             assert_eq!(lights.iter().count(), 1);
-            assert!(mode.photo.is_some() && !mode.group_photo && !hud.is_active);
+            assert!(mode.photo.is_some() && !hud.is_active);
             let frame = if tour.site < 3 && kind == CharacterKind::Ant {
                 movie.frame_entity(&mut commands)
             } else {
@@ -302,23 +287,22 @@ fn inspect(
             }
         }
         68 if tour.site == 0 && tour.held > HOST_FRAMES => {
-            assert!(mode.group_photo && mode.photo.is_some() && !hud.is_active);
+            assert!(mode.portrait == Some(Shot::Full) && !hud.is_active);
             movie.frame(&mut commands);
         }
         50 | 60 | 90 => {
             let photo = tour.frame != 50;
-            let group = tour.frame == 90;
             let site = sites.active_site().unwrap();
             let (id, host, transform) = hosts.single().expect("one active operator");
             assert_eq!((site.archetype, host.site, host.kind), (map, site.id, kind));
             assert!(transform.translation.x < -2. * site.grid.width as f32 - 1.);
             assert_eq!(mode.photo.is_some(), photo);
-            assert_eq!(mode.group_photo, group);
+            assert_eq!(mode.portrait, photo.then_some(Shot::Full));
             assert!((3.75..4.05).contains(&lens.focal_distance));
             assert_eq!(hud.is_active, !photo);
             assert_eq!(captions.iter().count(), usize::from(!photo));
             // Dirtworks has level gravel up to the gate. The other
-            // entrances have a 13 cm kerb under the whole group.
+            // entrances have a 13 cm kerb at the entrance.
             let ground = if map == SiteArchetype::Dirtworks {
                 0.
             } else {
@@ -333,23 +317,6 @@ fn inspect(
             assert!(visible >= 20, "missing host mesh parts on {map:?}");
             let view = projection.active().expect("host camera");
             let rect = view.playable_rect().unwrap();
-            assert_eq!(guests.iter().count(), if group { 2 } else { 0 });
-            for (guest, pose) in &guests {
-                assert!(
-                    children
-                        .iter_descendants(guest)
-                        .filter(|&e| meshes.get(e).is_ok_and(|m| m.get()))
-                        .count()
-                        >= 20
-                );
-                let world = view.site.unwrap().world(pose.translation());
-                for h in [ground, ground + 1.80] {
-                    let at = view.screen(world.extend(0.), h).unwrap();
-                    assert!(
-                        rect.contains(at) && (at.x - rect.center().x).abs() > rect.width() * 0.2
-                    );
-                }
-            }
             let world = view.site.unwrap().world(transform.translation);
             let at = |height| view.screen(world.extend(0.), height).unwrap();
             let feet = at(ground);
@@ -357,8 +324,8 @@ fn inspect(
             assert!(rect.contains(feet) && rect.contains(head));
             assert!((feet.y - head.y) > 0.58 * rect.height());
             assert!(at(ground + 0.94).distance(rect.center()) < 0.04 * rect.height());
-            let label = if group {
-                "group-photo"
+            let label = if tour.frame == 90 {
+                "host-alternate"
             } else if photo {
                 "host-photo"
             } else {
@@ -375,9 +342,9 @@ fn inspect(
                 "{map:?} {kind:?} visible in {visible} primitives, feet {feet:?} head {head:?}"
             );
         }
-        64 | 97 => {
+        64 | 65 | 97 => {
             assert!(mode.photo.is_none() && camera.prior.is_some() && !captions.is_empty());
-            assert!(!mode.group_photo && mode.portrait.is_none() && guests.is_empty());
+            assert!(mode.portrait.is_none() && hud.is_active);
             assert!(lights.is_empty());
         }
         124 => {

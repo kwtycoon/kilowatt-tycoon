@@ -14,9 +14,7 @@ The [operator studies](../../../artwork/v2/ant/index.html) compare the Pit Chief
 
 Start with `cargo v2`. In the picker, use **Rotate models** to see the full figures. Scroll over the area you want to inspect. The model holds its angle until you zoom back out. Drag sideways to turn it or vertically to adjust the framing while zoomed. Right-click over the figure to reset the zoom. **Show portraits** returns all three to their opening views. The pause menu has the same drag and zoom controls on the selected operator.
 
-During play, select your operator or press **O** with the selection tool active. The camera follows the operator on a walk and frames the cabinet when they start work. Press **F8** for a solo portrait. Use **C** to cycle through the face, hands, equipment, shoes and full figure. The third press frames Ant’s connector face. Scroll to zoom and drag with the middle mouse button to turn around the selected detail. Press **Esc** to leave the photo.
-
-For a group photo, press **G** during the visit. A moving operator stops to pose and resumes the route after the photo. The guests only appear during the photo and do not grant additional perks. Press **Esc** to leave the photo, then **O** or **Esc** to return to your previous camera.
+During play, select your operator or press **O** with the selection tool active. The camera follows the operator on a walk and frames the cabinet when they start work. Press **F8** for a solo portrait. Use **C** to cycle through the face, hands, equipment, shoes and full figure. The third press frames Ant’s connector face. Scroll to zoom and drag with the middle mouse button to turn around the selected detail. Press **Esc** to leave the photo, then **O** or **Esc** to return to your previous camera.
 
 During a **Connector stuck** call, click **Watch** to follow the work at the vehicle. The [service rig](../../live/host/motion/release.rs) moves the wrist, fingers and thumb of a shared [glove](service.glb) separately. Ant has two additional pairs of arm segments so she can put away the connector from her portrait and support the live plug.
 
@@ -31,7 +29,7 @@ KW_HERO=ant v2/tools/verify-live.sh hero
 KW_HERO=mallard v2/tools/verify-live.sh hero
 ```
 
-The [offline file check](../../tools/operators/check.mjs) reads the GLB buffers, triangle indices, normals, tangents, texture references, vertex shading, joint hierarchy, blinks, speech shapes and sole contacts. The native checks drive the picker with mouse events, capture the actual Bevy render targets in `v2/captures/details/`, zoom into the pause card and check the portraits and group shots at all six entrances. The in-world images are named `host-*.png`, `host-photo-*.png` and `group-photo-*.png` in `v2/captures/`.
+The [offline file check](../../tools/operators/check.mjs) reads the GLB buffers, triangle indices, normals, tangents, texture references, vertex shading, joint hierarchy, blinks, speech shapes and sole contacts. The native checks drive the picker with mouse events, capture the actual Bevy render targets in `v2/captures/details/`, zoom into the pause card and check the portraits under two lighting conditions at all six entrances. The in-world images are named `host-*.png`, `host-photo-*.png` and `host-alternate-*.png` in `v2/captures/`.
 
 Run `v2/tools/record-route.sh mallard` to film the live materials at varying angles. The orbit uses the same **O** and **F8** camera as normal play. Look under `v2/captures/mallard/` for the seven inspection frames and `v2/captures/mallard.mp4` for the 13-second move.
 

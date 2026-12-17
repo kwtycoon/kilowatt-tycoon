@@ -479,16 +479,12 @@ fn advance(
             if live && phase == PlugPhase::Stuck && unit.connectors.jammed {
                 let stance = visit.plan.service_stance();
                 let worker = match crew.present(&scene, pad, stance) {
-                    Some(rescue::Arrival::Near(rate)) if !mode.group_photo => {
+                    Some(rescue::Arrival::Near(rate)) => {
                         visit.latch.approach_rate = Some(rate);
                         None
                     }
-                    Some(rescue::Arrival::AtHandle(w))
-                        if w != Helper::Operator || !mode.group_photo =>
-                    {
-                        Some(w)
-                    }
-                    _ => None,
+                    Some(rescue::Arrival::AtHandle(w)) => Some(w),
+                    None => None,
                 };
                 if matches!(worker, Some(Helper::Technician(_)))
                     && visit.latch.tech_seconds.is_none()
@@ -564,11 +560,7 @@ fn advance(
         }
         false
     });
-    let nearby = crew
-        .host
-        .single()
-        .ok()
-        .filter(|_| !mode.group_photo && mode.portrait.is_none());
+    let nearby = crew.host.single().ok().filter(|_| mode.portrait.is_none());
     let beat = if mode.follow.enabled
         && mode
             .follow

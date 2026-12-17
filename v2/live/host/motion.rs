@@ -160,7 +160,7 @@ fn perform(
     mut visible: Query<&mut Visibility>,
     #[cfg(not(target_arch = "wasm32"))] take: Option<Res<work_order::Take>>,
 ) {
-    let photo = mode.group_photo || mode.portrait.is_some();
+    let photo = mode.portrait.is_some();
     let elapsed = time.delta_secs().min(0.15);
     let dt = if *state.get() != AppState::Playing {
         0.

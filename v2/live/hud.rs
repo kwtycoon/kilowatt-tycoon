@@ -72,7 +72,7 @@ fn keep_grip_visible(
 ) {
     for (mut history, mut node) in &mut stack {
         let tips = !mode.flat && mode.follow.enabled;
-        let cards = mode.photo.is_some() || mode.portrait.is_some() || mode.group_photo;
+        let cards = mode.photo.is_some() || mode.portrait.is_some();
         if history.hide_tips != tips || history.hide_cards != cards {
             history.hide_tips = tips;
             history.hide_cards = cards;

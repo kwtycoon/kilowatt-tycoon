@@ -9,7 +9,7 @@ Run `cargo v2 --mute` for a silent session or open [the local game without sound
 1. Pick Antonia Watts, Mallard McCharge or Doc Volt Raccoon. **Rotate models** pulls back to show the three full figures. Scroll over a detail to zoom in, drag to turn or reframe the model and right-click to reset. Use the arrow keys or click a card, then press Enter. Keep the suggested name or type a new one. Esc returns to the operator picker.
 2. Choose **Service shift** to buy an equipped lot and start with a repair, or start the tutorial or skip it to build from scratch. First Street Station has a $1,000,000 starting budget. Choose **Build → Chargers → Level 2** and click a marked pad. Level 2 can run without a transformer here. For a DC charger, follow the in-game power requirements and place a transformer under **Build → Power**.
 3. Press Esc to put down the tool. **Start day** lets drivers in. If the station is missing something, the prompt opens the relevant build tools. You can keep building during service.
-4. Click a customer, charger or person to inspect them. Choose **Hero** to send your operator to a spot or charger. Click the operator or press **O** to meet them. Use **G** for a group photo with all three operators, or **F8** to hide the interface for a solo portrait.
+4. Click a customer, charger or person to inspect them. Choose **Hero** to send your operator to a spot or charger. Click the operator or press **O** to meet them. Press **F8** to hide the interface for a portrait.
 5. At closing, review **Overview**, **Income & costs**, **Operations** and **Fleet contracts**. Continue to the next day to change stations. The shared game is an open-ended sandbox.
 
 ### Come back tomorrow
@@ -36,7 +36,6 @@ Choose **Weekly challenge** to take on three shifts with a fixed budget, weather
 | Shift + click on the map | Send the hero to a spot or a charger without opening the Hero tool |
 | H or Hero | Choose a spot to walk to or a charger to guard. With a charger selected, take the action shown beside H. During an attack, follow the intruder and press H to send help. |
 | U or Upgrades | Open the four upgrade categories. Choose a card for its effect, price and requirements. |
-| G or Group photo | During a visit, bring all three operators together. Press G or Esc to return to your host |
 | F or Follow | Follow a customer or release the camera |
 | N or Next | Switch customers while following |
 | I or Inspect connector | Inspect the selected charger or the lead a followed customer is handling |
@@ -93,11 +92,11 @@ The camera looks for a clear angle past cabinets and traffic. Drag to orbit, or 
 
 From the map, choose **Hero** or press **H** and pick a destination. **Shift + click** sends a single order. The dots mark the route and the assignment shows the remaining walk. **Stop here** leaves your hero where they are. **Recall** sends them back to the entrance. **View** or **O** follows the walk, guard shift or repair. That camera control never changes the technician’s rate.
 
-Press **F8** and then **C** to follow a detail in motion. A group photo with **G** holds the walker in place until you leave the photo. Protection begins when your operator reaches that cabinet and ends when you send them elsewhere. A guard can turn back thieves or charger-targeted hackers. Other chargers and site-wide attacks still need their own defenses.
+Press **F8** and then **C** to follow a detail in motion. Protection begins when your operator reaches that cabinet and ends when you send them elsewhere. A guard can turn back thieves or charger-targeted hackers. Other chargers and site-wide attacks still need their own defenses.
 
-Select **RF** in the top bar to open **Operations** at the current station. The HUD shows the charger with the lowest signal quality, or the lot centre before you install a charger. Buildings can block the signal. Select a booster under **Build → Security & RF** and point at a free paved tile to preview the weakest link and how many chargers would clear 20 dB.
+Open **Manage → Operations** or select the charger counts in the 3D top bar. The radio section shows the charger with the lowest signal quality, or the lot centre before you install a charger. Buildings can block the signal. Select a booster under **Build → Security & RF** and point at a free paved tile to preview the weakest link and how many chargers would clear 20 dB.
 
-With Doc Volt, press **C** twice in a solo portrait to see his multimeter. The digits show local received signal power in **dBm**. Closer to zero means stronger reception. The bars show how far the signal rises above interference and noise. The backlight turns amber at 20 dB and red at 10 dB. Doc samples the signal at his wrist, so his reading can differ from the HUD. See the [RF model and test results](../spec/RF.md).
+With Doc Volt, press **C** twice in a solo portrait to see his multimeter. The digits show local received signal power in **dBm**. Closer to zero means stronger reception. The bars show how far the signal rises above interference and noise. The backlight turns amber at 20 dB and red at 10 dB. Doc samples the signal at his wrist, so his reading can differ from the one in Operations. See the [RF model and test results](../spec/RF.md).
 
 Press **F** to follow an intruder. Choose **Send hero** or press **H** to send the operator to that charger. Follow widens as your hero approaches. If they arrive before the cut, the thief leaves without the cable and the charger stays online. Your hero stays on guard.
 
@@ -351,7 +350,7 @@ KW_VERIFY_DIR="$PWD/target/preflight" v2/tools/verify-live.sh --quick --logs-onl
 | Stages | Coverage |
 | --- | --- |
 | mallard | Verify the station hides individual feather meshes from a distance, then inspect the live materials and bill at seven angles |
-| operators, host | Portrait cameras, rotation, close-ups of faces, hands and shoes, all station entrances, meeting the host and solo and group photos |
+| operators, host | Portrait cameras, rotation, close-ups of faces, hands and shoes, all station entrances, meeting the host and taking portraits |
 | onboarding, guided, menus | Profile input, tutorial, placement, first customer, repairs, shortcuts, pricing, records, settings, pause, restart and a simulated game-over transition |
 | return | Two separate launches in a disposable save folder. Review the day-two offer, cancel replacement, resume an interrupted trial, earn a taxi stand, leave a challenge, complete a three-day event and verify the saved company and weekly result. |
 | smoke, traffic, management | Projected input, 2D switching, two routed customers, service actions, storage, tariffs, metering and ledger settlement |

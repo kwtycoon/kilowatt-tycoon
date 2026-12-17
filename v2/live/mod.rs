@@ -520,7 +520,6 @@ struct ViewMode {
     locations: bool,
     confirm_rental: Option<SiteArchetype>,
     photo: Option<Orbit>,
-    group_photo: bool,
     portrait: Option<host::Shot>,
     inset: u32,
     before_energy: Option<Orbit>,

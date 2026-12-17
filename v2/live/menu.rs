@@ -323,7 +323,7 @@ fn spawn(
                                 ("Charging row  /  neighborhood","V  /  C"),
                                 ("Follow  /  next visitor","F  /  N"),("Hero order  /  hero view","H  /  O"),("Walk  /  run in hero view","WASD  /  hold right-click"),("Focus selected charger","Z"),
                                 ("Previous  /  next charger","[  /  ]"),("Inspect connector  /  cable  /  meter","I  /  K  /  M"),("Energy  /  station upgrades","P  /  U"),
-                                ("Pause or resume time","Space"),("Photo mode  /  group photo","F8  /  G"),
+                                ("Pause or resume time","Space"),("Photo mode","F8"),
                                 ("Switch 2D and 3D","F6"),("Cancel tool  /  back","Esc"),
                             ]{
                                 list.spawn(spread()).with_children(|line|{

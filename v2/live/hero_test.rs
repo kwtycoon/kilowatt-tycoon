@@ -54,7 +54,7 @@ struct Trial {
     saved: u32,
     snap: Option<&'static str>,
     phase_start: usize,
-    group_stop: Option<Vec3>,
+    stride_start: Option<Vec3>,
 }
 
 impl Trial {
@@ -400,19 +400,14 @@ fn stage(
                 trial.snap = Some("on-patrol");
             }
             124 => {
-                trial.group_stop = Some(at.translation);
+                trial.stride_start = Some(at.translation);
                 press(KeyCode::KeyG, &mut keys);
             }
-            149 => {
-                assert!(mode.group_photo && patrol.walking_to(a));
-                assert_eq!(trial.group_stop, Some(at.translation));
-                trial.snap = Some("group");
-            }
-            151 => press(KeyCode::KeyG, &mut keys),
-            156 => {
-                assert!(
-                    !mode.group_photo && at.translation.distance(trial.group_stop.unwrap()) > 0.05
-                );
+            130 => {
+                // G belongs to the garage guide. It must not interrupt patrol.
+                assert!(mode.photo.is_none() && patrol.walking_to(a));
+                assert!(at.translation.distance(trial.stride_start.unwrap()) > 0.05);
+                trial.snap = Some("resume");
                 press(KeyCode::KeyO, &mut keys);
             }
             _ if hero.guards(site.id, a) => {

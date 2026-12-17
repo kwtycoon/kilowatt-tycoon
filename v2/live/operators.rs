@@ -705,7 +705,7 @@ impl Greeting {
     fn cue(&mut self, now: f32, selected: Option<CharacterKind>, together: bool, meeting: bool) {
         let choice = selected.filter(|_| together);
         if choice.is_some() && self.selecting.is_none() {
-            // Stagger greetings in the picker and the group photograph.
+            // Stagger greetings in the operator picker.
             self.starts = [Some(now), Some(now + 0.18), Some(now + 0.35)];
         } else if let Some(kind) = choice
             && choice != self.selecting
@@ -872,14 +872,13 @@ fn pose(
     profile: Res<PlayerProfile>,
     setup: Option<Res<SetupStep>>,
     visit: Res<super::host::VisitCamera>,
-    mode: Res<super::ViewMode>,
     mut greeting: Local<Greeting>,
 ) {
     let now = time.elapsed_secs();
     greeting.cue(
         now,
         profile.character,
-        mode.group_photo || setup.as_deref() == Some(&SetupStep::CharacterSelection),
+        setup.as_deref() == Some(&SetupStep::CharacterSelection),
         visit.meeting(),
     );
     for (joint, mut transform) in &mut joints {
@@ -889,8 +888,7 @@ fn pose(
 
 // Keep glTF decoding out of both setup paths. The turntable can still
 // explicitly request the cast before the station is open.
-// The other two can be tens of MB each. Only a turntable or group photo
-// needs all three. Once requested, the same handles serve every mode.
+// Only the turntable needs all three. Once requested, reuse the handles.
 #[cfg(target_arch = "wasm32")]
 fn request_figures(
     mut art: ResMut<Art>,
@@ -898,14 +896,11 @@ fn request_figures(
     profile: Res<PlayerProfile>,
     scene: Res<super::Scene>,
     view: Res<Preview>,
-    mode: Res<super::ViewMode>,
 ) {
     let selected = scene.active.then_some(profile.character).flatten();
     for kind in CharacterKind::all() {
         let i = index(kind);
-        if (selected == Some(kind) || view.0.is_some() || mode.group_photo)
-            && art.files[i].path().is_none()
-        {
+        if (selected == Some(kind) || view.0.is_some()) && art.files[i].path().is_none() {
             let name = FIGURES[i];
             art.files[i] = assets.load(format!("kw://v2/art/operators/{name}.glb"));
         }

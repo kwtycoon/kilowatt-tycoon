@@ -212,7 +212,7 @@ fn input(
             57 | 85 => primary == Some(&Deck::Manage),
             58 => primary == Some(&Deck::Open(ui::SecondaryNav::StatsSummary)),
             61 => secondary.is_some_and(|p| p.tab == ui::SecondaryNav::StatsPower),
-            132 => primary == Some(&Deck::Radio),
+            132 => primary == Some(&Deck::Activity),
             137 => secondary.is_some_and(|p| p.tab == ui::SecondaryNav::BuildSecurity),
             139 => tool.is_some_and(|button| button.tool == BuildTool::RfBooster),
             68 | 112 | 135 => primary == Some(&Deck::Open(ui::SecondaryNav::BuildChargers)),
@@ -351,12 +351,7 @@ fn inspect_result(
             visible.get() && node.size().min_element() > 0. && matches(&t.0)
         })
     };
-    let radio = || {
-        format!(
-            "RF  {:.1} dBm",
-            site.rf_environment.coverage().weakest.signal_dbm
-        )
-    };
+    let hud_has_radio = || visible_text(&|t| t.starts_with("RF ") && t.ends_with(" dBm"));
     let reboots: Vec<_> = remote.read().collect();
     let jobs: Vec<_> = dispatch.read().collect();
     match frame {
@@ -411,9 +406,8 @@ fn inspect_result(
             let (m, docked) = menu.single().unwrap();
             assert!(!docked && m.charger_entity == id);
             assert_eq!(actions.iter().count(), 3, "original menu actions");
-            let expected = radio();
-            assert!(visible_text(&|t| t == expected));
-            snap(&mut commands, "radio-map");
+            assert!(!hud_has_radio(), "RF should only appear inside Operations");
+            snap(&mut commands, "map-inspector");
         }
         30 | 31 => {
             assert_eq!(selected.0, Some(id));
@@ -506,8 +500,16 @@ fn inspect_result(
         }
         134 => {
             assert!(mode.drawer && tabs.secondary == ui::SecondaryNav::StatsOperations);
-            let expected = radio();
-            assert!(visible_text(&|t| t == expected));
+            assert!(!hud_has_radio());
+            let expected = format!(
+                "{:.1} dBm",
+                site.rf_environment.coverage().weakest.signal_dbm
+            );
+            assert!(visible_text(&|t| t == "Received signal"));
+            assert!(
+                visible_text(&|t| t == expected),
+                "Operations should show {expected}"
+            );
             test.before = game.cash;
             snap(&mut commands, "radio");
         }
@@ -527,7 +529,7 @@ fn inspect_result(
             assert!(!energy.open && labels.0.is_empty());
             assert!(game.ledger.is_balanced() && game.ledger.verify_cash(game.cash).is_ok());
             println!(
-                "Verified charger focus, navigation, 2D parity, cable purchase/refund, remote actions, dispatch, meter readings, power upgrade, battery controls, billing, RF shortcut and booster forecast."
+                "Verified charger focus, navigation, 2D parity, cable purchase/refund, remote actions, dispatch, meter readings, power upgrade, battery controls, billing, station status shortcut, Operations signal and booster forecast."
             );
             exit.write(AppExit::Success);
         }

@@ -52,9 +52,6 @@ pub(super) struct Host {
 }
 
 #[derive(Component)]
-struct Guest;
-
-#[derive(Component)]
 struct PortraitLight;
 
 #[derive(Component)]
@@ -117,7 +114,7 @@ pub(super) fn install(app: &mut App) {
         )
         .add_systems(
             PostUpdate,
-            (place, guests, caption.after(orders::advance), portrait_fill)
+            (place, caption.after(orders::advance), portrait_fill)
                 .chain()
                 .after(super::sync_camera)
                 .before(TransformSystems::Propagate)
@@ -297,7 +294,7 @@ fn carry_detail(
     let detail = mode.portrait.is_some_and(|s| s != Shot::Full);
     let following = visit.meeting()
         && (visit.tracking.is_some() || visit.manual.is_some() && mode.photo.is_none());
-    if !detail && (!following || mode.group_photo) {
+    if !detail && !following {
         return;
     }
     let Ok((pose, previous)) = hosts.single() else {
@@ -425,50 +422,6 @@ fn place(
     }
 }
 
-// The other operators only join for the photograph. They are children of
-// the active host and never enter the simulation or grant extra perks.
-fn guests(
-    mut commands: Commands,
-    mode: Res<ViewMode>,
-    hosts: Query<(Entity, &Host)>,
-    guests: Query<Entity, With<Guest>>,
-    models: Models,
-    grounding: Res<Grounding>,
-) {
-    if !mode.group_photo || hosts.is_empty() {
-        for entity in &guests {
-            commands.entity(entity).try_despawn();
-        }
-        return;
-    }
-    let Ok((host, selected)) = hosts.single() else {
-        return;
-    };
-    if !guests.is_empty() || !CharacterKind::all().into_iter().all(|k| models.ready(k)) {
-        return;
-    }
-    let friends = CharacterKind::all()
-        .into_iter()
-        .filter(|&k| k != selected.kind);
-    let yaw = LENS_YAW - HOST_YAW;
-    commands.entity(host).with_children(|p| {
-        for (kind, side) in friends.zip([-1., 1.]) {
-            let offset = Quat::from_rotation_y(yaw) * vec3(1.31 * side, 0., -0.08);
-            p.spawn((
-                Guest,
-                Name::new(kind.display_name()),
-                Visibility::Inherited,
-                Transform::from_translation(offset)
-                    .with_rotation(Quat::from_rotation_y(yaw - 0.23 * side)),
-            ))
-            .with_children(|p| {
-                models.pose(p, kind, &RenderLayers::default());
-                grounding.add(p, kind, 132_000.);
-            });
-        }
-    });
-}
-
 fn portrait(pose: &Transform, fit: f32) -> Orbit {
     // The orbit focus is clamped to the playable grid and the normal lens
     // stops at six metres. Aim through the host to a point inside the lot.
@@ -536,19 +489,6 @@ fn follow_operator(
         pitch: if visit.tracking.is_some() { 0.31 } else { 0.18 },
         yaw,
         fit,
-    }
-}
-
-pub(super) fn group_portrait(pose: &Transform, fit: f32, aspect: f32) -> Orbit {
-    // After a walk the last camera might be looking across the group.
-    // Frame from the front of the actual line-up wherever it was called.
-    let solo = portrait(pose, fit);
-    // Fit 4.6 m across the sidewalk even on a narrower window, using
-    // the same 0.63 rad vertical field of view as the station camera.
-    let distance = FOCUS_OFFSET + 2.3 / (0.315_f32.tan() * aspect.max(0.25));
-    Orbit {
-        distance: distance.max(solo.distance),
-        ..solo
     }
 }
 
@@ -932,11 +872,6 @@ fn caption(
                     "Hero portrait",
                 ),
                 (
-                    KeyCode::KeyG,
-                    if compact { "Group" } else { "Group photo   G" },
-                    "Group photo",
-                ),
-                (
                     KeyCode::KeyO,
                     if compact { "Map" } else { "Back to map   Esc" },
                     "Back to map",
@@ -967,8 +902,6 @@ fn caption(
                     button.insert(command);
                 } else if key == KeyCode::F8 {
                     button.insert(super::photo::PhotoButton);
-                } else if key == KeyCode::KeyG {
-                    button.insert(super::photo::GroupButton);
                 } else {
                     button.insert(Visit);
                 }

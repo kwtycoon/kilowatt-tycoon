@@ -28,7 +28,6 @@ pub(super) enum Action {
     Close,
     Guide,
     Activity,
-    Radio,
     Garage,
     Weather,
     Start,
@@ -189,11 +188,6 @@ fn spawn(mut commands: Commands, assets: Res<AssetServer>) {
             }
             row.spawn((button(Action::Activity), Name::new("Station operations")))
                 .with_child((text("", 16., PAPER), Label::Bays));
-            row.spawn((
-                button(Action::Radio),
-                Name::new("Station RF · Open Operations"),
-            ))
-            .with_children(|b| ui::spawn_rf_indicator(b, font.clone()));
         });
     commands
         .spawn(panel(Node {
@@ -523,7 +517,7 @@ fn navigate(
             {
                 Some(Action::Open(Tab::BuildChargers))
             }
-            Some(Action::Activity | Action::Radio) => Some(Action::Open(Tab::StatsOperations)),
+            Some(Action::Activity) => Some(Action::Open(Tab::StatsOperations)),
             other => other,
         };
         if matches!(
@@ -775,8 +769,9 @@ impl Bays {
         } else if self.worn > 0 {
             info.push_str(&format!("  ·  {} worn", self.worn));
         }
-        // Leave space for RF and the clock on a crowded station.
-        if info.chars().count() > 32 {
+        // A single warning fits beside the counts. Wrap longer lists before
+        // the first warning so the clock and bell stay clear.
+        if info.chars().count() > 40 {
             info.replace_range(primary_len..primary_len + "  ·  ".len(), "\n");
         }
         let color = if self.faults > 0 {
@@ -907,9 +902,7 @@ fn readings(
                 false
             }
             Action::Guide | Action::Weather => false,
-            Action::Activity | Action::Radio => {
-                mode.drawer && nav.secondary == Tab::StatsOperations
-            }
+            Action::Activity => mode.drawer && nav.secondary == Tab::StatsOperations,
             Action::Garage => false,
         };
         let color = if *action == Action::Start && on {
@@ -925,9 +918,6 @@ fn readings(
             Color::NONE
         } else if *action == Action::Guide {
             Color::srgb_u8(87, 65, 27)
-        } else if on && *action == Action::Radio {
-            // Preserve warning contrast even when Operations is selected.
-            Color::srgb_u8(32, 53, 71)
         } else if on {
             Color::srgb_u8(23, 98, 87)
         } else if matches!(
@@ -1102,6 +1092,24 @@ mod tests {
             Some(id)
         );
         assert!(!app.world().resource::<ViewMode>().drawer);
+    }
+
+    #[test]
+    fn station_counts_keep_one_warning_inline_and_wrap_longer_lists() {
+        let bays = Bays {
+            ready: 6,
+            faults: 2,
+            ..default()
+        };
+        assert_eq!(bays.status().0, "0 charging  ·  6 ready  ·  2 faults");
+        let busy = Bays {
+            disabled: 1,
+            ..bays
+        };
+        assert_eq!(
+            busy.status().0,
+            "0 charging  ·  6 ready\n1 disabled  ·  2 faults"
+        );
     }
 
     #[test]
