@@ -98,8 +98,11 @@ test.describe("Touch scroll on iPad", () => {
     await tapElement(page, "SpeedButton_Fast");
     log("Day started at fast speed");
 
+    // On DPR 2 SwiftShader, the simulation's per-frame time cap can
+    // leave a fast day at 19:00 after 340 s. Still require real DayEnd.
     const retina = testInfo.project.use.deviceScaleFactor === 2;
-    await waitForStateWithLogs(page, "DayEnd", retina ? 340_000 : 240_000, 10_000);
+    if (retina) test.setTimeout(780_000);
+    await waitForStateWithLogs(page, "DayEnd", retina ? 560_000 : 240_000, 10_000);
     log("Reached DayEnd state");
 
     // ── 7. Expand KPI section ────────────────────────────────────

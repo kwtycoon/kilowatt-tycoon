@@ -540,8 +540,8 @@ test.describe("Full gameplay flow", () => {
     await step("Stow filter", "Latch cabinet door");
     await step("Latch cabinet door", "Pack up & leave");
     await snap(page, "leave-ready");
-    await step("Keep repairing", "Walk to panel");
-    await step("Walk to panel", "Open panel door");
+    await step("Keep repairing", "Go to panel");
+    await step("Go to panel", "Open panel door");
     await snap(page, "leave-panel");
     await step("Leave repair", "Pack up & leave");
     await snap(page, "leave-confirm");
@@ -640,7 +640,7 @@ test.describe("Full gameplay flow", () => {
     expect(opened.cash).toBe(initial.cash - 240_000);
     expect(opened.num_owned_sites).toBe(1);
     await expect(page.locator("#nerd-curtain-tab")).toBeHidden();
-    await waitForElement(page, "Button_Cable A · Cut");
+    await waitForElement(page, "Button_A · CCS1 · Cut");
     // Back out without dispatching. The regular station should offer the
     // exact same job, without an inspector or a second equipment purchase.
     await tapElementUntil(page, "Button_Back to station", "Return to lot", b =>
@@ -649,7 +649,7 @@ test.describe("Full gameplay flow", () => {
     expect(pin.width).toBeGreaterThanOrEqual(30);
     await snap(page, "service-on-lot");
     await tapElementUntil(page, "Button_Open service job", "Reopen bay from station", b =>
-      !!b?.hud_hidden && !!b.elements["Button_Cable A · Cut"]?.width);
+      !!b?.hud_hidden && !!b.elements["Button_A · CCS1 · Cut"]?.width);
     const dispatch = (await bridge(page))!;
     expect(dispatch.cash).toBe(opened.cash);
     const names = Object.keys(dispatch.elements);
@@ -676,14 +676,14 @@ test.describe("Full gameplay flow", () => {
         !!b?.hud_hidden && !b.elements["Button_" + name]?.width);
       // A real route has 14 seconds of walking at the capped simulation
       // delta. SwiftShader may deliver fewer than one frame per second.
-      await waitForElement(page, "Button_" + next, name.startsWith("Walk to") ? 180_000 : 90_000);
+      await waitForElement(page, "Button_" + next, name.startsWith("Go to") ? 180_000 : 90_000);
     };
     await use("Stop bookings", "Place barriers");
     await use("Place barriers", "Clear barriers");
-    await use("Walk to panel", "Open panel door");
+    await use("Go to panel", "Open panel door");
     await use("Open panel door", "Breaker 04");
     const directory = (await bridge(page))!.elements;
-    expect(directory["Button_Verify isolation"]).toBeUndefined();
+    expect(directory["Button_Test for voltage"]).toBeUndefined();
     expect(directory["Button_Breaker 05"]).toBeUndefined();
     const main = Object.keys(directory).find(n => /^Button_Main\s+·\s+All bays$/.test(n));
     expect(main).toBeTruthy();
@@ -703,10 +703,10 @@ test.describe("Full gameplay flow", () => {
     await snap(page, "service-tag");
     await tapElementUntil(page, "Button_Full panel Z", "Return to full panel", b =>
       !!b?.elements["Button_Close-up Z"]?.width);
-    expect((await bridge(page))!.elements["Button_Verify isolation"]).toBeUndefined();
+    expect((await bridge(page))!.elements["Button_Test for voltage"]).toBeUndefined();
     await use("Close panel door", "Open panel door");
-    await use("Walk to bay 04", "Verify isolation");
-    await use("Verify isolation", "Verify again");
+    await use("Go to bay 04", "Test for voltage");
+    await use("Test for voltage", "Test again");
     await snap(page, "service-verified");
 
     await use("Open service door", "Inspect cooling");
@@ -748,7 +748,7 @@ test.describe("Full gameplay flow", () => {
     await tapElementUntil(page, "Button_Service later", "Defer the filter", b =>
       !!b?.perspective && !b.elements["Button_Open service job"] && !b.elements["Button_Locate bay 03"]);
     await page.keyboard.press("j");
-    await waitForElement(page, "Button_Cable A · Cut");
+    await waitForElement(page, "Button_A · CCS1 · Cut");
     expect((await bridge(page))?.cash).toBe(opened.cash);
     expect((await bridge(page))?.hud_hidden).toBe(true);
 
@@ -977,8 +977,11 @@ test.describe("Full gameplay flow", () => {
 
     // ── 8. Wait for end of day (with periodic logging) ──────────────
     // The 2x tablet rasterizes four times as many pixels on SwiftShader.
+    // On DPR 2 SwiftShader, the simulation's per-frame time cap can
+    // leave a fast day at 19:00 after 340 s. Still require real DayEnd.
     const retina = testInfo.project.use.deviceScaleFactor === 2;
-    await waitForStateWithLogs(page, "DayEnd", retina ? 340_000 : 240_000, 10_000);
+    if (retina) test.setTimeout(780_000);
+    await waitForStateWithLogs(page, "DayEnd", retina ? 560_000 : 240_000, 10_000);
 
     // Verify the bridge reports day 1.
     const dayEndState = await bridge(page);

@@ -183,6 +183,16 @@ export async function tapElement(
 ): Promise<void> {
   const el = await waitForElement(page, name, timeout);
   await page.mouse.move(el.x + el.width / 2, el.y + el.height / 2);
+  if (name.startsWith("PlacementHint_")) {
+    // Bevy needs the build palette's release and a world-space hover
+    // before the purchase. On software WebGL a frame can exceed 300 ms.
+    await page.evaluate(() => new Promise<void>(resolve =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+    const pad = await waitForElement(page, name, timeout);
+    if (pad.x !== el.x || pad.y !== el.y) {
+      await page.mouse.move(pad.x + pad.width / 2, pad.y + pad.height / 2);
+    }
+  }
   await page.mouse.down();
   try {
     if (accepted) {
