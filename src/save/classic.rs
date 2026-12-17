@@ -173,7 +173,12 @@ fn click(
         }
     };
     if *state.get() != AppState::Loading {
-        *panel = Panel::Home;
+        // A new game or weekly run rechecks the save in Loading. Returning
+        // home here exposes the previous company's Continue button for a
+        // frame, just as the next press would be lost. Loading resets it.
+        if !matches!(request, SaveAction::New | SaveAction::Weekly(_)) {
+            *panel = Panel::Home;
+        }
         messages.write(request);
     }
 }
@@ -792,4 +797,33 @@ fn report_bar(
                 });
             });
     }
+}
+
+#[cfg(test)]
+#[test]
+fn confirming_replacement_does_not_offer_continue_before_the_save_is_rechecked() {
+    let mut app = App::new();
+    app.insert_resource(Panel::ConfirmNew)
+        .insert_resource(State::new(AppState::Playing))
+        .insert_resource(SetupStep::CharacterSelection)
+        .init_resource::<Folded>()
+        .init_resource::<NextState<AppState>>()
+        .init_resource::<ButtonInput<KeyCode>>()
+        .init_resource::<ReturnVisits>()
+        .init_resource::<CompanySaves>()
+        .add_message::<SaveAction>()
+        .add_systems(PreUpdate, click);
+    app.world_mut().spawn((
+        Interaction::Pressed,
+        Action::Replace,
+        Style(false),
+        BackgroundColor::default(),
+    ));
+    app.update();
+    let world = app.world_mut();
+    assert!(*world.resource::<Panel>() == Panel::ConfirmNew);
+    let mut messages = world.resource_mut::<Messages<SaveAction>>();
+    let mut requests = messages.drain();
+    assert!(matches!(requests.next(), Some(SaveAction::New)));
+    assert!(requests.next().is_none());
 }
