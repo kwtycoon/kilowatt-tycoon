@@ -32,6 +32,10 @@ test("only Play starts the photo tour, with a way back after a failed download",
     await expect(launch.locator("#launch-tip")).toContainText("Level 2");
     await expect(launch.locator(".launch-photos img")).toHaveCSS("animation-name", "none");
     await expect(launch.locator("#launch-next")).toBeInViewport({ ratio: 1 });
+    await launch.getByRole("button", { name: "Next tip" }).click();
+    await expect(launch.locator(".launch-photos img")).toHaveAttribute("data-scene", "dirtworks");
+    await expect(launch.locator("#launch-tip")).toContainText("Dirtworks Depot");
+    await expect(launch.locator("#launch-audio")).toBeHidden();
   } finally {
     release();
   }

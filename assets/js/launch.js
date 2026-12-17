@@ -19,7 +19,9 @@ function showStationTips(classic) {
     ["first-street", hasCompanyOnDevice()
       ? "Continue company opens your last saved morning. If you left during a shift, you can play that shift again."
       : "One Level 2 charger is enough to open First Street. No transformer needed."],
-    ["operators", "Choose Ant for less downtime, Mallard for more customers, or Doc for lower demand charges."],
+    ["dirtworks", kwAudio.silentBrowserLaunch()
+      ? "Dirtworks Depot has pull-through bays for electric quarry trucks."
+      : "Every station has a second track at 2×. Tap the speaker or press F9 to mute."],
     ["marina", "At Breakwater Marina, boats charge at the docks and campers use the pull-through bays."],
     ["night", classic
       ? "Open the Nerds tab to watch a charging session unfold, from plug-in to payment."

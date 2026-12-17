@@ -35,7 +35,7 @@ body:not(.game-mode) #game-launch, #game-launch[hidden], #game-launch [hidden] {
   object-position: 50% 38%;
   animation: launch-photo-in .7s ease-out;
 }
-.launch-photos img[data-scene="operators"] { object-position: 50% 0; }
+.launch-photos img[data-scene="dirtworks"] { object-position: 40% 0; }
 .launch-photos img[data-scene="first-street"] { object-position: 50% 22%; }
 .launch-photos::after {
   content: "";
