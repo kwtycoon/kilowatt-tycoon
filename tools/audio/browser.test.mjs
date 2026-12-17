@@ -37,7 +37,15 @@ function loader({ forced = false, automated = false, saved = null, hold = false,
     async suspend() { this.state = "suspended"; }
     async resume() { this.state = "running"; }
     // Simulate a decoder exposing extra samples after the final granule.
-    async decodeAudioData() { return { duration: 38.418854 }; }
+    async decodeAudioData() {
+      const sampleRate = 8_000;
+      const length = 38.4 * sampleRate + 150;
+      const channels = [new Float32Array(length), new Float32Array(length)];
+      return {
+        sampleRate, length, duration: length / sampleRate,
+        numberOfChannels: 2, getChannelData: i => channels[i],
+      };
+    }
     createGain() {
       return { connect() {}, disconnect() {}, gain: {
         cancelScheduledValues() {}, setTargetAtTime(n) { this.value = n; },
@@ -116,6 +124,34 @@ test("loading screen mute holds a decoded cue without fetching it twice", async 
   await tick();
   assert.equal(x.requests.length, 1);
   assert.equal(x.starts[1].offset, 3.5);
+});
+
+test("a decoder skip is repaired at the loop point without changing timing or smooth channels", async () => {
+  const x = loader();
+  x.audio.claimLoader();
+  x.events.click();
+  const ctx = x.context();
+  const buffer = await ctx.decodeAudioData();
+  const end = 38.4 * buffer.sampleRate;
+  const left = buffer.getChannelData(0);
+  left.fill(0.125, 0, end / 2);
+  left.fill(-0.125, end / 2, end);
+  left.fill(0.75, end);
+  const right = buffer.getChannelData(1);
+  right.set([0, 0.125]);
+  right.set([-0.25, -0.125], end - 2);
+  const smooth = right.slice();
+  ctx.decodeAudioData = async () => buffer;
+  x.audio.prepare(theme);
+  await tick();
+  x.audio.mixMusic(theme, 1);
+  assert.equal(x.starts[0].loopEnd, 38.4);
+  assert.equal(left[0], left[end - 1]);
+  const span = buffer.sampleRate * 0.003;
+  assert.equal(left[span], 0.125);
+  assert.equal(left[end - 1 - span], -0.125);
+  assert.equal(left[end], 0.75);
+  assert.deepEqual(right, smooth);
 });
 
 test("a cancelled load can finish late without starting sound", async () => {

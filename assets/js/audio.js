@@ -56,6 +56,28 @@ window.kwAudio = (() => {
     return Infinity;
   }
 
+  // Decoders can trim the opening Vorbis block differently. Match the
+  // slope across a discontinuity over 3 ms on each side of the seam.
+  // This keeps the beat length exact and leaves smooth joins alone.
+  function smoothJoin(buffer, seconds) {
+    const end = Math.min(buffer.length, Math.round(seconds * buffer.sampleRate));
+    const span = Math.min(Math.floor(end / 2), Math.round(buffer.sampleRate * 0.003));
+    if (span < 2) return;
+    for (let channel = 0; channel < buffer.numberOfChannels; ++channel) {
+      const samples = buffer.getChannelData(channel);
+      const before = samples[end - 1] - samples[end - 2];
+      const after = samples[1] - samples[0];
+      const step = samples[0] - samples[end - 1];
+      if (Math.abs(step) <= Math.max(Math.abs(before), Math.abs(after))) continue;
+      const jump = step - (before + after) / 2;
+      for (let i = 0; i < span; ++i) {
+        const correction = jump * 0.25 * (1 + Math.cos(Math.PI * i / span));
+        samples[i] -= correction;
+        samples[end - 1 - i] += correction;
+      }
+    }
+  }
+
   // A decoded buffer loops on the sample clock, even if a render frame stalls.
   // Rust holds the outgoing track until this one has decoded.
   function prepare(path) {
@@ -79,6 +101,7 @@ window.kwAudio = (() => {
       .then(buffer => {
         if (tracks.get(path) !== next) return;
         next.seconds = Math.min(next.seconds, buffer.duration);
+        smoothJoin(buffer, next.seconds);
         next.buffer = buffer;
         if (!attached && path === loader) playLoader();
         else if (next.wanted) mixMusic(path, next.wanted);
