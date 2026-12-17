@@ -16,6 +16,7 @@ const CLAMP: usize = SUPPORT + 1;
 const HALF_KERF: f32 = 0.003;
 
 struct Split {
+    pin:Vec3,
     node: [Vec3; NODES + 1],
     prev: [Vec3; NODES + 1],
     length: [f32; NODES],
@@ -33,7 +34,12 @@ impl Split {
         [self.node[CUT], self.node[CUT + 1]]
     }
 
+    #[cfg(test)]
     fn new(model: usize, grind: Option<Grind>) -> Self {
+        Self::suspended(model, grind, charger::anchor(model,1.))
+    }
+
+    fn suspended(model:usize,grind:Option<Grind>,anchor:Vec3)->Self {
         // Rest lengths come from the original loop. Carry over the last
         // deflected shape, never bake that stretch into the free spans.
         let line = charger::retracted(model, 1.);
@@ -55,8 +61,8 @@ impl Split {
             prev[CUT + 1 + j] -= kick * (STEP * weight);
         }
         let r = charger::radius(model);
-        let anchor = charger::anchor(model, 1.);
         Self {
+            pin:anchor,
             prev,
             length: std::array::from_fn(|i| rest[i].distance(rest[i + 1])),
             hanger: (model != 1).then(|| (anchor, anchor.distance(node[CLAMP]))),
@@ -139,7 +145,7 @@ impl Split {
         let start = self.node[NODES];
         let old = self.node[NODES - 1];
         let next = end - up * self.length[NODES - 1];
-        let clearance = dynamics::Clearance::new(model, take);
+        let clearance = dynamics::Clearance::suspended(model, take, self.pin);
         if self.released.is_none() {
             if end.distance(charger::holster(model, 1.).transform_point(charger::tail(model)))
                 < 0.0001
@@ -297,7 +303,7 @@ impl Split {
     }
 
     fn mesh(&self, model: usize, missing: bool) -> Mesh {
-        let returned = charger::anchor(model, 1.) - Vec3::Y * 0.15;
+        let returned = self.pin - Vec3::Y * 0.15;
         let eye = if missing {
             Some(returned)
         } else {
@@ -311,6 +317,7 @@ impl Split {
             &self.node[..=CUT],
             (!missing).then_some(&self.node[CUT + 1..]),
             eye,
+            self.pin,
         )
     }
 }
@@ -353,7 +360,7 @@ impl Reel {
             }
             return;
         };
-        let groove = || charger::scored_wire(model, &grind.line(model), grind.kerf);
+        let groove = || charger::scored_wire(model, &grind.line(model), grind.kerf, self.pin);
         if let Some((last, handle)) = &mut self.scoring {
             if grind != *last
                 && let Some(mesh) = meshes.get_mut(&*handle)
@@ -413,7 +420,7 @@ impl Reel {
             // Keep the scored mesh resident through the break. Switching
             // assets here can leave a frame with neither span drawn.
             let (grind, mesh) = self.scoring.take().unzip();
-            let path = Split::new(model, grind);
+            let path = Split::suspended(model, grind,self.pin);
             let mesh = mesh.unwrap_or_else(|| {
                 let mesh = meshes.add(path.mesh(model, false));
                 commands

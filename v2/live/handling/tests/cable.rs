@@ -4,7 +4,7 @@
 use super::*;
 use crate::live::{
     bay,
-    equipment::lead::{Cable, Deployment},
+    equipment::lead::{Cable, Deployment, Suspension},
 };
 
 fn target(p: &Plan, f: HandlingPose) -> Deployment {
@@ -75,7 +75,8 @@ fn sweep(fps: f32) {
                 p.follow_hull(&mut frame, hull, t);
             }
             let deploy = target(p, frame);
-            let chain = line.get_or_insert_with(|| Cable::new(p.model, deploy));
+            let pin=Suspension::for_vehicle(kind).pin(p.model,p.side);
+            let chain = line.get_or_insert_with(|| Cable::suspended(p.model, deploy,pin));
             chain.advance(deploy, dt);
             let current = charger::wire_path(p.model, &chain.points);
             let (body, _) = deploy.vehicle.unwrap();
@@ -138,7 +139,7 @@ fn sweep(fps: f32) {
             }
             if p.model != 1 {
                 let tether = [
-                    charger::anchor(p.model, p.side),
+                    pin,
                     chain.points[charger::SUPPORT],
                 ];
                 points(&tether, |q| {

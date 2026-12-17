@@ -39,7 +39,9 @@ impl Batch {
             })
             .collect::<Vec<_>>();
         mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uv);
-        mesh.generate_tangents().expect("projected surface");
+        if !cfg!(target_arch = "wasm32") {
+            mesh.generate_tangents().expect("projected surface");
+        }
         mesh
     }
 
@@ -127,7 +129,7 @@ pub(super) fn masonry(server: &AssetServer, name: &str) -> StandardMaterial {
     };
     StandardMaterial {
         base_color_texture: Some(load("", true)),
-        normal_map_texture: Some(load("-normal", false)),
+        normal_map_texture: (!cfg!(target_arch = "wasm32")).then(|| load("-normal", false)),
         perceptual_roughness: if name == "brick" { 0.76 } else { 0.55 },
         ..default()
     }
@@ -150,7 +152,7 @@ pub(super) fn plant_surface(server: &AssetServer, name: &str) -> StandardMateria
     };
     StandardMaterial {
         base_color_texture: Some(map("", true)),
-        normal_map_texture: Some(map("-normal", false)),
+        normal_map_texture: (!cfg!(target_arch = "wasm32")).then(|| map("-normal", false)),
         perceptual_roughness: 0.92,
         reflectance: 0.27,
         ..default()

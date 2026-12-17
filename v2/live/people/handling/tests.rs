@@ -52,7 +52,7 @@ fn both_technicians_support_the_connector_and_touch_the_release_at_every_inlet()
 }
 
 // Read the same bind pose and costume choices as the game.
-fn skin(look: u8) -> Skin {
+pub(in crate::live::people) fn skin(look: u8) -> Skin {
     skin_asset(cast::FILES[Role::Customer(look).costume().0 as usize])
 }
 
@@ -546,9 +546,9 @@ fn boarding_preserves_driving_pose_and_boot_contact_on_steps() {
             }
         }
     }
-    assert_eq!(door_open(0.), 0.);
-    assert_eq!(door_open(0.5), 1.);
-    assert_eq!(door_open(1.), 0.);
+    assert_eq!(door_open(Sedan,0.), 0.);
+    assert_eq!(door_open(Sedan,0.5), 1.);
+    assert_eq!(door_open(Sedan,1.), 0.);
 }
 
 #[test]
@@ -763,3 +763,47 @@ fn both_thumbs_follow_the_rocker_and_brace_the_barrel_without_folding() {
 }
 
 pub(super) mod surface;
+
+#[test]
+fn quarry_operators_use_each_rung_and_keep_one_boot_planted() {
+    let motion = Motion::new(Vec3::ZERO, 0.);
+    let id=Entity::PLACEHOLDER;
+    for look in [cast::FITTER,cast::FOREMAN,12,17,5,0,4,1] {
+        let customer=skin(look);
+        for kind in VehicleType::QUARRY_FLEET {
+            let frame=traffic::quarry::ladder(kind);
+            let body=Transform::from_xyz(9.,0.,6.).with_rotation(Quat::from_rotation_y(1.4));
+            let d=door(kind,None);
+            let stand=placed(body.transform_point(d.ground),body.rotation*Quat::from_rotation_y(TAU*0.25));
+            let mut touched=vec![false;frame.rungs+2];
+            let mut before=None;
+            for tick in 0..=240 {
+                let t=tick as f32/240.;
+                let (root,pose)=board(&customer,look,kind,id,body,stand,t,&motion);
+                assert!(root.is_finite() && pose.joints.iter().all(Transform::is_finite));
+                let centre=local(body,root.transform_point(pose.joints[0].translation));
+                if let Some(last)=before {
+                    assert!(centre.distance(last)<0.079,"pelvis jump {kind:?} look {look} t={t}");
+                }
+                before=Some(centre);
+                if t<0.326 {continue;}
+                let mut planted=false;
+                for ankle in [3,7] {
+                    let foot=local(body,root.transform_point(pose.joints[ankle].translation-Vec3::Y*customer.bind[ankle].y));
+                    assert!(foot.y>=-0.001);
+                    for (rung,hit) in touched.iter_mut().enumerate() {
+                        let delta=foot-frame.tread(rung);
+                        if delta.y.abs()<0.0001 && (rung==0 || (delta.x.abs()<0.111 && delta.z.abs()<0.303)) {
+                            planted=true;
+                            *hit=true;
+                        }
+                    }
+                }
+                assert!(planted,"missed rung {kind:?} look {look} at {t}");
+            }
+            assert!(touched.iter().all(|hit| *hit),"{kind:?} {touched:?}");
+            assert_eq!(door_open(kind,0.22),1.);
+            assert_eq!(door_open(kind,0.57),0.);
+        }
+    }
+}

@@ -4,6 +4,7 @@ use bevy::{math::Vec2, prelude::*};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
+pub use super::rf::RfEnvironment;
 use super::site_grid::SiteGrid;
 use super::{
     BessState, ChargerQueue, DemandState, DriverSchedule, GridEventState, GridImport,
@@ -39,6 +40,7 @@ pub enum SiteArchetype {
     FleetDepot,
     ScooterHub,
     Marina,
+    Dirtworks,
 }
 
 impl SiteArchetype {
@@ -50,6 +52,7 @@ impl SiteArchetype {
             SiteArchetype::FleetDepot => "Fleet Depot",
             SiteArchetype::ScooterHub => "Scooter Alley",
             SiteArchetype::Marina => "Breakwater Marina",
+            SiteArchetype::Dirtworks => "Dirtworks Depot",
         }
     }
 
@@ -64,6 +67,9 @@ impl SiteArchetype {
             }
             SiteArchetype::FleetDepot => {
                 "Commercial fleet depot with 24 bays for buses and trucks and a 3,000 kVA connection."
+            }
+            SiteArchetype::Dirtworks => {
+                "An electric aggregate quarry with six pull-through DC lanes and a 2,500 kVA grid connection."
             }
             SiteArchetype::Marina => {
                 "Lake Ontario waterfront with six charging slips and six pull-through camper bays on a shared grid."
@@ -82,6 +88,7 @@ impl SiteArchetype {
             SiteArchetype::FleetDepot,
             SiteArchetype::ScooterHub,
             SiteArchetype::Marina,
+            SiteArchetype::Dirtworks,
         ]
     }
 
@@ -93,6 +100,7 @@ impl SiteArchetype {
             SiteArchetype::ParkingLot => 5.0, // Mild climate, beginner-friendly
             SiteArchetype::GasStation => -35.0, // NJ winter: can dip below 0F during cold snaps
             SiteArchetype::FleetDepot => 15.0, // Industrial area, hot
+            SiteArchetype::Dirtworks => 11.0, // Exposed quarry benches
             SiteArchetype::Marina => -5.0,    // Kingston boating season
             SiteArchetype::ScooterHub => 15.0, // Ho Chi Minh City tropical climate
         }
@@ -174,6 +182,15 @@ impl SiteArchetype {
                 country_code: "US",
                 latitude: "33.4152",
                 longitude: "-112.0071",
+            },
+            SiteArchetype::Dirtworks => SiteGeo {
+                address: "6 Quarry Loop",
+                city: "Lancaster",
+                postal_code: "17601",
+                country: "USA",
+                country_code: "US",
+                latitude: "40.0418",
+                longitude: "-76.3055",
             },
             SiteArchetype::Marina => SiteGeo {
                 address: "8 Breakwater Quay",
@@ -334,7 +351,7 @@ pub struct SiteState {
     /// Active scenario-driven effects (monsoon flood, battery-swap competitor, demand surge).
     pub scenario_effects: ScenarioEffects,
 
-    /// RF environment state (noise floor, SNR, fault multipliers) — recomputed each frame.
+    /// Radio sources and per-bay readings, rebuilt after the grid syncs.
     #[serde(skip)]
     pub rf_environment: RfEnvironment,
 }
@@ -343,40 +360,6 @@ pub struct SiteState {
 pub struct DayEndSiteSummary {
     pub carbon_credit_revenue: f32,
     pub zero_grid_day_achieved: bool,
-}
-
-/// RF environment state for a single site.
-/// Recomputed every frame by `rf_environment_system`.
-#[derive(Debug, Clone)]
-pub struct RfEnvironment {
-    /// Raw noise level (0.0 = silent, 1.0+ = heavily congested)
-    pub noise_floor: f32,
-    /// Signal-to-noise ratio (higher = better comms reliability)
-    pub snr: f32,
-    /// Multiplier on CommunicationError fault probability (0.0 = no comm faults, 2.0 = max)
-    pub comm_fault_multiplier: f32,
-    /// Multiplier on connector jam probability (0.5 = half, 2.5 = max)
-    pub jam_multiplier: f32,
-    /// Multiplier on all fault probabilities from restaurant staff (1.0 = no effect)
-    pub staff_fault_multiplier: f32,
-    /// Whether restaurant staff provide faster fault detection
-    pub staff_detection_bonus: bool,
-    /// Number of RF boosters at this site
-    pub booster_count: u32,
-}
-
-impl Default for RfEnvironment {
-    fn default() -> Self {
-        Self {
-            noise_floor: 0.0,
-            snr: 1.0,
-            comm_fault_multiplier: 0.0,
-            jam_multiplier: 1.0,
-            staff_fault_multiplier: 1.0,
-            staff_detection_bonus: false,
-            booster_count: 0,
-        }
-    }
 }
 
 impl SiteState {
@@ -436,6 +419,7 @@ impl SiteState {
             charger_utilization: 0.0,
             max_vehicles: match archetype {
                 SiteArchetype::ScooterHub => 50,
+                SiteArchetype::Dirtworks => 10, // Six lanes, two pull-offs and the gates
                 _ => 20,
             },
             energy_delivered_kwh_today: 0.0,

@@ -16,7 +16,7 @@ fn plan(grid: &SiteGrid) -> Vec<Mast> {
         .get_parking_bays()
         .into_iter()
         .filter_map(|(x, y)| {
-            if matches!(grid.get_content(x, y), BoatSlip | CamperBay) {
+            if matches!(grid.get_content(x, y), BoatSlip | CamperBay | QuarryBay) {
                 return None;
             }
             let (dx, dy) = grid.get_content(x, y).charger_offset()?;

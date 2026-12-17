@@ -90,8 +90,8 @@ impl Limb {
         }
     }
 
-    // Ant's left gauntlet is part of her arm shell. Solve to the centre
-    // of its cupped palm instead of the bearing behind it.
+    // Ant's left glove shares the forearm mesh. Solve to the centre
+    // of the cupped palm where the cable rests.
     const SUPPORT: Self = Self {
         shoulder: vec3(0.235, 1.312, 0.),
         elbow: vec3(0.289, 1.049, 0.057),
@@ -103,6 +103,10 @@ impl Limb {
     }
 
     fn solve(self, shoulder: Vec3, wrist: Vec3) -> [Transform; 2] {
+        self.solve_toward(shoulder,wrist,vec3(self.shoulder.x.signum() * 0.53, -0.88, -0.74))
+    }
+
+    fn solve_toward(self, shoulder:Vec3, wrist:Vec3, pole:Vec3)->[Transform;2]{
         let upper = self.elbow - self.shoulder;
         let lower = self.wrist - self.elbow;
         let ray = wrist - shoulder;
@@ -110,7 +114,6 @@ impl Limb {
         let axis = ray / d;
         let a = (upper.length_squared() - lower.length_squared() + d * d) / (2. * d);
         let h = (upper.length_squared() - a * a).max(0.).sqrt();
-        let pole = vec3(self.shoulder.x.signum() * 0.53, -0.88, -0.74);
         let elbow = shoulder + axis * a + (pole - axis * pole.dot(axis)).normalize_or_zero() * h;
         let bone = |from: Vec3, to: Vec3, origin: Vec3| {
             Transform::from_translation(origin)
@@ -149,6 +152,10 @@ impl Stroke {
         frame: &HandlingPose,
         r: Rescue,
     ) -> Self {
+        Self::hold(kind,root,frame,r.reach(),r.pressure())
+    }
+
+    pub(super) fn hold(kind: CharacterKind,root: Transform,frame: &HandlingPose,reach:f32,press:f32)->Self {
         let model = frame.action.model;
         let point =
             |p| root.rotation.inverse() * (frame.plug.transform_point(p) - root.translation);
@@ -158,7 +165,6 @@ impl Stroke {
         let q = angle * Quat::from_rotation_x(-12_f32.to_radians());
         // The heel of the hand moves in a shallow arc clear of the boot.
         // Align the grip before curling the fingers around the front edge.
-        let reach = r.reach();
         let gather = body::ease((reach - 0.63) / 0.37);
         let wrist = Limb::rest(kind).wrist;
         let raised = 4. * reach * (1. - reach);
@@ -178,7 +184,6 @@ impl Stroke {
         let goal = q.inverse() * (key - grip) + Vec3::Y * CUSHION;
         let aim = Quat::from_rotation_arc((PAD - SADDLE).normalize(), (goal - SADDLE).normalize());
         let open = Quat::from_rotation_z(-0.64) * Quat::from_rotation_y(0.21);
-        let press = r.pressure();
         let thumb = Transform::from_translation(SADDLE.lerp(goal - aim * (PAD - SADDLE), press))
             .with_rotation(open.slerp(aim, press));
         // Rest the lower gauntlet underneath the flexible strain relief.
@@ -266,6 +271,41 @@ impl Stroke {
 }
 
 impl Rig {
+    // A free hand between service actions. Solve to the same wrist
+    // bearing as the plug grip, including during the shoulder brush.
+    pub(super) fn present(&self,joints:&mut Joints,step:f32,brush:f32,sweep:f32,explain:f32) {
+        let gear=&self.service;
+        let Some([a,b])=gear.sleeves else {return;};
+        let chest=joints.get(self.base).unwrap().mul_transform(*joints.get(self.chest).unwrap());
+        let pivot=waist(Ant);
+        let shoulder=|limb:Limb|chest.transform_point(limb.shoulder-pivot);
+        let right=Limb::rest(Ant);
+        let left=Limb::SUPPORT;
+        let low=vec3(-0.249,0.841+step.max(0.)*0.078,0.084+step*0.238).lerp(vec3(-0.347,1.124,0.396),explain);
+        let high=vec3(0.069+0.114*sweep,1.349+0.064*sweep,0.129+0.034*sweep);
+        let wrist=low.lerp(high,brush)+Vec3::Z*0.116*(std::f32::consts::PI*brush).sin();
+        let q=Quat::from_euler(EulerRot::YXZ,std::f32::consts::PI+1.221*brush,
+            -0.731*(1.-brush)+1.048*explain,0.492*brush+1.218*explain);
+        let support=vec3(0.261,0.828+(-step).max(0.)*0.048,0.138-step*0.262);
+        let limit=|limb:Limb,p:Vec3|{
+            let s=shoulder(limb);
+            s+(p-s).clamp_length_max(limb.span()*0.996)
+        };
+        let wrist=limit(right,wrist);
+        // Raise the elbow in front of the jacket before crossing the
+        // body. Keeping the cable-grip pole here buries it in the ribs.
+        let lead=body::ease((brush/0.648).min(1.));
+        let pole=vec3(-0.53,-0.88,-0.74).lerp(vec3(-0.382,-0.526,1.147),lead);
+        let arms=right.solve_toward(shoulder(right),wrist,pole);
+        let other=left.solve(shoulder(left),limit(left,support));
+        for (id,t) in a.into_iter().chain(b).zip(arms.into_iter().chain(other)){
+            *joints.get_mut(id).unwrap()=t;
+        }
+        *joints.get_mut(gear.palm).unwrap()=Transform::from_translation(wrist-q*WRIST).with_rotation(q);
+        *joints.get_mut(gear.fingers).unwrap()=Transform::from_translation(KNUCKLE).with_rotation(Quat::from_rotation_y(-0.556-0.599*brush-0.235*explain));
+        *joints.get_mut(gear.thumb).unwrap()=Transform::from_translation(SADDLE).with_rotation(Quat::from_rotation_z(-0.46)*Quat::from_rotation_y(0.183));
+    }
+
     /// Follow the existing arm swing and acknowledgement wave while
     /// wearing an empty service glove on the way to and from the car.
     pub(super) fn ready(&self, kind: CharacterKind, joints: &mut Joints) {

@@ -2,7 +2,7 @@
 
 Run with the same environment as studio.py. Joint positions below are measured
 in millimetres from the live handle, with the cord down and +Z out of the car.
-The sleeves share Ant's original pivots and hardware, without the display lead.
+The sleeves share Antonia's jacket, rolled cuffs and pivots without the display lead.
 """
 import tempfile
 from pathlib import Path

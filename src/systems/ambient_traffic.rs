@@ -278,6 +278,8 @@ pub fn spawn_ambient_traffic(
 
     let roll = rng.random_range(0..100);
     let vehicle_type = match site_state.archetype {
+        SiteArchetype::Dirtworks if roll < 74 => VehicleType::HaulTruck,
+        SiteArchetype::Dirtworks => VehicleType::WheelLoader,
         SiteArchetype::Marina => VehicleType::CamperVan,
         SiteArchetype::ScooterHub => match roll {
             0..74 => VehicleType::Scooter,
@@ -315,7 +317,11 @@ pub fn spawn_ambient_traffic(
     let direction = TrafficDirection::LeftToRight;
 
     // Random speed variation
-    let speed = 140.0 + rng.random_range(-20.0..30.0);
+    let speed = if vehicle_type.is_quarry() {
+        rng.random_range(75.0..103.0)
+    } else {
+        140.0 + rng.random_range(-20.0..30.0)
+    };
 
     // Random mood for ambient traffic (mostly neutral, occasionally others)
     let mood = match rng.random_range(0..10) {

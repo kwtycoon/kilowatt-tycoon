@@ -8,7 +8,6 @@ use bevy::{
     },
     ecs::{hierarchy::ChildSpawnerCommands, system::SystemParam},
     gltf::{Gltf, GltfMesh, GltfNode},
-    light::EnvironmentMapLight,
     mesh::morph::MeshMorphWeights,
     prelude::*,
     render::render_resource::TextureFormat,
@@ -27,6 +26,7 @@ pub(super) use finishes::Vane;
 mod inspection;
 pub(super) use inspection::Hint;
 use inspection::Inspection;
+mod meter;
 
 const STUDIO_ANGLES: [f32; 3] = [0.13, -0.29, -0.08];
 // Three simultaneous offscreen WebGL views. Keep the same aspect ratio
@@ -51,10 +51,13 @@ struct Art {
     prints: [Handle<Image>; 3],
     service: Handle<Gltf>,
     plumage: Option<finishes::Plumage>,
+    meter: meter::Lcd,
     images: [Handle<Image>; 3],
     floor: Handle<Mesh>,
     backdrop: [Handle<StandardMaterial>; 3],
+    #[cfg(not(target_arch = "wasm32"))]
     diffuse: Handle<Image>,
+    #[cfg(not(target_arch = "wasm32"))]
     specular: Handle<Image>,
 }
 
@@ -71,8 +74,11 @@ impl FromWorld for Art {
         let prints =
             FIGURES.map(|name| assets.load(format!("kw://v2/art/operators/{name}-portrait.jpg")));
         let service = assets.load("kw://v2/art/operators/service.glb");
-        let diffuse = assets.load("kw://v2/art/lighting/street-diffuse.ktx2");
-        let specular = assets.load("kw://v2/art/lighting/street-specular.ktx2");
+        #[cfg(not(target_arch = "wasm32"))]
+        let (diffuse, specular) = (
+            assets.load("kw://v2/art/lighting/street-diffuse.ktx2"),
+            assets.load("kw://v2/art/lighting/street-specular.ktx2"),
+        );
         let mut textures = world.resource_mut::<Assets<Image>>();
         let images = std::array::from_fn(|_| {
             textures.add(Image::new_target_texture(
@@ -97,8 +103,11 @@ impl FromWorld for Art {
             prints,
             service,
             plumage: None,
+            meter: meter::Lcd::new(world),
             images,
+            #[cfg(not(target_arch = "wasm32"))]
             diffuse,
+            #[cfg(not(target_arch = "wasm32"))]
             specular,
             floor,
             backdrop,
@@ -158,12 +167,24 @@ struct Joint {
 enum Limb {
     Chest,
     Head,
+    Antenna(f32),
+    SecondHand,
     ArmL,
     ArmR,
     WristL,
     WristR,
     Grip(Vec3),
     Tail,
+}
+
+/// Each primitive of the jaw shares two weights, Speak and Round.
+#[derive(Component)]
+pub(super) struct AntMouth;
+
+/// Signed side in model space. The radio is on Antonia's left (+X).
+#[derive(Component, Clone, Copy, Debug)]
+pub(super) struct Antenna {
+    pub(super) side: f32,
 }
 
 #[derive(SystemParam)]
@@ -279,9 +300,17 @@ impl Models<'_> {
             Name::new(node.name.clone()),
         ));
         let limb = match node.name.as_str() {
-            "Base" | "Lids" | "Plumes" => None,
+            "Base" | "Lids" | "Plumes" | "Jaw" => None,
             "Chest" => Some(Limb::Chest),
             "Head" => Some(Limb::Head),
+            "AntennaL" | "AntennaR" => {
+                let antenna = Antenna {
+                    side: node.transform.translation.x.signum(),
+                };
+                joint.insert(antenna);
+                Some(Limb::Antenna(antenna.side))
+            }
+            "SecondHand" => Some(Limb::SecondHand),
             "ArmL" | "ArmR" if kind == Ant => {
                 // Both gloved hands and the plug must rotate around one
                 // axis through the two shoulder pivots in chest space.
@@ -310,6 +339,9 @@ impl Models<'_> {
             });
         }
         joint.with_children(|parts| {
+            if kind == Raccoon && node.name == "WristR" {
+                self.art.meter.mount(parts, layers);
+            }
             if let Some(mesh) = node.mesh.as_ref().and_then(|h| self.meshes.get(h)) {
                 for prim in &mesh.primitives {
                     let material = prim.material.as_ref().expect("operator surface");
@@ -330,6 +362,8 @@ impl Models<'_> {
                             Eyelids { kind, elapsed: 0. },
                             MeshMorphWeights::new(vec![0.; 2]).unwrap(),
                         ));
+                    } else if node.name == "Jaw" {
+                        surface.insert((AntMouth, MeshMorphWeights::new(vec![0.; 2]).unwrap()));
                     } else if node.name == "Plumes" {
                         // A 5 mm vane is under a pixel from the station
                         // camera. Keep the continuous coat and its shader
@@ -488,7 +522,8 @@ fn studio(
                     brightness: 95.,
                     ..default()
                 },
-                EnvironmentMapLight {
+                #[cfg(not(target_arch = "wasm32"))]
+                bevy::light::EnvironmentMapLight {
                     diffuse_map: art.diffuse.clone(),
                     specular_map: art.specular.clone(),
                     intensity: 730.,
@@ -704,9 +739,15 @@ impl Greeting {
         let nod = smooth(0.28, 0.61) - smooth(0.61, 0.97);
         let settle = smooth(0.86, 1.16) - smooth(1.16, 1.78);
         let (yaw, pitch, roll) = match (kind, limb) {
-            // Her gauntlets stay locked around the connector throughout the lift.
+            // Both hands stay on the connector throughout the lift.
             (Ant, Limb::Grip(axis)) => return Quat::from_axis_angle(axis, -0.23 * lift),
             (Ant, Limb::Head) => (0.09 * lift, 0.163 * nod - 0.04 * settle, -0.04 * lift),
+            (Ant, Limb::Antenna(side)) => {
+                // The radio side perks up first, then the free tip follows.
+                let delay = if side > 0. { 0. } else { 0.13 };
+                let perk = smooth(0.18 + delay, 0.41 + delay) - smooth(0.41 + delay, 0.86 + delay);
+                (0., -0.12 * perk + 0.055 * settle, side * 0.16 * perk)
+            }
             (Ant, Limb::Chest) => (-0.09 * lift, 0.05 * nod, 0.),
             // Mallard raises his takeaway cup. The bag stays by his side.
             (Mallard, Limb::ArmR) => (0.06 * lift, -0.154 * lift, -0.12 * lift),
@@ -748,6 +789,15 @@ impl Greeting {
                 0.084 * (t * 1.33).sin(),
                 0.038 * (t * 0.93).cos(),
             ),
+            Limb::Antenna(side) => vec3(
+                0.041 * (t * 2.42 - side * 0.54).sin(),
+                0.03 * (t * 1.33 + side).cos(),
+                side * 0.053 * (t * 1.97 - side).sin(),
+            ),
+            Limb::SecondHand => {
+                let tick = (now.rem_euclid(60.) * 5.).floor();
+                return Quat::from_rotation_z(-tick * std::f32::consts::TAU / 300.);
+            }
             // Doc has one thumb inside a pocket sewn to the chest mesh.
             Limb::ArmL if kind == Raccoon => Vec3::ZERO,
             Limb::Grip(_) | Limb::WristL | Limb::WristR => Vec3::ZERO,
@@ -767,7 +817,7 @@ pub(super) struct Eyelids {
     elapsed: f32,
 }
 
-fn blink_weights(seconds: f32) -> [f32; 2] {
+pub(super) fn blink_weights(seconds: f32) -> [f32; 2] {
     // Short downward stroke, a moment of contact and a slower reopening.
     // An occasional double blink breaks the regular breathing rhythm.
     let phase = seconds.rem_euclid(21.6);
@@ -784,7 +834,7 @@ fn blink_weights(seconds: f32) -> [f32; 2] {
 
 fn drake_blink(seconds: f32) -> [f32; 2] {
     // His two curved margins meet from opposite sides. The short closure
-    // and slower release have a rhythm independent of the pilot's.
+    // and slower release have a rhythm independent of Antonia's.
     let phase = seconds.rem_euclid(19.3);
     let t = [2.69, 5.62, 7.37, 11.34, 15.16, 17.59]
         .into_iter()
@@ -837,7 +887,8 @@ fn pose(
     }
 }
 
-// Request the chosen figure while entering a name or reviewing Continue.
+// Keep glTF decoding out of both setup paths. The turntable can still
+// explicitly request the cast before the station is open.
 // The other two can be tens of MB each. Only a turntable or group photo
 // needs all three. Once requested, the same handles serve every mode.
 #[cfg(target_arch = "wasm32")]
@@ -845,18 +896,11 @@ fn request_figures(
     mut art: ResMut<Art>,
     assets: Res<AssetServer>,
     profile: Res<PlayerProfile>,
-    setup: Option<Res<SetupStep>>,
-    saves: Res<kilowatt_tycoon::save::CompanySaves>,
+    scene: Res<super::Scene>,
     view: Res<Preview>,
     mode: Res<super::ViewMode>,
 ) {
-    let selected = if saves.show_continue {
-        saves.summary.as_ref().map(|s| s.operator)
-    } else if matches!(setup.as_deref(), Some(SetupStep::CharacterSelection)) {
-        None
-    } else {
-        profile.character
-    };
+    let selected = scene.active.then_some(profile.character).flatten();
     for kind in CharacterKind::all() {
         let i = index(kind);
         if (selected == Some(kind) || view.0.is_some() || mode.group_photo)
@@ -905,6 +949,10 @@ pub(super) fn install(app: &mut App) {
         .add_systems(Update, finishes::prepare)
         .add_systems(
             PostUpdate,
+            meter::refresh.after(TransformSystems::Propagate),
+        )
+        .add_systems(
+            PostUpdate,
             (
                 mount,
                 preview,
@@ -912,7 +960,7 @@ pub(super) fn install(app: &mut App) {
                 focus,
                 spin,
                 pose.in_set(RestPose),
-                blink,
+                blink.in_set(RestPose),
             )
                 .chain()
                 .before(TransformSystems::Propagate)
@@ -994,6 +1042,33 @@ mod tests {
                     .angle_between(Quat::IDENTITY)
                     < 0.175
             );
+        }
+    }
+
+    #[test]
+    fn radio_side_antenna_perks_first_and_both_settle() {
+        let mut cue = Greeting::default();
+        cue.cue(0., Some(Ant), true, false);
+        let turn = |t, side| {
+            cue.motion(t, Ant, Limb::Antenna(side))
+                .angle_between(Quat::IDENTITY)
+        };
+        assert!(turn(0.29, 1.) > 0.07);
+        assert!(turn(0.29, -1.) < 0.001);
+        for side in [-1., 1.] {
+            assert!(turn(0.49, side) > 0.15);
+            assert!(turn(1.82, side) < 0.001);
+        }
+    }
+
+    #[test]
+    fn stopwatch_ticks_clockwise_in_the_plane_of_the_dial() {
+        let cue = Greeting::default();
+        let point = |seconds| cue.rotation(seconds, Ant, Limb::SecondHand) * Vec3::Y;
+        assert_eq!(point(0.19), Vec3::Y);
+        assert!(point(0.20).x > 0.02);
+        for (seconds, axis) in [(15., Vec3::X), (30., -Vec3::Y), (45., -Vec3::X), (60., Vec3::Y)] {
+            assert!(point(seconds).distance(axis) < 0.00001);
         }
     }
 

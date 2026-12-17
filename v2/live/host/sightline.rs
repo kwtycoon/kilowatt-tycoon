@@ -196,7 +196,7 @@ impl View {
     }
 }
 
-/// Exercise the actual five maps in the shared walking/parking fixture.
+/// Exercise all six authored maps in the shared walking/parking fixture.
 #[cfg(test)]
 pub(super) fn check_bay(
     scene: &Scene,

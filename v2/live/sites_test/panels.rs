@@ -1,4 +1,4 @@
-//! Exercise the physical controls at all five fully built sites. Deliberately
+//! Exercise the physical controls at all six fully built sites. Deliberately
 //! use the real pointer projection, the live service clock and the live desk.
 use super::*;
 use crate::live::{
@@ -392,7 +392,9 @@ fn inspect(
     if test.panels == Some(sites_to_test) {
         if test.shots == test.written && !run.reported {
             run.reported = true;
-            assert_eq!(run.tested, if test.marina { 16 } else { 100 });
+            // Independently count the physical controls. Dirtworks adds
+            // six branch breakers, two row feeds and one main.
+            assert_eq!(run.tested, if test.marina { 16 } else { 109 });
             let stations = if test.marina { "station" } else { "stations" };
             println!(
                 "Verified {} physical breakers across {sites_to_test} {stations} with the operator, {} screenshots",
@@ -424,7 +426,7 @@ fn inspect(
         clock.game_time = if test.marina {
             0.
         } else {
-            [16.15, 10.7, 13.5, 9.3, 16.25][test.day - 1] * 3600.
+            [16.15, 10.7, 13.5, 9.3, 16.25, 11.25][test.day - 1] * 3600.
         };
         println!(
             "{}  {} full positions, work order {}",

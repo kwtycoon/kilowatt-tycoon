@@ -991,7 +991,7 @@ pub(crate) fn retracted(model: usize, side: f32) -> [Vec3; NODES] {
 #[path = "connector/jacket.rs"]
 mod jacket;
 #[allow(unused_imports, reason = "the offline catalogue shows intact leads")]
-pub(crate) use jacket::{Kerf, scored_wire, split_wire};
+pub(crate) use jacket::{Kerf, scored_wire, split_wire, suspended_wire};
 #[allow(unused_imports, reason = "live lead material and clearance checks")]
 pub(crate) use jacket::{jacket_material, wire_path};
 

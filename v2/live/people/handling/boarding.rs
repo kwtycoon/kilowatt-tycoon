@@ -4,10 +4,16 @@ use super::*;
 use std::f32::consts::{FRAC_PI_2, PI};
 use traffic::access::{Doorway, door};
 
+mod ladder;
 mod launch;
 
-pub(crate) fn door_open(t: f32) -> f32 {
-    ease(t, 0.07, 0.24) * (1. - ease(t, 0.80, 0.96))
+pub(crate) fn door_open(kind: VehicleType, t: f32) -> f32 {
+    if kind.is_quarry() {
+        // A powered slider stays open until both boots clear the cab.
+        window(t, 0.038, 0.159, 0.352, 0.486)
+    } else {
+        window(t, 0.07, 0.24, 0.80, 0.96)
+    }
 }
 
 fn window(t: f32, a: f32, b: f32, c: f32, d: f32) -> f32 {
@@ -53,6 +59,7 @@ impl Passage {
         let left = s.s > 0.;
         match self.kind {
             VehicleType::Speedboat => launch::heading(t, left),
+            k if k.is_quarry() => ladder::heading(t, left),
             VehicleType::Motorcycle | VehicleType::Scooter => {
                 let after = if left {
                     ease(t, 0.742, 0.969)
@@ -383,6 +390,8 @@ pub(in super::super) fn board(
         passage.bike(t)
     } else if bus {
         passage.bus(t)
+    } else if kind.is_quarry() {
+        passage.climb(t)
     } else if boat {
         passage.launch(t)
     } else {
@@ -416,8 +425,8 @@ pub(in super::super) fn board(
             * window(t, 0.20, 0.33, 0.81, 0.966);
     }
     // Turn with the panel and lower the torso to the latch on compact cars.
-    let panel = here(d.handle_at(door_open(t)));
-    let close = if d.hinged {
+    let panel = here(d.handle_at(door_open(kind,t)));
+    let close = if d.hinged && !kind.is_quarry() {
         window(t, 0.667, 0.814, 0.936, 1.)
     } else {
         0.
@@ -495,7 +504,9 @@ pub(in super::super) fn board(
         }
     }
 
-    if d.hinged {
+    if kind.is_quarry() {
+        ladder::brace(&mut traveller, relative(root,body),kind, panel,t);
+    } else if d.hinged {
         latch(
             &mut traveller,
             LEFT,
@@ -529,7 +540,9 @@ pub(in super::super) fn board(
     } else if boat {
         launch::brace(&mut traveller, relative(root, body), d, t);
     }
-    let gaze = if boat {
+    let gaze = if kind.is_quarry() {
+        here(d.handle).lerp(here(d.ground),ease(t,0.11,0.32))
+    } else if boat {
         here(d.grab)
             .lerp(here(d.sill), ease(t, 0.105, 0.267))
             .lerp(here(d.ground), ease(t, 0.28, 0.456))

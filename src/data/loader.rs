@@ -77,6 +77,7 @@ fn parse_tile_content(content_str: &str) -> TileContent {
         "OpenWater" => TileContent::OpenWater,
         "Dock" => TileContent::Dock,
         "CamperBay" => TileContent::CamperBay,
+        "QuarryBay" => TileContent::QuarryBay,
         "BoatSlip" => TileContent::BoatSlip,
         "ChargerPad" => TileContent::ChargerPad,
         "Entry" => TileContent::Entry,

@@ -42,6 +42,16 @@ jobs:
         with:
           version: 'v0.21.14'
 
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: v2/package-lock.json
+
+      - name: Install web asset tools
+        run: npm ci --prefix v2
+
       - name: Build WASM
         run: trunk build --release
         env:

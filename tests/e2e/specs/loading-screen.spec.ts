@@ -60,7 +60,9 @@ test("3D picker opens before models, and a failed model can retry in place", asy
   let release!: () => void;
   const hold = new Promise<void>(resolve => { release = resolve; });
   let engines = 0;
+  const individualTiles: string[] = [];
   page.on("request", request => {
+    if (/\/assets\/world\/tiles\//.test(request.url())) individualTiles.push(request.url());
     if (/\.wasm(?:\.gz)?$/.test(request.url())) engines++;
   });
   const service = /\/operators\/service\.glb(?:\.gz)?$/;
@@ -91,6 +93,10 @@ test("3D picker opens before models, and a failed model can retry in place", asy
   await loaded;
   await expect(notice).toBeHidden();
   expect(engines).toBe(1);
+  if (await page.locator("#game-launch").getAttribute("data-boot")) {
+    // The map loader can ask for maps/../tilesets/../world/tiles/...
+    expect(individualTiles).toEqual([]);
+  }
   expect(await page.evaluate(() => (window as any).earlyArt)).toEqual([]);
   expect(await page.evaluate(() => (window as any).__kwtycoon_bridge.app_state)).toBe("Playing");
 });
@@ -112,4 +118,22 @@ test("a damaged gzip download falls back to the ordinary engine in 2D", async ({
     .toEqual(packed === "gzip" ? ["gzip", "wasm"] : ["wasm"]);
   await expect(page.locator("canvas")).toBeFocused();
   expect(await page.evaluate(() => (window as any).__kwtycoon_bridge.perspective)).toBe(false);
+});
+
+test("a truncated 3D startup pack falls back to individual map files", async ({ page }) => {
+  const requests: string[] = [];
+  await page.route(/\/v2\/start-[a-f0-9]+\.bin(?:\.gz)?$/, route => {
+    requests.push(route.request().url());
+    return route.fulfill({ body: "bad", contentType: "application/octet-stream" });
+  });
+  const map = page.waitForResponse(r => /\/assets\/maps\/.*\.tmx$/.test(r.url()) && r.ok(),
+    { timeout: 60_000 });
+  await page.goto("/?mute=1#play", { waitUntil: "domcontentloaded" });
+  await map;
+  await page.waitForFunction(() => (window as any).__kwtycoon_bridge?.elements.NextButton?.width,
+    undefined, { timeout: 60_000 });
+  await expect(page.locator("#game-launch")).toBeHidden();
+  if (await page.locator("#game-launch").getAttribute("data-boot")) {
+    expect(requests.some(url => url.endsWith(".bin"))).toBe(true);
+  }
 });

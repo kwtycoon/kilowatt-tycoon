@@ -18,6 +18,9 @@ pub(in crate::live) struct Barbules {
 
 impl MaterialExtension for Barbules {
     fn fragment_shader() -> ShaderRef {
+        if cfg!(target_arch = "wasm32") {
+            return StandardMaterial::fragment_shader();
+        }
         "kw://v2/art/operators/plumage.wgsl".into()
     }
 
@@ -45,6 +48,13 @@ pub(super) fn prepare(
             continue;
         }
         let Some(model) = files.get(id) else { continue };
+        if art.files[index(Ant)].id() == id {
+            for (name, handle) in &model.named_materials {
+                if let Some(material) = materials.get_mut(handle) {
+                    ant_finish(name.as_ref(), material);
+                }
+            }
+        }
         if art.files[index(Mallard)].id() == id {
             // The portable GLB stores pigment and roughness. The real-time
             // shader can also follow the combed feather and fabric tangents.
@@ -92,6 +102,24 @@ pub(super) fn prepare(
                 }
             }
         }
+    }
+}
+
+fn ant_finish(name: &str, surface: &mut StandardMaterial) {
+    // The web model retains pigment but drops the roughness and normal
+    // textures. Approximate their mean here without flattening the native maps.
+    let (reflectance, roughness) = match name {
+        "Chestnut carapace" | "Chestnut eyelids" | "Mahogany cuticle"
+        | "Dark chitin crease" | "Swept brow ridges" | "Amber sensilla" | "Copper tips" => {
+            (0.22, 0.74)
+        }
+        "Amber compound eyes" => (0.26, 0.40),
+        "Mouth recess" | "Espresso lash line" => (0.12, 0.89),
+        _ => return,
+    };
+    surface.reflectance = reflectance;
+    if surface.metallic_roughness_texture.is_none() {
+        surface.perceptual_roughness = roughness;
     }
 }
 

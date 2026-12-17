@@ -19,7 +19,7 @@ use kilowatt_tycoon::{
     helpers::{GamePointer, WorldProjection},
     resources::{
         BuildState, BuildTool, CharacterKind, MultiSiteManager, PlayerProfile,
-        SelectedChargerEntity, SiteGrid, SiteId, SiteState,
+        SelectedChargerEntity, SiteArchetype, SiteGrid, SiteId, SiteState,
     },
     states::{self, AppState, SetupStep},
     systems::{GameSystemSet, world_input_enabled},
@@ -362,6 +362,13 @@ fn focus_lens(
 }
 
 pub(super) fn entrance(scene: &Scene, site: &SiteState) -> Vec3 {
+    if site.archetype==SiteArchetype::Dirtworks {
+        // The quarry has a level gravel shoulder. In the preview the
+        // operator is on duty beside the third island at shift change.
+        if super::dirtworks::preview(){return vec3(-11.39,0.,3.412);}
+        let gate=SiteGrid::grid_to_world(0,site.grid.entry_pos.1);
+        return scene.map(site.world_offset()+gate)+vec3(-3.3,0.,MEETING_POINT-2.);
+    }
     // streets::layout pours level paving 13 cm high down the left side.
     // Stand clear of the EV sign and hydrant. The crossing is two metres
     // north of the entry tile's centre.
@@ -725,7 +732,7 @@ fn aim(
     }
     if keys.any_just_pressed([KeyCode::KeyV, KeyCode::KeyC])
         || controls.iter().any(|(press, lens)| {
-            *press == Interaction::Pressed && matches!(lens, Lens::Row | Lens::Neighborhood)
+            *press == Interaction::Pressed && matches!(lens, Lens::Row | Lens::Neighborhood|Lens::Workshop)
         })
     {
         // Keep the camera target just set by lens_controls.

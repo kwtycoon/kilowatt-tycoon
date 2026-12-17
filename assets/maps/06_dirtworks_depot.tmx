@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<map version="1.10" tiledversion="1.11.2" orientation="orthogonal" renderorder="right-down" width="30" height="21" tilewidth="64" tileheight="64" infinite="0" nextlayerid="3" nextobjectid="7">
+ <properties>
+  <property name="archetype" value="dirtworks"/>
+  <property name="challenge_level" type="int" value="6"/>
+  <property name="description" value="Haul trucks, loaders, excavators and dozers return from the pit to six pull-through DC lanes. Build a transformer and balance the shift change on a 2,500 kVA feed."/>
+  <property name="grid_capacity_kva" type="float" value="2500.0"/>
+  <property name="popularity" type="float" value="92.0"/>
+  <property name="rent_cost" type="float" value="42000.0"/>
+  <property name="site_name" value="Dirtworks Depot"/>
+ </properties>
+ <tileset firstgid="1" source="../tilesets/kilowatt_tiles.tsx"/>
+ <layer id="1" name="tiles" width="30" height="21">
+  <data encoding="csv">
+8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,
+8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,
+8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,
+8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,
+8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,
+8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,
+1,1,1,1,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,
+1,1,1,1,8,31,8,8,8,31,8,8,8,31,8,8,8,31,8,8,8,31,8,8,8,31,8,8,8,8,
+1,1,1,1,8,31,8,8,8,31,8,8,8,31,8,8,8,31,8,8,8,31,8,8,8,31,8,8,8,8,
+1,1,1,1,8,31,8,8,8,31,8,8,8,31,8,8,8,31,8,8,8,31,8,8,8,31,8,8,8,8,
+1,1,1,1,37,184,8,8,37,184,8,8,37,184,8,8,37,184,8,8,37,184,8,8,37,184,8,8,8,8,
+1,1,1,1,8,31,8,8,8,31,8,8,8,31,8,8,8,31,8,8,8,31,8,8,8,31,8,8,8,8,
+1,1,1,1,8,31,8,8,8,31,8,8,8,31,8,8,8,31,8,8,8,31,8,8,8,31,8,8,8,8,
+1,1,1,1,8,31,8,8,8,31,8,8,8,31,8,8,8,31,8,8,8,31,8,8,8,31,8,8,8,8,
+8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,
+8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,
+95,95,95,95,95,95,95,95,95,95,95,95,95,95,95,95,95,95,95,95,95,95,95,95,95,95,95,95,95,95,
+94,94,94,94,94,94,94,94,94,94,94,94,94,94,94,94,94,94,94,94,94,94,94,94,94,94,94,94,94,94,
+1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,
+1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,
+1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1
+  </data>
+ </layer>
+ <objectgroup id="2" name="zones">
+  <object id="1" type="entry" x="0" y="1088" width="64" height="64"/>
+  <object id="2" type="exit" x="1856" y="1088" width="64" height="64"/>
+  <object id="3" type="parking_area" x="256" y="448" width="1472" height="448"/>
+  <object id="4" type="waiting_space" x="64" y="960" width="64" height="64"/>
+  <object id="5" type="waiting_space" x="192" y="960" width="64" height="64"/>
+  <object id="6" type="transformer_zone" x="0" y="384" width="256" height="512"/>
+ </objectgroup>
+</map>

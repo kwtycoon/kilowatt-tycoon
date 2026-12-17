@@ -1229,7 +1229,7 @@ mod tests {
     }
 
     #[test]
-    fn from_the_sidewalk_to_all_82_cabinets_with_dry_feet() {
+    fn from_the_sidewalk_to_all_cabinets_with_dry_feet() {
         use kilowatt_tycoon::resources::TileContent;
         let mut count = 0;
         let mut covered = [0; 2];
@@ -1246,6 +1246,7 @@ mod tests {
             "03_central_fleet_plaza",
             "04_scooter_alley",
             "05_breakwater_marina",
+            "06_dirtworks_depot",
         ] {
             let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join(format!("assets/maps/{name}.tmx"));
@@ -1264,7 +1265,8 @@ mod tests {
             site.grid =
                 build_site_grid_from_map(&map, layout.entry_pos.unwrap(), layout.exit_pos.unwrap());
             for (x, y) in site.grid.get_parking_bays() {
-                site.grid.place_charger(x, y, ChargerPadType::L2).unwrap();
+                let unit=if site.archetype==SiteArchetype::Dirtworks {ChargerPadType::DCFC350} else {ChargerPadType::L2};
+                site.grid.place_charger(x, y, unit).unwrap();
             }
             count += site.grid.get_charger_bays().len();
             crate::live::garage::verify_service_routes(&scene_for(&site), &site);
@@ -1391,6 +1393,7 @@ mod tests {
                         use kilowatt_tycoon::components::VehicleType::*;
                         let (kind, variant) = match site.archetype {
                             SiteArchetype::FleetDepot => (Bus, None),
+                            SiteArchetype::Dirtworks => (HaulTruck, None),
                             SiteArchetype::ScooterHub => (Motorcycle, None),
                             SiteArchetype::Marina => {
                                 if site.grid.get_content(i, j) == TileContent::BoatSlip {
@@ -1403,7 +1406,7 @@ mod tests {
                         };
                         let mounting = equipment::mounting(&scene, &site, (x, y));
                         let z = 4. - traffic::fit(kind, variant).pull_in(false);
-                        let yaw = if kind == CamperVan {
+                        let yaw = if kind.pulls_through() {
                             -std::f32::consts::FRAC_PI_2
                         } else {
                             0.
@@ -1426,6 +1429,7 @@ mod tests {
                                     matches!(vehicle, Scooter | Motorcycle)
                                 }
                                 SiteArchetype::Marina => vehicle == kind,
+                                SiteArchetype::Dirtworks => vehicle.is_quarry(),
                                 _ => skin.is_some() || matches!(vehicle, Pickup | Tractor),
                             };
                             if !allowed {
@@ -1450,7 +1454,7 @@ mod tests {
                                 occupied.vehicle(vehicle, &body);
                                 // The short and long grips bound the whole
                                 // handle family, including single-head AC.
-                                for model in [1, 4] {
+                                for model in [if vehicle.is_quarry(){2}else{1}, 4] {
                                     let plan = crate::live::handling::Plan::new(
                                         body, vehicle, skin, model, mounting, None,
                                     );
@@ -1499,7 +1503,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(count, 82);
+        assert_eq!(count, 88);
         assert_eq!(covered, [14, 56], "exercise both PV row orientations");
     }
 }

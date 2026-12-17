@@ -18,9 +18,17 @@ mod sky;
 
 pub(super) fn install(app: &mut App) {
     sky::install(app);
+    bevy::shader::load_shader_library!(app, "lighting/forward.wgsl");
     #[cfg(target_arch = "wasm32")]
     {
         use bevy::render::{RenderApp, mesh::allocator::MeshAllocatorSettings};
+        if super::web_assets::full_quality() {
+            // Keep the standard forward shader, tangents and material maps.
+            app.add_systems(PostStartup, full_web_lighting);
+            return;
+        }
+        app.add_systems(Startup, warm_station)
+            .add_systems(Last, (web_standard_shader, web_mesh_layout));
         // Bound shared WebGL index buffers so a small changing mesh cannot
         // invalidate the entire neighborhood's indices. Keep the allocator's
         // padding for small, odd-length u16 index lists from glTF.
@@ -30,6 +38,157 @@ pub(super) fn install(app: &mut App) {
                 max_slab_size: 512 * 1024,
                 ..default()
             });
+    }
+}
+
+// WebGL has one sun cascade. The regular camera bounds below still apply.
+#[cfg(target_arch = "wasm32")]
+fn full_web_lighting(
+    mut commands: Commands,
+    camera: Single<Entity, With<Orbit>>,
+    mut sun: Single<&mut DirectionalLight, Without<WorkLight>>,
+    server: Res<AssetServer>,
+) {
+    sun.shadows_enabled = true;
+    commands.entity(*camera).insert(EnvironmentMapLight {
+        diffuse_map: server.load("kw://v2/art/lighting/street-diffuse.ktx2"),
+        specular_map: server.load("kw://v2/art/lighting/street-specular.ktx2"),
+        intensity: 2600.,
+        ..default()
+    });
+}
+
+// Link the common station programs with the other required shaders while
+// loading. These samples never enter the picker or the gameplay world.
+#[cfg(target_arch = "wasm32")]
+fn warm_station(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut images: ResMut<Assets<Image>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut binds: ResMut<Assets<bevy::mesh::skinning::SkinnedMeshInverseBindposes>>,
+) {
+    use bevy::asset::RenderAssetUsages;
+    use bevy::mesh::morph::{MeshMorphWeights, MorphAttributes, MorphTargetImage};
+    use bevy::mesh::{VertexAttributeValues, skinning::SkinnedMesh};
+    use kilowatt_tycoon::states::AppState;
+    // Ant and Mallard have morphing eyelids. Linking that vertex program
+    // when a delayed portrait arrives can stall an already playable lot.
+    let mut lids = Mesh::from(Cuboid::default());
+    let count = lids.count_vertices();
+    let poses = (0..2)
+        .map(|_| (0..count).map(|_| MorphAttributes::new(Vec3::ZERO, Vec3::ZERO, Vec3::ZERO)));
+    let morph = MorphTargetImage::new(poses, count, RenderAssetUsages::RENDER_WORLD).unwrap();
+    lids.set_morph_targets(images.add(morph.0));
+    commands.spawn((
+        DespawnOnExit(AppState::Loading),
+        Mesh3d(meshes.add(lids)),
+        MeshMaterial3d(materials.add(StandardMaterial {
+            cull_mode: None,
+            double_sided: true,
+            ..default()
+        })),
+        MeshMorphWeights::new(vec![0.; 2]).unwrap(),
+    ));
+    // People use a different vertex program for the moving limbs.
+    let joint = commands
+        .spawn((Transform::IDENTITY, DespawnOnExit(AppState::Loading)))
+        .id();
+    let mut arm = Mesh::from(Cuboid::default());
+    let n = arm.count_vertices();
+    arm.insert_attribute(
+        Mesh::ATTRIBUTE_JOINT_INDEX,
+        VertexAttributeValues::Uint16x4(vec![[0; 4]; n]),
+    );
+    arm.insert_attribute(Mesh::ATTRIBUTE_JOINT_WEIGHT, vec![[1., 0., 0., 0.]; n]);
+    commands.spawn((
+        DespawnOnExit(AppState::Loading),
+        Mesh3d(meshes.add(arm)),
+        MeshMaterial3d(materials.add(StandardMaterial::default())),
+        SkinnedMesh {
+            inverse_bindposes: binds.add(vec![Mat4::IDENTITY]),
+            joints: vec![joint],
+        },
+    ));
+    for (alpha_mode, stall) in [
+        (AlphaMode::Opaque, false),
+        (AlphaMode::Opaque, true),
+        (AlphaMode::Blend, false),
+        (AlphaMode::Mask(0.42), false),
+    ] {
+        let mut mesh = Mesh::from(Cuboid::default());
+        if stall {
+            mesh.insert_attribute(Mesh::ATTRIBUTE_UV_1, vec![[0.; 2]; mesh.count_vertices()]);
+        }
+        commands.spawn((
+            DespawnOnExit(AppState::Loading),
+            Mesh3d(meshes.add(mesh)),
+            MeshMaterial3d(materials.add(StandardMaterial {
+                alpha_mode,
+                cull_mode: if matches!(alpha_mode, AlphaMode::Mask(_)) {
+                    None
+                } else {
+                    default::<StandardMaterial>().cull_mode
+                },
+                ..default()
+            })),
+        ));
+    }
+}
+
+// Each combination of vertex inputs otherwise forces a separate WebGL
+// program. Supply neutral values for missing pigment and texture coordinates
+// before the first render extraction, without touching the mesh indices.
+#[cfg(target_arch = "wasm32")]
+fn web_mesh_layout(mut events: MessageReader<AssetEvent<Mesh>>, mut meshes: ResMut<Assets<Mesh>>) {
+    for event in events.read() {
+        let AssetEvent::Added { id } = *event else {
+            continue;
+        };
+        let Some(mesh) = meshes.get_mut_untracked(id) else {
+            continue;
+        };
+        if !mesh.contains_attribute(Mesh::ATTRIBUTE_NORMAL) {
+            continue;
+        }
+        // Generated foliage and inspection panels also carry the tangent
+        // frame used by the native renderer's normal maps.
+        mesh.remove_attribute(Mesh::ATTRIBUTE_TANGENT);
+        let n = mesh.count_vertices();
+        if !mesh.contains_attribute(Mesh::ATTRIBUTE_COLOR) {
+            mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, vec![[1.; 4]; n]);
+        }
+        if !mesh.contains_attribute(Mesh::ATTRIBUTE_UV_0) {
+            mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0.; 2]; n]);
+        }
+    }
+}
+
+// Keep the StandardMaterial handles used by glTF, equipment and the garage.
+// Replace only the forward fragment entry point before its Added event is
+// extracted. Using the material's own path avoids hardcoding a Bevy asset id.
+#[cfg(target_arch = "wasm32")]
+fn web_standard_shader(
+    mut added: MessageReader<AssetEvent<Shader>>,
+    assets: Res<AssetServer>,
+    mut shaders: ResMut<Assets<Shader>>,
+) {
+    if added.is_empty() {
+        return;
+    }
+    let bevy::shader::ShaderRef::Path(path) = StandardMaterial::fragment_shader() else {
+        return;
+    };
+    for event in added.read() {
+        if let AssetEvent::Added { id } = *event
+            && assets.get_path(id).as_ref() == Some(&path)
+            && let Some(shader) = shaders.get_mut_untracked(id)
+        {
+            *shader = Shader::from_wgsl(
+                include_str!("lighting/web_standard.wgsl"),
+                shader.path.clone(),
+            );
+        }
     }
 }
 
@@ -77,7 +236,11 @@ pub(super) fn antialiasing() -> impl Bundle {
 pub(super) fn lens() -> impl Bundle {
     (
         antialiasing(),
-        Tonemapping::TonyMcMapface,
+        if cfg!(target_arch = "wasm32") {
+            Tonemapping::None
+        } else {
+            Tonemapping::TonyMcMapface
+        },
         ColorGrading {
             global: ColorGradingGlobal {
                 post_saturation: 1.11,
@@ -155,7 +318,7 @@ pub(super) fn update(
     mut camera: Single<
         (
             &Orbit,
-            &mut EnvironmentMapLight,
+            Option<&mut EnvironmentMapLight>,
             Option<&mut DepthOfField>,
             &mut DistanceFog,
             &mut Camera,
@@ -267,7 +430,9 @@ pub(super) fn update(
         key.illuminance = 2200. + daylight * (23500. - golden * 7000.) * sun_factor;
         key.shadow_normal_bias = 1.42;
         key.shadow_depth_bias = 0.018;
-        env.intensity = 920. + daylight * (1590. + cloud * 690.);
+        if let Some(env) = env {
+            env.intensity = 920. + daylight * (1590. + cloud * 690.);
+        }
         ambient.color = lot::color(0xabcfff);
         ambient.brightness = 152. + daylight * 128.;
         // Pooled lights point down through the service face. Only enable

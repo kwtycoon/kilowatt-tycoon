@@ -126,14 +126,16 @@ fn main() {
         app.add_plugins(live::LivePlugin);
     }
 
-    // WASM: use reactive update mode to avoid spinning the event loop far beyond
-    // the browser's ~60 Hz refresh rate, which wastes CPU for no visual benefit.
-    // Native: use the default game() preset (continuous when focused, reactive when not).
+    // Winit's web backend implements continuous redraw with browser
+    // animation frames. A separate 60 Hz timer can drift across those
+    // frames and miss a paint even when the 3D update fits comfortably.
     #[cfg(target_arch = "wasm32")]
     app.insert_resource(WinitSettings {
-        focused_mode: bevy::winit::UpdateMode::reactive(std::time::Duration::from_secs_f32(
-            1.0 / 60.0,
-        )),
+        focused_mode: if live {
+            bevy::winit::UpdateMode::Continuous
+        } else {
+            bevy::winit::UpdateMode::reactive(std::time::Duration::from_secs_f32(1.0 / 60.0))
+        },
         unfocused_mode: bevy::winit::UpdateMode::reactive(std::time::Duration::from_secs_f32(
             1.0 / 30.0,
         )),
@@ -149,7 +151,50 @@ fn main() {
         });
     }
 
+    #[cfg(all(feature = "v2", target_arch = "wasm32"))]
+    if live {
+        stage_web_startup(&mut app);
+    }
     app.run();
+}
+
+// Winit must create the WebGL surface in the same turn as RenderPlugin.
+// Once Winit owns the loop, keep the clock running while we prepare the
+// largest schedules one per frame. Never run part of a simulation tick.
+#[cfg(all(feature = "v2", target_arch = "wasm32"))]
+fn stage_web_startup(app: &mut App) {
+    use bevy::{app::MainScheduleOrder, ecs::schedule::ScheduleLabel};
+    use wasm_bindgen::prelude::*;
+
+    #[wasm_bindgen]
+    extern "C" {
+        #[wasm_bindgen(js_name = startupStage)]
+        fn startup_stage(stage: &str);
+    }
+
+    let mut order = None;
+    let mut stages = [
+        ("pre-update", PreUpdate.intern()),
+        ("update", Update.intern()),
+        ("post-update", PostUpdate.intern()),
+    ]
+    .into_iter();
+    let prepare = move |world: &mut World| {
+        if let Some((stage, label)) = stages.next() {
+            order.get_or_insert_with(|| {
+                let mut main = world.resource_mut::<MainScheduleOrder>();
+                std::mem::replace(&mut main.labels, vec![First.intern()])
+            });
+            startup_stage(stage);
+            world.schedule_scope(label, |world, schedule| {
+                schedule.initialize(world).expect("schedule initialization");
+            });
+        } else if let Some(labels) = order.take() {
+            startup_stage("run");
+            world.resource_mut::<MainScheduleOrder>().labels = labels;
+        }
+    };
+    app.add_systems(Main, prepare.before(Main::run_main));
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]

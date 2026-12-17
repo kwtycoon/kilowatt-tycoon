@@ -36,6 +36,12 @@ fn every_bay_clears_in_multiple_orders_at_both_clock_speeds() {
             &[Speedboat, CamperVan],
             2150,
         ),
+        (
+            "06_dirtworks_depot",
+            Dirtworks,
+            &VehicleType::QUARRY_FLEET,
+            3000,
+        ),
     ] {
         for wave in 0..24 {
             check_site(file, kind, types, spacing, wave);

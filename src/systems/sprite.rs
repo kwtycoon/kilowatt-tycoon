@@ -331,6 +331,10 @@ pub fn vehicle_dimensions(vehicle_type: VehicleType) -> Vec2 {
         VehicleType::Motorcycle => Vec2::new(26.0, 65.0),
         VehicleType::Speedboat => Vec2::new(40.0, 108.0),
         VehicleType::CamperVan => Vec2::new(40.0, 100.0),
+        VehicleType::HaulTruck => Vec2::new(60., 158.),
+        VehicleType::WheelLoader => Vec2::new(55., 135.),
+        VehicleType::Excavator => Vec2::new(55., 144.),
+        VehicleType::Bulldozer => Vec2::new(60., 126.),
     }
 }
 
@@ -350,6 +354,10 @@ fn get_vehicle_image(assets: &ImageAssets, vehicle_type: VehicleType) -> Handle<
         VehicleType::Motorcycle => assets.vehicle_motorcycle.clone(),
         VehicleType::Speedboat => assets.vehicle_speedboat.clone(),
         VehicleType::CamperVan => assets.vehicle_camper_van.clone(),
+        VehicleType::HaulTruck => assets.vehicle_haul_truck.clone(),
+        VehicleType::WheelLoader => assets.vehicle_wheel_loader.clone(),
+        VehicleType::Excavator => assets.vehicle_excavator.clone(),
+        VehicleType::Bulldozer => assets.vehicle_bulldozer.clone(),
     }
 }
 
@@ -365,6 +373,10 @@ pub(super) fn vehicle_body(
     let handle = get_vehicle_image(assets, kind);
     let aft = match kind {
         VehicleType::CamperVan => 1.15,
+        VehicleType::HaulTruck => 2.9,
+        VehicleType::WheelLoader => 2.22,
+        VehicleType::Excavator => 2.5,
+        VehicleType::Bulldozer => 1.93,
         VehicleType::Speedboat => 1.40,
         _ => 0.0,
     };

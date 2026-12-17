@@ -1,6 +1,7 @@
 //! The station and its public streets share a single asphalt surface. Vary
 //! its water film with the simulation's weather without rebuilding the lot.
 use super::*;
+#[cfg(not(target_arch = "wasm32"))]
 use bevy::{
     pbr::{ExtendedMaterial, MaterialExtension},
     render::render_resource::AsBindGroup,
@@ -8,12 +9,14 @@ use bevy::{
 };
 use kilowatt_tycoon::resources::{EnvironmentState, WeatherType};
 
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
 struct Seal {
     #[uniform(100)]
     film: Vec4,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl MaterialExtension for Seal {
     fn deferred_fragment_shader() -> ShaderRef {
         Self::fragment_shader()
@@ -24,7 +27,13 @@ impl MaterialExtension for Seal {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 type Surface = ExtendedMaterial<StandardMaterial, Seal>;
+
+// WebGL can reuse the same program and bind group layout as the
+// surrounding meshes. The native extension has its own shader.
+#[cfg(target_arch = "wasm32")]
+type Surface = StandardMaterial;
 
 #[derive(Resource)]
 pub(in super::super) struct Paving {
@@ -48,6 +57,9 @@ impl FromWorld for Paving {
         let lawn = ground("lawn");
         let gravel = ground("granite");
         let mut surfaces = world.resource_mut::<Assets<Surface>>();
+        #[cfg(target_arch = "wasm32")]
+        let mut add = |base: StandardMaterial, _: f32| surfaces.add(base);
+        #[cfg(not(target_arch = "wasm32"))]
         let mut add = |base, kind| {
             surfaces.add(Surface {
                 base,
@@ -111,6 +123,7 @@ fn finish(kind: SiteArchetype, weather: WeatherType) -> Vec4 {
         SiteArchetype::ParkingLot => (0.90, 0.06, 0.),
         SiteArchetype::ScooterHub => (0.67, 0.08, 3.),
         SiteArchetype::FleetDepot => (0.46, 0.26, 2.),
+        SiteArchetype::Dirtworks => (0.69, 0.36, 2.),
     };
     let moisture = match weather {
         WeatherType::Heatwave => 0.,
@@ -122,6 +135,30 @@ fn finish(kind: SiteArchetype, weather: WeatherType) -> Vec4 {
     vec4(moisture * retention, dust, finish, crate::live::bay::STOP)
 }
 
+// Keep rain visible without procedural surface noise or extra sample maps.
+#[cfg(target_arch = "wasm32")]
+fn update(
+    streets: Res<Paving>,
+    mut surfaces: ResMut<Assets<Surface>>,
+    sites: Res<MultiSiteManager>,
+    climate: Res<EnvironmentState>,
+) {
+    let Some(site) = sites.active_site() else {
+        return;
+    };
+    let film = finish(site.archetype, climate.current_weather);
+    if let Some(surface) = surfaces.get(&streets.asphalt) {
+        let roughness = 0.92 - 0.65 * film.x;
+        if surface.perceptual_roughness != roughness {
+            let asphalt = surfaces.get_mut(&streets.asphalt).unwrap();
+            asphalt.perceptual_roughness = roughness;
+            let tint = lot::color(0xbac6d5).to_linear().to_vec3() * (1.3 - 0.5 * film.x);
+            asphalt.base_color = Color::linear_rgb(tint.x, tint.y, tint.z);
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn update(
     streets: Res<Paving>,
     mut surfaces: ResMut<Assets<Surface>>,
@@ -154,7 +191,8 @@ fn update(
 }
 
 pub(super) fn install(app: &mut App) {
-    app.add_plugins(MaterialPlugin::<Surface>::default())
-        .init_resource::<Paving>()
+    #[cfg(not(target_arch = "wasm32"))]
+    app.add_plugins(MaterialPlugin::<Surface>::default());
+    app.init_resource::<Paving>()
         .add_systems(PostUpdate, update);
 }

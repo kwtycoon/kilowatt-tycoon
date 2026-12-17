@@ -56,7 +56,7 @@ impl CharacterKind {
     /// Get the full display name for this operator
     pub fn display_name(&self) -> &'static str {
         match self {
-            CharacterKind::Ant => "Optimus Ant",
+            CharacterKind::Ant => "Antonia Watts",
             CharacterKind::Mallard => "Mallard McCharge",
             CharacterKind::Raccoon => "Doc Volt Raccoon",
         }
@@ -65,7 +65,7 @@ impl CharacterKind {
     /// Get the role/title for this operator
     pub fn role(&self) -> &'static str {
         match self {
-            CharacterKind::Ant => "The Fleet (Efficiency Freak)",
+            CharacterKind::Ant => "Fleet dispatcher (Efficiency Freak)",
             CharacterKind::Mallard => "The Commercial (Greedy Tycoon)",
             CharacterKind::Raccoon => "The CPO (Tech Junkie)",
         }
@@ -75,7 +75,7 @@ impl CharacterKind {
     pub fn bio(&self) -> &'static str {
         match self {
             CharacterKind::Ant => {
-                "She organized her birth by minute and second. To her, a 5-minute delay is a declaration of war."
+                "She keeps a spare cable at each end of the depot so nobody misses the last ferry. Even her stopwatch has a backup."
             }
             CharacterKind::Mallard => {
                 "He doesn't sell electricity; he sells the $9 coffee you buy while waiting. If it doesn't have a gift shop, he's not interested."

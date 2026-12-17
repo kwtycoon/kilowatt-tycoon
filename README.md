@@ -58,15 +58,18 @@ Use `cargo v2 --mute` or `KW_MUTE=1 cargo run` to launch without speaker output.
 
 ### WASM
 
-Run these commands from the repository root. The first two are one-time setup.
+Run these commands from the repository root. The first three are one-time setup. Use Node.js 22.12+ for web asset processing.
 
 ```bash
 rustup target add wasm32-unknown-unknown
 cargo install trunk --version 0.21.14 --locked
+npm ci --prefix v2
 trunk serve
 ```
 
 Open [the local game](http://127.0.0.1:8080/) in a WebGL 2 browser with hardware acceleration enabled. **Play Now** launches the full game in 3D. Use **Camera → Switch to 2D** or **F6** to change views without restarting. Choose **Play in 2D** on the landing page for a lighter launch that skips the 3D assets.
+
+The web build bundles startup assets and generates lower-detail models in Trunk’s staging directory. A Rust-only checkout can still serve the full-size art. See the [V2 performance budget and profiler](v2/PERFORMANCE.md) for release measurements.
 
 For a silent browser session, open [`?mute=1#play`](http://127.0.0.1:8080/?mute=1#play). WebDriver sessions open silently by default.
 

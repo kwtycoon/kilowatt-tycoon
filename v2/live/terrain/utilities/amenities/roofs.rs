@@ -2,7 +2,7 @@
 //! The tall features sit behind the signs on both approaches.
 use super::*;
 
-const DECK: f32 = 4.255;
+use kilowatt_tycoon::helpers::amenity::{ROOF_HEIGHT_M as DECK, ROOF_OVERHANG_M};
 
 pub(super) fn build(house: &House, b: &mut Block) {
     let &House {
@@ -20,8 +20,11 @@ pub(super) fn build(house: &House, b: &mut Block) {
         AmenityLoungeSnacks => 0x97613b,
         _ => 0x313c43,
     };
-    b.fixtures
-        .block([x, DECK - 0.068, z], [w + 0.396, 0.136, d + 0.362], cover);
+    b.fixtures.block(
+        [x, DECK - 0.068, z],
+        [w + ROOF_OVERHANG_M.x, 0.136, d + ROOF_OVERHANG_M.y],
+        cover,
+    );
     for s in [-1., 1.] {
         b.fixtures.block(
             [x + s * (w * 0.5 + 0.183), DECK, z],

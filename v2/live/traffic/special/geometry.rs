@@ -3,6 +3,36 @@
 use super::*;
 use bevy::{asset::RenderAssetUsages, mesh::Indices, render::render_resource::PrimitiveTopology};
 
+mod weather;
+pub(super) use weather::Exposure;
+
+// Each face repeats the same byte colors. Use Bevy's exact transfer
+// function once per possible channel instead of three powers per vertex.
+fn vertex_color(hex: u32) -> [f32; 4] {
+    static LINEAR: std::sync::LazyLock<[f32; 256]> = std::sync::LazyLock::new(|| {
+        std::array::from_fn(|i| Color::srgb_u8(i as u8, 0, 0).to_linear().red)
+    });
+    let [_, r, g, b] = hex.to_be_bytes();
+    [
+        LINEAR[r as usize],
+        LINEAR[g as usize],
+        LINEAR[b as usize],
+        1.,
+    ]
+}
+
+#[test]
+fn byte_colors_match_bevy() {
+    for r in 0..=u8::MAX {
+        let [g, b] = [r.reverse_bits(), !r];
+        let color = Color::srgb_u8(r, g, b).to_linear();
+        assert_eq!(
+            vertex_color(u32::from_be_bytes([0, r, g, b])),
+            [color.red, color.green, color.blue, 1.]
+        );
+    }
+}
+
 #[derive(Default)]
 struct Surface {
     points: Vec<[f32; 3]>,
@@ -10,6 +40,7 @@ struct Surface {
     colors: Vec<[f32; 4]>,
     triangles: Vec<u32>,
     uv: Vec<[f32; 2]>,
+    tangents: Vec<[f32; 4]>,
 }
 pub(super) const TRIM: usize = 12;
 #[derive(Default)]
@@ -17,6 +48,12 @@ pub(super) struct Kit([Surface; TRIM + 1]);
 pub(super) type Model = Vec<(Handle<Mesh>, usize)>;
 
 impl Kit {
+    pub(super) fn shift(&mut self, by: Vec3) {
+        for point in self.0.iter_mut().flat_map(|s| &mut s.points) {
+            *point = (Vec3::from(*point) + by).to_array();
+        }
+    }
+
     pub(super) fn bake(self, meshes: &mut Assets<Mesh>) -> Model {
         self.0
             .into_iter()
@@ -33,6 +70,9 @@ impl Kit {
                 .with_inserted_indices(Indices::U32(s.triangles));
                 if !s.uv.is_empty() {
                     mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, s.uv);
+                }
+                if !s.tangents.is_empty() {
+                    mesh.insert_attribute(Mesh::ATTRIBUTE_TANGENT, s.tangents);
                 }
                 (meshes.add(mesh), slot)
             })
@@ -81,10 +121,9 @@ impl Kit {
         }
         let s = &mut self.0[slot];
         let i = s.points.len() as u32;
-        let c = Color::srgb_u8((hex >> 16) as u8, (hex >> 8) as u8, hex as u8).to_linear();
         s.points.extend(p.map(|v| v.to_array()));
         s.normals.extend([n.to_array(); 4]);
-        s.colors.extend([[c.red, c.green, c.blue, 1.]; 4]);
+        s.colors.extend([vertex_color(hex); 4]);
         s.triangles.extend([i, i + 1, i + 2, i, i + 2, i + 3]);
     }
     fn shell(&mut self, f: Finish, rings: &[Vec<Vec3>]) {
@@ -113,10 +152,9 @@ impl Kit {
 }
 impl Surface {
     fn vertex(&mut self, p: Vec3, n: Vec3, hex: u32) {
-        let c = Color::srgb_u8((hex >> 16) as u8, (hex >> 8) as u8, hex as u8).to_linear();
         self.points.push(p.to_array());
         self.normals.push(n.to_array());
-        self.colors.push([c.red, c.green, c.blue, 1.]);
+        self.colors.push(vertex_color(hex));
     }
     fn join(&mut self, n: u32) {
         let base = self.points.len() as u32 - 2 * n;

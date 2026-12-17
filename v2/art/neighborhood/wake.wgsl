@@ -4,8 +4,9 @@
 #import bevy_pbr::{
     forward_io::{VertexOutput, FragmentOutput},
     pbr_fragment::pbr_input_from_standard_material,
-    pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing},
+    pbr_functions::main_pass_post_lighting_processing,
 }
+#import kilowatt::forward::shade
 @group(#{MATERIAL_BIND_GROUP}) @binding(100) var<uniform> foam: vec4<f32>;
 
 fn eddy_seed(p: vec2<f32>) -> f32 {
@@ -71,6 +72,6 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     pbr.material.reflectance = vec3(.48-.24*white);
     pbr.material.perceptual_roughness = .122+.479*white;
     var out: FragmentOutput;
-    out.color = main_pass_post_lighting_processing(pbr, apply_pbr_lighting(pbr));
+    out.color = main_pass_post_lighting_processing(pbr, shade(pbr));
     return out;
 }

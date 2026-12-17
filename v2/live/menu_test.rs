@@ -595,7 +595,7 @@ fn check(
         255 => {
             assert_eq!(setup.as_deref(), Some(&SetupStep::CharacterSelection));
             assert_eq!(sites.owned_sites.len(), 1);
-            assert_eq!(sites.available_sites_list().len(), 5);
+            assert_eq!(sites.available_sites_list().len(), 6);
             assert_eq!(roots.iter().count(), 1);
             assert_eq!(clock.day, 1);
             assert_eq!(clock.game_time, 0.);
@@ -733,12 +733,12 @@ fn check(
             assert_eq!(*state.get(), AppState::Playing);
             assert_eq!(game.result, GameResult::InProgress);
             assert_eq!(sites.owned_sites.len(), 1);
-            assert_eq!(sites.available_sites_list().len(), 5);
+            assert_eq!(sites.available_sites_list().len(), 6);
             assert_eq!(roots.iter().count(), 1);
             assert_eq!(clock.day, 1);
             test.finished = true;
             println!(
-                "Verified station menus, shortcuts, records, camera, pause, restart and replay with five maps and {} captures.",
+                "Verified station menus, shortcuts, records, camera, pause, restart and replay with six maps and {} captures.",
                 test.shots
             );
             exit.write(AppExit::Success);

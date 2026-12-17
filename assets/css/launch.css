@@ -184,6 +184,32 @@ body:not(.game-mode) #game-launch, #game-launch[hidden], #game-launch [hidden] {
   .launch-fill { transition: none; }
 }
 
+#station-entry:not([hidden]) {
+  position: fixed;
+  z-index: 64;
+  bottom: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: #0d1622;
+  color: #faf8ee;
+  padding: 9px 16px;
+  font: 600 14px/1.4 system-ui, sans-serif;
+  border: 1px solid #74e9b0;
+  border-radius: 10px;
+  pointer-events: none;
+  overflow: hidden;
+}
+@media (prefers-reduced-motion: no-preference) {
+  #station-entry::after {
+    content: "";
+    position: absolute;
+    inset: auto 0 0;
+    height: 3px;
+    background: #74e9b0;
+    animation: launch-current .8s ease-in-out infinite alternate;
+  }
+}
+
 /* A missing model can be retried in place without restarting a shift. */
 #model-retry {
   position: fixed;
@@ -209,3 +235,105 @@ body:not(.game-mode) #game-launch, #game-launch[hidden], #game-launch [hidden] {
   white-space: nowrap;
 }
 #model-retry[hidden], body:not(.game-mode) #model-retry { display: none; }
+
+/* The early choice uses the same portraits and palette as the game.
+   Reserve the portrait space so the actions stay put as images arrive. */
+#launch-choice, #launch-confirm {
+  box-sizing: border-box;
+  align-self: center;
+  width: min(800px, 100%);
+  padding: clamp(16px, 2.6vh, 28px);
+  background: #0a1624f5;
+  border: 1px solid #52667b;
+  border-radius: 18px;
+  box-shadow: 0 16px 56px #0007;
+  font: 700 clamp(15px, 1.35vw, 19px)/1.25 system-ui, sans-serif;
+}
+#launch-confirm, #launch-choice:has(#launch-new[hidden]) { width: min(480px, 100%); }
+#launch-confirm { text-align: center; color: var(--mint); }
+#launch-new, #launch-new legend, #launch-resume h2 {
+  min-width: 0;
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+#launch-new legend, #launch-resume h2 { font-size: 1.45em; letter-spacing: -.035em; }
+#launch-resume p { font-weight: 500; color: #c0cfde; margin-top: .5em; }
+.launch-cards, .launch-name, .launch-actions { display: flex; gap: .7em; margin-top: .85em; }
+.launch-cards label {
+  flex: 1;
+  position: relative;
+  align-items: center;
+  text-align: center;
+  min-width: 0;
+  padding: .6em .2em;
+  background: #18283a;
+  border-radius: 12px;
+  border: 2px solid #3c5064;
+  cursor: pointer;
+}
+.launch-cards label:hover { background: #22374b; }
+.launch-cards label:has(:checked) { border-color: var(--mint); background: #163738; }
+.launch-cards input {
+  position: absolute;
+  right: .55em;
+  top: .55em;
+  height: 17px;
+  width: 17px;
+  margin: 0;
+  accent-color: var(--mint);
+}
+.launch-cards img {
+  display: block;
+  border-radius: 9px;
+  object-fit: cover;
+  width: min(13vh, 110px);
+  aspect-ratio: 1;
+  margin: 0 auto .42em;
+}
+.launch-cards small {
+  display: block;
+  color: var(--amber);
+  font-size: max(12px, .78em);
+  font-weight: 600;
+  margin-top: .26em;
+}
+.launch-name { align-items: center; }
+#launch-name {
+  flex: 1;
+  min-width: 0;
+  padding: .55em .8em;
+  font: 600 max(16px, 1em)/1.25 system-ui, sans-serif;
+  color: #faf8ee;
+  background: #18283a;
+  border: 1px solid #63768b;
+  border-radius: 8px;
+}
+.launch-cards label:has(:focus-visible), #launch-name:focus { outline: 2px solid var(--mint); outline-offset: 2px; }
+.launch-actions { justify-content: space-between; }
+#game-launch #launch-go { background: var(--mint); color: #092726; padding-inline: 1.55em; }
+#game-launch #launch-go:hover { background: #a2f6cb; }
+#game-launch #launch-go:disabled { opacity: .5; cursor: default; }
+#game-launch:has(#launch-choice:not([hidden])) {
+  overflow-y: auto;
+  padding-block: 3vh;
+  gap: 10px;
+}
+#game-launch:has(#launch-choice:not([hidden])) .launch-header { height: clamp(42px, 10vh, 98px); }
+#game-launch:has(#launch-choice:not([hidden])) .launch-logo { width: min(29vh, 26vw); }
+@media (max-height: 630px), (max-width: 810px) {
+  #game-launch:has(#launch-choice:not([hidden])) .launch-tips { display: none; }
+  #launch-choice { padding: 12px 16px; font-size: 14px; }
+  .launch-cards, .launch-name, .launch-actions { margin-top: 8px; }
+  .launch-cards label { padding: 6px 3px; }
+  .launch-cards img { width: min(11vh, 60px); margin-bottom: 2px; }
+  #launch-name { padding: 6px 10px; }
+  #game-launch:has(#launch-choice:not([hidden])) #launch-meter { margin-bottom: 0; }
+}
+@media (max-height: 440px) {
+  #game-launch:has(#launch-choice:not([hidden])) { padding-block: 2vh; gap: 6px; }
+  #launch-choice { padding: 10px 12px; }
+  #launch-new legend { font-size: 1.2em; }
+  .launch-cards small { margin-top: 2px; }
+  #game-launch:has(#launch-choice:not([hidden])) .launch-readout { font-size: 16px; }
+}

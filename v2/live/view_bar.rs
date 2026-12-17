@@ -26,6 +26,7 @@ pub(super) enum Lens {
     Fit,
     Row,
     Neighborhood,
+    Workshop,
     Closer,
     Wider,
     Left,
@@ -221,6 +222,7 @@ pub(super) fn toolbar(mut commands: Commands, assets: Res<AssetServer>) {
                         (Lens::Fit, "Fit station", "fit", "Home"),
                         (Lens::Row, "Charging row", "plug", "V"),
                         (Lens::Neighborhood, "Neighborhood", "pin", "C"),
+                        (Lens::Workshop, "Fleet service", "wrench", "Shift+C"),
                         (Lens::Operator, "Hero view", "eye", "O"),
                         (Lens::Photo, "Photo mode", "camera", "F8"),
                         (Lens::Toggle, "Switch to 2D", "layers", "F6"),
@@ -292,6 +294,8 @@ pub(super) fn lens_controls(
         && selected.0.is_none();
     let mut row = keyboard.just_pressed(KeyCode::KeyV);
     let mut district = keyboard.just_pressed(KeyCode::KeyC);
+    let quarry=sites.active_site().is_some_and(|s|s.archetype==SiteArchetype::Dirtworks);
+    let mut workshop=quarry && keyboard.any_pressed([KeyCode::ShiftLeft,KeyCode::ShiftRight]);
     for (interaction, button, mut bg, mut node) in &mut buttons {
         node.display = if match button {
             Lens::Hero => can_visit && profile.character.is_some() && !mode.drawer,
@@ -299,6 +303,7 @@ pub(super) fn lens_controls(
             Lens::Stop | Lens::Next => !mode.flat && mode.follow.enabled,
             Lens::Return => mode.flat,
             Lens::Operator | Lens::Row | Lens::Neighborhood => can_visit,
+            Lens::Workshop=>can_visit&&quarry,
             Lens::Photo => !mode.flat && !energy.open && build.selected_tool == BuildTool::Select,
             _ => !mode.flat,
         } {
@@ -319,7 +324,7 @@ pub(super) fn lens_controls(
         };
         if interaction.is_changed() && *interaction == Interaction::Pressed {
             mode.manage = false;
-            if !matches!(button, Lens::Operator | Lens::Row | Lens::Neighborhood) {
+            if !matches!(button, Lens::Operator | Lens::Row | Lens::Neighborhood | Lens::Workshop) {
                 mode.focus = None;
             }
             if matches!(
@@ -346,7 +351,10 @@ pub(super) fn lens_controls(
                 Lens::Stop => mode.follow.enabled = false,
                 Lens::Next => mode.follow.next = true,
                 Lens::Row => row = true,
-                Lens::Neighborhood => district = true,
+                Lens::Neighborhood|Lens::Workshop => {
+                    district=true;
+                    workshop=*button==Lens::Workshop;
+                }
                 Lens::Fit => {
                     mode.reset = true;
                     mode.view_controls = false;
@@ -366,7 +374,7 @@ pub(super) fn lens_controls(
         mode.manage = false;
         let current = mode.focus.as_ref().unwrap_or(&orbit);
         mode.focus = if district {
-            Some(super::neighborhood::next(site.archetype, current))
+            Some(super::neighborhood::visit(site.archetype, current,workshop))
         } else {
             let busy: Vec<_> = units
                 .iter()

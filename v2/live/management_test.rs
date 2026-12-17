@@ -31,6 +31,7 @@ struct Probe {
     faulty: Option<Entity>,
     before: f32,
     price: f32,
+    booster: Option<(i32, i32)>,
     shots: usize,
 }
 
@@ -50,6 +51,7 @@ fn input(
     mut pointer: ResMut<GamePointer>,
     view: WorldProjection,
     sites: Res<MultiSiteManager>,
+    guide: Res<ui::PlacementGuide>,
     mut selected: ResMut<SelectedChargerEntity>,
     mut chargers: Query<(Entity, &mut Charger)>,
     mut buttons: Query<(
@@ -58,7 +60,7 @@ fn input(
         Option<&inspect::Command>,
         Option<&ui::RadialMenuButton>,
         Has<EnergyButton>,
-        Option<&Deck>,
+        (Option<&Deck>, Option<&ui::BuildToolButton>),
         Option<&ui::SecondaryTabButton>,
         Option<&super::super::view_bar::Lens>,
         Option<&ChargerBadge>,
@@ -120,6 +122,36 @@ fn input(
             *time = TimeUpdateStrategy::ManualDuration(std::time::Duration::from_secs_f64(1. / 60.))
         }
         124 => clock.set_speed(GameSpeed::Normal),
+        132 => {
+            keys.press(KeyCode::Home);
+            clock.set_speed(GameSpeed::Paused);
+        }
+        133 => keys.release(KeyCode::Home),
+        142..=145 => {
+            let map = view.active().unwrap();
+            let project = |(x, y)| {
+                map.screen(
+                    (SiteGrid::grid_to_world(x, y) + site.world_offset()).extend(0.),
+                    0.,
+                )
+            };
+            let tile = test.booster.get_or_insert_with(|| {
+                guide
+                    .anchors(site, BuildTool::RfBooster)
+                    .iter()
+                    .copied()
+                    .filter(|&tile| {
+                        project(tile)
+                            .is_some_and(|p| Rect::new(430., 110., 1520., 760.).contains(p))
+                    })
+                    .max_by(|&a, &b| {
+                        let quality = |p| site.rf_environment.preview_booster(p).weakest.sinr_db();
+                        quality(a).total_cmp(&quality(b))
+                    })
+                    .expect("an affordable booster location in the map viewport")
+            });
+            pointer.screen_position = project(*tile);
+        }
         76 | 81 | 87 => {
             let (id, mut c) = chargers
                 .iter_mut()
@@ -150,7 +182,7 @@ fn input(
         command,
         action,
         energy,
-        primary,
+        (primary, tool),
         secondary,
         lens,
         badge,
@@ -180,7 +212,10 @@ fn input(
             57 | 85 => primary == Some(&Deck::Manage),
             58 => primary == Some(&Deck::Open(ui::SecondaryNav::StatsSummary)),
             61 => secondary.is_some_and(|p| p.tab == ui::SecondaryNav::StatsPower),
-            68 | 112 => primary == Some(&Deck::Open(ui::SecondaryNav::BuildChargers)),
+            132 => primary == Some(&Deck::Radio),
+            137 => secondary.is_some_and(|p| p.tab == ui::SecondaryNav::BuildSecurity),
+            139 => tool.is_some_and(|button| button.tool == BuildTool::RfBooster),
+            68 | 112 | 135 => primary == Some(&Deck::Open(ui::SecondaryNav::BuildChargers)),
             74 => command == Some(&Close),
             107 => controls,
             110 | 123 => plus && policy == Some(&ui::StrategyControl::BessMode),
@@ -299,7 +334,10 @@ fn inspect_result(
     tabs: Res<ui::NavigationState>,
     mut remote: MessageReader<RemoteActionRequestEvent>,
     mut dispatch: MessageReader<TechnicianDispatchEvent>,
-    requests: Res<RepairRequestRegistry>,
+    (requests, texts): (
+        Res<RepairRequestRegistry>,
+        Query<(&Text, &ComputedNode, &InheritedVisibility)>,
+    ),
 ) {
     if test.frame == 0 {
         return;
@@ -308,6 +346,17 @@ fn inspect_result(
     let c = chargers.get(id).unwrap();
     let site = sites.active_site().unwrap();
     let frame = test.frame;
+    let visible_text = |matches: &dyn Fn(&str) -> bool| {
+        texts.iter().any(|(t, node, visible)| {
+            visible.get() && node.size().min_element() > 0. && matches(&t.0)
+        })
+    };
+    let radio = || {
+        format!(
+            "RF  {:.1} dBm",
+            site.rf_environment.coverage().weakest.signal_dbm
+        )
+    };
     let reboots: Vec<_> = remote.read().collect();
     let jobs: Vec<_> = dispatch.read().collect();
     match frame {
@@ -362,6 +411,9 @@ fn inspect_result(
             let (m, docked) = menu.single().unwrap();
             assert!(!docked && m.charger_entity == id);
             assert_eq!(actions.iter().count(), 3, "original menu actions");
+            let expected = radio();
+            assert!(visible_text(&|t| t == expected));
+            snap(&mut commands, "radio-map");
         }
         30 | 31 => {
             assert_eq!(selected.0, Some(id));
@@ -452,11 +504,30 @@ fn inspect_result(
             );
             snap(&mut commands, "strategy");
         }
-        132.. if test.shots == 6 => {
+        134 => {
+            assert!(mode.drawer && tabs.secondary == ui::SecondaryNav::StatsOperations);
+            let expected = radio();
+            assert!(visible_text(&|t| t == expected));
+            test.before = game.cash;
+            snap(&mut commands, "radio");
+        }
+        144 => {
+            assert_eq!(
+                game.cash, test.before,
+                "a preview must not purchase the booster"
+            );
+            let projected = site.rf_environment.preview_booster(test.booster.unwrap());
+            let quality = format!("→ {:.1} dB", projected.weakest.sinr_db());
+            assert!(visible_text(
+                &|t| t.starts_with("Weakest SINR") && t.contains(&quality)
+            ));
+            snap(&mut commands, "booster-preview");
+        }
+        146.. if test.shots == 9 => {
             assert!(!energy.open && labels.0.is_empty());
             assert!(game.ledger.is_balanced() && game.ledger.verify_cash(game.cash).is_ok());
             println!(
-                "Verified charger focus, navigation, 2D parity, cable purchase/refund, remote actions, dispatch, meter readings, power upgrade, battery controls and billing."
+                "Verified charger focus, navigation, 2D parity, cable purchase/refund, remote actions, dispatch, meter readings, power upgrade, battery controls, billing, RF shortcut and booster forecast."
             );
             exit.write(AppExit::Success);
         }

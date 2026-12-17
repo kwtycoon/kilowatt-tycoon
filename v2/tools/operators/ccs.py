@@ -1,4 +1,4 @@
-"""Optimus Ant's handheld CCS1 head. Units are millimetres.
+"""Antonia Watts' handheld CCS1 head. Units are millimetres.
 
 The mounted model uses the same contact centres and nominal diameters as
 v2/bevy/charger/connector.rs. Here -Y points out of the nose, so the plug's

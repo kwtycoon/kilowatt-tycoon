@@ -1,7 +1,9 @@
 //! Drive the fresh-game picker and its three cameras with real input events.
 //! Optional movie recording uses the ordinary main camera composite.
 use super::{
-    super::operators::{Eyelids, Models, Portrait, Rotate, Studio, StudioLens, Turntable},
+    super::operators::{
+        AntMouth, Antenna, Eyelids, Models, Portrait, Rotate, Studio, StudioLens, Turntable,
+    },
     record::Recording,
 };
 use bevy::{
@@ -168,6 +170,10 @@ fn inspect(
     stages: Query<&Studio>,
     lenses: Query<&Transform, With<StudioLens>>,
     lids: Query<(&Eyelids, &MeshMorphWeights)>,
+    expression: (
+        Query<&MeshMorphWeights, With<AntMouth>>,
+        Query<(&Antenna, &Transform)>,
+    ),
     tables: Query<&Transform, With<Turntable>>,
     cards: Query<(&Portrait, &ImageNode, &ComputedNode)>,
     models: Models,
@@ -221,6 +227,17 @@ fn inspect(
     assert_eq!(cards.iter().count(), 3);
     assert_eq!(lenses.iter().count(), 3);
     assert_eq!(tables.iter().count(), 3);
+    // The shell, recess and paired mandibles need the same neutral speech
+    // weights even during a blink. Both feelers turn at their own socket.
+    let (mouth, antennae) = &expression;
+    assert!(mouth.iter().count() >= 3);
+    assert!(mouth.iter().all(|w| w.weights() == [0., 0.]));
+    assert_eq!(antennae.iter().count(), 2);
+    for side in [-1., 1.] {
+        let (_, pose) = antennae.iter().find(|(a, _)| a.side == side).unwrap();
+        assert!((pose.translation.x - side * 0.062).abs() < 0.0001);
+        assert!(pose.rotation.angle_between(Quat::IDENTITY) < 0.3);
+    }
     let closure = |kind| {
         let mut surfaces = lids
             .iter()

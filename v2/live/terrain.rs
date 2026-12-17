@@ -19,6 +19,8 @@ pub(super) use marina::label as decal;
 mod masts;
 use streets::lettering::sign as marina_sign;
 mod paving;
+mod quarry;
+pub(super) use quarry::{aggregate,windrow};
 mod sight;
 pub(super) use sight::Obstacle;
 mod streets;
@@ -55,11 +57,21 @@ pub(super) fn install(app: &mut App) {
     paving::install(app);
     trees::install(app);
     streets::install(app);
+    quarry::install(app);
 }
 
 struct District {
     dimensions: (i32, i32, i32, SiteArchetype),
     root: Entity,
+    next: DistrictPass,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum DistrictPass {
+    Street,
+    FarShops,
+    NearShops,
+    Done,
 }
 
 #[derive(Default)]
@@ -109,12 +121,19 @@ pub(super) fn draw(
         &mut meshes,
         &mut materials,
     );
-    if let Some((id, rev, root)) = cache.site {
-        if site.is_some_and(|s| s.id == id && s.grid.revision == rev) {
-            return;
+    let redraw = !cache
+        .site
+        .is_some_and(|(id, rev, _)| site.is_some_and(|s| s.id == id && s.grid.revision == rev));
+    if redraw {
+        if let Some((_, _, root)) = cache.site.take() {
+            commands.entity(root).try_despawn();
         }
-        commands.entity(root).try_despawn();
-        cache.site = None;
+    } else if cache
+        .district
+        .as_ref()
+        .is_some_and(|d| d.next == DistrictPass::Done)
+    {
+        return;
     }
     let Some(site) = site else { return };
     let grid = &site.grid;
@@ -133,77 +152,124 @@ pub(super) fn draw(
         if let Some(old) = cache.district.take() {
             commands.entity(old.root).try_despawn();
         }
-        let mut district = Block::default();
-        let mut lamps = Vec::new();
-        let trees = streets::layout(&mut district, &mut lamps, w, d, road, site.archetype);
         let root = commands
             .spawn((Transform::default(), Visibility::default()))
-            .with_children(|parent| {
-                horizon::spawn(parent, &mut meshes, &mut materials, site.archetype, w, d);
-                if site.archetype == SiteArchetype::Marina {
-                    water::lake(parent, &mut meshes, &mut rivers);
-                } else if site.archetype == SiteArchetype::GasStation {
-                    water::spawn(parent, &mut meshes, &mut rivers, w, d);
-                }
-                if site.archetype == SiteArchetype::ScooterHub {
-                    let mut towers = Block::default();
-                    streets::towers(&mut towers, w, d);
-                    parent
-                        .spawn((
-                            Transform::default(),
-                            Visibility::Inherited,
-                            Obstacle::from_block(&towers),
-                        ))
-                        .with_children(|row| {
-                            bake(towers, row, &mut meshes, &mut materials, &server)
-                        });
-                }
-                // A separate batch for each side lets an orbit pass behind
-                // one row of buildings without losing the opposite skyline.
-                for (side, setback, angle) in [(-1., 8., 0.), (1., 20.7, std::f32::consts::PI)] {
-                    if site.archetype == SiteArchetype::Marina
-                        || (side < 0. && site.archetype == SiteArchetype::GasStation)
-                    {
-                        continue;
-                    }
-                    let mut shops = Block::default();
-                    let depth = d + setback;
-                    let clock = streets::frontage(&mut shops, w, -depth, site.archetype, side > 0.);
-                    parent
-                        .spawn((
-                            Transform::from_rotation(Quat::from_rotation_y(angle)),
-                            Visibility::Inherited,
-                            Obstacle::new(
-                                vec3(0., 8., side * (depth + 8.)),
-                                (w + 48.) * 2.,
-                                16.,
-                                19.,
-                            ),
-                        ))
-                        .with_children(|row| {
-                            clock.spawn(row, &mut meshes, &mut materials);
-                            bake(shops, row, &mut meshes, &mut materials, &server)
-                        });
-                }
-                pavement.build(&mut district.paving, parent, &mut meshes);
-                bake(district, parent, &mut meshes, &mut materials, &server);
-                trees.spawn(parent, &mut meshes, &tree_materials);
-                streets::lamps(parent, &lamps, &mut meshes, &mut materials);
-                for p in lamps {
-                    parent.spawn((
-                        PointLight {
-                            intensity: 416000.,
-                            range: 12.3,
-                            radius: 0.32,
-                            color: lot::color(0xffc58c),
-                            ..default()
-                        },
-                        Transform::from_translation(p),
-                    ));
-                }
-            })
             .id();
-        cache.district = Some(District { dimensions, root });
+        cache.district = Some(District {
+            dimensions,
+            root,
+            next: DistrictPass::Street,
+        });
+    }
+    // On WebGL, always give changes to the playable lot priority over the
+    // backdrop. A purchase can interrupt the work without restarting it.
+    let web = cfg!(target_arch = "wasm32");
+    let job = cache.district.as_mut().unwrap();
+    while !web || !redraw {
+        use DistrictPass::*;
+        job.next = match job.next {
+            Done => break,
+            Street => {
+                let mut district = Block::default();
+                let mut lamps = Vec::new();
+                let mut trees =
+                    streets::layout(&mut district, &mut lamps, w, d, road, site.archetype);
+                commands.entity(job.root).with_children(|parent| {
+                    horizon::spawn(parent, &mut meshes, &mut materials, site.archetype, w, d);
+                    if site.archetype == SiteArchetype::Dirtworks {
+                        let mut yard = quarry::Yard {
+                            parent,
+                            meshes: &mut meshes,
+                            materials: &mut materials,
+                            server: &server,
+                        };
+                        yard.build(&mut district, &mut trees, &mut lamps, grid, center);
+                    }
+                    if site.archetype == SiteArchetype::Marina {
+                        water::lake(parent, &mut meshes, &mut rivers);
+                    } else if site.archetype == SiteArchetype::GasStation {
+                        water::spawn(parent, &mut meshes, &mut rivers, w, d);
+                    }
+                    if site.archetype == SiteArchetype::ScooterHub {
+                        let mut towers = Block::default();
+                        streets::towers(&mut towers, w, d);
+                        parent
+                            .spawn((
+                                Transform::default(),
+                                Visibility::Inherited,
+                                Obstacle::from_block(&towers),
+                            ))
+                            .with_children(|row| {
+                                bake(towers, row, &mut meshes, &mut materials, &server)
+                            });
+                    }
+                    pavement.build(&mut district.paving, parent, &mut meshes);
+                    bake(district, parent, &mut meshes, &mut materials, &server);
+                    trees.spawn(parent, &mut meshes, &tree_materials);
+                    if site.archetype != SiteArchetype::Dirtworks {
+                        streets::lamps(parent, &lamps, &mut meshes, &mut materials);
+                    }
+                    for p in lamps {
+                        parent.spawn((
+                            PointLight {
+                                intensity: 416000.,
+                                range: 12.3,
+                                radius: 0.32,
+                                color: lot::color(0xffc58c),
+                                ..default()
+                            },
+                            Transform::from_translation(p),
+                        ));
+                    }
+                });
+                FarShops
+            }
+            FarShops | NearShops => {
+                let (side, setback, angle) = if job.next == FarShops {
+                    (-1., 8., 0.)
+                } else {
+                    (1., 20.7, std::f32::consts::PI)
+                };
+                if !(matches!(
+                    site.archetype,
+                    SiteArchetype::Marina | SiteArchetype::Dirtworks
+                ) || (side < 0. && site.archetype == SiteArchetype::GasStation))
+                {
+                    commands.entity(job.root).with_children(|parent| {
+                        let mut shops = Block::default();
+                        let depth = d + setback;
+                        let clock =
+                            streets::frontage(&mut shops, w, -depth, site.archetype, side > 0.);
+                        parent
+                            .spawn((
+                                Transform::from_rotation(Quat::from_rotation_y(angle)),
+                                Visibility::Inherited,
+                                Obstacle::new(
+                                    vec3(0., 8., side * (depth + 8.)),
+                                    (w + 48.) * 2.,
+                                    16.,
+                                    19.,
+                                ),
+                            ))
+                            .with_children(|row| {
+                                clock.spawn(row, &mut meshes, &mut materials);
+                                bake(shops, row, &mut meshes, &mut materials, &server)
+                            });
+                    });
+                }
+                if job.next == FarShops {
+                    NearShops
+                } else {
+                    Done
+                }
+            }
+        };
+        if web {
+            break;
+        }
+    }
+    if !redraw {
+        return;
     }
     let mut lawn = Batch::default();
     let mut berths = Batch::default();
@@ -222,11 +288,13 @@ pub(super) fn draw(
     } else {
         -d
     };
-    b.paving.block(
-        [0., -0.11, (d + back) * 0.5],
-        [2. * w, 0.22, d - back],
-        0xffffff,
-    );
+    if site.archetype != SiteArchetype::Dirtworks {
+        b.paving.block(
+            [0., -0.11, (d + back) * 0.5],
+            [2. * w, 0.22, d - back],
+            0xffffff,
+        );
+    }
     // Fixed artwork has no collision semantics beyond its underlying grass.
     // Read the original tile IDs for the visual layer without changing play.
     let map = data
@@ -283,6 +351,9 @@ pub(super) fn draw(
                 locations::fleet(&mut b, grid, i, j, p);
             }
             match t {
+                QuarryBay => {} // Permanent striping and gantries belong to the district.
+                Empty | Grass | Road | Entry | Exit | LoadingZone
+                    if site.archetype == SiteArchetype::Dirtworks => {}
                 Empty | Grass => forecourt::verge(&mut b, &mut lawn, grid, i, j, p, site.archetype),
                 Road | Entry | Exit => {
                     if j == grid.entry_pos.1 {
@@ -492,6 +563,8 @@ pub(super) fn draw(
         })
         .id();
     cache.site = Some((site.id, grid.revision, root));
+    #[cfg(target_arch = "wasm32")]
+    super::web_assets::lot_built();
 }
 
 // The original gas-station image has fuel islands below the fascia. They

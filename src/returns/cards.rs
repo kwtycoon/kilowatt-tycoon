@@ -21,6 +21,7 @@ impl Customer {
             Self::Crew => "crew stop",
             Self::Campers => "RV stop",
             Self::Launches => "water taxi stop",
+            Self::Quarry => "quarry stop",
         }
     }
 }
@@ -33,6 +34,7 @@ impl Booking {
             Customer::Crew => "pickup",
             Customer::Campers => "RV",
             Customer::Launches => "boat",
+            Customer::Quarry => "loader",
         };
         let n = self.count;
         format!("{n} {noun}{}", if n == 1 { "" } else { "s" })

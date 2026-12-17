@@ -174,6 +174,16 @@ fn expand(world: &mut World, kind: SiteArchetype, day: u32) {
         (ParkingLot, 2) => (BuildTool::ChargerL2, ChargerPadType::L2, &[(6, 5)]),
         (ParkingLot, 3) => (BuildTool::ChargerL2, ChargerPadType::L2, &[(10, 9)]),
         (GasStation, 2) => (BuildTool::ChargerDCFC50, ChargerPadType::DCFC50, &[(4, 1)]),
+        (Dirtworks, 2) => (
+            BuildTool::ChargerDCFC150,
+            ChargerPadType::DCFC150,
+            &[(16, 10)],
+        ),
+        (Dirtworks, 3) => (
+            BuildTool::ChargerDCFC150,
+            ChargerPadType::DCFC150,
+            &[(20, 10)],
+        ),
         (FleetDepot, 2) => (
             BuildTool::ChargerDCFC150,
             ChargerPadType::DCFC150,
@@ -260,14 +270,14 @@ fn handle_leads(
 /// Exercise the real TMX, paths, metering, payment messages and settlement
 /// across all three shifts. No synthetic successes or money top-ups.
 #[test]
-fn all_five_weeklies_can_be_completed_with_their_own_cash_and_power() {
-    play_weeks(5);
+fn all_weeklies_can_be_completed_with_their_own_cash_and_power() {
+    play_weeks(SiteArchetype::all_variants().len() as u64);
 }
 
 #[test]
 #[ignore = "full rotation of five stations, seven customer groups and four weather patterns"]
 fn all_weekly_rotations_are_playable() {
-    play_weeks(5 * 7 * 4);
+    play_weeks(SiteArchetype::all_variants().len() as u64 * 7 * 4);
 }
 
 pub(super) fn station(challenge: &Challenge) -> SiteState {

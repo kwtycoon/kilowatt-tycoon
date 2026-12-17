@@ -116,7 +116,7 @@ pub(super) fn install(app: &mut App) {
                     site.rf_environment.jam_multiplier = 1.;
                 }
             })
-            .after(GameSystemSet::Environment)
+            .after(GameSystemSet::GridSync)
             .before(GameSystemSet::ChargingUpdate)
             .run_if(in_state(AppState::Playing)),
         )

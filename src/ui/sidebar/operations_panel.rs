@@ -116,8 +116,21 @@ pub fn update_operations_panel(
         spawn_technician_section(parent, &tech_state, &multi_site, &image_assets);
         if let Some(site) = multi_site.active_site() {
             spawn_equipment_section(parent, site, units, health, &image_assets);
+            let rf = &site.rf_environment;
+            let coverage = rf.coverage();
+            let title = coverage
+                .pad
+                .and_then(|position| {
+                    chargers.iter().find(|(_, charger, owner)| {
+                        owner.site_id == site.id && charger.grid_position == Some(position)
+                    })
+                })
+                .map_or_else(
+                    || "Radio · lot centre".to_owned(),
+                    |(_, charger, _)| format!("Weakest link · {}", charger.id),
+                );
+            spawn_rf_stats_section(parent, &title, coverage, rf);
         }
-        spawn_rf_stats_section(parent, &multi_site);
     });
 }
 
@@ -390,40 +403,17 @@ fn spawn_faults_section(
 
 // ============ Helper Functions ============
 
-fn spawn_rf_stats_section(parent: &mut ChildSpawnerCommands, multi_site: &MultiSiteManager) {
-    let rf = multi_site
-        .active_site()
-        .map(|s| &s.rf_environment)
-        .cloned()
-        .unwrap_or_default();
-
-    let noise_dbm = -90.0 + rf.noise_floor * 40.0;
-    let snr_db = rf.snr * 30.0;
-
-    let noise_color = if noise_dbm < -75.0 {
-        Color::srgb(0.3, 0.9, 0.3)
-    } else if noise_dbm < -60.0 {
-        Color::srgb(0.8, 0.8, 0.3)
-    } else {
-        Color::srgb(1.0, 0.4, 0.3)
-    };
-
-    let snr_color = if snr_db > 20.0 {
-        Color::srgb(0.3, 0.9, 0.3)
-    } else if snr_db > 10.0 {
-        Color::srgb(0.8, 0.8, 0.3)
-    } else {
-        Color::srgb(1.0, 0.4, 0.3)
-    };
-
-    let (risk_label, risk_color) = if rf.comm_fault_multiplier <= 0.3 {
-        ("Low", Color::srgb(0.3, 0.9, 0.3))
-    } else if rf.comm_fault_multiplier <= 0.7 {
-        ("Moderate", Color::srgb(0.8, 0.8, 0.3))
-    } else if rf.comm_fault_multiplier <= 1.2 {
-        ("High", Color::srgb(1.0, 0.6, 0.3))
-    } else {
-        ("Critical", Color::srgb(1.0, 0.4, 0.3))
+fn spawn_rf_stats_section(
+    parent: &mut ChildSpawnerCommands,
+    title: &str,
+    coverage: crate::resources::rf::RfCoverage,
+    rf: &crate::resources::RfEnvironment,
+) {
+    let link = coverage.weakest;
+    let (risk_label, quality_color) = match link.bars() {
+        0 | 1 => ("High", Color::srgb(1.0, 0.4, 0.3)),
+        2 => ("Moderate", Color::srgb(0.8, 0.8, 0.3)),
+        _ => ("Low", Color::srgb(0.3, 0.9, 0.3)),
     };
 
     parent
@@ -449,7 +439,7 @@ fn spawn_rf_stats_section(parent: &mut ChildSpawnerCommands, multi_site: &MultiS
                 })
                 .with_children(|header| {
                     header.spawn((
-                        Text::new("Radio signal"),
+                        Text::new(title),
                         TextFont {
                             font_size: 14.0,
                             ..default()
@@ -460,23 +450,45 @@ fn spawn_rf_stats_section(parent: &mut ChildSpawnerCommands, multi_site: &MultiS
 
             spawn_stat_row(
                 section,
-                "Noise floor",
-                &format!("{noise_dbm:.0} dBm"),
-                noise_color,
+                "Received signal",
+                &format!("{:.1} dBm", link.signal_dbm),
+                colors::TEXT_PRIMARY,
             );
             spawn_stat_row(
                 section,
-                "Signal-to-noise ratio",
-                &format!("{snr_db:.0} dB"),
-                snr_color,
+                "Noise + interference",
+                &format!("{:.1} dBm", link.noise_dbm),
+                colors::TEXT_SECONDARY,
             );
-            spawn_stat_row(section, "Signal fault risk", risk_label, risk_color);
+            spawn_stat_row(
+                section,
+                "Link quality (SINR)",
+                &format!("{:.1} dB", link.sinr_db()),
+                quality_color,
+            );
+            if link.roof_loss_db >= 0.05 {
+                spawn_stat_row(
+                    section,
+                    "Roof obstruction",
+                    &format!("{:.1} dB loss", link.roof_loss_db),
+                    Color::srgb(1., 0.78, 0.36),
+                );
+            }
+            if coverage.total > 0 {
+                spawn_stat_row(section, "Signal fault risk", risk_label, quality_color);
+                spawn_stat_row(
+                    section,
+                    "Chargers above 20 dB",
+                    &format!("{} of {}", coverage.above_target, coverage.total),
+                    quality_color,
+                );
+            }
 
-            if rf.booster_count > 0 {
+            if rf.booster_count() > 0 {
                 spawn_stat_row(
                     section,
                     "RF boosters",
-                    &format!("{} active", rf.booster_count),
+                    &format!("{} active", rf.booster_count()),
                     colors::TEXT_SECONDARY,
                 );
             } else {

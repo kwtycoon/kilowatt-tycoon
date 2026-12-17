@@ -400,12 +400,11 @@ fn advance(
                     |(x, y)| map.map(site.world_offset() + SiteGrid::grid_to_world(x, y)),
                 );
                 let yaw = gt.rotation().to_euler(EulerRot::ZYX).0;
-                let into_lane =
-                    if d.vehicle_type == kilowatt_tycoon::components::VehicleType::CamperVan {
-                        Vec3::Z
-                    } else {
-                        base.rotation * Vec3::Z
-                    };
+                let into_lane = if d.vehicle_type.pulls_through() {
+                    Vec3::Z
+                } else {
+                    base.rotation * Vec3::Z
+                };
                 let nose = traffic::parked_nose(
                     d.vehicle_type,
                     Quat::from_rotation_y(yaw) * Vec3::NEG_Z,

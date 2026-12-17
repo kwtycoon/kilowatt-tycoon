@@ -33,12 +33,13 @@ pub(in super::super) fn amenity(b: &mut Block, p: Vec3, kind: TileContent) {
     };
     b.stone
         .block([x, 0.041, z], [w - 0.061, 0.106, d - 0.061], 0xb1a896);
+    let walls = kilowatt_tycoon::helpers::amenity::wall_size_m((sx, sz));
     let house = House {
         kind,
         x,
         z,
-        w: w - 1.83,
-        d: d - 4.04,
+        w: walls.x,
+        d: walls.y,
         bays: sx * 2 - 1,
         trim,
         accent,

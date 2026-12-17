@@ -104,6 +104,7 @@ pub(in crate::live) fn panel_at(
         FleetDepot => (13.5, 16.5, true),
         ScooterHub => (14.5, 11., true),
         Marina => (11.5, 13., true),
+        Dirtworks => (3., 11., true),
     };
     let point = |x, y| scene.map(site.world_offset() + SiteGrid::grid_to_world(x, y));
     let mut center =

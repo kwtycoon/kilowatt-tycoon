@@ -341,7 +341,7 @@ fn tether(mesh: &mut Batch, a: Vec3, b: Vec3, axis: Vec3) {
     open_ring(mesh, SIDES);
 }
 
-fn sling(mesh: &mut Batch, model: usize, side: f32, path: &[Frame], index: usize) {
+fn sling(mesh: &mut Batch, model: usize, reel: Vec3, path: &[Frame], index: usize) {
     let r = radius(model);
     let saddle = path[index];
     let accent = tracer(model);
@@ -377,7 +377,6 @@ fn sling(mesh: &mut Batch, model: usize, side: f32, path: &[Frame], index: usize
         ],
     );
 
-    let reel = anchor(model, side);
     let up = (reel - saddle.p).normalize_or(Vec3::Y);
     let pin = saddle.t.cross(up).normalize_or(saddle.y());
     let normal = pin.cross(saddle.t).normalize_or(saddle.x);
@@ -470,14 +469,21 @@ fn sling(mesh: &mut Batch, model: usize, side: f32, path: &[Frame], index: usize
 }
 
 pub(super) fn build(model: usize, side: f32, line: &[Vec3; NODES], viewer: bool) -> Mesh {
-    jacket(model, side, line, viewer, None)
+    jacket(model, side, line, viewer, None, anchor(model,side))
 }
 
-pub(crate) fn scored_wire(model: usize, line: &[Vec3; NODES], kerf: Kerf) -> Mesh {
-    jacket(model, 1., line, false, Some(kerf))
+/// Keep the swivel and saddle on the same path as the ordinary rack,
+/// with a site-specific retractor above the dispenser.
+#[allow(dead_code, reason="the offline catalogue only uses the cabinet reel")]
+pub(crate) fn suspended_wire(model:usize, side:f32, line:&[Vec3; NODES], reel:Vec3)->Mesh {
+    jacket(model,side,line,false,None,reel)
 }
 
-fn jacket(model: usize, side: f32, line: &[Vec3; NODES], viewer: bool, cut: Option<Kerf>) -> Mesh {
+pub(crate) fn scored_wire(model: usize, line: &[Vec3; NODES], kerf: Kerf, reel:Vec3) -> Mesh {
+    jacket(model, 1., line, false, Some(kerf),reel)
+}
+
+fn jacket(model: usize, side: f32, line: &[Vec3; NODES], viewer: bool, cut: Option<Kerf>, reel:Vec3) -> Mesh {
     let path = frames(&wire_path(model, line), side);
     let vertices = if viewer {
         5200
@@ -499,7 +505,7 @@ fn jacket(model: usize, side: f32, line: &[Vec3; NODES], viewer: bool, cut: Opti
     if !viewer {
         strain_relief(&mut mesh, model, &path, true);
         if model != 1 {
-            sling(&mut mesh, model, side, &path, SUPPORT * 2);
+            sling(&mut mesh, model, reel, &path, SUPPORT * 2);
         }
     }
     let mut result = mesh.finish();
@@ -604,6 +610,7 @@ pub(crate) fn split_wire(
     fixed: &[Vec3],
     tail: Option<&[Vec3]>,
     eye: Option<Vec3>,
+    reel: Vec3,
 ) -> Mesh {
     let mut mesh = Batch::default();
     let stub = split_frames(fixed);
@@ -618,7 +625,6 @@ pub(crate) fn split_wire(
     if model != 1
         && let Some(eye) = eye
     {
-        let reel = anchor(model, 1.);
         let up = (reel - eye).normalize_or(Vec3::Y);
         tether(&mut mesh, eye, reel, Vec3::X);
         mesh.bore(
@@ -644,7 +650,7 @@ pub(crate) fn split_wire(
             sling(
                 &mut mesh,
                 model,
-                1.,
+                reel,
                 &looped,
                 (SUPPORT + 1 - fixed.len()) * 2,
             );

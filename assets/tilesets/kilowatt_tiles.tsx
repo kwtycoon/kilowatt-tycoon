@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<tileset version="1.10" tiledversion="1.11.0" name="kilowatt_tiles" tilewidth="64" tileheight="64" tilecount="170" columns="0">
+<tileset version="1.10" tiledversion="1.11.0" name="kilowatt_tiles" tilewidth="64" tileheight="64" tilecount="171" columns="0">
  <grid orientation="orthogonal" width="1" height="1"/>
 
  <tile id="0" type="Grass">
@@ -1174,6 +1174,14 @@
    <property name="locked" type="bool" value="true"/>
   </properties>
   <image width="64" height="64" source="../world/tiles/tile_boat_slip.png"/>
+ </tile>
+
+ <tile id="183" type="QuarryBay">
+  <properties>
+   <property name="content_type" value="QuarryBay"/>
+   <property name="locked" type="bool" value="true"/>
+  </properties>
+  <image width="64" height="64" source="../world/tiles/tile_quarry_bay.png"/>
  </tile>
 
 </tileset>

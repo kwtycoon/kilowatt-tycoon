@@ -154,7 +154,7 @@ pub enum TileContent {
     AmenityRestaurant,       // Restaurant anchor (5x4)
     AmenityDriverRestLounge, // Driver Rest Lounge anchor (3x3)
     AmenityOccupied,         // Other tiles occupied by amenity
-    BoosterPad,              // RF Booster (1x1) — improves site SNR
+    BoosterPad,              // RF booster (1x1) improves nearby radio links
     Entry,                   // Road tile that's the entry point
     Exit,                    // Road tile that's the exit point
     // Gas station specific tiles
@@ -186,8 +186,9 @@ pub enum TileContent {
     // Transit tiles
     LoadingZone, // Bus/truck loading zone (driveable)
     // Concrete variation
-    Concrete, // Basic concrete surface (driveable)
-    Planter,  // Decorative planter (not driveable)
+    Concrete,  // Basic concrete surface (driveable)
+    Planter,   // Decorative planter (not driveable)
+    QuarryBay, // Wide through lane with a DC service island on the left
 }
 
 impl TileContent {
@@ -227,7 +228,13 @@ impl TileContent {
                 | TileContent::ParkingBaySouth
                 | TileContent::BoatSlip
                 | TileContent::CamperBay
+                | TileContent::QuarryBay
         )
+    }
+
+    /// A lane with the island alongside, an unobstructed exit and no wheel stop.
+    pub fn pulls_through(self) -> bool {
+        matches!(self,Self::CamperBay|Self::QuarryBay)
     }
 
     /// Charger compatibility alone cannot distinguish a berth from a road bay.
@@ -235,6 +242,7 @@ impl TileContent {
         match vehicle {
             VehicleType::Speedboat => self == Self::BoatSlip,
             VehicleType::CamperVan => self == Self::CamperBay,
+            machine if machine.is_quarry() => self == Self::QuarryBay,
             _ => matches!(self, Self::ParkingBayNorth | Self::ParkingBaySouth),
         }
     }
@@ -248,7 +256,7 @@ impl TileContent {
     /// Returns (dx, dy) where the charger pad should be placed relative to the bay
     pub fn charger_offset(&self) -> Option<(i32, i32)> {
         match self {
-            TileContent::CamperBay => Some((-1, 0)),
+            TileContent::CamperBay | TileContent::QuarryBay => Some((-1, 0)),
             TileContent::BoatSlip | TileContent::ParkingBayNorth => Some((0, -1)), // Charger below
             TileContent::ParkingBaySouth => Some((0, 1)),                          // Charger above
             _ => None,
@@ -1150,6 +1158,10 @@ impl SiteGrid {
         Ok(pos)
     }
 
+    pub fn accepts_charger(&self, bay: (i32, i32), model: ChargerPadType) -> bool {
+        self.get_content(bay.0, bay.1) != TileContent::QuarryBay || model != ChargerPadType::L2
+    }
+
     /// Install a charger on the pad indicated by the parking bay's orientation.
     pub fn place_charger(
         &mut self,
@@ -1158,6 +1170,9 @@ impl SiteGrid {
         charger_type: ChargerPadType,
     ) -> Result<(), String> {
         let pos = self.free_charger_pad(bay_x, bay_y)?;
+        if !self.accepts_charger((bay_x, bay_y), charger_type) {
+            return Err("Quarry equipment needs a DC fast charger".to_string());
+        }
         let pad = self.tiles.get_mut(&pos).expect("validated pad");
         pad.charger_surface = Some(pad.content);
         pad.content = TileContent::ChargerPad;

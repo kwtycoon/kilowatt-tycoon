@@ -62,6 +62,9 @@ impl Doorway {
 }
 
 pub(in crate::live) fn door(kind: VehicleType, variant: Option<u32>) -> Doorway {
+    if kind.is_quarry() {
+        return super::quarry::door(kind);
+    }
     if kind == CamperVan {
         return super::camper::door();
     }
@@ -225,6 +228,7 @@ pub(in crate::live) fn inlet(kind: VehicleType, variant: Option<u32>) -> Transfo
     let (surface, normal) = match kind {
         Speedboat => return super::marine::inlet(),
         CamperVan => return super::camper::inlet(),
+        HaulTruck | WheelLoader | Excavator | Bulldozer => (super::quarry::port(kind), Vec3::NEG_X),
         Compact | Sedan | Suv | Crossover => {
             match variant.unwrap_or_else(|| default_variant(kind)) % 6 {
                 0 => (vec3(0.886, 0.76, -1.02), vec3(1., 0.08, 0.04)),
@@ -325,6 +329,8 @@ pub(super) struct Indicator;
 
 fn illuminate(
     handling: Res<crate::live::handling::Handling>,
+    take: Option<Res<crate::live::dirtworks::film::Take>>,
+    staged: Query<&crate::live::dirtworks::film::Rig>,
     parts: Res<super::special::Parts>,
     roots: Query<&super::VehicleSource>,
     mut indicators: Query<
@@ -337,10 +343,14 @@ fn illuminate(
     >,
 ) {
     for (parent, mut visibility, mut material) in &mut indicators {
+        let closing=take.as_ref().and_then(|t| {
+            let rig=staged.get(parent.parent()).ok()?;
+            (*rig==crate::live::dirtworks::film::Rig::Plug).then(||t.handoff()).flatten()
+        });
         let frame = roots
             .get(parent.parent())
             .ok()
-            .and_then(|source| handling.get(source.0));
+            .and_then(|source| handling.get(source.0)).or(closing.as_ref());
         let Some(pose) = frame.filter(|s| s.lid > 0.05) else {
             visibility.set_if_neq(Visibility::Hidden);
             continue;
@@ -358,6 +368,8 @@ fn illuminate(
 #[allow(clippy::type_complexity)]
 fn animate(
     handling: Res<crate::live::handling::Handling>,
+    take: Option<Res<crate::live::dirtworks::film::Take>>,
+    staged: Query<&crate::live::dirtworks::film::Rig>,
     roots: Query<&super::VehicleSource>,
     pivots: Query<
         (
@@ -372,10 +384,14 @@ fn animate(
     mut nodes: Query<(&mut Transform, &mut GlobalTransform)>,
 ) {
     for (id, parent, car_door, motion, children) in &pivots {
-        let Ok(source) = roots.get(parent.parent()) else {
-            continue;
-        };
-        let visit = handling.get(source.0);
+        let staged_pose;
+        let visit=if let Ok(source)=roots.get(parent.parent()) {
+            handling.get(source.0)
+        } else if let Some(take)=take.as_ref()
+            && matches!(staged.get(parent.parent()),Ok(crate::live::dirtworks::film::Rig::Plug)) {
+            staged_pose=take.handoff();
+            staged_pose.as_ref()
+        } else {continue;};
         let next = match (car_door, motion) {
             (Some(d), _) => door(Sedan, Some(d.0)).motion(visit.map_or(0., |s| s.door)),
             (_, Some(m)) => m.pose(visit.map_or(0., |s| match m {

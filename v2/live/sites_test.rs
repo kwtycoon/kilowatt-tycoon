@@ -1,8 +1,8 @@
-//! Native five-day campaign smoke test. Time, arrivals and opening capital
-//! are scripted. The full-lot pass buys all 82 chargers and requests a
+//! Native six-day campaign smoke test. Time, arrivals and opening capital
+//! are scripted. The full-lot pass buys all 88 chargers and requests a
 //! distinct installed ID for every visit.
 //! The loaded game owns site rental, construction, day transitions, routing,
-//! charging, utility settlement, and the same account across all five sites.
+//! charging, utility settlement, and the same account across all six sites.
 use super::super::{
     Orbit, Scene, ViewMode,
     deck::Action,
@@ -43,11 +43,12 @@ mod preopen;
 #[derive(Resource, Default)]
 struct Campaign {
     marina: bool,
+    depot_only: bool,
     rescue: bool,
     request_help: bool,
     every_bay: bool,
     // In the panel run the player changes properties without opening for
-    // traffic. The normal five-day test has no service fixture installed.
+    // traffic. The normal six-day test has no service fixture installed.
     panels: Option<usize>,
     study: bool,
     watched: usize,
@@ -101,6 +102,8 @@ impl Campaign {
     fn stop(&self) -> &'static Stop {
         if self.marina {
             &ROUTE[4]
+        } else if self.depot_only {
+            &ROUTE[5]
         } else {
             &ROUTE[self.day - 1]
         }
@@ -122,7 +125,7 @@ struct Stop {
     visitors: &'static [VehicleType],
 }
 
-const ROUTE: [Stop; 5] = {
+const ROUTE: [Stop; 6] = {
     use BuildTool::*;
     use SiteArchetype::*;
     use VehicleType::*;
@@ -162,6 +165,13 @@ const ROUTE: [Stop; 5] = {
             pads: &[(10, 13), (11, 8)],
             visitors: &[Speedboat, CamperVan],
         },
+        Stop {
+            kind: Dirtworks,
+            bays: 6,
+            transformer: Some((Transformer2500kVA, 1, 9)),
+            pads: &[(16, 10), (12, 10), (20, 10), (8, 10)],
+            visitors: &VehicleType::QUARRY_FLEET,
+        },
     ]
 };
 
@@ -190,7 +200,7 @@ pub(super) fn install(app: &mut App, every_bay: bool) {
                     site.rf_environment.jam_multiplier = 1.;
                 }
             })
-            .after(GameSystemSet::Environment)
+            .after(GameSystemSet::GridSync)
             .before(GameSystemSet::ChargingUpdate)
             .run_if(in_state(AppState::Playing)),
         );
@@ -205,6 +215,7 @@ pub(super) fn install(app: &mut App, every_bay: bool) {
         panels: panels.then_some(0),
         marina,
         rescue,
+        depot_only: every_bay && std::env::args().any(|s| s=="--yard-only"),
         every_bay,
         study: marina || std::env::args().any(|s| s == "--verify-connectors"),
         filming,
@@ -358,6 +369,13 @@ fn check_pads(
                 slips += 1;
                 VehicleType::Speedboat
             }
+            TileContent::QuarryBay => {
+                assert_eq!((dx,dy),(-1,0));
+                for kind in VehicleType::QUARRY_FLEET {
+                    assert!(bay.accepts_vehicle(kind));
+                }
+                VehicleType::HaulTruck
+            }
             TileContent::CamperBay => {
                 assert_eq!((dx, dy), (-1, 0));
                 VehicleType::CamperVan
@@ -502,12 +520,12 @@ fn drive(
         test.day = stop_number;
         test.frame = 0;
         if test.day == 1 {
-            // The five scripted openings exceed one large lot's budget.
+            // The six scripted openings exceed one large lot's budget.
             // Use a single funded ledger for the entire campaign.
             game.reset_with_cash(if test.every_bay {
-                4_650_000.
+                5_350_000.
             } else {
-                1_300_000.
+                1_900_000.
             });
         }
         test.pads.clear();
@@ -538,7 +556,7 @@ fn drive(
     let stop = test.stop();
     assert!(mode.compact && !mode.flat);
     let view = projection.active().unwrap();
-    if test.day > 1 || test.marina {
+    if test.day > 1 || test.marina || test.depot_only {
         match frame {
             8 => click(Click::Sites),
             11 | 15 => click(Click::Switch(stop.kind)),
@@ -554,7 +572,7 @@ fn drive(
     if frame < 21 {
         return;
     }
-    assert_eq!(sites.owned_sites.len(), test.day + usize::from(test.marina));
+    assert_eq!(sites.owned_sites.len(), test.day + usize::from(test.marina || test.depot_only));
     let site = sites.active_site_mut().unwrap();
     assert_eq!(site.archetype, stop.kind, "viewed site on day {}", test.day);
     if frame == 21 {
@@ -866,9 +884,9 @@ fn drive(
             } else if test.marina {
                 8.45 * 3600.
             } else if test.study {
-                [9.6, 10.5, 7.1, 11.2, 13.5][test.day - 1] * 3600.
+                [9.6, 10.5, 7.1, 11.2, 13.5, 8.85][test.day - 1] * 3600.
             } else if test.neighborhoods {
-                [7.2, 10.9, 13., 13.72, 15.9][test.day - 1] * 3600.
+                [7.2, 10.9, 13., 13.72, 15.9, 8.45][test.day - 1] * 3600.
             } else if test.every_bay && stop.bays > 8 {
                 0.
             } else {
@@ -1019,15 +1037,15 @@ fn observe(
         assert_eq!(sites.owned_sites.len(), ROUTE.len());
         assert_eq!(
             game.sessions_completed,
-            if test.every_bay { 82 } else { 13 }
+            ROUTE.iter().map(|stop| test.expected_visits(stop) as i32).sum::<i32>()
         );
         assert_eq!(test.written, test.shots);
         assert!(game.ledger.is_balanced());
         game.ledger.verify_cash(game.cash).unwrap();
         test.settled = true;
         println!(
-            "Verified 5 days, 5 station layouts, 82 connected bays, {} paid visits, shared ledger, overnight cleanup and return to the first site.",
-            game.sessions_completed
+            "Verified {} days, {} station layouts, {} connected bays, {} paid visits, shared ledger, overnight cleanup and return to the first site.",
+            ROUTE.len(),ROUTE.len(),ROUTE.iter().map(|s|s.bays).sum::<usize>(),game.sessions_completed
         );
         exit.write(AppExit::Success);
         return;
@@ -1153,7 +1171,7 @@ fn observe(
             let supply = position(pad.0, pad.1);
             assert!(site.grid.get_content(x, y).accepts_vehicle(d.vehicle_type));
             match d.vehicle_type {
-                VehicleType::Speedboat | VehicleType::CamperVan => {
+                kind if kind==VehicleType::Speedboat || kind.pulls_through() => {
                     let (heading, offset) = if d.vehicle_type == VehicleType::Speedboat {
                         (Vec3::Z, (0, -1))
                     } else {
@@ -1181,7 +1199,7 @@ fn observe(
             }
             let local = pose.rotation.inverse() * (supply - pose.translation);
             let (front, back, width) = traffic::bounds(d.vehicle_type);
-            let beside = d.vehicle_type == VehicleType::CamperVan;
+            let beside = d.vehicle_type.pulls_through();
             assert!(
                 if beside {
                     local.x < -width * 0.5 - 0.5
@@ -1253,6 +1271,12 @@ fn observe(
             "Day {} settled {sessions} visits, {kwh:.2} kWh, ${:.2} collected",
             clock.day, site.total_revenue
         );
+        if test.depot_only {
+            assert_eq!(game.sessions_completed,stop.bays as i32);
+            println!("Verified all six Dirtworks paid visits, routes, clearances and ledger.");
+            exit.write(AppExit::Success);
+            return;
+        }
         if test.marina {
             assert_eq!(test.watched, 2);
             assert_eq!(game.sessions_completed, 2);

@@ -66,8 +66,46 @@ impl Grind {
     }
 }
 
+/// A common hard point for the physical counterweight, the jacket mesh,
+/// the cut-cable simulation and the castings on the overhead rail.
+#[derive(Clone,Copy,Debug,Default,PartialEq,Eq,Hash)]
+pub(in crate::live) enum Suspension {
+    #[default]
+    Cabinet,
+    Gantry,
+}
+
+impl Suspension {
+    pub(in crate::live) fn at(site:&kilowatt_tycoon::resources::SiteState)->Self {
+        match site.archetype {
+            kilowatt_tycoon::resources::SiteArchetype::Dirtworks=>Self::Gantry,
+            _=>Self::Cabinet
+        }
+    }
+
+    #[cfg(test)]
+    pub(in crate::live) fn for_vehicle(vehicle:kilowatt_tycoon::components::VehicleType)->Self {
+        if vehicle.is_quarry(){Self::Gantry}else{Self::Cabinet}
+    }
+
+    pub(in crate::live) fn overhead(side:f32)->Vec3 {
+        vec3(0.827*side, 5.415, 0.895)
+    }
+    pub(in crate::live) fn pin(self,model:usize,side:f32)->Vec3 {
+        match self {
+            Self::Cabinet=>charger::anchor(model,side),
+            Self::Gantry=>Self::overhead(side),
+        }
+    }
+
+    fn wire(self,model:usize,side:f32,points:&[Vec3;charger::NODES])->Mesh {
+        charger::suspended_wire(model,side,points,self.pin(model,side))
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct Station {
+    pub(in crate::live) suspension:Suspension,
     pub entity: Entity,
     pub model: usize,
     pub base: Transform,
@@ -133,6 +171,7 @@ use bevy::camera::visibility::NoFrustumCulling;
 pub(in crate::live) use dynamics::{Cable, departure};
 
 struct Stock {
+    suspension:Suspension,
     body: [Mesh3d; 3],
     lamp: Mesh3d,
     trigger: Mesh3d,
@@ -145,11 +184,12 @@ struct Stock {
 impl Stock {
     fn build(
         model: usize,
+        suspension:Suspension,
         jacket: MeshMaterial3d<StandardMaterial>,
         meshes: &mut Assets<Mesh>,
         materials: &mut Assets<StandardMaterial>,
     ) -> Self {
-        let parked = |side| charger::wire(model, side, &charger::retracted(model, side));
+        let parked = |side| suspension.wire(model, side, &charger::retracted(model, side));
         let right = Mesh3d(meshes.add(parked(1.)));
         let left = if charger::dual(model) {
             Mesh3d(meshes.add(parked(-1.)))
@@ -157,6 +197,7 @@ impl Stock {
             right.clone()
         };
         Self {
+            suspension,
             body: charger::plug(model).map(|mesh| Mesh3d(meshes.add(mesh))),
             lamp: Mesh3d(meshes.add(charger::lamp(model))),
             trigger: Mesh3d(meshes.add(charger::rocker(model))),
@@ -176,6 +217,7 @@ struct Moving {
 }
 
 struct Reel {
+    pin:Vec3,
     plug: [Entity; 3],
     wear: Wear,
     lamp: Entity,
@@ -194,6 +236,7 @@ struct Reel {
 }
 
 struct Rig {
+    suspension:Suspension,
     root: Entity,
     base: Transform,
     model: usize,
@@ -262,6 +305,7 @@ impl Rig {
                         ))
                         .id();
                     reels.push(Reel {
+                        pin:stock.suspension.pin(model,side),
                         plug,
                         wear: default(),
                         lamp,
@@ -283,6 +327,7 @@ impl Rig {
             .id();
         Self {
             root,
+            suspension:station.suspension,
             base: station.base,
             model,
             reels,
@@ -373,11 +418,11 @@ impl Reel {
             }
             moving.cable.advance(target, dt);
             if let Some(mesh) = meshes.get_mut(&moving.mesh) {
-                *mesh = charger::wire(model, self.side, &moving.cable.points);
+                *mesh = stock.suspension.wire(model, self.side, &moving.cable.points);
             }
         } else {
-            let cable = Cable::new(model, target);
-            let mesh = meshes.add(charger::wire(model, self.side, &cable.points));
+            let cable = Cable::suspended(model, target, self.pin);
+            let mesh = meshes.add(stock.suspension.wire(model, self.side, &cable.points));
             // The stretched cord can leave its parked AABB. Only deployed
             // leads bypass that small static box; they settle to one mesh.
             commands
@@ -396,7 +441,7 @@ impl Reel {
 #[derive(Resource, Default)]
 pub(crate) struct Leads {
     jacket: Option<MeshMaterial3d<StandardMaterial>>,
-    stock: HashMap<usize, Stock>,
+    stock: HashMap<(usize,Suspension), Stock>,
     // Keep one mesh set per currently visible wear pattern. A condition
     // change swaps the three existing drawables without touching physics.
     worn: HashMap<(usize, Wear), ([Mesh3d; 3], bool)>,
@@ -404,6 +449,18 @@ pub(crate) struct Leads {
 }
 
 impl Leads {
+    /// Length paid out at a particular gantry above the parked mark.
+    /// The drum follows the same SUPPORT node as the tension solver.
+    pub(in crate::live) fn payout(&self,base:Vec3,side:f32)->f32 {
+        let Some(rig)=self.rigs.values().find(|r| r.suspension==Suspension::Gantry &&
+            r.base.translation.distance_squared(base)<0.0001) else {return 0.;};
+        let Some(reel)=rig.reels.get(usize::from(side<0.)) else {return 0.;};
+        let Some(cable)=&reel.moving else {return 0.;};
+        let rest=charger::retracted(rig.model,side)[charger::SUPPORT];
+        reel.pin.distance(cable.cable.points[charger::SUPPORT])-reel.pin.distance(rest)
+    }
+
+
     #[cfg(not(target_arch = "wasm32"))]
     pub(in crate::live) fn severed(&self, charger: Entity) -> bool {
         self.rigs
@@ -445,13 +502,13 @@ impl Leads {
             let model = station.model;
             let stock = self
                 .stock
-                .entry(model)
-                .or_insert_with(|| Stock::build(model, jacket.clone(), meshes, materials));
+                .entry((model,station.suspension))
+                .or_insert_with(|| Stock::build(model, station.suspension, jacket.clone(), meshes, materials));
             let rig = self
                 .rigs
                 .entry(station.entity)
                 .or_insert_with(|| Rig::new(commands, station, stock));
-            if rig.model != model || rig.base != station.base {
+            if rig.model != model || rig.base != station.base || rig.suspension!=station.suspension {
                 commands.entity(rig.root).try_despawn();
                 *rig = Rig::new(commands, station, stock);
             }

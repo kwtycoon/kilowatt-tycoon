@@ -28,7 +28,8 @@ import sys
 from pathlib import Path
 
 _DEST = Path(__file__).resolve().parents[2] / 'art' / 'operators'
-_PARENTS = {'Base': None, 'Chest': 'Base', 'Head': 'Chest', 'Lids': 'Head', 'Plumes': 'Head', 'ArmL': 'Chest',
+_PARENTS = {'Base': None, 'Chest': 'Base', 'Head': 'Chest', 'Lids': 'Head', 'Plumes': 'Head',
+            'Jaw': 'Head', 'AntennaL': 'Head', 'AntennaR': 'Head', 'SecondHand': 'Chest', 'ArmL': 'Chest',
             'ArmR': 'Chest', 'Tail': 'Base', 'WristL': 'ArmL', 'WristR': 'ArmR'}
 _pivots = {'Base': Vector((0, 0, 0))}
 _groups = {}

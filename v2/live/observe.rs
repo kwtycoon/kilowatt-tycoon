@@ -208,6 +208,10 @@ pub(super) fn body(kind: VehicleType) -> (Vec3, Vec3) {
         Tractor => (width, 2.50),
         Speedboat => (width, 1.46),
         CamperVan => (2.09, 2.77),
+        HaulTruck => (width, 4.88),
+        WheelLoader => (3.08, 3.67),
+        Excavator => (width, 4.12),
+        Bulldozer => (3.13, 3.72),
     };
     (
         vec3(0., height * 0.5, (nose + tail) * 0.5),
@@ -426,6 +430,10 @@ fn vehicle_name(kind: VehicleType) -> &'static str {
         Tractor => "Tractor",
         Speedboat => "Speedboat",
         CamperVan => "Electric camper",
+        HaulTruck => "Electric haul truck",
+        WheelLoader => "Electric wheel loader",
+        Excavator => "Electric excavator",
+        Bulldozer => "Electric bulldozer",
         Scooter => "Scooter",
         Motorcycle => "Motorcycle",
     }

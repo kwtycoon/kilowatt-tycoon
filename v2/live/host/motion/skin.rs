@@ -37,11 +37,10 @@ impl Part {
         let side = u16::from(p.x > 0.);
         match self {
             Self::Base(kind) => {
-                // Protect the tread, leather uppers and all fixed hardware.
-                // On the powered suit the shortest blends are at its steel
-                // ankle axle and the outside pivots of the armoured knees.
+                // Blend through the cloth at the hip and knee. Ant's high
+                // boot cuffs and crossed laces move with the sole.
                 let [hip, knee, ankle] = match kind {
-                    Ant => [(0.771, 0.858), (0.508, 0.539), (0.105, 0.139)],
+                    Ant => [(0.730, 0.887), (0.393, 0.560), (0.184, 0.265)],
                     Raccoon => [(0.678, 0.899), (0.408, 0.588), (0.13, 0.217)],
                     Mallard => [(0.691, 0.889), (0.389, 0.578), (0.091, 0.178)],
                 };

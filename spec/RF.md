@@ -1,675 +1,105 @@
-# Kilowatt Tycoon — RF Environment & Communication Reliability
+# Radio coverage and communication faults
 
-## 1. Purpose
+The **RF** button in the top bar shows the active station's weakest charger in both map and 3D views. Select it to open **Manage → Operations** and see which charger has the lowest signal-to-interference-plus-noise ratio (SINR). On an empty lot the HUD and Operations sample the centre at cabinet height. Doc's handheld follows his wrist, so it can give a different reading on the same 2.4 GHz network.
 
-This document specifies the **radio frequency (RF) environment simulation** that governs communication-related charger faults and connector reliability. The goal is to replace pure random fault injection with a physically-grounded model where faults emerge from observable site conditions the player can influence.
+## Reading the meter
 
----
+- The number is received signal power in **dBm**, with 0 dBm equal to 1 mW. A reading of −45 dBm is stronger than −65 dBm. See [Keysight's guide to decibels](https://helpfiles.keysight.com/csg/89600B/Webhelp/Subsystems/gettingstarted/content/concepts_decibels.htm).
+- The bars and colour show how far that signal rises above the combined interference and receiver noise. Operations reports both powers in dBm and their difference in **dB**. An interferer can turn the screen red while the digits hold steady.
+- Under **Build → Security & RF**, select the $25,000 booster and point at a legal tile. Compare the weakest SINR and the number of chargers above 20 dB before and after placement. The forecast holds current traffic and load fixed. It ranks every charger again because a different bay may become the weakest. The HUD keeps showing live coverage until you buy.
+- In a solo portrait, press **C** twice to see the glass. Doc samples every 0.35 real seconds. The operator picker uses a quiet reference link 24 m horizontally from the entrance radio. The pause portrait mirrors the field meter when Doc is on site.
 
-## 2. Design Philosophy
+| SINR | Bars | Backlight | Signal fault risk |
+| --- | ---: | --- | --- |
+| ≤ 0 dB | 0 | Red | High |
+| > 0 to 10 dB | 1 | Red | High |
+| > 10 to 20 dB | 2 | Amber | Moderate |
+| > 20 to 30 dB | 3 | Green | Low |
+| > 30 dB | 4 | Green | Low |
 
-- **Faults should have causes.** Communication errors happen because the RF environment is degraded, not because a dice roll said so.
-- **The player should be able to read the situation.** Visible SNR and noise floor stats let players anticipate problems before they happen.
-- **Every build decision has RF consequences.** More chargers, more amenities, more vehicles — all raise the noise floor. The player must balance throughput against reliability.
-- **Mitigation is a strategic choice.** RF boosters, charger tier selection, and load management all improve SNR, but each has a cost.
+These are game thresholds. [Cisco Meraki's wireless design guidance](https://documentation.meraki.com/Wireless/Design_and_Configure/Architecture_and_Best_Practices/Signal-to-Noise_Ratio_%28SNR%29_and_Wireless_Signal_Strength) gives 20 dB as a useful target for data. A real radio's performance also depends on modulation, coding and traffic.
 
----
+## Link budget
 
-## 3. Real-World Grounding
+[The RF model](../src/resources/rf.rs) uses three-dimensional distance in metres. [SiteProjection](../src/helpers/projection.rs) converts one tile to 4 m. The entrance and boosters transmit from 5 m above the lot. Charger receivers sit at the centre of their pads at 1.3 m. The handheld uses its actual position and height. Distances below 1 m use the 1 m value to bound the point-source approximation.
 
-EV charging sites are noisy RF environments. Real-world sources of interference include:
+For a clear path and unity receiving gain, [ITU-R P.525](https://www.itu.int/rec/R-REC-P.525-5-202411-I/en) gives the free-space loss. The model treats boosters as coordinated access points with ideal backhaul. It assumes +12 dBm effective isotropic radiated power (EIRP) at the entrance and +16 dBm per booster.
 
-- **Power electronics**: DC fast charger inverters produce broadband EMI from high-frequency switching. Multiple chargers operating simultaneously compound this.
-- **Vehicle radios**: Every vehicle on-site has Bluetooth, cellular, and often WiFi radios active. A busy lot has dozens of transmitters.
-- **Powerline communication (PLC)**: CCS and CHAdeMO use PLC on the charging cable for session negotiation. Conducted EMI from adjacent chargers can corrupt these signals, causing connector lock/unlock failures.
-- **Weather effects**: Rain increases multipath reflections and attenuates signals. Heat raises thermal noise in electronics.
-- **On-site infrastructure**: WiFi access points, POS terminals, digital signage, kitchen equipment (microwaves), and security cameras all contribute to the RF environment.
-
-The game models these effects at a gameplay-appropriate level of abstraction.
-
----
-
-## 4. RF Environment Model
-
-### 4.1 Core Concept
-
-Each site maintains an `RfEnvironment` that is recomputed every frame. The model produces two key outputs:
-
-- **Noise Floor**: aggregate RF noise level at the site (higher = worse)
-- **SNR (Signal-to-Noise Ratio)**: effective signal quality (higher = better)
-
-These drive the probability of `CommunicationError` faults and connector jam likelihood.
-
-### 4.2 Noise Floor Computation
-
-The noise floor is the sum of contributions from all noise sources at the site:
-
-```
-noise_floor = charging_noise + vehicle_noise + weather_noise + rush_hour_noise + amenity_noise
+```text
+λ = 299792458 m/s / 2.4 GHz
+loss_dB(d) = 20 log10(4πd / λ)
+signal_dBm = max over radios (EIRP_dBm − loss_dB(d) − roof_loss_dB)
 ```
 
-#### 4.2.1 Charging Session Noise
+The [obstruction model](../src/resources/rf/path.rs) clips each path against the [same footprints and 4.255 m roof deck used in 3D](../src/helpers/amenity.rs). Even the quiet rest lounge casts a radio shadow. Each roof crossing uses two edges, following the diffraction parameter and single-edge loss in [ITU-R P.526, equations 26 and 31 and the flat-roof discussion in §4.3](https://www.itu.int/dms_pubrec/itu-r/rec/p/R-REC-P.526-16-202511-I%21%21PDF-E.pdf#page=20).
 
-Each active charging session contributes EMI from the charger's power electronics:
+For each edge, let h be its height above the straight ray, and a and b the horizontal distances in metres to the two ends of that path. The game floors those distances at 1 m.
 
-```
-charging_noise = 0.06 × active_sessions
-```
-
-Where `active_sessions` is the count of chargers with `is_charging == true` at this site.
-
-**Charger tier modifier**: Value-tier chargers have cheaper EMI shielding and contribute more noise per session. This is handled at the per-charger susceptibility level (see Section 6.1), not in the aggregate noise floor.
-
-#### 4.2.2 Vehicle Noise
-
-Each vehicle on-site has active radios (Bluetooth, cellular, WiFi):
-
-```
-vehicle_noise = 0.03 × driver_count
+```text
+v = h √((2/λ) × (1/a + 1/b))
+J(v) = 0 for v ≤ −0.78
+J(v) = 6.9 + 20 log10(√((v − 0.1)² + 1) + v − 0.1) otherwise
 ```
 
-Where `driver_count` is the current number of drivers at the site (any state except `LeftHappy`/`LeftAngry`).
+The game selects the edge with greater v, then evaluates the other edge against the path to the selected edge. It adds those losses in dB and uses the largest single building loss on each path. That last step is a gameplay approximation for overlapping shadows. Only complete outdoor crossings count. Sources inside a building already include their own enclosure in their assumed emission level. Interference follows the same roof model as wanted signals. Operations reports the selected radio's roof loss separately when present.
 
-#### 4.2.3 Weather Noise
+Receiver noise uses a 20 MHz bandwidth and a 7 dB noise figure referenced to 290 K. The antenna temperature follows site temperature, including the site's climate offset. The receiver's equivalent noise temperature stays fixed. See [Analog Devices on noise figure and thermal noise](https://www.analog.com/en/resources/technical-articles/noise-figure-measurement-methods-and-formulas--maxim-integrated.html).
 
-| Weather     | Noise Contribution | Rationale                                      |
-|-------------|--------------------|-------------------------------------------------|
-| Sunny       | +0.00              | Baseline conditions                             |
-| Overcast    | +0.03              | Minor atmospheric effects                       |
-| Rainy       | +0.15              | Moisture attenuates signals, multipath reflections |
-| Heatwave    | +0.10              | Thermal noise raises electronics noise floor    |
-| Cold        | +0.05              | Cold affects battery-backed electronics slightly |
-
-#### 4.2.4 Rush Hour Noise
-
-Surrounding traffic and nearby building device density spike during commute hours:
-
-| Time of Day | Noise Contribution | Rationale                    |
-|-------------|--------------------|-----------------------------|
-| 00:00–05:59 | +0.00              | Minimal ambient traffic      |
-| 06:00–06:59 | +0.05              | Early commuters              |
-| 07:00–08:59 | +0.12              | Morning rush peak            |
-| 09:00–11:59 | +0.05              | Post-rush, moderate activity |
-| 12:00–12:59 | +0.08              | Lunch hour device activity   |
-| 13:00–16:59 | +0.05              | Afternoon baseline           |
-| 17:00–18:59 | +0.15              | Evening rush peak            |
-| 19:00–20:59 | +0.08              | Post-rush wind-down          |
-| 21:00–23:59 | +0.03              | Late evening, minimal        |
-
-#### 4.2.5 Amenity Noise
-
-Each built amenity adds RF-emitting infrastructure to the site. Amenity noise scales with the amount of electronics each type introduces:
-
-| Amenity            | Noise per Instance | Sources                                        |
-|--------------------|--------------------|-------------------------------------------------|
-| WiFi+Restrooms     | +0.05              | WiFi AP, hand dryer motors, motion sensors      |
-| Lounge+Snacks      | +0.08              | Multiple WiFi devices, microwave, digital menus |
-| Restaurant         | +0.12              | Full kitchen, multiple APs, POS systems, fridges |
-
-Formula using `amenity_counts [wifi, lounge, restaurant]`:
-
-```
-amenity_noise = 0.05 × wifi_count + 0.08 × lounge_count + 0.12 × restaurant_count
+```text
+T_receiver = 290 K × (10^(7/10) − 1)
+N_mW = 1000 × k_B × (T_ambient + T_receiver) × 20000000 Hz
+P_mW(x_dBm) = 10^(x_dBm/10)
+noise_dBm = 10 log10(N_mW + background_mW + Σ (interferer_mW_at_1m × 10^(−roof_loss_dB/10) / d²))
+SINR_dB = signal_dBm − noise_dBm
 ```
 
-### 4.3 Signal Strength and Boosters
+Independent contributions add as linear powers. Doubling their total adds 3.010 dB. Doubling the unobstructed path length costs 6.021 dB. The receiver alone produces −93.965 dBm at 290 K. Background activity raises the displayed value above that floor.
 
-The base signal strength represents the charger's built-in communication radio:
+## What is tuned for play
 
-```
-BASE_SIGNAL = 1.0
-```
+The following assumed in-band powers give the player local problems to solve. They represent time-averaged channel activity, including busy equipment and nearby radios. A charger drawing 150 kW does **not** imply a known level of radiated 2.4 GHz power.
 
-**RF Boosters** are buildable infrastructure (see Section 5) that increase effective signal strength at the site. Each booster acts as a repeater/antenna that improves coverage:
+| Source | Assumption |
+| --- | --- |
+| Background at receiver | −92 dBm overnight, −89 dBm from 06:00 to 21:00, raised to −86 dBm from 07:00 to 09:00 and 17:00 to 19:00 |
+| Operating charger at 1 m | −69 dBm at 150 kW. Scale linear interference power by delivered kW / 150. Zero when idle, disabled, faulted or delivering no power. |
+| Vehicle at 1 m | −78 dBm at the vehicle's current map position and 1.3 m height. Exclude departures. |
+| Amenity at 1 m | Wi-Fi restrooms −61 dBm, snack lounge −59 dBm, restaurant −57 dBm. Use the footprint centre at 3 m height. Rest lounges are quiet. |
 
-```
-booster_bonus = 0.20 × booster_count^0.7
-```
+An [Auckland parking study](https://www.mdpi.com/2079-9292/12/22/4672) measured signals from −45 to −92 dBm and found free-space propagation a good fit along one car-park-to-road route. Obstructed routes behaved differently. This game approximates the principal roof edges only. It omits wall penetration, reflections, diffraction around the sides, multipath, antenna patterns, channel contention and receiver sensitivity cutoffs. The field study provides a scale check only.
 
-The exponent of 0.7 provides diminishing returns — the first booster gives the most benefit, and stacking beyond 3–4 units yields marginal improvement:
+[Published charger compatibility testing](https://www.mdpi.com/1996-1073/15/1/244) measured conducted disturbances from 150 kHz to 30 MHz. Those results cannot calibrate radiated interference at 2.4 GHz. The game simulates a station data link. It does not infer charging-cable signalling, safety limits or mechanical failures from an RF measurement.
 
-| Boosters | Bonus | Effective Signal |
-|----------|-------|------------------|
-| 0        | 0.00  | 1.00             |
-| 1        | 0.20  | 1.20             |
-| 2        | 0.33  | 1.33             |
-| 3        | 0.43  | 1.43             |
-| 4        | 0.52  | 1.52             |
-| 5        | 0.60  | 1.60             |
+## Gameplay integration
 
-### 4.4 SNR Computation
+[The charger system](../src/systems/charger.rs) rebuilds the site snapshot after placement and grid synchronization, including before opening. It gathers all local sources before sampling any pad. Power and vehicle locations come from the latest completed simulation step. Newly placed equipment affects coverage immediately. Site offsets cancel in lot coordinates, and sources stay on their owning sites. Snapshots are transient and rebuilt after load.
 
-```
-snr = (BASE_SIGNAL + booster_bonus) - noise_floor
-snr = max(snr, 0.0)
-```
+Each charger uses its own unrounded SINR for communication faults. The game scales the communication portion of its existing fault probability by `clamp(1 − SINR_dB / 30, 0, 1)`. The hardware portion stays independent of reception. The underlying 40% communication and 60% hardware weights, wear, maintenance, tier and canopy rules still apply. Each restaurant multiplies both probabilities by 0.85 and enables staff detection after 60 game seconds.
 
-SNR is the primary number players optimize. Higher SNR means fewer communication faults and fewer connector jams.
+The existing connector-jam event retains a site-wide balancing factor of 0.5 plus the mean of the bounded communication multipliers, between 0.5 and 1.5. This is a gameplay convention. The radio model predicts received power and SINR only.
 
-**Example scenarios:**
+[Operations](../src/ui/sidebar/operations_panel.rs) shows the weakest pad's actual readings. [Doc's LCD](../v2/live/operators/meter.rs) uses the same sampler and quality bands. Only the displayed values are rounded.
 
-| Scenario                          | Noise Floor | Boosters | SNR  | Quality    |
-|-----------------------------------|-------------|----------|------|------------|
-| Empty site, sunny morning         | 0.00        | 0        | 1.00 | Excellent  |
-| 4 sessions, 6 drivers, sunny      | 0.42        | 0        | 0.58 | Moderate   |
-| 6 sessions, 8 drivers, rainy rush | 0.87        | 0        | 0.13 | Poor       |
-| 6 sessions, 8 drivers, rainy rush | 0.87        | 2        | 0.46 | Moderate   |
-| Full site, heatwave, amenities    | 1.10        | 3        | 0.33 | Fair       |
+## Reproducible reference case
 
----
+Use a 16 × 12 lot at 75 °F and midnight, with the entrance at (0, 6), a receiver at (12, 6), and no other sources. This isolates the charger contribution without a vehicle. The horizontal distance is 48 m and the height difference is 3.7 m. The last row adds a booster at (11, 6), 4 m away horizontally.
 
-## 5. RF Booster (New Buildable Infrastructure)
+| Load | Booster | Signal | Noise + interference | SINR | Meter |
+| ---: | --- | ---: | ---: | ---: | --- |
+| 0 kW | None | −61.7 dBm | −89.9 dBm | 28.2 dB | Green, 3 bars |
+| 50 kW | None | −61.7 dBm | −73.7 dBm | 12.0 dB | Amber, 2 bars |
+| 150 kW | None | −61.7 dBm | −69.0 dBm | 7.3 dB | Red, 1 bar |
+| 150 kW | Adjacent | −38.8 dBm | −69.0 dBm | 30.2 dB | Green, 4 bars |
 
-### 5.1 Overview
+A second test holds the load at 150 kW and walks a 1.3 m high receiver from the cabinet towards an existing booster 68 m west. The entrance is another 4 m beyond the mast. The first few metres mostly reduce interference. The largest signal gain comes near the mast.
 
-The RF Booster is a small antenna/repeater unit that players can build to improve their site's signal-to-noise ratio. It counteracts the RF noise that naturally accumulates as sites grow.
+| Walk from cabinet | Signal | SINR | Meter |
+| ---: | ---: | ---: | --- |
+| 0 m | −60.7 dBm | 8.2 dB | Red, 1 bar |
+| 2 m | −60.5 dBm | 14.4 dB | Amber, 2 bars |
+| 4 m | −60.2 dBm | 20.3 dB | Green, 3 bars |
+| 68 m | −35.4 dBm | 54.3 dB | Green, 4 bars |
 
-### 5.2 Build Properties
+A roof test places a quiet 3 × 3 rest lounge at (7, 5) between the entrance at (0, 6) and a receiver at (14, 6). The simulation predicts 22.3 dB of additional loss. Received power falls from −63.0 to −85.3 dBm with unchanged noise. A booster at (13, 6) restores a clear path. A separate two-charger test checks that the forecast matches the installed booster even when the weakest charger changes.
 
-| Property      | Value                  |
-|---------------|------------------------|
-| Name          | RF Booster             |
-| Cost          | $25,000                |
-| Footprint     | 1×1 tile               |
-| Tile Content  | `BoosterPad`           |
-| Build Panel   | Security & RF          |
-| Sell Refund   | 50% ($12,500)          |
-| Max per Site  | No hard limit (diminishing returns provide soft cap) |
-
-### 5.3 Visual
-
-A small antenna post with signal wave indicators. Similar in visual footprint to a light pole but with a distinctive antenna element and status LED.
-
-### 5.4 Placement Rules
-
-- Requires an empty paved `Lot` tile
-- No adjacency requirements
-- Multiple boosters can be placed anywhere on the lot
-- Boosters are purely passive infrastructure — no maintenance, no faults, no power draw
-
-### 5.5 Strategic Considerations
-
-- **Early game**: Usually unnecessary — few chargers, low noise floor, SNR stays high naturally.
-- **Mid game**: First booster becomes valuable as the player adds 4–6 chargers and amenities. The jump from 0 to 1 booster is the most impactful (+0.20 signal).
-- **Late game**: 2–3 boosters are typical for a dense site with restaurant and full charger bays during rush hour in bad weather. Beyond 3, the money is better spent elsewhere.
-- **Cost tradeoff**: At $25k, a booster is cheaper than upgrading charger tiers but provides a different kind of benefit (site-wide vs per-charger).
-
----
-
-## 6. How RF Environment Drives Faults
-
-### 6.1 Communication Error Probability
-
-Currently, `stochastic_fault_system` rolls a flat `fault_probability` per tick per charger and uses a fixed roulette to pick fault types (CommunicationError at 40%). The new model separates communication faults from hardware faults:
-
-**Communication fault probability (per tick per charger):**
-
-```
-comm_fault_multiplier = clamp(1.0 - snr, 0.0, 2.0)
-comm_fault_prob = base_comm_rate × comm_fault_multiplier × tier_susceptibility
-```
-
-Where:
-- `base_comm_rate` is calibrated so that at SNR=0.5 the comm fault rate roughly matches the old system's rate
-- `tier_susceptibility`: Value=1.3, Standard=1.0, Premium=0.6
-
-When SNR is high (>1.0), `comm_fault_multiplier` drops to 0.0 — no communication faults in a clean RF environment. When SNR approaches 0.0, the multiplier hits the cap of 2.0 — double the baseline rate.
-
-**Hardware fault probability (per tick per charger):**
-
-The existing MTBF-based `fault_probability` continues to govern hardware faults (GroundFault, CableDamage, FirmwareFault, PaymentError). These are unaffected by RF conditions.
-
-**Fault type selection when a fault fires:**
-
-Instead of the old fixed roulette, if a comm fault triggers it is always `CommunicationError`. If a hardware fault triggers, the type is selected from the remaining types with adjusted weights:
-
-| Fault Type         | Weight (hardware roulette) |
-|--------------------|---------------------------|
-| PaymentError       | 35%                        |
-| FirmwareFault      | 30%                        |
-| GroundFault        | 20%                        |
-| CableDamage        | 15%                        |
-
-### 6.2 Connector Jam Probability
-
-CCS/CHAdeMO connectors use powerline communication (PLC) on the charging cable for lock/unlock negotiation. Conducted EMI from adjacent chargers can corrupt these signals.
-
-**Modified connector jam check:**
-
-```
-jam_multiplier = clamp(1.5 - snr, 0.5, 2.5)
-effective_jam_chance = charger.base_jam_chance × tier.jam_multiplier × jam_multiplier
-```
-
-| SNR  | jam_multiplier | Effect                              |
-|------|---------------|--------------------------------------|
-| 1.00 | 0.50          | Half the base jam rate (clean site)  |
-| 0.75 | 0.75          | Slightly reduced                     |
-| 0.50 | 1.00          | Baseline (matches old behavior)      |
-| 0.25 | 1.25          | Elevated                             |
-| 0.00 | 1.50          | 50% above baseline                   |
-
-The `jam_multiplier` is clamped to `[0.5, 2.5]` to prevent jams from vanishing entirely or becoming absurdly frequent.
-
-### 6.3 Staff Fault Reduction (Restaurant)
-
-Having a Restaurant built on-site means staff are physically present during operating hours. Staff notice problems — sparking cables, error indicator lights, tripped breakers, disconnected ethernet — before they escalate.
-
-**Effect on fault probability:**
-
-```
-staff_fault_multiplier = 0.85 ^ restaurant_count
-```
-
-| Restaurants | Multiplier | Effect                |
-|-------------|------------|-----------------------|
-| 0           | 1.00       | No reduction          |
-| 1           | 0.85       | 15% fewer faults      |
-| 2           | 0.72       | 28% fewer faults      |
-
-This multiplier applies to **all** fault types (both comm and hardware), not just RF-related ones. It stacks multiplicatively with maintenance investment.
-
-**Effect on fault detection:**
-
-Without O&M software, faults are normally invisible until a driver tries to use the charger and discovers it. With restaurant staff on-site, faults are detected after approximately 60 game-seconds (1 minute), even without O&M:
-
-| Detection Method     | Delay        |
-|---------------------|--------------|
-| No O&M, no staff    | Until a driver hits it (potentially hours) |
-| Restaurant staff     | ~60 seconds  |
-| O&M Detect tier     | ~10 seconds  |
-| O&M Optimize tier   | ~10 seconds  |
-
-Staff detection stacks with O&M — if both are present, O&M's faster detection wins.
-
-This makes the Restaurant a net positive for reliability despite its high RF noise contribution (+0.12). The staff's physical presence more than compensates for the electromagnetic footprint.
-
----
-
-## 7. Visible Stats (Operations Panel)
-
-### 7.1 RF Environment Section
-
-Open **Manage → Operations** to see **Radio signal** below the equipment summary.
-
-### 7.2 Stats Display
-
-| Stat            | Format          | Source                      | Example       |
-|-----------------|----------------|-----------------------------|---------------|
-| Noise Floor     | `XX dBm`       | Mapped from `noise_floor`   | `-82 dBm`    |
-| SNR             | `XX dB`        | Mapped from `snr`           | `24 dB`      |
-| Comm Fault Risk | Qualitative    | From `comm_fault_multiplier`| `Low`        |
-| Boosters        | Count          | `booster_count`             | `2 active`   |
-
-### 7.3 Display Unit Mapping
-
-The internal `noise_floor` (0.0–1.5) and `snr` (0.0–1.5+) are unitless gameplay values. For display, they are mapped to dBm/dB ranges that feel realistic to players familiar with wireless:
-
-**Noise Floor → dBm:**
-
-```
-displayed_noise_dbm = -90.0 + (noise_floor × 40.0)
-```
-
-| noise_floor | Displayed | Meaning        |
-|-------------|-----------|----------------|
-| 0.00        | -90 dBm   | Very quiet     |
-| 0.25        | -80 dBm   | Low noise      |
-| 0.50        | -70 dBm   | Moderate       |
-| 0.75        | -60 dBm   | Noisy          |
-| 1.00        | -50 dBm   | Very noisy     |
-| 1.25        | -40 dBm   | Extremely noisy|
-
-**SNR → dB:**
-
-```
-displayed_snr_db = snr × 30.0
-```
-
-| snr  | Displayed | Meaning    |
-|------|-----------|------------|
-| 1.00 | 30 dB     | Excellent  |
-| 0.75 | 23 dB     | Good       |
-| 0.50 | 15 dB     | Fair       |
-| 0.25 | 8 dB      | Poor       |
-| 0.10 | 3 dB      | Critical   |
-
-### 7.4 Color Coding
-
-| Stat        | Green        | Yellow         | Red          |
-|-------------|-------------|----------------|--------------|
-| Noise Floor | < -75 dBm   | -75 to -60 dBm | > -60 dBm   |
-| SNR         | > 20 dB     | 10–20 dB       | < 10 dB      |
-
-### 7.5 Comm Fault Risk Labels
-
-| comm_fault_multiplier | Label        | Color  |
-|----------------------|--------------|--------|
-| 0.0–0.3              | Low          | Green  |
-| 0.3–0.7              | Moderate     | Yellow |
-| 0.7–1.2              | High         | Orange |
-| > 1.2                | Critical     | Red    |
-
----
-
-## 8. Data Model
-
-### 8.1 RfEnvironment Struct
-
-Per-site field on `SiteState` (not a global resource — each site has different physical conditions):
-
-```rust
-/// RF environment state for a single site.
-/// Recomputed every frame by `rf_environment_system`.
-#[derive(Debug, Clone)]
-pub struct RfEnvironment {
-    /// Raw noise level (0.0 = silent, 1.0+ = heavily congested)
-    pub noise_floor: f32,
-
-    /// Signal-to-noise ratio (higher = better comms reliability)
-    pub snr: f32,
-
-    /// Multiplier on CommunicationError fault probability (0.0 = no comm faults, 2.0 = max)
-    pub comm_fault_multiplier: f32,
-
-    /// Multiplier on connector jam probability (0.5 = half, 2.5 = max)
-    pub jam_multiplier: f32,
-
-    /// Multiplier on all fault probabilities from restaurant staff (1.0 = no effect)
-    pub staff_fault_multiplier: f32,
-
-    /// Whether restaurant staff provide faster fault detection
-    pub staff_detection_bonus: bool,
-
-    /// Number of RF boosters at this site
-    pub booster_count: u32,
-}
-
-impl Default for RfEnvironment {
-    fn default() -> Self {
-        Self {
-            noise_floor: 0.0,
-            snr: 1.0,
-            comm_fault_multiplier: 0.0,
-            jam_multiplier: 1.0,
-            staff_fault_multiplier: 1.0,
-            staff_detection_bonus: false,
-            booster_count: 0,
-        }
-    }
-}
-```
-
-### 8.2 Constants
-
-```rust
-/// Base signal strength of charger radios (unitless, ~1.0)
-const BASE_SIGNAL: f32 = 1.0;
-
-/// Per-booster signal improvement (before diminishing returns exponent)
-const BOOSTER_GAIN_PER_UNIT: f32 = 0.20;
-
-/// Diminishing returns exponent for booster stacking
-const BOOSTER_DIMINISHING_EXP: f32 = 0.7;
-
-/// Restaurant staff fault reduction per restaurant (multiplicative)
-const STAFF_FAULT_REDUCTION: f32 = 0.85;
-
-/// Staff fault detection delay in game seconds (without O&M)
-const STAFF_DETECTION_DELAY_SECS: f32 = 60.0;
-```
-
----
-
-## 9. System Architecture
-
-### 9.1 System Ordering
-
-```
-GameSystemSet::Environment
-  └── rf_environment_system          ← NEW: computes RfEnvironment per site
-
-GameSystemSet::ChargerUpdate
-  └── stochastic_fault_system        ← MODIFIED: uses comm_fault_multiplier, staff_fault_multiplier
-  └── scripted_fault_system          (unchanged)
-  └── charger_state_system           (unchanged)
-  └── fault_detection_system         ← MODIFIED: uses staff_detection_bonus
-
-GameSystemSet::ChargingUpdate
-  └── driver_charging_system         ← MODIFIED: passes jam_multiplier to check_connector_jam
-```
-
-`rf_environment_system` runs in the `Environment` set, which executes before `ChargerUpdate` and `ChargingUpdate`. This ensures RF data is fresh when fault systems read it.
-
-### 9.2 rf_environment_system
-
-**Inputs:**
-- `Query<&Charger, &BelongsToSite>` — count active sessions per site
-- `Res<MultiSiteManager>` — read `driver_count`, `amenity_counts`, site grid (booster count)
-- `Res<EnvironmentState>` — current weather
-- `Res<GameClock>` — current hour for rush-hour calculation
-
-**Outputs:**
-- Writes `RfEnvironment` into each `SiteState`
-
-**Pseudocode:**
-
-```rust
-for each site in multi_site.sites:
-    // Count active charging sessions
-    let active_sessions = chargers.iter()
-        .filter(|c| c.belongs_to(site.id) && c.is_charging)
-        .count();
-
-    // Noise contributors
-    let charging_noise = 0.06 * active_sessions as f32;
-    let vehicle_noise = 0.03 * site.driver_count as f32;
-    let weather_noise = match environment.current_weather {
-        Sunny => 0.0, Overcast => 0.03, Rainy => 0.15,
-        Heatwave => 0.10, Cold => 0.05,
-    };
-    let rush_noise = rush_hour_noise(game_clock.hour());
-    let amenity_noise = 0.05 * amenity_counts[0] as f32   // wifi
-                      + 0.08 * amenity_counts[1] as f32   // lounge
-                      + 0.12 * amenity_counts[2] as f32;  // restaurant
-
-    let noise_floor = charging_noise + vehicle_noise + weather_noise
-                    + rush_noise + amenity_noise;
-
-    // Boosters
-    let booster_count = site.grid.count_tile(TileContent::BoosterPad);
-    let booster_bonus = if booster_count > 0 {
-        BOOSTER_GAIN_PER_UNIT * ops::powf(booster_count as f32, BOOSTER_DIMINISHING_EXP)
-    } else {
-        0.0
-    };
-
-    // SNR
-    let snr = (BASE_SIGNAL + booster_bonus - noise_floor).max(0.0);
-
-    // Derived multipliers
-    let comm_fault_multiplier = (1.0 - snr).clamp(0.0, 2.0);
-    let jam_multiplier = (1.5 - snr).clamp(0.5, 2.5);
-
-    // Staff effects
-    let restaurant_count = amenity_counts[2];
-    let staff_fault_multiplier = ops::powf(STAFF_FAULT_REDUCTION, restaurant_count as f32);
-    let staff_detection_bonus = restaurant_count > 0;
-
-    site.rf_environment = RfEnvironment {
-        noise_floor, snr, comm_fault_multiplier, jam_multiplier,
-        staff_fault_multiplier, staff_detection_bonus, booster_count,
-    };
-```
-
-### 9.3 Modified: stochastic_fault_system
-
-**Before (current):**
-```rust
-let fault_prob = charger.fault_probability(delta_hours) * failure_mult;
-if rng.random::<f32>() < fault_prob {
-    let fault_type = match rng.random_range(0..100) {
-        0..=40 => FaultType::CommunicationError,  // 40%
-        41..=65 => FaultType::PaymentError,        // 25%
-        66..=85 => FaultType::FirmwareFault,       // 20%
-        86..=95 => FaultType::GroundFault,         // 10%
-        _ => FaultType::CableDamage,               // 5%
-    };
-    inject_fault(&mut charger, fault_type, game_time);
-}
-```
-
-**After (new):**
-```rust
-let rf = multi_site.get_site(site_id).rf_environment;
-
-// Communication faults: driven by RF environment
-let base_comm_rate = 0.4 * charger.fault_probability(delta_hours);
-let comm_prob = base_comm_rate * rf.comm_fault_multiplier * rf.staff_fault_multiplier * failure_mult;
-if rng.random::<f32>() < comm_prob {
-    inject_fault(&mut charger, FaultType::CommunicationError, game_time);
-    continue;
-}
-
-// Hardware faults: MTBF-based (unchanged formula, but staff multiplier applied)
-let hw_prob = 0.6 * charger.fault_probability(delta_hours) * rf.staff_fault_multiplier * failure_mult;
-if rng.random::<f32>() < hw_prob {
-    let fault_type = match rng.random_range(0..100) {
-        0..=34 => FaultType::PaymentError,     // 35%
-        35..=64 => FaultType::FirmwareFault,   // 30%
-        65..=84 => FaultType::GroundFault,     // 20%
-        _ => FaultType::CableDamage,           // 15%
-    };
-    inject_fault(&mut charger, fault_type, game_time);
-}
-```
-
-### 9.4 Modified: check_connector_jam
-
-**Before:**
-```rust
-pub fn check_connector_jam(charger: &mut Charger, game_time: f32, tutorial_active: bool) -> bool {
-    let effective_chance = charger.effective_jam_chance();
-    if effective_chance > 0.0 {
-        let mut rng = rand::rng();
-        if rng.random::<f32>() < effective_chance {
-            inject_fault(charger, FaultType::CableDamage, game_time);
-            return true;
-        }
-    }
-    false
-}
-```
-
-**After:**
-```rust
-pub fn check_connector_jam(
-    charger: &mut Charger,
-    game_time: f32,
-    tutorial_active: bool,
-    rf_jam_multiplier: f32,
-) -> bool {
-    if tutorial_active { return false; }
-    let effective_chance = charger.effective_jam_chance() * rf_jam_multiplier;
-    if effective_chance > 0.0 {
-        let mut rng = rand::rng();
-        if rng.random::<f32>() < effective_chance {
-            inject_fault(charger, FaultType::CableDamage, game_time);
-            return true;
-        }
-    }
-    false
-}
-```
-
-### 9.5 Modified: fault_detection_system
-
-Add staff detection as a fallback when O&M is not present:
-
-```rust
-let should_detect = match oem_tier.detection_delay_secs() {
-    Some(delay) => elapsed >= delay,
-    None => {
-        // No O&M: check for restaurant staff detection
-        if rf.staff_detection_bonus {
-            elapsed >= STAFF_DETECTION_DELAY_SECS
-        } else {
-            false  // Not detected until a driver tries to charge
-        }
-    }
-};
-```
-
----
-
-## 10. Balance Calibration
-
-### 10.1 Design Targets
-
-The RF system should be calibrated so that:
-
-| Scenario | Target CommunicationError Rate | Player Experience |
-|----------|-------------------------------|-------------------|
-| Small site (2–3 chargers), no amenities, fair weather | ~0 comm faults/day | "Clean" early game — focus on learning other mechanics |
-| Medium site (4–6 chargers), 1 amenity, mixed weather | 1–2 comm faults/day | Noticeable but manageable — prompts first booster purchase |
-| Large site (8+ chargers), full amenities, rush hour | 3–5 comm faults/day without boosters | Pressure to invest in RF infrastructure |
-| Large site with 2–3 boosters and restaurant | 1–2 comm faults/day | Rewarding payoff for investment |
-
-### 10.2 Connector Jam Calibration
-
-With the default `connector_jam_chance` of 0.02 (2%):
-
-| Site Conditions | Effective Jam Rate | Player Experience |
-|----------------|-------------------|-------------------|
-| Low noise (SNR ≈ 1.0) | ~1% per session | Rare — barely noticed |
-| Medium noise (SNR ≈ 0.5) | ~2% per session | Occasional — matches old behavior |
-| High noise (SNR ≈ 0.1) | ~3.5% per session | Frequent enough to motivate boosters |
-
-### 10.3 Tuning Levers
-
-If the system needs balance adjustments during playtesting:
-
-| Lever | Effect | Location |
-|-------|--------|----------|
-| `BASE_SIGNAL` | Shifts entire SNR curve up/down | Constants |
-| `BOOSTER_GAIN_PER_UNIT` | How much each booster helps | Constants |
-| `BOOSTER_DIMINISHING_EXP` | How quickly boosters lose effectiveness | Constants |
-| Per-source noise weights | Individual contributor strength | `rf_environment_system` |
-| `comm_fault_multiplier` clamp range | Cap on comm fault severity | `rf_environment_system` |
-| `jam_multiplier` clamp range | Cap on connector jam severity | `rf_environment_system` |
-| `STAFF_FAULT_REDUCTION` | Restaurant fault reduction strength | Constants |
-
----
-
-## 11. Files Changed
-
-| File | Changes |
-|------|---------|
-| `src/resources/multi_site.rs` | Add `RfEnvironment` struct and field to `SiteState` |
-| `src/resources/site_grid.rs` | Add `TileContent::BoosterPad`, booster count helper |
-| `src/resources/build_state.rs` | Add `BuildTool::RfBooster` (1×1, $25k) |
-| `src/resources/asset_handles.rs` | Add `prop_rf_booster` image handle |
-| `src/systems/charger.rs` | New `rf_environment_system`; modify `stochastic_fault_system`, `check_connector_jam` |
-| `src/systems/driver.rs` | Pass `rf_jam_multiplier` to `check_connector_jam` calls |
-| `src/systems/build_input.rs` | Handle `BuildTool::RfBooster` placement |
-| `src/systems/scene.rs` | Render booster visual from grid |
-| `src/systems/mod.rs` | Register `rf_environment_system` in `Environment` set |
-| `src/ui/sidebar/operations_panel.rs` | Add "RF ENVIRONMENT" stats section |
-| `src/ui/sidebar/build_panels.rs` | Add RF Booster to infrastructure build panel |
-| `src/data/tiled_loader.rs` | Map `"BoosterPad"` to `TileContent::BoosterPad` |
-| `tests/charger_systems_test.rs` | Update tests, add RF environment tests |
-| `assets/props/prop_rf_booster.svg` | New antenna/repeater visual asset |
-
----
-
-## 12. Relationship to Other Systems
-
-| System | Interaction |
-|--------|------------|
-| **OCPP WebSocket** (`src/ocpp/`) | `CommunicationError` maps to `EVCommunicationError` in OCPP status notifications. RF-driven comm faults produce realistic OCPP traffic patterns. |
-| **O&M Software** (`fault_detection_system`) | O&M detection delay overrides staff detection (O&M is faster). Auto-remediation of comm faults works regardless of RF conditions. |
-| **Weather** (`EnvironmentState`) | Weather is a read-only input to RF. No feedback loop — RF doesn't affect weather. |
-| **Power Dispatch** (`power_dispatch_system`) | No direct interaction. Power allocation is unaffected by RF. |
-| **Demand/Drivers** (`driver_spawn_system`) | Driver count is a read-only input to RF noise. RF does not affect driver arrival or patience directly (only indirectly via faults). |
-| **Security System** | No RF interaction — security cameras are wired, not wireless. |
-| **Hacker System** (`src/systems/hacker.rs`) | Hackers could potentially exploit poor RF conditions in future expansions, but no interaction in this spec. |
+Run `cargo v2-check resources::rf::tests` for the numerical references, `cargo v2-check rf_sources` for charger and vehicle isolation, and `cargo v2-check wrist_displays` for the handheld. Use `cargo v2-check radio_tracks` for map navigation and site switching, and `v2/tools/verify-live.sh --quick management` for the 3D HUD and placement preview.

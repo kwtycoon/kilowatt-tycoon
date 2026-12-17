@@ -6,8 +6,9 @@
 #else
 #import bevy_pbr::{
     forward_io::{VertexOutput, FragmentOutput},
-    pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing},
+    pbr_functions::main_pass_post_lighting_processing,
 }
+#import kilowatt::forward::shade
 #endif
 #ifdef VISIBILITY_RANGE_DITHER
 #import bevy_pbr::pbr_functions::visibility_range_dither
@@ -57,7 +58,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     return deferred_output(in,pbr);
 #else
     var out: FragmentOutput;
-    out.color=main_pass_post_lighting_processing(pbr,apply_pbr_lighting(pbr));
+    out.color=main_pass_post_lighting_processing(pbr,shade(pbr));
     return out;
 #endif
 }

@@ -1862,6 +1862,20 @@
         },
         "colors": [],
         "ai_prompt": "Blue-green charging slip with a dashed outline and ivory anchor"
+      },
+      {
+        "id": 183,
+        "name": "QuarryBay",
+        "rust_variant": "QuarryBay",
+        "filename": "tile_quarry_bay.png",
+        "category": "quarry",
+        "properties": {
+          "locked": true,
+          "driveable": false,
+          "buildable": false
+        },
+        "colors": [],
+        "ai_prompt": "Concrete pull-through lane, tyre marks, amber lines, charging bolt and direction arrow"
       }
     ],
     "fixed_tiles": [
@@ -2253,6 +2267,66 @@
         ],
         "preferred_charger": "DcFast",
         "ai_prompt": "top-down electric firetruck #DC2626 bright red body, long rectangular silhouette, prominent emergency light bars on roof, water pump equipment visible from top, no visible wheels, heavy municipal emergency response vehicle"
+      },
+      {
+        "name": "HaulTruck",
+        "rust_variant": "HaulTruck",
+        "filename": "vehicle_haul_truck.png",
+        "dimensions": {
+          "width": 60,
+          "height": 158
+        },
+        "footprint_tiles": 3,
+        "compatible_chargers": [
+          "DcFast"
+        ],
+        "preferred_charger": "DcFast",
+        "ai_prompt": "Six muddy tyres, amber rock body and red aggregate load"
+      },
+      {
+        "name": "WheelLoader",
+        "rust_variant": "WheelLoader",
+        "filename": "vehicle_wheel_loader.png",
+        "dimensions": {
+          "width": 55,
+          "height": 135
+        },
+        "footprint_tiles": 3,
+        "compatible_chargers": [
+          "DcFast"
+        ],
+        "preferred_charger": "DcFast",
+        "ai_prompt": "Articulated electric loader with front bucket and glazed cab"
+      },
+      {
+        "name": "Excavator",
+        "rust_variant": "Excavator",
+        "filename": "vehicle_excavator.png",
+        "dimensions": {
+          "width": 55,
+          "height": 144
+        },
+        "footprint_tiles": 3,
+        "compatible_chargers": [
+          "DcFast"
+        ],
+        "preferred_charger": "DcFast",
+        "ai_prompt": "Yellow electric crawler excavator with a folded hydraulic arm"
+      },
+      {
+        "name": "Bulldozer",
+        "rust_variant": "Bulldozer",
+        "filename": "vehicle_bulldozer.png",
+        "dimensions": {
+          "width": 60,
+          "height": 126
+        },
+        "footprint_tiles": 3,
+        "compatible_chargers": [
+          "DcFast"
+        ],
+        "preferred_charger": "DcFast",
+        "ai_prompt": "Tracked electric dozer with a broad steel blade and rear ripper"
       },
       {
         "name": "CamperVan",

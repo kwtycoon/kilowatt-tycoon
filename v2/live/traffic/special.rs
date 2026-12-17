@@ -20,6 +20,7 @@ mod heavy;
 use heavy::truck;
 mod light;
 mod powertrain;
+pub(in crate::live) mod quarry;
 use light::{pickup, tractor};
 mod wheels;
 mod wipers;
@@ -132,6 +133,9 @@ pub(super) fn wheelbase(kind: VehicleType) -> f32 {
 }
 
 pub(super) fn hubs(kind: VehicleType) -> [Vec3; 2] {
+    if kind.is_quarry() {
+        return quarry::hubs(kind);
+    }
     if kind == CamperVan {
         return camper::hubs();
     }
@@ -160,6 +164,7 @@ pub(in crate::live) fn tandem(kind: VehicleType) -> impl Iterator<Item = (Vec3, 
 pub(super) fn bounds(kind: VehicleType) -> (f32, f32, f32) {
     match kind {
         CamperVan => camper::BOUNDS,
+        HaulTruck | WheelLoader | Excavator | Bulldozer => quarry::bounds(kind),
         Speedboat => super::marine::BOUNDS,
         Scooter => (-0.93, 0.99, 0.78),
         Motorcycle => (-1.03, 1.03, 0.84),
@@ -255,18 +260,42 @@ struct Assembly {
     body: Model,
     door: Model,
     wheels: Vec<Model>,
-    stock: Handle<StandardMaterial>,
+    accessory: Model,
 }
+
+impl Assembly {
+    fn new(kind: VehicleType, meshes: &mut Assets<Mesh>) -> Self {
+        let mut body = coachwork(kind);
+        let door = boarding::open_cab(&mut body, kind).bake(meshes);
+        let body = body.bake(meshes);
+        let wheels = axles(kind)
+            .iter()
+            .filter(|a| a.track > 0.)
+            .map(|a| wheel(kind, a).bake(meshes))
+            .collect();
+        let accessory = match kind {
+            Semi => heavy::trailer().bake(meshes),
+            Firetruck => heavy::monitor().bake(meshes),
+            Scooter => delivery_box().bake(meshes),
+            _ => Vec::new(),
+        };
+        Self {
+            body,
+            door,
+            wheels,
+            accessory,
+        }
+    }
+}
+
 #[derive(Resource)]
 pub(in crate::live) struct Parts {
     pub(super) plane: Handle<Mesh>,
     pub(super) contact: Handle<StandardMaterial>,
     finishes: [Handle<StandardMaterial>; 7],
     trim: Handle<StandardMaterial>,
-    cargo: Model,
+    stock: [Handle<StandardMaterial>; 4],
     fascias: [Model; 4],
-    trailer: Model,
-    monitor: Model,
     sockets: [connector::Socket; 2],
     pin_samples: [Model; 7],
     pub(super) indicators: [Handle<StandardMaterial>; 4],
@@ -284,24 +313,15 @@ impl FromWorld for Parts {
             .load("kw://v2/art/contact.png");
         let mut meshes = world.resource_mut::<Assets<Mesh>>();
         let plane = meshes.add(Plane3d::default().mesh().size(1., 1.));
-        let bodies: Vec<_> = KINDS
-            .into_iter()
-            .map(|kind| {
-                let mut body = coachwork(kind);
-                let door = boarding::open_cab(&mut body, kind).bake(&mut meshes);
-                let body = body.bake(&mut meshes);
-                let wheels = axles(kind)
-                    .iter()
-                    .filter(|a| a.track > 0.)
-                    .map(|a| wheel(kind, a).bake(&mut meshes))
-                    .collect();
-                (kind, body, door, wheels)
-            })
-            .collect();
-        let trailer = heavy::trailer().bake(&mut meshes);
-        let cargo = delivery_box().bake(&mut meshes);
+        // Recording needs every vehicle ready on frame one. Browsers
+        // only bake a family when it actually enters the simulation.
+        let mut fleet = HashMap::new();
+        if !cfg!(target_arch = "wasm32") {
+            for kind in KINDS {
+                fleet.insert(kind, Assembly::new(kind, &mut meshes));
+            }
+        }
         let fascias = fascia::prepare(&mut meshes);
-        let monitor = heavy::monitor().bake(&mut meshes);
         let sockets = [false, true].map(|bike| connector::Socket::new(&mut meshes, bike));
         let pin_samples = connector::samples(&mut meshes);
         let wiper = wipers::blade().bake(&mut meshes).remove(0).0;
@@ -310,27 +330,6 @@ impl FromWorld for Parts {
         let green = mats.add(company_paint(Color::srgb_u8(62, 130, 64)));
         let red = mats.add(company_paint(Color::srgb_u8(205, 32, 36)));
         let teal = mats.add(company_paint(Color::srgb_u8(0, 122, 130)));
-        let fleet = bodies
-            .into_iter()
-            .map(|(kind, body, door, wheels)| {
-                let stock = match kind {
-                    Bus | Scooter => &teal,
-                    Tractor => &green,
-                    Firetruck | Motorcycle => &red,
-                    _ => &blue,
-                }
-                .clone();
-                (
-                    kind,
-                    Assembly {
-                        body,
-                        door,
-                        wheels,
-                        stock,
-                    },
-                )
-            })
-            .collect();
         let finishes = [
             (0.677, 0.025, 0.0, [0.; 3]),
             (0.214, 0.696, 0.1, [0.; 3]),
@@ -371,10 +370,8 @@ impl FromWorld for Parts {
                 metallic: 0.129,
                 ..default()
             }),
-            cargo,
+            stock: [blue, green, red, teal],
             fascias,
-            trailer,
-            monitor,
             sockets,
             pin_samples,
             indicators: connector::indicators(&mut mats),
@@ -400,21 +397,26 @@ impl Parts {
         ));
     }
     fn draw(&self, p: &mut ChildSpawnerCommands, model: &Model, paint: &Handle<StandardMaterial>) {
+        self.draw_with(p,model,paint,&self.finishes);
+    }
+
+    fn draw_with(&self, p: &mut ChildSpawnerCommands, model: &Model, paint: &Handle<StandardMaterial>,
+        finishes:&[Handle<StandardMaterial>;7]) {
         for (mesh, slot) in model {
             let mut node = p.spawn((
                 Mesh3d(mesh.clone()),
                 MeshMaterial3d(if *slot == LIVERY.0 {
                     paint.clone()
                 } else if matches!(slot, 8 | 9) {
-                    self.finishes[AMBER.0].clone()
+                    finishes[AMBER.0].clone()
                 } else if *slot == BRAKE.0 {
-                    self.finishes[TAIL.0].clone()
+                    finishes[TAIL.0].clone()
                 } else if *slot == REVERSE.0 {
-                    self.finishes[3].clone()
+                    finishes[3].clone()
                 } else if *slot == geometry::TRIM {
                     self.trim.clone()
                 } else {
-                    self.finishes[*slot].clone()
+                    finishes[*slot].clone()
                 }),
             ));
             use vehicle::Lens;
@@ -439,14 +441,24 @@ impl Parts {
         }
     }
     pub(super) fn special(
-        &self,
+        &mut self,
+        meshes: &mut Assets<Mesh>,
         p: &mut ChildSpawnerCommands,
         kind: VehicleType,
         company: Option<Handle<StandardMaterial>>,
     ) {
+        self.fleet
+            .entry(kind)
+            .or_insert_with(|| Assembly::new(kind, meshes));
         let m = &self.fleet[&kind];
         let (front, rear, w) = super::bounds(kind);
-        let paint = company.as_ref().unwrap_or(&m.stock);
+        let [blue, green, red, teal] = &self.stock;
+        let paint = company.as_ref().unwrap_or(match kind {
+            Bus | Scooter => teal,
+            Tractor => green,
+            Firetruck | Motorcycle => red,
+            _ => blue,
+        });
         self.draw(p, &m.body, paint);
         if !m.door.is_empty() {
             p.spawn((
@@ -465,10 +477,10 @@ impl Parts {
                 Visibility::Inherited,
                 Transform::from_translation(super::FIRE_MONITOR),
             ))
-            .with_children(|head| self.draw(head, &self.monitor, paint));
+            .with_children(|head| self.draw(head, &m.accessory, paint));
         }
         if kind == Scooter && company.is_some() {
-            self.draw(p, &self.cargo, paint);
+            self.draw(p, &m.accessory, paint);
         }
         // Place the cast pools below the lamp clusters. Two-wheelers use
         // a single centreline light, other vehicles have a wide twin beam.
@@ -493,7 +505,7 @@ impl Parts {
             );
             p.spawn((Trailer, Transform::IDENTITY, Visibility::Inherited))
                 .with_children(|trailer| {
-                    self.draw(trailer, &self.trailer, paint);
+                    self.draw(trailer, &m.accessory, paint);
                     self.wheels(trailer, kind, paint, split(kind)..RIG.len());
                     self.shadow(
                         trailer,
@@ -590,6 +602,9 @@ fn coachwork(kind: VehicleType) -> Kit {
 /// panels, wheel assemblies, running boards and unarticulated trailer.
 #[cfg(test)]
 pub(super) fn check_panels(kind: VehicleType, variant: Option<u32>, out: &mut Vec<[Vec3; 3]>) {
+    if kind.is_quarry() {
+        return quarry::check_panels(kind, out);
+    }
     if kind == CamperVan {
         return camper::check_panels(out);
     }
@@ -627,6 +642,23 @@ pub(super) fn check_panels(kind: VehicleType, variant: Option<u32>, out: &mut Ve
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn each_vehicle_can_be_built_without_the_rest_of_the_fleet() {
+        for kind in KINDS {
+            let mut meshes = Assets::<Mesh>::default();
+            let vehicle = Assembly::new(kind, &mut meshes);
+            assert!(!vehicle.body.is_empty(), "{kind:?}");
+            let pairs = axles(kind).iter().filter(|a| a.track > 0.).count();
+            assert_eq!(vehicle.wheels.len(), pairs, "{kind:?}");
+            assert!(vehicle.wheels.iter().all(|wheel| !wheel.is_empty()));
+            assert_eq!(
+                !vehicle.accessory.is_empty(),
+                matches!(kind, Semi | Firetruck | Scooter),
+                "{kind:?}"
+            );
+        }
+    }
+
     #[test]
     fn specialty_bodies_fit_their_reserved_cells() {
         for kind in KINDS {

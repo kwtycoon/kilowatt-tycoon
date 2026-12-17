@@ -42,6 +42,8 @@ pub(super) struct Recording {
     requested: usize,
     completed: usize,
     stream: Option<Stream<File>>,
+    size: UVec2,
+    target: Option<Handle<Image>>,
 }
 
 impl Recording {
@@ -49,6 +51,9 @@ impl Recording {
         Self::install_from(app, "KW_TOUR_FRAMES");
     }
     pub(super) fn install_from(app: &mut App, variable: &str) {
+        Self::install_at(app,variable,UVec2::new(1920,1080),None);
+    }
+    pub(super) fn install_at(app:&mut App, variable:&str, size:UVec2,target:Option<Handle<Image>>) {
         let directory = std::env::var_os(variable).map(PathBuf::from);
         let audio = std::env::var_os("KW_CONNECTOR_AUDIO").is_some();
         let mut stream = None;
@@ -64,15 +69,19 @@ impl Recording {
             if audio {
                 app.insert_resource(Track::open(dir));
             }
-            app.add_systems(Startup, |mut window: Single<&mut Window>| {
+            if target.is_none(){
+            app.add_systems(Startup, move |mut window: Single<&mut Window>| {
                 // Winit applies a change of scale factor to a simultaneous
                 // physical resize. Keep the host DPI to avoid halving the
                 // movie on a 2x display. UI scales independently as usual.
-                window.resolution.set_physical_resolution(1920, 1080);
+                window.resolution.set_physical_resolution(size.x,size.y);
             });
+            }
         }
         app.insert_resource(Self {
             directory,
+            size,
+            target,
             audio,
             stream,
             ..default()
@@ -99,7 +108,8 @@ impl Recording {
         if self.audio {
             commands.queue(Track::frame);
         }
-        let mut request = commands.spawn(Screenshot::primary_window());
+        let target=self.target.as_ref().map_or_else(Screenshot::primary_window, |image| Screenshot::image(image.clone()));
+        let mut request = commands.spawn(target);
         if self.stream.is_none() {
             request.observe(save_to_disk(dir.join(format!("{index:05}.png"))));
         }
@@ -107,7 +117,7 @@ impl Recording {
             move |shot: On<ScreenshotCaptured>, mut frames: ResMut<Recording>| {
                 assert_eq!(
                     shot.image.size(),
-                    UVec2::new(1920, 1080),
+                    frames.size,
                     "movie frame resized"
                 );
                 if let Some(stream) = &mut frames.stream {

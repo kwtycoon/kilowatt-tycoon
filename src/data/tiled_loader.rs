@@ -28,6 +28,7 @@ pub fn parse_archetype(s: &str) -> Option<SiteArchetype> {
         "gas_station" | "gasstation" => Some(SiteArchetype::GasStation),
         "fleet_depot" | "fleetdepot" => Some(SiteArchetype::FleetDepot),
         "marina" => Some(SiteArchetype::Marina),
+        "dirtworks" => Some(SiteArchetype::Dirtworks),
         "scooter_hub" | "scooterhub" | "scooter_alley" | "scooteralley" => {
             Some(SiteArchetype::ScooterHub)
         }
@@ -50,6 +51,7 @@ pub fn parse_tile_content(content_type: &str) -> TileContent {
         "OpenWater" => TileContent::OpenWater,
         "Dock" => TileContent::Dock,
         "CamperBay" => TileContent::CamperBay,
+        "QuarryBay" => TileContent::QuarryBay,
         "BoatSlip" => TileContent::BoatSlip,
         "Concrete" => TileContent::Concrete,
         "ChargerPad" => TileContent::ChargerPad,
@@ -191,6 +193,7 @@ pub fn tile_id_to_content(tile_id: u32) -> TileContent {
         179 => TileContent::OpenWater,
         180 => TileContent::Dock,
         181 => TileContent::CamperBay,
+        183 => TileContent::QuarryBay,
         182 => TileContent::BoatSlip,
         166..=177 => TileContent::Concrete, // APAC driveable paving variants
         _ => {
@@ -359,6 +362,7 @@ fn should_tile_be_locked(tile_id: u32, content: &TileContent) -> bool {
             | TileContent::OpenWater
             | TileContent::Dock
             | TileContent::CamperBay
+            | TileContent::QuarryBay
             | TileContent::BoatSlip
             | TileContent::StoreWall
             | TileContent::StoreEntrance
@@ -403,6 +407,7 @@ fn tile_content_to_string(content: &TileContent) -> String {
         TileContent::OpenWater => "OpenWater",
         TileContent::Dock => "Dock",
         TileContent::CamperBay => "CamperBay",
+        TileContent::QuarryBay => "QuarryBay",
         TileContent::BoatSlip => "BoatSlip",
         TileContent::Concrete => "Concrete",
         TileContent::ChargerPad => "ChargerPad",

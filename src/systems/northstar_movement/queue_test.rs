@@ -53,6 +53,11 @@ fn scooter_alley_clears() {
 }
 
 #[test]
+fn dirtworks_clears() {
+    check(SiteArchetype::Dirtworks, &[(8, 10), (12, 10), (20, 10)]);
+}
+
+#[test]
 fn breakwater_marina_clears() {
     check(SiteArchetype::Marina, &[(10, 13), (11, 8), (4, 13), (8, 8)]);
 }
@@ -112,6 +117,7 @@ pub(crate) fn load_site(kind: SiteArchetype) -> SiteState {
         FleetDepot => ("03_central_fleet_plaza", Some((4, 6))),
         ScooterHub => ("04_scooter_alley", None),
         Marina => ("05_breakwater_marina", Some((2, 9))),
+        Dirtworks => ("06_dirtworks_depot", Some((1, 9))),
     };
     let map = tiled::Loader::new()
         .load_tmx_map(
@@ -148,7 +154,7 @@ fn every_single_bay_and_mixed_installation() {
     use SiteArchetype::*;
     let mut failures = 0;
     let mut days = 0;
-    for kind in [ParkingLot, GasStation, FleetDepot, ScooterHub, Marina] {
+    for &kind in SiteArchetype::all_variants() {
         let site = load_site(kind);
         let mut pads: Vec<_> = site
             .grid
@@ -162,7 +168,13 @@ fn every_single_bay_and_mixed_installation() {
         pads.sort_by_key(|p| p.0);
         let mut layouts: Vec<_> = pads.iter().map(|p| vec![*p]).collect();
         layouts.push(pads.clone());
-        if kind != ScooterHub {
+        if kind == Dirtworks {
+            for (i, pad) in pads.iter_mut().enumerate() {
+                pad.1 = [DCFC350, DCFC50, DCFC100, DCFC150][i % 4];
+            }
+            layouts.push(vec![pads[0], *pads.last().unwrap()]);
+            layouts.push(pads);
+        } else if kind != ScooterHub {
             for (i, pad) in pads.iter_mut().enumerate() {
                 pad.1 = [L2, DCFC350, L2, DCFC50, L2, DCFC100, L2, DCFC150][i % 8];
             }

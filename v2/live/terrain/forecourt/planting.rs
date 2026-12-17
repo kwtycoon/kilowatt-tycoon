@@ -272,7 +272,7 @@ pub(super) fn bed(
 
 // Mown patches at the cell interior, longer and denser at the edge.
 // A broad wind direction unifies the smaller clumps within each cell.
-pub(super) fn turf(
+pub(in crate::live::terrain) fn turf(
     b: &mut Block,
     rng: &mut StdRng,
     center: Vec3,
@@ -285,7 +285,7 @@ pub(super) fn turf(
         return;
     }
     let (count, colors, growth) = match kind {
-        SiteArchetype::FleetDepot => {
+        SiteArchetype::FleetDepot | SiteArchetype::Dirtworks => {
             let count = if fringe {
                 rng.random_range(3..8)
             } else {

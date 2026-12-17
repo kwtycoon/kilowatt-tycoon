@@ -259,7 +259,7 @@ fn follow_keeps_the_handle_and_tail_visible_around_both_bumpers() {
 #[test]
 fn follow_keeps_the_flexible_lead_visible_past_vehicle_panels() {
     use crate::live::{
-        equipment::lead::{Cable, Deployment},
+        equipment::lead::{Cable, Deployment, Suspension},
         traffic::geometry::Panels,
     };
     let mut cache = None;
@@ -297,7 +297,7 @@ fn follow_keeps_the_flexible_lead_visible_past_vehicle_panels() {
                 vehicle: Some((f.body, f.bounds)),
             }
             .local(plan.base, plan.model);
-            let lead = Cable::new(plan.model, deploy);
+            let lead = Cable::suspended(plan.model, deploy,Suspension::for_vehicle(kind).pin(plan.model,deploy.side));
             let shoulder = plan.base.transform_point(lead.points[charger::NODES - 2]);
             let handle = f
                 .plug
@@ -326,7 +326,7 @@ fn follow_keeps_the_flexible_lead_visible_past_vehicle_panels() {
 #[test]
 fn cable_lens_contains_hoist_entire_curve_and_socket_in_both_rows() {
     use crate::live::{
-        equipment::lead::{Cable, Deployment},
+        equipment::lead::{Cable, Deployment, Suspension},
         management::Bay,
         traffic::geometry::Panels,
     };
@@ -355,6 +355,7 @@ fn cable_lens_contains_hoist_entire_curve_and_socket_in_both_rows() {
             let stored = t == plan.lift;
             let socket = local(plan.socket.translation);
             let bay = Bay {
+                suspension:Suspension::for_vehicle(kind),
                 base: plan.base,
                 model,
                 side,
@@ -376,7 +377,7 @@ fn cable_lens_contains_hoist_entire_curve_and_socket_in_both_rows() {
                     vehicle: Some((frame.body, frame.bounds)),
                 }
                 .local(plan.base, model);
-                Cable::new(model, deployment).points
+                Cable::suspended(model, deployment,bay.suspension.pin(model,side)).points
             };
             let points = charger::wire_path(model, &line);
             for aspect in [0.9, 4. / 3., 16. / 9.] {
@@ -389,7 +390,7 @@ fn cable_lens_contains_hoist_entire_curve_and_socket_in_both_rows() {
                     assert_eq!(local(bay.focus(false, 86.).eye()).x.signum(), expected);
                 }
                 let ends = [
-                    charger::anchor(model, side),
+                    bay.suspension.pin(model, side),
                     bay.plug,
                     bay.socket.unwrap_or(bay.plug),
                 ];

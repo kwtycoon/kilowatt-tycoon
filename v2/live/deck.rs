@@ -28,6 +28,7 @@ pub(super) enum Action {
     Close,
     Guide,
     Activity,
+    Radio,
     Garage,
     Weather,
     Start,
@@ -188,6 +189,11 @@ fn spawn(mut commands: Commands, assets: Res<AssetServer>) {
             }
             row.spawn((button(Action::Activity), Name::new("Station operations")))
                 .with_child((text("", 16., PAPER), Label::Bays));
+            row.spawn((
+                button(Action::Radio),
+                Name::new("Station RF · Open Operations"),
+            ))
+            .with_children(|b| ui::spawn_rf_indicator(b, font.clone()));
         });
     commands
         .spawn(panel(Node {
@@ -351,7 +357,7 @@ fn spawn(mut commands: Commands, assets: Res<AssetServer>) {
                                 (
                                     Action::Open(Tab::StatsOperations),
                                     "Operations",
-                                    "Check faults, wear and crew status",
+                                    "Check RF, faults, wear and crew status",
                                     "detect",
                                 ),
                                 (
@@ -516,7 +522,7 @@ fn navigate(
             {
                 Some(Action::Open(Tab::BuildChargers))
             }
-            Some(Action::Activity) => Some(Action::Open(Tab::StatsOperations)),
+            Some(Action::Activity | Action::Radio) => Some(Action::Open(Tab::StatsOperations)),
             other => other,
         };
         if matches!(
@@ -755,6 +761,7 @@ impl Bays {
         } else {
             format!("{} charging  ·  {} ready", self.charging, self.ready)
         };
+        let primary_len = info.len();
         if self.held > 0 {
             info.push_str(&format!("  ·  {} held", self.held));
         }
@@ -764,15 +771,21 @@ impl Bays {
         if self.faults > 0 {
             let suffix = if self.faults == 1 { "" } else { "s" };
             info.push_str(&format!("  ·  {} fault{suffix}", self.faults));
-            (info, WARN)
         } else if self.worn > 0 {
             info.push_str(&format!("  ·  {} worn", self.worn));
-            (info, GOLD)
-        } else if self.disabled > 0 || self.held > 0 {
-            (info, GOLD)
-        } else {
-            (info, MINT)
         }
+        // Leave space for RF and the clock on a crowded station.
+        if info.chars().count() > 32 {
+            info.replace_range(primary_len..primary_len + "  ·  ".len(), "\n");
+        }
+        let color = if self.faults > 0 {
+            WARN
+        } else if self.disabled + self.held + self.worn > 0 {
+            GOLD
+        } else {
+            MINT
+        };
+        (info, color)
     }
 }
 
@@ -842,7 +855,7 @@ fn readings(
                     * weather.current_weather.charger_health_multiplier();
                 if limit < 0.995 {
                     color.set_if_neq(TextColor(GOLD));
-                    format!("{name}  {local}   ·   {:.0}% power", 100. * limit)
+                    format!("{name}  {local}\n{:.0}% power", 100. * limit)
                 } else {
                     color.set_if_neq(TextColor(PAPER));
                     format!("{name}  {local}")
@@ -893,7 +906,9 @@ fn readings(
                 false
             }
             Action::Guide | Action::Weather => false,
-            Action::Activity => mode.drawer && nav.secondary == Tab::StatsOperations,
+            Action::Activity | Action::Radio => {
+                mode.drawer && nav.secondary == Tab::StatsOperations
+            }
             Action::Garage => false,
         };
         let color = if *action == Action::Start && on {
@@ -909,6 +924,9 @@ fn readings(
             Color::NONE
         } else if *action == Action::Guide {
             Color::srgb_u8(87, 65, 27)
+        } else if on && *action == Action::Radio {
+            // Preserve warning contrast even when Operations is selected.
+            Color::srgb_u8(32, 53, 71)
         } else if on {
             Color::srgb_u8(23, 98, 87)
         } else if matches!(

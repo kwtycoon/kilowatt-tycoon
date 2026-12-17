@@ -121,7 +121,7 @@ pub(super) fn inspect(
             Some(Island::new(
                 center,
                 vec2(dx as f32, -dy as f32),
-                tile == TileContent::CamperBay,
+                tile.pulls_through(),
             ))
         })
         .collect::<Vec<_>>();
@@ -150,9 +150,13 @@ pub(super) fn inspect(
                     let gap = other.clearance(part);
                     assert!(
                         gap >= 0.,
-                        "Body overlap at frame {} between {} and {driver}, {gap:.3} m",
+                        "Body overlap at frame {} between {} and {driver}, {gap:.3} m. Centres {:?}, {:?}, axes {:?}, {:?}",
                         *frame,
-                        d.id
+                        d.id,
+                        other.center,
+                        part.center,
+                        other.along,
+                        part.along
                     );
                 }
             }

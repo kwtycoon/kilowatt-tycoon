@@ -4,6 +4,7 @@ use super::*;
 use crate::live::bay;
 use std::f32::consts::{FRAC_PI_2, TAU};
 mod planting;
+pub(super) use planting::turf;
 mod protection;
 mod reserve;
 pub(super) use protection::wheel_stop;
@@ -288,7 +289,7 @@ fn drain(b: &mut Block, p: Vec3) {
 
 pub(super) fn island(b: &mut Block, grid: &SiteGrid, i: i32, j: i32, p: Vec3) {
     let (x, z) = (p.x, p.z);
-    if grid.get_content(i + 1, j) == CamperBay {
+    if grid.get_content(i + 1, j).pulls_through() {
         let mut slab = Block::default();
         foundation(&mut slab, grid, i, j, Vec3::ZERO, 1., false);
         super::streets::turn_row(b, slab, p, -1.);
@@ -403,7 +404,11 @@ pub(super) fn verge(
         reserve::edges(b, grid, (i, j), p, kind);
     }
     let fringe = i == 0 || j == 0 || i == grid.width - 1;
-    planting::turf(b, &mut rng, center, depth, kind, fringe);
+    // Web rebuilds this batch after a purchase. Retain the textured ground,
+    // boundaries and curbs, without regenerating individual blades of grass.
+    if !cfg!(target_arch = "wasm32") {
+        planting::turf(b, &mut rng, center, depth, kind, fringe);
+    }
     for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
         let next = grid.get_content(i + dx, j + dy);
         if !grid.is_valid(i + dx, j + dy) || matches!(next, Empty | Grass) {
@@ -447,7 +452,7 @@ pub(super) fn verge(
                 }
             }
         }
-        if desert {
+        if desert || cfg!(target_arch = "wasm32") {
             continue;
         }
         let garden = (next.is_parking() || matches!(next, Lot | ChargerPad)) && span >= 3.9;

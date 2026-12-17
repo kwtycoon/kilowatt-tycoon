@@ -26,6 +26,26 @@ for folder in v2/art/*/; do
 done
 cp v2/live/locations/*.jpg "$stage/v2/live/locations/"
 
+# Keep Trunk usable without the optional Node art tools on a Rust-only
+# checkout. Release CI installs the pinned dependencies before staging.
+boot=
+station=
+full=
+if command -v node >/dev/null && node -e 'process.exit(Number(process.versions.node.split(".")[0]) >= 20 ? 0 : 1)'; then
+    if [ -d v2/node_modules/@gltf-transform/functions ]; then
+        # Preserve the same logical paths for both qualities. Only copy
+        # staged runtime assets, before any LOD or pack generation.
+        full=full
+        mkdir -p "$stage/$full"
+        cp -R "$stage/v2" "$stage/$full/"
+        node v2/tools/web-assets.mjs
+    else
+        echo "Using full-size models. Run npm ci --prefix v2 for browser LODs." >&2
+    fi
+    boot=$(node tools/pack_web.mjs)
+    station=$(node tools/pack_web.mjs station)
+fi
+
 # Static hosts may serve .wasm and .glb without transfer compression.
 # Keep plain files for browsers without streaming gzip and for failed fetches.
 engine=$(wc -c "$stage"/*.wasm | awk 'END { print $1 }')
@@ -33,6 +53,14 @@ packed=
 if command -v gzip >/dev/null; then
     for file in "$stage"/*.wasm "$stage"/v2/art/*/*.glb; do
         gzip -n -6 -c "$file" > "$file.gz"
+    done
+    if [ -n "$full" ]; then
+        for file in "$stage/$full"/v2/art/*/*.glb; do
+            gzip -n -6 -c "$file" > "$file.gz"
+        done
+    fi
+    for pack in "$boot" "$station"; do
+        if [ -n "$pack" ]; then gzip -n -6 -c "$stage/$pack" > "$stage/$pack.gz"; fi
     done
     packed=gzip
 fi
@@ -42,6 +70,7 @@ launcher=$(cksum < "$stage/assets/js/launch.js" | awk '{print $1}')
 style=$(cksum < "$stage/assets/css/launch.css" | awk '{print $1}')
 sed -e "s/data-engine-bytes=\"0\"/data-engine-bytes=\"$engine\"/" \
     -e "s/data-packed=\"\"/data-packed=\"$packed\"/" \
+    -e "s|id=\"game-launch\"|id=\"game-launch\" data-boot=\"$boot\" data-station=\"$station\" data-full=\"$full\"|" \
     -e "s|assets/js/launch.js|assets/js/launch.js?v=$launcher|" \
     -e "s|assets/css/launch.css|assets/css/launch.css?v=$style|" \
     "$stage/index.html" > "$stage/index.html.tmp"

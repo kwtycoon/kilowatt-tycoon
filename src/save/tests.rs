@@ -521,7 +521,10 @@ fn real_map_company_restores_hardware_and_site_scoped_dispatches() {
     let (first, second) = (charger(w, SiteId(1)), charger(w, SiteId(2)));
     assert_ne!(old1, first);
     assert_ne!(old2, second);
-    assert_eq!(w.resource::<ChargerIndex>().count(), 5);
+    assert_eq!(
+        w.resource::<ChargerIndex>().count(),
+        SiteArchetype::all_variants().len()
+    );
     assert_eq!(w.query::<&Transformer>().iter(w).count(), count);
     for (e, unit) in w.query::<(Entity, &Transformer)>().iter(w) {
         let parent = w
@@ -560,7 +563,14 @@ fn real_map_company_restores_hardware_and_site_scoped_dispatches() {
     assert_eq!(tech.travel_remaining(), Some(120.));
     assert_eq!(tech.dispatch_queue[0].charger_entity, second);
     let sites = w.resource::<MultiSiteManager>();
-    assert_eq!(sites.viewed_site_id, Some(SiteId(5)));
+    assert_eq!(
+        sites.viewed_site_id,
+        Some(SiteId(SiteArchetype::all_variants().len() as u32))
+    );
+    assert_eq!(
+        sites.active_site().unwrap().archetype,
+        SiteArchetype::Dirtworks
+    );
     for (id, site) in sites.owned_sites_list() {
         assert_eq!(site.bess_state.soc_kwh, 129.);
         assert_eq!(site.solar_state.installed_kw_peak, 48.);

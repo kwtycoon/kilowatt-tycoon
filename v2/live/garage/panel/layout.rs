@@ -62,6 +62,7 @@ impl Layout {
             FleetDepot => 0xe29a25,
             ScooterHub => 0x278e97,
             Marina => 0x176891,
+            Dirtworks => 0xca6714,
         }
     }
 
@@ -73,6 +74,7 @@ impl Layout {
             FleetDepot => 2,
             ScooterHub => 3,
             Marina => 4,
+            Dirtworks => 6,
         }
     }
 

@@ -32,7 +32,8 @@ pub(in super::super) fn leaves(server: &AssetServer) -> StandardMaterial {
     };
     StandardMaterial {
         base_color_texture: Some(map("kw://v2/art/botany/leaves.ktx2", true)),
-        normal_map_texture: Some(map("kw://v2/art/botany/leaves-normal.ktx2", false)),
+        normal_map_texture: (!cfg!(target_arch = "wasm32"))
+            .then(|| map("kw://v2/art/botany/leaves-normal.ktx2", false)),
         alpha_mode: AlphaMode::Mask(0.42),
         double_sided: true,
         cull_mode: None,

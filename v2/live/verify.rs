@@ -16,6 +16,9 @@ use kilowatt_tycoon::{
 };
 use std::{path::PathBuf, time::Duration};
 
+#[path = "dirtworks/test.rs"]
+mod dirtworks;
+
 #[path = "cast_test.rs"]
 mod cast_test;
 
@@ -135,6 +138,11 @@ pub(super) fn install(app: &mut App) {
         Update,
         kilowatt_tycoon::systems::RandomIncidents.run_if(|| false),
     );
+    if super::dirtworks::option("verify-dirtworks-film"){return;}
+    if std::env::args().any(|s| s == "--verify-dirtworks") {
+        dirtworks::install(app);
+        return;
+    }
     if std::env::args().any(|s| s == "--verify-garage-practice") {
         return;
     }
@@ -410,7 +418,11 @@ fn drive(
             let target = selected.0.expect("camera picked charger");
             assert_eq!(chargers.get(target).unwrap().grid_position, Some((6, 9)));
         }
-        build.selected_tool = BuildTool::Select;
+        // After setup the management check selects tools through the HUD.
+        // Preserve its selection while it moves the pointer over the lot.
+        if !(run.management && run.capture) {
+            build.selected_tool = BuildTool::Select;
+        }
         return;
     };
     build.selected_tool = tool;

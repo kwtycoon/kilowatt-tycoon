@@ -123,6 +123,7 @@ fn sites(app: &mut App) {
                 sync_site_pathfinding,
             ),
             cleanup_sold_charger_references,
+            rf_environment_system,
         )
             .chain()
             .in_set(GridSync),
@@ -236,10 +237,7 @@ fn charging(app: &mut App) {
     );
     app.add_systems(
         Update,
-        (
-            environment_system,
-            (log_environment_changes, rf_environment_system),
-        )
+        (environment_system, log_environment_changes)
             .chain()
             .in_set(Environment),
     );

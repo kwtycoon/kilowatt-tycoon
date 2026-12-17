@@ -1,15 +1,7 @@
 // Offline contract between studio.py's packed GLBs and live/operators.rs.
 // Check the exported bytes as well as Blender's metadata, without a renderer.
 import assert from 'node:assert/strict'
-import {createHash} from 'node:crypto'
 import {readFile} from 'node:fs/promises'
-
-// This local asset keeps the Blender source rebuildable, including in
-// the standalone model bundle. Rebuild it with extract_head.py.
-const pilot = await readFile(new URL('../../../artwork/v2/ant-pilot.glb', import.meta.url))
-assert.equal(createHash('sha256').update(pilot).digest('hex'),
-  'f58607ddcdf5ca83ae1737b10e95126053f7e369b79c5d19b99369f9c4d959a6',
-  'unexpected Ant head source')
 
 function unpack(bytes) {
   assert.equal(bytes.toString('ascii', 0, 4), 'glTF', 'expected a GLB')
@@ -38,8 +30,27 @@ function unpack(bytes) {
 // The exporter uses tightly packed floats, normalized colours and unsigned indices.
 function array(gltf, binary, id, type) {
   const a = gltf.accessors[id]
-  assert(a?.type === type && !a.sparse && Number.isInteger(a.count) && a.count > 0,
+  assert(a?.type === type && Number.isInteger(a.count) && a.count > 0,
     `invalid ${type} accessor ${id}`)
+  if (a.sparse) {
+    // Only the front of Antonia's shell moves. Blender encodes those
+    // displacements as sorted overrides on an implicit all-zero array.
+    const {indices, values, count} = a.sparse
+    assert(type === 'VEC3' && a.componentType === 5126 && a.bufferView == null)
+    assert(Number.isInteger(count) && count > 0 && count <= a.count)
+    const keys = packed(gltf, binary, {...indices, count}, 'SCALAR', id)
+    const offsets = packed(gltf, binary, {...values, count, componentType: 5126}, type, id)
+    const data = new Float32Array(3*a.count)
+    keys.forEach((key,i) => {
+      assert(key < a.count && (!i || key > keys[i-1]), `bad sparse index on ${id}`)
+      data.set(offsets.subarray(3*i, 3*i+3), 3*key)
+    })
+    return data
+  }
+  return packed(gltf, binary, a, type, id)
+}
+
+function packed(gltf, binary, a, type, id) {
   const view = gltf.bufferViews[a.bufferView]
   const Type = ({5121: Uint8Array, 5123: Uint16Array, 5125: Uint32Array, 5126: Float32Array})[a.componentType]
   assert(Type && view?.buffer === 0, `unsupported format in accessor ${id}`)
@@ -192,6 +203,47 @@ const servicePivots = {
   ForearmL: [.289,1.049,.057], ForearmR: [-.289,1.029,.043],
 }
 
+// Absolute glTF coordinates in metres. Rehearsal rotates the feelers about
+// the sockets, while the timer's sweep hand must stay centred on its rivet.
+const antPivots = {
+  Head: [0,1.428,.011], Jaw: [0,1.428,.011],
+  AntennaL: [.062,1.659,.064], AntennaR: [-.062,1.659,.064],
+  SecondHand: [0,1.19,.1726],
+}
+
+function checkSpeech(g, binary, mesh, pivot) {
+  assert.deepEqual(mesh.extras?.targetNames, ['Speak', 'Round'])
+  assert.deepEqual(mesh.weights, [0, 0], 'expected the resting smile')
+  const moved = new Set()
+  for (const part of mesh.primitives) {
+    const mat = g.materials[part.material].name
+    const xyz = array(g, binary, part.attributes.POSITION, 'VEC3')
+    assert.equal(part.targets?.length, 2, `missing speech poses on ${mat}`)
+    for (const [k,target] of part.targets.entries()) {
+      const delta = array(g, binary, target.POSITION, 'VEC3')
+      const tilt = array(g, binary, target.NORMAL, 'VEC3')
+      assert(delta.length === xyz.length && tilt.length === xyz.length)
+      assert(delta.every(Number.isFinite) && tilt.every(Number.isFinite))
+      let drop = 0
+      const tips = new Set()
+      for (let i = 0; i < xyz.length; i += 3) {
+        const side = Math.sign(xyz[i])
+        if (xyz[i+1] + pivot[1] > 1.513) {
+          assert(Math.hypot(delta[i],delta[i+1],delta[i+2]) < .000001, 'speech moved the eyes')
+        }
+        drop = Math.max(drop, -delta[i+1])
+        if (mat === 'Copper tips' && (k ? -1 : 1)*side*delta[i] > (k ? .0019 : .008))
+          tips.add(side)
+      }
+      assert(drop > .006 && drop < .0105, `unexpected jaw travel on ${mat}`)
+      if (mat === 'Copper tips') assert.equal(tips.size, 2, 'both mandibles must articulate')
+    }
+    moved.add(mat)
+  }
+  for (const mat of ['Chestnut carapace', 'Mouth recess', 'Copper tips'])
+    assert(moved.has(mat), `missing speech surface ${mat}`)
+}
+
 function check(model, bytes) {
   const {gltf: g, binary} = unpack(bytes)
   const service = model === 'service'
@@ -199,6 +251,9 @@ function check(model, bytes) {
     ? Object.fromEntries(Object.keys(servicePivots).map(k => [k, null]))
     : {Base: null, Chest: 'Base', ArmL: 'Chest', ArmR: 'Chest', Head: 'Chest'}
   if (model === 'ant' || model === 'mallard') parents.Lids = 'Head'
+  if (model === 'ant') Object.assign(parents, {
+    Jaw: 'Head', AntennaL: 'Head', AntennaR: 'Head', SecondHand: 'Chest',
+  })
   if (model === 'doc') parents.Tail = 'Base'
   if (model !== 'ant' && !service) parents.WristR = 'ArmR'
   if (model === 'mallard') parents.WristL = 'ArmL'
@@ -230,7 +285,13 @@ function check(model, bytes) {
     if (node.name === 'ArmR') assert(pivot[0] < 0, 'ArmR must be on screen left')
     const parts = g.meshes[node.mesh]?.primitives
     assert(parts?.length, `empty joint ${node.name}`)
-    if (model === 'ant' && node.name === 'ArmL') checkConnector(g, binary, parts, pivot)
+    if (model === 'ant') {
+      const expected = antPivots[node.name]
+      if (expected) assert(pivot.every((x,i) => Math.abs(x-expected[i]) < .00001),
+        `incorrect Ant pivot for ${node.name}`)
+      if (node.name === 'ArmL') checkConnector(g, binary, parts, pivot)
+      if (node.name === 'Jaw') checkSpeech(g, binary, g.meshes[node.mesh], pivot)
+    }
     if (model === 'mallard' && node.name === 'Head') {
       const webs = g.nodes.find(n => n.name === 'Plumes')
       assert(webs && (!webs.translation || webs.translation.every(v => Math.abs(v) < 1e-6)),
@@ -273,10 +334,14 @@ function check(model, bytes) {
               assert(drop[eye] > .003 && rise[eye] > drop[eye] && rise[eye] < .017,
                 `missing upper or lower sweep on eye ${eye}`)
             }
+          } else for (const eye of [0, 1]) {
+            assert(rise[eye] > .008 && rise[eye] < .019 && drop[eye] > 2*rise[eye],
+              `incomplete compound eye closure on eye ${eye}`)
           }
           return Math.max(...drop)
         })
-        assert(travel[0] > .003 && travel[1] > .007 && travel[1] < .014 &&
+        const [min,max] = model === 'ant' ? [.042,.045] : [.007,.014]
+        assert(travel[0] > .003 && travel[1] > min && travel[1] < max &&
           Math.abs(travel[1] - 2 * travel[0]) < .001, 'incorrect eyelid travel')
       }
       assert(uv.length === count * 2 && uv.every(Number.isFinite), 'bad UV set')
@@ -337,10 +402,9 @@ function check(model, bytes) {
     if (image.mimeType === 'image/png') {
       assert.equal(binary.readUInt32BE(offset), 0x89504e47, 'invalid PNG')
       const side = binary.readUInt32BE(offset+16)
-      const portrait = model === 'ant' && image.name?.startsWith('Dispatcher-')
-      const vane = /^(?:keratin|feathers)-/.test(image.name)
-      const detail = /^(?:worsted|saddle)-/.test(image.name)
-      assert.equal(side, portrait ? 2048 : vane ? 1024 : detail ? 512 : 256, `unexpected texture dimensions for ${image.name}`)
+      const portrait = /^(?:keratin|feathers|Carapace)-/.test(image.name)
+      const detail = /^(?:worsted|saddle|Toecap)-/.test(image.name)
+      assert.equal(side, portrait ? 1024 : detail ? 512 : 256, `unexpected texture dimensions for ${image.name}`)
       assert.equal(binary.readUInt32BE(offset+20), side)
     } else {
       assert.equal(image.mimeType, 'image/jpeg')
@@ -348,8 +412,11 @@ function check(model, bytes) {
     }
   }
   if (model === 'ant') {
-    for (const name of ['Dispatcher-face', 'Dispatcher-detail', 'Dispatcher-roughness', 'Iris', 'Cornea', 'Tear film']) {
-      assert(g.images.some(image => image.name === name), `missing pilot texture ${name}`)
+    for (const prefix of ['Carapace', 'Ommatidium', 'chitin', 'suede', 'Toecap']) {
+      for (const map of ['albedo', 'roughness', 'normal']) {
+        const name = `${prefix}-${map}`
+        assert(g.images.some(image => image.name === name), `missing Ant texture ${name}`)
+      }
     }
   }
   const sources = new Set()

@@ -283,7 +283,7 @@ fn commands(
         }
         let base = equipment::mounting(&scene, site, (x, y));
         let model = equipment::model_for(c);
-        let bay = views::Bay::new(unit, base, model, super::inspect::lead(c), &handling);
+        let bay = views::Bay::new(unit, base, model, super::inspect::lead(c), equipment::lead::Suspension::at(site), &handling);
         let mut prior = mode
             .detail
             .map_or_else(|| mode.focus.unwrap_or(**orbit), |d| d.prior);

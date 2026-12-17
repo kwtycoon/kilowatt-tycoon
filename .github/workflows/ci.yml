@@ -167,9 +167,14 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '24'
           cache: npm
-          cache-dependency-path: tests/e2e/package-lock.json
+          cache-dependency-path: |
+            tests/e2e/package-lock.json
+            v2/package-lock.json
+
+      - name: Install web asset tools
+        run: npm ci --prefix v2
 
       - name: Check browser tests before building WASM
         working-directory: tests/e2e

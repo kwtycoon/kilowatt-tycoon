@@ -1,7 +1,9 @@
 //! A marina slip and a drive-through camper bay are both two tiles
 //! long, but have different entries, clearances and departure gear.
 use super::*;
-use kilowatt_tycoon::components::VehicleType::{CamperVan, Speedboat};
+#[cfg(test)]
+use kilowatt_tycoon::components::VehicleType::CamperVan;
+use kilowatt_tycoon::components::VehicleType::Speedboat;
 
 /// Northstar consumes a cell exactly at its centre and may not have its
 /// next leg until the following frame. Retain the sampled, rounded point.
@@ -34,15 +36,19 @@ impl Track {
     ) -> Option<(Vec3, Vec3)> {
         let (body, heading) = match kind {
             Speedboat => boat(bay, leg, p, incoming),
-            CamperVan => {
+            vehicle if vehicle.pulls_through() => {
                 let (body, tangent) = self.camper(leg, p, incoming, bay.is_none());
                 let mut body = bay.map_or(body, |b| b.creep(p, tangent, body));
                 let heading = if let Some((_, prev, axis)) = self.last {
-                    let rear = crate::live::traffic::camper::hubs()[1].z;
+                    let rear = crate::live::traffic::fit(kind, None).rear.z;
                     // The inside aisle gives only two straight cells to
                     // align the *rear* axle. Swing slightly out and back
                     // instead of snapping the van square when it stops.
-                    let length = 2. * TILE;
+                    let length = if kind.is_quarry() {
+                        3. * TILE
+                    } else {
+                        2. * TILE
+                    };
                     if let Some(bay) = bay
                         && bay.arriving
                         && tangent.dot(bay.out) < -0.9999

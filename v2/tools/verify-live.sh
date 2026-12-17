@@ -20,7 +20,7 @@ traffic wear service garage garage-practice garage-hire garage-rates garage-clea
 garage-flow garage-ac garage-tech garage-live garage-fatal garage-touch
 garage-rework garage-fit garage-rack jam jam-tech jam-guard jam-overview jam-close
 management upgrades lighting parking cast people incidents hero navigation preopen
-sites open-days fleet fleet-fast bays panels marina connectors'
+sites open-days fleet fleet-fast bays panels marina connectors dirtworks'
 variants='garage-canopy garage-canopy-ac garage-canopy-tech garage-rates-ant
 garage-rates-mallard garage-exit garage-filter garage-50 garage-100 garage-150
 garage-350 garage-350-touch marina-rescue'

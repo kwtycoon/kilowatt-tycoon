@@ -13,12 +13,15 @@ use std::time::Duration;
 #[path = "mallard_test.rs"]
 mod mallard;
 
-const STOPS: [(SiteArchetype, CharacterKind); 5] = [
-    (SiteArchetype::ParkingLot, CharacterKind::Mallard),
-    (SiteArchetype::GasStation, CharacterKind::Raccoon),
-    (SiteArchetype::FleetDepot, CharacterKind::Ant),
-    (SiteArchetype::ScooterHub, CharacterKind::Mallard),
-    (SiteArchetype::Marina, CharacterKind::Raccoon),
+// Keep the solo and group hours with their entrance so a new stop also
+// has a lighting setup. Only the first three stops appear in the reel.
+const STOPS: [(SiteArchetype, CharacterKind, [f32; 2]); 6] = [
+    (SiteArchetype::ParkingLot, CharacterKind::Mallard, [21., 16.4]),
+    (SiteArchetype::GasStation, CharacterKind::Raccoon, [16.1, 18.6]),
+    (SiteArchetype::FleetDepot, CharacterKind::Ant, [18.4, 14.8]),
+    (SiteArchetype::ScooterHub, CharacterKind::Mallard, [14.5, 21.]),
+    (SiteArchetype::Marina, CharacterKind::Raccoon, [9.2, 16.5]),
+    (SiteArchetype::Dirtworks, CharacterKind::Ant, [10.2, 17.3]),
 ];
 
 #[derive(Resource, Default)]
@@ -102,7 +105,7 @@ fn drive(
     if *state.get() != AppState::Playing || tour.site == STOPS.len() {
         return;
     }
-    let (map, kind) = STOPS[tour.site];
+    let (map, kind, [solo, group]) = STOPS[tour.site];
     *pointer = GamePointer::default();
     for key in [
         KeyCode::KeyO,
@@ -167,12 +170,7 @@ fn drive(
         }
         // Keep the real solar rig active for both daylight and night portraits.
         17 | 64 => {
-            let hours = if tour.frame == 17 {
-                [21., 16.1, 18.4, 14.5, 9.2]
-            } else {
-                [16.4, 18.6, 14.8, 21., 16.5]
-            };
-            clock.game_time = hours[tour.site] * 3600.;
+            clock.game_time = if tour.frame == 17 { solo } else { group } * 3600.;
             weather.current_weather = WeatherType::Sunny;
         }
         22 => {
@@ -252,13 +250,13 @@ fn inspect(
                         == 3 * HOST_FRAMES + GROUP_FRAMES + DETAIL_FRAMES * SHOTS.len()
             );
             println!(
-                "Verified all five entrances, three operators, O and pointer focus, solo portraits, 25 detail shots, group photos, Escape, camera return and F6."
+                "Verified all six entrances, three operators, O and pointer focus, solo portraits, 30 detail shots, group photos, Escape, camera return and F6."
             );
             exit.write(AppExit::Success);
         }
         return;
     }
-    let (map, kind) = STOPS[tour.site];
+    let (map, kind, _) = STOPS[tour.site];
     match tour.frame {
         41 if tour.held > 0 => {
             assert!(mode.photo.is_some() && !hud.is_active);
@@ -269,7 +267,7 @@ fn inspect(
             assert_eq!(mode.portrait, Some(shot));
             assert_eq!(lights.iter().count(), 1);
             assert!(mode.photo.is_some() && !mode.group_photo && !hud.is_active);
-            let frame = if kind == CharacterKind::Ant {
+            let frame = if tour.site < 3 && kind == CharacterKind::Ant {
                 movie.frame_entity(&mut commands)
             } else {
                 None
@@ -307,7 +305,14 @@ fn inspect(
             assert!((3.75..4.05).contains(&lens.focal_distance));
             assert_eq!(hud.is_active, !photo);
             assert_eq!(captions.iter().count(), usize::from(!photo));
-            assert_eq!(transform.translation.y, 0.13);
+            // Dirtworks has level gravel up to the gate. The other
+            // entrances have a 13 cm kerb under the whole group.
+            let ground = if map == SiteArchetype::Dirtworks {
+                0.
+            } else {
+                PAVEMENT
+            };
+            assert_eq!(transform.translation.y, ground);
             assert!(camera.prior.is_some());
             let visible = children
                 .iter_descendants(id)
@@ -326,7 +331,7 @@ fn inspect(
                         >= 20
                 );
                 let world = view.site.unwrap().world(pose.translation());
-                for h in [PAVEMENT, PAVEMENT + 1.80] {
+                for h in [ground, ground + 1.80] {
                     let at = view.screen(world.extend(0.), h).unwrap();
                     assert!(
                         rect.contains(at) && (at.x - rect.center().x).abs() > rect.width() * 0.2
@@ -335,11 +340,11 @@ fn inspect(
             }
             let world = view.site.unwrap().world(transform.translation);
             let at = |height| view.screen(world.extend(0.), height).unwrap();
-            let feet = at(PAVEMENT);
-            let head = at(PAVEMENT + 1.80);
+            let feet = at(ground);
+            let head = at(ground + 1.80);
             assert!(rect.contains(feet) && rect.contains(head));
             assert!((feet.y - head.y) > 0.58 * rect.height());
-            assert!(at(PAVEMENT + 0.94).distance(rect.center()) < 0.04 * rect.height());
+            assert!(at(ground + 0.94).distance(rect.center()) < 0.04 * rect.height());
             let label = if group {
                 "group-photo"
             } else if photo {

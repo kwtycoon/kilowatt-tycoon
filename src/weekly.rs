@@ -309,6 +309,9 @@ impl Run {
             SiteArchetype::GasStation => {
                 "Add a second fast charger before the pickups arrive on day two."
             }
+            SiteArchetype::Dirtworks => {
+                "Build a third DC lane before day two and a fourth before day three. Keep a path back to the pit."
+            }
             SiteArchetype::FleetDepot => {
                 "Aim for four fast chargers by day three. Share the 450 kVA connection across them."
             }

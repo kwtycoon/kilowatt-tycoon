@@ -77,7 +77,7 @@ impl Fit {
     /// slab open on buses, whose front wheels sit well behind the bumper.
     pub fn pull_in(self, reversed: bool) -> f32 {
         use kilowatt_tycoon::components::VehicleType;
-        if matches!(self.kind, VehicleType::CamperVan | VehicleType::Speedboat) {
+        if self.kind.pulls_through() || self.kind == VehicleType::Speedboat {
             return 0.;
         }
         let hub = if reversed { self.rear } else { self.front };

@@ -91,6 +91,8 @@ impl Plugin for UiPlugin {
             Update,
             (
                 update_hud,
+                update_rf_indicator,
+                open_flat_radio.before(handle_secondary_tab_clicks),
                 sync_player_name_label,
                 sync_player_avatar_image,
                 update_overlay,

@@ -36,6 +36,7 @@ pub(in crate::live) struct Floor {
     pads: Vec<Transform>,
     west: f32,
     entry: f32,
+    quarry: bool,
 }
 
 impl Floor {
@@ -56,6 +57,7 @@ impl Floor {
             pads: Vec::new(),
             west: -half.x,
             entry: center(0, grid.entry_pos.1).y,
+            quarry:site.archetype==SiteArchetype::Dirtworks,
         };
         // The operator starts on the public sidewalk. The perimeter
         // landscaping has one walk-through at the real entrance crossing.
@@ -76,6 +78,11 @@ impl Floor {
                     let pose = equipment::mounting(scene, site, (x, y));
                     // Leave the aisle in front of the controls accessible.
                     floor.block(p, Vec2::splat(0.70));
+                    if floor.quarry {
+                        // The rear pair of guards and the twin gantry
+                        // uprights remain in place even with the unit sold.
+                        floor.block(p-Vec2::X*1.49,vec2(0.841,2.049));
+                    }
                     let covered = grid.canopy_at_charger_pad(x, y).is_some();
                     for side in [-1., 1.] {
                         floor.block(
@@ -102,7 +109,8 @@ impl Floor {
                     floor.pads.push(pose);
                     continue;
                 }
-                Grass | Empty | Dock | BoatSlip | CamperBay | ParkingBayNorth | ParkingBaySouth => {
+                Grass | Empty | Dock | BoatSlip | CamperBay | QuarryBay | ParkingBayNorth
+                | ParkingBaySouth => {
                     continue;
                 }
                 t if t.is_driveable() => continue,
@@ -111,6 +119,17 @@ impl Floor {
                 _ => bay::PITCH * 0.5 + PAD,
             };
             floor.block(p, Vec2::splat(r));
+        }
+        if floor.quarry {
+            // Walk out to the visitor stripe in front of Fleet Service.
+            // Keep the operator out of the dig face and crusher traffic.
+            for id in 0..floor.solid.len() {
+                let p=floor.point(id);
+                if p.y < -24.23 && p.x>floor.west &&
+                    !(p.y> -27.46 && (20.32..37.32).contains(&p.x)){
+                    floor.solid[id]=true;
+                }
+            }
         }
         if site.archetype == SiteArchetype::Marina {
             // A finger is narrower than the tile it occupies. Only its
@@ -189,7 +208,10 @@ impl Floor {
     }
 
     pub fn height(&self, at: Vec2) -> f32 {
-        if at.x < self.west && (at.y - self.entry).abs() > 1.9 {
+        if self.quarry && (16.1..39.91).contains(&at.x) && at.y < -25.15 {
+            return 0.083*((-at.y-25.15)/0.912).clamp(0.,1.);
+        }
+        if !self.quarry && at.x < self.west && (at.y - self.entry).abs() > 1.9 {
             return PAVEMENT;
         }
         for b in &self.pads {

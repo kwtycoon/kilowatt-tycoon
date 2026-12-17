@@ -888,7 +888,17 @@ pub fn handle_start_button(
     } else {
         profile.name.trim().to_string()
     };
-    for entity in &setup_ui {
+    finish_character_setup(&mut commands, &setup_ui, &mut tutorial_state);
+}
+
+/// Both the in-game name screen and the browser launcher enter the same
+/// tutorial and dismiss the same setup overlay after a valid submission.
+pub fn finish_character_setup(
+    commands: &mut Commands,
+    setup_ui: &Query<Entity, With<CharacterSetupUI>>,
+    tutorial_state: &mut TutorialState,
+) {
+    for entity in setup_ui {
         commands.entity(entity).try_despawn();
     }
     commands.remove_resource::<SetupStep>();

@@ -22,7 +22,12 @@ impl Placement {
         let mut target = (x, y);
         let mut price = kit.price(tool);
         match item {
-            Equipment::Charger(_) => target = grid.charger_bay_for_pad(x, y)?,
+            Equipment::Charger(model) => {
+                target = grid.charger_bay_for_pad(x, y)?;
+                if !grid.accepts_charger(target, model) {
+                    return None;
+                }
+            }
             Equipment::Canopy => {
                 let preview = grid.preview_photovoltaic_canopy_at(x, y).ok()?;
                 target = preview.anchor_bay_pos;

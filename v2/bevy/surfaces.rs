@@ -30,8 +30,10 @@ pub(super) fn wet_asphalt(server: &AssetServer) -> StandardMaterial {
     };
     StandardMaterial {
         base_color_texture: Some(load("kw://v2/art/lighting/albedo.jpg", true)),
-        normal_map_texture: Some(load("kw://v2/art/lighting/normals.jpg", false)),
-        metallic_roughness_texture: Some(load("kw://v2/art/lighting/rm.jpg", false)),
+        normal_map_texture: (!cfg!(target_arch = "wasm32"))
+            .then(|| load("kw://v2/art/lighting/normals.jpg", false)),
+        metallic_roughness_texture: (!cfg!(target_arch = "wasm32"))
+            .then(|| load("kw://v2/art/lighting/rm.jpg", false)),
         reflectance: 0.39,
         ..finish(0xbac6d5, 1.15, 0.29)
     }
@@ -40,7 +42,7 @@ pub(super) fn wet_asphalt(server: &AssetServer) -> StandardMaterial {
 pub(super) fn prepare(mut commands: Commands) {
     commands.spawn((
         DirectionalLight {
-            shadows_enabled: true,
+            shadows_enabled: !cfg!(target_arch = "wasm32"),
             illuminance: 22000.,
             color: color(0xffd7a6),
             ..default()

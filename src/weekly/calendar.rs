@@ -54,6 +54,18 @@ fn station(archetype: SiteArchetype) -> Station {
     use ChargerPadType::*;
     use SiteArchetype::*;
     match archetype {
+        Dirtworks => Station {
+            name: "Dirtworks Depot",
+            title: "Back to the pit",
+            operator: Ant,
+            description: "Each shift brings more machines back from the pit. Add a 150 kW dispenser on days two and three. Departures at 9 AM and 9 PM.",
+            budget: 175_000,
+            kva: 475.,
+            transformer: Some((1, 9)),
+            pads: &[(8, 10), (12, 10)],
+            model: DCFC150,
+            daily: [2, 3, 4],
+        },
         Marina => Station {
             name: "Breakwater Marina",
             title: "Regatta weekend",
@@ -147,9 +159,9 @@ pub(super) const WAVES: [Wave; 3] = [
 // A boat must also back out of its slip and clear the fairway before
 // another boat can claim it. Schedule two heats twelve hours apart.
 fn waves(site: SiteArchetype) -> &'static [Wave] {
-    const REGATTA: [Wave; 2] = [WAVES[0], WAVES[2]];
-    if site == SiteArchetype::Marina {
-        &REGATTA
+    const TWO_SHIFTS: [Wave; 2] = [WAVES[0], WAVES[2]];
+    if matches!(site, SiteArchetype::Marina | SiteArchetype::Dirtworks) {
+        &TWO_SHIFTS
     } else {
         &WAVES
     }
@@ -220,8 +232,11 @@ impl Challenge {
             SiteArchetype::FleetDepot,
             SiteArchetype::GasStation,
             SiteArchetype::ScooterHub,
+            SiteArchetype::Dirtworks,
         ];
-        let archetype = rotation[index.rem_euclid(rotation.len() as i64) as usize];
+        // Keep pre-launch practice weeks on their original five-map calendar.
+        let period = if index < 0 { 5 } else { rotation.len() as i64 };
+        let archetype = rotation[index.rem_euclid(period) as usize];
         let specification = station(archetype);
         Self {
             choice,
@@ -254,7 +269,7 @@ impl Challenge {
         // dispensers can otherwise starve the last arrival under FCFS.
         if matches!(
             self.archetype,
-            SiteArchetype::Marina | SiteArchetype::FleetDepot
+            SiteArchetype::Marina | SiteArchetype::FleetDepot | SiteArchetype::Dirtworks
         ) {
             site.service_strategy.target_power_density = 0.7;
         }
@@ -311,7 +326,7 @@ impl Challenge {
         };
         let mut manifest = Vec::new();
         let count = station(self.archetype).daily[day as usize - 1];
-        let lead_hours = if self.archetype == SiteArchetype::Marina {
+        let lead_hours = if waves(self.archetype).len() == 2 {
             8.5
         } else {
             6.
@@ -362,6 +377,12 @@ impl Challenge {
         let variation = ((self.seed() + number * 3 + day) % 7) as f32;
         let even = slot.is_multiple_of(2);
         match self.archetype {
+            Dirtworks => match (number - 1) % 4 {
+                0 => (HaulTruck, "Talon H90 haul truck", 170. + variation * 5.),
+                1 => (WheelLoader, "Scoop L42 wheel loader", 82. + variation * 4.),
+                2 => (Excavator, "Strata E38 excavator", 105. + variation * 5.),
+                _ => (Bulldozer, "Ridge D60 bulldozer", 116. + variation * 3.),
+            },
             Marina if even => (Speedboat, "Skerry 22", 48. + variation * 2.),
             Marina => (CamperVan, "Boreal Tourer", 36. + variation * 2.),
             ParkingLot if even => (Compact, "Mini Cooper SE", 14. + variation),

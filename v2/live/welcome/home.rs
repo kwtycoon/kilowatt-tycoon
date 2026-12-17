@@ -30,6 +30,14 @@ enum ButtonAction {
 }
 
 pub(super) fn install(app: &mut App) {
+    #[cfg(target_arch = "wasm32")]
+    app.add_systems(
+        PreUpdate,
+        from_launcher
+            .after(super::navigate)
+            .run_if(in_state(AppState::Playing))
+            .run_if(resource_exists::<SetupStep>),
+    );
     app.init_resource::<Page>()
         .add_systems(OnEnter(AppState::Loading), |mut page: ResMut<Page>| {
             *page = Page::Home;
@@ -42,6 +50,50 @@ pub(super) fn install(app: &mut App) {
                 .run_if(in_state(AppState::Playing))
                 .run_if(resource_exists::<SetupStep>),
         );
+}
+
+// A browser storage key is only a hint. Wait for the save plugin to read
+// both generations. A stale choice must land on the ordinary review screen
+// and can never authorize replacing a company.
+#[cfg(target_arch = "wasm32")]
+#[allow(clippy::too_many_arguments)]
+fn from_launcher(
+    mut commands: Commands,
+    saves: Res<CompanySaves>,
+    mut requests: MessageWriter<SaveAction>,
+    mut profile: ResMut<PlayerProfile>,
+    mut tutorial: ResMut<TutorialState>,
+    roots: Query<Entity, With<states::CharacterSetupUI>>,
+) {
+    use wasm_bindgen::prelude::*;
+    #[wasm_bindgen]
+    extern "C" {
+        #[wasm_bindgen(js_name = takeLaunchChoice)]
+        fn take_choice() -> Option<String>;
+        #[wasm_bindgen(js_name = launchChoiceHandled)]
+        fn handled(accepted: bool);
+    }
+    let Some(choice) = take_choice() else { return };
+    if choice == "continue" && saves.show_continue && saves.summary.is_some() {
+        requests.write(SaveAction::Continue);
+        handled(true);
+    } else if saves.summary.is_none()
+        && matches!(saves.status, SaveStatus::Idle | SaveStatus::Disabled)
+        && let Some((id, name)) = choice.split_once(':')
+        && let Some(operator) = CharacterKind::all()
+            .into_iter()
+            .find(|k| k.call_sign() == id)
+        && !name.trim().is_empty()
+        && name.chars().count() <= 20
+        && !name.chars().any(char::is_control)
+    {
+        profile.character = Some(operator);
+        profile.name = name.trim().to_owned();
+        states::finish_character_setup(&mut commands, &roots, &mut tutorial);
+        handled(true);
+    } else {
+        handled(false);
+    }
 }
 
 pub(super) fn storage_warning(saves: &CompanySaves) -> Option<String> {
@@ -109,6 +161,7 @@ fn station(
         SiteArchetype::FleetDepot => "fleet",
         SiteArchetype::ScooterHub => "scooter",
         SiteArchetype::Marina => "marina",
+        SiteArchetype::Dirtworks => "dirtworks",
     };
     p.spawn((
         Node {
@@ -377,10 +430,21 @@ fn interact(
     step: Res<SetupStep>,
     saves: Res<CompanySaves>,
     mut requests: MessageWriter<SaveAction>,
+    #[cfg(target_arch = "wasm32")] mut resuming: Local<bool>,
     controls: Query<(&ButtonAction, &Interaction), Changed<Interaction>>,
     roots: Query<Entity, With<states::CharacterSetupUI>>,
 ) {
     if *step != SetupStep::CharacterSelection {
+        return;
+    }
+    #[cfg(target_arch = "wasm32")]
+    if *resuming {
+        if crate::live::web_assets::station_ready() {
+            *resuming = false;
+            if saves.show_continue {
+                requests.write(SaveAction::Continue);
+            }
+        }
         return;
     }
     use ButtonAction::*;
@@ -417,6 +481,13 @@ fn interact(
         _ => None,
     };
     if let Some(next) = next {
+        // Restoring the save can be expensive even before the first 3D
+        // frame. Acknowledge the actual press and paint before restoration.
+        #[cfg(target_arch = "wasm32")]
+        if matches!(next, SaveAction::Continue) && !crate::live::web_assets::station_ready() {
+            *resuming = true;
+            return;
+        }
         requests.write(next);
         return;
     }

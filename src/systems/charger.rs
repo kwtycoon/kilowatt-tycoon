@@ -9,42 +9,10 @@ use crate::data::LoadedChargers;
 use crate::events::{ChargerFaultEvent, DriverLeftEvent};
 use crate::resources::{
     EnvironmentState, GameClock, GameState, MultiSiteManager, OemTier,
-    PHOTOVOLTAIC_CANOPY_FAULT_MULTIPLIER, SiteConfig, TileContent, TutorialState, TutorialStep,
-    WeatherType,
+    PHOTOVOLTAIC_CANOPY_FAULT_MULTIPLIER, SiteConfig, TutorialState, TutorialStep,
 };
 
-// ============ RF Environment Constants ============
-
-const BASE_SIGNAL: f32 = 1.0;
-const BOOSTER_GAIN_PER_UNIT: f32 = 0.20;
-const BOOSTER_DIMINISHING_EXP: f32 = 0.7;
-const STAFF_FAULT_REDUCTION: f32 = 0.85;
 pub const STAFF_DETECTION_DELAY_SECS: f32 = 60.0;
-
-fn rush_hour_noise(hour: u32) -> f32 {
-    match hour {
-        0..=5 => 0.00,
-        6 => 0.05,
-        7..=8 => 0.12,
-        9..=11 => 0.05,
-        12 => 0.08,
-        13..=16 => 0.05,
-        17..=18 => 0.15,
-        19..=20 => 0.08,
-        21..=23 => 0.03,
-        _ => 0.0,
-    }
-}
-
-fn weather_noise(weather: WeatherType) -> f32 {
-    match weather {
-        WeatherType::Sunny => 0.0,
-        WeatherType::Overcast => 0.03,
-        WeatherType::Rainy => 0.15,
-        WeatherType::Heatwave => 0.10,
-        WeatherType::Cold => 0.05,
-    }
-}
 
 fn charger_canopy_fault_multiplier(
     charger: &Charger,
@@ -70,72 +38,48 @@ fn stochastic_fault_probabilities(
     (comm_prob, hw_prob)
 }
 
-/// Computes per-site RF environment (noise floor, SNR, fault multipliers).
-/// Runs in GameSystemSet::Environment before fault systems.
+/// Build all sources before evaluating any receivers, including in build
+/// mode. Driver transforms are local to their site root in map pixels.
 pub fn rf_environment_system(
     chargers: Query<(&Charger, &crate::components::BelongsToSite)>,
+    drivers: Query<(&Driver, &crate::components::BelongsToSite, &Transform)>,
     mut multi_site: ResMut<MultiSiteManager>,
     environment: Res<EnvironmentState>,
     game_clock: Res<GameClock>,
 ) {
-    if game_clock.is_paused() {
-        return;
+    for site in multi_site.owned_sites.values_mut() {
+        site.rf_environment.begin(
+            &site.grid,
+            environment.temperature_for_site(site.archetype),
+            game_clock.hour(),
+        );
+        site.driver_count = 0;
     }
-
-    let hour = game_clock.hour();
-    let current_weather = environment.current_weather;
-
-    // Pre-count active sessions per site
-    let mut sessions_per_site = std::collections::HashMap::new();
-    for (charger, belongs) in &chargers {
-        if charger.is_charging {
-            *sessions_per_site.entry(belongs.site_id).or_insert(0u32) += 1;
+    for (driver, owner, pose) in &drivers {
+        if !matches!(driver.state, DriverState::LeftAngry | DriverState::Leaving)
+            && let Some(site) = multi_site.get_site_mut(owner.site_id)
+        {
+            site.driver_count += 1;
+            site.rf_environment.vehicle(pose.translation.truncate());
         }
     }
-
-    for (site_id, site) in multi_site.owned_sites.iter_mut() {
-        let active_sessions = sessions_per_site.get(site_id).copied().unwrap_or(0);
-
-        let charging_noise = 0.06 * active_sessions as f32;
-        let vehicle_noise = 0.03 * site.driver_count as f32;
-        let w_noise = weather_noise(current_weather);
-        let r_noise = rush_hour_noise(hour);
-
-        let amenity_counts = site.service_strategy.amenity_counts;
-        let wifi_count = amenity_counts[0];
-        let lounge_count = amenity_counts[1];
-        let restaurant_count = amenity_counts[2];
-        let amenity_noise =
-            0.05 * wifi_count as f32 + 0.08 * lounge_count as f32 + 0.12 * restaurant_count as f32;
-
-        let noise_floor = charging_noise + vehicle_noise + w_noise + r_noise + amenity_noise;
-
-        let booster_count = site.grid.count_content(TileContent::BoosterPad);
-        let booster_bonus = if booster_count > 0 {
-            BOOSTER_GAIN_PER_UNIT
-                * bevy::math::ops::powf(booster_count as f32, BOOSTER_DIMINISHING_EXP)
-        } else {
-            0.0
-        };
-
-        let snr = (BASE_SIGNAL + booster_bonus - noise_floor).max(0.0);
-
-        let comm_fault_multiplier = (1.0 - snr).clamp(0.0, 2.0);
-        let jam_multiplier = (1.5 - snr).clamp(0.5, 2.5);
-
-        let staff_fault_multiplier =
-            bevy::math::ops::powf(STAFF_FAULT_REDUCTION, restaurant_count as f32);
-        let staff_detection_bonus = restaurant_count > 0;
-
-        site.rf_environment = crate::resources::RfEnvironment {
-            noise_floor,
-            snr,
-            comm_fault_multiplier,
-            jam_multiplier,
-            staff_fault_multiplier,
-            staff_detection_bonus,
-            booster_count,
-        };
+    for (charger, owner) in &chargers {
+        if charger.is_operational()
+            && let Some(site) = multi_site.get_site_mut(owner.site_id)
+        {
+            site.rf_environment
+                .charging(charger.grid_position, charger.current_power_kw);
+        }
+    }
+    for (charger, owner) in &chargers {
+        if let Some(pad) = charger.grid_position
+            && let Some(site) = multi_site.get_site_mut(owner.site_id)
+        {
+            site.rf_environment.measure(pad);
+        }
+    }
+    for site in multi_site.owned_sites.values_mut() {
+        site.rf_environment.finish();
     }
 }
 
@@ -478,7 +422,8 @@ pub fn stochastic_fault_system(
 
         let base_fault_prob = charger.fault_probability(delta_hours);
         let staff_mult = rf.map(|r| r.staff_fault_multiplier).unwrap_or(1.0);
-        let comm_mult = rf.map(|r| r.comm_fault_multiplier).unwrap_or(0.5);
+        let link = rf.map(|r| r.charger(charger.grid_position));
+        let comm_mult = link.map_or(0.5, |r| r.comm_fault_multiplier());
 
         // Communication faults: driven by RF environment
         let (comm_prob, hw_prob) = stochastic_fault_probabilities(
@@ -495,12 +440,15 @@ pub fn stochastic_fault_system(
                 game_clock.total_game_time,
             );
             charger.hours_since_last_fault = 0.0;
-            info!(
-                "RF comm fault on {} (SNR {:.2}, noise {:.2}): CommunicationError",
-                charger.id,
-                rf.map(|r| r.snr).unwrap_or(1.0),
-                rf.map(|r| r.noise_floor).unwrap_or(0.0),
-            );
+            if let Some(link) = link {
+                info!(
+                    "RF comm fault on {} (signal {:.1} dBm, noise {:.1} dBm, SINR {:.1} dB)",
+                    charger.id,
+                    link.signal_dbm,
+                    link.noise_dbm,
+                    link.sinr_db()
+                );
+            }
             if !game_state.first_fault_seen {
                 game_state.first_fault_seen = true;
             }
@@ -959,98 +907,114 @@ pub fn reliability_degradation_system(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::resources::RfEnvironment;
+    use crate::resources::TileContent;
 
     #[test]
-    fn rf_environment_default_is_clean() {
-        let rf = RfEnvironment::default();
-        assert!((rf.noise_floor - 0.0).abs() < f32::EPSILON);
-        assert!((rf.snr - 1.0).abs() < f32::EPSILON);
-        assert!((rf.comm_fault_multiplier - 0.0).abs() < f32::EPSILON);
-        assert!((rf.jam_multiplier - 1.0).abs() < f32::EPSILON);
-        assert!((rf.staff_fault_multiplier - 1.0).abs() < f32::EPSILON);
-        assert!(!rf.staff_detection_bonus);
-        assert_eq!(rf.booster_count, 0);
-    }
+    fn rf_sources_follow_power_vehicle_positions_and_site_ownership() {
+        use crate::components::BelongsToSite;
+        use crate::resources::{SiteArchetype, SiteGrid, SiteId, SiteState};
+        let mut sites = MultiSiteManager::default();
+        let here = SiteId(3);
+        let other = SiteId(7);
+        for id in [here, other] {
+            let mut site = SiteState::new(
+                id,
+                SiteArchetype::ParkingLot,
+                String::new(),
+                500.,
+                1.,
+                1,
+                (16, 12),
+            );
+            site.grid = SiteGrid::new(16, 12);
+            site.grid.entry_pos = (0, 6);
+            sites.owned_sites.insert(id, site);
+        }
+        let mut app = App::new();
+        app.insert_resource(sites)
+            .init_resource::<EnvironmentState>()
+            .init_resource::<GameClock>()
+            .add_systems(Update, rf_environment_system);
+        let pad = (12, 6);
+        let near = (1, 6);
+        let unit = app
+            .world_mut()
+            .spawn((
+                Charger {
+                    grid_position: Some(pad),
+                    rated_power_kw: 150.,
+                    current_power_kw: 150.,
+                    is_charging: true,
+                    ..default()
+                },
+                BelongsToSite::new(here),
+            ))
+            .id();
+        app.world_mut().spawn((
+            Charger {
+                grid_position: Some(near),
+                ..default()
+            },
+            BelongsToSite::new(here),
+        ));
+        let driver = app
+            .world_mut()
+            .spawn((
+                Driver::default(),
+                BelongsToSite::new(other),
+                Transform::from_translation(SiteGrid::grid_to_world(12, 6).extend(0.)),
+            ))
+            .id();
+        let read = |app: &App, id, pad| {
+            app.world()
+                .resource::<MultiSiteManager>()
+                .get_site(id)
+                .unwrap()
+                .rf_environment
+                .charger(Some(pad))
+        };
+        app.update();
+        let active = read(&app, here, pad);
+        let vehicle = read(&app, other, pad);
+        assert_eq!(active.bars(), 1);
+        assert_eq!(vehicle.bars(), 2);
+        let site = app
+            .world()
+            .resource::<MultiSiteManager>()
+            .get_site(here)
+            .unwrap();
+        assert_eq!(site.driver_count, 0);
+        let coverage = site.rf_environment.coverage();
+        assert_eq!((coverage.pad, coverage.weakest), (Some(pad), active));
+        let prob = |link: crate::resources::RfReading| {
+            stochastic_fault_probabilities(0.01, link.comm_fault_multiplier(), 1., 1., 1.)
+        };
+        let (busy_comm, busy_hw) = prob(active);
+        let (quiet_comm, quiet_hw) = prob(read(&app, here, near));
+        assert!(busy_comm > quiet_comm);
+        assert_eq!(busy_hw, quiet_hw);
 
-    #[test]
-    fn rush_hour_noise_peaks_during_commute() {
-        assert!((rush_hour_noise(3) - 0.0).abs() < f32::EPSILON);
-        assert!((rush_hour_noise(7) - 0.12).abs() < f32::EPSILON);
-        assert!((rush_hour_noise(8) - 0.12).abs() < f32::EPSILON);
-        assert!((rush_hour_noise(12) - 0.08).abs() < f32::EPSILON);
-        assert!((rush_hour_noise(17) - 0.15).abs() < f32::EPSILON);
-        assert!((rush_hour_noise(18) - 0.15).abs() < f32::EPSILON);
-        assert!((rush_hour_noise(22) - 0.03).abs() < f32::EPSILON);
-    }
+        app.world_mut()
+            .get_mut::<Charger>(unit)
+            .unwrap()
+            .is_disabled = true;
+        app.world_mut().get_mut::<Driver>(driver).unwrap().state = DriverState::Leaving;
+        app.update();
+        let quiet = read(&app, here, pad);
+        assert_eq!(quiet, read(&app, other, pad));
+        assert_eq!(quiet.signal_dbm, active.signal_dbm);
+        assert!(quiet.noise_dbm < vehicle.noise_dbm);
+        assert_eq!(quiet.bars(), 3);
 
-    #[test]
-    fn weather_noise_values() {
-        assert!((weather_noise(WeatherType::Sunny) - 0.0).abs() < f32::EPSILON);
-        assert!((weather_noise(WeatherType::Rainy) - 0.15).abs() < f32::EPSILON);
-        assert!((weather_noise(WeatherType::Heatwave) - 0.10).abs() < f32::EPSILON);
-        assert!((weather_noise(WeatherType::Cold) - 0.05).abs() < f32::EPSILON);
-        assert!((weather_noise(WeatherType::Overcast) - 0.03).abs() < f32::EPSILON);
-    }
-
-    #[test]
-    fn snr_computation_empty_site() {
-        let noise_floor = 0.0;
-        let booster_bonus = 0.0;
-        let snr = (BASE_SIGNAL + booster_bonus - noise_floor).max(0.0);
-        assert!((snr - 1.0).abs() < f32::EPSILON);
-    }
-
-    #[test]
-    fn snr_computation_noisy_site() {
-        let noise_floor = 0.6;
-        let booster_bonus = 0.0;
-        let snr = (BASE_SIGNAL + booster_bonus - noise_floor).max(0.0);
-        assert!((snr - 0.4).abs() < 0.01);
-    }
-
-    #[test]
-    fn snr_improves_with_boosters() {
-        let noise_floor = 0.6;
-        let booster_count = 2u32;
-        let booster_bonus = BOOSTER_GAIN_PER_UNIT
-            * bevy::math::ops::powf(booster_count as f32, BOOSTER_DIMINISHING_EXP);
-        let snr_boosted = (BASE_SIGNAL + booster_bonus - noise_floor).max(0.0);
-        let snr_unboosted = (BASE_SIGNAL - noise_floor).max(0.0);
-        assert!(snr_boosted > snr_unboosted);
-    }
-
-    #[test]
-    fn comm_fault_multiplier_derivation() {
-        let snr_clean = 1.0_f32;
-        let snr_noisy = 0.2_f32;
-        let mult_clean = (1.0 - snr_clean).clamp(0.0, 2.0);
-        let mult_noisy = (1.0 - snr_noisy).clamp(0.0, 2.0);
-        assert!((mult_clean - 0.0).abs() < f32::EPSILON);
-        assert!((mult_noisy - 0.8).abs() < 0.01);
-    }
-
-    #[test]
-    fn jam_multiplier_derivation() {
-        let snr = 0.5_f32;
-        let jam = (1.5 - snr).clamp(0.5, 2.5);
-        assert!((jam - 1.0).abs() < f32::EPSILON);
-
-        let snr_clean = 1.0_f32;
-        let jam_clean = (1.5 - snr_clean).clamp(0.5, 2.5);
-        assert!((jam_clean - 0.5).abs() < f32::EPSILON);
-    }
-
-    #[test]
-    fn staff_multiplier_scales_with_restaurants() {
-        let no_restaurant = bevy::math::ops::powf(STAFF_FAULT_REDUCTION, 0.0);
-        assert!((no_restaurant - 1.0).abs() < f32::EPSILON);
-
-        let one_restaurant = bevy::math::ops::powf(STAFF_FAULT_REDUCTION, 1.0);
-        assert!((one_restaurant - 0.85).abs() < 0.01);
-
-        let two_restaurants = bevy::math::ops::powf(STAFF_FAULT_REDUCTION, 2.0);
-        assert!((two_restaurants - 0.7225).abs() < 0.01);
+        app.world_mut().entity_mut(unit).despawn();
+        app.update();
+        let rf = &app
+            .world()
+            .resource::<MultiSiteManager>()
+            .get_site(here)
+            .unwrap()
+            .rf_environment;
+        assert_eq!(rf.coverage().pad, Some(near));
     }
 
     #[test]

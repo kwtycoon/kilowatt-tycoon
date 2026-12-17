@@ -266,6 +266,40 @@
         <img class="launch-logo" src="assets/ui/logo_full.png" alt="Kilowatt Tycoon">
         <a class="alternate-view" href="?view=2d#play">Play in 2D</a>
     </div>
+    <form id="launch-choice" hidden>
+        <fieldset id="launch-new" hidden>
+            <legend>Choose your operator</legend>
+            <div class="launch-cards">
+                <label>
+                    <input type="radio" name="operator" value="Ant">
+                    <img data-portrait="ant" alt="">
+                    <span>Antonia Watts<small>30% less downtime</small></span>
+                </label>
+                <label>
+                    <input type="radio" name="operator" value="Mallard">
+                    <img data-portrait="mallard" alt="">
+                    <span>Mallard McCharge<small>20% more walk-in customers</small></span>
+                </label>
+                <label>
+                    <input type="radio" name="operator" value="Doc" checked>
+                    <img data-portrait="doc" alt="">
+                    <span>Doc Volt Raccoon<small>15% lower demand charges</small></span>
+                </label>
+            </div>
+            <label class="launch-name">Operator name
+                <input id="launch-name" type="text" autocomplete="off" spellcheck="false" value="Joule Thief" required>
+            </label>
+        </fieldset>
+        <div id="launch-resume" hidden>
+            <h2>Welcome back</h2>
+            <p>Pick up from your last saved morning on this device.</p>
+        </div>
+        <div class="launch-actions">
+            <button type="button" id="launch-options">Full menu</button>
+            <button type="submit" id="launch-go">Start company</button>
+        </div>
+    </form>
+    <p id="launch-confirm" role="status" hidden></p>
     <div class="launch-footer">
         <div class="launch-readout">
             <p id="launch-status" role="status">Starting the game</p>
@@ -286,6 +320,8 @@
         </div>
     </div>
 </section>
+
+<aside id="station-entry" role="status" hidden>Opening station…</aside>
 
 <aside id="model-retry" role="status" hidden>
     <span>Some 3D models couldn’t load.</span>
@@ -314,7 +350,7 @@
     <header class="relative z-50 px-8 py-6">
         <nav class="flex items-center justify-between max-w-7xl mx-auto">
             <div class="flex items-center space-x-3">
-                <img src="assets/ui/logo_mark.png" alt="Kilowatt Tycoon" class="h-10 w-10 rounded-lg">
+                <img loading="lazy" src="assets/ui/logo_mark.png" alt="Kilowatt Tycoon" class="h-10 w-10 rounded-lg">
                 <span class="font-orbitron font-bold text-2xl bg-gradient-to-r from-[#DCF251] to-orange-500 bg-clip-text text-transparent">KILOWATT TYCOON</span>
             </div>
             <div class="flex items-center space-x-6">
@@ -337,7 +373,7 @@
                     <i class="fas fa-heart text-red-500"></i>
                     <span>by</span>
                     <a href="https://www.relioncharging.com/?utm_campaign=kwtycoon" target="_blank" class="hover:opacity-80 transition-opacity">
-                        <img src="assets/ui/relion_logo.png" alt="Relion" class="h-8 inline-block">
+                        <img loading="lazy" src="assets/ui/relion_logo.png" alt="Relion" class="h-8 inline-block">
                     </a>
                 </div>
             </div>
@@ -583,7 +619,7 @@
             
             <div class="flex flex-col md:flex-row items-center justify-between">
                 <div class="flex items-center space-x-3 mb-6 md:mb-0">
-                    <img src="assets/ui/logo_mark.png" alt="Kilowatt Tycoon" class="h-10 w-10 rounded-lg">
+                    <img loading="lazy" src="assets/ui/logo_mark.png" alt="Kilowatt Tycoon" class="h-10 w-10 rounded-lg">
                     <span class="font-orbitron font-bold text-xl bg-gradient-to-r from-[#DCF251] to-orange-500 bg-clip-text text-transparent">KILOWATT TYCOON</span>
                 </div>
                 
@@ -592,7 +628,7 @@
                     <i class="fas fa-heart text-red-500"></i>
                     <span>by</span>
                     <a href="https://www.relioncharging.com/?utm_campaign=kwtycoon" target="_blank" class="hover:opacity-80 transition-opacity">
-                        <img src="assets/ui/relion_logo.png" alt="Relion" class="h-8 inline-block">
+                        <img loading="lazy" src="assets/ui/relion_logo.png" alt="Relion" class="h-8 inline-block">
                     </a>
                 </div>
                 

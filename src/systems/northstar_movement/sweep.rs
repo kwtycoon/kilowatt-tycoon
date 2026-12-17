@@ -4,6 +4,10 @@
 use super::*;
 use crate::components::VehicleType;
 
+// The haul truck extends 7.95 m behind its leading cell. Allow a 1.98 m
+// crossing half-width and the extra swing as it straightens in the aisle.
+const PLANT_CLEARANCE: f32 = 2.66;
+
 /// Retain previous crossing cells while the overhang of a rig can still
 /// occupy them. The clearance includes the width of a passing truck. The
 /// parking stop itself remains owned by the normal occupancy system.
@@ -16,6 +20,7 @@ pub(super) fn tail(
 ) -> [Option<UVec3>; 2] {
     let reach = match driver.map(|d| d.vehicle_type) {
         Some(VehicleType::Semi) => 2.32,
+        Some(v) if v.is_quarry() => PLANT_CLEARANCE,
         Some(VehicleType::Speedboat | VehicleType::CamperVan) => 1.52,
         Some(VehicleType::Bus | VehicleType::Firetruck) => 1.90,
         _ => return [None; 2],
@@ -37,6 +42,8 @@ pub(super) struct Sweep {
     at: usize,
     from_bay: f32,
     upstream: f32,
+    // Clearance for a long vehicle already crossing this turn.
+    rear: f32,
 }
 
 impl Sweep {
@@ -45,9 +52,11 @@ impl Sweep {
         driver: &Driver,
         cells: &[Option<UVec3>],
     ) -> Option<Self> {
-        // A boat may reverse out of the holding pocket toward an entirely
-        // different slip. Find that bend from the path, not the destination.
-        if driver.vehicle_type == VehicleType::Speedboat {
+        // A boat may reverse out of the holding pocket toward a different
+        // slip. At Dirtworks the eastbound merge is five cells beyond the
+        // pad. In both cases find the bend directly from the route.
+        let plant = driver.vehicle_type.is_quarry();
+        if driver.vehicle_type == VehicleType::Speedboat || plant {
             let at = (0..cells.len().saturating_sub(1)).find(|&i| {
                 let (Some(p), Some(q)) = (cells[i], cells[i + 1]) else {
                     return false;
@@ -62,8 +71,11 @@ impl Sweep {
             })?;
             return Some(Self {
                 at,
-                from_bay: 1.52,
-                upstream: 2.38,
+                // The plant turns nose first. Give the almost 4 m wide
+                // haul truck room on both sides of the junction.
+                from_bay: if plant { 1.61 } else { 1.52 },
+                upstream: if plant { 2.95 } else { 2.38 },
+                rear: if plant { PLANT_CLEARANCE } else { 2.32 },
             });
         }
         if !matches!(
@@ -112,6 +124,7 @@ impl Sweep {
             at,
             from_bay,
             upstream,
+            rear: 2.32,
         })
     }
 }
@@ -136,7 +149,7 @@ impl TrafficPosition {
         let along = (x - corner.x as f32) * forward;
         // A vehicle waiting exactly on its own stop line is outside.
         let rear = if other.gap >= 3. {
-            2.32
+            s.rear
         } else if other.gap >= 2. {
             1.90
         } else {
@@ -165,6 +178,7 @@ impl TrafficPosition {
                 at: n,
                 from_bay: 1.,
                 upstream: 1.85,
+                rear: 2.32,
             })
         };
         let ours = self
@@ -240,6 +254,34 @@ mod tests {
             &car.cells,
         );
         car
+    }
+
+    #[test]
+    fn loader_leaves_room_for_the_passing_hauler_beyond_the_last_bay_cell() {
+        let mut loader = departing(
+            VehicleType::WheelLoader,
+            &[(9, 13), (9, 14), (9, 15), (10, 15)],
+        );
+        let sweep = loader.sweep.expect("Quarry merge needs a stop line");
+        let truck = position(
+            1,
+            VehicleType::HaulTruck,
+            &[(8, 15), (9, 15), (10, 15)],
+            0.8,
+        );
+        let travel = loader.step_limit(&[truck]) / TILE_SIZE;
+        assert!(travel > 0. && travel < 0.55);
+        loader.progress = travel;
+        assert!(loader.step_limit(&[truck]) < 0.001);
+        assert!(truck.step_limit(&[loader]) > 0.);
+        let tail = position(1, VehicleType::HaulTruck, &[(11, 15), (12, 15)], 0.42);
+        assert!(loader.step_limit(&[tail]) < 0.001);
+        let past = TrafficPosition {
+            progress: 0.78,
+            ..tail
+        };
+        assert!(loader.step_limit(&[past]) > 0.);
+        assert_eq!(sweep.at, 2);
     }
 
     #[test]

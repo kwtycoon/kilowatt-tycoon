@@ -313,7 +313,7 @@ fn launch(
 
 pub(super) fn bio(kind: CharacterKind) -> (&'static str, &'static str) {
     match kind {
-        CharacterKind::Ant => ("Fleet dispatcher", "Her stopwatch has a backup."),
+        CharacterKind::Ant => ("Fleet dispatcher", "“We saved six minutes. Take five.”"),
         CharacterKind::Mallard => (
             "Roadside café owner",
             "He can sell a $9 latte in a blackout.",

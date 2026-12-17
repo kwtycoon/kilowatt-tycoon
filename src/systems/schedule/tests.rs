@@ -79,6 +79,7 @@ fn production_update_orders_shared_writers() {
             build_keyboard_shortcuts,
             build_placement_system,
             sync_chargers_with_grid,
+            rf_environment_system,
             fleet_spawn_system,
             driver_spawn_system,
             northstar_move_vehicles,

@@ -138,7 +138,23 @@ pub fn vehicle_lane_preferences(
                     }
                 }
             }
-            if site.archetype == SiteArchetype::Marina {
+            if site.archetype == SiteArchetype::Dirtworks
+                && site.grid.get_content(x, y) == crate::resources::TileContent::QuarryBay
+            {
+                // Give a three-cell chassis a full straight run on both sides
+                // of the island. Return east along the upper haul road and
+                // turn down the outside of the last lane to rejoin the exit.
+                let gate = site.grid.exit_pos.0;
+                for lane in 0..site.grid.width {
+                    if lane == x || (!inbound && lane == gate) {
+                        continue;
+                    }
+                    for row in y - 3..=y + 4 {
+                        discourage(lane, row);
+                    }
+                }
+                discourage(x, if inbound { y + 1 } else { y - 1 });
+            } else if site.archetype == SiteArchetype::Marina {
                 // The fairway has one navigable spine. A slip is a dead end
                 // on purpose: back clear of the fingers before turning.
                 // The shoreside RV rows are pull-through. Stay on the bay
@@ -415,6 +431,8 @@ fn driving_speed(
     let afloat = driver.vehicle_type == crate::components::VehicleType::Speedboat;
     let (cruise, corner, acceleration): (f32, f32, f32) = if afloat {
         (64., 24., 42.)
+    } else if driver.vehicle_type.is_quarry() {
+        (102., 32., 59.)
     } else if long {
         (155., 40., 94.)
     } else {

@@ -31,6 +31,7 @@ pub enum Customer {
     Crew,
     Campers,
     Launches,
+    Quarry,
 }
 
 impl Customer {
@@ -41,6 +42,7 @@ impl Customer {
             Self::Crew => "Sunrise Utilities",
             Self::Campers => "North Shore Campers",
             Self::Launches => "Harbour Water Taxi",
+            Self::Quarry => "Pit Six Aggregates",
         }
     }
 
@@ -51,6 +53,7 @@ impl Customer {
             Self::Crew => VehicleType::Pickup,
             Self::Campers => VehicleType::CamperVan,
             Self::Launches => VehicleType::Speedboat,
+            Self::Quarry => VehicleType::WheelLoader,
         }
     }
 
@@ -62,6 +65,7 @@ impl Customer {
             Self::Crew => 36,
             Self::Campers => 32,
             Self::Launches => 40,
+            Self::Quarry => 86,
         }
     }
 }

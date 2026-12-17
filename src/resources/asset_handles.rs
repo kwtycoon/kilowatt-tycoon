@@ -52,6 +52,10 @@ pub struct ImageAssets {
     pub vehicle_motorcycle: Handle<Image>,
     pub vehicle_speedboat: Handle<Image>,
     pub vehicle_camper_van: Handle<Image>,
+    pub vehicle_haul_truck: Handle<Image>,
+    pub vehicle_wheel_loader: Handle<Image>,
+    pub vehicle_excavator: Handle<Image>,
+    pub vehicle_bulldozer: Handle<Image>,
 
     // Chargers - DCFC 50kW (compact, budget)
     pub charger_dcfc50_available: Handle<Image>,
@@ -278,6 +282,10 @@ pub fn load_image_assets(mut commands: Commands, asset_server: Res<AssetServer>)
         vehicle_motorcycle: asset_server.load("vehicles/vehicle_motorcycle.png"),
         vehicle_speedboat: asset_server.load("vehicles/vehicle_speedboat.png"),
         vehicle_camper_van: asset_server.load("vehicles/vehicle_camper_van.png"),
+        vehicle_haul_truck: asset_server.load("vehicles/vehicle_haul_truck.png"),
+        vehicle_wheel_loader: asset_server.load("vehicles/vehicle_wheel_loader.png"),
+        vehicle_excavator: asset_server.load("vehicles/vehicle_excavator.png"),
+        vehicle_bulldozer: asset_server.load("vehicles/vehicle_bulldozer.png"),
 
         // Chargers - DCFC 50kW (compact, budget)
         charger_dcfc50_available: asset_server.load("chargers/dcfc50/charger_dcfc50_available.png"),

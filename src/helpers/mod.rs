@@ -11,6 +11,7 @@
 //! - [`pointer`]: Unified mouse/touch pointer abstraction
 //! - [`ui_builders`]: Common UI widget construction utilities
 
+pub mod amenity;
 pub mod camera_controller;
 pub mod canopy_layout;
 pub mod debug_overlay;

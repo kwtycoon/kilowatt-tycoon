@@ -30,7 +30,7 @@ impl Footprint {
         Some(Self {
             head,
             mouth,
-            side: content == TileContent::CamperBay,
+            side: content.pulls_through(),
             floating: content == TileContent::BoatSlip,
         })
     }

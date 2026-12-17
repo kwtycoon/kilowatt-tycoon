@@ -256,7 +256,12 @@ fn preview(
                 && let Some(shape) = equipment::BayFootprint::new(site, pad)
             {
                 let pose = equipment::mounting(&scene, site, pad);
-                placement = Some((model, shape, pose, *kit));
+                // Hovering can coincide with a press. On WebGL, show the
+                // footprint immediately without linking the full cabinet's
+                // programs before the purchase input has even been read.
+                if !cfg!(target_arch = "wasm32") {
+                    placement = Some((model, shape, pose, *kit));
+                }
                 // Do not wash out the two tyre tracks, printed instructions
                 // or slot number with the solid fill used for utility pads.
                 let depth = shape.head + shape.mouth;

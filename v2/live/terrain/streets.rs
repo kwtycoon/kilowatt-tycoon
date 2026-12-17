@@ -204,7 +204,7 @@ impl Trees {
             SiteArchetype::ScooterHub | SiteArchetype::FleetDepot => {
                 palms::palm(group, p, Vec3::X, h, kind == SiteArchetype::ScooterHub)
             }
-            SiteArchetype::Marina | SiteArchetype::GasStation => {
+            SiteArchetype::Marina | SiteArchetype::GasStation | SiteArchetype::Dirtworks => {
                 northeast::site_tree(group, rng, p, h)
             }
             SiteArchetype::ParkingLot => tree(group, rng, p, h, FALL[index % 3]),
@@ -230,7 +230,9 @@ impl Trees {
             let Some(mut wood) = block.walls.0 else {
                 continue;
             };
-            wood.generate_tangents().expect("bark texture coordinates");
+            if !cfg!(target_arch = "wasm32") {
+                wood.generate_tangents().expect("bark texture coordinates");
+            }
             for (mesh, material) in [
                 (wood, &materials.bark),
                 (block.foliage.mesh(), &materials.leaves),
@@ -288,6 +290,13 @@ fn bed(
         (&mut b.mulch, 0xd1c3b3)
     };
     bed.block([x, 0.293, z], dim(3.501, 0.086, 1.429), tint);
+    if cfg!(target_arch = "wasm32") && kind == SiteArchetype::ParkingLot {
+        // The larger leaf clusters already used beyond the first block
+        // preserve the canopy silhouette without baking each twig.
+        let base = p + Vec3::Y * 0.31;
+        distant_tree(trees.at(base, height), rng, base, height, kind);
+        return;
+    }
     let tropical = kind == SiteArchetype::ScooterHub;
     if kind == SiteArchetype::GasStation {
         northeast::bed(b, trees, rng, p + Vec3::Y * 0.337, along, height);
@@ -855,11 +864,12 @@ pub(super) fn layout(
     let north = matches!(kind, SiteArchetype::GasStation | SiteArchetype::Marina);
     // One continuous street, just below the station asphalt datum. Sidewalks
     // stop at the public lanes, even for sites with a mid-block entrance.
-    if !north {
+    if !north && kind != SiteArchetype::Dirtworks {
         b.paving
             .block([0., -0.161, 0.], [380., 0.28, 380.], 0xdddddf);
     }
     match kind {
+        SiteArchetype::Dirtworks => return trees,
         SiteArchetype::FleetDepot => {
             industrial::district(b, w, d, road);
             industrial::skyline(b, w, d);
@@ -871,8 +881,12 @@ pub(super) fn layout(
         }
         SiteArchetype::GasStation => waterfront::district(b, lamps, w, d, road),
         SiteArchetype::ParkingLot => {
-            downtown(b, w, d, road, kind);
-            first::park(b, w, d, road);
+            // Preserve the shop rows and clock. Skip the distant city and
+            // side parks on WebGL, where this geometry is built in one tick.
+            if !cfg!(target_arch = "wasm32") {
+                downtown(b, w, d, road, kind);
+                first::park(b, w, d, road);
+            }
         }
     }
     let front = d + 4.;
@@ -1092,7 +1106,7 @@ pub(super) fn frontage(
     match kind {
         SiteArchetype::FleetDepot => industrial::frontage(back, w, rear, opposite),
         SiteArchetype::ScooterHub => saigon::frontage(back, w, rear, opposite),
-        SiteArchetype::Marina => {} // The quay has its own two frontages.
+        SiteArchetype::Marina | SiteArchetype::Dirtworks => {}
         SiteArchetype::GasStation => retail::frontage(back, w, rear, opposite),
         SiteArchetype::ParkingLot => return shopping_street(back, w, rear, opposite),
     }

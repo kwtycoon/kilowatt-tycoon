@@ -81,7 +81,7 @@ impl Plan {
             .seated
             .transform_point(charger::grip(self.model).translation);
         let out = (self.seated.rotation * Vec3::Z).with_y(0.).normalize();
-        let along = if self.kind == VehicleType::CamperVan {
+        let along = if self.kind.pulls_through() {
             self.body.rotation * Vec3::Z
         } else {
             self.base.rotation * Vec3::Z
@@ -92,7 +92,7 @@ impl Plan {
             // dry walking strip, with room for a forward boot.
             let across = self.body.rotation * Vec3::X;
             foot += across * (1.71 - (foot - self.body.translation).dot(across)).max(0.);
-        } else if self.kind != VehicleType::CamperVan {
+        } else if !self.kind.pulls_through() {
             // The tractor socket is well inboard of its wide drive tyres.
             // Measure the last step from the full track, not the bonnet.
             let across =
@@ -170,18 +170,20 @@ impl Plan {
         // below the grip free for the boot and its moving length of cable.
         let step = match kind {
             Speedboat => along * 0.255,
-            CamperVan => along * 0.095,
+            vehicle if vehicle.pulls_through() => along * 0.095,
             _ => base.rotation * Vec3::Z * 0.095,
         };
         let foot = (handle + normal * standoff + step).with_y(0.);
         let port = facing(foot, handle, hand);
-        let approach = Path::between(base, stand, rack, width, false, kind == CamperVan);
-        let carry = Path::between(base, rack, port, width, true, kind == CamperVan);
+        let approach = Path::between(base, stand, rack, width, false, kind.pulls_through());
+        let carry = Path::between(base, rack, port, width, true, kind.pulls_through());
         let exit = match kind {
             Scooter | Motorcycle => 1.90,
             Bus => 4.1,
             Speedboat => 2.74,
             CamperVan => 2.94,
+            HaulTruck => 5.36,
+            Excavator | WheelLoader | Bulldozer => 4.25,
             Semi | Firetruck | Tractor => 2.94,
             _ => 2.25,
         };
@@ -491,7 +493,7 @@ impl Plan {
                 self.kind,
                 VehicleType::Scooter | VehicleType::Motorcycle | VehicleType::Speedboat
             ) {
-                door = people::door_open(u);
+                door = people::door_open(self.kind,u);
             }
             step = if returning { Board } else { Exit };
         } else if t < self.lift {
@@ -581,7 +583,7 @@ impl Plan {
             plug = self.seated;
             let u = t - self.seat;
             let shift = ease(u, 0.49, 1.34);
-            let along = if self.kind == VehicleType::CamperVan {
+            let along = if self.kind.pulls_through() {
                 self.body.rotation * Vec3::Z
             } else {
                 self.base.rotation * Vec3::Z

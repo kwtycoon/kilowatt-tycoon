@@ -12,6 +12,8 @@ pub(super) mod grinder;
 mod stance;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(super) use tests::skin;
 mod waiting;
 #[cfg(not(target_arch = "wasm32"))]
 pub(in crate::live) mod work_order;

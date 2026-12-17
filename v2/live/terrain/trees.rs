@@ -1,14 +1,18 @@
 //! Write the trees to the same depth and material buffers as the street.
 //! This also lets the river reflect the near bank and its foliage.
+#[cfg(not(target_arch = "wasm32"))]
 use super::super::lighting;
 use super::*;
+#[cfg(not(target_arch = "wasm32"))]
 use bevy::{
     pbr::{ExtendedMaterial, MaterialExtension},
     render::render_resource::AsBindGroup,
     shader::ShaderRef,
 };
+#[cfg(not(target_arch = "wasm32"))]
 use kilowatt_tycoon::resources::{EnvironmentState, WeatherType};
 
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Asset, AsBindGroup, Reflect, Clone, Debug)]
 pub(super) struct Canopy {
     #[uniform(100)]
@@ -17,6 +21,7 @@ pub(super) struct Canopy {
     sun: Vec4,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl MaterialExtension for Canopy {
     fn vertex_shader() -> ShaderRef {
         "kw://v2/art/botany/wind.wgsl".into()
@@ -39,7 +44,13 @@ impl MaterialExtension for Canopy {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 type Surface = ExtendedMaterial<StandardMaterial, Canopy>;
+
+// WebGL can reuse the same program and bind group layout as the
+// surrounding meshes. The native extension has its own shader.
+#[cfg(target_arch = "wasm32")]
+type Surface = StandardMaterial;
 
 #[derive(Resource)]
 pub(in super::super) struct Materials {
@@ -58,6 +69,9 @@ impl FromWorld for Materials {
             ..plant_surface(server, "bark")
         };
         let mut surfaces = world.resource_mut::<Assets<Surface>>();
+        #[cfg(target_arch = "wasm32")]
+        let mut add = |base: StandardMaterial, _: f32| surfaces.add(base);
+        #[cfg(not(target_arch = "wasm32"))]
         let mut add = |base, foliage| {
             surfaces.add(Surface {
                 base,
@@ -74,6 +88,7 @@ impl FromWorld for Materials {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn conditions(
     materials: Res<Materials>,
     weather: Res<EnvironmentState>,
@@ -109,12 +124,13 @@ fn conditions(
 }
 
 pub(in super::super) fn install(app: &mut App) {
+    #[cfg(not(target_arch = "wasm32"))]
     app.add_plugins(MaterialPlugin::<Surface>::default())
-        .init_resource::<Materials>()
         .add_systems(
             PostUpdate,
             conditions
                 .after(lighting::update)
                 .before(TransformSystems::Propagate),
         );
+    app.init_resource::<Materials>();
 }

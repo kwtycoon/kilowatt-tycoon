@@ -30,7 +30,7 @@ struct Station {
 
 // A modest subset of the campaign fixture's connected pads. One 500 kVA
 // transformer covers up to three DC cabinets. The bike shop needs only AC.
-const STATIONS: [Station; 5] = [
+const STATIONS: [Station; 6] = [
     Station {
         kind: SiteArchetype::ParkingLot,
         transformer: Some((13, 1)),
@@ -44,7 +44,7 @@ const STATIONS: [Station; 5] = [
     Station {
         kind: SiteArchetype::FleetDepot,
         transformer: Some((4, 6)),
-        pads: &[(6, 16), (17, 17), (21, 16)],
+        pads: &[(6, 16), (17, 17)],
     },
     Station {
         kind: SiteArchetype::ScooterHub,
@@ -55,6 +55,11 @@ const STATIONS: [Station; 5] = [
         kind: SiteArchetype::Marina,
         transformer: Some((2, 9)),
         pads: &[(10, 13), (11, 8)],
+    },
+    Station {
+        kind: SiteArchetype::Dirtworks,
+        transformer: Some((1,9)),
+        pads: &[(12,10),(16,10)],
     },
 ];
 
@@ -182,8 +187,9 @@ fn drive(
     let Some(plan) = STATIONS.get(test.day - 1) else {
         return;
     };
-    let tool = if plan.kind == SiteArchetype::Marina {
-        // Leave working capital for the fifth opening on a standard account.
+    let tool = if matches!(plan.kind,SiteArchetype::Marina|SiteArchetype::ParkingLot|SiteArchetype::GasStation) {
+        // Budget DC on the small lots keeps all six openings affordable
+        // at the standard starting balance without a cash injection.
         BuildTool::ChargerDCFC50
     } else if plan.transformer.is_some() {
         BuildTool::ChargerDCFC150
@@ -335,7 +341,7 @@ fn observe(
                 .all(|s| s.sessions_today == 0 && s.total_sessions > 0)
         );
         println!(
-            "Verified five full open days with default demand, {} settled sessions and ${:.2} in charging revenue",
+            "Verified six full open days with default demand, {} settled sessions and ${:.2} in charging revenue",
             game.sessions_completed,
             sites.total_revenue_all_sites()
         );

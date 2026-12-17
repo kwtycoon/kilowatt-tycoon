@@ -16,6 +16,7 @@ mod charger;
 mod contracts;
 mod dashboard;
 mod deck;
+mod dirtworks;
 mod drawer;
 mod effects;
 mod energy;
@@ -34,6 +35,8 @@ mod management;
 mod menu;
 mod meters;
 mod mipmaps;
+#[cfg(not(target_arch = "wasm32"))]
+mod native_profile;
 mod navigation;
 mod observe;
 mod operators;
@@ -81,15 +84,15 @@ pub fn register_assets(app: &mut App) {
     {
         // A 3D game can switch to the overhead view at any time. Keep the
         // same handles for that view without delaying the operator picker.
-        let web = |root| {
+        let web = |root: String| {
             AssetSourceBuilder::default().with_reader(move || {
                 Box::new(web_assets::WebAssets(
-                    bevy::asset::io::wasm::HttpWasmAssetReader::new(root),
+                    bevy::asset::io::wasm::HttpWasmAssetReader::new(&root),
                 ))
             })
         };
-        app.register_asset_source("kw", web("."));
-        app.register_asset_source(bevy::asset::io::AssetSourceId::Default, web("assets"));
+        app.register_asset_source("kw", web(web_assets::art_root()));
+        app.register_asset_source(bevy::asset::io::AssetSourceId::Default, web("assets".into()));
     }
 }
 
@@ -114,10 +117,20 @@ pub struct LivePlugin;
 
 impl Plugin for LivePlugin {
     fn build(&self, app: &mut App) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if std::env::var_os("KW_PROFILE_FRAMES").is_some() {
+            app.add_systems(Last, native_profile::frame_times);
+        }
+        #[cfg(target_arch = "wasm32")]
+        app.add_systems(
+            OnEnter(AppState::Loading),
+            web_assets::defer_sprites.after(kilowatt_tycoon::states::start_asset_loading),
+        );
         scene(app);
         interface(app);
         field_work(app);
         actors(app);
+        dirtworks::install(app);
         #[cfg(not(target_arch = "wasm32"))]
         if std::env::args().any(|s| matches!(s.as_str(), "--catalog-assets" | "--catalog-addons")) {
             catalog::install(app);
@@ -305,7 +318,8 @@ impl Orbit {
     }
 }
 
-fn setup(mut commands: Commands, server: Res<AssetServer>) {
+fn setup(mut commands: Commands, #[cfg(not(target_arch = "wasm32"))] server: Res<AssetServer>) {
+    #[cfg(not(target_arch = "wasm32"))]
     use bevy::light::EnvironmentMapLight;
     commands.spawn((
         Camera3d::default(),
@@ -320,6 +334,7 @@ fn setup(mut commands: Commands, server: Res<AssetServer>) {
         },
         Orbit::default(),
         input::SiteProjection { center: Vec2::ZERO },
+        #[cfg(not(target_arch = "wasm32"))]
         EnvironmentMapLight {
             diffuse_map: server.load("kw://v2/art/lighting/street-diffuse.ktx2"),
             specular_map: server.load("kw://v2/art/lighting/street-specular.ktx2"),
@@ -360,6 +375,7 @@ fn sync_camera(
     time: Res<Time<Real>>,
     window: Single<&Window>,
     mut mode: ResMut<ViewMode>,
+    #[cfg(target_arch = "wasm32")] mut leaving_picker: Local<bool>,
 ) {
     let site = sites.active_site();
     let change = scene.site != sites.viewed_site_id;
@@ -370,9 +386,24 @@ fn sync_camera(
         && state.get().is_game_visible()
         && site.is_some()
         && !(cfg!(target_arch = "wasm32") && setup.is_some());
-    flat.0.is_active = !scene.active;
+    #[cfg(target_arch = "wasm32")]
+    {
+        if mode.flat && mode.is_changed() {
+            web_assets::enable_classic_art();
+        }
+        // Present the accepted name or Continue action before WebGL links
+        // the first district's shaders. Do not delay later F6 switches.
+        if setup.is_some() {
+            *leaving_picker = true;
+        } else if scene.active && *leaving_picker {
+            scene.active = web_assets::station_ready();
+            *leaving_picker = !scene.active;
+        }
+    }
+    let warmup = cfg!(target_arch = "wasm32") && !mode.flat && *state.get() == AppState::Loading;
+    flat.0.is_active = !scene.active && !warmup;
     let (camera, transform, orbit, projection) = &mut *live;
-    camera.is_active = scene.active;
+    camera.is_active = scene.active || warmup;
     // A sheet owns the whole viewport, including wheel and held keys. Keep
     // a pending focus move intact so it can resume when the sheet closes.
     if !modals.is_empty() && !change {
@@ -432,10 +463,10 @@ fn sync_camera(
         mode.reset = false;
         mode.focus = None;
         mode.detail = None;
-        **orbit = Orbit {
-            distance: fit,
-            fit,
-            ..default()
+        **orbit = if change && site.archetype==SiteArchetype::Dirtworks && dirtworks::preview(){
+            dirtworks::opening(fit)
+        } else {
+            Orbit { distance: fit, fit, ..default() }
         };
     } else if (fit - orbit.fit).abs() > 0.05 {
         // Reframe an overview when a dock opens. Keep a close inspection

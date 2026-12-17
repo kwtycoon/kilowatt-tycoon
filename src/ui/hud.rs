@@ -16,6 +16,10 @@ use crate::ui::sidebar::{spawn_sidebar_content, spawn_start_day_button};
 use crate::ui::site_tabs::spawn_site_tabs;
 use crate::ui::top_nav::spawn_top_nav_content;
 
+mod radio;
+pub use radio::spawn_rf_indicator;
+pub(crate) use radio::{open_flat_radio, update_rf_indicator};
+
 // ============ Marker Components ============
 
 #[derive(Component)]
@@ -408,6 +412,21 @@ pub fn setup_hud(
                         ChargerStatusLabel,
                     ));
                 });
+
+                bar.spawn((
+                    Button,
+                    radio::FlatRadio,
+                    Name::new("Station RF · Open Operations"),
+                    Node {
+                        height: px(38),
+                        padding: UiRect::horizontal(px(9)),
+                        align_items: AlignItems::Center,
+                        ..default()
+                    },
+                    BackgroundColor(Color::srgb_u8(17, 38, 47)),
+                    BorderRadius::all(px(8)),
+                ))
+                .with_children(|b| spawn_rf_indicator(b, default()));
 
                 // Spacer
                 bar.spawn(Node {

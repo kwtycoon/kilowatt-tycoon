@@ -56,9 +56,29 @@ pub enum VehicleType {
     Motorcycle,
     Speedboat,
     CamperVan,
+    HaulTruck,
+    WheelLoader,
+    Excavator,
+    Bulldozer,
 }
 
 impl VehicleType {
+    pub const QUARRY_FLEET: [Self; 4] = [
+        Self::HaulTruck,
+        Self::WheelLoader,
+        Self::Excavator,
+        Self::Bulldozer,
+    ];
+
+    pub fn is_quarry(self) -> bool {
+        Self::QUARRY_FLEET.contains(&self)
+    }
+
+    /// Side-mounted charger on the left, straight exit ahead.
+    pub fn pulls_through(self) -> bool {
+        self == Self::CamperVan || self.is_quarry()
+    }
+
     pub fn sprite_name(&self) -> &'static str {
         match self {
             VehicleType::Compact => "vehicle_compact",
@@ -74,6 +94,10 @@ impl VehicleType {
             VehicleType::Motorcycle => "vehicle_motorcycle",
             VehicleType::Speedboat => "vehicle_speedboat",
             VehicleType::CamperVan => "vehicle_camper_van",
+            Self::HaulTruck => "vehicle_haul_truck",
+            Self::WheelLoader => "vehicle_wheel_loader",
+            Self::Excavator => "vehicle_excavator",
+            Self::Bulldozer => "vehicle_bulldozer",
         }
     }
 
@@ -84,6 +108,7 @@ impl VehicleType {
     pub fn footprint_length_tiles(&self) -> u8 {
         match self {
             VehicleType::Bus | VehicleType::Speedboat | VehicleType::CamperVan => 2,
+            Self::HaulTruck | Self::Excavator | Self::WheelLoader | Self::Bulldozer => 3,
             VehicleType::Semi | VehicleType::Firetruck => 3,
             // Everything else behaves like a single-tile vehicle.
             _ => 1,
@@ -108,7 +133,11 @@ impl VehicleType {
     pub fn compatible_charger_types(&self) -> &'static [ChargerType] {
         match self {
             VehicleType::Scooter | VehicleType::Motorcycle => &[ChargerType::AcLevel2],
-            VehicleType::Bus
+            Self::HaulTruck
+            | Self::WheelLoader
+            | Self::Excavator
+            | Self::Bulldozer
+            | VehicleType::Bus
             | VehicleType::Semi
             | VehicleType::Tractor
             | VehicleType::Firetruck => &[ChargerType::DcFast],

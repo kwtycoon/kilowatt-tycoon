@@ -95,6 +95,10 @@ From the map, choose **Hero** or press **H** and pick a destination. **Shift + c
 
 Press **F8** and then **C** to follow a detail in motion. A group photo with **G** holds the walker in place until you leave the photo. Protection begins when your operator reaches that cabinet and ends when you send them elsewhere. A guard can turn back thieves or charger-targeted hackers. Other chargers and site-wide attacks still need their own defenses.
 
+Select **RF** in the top bar to open **Operations** at the current station. The HUD shows the charger with the lowest signal quality, or the lot centre before you install a charger. Buildings can block the signal. Select a booster under **Build → Security & RF** and point at a free paved tile to preview the weakest link and how many chargers would clear 20 dB.
+
+With Doc Volt, press **C** twice in a solo portrait to see his multimeter. The digits show local received signal power in **dBm**. Closer to zero means stronger reception. The bars show how far the signal rises above interference and noise. The backlight turns amber at 20 dB and red at 10 dB. Doc samples the signal at his wrist, so his reading can differ from the HUD. See the [RF model and test results](../spec/RF.md).
+
 Press **F** to follow an intruder. Choose **Send hero** or press **H** to send the operator to that charger. Follow widens as your hero approaches. If they arrive before the cut, the thief leaves without the cable and the charger stays online. Your hero stays on guard.
 
 For protection while your hero is elsewhere, open **Build → Security & RF**. One **Security System** reduces the chance of a random theft attempt by 75% across the site. You can also select a charger and choose **Install anti-theft cable**. If a thief reaches an unguarded charger, their chance of success is 60% with one security system, 40% with the upgraded cable, or 24% with both.

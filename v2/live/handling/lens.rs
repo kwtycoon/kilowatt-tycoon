@@ -92,13 +92,21 @@ impl Plan {
 
         // The cut between stepping out and walking used to rotate the
         // lens instantly. Keep the stand mark fixed as the driver turns.
-        let parallel = self.kind == kilowatt_tycoon::components::VehicleType::CamperVan;
+        let parallel = self.kind.pulls_through();
         let door = if parallel {
             // The side door faces the dispenser. Look along the walkway
             // from the bonnet, clear of both the sliding step and the roof.
-            Shot {
-                focus: stand + vec3(0.37, 1.12, 0.35),
-                eye: stand + vec3(3.42, 2.48, -1.49),
+            if self.kind.is_quarry() {
+                let height = crate::live::traffic::access::door(self.kind, None).sill.y;
+                Shot {
+                    focus: vec3(stand.x, 0.74 + height * 0.57, 1.79),
+                    eye: vec3(stand.x + 4.32, 1.94 + height * 0.5, 0.83),
+                }
+            } else {
+                Shot {
+                    focus: stand + vec3(0.37, 1.12, 0.35),
+                    eye: stand + vec3(3.42, 2.48, -1.49),
+                }
             }
         } else {
             Shot {
@@ -160,6 +168,9 @@ impl Plan {
         let stroke = ease(t, self.cover + 0.68, self.align)
             * (1. - ease(t, self.seat + 0.075, self.seat + 0.91));
         let waiting = ease(t, self.seat + 0.28, self.end);
+        // A through lane is viewed along the truck. The X offset is
+        // longitudinal here, so it needn't span the width of the blade.
+        let half = if parallel { 0.51 } else { half };
         let port = fitting(inlet, handle, root, half, stroke, waiting);
         let mut shot = shot.blend(port, closing);
         if let Some(cue) = frame.action.signal

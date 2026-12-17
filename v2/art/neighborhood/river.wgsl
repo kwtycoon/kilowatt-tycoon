@@ -9,8 +9,9 @@
 #import bevy_pbr::{
     forward_io::{Vertex, VertexOutput, FragmentOutput},
     mesh_view_bindings::globals,
-    pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing},
+    pbr_functions::main_pass_post_lighting_processing,
 }
+#import kilowatt::forward::shade
 #endif
 
 struct Conditions {
@@ -258,7 +259,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     return deferred_output(in, surface);
 #else
     var out: FragmentOutput;
-    out.color = main_pass_post_lighting_processing(surface, apply_pbr_lighting(surface));
+    out.color = main_pass_post_lighting_processing(surface, shade(surface));
     return out;
 #endif
 }

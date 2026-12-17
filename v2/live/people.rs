@@ -3,6 +3,9 @@
 use super::{Scene, lot, traffic};
 mod cabin;
 mod cast;
+mod crew;
+pub(super) use crew::{PlantDriver,Worker,Headgear,Contact};
+pub(super) use cast::{FOREMAN,FITTER};
 mod handling;
 use handling::grinder;
 #[cfg(not(target_arch = "wasm32"))]
@@ -76,6 +79,7 @@ pub(super) struct SkinStage;
 
 pub(super) fn install(app: &mut App) {
     sidewalk::install(app);
+    crew::install(app);
     app.init_resource::<rig::Shade>()
         .init_resource::<Actors>()
         .init_resource::<TechnicianApproach>()
@@ -433,6 +437,8 @@ fn sync(
                     let active = actors.values().map(|a| a.role);
                     if kind == VehicleType::Firetruck {
                         cast::FIRE
+                    } else if kind.is_quarry() {
+                        cast::quarry(seed,active)
                     } else if ride {
                         cast::rider(seed, active)
                     } else {

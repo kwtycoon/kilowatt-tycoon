@@ -58,6 +58,7 @@ fn landscape(kind: SiteArchetype, w: f32, d: f32) -> Mesh {
     // Atmospheric perspective past the normal fog distance. Use ordinary
     // lit colours so a storm still softens the hills, and night darkens them.
     let (heights, colors) = match kind {
+        SiteArchetype::Dirtworks => ([14., 21., 30.], [0x785742, 0x726452, 0x756f66]),
         SiteArchetype::Marina => ([5., 10., 19.], [0x193936, 0x294444, 0x45606a]),
         SiteArchetype::ParkingLot => ([7., 19., 35.], [0x354037, 0x3d4e4c, 0x4a5962]),
         SiteArchetype::GasStation => ([11., 28., 53.], [0x1f3431, 0x2a4148, 0x3e5161]),

@@ -42,6 +42,7 @@ fn composition(kind: SiteArchetype, index: usize, height: f32, fit: f32) -> Orbi
             GasStation => frame(vec3(-11., 0.56, 28.26), vec3(-1.57, 0.63, -2.87)),
             FleetDepot => frame(vec3(9., 0.863, -44.1), vec3(-1.35, 0.67, 3.19)),
             ScooterHub => frame(vec3(16.43, 0.86, -44.1), vec3(-3.72, 0.38, 2.69)),
+            Dirtworks => frame(vec3(-74.12, 0.38, 19.76), vec3(2.15, 0.74, 2.46)),
             Marina => frame(vec3(-66.89, 0.94, -5.28), vec3(2.88, 0.29, -3.62)),
         };
     }
@@ -55,6 +56,7 @@ fn composition(kind: SiteArchetype, index: usize, height: f32, fit: f32) -> Orbi
             GasStation => vec3(0.41, 0., 1.),
             FleetDepot => vec3(-1., 0., 0.357),
             ScooterHub => vec3(-0.342, 0., 1.),
+            Dirtworks => vec3(0.34, 0., 1.),
             Marina => vec3(1.81, 0., -1.),
         };
         let offset = side.normalize() * (height * 1.91).max(13.4);
@@ -67,6 +69,7 @@ fn composition(kind: SiteArchetype, index: usize, height: f32, fit: f32) -> Orbi
         GasStation => (0.819, vec3(5.35, -0.772, -5.14)),
         FleetDepot => (0.795, vec3(-6.46, -1.42, -3.87)),
         ScooterHub => (0.781, vec3(5.61, -1.32, -5.114)),
+        Dirtworks => (0.82, vec3(-3.11, -0.93, 6.35)),
         Marina => (0.823, vec3(-5.632, -0.64, -5.421)),
     };
     frame(tree.with_y(height * crown + 0.28), offset)
@@ -80,6 +83,7 @@ fn root(kind: SiteArchetype, index: usize) -> Vec3 {
         SiteArchetype::GasStation => vec3(if index == 0 { -11. } else { 5. }, 0.337, -28.1),
         SiteArchetype::FleetDepot => vec3(76., 0., -24.),
         SiteArchetype::ScooterHub => vec3(9., 0., -44.1),
+        SiteArchetype::Dirtworks => vec3(-74.21, 0., 19.1),
         SiteArchetype::Marina => vec3(if index == 0 { -51.134 } else { 51.134 }, 0.295, -5.516),
     }
 }

@@ -1,6 +1,7 @@
 //! Placement advice shared by the sidebar and the 3D ground preview.
 //! Leave the build buttons selectable even if a site has no legal footprint.
 use super::{ActivePanel, Tab};
+use crate::helpers::{GamePointer, WorldProjection};
 use crate::resources::{
     BuildState, BuildTool, GameState, MultiSiteManager, SiteArchetype, SiteId, SiteState,
     StructureSize,
@@ -178,7 +179,11 @@ fn advice(
         return if guide.anchors.is_empty() {
             ("No free lot tile for an RF booster.".into(), true)
         } else {
-            ("Place the RF booster on an open lot tile.".into(), false)
+            (
+                "Point at an open lot tile to preview signal quality before placing a booster."
+                    .into(),
+                false,
+            )
         };
     }
     let size = if selected {
@@ -231,11 +236,30 @@ fn advice(
     }
 }
 
+fn booster_effect(site: &SiteState, position: (i32, i32)) -> String {
+    let radio = &site.rf_environment;
+    let now = radio.coverage();
+    let next = radio.preview_booster(position);
+    let before = now.weakest.sinr_db();
+    let after = next.weakest.sinr_db();
+    if now.total == 0 {
+        return format!("Lot centre SINR   {before:.1} → {after:.1} dB");
+    }
+    format!(
+        "Weakest SINR   {before:.1} → {after:.1} dB\nChargers above 20 dB   {} → {} of {}",
+        now.above_target, next.above_target, now.total
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn update_placement_guide(
     sites: Res<MultiSiteManager>,
     build: Res<BuildState>,
     game: Res<GameState>,
     kit: Option<Res<Kit>>,
+    pointer: Option<Res<GamePointer>>,
+    projection: WorldProjection,
+    ui: Query<&Interaction>,
     mut guide: ResMut<PlacementGuide>,
     mut hints: Query<(Ref<PlacementHint>, &mut Text, &mut TextColor)>,
 ) {
@@ -251,12 +275,30 @@ pub(crate) fn update_placement_guide(
         &game,
         kit.as_deref().copied().unwrap_or_default(),
     );
+    // The anchors already account for both the installed cost and the grid.
+    // Preview the same ground tile the purchase handler will receive.
+    let preview = if tool == BuildTool::RfBooster
+        && !guide.anchors.is_empty()
+        && let Some(cursor) = pointer.and_then(|p| p.screen_position)
+        && ui.iter().all(|i| *i == Interaction::None)
+        && let Some(camera) = projection.active()
+        && let Some(world) = crate::systems::build_target(&camera, cursor, tool, site)
+    {
+        let position = crate::resources::SiteGrid::world_to_grid(world - site.world_offset());
+        guide.anchors.contains(&position).then_some(position)
+    } else {
+        None
+    };
     for (hint, mut text, mut color) in &mut hints {
-        if !changed && !hint.is_added() {
+        let radio = tool == BuildTool::RfBooster && hint.0 == ActivePanel::BuildSecurity;
+        if !changed && !hint.is_added() && !radio {
             continue;
         }
-        let (message, warning) = advice(site, hint.0, tool, &guide);
-        **text = message;
+        let (message, warning) = match preview {
+            Some(position) if radio => (booster_effect(site, position), false),
+            _ => advice(site, hint.0, tool, &guide),
+        };
+        text.set_if_neq(Text::new(message));
         color.0 = if warning {
             Color::srgb(0.9, 0.7, 0.4)
         } else {

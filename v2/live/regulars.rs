@@ -64,6 +64,7 @@ fn focus(
         base,
         equipment::model_for(c),
         c.inspection_head(),
+        equipment::lead::Suspension::at(site),
         &handling,
     );
     mode.follow.enabled = false;
@@ -132,6 +133,7 @@ fn fascia(customer: Customer) -> &'static str {
     match customer {
         Customer::Cabs => "TAXI",
         Customer::Crew => "CREW",
+        Customer::Quarry => "PIT 6",
         Customer::Couriers => "COURIER",
         Customer::Launches => "WATER TAXI",
         Customer::Campers => "RV",
@@ -290,23 +292,25 @@ fn badge(customer: Customer, tall: bool) -> Block {
     // Dimensions in the local frame of each body, before traffic applies
     // suspension, water heave or the uniform passenger car scale.
     let (center, size) = match customer {
-        Customer::Cabs | Customer::Crew | Customer::Campers => {
+        Customer::Cabs | Customer::Crew | Customer::Quarry | Customer::Campers => {
             let (roof, z) = match customer {
                 Customer::Cabs => (if tall { 1.372 } else { 1.338 }, 0.3),
                 Customer::Crew => (1.65, 0.059),
+                Customer::Quarry => (3.54, 3.197),
                 _ => (2.625, 0.13),
             };
-            for x in [-0.21, 0.21] {
+            let cx=if customer==Customer::Quarry {-0.274}else{0.};
+            for x in [cx-0.21, cx+0.21] {
                 b.paint.post(x, z, roof - 0.022, roof + 0.036, 0.055, STEEL);
             }
             b.paint
-                .block([0., roof + 0.042, z], [0.698, 0.027, 0.209], ENAMEL);
+                .block([cx, roof + 0.042, z], [0.698, 0.027, 0.209], ENAMEL);
             b.paint
-                .block([0., roof + 0.235, z], [0.657, 0.013, 0.189], ENAMEL);
+                .block([cx, roof + 0.235, z], [0.657, 0.013, 0.189], ENAMEL);
             // Let the amber lens read from the overhead station view too.
             b.windows
-                .block([0., roof + 0.249, z], [0.619, 0.016, 0.159], AMBER);
-            (vec3(0., roof + 0.142, z), vec3(0.646, 0.176, 0.18))
+                .block([cx, roof + 0.249, z], [0.619, 0.016, 0.159], AMBER);
+            (vec3(cx, roof + 0.142, z), vec3(0.646, 0.176, 0.18))
         }
         Customer::Couriers => {
             b.paint.block([0., 0.854, 0.72], [0.37, 0.078, 0.35], STEEL);

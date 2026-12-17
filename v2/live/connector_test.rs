@@ -269,6 +269,10 @@ pub(super) fn check(
                     frame.step,
                     Exit | Approach | Lift | Carry | OpenCover | Insert
                 ),
+                VehicleType::HaulTruck
+                | VehicleType::Excavator
+                | VehicleType::WheelLoader
+                | VehicleType::Bulldozer => matches!(frame.step, Lift | Carry | OpenCover | Insert),
                 VehicleType::Speedboat => true,
                 VehicleType::Compact => matches!(frame.step, Exit | Approach | Lift),
                 VehicleType::Sedan => matches!(frame.step, Carry | OpenCover | Insert),

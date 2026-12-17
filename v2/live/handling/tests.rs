@@ -18,6 +18,10 @@ pub(in crate::live) const FLEET: &[(VehicleType, Option<u32>)] = &[
     (Motorcycle, None),
     (Scooter, None),
     (CamperVan, None),
+    (HaulTruck, None),
+    (WheelLoader, None),
+    (Excavator, None),
+    (Bulldozer, None),
     (Speedboat, None),
 ];
 
@@ -33,7 +37,7 @@ pub(in crate::live) fn plan_for(
     let body = Transform::from_translation(base.transform_point(vec3(0., -0.055, 4. - pull_in)))
         .with_rotation(
             base.rotation
-                * Quat::from_rotation_y(if kind == CamperVan {
+                * Quat::from_rotation_y(if kind.pulls_through() {
                     -PI * 0.5
                 } else if reversed {
                     PI
@@ -54,6 +58,9 @@ pub(in crate::live) fn every_installation(
 ) {
     for &(kind, v) in FLEET {
         for model in 1..=5 {
+            if kind.is_quarry() && model == 1 {
+                continue;
+            }
             if matches!(kind, Motorcycle | Scooter) && model != 1 {
                 continue;
             }
@@ -88,7 +95,12 @@ fn every_inlet_meets_the_nose_along_its_own_axis_in_both_rows() {
         same(tip, rest.plug);
         let dock = p.base.mul_transform(charger::holster(p.model, rest.side));
         for returning in [false, true] {
-            let board = p.sample(p.exit * 0.5, returning);
+            // The quarry slider closes behind the operator as soon as
+            // the catwalk is clear, well before the bottom rung.
+            let board = p.sample(p.exit * if kind.is_quarry(){0.232}else{0.5}, returning);
+            if kind.is_quarry() {
+                assert_eq!(p.sample(p.exit*0.5, returning).door,0.);
+            }
             assert_eq!(
                 board.door,
                 if matches!(kind, Motorcycle | Scooter | Speedboat) {
@@ -218,7 +230,12 @@ fn continuous_travel_holds_the_lead_in_front_and_clears_guards_and_bumpers() {
                 );
                 assert!((-0.0001..0.056).contains(&root.translation.y));
                 assert!(
-                    station.x.abs() < 1.81 && station.z > 0.11,
+                    if kind.is_quarry() {
+                        // X is along a 15.55 m through lane, not across a 3.5 m car bay.
+                        (-10.8..4.75).contains(&station.x) && station.z > 0.11
+                    } else {
+                        station.x.abs() < 1.81 && station.z > 0.11
+                    },
                     "out of bay {}",
                     fail()
                 );
@@ -498,6 +515,7 @@ fn follow_keeps_the_cab_out_of_the_walk_to_and_from_the_dispenser() {
         let height = match kind {
             Motorcycle | Scooter => return,
             Bus | Semi | Firetruck | Tractor => 3.1,
+            HaulTruck | Excavator | Bulldozer | WheelLoader => 4.95,
             Pickup => 1.85,
             _ => 1.5,
         };
@@ -521,6 +539,10 @@ fn follow_keeps_the_cab_out_of_the_walk_to_and_from_the_dispenser() {
                     // front tyres, well inside their outer track.
                     let half = if kind == Tractor && point.y > 0.96 && point.z < 0.19 {
                         0.68
+                    } else if kind == Bulldozer && point.z > -0.64 {
+                        // The blade projects 46 cm past the tracks on
+                        // either side, and ends ahead of the service port.
+                        traffic::quarry::hubs(kind)[0].x + 0.636 * 0.5
                     } else {
                         width * 0.5
                     };

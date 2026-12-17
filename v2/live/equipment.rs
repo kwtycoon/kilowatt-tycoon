@@ -241,7 +241,7 @@ pub(super) fn sync(
     scene: Res<Scene>,
     sites: Res<MultiSiteManager>,
     server: Res<AssetServer>,
-    chargers: Query<(Entity, &Charger, &BelongsToSite)>,
+    chargers: Query<(Entity, Ref<Charger>, &BelongsToSite)>,
     customers: Query<(&Driver, Option<&ConnectorOperation>)>,
     repairs: Repairs,
     frames: Query<(&ChildOf, &Sprite), With<AdScreenOverlay>>,
@@ -308,7 +308,13 @@ pub(super) fn sync(
     for (driver, op) in &customers {
         index_visit(visits, driver, op);
     }
-    for (entity, c, owner) in &chargers {
+    for (entity, charger, owner) in &chargers {
+        // Let WebGL present the updated balance and pad before the first
+        // cabinet requests new shader variants. Simulation stays immediate.
+        if cfg!(target_arch = "wasm32") && charger.is_added() {
+            continue;
+        }
+        let c = &*charger;
         if Some(entity) == manual || owner.site_id != site.id {
             continue;
         }
@@ -412,6 +418,7 @@ pub(super) fn sync(
 #[allow(clippy::too_many_arguments)]
 pub(super) fn leads(
     mut commands: Commands,
+    take: Option<Res<super::dirtworks::film::Take>>,
     chargers: Query<(
         Entity,
         &Charger,
@@ -465,6 +472,7 @@ pub(super) fn leads(
                 actor: motion.board.is_none().then_some(feet),
             }
         });
+        let active=active.or_else(||take.as_ref()?.lead(entity));
         use kilowatt_tycoon::systems::garage::Assembly;
         let job = garage.active.as_ref().filter(|s| s.unit() == entity);
         let heads = job.map_or([Assembly::Original; 2], |s| s.displayed_heads());
@@ -476,6 +484,7 @@ pub(super) fn leads(
             }
         });
         Some(lead::Station {
+            suspension:lead::Suspension::at(site),
             out: heads.map(|a| a == Assembly::Empty),
             service: job.is_some(),
             loot: people.loot.get(&entity).map(|t| t.lead),

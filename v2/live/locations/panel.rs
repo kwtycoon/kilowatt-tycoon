@@ -31,6 +31,7 @@ pub(super) fn load(mut commands: Commands, server: Res<AssetServer>) {
         (FleetDepot, "fleet"),
         (ScooterHub, "scooter"),
         (Marina, "marina"),
+        (Dirtworks, "dirtworks"),
     ]
     .into_iter()
     .map(|(kind, file)| {
@@ -391,6 +392,7 @@ fn audience(kind: SiteArchetype) -> &'static str {
         SiteArchetype::GasStation => "Highway stop · Cars & pickups",
         SiteArchetype::FleetDepot => "Fleet depot · Heavy trucks",
         SiteArchetype::Marina => "Speedboats & camper vans",
+        SiteArchetype::Dirtworks => "Quarry · Heavy equipment",
         SiteArchetype::ScooterHub => "Scooters & motorcycles · L2",
     }
 }
@@ -405,6 +407,9 @@ fn quote(p: &mut ChildSpawnerCommands, art: &Art, e: &Listing, running: bool) {
         }
         SiteArchetype::FleetDepot => {
             "Buses and heavy trucks need DC fast charging. Start with a transformer and a DC charger."
+        }
+        SiteArchetype::Dirtworks => {
+            "Six drive-through lanes for electric haul trucks, loaders, excavators and dozers. Install a transformer and DC fast chargers."
         }
         SiteArchetype::Marina => {
             "Kingston, Ontario. Six boat slips and six pull-through RV bays share a grid. Equip one of each."

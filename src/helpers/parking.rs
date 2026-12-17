@@ -17,6 +17,7 @@ pub fn stall_extent(grid: &SiteGrid, i: i32, j: i32, kind: SiteArchetype) -> (f3
         BoatSlip => return (1.94, 5.88),
         // Measure along the lane, not out from the side-mounted cabinet.
         CamperBay => return (3.42, 5.72),
+        QuarryBay => return (4.75, 10.80),
         _ => {}
     }
     let Some((_, dy)) = grid.get_content(i, j).charger_offset() else {

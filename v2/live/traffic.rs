@@ -8,6 +8,7 @@ pub(in crate::live) mod marine;
 mod signals;
 mod special;
 pub(in crate::live) use special::camper;
+pub(in crate::live) use special::quarry;
 mod suspension;
 mod trailer;
 use super::{
@@ -100,6 +101,7 @@ fn swivel(
 
 pub(super) fn install(app: &mut App) {
     access::install(app);
+    quarry::install(app);
     marine::install(app);
     app.init_resource::<vehicle::Library>()
         .init_resource::<bikes::Library>()
@@ -221,6 +223,7 @@ pub(super) fn driver_seat(kind: VehicleType) -> Option<DriverSeat> {
     use VehicleType::*;
     let (hip, hub, radius, floor, head_max) = match kind {
         Speedboat => return Some(marine::driver_seat()),
+        machine if machine.is_quarry() => return Some(quarry::seat(machine)),
         CamperVan => return Some(camper::driver_seat()),
         Pickup => (
             vec3(-0.415, 0.781, -0.229),
@@ -418,7 +421,13 @@ fn project(
     routes: Query<(&AgentPos, Option<&NextPos>, Option<&Path>)>,
     models: vehicle::Models,
     bikes: bikes::Models,
-    (parts, boats, campers): (Res<Parts>, Res<marine::Library>, Res<camper::Library>),
+    (mut parts, mut meshes, boats, campers, plant): (
+        ResMut<Parts>,
+        ResMut<Assets<Mesh>>,
+        Res<marine::Library>,
+        Res<camper::Library>,
+        Res<quarry::Library>,
+    ),
     mut paints: special::Paints,
     mut ports: ResMut<Ports>,
     mut poses: ResMut<Poses>,
@@ -445,6 +454,7 @@ fn project(
             Option<&vehicle::RoadMount>,
             Has<bikes::Fork>,
             Has<special::Trailer>,
+            Option<&quarry::Run>,
         ),
         Replica,
     >,
@@ -469,7 +479,7 @@ fn project(
                 .map(|d| d.vehicle_type)
                 .or_else(|| ambient.map(|a| a.vehicle_type))
                 .unwrap_or(VehicleType::Firetruck);
-            if !bikes.ready(kind) {
+            if !bikes.ready(kind) || (kind.is_quarry() && !plant.ready()) {
                 continue;
             }
             let position = scene.map(world.translation().truncate());
@@ -531,12 +541,14 @@ fn project(
                             boats.spawn(parent, id);
                         } else if kind == VehicleType::CamperVan {
                             campers.spawn(parent, id);
+                        } else if kind.is_quarry() {
+                            plant.spawn(parent, &parts, kind, true);
                         } else {
                             let livery = contract.map(|v| paints.company(v.company_color));
                             if matches!(kind, VehicleType::Scooter | VehicleType::Motorcycle) {
                                 bikes.spawn(parent, kind, livery.as_ref());
                             }
-                            parts.special(parent, kind, livery);
+                            parts.special(&mut meshes, parent, kind, livery);
                         }
                         parts.access(parent, kind, variant);
                     })
@@ -585,7 +597,7 @@ fn project(
                 let pad = map(UVec3::new(px as u32, py as u32, 0));
                 Some(Stall {
                     center,
-                    out: if kind == VehicleType::CamperVan {
+                    out: if kind.pulls_through() {
                         Vec3::Z
                     } else {
                         (center - pad).normalize()
@@ -705,6 +717,7 @@ fn propagate(
             Option<&vehicle::RoadMount>,
             Has<bikes::Fork>,
             Has<special::Trailer>,
+            Option<&quarry::Run>,
         ),
         Replica,
     >,
@@ -713,7 +726,8 @@ fn propagate(
         return;
     };
     for child in kids.iter() {
-        if let Ok((mut local, mut global, wheel, mount, fork, trailer)) = nodes.get_mut(child) {
+        if let Ok((mut local, mut global, wheel, mount, fork, trailer, run)) = nodes.get_mut(child)
+        {
             let motion = if trailer {
                 *local = car.coupling.local();
                 (car.coupling.travel, car.turned + car.coupling.angle)
@@ -728,6 +742,9 @@ fn propagate(
                 // frame's compensated pose. This also works through pauses.
                 local.rotation = car.ride.tilt.inverse();
                 local.translation = local.rotation * anchor.0;
+            }
+            if let Some(run) = run {
+                *local = run.roll(motion.0, motion.1);
             }
             if let Some(wheel) = wheel {
                 let x = mount.map_or(local.translation.x, |a| a.0.x);

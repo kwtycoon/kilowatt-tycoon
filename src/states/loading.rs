@@ -370,6 +370,7 @@ pub fn start_asset_loading(
         (SiteArchetype::FleetDepot, "maps/03_central_fleet_plaza.tmx"),
         (SiteArchetype::ScooterHub, "maps/04_scooter_alley.tmx"),
         (SiteArchetype::Marina, "maps/05_breakwater_marina.tmx"),
+        (SiteArchetype::Dirtworks, "maps/06_dirtworks_depot.tmx"),
     ];
 
     let mut tiled_handles = HashMap::new();

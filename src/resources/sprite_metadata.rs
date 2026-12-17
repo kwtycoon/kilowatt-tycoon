@@ -102,6 +102,10 @@ pub fn vehicle_world_size(vehicle_type: crate::components::driver::VehicleType) 
         VehicleType::Scooter => SpriteSize::width(22.0),
         VehicleType::Motorcycle => SpriteSize::width(26.0),
         VehicleType::Speedboat | VehicleType::CamperVan => SpriteSize::width(40.0),
+        VehicleType::HaulTruck => SpriteSize::width(60.0),
+        VehicleType::WheelLoader => SpriteSize::width(55.0),
+        VehicleType::Excavator => SpriteSize::width(55.0),
+        VehicleType::Bulldozer => SpriteSize::width(60.0),
         VehicleType::Firetruck => SpriteSize::width(60.0),
     }
 }

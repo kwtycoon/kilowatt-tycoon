@@ -880,6 +880,10 @@ fn halo_phase(vehicle_type: crate::components::driver::VehicleType) -> f32 {
         VehicleType::Motorcycle => 4.15,
         VehicleType::Speedboat => 4.55,
         VehicleType::CamperVan => 4.95,
+        VehicleType::HaulTruck => 5.35,
+        VehicleType::WheelLoader => 5.75,
+        VehicleType::Excavator => 6.15,
+        VehicleType::Bulldozer => 6.55,
     }
 }
 

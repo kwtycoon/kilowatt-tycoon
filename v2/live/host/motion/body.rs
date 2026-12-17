@@ -108,6 +108,16 @@ impl Cycle {
             Raccoon => 1.306,
         }
     }
+    // A rehearsal can jump to an arbitrary frame or pause in mid-step.
+    // Derive the gait from distance, leaving the player's cycle intact.
+    pub(super) fn rehearsal(seconds:f32,(metres,walking):(f32,f32))->Body {
+        let mut scripted=Self::new(Vec3::ZERO);
+        scripted.seconds=seconds;
+        scripted.phase=0.17+(metres/Self::stride(Ant)).fract();
+        scripted.blend[0]=walking;
+        scripted.on(Ant,|_|0.)
+    }
+
     pub fn update(&mut self, kind: CharacterKind, at: Vec3, action: Action, dt: f32) {
         let distance = (at - self.last).xz().length();
         self.last = at;
@@ -272,8 +282,8 @@ impl Cycle {
         );
         match kind {
             Ant => {
-                // Never articulate the gauntlets independently. Both
-                // shoulder bearings are on one axis through the grip.
+                // Turn both shoulders by the same angle so her gloved
+                // hands stay on the connector through the lift.
                 let q = Quat::from_rotation_x(
                     -0.082 * walk - 0.089 * run + 0.035 * step - 0.316 * repair - 0.053 * tool
                         + 0.244 * observe

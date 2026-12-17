@@ -14,6 +14,8 @@ FINISHES = {
     'twill': (.175, .11),
     'canvas': (.228, .18),
     'leather': (.167, .16),
+    'suede': (.079, .128),
+    'chitin': (.084, .068),
     'metal': (.224, .044),
     'paint': (.240, .032),
     'plastic': (.188, .059),
@@ -107,6 +109,21 @@ def _maps(kind):
         relief = 1.1*threads + .27*fibres + .19*grain
         reflectance = .908 + .068*threads + .041*fibres + .033*dye + .030*grain
         roughness = .836 - .06*threads + .041*fibres + .029*dye
+    elif kind == 'suede':
+        # Brushed nap on the glove pads. Fibres comb along the finger.
+        nap = .46*noise(127,32) + .23*noise(78,19) + .31*grain
+        rub = np.clip(.53 + .31*noise(6,5) + .21*dye,0.,1.)
+        relief = nap*(1.-.54*rub) + .21*noise(91)
+        reflectance = .83 + .072*nap + .033*dye + .078*rub
+        roughness = .93 - .11*rub + .037*nap
+    elif kind == 'chitin':
+        # Fine, shallow pits and short grooves along the segmented feelers.
+        # Keep the surface much finer than the leather on the gloves.
+        flow = noise(34, 8)
+        dimple = np.maximum(0., noise(67) + .29*grain - .42)
+        relief = .22*grain - .76*dimple + .22*flow
+        reflectance = .89 - .072*dimple + .028*grain + .039*dye + .021*flow
+        roughness = .82 + .061*dimple + .035*grain + .041*dye
     elif kind == 'fur':
         # Comb the grain down the body, varying strand direction, colour
         # and length. Larger tufts and guard hairs are real geometry.
@@ -187,6 +204,54 @@ def _texture(name, values, colour=False):
     image.update()
     image.pack()
     return image
+
+
+def wrapped_noise(rng,u,v):
+    def field(w,h):
+        # Smooth wrapped noise at the scale of a particular shell feature.
+        tile = rng.standard_normal((h,w),dtype=np.float32)
+        i,j = (u*w).astype(np.int32),(v*h).astype(np.int32)
+        x,y = u*w-i, v*h-j
+        x,y = x*x*(3.-2.*x), y*y*(3.-2.*y)
+        a,b = (i+1)%w, (j+1)%h
+        val = (tile[j,i]*(1-x)+tile[j,a]*x)*(1-y)+(tile[b,i]*(1-x)+tile[b,a]*x)*y
+        return (val/val.std()).astype(np.float32)
+    return field
+
+
+def mapped(name, prefix, rgb, rough, du, dv):
+    """Put paint and relief in the same UV space as the modelled surface."""
+    import studio as st
+    mat = st.mat(name,'FFFFFF')
+    mat['authored_uv'] = True
+    graph = mat.node_tree
+    shader = graph.nodes['Principled BSDF']
+
+    def texture(channel, data, colour=False):
+        sampler = graph.nodes.new('ShaderNodeTexImage')
+        sampler.image = _texture(prefix+'-'+channel, data, colour)
+        return sampler.outputs['Color']
+
+    graph.links.new(texture('albedo',np.clip(rgb,0.,1.),True), shader.inputs['Base Color'])
+    orm = np.ones_like(rgb)
+    orm[:,:,1] = rough
+    split = graph.nodes.new('ShaderNodeSeparateColor')
+    graph.links.new(texture('roughness',orm),split.inputs[0])
+    graph.links.new(split.outputs[1],shader.inputs['Roughness'])
+    normal = np.stack((du,dv,np.ones_like(du)),axis=-1)
+    normal /= np.linalg.norm(normal,axis=-1,keepdims=True)
+    bump = graph.nodes.new('ShaderNodeNormalMap')
+    graph.links.new(texture('normal',.5+.5*normal),bump.inputs['Color'])
+    graph.links.new(bump.outputs[0],shader.inputs['Normal'])
+    return mat
+
+
+def uv_map(obj, coords, name='Complexion'):
+    data = obj.data
+    indices = np.empty(len(data.loops),np.int32)
+    data.loops.foreach_get('vertex_index',indices)
+    layer = data.uv_layers.new(name=name)
+    layer.uv.foreach_set('vector',np.asarray(coords,np.float32)[indices].ravel())
 
 
 def _textures(kind):
