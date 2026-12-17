@@ -6,6 +6,9 @@ use flate2::{Compression, read::ZlibDecoder, write::ZlibEncoder};
 use serde::{Serialize, de::DeserializeOwned};
 use std::io::{Read, Write};
 
+mod audio;
+pub(super) use audio::install_audio;
+
 // Bump the relevant writer whenever an older build could lose state on
 // re-save, including new fields for which serde supplies defaults on read.
 // Keep the two streams independent. Weekly scores have no cabinet state.

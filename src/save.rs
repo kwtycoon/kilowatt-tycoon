@@ -6,7 +6,6 @@ mod snapshot;
 mod storage;
 
 use crate::{
-    audio::SoundEnabled,
     components::Charger,
     resources::*,
     returns::ReturnVisits,
@@ -144,6 +143,7 @@ impl Files {
 #[derive(Resource, Default)]
 struct BuildWatch {
     stamp: Option<u32>,
+    viewed: Option<SiteId>,
     open: bool,
     restoring: bool,
     after_service: bool,
@@ -161,8 +161,12 @@ pub struct SavePlugin;
 impl Plugin for SavePlugin {
     fn build(&self, app: &mut App) {
         let backend = app.is_plugin_added::<bevy::audio::AudioPlugin>();
+        let device = Device::local();
+        if backend {
+            storage::install_audio(app, &device);
+        }
         app.insert_resource(AudioBackend(backend))
-            .insert_resource(Files::new(Device::local()))
+            .insert_resource(Files::new(device))
             .init_resource::<CompanySaves>()
             .init_resource::<Launch>()
             .init_resource::<BuildWatch>()
@@ -403,7 +407,6 @@ fn build_stamp(world: &mut World) -> u32 {
             game.ledger.transaction_count(),
             world.resource::<PlayerProfile>(),
             world.resource::<UnitSystem>(),
-            world.resource::<SoundEnabled>().0,
             world.resource::<TutorialState>(),
             world.resource::<FleetContractManager>(),
             world.resource::<ReturnVisits>()
@@ -484,11 +487,16 @@ fn watch_build(world: &mut World) {
         || world
             .get_resource::<ButtonInput<KeyCode>>()
             .is_some_and(|b| b.get_just_released().next().is_some());
-    if !open && !after_service && !clicked && now < world.resource::<BuildWatch>().next_check {
+    // Renting posts a switch event. It may be delivered a frame after the
+    // purchase, when the player has already released the button.
+    let viewed = world.resource::<MultiSiteManager>().viewed_site_id;
+    let watch = world.resource::<BuildWatch>();
+    if !open && !after_service && !clicked && viewed == watch.viewed && now < watch.next_check {
         return;
     }
     let stamp = build_stamp(world);
     let mut watch = world.resource_mut::<BuildWatch>();
+    watch.viewed = viewed;
     watch.next_check = now + 0.55;
     let first_open = open && !watch.open;
     watch.open = open;

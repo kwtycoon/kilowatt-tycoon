@@ -49,8 +49,9 @@ body:not(.game-mode) #game-launch, #game-launch[hidden], #game-launch [hidden] {
   justify-content: space-between;
   gap: 1em;
 }
-.launch-header { align-items: flex-start; }
+.launch-header { align-items: flex-start; justify-content: flex-end; gap: .65em; }
 .launch-logo {
+  margin-right: auto;
   width: clamp(220px, min(23vw, 41vh), 500px);
   transform: translate(-6.75%, -22.7%);
   filter: drop-shadow(0 3px 10px #04102066);
@@ -72,7 +73,7 @@ body:not(.game-mode) #game-launch, #game-launch[hidden], #game-launch [hidden] {
 }
 #game-launch :is(button, a):hover { background: #22374b; border-color: var(--mint); }
 #game-launch :is(button, a):focus-visible { outline: 3px solid var(--mint); outline-offset: 3px; }
-#game-launch .alternate-view::before, #launch-status::before, .launch-controls button::before {
+#launch-audio::before, #game-launch .alternate-view::before, #launch-status::before, .launch-controls button::before {
   content: "";
   width: 1.4em;
   height: 1.4em;
@@ -83,6 +84,21 @@ body:not(.game-mode) #game-launch, #game-launch[hidden], #game-launch [hidden] {
 #game-launch .alternate-view::before {
   --icon: url("../ui/icons/launch_layers.png");
   color: var(--mint);
+}
+#launch-audio::before {
+  --icon: url("../ui/icons/launch_mute.png");
+}
+#launch-audio[aria-pressed="true"]::before {
+  --icon: url("../ui/icons/launch_sound.png");
+  color: var(--mint);
+}
+@media (max-width: 560px) {
+  #game-launch #launch-audio { min-width: 44px; padding: .55em; }
+  #launch-audio span { display: none; }
+  #game-launch .alternate-view { padding: .52em; }
+}
+@media (max-width: 360px) {
+  #game-launch .launch-logo { width: 36vw; }
 }
 .launch-readout {
   font-size: clamp(23px, 2.15vw, 48px);

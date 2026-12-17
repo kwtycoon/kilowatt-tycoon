@@ -404,6 +404,7 @@ async function launchGame(loadGame) {
   }
 
   launch.hidden = false;
+  kwAudio.visibility();
   const stopTips = showStationTips(classic);
   const gl = document.createElement("canvas").getContext("webgl2");
   if (!gl || !window.WebAssembly) {

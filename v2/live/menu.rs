@@ -7,7 +7,7 @@ use bevy::{
     ui::{FocusPolicy, UiSystems},
 };
 use kilowatt_tycoon::{
-    audio::SoundEnabled,
+    audio::{MusicVolume, SoundEnabled},
     resources::*,
     save::{CompanySaves, SaveAction, SaveStatus},
     states::{self, AppState, PauseMenuButton, PauseMenuUI},
@@ -40,6 +40,7 @@ pub(super) enum Choice {
     Resume,
     Controls,
     Sound,
+    Music,
     Units,
     Restart,
     Cancel,
@@ -131,13 +132,22 @@ impl Skin<'_> {
             Choice::Sound => {
                 row.insert(ui::SoundToggleButton);
             }
+            Choice::Music => {
+                row.insert(ui::MusicButton);
+            }
             Choice::Units => {
                 row.insert(ui::UnitToggleButton);
             }
             _ => {}
         }
         row.with_children(|b| {
-            b.spawn(self.icon(glyph, 22., fg));
+            let mut icon = b.spawn(self.icon(glyph, 22., fg));
+            if action == Choice::Sound {
+                icon.insert(ui::SoundToggleIcon {
+                    on: self.assets.load("kw://v2/art/icons/sound.png"),
+                    off: self.assets.load("kw://v2/art/icons/mute.png"),
+                });
+            }
             b.spawn(self.label(title, 18., fg));
             let mut suffix = b.spawn((
                 self.label(hint, 15.5, if fg == PAPER { BODY } else { fg }),
@@ -149,6 +159,9 @@ impl Skin<'_> {
             match action {
                 Choice::Sound => {
                     suffix.insert(ui::SoundToggleLabel);
+                }
+                Choice::Music => {
+                    suffix.insert(ui::MusicLabel);
                 }
                 Choice::Units => {
                     suffix.insert(ui::UnitToggleLabel);
@@ -217,6 +230,7 @@ fn spawn(
     mut page: ResMut<Page>,
     profile: Res<PlayerProfile>,
     sound: Res<SoundEnabled>,
+    music: Res<MusicVolume>,
     units: Res<UnitSystem>,
     clock: Res<GameClock>,
     sites: Res<MultiSiteManager>,
@@ -291,11 +305,18 @@ fn spawn(
                         });
                         panel.spawn(column(9.)).with_children(|buttons|{
                             skin.button(buttons,Choice::Resume,"Resume","play","Esc");
-                            skin.button(buttons,Choice::Controls,"Controls","help","›");
+                            buttons.spawn(spread()).with_children(|row|{
+                                row.spawn(Node{width:px(215),..default()}).with_children(|p|{
+                                    skin.button(p,Choice::Controls,"Controls","help","›");
+                                });
+                                row.spawn(Node{width:px(215),..default()}).with_children(|p|{
+                                    skin.button(p,Choice::Units,"Units","tune",units.label());
+                                });
+                            });
                             buttons.spawn(spread()).with_children(|row|{
                                 for (choice,title,icon,hint) in [
                                     (Choice::Sound,"Audio","sound",sound.label()),
-                                    (Choice::Units,"Units","tune",units.label()),
+                                    (Choice::Music,"Music","music",music.label()),
                                 ] {
                                     row.spawn(Node{width:px(215),..default()}).with_children(|p|{
                                         skin.button(p,choice,title,icon,hint);
@@ -323,7 +344,7 @@ fn spawn(
                                 ("Charging row  /  neighborhood","V  /  C"),
                                 ("Follow  /  next visitor","F  /  N"),("Hero order  /  hero view","H  /  O"),("Walk  /  run in hero view","WASD  /  hold right-click"),("Focus selected charger","Z"),
                                 ("Previous  /  next charger","[  /  ]"),("Inspect connector  /  cable  /  meter","I  /  K  /  M"),("Energy  /  station upgrades","P  /  U"),
-                                ("Pause or resume time","Space"),("Photo mode","F8"),
+                                ("Pause or resume time","Space"),("Photo mode  /  mute sound","F8  /  F9"),
                                 ("Switch 2D and 3D","F6"),("Cancel tool  /  back","Esc"),
                             ]{
                                 list.spawn(spread()).with_children(|line|{

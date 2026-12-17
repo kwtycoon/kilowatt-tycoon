@@ -1,8 +1,7 @@
 //! All routes into or out of a company pass through Loading. A return from
 //! pause, continuing to tomorrow or switching views never resets the world.
-use super::{AudioBackend, BuildWatch, CompanySaves, Files, Launch, SaveStatus};
+use super::{BuildWatch, CompanySaves, Files, Launch, SaveStatus};
 use crate::{
-    audio::SoundEnabled,
     components::{BelongsToSite, SiteRoot, Ticket, Transformer},
     resources::*,
     returns::ReturnVisits,
@@ -173,11 +172,6 @@ pub(super) fn launch(world: &mut World) {
                 .clone_from(&snapshot.profile.player_id);
         }
         world.insert_resource(snapshot.units.clone());
-        if world.resource::<AudioBackend>().0
-            && let Some(on) = snapshot.audio
-        {
-            world.insert_resource(SoundEnabled(on));
-        }
     }
     match route {
         Launch::Home => {}

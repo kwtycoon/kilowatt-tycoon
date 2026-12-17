@@ -85,31 +85,40 @@ EFFECTS = {
 def fetch(name, path):
     if name in MUSIC:
         seconds, tempo, detail = MUSIC[name]
-        args = [
-            "music",
-            "compose",
-            "--json",
-            json.dumps(
-                {
-                    "model_id": "music_v2",
-                    "force_instrumental": True,
-                    "music_length_ms": seconds * 1000,
-                    "prompt": f"{tempo} BPM. {PALETTE}{detail}",
-                }
-            ),
-        ]
-    else:
-        seconds, detail = EFFECTS[name]
-        args = [
-            "text-to-sound-effects",
-            "convert",
-            "--model-id",
-            "eleven_text_to_sound_v3",
-            "--duration-seconds",
-            str(seconds),
-            "--text",
-            f"{detail} Single game sound effect, instant attack, dry close-up, silent background. No voice or music.",
-        ]
+        compose(name, path, seconds, f"{tempo} BPM. {PALETTE}{detail}")
+        return
+    seconds, detail = EFFECTS[name]
+    args = [
+        "text-to-sound-effects",
+        "convert",
+        "--model-id",
+        "eleven_text_to_sound_v3",
+        "--duration-seconds",
+        str(seconds),
+        "--text",
+        f"{detail} Single game sound effect, instant attack, dry close-up, silent background. No voice or music.",
+    ]
+    generate(name, path, seconds, args)
+
+
+def compose(name, path, seconds, prompt):
+    args = [
+        "music",
+        "compose",
+        "--json",
+        json.dumps(
+            {
+                "model_id": "music_v2",
+                "force_instrumental": True,
+                "music_length_ms": seconds * 1000,
+                "prompt": prompt,
+            }
+        ),
+    ]
+    generate(name, path, seconds, args)
+
+
+def generate(name, path, seconds, args):
     print(f"Generating {name} ({seconds}s)", flush=True)
     temp = path.with_suffix(".part.mp3")
     try:

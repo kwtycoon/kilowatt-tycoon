@@ -169,4 +169,4 @@ Anyone and everyone is welcome to contribute! Please review the [CONTRIBUTING.md
 
 GNU General Public License version 3 (GPL-3.0-only)
 
-The two in-game music recordings have [separate terms and credits](assets/sounds/README.md). Station effects are synthesized in Rust. The [audio tools](tools/audio/README.md) are optional. No API key is needed to build or play.
+The in-game music recordings have [separate terms and credits](assets/sounds/README.md). Station effects are synthesized in Rust. The [audio tools](tools/audio/README.md) are optional. No API key is needed to build or play.

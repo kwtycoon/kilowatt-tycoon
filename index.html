@@ -94,6 +94,7 @@
         let started = false;
         function showGame() {
             document.body.classList.add('game-mode');
+            kwAudio.visibility();
             if (started) {
                 if (document.getElementById('game-launch').hidden) document.querySelector('canvas')?.focus();
                 return;
@@ -112,6 +113,7 @@
             const splash = document.getElementById('splash-page');
             if (splash) {
                 document.body.classList.remove('game-mode');
+                kwAudio.visibility();
                 splash.scrollTo({ top: 0, behavior: 'instant' });
                 if (started && document.getElementById('game-launch').hidden) {
                     document.getElementById('play-label').textContent = 'RETURN TO GAME';
@@ -154,6 +156,7 @@
     <div class="launch-photos" aria-hidden="true"></div>
     <div class="launch-header">
         <img class="launch-logo" src="assets/ui/logo_full.png" alt="Kilowatt Tycoon">
+        <button id="launch-audio" type="button" aria-label="Game sound" aria-pressed="false" aria-keyshortcuts="F9" hidden><span>Sound off</span></button>
         <a class="alternate-view" href="?view=2d#play">Play in 2D</a>
     </div>
     <form id="launch-choice" hidden>
@@ -220,6 +223,7 @@
 </aside>
 
 <!-- A direct play link starts before the landing page can flash on screen. -->
+<script src="assets/js/audio.js"></script>
 <script src="assets/js/launch.js"></script>
 <script>
     if (location.hash === '#play') {

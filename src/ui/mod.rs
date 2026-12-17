@@ -173,12 +173,22 @@ impl Plugin for UiPlugin {
                 .run_if(is_game_visible),
         );
 
-        // Unit toggle + Sound toggle + GIF animation systems
+        // F9 also works during loading and operator selection.
+        app.add_systems(Startup, top_nav::spawn_intro_sound)
+            .add_systems(
+                PostUpdate,
+                top_nav::show_intro_sound.before(bevy::ui::UiSystems::Prepare),
+            );
+        app.add_systems(
+            Update,
+            top_nav::sound_controls.before(crate::systems::GameSystemSet::UiUpdate),
+        );
+
+        // Unit toggle + GIF animation systems
         app.add_systems(
             Update,
             (
                 top_nav::handle_unit_toggle_button_click,
-                top_nav::handle_sound_toggle_button_click,
                 load_gif_frames,
                 update_gif_animations,
             )

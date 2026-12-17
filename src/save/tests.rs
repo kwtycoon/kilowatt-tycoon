@@ -1,6 +1,7 @@
 //! Use two independent Bevy worlds and actual TMX layouts. Keeping the first
 //! one running cannot accidentally make the second one pass.
 use super::*;
+use crate::audio::SoundEnabled;
 use crate::{
     components::{Charger, FaultType, Transformer},
     events::{ChargerFaultResolvedEvent, RepairCompleteEvent},
@@ -496,6 +497,32 @@ fn only_a_fatal_incident_can_retry_the_original_morning() {
     assert_eq!(w.resource::<GameState>().cash, balance);
     assert!(!w.resource::<GameClock>().in_service());
     assert!(w.resource::<TechnicianState>().is_available());
+}
+
+#[test]
+fn delayed_station_switch_is_saved_and_reopening_cannot_unmute_the_device() {
+    let folder = TestFolder::new();
+    let mut app = boot(&folder, Launch::New);
+    let w = app.world_mut();
+    add_sites(w, &[SiteArchetype::ParkingLot, SiteArchetype::Marina]);
+    w.resource_mut::<MultiSiteManager>()
+        .switch_to_site(SiteId(1))
+        .unwrap();
+    w.resource_mut::<SoundEnabled>().0 = true;
+    watch_build(w);
+    // Rent and site-switch messages can land on successive frames. There
+    // need not be a second pointer event before the user reloads.
+    w.resource_mut::<MultiSiteManager>()
+        .switch_to_site(SiteId(2))
+        .unwrap();
+    watch_build(w);
+    let mut fresh = boot(&folder, Launch::Continue);
+    restore(fresh.world_mut());
+    assert_eq!(
+        fresh.world().resource::<MultiSiteManager>().viewed_site_id,
+        Some(SiteId(2))
+    );
+    assert!(!fresh.world().resource::<SoundEnabled>().0);
 }
 
 #[test]

@@ -1715,6 +1715,7 @@ fn toolbar(
             r.spawn(ui.label(if s.practice { "PRACTICE" } else { "GARAGE" }, 15., GOLD));
         }
         r.spawn(ui.label(title, 14., PAPER));
+        crate::live::deck::speaker(r, ui.assets);
         if s.can_guide() && w.remaining <= 0. && !s.travelling() {
             ui.small(
                 r,

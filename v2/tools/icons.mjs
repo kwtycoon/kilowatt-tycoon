@@ -1,7 +1,7 @@
 // Rasterize Lucide's stroke icons for native Bevy. Commit the results for cargo-only builds.
 import { copyFile, mkdir } from 'node:fs/promises'
 import {
-  Bell, Flame, Gauge, Camera, Focus, RotateCcw, RotateCw, Maximize2, X, Menu, MapPinned, ChevronLeft, ChevronRight, ArrowRight, Eye, CircleHelp, SlidersHorizontal, Volume2, VolumeX, PlugZap, Car, BusFront, Clock, Minus, Layers, Settings2,
+  Bell, Flame, Gauge, Camera, Focus, RotateCcw, RotateCw, Maximize2, X, Menu, MapPinned, ChevronLeft, ChevronRight, ArrowRight, Eye, CircleHelp, SlidersHorizontal, Volume2, VolumeX, Music2, PlugZap, Car, BusFront, Clock, Minus, Layers, Settings2,
   Wallet, Zap, Star, Hammer, Wrench, Coins, ChartNoAxesColumnIncreasing,
   Play, Pause, FastForward, ChevronDown, TriangleAlert, Plus, MapPin, BookOpen, Trophy,
   ChevronsUp, CircleCheck, ShieldCheck, Shield, LockKeyhole, Megaphone, ScanLine, BatteryCharging, TrendingUp,
@@ -13,7 +13,7 @@ const glyphs = {
   marketing: Megaphone, detect: ScanLine, battery: BatteryCharging, growth: TrendingUp,
   camera: Camera, focus: Focus, left: RotateCcw, right: RotateCw, fit: Maximize2, close: X,
   menu: Menu, sites: MapPinned, prev: ChevronLeft, next: ChevronRight, arrow: ArrowRight,
-  eye: Eye, help: CircleHelp, settings: SlidersHorizontal, sound: Volume2, mute: VolumeX,
+  eye: Eye, help: CircleHelp, settings: SlidersHorizontal, sound: Volume2, mute: VolumeX, music: Music2,
   plug: PlugZap, car: Car, bus: BusFront, clock: Clock, minus: Minus, layers: Layers, tune: Settings2,
   wallet: Wallet, zap: Zap, star: Star, hammer: Hammer, wrench: Wrench, coins: Coins,
   reports: ChartNoAxesColumnIncreasing, play: Play, pause: Pause, fast: FastForward, down: ChevronDown,

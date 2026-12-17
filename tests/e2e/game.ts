@@ -237,3 +237,22 @@ export async function skipTutorial(page: Page): Promise<void> {
   await page.keyboard.press("Escape");
   await page.waitForTimeout(500);
 }
+
+// Setup and the tutorial both run in Playing. A fixed delay after a key
+// isn't enough on software WebGL, especially on the high-DPI tablet.
+export async function enterClassicLot(page: Page): Promise<void> {
+  await page.locator("#game-launch").waitFor({ state: "hidden", timeout: 90_000 });
+  await tapElementUntil(page, "NextButton", "Choose operator", b => !!b.elements.StartButton?.width);
+  await page.keyboard.press("Enter");
+  await expect.poll(async () => !!(await bridge(page))?.tutorial_step, { timeout: 60_000 }).toBe(true);
+  await skipTutorial(page);
+  await expect.poll(async () => (await bridge(page))?.tutorial_step, { timeout: 60_000 }).toBeNull();
+  await waitForState(page, "Playing");
+}
+
+export async function waitForFastDay(page: Page, retina: boolean): Promise<void> {
+  // Fast days require at least 120 frames plus up to 60 for departures.
+  // Retina SwiftShader can take five seconds per frame on a shared runner.
+  if (retina) test.setTimeout(1_200_000);
+  await waitForStateWithLogs(page, "DayEnd", retina ? 900_000 : 240_000);
+}

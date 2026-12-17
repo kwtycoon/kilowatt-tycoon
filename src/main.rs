@@ -113,9 +113,9 @@ fn main() {
         // verification, but no mixer, device or playback systems exist.
         app.init_asset::<bevy::audio::AudioSource>()
             .init_asset_loader::<bevy::audio::AudioLoader>();
-        if std::env::var_os("KW_CONNECTOR_AUDIO").is_none() {
-            app.insert_resource(kilowatt_tycoon::audio::SoundEnabled(false));
-        }
+        app.insert_resource(kilowatt_tycoon::audio::SoundEnabled(
+            std::env::var_os("KW_CONNECTOR_AUDIO").is_some(),
+        ));
     }
     app.add_plugins(ChargeOpsPlugin);
     if !live {

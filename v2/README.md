@@ -2,6 +2,8 @@
 
 From the repository root, run `cargo v2` on desktop or [`trunk serve`](../README.md#wasm) for the browser. Both launch the main game with its existing `ChargeOpsPlugin`, [3D renderer](live/mod.rs), TMX maps and company ledger. The browser uses WebGL 2 forward rendering and FXAA. Regular `cargo run` and the browser's **Play in 2D** link start the classic game.
 
+Sound starts off on a new device. Switch it on during loading, tap the speaker beside the notification bell or press **F9**. In the garage, the speaker moves to the bay controls. **Menu → Music** cycles through 100%, 40% and off. You can keep the alerts and mechanical sounds with the music off. Both settings stay with the device, including in practice. Each station has a [distinct score](../assets/sounds/README.md) at 1× and 2×.
+
 Run `cargo v2 --mute` for a silent session or open [the local game without sound](http://127.0.0.1:8080/?mute=1#play). Verification, screenshot and recording runs start without speaker output. Codex launches and WebDriver sessions do the same. The offline mixer can still write game effects into a video.
 
 ## Your first station
@@ -52,6 +54,7 @@ Choose **Weekly challenge** to take on three shifts with a fixed budget, weather
 | Esc | Close the current panel or put down the active tool. Press again with the map clear to pause. |
 | J or Manage → Garage | Service the selected charger or open the highest-priority available job at this site. |
 | F8 or Camera → Photo mode | Hide the interface. In a solo portrait, C cycles through the face, hands, equipment, shoes and full figure. Click, press Esc or press F8 to return |
+| F9 | Mute or unmute all sound |
 | F6 | Toggle the 3D and overhead views during play |
 | F2 or Nerds (browser) | Open the [nerd curtain](../README.md#nerd-curtain) to trace a visit across OCPP, OCPI and OpenADR |
 

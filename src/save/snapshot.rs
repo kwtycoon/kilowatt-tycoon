@@ -83,7 +83,8 @@ impl Company {
             carbon: world.resource::<CarbonCreditMarket>().clone(),
             tutorial: world.resource::<TutorialState>().clone(),
             units: world.resource::<UnitSystem>().clone(),
-            // Automated launches never change the human player's audio choice.
+            // Older clients still read this field. Current clients use the
+            // device preference, so restoring yesterday cannot unmute today.
             audio: world
                 .resource::<AudioBackend>()
                 .0
@@ -215,11 +216,6 @@ impl Company {
             std::mem::take(&mut world.resource_mut::<MultiSiteManager>().available_sites);
         for achievement in world.resource::<AchievementState>().snapshot() {
             self.achievements.unlock(achievement);
-        }
-        if world.resource::<AudioBackend>().0
-            && let Some(on) = self.audio
-        {
-            world.insert_resource(SoundEnabled(on));
         }
         world.insert_resource(self.units);
         world.insert_resource(self.profile);

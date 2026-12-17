@@ -14,6 +14,9 @@ use kilowatt_tycoon::{
     ui::{self, SecondaryNav as Tab},
 };
 
+mod speaker;
+pub(super) use speaker::speaker;
+
 #[derive(Component, PartialEq, Clone, Copy)]
 pub(super) enum Action {
     Open(Tab),
@@ -70,7 +73,7 @@ pub(super) fn install(app: &mut App) {
         )
         .add_systems(
             PostUpdate,
-            (yield_to_camera, layout, readings)
+            (yield_to_camera, layout, readings, speaker::sync)
                 .chain()
                 .after(super::observe::track)
                 .before(super::sync_camera)
@@ -196,6 +199,7 @@ fn spawn(mut commands: Commands, assets: Res<AssetServer>) {
             ..default()
         }))
         .with_children(|row| {
+            speaker(row, &assets);
             super::records::bell(row, &assets);
             row.spawn((button(Action::Weather), ui::UnitToggleButton))
                 .with_child((text("", 15., PAPER), Label::Weather));

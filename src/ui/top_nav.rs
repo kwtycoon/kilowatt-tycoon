@@ -1,6 +1,6 @@
 //! Top navigation bar - Lemonade Tycoon style icon-based panel switcher
 
-use crate::audio::SoundEnabled;
+use crate::audio::{MusicVolume, SoundEnabled};
 use crate::components::{BelongsToSite, Charger, ChargerState};
 use crate::events::SiteSwitchEvent;
 use crate::resources::{
@@ -43,7 +43,15 @@ pub struct SoundToggleLabel;
 
 /// Icon child inside the sound toggle button so we can swap on/off images.
 #[derive(Component)]
-pub struct SoundToggleIcon;
+pub struct SoundToggleIcon {
+    pub on: Handle<Image>,
+    pub off: Handle<Image>,
+}
+
+#[derive(Component)]
+pub struct MusicButton;
+#[derive(Component)]
+pub struct MusicLabel;
 
 #[derive(Component)]
 pub struct WeatherForecastDisplay;
@@ -369,7 +377,10 @@ pub fn spawn_top_nav_content(parent: &mut ChildSpawnerCommands, image_assets: &I
                             height: Val::Px(18.0),
                             ..default()
                         },
-                        SoundToggleIcon,
+                        SoundToggleIcon {
+                            on: image_assets.icon_sound_on.clone(),
+                            off: image_assets.icon_sound_off.clone(),
+                        },
                     ));
                     btn.spawn((
                         Text::new("Sound On"),
@@ -567,30 +578,111 @@ pub fn handle_unit_toggle_button_click(
     }
 }
 
-/// Handle sound toggle button clicks
-pub fn handle_sound_toggle_button_click(
-    mut sound_enabled: ResMut<SoundEnabled>,
-    image_assets: Res<ImageAssets>,
-    interaction_query: Query<&Interaction, (Changed<Interaction>, With<SoundToggleButton>)>,
-    mut label_query: Query<&mut Text, With<SoundToggleLabel>>,
-    mut icon_query: Query<&mut ImageNode, With<SoundToggleIcon>>,
+#[derive(Component)]
+pub struct IntroSound;
+
+/// Operator setup and native loading have no station toolbar. The browser
+/// loader has its own HTML button until it reveals the Bevy canvas.
+pub fn spawn_intro_sound(mut commands: Commands) {
+    commands
+        .spawn((
+            Button,
+            IntroSound,
+            SoundToggleButton,
+            Name::new("Setup sound"),
+            GlobalZIndex(1900),
+            Node {
+                display: Display::None,
+                position_type: PositionType::Absolute,
+                top: px(16),
+                left: px(16),
+                height: px(44),
+                padding: UiRect::horizontal(px(16)),
+                align_items: AlignItems::Center,
+                column_gap: px(10),
+                border: UiRect::all(px(1)),
+                ..default()
+            },
+            BorderRadius::all(px(11)),
+            BorderColor::all(Color::srgba(0.7, 0.84, 0.96, 0.32)),
+            BackgroundColor(Color::srgb_u8(13, 27, 42)),
+        ))
+        .with_children(|row| {
+            row.spawn((
+                SoundToggleLabel,
+                Text::new("Sound Off"),
+                TextFont::from_font_size(16.),
+                TextColor(Color::srgb_u8(116, 233, 176)),
+                Pickable::IGNORE,
+            ));
+            row.spawn((
+                Text::new("F9"),
+                TextFont::from_font_size(14.),
+                TextColor(Color::srgb_u8(178, 198, 218)),
+                Pickable::IGNORE,
+            ));
+        });
+}
+
+pub fn show_intro_sound(
+    mut button: Single<&mut Node, With<IntroSound>>,
+    state: Res<State<crate::states::AppState>>,
+    setup: Option<Res<crate::states::SetupStep>>,
+    sites: Res<MultiSiteManager>,
 ) {
-    for interaction in &interaction_query {
-        if *interaction == Interaction::Pressed {
-            sound_enabled.toggle();
-            let new_label = sound_enabled.label();
-            for mut text in &mut label_query {
-                **text = new_label.to_string();
-            }
-            let new_icon = if sound_enabled.0 {
-                image_assets.icon_sound_on.clone()
-            } else {
-                image_assets.icon_sound_off.clone()
-            };
-            for mut image_node in &mut icon_query {
-                image_node.image = new_icon.clone();
-            }
-            info!("Sound toggled to {new_label}");
+    use crate::states::AppState;
+    let show = match state.get() {
+        AppState::Loading | AppState::MainMenu | AppState::CharacterSetup => true,
+        AppState::Playing => setup.is_some() || sites.active_site().is_none(),
+        _ => false,
+    };
+    let display = if show { Display::Flex } else { Display::None };
+    if button.display != display {
+        button.display = display;
+    }
+}
+
+/// Keep every entry point in sync, including controls spawned after a toggle.
+pub fn sound_controls(
+    keys: Res<ButtonInput<KeyCode>>,
+    presses: Query<
+        (&Interaction, Has<SoundToggleButton>),
+        (
+            Changed<Interaction>,
+            Or<(With<SoundToggleButton>, With<MusicButton>)>,
+        ),
+    >,
+    mut sound: ResMut<SoundEnabled>,
+    mut music: ResMut<MusicVolume>,
+    mut labels: Query<
+        (&mut Text, Has<SoundToggleLabel>),
+        Or<(With<SoundToggleLabel>, With<MusicLabel>)>,
+    >,
+    mut icons: Query<(&mut ImageNode, &SoundToggleIcon)>,
+) {
+    if keys.just_pressed(KeyCode::F9)
+        || presses
+            .iter()
+            .any(|(press, master)| master && *press == Interaction::Pressed)
+    {
+        sound.toggle();
+    }
+    if presses
+        .iter()
+        .any(|(press, master)| !master && *press == Interaction::Pressed)
+    {
+        music.cycle();
+    }
+    for (mut text, master) in &mut labels {
+        let label = if master { sound.label() } else { music.label() };
+        if text.as_str() != label {
+            **text = label.into();
+        }
+    }
+    for (mut node, icons) in &mut icons {
+        let handle = if sound.0 { &icons.on } else { &icons.off };
+        if node.image != *handle {
+            node.image = handle.clone();
         }
     }
 }

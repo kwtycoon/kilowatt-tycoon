@@ -1,20 +1,12 @@
-//! Two independent loops. Speed changes crossfade between them, retaining
-//! each playhead. Pausing holds both and leaving the day releases both.
-
+//! Adaptive music for the viewed station and short synthesized gameplay cues.
 mod effects;
 pub mod pcm;
+mod score;
 
-use crate::{
-    resources::{BuildState, GameClock, GameSpeed},
-    states::AppState,
-};
+use crate::states::AppState;
 use bevy::prelude::*;
 use pcm::RATE;
-
-const TRACKS: [&str; 2] = [
-    "sounds/background-sound.ogg",
-    "sounds/background-sound-fast.ogg",
-];
+use score::{Mix, Program};
 
 /// In ascending priority for simultaneous events.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -29,15 +21,9 @@ pub enum SfxKind {
 #[derive(Event, Message, Clone, Copy, Debug)]
 pub struct PlaySfx(pub SfxKind);
 
-/// Global toggle for music and effects, saved with player preferences.
-#[derive(Resource, Debug, Clone)]
+/// Master switch for the score, station effects and 3D foley. Opt in per device.
+#[derive(Resource, Default, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SoundEnabled(pub bool);
-
-impl Default for SoundEnabled {
-    fn default() -> Self {
-        Self(true)
-    }
-}
 
 impl SoundEnabled {
     pub fn toggle(&mut self) {
@@ -49,53 +35,40 @@ impl SoundEnabled {
     }
 }
 
-#[derive(Default)]
-struct Mix {
-    fast: f32,
-    volume: f32,
+/// A quieter score leaves mechanical cues and fault alerts at full volume.
+#[derive(
+    Resource, Default, Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum MusicVolume {
+    #[default]
+    Full,
+    Soft,
+    Off,
 }
 
-impl Mix {
-    fn levels(&mut self, speed: GameSpeed, dt: f32) -> [f32; 2] {
-        let step = dt / 0.45;
-        let fast = if speed == GameSpeed::Fast { 1. } else { 0. };
-        // Start directly on the selected arrangement. Never fetch the other
-        // track just to fade it out when opening the station in fast mode.
-        if self.volume == 0. {
-            self.fast = fast;
+impl MusicVolume {
+    fn gain(self) -> f32 {
+        match self {
+            Self::Full => 1.,
+            Self::Soft => 0.4,
+            Self::Off => 0.,
         }
-        self.fast += (fast - self.fast).clamp(-step, step);
-        let target = if speed == GameSpeed::Service {
-            0.35
-        } else {
-            1.
+    }
+    pub fn cycle(&mut self) {
+        *self = match self {
+            Self::Full => Self::Soft,
+            Self::Soft => Self::Off,
+            Self::Off => Self::Full,
         };
-        self.volume += (target - self.volume).clamp(-step, step);
-        // Equal power through the middle of a speed transition.
-        [
-            (1. - self.fast).sqrt() * self.volume,
-            self.fast.sqrt() * self.volume,
-        ]
     }
-}
-
-/// None releases both players. A zero gain pauses a player in place.
-fn score(
-    state: Res<State<AppState>>,
-    build: Res<BuildState>,
-    clock: Res<GameClock>,
-    sound: Res<SoundEnabled>,
-    time: Res<Time<Real>>,
-    mut mix: Local<Mix>,
-) -> Option<[f32; 2]> {
-    if !build.is_open || !matches!(state.get(), AppState::Playing | AppState::Paused) {
-        *mix = Mix::default();
-        return None;
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Full => "100%",
+            Self::Soft => "40%",
+            Self::Off => "Off",
+        }
     }
-    if !sound.0 || clock.is_paused() || *state.get() == AppState::Paused {
-        return Some([0.; 2]);
-    }
-    Some(mix.levels(clock.speed, time.delta_secs()))
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -103,32 +76,56 @@ mod platform {
     use super::*;
     use wasm_bindgen::prelude::wasm_bindgen;
 
-    #[wasm_bindgen(module = "/src/browser_audio.js")]
+    #[wasm_bindgen(js_namespace = kwAudio)]
     extern "C" {
         #[wasm_bindgen(js_name = silentBrowserLaunch)]
         pub fn silent_browser_launch() -> bool;
+        #[wasm_bindgen(js_name = takeLoaderSound)]
+        fn take_loader_sound() -> i32;
+        #[wasm_bindgen(js_name = claimLoader)]
+        fn claim_loader() -> f32;
+        #[wasm_bindgen(js_name = loading)]
+        fn loading() -> bool;
+        #[wasm_bindgen(js_name = prepare)]
+        fn prepare(path: &str) -> bool;
         #[wasm_bindgen(js_name = mixMusic)]
         fn mix_music(path: &str, gain: f32);
-        #[wasm_bindgen(js_name = stopMusic)]
-        fn stop_music();
+        #[wasm_bindgen(js_name = release)]
+        fn release(path: &str);
         #[wasm_bindgen(js_name = playEffect)]
         fn play_effect(samples: &[f32], rate: u32);
         #[wasm_bindgen(js_name = stopEffects)]
         fn stop_effects();
     }
 
-    pub(super) fn music(In(levels): In<Option<[f32; 2]>>, mut last: Local<Option<[f32; 2]>>) {
-        if *last == levels {
-            return;
+    pub(super) fn loader_controls(mut sound: ResMut<SoundEnabled>) {
+        if let on @ 0..=1 = take_loader_sound() {
+            sound.set_if_neq(SoundEnabled(on == 1));
         }
-        *last = levels;
-        if let Some(levels) = levels {
-            for (path, gain) in TRACKS.into_iter().zip(levels) {
-                mix_music(path, gain);
-            }
-        } else {
-            stop_music();
+    }
+
+    pub(super) fn music(
+        In(mut program): In<Option<Program>>,
+        mut mix: Local<Mix>,
+        mut attached: Local<bool>,
+        sound: Res<SoundEnabled>,
+        volume: Res<MusicVolume>,
+        time: Res<Time<Real>>,
+    ) {
+        if !*attached {
+            // Adopt the browser's existing player and playhead, even when
+            // a fast load hides the overlay before Bevy draws its first frame.
+            *attached = true;
+            mix.adopt_loader(claim_loader());
         }
+        if loading() {
+            program = Some(Program::loading(if sound.0 { volume.gain() } else { 0. }));
+        }
+        let ready = program.is_none_or(|p| p.gain == 0. || prepare(p.path));
+        mix.step(program, ready, time.delta_secs(), |path, gain| match gain {
+            Some(gain) => mix_music(path, gain),
+            None => release(path),
+        });
     }
 
     pub(super) fn effect(
@@ -158,68 +155,55 @@ mod platform {
     use bevy::audio::Volume;
 
     #[derive(Component)]
-    pub(super) struct Track(usize);
+    pub(super) struct Track(score::Path);
 
     pub(super) fn music(
-        In(levels): In<Option<[f32; 2]>>,
+        In(program): In<Option<Program>>,
         mut commands: Commands,
         assets: Res<AssetServer>,
         mut tracks: Query<(Entity, &Track, Option<&mut AudioSink>)>,
+        mut mix: Local<Mix>,
+        time: Res<Time<Real>>,
     ) {
-        let mut loaded = [false; 2];
-        for (id, track, sink) in &mut tracks {
-            let Some(levels) = levels else {
-                commands.entity(id).despawn();
-                continue;
+        let ready = program.filter(|p| p.gain > 0.).is_none_or(|p| {
+            if let Some((_, _, sink)) = tracks.iter().find(|(_, key, _)| key.0 == p.path) {
+                return sink.is_some();
+            }
+            // A load completing after a pause must not start playback.
+            commands.spawn((
+                Track(p.path),
+                AudioPlayer::new(assets.load(p.path)),
+                PlaybackSettings::LOOP.paused(),
+            ));
+            false
+        });
+        mix.step(program, ready, time.delta_secs(), |path, gain| {
+            let Some((id, _, sink)) = tracks.iter_mut().find(|(_, key, _)| key.0 == path) else {
+                return;
             };
-            loaded[track.0] = true;
+            let Some(gain) = gain else {
+                commands.entity(id).despawn();
+                return;
+            };
             if let Some(mut sink) = sink {
-                let gain = levels[track.0];
                 if gain == 0. {
-                    if !sink.is_paused() {
-                        sink.pause();
-                    }
+                    sink.pause();
                 } else {
-                    if sink.volume() != Volume::Linear(gain) {
-                        sink.set_volume(Volume::Linear(gain));
-                    }
+                    sink.set_volume(Volume::Linear(gain));
                     if sink.is_paused() {
                         sink.play();
                     }
                 }
             }
-        }
-        if let Some(levels) = levels {
-            for (index, gain) in levels.into_iter().enumerate() {
-                if !loaded[index] && gain > 0. {
-                    // A slow asset load must never start playing over a paused menu.
-                    commands.spawn((
-                        Track(index),
-                        AudioPlayer::new(assets.load(TRACKS[index])),
-                        PlaybackSettings::LOOP.paused(),
-                    ));
-                }
-            }
-        }
+        });
     }
-
-    #[derive(Component)]
-    pub(super) struct Effect;
 
     pub(super) fn effect(
         In(cue): In<Option<SfxKind>>,
         mut commands: Commands,
         mut assets: ResMut<Assets<AudioSource>>,
         mut cache: Local<std::collections::HashMap<SfxKind, Handle<AudioSource>>>,
-        sound: Res<SoundEnabled>,
-        state: Res<State<AppState>>,
-        playing: Query<Entity, With<Effect>>,
     ) {
-        if !sound.0 || *state.get() != AppState::Playing {
-            for id in &playing {
-                commands.entity(id).try_despawn();
-            }
-        }
         if let Some(cue) = cue {
             let handle = cache.entry(cue).or_insert_with(|| {
                 assets.add(AudioSource {
@@ -227,10 +211,28 @@ mod platform {
                 })
             });
             commands.spawn((
-                Effect,
+                TransientSound,
                 AudioPlayer::new(handle.clone()),
                 PlaybackSettings::DESPAWN,
             ));
+        }
+    }
+}
+
+/// Short effects can still be playing when the player mutes or leaves a
+/// repair. Music and continuous ambience manage their own playheads.
+#[derive(Component)]
+pub struct TransientSound;
+
+fn stop_transients(
+    mut commands: Commands,
+    sound: Res<SoundEnabled>,
+    state: Res<State<AppState>>,
+    playing: Query<Entity, With<TransientSound>>,
+) {
+    if !sound.0 || *state.get() != AppState::Playing {
+        for id in &playing {
+            commands.entity(id).try_despawn();
         }
     }
 }
@@ -239,15 +241,20 @@ pub struct AudioPlugin;
 
 impl Plugin for AudioPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<SoundEnabled>().add_message::<PlaySfx>();
+        app.init_resource::<SoundEnabled>()
+            .init_resource::<MusicVolume>()
+            .add_message::<PlaySfx>();
 
         // Silent launches have no device, even if the menu toggles sound on.
         if app.is_plugin_added::<bevy::audio::AudioPlugin>() {
+            #[cfg(target_arch = "wasm32")]
+            app.add_systems(PreUpdate, platform::loader_controls);
             app.add_systems(
                 PostUpdate,
                 (
-                    score.pipe(platform::music),
+                    score::select.pipe(platform::music),
                     effects::select.pipe(platform::effect),
+                    stop_transients,
                 ),
             );
         }

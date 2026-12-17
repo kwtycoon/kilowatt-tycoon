@@ -1,7 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 import {
-  test, IS_CI, bridge, log, placeOnGrid, skipTutorial, tapElement, tapElementUntil,
-  waitForBridge, waitForElement, waitForState, waitForStateWithLogs,
+  test, IS_CI, bridge, log, placeOnGrid, enterClassicLot, tapElement, tapElementUntil,
+  waitForBridge, waitForElement, waitForFastDay,
 } from "../game";
 
 // ── Drag gesture helper ─────────────────────────────────────────────
@@ -63,17 +63,7 @@ test.describe("Touch scroll on iPad", () => {
     await waitForBridge(page, 60_000);
     log("Bridge ready");
 
-    // ── 2. Character setup ────────────────────────────────────────
-    await waitForElement(page, "NextButton", 60_000);
-    await tapElement(page, "NextButton");
-    await page.waitForTimeout(500);
-    await page.keyboard.press("Enter");
-    await page.waitForTimeout(1_000);
-
-    // ── 3. Skip tutorial ──────────────────────────────────────────
-    await waitForState(page, "Playing", 30_000);
-    await page.waitForTimeout(500);
-    await skipTutorial(page);
+    await enterClassicLot(page);
     log("Tutorial skipped");
 
     // ── 4. Place charger ──────────────────────────────────────────
@@ -98,11 +88,8 @@ test.describe("Touch scroll on iPad", () => {
     await tapElement(page, "SpeedButton_Fast");
     log("Day started at fast speed");
 
-    // On DPR 2 SwiftShader, the simulation's per-frame time cap can
-    // leave a fast day at 19:00 after 340 s. Still require real DayEnd.
     const retina = testInfo.project.use.deviceScaleFactor === 2;
-    if (retina) test.setTimeout(780_000);
-    await waitForStateWithLogs(page, "DayEnd", retina ? 560_000 : 240_000, 10_000);
+    await waitForFastDay(page, retina);
     log("Reached DayEnd state");
 
     // ── 7. Expand KPI section ────────────────────────────────────

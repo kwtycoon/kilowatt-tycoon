@@ -2,57 +2,15 @@ use super::*;
 use crate::{
     components::{BelongsToSite, FaultType},
     events::{ChargerFaultEvent, ChargingCompleteEvent, EventsPlugin, RepairCompleteEvent},
-    resources::{MultiSiteManager, SiteId},
+    resources::{GameClock, MultiSiteManager, SiteId},
 };
-use std::time::Duration;
-
-#[test]
-fn score_starts_on_the_selected_track_and_holds_through_pause() {
-    let mut world = World::new();
-    world.insert_resource(State::new(AppState::Playing));
-    world.init_resource::<SoundEnabled>();
-    world.init_resource::<BuildState>();
-    world.init_resource::<GameClock>();
-    world.init_resource::<Time<Real>>();
-    world
-        .resource_mut::<Time<Real>>()
-        .advance_by(Duration::from_secs(1));
-    let system = world.register_system(score);
-    assert_eq!(world.run_system(system).unwrap(), None);
-    world.resource_mut::<BuildState>().start_day();
-    world.resource_mut::<GameClock>().set_speed(GameSpeed::Fast);
-    assert_eq!(world.run_system(system).unwrap(), Some([0., 1.]));
-    world
-        .resource_mut::<GameClock>()
-        .set_speed(GameSpeed::Normal);
-    world
-        .resource_mut::<Time<Real>>()
-        .advance_by(Duration::from_millis(225));
-    let [a, b] = world.run_system(system).unwrap().unwrap();
-    assert!((a - b).abs() < 1e-5 && (a * a + b * b - 1.).abs() < 1e-5);
-    world.resource_mut::<GameClock>().pause();
-    assert_eq!(world.run_system(system).unwrap(), Some([0.; 2]));
-    world.resource_mut::<GameClock>().resume();
-    assert_eq!(world.run_system(system).unwrap(), Some([1., 0.]));
-    world
-        .resource_mut::<GameClock>()
-        .set_speed(GameSpeed::Service);
-    world
-        .resource_mut::<Time<Real>>()
-        .advance_by(Duration::from_secs(1));
-    let [quiet, fast] = world.run_system(system).unwrap().unwrap();
-    assert!((0.3..0.4).contains(&quiet) && fast == 0.);
-    world.resource_mut::<SoundEnabled>().toggle();
-    assert_eq!(world.run_system(system).unwrap(), Some([0.; 2]));
-    world.insert_resource(State::new(AppState::DayEnd));
-    assert_eq!(world.run_system(system).unwrap(), None);
-}
 
 #[test]
 fn busy_stations_coalesce_payments_and_prioritize_alerts_without_replaying_muted_events() {
     use SfxKind::*;
     let mut app = App::new();
     app.add_plugins((EventsPlugin, AudioPlugin))
+        .insert_resource(SoundEnabled(true))
         .init_resource::<Time<Real>>()
         .init_resource::<GameClock>()
         .init_resource::<MultiSiteManager>()
@@ -125,18 +83,17 @@ fn station_cues_have_headroom_and_clean_edges() {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
-fn both_arrangements_decode_as_stereo_vorbis() {
-    use bevy::audio::Source;
-    for (path, duration) in TRACKS.into_iter().zip([40, 48]) {
-        let bytes = std::fs::read(format!("assets/{path}")).unwrap();
-        let audio = AudioSource {
-            bytes: bytes.into(),
-        };
-        let decoder = audio.decoder();
-        assert_eq!(decoder.channels(), 2);
-        let frames = duration * decoder.sample_rate() as usize;
-        assert!((decoder.count() / 2).abs_diff(frames) < 1024);
-    }
+fn mute_stops_in_flight_sounds_but_music_volume_leaves_effects_alone() {
+    let mut app = App::new();
+    app.insert_resource(SoundEnabled(true))
+        .insert_resource(MusicVolume::Off)
+        .insert_resource(State::new(AppState::Playing))
+        .add_systems(PostUpdate, stop_transients);
+    let voice = app.world_mut().spawn(TransientSound).id();
+    app.update();
+    assert!(app.world().get_entity(voice).is_ok());
+    app.world_mut().resource_mut::<SoundEnabled>().toggle();
+    app.update();
+    assert!(app.world().get_entity(voice).is_err());
 }

@@ -6,7 +6,7 @@
     "test:headed": "npx playwright test --headed",
     "test:ui": "npx playwright test --ui",
     "update-snapshots": "npx playwright test --update-snapshots",
-    "check": "tsc --noEmit"
+    "check": "tsc --noEmit && node --test ../../tools/audio/browser.test.mjs"
   },
   "devDependencies": {
     "@playwright/test": "^1.50.0",

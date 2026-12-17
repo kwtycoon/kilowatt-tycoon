@@ -4,7 +4,7 @@ import { inflateSync } from "node:zlib";
 import { expect, type Page } from "@playwright/test";
 import {
   test, IS_CI, bridge, log, logBridge, placeOnGrid, skipTutorial, tapElement, tapElementUntil,
-  waitForBridge, waitForElement, waitForState, waitForStateWithLogs, type BridgeState, type ElementRect,
+  waitForBridge, waitForElement, waitForState, enterClassicLot, waitForFastDay, type BridgeState, type ElementRect,
 } from "../game";
 
 /**
@@ -836,7 +836,7 @@ test.describe("Full gameplay flow", () => {
       if (/\.wasm(?:\.gz)?$/.test(path)) wasm.push(request.url());
       // Headless Chromium mutes speakers by itself. Check that opening the
       // station in an automated game never starts a music request either.
-      if (path.includes("/sounds/background-sound")) failures.push(path);
+      if (path.includes("/sounds/score/")) failures.push(path);
     });
     page.on("console", msg => {
       if (/%cERROR%c/i.test(msg.text())) {
@@ -942,22 +942,9 @@ test.describe("Full gameplay flow", () => {
     await snap(page, "01-bridge-ready");
 
     // ── 2. Character setup ─────────────────────────────────────────
-    await waitForElement(page, "NextButton", 60_000);
-
-    // Tap "Next" to accept the default character.
-    await tapElement(page, "NextButton");
-
-    // Accept default name via Enter key.
-    await page.waitForTimeout(500);
-    await page.keyboard.press("Enter");
-    await page.waitForTimeout(1_000);
-
-    // ── 3. Skip tutorial ───────────────────────────────────────────
-    await waitForState(page, "Playing", 30_000);
+    await enterClassicLot(page);
     expect((await bridge(page))?.perspective).toBe(false);
     expect(perspectiveAssets).toEqual([]);
-    await page.waitForTimeout(500);
-    await skipTutorial(page);
     await logBridge(page, "Tutorial skipped");
 
     // ── 4. Place a charger ─────────────────────────────────────────
@@ -987,12 +974,8 @@ test.describe("Full gameplay flow", () => {
     await logBridge(page, "After speed button");
 
     // ── 8. Wait for end of day (with periodic logging) ──────────────
-    // The 2x tablet rasterizes four times as many pixels on SwiftShader.
-    // On DPR 2 SwiftShader, the simulation's per-frame time cap can
-    // leave a fast day at 19:00 after 340 s. Still require real DayEnd.
     const retina = testInfo.project.use.deviceScaleFactor === 2;
-    if (retina) test.setTimeout(780_000);
-    await waitForStateWithLogs(page, "DayEnd", retina ? 560_000 : 240_000, 10_000);
+    await waitForFastDay(page, retina);
 
     // Verify the bridge reports day 1.
     const dayEndState = await bridge(page);

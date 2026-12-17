@@ -224,7 +224,11 @@ fn play(
                     bytes: bytes.into(),
                 })
             });
-            commands.spawn((AudioPlayer::new(sample.clone()), PlaybackSettings::DESPAWN));
+            commands.spawn((
+                kilowatt_tycoon::audio::TransientSound,
+                AudioPlayer::new(sample.clone()),
+                PlaybackSettings::DESPAWN,
+            ));
         }
     };
     // Compare power only for the same followed actor. Switching cameras

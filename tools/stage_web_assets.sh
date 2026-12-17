@@ -7,7 +7,7 @@ find "$stage/assets" \( -name '*.svg' -o -name '*.hash' -o -name '.DS_Store' \) 
 
 # Both views use the launch screen. Keep it independent of the 3D asset path.
 mkdir -p "$stage/assets/ui/icons"
-for icon in layers zap prev next warning; do
+for icon in layers zap prev next warning mute sound; do
     cp "v2/art/icons/$icon.png" "$stage/assets/ui/icons/launch_$icon.png"
 done
 
@@ -66,11 +66,13 @@ if command -v gzip >/dev/null; then
 fi
 
 # An older cached launcher must never be paired with different bindings.
+audio=$(cksum < "$stage/assets/js/audio.js" | awk '{print $1}')
 launcher=$(cksum < "$stage/assets/js/launch.js" | awk '{print $1}')
 style=$(cksum < "$stage/assets/css/launch.css" | awk '{print $1}')
 sed -e "s/data-engine-bytes=\"0\"/data-engine-bytes=\"$engine\"/" \
     -e "s/data-packed=\"\"/data-packed=\"$packed\"/" \
     -e "s|id=\"game-launch\"|id=\"game-launch\" data-boot=\"$boot\" data-station=\"$station\" data-full=\"$full\"|" \
+    -e "s|assets/js/audio.js|assets/js/audio.js?v=$audio|" \
     -e "s|assets/js/launch.js|assets/js/launch.js?v=$launcher|" \
     -e "s|assets/css/launch.css|assets/css/launch.css?v=$style|" \
     "$stage/index.html" > "$stage/index.html.tmp"

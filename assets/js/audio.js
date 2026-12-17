@@ -1,0 +1,209 @@
+// The loader and Bevy share one music transport. Don't block startup on a
+// download or open an output device on a forced-silent launch.
+window.kwAudio = (() => {
+  const silent = navigator.webdriver === true || new URLSearchParams(location.search).get("mute") === "1";
+  const key = "kwtycoon.audio.v1";
+  const loader = "sounds/score/ignition.ogg";
+  const overlay = document.getElementById("game-launch");
+  const button = document.getElementById("launch-audio");
+  const tracks = new Map();
+  const effects = new Set();
+  let context;
+  let attached = false;
+  let pending = -1;
+  let enabled = false;
+  let music = "full";
+  try {
+    const pref = JSON.parse(localStorage.getItem(key));
+    if (typeof pref?.enabled === "boolean" && ["full", "soft", "off"].includes(pref.music)) {
+      enabled = pref.enabled;
+      music = pref.music;
+    }
+  } catch { /* A private tab can still change sound for this run. */ }
+
+  const loading = () => !overlay.hidden;
+  const inGame = () => !document.hidden && document.body.classList.contains("game-mode");
+
+  function unlock() {
+    if (silent || !inGame()) return;
+    try {
+      context ??= new AudioContext();
+      if (context.state !== "running") context.resume().catch(() => {});
+      if (!attached && loading()) playLoader();
+    } catch { /* No output device. The game must still start. */ }
+  }
+
+  function visibility() {
+    if (!inGame()) {
+      context?.suspend().catch(() => {});
+    } else if (context || navigator.userActivation?.isActive && enabled) {
+      unlock();
+    }
+  }
+
+  // Some decoders expose the padded last Vorbis block. The final Ogg
+  // page gives the precise PCM frame count before browser resampling.
+  function duration(bytes) {
+    const view = new DataView(bytes);
+    const first = 27 + view.getUint8(26);
+    const rate = view.getUint32(first + 12, true);
+    // A page holds at most 255 segments of 255 bytes plus its header.
+    for (let i = bytes.byteLength - 27; i >= Math.max(0, bytes.byteLength - 65307); --i) {
+      if (view.getUint32(i) === 0x4f676753 && (view.getUint8(i + 5) & 4)) {
+        return Number(view.getBigUint64(i + 6, true)) / rate;
+      }
+    }
+    return Infinity;
+  }
+
+  // A decoded buffer loops on the sample clock, even if a render frame stalls.
+  // Rust holds the outgoing track until this one has decoded.
+  function prepare(path) {
+    if (silent || !context || !inGame()) return false;
+    const track = tracks.get(path);
+    if (track) return !!track.buffer || track.failed;
+    const next = { request: new AbortController(), offset: 0, gain: 0 };
+    tracks.set(path, next);
+    fetch("assets/" + path, { signal: next.request.signal, priority: "low" })
+      .then(response => {
+        if (!response.ok) throw new Error(String(response.status));
+        return response.arrayBuffer();
+      })
+      .then(bytes => {
+        next.seconds = duration(bytes);
+        return context.decodeAudioData(bytes);
+      })
+      .then(buffer => {
+        if (tracks.get(path) !== next) return;
+        next.seconds = Math.min(next.seconds, buffer.duration);
+        next.buffer = buffer;
+        if (!attached && path === loader) playLoader();
+      })
+      .catch(error => {
+        if (tracks.get(path) !== next) return;
+        next.failed = true;
+        console.warn("Music unavailable", path, error);
+      });
+    return false;
+  }
+
+  function mixMusic(path, gain) {
+    const track = tracks.get(path);
+    if (!track?.buffer || track.gain === gain) return;
+    const now = context.currentTime;
+    track.gain = gain;
+    if (!gain) {
+      if (!track.source) return;
+      track.offset = (track.offset + now - track.started) % track.seconds;
+      const level = track.level.gain;
+      level.cancelScheduledValues(now);
+      level.setTargetAtTime(0, now, 0.003);
+      track.source.stop(now + 0.018);
+      track.source = null;
+      return;
+    }
+    if (!track.source) {
+      const source = context.createBufferSource();
+      const level = context.createGain();
+      level.gain.value = 0;
+      source.buffer = track.buffer;
+      source.loop = true;
+      source.loopEnd = track.seconds;
+      source.connect(level).connect(context.destination);
+      source.onended = () => { source.disconnect(); level.disconnect(); };
+      source.start(now, track.offset);
+      track.started = now;
+      track.level = level;
+      track.source = source;
+    }
+    track.level.gain.setTargetAtTime(gain, now, attached ? 0.025 : 0.11);
+  }
+
+  function release(path) {
+    const track = tracks.get(path);
+    if (!track) return;
+    mixMusic(path, 0);
+    tracks.delete(path);
+    track.request.abort();
+  }
+
+  function playLoader() {
+    if (!enabled || music === "off") {
+      if (tracks.get(loader)?.buffer) mixMusic(loader, 0);
+      else release(loader);
+    } else if (prepare(loader)) {
+      mixMusic(loader, music === "soft" ? 0.4 : 1);
+    }
+  }
+
+  function display() {
+    button.setAttribute("aria-pressed", String(enabled));
+    button.querySelector("span").textContent = enabled ? "Sound on" : "Sound off";
+    button.title = enabled ? "Mute sound (F9)" : "Turn on sound (F9)";
+  }
+
+  function toggle() {
+    if (silent || !loading()) return;
+    enabled = !enabled;
+    pending = Number(enabled);
+    try { localStorage.setItem(key, JSON.stringify({ enabled, music })); } catch {}
+    display();
+    if (enabled) unlock();
+    if (!attached && !enabled) playLoader();
+  }
+
+  function playEffect(samples, rate) {
+    if (context?.state !== "running" || !inGame()) return;
+    const source = context.createBufferSource();
+    source.buffer = context.createBuffer(1, samples.length, rate);
+    // The slice borrows WASM memory only for the duration of this call.
+    source.buffer.copyToChannel(samples, 0);
+    source.connect(context.destination);
+    effects.add(source);
+    source.onended = () => effects.delete(source);
+    source.start();
+  }
+
+  function stopEffects() {
+    for (const source of effects) source.stop();
+    effects.clear();
+  }
+
+  if (!silent) {
+    button.hidden = false;
+    display();
+    button.addEventListener("click", toggle);
+    // A canvas button may be handled by Bevy on the next frame, after
+    // WebKit has cleared its gesture permission. Unlock in the event itself.
+    const gesture = event => {
+      if (!event.isTrusted || !inGame()) return;
+      if (event.code === "F9" && loading()) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (!event.repeat) toggle();
+      } else if (event.target instanceof HTMLCanvasElement || loading() && enabled) {
+        unlock();
+      }
+    };
+    window.addEventListener("pointerup", gesture, true);
+    window.addEventListener("keydown", gesture, true);
+    document.addEventListener("visibilitychange", visibility);
+    window.addEventListener("pagehide", () => context?.suspend().catch(() => {}));
+    window.addEventListener("pageshow", visibility);
+  }
+
+  return {
+    silentBrowserLaunch: () => silent,
+    visibility, loading, prepare, mixMusic, release, playEffect, stopEffects,
+    claimLoader() {
+      attached = true;
+      // Include an in-flight request so the first game mix also owns cleanup.
+      return tracks.get(loader)?.gain ?? -1;
+    },
+    takeLoaderSound() {
+      const value = pending;
+      pending = -1;
+      return value;
+    },
+  };
+})();

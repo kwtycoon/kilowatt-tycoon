@@ -353,7 +353,7 @@ Transformer logic also belongs to the site root. A placement keeps its live enti
 
 ### Audio (`src/audio.rs`)
 
-`AudioPlugin` crossfades the [two looping arrangements](../assets/sounds/README.md) as speed changes. The normal arrangement plays quietly during service. Pausing holds both playheads. Silent launches skip playback systems.
+`AudioPlugin` crossfades each station’s [two looping arrangements](../assets/sounds/README.md) as speed changes. The [mixer](../src/audio/score.rs) follows the viewed site, waits for the next cue to be ready and interpolates power on the real clock. A station retains its played tracks during pause and repairs. Changing sites releases them after the crossfade. The browser [loader and player](../assets/js/audio.js) share one Web Audio context and hand over the opening cue without restarting it. The device stores master and music preferences independently of company checkpoints. Forced silent launches skip playback and preference writes.
 
 `src/audio/effects.rs` combines `PlaySfx` requests with charging, fault and repair messages. It selects one cue by priority and limits repeats in real time. Desktop and browser players cache the synthesized cues on first use. The [generation tools](../tools/audio/README.md) run separately from the game.
 
