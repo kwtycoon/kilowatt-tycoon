@@ -307,6 +307,7 @@ const PLAN: &[(BuildTool, i32, i32)] = &[
 
 #[allow(clippy::too_many_arguments)]
 fn drive(
+    mut kit: ResMut<kilowatt_tycoon::systems::garage::Kit>,
     mut run: ResMut<Run>,
     mut build: ResMut<BuildState>,
     mut pointer: ResMut<GamePointer>,
@@ -387,10 +388,25 @@ fn drive(
             _ => tool,
         }
     };
+    use kilowatt_tycoon::systems::garage::{Kit, Wiring};
+    let kit_for = |x, y| {
+        if (x, y) == (8, 5) && service_test::mixed() {
+            Kit {
+                wiring: Wiring::Mixed,
+                ..default()
+            }
+        } else {
+            Kit::default()
+        }
+    };
     let (tool, x, y, height) = if let Some(pad @ &(_, x, y)) = PLAN.get(i) {
+        kit.set_if_neq(kit_for(x, y));
         (planned(pad), x, y, 0.)
     } else if i == PLAN.len() + 3 {
-        let spent = PLAN.iter().map(|pad| planned(pad).cost()).sum::<i32>();
+        let spent = PLAN
+            .iter()
+            .map(|pad| kit_for(pad.1, pad.2).price(planned(pad)))
+            .sum::<i32>();
         assert_eq!(
             game.cash,
             run.initial_cash - spent as f32,
@@ -573,8 +589,11 @@ fn check(
         );
         let meter = &site.utility_meter;
         assert!(meter.total_imported_kwh() > 0.);
-        assert!(meter.total_energy_cost > 0. && meter.demand_charge > 0.);
-        assert!(meter.peak_demand_kw > 0.);
+        assert!(meter.total_energy_cost > 0. && meter.closing_demand_charge() > 0.);
+        assert!(meter.closing_demand_kw() > 0.);
+        assert!(meter.energy.residual_kwh().abs() < 0.001);
+        assert!((meter.energy.settled - f64::from(site.energy_delivered_kwh_today)).abs() < 0.001);
+        assert!(meter.energy.unsettled_kwh() > 0.);
         let tariff = site.site_energy_config.current_rate(clock.game_time);
         assert!((meter.total_energy_cost - meter.total_imported_kwh() * tariff).abs() < 0.05);
         assert!(site.bess_state.total_discharged_kwh > 0.);
@@ -610,8 +629,7 @@ fn check(
     }
     // Post the real meter to the journal exactly once, without triggering
     // the day-end flow or submitting a score from the test profile.
-    let bill = site.utility_meter.total_energy_cost + site.utility_meter.demand_charge
-        - site.utility_meter.total_export_revenue
+    let bill = site.utility_meter.net_bill()
         + site.pending_maintenance
         + site.pending_amenity
         + site.pending_warranty;

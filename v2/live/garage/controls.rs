@@ -8,6 +8,12 @@ use Location::*;
 // One reversible action per gesture, even when the operator needs to
 // put the original assemblies back with no money left for the new kit.
 pub(super) fn suggest(w: &Work, chosen: bool, packing: bool) -> Action {
+    if w.recheck {
+        return Check;
+    }
+    if let Some(step) = w.recovery_step() {
+        return step;
+    }
     if packing && let Some(step) = w.exit_step() {
         return step;
     }
@@ -202,6 +208,12 @@ impl Session {
         if self.leaving() || self.travelling() || w.remaining > 0. {
             return None;
         }
+        if w.recheck {
+            return Some(Do(Check));
+        }
+        if let Some(step) = w.recovery_step() {
+            return Some(Do(step));
+        }
         if w.status == Status::Warning || self.incident() {
             return Some(Do(Back));
         }
@@ -271,7 +283,7 @@ impl Session {
         if self.paused {
             return self.exit_options();
         }
-        if self.leaving() {
+        if self.leaving() || w.recheck || w.recovery {
             return list;
         }
         if self.briefing {
@@ -545,9 +557,12 @@ impl Session {
                 Lock => "Fit personal lock",
                 Tag if w.tag => "Collect tag",
                 Tag => "Sign and attach tag",
-                Check if w.verified => "Verify again",
-                Check => "Verify isolation",
+                Secure => "Secure work area",
+                Check if w.recheck => "Recheck voltage",
+                Check if w.verified => "Test again",
+                Check => "Test for voltage",
                 Door if w.door => "Latch cabinet door",
+                Door if !w.verified => "Open without test",
                 Door => "Open service door",
                 ContinueLive => "Accept fatal risk",
                 Back if w.status == Status::Warning => "Back to safety",

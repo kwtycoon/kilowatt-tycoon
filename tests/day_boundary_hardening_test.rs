@@ -1038,6 +1038,7 @@ fn test_day_end_report_pricing_uses_pre_flush_meter_snapshot() {
             (16, 12),
         );
         site.utility_meter.off_peak_kwh = 20.0;
+        site.energy_delivered_kwh_today = 16.;
         site.utility_meter.total_energy_cost = 30.0;
         multi_site.owned_sites.insert(site_id, site);
         multi_site.viewed_site_id = Some(site_id);
@@ -1050,7 +1051,8 @@ fn test_day_end_report_pricing_uses_pre_flush_meter_snapshot() {
     app.update();
 
     let report = app.world().resource::<DayEndReport>();
-    assert!((report.avg_sell_price_kwh - 5.0).abs() < 0.001);
+    assert!((report.revenue_per_imported_kwh - 5.0).abs() < 0.001);
+    assert!((report.avg_sell_price_kwh - 6.25).abs() < 0.001);
     assert!((report.avg_buy_price_kwh - 1.5).abs() < 0.001);
 
     let multi_site = app.world().resource::<MultiSiteManager>();

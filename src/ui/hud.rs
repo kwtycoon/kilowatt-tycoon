@@ -774,11 +774,7 @@ pub fn update_effective_price_badge(
             continue;
         }
 
-        let effective = site.service_strategy.pricing.effective_price(
-            game_clock.game_time,
-            &site.site_energy_config,
-            site.charger_utilization,
-        );
+        let effective = site.customer_price(game_clock.game_time);
         let utility_rate = site.site_energy_config.current_rate(game_clock.game_time);
         let margin = effective - utility_rate;
 

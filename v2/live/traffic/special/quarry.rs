@@ -305,7 +305,16 @@ impl Library {
                 Color::srgb_u8(255, 48, 12),
             );
         } else {
-            parts.access(parent, kind, None);
+            parts.access(
+                parent,
+                kind,
+                None,
+                if kind == HaulTruck {
+                    kilowatt_tycoon::components::ConnectorStandard::Mcs
+                } else {
+                    kilowatt_tycoon::components::ConnectorStandard::Ccs1
+                },
+            );
         }
     }
 }

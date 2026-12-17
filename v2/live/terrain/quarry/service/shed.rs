@@ -7,6 +7,7 @@ const Z:f32=-34.;
 const END:f32=-27.548;
 const STEPS:usize=10;
 
+#[expect(clippy::approx_constant, reason = "Model dimensions in metres")]
 pub(super) fn build(b:&mut Block,roof:&mut Block,lamps:&mut Vec<Vec3>) {
     let f=&mut b.fixtures;
     b.walls.block([X,3.831,Z-6.36],[22.064,7.665,0.148],TEAL);

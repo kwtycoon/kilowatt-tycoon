@@ -285,6 +285,29 @@ fn spawn_equipment_section(
                     ));
                 });
 
+            let demand = &site.demand_state.connectors;
+            spawn_stat_row(
+                section,
+                "Walk-in demand",
+                "Visits / no match",
+                colors::TEXT_PRIMARY,
+            );
+            for (i, inlet) in crate::resources::ConnectorDemand::ORDER
+                .into_iter()
+                .enumerate()
+            {
+                let misses = demand.missed[i];
+                spawn_stat_row(
+                    section,
+                    inlet.name(),
+                    &format!("{} / {misses}", demand.arrivals[i]),
+                    if misses > 0 {
+                        Color::srgb(1., 0.65, 0.29)
+                    } else {
+                        colors::TEXT_SECONDARY
+                    },
+                );
+            }
             spawn_stat_row(
                 section,
                 "Chargers",

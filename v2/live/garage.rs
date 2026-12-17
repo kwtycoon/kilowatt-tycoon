@@ -140,6 +140,7 @@ struct SavedView {
 
 pub(super) struct Session {
     order: Order,
+    leads: kilowatt_tycoon::components::LeadSet,
     model: usize,
     rating: f32,
     hold: Option<&'static str>,
@@ -149,6 +150,7 @@ pub(super) struct Session {
     number: usize,
     pub(super) breakers: Vec<(usize, Circuit)>,
     board: panel::Layout,
+    pub(super) electrical: electrical::Electrical,
     readings: panel::Readings,
     cut: bool,
     route_length: f32,
@@ -723,6 +725,7 @@ pub(super) fn control(
         };
         let tag = number(c);
         let rating = c.rated_power_kw;
+        let leads = c.lead_set();
         let model = equipment::model_for(c);
         let cut = input.severed.contains(id)
             || c.current_fault == Some(kilowatt_tycoon::components::FaultType::CableTheft);
@@ -779,10 +782,8 @@ pub(super) fn control(
         selected.0 = None;
         let site = desk.sites.active_site().unwrap();
         let bay = equipment::mounting(&scene, site, grid);
-        let board = panel::Layout {
-            site: site.archetype,
-            schedule: order.work.board,
-        };
+        let electrical = order.electrical(site);
+        let board = panel::Layout::new(site.archetype, order.work.board, &electrical);
         let mut floor = host::walk::Floor::new(&scene, site);
         let distribution = stage::panel_at(&scene, site, board, &mut floor);
         let worker_pose = input
@@ -804,6 +805,7 @@ pub(super) fn control(
             desk.estimate(&order, &input.profile)
         };
         let mut s = Session {
+            leads,
             before: order.work.clone(),
             order,
             model,
@@ -815,6 +817,7 @@ pub(super) fn control(
             number: tag,
             breakers,
             board,
+            electrical,
             worker,
             prior,
             bay,
@@ -889,7 +892,7 @@ pub(super) fn control(
             if filter_practice {
                 practice::handover(&mut s, &mut desk, &mut commands);
             } else {
-                s.note("Morning handover. The work area is still secured.");
+                s.note("Morning handover. Verify isolation again at the bay.");
             }
         }
         models.mount(&mut commands, &s);
@@ -921,7 +924,15 @@ pub(super) fn control(
     } else if input.window.focused {
         s.restore_focus = true;
     }
+    let recovering = s.work().recovery;
     let stale = desk.cancel_if_stale(&mut s.order);
+    if !recovering && s.work().recovery {
+        // A superseding ticket can arrive in the middle of a tool gesture.
+        // Drop the gesture before routing the owner to the handback controls.
+        s.frame();
+        s.wide = false;
+        s.hold = None;
+    }
     if stale {
         patrol.notify("The work order changed. Check the station again.");
     }

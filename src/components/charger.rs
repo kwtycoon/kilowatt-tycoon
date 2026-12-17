@@ -6,10 +6,12 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 mod connector;
 mod power_rack;
+mod standard;
 pub use connector::{CONTACT_NAMES, CONTACTS, Connectors, LeadWear, ServiceHold, ServiceTask};
 pub use power_rack::{
     AirFilter, Conversion, LoadPulse, MODULES, PowerFlow, PowerModule, PowerRack, RackSpec,
 };
+pub use standard::{ConnectorStandard, LeadSet};
 
 // The first local Garage build stored a flag for Doc alone.
 fn read_hero_service<'de, D: serde::Deserializer<'de>>(
@@ -47,11 +49,11 @@ impl ChargerType {
 
     /// Power factor for this charger type.
     /// DC Fast Chargers typically have active power factor correction (PFC).
-    /// L2 chargers are simpler and have lower power factor.
+    /// The game meters AC at the vehicle inlet with unity power factor.
     pub fn power_factor(&self) -> f32 {
         match self {
-            ChargerType::DcFast => 0.95,   // Active PFC per spec
-            ChargerType::AcLevel2 => 0.90, // Simpler AC chargers
+            ChargerType::DcFast => 0.95, // Active PFC per spec
+            ChargerType::AcLevel2 => 1.0,
         }
     }
 }
@@ -153,12 +155,17 @@ impl FaultType {
         }
     }
 
-    /// A stolen cable requires a replacement matched to charger capacity.
-    pub(crate) fn parts_price(self, cable_replacement: f32) -> f32 {
-        if self == Self::CableTheft {
-            cable_replacement
-        } else {
-            self.repair_cost()
+    /// Warranty and labour are applied after pricing the actual damaged
+    /// assembly. A failed cooled lead includes its lines and couplings.
+    pub(crate) fn parts_price(self, c: &Charger) -> f32 {
+        match self {
+            Self::CableTheft => c.cable_replacement_cost(),
+            Self::CableDamage => match c.lead_set().standard(c.service_head()) {
+                ConnectorStandard::Mcs => 1_200.,
+                ConnectorStandard::Nacs => 400.,
+                _ => self.repair_cost(),
+            },
+            _ => self.repair_cost(),
         }
     }
 
@@ -293,6 +300,21 @@ impl RemoteAction {
     }
 }
 
+/// Final outlet reading shared by protocol queues after the driver departs.
+#[derive(Debug, Clone)]
+pub struct OutletReceipt {
+    pub serial: u64,
+    pub opened_at: f32,
+    pub opening_kwh: f32,
+    pub energy_kwh: f32,
+    pub revenue: f32,
+    pub head: usize,
+    pub evcc_id: String,
+    pub roaming: bool,
+    pub contract: Option<String>,
+    pub interrupted: bool,
+}
+
 /// Main charger component
 #[derive(Component, Debug, Clone, Serialize, Deserialize)]
 pub struct Charger {
@@ -307,6 +329,10 @@ pub struct Charger {
     pub is_charging: bool,
     pub current_power_kw: f32,
     pub is_disabled: bool,
+    /// Open upstream isolator. Saved work reconstructs this interlock from
+    /// the held circuit, independently of remote availability settings.
+    #[serde(skip)]
+    pub isolated: bool,
     pub current_fault: Option<FaultType>,
     /// Whether the current fault has been discovered (by a driver or O&M system)
     pub fault_discovered: bool,
@@ -322,10 +348,20 @@ pub struct Charger {
     pub rack: PowerRack,
     #[serde(skip)]
     pub flow: PowerFlow,
+    /// Live transaction edges survive settlement until each feed has read them.
+    #[serde(skip)]
+    pub receipt: Option<OutletReceipt>,
+    #[serde(skip)]
+    pub opened_at: Option<f32>,
+    /// Standalone outlet ceiling enforced by the electrical path this tick.
+    #[serde(skip)]
+    pub profile_kw: Option<f32>,
     #[serde(skip)]
     pub pulse: LoadPulse,
-    /// Connector type string
-    pub connector_type: String,
+    /// Older saves only recorded a free-text "CCS" even for AC stations.
+    /// Reconstruct those installations from their original electrical model.
+    #[serde(default, rename = "connector_type", with = "standard::saved_leads")]
+    pub leads: Option<LeadSet>,
     /// Grid position if placed from build mode
     pub grid_position: Option<(i32, i32)>,
     /// Power requested by the charging session (kW)
@@ -400,6 +436,7 @@ impl Default for Charger {
             is_charging: false,
             current_power_kw: 0.0,
             is_disabled: false,
+            isolated: false,
             current_fault: None,
             fault_discovered: false,
             cooldowns: HashMap::new(),
@@ -409,8 +446,11 @@ impl Default for Charger {
             connectors: Connectors::default(),
             rack: Default::default(),
             flow: Default::default(),
+            receipt: None,
+            opened_at: None,
+            profile_kw: None,
             pulse: Default::default(),
-            connector_type: "CCS".to_string(),
+            leads: None,
             grid_position: None,
             requested_power_kw: 0.0,
             allocated_power_kw: 0.0,
@@ -441,7 +481,7 @@ impl Charger {
     /// Compute current state from underlying fields (single source of truth).
     /// State is derived from is_disabled, current_fault, and is_charging.
     pub fn state(&self) -> ChargerState {
-        if self.is_disabled {
+        if self.is_disabled || self.isolated {
             ChargerState::Disabled
         } else if let Some(fault) = self.current_fault {
             fault.to_charger_state()
@@ -488,7 +528,7 @@ impl Charger {
     /// This is the single source of truth for operational status.
     /// An empty conversion path cannot supply a customer.
     pub fn can_deliver_power(&self) -> bool {
-        !self.is_disabled && self.current_fault.is_none() && !self.rack_offline()
+        !self.is_disabled && !self.isolated && self.current_fault.is_none() && !self.rack_offline()
     }
 
     /// Check if the charger is currently operational and actively charging.
@@ -499,8 +539,8 @@ impl Charger {
 
     pub fn get_derated_power(&self) -> f32 {
         // Apply health-based derating and tier efficiency
-        let lead = self.engaged_head().map_or(1., |head| {
-            head.power_factor(self.charger_type == ChargerType::DcFast)
+        let lead = self.connectors.engaged.map_or(1., |i| {
+            self.connectors.heads[i].power_factor(self.lead_set().standard(i))
         });
         self.conversion().capacity_kw * lead
     }
@@ -594,6 +634,7 @@ impl Charger {
     pub fn cable_replacement_cost(&self) -> f32 {
         match self.charger_type {
             ChargerType::AcLevel2 => 300.0,
+            ChargerType::DcFast if self.lead_set().a == ConnectorStandard::Mcs => 8_000.0,
             ChargerType::DcFast => {
                 if self.rated_power_kw <= 50.0 {
                     1_000.0
@@ -613,6 +654,7 @@ impl Charger {
     pub fn anti_theft_cable_price(&self) -> i32 {
         match self.charger_type {
             ChargerType::AcLevel2 => 800,
+            ChargerType::DcFast if self.lead_set().a == ConnectorStandard::Mcs => 22_000,
             ChargerType::DcFast => {
                 if self.rated_power_kw <= 75.0 {
                     3_200

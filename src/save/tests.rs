@@ -216,6 +216,22 @@ fn garage_practice_cannot_load_retry_or_replace_the_company() {
 
 #[test]
 fn a_configured_rebuild_is_paid_once_on_either_side_of_entity_sync() {
+    use crate::systems::garage::Wiring::*;
+    check_rebuild(BuildTool::ChargerDCFC150, Original, 80_170., "CCS1", true);
+    check_rebuild(BuildTool::ChargerMCS1000, Original, 300_085., "MCS", false);
+    check_rebuild(BuildTool::ChargerDCFC150, Mixed, 80_920., "CCS1", true);
+    check_rebuild(BuildTool::ChargerDCFC150, Nacs, 81_670., "NACS", true);
+    check_rebuild(BuildTool::ChargerDCFC100, Nacs, 60_835., "NACS", false);
+    check_rebuild(BuildTool::ChargerL2, Nacs, 3_210., "NACS", false);
+}
+
+fn check_rebuild(
+    tool: BuildTool,
+    wiring: crate::systems::garage::Wiring,
+    price: f32,
+    standard: &str,
+    dual: bool,
+) {
     use crate::systems::{build_input::try_place_tile, garage::Kit};
     let folder = TestFolder::new();
     let mut app = boot_in_view(&folder, Launch::New, true);
@@ -245,13 +261,14 @@ fn a_configured_rebuild_is_paid_once_on_either_side_of_entity_sync() {
     );
     let balance = game.cash;
     let count = game.ledger.transaction_count();
-    build.selected_tool = BuildTool::ChargerDCFC150;
+    build.selected_tool = tool;
     let kit = Kit {
+        wiring,
         finish: 1,
         swivel: true,
     };
     try_place_tile(&mut build, &mut game, site, kit, &transformers, x, y);
-    assert_eq!(game.cash, balance - 80_170.);
+    assert_eq!(game.cash, balance - price);
     assert_eq!(site.pending_charger_kits.len(), 1);
     let mut duplicate = Company::capture(w, false);
     assert!(duplicate.valid() && duplicate.equipment.chargers.is_empty());
@@ -266,6 +283,7 @@ fn a_configured_rebuild_is_paid_once_on_either_side_of_entity_sync() {
 
     // The toolkit can change independently while the paid cabinet waits.
     w.insert_resource(Kit {
+        wiring: Default::default(),
         finish: 2,
         swivel: false,
     });
@@ -276,7 +294,13 @@ fn a_configured_rebuild_is_paid_once_on_either_side_of_entity_sync() {
         let mut chargers = world.query::<&Charger>();
         let c = chargers.single(world).unwrap();
         assert_eq!(c.connectors.finish, 1);
-        assert_eq!(c.connectors.reinforced_guide, [true, true]);
+        assert_eq!(c.connectors.reinforced_guide, [true, dual]);
+        assert_eq!(c.lead_count(), 1 + usize::from(dual));
+        assert_eq!(c.connector_name(), standard);
+        assert_eq!(
+            c.lead_set(),
+            wiring.configure(tool.charger_model().unwrap()).lead_set()
+        );
         assert_eq!(c.connectors.heads[0].cycles, 0);
         assert!(
             world
@@ -287,7 +311,7 @@ fn a_configured_rebuild_is_paid_once_on_either_side_of_entity_sync() {
                 .is_empty()
         );
         let game = world.resource::<GameState>();
-        assert_eq!(game.cash, balance - 80_170.);
+        assert_eq!(game.cash, balance - price);
         assert_eq!(game.ledger.transaction_count(), count + 1);
     };
     for _ in 0..2 {
@@ -298,6 +322,22 @@ fn a_configured_rebuild_is_paid_once_on_either_side_of_entity_sync() {
         verify(w);
         assert!(w.get::<Charger>(old).is_none());
     }
+    let (mut game, mut manager, transformers) = placement.get_mut(w);
+    let site = manager.active_site_mut().unwrap();
+    build.selected_tool = BuildTool::Sell;
+    try_place_tile(
+        &mut build,
+        &mut game,
+        site,
+        Kit::default(),
+        &transformers,
+        x,
+        y,
+    );
+    assert_eq!(
+        game.cash,
+        balance - price + GameState::build_refund(tool.cost()) as f32
+    );
 }
 
 fn perform(world: &mut World, order: &mut Order, steps: &[Action], roll: f32) {

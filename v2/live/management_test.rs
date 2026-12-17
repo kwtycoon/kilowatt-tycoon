@@ -279,7 +279,7 @@ fn verify_readings(
         21 => assert!(shows(inspector.single().unwrap(), "Cable [K]")),
         52 | 129 => {
             let meter = &site.utility_meter;
-            let net = meter.total_cost() - meter.total_export_revenue;
+            let net = meter.net_bill();
             assert_eq!(total.0, format!("{:.0} kVA", site.phase_loads.total_load()));
             assert!(shows(
                 *dashboard,
@@ -287,7 +287,7 @@ fn verify_readings(
             ));
             assert!(shows(
                 *dashboard,
-                &format!("{:.1} kW", meter.peak_demand_kw)
+                &format!("{:.1} kW", meter.closing_demand_kw())
             ));
             assert!(shows(*dashboard, &format!("${net:.2}")));
         }

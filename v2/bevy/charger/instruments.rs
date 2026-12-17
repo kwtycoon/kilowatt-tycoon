@@ -71,9 +71,8 @@ impl Console {
     }
 }
 
-/// Front diagnostic socket. Its contact plane is also the probe's stop.
-/// The small pedestal has its socket beside the reader, the taller cabinets
-/// have a separate fitting between the instructions and the red control.
+/// Protected through-door test points. Their face plane is also the
+/// mechanical stop for the two probe tips.
 pub(super) fn isolation(model: usize) -> (Vec3, f32) {
     let depth = size(model).depth * 0.5;
     if model == 1 {
@@ -90,61 +89,80 @@ pub(super) fn isolation(model: usize) -> (Vec3, f32) {
     }
 }
 
+/// Shared by the street model, close-up mouldings, printed legends and
+/// both hand targets. The pedestal has no DC link or third phase.
+pub(super) fn test_points(model: usize) -> impl Iterator<Item = (Vec3, u32)> {
+    let ac = model == 1;
+    let k = isolation(model).1;
+    let colors = if ac {
+        [0xe8b13d, 0xe8b13d, 0x4cc19a, 0, 0, 0]
+    } else {
+        [0xe8b13d, 0xe8b13d, 0xe8b13d, 0xaebecd, 0xf55240, 0x4cc19a]
+    };
+    colors
+        .into_iter()
+        .enumerate()
+        .filter_map(move |(i, paint)| {
+            let x = (i % 3) as f32 * 0.034 - 0.034;
+            let y = if ac {
+                -0.007
+            } else if i < 3 {
+                0.014
+            } else {
+                -0.026
+            };
+            (paint != 0).then_some((vec3(x, y, 0.) * k, paint))
+        })
+}
+
 impl Parts {
     pub(super) fn test_socket(&mut self, model: usize) {
         use Plane::Front;
         let (at, k) = isolation(model);
-        let rim = |x, y, z| at + vec3(x, y, z) * k;
         self.rubber.case(
             Front,
-            rim(0., 0., -0.014),
+            at - Vec3::Z * (0.014 * k),
             vec3(0.112, 0.086, 0.014) * k,
-            0.012 * k,
-            0x18232f,
+            0.008 * k,
+            0x162632,
         );
         for side in [-1., 1.] {
             self.steel
-                .screw(Front, rim(side * 0.046, 0., -0.006), 0.005 * k);
+                .screw(Front, at + vec3(side * 0.049, 0., -0.006) * k, 0.0035 * k);
         }
-        self.steel.bore(
-            at,
-            Vec3::Z,
-            &[
-                (-0.009 * k, 0.037 * k),
-                (-0.003 * k, 0.037 * k),
-                (0.003 * k, 0.032 * k),
-                (0.003 * k, 0.029 * k),
-                (0., 0.028 * k),
-            ],
-            0xb8c3cd,
-        );
-        self.enamel
-            .bore(at, Vec3::Z, &[(0., 0.029 * k), (0., 0.024 * k)], 0xe8ad23);
-        self.rubber.bore(
-            at,
-            Vec3::Z,
-            &[
-                (0., 0.024 * k),
-                (0., 0.014 * k),
-                (-0.005 * k, 0.013 * k),
-                (-0.005 * k, 0.0005 * k),
-            ],
-            0x141c28,
-        );
-        self.steel.bore(
-            at,
-            Vec3::Z,
-            &[(-0.005 * k, 0.008 * k), (0., 0.007 * k), (0., 0.0005 * k)],
-            0xb69251,
-        );
-        for i in 0..8 {
-            let (sin, cos) = (i as f32 * std::f32::consts::FRAC_PI_4).sin_cos();
-            self.glass.case(
-                Front,
-                rim(0.020 * cos, 0.020 * sin, 0.0008),
-                Vec3::splat(0.004 * k),
-                0.001 * k,
-                0x475963,
+        for (offset, paint) in test_points(model) {
+            let p = at + offset;
+            self.enamel.bore(
+                p,
+                Vec3::Z,
+                &[
+                    (-0.008 * k, 0.0115 * k),
+                    (-0.001 * k, 0.0115 * k),
+                    (0., 0.010 * k),
+                    (0., 0.007 * k),
+                ],
+                paint,
+            );
+            self.rubber.bore(
+                p,
+                Vec3::Z,
+                &[
+                    (0., 0.007 * k),
+                    (-0.002 * k, 0.0055 * k),
+                    (-0.006 * k, 0.0055 * k),
+                    (-0.006 * k, 0.0001 * k),
+                ],
+                0x061016,
+            );
+            self.steel.bore(
+                p,
+                Vec3::Z,
+                &[
+                    (-0.006 * k, 0.003 * k),
+                    (-0.005 * k, 0.0025 * k),
+                    (-0.005 * k, 0.0018 * k),
+                ],
+                0xc9a66e,
             );
         }
     }

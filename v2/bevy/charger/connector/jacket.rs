@@ -132,6 +132,7 @@ fn tracer(model: usize) -> u32 {
         1 => 0x36c6b8,
         2 => 0xf3a631,
         4 => 0xe95337,
+        super::MCS => 0xf9a41e,
         _ => 0x5da4db,
     }
 }

@@ -9,8 +9,8 @@
 
 use bevy::prelude::*;
 
-use crate::components::BelongsToSite;
 use crate::components::charger::Charger;
+use crate::components::{BelongsToSite, Driver, DriverState};
 use crate::resources::{
     CharacterPerk, EnvironmentState, GameClock, ImageAssets, MultiSiteManager, PlayerProfile,
     accumulate_tick,
@@ -108,16 +108,11 @@ pub fn grid_event_system(
 pub fn utility_billing_system(
     mut multi_site: ResMut<MultiSiteManager>,
     game_clock: Res<GameClock>,
-    time: Res<Time>,
     profile: Res<PlayerProfile>,
     chargers: Query<(&Charger, &BelongsToSite)>,
+    visits: Query<(&Driver, &BelongsToSite)>,
 ) {
-    if game_clock.is_paused() || game_clock.day_ending {
-        return;
-    }
-
-    let delta_game_seconds = time.delta_secs() * game_clock.speed.multiplier();
-    if delta_game_seconds <= 0.0 {
+    if game_clock.is_paused() || game_clock.energy_closed() {
         return;
     }
 
@@ -127,64 +122,73 @@ pub fn utility_billing_system(
     let Some(site_state) = multi_site.owned_sites.get_mut(&viewed_id) else {
         return;
     };
-    let _site_id = &viewed_id;
 
-    let grid_kw = site_state.grid_import.current_kw;
-
-    // Update current grid import on meter
-    site_state.utility_meter.current_grid_import_kw = grid_kw;
-
-    // Add demand sample for rolling average
-    site_state.utility_meter.add_interval(
-        game_clock.game_time,
+    let meter = &mut site_state.utility_meter;
+    let tariff = &site_state.site_energy_config;
+    let events = &mut site_state.grid_events;
+    // Only a new dispatch may incur costs. An idle, paused or newly loaded
+    // site can still show an earlier reading, but there is no energy to post.
+    let Some(mut sample) = meter.pending.take() else {
+        return;
+    };
+    meter.energy.record(&sample);
+    // A vehicle can be waiting for a different bay after a fault. Keep its
+    // earlier delivery open until it either pays or actually departs.
+    meter.energy.open = visits
+        .iter()
+        .filter(|(d, owner)| {
+            owner.site_id == viewed_id
+                && !matches!(
+                    d.state,
+                    DriverState::Leaving | DriverState::LeftAngry | DriverState::Complete
+                )
+        })
+        .map(|(d, _)| f64::from(d.charge_received_kwh))
+        .sum::<f64>()
+        .min(meter.energy.unsettled_kwh());
+    let grid = sample.grid;
+    let grid_kw = grid.current_kw;
+    meter.current_grid_import_kw = grid_kw;
+    let refill = (grid_kw - (grid.gross_load_kw - grid.solar_kw).max(0.)).max(0.);
+    meter.measure_demand(
+        sample.end,
         grid_kw,
-        site_state.site_energy_config.demand_window_seconds,
-        delta_game_seconds,
+        refill,
+        tariff.demand_window_seconds,
+        sample.seconds,
     );
 
-    // Calculate energy imported this tick
-    let energy_kwh = grid_kw * (delta_game_seconds / 3600.0);
-
-    if energy_kwh > 0.0 {
-        let tou_period = site_state
-            .site_energy_config
-            .current_tou_period(game_clock.game_time);
-        let base_rate = site_state
-            .site_energy_config
-            .current_rate(game_clock.game_time);
-        let import_mult = site_state.grid_events.current_import_multiplier();
-        let rate = base_rate * import_mult;
-
-        site_state
-            .utility_meter
-            .add_energy(energy_kwh, tou_period, rate);
-
-        // Track import surcharge cost during grid events
-        if import_mult > 1.0 {
-            let surcharge = energy_kwh * base_rate * (import_mult - 1.0);
-            site_state.grid_events.event_import_surcharge_today += surcharge;
+    for (period, seconds) in tariff.tariff_parts(sample.end, sample.seconds) {
+        if seconds <= 0. {
+            continue;
+        }
+        let hours = seconds / 3600.;
+        let (buy, sell) = match period {
+            crate::resources::TouPeriod::OnPeak => {
+                (tariff.on_peak_rate, tariff.on_peak_export_rate)
+            }
+            crate::resources::TouPeriod::OffPeak => {
+                (tariff.off_peak_rate, tariff.off_peak_export_rate)
+            }
+        };
+        let imported = grid_kw * hours;
+        let buy_rate = buy * sample.import_multiplier;
+        meter.add_energy(imported, period, buy_rate);
+        sample.import_rate += buy_rate * (seconds / sample.seconds);
+        events.event_import_surcharge_today +=
+            imported * buy * (sample.import_multiplier - 1.).max(0.);
+        let exported = grid.export_kw * hours;
+        let price = sell * sample.export_multiplier;
+        sample.export_rate += price * (seconds / sample.seconds);
+        meter.add_export(exported, price);
+        meter.record_battery_export(grid.battery_export_kw() * hours, price);
+        if events.active_event.is_some() {
+            events.event_revenue_today += exported * price;
+            events.current_event_revenue += exported * price;
         }
     }
 
-    // Solar export: accumulate on meter (flushed to ledger at day-end)
-    let export_kw = site_state.grid_import.export_kw;
-    if export_kw > 0.0 {
-        let export_kwh = export_kw * (delta_game_seconds / 3600.0);
-        let base_export_rate = site_state
-            .site_energy_config
-            .current_export_rate(game_clock.game_time);
-        let export_mult = site_state.grid_events.current_export_multiplier();
-        let export_rate = base_export_rate * export_mult;
-
-        site_state.utility_meter.add_export(export_kwh, export_rate);
-
-        // Track revenue earned during grid events for day-end breakdown
-        if site_state.grid_events.active_event.is_some() {
-            let event_tick_revenue = export_kwh * export_rate;
-            site_state.grid_events.event_revenue_today += event_tick_revenue;
-            site_state.grid_events.current_event_revenue += event_tick_revenue;
-        }
-    }
+    meter.interval = Some(sample);
 
     // Update demand charge based on current peak
     let demand_perk_multiplier = match profile.active_perk() {
@@ -199,7 +203,7 @@ pub fn utility_billing_system(
     );
 
     // Accumulate maintenance and amenity costs separately (flushed to ledger at day-end)
-    let tick_hours = delta_game_seconds / 3600.0;
+    let tick_hours = sample.seconds / 3600.0;
     let maint_this_tick = site_state.service_strategy.hourly_maintenance_cost() * tick_hours;
     if maint_this_tick > 0.0 {
         accumulate_tick(
@@ -223,10 +227,10 @@ pub fn utility_billing_system(
         .hourly_warranty_cost_for_chargers(
             chargers
                 .iter()
-                .filter(|(_, b)| b.site_id == *_site_id)
+                .filter(|(_, b)| b.site_id == viewed_id)
                 .map(|(c, _)| (c.charger_type, c.rated_power_kw)),
         );
-    let warranty_this_tick = warranty_hourly * (delta_game_seconds / 3600.0);
+    let warranty_this_tick = warranty_hourly * tick_hours;
     if warranty_this_tick > 0.0 {
         accumulate_tick(
             &mut site_state.pending_warranty,
@@ -235,6 +239,9 @@ pub fn utility_billing_system(
         );
     }
 }
+
+#[cfg(all(test, feature = "ocpp", feature = "ocpi", feature = "openadr"))]
+mod dirtworks_day;
 
 #[cfg(test)]
 mod tests {
@@ -259,6 +266,11 @@ mod tests {
         site.grid_import.current_kw = 70.;
         site.grid_import.export_kw = 2.;
         site.solar_state.installed_kw_peak = 40.;
+        // A real off-peak refill should resume once the next shift starts.
+        site.grid.total_battery_kwh = 100.;
+        site.grid.total_battery_kw = 20.;
+        site.bess_state.add_capacity(100., 20.);
+        site.bess_state.mode = crate::resources::BessMode::TouArbitrage;
         site.bess_state.soc_kwh = 8.;
         site.site_upgrades.demand_boost_remaining_secs = 1600.;
         sites.owned_sites.insert(id, site);
@@ -280,8 +292,8 @@ mod tests {
             .add_systems(
                 Update,
                 (
-                    utility_billing_system,
                     power_dispatch_system,
+                    utility_billing_system,
                     tick_demand_boosts,
                 )
                     .chain(),
@@ -316,5 +328,7 @@ mod tests {
             .unwrap();
         assert!(site.utility_meter.total_imported_kwh() > 0.);
         assert!(site.utility_meter.total_energy_cost > 0.);
+        assert_eq!(site.utility_meter.total_exported_kwh, 0.);
+        assert!(site.utility_meter.energy.residual_kwh().abs() < 0.0001);
     }
 }

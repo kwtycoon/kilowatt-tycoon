@@ -425,13 +425,15 @@ fn diversion_bay(
     grid: &SiteGrid,
     bays: &[(i32, i32, crate::resources::ChargerPadType)],
     occupied: &[(i32, i32)],
-    vehicle: VehicleType,
+    vehicle: impl Into<crate::components::VehiclePort>,
     rng: &mut impl Rng,
 ) -> Option<(i32, i32)> {
+    let port = vehicle.into();
+    let vehicle = port.kind;
     bays.iter()
         .filter(|(x, y, pad)| {
             grid.get_content(*x, *y).accepts_vehicle(vehicle)
-                && vehicle.is_compatible_with(pad.to_charger_type())
+                && pad.accepts_port(port)
                 && !occupied.contains(&(*x, *y))
         })
         .choose(rng)
@@ -445,7 +447,7 @@ fn diversion_bay(
 pub fn ambient_to_customer_system(
     mut commands: Commands,
     build_state: Res<crate::resources::BuildState>,
-    multi_site: Res<MultiSiteManager>,
+    mut multi_site: ResMut<MultiSiteManager>,
     mut query: Query<
         (
             Entity,
@@ -475,7 +477,7 @@ pub fn ambient_to_customer_system(
     if !build_state.is_open || game_clock.day_ending || game_clock.is_paused() || query.is_empty() {
         return;
     }
-    let Some(site) = multi_site.active_site() else {
+    let Some(site) = multi_site.active_site_mut() else {
         return;
     };
     let online = !transformers
@@ -499,17 +501,17 @@ pub fn ambient_to_customer_system(
             continue;
         }
         commands.entity(entity).try_remove::<InterestedVehicle>();
+        let port = crate::components::VehiclePort::variant(ambient.vehicle_type, entity.index());
         let bay = online
-            .then(|| {
-                diversion_bay(
-                    &site.grid,
-                    &charger_bays,
-                    &occupied_bays,
-                    ambient.vehicle_type,
-                    &mut rng,
-                )
-            })
+            .then(|| diversion_bay(&site.grid, &charger_bays, &occupied_bays, port, &mut rng))
             .flatten();
+        if online {
+            // Count missing hardware separately from an occupied bay.
+            let matched = charger_bays.iter().any(|&(x, y, pad)| {
+                site.grid.get_content(x, y).accepts_vehicle(port.kind) && pad.accepts_port(port)
+            });
+            site.demand_state.connectors.record(port, matched);
+        }
         let Some((bay_x, bay_y)) = bay else {
             ambient.is_interested = false;
             movement.speed = ambient.original_speed;
@@ -533,6 +535,7 @@ pub fn ambient_to_customer_system(
             ),
             charge_received_kwh: 0.0,
             charge_carry_kwh: 0.0,
+            retail: Default::default(),
             target_charger_id: None,
             assigned_charger: None,
             assigned_bay: Some((bay_x, bay_y)),
@@ -542,6 +545,7 @@ pub fn ambient_to_customer_system(
             is_roaming,
             zero_power_seconds: 0.0,
             just_switched_charger: false,
+            inlet: Some(port.inlet),
         };
 
         movement.phase = MovementPhase::Arriving;
@@ -604,7 +608,9 @@ mod tests {
             (16, 12),
         );
         site.root_entity = Some(app.world_mut().spawn_empty().id());
-        for (x, kind) in [(4, ChargerPadType::L2), (6, ChargerPadType::DCFC150)] {
+        // Test lane priority with a compatible lead for every possible
+        // arrival, including the occasional NACS car at Scooter Alley.
+        for (x, kind) in [(4, ChargerPadType::L2), (6, ChargerPadType::DCFC150Mixed)] {
             site.grid
                 .set_tile_content(x, 5, TileContent::ParkingBaySouth);
             site.grid.set_tile_content(x, 6, TileContent::Lot);

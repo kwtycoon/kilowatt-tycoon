@@ -86,7 +86,6 @@ pub fn create_test_charger(id: &str, charger_type: ChargerType) -> Charger {
         scripted_fault_time: None,
         scripted_fault_type: None,
         connector_jam_chance: 0.0,
-        connector_type: "CCS".to_string(),
         grid_position: None,
         ..Default::default()
     }
@@ -112,6 +111,7 @@ pub fn create_test_driver(id: &str) -> Driver {
         charge_needed_kwh: 30.0,
         charge_received_kwh: 0.0,
         charge_carry_kwh: 0.0,
+        retail: Default::default(),
         state: DriverState::Arriving,
         target_charger_id: None,
         assigned_charger: None,
@@ -121,6 +121,7 @@ pub fn create_test_driver(id: &str) -> Driver {
         is_roaming: false,
         zero_power_seconds: 0.0,
         just_switched_charger: false,
+        inlet: None,
     }
 }
 

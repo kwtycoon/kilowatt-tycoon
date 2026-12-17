@@ -4,10 +4,16 @@ use crate::live::{lot, scenery::Batch};
 use bevy::prelude::*;
 use kilowatt_tycoon::{
     resources::CharacterKind,
-    systems::garage::{Board, Circuit},
+    systems::garage::{
+        Board, Circuit,
+        electrical::{Breaker, Electrical, Poles, Zone},
+    },
 };
 
 mod barriers;
+pub(super) mod kit;
+#[cfg(not(target_arch = "wasm32"))]
+pub(in crate::live) use kit::Piece as MeterPiece;
 mod model;
 mod paint;
 pub(in crate::live) use barriers::barriers;
@@ -277,7 +283,26 @@ pub(in crate::live) fn animate(
 }
 
 pub(in crate::live) fn install(app: &mut App) {
-    app.add_systems(PostUpdate, animate.before(TransformSystems::Propagate));
+    app.add_systems(
+        PostUpdate,
+        (animate, kit::animate).before(TransformSystems::Propagate),
+    );
+}
+
+pub(super) fn disconnect_label(
+    parent: &mut ChildSpawnerCommands,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<StandardMaterial>,
+    server: &AssetServer,
+    s: &super::Session,
+) {
+    let at = super::cabinet::disconnect_plate(s.model);
+    let device = s.electrical.breaker(s.work().board, Circuit::Bay);
+    let finish = Finish::new(materials, server);
+    let mut labels = model::disconnect(at, s.model, s.number, device);
+    kit::legends(&mut labels, s.model, device.poles);
+    labels.hardware(meshes, &finish).door(parent, s.model);
+    kit::spawn(parent, meshes, &finish, device);
 }
 
 pub(in crate::live) fn spawn(
@@ -287,11 +312,12 @@ pub(in crate::live) fn spawn(
     server: &AssetServer,
     numbers: &[usize],
     board: Layout,
+    electrical: &Electrical,
 ) {
     let finish = Finish::new(materials, server);
     let mut base = Layers::default();
     model::enclosure(&mut base, board);
-    model::meter(&mut base, board);
+    model::meter(&mut base, board, electrical.main.bus_amps);
     let schedule = board.schedule;
     let bar = model::segment().hardware(meshes, &finish);
     for place in 0..5 {
@@ -299,21 +325,18 @@ pub(in crate::live) fn spawn(
             bar.draw(parent, Movement::Segment(place, segment));
         }
     }
-    let red = model::lever(model::HandleType::Bay).hardware(meshes, &finish);
-    let amber = model::lever(model::HandleType::Row).hardware(meshes, &finish);
-    let main = model::lever(model::HandleType::Main).hardware(meshes, &finish);
+    let mut levers = std::collections::HashMap::new();
     let lamp = model::lamp().hardware(meshes, &finish);
     let draw = model::drawing().hardware(meshes, &finish);
     let trace = model::trace().hardware(meshes, &finish);
     for i in 0..schedule.switch_count() {
         let mut unit = Layers::default();
         let circuit = schedule.switch(i);
-        let hardware = match circuit {
-            Circuit::Main => &main,
-            Circuit::Row(_) => &amber,
-            _ => &red,
-        };
-        model::branch(&mut unit, circuit, numbers.get(i).copied());
+        let device = electrical.breaker(schedule, circuit);
+        let kind = model::branch(&mut unit, circuit, numbers.get(i).copied(), device);
+        let hardware = levers
+            .entry(kind)
+            .or_insert_with(|| model::lever(kind).hardware(meshes, &finish));
         hardware.draw(parent, Movement::Lever(i));
         trace.draw(parent, Movement::Trace(i));
         draw.draw(parent, Movement::Draw(i));
@@ -362,16 +385,142 @@ mod tests {
             .map(move |p| placement.transform_point(Vec3::from(*p)))
     }
 
+    fn layouts() -> impl Iterator<Item = Layout> {
+        use kilowatt_tycoon::resources::SiteArchetype::*;
+        [
+            (ParkingLot, 8),
+            (GasStation, 2),
+            (FleetDepot, 24),
+            (ScooterHub, 36),
+            (Marina, 12),
+            (Dirtworks, 6),
+        ]
+        .into_iter()
+        .flat_map(|(site, n)| {
+            [false, true].map(|lineup| Layout {
+                site,
+                lineup,
+                schedule: Board::new(n, n, 0),
+            })
+        })
+    }
+
+    #[test]
+    fn six_site_plates_and_all_charger_legends_fit_the_printed_atlas() {
+        use bevy::mesh::VertexAttributeValues;
+        let atlas = include_bytes!("../../art/charger/panel.png");
+        let size = |i| u32::from_be_bytes(atlas[i..i + 4].try_into().unwrap());
+        assert_eq!((size(16), size(20)), (2048, 3072));
+        let ink = |m: Layers| {
+            let mesh = m.ink.0.unwrap();
+            let Some(VertexAttributeValues::Float32x2(uv)) = mesh.attribute(Mesh::ATTRIBUTE_UV_0)
+            else {
+                panic!("unprinted nameplate");
+            };
+            assert!(uv.iter().flatten().all(|v| (0.0..1.0).contains(v)));
+            uv.clone()
+        };
+        for (i, b) in layouts().enumerate() {
+            assert_eq!(b.plate(), i / 2);
+            let mut m = Layers::default();
+            model::meter(&mut m, b, 5000);
+            ink(m);
+            for side in [-1., 1.] {
+                ink(model::door(
+                    b,
+                    &(1..=b.schedule.count).collect::<Vec<_>>(),
+                    side,
+                ));
+            }
+        }
+        for (model, amps, volts, poles, zone, handle) in [
+            (
+                1,
+                60,
+                240,
+                Poles::Two,
+                Zone::Land,
+                model::HandleType::Pedestal,
+            ),
+            (
+                1,
+                63,
+                220,
+                Poles::PhaseNeutral,
+                Zone::Land,
+                model::HandleType::Pedestal,
+            ),
+            (
+                2,
+                90,
+                480,
+                Poles::Three,
+                Zone::Land,
+                model::HandleType::Compact,
+            ),
+            (
+                5,
+                175,
+                480,
+                Poles::Three,
+                Zone::Pier,
+                model::HandleType::Standard,
+            ),
+            (
+                3,
+                300,
+                480,
+                Poles::Three,
+                Zone::Shore,
+                model::HandleType::Medium,
+            ),
+            (
+                4,
+                600,
+                480,
+                Poles::Three,
+                Zone::Land,
+                model::HandleType::Heavy,
+            ),
+            (
+                crate::live::charger::MCS,
+                2000,
+                480,
+                Poles::Three,
+                Zone::Land,
+                model::HandleType::Cell,
+            ),
+        ] {
+            let device = Breaker {
+                amps,
+                volts,
+                poles,
+                zone,
+            };
+            let mut m = Layers::default();
+            let number = 27;
+            assert_eq!(
+                model::branch(&mut m, Circuit::Bay, Some(number), device),
+                handle
+            );
+            let face = ink(m);
+            let socket = ink(model::disconnect(Vec3::ZERO, model, number, device));
+            // ID, amp digits, voltage and poles must address the same exact
+            // glyphs on the door and the breaker, regardless of model scale.
+            let glyphs = 3 + amps.to_string().len() + 2;
+            let n = 4 * glyphs;
+            assert_eq!(face[face.len() - n..], socket[socket.len() - n..]);
+        }
+    }
+
     #[test]
     fn both_leaves_clear_the_numbered_levers_locks_and_tags() {
         let shackle = model::shackle();
         let padlock = model::padlock();
         let tag = model::tag();
-        for count in [2, 8, 12, 24, 36] {
-            let layout = Layout {
-                schedule: Board::new(count, count, 0),
-                ..default()
-            };
+        let levers = model::HandleType::ALL.map(model::lever);
+        for layout in layouts() {
+            let count = layout.schedule.count;
             let mut pose = Pose {
                 layout,
                 ..default()
@@ -387,12 +536,15 @@ mod tests {
             }
             for i in 0..layout.schedule.switch_count() {
                 pose.selected = i;
-                let lever = model::lever(model::HandleType::for_circuit(layout.schedule.switch(i)));
+
                 for off in [0., 0.5, 1.] {
                     pose.off = off;
                     pose.tag = off;
                     pose.lock = off;
-                    for batch in [&lever.steel, &lever.enamel] {
+                    for batch in levers
+                        .iter()
+                        .flat_map(|lever| [&lever.steel, &lever.enamel])
+                    {
                         assert!(
                             surface(batch, switch(&pose, i)).all(|p| p.z < inside),
                             "{count} {i} lever"
@@ -421,11 +573,8 @@ mod tests {
 
     #[test]
     fn the_board_never_renumbers_or_moves_when_the_ticket_changes() {
-        for slots in [2, 8, 12, 24, 36] {
-            let board = Layout {
-                schedule: Board::new(slots, slots, 0),
-                ..default()
-            };
+        for board in layouts() {
+            let slots = board.schedule.slots;
             let mut targets = Vec::<Vec3>::new();
             for i in 0..board.schedule.switch_count() {
                 let at = board.mount(i);

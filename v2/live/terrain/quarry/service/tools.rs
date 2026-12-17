@@ -2,6 +2,7 @@
 //! the cell indicator. These origins are also the actors' contact targets.
 use super::*;
 
+#[expect(clippy::approx_constant, reason = "Model dimensions in metres")]
 pub(super) fn impact()->Block {
     let mut b=Block::default();
     let f=&mut b.fixtures;
@@ -62,6 +63,7 @@ pub(super) fn defenders(fitter:bool)->Block {
     b
 }
 
+#[expect(clippy::approx_constant, reason = "Model dimensions in metres")]
 pub(super) fn bench(b:&mut Block) {
     let at=|x,y,z|(BENCH+vec3(x,y,z)).to_array();
     let f=&mut b.fixtures;

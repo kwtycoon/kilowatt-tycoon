@@ -13,7 +13,7 @@
 //! |---------------------------------|----------------------------------|
 //! | `EvseStatus` (Available, …)     | `charger.health`                 |
 //! | `Connector.max_electric_power`  | `charger.reliability`            |
-//! | `Connector.standard` (CCS/J1772)| `charger.get_derated_power()`    |
+//! | `Connector.standard` (plug type)| `charger.get_derated_power()`    |
 //! | `Connector.power_type` (AC/DC)  | Grid allocation / queue lengths  |
 //!
 //! The charger scoring function therefore uses `rated_power_kw` (the OCPI
@@ -67,8 +67,21 @@ pub struct Connections<'w, 's> {
 }
 
 impl Connections<'_, '_> {
-    fn ready(&self, commands: &mut Commands, driver: Entity, charger: Entity) -> bool {
+    fn ready(
+        &self,
+        commands: &mut Commands,
+        driver: Entity,
+        charger: Entity,
+        unit: &mut Charger,
+        port: crate::components::VehiclePort,
+        maintenance: f32,
+    ) -> bool {
+        let Some(head) = unit.head_for(port) else {
+            return false;
+        };
         if self.physical.is_none() {
+            unit.mate_connector(head, maintenance);
+            unit.connectors.instant = true;
             return true;
         }
         if let Ok(operation) = self.active.get(driver) {
@@ -146,6 +159,7 @@ struct ChargerCandidate {
     entity: Entity,
     site_id: crate::resources::SiteId,
     charger_type: ChargerType,
+    leads: crate::components::LeadSet,
     can_accept: bool,
     rated_power_kw: f32,
     grid_position: Option<(i32, i32)>,
@@ -167,12 +181,14 @@ struct ChargerCandidate {
 fn find_best_alternative_charger(
     candidates: &[ChargerCandidate],
     site_id: crate::resources::SiteId,
-    vehicle: VehicleType,
+    vehicle: impl Into<crate::components::VehiclePort>,
     exclude_entity: Option<Entity>,
     tech_state: &TechnicianState,
     occupied_bays: &[(SiteId, (i32, i32))],
     grid: &SiteGrid,
 ) -> Option<(Entity, (i32, i32))> {
+    let port = vehicle.into();
+    let vehicle = port.kind;
     let mut best: Option<(Entity, (i32, i32), f32)> = None;
 
     for cand in candidates {
@@ -182,7 +198,7 @@ fn find_best_alternative_charger(
         if Some(cand.entity) == exclude_entity {
             continue;
         }
-        if !vehicle.is_compatible_with(cand.charger_type) {
+        if cand.leads.matching(port, cand.charger_type).is_none() {
             continue;
         }
         if !cand.can_accept {
@@ -231,6 +247,7 @@ fn collect_charger_candidates(
             entity: e,
             site_id: b.site_id,
             charger_type: c.charger_type,
+            leads: c.lead_set(),
             can_accept: c.can_book(),
             rated_power_kw: score_charger_ocpi(c),
             grid_position: c.grid_position,
@@ -348,12 +365,12 @@ pub fn driver_spawn_system(
     }
     // Water berths and road bays can use the same plug, but they live on
     // disconnected networks. Check both properties before ranking by power.
-    let compatible = |kind: VehicleType| {
+    let compatible = |port: crate::components::VehiclePort| {
+        let kind = port.kind;
         charger_bays
             .iter()
             .filter(|(x, y, pad)| {
-                site_state.grid.get_content(*x, *y).accepts_vehicle(kind)
-                    && kind.is_compatible_with(pad.to_charger_type())
+                site_state.grid.get_content(*x, *y).accepts_vehicle(kind) && pad.accepts_port(port)
             })
             .collect::<Vec<_>>()
     };
@@ -412,10 +429,12 @@ pub fn driver_spawn_system(
 
         if game_clock.game_time >= driver_data.arrival_time {
             // Filter bays to those compatible with this vehicle type
-            let compatible_bays = compatible(driver_data.vehicle);
+            let port = crate::components::VehiclePort::new(driver_data.vehicle, driver_data.inlet);
+            let compatible_bays = compatible(port);
 
             // No compatible chargers - skip this driver
             if compatible_bays.is_empty() {
+                site_state.demand_state.connectors.record(port, false);
                 info!(
                     "No compatible chargers for {} ({:?}) - skipping",
                     driver_data.id, driver_data.vehicle
@@ -446,6 +465,7 @@ pub fn driver_spawn_system(
                 return;
             };
 
+            site_state.demand_state.connectors.record(port, true);
             let entry_pos = site_state.grid.vehicle_entry(driver_data.vehicle);
             let exit_pos = site_state.grid.vehicle_exit(driver_data.vehicle);
             let world_pos = SiteGrid::grid_to_world(entry_pos.0, entry_pos.1);
@@ -486,6 +506,7 @@ pub fn driver_spawn_system(
                         evcc_id,
                         vehicle_name: driver_data.vehicle_name.clone(),
                         vehicle_type: driver_data.vehicle,
+                        inlet: Some(port.inlet),
                         patience_level: driver_data.patience,
                         patience: driver_data.patience.initial_patience(),
                         charge_needed_kwh: driver_data.charge_needed_kwh,
@@ -567,6 +588,7 @@ pub fn driver_spawn_system(
                     evcc_id,
                     vehicle_name: driver_data.vehicle_name.clone(),
                     vehicle_type: driver_data.vehicle,
+                    inlet: Some(port.inlet),
                     patience_level: driver_data.patience,
                     patience: driver_data.patience.initial_patience(),
                     charge_needed_kwh: driver_data.charge_needed_kwh,
@@ -666,6 +688,7 @@ pub fn driver_spawn_system(
                 evcc_id,
                 vehicle_name: driver_data.vehicle_name.clone(),
                 vehicle_type: driver_data.vehicle,
+                inlet: Some(port.inlet),
                 patience_level: driver_data.patience,
                 patience: driver_data.patience.initial_patience(),
                 charge_needed_kwh: driver_data.charge_needed_kwh,
@@ -744,11 +767,7 @@ pub fn driver_spawn_system(
                 return;
             }
             let hour = game_clock.hour();
-            let effective_price = site_state.service_strategy.pricing.effective_price(
-                game_clock.game_time,
-                &site_state.site_energy_config,
-                site_state.charger_utilization,
-            );
+            let effective_price = site_state.customer_price(game_clock.game_time);
             let base_demand = site_state
                 .demand_state
                 .calculate_effective_demand_for_archetype(
@@ -804,9 +823,11 @@ pub fn driver_spawn_system(
             let driver_data =
                 generate_procedural_driver_for_site(&mut rng, id_counter, site_state.archetype);
 
-            let compatible_bays = compatible(driver_data.vehicle);
+            let port = crate::components::VehiclePort::new(driver_data.vehicle, driver_data.inlet);
+            let compatible_bays = compatible(port);
 
             if compatible_bays.is_empty() {
+                site_state.demand_state.connectors.record(port, false);
                 return;
             }
 
@@ -830,6 +851,7 @@ pub fn driver_spawn_system(
                 return;
             }
 
+            site_state.demand_state.connectors.record(port, true);
             // Every branch below puts a vehicle on the road, including
             // customers sent to a waiting tile or on to the exit.
             if let Some(timer) = traffic.as_mut() {
@@ -876,6 +898,7 @@ pub fn driver_spawn_system(
                         evcc_id,
                         vehicle_name: driver_data.vehicle_name.clone(),
                         vehicle_type: driver_data.vehicle,
+                        inlet: Some(port.inlet),
                         patience_level: driver_data.patience,
                         patience: driver_data.patience.initial_patience(),
                         charge_needed_kwh: driver_data.charge_needed_kwh,
@@ -955,6 +978,7 @@ pub fn driver_spawn_system(
                     evcc_id,
                     vehicle_name: driver_data.vehicle_name.clone(),
                     vehicle_type: driver_data.vehicle,
+                    inlet: Some(port.inlet),
                     patience_level: driver_data.patience,
                     patience: driver_data.patience.initial_patience(),
                     charge_needed_kwh: driver_data.charge_needed_kwh,
@@ -1041,6 +1065,7 @@ pub fn driver_spawn_system(
                 evcc_id,
                 vehicle_name: driver_data.vehicle_name.clone(),
                 vehicle_type: driver_data.vehicle,
+                inlet: Some(port.inlet),
                 patience_level: driver_data.patience,
                 patience: driver_data.patience.initial_patience(),
                 charge_needed_kwh: driver_data.charge_needed_kwh,
@@ -1166,8 +1191,7 @@ pub fn driver_arrival_system(
             }
             .filter(|&e| {
                 chargers.get(e).is_ok_and(|(_, charger, owner)| {
-                    owner.site_id == belongs.site_id
-                        && driver.vehicle_type.is_compatible_with(charger.charger_type)
+                    owner.site_id == belongs.site_id && charger.head_for(driver.port()).is_some()
                 })
             });
             driver.assigned_charger = resolved_charger;
@@ -1186,7 +1210,14 @@ pub fn driver_arrival_system(
                             driver.id, charger.id
                         );
                     } else if charger.can_accept_driver() {
-                        if !connections.ready(&mut commands, driver_entity, charger_entity) {
+                        if !connections.ready(
+                            &mut commands,
+                            driver_entity,
+                            charger_entity,
+                            &mut charger,
+                            driver.port(),
+                            site_state.service_strategy.maintenance_investment,
+                        ) {
                             continue;
                         }
                         // Charger is available and working
@@ -1195,7 +1226,7 @@ pub fn driver_arrival_system(
                         // Record session start time for FCFS power allocation
                         charger.session_start_game_time = Some(game_clock.game_time);
                         // Set requested power so dispatch can allocate on this frame
-                        charger.requested_power_kw = charger.get_derated_power();
+                        charger.requested_power_kw = driver.requested_kw(&charger);
                         info!("Driver {} started charging", driver.id);
                     } else if let Some(fault_type) = charger.current_fault {
                         // Charger is BROKEN - driver is frustrated!
@@ -1229,7 +1260,7 @@ pub fn driver_arrival_system(
                         let alt = find_best_alternative_charger(
                             &candidates,
                             belongs.site_id,
-                            driver.vehicle_type,
+                            driver.port(),
                             Some(charger_entity),
                             &tech_state,
                             &occupied_bays,
@@ -1366,7 +1397,7 @@ pub fn queue_assignment_system(
         let queue_driver = queue.iter().copied().find(|&e| {
             drivers.get(e).is_ok_and(|(_, d, _, _)| {
                 d.state == DriverState::Queued
-                    && d.vehicle_type.is_compatible_with(charger_type)
+                    && charger.head_for(d.port()).is_some()
                     && content.accepts_vehicle(d.vehicle_type)
                     && (d.waiting_tile.is_some() || d.assigned_bay == Some(bay))
             })
@@ -1406,13 +1437,20 @@ pub fn queue_assignment_system(
             // If bay is occupied, skip -- driver stays queued, will retry next frame
         } else {
             driver.assigned_charger = Some(charger_entity);
-            if !connections.ready(&mut commands, driver_entity, charger_entity) {
+            if !connections.ready(
+                &mut commands,
+                driver_entity,
+                charger_entity,
+                &mut charger,
+                driver.port(),
+                site_state.service_strategy.maintenance_investment,
+            ) {
                 continue;
             }
             driver.state = DriverState::Charging;
             charger.is_charging = true;
             charger.session_start_game_time = Some(game_clock.game_time);
-            charger.requested_power_kw = charger.get_derated_power();
+            charger.requested_power_kw = driver.requested_kw(&charger);
 
             site_state.charger_queue.leave_all_queues(driver_entity);
 
@@ -1466,22 +1504,35 @@ pub(super) fn settle_meter(
     fleet: Option<&crate::resources::FleetVehicle>,
     time: f32,
 ) -> f32 {
-    let price = site.as_ref().map_or(0., |s| {
-        s.service_strategy.pricing.effective_price(
-            time,
-            &s.site_energy_config,
-            s.charger_utilization,
-        )
-    });
+    let price = site.as_ref().map_or(0., |s| s.customer_price(time));
     let energy = driver.charge_received_kwh;
-    let revenue = crate::resources::fleet::session_revenue(fleet, energy, price);
+    let revenue = if fleet.is_some() {
+        crate::resources::fleet::session_revenue(fleet, energy, price)
+    } else {
+        driver.retail.total(energy, price)
+    };
     let interrupted = std::mem::take(&mut charger.connectors.interrupted);
+    charger.receipt = Some(crate::components::OutletReceipt {
+        serial: charger.receipt.as_ref().map_or(1, |r| r.serial + 1),
+        opened_at: charger.opened_at.take().unwrap_or(time),
+        opening_kwh: charger.total_energy_delivered_kwh,
+        energy_kwh: energy,
+        revenue,
+        head: charger.last_head(),
+        evcc_id: driver.evcc_id.clone(),
+        roaming: driver.is_roaming,
+        contract: fleet.map(|f| f.contract_id.clone()),
+        interrupted,
+    });
 
     charger.is_charging = false;
     charger.current_power_kw = 0.;
     charger.requested_power_kw = 0.;
     charger.allocated_power_kw = 0.;
     charger.session_start_game_time = None;
+    if charger.connectors.instant {
+        super::charger::release_connector(charger, time);
+    }
     if charger.pending_ad_revenue > 0. {
         game.add_ad_revenue(charger.pending_ad_revenue);
         charger.pending_ad_revenue = 0.;
@@ -1518,6 +1569,7 @@ pub(super) fn settle_meter(
             site.sessions_today += 1;
         }
         site.energy_delivered_kwh_today += energy;
+        site.utility_meter.energy.settled += f64::from(energy);
     }
     revenue
 }
@@ -1557,7 +1609,7 @@ pub fn charging_system(
         .as_ref()
         .is_some_and(|ts| ts.current_step == Some(TutorialStep::FixCharger));
 
-    let delta_game_seconds = time.delta_secs() * game_clock.speed.multiplier();
+    let delta_game_seconds = game_clock.energy_seconds(time.delta_secs());
 
     for (driver_entity, mut driver, belongs, fleet) in &mut drivers {
         if driver.state != DriverState::Charging
@@ -1602,7 +1654,7 @@ pub fn charging_system(
         }
 
         // Ordinary closing sessions are settled by day_ending_system.
-        if game_clock.day_ending {
+        if game_clock.energy_closed() {
             continue;
         }
 
@@ -1636,17 +1688,30 @@ pub fn charging_system(
 
         // Update requested power (what the session wants based on charger rating/health)
         // This was initially set when charging started; update it in case health changed
-        charger.requested_power_kw = charger.get_derated_power();
+        charger.requested_power_kw = driver.requested_kw(&charger);
 
         // Use allocated power from dispatch system (respects site constraints)
         // Dispatch runs before this system, so allocated_power_kw is always valid.
         // If allocation is 0, the grid is at capacity and this charger must wait.
-        let power_kw = charger.allocated_power_kw;
+        let power_kw = charger
+            .allocated_power_kw
+            .min(driver.port().max_kw(charger.charger_type));
         let energy_kwh = power_kw * (delta_game_seconds / 3600.0);
 
         charger.current_power_kw = power_kw;
         let before = driver.charge_received_kwh;
         driver.receive_energy(energy_kwh);
+        if fleet.is_none()
+            && driver.charge_received_kwh > before
+            && let Some(site) = multi_site.get_site(belongs.site_id)
+        {
+            let rate = site.utility_meter.pending.as_ref().map_or_else(
+                || site.interval_price(game_clock.game_time, delta_game_seconds),
+                |sample| sample.retail_price,
+            );
+            let kwh = driver.charge_received_kwh;
+            driver.retail.record(kwh, rate);
+        }
         charger.apply_contact_load(driver.charge_received_kwh - before, power_kw);
         if driver.vehicle_type == VehicleType::Speedboat
             && let Some((x, y)) = driver.assigned_bay
@@ -2121,9 +2186,8 @@ pub fn frustrated_driver_system(
                 let site = multi_site.get_site(belongs.site_id)?;
                 let entity = charger_at_bay(&charger_index, site, bay)?;
                 let (_, charger, owner) = chargers.get(entity).ok()?;
-                (owner.site_id == belongs.site_id
-                    && driver.vehicle_type.is_compatible_with(charger.charger_type))
-                .then_some(entity)
+                (owner.site_id == belongs.site_id && charger.head_for(driver.port()).is_some())
+                    .then_some(entity)
             });
         }
 
@@ -2134,7 +2198,16 @@ pub fn frustrated_driver_system(
             && !charger.is_disabled
         {
             if charger.can_accept_driver() {
-                if !connections.ready(&mut commands, driver_entity, charger_entity) {
+                if !connections.ready(
+                    &mut commands,
+                    driver_entity,
+                    charger_entity,
+                    &mut charger,
+                    driver.port(),
+                    multi_site
+                        .get_site(belongs.site_id)
+                        .map_or(0., |s| s.service_strategy.maintenance_investment),
+                ) {
                     continue;
                 }
                 driver.state = DriverState::Charging;
@@ -2144,7 +2217,7 @@ pub fn frustrated_driver_system(
                 }
                 charger.is_charging = true;
                 charger.session_start_game_time = Some(game_clock.game_time);
-                charger.requested_power_kw = charger.get_derated_power();
+                charger.requested_power_kw = driver.requested_kw(&charger);
                 info!(
                     "Driver {} resumed charging - charger {} repaired!",
                     driver.id, charger.id
@@ -2166,7 +2239,7 @@ pub fn frustrated_driver_system(
             find_best_alternative_charger(
                 &candidates,
                 belongs.site_id,
-                driver.vehicle_type,
+                driver.port(),
                 driver.assigned_charger,
                 &tech_state,
                 &occupied_bays,
@@ -2286,10 +2359,37 @@ mod tests {
             entity: Entity::from_bits(entity_index as u64),
             site_id,
             charger_type,
+            leads: crate::components::LeadSet::legacy(charger_type, power),
             can_accept,
             rated_power_kw: power,
             grid_position: Some(grid_pos),
         }
+    }
+
+    #[test]
+    fn rerouting_prefers_fastest_compatible_lead() {
+        let site = SiteId(1);
+        let mut grid = SiteGrid::default();
+        make_grid_with_bay_and_charger(&mut grid, (5, 10), (5, 11));
+        make_grid_with_bay_and_charger(&mut grid, (8, 10), (8, 11));
+        let mut mcs = candidate(20, site, ChargerType::DcFast, true, 1000., (8, 11));
+        mcs.leads = crate::resources::ChargerPadType::MCS1000.lead_set();
+        let candidates = [
+            candidate(10, site, ChargerType::DcFast, true, 150., (5, 11)),
+            mcs,
+        ];
+        let tech = TechnicianState::default();
+        let route = |kind, exclude| {
+            let port = crate::components::VehiclePort::new(
+                kind,
+                Some(crate::components::ConnectorStandard::Mcs),
+            );
+            find_best_alternative_charger(&candidates, site, port, exclude, &tech, &[], &grid)
+        };
+        assert_eq!(route(VehicleType::Semi, None).unwrap().1, (8, 10));
+        assert_eq!(route(VehicleType::Sedan, None).unwrap().1, (5, 10));
+        assert_eq!(route(VehicleType::Semi, Some(Entity::from_bits(20))), None);
+        assert!(route(VehicleType::Bus, Some(Entity::from_bits(10))).is_none());
     }
 
     #[test]

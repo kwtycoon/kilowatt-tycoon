@@ -4,7 +4,7 @@ use super::*;
 /// pedestal and a return to per-fastener draw calls at the service lens.
 #[test]
 fn service_meshes_and_variants_match_every_shell() {
-    for model in 1..=5 {
+    for model in 1..=MCS {
         let mut triangles = 0;
         let mut draws = 0;
         let shapes = components(model, 4, [0, 8], 50.);
@@ -18,8 +18,8 @@ fn service_meshes_and_variants_match_every_shell() {
                 .flat_map(|g| g.ink.uvs.as_chunks::<4>().0.iter());
             let mut ids = labels
                 .map(|q| ((q[0][0] * 1024.) as usize, (q[0][1] * 1024.) as usize))
-                .filter(|(u, v)| *v == 863 && (256..616).contains(u))
-                .map(|(u, _)| (u - 256) / 72 + 1);
+                .filter(|(u, v)| *v == 863 && (256..640).contains(u))
+                .map(|(u, _)| (u - 256) / 64 + 1);
             assert_eq!(ids.next(), Some(model), "{part:?} label");
             assert!(ids.next().is_none());
         }
@@ -73,7 +73,7 @@ fn service_meshes_and_variants_match_every_shell() {
 
 #[test]
 fn hinge_stays_fixed_and_the_harness_pays_out_without_stretch() {
-    for model in 1..=5 {
+    for model in 1..=MCS {
         let l = Layout::new(model);
         let initial = body::loom(l, 0.);
         let length = |line: &[Vec3]| line.windows(2).map(|w| w[0].distance(w[1])).sum::<f32>();
@@ -124,7 +124,7 @@ fn hinge_stays_fixed_and_the_harness_pays_out_without_stretch() {
 
 #[test]
 fn transfers_clear_the_shelf_and_leave_the_other_cartridge_untouched() {
-    for model in 1..=5 {
+    for model in 1..=MCS {
         let l = Layout::new(model);
         for head in 0..if dual(model) { 2 } else { 1 } {
             let original = target(model, &Pose::default(), Part::Cassette(head));
@@ -227,7 +227,7 @@ fn rack_and_cart_labels_use_their_respective_installation_numbers() {
 /// tall fast-charger cart and the scaled AC parts share shelf geometry.
 #[test]
 fn stowed_parts_fit_their_cradles_and_clear_both_trays() {
-    for model in 1..=5 {
+    for model in 1..=MCS {
         let l = Layout::new(model);
         let pose = Pose {
             removed: [1.; 2],
@@ -394,7 +394,7 @@ fn proof_display_tracks_the_meter_and_power_state() {
 /// casting pivots between its runners. The part on the shelf stays put.
 #[test]
 fn trial_fit_tracks_the_grip_and_leaves_a_rejected_cartridge_proud() {
-    for model in 1..=5 {
+    for model in 1..=MCS {
         let l = Layout::new(model);
         for head in 0..if dual(model) { 2 } else { 1 } {
             let rest = Pose::default();
@@ -621,7 +621,7 @@ fn physical_heat_and_replacement_markers_survive_isolation() {
 
 #[test]
 fn drawer_controls_clear_the_shelf_and_follow_the_selected_state() {
-    for model in 2..=5 {
+    for model in 2..=MCS {
         let l = Layout::new(model);
         let mut groups = Vec::new();
         power::build(l, &mut groups);
@@ -683,7 +683,7 @@ fn worn_is_derated_and_does_not_claim_that_the_module_is_hot() {
 /// pocket, access opening and flexible loom, not just the hand anchor.
 #[test]
 fn module_core_lifts_clear_before_turning_and_returns_to_its_own_bed() {
-    for model in 2..=5 {
+    for model in 2..=MCS {
         let l = Layout::new(model);
         let loom = body::loom(l, 1.);
         let mut parts = Vec::new();
@@ -744,7 +744,7 @@ fn module_core_lifts_clear_before_turning_and_returns_to_its_own_bed() {
 
 #[test]
 fn every_dc_shell_has_a_reversible_intake_and_a_branch_per_drawer() {
-    for model in 1..=5 {
+    for model in 1..=MCS {
         let l = Layout::new(model);
         let groups = components(model, 3, [0; 2], 100.);
         for joint in [Joint::Filter, Joint::Rear, Joint::Guard, Joint::Brush] {
@@ -809,7 +809,7 @@ fn every_dc_shell_has_a_reversible_intake_and_a_branch_per_drawer() {
 
 #[test]
 fn knocking_a_pleat_keeps_touch_mesh_glove_and_particles_on_the_same_section() {
-    for model in 2..=5 {
+    for model in 2..=MCS {
         let layout = Layout::new(model);
         let resting = Pose {
             filter_travel: 1.,

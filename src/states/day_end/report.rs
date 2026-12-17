@@ -22,6 +22,9 @@ pub struct DayEndReport {
     pub total_income: f32,
     pub carbon_credits: f32,
     pub solar_export_revenue: f32,
+    pub battery_export_revenue: f32,
+    pub revenue_per_imported_kwh: f32,
+    pub energy: crate::resources::EnergyBalance,
     pub energy_cost: f32,
     pub demand_charge: f32,
     pub repair_parts: f32,
@@ -149,6 +152,14 @@ pub fn prepare_day_end_report(
         .map(|site| site.utility_meter.total_imported_kwh())
         .sum();
 
+    // Only the viewed property runs a shift. Preserve its physical
+    // delivery, including unpaid energy, before closing the utility meter.
+    let mut energy = multi_site
+        .active_site()
+        .map(|s| s.utility_meter.energy)
+        .unwrap_or_default();
+    // Closing sessions settle during wind-down, after the last dispatch.
+    energy.open = 0.;
     // Flush all accumulated per-site costs to the ledger before verification
     game_state.flush_site_costs(&mut multi_site.owned_sites);
     let fleet_contracts = settle_fleet_contracts(&fleet_mgr, &multi_site, &mut game_state);
@@ -197,7 +208,7 @@ pub fn prepare_day_end_report(
         .ledger
         .daily_totals(game_state.ledger.current_date);
 
-    let daily_record = crate::resources::game_state::DailyRecord::from_ledger(
+    let mut daily_record = crate::resources::game_state::DailyRecord::from_ledger(
         &financials,
         game_clock.day,
         game_clock.month,
@@ -209,6 +220,7 @@ pub fn prepare_day_end_report(
         reputation_change,
     );
 
+    daily_record.energy = energy;
     // Extract values for display (before pushing to history)
     let charging_revenue = daily_record.financials.charging_revenue;
     let total_revenue = daily_record.total_revenue();
@@ -341,7 +353,17 @@ pub fn prepare_day_end_report(
     );
 
     // Per-kWh pricing for expanded view
-    let avg_sell_price_kwh: f32 = if total_imported_kwh > 0.01 {
+    let sold_kwh: f32 = multi_site
+        .owned_sites
+        .values()
+        .map(|s| s.energy_delivered_kwh_today)
+        .sum();
+    let avg_sell_price_kwh = if sold_kwh > 0. {
+        charging_revenue / sold_kwh
+    } else {
+        0.
+    };
+    let revenue_per_imported_kwh: f32 = if total_imported_kwh > 0.01 {
         charging_revenue / total_imported_kwh
     } else {
         0.0
@@ -448,6 +470,9 @@ pub fn prepare_day_end_report(
         total_income,
         carbon_credits,
         solar_export_revenue,
+        battery_export_revenue: financials.battery_export_revenue,
+        revenue_per_imported_kwh,
+        energy,
         energy_cost,
         demand_charge,
         repair_parts,

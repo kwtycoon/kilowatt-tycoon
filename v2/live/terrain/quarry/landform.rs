@@ -159,7 +159,7 @@ fn benches(rock:&mut Surface,trees:&mut streets::Trees,rng:&mut StdRng) {
         for i in 0..=STEPS {
             let (mut toe,ray,t)=survey(i,lift);
             let (next,_,_)=survey(i,lift+1);
-            if lift==0 {toe.y=-0.42;}
+            if lift == 0 { toe.y = -0.42; }
             let grey=(0.47+(t*4.+1.71*lift as f32).cos()*0.49+(t*14.).sin()*0.22).clamp(0.,1.);
             let height=next.y-toe.y;
             let depth=next.distance(toe.with_y(next.y));

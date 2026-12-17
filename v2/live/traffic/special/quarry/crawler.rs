@@ -9,6 +9,7 @@ pub(super) const TIP: Vec3 = vec3(0.523, 0.205, -1.766);
 pub(super) const PUSH: Vec3 = vec3(0., 0.627, 2.258);
 pub(super) const BLADE: Vec3 = vec3(0., 0.159, -1.885);
 
+#[expect(clippy::approx_constant, reason = "Model dimensions in metres")]
 pub(super) fn build(g: &mut Geometry, kind: VehicleType) {
     let [a, b] = hubs(kind);
     let span = b.z - a.z;

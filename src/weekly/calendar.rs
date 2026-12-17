@@ -328,6 +328,11 @@ impl Challenge {
         let count = station(self.archetype).daily[day as usize - 1];
         let lead_hours = if waves(self.archetype).len() == 2 {
             8.5
+        } else if self.archetype == SiteArchetype::ScooterHub && count == 6 {
+            // On a full row the last motorcycle waits for the five
+            // riders ahead to park and plug in. Start the convoy earlier
+            // without shortening the gaps, the charge or the delivery run.
+            6.5
         } else {
             6.
         };
@@ -356,6 +361,7 @@ impl Challenge {
                     slot + 1
                 };
                 schedule.drivers.push(DriverData {
+                    inlet: None,
                     id,
                     evcc_id: Some(format!("02{:06X}{day:02X}{number:02X}", self.seed())),
                     vehicle,
@@ -391,7 +397,7 @@ impl Challenge {
             GasStation => (Pickup, "Ford F-150 Lightning", 82. + variation * 3.),
             FleetDepot if even => (Bus, "Transit bus", 164. + variation * 6.),
             FleetDepot => (Tractor, "Electric tractor", 112. + variation * 4.),
-            ScooterHub if slot % 3 == 2 => (Motorcycle, "Zero SR/F", 10. + variation),
+            ScooterHub if slot % 3 == 2 => (Motorcycle, "Zero SR/F", 8. + variation),
             ScooterHub => (Scooter, "Vespa Elettrica", 2.4 + variation * 0.5),
         }
     }

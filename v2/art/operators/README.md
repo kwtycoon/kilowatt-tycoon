@@ -4,11 +4,11 @@ The character picker, pause menu and station use the same three articulated mode
 
 | Operator | Design | Source | Model |
 | --- | --- | --- | --- |
-| Optimus Ant | A fleet dispatcher in a powered service suit. Her raised shield exposes her face while she holds the connector with both hands. | [Suit](../../tools/operators/ant.py) · [Pilot](../../tools/operators/pilot.py) · [CCS1 plug](../../tools/operators/ccs.py) · [Original portrait](../../../assets/characters/Main/Ant.png) | [ant.glb](ant.glb) |
+| Antonia Watts | A fleet dispatcher in a red pit jacket, with a radio, stopwatch, reinforced gloves and lace-up work boots. | [Sculpt and grip](../../tools/operators/ant.py) · [Head](../../tools/operators/ant_head.py) · [Workwear](../../tools/operators/workwear.py) · [CCS1 plug](../../tools/operators/ccs.py) · [Classic portrait](../../../assets/characters/Main/Ant.png) | [ant.glb](ant.glb) |
 | Mallard McCharge | A broad-shouldered drake in a worn pinstripe suit with leather elbow patches, gloves, a coffee, a case and welted lace-ups. | [Sculpt](../../tools/operators/mallard.py) · [Original portrait](../../../assets/characters/Main/Mallard.png) | [mallard.glb](mallard.glb) |
 | Doc Volt Raccoon | A raccoon in a work coat, with a field meter, a thumb tucked in his pocket and treaded boots. | [Sculpt](../../tools/operators/doc.py) · [Original portrait](../../../assets/characters/Main/Raccoon.png) | [doc.glb](doc.glb) |
 
-Ant’s head, hair and face textures adapt the [Business Woman](https://grab3d.com/models/characters/business-woman/) model by Grab3D, published under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). The builder reads the [full-detail head and neck](../../../artwork/v2/ant-pilot.glb) from disk. This preserves the original geometry around the eyes and lips before the [crowd model](../people/README.md) is simplified. The Blender script reshapes the face and hair, adds the eyes and eyelids, and fits the headset and collar. The suit, props, clothing and animal figures are generated in Blender from the sources above.
+The [operator studies](../../../artwork/v2/ant/index.html) compare the Pit Chief, Stationmaster and Power Lifter concepts with Antonia’s current in-game portrait. All three operators use locally generated Blender geometry and materials.
 
 ## Inspect in the game
 
@@ -27,12 +27,19 @@ From the repository root, run these checks with Node.js 24 and a GPU-capable des
 ```sh
 node v2/tools/operators/check.mjs
 v2/tools/verify-live.sh operators menus host mallard
+KW_HERO=ant v2/tools/verify-live.sh hero
 KW_HERO=mallard v2/tools/verify-live.sh hero
 ```
 
-The [offline file check](../../tools/operators/check.mjs) reads the GLB buffers, triangle indices, normals, tangents, texture references, vertex shading, joint hierarchy, eyelid shapes and sole contacts. The native checks drive the picker with mouse events, capture the actual Bevy render targets in `v2/captures/details/`, zoom into the pause card and check the portraits and group shots at all five entrances. The in-world images are named `host-*.png`, `host-photo-*.png` and `group-photo-*.png` in `v2/captures/`.
+The [offline file check](../../tools/operators/check.mjs) reads the GLB buffers, triangle indices, normals, tangents, texture references, vertex shading, joint hierarchy, blinks, speech shapes and sole contacts. The native checks drive the picker with mouse events, capture the actual Bevy render targets in `v2/captures/details/`, zoom into the pause card and check the portraits and group shots at all six entrances. The in-world images are named `host-*.png`, `host-photo-*.png` and `group-photo-*.png` in `v2/captures/`.
 
 Run `v2/tools/record-route.sh mallard` to film the live materials at varying angles. The orbit uses the same **O** and **F8** camera as normal play. Look under `v2/captures/mallard/` for the seven inspection frames and `v2/captures/mallard.mp4` for the 13-second move.
+
+## Antonia’s shell and workwear
+
+The head uses a 1,024-pixel wraparound atlas with matching pigment, roughness and relief. Adjust the colour fields in `shell_finish` independently of the shell’s reflectance in [finishes.rs](../../live/operators/finishes.rs). The eyes have a separate iris map. Both eyelids take their UVs from the closed pose to limit stretching.
+
+The orange suede pads share edges with the glove fingers. The cable hand follows the radius of the grip, while the other supports the plug body. The boot uppers share a mesh with their toe guards. Each half of the 512-pixel toecap atlas carries a different wear pattern.
 
 ## Feather and bill surfaces
 
@@ -53,7 +60,7 @@ python v2/tools/operators/studio.py ant --draft --preview --close --yaw 16 --pit
 
 Run `python v2/tools/operators/service.py` to rebuild the shared glove, tester and sleeves in `service.glb`. Run `node v2/tools/operators/check.mjs` to check its eight pivots along with the three operator models. The tester attaches to the palm. Keep the centre of its rubber face aligned with `SENSOR` in [release.rs](../../live/host/motion/release.rs).
 
-Ant’s source geometry is included for offline builds. To restore it from the original Grab3D download, run `python v2/tools/operators/extract_head.py /path/to/cache/business-woman.glb`. The [extractor](../../tools/operators/extract_head.py) checks the SHA-256 hash and keeps the embedded JPEGs and UV coordinates intact.
+To rebuild Antonia after a change to either arm, run both `python v2/tools/operators/studio.py ant` and `python v2/tools/operators/service.py`. The model check compares the sleeve, cuticle and glove colours across both exports so they stay consistent during repairs. Copy the new `details/ant-portrait.jpg` from the native operator check into `v2/art/operators/` after inspecting the result.
 
 Use `ant`, `mallard` or `doc`. **The default export replaces the named game GLB** after baking. Use `--out /tmp/variant.glb` to keep an experiment separate. The faster `--draft` skips the contact bake and procedural maps, and defaults to `/tmp/<name>.glb`. The release checks expect the full bake.
 
@@ -73,6 +80,8 @@ node v2/tools/operators/check.mjs
 - [Studio helpers](../../tools/operators/studio.py) evaluate modifiers and join geometry by joint, keeping one primitive per material on each joint. [Surface tools](../../tools/operators/surfaces.py) generate tileable colour, normal and metallic-roughness maps. Cycles bakes close contact shading into vertex colours within 6.8 cm. The game lights and shadows the whole figure, and [filters the maps](../../live/operators/finishes.rs) as the camera pulls back.
 - Each `part(name, pivot)` uses an absolute pivot. The root `Base` holds both legs and the footwear. `Chest` pivots at the waist, with `Head`, `ArmL` and `ArmR` as children. Left means the operator’s left, on the viewer’s right.
 - Ant and Mallard each have a `Lids` mesh under `Head`. Two glTF morph targets, `HalfBlink` and `Blink`, follow the curvature of each eye. Both weights default to zero. Each operator has an independent blink cycle.
+- Antonia’s `Jaw` shares the `Head` pivot. It carries the continuous shell and mandibles. The `Speak` and `Round` targets move the lower face only. Drive the same two weights on every `AntMouth` primitive after `RestPose`. A neutral smile uses `[0, 0]`. Keep the sum at most one when blending.
+- `AntennaL` and `AntennaR` pivot independently under `Head`. The radio side is +X. `SecondHand` pivots under `Chest` at the centre of the watch. Its fixed minute hand points to 14, the length of a 20-minute repair with the Efficiency Freak perk.
 - The `Plumes` child shares the `Head` pivot. The individual vanes fade between 14 and 22 metres on desktop. WebGL2 culls them at 18 metres. The underlying coat, white collar, eyes, glasses and bill stay visible at every distance.
 - Ant’s demonstration plug shares the contact layout of the live CCS1 lead. It has three upper sockets, two empty recesses, a pair of segmented DC contacts and a keyed seal. The offline check casts rays through all seven openings in the exported model, checks for springs only at the five active positions and verifies the raised DC+ mark on the left of the cable face. Wear belongs to the installed charging leads. Inspect those with **I** while following a customer or with a charger selected.
 - Mallard’s `WristL` and `WristR` counter-rotate to keep the case and drink upright. Doc’s `WristR` moves the meter, and his `Tail` pivots from `Base`. Ant’s hands rotate with the connector about one common axis. The fingers are sculpted around each grip. [Studio gestures](../../live/operators.rs) use rigid joint transforms. [Station movement](../../live/host/motion.rs) adds leg and shoulder motion, foot placement and gestures for guard duty and repairs.

@@ -7,17 +7,35 @@ import wave
 
 import numpy as np
 
-from dirtworks import SCRIPT, TAKES, VOICES, dialogue, take
+from dirtworks import OPENING, SCRIPT, TAKES, VOICES, original, pickup, take
 
 RATE = 48000
 FPS = 30
-# (first cue, last cue, in frame, out frame). Do not cut inside the connected
-# words "fleet is", or before "there's". Leave the impacts audible.
+# Preserve the original performance from the start of the walking shot.
+# Source cue indices, inclusive, then first and one-past-last timeline frames.
 BEATS = {
-    "en": [(0, 1, 10, 145), (2, 2, 162, 219), (3, 3, 238, 313),
-           (4, 5, 346, 504), (6, 7, 515, 672), (8, 8, 754, 806)],
-    "fr-CA": [(0, 1, 10, 145), (2, 2, 163, 219), (3, 3, 238, 311),
-              (4, 5, 340, 511), (6, 6, 523, 577), (7, 7, 587, 670), (8, 8, 748, 805)],
+    "en": [(4, 5, 346, 504), (6, 7, 515, 672), (8, 8, 754, 806)],
+    "fr-CA": [(4, 5, 340, 511), (6, 6, 523, 577), (7, 7, 587, 670), (8, 8, 748, 805)],
+}
+
+# Pickup edits (source in/out in seconds, timeline in/out in frames, trim).
+# The last line in each comes from Pat's own take. Use the second, shorter
+# reading. The guide has the correct timestamps for this reading only.
+INTRO = {
+    "en": [
+        (0.053, 1.884, 4, 60, 0.94),
+        (2.055, 4.103, 63, 126, 1.10),
+        (4.368, 5.562, 135, 173, 0.97),
+        (5.925, 7.518, 184, 234, 0.76),
+        (1.398, 2.501, 278, 312, 0.94),
+    ],
+    "fr-CA": [
+        (0.000, 1.730, 3, 54, 1.38),
+        (1.903, 4.481, 55, 128, 1.54),
+        (4.781, 6.698, 129, 182, 1.31),
+        (7.081, 9.120, 183, 240, 2.04),
+        (1.564, 2.642, 278, 312, 0.51),
+    ],
 }
 
 
@@ -101,10 +119,41 @@ def seam(samples, t):
     return (q + 0.5)/100
 
 
+def opening(locale, timeline):
+    cues = [[0, 0, line, []] for line in OPENING[locale]]
+    for pat in (False, True):
+        root, alignment = pickup(locale, False, pat=pat)
+        actor = extract(root.with_suffix(".mp3"))
+        group = cues[-1:] if pat else cues[:-1]
+        edits = INTRO[locale][-1:] if pat else INTRO[locale][:-1]
+        for cue, (_, _, letters), (a, b, frame, limit, trim) in zip(
+                group, ranges(group, alignment), edits, strict=True):
+            tempo = max(1., (b - a) / ((limit - frame) / FPS - 0.024))
+            audio = speed(actor[round(a*RATE):round(b*RATE)], tempo)
+            edge = np.sin(np.linspace(0., np.pi/2, 410))**2
+            audio[:len(edge)] *= edge
+            audio[-len(edge):] *= edge[::-1]
+            offset = frame * (RATE // FPS)
+            if offset + len(audio) > limit * (RATE // FPS):
+                raise ValueError("Pickup exceeded its edit")
+            timeline[offset:offset+len(audio)] = audio * trim
+
+            def local(t):
+                return frame + (t - a) * FPS / tempo
+
+            cue[:2] = [frame, limit]
+            cue[3] = articulate(timeline, range(frame, limit), alignment, letters, local)
+            cue[2] = cue[2].replace("YELL", "yell").replace("CRIE", "crie")
+            if pat:
+                cue.append("Pat")
+            print(f"{frame:03d}–{limit:03d} ({tempo:.3f}x) {cue[2]}")
+    return cues
+
+
 def edit(locale, score):
     root, alignment = take(locale, False)
     actor = extract(root.with_suffix(".mp3"))
-    cues = dialogue(locale)
+    cues = original(locale)
     lines = ranges(cues, alignment)
     timeline = np.zeros(RATE * 30, dtype="<f4")
     for first, last, frame, limit in BEATS[locale]:
@@ -114,8 +163,8 @@ def edit(locale, score):
             a = max(a, (lines[first-1][1] + lines[first][0])/2)
         if last < len(cues)-1:
             b = min(b, (lines[last][1] + lines[last+1][0])/2)
-        # Some time stamps include the pause *after* a syllable. Avoid
-        # bringing the start of "notice" in before the roof has fallen.
+        # Use a quiet seam between adjacent phrases. Several word
+        # boundaries include the pause after the last syllable.
         if locale == "en":
             if first:
                 a = seam(actor, (lines[first-1][1] + lines[first][0])/2)
@@ -145,6 +194,7 @@ def edit(locale, score):
             cues[index][0:2] = [start, end]
             cues[index][3] = keys
             print(f"{start:03d}–{end:03d} ({tempo:.3f}x) {cues[index][2]}")
+    cues = opening(locale, timeline) + cues[4:]
     # Save a clean, aligned mono stem for the editor. Normalize it at mix time.
     wav = TAKES / f"ant-{locale}.wav"
     with wave.open(str(wav), "wb") as out:

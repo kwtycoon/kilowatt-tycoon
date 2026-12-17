@@ -109,10 +109,8 @@ fn ant_finish(name: &str, surface: &mut StandardMaterial) {
     // The web model retains pigment but drops the roughness and normal
     // textures. Approximate their mean here without flattening the native maps.
     let (reflectance, roughness) = match name {
-        "Chestnut carapace" | "Chestnut eyelids" | "Mahogany cuticle"
-        | "Dark chitin crease" | "Swept brow ridges" | "Amber sensilla" | "Copper tips" => {
-            (0.22, 0.74)
-        }
+        "Chestnut carapace" | "Chestnut eyelids" | "Mahogany cuticle" | "Dark chitin crease"
+        | "Swept brow ridges" | "Amber sensilla" | "Copper tips" => (0.22, 0.74),
         "Amber compound eyes" => (0.26, 0.40),
         "Mouth recess" | "Espresso lash line" => (0.12, 0.89),
         _ => return,

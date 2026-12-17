@@ -105,7 +105,8 @@ impl Suspension {
 
 #[derive(Clone, Copy)]
 pub(crate) struct Station {
-    pub(in crate::live) suspension:Suspension,
+    pub nacs: [bool; 2],
+    pub(in crate::live) suspension: Suspension,
     pub entity: Entity,
     pub model: usize,
     pub base: Transform,
@@ -171,10 +172,10 @@ use bevy::camera::visibility::NoFrustumCulling;
 pub(in crate::live) use dynamics::{Cable, departure};
 
 struct Stock {
-    suspension:Suspension,
-    body: [Mesh3d; 3],
+    suspension: Suspension,
+    body: [[Mesh3d; 3]; 2],
     lamp: Mesh3d,
-    trigger: Mesh3d,
+    trigger: [Mesh3d; 2],
     lights: [MeshMaterial3d<StandardMaterial>; 4],
     finishes: [MeshMaterial3d<StandardMaterial>; 3],
     parked: [Mesh3d; 2],
@@ -184,7 +185,8 @@ struct Stock {
 impl Stock {
     fn build(
         model: usize,
-        suspension:Suspension,
+        nacs: [bool; 2],
+        suspension: Suspension,
         jacket: MeshMaterial3d<StandardMaterial>,
         meshes: &mut Assets<Mesh>,
         materials: &mut Assets<StandardMaterial>,
@@ -196,11 +198,24 @@ impl Stock {
         } else {
             right.clone()
         };
+        let mut head = |nacs| {
+            let style = charger::plug_model(model, nacs);
+            (
+                charger::plug(style).map(|m| Mesh3d(meshes.add(m))),
+                Mesh3d(meshes.add(charger::rocker(style))),
+            )
+        };
+        let a = head(nacs[0]);
+        let b = if nacs[0] == nacs[1] {
+            a.clone()
+        } else {
+            head(nacs[1])
+        };
         Self {
             suspension,
-            body: charger::plug(model).map(|mesh| Mesh3d(meshes.add(mesh))),
+            body: [a.0, b.0],
             lamp: Mesh3d(meshes.add(charger::lamp(model))),
-            trigger: Mesh3d(meshes.add(charger::rocker(model))),
+            trigger: [a.1, b.1],
             lights: charger::lamps().map(|m| MeshMaterial3d(materials.add(m))),
             finishes: charger::finishes().map(|finish| MeshMaterial3d(materials.add(finish))),
             parked: [right, left],
@@ -266,7 +281,7 @@ impl Rig {
                         rack.spawn((
                             seat,
                             mount.mul_transform(seat),
-                            stock.body[i].clone(),
+                            stock.body[index][i].clone(),
                             stock.finishes[i].clone(),
                             Pickable::IGNORE,
                             Name::new("Connector"),
@@ -289,7 +304,7 @@ impl Rig {
                         .spawn((
                             latch,
                             mount.mul_transform(latch),
-                            stock.trigger.clone(),
+                            stock.trigger[index].clone(),
                             stock.finishes[1].clone(),
                             Pickable::IGNORE,
                             Name::new("Thumb latch"),
@@ -441,7 +456,7 @@ impl Reel {
 #[derive(Resource, Default)]
 pub(crate) struct Leads {
     jacket: Option<MeshMaterial3d<StandardMaterial>>,
-    stock: HashMap<(usize,Suspension), Stock>,
+    stock: HashMap<(usize, Suspension, [bool; 2]), Stock>,
     // Keep one mesh set per currently visible wear pattern. A condition
     // change swaps the three existing drawables without touching physics.
     worn: HashMap<(usize, Wear), ([Mesh3d; 3], bool)>,
@@ -502,8 +517,17 @@ impl Leads {
             let model = station.model;
             let stock = self
                 .stock
-                .entry((model,station.suspension))
-                .or_insert_with(|| Stock::build(model, station.suspension, jacket.clone(), meshes, materials));
+                .entry((model, station.suspension, station.nacs))
+                .or_insert_with(|| {
+                    Stock::build(
+                        model,
+                        station.nacs,
+                        station.suspension,
+                        jacket.clone(),
+                        meshes,
+                        materials,
+                    )
+                });
             let rig = self
                 .rigs
                 .entry(station.entity)
@@ -524,8 +548,9 @@ impl Leads {
                     station.wear[index]
                 };
                 let body = if wear == Wear::default() {
-                    &stock.body
+                    &stock.body[index]
                 } else {
+                    let model = charger::plug_model(model, station.nacs[index]);
                     let (parts, used) = self.worn.entry((model, wear)).or_insert_with(|| {
                         let body = charger::live_plug(model, wear.0, wear.1);
                         (body.map(|mesh| Mesh3d(meshes.add(mesh))), true)

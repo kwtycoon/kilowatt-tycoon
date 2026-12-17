@@ -2,9 +2,9 @@ name: Kilowatt Tycoon v2
 
 on:
   push:
-    paths: ['v2/**', 'artwork/v2/ant-pilot.glb', 'assets/ui/apple-touch-icon.png', '.github/workflows/v2.yml']
+    paths: ['v2/**', 'assets/ui/apple-touch-icon.png', '.github/workflows/v2.yml']
   pull_request:
-    paths: ['v2/**', 'artwork/v2/ant-pilot.glb', 'assets/ui/apple-touch-icon.png', '.github/workflows/v2.yml']
+    paths: ['v2/**', 'assets/ui/apple-touch-icon.png', '.github/workflows/v2.yml']
 
 permissions:
   contents: read

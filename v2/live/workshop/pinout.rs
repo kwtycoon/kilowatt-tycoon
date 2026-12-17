@@ -16,7 +16,7 @@ const DISTANCE: f32 = 0.644;
 pub(super) fn eye(inlet: Family) -> Transform {
     Transform::from_xyz(
         0.,
-        if inlet == Family::J1772 { 0. } else { -0.024 },
+        if inlet.positions() == 5 { 0. } else { -0.024 },
         DISTANCE,
     )
 }
@@ -31,7 +31,13 @@ pub(super) fn face(end: View) -> Transform {
 }
 
 fn pin(inlet: Family, end: View, i: usize) -> Vec2 {
-    let (x, y, _) = charger::PINS[i];
+    let (x, y, _) = if inlet == Family::Mcs {
+        charger::MCS_PINS[i]
+    } else if inlet == Family::Nacs {
+        charger::NACS_PINS[i]
+    } else {
+        charger::PINS[i]
+    };
     let end_z = if end == View::Plug {
         0.
     } else {
@@ -45,12 +51,21 @@ fn pin(inlet: Family, end: View, i: usize) -> Vec2 {
 fn tag(inlet: Family, end: View, i: usize) -> Vec2 {
     let x = center_x(end);
     let side = (pin(inlet, end, i).x - x).signum();
-    let ac = inlet == Family::J1772;
-    let (dx, y) = match i {
-        0 | 1 => (72., if ac { 113. } else { 87. }),
-        2 => (0., if ac { 358. } else { 264. }),
-        3 | 4 => (118., if ac { 268. } else { 218. }),
-        _ => (73., 391.),
+    let ac = inlet.positions() == 5;
+    let (dx, y) = if inlet == Family::Mcs {
+        match i {
+            5 | 6 => (93., 91.),
+            0 | 1 => (113., 206.),
+            3 | 4 => (113., 307.),
+            _ => (0., 380.),
+        }
+    } else {
+        match i {
+            0 | 1 => (72., if ac { 113. } else { 87. }),
+            2 => (0., if ac { 358. } else { 264. }),
+            3 | 4 => (118., if ac { 268. } else { 218. }),
+            _ => (73., 391.),
+        }
     };
     vec2(x + side * dx, y)
 }
@@ -151,7 +166,9 @@ pub(super) fn mount(
             let note = match (cable, inlet) {
                 (Family::Ccs1, _) => "CCS1     ·     Two AC wells have no terminals",
                 (Family::J1772, Family::J1772) => "J1772     ·     5 matching contacts",
-                (Family::J1772, Family::Ccs1) => "J1772 on CCS1     ·     Both DC pins stay clear",
+                (Family::Mcs, _) => "MCS     ·     7 matching contacts",
+                (Family::Nacs, _) => "NACS     ·     Shared AC and DC pins",
+                (Family::J1772, _) => "J1772 on CCS1     ·     Both DC pins stay clear",
             };
             map.spawn((
                 place(vec2(SIZE.x / 2., SIZE.y - 26.), vec2(320., 30.)),
@@ -166,7 +183,7 @@ pub(super) fn mount(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kilowatt_tycoon::{components::CONTACTS, resources::GameSpeed};
+    use kilowatt_tycoon::resources::GameSpeed;
 
     #[test]
     fn ac_on_a_combo_inlet_has_no_phantom_dc_sockets() {
@@ -200,10 +217,53 @@ mod tests {
     }
 
     #[test]
+    fn nacs_ac_and_dc_share_five_pickable_contacts_and_reverse_the_plug() {
+        for model in [1, 3] {
+            let mut w = Workshop::new(Entity::PLACEHOLDER, 0, model, GameSpeed::Normal, default());
+            w.installed = Some(kilowatt_tycoon::components::LeadSet::single(Family::Nacs));
+            w.inlet = Family::Nacs;
+            w.reset_view(View::Pinout, None);
+            let labels = w.cable().labels(model != 1);
+            assert_eq!(
+                &labels[..2],
+                if model == 1 {
+                    &["L1", "L2/N"]
+                } else {
+                    &["DC+", "DC−"]
+                }
+            );
+            assert_eq!(charger::used_pins(w.plug_model()), 0..5);
+            for end in [View::Plug, View::Inlet] {
+                for i in 0..5 {
+                    for point in [pin(w.inlet, end, i), tag(w.inlet, end, i)] {
+                        assert_eq!(pick(&w, point / SIZE - 0.5), Some(i));
+                    }
+                }
+                assert_eq!(
+                    pin(w.inlet, end, 0).x < pin(w.inlet, end, 1).x,
+                    end == View::Inlet
+                );
+            }
+            w.reset_view(View::Section, None);
+            assert_eq!(w.pin, Some(1));
+        }
+    }
+
+    #[test]
     fn contact_order_matches_both_manufacturer_mating_faces_latch_up() {
         // These are the front views in Phoenix Contact drawings 1162163
         // (inlet), 1488548 (AC cable) and 1432352 (DC cable).
         for (model, end, order) in [
+            (
+                charger::MCS,
+                View::Inlet,
+                ["DC−", "DC+", "PHY1", "PHY2", "ID", "CE", "PE"],
+            ),
+            (
+                charger::MCS,
+                View::Plug,
+                ["DC+", "DC−", "PHY2", "PHY1", "CE", "ID", "PE"],
+            ),
             (1, View::Inlet, ["L2/N", "L1", "CP", "CS", "PE", "", ""]),
             (1, View::Plug, ["L1", "L2/N", "CS", "CP", "PE", "", ""]),
             (
@@ -220,7 +280,13 @@ mod tests {
             let mut w = Workshop::new(Entity::PLACEHOLDER, 0, model, GameSpeed::Normal, default());
             w.reset_view(View::Pinout, None);
             let mut samples = vec![];
-            for (i, &contact) in CONTACTS.iter().take(w.pin_count(end)).enumerate() {
+            for (i, &contact) in w
+                .cable()
+                .labels(model != 1)
+                .iter()
+                .take(w.pin_count(end))
+                .enumerate()
+            {
                 let p = pin(w.inlet, end, i);
                 let q = tag(w.inlet, end, i);
                 for center in [p, q] {

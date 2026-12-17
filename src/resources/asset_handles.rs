@@ -86,6 +86,12 @@ pub struct ImageAssets {
     pub charger_dcfc350_warning: Handle<Image>,
     pub charger_dcfc350_cable_stuck: Handle<Image>,
 
+    // Chargers - MCS
+    pub charger_mcs_available: Handle<Image>,
+    pub charger_mcs_charging: Handle<Image>,
+    pub charger_mcs_offline: Handle<Image>,
+    pub charger_mcs_warning: Handle<Image>,
+
     // Chargers - L2
     pub charger_l2_available: Handle<Image>,
     pub charger_l2_charging: Handle<Image>,
@@ -325,6 +331,12 @@ pub fn load_image_assets(mut commands: Commands, asset_server: Res<AssetServer>)
         charger_dcfc350_warning: asset_server.load("chargers/dcfc350/charger_dcfc350_warning.png"),
         charger_dcfc350_cable_stuck: asset_server
             .load("chargers/dcfc350/charger_dcfc350_cable_stuck.png"),
+
+        // Chargers - MCS
+        charger_mcs_available: asset_server.load("chargers/mcs/charger_mcs_available.png"),
+        charger_mcs_charging: asset_server.load("chargers/mcs/charger_mcs_charging.png"),
+        charger_mcs_offline: asset_server.load("chargers/mcs/charger_mcs_offline.png"),
+        charger_mcs_warning: asset_server.load("chargers/mcs/charger_mcs_warning.png"),
 
         // Chargers - L2
         charger_l2_available: asset_server.load("chargers/l2/charger_l2_available.png"),

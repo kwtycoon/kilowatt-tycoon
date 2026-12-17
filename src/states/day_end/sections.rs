@@ -495,13 +495,21 @@ fn spawn_kpi_expanded_view(parent: &mut ChildSpawnerCommands, report: &DayEndRep
             }
 
             // F. Solar Export
-            if report.has_solar {
+            if report.has_solar || report.battery_export_revenue > 0. {
                 let solar_color = Color::srgb(1.0, 0.85, 0.1);
-                spawn_section_header(section, "Solar Export", "[>]", solar_color);
-                if report.solar_export_revenue > 0.01 {
+                spawn_section_header(section, "Grid Export", "[>]", solar_color);
+                if report.battery_export_revenue > 0. {
                     spawn_indented_row(
                         section,
-                        "  Grid Sellback",
+                        "  Battery export",
+                        &format!("+${:.2}", report.battery_export_revenue),
+                        Color::srgb(0.4, 0.9, 0.4),
+                    );
+                }
+                if report.solar_export_revenue + report.battery_export_revenue > 0. {
+                    spawn_indented_row(
+                        section,
+                        "  Solar export",
                         &format!("+${:.2}", report.solar_export_revenue),
                         Color::srgb(0.4, 0.9, 0.4),
                     );
@@ -536,7 +544,7 @@ fn spawn_kpi_expanded_view(parent: &mut ChildSpawnerCommands, report: &DayEndRep
                 } else {
                     spawn_indented_row(
                         section,
-                        "  Grid Sellback",
+                        "  Solar export",
                         "+$0.00",
                         Color::srgb(0.7, 0.7, 0.7),
                     );

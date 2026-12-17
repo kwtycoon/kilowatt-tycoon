@@ -17,7 +17,7 @@ use bevy::{
     ui::{RelativeCursorPosition, UiSystems},
 };
 use kilowatt_tycoon::{
-    components::{BelongsToSite, Charger, ConnectorOperation, Driver, LeadWear},
+    components::{BelongsToSite, Charger, ConnectorOperation, Driver, LeadSet, LeadWear},
     helpers::GamePointer,
     resources::{
         BuildState, BuildTool, GameClock, GameSpeed, GameState, MultiSiteManager,
@@ -46,31 +46,13 @@ impl View {
     }
 }
 
-/// A J1772 cable can mate to either inlet. The two extra pins of a combo
-/// inlet stay outside the round nose, so the cable still has five sockets.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Family {
-    J1772,
-    Ccs1,
-}
+pub(super) use kilowatt_tycoon::components::ConnectorStandard as Family;
 
-impl Family {
-    fn for_model(model: usize) -> Self {
-        if model == 1 { Self::J1772 } else { Self::Ccs1 }
-    }
-
-    fn name(self) -> &'static str {
-        match self {
-            Self::J1772 => "J1772",
-            Self::Ccs1 => "CCS1",
-        }
-    }
-
-    fn positions(self) -> usize {
-        match self {
-            Self::J1772 => 5,
-            Self::Ccs1 => 7,
-        }
+fn family_for_model(model: usize) -> Family {
+    match model {
+        1 => Family::J1772,
+        charger::MCS => Family::Mcs,
+        _ => Family::Ccs1,
     }
 }
 
@@ -100,6 +82,7 @@ pub(super) struct Workshop {
     preview: Option<preview::Preview>,
     prior: GameSpeed,
     model: usize,
+    installed: Option<LeadSet>,
     yaw: f32,
     pitch: f32,
     zoom: f32,
@@ -114,13 +97,22 @@ pub(super) struct Workshop {
 
 impl Workshop {
     fn cable(&self) -> Family {
-        Family::for_model(self.model)
+        self.installed.map_or_else(
+            || family_for_model(self.model),
+            |leads| leads.standard(self.head),
+        )
+    }
+
+    fn plug_model(&self) -> usize {
+        charger::plug_model(self.model, self.cable() == Family::Nacs)
     }
 
     fn inlets(&self) -> &'static [Family] {
         match self.cable() {
             Family::J1772 => &[Family::J1772, Family::Ccs1],
             Family::Ccs1 => &[Family::Ccs1],
+            Family::Mcs => &[Family::Mcs],
+            Family::Nacs => &[Family::Nacs],
         }
     }
 
@@ -179,10 +171,11 @@ impl Workshop {
             unit,
             head,
             model,
+            installed: None,
             prior,
             image,
             view: View::Plug,
-            inlet: Family::for_model(model),
+            inlet: family_for_model(model),
             pin: None,
             confirming: false,
             follows_driver: false,
@@ -208,7 +201,7 @@ impl Workshop {
         let pin = if view == View::Section {
             Some(
                 pin.filter(|&i| i < self.inlet.positions())
-                    .unwrap_or(if self.model == 1 { 1 } else { 6 }),
+                    .unwrap_or(self.cable().power_pair() + 1),
             )
         } else if view == View::Fit {
             None
@@ -289,9 +282,11 @@ pub(super) struct Service<'w, 's> {
 
 impl Service<'_, '_> {
     fn inlet_for(&self, unit: Entity, cable: Family) -> Family {
-        if self.handling.iter().any(|(op, driver)| {
-            op.charger == unit && driver.is_some_and(|d| access::combo_inlet(d.vehicle_type))
-        }) {
+        if cable == Family::J1772
+            && self.handling.iter().any(|(op, driver)| {
+                op.charger == unit && driver.is_some_and(|d| access::combo_inlet(d.vehicle_type))
+            })
+        {
             Family::Ccs1
         } else {
             cable
@@ -540,6 +535,24 @@ pub(super) fn control(
                 match action {
                     Action::Head(i) if i < charger.lead_count() => {
                         w.preview = None;
+                        let family = charger.lead_set().standard(i);
+                        if family != w.cable() {
+                            // The bench caches its head meshes and pin labels per target.
+                            let image = images.add(Image::new_target_texture(
+                                panel::WIDTH * 2,
+                                panel::HEIGHT * 2,
+                                TextureFormat::bevy_default(),
+                            ));
+                            let mut next = Workshop::new(w.unit, i, w.model, w.prior, image);
+                            next.installed = Some(charger.lead_set());
+                            next.inlet = service.inlet_for(w.unit, family);
+                            next.follows_driver = w.follows_driver;
+                            next.reset_view(w.view, None);
+                            next.eye = studio::lens(&next);
+                            commands.entity(id).despawn();
+                            panel::mount(&mut commands, &assets, charger, next);
+                            return;
+                        }
                         w.head = i;
                     }
                     Action::Pin(i) => w.select_pin(i),
@@ -598,7 +611,9 @@ pub(super) fn control(
             .filter(|&i| i < c.lead_count())
             .unwrap_or_else(|| super::inspect::lead(c));
         let mut inspect = Workshop::new(unit, head, equipment::model_for(c), clock.speed, image);
+        inspect.installed = Some(c.lead_set());
         inspect.inlet = service.inlet_for(unit, inspect.cable());
+        inspect.eye = studio::lens(&inspect);
         inspect.follows_driver = followed.is_some();
         if followed.is_none() && selection.0 != Some(unit) {
             selection.0 = Some(unit);

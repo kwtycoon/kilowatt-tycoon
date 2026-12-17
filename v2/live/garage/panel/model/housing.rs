@@ -137,6 +137,33 @@ pub(in super::super) fn enclosure(m: &mut Layers, b: Layout) {
     plinth(m, b);
     banks(m, b);
     loom::install(m, b);
+    // The short last row at Dirtworks ends in solid steel. These are
+    // permanent blanks, distinct from spare ways that can take a charger.
+    for i in b.schedule.slots..b.rows() * b.columns() {
+        let at = b.slot(i);
+        let k = at.scale.x;
+        let c = at.transform_point(vec3(0., 0.034, -0.022));
+        m.enamel
+            .plate(c, vec3(0.355, 0.320, 0.025) * k, 0.007 * k, EDGE);
+        m.enamel.plate(
+            c + Vec3::Z * (0.013 * k),
+            vec3(0.341, 0.306, 0.016) * k,
+            0.006 * k,
+            0x76868b,
+        );
+        for y in [-1., 1.] {
+            m.enamel.plate(
+                c + vec3(0., y * 0.091, 0.021) * k,
+                vec3(0.25, 0.013, 0.007) * k,
+                0.003 * k,
+                0x60727b,
+            );
+            for x in [-1., 1.] {
+                m.steel
+                    .screw(c + vec3(x * 0.144, y * 0.129, 0.022) * k, 0.009 * k);
+            }
+        }
+    }
 }
 
 fn plinth(m: &mut Layers, b: Layout) {

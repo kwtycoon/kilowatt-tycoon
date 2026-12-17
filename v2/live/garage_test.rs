@@ -893,6 +893,7 @@ fn observe(
         site.service_strategy.pricing.flat.price_kwh = 0.48;
         site.driver_schedule = DriverSchedule {
             drivers: vec![DriverData {
+                inlet: None,
                 id: "First customer".into(),
                 vehicle: VehicleType::Compact,
                 vehicle_name: "Repaired lead".into(),

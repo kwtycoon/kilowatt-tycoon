@@ -18,6 +18,7 @@ pub enum BuildTool {
     ChargerDCFC100,     // 100kW DCFC with built-in video ads
     ChargerDCFC150,     // 150kW standard DCFC
     ChargerDCFC350,     // 350kW premium DCFC
+    ChargerMCS1000,     // 1 MW heavy-duty dispenser
     Transformer100kVA,  // 100 kVA transformer (small sites)
     Transformer500kVA,  // 500 kVA transformer
     Transformer1000kVA, // 1000 kVA transformer
@@ -52,9 +53,13 @@ impl Equipment {
     /// Reverse lookup is only needed when valuing installed hardware. Custom
     /// scenario equipment without a catalog entry has no purchase to refund.
     pub(crate) fn catalog_cost(self) -> i32 {
+        let base = match self {
+            Self::Charger(model) => Self::Charger(model.cabinet()),
+            other => other,
+        };
         BuildTool::all_placeables()
             .iter()
-            .find(|tool| tool.equipment() == Some(self))
+            .find(|tool| tool.equipment() == Some(base))
             .map_or(0, BuildTool::cost)
     }
 
@@ -82,6 +87,7 @@ impl BuildTool {
             BuildTool::ChargerDCFC100 => "DC 100kW +Ads",
             BuildTool::ChargerDCFC150 => "DC 150kW",
             BuildTool::ChargerDCFC350 => "DC 350kW",
+            BuildTool::ChargerMCS1000 => "MCS 1 MW",
             BuildTool::Transformer100kVA => "Transformer 100kVA",
             BuildTool::Transformer500kVA => "Transformer 500kVA",
             BuildTool::Transformer1000kVA => "Transformer 1000kVA",
@@ -112,6 +118,7 @@ impl BuildTool {
             Self::ChargerDCFC100 => (Some(Charger(ChargerPadType::DCFC100)), 60_000),
             Self::ChargerDCFC150 => (Some(Charger(ChargerPadType::DCFC150)), 80_000),
             Self::ChargerDCFC350 => (Some(Charger(ChargerPadType::DCFC350)), 150_000),
+            Self::ChargerMCS1000 => (Some(Charger(ChargerPadType::MCS1000)), 300_000),
             Self::Transformer100kVA => (Some(Transformer(100.)), 25_000),
             Self::Transformer500kVA => (Some(Transformer(500.)), 50_000),
             Self::Transformer1000kVA => (Some(Transformer(1000.)), 80_000),
@@ -192,6 +199,7 @@ impl BuildTool {
             BuildTool::ChargerDCFC100,
             BuildTool::ChargerDCFC150,
             BuildTool::ChargerDCFC350,
+            BuildTool::ChargerMCS1000,
             BuildTool::Transformer100kVA,
             BuildTool::Transformer500kVA,
             BuildTool::Transformer1000kVA,

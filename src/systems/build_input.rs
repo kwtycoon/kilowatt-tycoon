@@ -34,6 +34,7 @@ fn get_tool_image(tool: BuildTool, assets: &ImageAssets) -> Option<Handle<Image>
         BuildTool::ChargerDCFC100 => Some(assets.charger_dcfc100_available.clone()),
         BuildTool::ChargerDCFC150 => Some(assets.charger_dcfc150_available.clone()),
         BuildTool::ChargerDCFC350 => Some(assets.charger_dcfc350_available.clone()),
+        BuildTool::ChargerMCS1000 => Some(assets.charger_mcs_available.clone()),
         BuildTool::Transformer100kVA
         | BuildTool::Transformer500kVA
         | BuildTool::Transformer1000kVA
@@ -130,6 +131,7 @@ pub fn build_placement_system(
     ui_interactions: Query<&Interaction>,
     transformers: Query<&Transformer>,
     kit: Option<Res<Kit>>,
+    units: Query<(&crate::components::Charger, &crate::components::BelongsToSite)>,
     mut sold_at: Local<Option<Vec2>>,
     mut effects: MessageWriter<PlaySfx>,
 ) {
@@ -150,6 +152,10 @@ pub fn build_placement_system(
     let Some(site) = multi_site.active_site_mut() else {
         return;
     };
+    // A layout edit would renumber the physical directory under the lock.
+    if units.iter().any(|(c, owner)| owner.site_id == site.id && c.isolated) {
+        return;
+    }
     let world_offset = site.world_offset();
     let kit = kit.as_deref().copied().unwrap_or_default();
 
@@ -565,6 +571,7 @@ mod tests {
     fn installed_price_and_cash_gate_match_the_actual_number_of_leads() {
         use crate::systems::northstar_movement::queue_test::load_site;
         let kit = Kit {
+            wiring: Default::default(),
             finish: 2,
             swivel: true,
         };
@@ -578,6 +585,7 @@ mod tests {
             (BuildTool::ChargerDCFC100, 85),
             (BuildTool::ChargerDCFC150, 170),
             (BuildTool::ChargerDCFC350, 170),
+            (BuildTool::ChargerMCS1000, 85),
         ] {
             let mut world = World::new();
             let mut state = SystemState::<Query<&Transformer>>::new(&mut world);
@@ -625,6 +633,7 @@ mod tests {
             let purchase = site.pending_charger_kits[0];
             let mut unit = crate::components::Charger {
                 charger_type: purchase.model.to_charger_type(),
+                leads: Some(purchase.model.lead_set()),
                 rated_power_kw: purchase.model.power_kw(),
                 ..default()
             };

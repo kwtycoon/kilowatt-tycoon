@@ -6,7 +6,7 @@ identify Grab3D as the creator and Meshy as the automatic rigging tool.
 
 | Source model | Game use |
 | --- | --- |
-| [Business Woman](https://grab3d.com/models/characters/business-woman/) | Driver and pedestrian. The full-detail source also supplies [Ant’s head and hair](../operators/README.md). |
+| [Business Woman](https://grab3d.com/models/characters/business-woman/) | Driver and pedestrian |
 | [Businessman](https://grab3d.com/models/characters/businessman/) | Commuter, driver and pedestrian |
 | [Construction Worker](https://grab3d.com/models/characters/construction-worker/) | Technician |
 | [Elderly Woman](https://grab3d.com/models/characters/elderly-woman/) | Retiree, driver and pedestrian |

@@ -66,11 +66,7 @@ pub fn evaluate_driver_emotions(
             continue;
         };
 
-        let effective_price = site_state.service_strategy.pricing.effective_price(
-            game_clock.game_time,
-            &site_state.site_energy_config,
-            site_state.charger_utilization,
-        );
+        let effective_price = site_state.customer_price(game_clock.game_time);
         let (new_mood, new_reason) =
             evaluate_emotion_for_state(&driver, &chargers, effective_price, &environment, switched);
 

@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dirtworks Depot · Kilowatt Tycoon</title>
+<style>
+  :root { color-scheme: dark; --gold:#ffca43; --dim:#a3b5c6; --line:#2d3c4c }
+  * { box-sizing:border-box }
+  body { margin:0; min-height:100vh; background:linear-gradient(#102236,#070f19 74%); color:#f3f7fa; font:15px system-ui,sans-serif }
+  main { width:min(1240px, 95%, max(740px, (100svh - 258px) * 16 / 9)); margin:auto; padding:18px 0 }
+  header,nav,footer,.switch,.step,.brand { display:flex; gap:10px; align-items:center }
+  header,footer { justify-content:space-between; flex-wrap:wrap }
+  .brand { gap:12px }
+  .brand svg { width:40px; border-radius:10px }
+  h1 { margin:0; font-size:21px; font-weight:780; line-height:1.15; letter-spacing:-.5px }
+  .studio { display:block; font-size:10px; text-transform:uppercase; letter-spacing:1.6px; color:var(--gold); margin-bottom:3px }
+  .switch { gap:3px; background:#071422; border:1px solid var(--line); padding:3px; border-radius:10px }
+  button,a { font:inherit; font-size:14px; font-weight:650; text-decoration:none; border:0; background:transparent; padding:9px 12px; color:var(--dim); border-radius:7px; cursor:pointer }
+  :is(a,button):hover { color:white; background:#1b3043 }
+  :focus-visible { outline:2px solid white; outline-offset:2px }
+  [aria-pressed=true] { color:#112233; background:var(--gold) }
+  [aria-pressed=true]:hover { color:black; background:#ffda75 }
+  video { display:block; width:100%; aspect-ratio:16/9; background:black; border-radius:9px 9px 0 0; cursor:pointer }
+  #screen { margin:14px 0; background:#040a11; border-radius:9px; box-shadow:0 8px 32px #0004 }
+  #screen:fullscreen { display:flex; flex-direction:column; justify-content:center; background:black }
+  #screen:fullscreen video { max-height:calc(100% - 52px) }
+  #transport { display:flex; align-items:center; padding:3px 8px; gap:4px }
+  #transport button { color:white; display:grid; place-items:center; width:40px; height:40px; padding:0 }
+  #transport button:first-child { color:var(--gold) }
+  #transport svg { width:20px; height:20px; fill:currentColor }
+  #transport input { flex:1; min-width:0; accent-color:var(--gold); cursor:pointer; height:34px; margin:0 10px }
+  #elapsed { font-variant-numeric:tabular-nums; font-size:12px; color:#dbe4ef }
+  #chapters { display:grid; grid-template-columns:repeat(6,1fr); gap:6px }
+  #chapters button { text-align:left; color:#edf4fc; border-top:3px solid #405369; background:#122030; border-radius:2px 2px 7px 7px; line-height:1.4 }
+  #chapters button:hover { background:#1e3146 }
+  #chapters [aria-current=true] { background:#28291f; border-color:var(--gold); color:var(--gold) }
+  time,output { font:600 13px ui-monospace,monospace; color:var(--dim) }
+  time { display:block; font-size:11px; margin-bottom:4px }
+  footer { margin-top:10px; color:var(--dim) }
+  .step { gap:4px }
+  .step button { border:1px solid var(--line); padding:8px 11px }
+  output { margin:0 8px; font-size:14px }
+  a { color:var(--gold) }
+  #error { color:#ffa594 }
+  @media (max-width:740px) {
+    main { padding-top:12px }
+    header nav { justify-content:space-between; width:100% }
+    #chapters { grid-template-columns:repeat(3,1fr) }
+    button,a { font-size:13px; padding:8px }
+    #screen { margin:10px 0 }
+    #transport input { margin:0 1px }
+    #transport { padding:1px 4px }
+    footer a { padding:8px 0 }
+  }
+</style>
+<main>
+  <header>
+    <div class="brand">
+      <svg aria-hidden="true" viewBox="0 0 40 40"><rect width="40" height="40" fill="#ffca43"/><path d="M24 3 7 23h11l-2 14 17-21H22z" fill="#0b1724"/></svg>
+      <h1><span class="studio">Kilowatt Tycoon</span>Dirtworks Depot</h1>
+    </div>
+    <nav>
+      <div class="switch"><button data-lang="en" lang="en">English</button><button data-lang="fr-CA" lang="fr-CA">Français</button></div>
+      <div class="switch"><button data-res="hd">1080p</button><button data-res="4k">4K</button></div>
+    </nav>
+  </header>
+  <div id="screen">
+    <video controls playsinline preload="auto"></video>
+    <div id="transport">
+      <button id="play"><svg viewBox="0 0 24 24"><path/></svg></button>
+      <span id="elapsed"></span>
+      <input type="range" min="0" max="899" step="1" value="0">
+      <button id="sound"><svg viewBox="0 0 24 24"><path/></svg></button>
+      <button id="expand"><svg viewBox="0 0 24 24"><path d="M3 3h7v2H5v5H3zm11 0h7v7h-2V5h-5zM3 14h2v5h5v2H3zm16 0h2v7h-7v-2h5z"/></svg></button>
+    </div>
+  </div>
+  <p id="error" role="alert" hidden></p>
+  <nav id="chapters"></nav>
+  <footer>
+    <div class="step"><button id="prev">←</button><output>00:00:00</output><button id="next">→</button></div>
+    <a id="download" download></a>
+  </footer>
+</main>
+<script>
+  const one = s => document.querySelector(s)
+  const film = one('video')
+  const query = new URLSearchParams(location.search)
+  const chapters = [
+    [0, 'Quarry', 'Carrière'], [184, 'Hey, Pat', 'Hé, Pat'], [461, 'Site office', 'Bureau'],
+    [598, 'Exit', 'Sortie'], [687, 'Impact', 'Impact'], [806, 'MCS · 1 MW', 'MCS · 1 MW']
+  ]
+  const frame = () => Math.min(899, Math.floor(film.currentTime * 30 + 0.001))
+  const pad = value => String(value).padStart(2, '0')
+  const clamp = t => Math.min(29.99, Math.max(0, Number(t) || 0))
+  const buttons = chapters.map(([at]) => {
+    const b = document.createElement('button')
+    b.onclick = () => { film.currentTime = (at + 0.1) / 30 }
+    one('#chapters').append(b)
+    return b
+  })
+  const slider = one('input')
+  function controls () {
+    const fr = lang === 'fr-CA'
+    const button = (id, title, icon) => {
+      one(id).title = title
+      one(id).setAttribute('aria-label', title)
+      if (icon) one(id + ' path').setAttribute('d', icon)
+    }
+    button('#play', film.paused ? (fr ? 'Lire' : 'Play') : 'Pause',
+      film.paused ? 'M6 3l15 9L6 21z' : 'M5 4h5v16H5zm9 0h5v16h-5z')
+    button('#sound', film.muted ? (fr ? 'Activer le son' : 'Unmute') : (fr ? 'Couper le son' : 'Mute'),
+      'M2 9h4l6-5v16l-6-5H2z ' + (film.muted ? 'M15 8l3 3 3-3 1 1-3 3 3 3-1 1-3-3-3 3-1-1 3-3-3-3z'
+        : 'M14 8q5 4 0 8v-8zm2-5q12 9 0 18v-3q8-6 0-12z'))
+    button('#expand', fr ? 'Plein écran' : 'Fullscreen')
+    slider.setAttribute('aria-label', fr ? 'Position de lecture' : 'Playback position')
+  }
+  film.controls = false
+  film.onplay = film.onpause = film.onvolumechange = controls
+  film.onclick = one('#play').onclick = () => film.paused ? film.play() : film.pause()
+  one('#sound').onclick = () => { film.muted = !film.muted }
+  one('#expand').onclick = () => {
+    if (document.fullscreenElement) document.exitFullscreen()
+    else if (one('#screen').requestFullscreen) one('#screen').requestFullscreen()
+    else film.webkitEnterFullscreen?.()
+  }
+  slider.oninput = () => { film.currentTime = (+slider.value + 0.1) / 30 }
+  function refresh () {
+    const f = frame()
+    slider.value = f
+    one('#elapsed').textContent = '0:' + pad(film.ended ? 30 : Math.floor(f / 30)) + ' / 0:30'
+    one('output').value = '00:' + pad(Math.floor(f / 30)) + ':' + pad(f % 30)
+    const active = chapters.findLastIndex(([at]) => at <= f)
+    buttons.forEach((b, i) => b.setAttribute('aria-current', i === active))
+  }
+  let lang = query.get('lang') === 'fr-CA' ? 'fr-CA' : 'en'
+  let res = query.get('res') === '4k' ? '4k' : 'hd'
+  let position = clamp(query.get('t'))
+  let resume = false
+  function load () {
+    const fr = lang === 'fr-CA'
+    const suffix = res === 'hd' ? '' : '-4k'
+    const filename = 'zero-emissions-minor-incident-' + lang + suffix + '.mp4'
+    if (film.readyState >= 1) {
+      position = film.ended ? 0 : film.currentTime
+      resume = !film.paused
+    }
+    film.pause()
+    document.documentElement.lang = lang
+    controls()
+    document.querySelectorAll('[data-lang]').forEach(b => b.setAttribute('aria-pressed', b.dataset.lang === lang))
+    document.querySelectorAll('[data-res]').forEach(b => b.setAttribute('aria-pressed', b.dataset.res === res))
+    buttons.forEach((b, i) => {
+      const [f, en, qc] = chapters[i]
+      const t = document.createElement('time')
+      t.textContent = '00:' + pad(Math.floor(f / 30))
+      b.replaceChildren(t, fr ? qc : en)
+    })
+    one('#prev').title = fr ? 'Image précédente' : 'Previous frame'
+    one('#next').title = fr ? 'Image suivante' : 'Next frame'
+    one('#prev').setAttribute('aria-label', one('#prev').title)
+    one('#next').setAttribute('aria-label', one('#next').title)
+    one('#download').textContent = (fr ? 'Télécharger' : 'Download') + (suffix ? ' 4K' : ' 1080p') + ' ↓'
+    one('#error').hidden = true
+    film.onloadedmetadata = () => {
+      film.currentTime = clamp(position)
+      if (resume) film.play().catch(() => {})
+    }
+    film.onerror = () => {
+      one('#error').textContent = (fr ? 'Vidéo indisponible. ' : 'Video unavailable. ') + filename
+      one('#error').hidden = false
+    }
+    const served = location.pathname.startsWith('/recording/')
+    film.src = served ? lang + suffix + '.mp4?v=flight1' : filename
+    one('#download').href = film.src
+    one('#download').download = filename
+  }
+  function step (delta) {
+    film.pause()
+    film.currentTime = clamp((frame() + delta + 0.1) / 30)
+  }
+  one('#prev').onclick = () => step(-1)
+  one('#next').onclick = () => step(1)
+  document.querySelectorAll('[data-lang]').forEach(b => { b.onclick = () => { if (lang !== b.dataset.lang) { lang = b.dataset.lang; load() } } })
+  document.querySelectorAll('[data-res]').forEach(b => { b.onclick = () => { if (res !== b.dataset.res) { res = b.dataset.res; load() } } })
+  document.addEventListener('keydown', e => {
+    if (e.metaKey || e.altKey || e.ctrlKey || e.target === slider) return
+    if (['ArrowLeft', 'ArrowRight'].includes(e.key)) {
+      e.preventDefault()
+      step((e.key === 'ArrowRight' ? 1 : -1) * (e.shiftKey ? 30 : 1))
+    } else if (e.code === 'Space' && e.target === document.body) {
+      e.preventDefault()
+      if (film.paused) film.play()
+      else film.pause()
+    }
+  })
+  film.ontimeupdate = film.onseeked = refresh
+  film.onended = () => { controls(); refresh() }
+  load()
+</script>
+</html>

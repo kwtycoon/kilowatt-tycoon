@@ -805,9 +805,21 @@ fn physical_occupancy_pausing_and_a_superseding_ticket_stop_a_stale_order() {
     assert!(job.try_action(Fit, no_risk).is_err());
     assert_eq!(job.game().cash, cash);
     assert_eq!(job.unit().connectors.revision, [4, 7]);
-    job.play(&[Cancel]);
+    assert!(job.try_action(Cancel, no_risk).is_err());
+    assert!(job.unit().isolated && !job.order.work.verified);
+    job.play(&[
+        Secure,
+        Go(Panel),
+        Tag,
+        Lock,
+        Switch,
+        Directory,
+        Go(Bay),
+        Barriers,
+        Cancel,
+    ]);
     assert_eq!(job.order.work.status, Status::Cancelled);
-    assert!(!job.unit().connectors.service && !job.unit().is_disabled);
+    assert!(!job.unit().connectors.service && !job.unit().is_disabled && !job.unit().isolated);
     assert_eq!(job.unit().fault_occurred_at, Some(91.));
     assert_eq!(job.unit().current_fault, Some(FaultType::CableTheft));
     assert!(
@@ -818,7 +830,7 @@ fn physical_occupancy_pausing_and_a_superseding_ticket_stop_a_stale_order() {
 }
 
 #[test]
-fn superseded_shared_work_releases_its_worker_and_only_its_own_holds_once() {
+fn superseded_shared_work_requires_the_original_owner_to_release_each_hold_once() {
     for was_disabled in [false, true] {
         let mut job = Job::new(true, WarrantyTier::None);
         job.play(SECURE);
@@ -830,7 +842,6 @@ fn superseded_shared_work_releases_its_worker_and_only_its_own_holds_once() {
         );
         job.play(VERIFY);
         job.play(ACCESS);
-        let expected = job.order.work.labour();
         let id = job.order.unit;
         if was_disabled {
             job.world.despawn(id);
@@ -843,9 +854,22 @@ fn superseded_shared_work_releases_its_worker_and_only_its_own_holds_once() {
         }
         let mut state = SystemState::<Desk>::new(&mut job.world);
         let mut desk = state.get_mut(&mut job.world);
-        assert!(desk.cancel_if_stale(&mut job.order));
+        assert!(!desk.cancel_if_stale(&mut job.order));
+        assert!(!desk.cancel_if_stale(&mut job.order));
+        assert!(!desk.tech.is_available());
+        assert!(job.order.work.recovery && job.order.work.lock && job.order.work.tag);
+        assert!(desk.units.get(job.other).unwrap().1.isolated);
+        for action in [Switch, Cancel, Tag, Fit, LoadTest, HandBack] {
+            assert!(job.try_action(action, no_risk).is_err());
+        }
+        job.play(&[Secure, Go(Panel), Tag, Lock]);
+        assert!(job.world.get::<Charger>(job.other).unwrap().isolated);
+        job.play(&[Switch, Directory, Go(Bay), Barriers, Cancel]);
+        let expected = job.order.work.labour();
+        let mut desk = state.get_mut(&mut job.world);
         assert!(!desk.cancel_if_stale(&mut job.order));
         assert!(desk.tech.is_available());
+        assert!(!desk.units.get(job.other).unwrap().1.isolated);
         assert_eq!(
             desk.units.get(job.other).unwrap().1.is_disabled,
             was_disabled
@@ -1215,10 +1239,12 @@ fn a_stale_row_only_releases_original_members() {
     assert!(job.try_action(Switch, no_risk).is_err());
     let mut state = SystemState::<Desk>::new(&mut job.world);
     assert!(
-        state
+        !state
             .get_mut(&mut job.world)
             .cancel_if_stale(&mut job.order)
     );
+    assert!(job.order.work.recovery && job.order.work.off);
+    job.play(&[Switch, Directory, Go(Bay), Barriers, Cancel]);
     for (i, &id) in ids.iter().enumerate() {
         assert_eq!(job.world.get::<Charger>(id).unwrap().is_disabled, i == 23);
     }
@@ -1860,3 +1886,4 @@ fn legacy_power_only_jobs_keep_their_original_target_on_reload() {
 }
 
 mod callouts;
+mod isolation;

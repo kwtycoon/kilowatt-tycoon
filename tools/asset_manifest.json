@@ -2718,6 +2718,26 @@
         "id": 42,
         "name": "DCFC100_Screen",
         "filename": "dcfc100/charger_dcfc100_screen.png"
+      },
+      {
+        "id": 43,
+        "name": "MCS_Available",
+        "filename": "mcs/charger_mcs_available.png"
+      },
+      {
+        "id": 44,
+        "name": "MCS_Charging",
+        "filename": "mcs/charger_mcs_charging.png"
+      },
+      {
+        "id": 45,
+        "name": "MCS_Offline",
+        "filename": "mcs/charger_mcs_offline.png"
+      },
+      {
+        "id": 46,
+        "name": "MCS_Warning",
+        "filename": "mcs/charger_mcs_warning.png"
       }
     ]
   },

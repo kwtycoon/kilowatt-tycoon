@@ -302,6 +302,7 @@ pub(super) fn passenger(kind: VehicleType, id: Entity) -> Option<u32> {
 struct Car {
     root: Entity,
     kind: VehicleType,
+    inlet: kilowatt_tycoon::components::ConnectorStandard,
     pose: Transform,
     angle: f32,
     travel: f32,
@@ -487,8 +488,12 @@ fn project(
             // Emergency routes encode +X headings clockwise, opposite to Northstar.
             let yaw = if emergency { -yaw } else { yaw };
             let variant = passenger(kind, id);
+            // Keep the same physical inlet from approach through release.
+            let inlet = driver.map(|d| d.port().inlet).unwrap_or_else(|| {
+                kilowatt_tycoon::components::VehiclePort::variant(kind, id.index()).inlet
+            });
             if let Some(old) = fleet.get(&id)
-                && (old.kind != kind || !nodes.contains(old.root))
+                && (old.kind != kind || old.inlet != inlet || !nodes.contains(old.root))
                 && let Some(old) = fleet.remove(&id)
             {
                 commands.entity(old.root).try_despawn();
@@ -550,11 +555,12 @@ fn project(
                             }
                             parts.special(&mut meshes, parent, kind, livery);
                         }
-                        parts.access(parent, kind, variant);
+                        parts.access(parent, kind, variant, inlet);
                     })
                     .id();
                 Car {
                     root,
+                    inlet,
                     kind,
                     pose,
                     angle: yaw,
@@ -836,6 +842,7 @@ mod tests {
     fn car() -> Car {
         Car {
             root: Entity::PLACEHOLDER,
+            inlet: kilowatt_tycoon::components::ConnectorStandard::Ccs1,
             kind: VehicleType::Sedan,
             pose: Transform::from_scale(Vec3::splat(CAR_SCALE)),
             angle: 0.,

@@ -235,7 +235,7 @@ pub fn spawn_power_panel(parent: &mut ChildSpawnerCommands, image_assets: &Image
                 ));
             });
 
-        spawn_labeled_row(panel, "Solar exports", "--", PowerSolarExportLabel);
+        spawn_labeled_row(panel, "Grid exports", "--", PowerSolarExportLabel);
 
         // Battery bar with SOC and rate indicator
         panel.spawn((
@@ -380,9 +380,15 @@ pub fn update_power_panel_basic(
 
     // Peak demand with cost
     for mut text in &mut peak_demand {
-        let peak_kw = site_state.utility_meter.peak_demand_kw;
-        let cost = site_state.utility_meter.demand_charge;
-        **text = format!("{peak_kw:.0} kW  ·  ${cost:.2}/day");
+        let meter = &site_state.utility_meter;
+        let peak_kw = meter.closing_demand_kw();
+        let cost = meter.closing_demand_charge();
+        let provisional = if peak_kw > meter.peak_demand_kw {
+            " est."
+        } else {
+            ""
+        };
+        **text = format!("{peak_kw:.0} kW{provisional}  ·  ${cost:.2}/day");
     }
 
     // Transformer temp - find hottest transformer at this site
@@ -464,8 +470,11 @@ pub fn update_power_panel_capacity(
         .filter(|(_, owner)| Some(owner.site_id) == multi_site.viewed_site_id)
         .fold(0., |sum, (c, _)| sum + c.max_power_kw);
     for mut text in &mut charger_capacity {
-        if site_limit_kva > 0.0 && total_charger_capacity > site_limit_kva {
-            **text = format!("{total_charger_capacity:.0} kW (limited)");
+        let constraint = multi_site
+            .active_site()
+            .map_or("", |s| s.supply_limit.label());
+        if !constraint.is_empty() {
+            **text = format!("{total_charger_capacity:.0} kW · {constraint}");
         } else {
             **text = format!("{total_charger_capacity:.0} kW");
         }
@@ -589,7 +598,10 @@ pub fn update_power_panel_resources(
             .current_export_rate(game_clock.game_time);
         let effective_export_rate = base_export_rate * export_mult;
 
-        if policy == SolarExportPolicy::Never || site_state.grid.total_solar_kw <= 0.0 {
+        if (policy == SolarExportPolicy::Never || site_state.grid.total_solar_kw <= 0.0)
+            && export_kw <= 0.
+            && site_state.utility_meter.total_export_revenue <= 0.
+        {
             **text = "--".to_string();
             *color = TextColor(Color::srgb(0.7, 0.7, 0.7));
         } else if export_kw > 0.1 && has_events {

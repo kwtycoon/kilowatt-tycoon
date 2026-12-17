@@ -86,6 +86,8 @@ pub struct DriverSchedule {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DriverData {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inlet: Option<crate::components::ConnectorStandard>,
     pub id: String,
     /// Optional vehicle EVCC MAC; auto-generated if absent.
     #[serde(default)]

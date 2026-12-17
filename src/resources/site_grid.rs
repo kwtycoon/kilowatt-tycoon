@@ -414,34 +414,81 @@ pub enum ChargerPadType {
     DCFC100, // 100kW DCFC with built-in video ads
     DCFC150, // 150kW standard DCFC
     DCFC350, // 350kW premium DCFC
+    MCS1000, // 1 MW, one suspended lead
+    L2Nacs,
+    DCFC100Nacs,
+    DCFC150Nacs,
+    DCFC150Mixed,
+    DCFC350Nacs,
+    DCFC350Mixed,
 }
 
 impl ChargerPadType {
+    /// A pad stores its purchased wiring so routing also works while the
+    /// corresponding entity is being rebuilt after loading a company.
+    pub fn cabinet(self) -> Self {
+        use ChargerPadType::*;
+        match self {
+            L2Nacs => L2,
+            DCFC100Nacs => DCFC100,
+            DCFC150Nacs | DCFC150Mixed => DCFC150,
+            DCFC350Nacs | DCFC350Mixed => DCFC350,
+            base => base,
+        }
+    }
+
+    pub fn accepts_port(self, port: crate::components::VehiclePort) -> bool {
+        self.lead_set()
+            .matching(port, self.to_charger_type())
+            .is_some()
+    }
+
     /// Get the rated power in kW for this charger type
     pub fn power_kw(&self) -> f32 {
         match self {
-            ChargerPadType::L2 => 11.5,
+            Self::L2 | Self::L2Nacs => 11.5,
             ChargerPadType::DCFC50 => 50.0,
-            ChargerPadType::DCFC100 => 100.0,
-            ChargerPadType::DCFC150 => 150.0,
-            ChargerPadType::DCFC350 => 350.0,
+            Self::DCFC100 | Self::DCFC100Nacs => 100.0,
+            Self::DCFC150 | Self::DCFC150Nacs | Self::DCFC150Mixed => 150.0,
+            Self::DCFC350 | Self::DCFC350Nacs | Self::DCFC350Mixed => 350.0,
+            ChargerPadType::MCS1000 => 1000.0,
         }
     }
 
     /// Check if this is a DCFC (DC Fast Charger) type
     pub fn is_dcfc(&self) -> bool {
-        matches!(
-            self,
-            ChargerPadType::DCFC50
-                | ChargerPadType::DCFC100
-                | ChargerPadType::DCFC150
-                | ChargerPadType::DCFC350
-        )
+        !matches!(self, Self::L2 | Self::L2Nacs)
+    }
+
+    pub fn lead_set(self) -> crate::components::LeadSet {
+        use crate::components::{ConnectorStandard::*, LeadSet};
+        match self {
+            Self::L2 => LeadSet::single(J1772),
+            Self::DCFC100 => LeadSet::single(Ccs1),
+            Self::DCFC50 | Self::DCFC150 | Self::DCFC350 => LeadSet::dual(Ccs1, Ccs1),
+            Self::MCS1000 => LeadSet::single(Mcs),
+            Self::L2Nacs | Self::DCFC100Nacs => LeadSet::single(Nacs),
+            Self::DCFC150Nacs | Self::DCFC350Nacs => LeadSet::dual(Nacs, Nacs),
+            Self::DCFC150Mixed | Self::DCFC350Mixed => LeadSet::dual(Ccs1, Nacs),
+        }
+    }
+
+    pub fn accepts_vehicle(self, vehicle: VehicleType) -> bool {
+        self.lead_set().accepts(vehicle, self.to_charger_type())
     }
 
     /// Check if this charger type has built-in video ads
     pub fn has_built_in_video_ads(&self) -> bool {
-        matches!(self, ChargerPadType::DCFC100)
+        matches!(self.cabinet(), ChargerPadType::DCFC100)
+    }
+
+    pub fn tier(self) -> crate::components::ChargerTier {
+        use crate::components::ChargerTier;
+        match self.cabinet() {
+            Self::DCFC50 => ChargerTier::Value,
+            Self::DCFC350 | Self::MCS1000 => ChargerTier::Premium,
+            _ => ChargerTier::Standard,
+        }
     }
 
     /// Convert to the runtime ChargerType enum
@@ -1159,7 +1206,13 @@ impl SiteGrid {
     }
 
     pub fn accepts_charger(&self, bay: (i32, i32), model: ChargerPadType) -> bool {
-        self.get_content(bay.0, bay.1) != TileContent::QuarryBay || model != ChargerPadType::L2
+        match self.get_content(bay.0, bay.1) {
+            TileContent::QuarryBay => model.accepts_vehicle(VehicleType::HaulTruck),
+            TileContent::BoatSlip | TileContent::CamperBay => {
+                model.accepts_vehicle(VehicleType::CamperVan)
+            }
+            _ => true,
+        }
     }
 
     /// Install a charger on the pad indicated by the parking bay's orientation.
@@ -1171,7 +1224,12 @@ impl SiteGrid {
     ) -> Result<(), String> {
         let pos = self.free_charger_pad(bay_x, bay_y)?;
         if !self.accepts_charger((bay_x, bay_y), charger_type) {
-            return Err("Quarry equipment needs a DC fast charger".to_string());
+            return Err(if charger_type == ChargerPadType::MCS1000 {
+                "MCS needs a road or quarry bay"
+            } else {
+                "This bay needs a compatible connector"
+            }
+            .to_string());
         }
         let pad = self.tiles.get_mut(&pos).expect("validated pad");
         pad.charger_surface = Some(pad.content);

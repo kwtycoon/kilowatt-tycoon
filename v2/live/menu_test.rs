@@ -241,7 +241,7 @@ fn click(
             return;
         }
         pos
-    } else if frame == 20 {
+    } else if frame == 21 {
         let site = sites.active_site().unwrap();
         let pos = SiteGrid::grid_to_world(8, 5) + site.world_offset();
         projection
@@ -277,6 +277,18 @@ fn click(
                 13 => tool.is_some_and(|b| b.tool == BuildTool::ChargerL2),
                 15 => kit.get(entity).ok() == Some(&Pick::Finish(2)),
                 17 => kit.get(entity).ok() == Some(&Pick::Swivel),
+                19 => {
+                    kit.get(entity).ok()
+                        == Some(&Pick::Wiring(
+                            kilowatt_tycoon::systems::garage::Wiring::Nacs,
+                        ))
+                }
+                306 => {
+                    kit.get(entity).ok()
+                        == Some(&Pick::Wiring(
+                            kilowatt_tycoon::systems::garage::Wiring::Mixed,
+                        ))
+                }
                 30 | 55 | 207 => action == Some(&Action::Close),
                 33 | 45 | 50 | 194 | 224 | 358 | 374 | 394 => action == Some(&Action::Manage),
                 35 => action == Some(&Action::Open(Tab::StrategyPricing)),
@@ -463,7 +475,7 @@ fn check(
             assert!(mode.compact && !mode.drawer);
         }
         11 => assert!(mode.drawer && !build.is_open),
-        19 => {
+        20 => {
             assert_eq!(build.selected_tool, BuildTool::ChargerL2);
             test.cash = game.cash;
             capture(&mut commands, &mut test, "build");
@@ -473,10 +485,11 @@ fn check(
             assert!(site.grid.validate_for_open().can_open);
             let installed = chargers.single().expect("customized charger");
             assert_eq!(installed.connectors.finish, 2);
+            assert_eq!(installed.connector_name(), "NACS");
             assert_eq!(installed.connectors.reinforced_guide, [true, false]);
             assert_eq!(
                 test.cash - game.cash,
-                (BuildTool::ChargerL2.cost() + 85) as f32
+                (BuildTool::ChargerL2.cost() + 85 + 125) as f32
             );
             game.ledger.verify_cash(game.cash).unwrap();
             test.cash = game.cash;
@@ -629,6 +642,7 @@ fn check(
             assert_eq!(nav.secondary, Tab::BuildChargers);
             assert_eq!(build.selected_tool, BuildTool::ChargerDCFC150);
         }
+        307 => capture(&mut commands, &mut test, "mixed"),
         311 => {
             assert_eq!(nav.secondary, Tab::BuildInfra);
             assert_eq!(build.selected_tool, BuildTool::Transformer500kVA);

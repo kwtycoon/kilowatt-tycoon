@@ -74,6 +74,7 @@ impl Plugin for ResourcesPlugin {
             .init_resource::<SelectedChargerEntity>()
             .init_resource::<TicketCounter>()
             .init_resource::<BuildState>()
+            .init_resource::<crate::systems::garage::Kit>()
             // SiteGrid is now per-site in SiteState, no global resource
             .init_resource::<crate::systems::AmbientTrafficTimer>()
             // Environment (global - affects all sites)

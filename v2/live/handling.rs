@@ -427,7 +427,13 @@ fn advance(
             let active_lead = unit
                 .connectors
                 .engaged
-                .or_else(|| existing.map(|v| usize::from(v.plan.side < 0.)));
+                .or_else(|| existing.map(|v| usize::from(v.plan.side < 0.)))
+                .or_else(|| {
+                    unit.lead_set()
+                        .mixed()
+                        .then(|| unit.head_for(d.port()))
+                        .flatten()
+                });
             let mut plan = Plan::new(body, d.vehicle_type, variant, model, base, active_lead);
             let cursor = if let Some(v) = existing {
                 plan.resume(&v.plan, v.cursor)

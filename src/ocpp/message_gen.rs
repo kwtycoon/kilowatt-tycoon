@@ -16,7 +16,7 @@ use crate::components::driver::Driver;
 use crate::components::hacker::HackerAttackType;
 use crate::components::site::BelongsToSite;
 use crate::events::{HackerAttackEvent, HackerDetectedEvent, RemoteActionResultEvent};
-use crate::protocol_session::{SessionMeter, charging_at, network_charger_id};
+use crate::protocol_session::{charging_at, network_charger_id, visit_is_live};
 use crate::resources::GameClock;
 
 use super::ports_registry::{PortEntry, PortsRegistry};
@@ -45,18 +45,18 @@ pub fn ocpp_boot_system(
     }
 
     for entity in removed.read() {
-        if let Some(state) = queue.charger_state.remove(&entity)
-            && let Some(port) = ports
+        if let Some(state) = queue.charger_state.remove(&entity) {
+            for port in ports
                 .entries
                 .iter_mut()
-                .rev()
-                .find(|p| p.charge_point_id == state.charger_id)
-        {
-            port.decommissioned_ts = Some(
-                queue
-                    .game_time_to_utc(game_clock.total_game_time)
-                    .to_rfc3339(),
-            );
+                .filter(|p| p.charge_point_id == state.charger_id && p.decommissioned_ts.is_none())
+            {
+                port.decommissioned_ts = Some(
+                    queue
+                        .game_time_to_utc(game_clock.total_game_time)
+                        .to_rfc3339(),
+                );
+            }
         }
     }
 
@@ -70,6 +70,7 @@ pub fn ocpp_boot_system(
         let charger_id = network_charger_id(charger, site_tag);
         state.charger_id.clone_from(&charger_id);
         state.boot_sent = true;
+        state.profile = None;
         state.next_heartbeat_second = None;
 
         let timestamp = queue.game_time_to_utc(game_clock.total_game_time);
@@ -78,24 +79,28 @@ pub fn ocpp_boot_system(
         // A remote reboot repeats BootNotification on the same physical port.
         if first_boot {
             let location_id = format!("site-{}", site_tag.map_or(0, |s| s.site_id.0));
-            let connector_type = match charger.charger_type {
-                ChargerType::DcFast => "CCS1",
-                ChargerType::AcLevel2 => "J1772",
-            };
-            ports.entries.push(PortEntry {
-                charge_point_id: charger_id.clone(),
-                location_id,
-                port_id: "1".to_string(),
-                connector_id: "1".to_string(),
-                connector_type: connector_type.to_string(),
-                commissioned_ts: Some(ts_iso.clone()),
-                decommissioned_ts: None,
-                max_power_kw: charger.rated_power_kw,
-            });
+            for head in 0..charger.lead_count() {
+                let connector_type = charger.lead_set().standard(head).name();
+                ports.entries.push(PortEntry {
+                    charge_point_id: charger_id.clone(),
+                    location_id: location_id.clone(),
+                    port_id: "1".to_string(),
+                    connector_id: (head + 1).to_string(),
+                    connector_type: connector_type.to_string(),
+                    commissioned_ts: Some(ts_iso.clone()),
+                    decommissioned_ts: None,
+                    max_power_kw: charger.rated_power_kw,
+                });
+            }
         }
 
         // Determine model from charger type
         let model = match charger.charger_type {
+            ChargerType::DcFast
+                if charger.lead_set().a == crate::components::ConnectorStandard::Mcs =>
+            {
+                "MCS-1000kW".into()
+            }
             ChargerType::DcFast => format!("DCFC-{}kW", charger.rated_power_kw),
             ChargerType::AcLevel2 => format!("AC-L2-{}kW", charger.rated_power_kw),
         };
@@ -169,6 +174,7 @@ fn push_charger_status(
     };
     push_status_notif(
         queue,
+        (charger.last_head() + 1) as u32,
         charger_id,
         &timestamp.to_rfc3339(),
         timestamp,
@@ -184,6 +190,7 @@ fn push_charger_status(
 
 fn push_status_notif(
     queue: &mut OcppMessageQueue,
+    connector_id: u32,
     charger_id: &str,
     ts_iso: &str,
     timestamp: chrono::DateTime<chrono::Utc>,
@@ -194,7 +201,7 @@ fn push_status_notif(
     vendor_error_code: Option<String>,
 ) {
     let notif = StatusNotificationRequest {
-        connector_id: 1,
+        connector_id,
         error_code,
         status,
         timestamp: Some(timestamp),
@@ -261,7 +268,8 @@ pub fn ocpp_status_system(
 /// response pair is emitted before the normal Preparing -> StartTransaction ->
 /// Charging sequence, matching real CSMS-initiated session starts.
 pub fn ocpp_start_transaction_system(
-    chargers: Query<(Entity, &Charger)>,
+    sites: Option<Res<crate::resources::MultiSiteManager>>,
+    chargers: Query<(Entity, &Charger, Option<&BelongsToSite>)>,
     drivers: Query<(Entity, &Driver)>,
     mut queue: ResMut<OcppMessageQueue>,
     game_clock: Res<GameClock>,
@@ -270,8 +278,14 @@ pub fn ocpp_start_transaction_system(
         return;
     }
 
-    for (entity, charger) in chargers.iter() {
-        if !charger.is_charging {
+    for (entity, charger, owner) in chargers.iter() {
+        if !visit_is_live(sites.as_deref(), owner) {
+            continue;
+        }
+        let paid = queue.get_or_create(entity).meter.pending(charger);
+        if paid.is_none()
+            && (!charger.is_charging || charger.isolated || charger.connectors.interrupted)
+        {
             continue;
         }
 
@@ -294,19 +308,28 @@ pub fn ocpp_start_transaction_system(
             .find(|(_, d)| charging_at(d, entity))
             .map(|(de, d)| (de, d.evcc_id.clone(), d.is_roaming));
 
-        let (driver_entity, id_tag, is_roaming) = match driver_info {
-            Some((de, evcc, roaming)) => (Some(de), format!("VID:{evcc}"), roaming),
-            None => (None, "VID:000000000000".to_string(), false),
+        let (driver_entity, id_tag, is_roaming) = if let Some(r) = paid {
+            (None, format!("VID:{}", r.evcc_id), r.roaming)
+        } else {
+            match driver_info {
+                Some((de, evcc, roaming)) => (Some(de), format!("VID:{evcc}"), roaming),
+                None => (None, "VID:000000000000".to_string(), false),
+            }
         };
 
         // The register includes energy dispensed before an interrupted
         // transaction, even if the game didn't book a payment for it.
-        let meter_start_wh = queue
-            .get_or_create(entity)
-            .meter_start_wh
-            .max((charger.total_energy_delivered_kwh * 1000.0).round() as i32);
+        let meter_start_wh = queue.get_or_create(entity).meter_start_wh.max(
+            (paid.map_or(charger.total_energy_delivered_kwh, |r| r.opening_kwh) * 1000.0).round()
+                as i32,
+        );
         let transaction_id = queue.next_transaction_id();
-        let timestamp = queue.game_time_to_utc(game_clock.total_game_time);
+        let connector_id = (paid.map_or_else(|| charger.last_head(), |r| r.head) + 1) as u32;
+        let opened = paid
+            .map(|r| r.opened_at)
+            .or(charger.opened_at)
+            .unwrap_or(game_clock.total_game_time);
+        let timestamp = queue.game_time_to_utc(opened);
         let charger_id = queue.get_or_create(entity).charger_id.clone();
 
         // For roaming sessions, emit RemoteStartTransaction (CSMS → CP) first
@@ -315,7 +338,7 @@ pub fn ocpp_start_transaction_system(
             let remote_uid = new_unique_id();
 
             let remote_start = RemoteStartTransactionRequest {
-                connector_id: Some(1),
+                connector_id: Some(connector_id),
                 id_tag: id_tag.clone(),
                 charging_profile: None,
             };
@@ -341,12 +364,12 @@ pub fn ocpp_start_transaction_system(
         // kwwhat does not rely on this sequence and accounts for charger being offline
         // but still a right thing to do: Preparing → StartTransaction → Charging
         let ts_prep = (timestamp - chrono::Duration::seconds(2)).to_rfc3339();
-        let ts_tx = (timestamp - chrono::Duration::seconds(1)).to_rfc3339();
+        let ts_tx = timestamp.to_rfc3339();
         let ts_charging = timestamp.to_rfc3339();
 
         // 1. StatusNotification(Preparing) -- marks the start of a charge attempt
         let preparing = StatusNotificationRequest {
-            connector_id: 1,
+            connector_id,
             error_code: ChargePointErrorCode::NoError,
             status: ChargePointStatus::Preparing,
             timestamp: Some(timestamp - chrono::Duration::seconds(2)),
@@ -364,10 +387,10 @@ pub fn ocpp_start_transaction_system(
         // 2. StartTransaction Call
         let uid = new_unique_id();
         let start_tx = StartTransactionRequest {
-            connector_id: 1,
+            connector_id,
             id_tag: id_tag.clone(),
             meter_start: meter_start_wh,
-            timestamp: timestamp - chrono::Duration::seconds(1),
+            timestamp,
             reservation_id: None,
         };
         queue.push_with_log(
@@ -394,7 +417,7 @@ pub fn ocpp_start_transaction_system(
 
         // 4. StatusNotification(Charging) -- suppresses duplicate from status_system
         let charging = StatusNotificationRequest {
-            connector_id: 1,
+            connector_id,
             error_code: ChargePointErrorCode::NoError,
             status: ChargePointStatus::Charging,
             timestamp: Some(timestamp),
@@ -413,11 +436,12 @@ pub fn ocpp_start_transaction_system(
         // ocpp_status_system doesn't emit a duplicate Charging notification.
         let state = queue.get_or_create(entity);
         state.transaction_id = Some(transaction_id);
+        state.connector_id = connector_id;
         state.meter_start_wh = meter_start_wh;
-        state.meter = SessionMeter::start(charger);
+        state.meter.open(charger);
         state.active_driver = driver_entity;
         state.active_id_tag = Some(id_tag.clone());
-        state.last_meter_game_time = game_clock.total_game_time;
+        state.last_meter_game_time = opened;
         state.last_status = Some(ChargePointStatus::Charging);
 
         info!(
@@ -462,7 +486,7 @@ pub fn ocpp_stop_transaction_system(
             let state = queue.charger_state.get(&entity)?;
             let txn_id = state.transaction_id?;
 
-            if charger.is_charging {
+            if charger.is_charging && state.meter.pending(charger).is_none() {
                 return None;
             }
 
@@ -475,7 +499,8 @@ pub fn ocpp_stop_transaction_system(
                 .meter_start_wh
                 .saturating_add((kwh * 1000.0).round() as i32);
             let is_fault = charger.current_fault.is_some();
-            let reason = if is_fault {
+            let reason = if is_fault || state.meter.pending(charger).is_some_and(|r| r.interrupted)
+            {
                 Some(Reason::PowerLoss)
             } else {
                 Some(Reason::Local)
@@ -535,8 +560,10 @@ pub fn ocpp_stop_transaction_system(
         let final_status = if is_fault {
             None
         } else {
+            let connector_id = queue.get_or_create(entity).connector_id;
             push_status_notif(
                 &mut queue,
+                connector_id,
                 &charger_id,
                 &ts_finishing,
                 timestamp + chrono::Duration::seconds(1),
@@ -548,6 +575,7 @@ pub fn ocpp_stop_transaction_system(
             );
             push_status_notif(
                 &mut queue,
+                connector_id,
                 &charger_id,
                 &ts_available,
                 timestamp + chrono::Duration::seconds(2),
@@ -566,6 +594,9 @@ pub fn ocpp_stop_transaction_system(
                 "OCPP StopTransaction: charger={}, txn={}",
                 charger_id, txn_id
             );
+            if let Ok((_, charger)) = chargers.get(entity) {
+                state.meter.close(charger);
+            }
             state.transaction_id = None;
             state.meter_start_wh = meter_stop_wh;
             state.active_driver = None;
@@ -582,13 +613,17 @@ pub fn ocpp_stop_transaction_system(
 // ─────────────────────────────────────────────────────
 
 /// Compute outlet voltage (V) for a charger given the vehicle's SOC.
-/// DCFC: models a 400V-class battery pack, 300 V at 0% rising to 400 V at 100%.
+/// DC uses an illustrative 300–400 V pack, or 700–900 V on MCS.
 /// L2 AC: fixed 240 V nominal.
-fn outlet_voltage(charger_type: ChargerType, soc_pct: Option<f32>) -> f32 {
+fn outlet_voltage(charger_type: ChargerType, soc_pct: Option<f32>, mcs: bool) -> f32 {
     match charger_type {
         ChargerType::DcFast => {
             let soc_frac = soc_pct.unwrap_or(50.0) / 100.0;
-            300.0 + soc_frac * 100.0
+            if mcs {
+                700. + 200. * soc_frac
+            } else {
+                300.0 + soc_frac * 100.0
+            }
         }
         ChargerType::AcLevel2 => 240.0,
     }
@@ -597,7 +632,8 @@ fn outlet_voltage(charger_type: ChargerType, soc_pct: Option<f32>) -> f32 {
 /// Periodically emit `MeterValues` for all actively charging connectors.
 /// Samples: energy (Wh), power (W), SoC (%), voltage (V), current (A).
 pub fn ocpp_meter_values_system(
-    chargers: Query<(Entity, &Charger)>,
+    sites: Option<Res<crate::resources::MultiSiteManager>>,
+    chargers: Query<(Entity, &Charger, Option<&BelongsToSite>)>,
     drivers: Query<&Driver>,
     mut queue: ResMut<OcppMessageQueue>,
     game_clock: Res<GameClock>,
@@ -609,23 +645,34 @@ pub fn ocpp_meter_values_system(
     let now = game_clock.total_game_time;
 
     // Collect what we need to avoid borrow conflicts
-    let to_send: Vec<(Entity, String, i32, f32, f32, Option<f32>, ChargerType)> = chargers
+    let to_send: Vec<(
+        Entity,
+        String,
+        i32,
+        f32,
+        f32,
+        Option<f32>,
+        ChargerType,
+        bool,
+    )> = chargers
         .iter()
-        .filter_map(|(entity, charger)| {
-            if !charger.is_charging {
+        .filter_map(|(entity, charger, owner)| {
+            if !charger.is_charging || !visit_is_live(sites.as_deref(), owner) {
                 return None;
             }
 
             let state = queue.charger_state.get(&entity)?;
             let txn_id = state.transaction_id?;
 
-            if now - state.last_meter_game_time < METER_VALUES_INTERVAL_GAME_SECS {
+            if now - state.last_meter_game_time + METER_VALUES_INTERVAL_GAME_SECS * f32::EPSILON
+                < METER_VALUES_INTERVAL_GAME_SECS
+            {
                 return None;
             }
 
             let active_driver = state.active_driver.and_then(|de| drivers.get(de).ok());
 
-            let soc = active_driver.map(|d| d.charge_progress() * 100.0);
+            let soc = active_driver.map(|d| d.battery().soc * 100.0);
 
             let session_energy_wh = active_driver
                 .map(|d| d.charge_received_kwh * 1000.0)
@@ -641,15 +688,16 @@ pub fn ocpp_meter_values_system(
                 power_w,
                 soc,
                 charger.charger_type,
+                charger.lead_set().a == crate::components::ConnectorStandard::Mcs,
             ))
         })
         .collect();
 
-    for (entity, charger_id, txn_id, energy_wh, power_w, soc, charger_type) in to_send {
+    for (entity, charger_id, txn_id, energy_wh, power_w, soc, charger_type, mcs) in to_send {
         let timestamp = queue.game_time_to_utc(now);
         let ts_iso = timestamp.to_rfc3339();
 
-        let voltage_v = outlet_voltage(charger_type, soc);
+        let voltage_v = outlet_voltage(charger_type, soc, mcs);
         let current_a = if voltage_v > 0.0 {
             power_w / voltage_v
         } else {
@@ -708,7 +756,7 @@ pub fn ocpp_meter_values_system(
         }
 
         let meter = MeterValuesRequest {
-            connector_id: 1,
+            connector_id: queue.get_or_create(entity).connector_id,
             transaction_id: Some(txn_id),
             meter_value: vec![MeterValue {
                 timestamp,
@@ -898,51 +946,40 @@ pub fn ocpp_day_end_system(
 }
 
 // ─────────────────────────────────────────────────────
-//  9. SetChargingProfile system (peak shave threshold)
+//  9. SetChargingProfile system (cabinet output ceiling)
 // ─────────────────────────────────────────────────────
 
-/// Emit `SetChargingProfile` (CSMS → CP) with a `ChargePointMaxProfile`
-/// whenever the player changes the peak shave threshold.
-///
-/// Uses a `Local` to track the last-emitted threshold so we only emit
-/// on actual changes.
+/// Advertise the maximum available to one cabinet on its own path.
+/// The BESS peak-shave target is not a per-charger output limit.
 pub fn ocpp_charging_profile_system(
-    chargers: Query<(Entity, &Charger)>,
+    chargers: Query<(Entity, &Charger, &BelongsToSite)>,
     mut queue: ResMut<OcppMessageQueue>,
     game_clock: Res<GameClock>,
     multi_site: Res<crate::resources::MultiSiteManager>,
-    mut last_threshold: Local<Option<f32>>,
 ) {
     if !queue.is_active() {
         return;
     }
-
-    let Some(site_state) = multi_site.active_site() else {
-        return;
-    };
-
-    let current_threshold = site_state.bess_state.peak_shave_threshold;
-
-    let threshold_changed = match *last_threshold {
-        Some(prev) => (prev - current_threshold).abs() > f32::EPSILON,
-        None => true,
-    };
-
-    if !threshold_changed {
-        return;
-    }
-    *last_threshold = Some(current_threshold);
-
-    let site_capacity_kva = site_state.effective_capacity_kva();
-    let limit_watts = site_capacity_kva * current_threshold * 1000.0;
     let timestamp = queue.game_time_to_utc(game_clock.total_game_time);
     let ts_iso = timestamp.to_rfc3339();
-
-    for (entity, _charger) in chargers.iter() {
-        let state = queue.get_or_create(entity);
-        if !state.boot_sent {
+    for (entity, c, owner) in &chargers {
+        if multi_site.viewed_site_id != Some(owner.site_id) {
             continue;
         }
+        let Some(limit) = c.profile_kw else {
+            continue;
+        };
+        let limit_watts = (limit * 1000.).floor() as i64;
+        let phases = if c.charger_type == ChargerType::AcLevel2 {
+            1
+        } else {
+            3
+        };
+        let state = queue.get_or_create(entity);
+        if !state.boot_sent || state.profile == Some((limit_watts, phases)) {
+            continue;
+        }
+        state.profile = Some((limit_watts, phases));
         let charger_id = state.charger_id.clone();
 
         let uid = new_unique_id();
@@ -963,8 +1000,8 @@ pub fn ocpp_charging_profile_system(
                     charging_rate_unit: ChargingRateUnitType::W,
                     charging_schedule_period: vec![ChargingSchedulePeriod {
                         start_period: 0,
-                        limit: Decimal::from(limit_watts as i64),
-                        number_phases: Some(3),
+                        limit: Decimal::from(limit_watts),
+                        number_phases: Some(phases),
                     }],
                     min_charging_rate: None,
                 },
@@ -1030,8 +1067,10 @@ pub fn ocpp_hacker_event_system(
                 state.charger_id.clone()
             };
 
+            let connector_id = queue.get_or_create(entity).connector_id;
             push_status_notif(
                 &mut queue,
+                connector_id,
                 &charger_id,
                 &ts_iso,
                 timestamp,
@@ -1070,8 +1109,10 @@ pub fn ocpp_hacker_event_system(
                 state.charger_id.clone()
             };
 
+            let connector_id = queue.get_or_create(entity).connector_id;
             push_status_notif(
                 &mut queue,
+                connector_id,
                 &charger_id,
                 &ts_iso,
                 timestamp,

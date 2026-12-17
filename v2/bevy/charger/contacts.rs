@@ -22,15 +22,20 @@ fn darken(rgb: u32, scale: f32) -> u32 {
 // Split the convex outer outline into a cell for each pin by clipping
 // against perpendicular bisectors. This lets us triangulate the annuli
 // with actual holes, including the unused L1 and L2 wells on a DC plug.
-fn cell(outline: &[Vec2], pin: usize, siblings: std::ops::Range<usize>) -> Vec<Vec2> {
-    let (x, y, _) = PINS[pin];
+fn cell(
+    outline: &[Vec2],
+    pin: usize,
+    siblings: std::ops::Range<usize>,
+    pins: &[(f32, f32, f32); 7],
+) -> Vec<Vec2> {
+    let (x, y, _) = pins[pin];
     let center = vec2(x, y);
     let mut shape = outline.iter().map(|p| *p - center).collect::<Vec<_>>();
     for j in siblings {
         if pin == j {
             continue;
         }
-        let d = vec2(PINS[j].0, PINS[j].1) - center;
+        let d = vec2(pins[j].0, pins[j].1) - center;
         let signed = |v: Vec2| v.dot(d) - 0.5 * d.length_squared();
         let mut cut = Vec::with_capacity(shape.len() + 1);
         for (i, &a) in shape.iter().enumerate() {
@@ -112,10 +117,15 @@ fn stamp(dst: &mut Batch, p: Vec2, dir: Vec2, width: f32) {
     );
 }
 
-fn plate(dst: &mut Batch, low: bool, condition: usize) {
+fn plate(dst: &mut Batch, low: bool, condition: usize, model: usize) {
     // The round upper shell indexes at twelve o'clock. The oblong lower
     // section has two semicircular lobes centred on the two DC contacts.
-    let (y, r, e, range) = if low {
+    let pins = pins(model);
+    let (y, r, e, range) = if model == MCS {
+        (0., 0.022, 0., 0..7)
+    } else if is_nacs(model) {
+        (0., 0.015, 0., 0..5)
+    } else if low {
         (-0.064, 0.0195, 0.019, 5..7)
     } else {
         (0., 0.033, 0., 0..5)
@@ -138,16 +148,27 @@ fn plate(dst: &mut Batch, low: bool, condition: usize) {
             boundary.push((center, radial));
         }
     }
+    if model == MCS || is_nacs(model) {
+        // The outward normal selects the furthest of the three rounded
+        // corners. The straight segments are tangent to adjoining arcs.
+        for (center, normal) in &mut boundary {
+            *center = if is_nacs(model) {
+                nacs_corner(*normal)
+            } else {
+                mcs_corner(*normal)
+            };
+        }
+    }
     let outer = |point: &(Vec2, Vec2)| point.0 + point.1 * (r - 0.0016);
     let perimeter = boundary.iter().map(outer).collect::<Vec<_>>();
     let tone = [0x34383b, 0x393c3d, 0x424241, 0x504942, 0x635242][condition];
     for pin in range.clone() {
-        let (px, py, pr) = PINS[pin];
+        let (px, py, pr) = pins[pin];
         face(
             dst,
             vec2(px, py),
             1.315 * pr,
-            &cell(&perimeter, pin, range.clone()),
+            &cell(&perimeter, pin, range.clone(), pins),
             tone,
         );
     }
@@ -172,6 +193,19 @@ fn plate(dst: &mut Batch, low: bool, condition: usize) {
     ] {
         ring(dst, off, z, slope, color);
         dst.join(length);
+    }
+    if is_nacs(model) {
+        return;
+    }
+    if model == MCS {
+        for side in [-1., 1.] {
+            let p = vec2(side * 0.007, 0.009);
+            stamp(dst, p, vec2(0.006, 0.), 0.001);
+            if side > 0. {
+                stamp(dst, p, vec2(0., 0.006), 0.001);
+            }
+        }
+        return;
     }
     if low {
         // Raised polarity marks are legible even with an unpainted housing.
@@ -730,14 +764,15 @@ pub(super) fn section(index: usize, grade: u8, active: bool) -> Vec<Mesh> {
 }
 
 pub(super) fn build(rubber: &mut Batch, metal: &mut Batch, model: usize, wear: [u8; 7], shell: u8) {
-    plate(rubber, false, shell.min(4) as usize);
-    if model != 1 {
-        plate(rubber, true, shell.min(4) as usize);
+    plate(rubber, false, shell.min(4) as usize, model);
+    if model != 1 && model != MCS && !is_nacs(model) {
+        plate(rubber, true, shell.min(4) as usize, model);
     }
-    for (i, (x, y, r)) in PINS
-        .into_iter()
+    for (i, (x, y, r)) in pins(model)
+        .iter()
+        .copied()
         .enumerate()
-        .take(if model == 1 { 5 } else { 7 })
+        .take(if model == 1 || is_nacs(model) { 5 } else { 7 })
     {
         let s = Revolve {
             origin: vec3(x, y, 0.),
@@ -881,10 +916,13 @@ mod tests {
 
     #[test]
     fn contact_centres_are_open_and_only_active_poles_have_springs() {
-        for model in 1..=5 {
+        for model in (1..=MCS).chain([plug_model(1, true), plug_model(4, true)]) {
             let (mut case, mut springs) = (Batch::default(), Batch::default());
             build(&mut case, &mut springs, model, [4; 7], 4);
-            for (i, &(x, y, r)) in PINS[..if model == 1 { 5 } else { 7 }].iter().enumerate() {
+            for (i, &(x, y, r)) in pins(model)[..if model == 1 || is_nacs(model) { 5 } else { 7 }]
+                .iter()
+                .enumerate()
+            {
                 let center = vec2(x, y);
                 let is_live = used_pins(model).contains(&i);
                 let present = springs

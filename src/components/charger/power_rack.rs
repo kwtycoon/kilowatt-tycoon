@@ -373,7 +373,9 @@ impl Charger {
         RackSpec {
             count,
             rated_kw: self.rated_power_kw,
-            efficiency: self.tier.efficiency(),
+            // The AC pedestal has no conversion stage. Vehicle-side losses
+            // are outside both the sale meter and the site energy balance.
+            efficiency: if count == 0 { 1. } else { self.tier.efficiency() },
             health: self.health,
         }
     }
@@ -436,13 +438,16 @@ mod tests {
         use ChargerType::*;
         for (kind, kw, drawers) in [
             (AcLevel2, 7.2, 0),
+            (AcLevel2, 11.5, 0),
             (DcFast, 50., 2),
             (DcFast, 100., 3),
             (DcFast, 150., 3),
             (DcFast, 350., 3),
+            (DcFast, 1000., 3),
         ] {
             let mut unit = Charger {
                 charger_type: kind,
+                leads: (kw == 1000.).then(|| crate::resources::ChargerPadType::MCS1000.lead_set()),
                 rated_power_kw: kw,
                 tier: ChargerTier::Premium,
                 health: 0.8,
@@ -450,7 +455,8 @@ mod tests {
             };
             let spec = unit.rack_spec();
             assert_eq!(spec.count, drawers);
-            close(unit.get_derated_power(), kw * 0.8 * 0.96);
+            let efficiency = if kind == AcLevel2 { 1. } else { 0.96 };
+            close(unit.get_derated_power(), kw * 0.8 * efficiency);
             close(
                 unit.conversion().input_kw(unit.get_derated_power()),
                 kw * 0.8,

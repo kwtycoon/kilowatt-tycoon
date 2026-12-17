@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use bevy::prelude::*;
 use bevy::sprite::Anchor;
 
-use crate::components::charger::{Charger, ChargerSprite, ChargerTier, ChargerType};
+use crate::components::charger::{Charger, ChargerSprite};
 use crate::components::power::{Transformer, TransformerVisualTier};
 use crate::helpers::{canopy_layout, canopy_scale};
 use crate::resources::{
@@ -1322,13 +1322,8 @@ pub fn sync_chargers_with_grid(
         .unwrap_or_default();
     for (x, y, charger_pad_type) in diff.to_spawn.iter() {
         let power_kw = charger_pad_type.power_kw();
-        let (bevy_charger_type, tier) = match charger_pad_type {
-            ChargerPadType::L2 => (ChargerType::AcLevel2, ChargerTier::Standard),
-            ChargerPadType::DCFC50 => (ChargerType::DcFast, ChargerTier::Value),
-            ChargerPadType::DCFC100 => (ChargerType::DcFast, ChargerTier::Standard),
-            ChargerPadType::DCFC150 => (ChargerType::DcFast, ChargerTier::Standard),
-            ChargerPadType::DCFC350 => (ChargerType::DcFast, ChargerTier::Premium),
-        };
+        let bevy_charger_type = charger_pad_type.to_charger_type();
+        let tier = charger_pad_type.tier();
 
         // Check if this charger should have video ads enabled
         // Player selected video ads for this charger AND an advertiser bought the space
@@ -1345,6 +1340,7 @@ pub fn sync_chargers_with_grid(
             id: format!("chg_{next_charger_num:02}"),
             name: format!("Charger {next_charger_num}"),
             charger_type: bevy_charger_type,
+            leads: Some(charger_pad_type.lead_set()),
             max_power_kw: power_kw,
             rated_power_kw: power_kw,
             grid_position: Some((*x, *y)),
@@ -1410,12 +1406,7 @@ pub(crate) fn spawn_grid_charger(
     let grid_pos = SiteGrid::grid_to_world(x, y);
     let power_kw = charger.rated_power_kw;
     // Get image handle and calculate scale from actual PNG dimensions
-    let charger_image = get_charger_image(
-        image_assets,
-        charger.charger_type,
-        power_kw,
-        charger.state(),
-    );
+    let charger_image = get_charger_image(image_assets, &charger);
 
     // Calculate scale using intended world size and actual PNG dimensions
     let intended_size =

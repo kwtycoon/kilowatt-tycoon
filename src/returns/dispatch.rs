@@ -138,6 +138,37 @@ pub(super) fn arrivals(
     if active.clone().count() >= site.max_vehicles {
         return;
     }
+    // A booked customer can wait off site. Count committed approaches as
+    // well as seated customers, since both can claim the same transformer
+    // before this next arrival parks. A partially powered bay is still usable.
+    let mut committed_kva = 0.;
+    let mut dc_kva = 0.;
+    for (d, _, _, _) in active.clone() {
+        if !matches!(d.state, DriverState::Arriving | DriverState::Charging) {
+            continue;
+        }
+        let Some(unit) = d
+            .assigned_charger
+            .or_else(|| driver::charger_at_bay(&index, site, d.assigned_bay?))
+        else {
+            continue;
+        };
+        let Ok(c) = chargers.get(unit) else {
+            continue;
+        };
+        if !c.can_deliver_power() || c.head_for(d.port()).is_none() {
+            continue;
+        }
+        let kva = c.input_kva(c.rated_power_kw.min(d.port().max_kw(c.charger_type)));
+        committed_kva += kva;
+        if c.charger_type == crate::components::ChargerType::DcFast {
+            dc_kva += kva;
+        }
+    }
+    if committed_kva >= site.dispatch_limit_kva() {
+        return;
+    }
+    let dc_full = dc_kva >= site.grid.total_transformer_capacity() * site.thermal_throttle_factor;
     let occupied: Vec<_> = active
         .filter(|(d, _, handling, _)| d.reserves_bay(*handling))
         .filter_map(|(d, _, _, _)| d.assigned_bay)
@@ -148,15 +179,17 @@ pub(super) fn arrivals(
         .get_charger_bays()
         .into_iter()
         .filter_map(|(x, y, pad)| {
-            if occupied.contains(&(x, y))
+            if (pad.is_dcfc() && dc_full)
+                || occupied.contains(&(x, y))
                 || !site.grid.get_content(x, y).accepts_vehicle(kind)
-                || !kind.is_compatible_with(pad.to_charger_type())
+                || !pad.accepts_port(kind.into())
             {
                 return None;
             }
             let entity = driver::charger_at_bay(&index, site, (x, y))?;
             let c = chargers.get(entity).ok()?;
-            let kw = planning::available_kw(site, c);
+            let kw = planning::available_kw(site, c)
+                .min(crate::components::VehiclePort::from(kind).max_kw(c.charger_type));
             if !c.can_book() || kw <= 0. {
                 return None;
             }

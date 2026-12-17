@@ -47,6 +47,7 @@ pub struct OcpiChargerState {
     pub last_status: Option<ChargerState>,
 
     pub session_id: Option<i32>,
+    pub head: usize,
     pub(crate) meter: SessionMeter,
     pub session_start_game_time: f32,
     pub last_update_game_time: f32,
@@ -65,6 +66,7 @@ impl Default for OcpiChargerState {
             location_pushed: false,
             last_status: None,
             session_id: None,
+            head: 0,
             meter: SessionMeter::default(),
             session_start_game_time: 0.0,
             last_update_game_time: 0.0,
@@ -86,6 +88,8 @@ impl Default for OcpiChargerState {
 /// or dynamic price fluctuation).
 #[derive(Debug, Clone, PartialEq)]
 pub struct LastEmittedTariff {
+    /// Peak start and end, in minutes after midnight.
+    pub time_band: Option<(u32, u32)>,
     pub tariff_id: String,
     /// Price of each tariff element quantized to whole cents to avoid
     /// floating-point jitter from triggering spurious emissions.

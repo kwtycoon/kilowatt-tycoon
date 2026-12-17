@@ -44,7 +44,10 @@ mod industrial;
 #[path = "charger/instruments.rs"]
 #[allow(dead_code, reason = "Only the main game drives the session display")]
 pub(super) mod instruments;
+#[path = "charger/mcs.rs"]
+mod mcs;
 
+pub(crate) const MCS: usize = 6;
 const IVORY: u32 = 0xf8edda;
 const RED: u32 = 0x971522;
 const BLACK: u32 = 0x17191e;
@@ -282,7 +285,11 @@ impl Batch {
                     );
                 }
             }
-            for i in 0..4 {
+            // The flat shadow below the folded lip has uniform colour
+            // across its width. It only needs a single quad per blade.
+            self.indices
+                .extend([base, base + 3, base + 7, base, base + 7, base + 4]);
+            for i in 1..4 {
                 for j in 0..3 {
                     let a = base + i * 4 + j;
                     self.indices.extend([a, a + 1, a + 5, a, a + 5, a + 4]);
@@ -445,6 +452,9 @@ impl Parts {
             radius,
             0xffedd3,
         );
+        if model == MCS {
+            self.cooling_tower();
+        }
         // The upper light pipe wraps the cabinet. A driver approaching
         // from behind sees the same signal as the person at the console.
         self.led.case(
@@ -593,7 +603,9 @@ impl Parts {
         let header_scale = if ac { 0.59 } else { k };
         // A zero number requests the shared shell. The live unit adds its
         // own number and electrical rating on top of the common enamel.
-        if id > 0 {
+        if id > 0 && model == MCS {
+            instruments::face_label(&mut self.labels, model, id, 1000.);
+        } else if id > 0 {
             self.labels.number(
                 Front,
                 vec3(0.146 * header_scale, header, z + 0.001),
@@ -615,6 +627,16 @@ impl Parts {
             );
         }
 
+        if model == MCS {
+            // One continuous black glass instrument panel down to the reader.
+            self.glass.case(
+                Front,
+                at(0., 0.002, 0.003),
+                dim(0.548, 0.612, 0.012),
+                0.036,
+                0x1d242c,
+            );
+        }
         // Gasket, polished rim, piano-black faceplate and separate optics.
         self.rubber.case(
             Front,
@@ -1043,7 +1065,11 @@ mod tests {
 
     #[test]
     fn station_meshes_stay_in_their_footing_and_have_valid_normals() {
-        for model in 1..=5 {
+        for model in 1..=MCS {
+            // The MCS intake and roof grille extend the common shell only
+            // on the left and above. Keep the cable side clear.
+            let left = if model == MCS { -0.824 } else { -0.561 };
+            let roof = if model == MCS { 0.029 } else { 0.01 };
             for status in [Status::Charging, Status::Available] {
                 let mut triangles = 0;
                 for part in geometry(model, 8, status) {
@@ -1053,8 +1079,8 @@ mod tests {
                     assert!(part.uvs.iter().flatten().all(|x| (0.0..=1.0).contains(x)));
                     for p in part.positions {
                         let p = Vec3::from_array(p);
-                        assert!(p.is_finite() && p.x.abs() <= 0.561 && p.z.abs() < 0.4);
-                        assert!(p.y >= -0.001 && p.y < size(model).height + 0.01);
+                        assert!(p.is_finite() && (left..=0.561).contains(&p.x) && p.z.abs() < 0.4);
+                        assert!(p.y >= -0.001 && p.y < size(model).height + roof);
                     }
                     assert!(
                         part.normals

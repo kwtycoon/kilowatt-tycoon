@@ -272,6 +272,42 @@ fn opposing_riders_clear_a_contested_exit_with_followers() {
     queue.assert_clears(GameSpeed::Normal, 12);
 }
 
+// The final loader at bay 03 has to wait longer than the stall limit for
+// the last convoy on the main road. It has a route and the road is moving.
+#[test]
+fn the_last_loader_waits_for_a_moving_convoy_at_dirtworks() {
+    use VehicleType::{HaulTruck, WheelLoader};
+    let mut queue = ClosingQueue::at(
+        SiteArchetype::Dirtworks,
+        &[((12, 10), ChargerPadType::DCFC150)],
+    );
+    for (x, progress) in [
+        (3, 0.755),
+        (7, 0.373),
+        (14, 0.671),
+        (18, 0.292),
+        (21, 0.914),
+        (25, 0.5),
+    ] {
+        queue.through(HaulTruck, x, progress);
+    }
+    queue.through(WheelLoader, 11, 0.);
+    queue.add(
+        Driver {
+            vehicle_type: WheelLoader,
+            state: DriverState::Leaving,
+            ..default()
+        },
+        VehicleMovement {
+            phase: MovementPhase::DepartingHappy,
+            ..default()
+        },
+        [(26, 4), (26, 3), (27, 3), (28, 3), (29, 3)],
+        0.,
+    );
+    queue.assert_clears(GameSpeed::Normal, 13);
+}
+
 struct ClosingQueue {
     app: App,
     site: SiteId,
@@ -287,11 +323,15 @@ impl ClosingQueue {
     const FPS: usize = 30;
 
     fn scooter_alley(pads: &[(i32, i32)]) -> Self {
-        let site = load_site(SiteArchetype::ScooterHub);
+        let units: Vec<_> = pads.iter().map(|&p| (p, ChargerPadType::L2)).collect();
+        Self::at(SiteArchetype::ScooterHub, &units)
+    }
+
+    fn at(kind: SiteArchetype, units: &[Unit]) -> Self {
+        let site = load_site(kind);
         let exit = site.grid.exit_pos;
         let id = site.id;
-        let units: Vec<_> = pads.iter().map(|&p| (p, ChargerPadType::L2)).collect();
-        let mut app = station_app(site, &units, Self::FPS, GameSpeed::Paused);
+        let mut app = station_app(site, units, Self::FPS, GameSpeed::Paused);
         app.world_mut()
             .resource_mut::<AmbientTrafficTimer>()
             .timer
@@ -306,6 +346,7 @@ impl ClosingQueue {
 
     fn through(&mut self, vehicle_type: VehicleType, x: i32, progress: f32) {
         let (exit, y) = self.exit;
+        let speed = if vehicle_type.is_quarry() { 76. } else { 150. };
         self.add(
             (
                 AmbientVehicle {
@@ -313,7 +354,7 @@ impl ClosingQueue {
                     direction: TrafficDirection::LeftToRight,
                     mood: DriverMood::Neutral,
                     is_interested: false,
-                    original_speed: 150.,
+                    original_speed: speed,
                 },
                 VehicleFootprint {
                     length_tiles: vehicle_type.footprint_length_tiles(),
@@ -321,6 +362,7 @@ impl ClosingQueue {
             ),
             VehicleMovement {
                 phase: MovementPhase::Arriving,
+                speed,
                 ..default()
             },
             (x..=exit).map(|x| (x, y)),

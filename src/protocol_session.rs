@@ -15,6 +15,17 @@ pub(crate) fn network_charger_id(charger: &Charger, site: Option<&BelongsToSite>
     }
 }
 
+/// A stored station may retain its last load. Only the viewed property
+/// advances visits. Standalone protocol replays can omit site information.
+pub(crate) fn visit_is_live(
+    sites: Option<&crate::resources::MultiSiteManager>,
+    owner: Option<&BelongsToSite>,
+) -> bool {
+    sites
+        .and_then(|m| m.viewed_site_id)
+        .is_none_or(|id| owner.is_none_or(|s| s.site_id == id))
+}
+
 /// Departing vehicles can still reference a bay that's already in use again.
 pub(crate) fn charging_at(driver: &Driver, charger: Entity) -> bool {
     driver.state == DriverState::Charging && driver.assigned_charger == Some(charger)
@@ -22,6 +33,7 @@ pub(crate) fn charging_at(driver: &Driver, charger: Entity) -> bool {
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct SessionMeter {
+    serial: u64,
     sessions: u32,
     energy: f32,
     revenue: f32,
@@ -31,6 +43,7 @@ pub(crate) struct SessionMeter {
 impl SessionMeter {
     pub fn start(charger: &Charger) -> Self {
         Self {
+            serial: charger.receipt.as_ref().map_or(0, |r| r.serial),
             sessions: charger.session_count,
             energy: charger.total_energy_delivered_kwh,
             revenue: charger.total_revenue,
@@ -38,10 +51,30 @@ impl SessionMeter {
         }
     }
 
-    /// A periodic sample can miss the end of a visit. Both normal completion
-    /// and closing time book the final amounts on the charger, but only the
-    /// former sends ChargingCompleteEvent. An interruption books no revenue.
+    /// Each protocol consumes its own copy of the settlement edge. A
+    /// short visit may already be closed when the reporter runs.
+    pub fn pending<'a>(
+        &self,
+        charger: &'a Charger,
+    ) -> Option<&'a crate::components::OutletReceipt> {
+        charger.receipt.as_ref().filter(|r| r.serial > self.serial)
+    }
+
+    pub fn open(&mut self, charger: &Charger) {
+        let serial = self.serial;
+        *self = Self::start(charger);
+        self.serial = serial;
+    }
+
+    pub fn close(&mut self, charger: &Charger) {
+        self.serial = charger.receipt.as_ref().map_or(0, |r| r.serial);
+    }
+
     pub fn finish(&self, charger: &Charger, driver: Option<&Driver>) -> (f32, f32) {
+        if let Some(receipt) = self.pending(charger) {
+            return (receipt.energy_kwh, receipt.revenue);
+        }
+        // Legacy and unbilled visits may have only aggregate readings.
         if charger.session_count > self.sessions {
             return (
                 charger.total_energy_delivered_kwh - self.energy,
@@ -197,6 +230,7 @@ mod tests {
                 .spawn((
                     Charger {
                         id: "chg_01".into(),
+                        charger_type: crate::components::ChargerType::AcLevel2,
                         rated_power_kw: 11.5 * id as f32,
                         ..default()
                     },
@@ -277,6 +311,8 @@ mod tests {
             .spawn((
                 Charger {
                     id: "test".into(),
+                    rated_power_kw: 150.,
+                    leads: Some(crate::resources::ChargerPadType::DCFC150Mixed.lead_set()),
                     is_charging: true,
                     total_energy_delivered_kwh: 20.,
                     session_start_game_time: Some(300.),
@@ -291,8 +327,13 @@ mod tests {
             evcc_id: "previous".into(),
             ..default()
         });
+        world
+            .get_mut::<Charger>(charger)
+            .unwrap()
+            .mate_connector(1, 10.);
         let current = world
             .spawn(Driver {
+                inlet: Some(crate::components::ConnectorStandard::Nacs),
                 state: DriverState::Charging,
                 assigned_charger: Some(charger),
                 evcc_id: "current".into(),
@@ -329,6 +370,24 @@ mod tests {
         );
         assert_eq!(read(&session.msg)["cdr_token"]["uid"], "current");
         assert_eq!(read(&session.msg)["evse_uid"], "s2-test");
+        assert_eq!(read(&session.msg)["connector_id"], "2");
+        let ports = &app.world().resource::<PortsRegistry>().entries;
+        assert_eq!(ports.len(), 2);
+        assert_eq!(ports[0].port_id, ports[1].port_id);
+        assert_eq!(ports[0].connector_type, "CCS1");
+        assert_eq!(ports[1].connector_type, "NACS");
+        let location = read(
+            &ocpi
+                .event_log
+                .iter()
+                .find(|r| r.action == "Location PUT")
+                .unwrap()
+                .msg,
+        );
+        assert_eq!(
+            location["evses"][0]["connectors"][1]["standard"],
+            "SAE_J3400"
+        );
         let linked = ocpi
             .event_log
             .iter()
@@ -342,6 +401,8 @@ mod tests {
         );
         let cdr = read(&ocpi.event_log.last().unwrap().msg);
         assert_eq!(cdr["cdr_location"]["evse_uid"], "s2-test");
+        assert_eq!(cdr["cdr_location"]["connector_id"], "2");
+        assert_eq!(cdr["cdr_location"]["connector_standard"], "SAE_J3400");
         assert_eq!(cdr["total_time"], (60.0f32 / 3600.) as f64);
         assert_eq!(cdr["total_energy"], 1.75);
         assert_eq!(cdr["total_cost"]["before_taxes"], 0.0);
@@ -364,6 +425,13 @@ mod tests {
             .map(|r| read(&r.msg))
             .collect::<Vec<_>>();
         assert_eq!(starts[0][3]["idTag"], "VID:current");
+        assert_eq!(starts[0][3]["connectorId"], 2);
+        assert!(
+            ocpp.event_log
+                .iter()
+                .filter(|r| r.action == "MeterValues")
+                .all(|r| read(&r.msg)[3]["connectorId"] == 2)
+        );
         assert_eq!(starts[0][3]["meterStart"], 20_000);
         let stop = ocpp
             .event_log

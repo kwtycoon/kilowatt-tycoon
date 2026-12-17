@@ -159,6 +159,11 @@ fn advance(
     }
 }
 
+type Expression<'w, 's> = (
+    Query<'w, 's, &'static MeshMorphWeights, With<AntMouth>>,
+    Query<'w, 's, (&'static Antenna, &'static Transform)>,
+);
+
 #[allow(clippy::too_many_arguments)]
 fn inspect(
     mut commands: Commands,
@@ -170,10 +175,7 @@ fn inspect(
     stages: Query<&Studio>,
     lenses: Query<&Transform, With<StudioLens>>,
     lids: Query<(&Eyelids, &MeshMorphWeights)>,
-    expression: (
-        Query<&MeshMorphWeights, With<AntMouth>>,
-        Query<(&Antenna, &Transform)>,
-    ),
+    expression: Expression,
     tables: Query<&Transform, With<Turntable>>,
     cards: Query<(&Portrait, &ImageNode, &ComputedNode)>,
     models: Models,

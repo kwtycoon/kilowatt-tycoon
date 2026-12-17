@@ -27,15 +27,8 @@ impl Readings {
         // the input before the battery's round-trip losses are applied.
         let supply = [g.current_kw, g.solar_kw, g.bess_kw.max(0.)];
         let mut uses = [g.gross_load_kw, g.export_kw, 0_f32.max(-g.bess_kw), 0.];
-        // Dispatch zeros export under Never after calculating the surplus.
-        // Don't credit that residual to the grid or count it as EV charging.
-        let residual = supply.iter().sum::<f32>() - uses.iter().sum::<f32>();
-        if residual > 0.001 {
-            uses[3] = residual;
-        }
-        // Only conversion at the charger belongs in this loss. Battery
-        // efficiency is already reflected in the change in stored energy.
-        let loss = (g.gross_load_kw - g.vehicle_kw - g.service_kw).max(0.);
+        uses[3] = g.curtailed_kw();
+        let loss = g.cabinet_loss_kw();
         Self {
             supply,
             uses,
@@ -46,9 +39,9 @@ impl Readings {
             sell_rate: tariff.current_export_rate(time)
                 * site.grid_events.current_export_multiplier(),
             // The meter already amortizes the demand charge and includes perks.
-            daily_demand_rate: (meter.peak_demand_kw > 0.)
-                .then(|| meter.demand_charge / meter.peak_demand_kw),
-            net_cost: meter.total_cost() - meter.total_export_revenue,
+            daily_demand_rate: (meter.closing_demand_kw() > 0.)
+                .then(|| meter.closing_demand_charge() / meter.closing_demand_kw()),
+            net_cost: meter.net_bill(),
         }
     }
 }
@@ -282,11 +275,24 @@ mod tests {
         let mut h = History::default();
         let mut s = site();
         let mut clock = GameClock::default();
-        for (t, power) in [(5., 40.), (6., 10.), (26., 100.), (46., 110.), (610., 300.)] {
+        for (t, power) in [(5., 40.), (6., 10.), (26., 100.), (46., 110.)] {
             clock.game_time = t;
             s.utility_meter.add_sample(t, power, 900.);
             h.record(&clock, &s);
         }
+        // A gap resets the meter. Record the latest rolling mean from
+        // five consecutive seconds when the player returns to this view.
+        for (t, power) in [
+            (606., 40.),
+            (607., 10.),
+            (608., 100.),
+            (609., 110.),
+            (610., 300.),
+        ] {
+            clock.game_time = t;
+            s.utility_meter.add_sample(t, power, 900.);
+        }
+        h.record(&clock, &s);
         let chart = h.chart(s.id);
         assert_eq!(chart.times, Some((6., 610.)));
         assert_eq!(chart.count, 4);

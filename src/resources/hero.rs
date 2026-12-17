@@ -90,7 +90,7 @@ impl HeroAssignment {
         let fault = charger
             .current_fault
             .filter(FaultType::requires_technician)?;
-        Some(fault.parts_price(charger.cable_replacement_cost()))
+        Some(fault.parts_price(charger))
     }
 
     pub fn quote(site: &SiteState, charger: &Charger) -> Option<f32> {

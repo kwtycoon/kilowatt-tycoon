@@ -177,6 +177,7 @@ fn play(
         site.service_strategy.pricing.flat.price_kwh = PRICE;
         site.driver_schedule = DriverSchedule {
             drivers: vec![DriverData {
+                inlet: None,
                 id: "Cable assistance".into(),
                 vehicle: VehicleType::Compact,
                 vehicle_name: "Customer".into(),

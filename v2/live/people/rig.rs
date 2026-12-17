@@ -18,11 +18,18 @@ struct Wardrobe([std::sync::OnceLock<Handle<Gltf>>; FILES.len()]);
 impl Wardrobe {
     fn outfit(&self, server: &AssetServer, index: usize) -> &Handle<Gltf> {
         self.0[index].get_or_init(|| {
-            // Only bind palettes and material handles are needed after upload.
+            // The rehearsal makes a private speaking copy of Pat's mesh.
+            // Other actors can release their vertex data after upload.
+            let speaking = index == super::cast::Model::Foreman as usize
+                && crate::live::dirtworks::film::enabled();
             server.load_with_settings(
                 format!("kw://v2/art/people/{}.glb", FILES[index]),
-                |settings: &mut GltfLoaderSettings| {
-                    settings.load_meshes = RenderAssetUsages::RENDER_WORLD;
+                move |settings: &mut GltfLoaderSettings| {
+                    settings.load_meshes = if speaking {
+                        RenderAssetUsages::all()
+                    } else {
+                        RenderAssetUsages::RENDER_WORLD
+                    };
                     settings.load_materials = RenderAssetUsages::RENDER_WORLD;
                 },
             )

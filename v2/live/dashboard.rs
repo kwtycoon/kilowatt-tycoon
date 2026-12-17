@@ -334,6 +334,7 @@ mod tests {
                 sessions_failed_today: 0,
                 dispatches: 0,
                 reputation_change: 0,
+                energy: Default::default(),
                 financials: DailyFinancials {
                     charging_revenue: day as f32,
                     rent: 4.,

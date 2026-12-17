@@ -16,7 +16,13 @@ pub(super) fn available_kw(site: &SiteState, charger: &Charger) -> f32 {
     {
         return 0.;
     }
-    let lead = charger.connectors.heads[charger.inspection_head()].power_factor(dc);
+    // Existing repeat customers are booked on the original CCS1 trim.
+    let head = if charger.lead_set().mixed() {
+        0
+    } else {
+        charger.inspection_head()
+    };
+    let lead = charger.connectors.heads[head].power_factor(charger.lead_set().standard(head));
     // Don't depend on a temporary boost, a full battery or sunrise.
     let density = site.service_strategy.target_power_density.clamp(0., 1.);
     charger.conversion().capacity_kw * lead * density
@@ -37,8 +43,13 @@ fn invitation(
             let (x, y) = c.grid_position?;
             let (i, j) = site.grid.get_tile(x, y)?.linked_parking_bay?;
             (site.grid.get_content(i, j).accepts_vehicle(vehicle)
-                && vehicle.is_compatible_with(c.charger_type))
-            .then_some((c, (i, j), available_kw(site, c)))
+                && c.head_for(vehicle.into()).is_some())
+            .then_some((
+                c,
+                (i, j),
+                available_kw(site, c)
+                    .min(crate::components::VehiclePort::from(vehicle).max_kw(c.charger_type)),
+            ))
         })
         .collect();
     let headroom = headroom_kva(site);

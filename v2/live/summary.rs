@@ -964,6 +964,12 @@ fn operations(p: &mut ChildSpawnerCommands, ui: &Style, r: &DayEndReport) {
             ui.line(
                 p,
                 "Revenue / imported kWh",
+                amount(r.revenue_per_imported_kwh),
+                IVORY,
+            );
+            ui.line(
+                p,
+                "Revenue / delivered kWh",
                 amount(r.avg_sell_price_kwh),
                 IVORY,
             );
@@ -992,9 +998,21 @@ fn operations(p: &mut ChildSpawnerCommands, ui: &Style, r: &DayEndReport) {
             } else {
                 ui.note(p, "No completed sessions today.");
             }
-            if r.has_solar || r.best_spike.is_some() || r.grid_event_import_surcharge > 0. {
+            if r.has_solar
+                || r.battery_export_revenue > 0.
+                || r.best_spike.is_some()
+                || r.grid_event_import_surcharge > 0.
+            {
                 divider(p);
-                ui.section(p, "Solar and grid events");
+                ui.section(p, "Exports and grid events");
+                if r.battery_export_revenue > 0. {
+                    ui.line(
+                        p,
+                        "Battery exports",
+                        amount(r.battery_export_revenue),
+                        IVORY,
+                    );
+                }
                 ui.line(p, "Solar exports", amount(r.solar_export_revenue), IVORY);
                 ui.note(
                     p,
@@ -1039,6 +1057,29 @@ fn operations(p: &mut ChildSpawnerCommands, ui: &Style, r: &DayEndReport) {
                 ui.line(p, "Transformers destroyed", r.destroyed_transformers, GOLD);
             }
             ui.note(p, service_note(r));
+            let meter = r.energy;
+            if meter.seconds > 0. {
+                divider(p);
+                ui.section(p, "Energy flow");
+                for (name, kwh) in [
+                    ("Grid import", meter.imported),
+                    ("Solar generation", meter.solar),
+                    ("Battery at opening", meter.opening_storage),
+                    ("Vehicles billed", meter.settled),
+                    ("Vehicles unbilled", meter.unbilled_kwh()),
+                    ("Service tests", meter.service),
+                    ("Charger losses", meter.cabinet_loss),
+                    ("Storage losses", meter.storage_loss),
+                    ("Solar curtailed", meter.curtailed),
+                    ("Solar to grid", meter.solar_export),
+                    ("Battery to grid", meter.battery_export),
+                    ("Battery at close", meter.closing_storage),
+                ] {
+                    if kwh >= 0.005 {
+                        ui.line(p, name, format!("{kwh:.2} kWh"), IVORY);
+                    }
+                }
+            }
             divider(p);
             ui.section(p, "Reputation");
             for (name, delta) in r.reputation_breakdown.iter_nonzero() {

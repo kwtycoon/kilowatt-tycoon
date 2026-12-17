@@ -103,8 +103,6 @@ pub(crate) struct Pose {
     pub upgraded: [bool; 2],
     pub powered: bool,
     pub tested: bool,
-    /// Tester lamp, independent of the cabinet's own supply.
-    pub isolation: Option<bool>,
     pub diagnostic: Diagnostic,
     pub seconds: f32,
     pub finish: u8,
@@ -155,7 +153,6 @@ enum Show {
     #[default]
     Always,
     Screen(bool),
-    Isolation(bool),
     Test,
     Cut(usize, bool),
     Proud(usize),
@@ -173,7 +170,6 @@ impl Show {
             Self::Always => true,
             Self::Dust => pose.knock.is_some_and(|(_, t, _)| t > 0.26 && t < 1.),
             Self::Brushing => pose.filter_sweep.is_some() && pose.filter_travel > 0.99,
-            Self::Isolation(ok) => pose.isolation == Some(ok),
             Self::Screen(passed) => pose.powered && pose.tested == passed,
             Self::Test => pose.powered && pose.diagnostic != Diagnostic::Service,
             Self::Cut(i, cut) => pose.cut[i] == cut,
@@ -310,6 +306,45 @@ pub(crate) struct Segment {
     joint: Joint,
     show: Show,
     surface: Surface,
+}
+
+pub(crate) fn terminal(model: usize, index: usize) -> Vec3 {
+    instruments::test_points(model)
+        .nth(index)
+        .expect("fitted test point")
+        .0
+}
+
+pub(crate) fn test_block(model: usize) -> (Vec3, f32) {
+    instruments::isolation(model)
+}
+
+/// Place the circuit reference on the same moving surface as the test points.
+/// The pedestal needs a shallow strip below its reader.
+pub(crate) fn disconnect_plate(model: usize) -> Vec3 {
+    let (socket, _) = instruments::isolation(model);
+    match model {
+        1 => socket + vec3(0.086, -0.085, -0.026),
+        2 => socket + vec3(0.171, -0.006, -0.012),
+        _ => socket + vec3(0.203, -0.006, -0.012),
+    }
+}
+
+impl Segment {
+    pub(crate) fn door_label(model: usize) -> Self {
+        Self {
+            model,
+            joint: Joint::Door,
+            show: Show::Always,
+            surface: Surface::Static,
+        }
+    }
+}
+
+/// The probe follows the outside of the door even on an interrupted job
+/// where the cabinet is already open at the start of the next shift.
+pub(crate) fn socket_rotation(model: usize, pose: &Pose) -> Quat {
+    Layout::new(model).door(pose.door).rotation
 }
 
 pub(crate) fn install(app: &mut App) {
@@ -492,18 +527,6 @@ pub(crate) fn spawn(
                     dust.clone(),
                     "Dust released",
                     Surface::Dust(None),
-                    show,
-                    true,
-                    None,
-                );
-                continue;
-            }
-            if let Show::Isolation(passed) = show {
-                emit(
-                    batch,
-                    lamps[if passed { 2 } else { 3 }].clone(),
-                    "Isolation tester",
-                    Surface::Static,
                     show,
                     true,
                     None,

@@ -131,6 +131,7 @@ impl SecondaryNav {
                 ChargerDCFC100,
                 ChargerDCFC150,
                 ChargerDCFC350,
+                ChargerMCS1000,
                 Sell,
             ],
             Self::BuildInfra => &[

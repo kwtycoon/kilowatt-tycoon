@@ -33,6 +33,19 @@ impl Finish {
 pub(super) struct Hardware(Vec<(Handle<Mesh>, Handle<StandardMaterial>)>);
 
 impl Hardware {
+    pub fn door(self, parent: &mut ChildSpawnerCommands, model: usize) {
+        for (mesh, surface) in self.0 {
+            parent.spawn((
+                Name::new("Charging disconnect reference"),
+                Mesh3d(mesh),
+                MeshMaterial3d(surface),
+                crate::live::charger::garage::Segment::door_label(model),
+                Pickable::IGNORE,
+                bevy::light::NotShadowCaster,
+            ));
+        }
+    }
+
     pub fn draw(&self, parent: &mut ChildSpawnerCommands, motion: Movement) {
         for (mesh, surface) in &self.0 {
             parent.spawn((
@@ -186,6 +199,10 @@ impl Trim for Batch {
     }
 
     fn label(&mut self, pos: Vec3, size: Vec2, back: bool, [x, y, w, h]: [usize; 4]) {
+        debug_assert!(
+            x + w <= 2048 && y + h <= 3072,
+            "label outside panel atlas: {x} {y} {w} {h}"
+        );
         let mut mesh = Mesh::from(Rectangle::new(size.x, size.y));
         let Some(VertexAttributeValues::Float32x2(uv)) = mesh.attribute_mut(Mesh::ATTRIBUTE_UV_0)
         else {
@@ -193,7 +210,7 @@ impl Trim for Batch {
         };
         for [u, v] in uv {
             *u = (x as f32 + 0.5 + *u * (w as f32 - 1.)) / 2048.;
-            *v = (y as f32 + 0.5 + *v * (h as f32 - 1.)) / 2048.;
+            *v = (y as f32 + 0.5 + *v * (h as f32 - 1.)) / 3072.;
         }
         let turn = if back {
             Quat::from_rotation_y(std::f32::consts::PI)

@@ -281,6 +281,21 @@ pub(super) fn dock(root: &mut ChildSpawnerCommands, ui: &Style, s: &Session, are
                     board_title(s)
                 } else if s.briefing {
                     heading.to_owned()
+                } else if let Some(test) = w.measuring() {
+                    use voltage::{Mode::*, Stage::*};
+                    match test.stage() {
+                        _ if test.detected() => "Stop   ·   Voltage present",
+                        TryStart => "Checking restart",
+                        Discharge => "DC discharge interval",
+                        Prove(Ac) => "AC   ·   1 of 3   Prove meter",
+                        Measure(Ac, ..) => "AC   ·   2 of 3   Test input",
+                        Reprove(Ac) => "AC   ·   3 of 3   Recheck meter",
+                        Prove(Dc) => "DC   ·   1 of 3   Prove meter",
+                        Measure(Dc, ..) => "DC   ·   2 of 3   Test bus",
+                        Reprove(Dc) => "DC   ·   3 of 3   Recheck meter",
+                        Withdraw => "Removing leads",
+                    }
+                    .to_owned()
                 } else if moving && !s.travelling() {
                     s.guidance()
                 } else {
@@ -322,7 +337,11 @@ pub(super) fn dock(root: &mut ChildSpawnerCommands, ui: &Style, s: &Session, are
                             height: percent(100.),
                             ..default()
                         },
-                        BackgroundColor(MINT),
+                        BackgroundColor(if w.measuring().is_some_and(|m| m.detected()) {
+                            WARNING
+                        } else {
+                            MINT
+                        }),
                         BorderRadius::MAX,
                     ));
                 return;

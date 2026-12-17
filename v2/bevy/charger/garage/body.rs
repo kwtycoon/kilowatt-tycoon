@@ -36,20 +36,6 @@ pub(super) fn build(l: Layout, number: usize, rating: f32, groups: &mut Vec<Grou
         screen.show = Show::Screen(passed);
         groups.push(screen);
     }
-    // A ring on the probe seat shows the last measurement, even with
-    // the main display unpowered. The assembly travels with the door.
-    let (at, k) = instruments::isolation(l.model);
-    for passed in [false, true] {
-        let mut socket = Group::new(Joint::Door, Some(Part::Isolation));
-        socket.show = Show::Isolation(passed);
-        socket.parts.led.bore(
-            at,
-            Vec3::Z,
-            &[(0.001 * k, 0.029 * k), (0.001 * k, 0.024 * k)],
-            0xffffff,
-        );
-        groups.push(socket);
-    }
     hardware(l, &mut frame, &mut door);
     interior(l, &mut door, number);
     service_card(l, &mut door);
@@ -563,7 +549,11 @@ pub(super) fn loom(l: Layout, opening: f32) -> [Vec3; 65] {
     // The tall cabinet's top drawer crosses the return loop. Bias the
     // flexible lead outboard as the door opens so its sleeve clears the
     // flange throughout extraction, with the same stock length.
-    let guide = if l.model == 4 { 0.064 * t * t } else { 0. };
+    let guide = if matches!(l.model, 4 | MCS) {
+        0.064 * t * t
+    } else {
+        0.
+    };
     let p = a + vec3(-0.040 - guide, -0.217, 0.016 + 0.121 * t) * k;
     let free = b + leaf.rotation * (vec3(-0.035, 0., -0.026) * k);
     let path = |u: f32, drop: f32| {
@@ -574,7 +564,7 @@ pub(super) fn loom(l: Layout, opening: f32) -> [Vec3; 65] {
     let stock = match l.model {
         1 => 0.264,
         2 => 0.423,
-        4 => 0.677,
+        4 | MCS => 0.677,
         _ => 0.604,
     };
     let (mut lo, mut hi) = (0.01, 0.31);

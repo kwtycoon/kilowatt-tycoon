@@ -2,7 +2,10 @@
 //! use the real pointer projection, the live service clock and the live desk.
 use super::*;
 use crate::live::{
-    garage::{self, ButtonAction, Garage, panel::Movement},
+    garage::{
+        self, ButtonAction, Garage,
+        panel::{MeterPiece, Movement},
+    },
     host,
 };
 use bevy::camera::visibility::{VisibilitySystems, VisibleEntities};
@@ -11,6 +14,27 @@ use std::collections::VecDeque;
 
 const CAPTURE_WAIT: usize = 12;
 
+/// Six full properties exercise every cabinet frame, both single-phase
+/// supplies and the dedicated shore / pier protection in the same company.
+pub(super) fn fixture(
+    site: SiteArchetype,
+    grid: &SiteGrid,
+    (x, y): (i32, i32),
+    i: usize,
+) -> BuildTool {
+    use BuildTool::*;
+    use SiteArchetype::*;
+    match site {
+        ParkingLot if i < 4 => ChargerDCFC50,
+        ParkingLot | ScooterHub => ChargerL2,
+        GasStation if i == 0 => ChargerDCFC350,
+        GasStation => ChargerDCFC50,
+        Marina if grid.get_content(x, y + 1) == TileContent::BoatSlip => ChargerDCFC100,
+        Marina | FleetDepot => ChargerDCFC150,
+        Dirtworks => ChargerMCS1000,
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 enum Step {
     Capture(&'static str),
@@ -18,6 +42,7 @@ enum Step {
     Part(Task),
     Pull(bool),
     Supply(Option<Circuit>),
+    Fitted(Circuit),
 }
 
 #[derive(Default, Resource)]
@@ -26,14 +51,17 @@ struct Inspection {
     release: Option<Vec2>,
     drag: Option<(Vec2, Vec2, bool, u8)>,
     started: bool,
-    done: bool,
+    exit_frame: Option<usize>,
     tested: usize,
+    fitted: usize,
+    rejected: usize,
     ticks: usize,
     settle: usize,
     frames: usize,
     first: bool,
     walking: bool,
     photo: bool,
+    readings: Vec<kilowatt_tycoon::systems::garage::voltage::Stage>,
     reported: bool,
 }
 
@@ -52,6 +80,7 @@ pub(super) fn install(app: &mut App) {
         });
     }
     app.init_resource::<Inspection>()
+        .add_systems(PostUpdate, meter_photos.after(garage::ServiceCamera))
         .add_systems(
             PostUpdate,
             check_hardware.after(VisibilitySystems::CheckVisibility),
@@ -79,13 +108,32 @@ fn check_hardware(
     garage: Res<Garage>,
     view: Single<&VisibleEntities, With<Orbit>>,
     moving: Query<(Entity, &Movement)>,
+    instruments: Query<(&MeterPiece, &Children)>,
 ) {
-    let Some(Step::Capture(name)) = run.script.front().copied() else {
-        return;
-    };
-    if run.settle + 1 != CAPTURE_WAIT {
+    if let Some(s) = garage.active.as_ref()
+        && let Some(test) = s.work().measuring()
+    {
+        let visible = view.get(std::any::TypeId::of::<Mesh3d>());
+        let device = s.electrical.breaker(s.work().board, Circuit::Bay);
+        let reading = test.reading(device);
+        let drawn = |piece| {
+            instruments
+                .iter()
+                .any(|(p, children)| *p == piece && children.iter().any(|c| visible.contains(&c)))
+        };
+        assert!(drawn(MeterPiece::Case));
+        assert!(drawn(MeterPiece::Value(reading.map(|r| r.0))));
+        if let Some((_, mode)) = reading {
+            assert!(drawn(MeterPiece::Units(mode)));
+            assert!(drawn(MeterPiece::Lead(true)) && drawn(MeterPiece::Lead(false)));
+        }
         return;
     }
+    let name = match run.script.front().copied() {
+        Some(Step::Capture(name)) if run.settle + 1 == CAPTURE_WAIT => name,
+        Some(Step::Fitted(_)) if run.settle + 1 == 4 => "fitted",
+        _ => return,
+    };
     let s = garage.active.as_ref().unwrap();
     let w = s.work();
     let visible = view.get(std::any::TypeId::of::<Mesh3d>());
@@ -95,10 +143,13 @@ fn check_hardware(
             .filter(|(id, _)| visible.contains(id))
             .map(|(_, part)| *part)
     };
-    if name.ends_with("-close") {
+    if name == "fitted" || name.ends_with("-close") {
         // Other rows deliberately leave the close-up. The selected handle,
         // padlock, shackle, card and the right signature must stay in shot.
         let i = w.board.index(w.circuit);
+        if name == "fitted" {
+            assert!(w.lock && w.tag && w.off);
+        }
         for part in [Movement::Frame, Movement::Lever(i)] {
             assert!(drawn().any(|p| p == part), "missing {part:?} at {name}");
         }
@@ -227,6 +278,59 @@ fn photograph(
     }
 }
 
+// Record the frame of actual contact after advancing the work clock.
+// A slow desktop render must never turn a moving lead into a 0 V result.
+fn meter_photos(
+    mut commands: Commands,
+    mut test: ResMut<Campaign>,
+    mut run: ResMut<Inspection>,
+    garage: Res<Garage>,
+) {
+    use kilowatt_tycoon::systems::garage::voltage::{Mode::*, Stage::*, Terminal::*};
+    let Some(s) = garage.active.as_ref() else {
+        return;
+    };
+    let w = s.work();
+    let Some(meter) = w.measuring() else { return };
+    assert!(w.lock && w.tag && !w.verified && !w.door);
+    assert_eq!(meter.live, !w.feeds_ticket());
+    let device = s.electrical.breaker(w.board, Circuit::Bay);
+    let Some((volts, mode)) = meter.reading(device) else {
+        return;
+    };
+    let stage = meter.stage();
+    if run.readings.last() == Some(&stage) {
+        return;
+    }
+    run.readings.push(stage);
+    let shot = match stage {
+        Prove(m) | Reprove(m) => {
+            assert_eq!((volts, mode), (240, m));
+            match stage {
+                Prove(Ac) if !meter.live => "prove",
+                Reprove(Dc) | Reprove(Ac) if w.power.spec.count == 0 || m == Dc => "reprove",
+                _ => return,
+            }
+        }
+        Measure(m, a, b) => {
+            assert_eq!(
+                (volts, mode),
+                (if meter.live { device.volts } else { 0 }, m)
+            );
+            match (a, b) {
+                (A, B) if meter.live => "live-reading",
+                (A, B) => "ac-reading",
+                (B, Earth) => "earth-reading",
+                (Negative, Positive) => "dc-reading",
+                _ => return,
+            }
+        }
+        _ => panic!("reading without leads"),
+    };
+    let name = format!("{}-{shot}", photo_prefix(&test));
+    snap(&mut commands, &mut test, &name);
+}
+
 fn photo_prefix(test: &Campaign) -> String {
     if test.marina {
         "marina".into()
@@ -268,7 +372,18 @@ fn itinerary(s: &garage::Session, leave_from_panel: bool) -> VecDeque<Step> {
     if photos && board.count == 36 {
         steps.push_back(Capture("cabinet-main-off"));
     }
-    steps.extend([Part(Switch), Supply(None)]);
+    let exercise = |c| {
+        [
+            Part(Lock),
+            Part(Tag),
+            Fitted(c),
+            Part(Tag),
+            Part(Lock),
+            Part(Switch),
+            Supply(None),
+        ]
+    };
+    steps.extend(exercise(Circuit::Main));
     for row in 0..board.row_switches() {
         let c = Circuit::Row(row);
         steps.push_back(Part(SelectCircuit(c)));
@@ -285,17 +400,38 @@ fn itinerary(s: &garage::Session, leave_from_panel: bool) -> VecDeque<Step> {
                 steps.push_back(Capture("cabinet-row-off"));
             }
         }
-        steps.extend([Part(Switch), Supply(None)]);
+        steps.extend(exercise(c));
     }
+    let mut wrong = true;
     for &(_, circuit) in &s.breakers {
-        if circuit != Circuit::Bay {
+        if circuit == Circuit::Bay {
+            continue;
+        }
+        steps.extend([
+            Part(SelectCircuit(circuit)),
+            Part(Switch),
+            Supply(Some(circuit)),
+        ]);
+        if wrong {
+            // A real, signed lock on an adjacent feed must fail at the bay.
             steps.extend([
-                Part(SelectCircuit(circuit)),
-                Part(Switch),
-                Supply(Some(circuit)),
+                Part(Lock),
+                Part(Tag),
+                Fitted(circuit),
+                Button(Do(Directory)),
+                Button(Do(Go(Bay))),
+                Part(Check),
+                Capture("wrong-feed"),
+                Button(Do(Go(Panel))),
+                Button(Do(Directory)),
+                Part(Tag),
+                Part(Lock),
                 Part(Switch),
                 Supply(None),
             ]);
+            wrong = false;
+        } else {
+            steps.extend(exercise(circuit));
         }
     }
     steps.extend([
@@ -305,15 +441,21 @@ fn itinerary(s: &garage::Session, leave_from_panel: bool) -> VecDeque<Step> {
         Capture("selected"),
         Button(ButtonAction::BreakerView),
         Capture("breaker-close"),
+    ]);
+    if photos {
+        steps.push_back(Capture("cabinet-breaker"));
+    }
+    steps.extend([
         Pull(false),
         Supply(None),
         Pull(true),
         Supply(Some(Circuit::Bay)),
         Part(Lock),
         Part(Tag),
+        Fitted(Circuit::Bay),
         Capture("tag-close"),
     ]);
-    if photos && board.count == 36 {
+    if photos {
         steps.push_back(Capture("cabinet-tag"));
     }
     steps.extend([
@@ -383,7 +525,7 @@ fn inspect(
     use Step::*;
     run.frames += 1;
     assert!(
-        run.frames < 9600,
+        run.frames < 18000,
         "panel run stalled on site {} at {:?}",
         test.day,
         run.script.front()
@@ -395,6 +537,12 @@ fn inspect(
             // Independently count the physical controls. Dirtworks adds
             // six branch breakers, two row feeds and one main.
             assert_eq!(run.tested, if test.marina { 16 } else { 109 });
+            assert_eq!(run.fitted, run.tested);
+            assert_eq!(run.rejected, sites_to_test);
+            println!(
+                "Fitted and released {} personal locks and tags, rejected {} wrong feeds",
+                run.fitted, run.rejected
+            );
             let stations = if test.marina { "station" } else { "stations" };
             println!(
                 "Verified {} physical breakers across {sites_to_test} {stations} with the operator, {} screenshots",
@@ -413,6 +561,12 @@ fn inspect(
         // scooter pedestal as the actual tickets, all on one company save.
         let pad = if site.archetype == SiteArchetype::Marina {
             test.pads[2]
+        } else if site.archetype == SiteArchetype::ParkingLot
+            && capture_view().1.is_some_and(|size| size.x < size.y)
+        {
+            // Test the 240 V pedestal against a locked 480 V feed. The
+            // desktop ticket uses the other half of this mixed lineup.
+            test.pads[4]
         } else {
             test.stop().pads[0]
         };
@@ -443,7 +597,7 @@ fn inspect(
     keys.release(KeyCode::KeyJ);
     let Some(s) = garage.active.as_mut() else {
         assert!(
-            run.done,
+            run.exit_frame.is_some(),
             "service did not open or exited early at {:?}",
             run.script.front()
         );
@@ -452,9 +606,9 @@ fn inspect(
             units
                 .iter()
                 .filter(|(_, _, b)| b.site_id == site.id)
-                .all(|(_, c, _)| !c.is_disabled && !c.connectors.service)
+                .all(|(_, c, _)| !c.is_disabled && !c.isolated && !c.connectors.service)
         );
-        run.done = false;
+        run.exit_frame = None;
         run.started = false;
         *test.panels.as_mut().unwrap() += 1;
         return;
@@ -462,6 +616,69 @@ fn inspect(
     if run.first {
         assert_eq!(s.breakers.len(), test.stop().bays);
         assert!(s.breakers.windows(2).all(|w| w[0].0 < w[1].0));
+        if test.mixed_panels() {
+            use kilowatt_tycoon::systems::garage::electrical::{Poles, Zone};
+            let gear = &s.electrical;
+            assert_eq!(
+                gear.main.breaker.amps,
+                [2500, 800, 5000, 1600, 2000, 4000][test.day - 1]
+            );
+            assert_eq!(gear.branches.len(), s.breakers.len());
+            let mut piers = 0;
+            for (_, unit, owner) in &units {
+                if owner.site_id != site.id {
+                    continue;
+                }
+                let n = unit
+                    .id
+                    .strip_prefix("chg_")
+                    .unwrap()
+                    .parse::<usize>()
+                    .unwrap();
+                let i = s
+                    .breakers
+                    .iter()
+                    .position(|&(number, _)| number == n)
+                    .unwrap();
+                let branch = gear.branches[i].breaker;
+                let expected = match unit.rated_power_kw.round() as u16 {
+                    11 | 12 if site.archetype == SiteArchetype::ScooterHub => {
+                        (63, 220, Poles::PhaseNeutral)
+                    }
+                    11 | 12 => (60, 240, Poles::Two),
+                    50 => (90, 480, Poles::Three),
+                    100 => (175, 480, Poles::Three),
+                    150 => (300, 480, Poles::Three),
+                    350 => (600, 480, Poles::Three),
+                    1000 => (2000, 480, Poles::Three),
+                    other => panic!("unknown cabinet {other}"),
+                };
+                assert_eq!((branch.amps, branch.volts, branch.poles), expected);
+                if site.archetype == SiteArchetype::Marina {
+                    let pier = branch.zone == Zone::Pier;
+                    piers += usize::from(pier);
+                    assert_eq!(pier, expected.0 == 175);
+                    if !pier {
+                        assert_eq!(branch.zone, Zone::Shore);
+                    }
+                }
+            }
+            assert_eq!(
+                piers,
+                if site.archetype == SiteArchetype::Marina {
+                    6
+                } else {
+                    0
+                }
+            );
+            println!(
+                "{} main {}, work bay {}, rows {:?}",
+                site.name,
+                gear.main.breaker.label(),
+                gear.breaker(s.work().board, Circuit::Bay).label(),
+                gear.rows.iter().map(|r| r.breaker.amps).collect::<Vec<_>>()
+            );
+        }
         run.script = itinerary(s, site.archetype == SiteArchetype::Marina);
         run.first = false;
     }
@@ -490,8 +707,13 @@ fn inspect(
         pointer.just_released = true;
         return;
     }
-    if run.done {
-        assert!(w.elapsed < 300., "packing did not return to the lot");
+    if let Some(start) = run.exit_frame {
+        // The long walkthrough itself can take ten simulated minutes.
+        // Only count the actual time spent packing and leaving.
+        assert!(
+            run.frames - start < 360,
+            "packing did not return to the lot"
+        );
         if w.last == Some(Task::Tag) && !w.tag && run.ticks == 2 {
             let prefix = photo_prefix(&test);
             snap(&mut commands, &mut test, &format!("{prefix}-exit-progress"));
@@ -535,6 +757,7 @@ fn inspect(
         Part(Task::SelectCircuit(_)) => 2,
         Part(_) | Pull(_) => 4,
         Supply(_) => 1,
+        Fitted(_) => 4,
     };
     if run.settle < wait {
         return;
@@ -635,8 +858,34 @@ fn inspect(
             }
         } else if name == "test" {
             assert!(w.location == Location::Bay && !w.door && !w.verified);
+        } else if name == "wrong-feed" {
+            assert!(
+                w.powered()
+                    && !w.verified
+                    && w.tag
+                    && w.lock
+                    && w.location == Location::Bay
+                    && !w.door
+            );
+            assert_eq!(w.last, Some(Task::Check));
+            assert_eq!(run.readings.len(), 2, "live feed must stop at first pair");
+            run.readings.clear();
+            run.rejected += 1;
         } else if name == "verified" {
             assert!(w.verified && w.location == Location::Bay && !w.door);
+            let dc = w.power.spec.count > 0;
+            assert_eq!(
+                run.readings.len(),
+                if dc { 13 } else { 5 },
+                "missing observations at {}",
+                site.name
+            );
+            println!(
+                "{} confirmed {} meter readings and a separate live-feed rejection",
+                site.name,
+                run.readings.len()
+            );
+            run.readings.clear();
         }
         let name = format!("{}-{name}", photo_prefix(&test));
         snap(&mut commands, &mut test, &name);
@@ -663,7 +912,9 @@ fn inspect(
                 )
             };
             *i = Interaction::Pressed;
-            run.done = matches!(a, ButtonAction::Exit | ButtonAction::PackAndLeave);
+            if matches!(a, ButtonAction::Exit | ButtonAction::PackAndLeave) {
+                run.exit_frame = Some(run.frames);
+            }
         }
         Pull(commit) => {
             let (origin, stroke) = s.switch_stroke().expect("selected lever");
@@ -692,6 +943,12 @@ fn inspect(
             pointer.just_pressed = true;
             pointer.pressed = true;
             run.release = Some(pos);
+        }
+        Fitted(c) => {
+            assert!(w.off && w.lock && w.tag && !w.verified);
+            assert_eq!(w.circuit, c);
+            assert!(s.marker(ButtonAction::Do(Task::Switch)).is_none());
+            run.fitted += 1;
         }
         Supply(state) => {
             assert_eq!(
@@ -735,6 +992,11 @@ fn inspect(
                     .unwrap();
                 // The work bay also stays administratively closed to bookings.
                 let is_cut = cut(i);
+                assert_eq!(
+                    unit.isolated, is_cut,
+                    "isolation on {} / {state:?}",
+                    unit.id
+                );
                 assert_eq!(
                     unit.is_disabled,
                     id == s.unit() || is_cut,

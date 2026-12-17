@@ -24,6 +24,10 @@ use kilowatt_tycoon::{
     ui::{RadialMenuAction, RadialMenuButton},
 };
 
+pub(super) fn mixed() -> bool {
+    std::env::args().any(|s| s == "--mixed-nacs")
+}
+
 const KWH: f32 = 40.;
 const OPEN: f32 = 8. * 3600.;
 
@@ -74,7 +78,8 @@ pub(super) fn season(unit: &mut Charger, wear: f32) {
             release_connector(unit, 0.);
         }
         unit.mate_connector(side, 10.);
-        let remaining = wear - unit.connectors.heads[side].contacts[6];
+        let contact = unit.lead_set().standard(side).power_pair() + 1;
+        let remaining = wear - unit.connectors.heads[side].contacts[contact];
         unit.apply_contact_load(remaining * 3000., 150.);
         release_connector(unit, 0.);
         assert!((unit.connectors.heads[side].wear() - wear).abs() < 0.001);
@@ -151,6 +156,18 @@ fn actions(
                 keys.press(KeyCode::KeyI);
             }
             2 | 23 => keys.release(KeyCode::KeyI),
+            at @ (3 | 5 | 7) if mixed() => {
+                let wanted = match at {
+                    3 => Action::Head(0),
+                    5 => Action::Head(1),
+                    _ => Action::View(workshop::View::Pinout),
+                };
+                let (mut button, ..) = buttons
+                    .iter_mut()
+                    .find(|(_, a, _)| *a == Some(&wanted))
+                    .unwrap();
+                *button = Interaction::Pressed;
+            }
             22 => keys.press(KeyCode::KeyI),
             24 => {
                 let (mut button, ..) = buttons
@@ -267,6 +284,7 @@ fn check(
             .iter_mut()
             .find(|(_, c)| c.grid_position == Some((8, 5)))
             .unwrap();
+        assert_eq!(c.lead_set().mixed(), mixed());
         t.unit = Some(id);
         season(&mut c, 0.981);
         t.original = c.connectors.heads;
@@ -278,6 +296,7 @@ fn check(
         site.service_strategy.pricing.flat.price_kwh = PRICE;
         site.driver_schedule = DriverSchedule {
             drivers: vec![DriverData {
+                inlet: mixed().then_some(workshop::Family::Nacs),
                 id: "Last session".into(),
                 vehicle: VehicleType::Compact,
                 vehicle_name: "Service test".into(),
@@ -300,6 +319,11 @@ fn check(
     let (_, c) = units.get(id).unwrap();
     let frame = None;
     if let Some(i) = c.connectors.engaged {
+        if mixed() {
+            assert_eq!(i, 1);
+            assert_eq!(site.demand_state.connectors.arrivals, [0, 0, 1, 0]);
+            assert_eq!(site.demand_state.connectors.missed, [0; 4]);
+        }
         t.head = Some(i);
         assert_eq!(c.connectors.heads[i].cycles, t.original[i].cycles + 1);
         // Reaching the wear limit while still connected cannot break
@@ -325,7 +349,17 @@ fn check(
         let view = active.single().unwrap();
         assert!(!view.confirming);
         assert_eq!(view.unit, id);
-        assert_eq!(Some(view.head), t.head);
+        if mixed() && (3..5).contains(&t.paused) {
+            assert_eq!((view.head, view.inlet), (0, workshop::Family::Ccs1));
+        } else {
+            assert_eq!(Some(view.head), t.head);
+            if mixed() {
+                assert_eq!(view.inlet, workshop::Family::Nacs);
+                if t.paused >= 8 {
+                    assert_eq!(view.view, workshop::View::Pinout);
+                }
+            }
+        }
         assert!(clock.is_paused());
         let sample = (clock.game_time, game.cash, c.connectors.heads);
         assert_eq!(*t.before.get_or_insert(sample), sample);

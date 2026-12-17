@@ -5,7 +5,17 @@ use super::super::{
     marine::{HINGE_RELIEF, OPENING_RADIUS},
 };
 use super::*;
-use crate::live::charger::{PIN_BEVEL, PIN_RATIO, PINS, pin_tip_z};
+use crate::live::charger::{MCS_PINS, PIN_BEVEL, PIN_RATIO, PINS, pin_tip_z};
+use kilowatt_tycoon::components::ConnectorStandard;
+
+fn socket_index(inlet: ConnectorStandard) -> usize {
+    match inlet {
+        ConnectorStandard::Ccs1 => 0,
+        ConnectorStandard::J1772 => 1,
+        ConnectorStandard::Mcs => 2,
+        ConnectorStandard::Nacs => 3,
+    }
+}
 
 pub(super) struct Socket {
     base: Model,
@@ -460,9 +470,21 @@ fn legends(k: &mut Kit, bike: bool) {
     }
 }
 
+#[cfg(test)]
 fn receptacle(bike: bool, macro_view: bool) -> (Kit, Kit, Vec3) {
+    housing(
+        if bike {
+            ConnectorStandard::J1772
+        } else {
+            ConnectorStandard::Ccs1
+        },
+        macro_view,
+    )
+}
+
+fn housing(inlet: ConnectorStandard, macro_view: bool) -> (Kit, Kit, Vec3) {
+    let bike = inlet == ConnectorStandard::J1772;
     let steps = if macro_view { 24 } else { 8 };
-    let ring = if macro_view { 140 } else { 48 };
     let journal = if macro_view { 40 } else { 16 };
     let mut base = Kit::default();
     let mut lid = Kit::default();
@@ -601,6 +623,115 @@ fn receptacle(bike: bool, macro_view: bool) -> (Kit, Kit, Vec3) {
             false,
         );
     }
+    if inlet == ConnectorStandard::Nacs {
+        use crate::live::charger::{NACS_PINS, nacs_corner};
+        let steps = if macro_view { 96 } else { 36 };
+        for (r, width, z, material) in [
+            (0.019, 0.0025, -0.004, MOULDING),
+            (0.023, 0.0016, -0.006, GRAPHITE),
+        ] {
+            let rim = |j| {
+                let normal =
+                    Vec2::from_angle(std::f32::consts::TAU * (j % steps) as f32 / steps as f32);
+                (nacs_corner(normal) + normal * r).extend(z)
+            };
+            for j in 0..steps {
+                base.tube(material, rim(j), rim(j + 1), width);
+            }
+        }
+        base.face(
+            STEEL,
+            vec3(0., 0.026, -0.003),
+            vec3(0.011, 0.004, 0.005),
+            0.001,
+        );
+        for (i, &(x, y, _)) in NACS_PINS.iter().take(5).enumerate() {
+            terminal(&mut base, i, vec3(x, y, 0.), macro_view);
+        }
+    } else if inlet == ConnectorStandard::Mcs {
+        // Three rounded corners around the two current poles and earth.
+        let steps = if macro_view { 96 } else { 36 };
+        let rim = |j| {
+            let normal =
+                Vec2::from_angle(std::f32::consts::TAU * (j % steps) as f32 / steps as f32);
+            (crate::live::charger::mcs_corner(normal) + normal * 0.026).extend(-0.0035)
+        };
+        for j in 0..steps {
+            base.tube(MOULDING, rim(j), rim(j + 1), 0.0025);
+        }
+        // The upper opposing tabs carry the inlet-side lock.
+        for side in SIDES {
+            base.face(
+                STEEL,
+                vec3(side * 0.041, 0.036, -0.003),
+                vec3(0.015, 0.006, 0.005),
+                0.002,
+            );
+            base.face(
+                IVORY,
+                vec3(side * 0.009, 0.010, -0.021),
+                vec3(0.006, 0.0015, 0.002),
+                0.0005,
+            );
+            if side > 0. {
+                base.face(
+                    IVORY,
+                    vec3(side * 0.009, 0.010, -0.021),
+                    vec3(0.0015, 0.006, 0.002),
+                    0.0005,
+                );
+            }
+        }
+        for (i, &(x, y, _)) in MCS_PINS.iter().enumerate() {
+            terminal(&mut base, i, vec3(x, y, 0.), macro_view);
+        }
+    } else {
+        combo_face(&mut base, bike, macro_view);
+    }
+    base.lathe(
+        GRAPHITE,
+        pin,
+        Vec3::X,
+        &[
+            (-0.0235, 0.0062),
+            (-0.0208, 0.0062),
+            (-0.0205, 0.0068),
+            (-0.0198, 0.007),
+            (0.0198, 0.007),
+            (0.0205, 0.0068),
+            (0.0208, 0.0062),
+            (0.0235, 0.0062),
+        ],
+        journal,
+        false,
+    );
+    lid.face(
+        INK,
+        vec3(0., y, 0.005),
+        vec3(w - 0.002, h - 0.001, 0.007),
+        0.031,
+    );
+    lid.face(CAP, vec3(0., y, 0.011), vec3(w, h, 0.012), 0.033);
+    lid.face(STEEL, dimensions.pull(), vec3(0.042, 0.005, 0.004), 0.002);
+    // A recessed pull and a small lightning badge read on the closed flap.
+    for (a, b) in [
+        ((0.006, 0.023), (-0.011, 0.001)),
+        ((-0.011, 0.001), (0.011, 0.001)),
+        ((0.011, 0.001), (-0.005, -0.022)),
+    ] {
+        lid.tube(
+            STEEL,
+            vec3(a.0, y + a.1, 0.017),
+            vec3(b.0, y + b.1, 0.017),
+            0.0025,
+        );
+    }
+    (base, lid, pin)
+}
+
+fn combo_face(base: &mut Kit, bike: bool, macro_view: bool) {
+    let steps = if macro_view { 24 } else { 8 };
+    let ring = if macro_view { 140 } else { 48 };
     // Mating ring. The metal trim is backed by a dark, continuous bore.
     base.lathe(
         MOULDING,
@@ -683,55 +814,17 @@ fn receptacle(bike: bool, macro_view: bool) -> (Kit, Kit, Vec3) {
         }
     }
     if macro_view {
-        legends(&mut base, bike);
+        legends(base, bike);
     }
     for (i, &(x, y, _)) in PINS.iter().enumerate().take(if bike { 5 } else { 7 }) {
-        terminal(&mut base, i, vec3(x, y, 0.), macro_view);
+        terminal(base, i, vec3(x, y, 0.), macro_view);
     }
-    base.lathe(
-        GRAPHITE,
-        pin,
-        Vec3::X,
-        &[
-            (-0.0235, 0.0062),
-            (-0.0208, 0.0062),
-            (-0.0205, 0.0068),
-            (-0.0198, 0.007),
-            (0.0198, 0.007),
-            (0.0205, 0.0068),
-            (0.0208, 0.0062),
-            (0.0235, 0.0062),
-        ],
-        journal,
-        false,
-    );
-    lid.face(
-        INK,
-        vec3(0., y, 0.005),
-        vec3(w - 0.002, h - 0.001, 0.007),
-        0.031,
-    );
-    lid.face(CAP, vec3(0., y, 0.011), vec3(w, h, 0.012), 0.033);
-    lid.face(STEEL, dimensions.pull(), vec3(0.042, 0.005, 0.004), 0.002);
-    // A recessed pull and a small lightning badge read on the closed flap.
-    for (a, b) in [
-        ((0.006, 0.023), (-0.011, 0.001)),
-        ((-0.011, 0.001), (0.011, 0.001)),
-        ((0.011, 0.001), (-0.005, -0.022)),
-    ] {
-        lid.tube(
-            STEEL,
-            vec3(a.0, y + a.1, 0.017),
-            vec3(b.0, y + b.1, 0.017),
-            0.0025,
-        );
-    }
-    (base, lid, pin)
 }
 
 impl Socket {
-    pub(super) fn new(meshes: &mut Assets<Mesh>, bike: bool) -> Self {
-        let (base, cover, pin) = receptacle(bike, false);
+    pub(super) fn new(meshes: &mut Assets<Mesh>, inlet: ConnectorStandard) -> Self {
+        let bike = inlet == ConnectorStandard::J1772;
+        let (base, cover, pin) = housing(inlet, false);
         let dimensions = access::Cover::new(bike);
         let mut lens = Kit::default();
         for side in SIDES {
@@ -744,11 +837,11 @@ impl Socket {
         }
         Self {
             base: base.bake(meshes),
-            bench: receptacle(bike, true).0.bake(meshes),
+            bench: housing(inlet, true).0.bake(meshes),
             cover: cover.bake(meshes),
             indicator: lens.bake(meshes).remove(0).0,
             pin,
-            gunwale: (!bike).then(|| Gunwale::build(meshes)),
+            gunwale: (inlet == ConnectorStandard::Ccs1).then(|| Gunwale::build(meshes)),
         }
     }
 }
@@ -849,9 +942,9 @@ impl Parts {
     pub(in crate::live::traffic) fn sample_inlet(
         &self,
         parent: &mut ChildSpawnerCommands,
-        ac: bool,
+        inlet: ConnectorStandard,
     ) -> Entity {
-        let socket = &self.sockets[usize::from(ac)];
+        let socket = &self.sockets[socket_index(inlet)];
         self.sample(parent, &socket.bench);
         parent
             .spawn((
@@ -868,8 +961,9 @@ impl Parts {
         parent: &mut ChildSpawnerCommands,
         kind: VehicleType,
         variant: Option<u32>,
+        inlet: ConnectorStandard,
     ) {
-        let socket = &self.sockets[usize::from(!access::combo_inlet(kind))];
+        let socket = &self.sockets[socket_index(inlet)];
         let mut pose = access::inlet(kind, variant);
         if variant.is_some() {
             // Mobility hardware stays full-size even in a compressed grid car.

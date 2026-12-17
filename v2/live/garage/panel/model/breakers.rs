@@ -1,4 +1,4 @@
-//! Three families of handles share the same pivot and tag eye, so the
+//! All the breaker frames share the same pivot and tag eye, so the
 //! player's fingers, lock and switch travel together at every panel scale.
 use super::*;
 
@@ -6,24 +6,49 @@ const GRAPHITE: u32 = 0x18222a;
 const POCKET: u32 = 0x091016;
 const MARK: u32 = 0x7ffff0;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(in super::super) enum HandleType {
-    Main,
+    Pedestal,
+    Compact,
+    Standard,
+    Medium,
+    Heavy,
+    Cell,
     Row,
-    Bay,
+    Main,
 }
 
 impl HandleType {
-    pub(in super::super) fn for_circuit(c: Circuit) -> Self {
+    #[cfg(test)]
+    pub(in super::super) const ALL: [Self; 8] = [
+        Self::Pedestal,
+        Self::Compact,
+        Self::Standard,
+        Self::Medium,
+        Self::Heavy,
+        Self::Cell,
+        Self::Row,
+        Self::Main,
+    ];
+
+    fn for_circuit(c: Circuit, device: Breaker) -> Self {
         match c {
             Circuit::Main => Self::Main,
             Circuit::Row(_) => Self::Row,
-            _ => Self::Bay,
+            _ => match device.amps {
+                60 | 63 => Self::Pedestal,
+                90 => Self::Compact,
+                175 => Self::Standard,
+                300 => Self::Medium,
+                600 => Self::Heavy,
+                2000 => Self::Cell,
+                _ => unreachable!("missing installed branch frame"),
+            },
         }
     }
 }
 
-fn legend(m: &mut Layers, c: Circuit, number: Option<usize>) {
+fn legend(m: &mut Layers, c: Circuit, number: Option<usize>, device: Breaker) {
     let cap = vec3(0., 0.149, -0.029);
     m.enamel.plate(
         cap - Vec3::Z * 0.012,
@@ -49,35 +74,8 @@ fn legend(m: &mut Layers, c: Circuit, number: Option<usize>) {
         0.004,
         GRAPHITE,
     );
-    match c {
-        Circuit::Main => m
-            .ink
-            .label(label, vec2(0.285, 0.077), false, [1536, 1280, 512, 128]),
-        Circuit::Row(index) => {
-            m.ink.label(
-                label - Vec3::X * 0.062,
-                vec2(0.148, 0.057),
-                false,
-                [1216, 256, 384, 128],
-            );
-            m.ink
-                .number(label + Vec3::X * 0.080, 0.120, false, index + 1);
-        }
-        _ => {
-            m.ink.label(
-                label - Vec3::X * 0.082,
-                vec2(0.106, 0.052),
-                false,
-                [960, 256, 256, 128],
-            );
-            m.ink.number(
-                label + Vec3::X * 0.060,
-                0.145,
-                false,
-                number.expect("installed label"),
-            );
-        }
-    }
+    ratings::id(&mut m.ink, label - Vec3::X * 0.072, 0.139, c, number);
+    ratings::supply(&mut m.ink, label + Vec3::X * 0.073, 0.133, device);
     // Metal clips retain the printed strip. The light guide below it is
     // normally dark and traces the selected circuit during maintenance.
     for side in [-1., 1.] {
@@ -96,15 +94,48 @@ fn legend(m: &mut Layers, c: Circuit, number: Option<usize>) {
     );
 }
 
-pub(in super::super) fn branch(m: &mut Layers, c: Circuit, number: Option<usize>) {
-    let kind = HandleType::for_circuit(c);
-    let main = kind == HandleType::Main;
-    let (rim, case) = match kind {
-        HandleType::Main => (0xe9ad44, 0x23313d),
-        HandleType::Row => (0x8e6d3d, 0x3f5158),
-        HandleType::Bay => (0x364652, 0xd0d1c6),
+pub(in super::super) fn branch(
+    m: &mut Layers,
+    c: Circuit,
+    number: Option<usize>,
+    device: Breaker,
+) -> HandleType {
+    use HandleType::*;
+    let kind = HandleType::for_circuit(c, device);
+    let cell = device.amps >= 1600;
+    let (rim, case, width, lateral, badge) = match kind {
+        Pedestal => (0x237776, 0xe3dfc9, 0.153, 0.056, 0),
+        Compact => (0x839495, 0x556e7a, 0.185, 0.063, 1),
+        Standard => (0x778a90, 0x435461, 0.236, 0.071, 2),
+        Medium => (0x364652, 0xb6c2c2, 0.303, 0.076, 3),
+        Heavy => (0x79939f, 0x2e444e, 0.340, 0.081, 4),
+        Cell => (0xc07632, 0x212f3a, 0.345, 0.087, 5),
+        Row => (0x8e6d3d, 0x3f5158, 0.328, 0.076, 6),
+        Main => (0xe9ad44, 0x23313d, 0.343, 0.088, 7),
     };
     let p = &mut m.enamel;
+    // Each megawatt device is a full compartment with a steel perimeter,
+    // individual door hinge pins and a recessed rating strip.
+    if kind == Cell {
+        let center = vec3(0., 0.032, -0.048);
+        p.plate(center, vec3(0.37, 0.361, 0.033), 0.008, SEAL);
+        for side in [-1., 1.] {
+            let rail = center + vec3(0.176 * side, 0., 0.028);
+            m.steel
+                .plate(rail, vec3(0.014, 0.344, 0.042), 0.004, 0x819398);
+            m.steel.plate(
+                center + vec3(0., 0.175 * side, 0.030),
+                vec3(0.355, 0.009, 0.031),
+                0.003,
+                0x819398,
+            );
+            for y in [0.140, -0.135] {
+                let latch = rail + vec3(0., y, 0.021);
+                p.plate(latch, vec3(0.016, 0.036, 0.019), 0.004, GRAPHITE);
+                m.steel.screw(latch + Vec3::Z * 0.011, 0.005);
+            }
+        }
+    }
     // The cover nests over the rear moulding, with a dark reveal on all sides.
     p.plate(
         vec3(0., -0.018, -0.041),
@@ -113,18 +144,58 @@ pub(in super::super) fn branch(m: &mut Layers, c: Circuit, number: Option<usize>
         POCKET,
     );
     p.plate(
-        vec3(0., -0.014, -0.031),
-        vec3(0.356, 0.211, 0.024),
+        vec3(0., -0.018, -0.031),
+        vec3(0.356, 0.216, 0.024),
         0.008,
-        rim,
+        if cell { rim } else { 0x51616b },
+    );
+    // Smaller devices sit in a flush escutcheon. Keep the common pilot
+    // and the ON/OFF legend on the two cheeks of that escutcheon.
+    p.plate(
+        vec3(0., -0.014, -0.022),
+        vec3(0.347, 0.195, 0.013),
+        0.005,
+        if cell { EDGE } else { 0x96a4a4 },
     );
     p.plate(
-        vec3(0., -0.01, -0.018),
-        vec3(0.343, 0.191, 0.025),
-        0.008,
-        case,
+        vec3(0., -0.01, -0.016),
+        vec3(width + 0.008, 0.194, 0.016),
+        0.006,
+        rim,
     );
-    let lateral = if main { 0.09 } else { 0.076 };
+    if kind == Pedestal {
+        for side in [-1., 1.] {
+            p.plate(
+                vec3(side * width * 0.25, -0.009, -0.009),
+                vec3(width * 0.5 - 0.003, 0.186, 0.023),
+                0.004,
+                case,
+            );
+        }
+    } else {
+        p.plate(
+            vec3(0., -0.012, -0.012),
+            vec3(width, 0.18, 0.018),
+            0.007,
+            case,
+        );
+    }
+    if cell {
+        // Captive drawer rails, latch pins and a recessed trip release.
+        for side in [-1., 1.] {
+            let rail = vec3(0.167 * side, -0.012, 0.004);
+            m.steel
+                .plate(rail, vec3(0.012, 0.178, 0.025), 0.004, 0x9badae);
+            for end in [-1., 1.] {
+                p.plate(
+                    rail + Vec3::Y * (end * 0.065),
+                    vec3(0.016, 0.023, 0.033),
+                    0.004,
+                    GRAPHITE,
+                );
+            }
+        }
+    }
     p.plate(
         vec3(0., -0.002, -0.006),
         vec3(2. * lateral + 0.013, 0.174, 0.018),
@@ -175,7 +246,7 @@ pub(in super::super) fn branch(m: &mut Layers, c: Circuit, number: Option<usize>
             );
         }
     }
-    let left = if main { -0.129 } else { -0.115 };
+    let left = -lateral - 0.037;
     p.plate(
         vec3(left, 0., -0.003),
         vec3(0.069, 0.152, 0.013),
@@ -185,7 +256,7 @@ pub(in super::super) fn branch(m: &mut Layers, c: Circuit, number: Option<usize>
     for (s, x) in [(1., 1792), (-1., 1920)] {
         m.ink.label(
             vec3(left, s * 0.037, 0.004),
-            Vec2::splat(if main { 0.052 } else { 0.061 }),
+            Vec2::splat(0.055),
             false,
             [x, 512, 128, 128],
         );
@@ -211,29 +282,69 @@ pub(in super::super) fn branch(m: &mut Layers, c: Circuit, number: Option<usize>
             GRAPHITE,
         );
     }
-    for i in -3..=3 {
-        p.block(
-            [0.02 * i as f32, -0.111, -0.018],
-            [0.012, 0.007, 0.005],
-            0x111920,
-        );
+    let strip = vec3(0., -0.114, -0.002);
+    p.plate(
+        strip - Vec3::Z * 0.011,
+        vec3(0.339, 0.051, 0.020),
+        0.004,
+        GRAPHITE,
+    );
+    let badge_rect = if kind == Cell {
+        [1536, 2576, 512, 160]
+    } else {
+        [badge * 256, 2480, 256, 96]
+    };
+    m.ink.label(
+        strip - Vec3::X * 0.086,
+        vec2(0.138, 0.041),
+        false,
+        badge_rect,
+    );
+    let right = strip + Vec3::X * 0.074;
+    let protection = match device.zone {
+        Zone::Pier => Some([0, 2384, 384, 96]),
+        Zone::Shore => Some([384, 2384, 384, 96]),
+        Zone::ShoreAndPier => Some([768, 2384, 384, 96]),
+        Zone::Land if device.amps >= 600 => Some([1024, 2576, 512, 160]),
+        Zone::Land => None,
+    };
+    if let Some(rect) = protection {
+        m.ink.label(right, vec2(0.149, 0.042), false, rect);
+    } else {
+        for i in -3..=3 {
+            p.plate(
+                right + Vec3::X * (i as f32 * 0.019),
+                vec3(0.009, 0.023, 0.006),
+                0.002,
+                POCKET,
+            );
+        }
     }
-    legend(m, c, number);
+    legend(m, c, number, device);
+    kind
 }
 
 pub(in super::super) fn lever(kind: HandleType) -> Layers {
     let (body, face, rib, width) = match kind {
         HandleType::Main => (0x161b22, 0xf6f2df, 0xfffae7, 0.146),
         HandleType::Row => (0x7b4412, 0xffad24, 0xffd678, 0.132),
-        HandleType::Bay => (0x911d11, 0xe63420, 0xff7050, 0.108),
+        HandleType::Pedestal => (0x15555a, 0x00aa99, 0x8ffce0, 0.085),
+        HandleType::Compact => (0x731618, 0xd93728, 0xff7050, 0.086),
+        HandleType::Standard => (0x911d11, 0xe63420, 0xff7050, 0.106),
+        HandleType::Medium => (0x122f4b, 0x1376b4, 0x6eccfc, 0.115),
+        HandleType::Heavy => (0x181f28, 0x33434f, 0x9daeb3, 0.125),
+        HandleType::Cell => (0x76371b, 0xf3641f, 0xffce81, 0.145),
     };
     let mut m = Layers::default();
     let center = GRIP - Vec3::X * GRIP.x;
-    if kind == HandleType::Bay {
+    if matches!(
+        kind,
+        HandleType::Compact | HandleType::Standard | HandleType::Medium
+    ) {
         m.enamel
             .plate(vec3(0., 0., 0.038), vec3(0.065, 0.035, 0.078), 0.008, body);
     } else {
-        // Reinforced fork and through-pin on the row and main disconnects.
+        // Common tie on the AC pair and through-pin on the reinforced forks.
         let half = width * 0.283;
         for side in [-1., 1.] {
             m.enamel.plate(
@@ -278,7 +389,7 @@ pub(in super::super) fn lever(kind: HandleType) -> Layers {
             rib,
         );
     }
-    if kind == HandleType::Main {
+    if matches!(kind, HandleType::Main | HandleType::Cell) {
         for side in [-1., 1.] {
             m.enamel.plate(
                 center + vec3(side * 0.061, 0., 0.004),

@@ -1,6 +1,6 @@
 //! Non-billable wear test using an isolated sample and the regular
 //! mating, power and load equations. Dragging only reads the history.
-use kilowatt_tycoon::components::{Charger, ChargerType, LeadWear};
+use kilowatt_tycoon::components::{Charger, ConnectorStandard, LeadWear};
 
 pub(super) struct Preview {
     history: Vec<LeadWear>,
@@ -13,24 +13,25 @@ impl Preview {
     pub fn new(unit: &Charger, head: usize, maintenance: f32) -> Self {
         let mut sample = Charger {
             charger_type: unit.charger_type,
+            leads: unit.leads,
             rated_power_kw: unit.rated_power_kw,
             tier: unit.tier,
             ..Default::default()
         };
-        let kwh = if unit.charger_type == ChargerType::AcLevel2 {
-            12
-        } else {
-            40
+        let kwh = match unit.lead_set().standard(head) {
+            ConnectorStandard::Mcs => 240,
+            _ if unit.charger_type == kilowatt_tycoon::components::ChargerType::AcLevel2 => 12,
+            _ => 40,
         };
         let mut history = vec![LeadWear::default()];
         // With no competing loads the cabinet supplies its available kW.
         // Integrate one kWh at a time so derating affects the test itself.
         for _ in 0..160 {
-            sample.mate_connector(0, maintenance);
+            sample.mate_connector(head, maintenance);
             for _ in 0..kwh {
                 sample.apply_contact_load(1., sample.get_derated_power());
             }
-            let lead = sample.connectors.heads[0];
+            let lead = sample.connectors.heads[head];
             history.push(lead);
             if lead.wear() >= 1. {
                 break;
@@ -78,17 +79,17 @@ mod tests {
 
     #[test]
     fn samples_reach_their_limit_under_all_tiers_and_care_levels_without_touching_a_live_lead() {
-        for (charger_type, rated_power_kw) in
-            [(ChargerType::AcLevel2, 11.), (ChargerType::DcFast, 150.)]
-        {
+        use kilowatt_tycoon::resources::ChargerPadType::*;
+        for model in [L2, DCFC150, MCS1000] {
             for tier in [
                 ChargerTier::Value,
                 ChargerTier::Standard,
                 ChargerTier::Premium,
             ] {
                 let mut unit = Charger {
-                    charger_type,
-                    rated_power_kw,
+                    charger_type: model.to_charger_type(),
+                    rated_power_kw: model.power_kw(),
+                    leads: Some(model.lead_set()),
                     tier,
                     ..Default::default()
                 };

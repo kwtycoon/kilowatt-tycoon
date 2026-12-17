@@ -12,7 +12,23 @@ struct Plug {
     accent: u32,
 }
 
+// A plug variant is used only for the removable head. Cabinet dimensions,
+// suspension, the hand anchors and the cable path use the base model.
+const NACS_NOSE: usize = 1 << 8;
+pub(crate) fn plug_model(cabinet: usize, nacs: bool) -> usize {
+    if nacs { cabinet | NACS_NOSE } else { cabinet }
+}
+fn is_nacs(model: usize) -> bool {
+    model & NACS_NOSE != 0
+}
+
 fn design(model: usize) -> Plug {
+    if is_nacs(model) {
+        return Plug {
+            accent: 0x23bfae,
+            ..design(model & !NACS_NOSE)
+        };
+    }
     match model {
         1 => Plug {
             grip: vec3(0., -0.110, 0.145),
@@ -22,13 +38,13 @@ fn design(model: usize) -> Plug {
             cable: 0.013,
             accent: 0x167679,
         },
-        4 => Plug {
+        4 | MCS => Plug {
             grip: vec3(0., -0.132, 0.199),
             brace: vec3(0., 0., 0.110),
             radius: 0.023,
             barrel: 0.045,
-            cable: 0.023,
-            accent: RED,
+            cable: if model == MCS { 0.027 } else { 0.023 },
+            accent: if model == MCS { 0xf9a41e } else { RED },
         },
         _ => Plug {
             grip: vec3(0., -0.122, 0.177),
@@ -67,7 +83,13 @@ pub(crate) fn holster(model: usize, side: f32) -> Transform {
         s.grip + if model == 1 { 0.080 } else { 0.147 },
         -s.depth * 0.20,
     )
-    .with_rotation(Quat::from_rotation_y(side * FRAC_PI_2))
+    .with_rotation(Quat::from_rotation_y(
+        side * if model == MCS {
+            FRAC_PI_2 - 0.21
+        } else {
+            FRAC_PI_2
+        },
+    ))
 }
 
 // Grip frame Y runs from little finger to index finger. Z faces the inlet.
@@ -414,8 +436,59 @@ pub(crate) const PINS: [(f32, f32, f32); 7] = [
     (0.019, -0.064, 0.009),
 ];
 
+// Coordinates face the vehicle, so the plug seen head-on is mirrored.
+// Use the same spring stock in each wear slot across the service bench.
+pub(crate) const MCS_PINS: [(f32, f32, f32); 7] = [
+    (-0.009, -0.019, PINS[0].2),
+    (0.009, -0.019, PINS[1].2),
+    (0., -0.051, PINS[2].2),
+    (-0.015, -0.034, PINS[3].2),
+    (0.015, -0.034, PINS[4].2),
+    (-0.025, 0.009, PINS[5].2),
+    (0.025, 0.009, PINS[6].2),
+];
+
+pub(crate) const NACS_PINS: [(f32, f32, f32); 7] = [
+    (-0.012, 0.007, PINS[0].2),
+    (0.012, 0.007, PINS[1].2),
+    (0., -0.017, PINS[2].2),
+    (-0.0105, -0.009, PINS[3].2),
+    (0.0105, -0.009, PINS[4].2),
+    (0., 0., 0.),
+    (0., 0., 0.),
+];
+
+pub(crate) fn nacs_corner(normal: Vec2) -> Vec2 {
+    [vec2(-0.012, 0.007), vec2(0.012, 0.007), vec2(0., -0.014)]
+        .into_iter()
+        .max_by(|a, b| normal.dot(*a).total_cmp(&normal.dot(*b)))
+        .unwrap()
+}
+
+/// Support point of the rounded triangle shared by the nose and inlet.
+pub(crate) fn mcs_corner(normal: Vec2) -> Vec2 {
+    [vec2(-0.028, 0.010), vec2(0.028, 0.010), vec2(0., -0.046)]
+        .into_iter()
+        .max_by(|a, b| normal.dot(*a).total_cmp(&normal.dot(*b)))
+        .unwrap()
+}
+
+pub(crate) fn pins(model: usize) -> &'static [(f32, f32, f32); 7] {
+    if is_nacs(model) {
+        &NACS_PINS
+    } else if model == MCS {
+        &MCS_PINS
+    } else {
+        &PINS
+    }
+}
+
 pub(crate) fn used_pins(model: usize) -> std::ops::Range<usize> {
-    if model == 1 { 0..5 } else { 2..7 }
+    match model {
+        _ if model == 1 || is_nacs(model) => 0..5,
+        MCS => 0..7,
+        _ => 2..7,
+    }
 }
 
 // The inlet and the spring cutaway use the same turned shoulder. Each
@@ -510,7 +583,11 @@ impl Bend {
         let radius = |t: f32| r + (g + 0.0055 - r) * t * t * (3. - 2. * t);
         let steps = if shell.macro_lens { 96 } else { 20 };
         let spans = if shell.macro_lens { 34 } else { 10 };
-        let shade = if model == 4 { RED } else { IVORY };
+        let shade = match model {
+            4 => RED,
+            MCS => CHARCOAL,
+            _ => IVORY,
+        };
         let u = Vec3::Z.any_orthonormal_vector();
         let v = Vec3::Z.cross(u);
         let mut turn = |at: Vec3, angle: f32, rad: f32, rate: f32, paint: u32| {
@@ -563,7 +640,7 @@ pub(crate) fn plug(model: usize) -> [Mesh; 3] {
 /// The cable side of a cutaway. A round nose ends above the two DC
 /// pins. The DC head has dielectric wells opposite the upper AC pins.
 pub(crate) fn sample_contact(model: usize, index: usize, grade: u8) -> Vec<Mesh> {
-    if model == 1 && index >= 5 {
+    if (model == 1 || is_nacs(model)) && index >= 5 {
         return Vec::new();
     }
     contacts::section(index, grade, used_pins(model).contains(&index))
@@ -591,8 +668,9 @@ fn build(model: usize, wear: [u8; 7], condition: u8, macro_lens: bool) -> [Mesh;
         accent,
         ..
     } = design(model);
-    let ac = model == 1;
-    let heavy = model == 4;
+    let cabinet = model & !NACS_NOSE;
+    let ac = cabinet == 1;
+    let heavy = matches!(cabinet, 4 | MCS);
     let axis = grip(model).rotation * Vec3::Y;
     let dz = center.z - 0.016;
     contacts::build(&mut rubber, &mut alloy, model, wear, condition);
@@ -607,7 +685,53 @@ fn build(model: usize, wear: [u8; 7], condition: u8, macro_lens: bool) -> [Mesh;
         ],
         CHARCOAL,
     );
-    if !ac {
+    if is_nacs(model) {
+        rubber.turned(
+            Vec3::ZERO,
+            Vec3::Z,
+            &[(0.0188, 0.028), (0.0188, 0.041), (0.020, 0.043)],
+            BLACK,
+        );
+        shell.turned(
+            Vec3::ZERO,
+            Vec3::Z,
+            &[
+                (0.023, 0.0451),
+                (0.024, 0.046),
+                (0.028, 0.046),
+                (0.029, 0.0451),
+            ],
+            accent,
+        );
+    } else if model == MCS {
+        // Closed grab loop on the heavy coupler. Keep the inner space
+        // clear around the pivoting trigger and the two hand anchors.
+        rubber.tube(
+            &[
+                (vec3(0., -0.044, 0.046), 0.017),
+                (vec3(0., -0.071, 0.057), 0.018),
+                (vec3(0., -0.154, 0.093), 0.016),
+                (vec3(0., -0.188, 0.118), 0.016),
+                (vec3(0., -0.206, 0.152), 0.017),
+                (vec3(0., -0.213, 0.184), 0.019),
+            ],
+            CHARCOAL,
+        );
+        // Flared guard and a yellow compression band behind the triangular nose.
+        for (z, depth, colour) in [
+            (0.026, 0.012, BLACK),
+            (0.034, 0.005, accent),
+            (0.041, 0.010, CHARCOAL),
+        ] {
+            rubber.case(
+                Front,
+                vec3(0., -0.016, z),
+                vec3(0.114, 0.108, depth),
+                0.036,
+                colour,
+            );
+        }
+    } else if !ac {
         // Two insulated high-current poles form the bottom of the combined nose.
         rubber.case(
             Front,
@@ -756,7 +880,7 @@ fn build(model: usize, wear: [u8; 7], condition: u8, macro_lens: bool) -> [Mesh;
         ],
         SILVER,
     );
-    let end = tail(model);
+    let end = tail(cabinet);
     let length = end.distance(center) - 0.09;
     rubber.turned(
         end,
@@ -871,7 +995,10 @@ pub(crate) fn rocker(model: usize) -> Mesh {
     let style = design(model);
     let h = style.barrel;
     let y = paddle_height(style) - 0.008;
-    latch_arm(&mut part, style);
+    // MCS uses an inlet-side lock, with a release switch on the handle.
+    if model != MCS && !is_nacs(model) {
+        latch_arm(&mut part, style);
+    }
     // Curved hinge spine and a broad ridged thumb pad.
     let a = vec3(0., h + 0.008, -0.011);
     let b = vec3(0., h + 0.008, 0.036);
@@ -1098,7 +1225,7 @@ mod tests {
 
     #[test]
     fn parked_plug_meets_its_wire_and_has_valid_shading() {
-        for model in 1..=5 {
+        for model in 1..=MCS {
             for mesh in plug(model) {
                 check_mesh(mesh);
             }

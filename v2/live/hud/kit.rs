@@ -5,14 +5,19 @@ use crate::live::ViewMode;
 use kilowatt_tycoon::{
     resources::{BuildState, GameState},
     states::AppState,
-    systems::{build_placement_system, garage::Kit, world_input_enabled},
+    systems::{
+        build_placement_system,
+        garage::{Kit, Wiring},
+        world_input_enabled,
+    },
 };
 
-pub(super) const HEIGHT: f32 = 71.;
+pub(super) const HEIGHT: f32 = 105.;
 #[derive(Component)]
 pub(super) struct Options;
 #[derive(Component, Copy, Clone, Debug, Eq, PartialEq)]
 pub(in crate::live) enum Pick {
+    Wiring(Wiring),
     Finish(u8),
     Swivel,
 }
@@ -23,6 +28,7 @@ struct Quote(BuildTool);
 
 pub(super) fn install(app: &mut App) {
     app.init_resource::<Kit>()
+        .add_systems(PostUpdate, classic_switch.before(UiSystems::Prepare))
         .add_systems(
             Update,
             choose
@@ -36,13 +42,34 @@ pub(super) fn install(app: &mut App) {
         .add_systems(PostUpdate, paint.after(controls).before(UiSystems::Prepare));
 }
 
+// The 2D panel cycles through kits. In the 3D drawer the expanded
+// charger card already includes every available wiring option.
+fn classic_switch(mode: Res<ViewMode>, mut switches: Query<&mut Node, With<ui::SelectWiring>>) {
+    let display = if mode.flat {
+        Display::Flex
+    } else {
+        Display::None
+    };
+    for mut node in &mut switches {
+        if node.display != display {
+            node.display = display;
+        }
+    }
+}
+
 fn choose(
     mut kit: ResMut<Kit>,
     build: Res<BuildState>,
     mode: Res<ViewMode>,
     buttons: Query<(&Pick, &Interaction), Changed<Interaction>>,
 ) {
-    if mode.flat || !build.selected_tool.is_charger() {
+    if mode.flat {
+        return;
+    }
+    if !Wiring::choices(build.selected_tool).contains(&kit.wiring) {
+        kit.wiring = Wiring::Original;
+    }
+    if !build.selected_tool.is_charger() {
         kit.set_if_neq(default());
         return;
     }
@@ -51,6 +78,7 @@ fn choose(
             continue;
         }
         match *item {
+            Pick::Wiring(w) => kit.wiring = w,
             Pick::Finish(i) => kit.finish = i,
             Pick::Swivel => kit.swivel = !kit.swivel,
         }
@@ -154,6 +182,7 @@ pub(super) fn mount(
                 ));
             }
             let price = Kit {
+                wiring: Default::default(),
                 finish: 0,
                 swivel: true,
             }
@@ -174,6 +203,48 @@ pub(super) fn mount(
             ))
             .with_child(label(&format!("Swivel   +\u{24}{price}"), 13., PAPER));
         });
+        q.spawn((
+            Managed,
+            Node {
+                column_gap: px(5.),
+                ..default()
+            },
+        ))
+        .with_children(|r| {
+            for &w in Wiring::choices(tool) {
+                let name = w.label(tool);
+                let cost = Kit {
+                    wiring: w,
+                    ..default()
+                }
+                .wiring_price(tool);
+                let title = if cost == 0 {
+                    name.to_owned()
+                } else {
+                    format!("{name} +{}", amount(cost))
+                };
+                r.spawn((
+                    Button,
+                    Managed,
+                    Pick::Wiring(w),
+                    Name::new(name),
+                    Node {
+                        flex_grow: 1.,
+                        ..item(if w == Wiring::Mixed {
+                            124.
+                        } else if cost > 0 {
+                            93.
+                        } else {
+                            54.
+                        })
+                    },
+                    BackgroundColor(BUTTON),
+                    BorderColor::all(LINE),
+                    BorderRadius::all(px(6.)),
+                ))
+                .with_child(label(&title, 12., PAPER));
+            }
+        });
         q.spawn((Summary, label("", 12.5, DIM)));
     });
 }
@@ -191,6 +262,7 @@ fn paint(
 ) {
     for (item, i, mut edge, mut fill) in &mut controls {
         let active = match *item {
+            Pick::Wiring(w) => w == kit.wiring,
             Pick::Finish(j) => j == kit.finish,
             Pick::Swivel => kit.swivel,
         };
@@ -225,7 +297,7 @@ fn paint(
             } else if kit.swivel {
                 "30% less latch wear, 45% less wave flex"
             } else {
-                "Swivel guides reduce wear and wave flex"
+                "Swivels reduce wear and wave flex"
             };
             text.set_if_neq(Text::new(format!("{name}   ·   {note}")));
             color.set_if_neq(TextColor(if !funds {

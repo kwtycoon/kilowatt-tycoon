@@ -24,6 +24,7 @@ pub enum Account {
     Charging,
     Ads,
     SolarExport,
+    BatteryExport,
     CarbonCredits,
     // Expenses — Energy
     Energy,
@@ -58,6 +59,7 @@ impl Account {
         Account::Charging,
         Account::Ads,
         Account::SolarExport,
+        Account::BatteryExport,
         Account::CarbonCredits,
         Account::FleetContract,
     ];
@@ -87,6 +89,7 @@ impl Account {
             Self::Charging => "Income:Charging",
             Self::Ads => "Income:Ads",
             Self::SolarExport => "Income:SolarExport",
+            Self::BatteryExport => "Income:BatteryExport",
             Self::CarbonCredits => "Income:CarbonCredits",
             Self::Energy => "Expenses:Energy",
             Self::DemandCharge => "Expenses:DemandCharge",
@@ -114,6 +117,7 @@ impl Account {
             "Income:Charging" => Some(Self::Charging),
             "Income:Ads" => Some(Self::Ads),
             "Income:SolarExport" => Some(Self::SolarExport),
+            "Income:BatteryExport" => Some(Self::BatteryExport),
             "Income:CarbonCredits" => Some(Self::CarbonCredits),
             "Income:FleetContract" => Some(Self::FleetContract),
             "Expenses:Energy" => Some(Self::Energy),
@@ -142,6 +146,7 @@ impl Account {
             Self::Charging => "Charging",
             Self::Ads => "Ads",
             Self::SolarExport => "Solar Export",
+            Self::BatteryExport => "Battery Export",
             Self::CarbonCredits => "Carbon Credits",
             Self::FleetContract => "Fleet Contract",
             Self::Energy => "Energy",
@@ -167,6 +172,7 @@ impl Account {
             Self::Charging
                 | Self::Ads
                 | Self::SolarExport
+                | Self::BatteryExport
                 | Self::CarbonCredits
                 | Self::FleetContract
         )
@@ -225,6 +231,8 @@ pub struct DailyFinancials {
     pub charging_revenue: f32,
     pub ad_revenue: f32,
     pub solar_export_revenue: f32,
+    #[serde(default, skip_serializing_if = "super::site_energy::meter_default")]
+    pub battery_export_revenue: f32,
     pub carbon_credits: f32,
     pub energy_cost: f32,
     pub demand_charge: f32,
@@ -252,6 +260,7 @@ impl DailyFinancials {
             Account::Charging => self.charging_revenue,
             Account::Ads => self.ad_revenue,
             Account::SolarExport => self.solar_export_revenue,
+            Account::BatteryExport => self.battery_export_revenue,
             Account::CarbonCredits => self.carbon_credits,
             Account::Energy => self.energy_cost,
             Account::DemandCharge => self.demand_charge,
@@ -552,6 +561,7 @@ impl Ledger {
                     Account::Charging => f.charging_revenue += val,
                     Account::Ads => f.ad_revenue += val,
                     Account::SolarExport => f.solar_export_revenue += val,
+                    Account::BatteryExport => f.battery_export_revenue += val,
                     Account::CarbonCredits => f.carbon_credits += val,
                     Account::Energy => f.energy_cost += val,
                     Account::DemandCharge => f.demand_charge += val,
@@ -631,6 +641,12 @@ impl Ledger {
 }
 
 // ============ Helpers ============
+
+/// Apply the same cent rounding as a journal posting to estimates and receipts.
+pub(crate) fn posted_amount(value: f32) -> f64 {
+    use rust_decimal::prelude::ToPrimitive;
+    to_decimal(value).to_f64().unwrap_or(0.)
+}
 
 fn to_decimal(value: f32) -> Decimal {
     Decimal::from_f32_retain(value)

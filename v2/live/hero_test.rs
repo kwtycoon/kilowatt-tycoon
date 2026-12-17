@@ -302,6 +302,7 @@ fn stage(
         KeyCode::Enter,
         KeyCode::KeyH,
         KeyCode::KeyF,
+        KeyCode::KeyN,
         KeyCode::KeyO,
         KeyCode::KeyC,
         KeyCode::KeyG,
@@ -502,7 +503,18 @@ fn stage(
                 trial.contact = 0;
             }
             if t == 22 {
-                press(KeyCode::KeyF, &mut keys);
+                // The first Escape can dismiss the intervention notice
+                // while Follow still tracks the previous visitor. In that
+                // case advance to the next subject instead of toggling off.
+                let key = if mode.follow.enabled {
+                    KeyCode::KeyN
+                } else {
+                    KeyCode::KeyF
+                };
+                press(key, &mut keys);
+            }
+            if t == 24 {
+                assert_eq!(mode.follow.target, trial.intruder);
             }
             if trial.prevention && t == 34 {
                 // Slow the whole simulation equally for both actors.

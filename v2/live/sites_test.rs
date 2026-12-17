@@ -97,7 +97,22 @@ impl Campaign {
     }
 
     fn opening_frame(&self) -> usize {
-        50 + self.pads.len().saturating_sub(4)
+        if self.mixed_panels() {
+            46 + 4 * self.pads.len()
+        } else {
+            50 + self.pads.len().saturating_sub(4)
+        }
+    }
+    fn mixed_panels(&self) -> bool {
+        self.panels.is_some() && !self.marina
+    }
+    fn pad_tool(&self, grid: &SiteGrid, index: usize) -> BuildTool {
+        let stop = self.stop();
+        if self.mixed_panels() {
+            panels::fixture(stop.kind, grid, self.pads[index], index)
+        } else {
+            stop.tool()
+        }
     }
     fn stop(&self) -> &'static Stop {
         if self.marina {
@@ -522,7 +537,9 @@ fn drive(
         if test.day == 1 {
             // The six scripted openings exceed one large lot's budget.
             // Use a single funded ledger for the entire campaign.
-            game.reset_with_cash(if test.every_bay {
+            game.reset_with_cash(if test.mixed_panels() {
+                7_500_000. // Includes six 1 MW cabinets for the lockout walkthrough.
+            } else if test.every_bay {
                 5_350_000.
             } else {
                 1_900_000.
@@ -846,6 +863,18 @@ fn drive(
                 click(Click::Tab(Tab::BuildChargers));
             }
         }
+        // A different model may be needed for the next pad. Let the build
+        // drawer process the tool change before pressing on the lot.
+        f if test.mixed_panels() && (36..36 + test.pads.len() * 4).contains(&f) => {
+            let i = (f - 36) / 4;
+            let tool = test.pad_tool(&site.grid, i);
+            if f % 4 == 0 && build.selected_tool != tool {
+                click(Click::Tool(tool));
+            } else if f % 4 == 3 {
+                let (x, y) = test.pads[i];
+                place(tool, x, y);
+            }
+        }
         36 => click(Click::Tool(stop.tool())),
         f if f >= 39 && f < 39 + test.pads.len() => {
             let (x, y) = test.pads[f - 39];
@@ -863,7 +892,8 @@ fn drive(
                 n
             );
             let spent =
-                stop.transformer.map_or(0, |(t, _, _)| t.cost()) + n as i32 * stop.tool().cost();
+                stop.transformer.map_or(0, |(t, _, _)| t.cost())
+                + (0..n).map(|i| test.pad_tool(&site.grid, i).cost()).sum::<i32>();
             let rent = sites
                 .available_sites_list()
                 .iter()
@@ -934,6 +964,7 @@ fn drive(
                                 .clone()
                         });
                         DriverData {
+                            inlet: None,
                             id: format!("Visit-{}-{i}", test.day),
                             evcc_id: Some(format!("AC{:010}", test.day * 100 + i)),
                             vehicle,

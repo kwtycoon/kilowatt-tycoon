@@ -162,6 +162,8 @@ pub struct DailyRecord {
 
     // All financial data comes from the ledger
     pub financials: ledger::DailyFinancials,
+    #[serde(default, skip_serializing_if = "super::site_energy::meter_default")]
+    pub energy: super::EnergyBalance,
 
     // Stats (not tracked by ledger)
     pub sessions: i32,
@@ -171,11 +173,12 @@ pub struct DailyRecord {
 }
 
 impl DailyRecord {
-    /// Total revenue (charging + ads + solar export + fleet retainers)
+    /// Total revenue (charging + ads + grid exports + fleet retainers)
     pub fn total_revenue(&self) -> f32 {
         self.financials.charging_revenue
             + self.financials.ad_revenue
             + self.financials.solar_export_revenue
+            + self.financials.battery_export_revenue
             + self.financials.fleet_contract_revenue
     }
 
@@ -212,6 +215,7 @@ impl DailyRecord {
             year,
             site_id,
             financials: financials.clone(),
+            energy: default(),
             sessions,
             sessions_failed_today,
             dispatches,
@@ -233,6 +237,8 @@ pub struct CurrentDayTracker {
     pub charging_revenue: f32,
     pub ad_revenue: f32,
     pub solar_export_revenue: f32,
+    #[serde(default, skip_serializing_if = "super::site_energy::meter_default")]
+    pub battery_export_revenue: f32,
 
     // Non-financial stats (not tracked by ledger)
     pub sessions: i32,
@@ -247,7 +253,10 @@ pub struct CurrentDayTracker {
 impl CurrentDayTracker {
     /// Total revenue (charging + ads + solar export) for real-time display.
     pub fn total_revenue(&self) -> f32 {
-        self.charging_revenue + self.ad_revenue + self.solar_export_revenue
+        self.charging_revenue
+            + self.ad_revenue
+            + self.solar_export_revenue
+            + self.battery_export_revenue
     }
 }
 
@@ -542,20 +551,23 @@ impl GameState {
                     "Grid electricity",
                 );
             }
-            if meter.demand_charge > 0.0 {
+            if meter.closing_demand_charge() > 0.0 {
                 self.ledger.record_expense(
-                    meter.demand_charge,
+                    meter.closing_demand_charge(),
                     Account::DemandCharge,
                     "Peak demand charge",
                 );
             }
-            if meter.total_export_revenue > 0.0 {
-                self.daily_history.current_day.solar_export_revenue += meter.total_export_revenue;
-                self.ledger.record_revenue(
-                    meter.total_export_revenue,
-                    Account::SolarExport,
-                    "Solar grid export",
-                );
+            // Round the combined credit once, then allocate its cents.
+            let total = ledger::posted_amount(meter.total_export_revenue) as f32;
+            let battery = (ledger::posted_amount(meter.battery_export_revenue) as f32).min(total);
+            if total > battery {
+                self.add_solar_export_revenue(total - battery);
+            }
+            if battery > 0. {
+                self.daily_history.current_day.battery_export_revenue += battery;
+                self.ledger
+                    .record_revenue(battery, Account::BatteryExport, "Battery grid export");
             }
             if site.pending_maintenance > 0.0 {
                 self.ledger.record_expense(

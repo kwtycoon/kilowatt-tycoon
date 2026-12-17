@@ -3,6 +3,7 @@
 //! ways at the end of the panel are never part of a switching operation.
 use serde::{Deserialize, Serialize};
 use std::ops::Range;
+pub mod electrical;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Circuit {
@@ -111,7 +112,7 @@ mod tests {
 
     #[test]
     fn all_the_switches_match_the_installed_directory() {
-        for slots in [2, 8, 12, 24, 36] {
+        for slots in [2, 6, 8, 12, 24, 36] {
             for count in 1..=slots {
                 for ticket in 0..count {
                     let b = Board::new(slots, count, ticket);

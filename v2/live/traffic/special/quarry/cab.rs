@@ -10,6 +10,7 @@ pub(in crate::live) struct Spec {
     pub rungs: usize,
 }
 
+#[expect(clippy::approx_constant, reason = "Model dimensions in metres")]
 pub(in crate::live) fn spec(kind: VehicleType) -> Spec {
     let (center, width, step_x, step_z, rungs) = match kind {
         HaulTruck => (vec3(-0.948, 2.426, -0.752), 1.312, -1.807, -1.417, 6),

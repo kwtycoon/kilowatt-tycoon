@@ -28,6 +28,7 @@ pub(super) fn catalog(
         ChargerDCFC100 => (5, "Includes an ad display"),
         ChargerDCFC150 => (3, "Fast charging for busy sites"),
         ChargerDCFC350 => (4, "High-power fleet charging"),
+        ChargerMCS1000 => (charger::MCS, "Quarry machines and semis"),
         _ => return None,
     })
 }
@@ -38,6 +39,11 @@ pub(super) fn model_for(charger: &Charger) -> usize {
     // the enclosure, including when loading the original 22 kW AC units.
     match charger.charger_type {
         ChargerType::AcLevel2 => 1,
+        ChargerType::DcFast
+            if charger.lead_set().a == kilowatt_tycoon::components::ConnectorStandard::Mcs =>
+        {
+            charger::MCS
+        }
         ChargerType::DcFast if charger.lead_count() == 1 => 5,
         ChargerType::DcFast if charger.rated_power_kw <= 50. => 2,
         ChargerType::DcFast if charger.rated_power_kw <= 150. => 3,
@@ -483,8 +489,11 @@ pub(super) fn leads(
                 c.connectors.heads[i].finishes()
             }
         });
+        let leads = c.lead_set();
         Some(lead::Station {
-            suspension:lead::Suspension::at(site),
+            nacs: [Some(leads.a), leads.b]
+                .map(|head| head == Some(kilowatt_tycoon::components::ConnectorStandard::Nacs)),
+            suspension: lead::Suspension::at(site),
             out: heads.map(|a| a == Assembly::Empty),
             service: job.is_some(),
             loot: people.loot.get(&entity).map(|t| t.lead),
@@ -619,10 +628,13 @@ mod tests {
             (DcFast, 100., 5),
             (DcFast, 150., 3),
             (DcFast, 350., 4),
+            (DcFast, 1000., charger::MCS),
         ] {
             let mut unit = Charger {
                 charger_type,
                 rated_power_kw,
+                leads: (expected == charger::MCS)
+                    .then(|| kilowatt_tycoon::resources::ChargerPadType::MCS1000.lead_set()),
                 ..default()
             };
             let model = model_for(&unit);

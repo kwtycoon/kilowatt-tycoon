@@ -125,8 +125,15 @@ mod tests {
                         clock.total_game_time += queue::TELEMETRY_INTERVAL_GAME_SECS;
                     })
                     .in_set(GameSystemSet::TimeUpdate),
-                    (|mut sites: ResMut<MultiSiteManager>| {
+                    (|mut sites: ResMut<MultiSiteManager>, clock: Res<GameClock>| {
                         let site = sites.active_site_mut().unwrap();
+                        site.utility_meter.interval = Some(crate::resources::EnergyInterval {
+                            timestamp: clock.total_game_time,
+                            limit_kva: 500.,
+                            import_multiplier: 1.,
+                            export_multiplier: 1.,
+                            ..default()
+                        });
                         site.solar_state.installed_kw_peak = 40.;
                         site.bess_state.capacity_kwh = 200.;
                     })

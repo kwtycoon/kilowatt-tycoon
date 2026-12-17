@@ -11,7 +11,9 @@ use crate::components::driver::Driver;
 use crate::components::hacker::HackerAttackType;
 use crate::components::site::BelongsToSite;
 use crate::events::{HackerAttackEvent, HackerDetectedEvent};
-use crate::protocol_session::{SessionMeter, charging_at, network_charger_id};
+#[cfg(test)]
+use crate::protocol_session::SessionMeter;
+use crate::protocol_session::{charging_at, network_charger_id, visit_is_live};
 use crate::resources::multi_site::{SiteArchetype, SiteId};
 use crate::resources::{GameClock, MultiSiteManager};
 
@@ -33,10 +35,29 @@ fn charger_state_to_evse_status(state: ChargerState) -> EvseStatus {
     }
 }
 
-fn connector_type_for(ct: ChargerType) -> ConnectorType {
-    match ct {
-        ChargerType::DcFast => ConnectorType::Iec62196T1Combo,
-        ChargerType::AcLevel2 => ConnectorType::Iec62196T1,
+#[test]
+fn advertised_connector_uses_the_installed_standard() {
+    use crate::components::ConnectorStandard::*;
+    for (plug, name) in [
+        (J1772, "IEC_62196_T1"),
+        (Ccs1, "IEC_62196_T1_COMBO"),
+        (Nacs, "SAE_J3400"),
+        (Mcs, "MCS"),
+    ] {
+        assert_eq!(
+            serde_json::to_value(connector_type_for(plug)).unwrap(),
+            name
+        );
+    }
+}
+
+fn connector_type_for(standard: crate::components::ConnectorStandard) -> ConnectorType {
+    use crate::components::ConnectorStandard::*;
+    match standard {
+        Ccs1 => ConnectorType::Iec62196T1Combo,
+        J1772 => ConnectorType::Iec62196T1,
+        Nacs => ConnectorType::SaeJ3400,
+        Mcs => ConnectorType::Mcs,
     }
 }
 
@@ -185,7 +206,12 @@ pub fn ocpi_location_system(
         let geo = site_archetype(&multi_site, site_id).geo();
         let location_id = make_location_id(site_id);
 
-        let max_v = max_voltage_for(charger.charger_type);
+        let leads = charger.lead_set();
+        let max_v = if leads.a == crate::components::ConnectorStandard::Mcs {
+            1000
+        } else {
+            max_voltage_for(charger.charger_type)
+        };
         let max_w = (charger.rated_power_kw * 1000.0) as i32;
         let max_a = if max_v > 0 { max_w / max_v } else { 0 };
 
@@ -206,16 +232,18 @@ pub fn ocpi_location_system(
                 evse_id: make_evse_id(geo.country_code, &charger_id),
                 uid: charger_id,
                 status: charger_state_to_evse_status(charger.state()),
-                connectors: vec![Connector {
-                    id: "1".to_string(),
-                    standard: connector_type_for(charger.charger_type),
-                    format: ConnectorFormat::Cable,
-                    power_type: power_type_for(charger.charger_type),
-                    max_voltage: max_v,
-                    max_amperage: max_a,
-                    max_electric_power: max_w,
-                    last_updated: ts_iso.clone(),
-                }],
+                connectors: (0..leads.count())
+                    .map(|head| Connector {
+                        id: (head + 1).to_string(),
+                        standard: connector_type_for(leads.standard(head)),
+                        format: ConnectorFormat::Cable,
+                        power_type: power_type_for(charger.charger_type),
+                        max_voltage: max_v,
+                        max_amperage: max_a,
+                        max_electric_power: max_w,
+                        last_updated: ts_iso.clone(),
+                    })
+                    .collect(),
                 last_updated: ts_iso.clone(),
             }],
             last_updated: ts_iso.clone(),
@@ -303,6 +331,7 @@ fn push_evse_status(
 // ─────────────────────────────────────────────────────
 
 pub fn ocpi_session_start_system(
+    sites: Option<Res<MultiSiteManager>>,
     chargers: Query<(Entity, &Charger, Option<&BelongsToSite>)>,
     drivers: Query<(
         Entity,
@@ -317,7 +346,13 @@ pub fn ocpi_session_start_system(
     }
 
     for (entity, charger, site_tag) in chargers.iter() {
-        if !charger.is_charging {
+        if !visit_is_live(sites.as_deref(), site_tag) {
+            continue;
+        }
+        let paid = queue.get_or_create(entity).meter.pending(charger);
+        if paid.is_none()
+            && (!charger.is_charging || charger.isolated || charger.connectors.interrupted)
+        {
             continue;
         }
 
@@ -342,16 +377,31 @@ pub fn ocpi_session_start_system(
                     (de, d.evcc_id.clone(), d.is_roaming, fv.is_some(), fleet_cid)
                 });
 
-        let (driver_entity, evcc_id, is_roaming, is_fleet, fleet_contract_id) = match driver_info {
-            Some((de, id, roaming, fleet, fcid)) => (Some(de), id, roaming, fleet, fcid),
-            None => (None, "000000000000".to_string(), false, false, None),
-        };
+        let (driver_entity, evcc_id, is_roaming, is_fleet, fleet_contract_id) =
+            if let Some(r) = paid {
+                (
+                    None,
+                    r.evcc_id.clone(),
+                    r.roaming,
+                    r.contract.is_some(),
+                    r.contract.clone(),
+                )
+            } else {
+                match driver_info {
+                    Some((de, id, roaming, fleet, fcid)) => (Some(de), id, roaming, fleet, fcid),
+                    None => (None, "000000000000".to_string(), false, false, None),
+                }
+            };
 
         let session_num = queue.next_session_id();
+        let head = paid.map_or_else(|| charger.last_head(), |r| r.head);
         let charger_id = queue.get_or_create(entity).charger_id.clone();
         // The charger stores time of day, which wraps to zero each morning.
         // Both feeds use the monotonic clock for timestamps and durations.
-        let start_game_time = game_clock.total_game_time;
+        let start_game_time = paid
+            .map(|r| r.opened_at)
+            .or(charger.opened_at)
+            .unwrap_or(game_clock.total_game_time);
         let start_ts = queue.game_time_to_utc(start_game_time).to_rfc3339();
         let site_id = site_tag.map(|s| s.site_id).unwrap_or(SiteId(0));
         let location_id = make_location_id(site_id);
@@ -377,7 +427,7 @@ pub fn ocpi_session_start_system(
                 token: make_roaming_token(&evcc_id, &cmd_ts),
                 location_id: location_id.clone(),
                 evse_uid: Some(charger_id.clone()),
-                connector_id: Some("1".to_string()),
+                connector_id: Some((head + 1).to_string()),
                 authorization_reference: Some(auth_ref.clone()),
             };
             queue.push_session_log(
@@ -429,7 +479,7 @@ pub fn ocpi_session_start_system(
             authorization_reference: Some(auth_ref),
             location_id,
             evse_uid: charger_id,
-            connector_id: "1".to_string(),
+            connector_id: (head + 1).to_string(),
             currency: CURRENCY.to_string(),
             charging_periods: Vec::new(),
             total_cost: None,
@@ -447,8 +497,9 @@ pub fn ocpi_session_start_system(
 
         let state = queue.get_or_create(entity);
         state.session_id = Some(session_num);
+        state.head = head;
         state.session_start_game_time = start_game_time;
-        state.meter = SessionMeter::start(charger);
+        state.meter.open(charger);
         state.last_update_game_time = start_game_time;
         state.active_driver = driver_entity;
         state.active_id_tag = Some(evcc_id);
@@ -478,27 +529,26 @@ pub fn ocpi_session_update_system(
     let updates: Vec<(Entity, f32, f32, f32, String, String)> = chargers
         .iter()
         .filter_map(|(entity, charger, site_tag)| {
-            if !charger.is_charging {
+            if !charger.is_charging || !visit_is_live(Some(&multi_site), site_tag) {
                 return None;
             }
             let cs = queue.charger_state.get(&entity)?;
             cs.session_id?;
 
             let elapsed = game_clock.total_game_time - cs.last_update_game_time;
-            if elapsed < SESSION_UPDATE_INTERVAL_GAME_SECS {
+            if elapsed + SESSION_UPDATE_INTERVAL_GAME_SECS * f32::EPSILON
+                < SESSION_UPDATE_INTERVAL_GAME_SECS
+            {
                 return None;
             }
 
-            let kwh = cs
-                .active_driver
-                .and_then(|de| drivers.get(de).ok())
-                .map(|d| d.charge_received_kwh)
-                .unwrap_or(0.0);
+            let driver = cs.active_driver.and_then(|de| drivers.get(de).ok());
+            let kwh = driver.map_or(0., |d| d.charge_received_kwh);
 
             let site_id = site_tag.map(|s| s.site_id).unwrap_or(SiteId(0));
 
             // Fleet sessions use their contracted price and fleet tariff
-            let (price, tariff) = if cs.is_fleet {
+            let (cost, tariff) = if cs.is_fleet {
                 let fleet_price = cs
                     .fleet_contract_id
                     .as_ref()
@@ -515,18 +565,14 @@ pub fn ocpi_session_update_system(
                     .as_ref()
                     .map(|cid| make_fleet_tariff_id(cid))
                     .unwrap_or_default();
-                (fleet_price, fleet_tariff)
+                (kwh * fleet_price, fleet_tariff)
             } else {
                 multi_site
                     .get_site(site_id)
                     .map(|s| {
-                        let p = s.service_strategy.pricing.effective_price(
-                            game_clock.game_time,
-                            &s.site_energy_config,
-                            s.charger_utilization,
-                        );
+                        let p = s.customer_price(game_clock.game_time);
                         let t = make_tariff_id(site_id, s.service_strategy.pricing.mode);
-                        (p, t)
+                        (driver.map_or(0., |d| d.retail.total(kwh, p)), t)
                     })
                     .unwrap_or((0.0, String::new()))
             };
@@ -537,7 +583,7 @@ pub fn ocpi_session_update_system(
             Some((
                 entity,
                 kwh,
-                price,
+                cost,
                 charger.allocated_power_kw,
                 start_ts,
                 tariff,
@@ -545,7 +591,7 @@ pub fn ocpi_session_update_system(
         })
         .collect();
 
-    for (entity, kwh, price, power_kw, start_ts, tariff) in updates {
+    for (entity, kwh, cost, power_kw, start_ts, tariff) in updates {
         let ts_iso = queue
             .game_time_to_utc(game_clock.total_game_time)
             .to_rfc3339();
@@ -581,7 +627,7 @@ pub fn ocpi_session_update_system(
                 },
             }],
             total_cost: Some(Price {
-                before_taxes: (kwh * price) as f64,
+                before_taxes: crate::resources::ledger::posted_amount(cost),
                 taxes: None,
             }),
             last_updated: ts_iso.clone(),
@@ -624,6 +670,8 @@ pub fn ocpi_cdr_system(
         evcc: String,
         charger_id: String,
         charger_type: ChargerType,
+        head: usize,
+        standard: ConnectorType,
         tariff: String,
         is_roaming: bool,
         is_fleet: bool,
@@ -632,10 +680,10 @@ pub fn ocpi_cdr_system(
     let to_stop: Vec<CdrCandidate> = chargers
         .iter()
         .filter_map(|(entity, charger, site_tag)| {
-            if charger.is_charging {
+            let cs = queue.charger_state.get(&entity)?;
+            if charger.is_charging && cs.meter.pending(charger).is_none() {
                 return None;
             }
-            let cs = queue.charger_state.get(&entity)?;
             let session_num = cs.session_id?;
             let evcc = cs.active_id_tag.clone().unwrap_or_default();
             let is_roaming = cs.is_roaming;
@@ -676,6 +724,8 @@ pub fn ocpi_cdr_system(
                 evcc,
                 charger_id: cs.charger_id.clone(),
                 charger_type: charger.charger_type,
+                head: cs.head,
+                standard: connector_type_for(charger.lead_set().standard(cs.head)),
                 tariff,
                 is_roaming,
                 is_fleet,
@@ -705,6 +755,9 @@ pub fn ocpi_cdr_system(
             (AuthMethod::Whitelist, c.evcc.clone())
         };
 
+        if let Ok((_, charger, _)) = chargers.get(c.entity) {
+            queue.get_or_create(c.entity).meter.close(charger);
+        }
         // Clear session state
         let state = queue.get_or_create(c.entity);
         state.session_id = None;
@@ -714,7 +767,7 @@ pub fn ocpi_cdr_system(
         state.is_fleet = false;
         state.fleet_contract_id = None;
 
-        let total_cost_val = c.cost as f64;
+        let total_cost_val = crate::resources::ledger::posted_amount(c.cost);
         let geo = c.archetype.geo();
 
         let cdr = Cdr {
@@ -740,8 +793,8 @@ pub fn ocpi_cdr_system(
                 },
                 evse_uid: c.charger_id,
                 evse_id: make_evse_id(geo.country_code, &state.charger_id),
-                connector_id: "1".to_string(),
-                connector_standard: connector_type_for(c.charger_type),
+                connector_id: (c.head + 1).to_string(),
+                connector_standard: c.standard,
                 connector_format: ConnectorFormat::Cable,
                 connector_power_type: power_type_for(c.charger_type),
             },
@@ -810,85 +863,38 @@ pub fn ocpi_tariff_system(
         let tariff_id = make_tariff_id(*site_id, strat.pricing.mode);
 
         use crate::resources::PricingMode;
-        let mut elements = match strat.pricing.mode {
-            PricingMode::Flat => vec![TariffElement {
-                price_components: vec![PriceComponent {
-                    component_type: TariffDimensionType::Energy,
-                    price: strat.pricing.flat.price_kwh as f64,
-                    step_size: 1,
-                }],
-                restrictions: None,
+        // Only advertise what the driver pays. Utility demand charges
+        // are an operator expense, even at high-capacity sites.
+        let component = |price: f32, restrictions| TariffElement {
+            price_components: vec![PriceComponent {
+                component_type: TariffDimensionType::Energy,
+                price: f64::from(price),
+                step_size: 1,
             }],
-            PricingMode::TouLinked => vec![
-                TariffElement {
-                    price_components: vec![PriceComponent {
-                        component_type: TariffDimensionType::Energy,
-                        price: strat.pricing.tou.off_peak_price as f64,
-                        step_size: 1,
-                    }],
-                    restrictions: Some(TariffRestrictions {
-                        start_time: Some("21:00".to_string()),
-                        end_time: Some("09:00".to_string()),
-                    }),
-                },
-                TariffElement {
-                    price_components: vec![PriceComponent {
-                        component_type: TariffDimensionType::Energy,
-                        price: strat.pricing.tou.on_peak_price as f64,
-                        step_size: 1,
-                    }],
-                    restrictions: Some(TariffRestrictions {
-                        start_time: Some("09:00".to_string()),
-                        end_time: Some("21:00".to_string()),
-                    }),
-                },
-            ],
-            PricingMode::CostPlus => {
-                let effective = strat.pricing.effective_price(
-                    game_clock.game_time,
-                    &site.site_energy_config,
-                    site.charger_utilization,
-                );
-                vec![TariffElement {
-                    price_components: vec![PriceComponent {
-                        component_type: TariffDimensionType::Energy,
-                        price: effective as f64,
-                        step_size: 1,
-                    }],
-                    restrictions: None,
-                }]
-            }
-            PricingMode::DemandResponsive => {
-                let effective = strat.pricing.effective_price(
-                    game_clock.game_time,
-                    &site.site_energy_config,
-                    site.charger_utilization,
-                );
-                vec![TariffElement {
-                    price_components: vec![PriceComponent {
-                        component_type: TariffDimensionType::Energy,
-                        price: effective as f64,
-                        step_size: 1,
-                    }],
-                    restrictions: None,
-                }]
-            }
+            restrictions,
         };
-
-        // Append a MAX_POWER element when the site carries a non-default
-        // demand/capacity charge (e.g. ScooterHub's punitive $25/kW rate).
-        let demand_rate = site.site_energy_config.demand_rate_per_kw;
-        if demand_rate > 15.0 + f32::EPSILON {
-            let window_min = (site.site_energy_config.demand_window_seconds / 60.0) as i32;
-            elements.push(TariffElement {
-                price_components: vec![PriceComponent {
-                    component_type: TariffDimensionType::MaxPower,
-                    price: demand_rate as f64,
-                    step_size: window_min,
-                }],
-                restrictions: None,
-            });
-        }
+        let minutes = |fraction: f32| (fraction * 1440.).round() as u32 % 1440;
+        let stamp = |m: u32| format!("{:02}:{:02}", m / 60, m % 60);
+        let mut time_band = None;
+        let elements = if strat.pricing.mode == PricingMode::TouLinked
+            && strat.pricing.hacker_price_override.is_none()
+        {
+            let start = minutes(site.site_energy_config.on_peak_start);
+            let end = minutes(site.site_energy_config.on_peak_end);
+            time_band = Some((start, end));
+            let band = |a, b| {
+                Some(TariffRestrictions {
+                    start_time: Some(stamp(a)),
+                    end_time: Some(stamp(b)),
+                })
+            };
+            vec![
+                component(strat.pricing.tou.off_peak_price, band(end, start)),
+                component(strat.pricing.tou.on_peak_price, band(start, end)),
+            ]
+        } else {
+            vec![component(site.customer_price(game_clock.game_time), None)]
+        };
 
         let price_cents: Vec<i32> = elements
             .iter()
@@ -898,6 +904,7 @@ pub fn ocpi_tariff_system(
 
         let fingerprint = LastEmittedTariff {
             tariff_id: tariff_id.clone(),
+            time_band,
             price_cents,
         };
         if queue.last_emitted_tariff.get(site_id) == Some(&fingerprint) {
@@ -929,12 +936,8 @@ pub fn ocpi_tariff_system(
             ),
         };
 
-        if demand_rate > 15.0 + f32::EPSILON {
-            let window_min = (site.site_energy_config.demand_window_seconds / 60.0) as u32;
-            description.push_str(&format!(
-                " | Capacity ${:.0}/kW ({window_min}m peak)",
-                demand_rate
-            ));
+        if let Some(price) = strat.pricing.hacker_price_override {
+            description = format!("Current rate ${price:.2}/kWh");
         }
 
         let tariff = Tariff {
@@ -970,6 +973,7 @@ pub fn ocpi_tariff_system(
             vec![(contract.def.contracted_price_per_kwh as f64 * 100.0).round() as i32];
         let fingerprint = LastEmittedTariff {
             tariff_id: fleet_tariff_id.clone(),
+            time_band: None,
             price_cents,
         };
 
@@ -1091,7 +1095,7 @@ mod tests {
     use crate::resources::{FleetContractManager, builtin_fleet_contracts};
 
     #[test]
-    fn cdr_uses_settlement_and_does_not_bill_interrupted_sessions() {
+    fn cdr_bills_only_settled_sessions_and_retains_unpaid_energy() {
         let mut app = App::new();
         app.init_resource::<MultiSiteManager>()
             .init_resource::<GameClock>()

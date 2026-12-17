@@ -36,7 +36,7 @@
   .study h3 { display: flex; gap: 11px; align-items: center; margin: 14px 0 7px }
   .letter { font: bold 16px ui-monospace,monospace; border-right: 1px solid var(--line); padding-right: 11px }
   .study p { font-weight: 400; font-family: system-ui, sans-serif; font-size: 15px; line-height: 1.45 }
-  section + section { border-top: 1px solid var(--line); margin-top: 34px; padding-top: 26px }
+  .hint + section, section + section { border-top: 1px solid var(--line); margin-top: 34px; padding-top: 26px }
   .story { display: grid; grid-template-columns: 1fr 2.1fr; gap: 22px; line-height: 1.6 }
   .story p+p { margin-top: 10px }
   .choices { display: flex; gap: 5px; flex-wrap: wrap }
@@ -124,19 +124,19 @@
     <div class="row">
       <h2 id="lineup">In the operator picker</h2>
       <div class="choices" role="group" aria-label="Ant portrait">
-        <button aria-pressed="true" data-crop="604 109">Pit Chief</button>
+        <button aria-pressed="true" data-crop="832 0">In game</button>
+        <button aria-pressed="false" data-crop="604 109">Pit Chief</button>
         <button aria-pressed="false" data-crop="598 76">Stationmaster</button>
         <button aria-pressed="false" data-crop="642 70">Power Lifter</button>
-        <button aria-pressed="false" data-crop="832 0">Current</button>
       </div>
     </div>
     <div class="trio" id="cast">
       <article>
-        <div class="crop"><img id="ant" src="../../../v2/art/operators/ant-portrait.jpg" alt="Optimus Ant in the current powered suit"></div>
+        <div class="crop"><img id="ant" src="../../../v2/art/operators/ant-portrait.jpg" alt="Antonia Watts in her red pit jacket, holding the depot charging lead"></div>
         <div class="bio">
-          <h3 id="name">Optimus Ant</h3>
+          <h3>Antonia Watts</h3>
           <p class="role">Fleet dispatcher</p>
-          <p class="tag">Her stopwatch has a backup.</p>
+          <p class="tag">“We saved six minutes. Take five.”</p>
           <div class="perk"><img src="../../../v2/art/icons/wrench.png" alt=""><div><strong>Efficiency Freak</strong>30% less downtime</div></div>
         </div>
       </article>
@@ -161,31 +161,30 @@
     </div>
   </section>
   <details>
-    <summary>First 3D pass · Pit Chief</summary>
-    <p><strong>Silhouette.</strong> Keep her shoulders narrower than Mallard’s and her jacket shorter than Doc’s coat. Check the red sleeves and the gap between her antennae from the station camera. Reserve the cream stripe for her arms so the player can follow the lift.</p>
-    <p><strong>Face.</strong> Build the copper cheek planes and small mandibles into the head. Keep the mic clear of the smile in profile. Test the blink halfway through the nod. Let one antenna tip lag a beat when the radio chirps.</p>
-    <p><strong>Hands.</strong> Start with the current two-handed grip and the game’s CCS1 connector. Fit the rolled cuffs to both the portrait pose and the repair sleeves. Clip the stopwatch high enough to clear the plug as she lifts it.</p>
+    <summary>Pit Chief in 3D</summary>
+    <p>Antonia’s antennae tilt in sequence when she greets you. Watch the one by the radio move first. The hand on her stopwatch counts five ticks a second.</p>
+    <p>In the game, select Antonia and press <strong>O</strong>, then <strong>F8</strong>. Press <strong>C</strong> to move from her face to the gloves, connector, boots and full figure.</p>
+    <p><a href="../../../v2/art/operators/ant.glb">3D model</a> &nbsp; · &nbsp; <a href="../../../assets/characters/Main/Ant.png">Classic portrait</a></p>
   </details>
   <footer class="row">
-    <span>Concept art · In-game portraits of Mallard and Doc shown for scale.</span>
+    <span>Operator studies and in-game portraits</span>
     <a href="concepts.prompt.txt">Image prompts</a>
   </footer>
 </main>
 <script>
   const portrait = document.querySelector('#ant')
-  const original = portrait.cloneNode()
-  const studies = document.querySelectorAll('.study img')
+  const game = portrait.cloneNode()
+  const studies = [game, ...document.querySelectorAll('.study img')]
   const buttons = document.querySelectorAll('.choices button')
   function compare(index) {
-    const source = studies[index] || original
+    const source = studies[index]
     // Sample the upper body at the same aspect ratio as the 308 × 284 game portrait.
     const [width, left] = buttons[index].dataset.crop.split(' ').map(Number)
     portrait.src = source.src
     portrait.alt = source.alt
-    const sheetWidth = source === original ? 832 : 1536
+    const sheetWidth = source === game ? 832 : 1536
     portrait.style.width = 100 * sheetWidth / width + '%'
     portrait.style.marginLeft = -100 * left / width + '%'
-    document.querySelector('#name').textContent = source === original ? 'Optimus Ant' : 'Antonia Watts'
     buttons.forEach((button, i) => button.setAttribute('aria-pressed', i === index))
   }
   buttons.forEach((button, i) => button.addEventListener('click', () => compare(i)))

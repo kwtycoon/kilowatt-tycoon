@@ -13,6 +13,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 
 mod modules;
+pub mod voltage;
 pub use crate::components::{ServiceHold, ServiceTask};
 pub use modules::RackJob;
 mod settlement;
@@ -23,23 +24,81 @@ mod tests;
 pub const GUIDE_PRICE: f32 = 85.;
 pub const HEAD: [&str; 2] = ["A", "B"];
 
+/// Only these factory configurations are sold. Both leads share one meter.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Wiring {
+    #[default]
+    Original,
+    Nacs,
+    Mixed,
+}
+
+impl Wiring {
+    fn original(&self) -> bool {
+        *self == Self::Original
+    }
+
+    pub fn choices(tool: BuildTool) -> &'static [Self] {
+        use BuildTool::*;
+        match tool {
+            ChargerL2 | ChargerDCFC100 => &[Self::Original, Self::Nacs],
+            ChargerDCFC150 | ChargerDCFC350 => &[Self::Original, Self::Mixed, Self::Nacs],
+            _ => &[Self::Original],
+        }
+    }
+
+    pub fn label(self, tool: BuildTool) -> &'static str {
+        match self {
+            Self::Original if tool == BuildTool::ChargerL2 => "J1772",
+            Self::Original if tool == BuildTool::ChargerMCS1000 => "MCS",
+            Self::Original => "CCS1",
+            Self::Mixed => "CCS1 + NACS",
+            Self::Nacs => "NACS",
+        }
+    }
+
+    pub fn configure(self, base: ChargerPadType) -> ChargerPadType {
+        use ChargerPadType::*;
+        match (base.cabinet(), self) {
+            (L2, Self::Nacs) => L2Nacs,
+            (DCFC100, Self::Nacs) => DCFC100Nacs,
+            (DCFC150, Self::Nacs) => DCFC150Nacs,
+            (DCFC350, Self::Nacs) => DCFC350Nacs,
+            (DCFC150, Self::Mixed) => DCFC150Mixed,
+            (DCFC350, Self::Mixed) => DCFC350Mixed,
+            (other, _) => other,
+        }
+    }
+}
+
 /// Selection for the next purchase. Each placement copies its own kit so
 /// changing the toolbar cannot recolour equipment awaiting entity creation.
 #[derive(
     bevy::prelude::Resource, Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize,
 )]
 pub struct Kit {
+    #[serde(default, skip_serializing_if = "Wiring::original")]
+    pub wiring: Wiring,
     pub finish: u8,
     pub swivel: bool,
 }
 
 impl Kit {
+    pub fn wiring_price(self, tool: BuildTool) -> i32 {
+        let Some(model) = tool.charger_model() else {
+            return 0;
+        };
+        let leads = self.wiring.configure(model).lead_set();
+        let nacs = (0..leads.count())
+            .filter(|&i| leads.standard(i) == crate::components::ConnectorStandard::Nacs)
+            .count() as i32;
+        nacs * if model.is_dcfc() { 750 } else { 125 }
+    }
+
     pub fn price(self, tool: BuildTool) -> i32 {
-        let count = tool
-            .charger_model()
-            .map_or(0, |m| Charger::leads_for(m.to_charger_type(), m.power_kw()))
-            as i32;
+        let count = tool.charger_model().map_or(0, |m| m.lead_set().count()) as i32;
         tool.cost()
+            + self.wiring_price(tool)
             + if self.swivel {
                 count * GUIDE_PRICE as i32
             } else {
@@ -69,7 +128,7 @@ pub enum Location {
 }
 
 mod board;
-pub use board::{Board, Circuit};
+pub use board::{Board, Circuit, electrical};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Assembly {
@@ -142,6 +201,9 @@ pub enum Action {
     Lock,
     Tag,
     Check,
+    /// Stand down a superseded repair without transferring its parts to a
+    /// replacement cabinet. The original lock stays on for owner release.
+    Secure,
     Door,
     ContinueLive,
     Back,
@@ -175,7 +237,8 @@ impl Action {
             ModuleSwitch(_) => 0.72,
             ReplaceModule(_) => 1.9,
             Go(_) => 0., // Worker travel has its own actual route.
-            Check => 1.5,
+            Check => voltage::VoltageTest::new(true, false).duration(),
+            Secure => 2.5,
             Startup => 1.7,
             LoadTest => 2.8,
             Directory | Door | ContinueLive => 1.35,
@@ -211,11 +274,20 @@ impl Quote {
     }
 
     pub fn new(c: &Charger, site: &SiteState, head: usize, prepaid: bool) -> Self {
-        let connector = c.connector_price() as f32;
+        let target = if c.current_fault.is_some() {
+            c.service_head()
+        } else {
+            head.min(c.lead_count() - 1)
+        };
+        // The ticket prices its target in net. The loose spare is for
+        // the other head, which may use a different connector.
+        let connector = c.connector_price_for((1 - target).min(c.lead_count() - 1)) as f32;
         let warranty = site.service_strategy.warranty_tier;
-        let hardware = c.current_fault.map_or(connector, |fault| {
-            fault.parts_price(c.cable_replacement_cost())
-        });
+        let hardware = c
+            .current_fault
+            .map_or(c.connector_price_for(target) as f32, |fault| {
+                fault.parts_price(c)
+            });
         let net = if prepaid {
             0.
         } else {
@@ -227,11 +299,7 @@ impl Quote {
             fault: c.current_fault,
             occurred: c.fault_occurred_at,
             request: None,
-            target: if c.current_fault.is_some() {
-                c.service_head()
-            } else {
-                head.min(c.lead_count() - 1)
-            },
+            target,
             prepaid,
             warranty,
             connector,
@@ -280,6 +348,15 @@ pub struct Work {
     pub lock: bool,
     pub tag: bool,
     pub verified: bool,
+    /// Readings belong to this observation only, never to a saved repair.
+    #[serde(skip)]
+    voltage: Option<voltage::VoltageTest>,
+    /// A saved observation never authorizes work on the next shift.
+    #[serde(skip)]
+    pub recheck: bool,
+    /// A superseded ticket can only be made safe and released by its owner.
+    #[serde(skip)]
+    pub recovery: bool,
     pub door: bool,
     pub shield_out: bool,
     pub elapsed: f32,
@@ -334,6 +411,9 @@ impl Work {
             lock: false,
             tag: false,
             verified: false,
+            voltage: None,
+            recheck: false,
+            recovery: false,
             door: false,
             shield_out: false,
             elapsed: 0.,
@@ -407,7 +487,7 @@ impl Work {
             }
     }
 
-    fn hardware_stowed(&self) -> bool {
+    fn enclosed(&self) -> bool {
         !self.door
             && !self.shield_out
             && self.power.drawer.is_none()
@@ -417,11 +497,19 @@ impl Work {
             && self
                 .slots
                 .iter()
-                .all(|s| s.assembly == Assembly::Original && !s.loose && !s.free)
+                .all(|s| s.assembly != Assembly::Empty && !s.loose)
+    }
+
+    fn hardware_stowed(&self) -> bool {
+        self.enclosed()
+            && self
+                .slots
+                .iter()
+                .all(|s| (self.recovery || s.assembly == Assembly::Original) && !s.free)
     }
 
     pub fn can_cancel(&self) -> bool {
-        self.hardware_stowed() && !self.off && !self.barriers
+        self.hardware_stowed() && !self.off && !self.barriers && !self.lock && !self.tag
     }
 
     /// The reversible part of leaving a job. The operator still has to
@@ -431,7 +519,7 @@ impl Work {
     pub fn exit_step(&self) -> Option<Action> {
         use Action::*;
         use Location::*;
-        if self.status != Status::Working || !self.hardware_stowed() {
+        if self.status != Status::Working || self.recheck || !self.hardware_stowed() {
             return None;
         }
         Some(if (self.off || self.directory) && self.location != Panel {
@@ -459,16 +547,36 @@ impl Work {
         })
     }
 
+    pub fn recovery_step(&self) -> Option<Action> {
+        if !self.recovery || self.complete() {
+            return None;
+        }
+        if self.hardware_stowed() {
+            self.exit_step()
+        } else if self.location != Location::Bay {
+            Some(Action::Go(Location::Bay))
+        } else {
+            Some(Action::Secure)
+        }
+    }
+
     pub fn tick(&mut self, dt: f32) {
         if self.complete() {
             return;
         }
+        let measuring = self.measuring().is_some();
         self.elapsed += dt;
         self.remaining = (self.remaining - dt).max(0.);
+        if measuring {
+            self.advance_voltage_test(dt);
+        }
     }
 
     pub fn progress(&self) -> f32 {
-        let d = self.last.map_or(0., Action::duration);
+        let d = self.voltage.map_or_else(
+            || self.last.map_or(0., Action::duration),
+            voltage::VoltageTest::duration,
+        );
         if d <= 0. {
             1.
         } else {
@@ -504,6 +612,15 @@ impl Work {
         if self.complete() || self.walking.is_some() || self.remaining > 0. {
             return Err("Wait for the current movement.");
         }
+        if self.recovery && self.recovery_step() != Some(action) {
+            return Err("The job changed. Secure the bay and release the original lock.");
+        }
+        if self.recheck && action != Check {
+            return Err("Verify isolation again at the bay before resuming.");
+        }
+        if matches!(action, Tag | Lock | Switch) && self.off && !self.enclosed() {
+            return Err("Reassemble the cabinet and clear tools before release.");
+        }
         match self.status {
             Status::Warning if !matches!(action, Back | ContinueLive | Cancel) => {
                 return Err("Choose whether to proceed.");
@@ -522,6 +639,25 @@ impl Work {
         let target = self.quote.target;
         let mut exposure = false;
         let note = match action {
+            Secure if self.recovery && bay => {
+                // Account for the equipment in the crew's custody. Do not
+                // install anything or acknowledge the superseding ticket.
+                self.power.guard_up = false;
+                self.power.rear_open = false;
+                self.power.filter_out = false;
+                self.power.drawer = None;
+                self.shield_out = false;
+                self.door = false;
+                for slot in &mut self.slots {
+                    if slot.assembly == Assembly::Empty {
+                        slot.assembly = Assembly::Original;
+                    }
+                    slot.loose = false;
+                    slot.free = false;
+                    slot.proud = false;
+                }
+                "Tools clear. The original lock owner can return to the panel."
+            }
             Select(i) if i < self.count && bay => {
                 self.head = i;
                 if self.quote.fault.is_none()
@@ -702,15 +838,13 @@ impl Work {
                     "Owner collected the tag."
                 }
             }
-            Check if bay && !self.door && self.tag && self.lock && self.off => {
-                // Measure the ticketed cabinet, independent of the panel's
-                // switch position, a software shutdown, or a local trip.
-                self.verified = !self.powered() && self.feeds_ticket() && !self.local_trip;
-                if self.verified {
-                    "Isolation verified at the charger."
-                } else {
-                    "Isolation failed. The breaker does not match this charger."
-                }
+            Check if bay && (!self.door || self.recheck) && self.tag && self.lock && self.off => {
+                self.verified = false;
+                self.voltage = Some(voltage::VoltageTest::new(
+                    self.power.spec.count > 0,
+                    self.powered(),
+                ));
+                "Checking for restart and testing for voltage at the bay."
             }
             Door if bay && !self.door && !self.verified => {
                 self.status = Status::Warning;
@@ -905,7 +1039,7 @@ impl Work {
             Check if !bay => {
                 return Err("Test isolation at the charger, back at the work bay.");
             }
-            Check if self.door => return Err("Close the cabinet to access the test point."),
+            Check if self.door => return Err("Close the cabinet to access the test points."),
             Check if !self.off => {
                 return Err("The selected feed is still on. Check the bay number at the panel.");
             }
@@ -925,7 +1059,12 @@ impl Work {
             self.power.task = ServiceTask::Filter;
         }
         self.last = Some(action);
-        self.remaining = action.duration();
+        self.remaining = if let Some(meter) = self.voltage.filter(|_| action == Check) {
+            meter.duration()
+        } else {
+            self.voltage = None;
+            action.duration()
+        };
         self.ticket_step += 1;
         self.facts = note;
         if exposure && !self.verified {

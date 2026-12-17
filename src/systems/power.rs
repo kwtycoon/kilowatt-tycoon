@@ -3,7 +3,7 @@
 use bevy::prelude::*;
 
 use crate::components::BelongsToSite;
-use crate::components::charger::Charger;
+use crate::components::charger::{Charger, ChargerType, Phase};
 use crate::components::driver::VehicleType;
 use crate::components::power::Transformer;
 use crate::events::{
@@ -127,6 +127,15 @@ pub fn power_system(
 
     // Reset phase loads for this site
     site_state.phase_loads.reset();
+    if game_clock.energy_closed() {
+        for mut bank in &mut transformers {
+            if bank.site_id == viewed_id {
+                bank.current_load_kva = 0.;
+            }
+        }
+        return;
+    }
+    let mut dc_load_kva = 0.;
 
     // Sum up apparent power (kVA) from all chargers at this site
     // kVA = kW_output / (efficiency * power_factor)
@@ -140,10 +149,17 @@ pub fn power_system(
             } else {
                 charger.input_kva(charger.current_power_kw)
             };
-            site_state
-                .phase_loads
-                .add_load(charger.phase, apparent_power_kva);
+            if charger.charger_type == ChargerType::DcFast {
+                dc_load_kva += apparent_power_kva;
+            } else {
+                site_state
+                    .phase_loads
+                    .add_load(charger.phase, apparent_power_kva);
+            }
         }
+    }
+    for phase in [Phase::A, Phase::B, Phase::C] {
+        site_state.phase_loads.add_load(phase, dc_load_kva / 3.);
     }
 
     let total_load_kva = site_state.phase_loads.total_load();
@@ -185,7 +201,7 @@ pub fn power_system(
 
         // Proportional load distribution: load = total_load * (this_kva / total_kva)
         let load_share = if total_site_kva > 0.0 {
-            total_load_kva * (transformer.rating_kva / total_site_kva)
+            dc_load_kva * (transformer.rating_kva / total_site_kva)
         } else {
             0.0
         };

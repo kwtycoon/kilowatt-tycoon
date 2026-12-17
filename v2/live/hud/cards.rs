@@ -120,7 +120,7 @@ pub(super) fn expand(
         // power products still fit the standard drawer with one expanded.
         let (height, photo_w) = match (charger, wide_card, selected) {
             (true, _, true) => (82., 74.),
-            (true, _, false) => (62., 54.),
+            (true, _, false) => (55., 51.),
             (_, true, _) => (96., if narrow { 96. } else { 112. }),
             (_, _, true) => (86., if narrow { 84. } else { 100. }),
             _ => (60., 72.),

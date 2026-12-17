@@ -16,10 +16,22 @@ mod mallard;
 // Keep the solo and group hours with their entrance so a new stop also
 // has a lighting setup. Only the first three stops appear in the reel.
 const STOPS: [(SiteArchetype, CharacterKind, [f32; 2]); 6] = [
-    (SiteArchetype::ParkingLot, CharacterKind::Mallard, [21., 16.4]),
-    (SiteArchetype::GasStation, CharacterKind::Raccoon, [16.1, 18.6]),
+    (
+        SiteArchetype::ParkingLot,
+        CharacterKind::Mallard,
+        [21., 16.4],
+    ),
+    (
+        SiteArchetype::GasStation,
+        CharacterKind::Raccoon,
+        [16.1, 18.6],
+    ),
     (SiteArchetype::FleetDepot, CharacterKind::Ant, [18.4, 14.8]),
-    (SiteArchetype::ScooterHub, CharacterKind::Mallard, [14.5, 21.]),
+    (
+        SiteArchetype::ScooterHub,
+        CharacterKind::Mallard,
+        [14.5, 21.],
+    ),
     (SiteArchetype::Marina, CharacterKind::Raccoon, [9.2, 16.5]),
     (SiteArchetype::Dirtworks, CharacterKind::Ant, [10.2, 17.3]),
 ];

@@ -12,11 +12,15 @@ const RED: u32 = 0xd73522;
 const GOLD: u32 = 0xf9b537;
 
 mod breakers;
-pub(super) use breakers::{HandleType, branch, drawing, lamp, lever, outline, trace};
+#[cfg(test)]
+pub(super) use breakers::HandleType;
+pub(super) use breakers::{branch, drawing, lamp, lever, outline, trace};
 mod housing;
 mod leaves;
 mod loom;
 mod meter;
+mod ratings;
+pub(super) use ratings::disconnect;
 
 pub(super) use housing::enclosure;
 pub(super) use leaves::door;

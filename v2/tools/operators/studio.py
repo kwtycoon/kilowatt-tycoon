@@ -227,7 +227,7 @@ def tube(name, points, radius, material, smooth=True, cyclic=False, sides=10, st
     return mesh(name, verts, _strips(sides,n,cyclic), material)
 
 
-def assemble():
+def assemble(*, required=('Head', 'Chest', 'Base', 'ArmL', 'ArmR')):
     """Collapse overlapping sculpt parts to a handful of movable nodes.
 
     Each material is one glTF primitive per joint. Joining in Blender also
@@ -279,9 +279,8 @@ def assemble():
         bpy.data.objects.remove(source,do_unlink=True)
     bpy.context.view_layer.update()
     print(f'Total: {tot:,} triangles')
-    required = {'Head','Chest','Base','ArmL','ArmR'}
-    if missing := required-nodes.keys():
-        print('Warning, missing joints:', missing)
+    if missing := set(required) - nodes.keys():
+        raise ValueError(f"Missing joints: {', '.join(sorted(missing))}")
     return nodes
 
 

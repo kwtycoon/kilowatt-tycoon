@@ -40,7 +40,13 @@ fn service_list<'a>(
                 .id
                 .strip_prefix("chg_")
                 .map_or_else(|| charger.name.clone(), |n| format!("Charger {n}"));
-            let wear = charger.connectors.heads[head].wear();
+            let lead = charger.connectors.heads[head];
+            let wear = lead.wear();
+            let standard = charger.lead_set().standard(head);
+            let name = format!(
+                "{name} · {}",
+                lead.issue(standard).unwrap_or(standard.name())
+            );
             due.push(Reading {
                 target: InspectLead { unit, head },
                 name,

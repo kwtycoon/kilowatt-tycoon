@@ -183,6 +183,7 @@ pub fn release_connector(charger: &mut Charger, game_time: f32) {
     let Some(i) = charger.connectors.engaged.take() else {
         return;
     };
+    charger.connectors.instant = false;
     if charger.connectors.heads[i].wear() >= 1.
         && charger.current_fault.is_none()
         && !charger.is_charging
@@ -224,7 +225,7 @@ pub fn connector_quote(
     if charger.connectors.heads[head].cycles == 0 {
         return Err("New connector");
     }
-    let cost = charger.connector_price();
+    let cost = charger.connector_price_for(head);
     if !game.can_afford_build(cost) {
         return Err("Insufficient cash");
     }
@@ -299,6 +300,9 @@ pub fn charger_state_system(mut chargers: Query<&mut Charger>, game_clock: Res<G
     }
 
     for mut charger in &mut chargers {
+        if charger.connectors.instant && (!charger.is_charging || !charger.can_deliver_power()) {
+            release_connector(&mut charger, game_clock.total_game_time);
+        }
         // SAFETY WATCHDOG: If hardware cannot deliver power, force-clear ALL session state.
         // This is the authoritative enforcer - even if other systems incorrectly set
         // is_charging = true, this will catch and correct it every frame.
@@ -335,7 +339,7 @@ pub fn check_connector_jam(
     if effective_chance > 0.0 {
         let mut rng = rand::rng();
         if rng.random::<f32>() < effective_chance {
-            if charger.connectors.engaged.is_some() {
+            if charger.connectors.engaged.is_some() && !charger.connectors.instant {
                 charger.connectors.jammed = true;
                 inject_fault(charger, FaultType::StuckConnector, game_time);
                 // The driver reports a physically trapped vehicle directly.

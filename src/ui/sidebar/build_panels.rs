@@ -58,6 +58,13 @@ pub struct UtilityMaxLabel;
 #[derive(Component)]
 pub struct NoTransformerWarning;
 
+use crate::systems::garage::{Kit, Wiring};
+
+#[derive(Component)]
+pub struct SelectWiring;
+#[derive(Component)]
+pub struct WiringLabel;
+
 // ============ Spawn Functions ============
 
 pub fn spawn_build_panels(parent: &mut ChildSpawnerCommands, images: &ImageAssets) {
@@ -106,6 +113,31 @@ pub fn spawn_build_panels(parent: &mut ChildSpawnerCommands, images: &ImageAsset
                         TextColor(colors::TEXT_PRIMARY),
                     ));
                 });
+            if tab == Tab::BuildChargers {
+                panel
+                    .spawn((
+                        Button,
+                        SelectWiring,
+                        Node {
+                            width: percent(100),
+                            height: px(30),
+                            justify_content: JustifyContent::Center,
+                            align_items: AlignItems::Center,
+                            ..default()
+                        },
+                        BackgroundColor(colors::BUTTON_NORMAL),
+                        BorderRadius::all(px(5)),
+                    ))
+                    .with_child((
+                        WiringLabel,
+                        Text::default(),
+                        TextFont {
+                            font_size: 13.,
+                            ..default()
+                        },
+                        TextColor(colors::TEXT_PRIMARY),
+                    ));
+            }
             if tab == Tab::BuildInfra {
                 panel.spawn((
                     UtilityMaxLabel,
@@ -294,6 +326,8 @@ fn selectable(game: &GameState, tool: BuildTool) -> bool {
 pub fn handle_build_tool_buttons(
     game_state: Res<GameState>,
     mut build_state: ResMut<BuildState>,
+    kit: Option<ResMut<Kit>>,
+    cables: Query<&Interaction, (With<SelectWiring>, Changed<Interaction>)>,
     mut interaction_query: Query<(&Interaction, &BuildToolButton), Changed<Interaction>>,
 ) {
     for (interaction, tool_btn) in &mut interaction_query {
@@ -301,14 +335,48 @@ pub fn handle_build_tool_buttons(
             build_state.selected_tool = tool_btn.tool;
         }
     }
+    if let Some(mut kit) = kit {
+        let choices = Wiring::choices(build_state.selected_tool);
+        if !choices.contains(&kit.wiring) {
+            kit.wiring = Wiring::Original;
+        }
+        if cables.iter().any(|i| *i == Interaction::Pressed) {
+            let current = choices
+                .iter()
+                .position(|&w| w == kit.wiring)
+                .unwrap_or_default();
+            kit.wiring = choices[(current + 1) % choices.len()];
+        }
+    }
 }
 
 pub fn update_build_tool_button_colors(
     build_state: Res<BuildState>,
     game_state: Res<GameState>,
+    kit: Option<Res<Kit>>,
+    mut labels: Query<&mut Text, With<WiringLabel>>,
     mut button_query: Query<(&BuildToolButton, &mut BackgroundColor)>,
     mut text_query: Query<(&BuildToolButtonText, &mut TextColor)>,
 ) {
+    let tool = build_state.selected_tool;
+    let kit = kit.as_deref().copied().unwrap_or_default();
+    for mut label in &mut labels {
+        let title = if !tool.is_charger() {
+            "Select charger to choose leads".to_string()
+        } else {
+            let action = if Wiring::choices(tool).len() > 1 {
+                "Switch"
+            } else {
+                "Fixed"
+            };
+            format!(
+                "{action}  ·  {}  ·  {}",
+                kit.wiring.label(tool),
+                crate::ui::whole_dollars(kit.price(tool) as f32)
+            )
+        };
+        label.set_if_neq(Text::new(title));
+    }
     for (tool_btn, mut bg) in &mut button_query {
         let can_afford = selectable(&game_state, tool_btn.tool);
         let is_selected = build_state.selected_tool == tool_btn.tool;

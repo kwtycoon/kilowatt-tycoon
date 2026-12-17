@@ -54,7 +54,7 @@ fn resume(w: &mut World) -> Order {
     let mut state = SystemState::<Desk>::new(w);
     let mut desk = state.get_mut(w);
     let target = desk.pending().unwrap();
-    let order = desk.resume().unwrap();
+    let mut order = desk.resume().unwrap();
     assert_eq!(order.unit, target);
     assert!(desk.resume().is_err());
     desk.clock.set_speed(GameSpeed::Service);
@@ -62,6 +62,12 @@ fn resume(w: &mut World) -> Order {
         !desk.can_suspend(&order),
         "must advance before parking again"
     );
+    assert!(order.work.recheck && !order.work.verified && order.work.lock && order.work.tag);
+    assert!(order.affected().all(|e| desk.units.get(e).unwrap().1.isolated));
+    assert!(order.work.act(Door, 0., || panic!("must recheck")).is_err());
+    assert!(order.work.act(Shield, 0., || panic!("must recheck")).is_err());
+    perform(w, &mut order, &[Check], 0.);
+    assert!(order.work.verified && !order.work.recheck);
     order
 }
 
@@ -214,7 +220,7 @@ fn main_lock_and_empty_slot_resume_with_their_technician_and_one_invoice() {
         );
         let mut resumed = resume(world);
         let work = &resumed.work;
-        assert_eq!(work.elapsed, elapsed);
+        assert_eq!(work.elapsed, elapsed + Check.duration());
         assert!(work.tech && work.lock && work.tag && work.verified && work.barriers);
         assert!(work.door && work.shield_out && work.off && work.circuit == Circuit::Main);
         assert_eq!(work.slots[0].assembly, Assembly::Empty);

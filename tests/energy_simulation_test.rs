@@ -103,8 +103,8 @@ fn test_utility_meter_demand_tracking() {
     // Average should be calculated
     assert!(meter.current_avg_kw > 0.0);
 
-    // Peak should track highest average
-    assert!(meter.peak_demand_kw > 0.0);
+    // Three isolated seconds cannot establish a 15-minute billing peak.
+    assert_eq!(meter.peak_demand_kw, 0.);
 }
 
 #[test]
@@ -129,12 +129,12 @@ fn test_utility_meter_peak_demand() {
     let window = 900.0;
 
     // Add increasing samples
-    for i in 0..10 {
-        meter.add_sample(i as f32 * 100.0, (i + 1) as f32 * 50.0, window);
+    for i in 0..900 {
+        meter.add_sample(i as f32, (i / 100 + 1) as f32 * 50.0, window);
     }
 
     // Peak should track the highest average
-    assert!(meter.peak_demand_kw > 0.0);
+    assert_eq!(meter.peak_demand_kw, 250.);
 }
 
 #[test]

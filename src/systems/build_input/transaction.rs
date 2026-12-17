@@ -24,7 +24,7 @@ impl Placement {
         match item {
             Equipment::Charger(model) => {
                 target = grid.charger_bay_for_pad(x, y)?;
-                if !grid.accepts_charger(target, model) {
+                if !grid.accepts_charger(target, kit.wiring.configure(model)) {
                     return None;
                 }
             }
@@ -61,6 +61,7 @@ impl Placement {
         match self.item {
             Equipment::Charger(model) => {
                 let (pad, kit) = (self.pad, self.kit);
+                let model = kit.wiring.configure(model);
                 grid.place_charger(x, y, model)?;
                 site.pending_charger_kits.push(Purchase { pad, model, kit });
                 if model.has_built_in_video_ads() {

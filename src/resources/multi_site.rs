@@ -260,6 +260,40 @@ impl ScenarioEffects {
     }
 }
 
+/// The most consequential constraint seen in the last dispatch interval.
+/// Recomputed each tick, including for the Garage load bank.
+#[derive(Clone, Copy, Debug, Default, Eq, Ord, PartialEq, PartialOrd)]
+pub enum SupplyLimit {
+    #[default]
+    None,
+    Cabinet,
+    Row,
+    Main,
+    Phase,
+    Grid,
+    Transformer,
+    Thermal,
+    NoTransformer,
+    Shutdown,
+}
+
+impl SupplyLimit {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::None => "",
+            Self::Cabinet => "Cabinet limit",
+            Self::Row => "Row limit",
+            Self::Main => "Main limit",
+            Self::Phase => "Phase limit",
+            Self::Grid => "Grid limit",
+            Self::Transformer => "Transformer limit",
+            Self::Thermal => "Heat limit",
+            Self::NoTransformer => "No transformer",
+            Self::Shutdown => "Supply off",
+        }
+    }
+}
+
 /// Complete state for a single site
 ///
 /// Contains all per-site simulation state to enable concurrent operation.
@@ -343,6 +377,8 @@ pub struct SiteState {
     /// Thermal throttle factor applied to available kVA in dispatch (1.0 = no throttle, 0.25 = severe)
     /// Written by power_system based on hottest transformer temperature, read by power_dispatch_system.
     pub thermal_throttle_factor: f32,
+    #[serde(skip)]
+    pub supply_limit: SupplyLimit,
 
     /// Remaining game-seconds of hacker overload attack (0 = inactive).
     /// While active, load shedding is bypassed and chargers draw max power.
@@ -430,80 +466,67 @@ impl SiteState {
             pending_video_ad_chargers: std::collections::HashSet::new(),
             pending_charger_kits: Vec::new(),
             thermal_throttle_factor: 1.0,
+            supply_limit: SupplyLimit::None,
             hacker_overload_remaining_secs: 0.0,
             scenario_effects: ScenarioEffects::default(),
             rf_environment: RfEnvironment::default(),
         }
     }
 
-    /// Get the effective power capacity for the site.
-    ///
-    /// - L2 chargers use split-phase 240V directly from the grid (no transformer needed)
-    /// - DCFC chargers require a transformer for 480V three-phase
-    ///
-    /// If there's no transformer and only L2 chargers, returns the grid capacity.
-    /// If there are DCFC chargers, returns the minimum of grid and transformer capacity.
-    pub fn effective_capacity_kva(&self) -> f32 {
-        let transformer_kva = self.grid.total_transformer_capacity();
-        let has_dcfc = self
-            .grid
-            .get_charger_bays()
-            .iter()
-            .any(|(_, _, ct)| ct.is_dcfc());
-
-        if transformer_kva == 0.0 {
-            if has_dcfc {
-                // DCFC without transformer = no power for DCFC
-                // But L2 chargers can still work from grid capacity
-                // Calculate L2-only capacity
-                let l2_load_kw: f32 = self
-                    .grid
-                    .get_charger_bays()
-                    .iter()
-                    .filter(|(_, _, ct)| !ct.is_dcfc())
-                    .map(|(_, _, ct)| ct.power_kw())
-                    .sum();
-                // L2 can use grid capacity up to their total load
-                l2_load_kw.min(self.grid_capacity_kva)
-            } else {
-                // L2-only site with no transformer: use grid capacity directly
-                self.grid_capacity_kva
-            }
-        } else {
-            // With transformer, use minimum of grid and transformer capacity
-            self.grid_capacity_kva.min(transformer_kva)
-        }
+    /// Single price for retail settlement, advertisements and live estimates.
+    pub fn customer_price(&self, time: f32) -> f32 {
+        self.period_price(self.site_energy_config.current_tou_period(time))
     }
 
-    /// Hard limit for power dispatch: the maximum kVA the site can draw from
-    /// the utility grid. Unlike `effective_capacity_kva` (which also caps at
-    /// transformer rating), this only enforces the grid connection contract.
-    /// Transformer overload is handled thermally — power still flows through an
-    /// overloaded transformer, it just heats up faster.
-    ///
-    /// DCFC chargers still require at least one transformer to be present
-    /// (for the 480V step-up); without one, only L2 load is allowed.
-    pub fn dispatch_limit_kva(&self) -> f32 {
-        let has_transformer = self.grid.has_transformer();
-        let has_dcfc = self
-            .grid
-            .get_charger_bays()
-            .iter()
-            .any(|(_, _, ct)| ct.is_dcfc());
+    fn period_price(&self, period: super::TouPeriod) -> f32 {
+        let utility_rate = match period {
+            super::TouPeriod::OnPeak => self.site_energy_config.on_peak_rate,
+            super::TouPeriod::OffPeak => self.site_energy_config.off_peak_rate,
+        } * self.grid_events.current_import_multiplier();
+        self.service_strategy.pricing.price_for_period(
+            period,
+            utility_rate,
+            self.charger_utilization,
+        )
+    }
 
-        let base = if has_dcfc && !has_transformer {
-            let l2_load_kw: f32 = self
-                .grid
-                .get_charger_bays()
-                .iter()
-                .filter(|(_, _, ct)| !ct.is_dcfc())
-                .map(|(_, _, ct)| ct.power_kw())
-                .sum();
-            l2_load_kw.min(self.grid_capacity_kva)
+    /// Average price of one dispatch interval, weighted by time in each tariff.
+    pub(crate) fn interval_price(&self, end: f32, seconds: f32) -> f32 {
+        if seconds <= 0. {
+            return self.customer_price(end);
+        }
+        let [(_, off), (_, on)] = self.site_energy_config.tariff_parts(end, seconds);
+        if off <= 0. {
+            return self.period_price(super::TouPeriod::OnPeak);
+        }
+        if on <= 0. {
+            return self.period_price(super::TouPeriod::OffPeak);
+        }
+        (off * self.period_price(super::TouPeriod::OffPeak)
+            + on * self.period_price(super::TouPeriod::OnPeak))
+            / seconds
+    }
+
+    /// Combined supply for planning. Direct AC uses its own secondary and
+    /// never consumes DC transformer capacity. Dispatch checks each path.
+    pub fn effective_capacity_kva(&self) -> f32 {
+        let bays = self.grid.get_charger_bays();
+        let ac = bays.iter().filter(|(_, _, c)| !c.is_dcfc()).count();
+        if ac == bays.len() && (ac > 0 || !self.grid.has_transformer()) {
+            return self.grid_capacity_kva;
+        }
+        let ac_kva = if self.archetype == SiteArchetype::ScooterHub {
+            10.56
         } else {
-            self.grid_capacity_kva
+            11.5
         };
+        (self.grid.total_transformer_capacity() + ac as f32 * ac_kva).min(self.grid_capacity_kva)
+    }
 
+    /// Utility import limit. Onsite supply may offset a temporary penalty,
+    /// but the charging lineup always has its own gross contract ceiling.
+    pub fn dispatch_limit_kva(&self) -> f32 {
+        let base = self.grid_capacity_kva;
         // Apply capacity penalties from active scenario effects and grid events.
         let grid_event_penalty = self
             .grid_events
@@ -530,6 +553,7 @@ impl SiteState {
     }
 
     pub fn reset_for_new_day(&mut self) {
+        self.supply_limit = SupplyLimit::None;
         self.charger_queue.clear();
         self.driver_count = 0;
         self.utility_meter.reset();

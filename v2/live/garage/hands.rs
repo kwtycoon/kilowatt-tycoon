@@ -208,10 +208,8 @@ pub(super) fn perform(
     };
     let w = s.moving();
     let action = w.last;
-    let tester = matches!(
-        action,
-        Some(Action::Check | Action::Startup | Action::LoadTest)
-    );
+    let tester = matches!(action, Some(Action::Startup | Action::LoadTest));
+    let voltage = w.measuring();
     let (pose, d) = s.poses();
     let grip = s.reach(&pose, &d);
     let progress = w.progress();
@@ -239,7 +237,12 @@ pub(super) fn perform(
                     | Action::Shield
             )
         );
-    let base = if s.behind() {
+    let base = if action == Some(Action::Check) {
+        s.bay
+            .mul_transform(Transform::from_rotation(cabinet::socket_rotation(
+                s.model, &pose,
+            )))
+    } else if s.behind() {
         s.bay
             .mul_transform(Transform::from_rotation(Quat::from_rotation_y(
                 std::f32::consts::PI,
@@ -253,7 +256,14 @@ pub(super) fn perform(
         let side = h.side;
         let left = matches!(action, Some(Action::KnockFilter(0)))
             || w.head == 0 && matches!(action, Some(Action::Retainer | Action::Slip));
-        let Some(grip) = grip.filter(|_| both || (side < 0.) == left) else {
+        let lead = voltage.and_then(|test| panel::kit::lead(s.model, test, side > 0.));
+        let Some(grip) = grip.filter(|_| {
+            if voltage.is_some() {
+                lead.is_some()
+            } else {
+                both || (side < 0.) == left
+            }
+        }) else {
             for id in [id, h.sleeve] {
                 if let Ok((_, mut v)) = parts.get_mut(id) {
                     *v = Visibility::Hidden;
@@ -311,7 +321,15 @@ pub(super) fn perform(
             vec3(side * 0.165, -0.57, 0.315)
         } * (1. - weight);
         let pos = grip + base.rotation * (offset + approach);
-        let wrist = Transform::from_translation(pos).with_rotation(q);
+        let (wrist, weight) = if let Some(lead) = lead {
+            // The glove grips the insulated barrel behind the finger stop.
+            let pos = grip + base.rotation * lead.transform_point(Vec3::Z * 0.138);
+            let q =
+                base.rotation * lead.rotation * Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2);
+            (Transform::from_translation(pos).with_rotation(q), 1.)
+        } else {
+            (Transform::from_translation(pos).with_rotation(q), weight)
+        };
         let mut part = |id, transform, show| {
             if let Ok((mut xf, mut v)) = parts.get_mut(id) {
                 *xf = transform;
@@ -329,10 +347,14 @@ pub(super) fn perform(
                 .with_rotation(Quat::from_rotation_y(-side * 0.93 * (1. - weight))),
             true,
         );
+        let thumb = if lead.is_some() {
+            Quat::from_rotation_z(side * 0.25) * Quat::from_rotation_x(-0.62)
+        } else {
+            Quat::from_rotation_z(-side * 0.58 * (1. - weight))
+        };
         part(
             h.thumb,
-            Transform::from_xyz(side * 0.036, 0.030, 0.043)
-                .with_rotation(Quat::from_rotation_z(-side * 0.58 * (1. - weight))),
+            Transform::from_xyz(side * 0.036, 0.030, 0.043).with_rotation(thumb),
             true,
         );
         part(h.probe, Transform::IDENTITY, tester);

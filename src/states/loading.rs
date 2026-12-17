@@ -300,6 +300,11 @@ pub fn start_asset_loading(
         "chargers/dcfc350/charger_dcfc350_offline.png",
         "chargers/dcfc350/charger_dcfc350_warning.png",
         "chargers/dcfc350/charger_dcfc350_cable_stuck.png",
+        // Chargers - MCS
+        "chargers/mcs/charger_mcs_available.png",
+        "chargers/mcs/charger_mcs_charging.png",
+        "chargers/mcs/charger_mcs_offline.png",
+        "chargers/mcs/charger_mcs_warning.png",
         // Chargers - L2
         "chargers/l2/charger_l2_available.png",
         "chargers/l2/charger_l2_charging.png",

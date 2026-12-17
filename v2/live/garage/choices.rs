@@ -214,14 +214,14 @@ impl Session {
             };
         }
         if w.verified && !w.door && !w.serviced() && w.last == Some(Check) {
-            return format!("Bay {:02} passed the isolation test.", self.number);
+            return w.facts.into();
         }
         if w.tag && !w.verified && !w.door {
             if w.last == Some(Check) {
                 return w.facts.into();
             }
             return format!(
-                "Bay {:02}   ·   Use the test point on the charger.",
+                "Bay {:02}   ·   Test for voltage at the charger.",
                 self.number
             );
         }

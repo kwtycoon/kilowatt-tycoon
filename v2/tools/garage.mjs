@@ -189,10 +189,10 @@ for (let i = 0; i < 3; ++i) {
 plate(512, 576, 512, 256, '#116255', traces.join(''))
 
 // Model identifiers and inspection labels share one strip in the atlas.
-for (const [i, caption] of ['AC', 'TWIN', 'STACK', 'FLOW', 'MEDIA', 'CTRL', 'I/O', 'FAN'].entries()) {
-  const x = 256 + i * 72
-  plate(x, 832, 72, 32, dark, '<path d="M0 0h5v32H0z" fill="' + (i === 3 ? '#66bbef' : '#62d6b0') + '"/>')
-  await label(caption, '#e9f4ed', x + 10, 838, 56, 20, 'contain')
+for (const [i, caption] of ['AC', 'TWIN', 'STACK', 'FLOW', 'MEDIA', 'MCS', 'CTRL', 'I/O', 'FAN'].entries()) {
+  const x = 256 + i * 64
+  plate(x, 832, 64, 32, dark, '<path d="M0 0h5v32H0z" fill="' + (i === 3 ? '#66bbef' : '#62d6b0') + '"/>')
+  await label(caption, '#e9f4ed', x + 9, 838, 51, 20, 'contain')
 }
 
 // Glyph strip for the real physical serial printed on every cassette.
@@ -276,8 +276,11 @@ for (const [i, [series, kw, channels, color]] of [
   ['STACK', 150, '3  PWR     /     A + B', teal],
   ['FLOW', 350, '3  PWR     /     LIQ', '#186a93'],
   ['MEDIA', 100, '3  PWR     /     A', '#655779'],
+  ['MCS', 1000, '3  PWR     /     LIQ   A', '#ac393c'],
 ].entries()) {
-  const x = 256*i
+  // Pack five model-specific diagrams into the existing 1024 px atlas.
+  const start = atlas.length
+  const x = 0
   plate(x,384,256,128,stock,
     '<rect width="256" height="43" fill="'+color+'"/>'+stripes(149,52,93,38,189+i))
   await label(series, bone, x+11,392,234,28,'contain')
@@ -285,7 +288,7 @@ for (const [i, [series, kw, channels, color]] of [
   await label(channels,dark,x+7,481,241,23,'contain')
   const y = 512
   const paths = kw === 50 ? [66,190] : [50,128,206]
-  const outlets = kw === 100 ? [128] : [70,186]
+  const outlets = kw === 100 || kw === 1000 ? [128] : [70,186]
   plate(x,y,256,320,bone,
     '<rect width="256" height="49" fill="'+slate+'"/>'+
     '<rect x="8" y="56" width="240" height="255" fill="#e3e4da"/>'+
@@ -298,6 +301,11 @@ for (const [i, [series, kw, channels, color]] of [
   await label(series + '   /   '+kw, bone, x+9, y+10,238,29,'contain')
   for(const [j,p] of paths.entries()) await label('P'+(j+1),bone,x+p-23,y+138,46,25,'contain')
   for(const [j,p] of outlets.entries()) await label(j===0?'A':'B',bone,x+p-13,y+247,26,28,'contain')
+  const tiles = atlas.splice(start).map(tile => ({ ...tile, top: tile.top - 384 }))
+  const card = await sharp({ create: { width: 256, height: 448, channels: 4, background: bone } })
+    .composite(tiles).png().toBuffer()
+  const input = await sharp(card).resize(204, 448, {fit:'fill'}).png().toBuffer()
+  atlas.push({ left: 204*i, top: 384, input })
 }
 for(const [i,word] of ['MODULE GUARD', 'POWER BAY'].entries()) {
   const x=512*i

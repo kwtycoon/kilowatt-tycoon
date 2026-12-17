@@ -208,6 +208,7 @@ fn every_model_installs_sells_and_rebuilds_on_both_sides() {
 
 fn visit(id: &str, vehicle: VehicleType, kwh: f32) -> DriverData {
     DriverData {
+        inlet: None,
         id: id.into(),
         vehicle,
         charge_needed_kwh: kwh,
@@ -253,6 +254,7 @@ fn station(scenario: Scenario) -> App {
         // then send a new skipper, just as a newly free plug is advertised.
         site.grid.place_charger(4, 14, DCFC50).unwrap();
         site.driver_schedule.drivers[1] = DriverData {
+            inlet: None,
             arrival_time: f32::MAX,
             ..visit("boat-2", Speedboat, 32.)
         };

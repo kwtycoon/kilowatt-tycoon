@@ -809,11 +809,7 @@ pub fn update_dynamic_pricing_labels(
         **t = format!("{:.0}%", strat.pricing.surge.threshold * 100.0);
     }
     for mut t in &mut effective {
-        let price = strat.pricing.effective_price(
-            game_clock.game_time,
-            &site.site_energy_config,
-            site.charger_utilization,
-        );
+        let price = site.customer_price(game_clock.game_time);
         **t = format!("${:.2}/kWh", price);
     }
 }

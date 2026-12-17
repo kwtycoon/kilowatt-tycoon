@@ -6,7 +6,7 @@ Run `cargo v2 --mute` for a silent session or open [the local game without sound
 
 ## Your first station
 
-1. Pick Optimus Ant, Mallard McCharge or Doc Volt Raccoon. **Rotate models** pulls back to show the three full figures. Scroll over a detail to zoom in, drag to turn or reframe the model and right-click to reset. Use the arrow keys or click a card, then press Enter. Keep the suggested name or type a new one. Esc returns to the operator picker.
+1. Pick Antonia Watts, Mallard McCharge or Doc Volt Raccoon. **Rotate models** pulls back to show the three full figures. Scroll over a detail to zoom in, drag to turn or reframe the model and right-click to reset. Use the arrow keys or click a card, then press Enter. Keep the suggested name or type a new one. Esc returns to the operator picker.
 2. Choose **Service shift** to buy an equipped lot and start with a repair, or start the tutorial or skip it to build from scratch. First Street Station has a $1,000,000 starting budget. Choose **Build → Chargers → Level 2** and click a marked pad. Level 2 can run without a transformer here. For a DC charger, follow the in-game power requirements and place a transformer under **Build → Power**.
 3. Press Esc to put down the tool. **Start day** lets drivers in. If the station is missing something, the prompt opens the relevant build tools. You can keep building during service.
 4. Click a customer, charger or person to inspect them. Choose **Hero** to send your operator to a spot or charger. Click the operator or press **O** to meet them. Use **G** for a group photo with all three operators, or **F8** to hide the interface for a solo portrait.
@@ -113,6 +113,20 @@ If a technician takes the job, a hero posted there steps aside to watch or can l
 
 ### Connectors and wear
 
+Choose the cables on the charger card before placing it. The total includes the selected leads and any swivel guides. Dual heads share one charging channel. A mixed dispenser has CCS1 on A (right) and NACS on B (left). The heads age separately.
+
+| Cabinet | Cable choices | Added cost |
+| --- | --- | --- |
+| Level 2 · 11.5 kW | J1772 or NACS | $125 for NACS |
+| DC 50 kW | Two CCS1 | Included |
+| DC 100 kW | CCS1 or NACS | $750 for NACS |
+| DC 150 or 350 kW | Two CCS1, mixed or two NACS | $750 per NACS lead |
+| MCS 1 MW | One cooled MCS | Included in $300,000 |
+
+**Operations** counts scheduled and walk-in visits by vehicle inlet. Dedicated fleet contracts and return bookings have their own reports. **No match** counts arrivals without a compatible cable and bay. A customer who can queue for a busy charger has a match. A CCS1 car can use a J1772 lead. NACS cars use NACS for both AC and DC. A reroute keeps the vehicle's original inlet.
+
+At Dirtworks, leave room for both CCS1 and MCS equipment. The preview opens with six pull-through bays and a 2,500 kVA connection. MCS haul trucks and semis can request 1,000 kW. The excavator, loader and bulldozer peak at 600, 500 and 450 kW respectively. The CCS1 versions top out at 350 kW. Conversion losses also draw on the grid connection.
+
 Press **F** to follow a customer. During handling, the whole simulation slows to walking pace. Watch the driver step out or dismount, walk to the cabinet, release the plug, pull out the cable, open the flap and connect. The reel and overhead support respond to the grip. Watch the driver's thumb press the release as the other hand steadies a heavy plug. The driver checks the latch with a short pull before the station can supply power. The amber lights on the plug and inlet turn green together. During charging, time returns to the chosen speed. After disconnection the bay stays reserved until the customer stows the lead and gets back in. **Space** freezes the action, including hand position and cable motion.
 
 Drivers with a free hand can wave to a nearby hero. Ant nods over her tools, Doc lifts the meter and Mallard tips his cup. Follow briefly frames both people before the camera returns to the plug. A call for help takes priority over a greeting.
@@ -133,10 +147,10 @@ Press **I** during the visit to inspect that lead. Alternatively, select a dispe
 
 * Select a contact in the model or the list. **Plug** and **Vehicle inlet** show opposite ends of the same connection. Select again to pull back. Drag to turn the part, scroll to zoom, and right-click to reset.
 * **Pinout** puts both mating faces side by side. Hover over or select a label, socket or pin to see its counterpart. The wear bars always describe the station's lead, even when examining a vehicle pin.
-* At a Level 2 unit the inspector starts with the visitor's inlet, or a round inlet if the bay is empty. Choose **J1772 inlet** or **CCS1 inlet** to compare the same AC cable on both vehicles. When you select one of the two lower DC pins, only the vehicle side lights up. Changing the sample inlet leaves the actual visit and lead untouched.
+* At a J1772 unit the inspector starts with the visitor's inlet, or a round inlet if the bay is empty. Choose **J1772 inlet** or **CCS1 inlet** to compare the same AC cable on both vehicles. When you select one of the two lower DC pins, only the vehicle side lights up. Changing the sample inlet leaves the actual visit and lead untouched.
 * **Fit test** shows alignment, insertion, latching and removal. Green rows show which contacts touch. Pause or drag the timeline, then select a contact to see its **Cutaway**. The cutaway shows the last 18 mm of travel. Watch the bevel open the split spring, then compare the overlap and spring travel on different contacts or leads at the same point in the stroke. Inspection never adds cycles or energy.
 * To inspect an unused position, select it in **Pinout**, then choose **Cutaway**. At a CCS1 dispenser the AC pin enters an empty plastic well. The readout gives the distance to its closed end. On a J1772 cable paired with a CCS1 inlet, selecting either DC pin isolates the vehicle pin. There is no corresponding cable part to animate.
-* **Wear test** runs an isolated sample of the same charger type, rating, tier and maintenance level. Drag **Test cycles** to compare a fresh lead and a worn one. The sample delivers 12 kWh per AC cycle or 40 kWh per DC cycle at the available power after wear, without other grid loads. **End test** or **Esc** returns to the installed lead. The sample cannot be purchased and never changes the station's condition, energy or cash.
+* **Wear test** runs an isolated sample of the same charger type, rating, tier and maintenance level. Drag **Test cycles** to compare a fresh lead and a worn one. The sample delivers 12 kWh per AC cycle, 40 kWh per conventional DC cycle or 240 kWh per MCS cycle at the available power after wear, without other grid loads. **End test** or **Esc** returns to the installed lead. The sample cannot be purchased and never changes the station's condition, energy or cash.
 
 #### Reading the pinout
 
@@ -153,11 +167,13 @@ PE is protective earth and CP is the control pilot. [IEC 62196-3, Table 302](htt
 
 In the game, two-wheelers have the round J1772 inlet. A J1772 handle also fits the round upper half of a car's combo inlet, leaving the lower DC pins exposed. On the CCS1 handle the upper AC wells allow the car's AC pins to enter without making electrical contact. Only the five sockets with terminals accrue wear.
 
-Protective earth touches first and separates last. The control pilot touches last and separates first. This follows the [J1772 contact sequence](https://www.nyserda.ny.gov/-/media/Project/Nyserda/Files/Programs/ChargeNY/Workshop-Materials/EVSE-Considerations.pdf#page=4) and the [DC sequence in IEC 62196-3](https://cdn.standards.iteh.ai/sist-preview/100328/a2a7173f588046bdad7086b7b7739e24/IEC-62196-3-2022.pdf#page=14). The model uses staggered pin lengths and spring travel to show this order. The measurements are illustrative. Green indicates mechanical contact, and the test delivers no power.
+The NACS inspector labels its upper poles L1 and L2/N on AC, and DC+ and DC− on DC. The faces mirror each other. See the [NACS interface drawings](https://www.ag-elec.com/uploads/file/20250429/nacs-tesla.pdf#page=12) and [AC/DC pin sharing](https://digitalassets.tesla.com/tesla-contents/image/upload/North-American-Charging-Standard-AC-DC-Pin-Sharing-Appendix#page=3). MCS uses two DC poles, earth, two Ethernet contacts, insertion detection and charge enable.
+
+In the J1772 and CCS1 simulations, protective earth touches first and separates last. The control pilot touches last and separates first. This follows the [J1772 contact sequence](https://www.nyserda.ny.gov/-/media/Project/Nyserda/Files/Programs/ChargeNY/Workshop-Materials/EVSE-Considerations.pdf#page=4) and the [DC sequence in IEC 62196-3](https://cdn.standards.iteh.ai/sist-preview/100328/a2a7173f588046bdad7086b7b7739e24/IEC-62196-3-2022.pdf#page=14). The model uses staggered pin lengths and spring travel to show this order. The measurements are illustrative. Green indicates mechanical contact, and the test delivers no power.
 
 #### Wear and replacement
 
-Each insertion wears the active sockets, latch and housing. Delivered kWh and power relative to the cabinet rating add wear to the loaded pair. Charger tier and maintenance spending affect the rate. The worse of the latch and functional contacts sets the base wear. At the marina, wave motion adds flex wear to the connected cable. Housing marks are cosmetic. After three cycles the inspector estimates remaining cycles using that lead's average wear per visit. The estimate changes with the mix of sessions.
+Each insertion wears the active sockets, latch and housing. Delivered kWh and power relative to the cabinet rating add wear to the loaded pair. Charger tier and maintenance spending affect the rate. The most worn functional part sets the base wear. On MCS a long high-power session wears the cooling circuit, while frequent short visits wear the Ethernet contacts. Cooling wear above 55% can cut available power by up to 55%. A failed circuit or data pair requires cable service after release. At the marina, wave motion adds flex wear to the connected cable. Housing marks are cosmetic. After three cycles the inspector estimates remaining cycles using that lead's average wear per visit. The estimate changes with the mix of sessions.
 
 | Wear in this game | Effect |
 | --- | --- |
@@ -166,9 +182,9 @@ Each insertion wears the active sockets, latch and housing. Delivered kWh and po
 | 80% | The lead is marked **Replace soon**. The driver has to seat the plug a second time before charging |
 | 100% | The final session settles once. After the contacts clear the inlet, a separate cable fault requires service |
 
-To replace a lead before it fails, wait for the driver to return it to the holster. Choose **Replace connector**, check the quote and choose **Go to garage**. **Esc** cancels the quote. Prices are $55 for AC, $145 for DC through 150 kW and $220 for higher power. A cable fault has a separate hardware and warranty quote.
+To replace a lead before it fails, wait for the driver to return it to the holster. Choose **Replace connector**, check the quote and choose **Go to garage**. **Esc** cancels the quote. A J1772 head costs $55. CCS1 costs $145 through 150 kW and $220 at 350 kW. NACS adds $25 on AC or $50 on DC. An MCS head costs $600. Damaged cables cost $350 for J1772 or CCS1, $400 for NACS and $1,200 for MCS before warranty and labour. Stolen assemblies have separate prices.
 
-The dimensions, wear rates and service costs are tuned for the game. [Physical handling](live/handling.rs) and [wear](../src/components/charger/connector.rs) stay active when you use **F6** or change sites in a 3D run. The standalone 2D game retains its original handoffs.
+The dimensions, wear rates and service costs are tuned for the game. [Physical handling](live/handling.rs) and [wear](../src/components/charger/connector.rs) stay active when you use **F6** or change sites in a 3D run. Standalone 2D counts the same wear with instantaneous handoffs.
 
 ### Garage
 
@@ -213,21 +229,30 @@ Try [Ant watching](http://127.0.0.1:8080/?garage=1&dc=350&hero=ant&watch=1&mute=
 
 #### Power panel
 
-Every installed charger has its own numbered breaker. The main controls all charging bays on the current property. The amber switch at the left of each occupied row controls that row. A single-row cabinet has no extra row switch. Spare covers stay in place until a new charger is installed.
+Each charger comes with its own numbered breaker. The game sizes the hardware automatically, including one circuit for a two-lead charger. The white main controls the property’s charging bays. The amber handle at the left of each occupied row controls just that row. A single strip has no extra row switch. Spare covers stay in place until you install a charger.
 
-| Property | Numbered positions | Rows at full build | Main |
+| Property | Bay positions | Rows at full build | Main |
 | --- | ---: | --- | ---: |
-| First Street Station | 8 | 01–04, 05–08 | 1 |
-| QuickCharge Express | 2 | Single strip | 1 |
-| Central Fleet Plaza | 24 | 01–06, 07–12, 13–18, 19–24 | 1 |
-| Scooter Alley | 36 | 01–09, 10–18, 19–27, 28–36 | 1 |
-| Breakwater Marina | 12 | 01–04, 05–08, 09–12 | 1 |
+| First Street Station | 8 | 01–04, 05–08 | 2,500 A |
+| QuickCharge Express | 2 | Single strip | 800 A |
+| Central Fleet Plaza | 24 | 01–06, 07–12, 13–18, 19–24 | 5,000 A |
+| Scooter Alley | 36 | 01–09, 10–18, 19–27, 28–36 | 1,600 A |
+| Breakwater Marina | 12 | 01–04, 05–08, 09–12 | 2,000 A |
+| Dirtworks Depot | 6 | 01–04, 05–06 | 4,000 A |
+
+The breaker and charger both show the bay number, amps, voltage and pole count. Look for **DP-01** at the service pad. Level 2 has a narrow teal handle. DC cabinets use progressively larger cases, and each megawatt charger gets a dedicated compartment. Breakwater labels identify shore and pier ground-fault protection. See the [game’s electrical schedule](../spec/BREAKER_PANELS.md) for the simulated ratings.
+
+Chargers share available input automatically. The power view shows the active limit. Level 2 can run from the built-in supply. DC charging needs transformer capacity. Solar and storage can reduce your utility bill, while the distribution board still limits the total charging load. Power density can recover unused capacity up to the equipment limits.
 
 An amber lamp means a bay has power. A green bar means a customer is drawing power. The kW display adds the power delivered to vehicles. The dial reflects the entire station's grid load, including other equipment.
 
 Select a printed label or its button below the cabinet. A mint outline shows which bays share the selected supply. Check how many sessions would stop and their current load before switching. Selecting a label twice keeps the selection.
 
 Press **Z** or tap **Close-up** to see the selected lever, lock and signed tag. Tap the lever, use **Switch off**, or pull the lever down and release. Slide it back before letting go to cancel. Pull up to restore power. **Full panel** returns to the entire board. Restoring a circuit preserves pre-existing closures.
+
+At the charger, choose **Test for voltage**. The worker checks that the charger cannot restart, proves the meter on a separate source, tests the labelled terminals and checks the meter again. A pedestal gets an AC check. Fast chargers also show a compressed discharge wait and a DC bus check. The display goes blank between contacts. **Verified** appears only when the test finishes. These are fictional service procedures and timings for play.
+
+A signed tag on the wrong feed leaves the work bay live. Return to the panel to correct it. Remote commands and load tests cannot energize a locked circuit. Only the worker who applied the lock can release it. If the work order or equipment changes, follow **Owner release** to secure the work area and return to the original switch.
 
 #### DC cabinets
 
@@ -251,7 +276,7 @@ Choose **Rear power bay** and **Open rear door** for the supply and output views
 Bay 04 has **two separate problems**. The cut cable A blocks handback. The tripped P2 module limits output. You can leave the rack at reduced power and return to it later. Use **Show hints** or **G** for the next suggested action. With hints on, **Enter** takes that action. The other choices stay available. The clock runs in real time during service.
 
 1. Choose **Repair as** your operator. Stop bookings, place barriers, choose **Walk to panel** and **Open panel door**. Select breaker **04**, switch off the bay, fit the personal lock and attach the signed tag. Choose **Close panel door** and **Walk to bay 04**.
-2. At the charger, choose **Verify isolation** or tap the test point on the outside of the cabinet. A failed check sends you back to the panel. After a green result, open the service door. In the power rack, P2 can be reset for free or replaced for $220. The displayed capacity goes from 22.0 kW to 31.2 kW after a reset or 44.0 kW with a new module. The difference comes from the equipment tier and wear. Stow the drawer to return to the cabinet.
+2. At the charger, choose **Test for voltage** or tap the labelled test points on the cabinet. A live reading sends you back to the panel. Once the card shows **Verified**, open the service door. In the power rack, P2 can be reset for free or replaced for $220. The displayed capacity goes from 22.0 kW to 31.2 kW after a reset or 44.0 kW with a new module. The difference comes from the equipment tier and wear. Stow the drawer to return to the cabinet.
 3. **Cable A is under the lower cover.** Click the gold labels attached to the parts or use the buttons below the cabinet. Lift the cover. Unclip the cable guide and release the retainer. Slide out A, then choose **Fit new A** on the cart. Use the arrows or drag to align the marks. Press the part home. An amber stripe means it stopped short. Clip the cable into the guide and hold the retainer control until the indicator enters the green band, then release. Refit the cover and latch the cabinet. The ticket shows the state of the target cable throughout.
 4. Return to the panel, open its door, collect the tag, remove the lock and restore the supply. Close the panel door and walk back to the bay. Run startup and the load test on the charger display. The live LCD shows the measured kW left for the test after paying customers. The upper bar shows the share of requested power delivered, and the lower bar shows elapsed time. The station pays for test energy and earns no revenue from it. A closed site shows **SIM** for the bench check. Clear the barriers and reopen the bay. The next driver receives the capacity you left installed.
 
@@ -261,7 +286,7 @@ Bay 04 has **two separate problems**. The cut cable A blocks handback. The tripp
 
 If hardware is out, choose **Guide me out**. Follow the highlighted actions to secure the original cables, stow open equipment and latch the cabinet. You can then pack up and leave. The game never buys a part or accepts a warning for you.
 
-**Save for later.** Between shifts a secured, verified job can be saved at the bay after physical work, once the worker puts the tool down. Paid parts, removed originals, extended drawers and the simulated isolation state survive the handover. Weekly challenges and practice have no overnight handover.
+**Save for later.** Between shifts a secured, verified job can be saved at the bay after physical work, once the worker puts the tool down. Paid parts, removed originals, extended drawers and the original signed lock and tag survive the handover. Choose **Recheck isolation** at the charger to resume, even if the service door is already open. Weekly challenges and practice have no overnight handover.
 
 The hardware and risks are fictional. Opening an unverified unit requires a separate warning. **Enter** and **Esc** back out of that warning. Deliberately working live can cause a trip, equipment damage, injury or a fatal incident. A fatality ends the shift and leaves the previous company checkpoint intact. See [the design notes](../GARAGE.md) for the research and remaining ideas.
 
@@ -271,6 +296,14 @@ The top bar shows active-site load in kVA. Open [Energy](live/energy.rs) to trac
 
 The utility view compares apparent grid import against the site's dispatch limit. The chart tracks the rolling meter average. The estimate combines energy and demand charges less export credits. **Controls** opens **Manage → Power controls**. Resume time to see the next dispatch.
 
+**Reading a visit.** Select a bay to see the vehicle’s battery percentage and target. The progress bar tracks this visit’s requested kWh. The [battery model](../src/components/driver/battery.rs) uses illustrative pack sizes and charging curves by vehicle class. Power falls as the pack fills. The vehicle keeps its pack and target when it changes bays. L2, CCS1, NACS and MCS all use the same settlement path.
+
+**Reading the bill.** The chart shows the running average. The billed peak uses complete 15-minute windows, or 30 minutes at Scooter Hub. Until the first window fills, the estimate treats its remaining minutes as zero load. An import spanning a rate change is split across the two prices. A retail rate change applies to new delivery. A fleet visit keeps its contract price.
+
+**Using storage.** Automatic modes keep a 10% reserve. Peak Shaving uses the peak excluding battery refill to limit off-peak charging. TOU Arbitrage spreads the available energy across the peak period. Grid Export can sell stored energy during a qualifying grid event. The solar setting **Never** curtails excess solar and leaves battery sales enabled.
+
+**Checking a shift.** In the day-end **Operations** view, compare grid imports and solar generation with vehicle deliveries, service tests, losses, exports and the change in stored energy. Revenue per delivered kWh uses settled visits. Revenue per imported kWh shows how much charging revenue the station earned for every kWh purchased from the grid. The [end-to-end tests](../tests/energy_trace_test.rs) also check OCPP meter readings, OCPI receipts and OpenADR signals against the simulated station.
+
 - [SiteGrid](../src/resources/site_grid.rs) and the TMX maps drive the [terrain](live/terrain.rs). [Projection](../src/helpers/projection.rs) accounts for UI scale, the site offset and four metres per tile.
 - [Vehicles](live/traffic.rs), [people](live/people.rs) and [chargers](live/equipment.rs) follow game entities. Northstar handles paths and [traffic spacing](../src/systems/northstar_movement.rs) in both views. The renderer handles bends, wheels, articulated trailers, driver poses and cable attachment.
 - [Power dispatch](../src/systems/power_dispatch.rs), [charging](../src/systems/driver.rs), [utility billing](../src/systems/utility_billing.rs) and the [ledger](../src/resources/ledger.rs) share one simulation.
@@ -279,6 +312,8 @@ The utility view compares apparent grid import against the site's dispatch limit
 - [Sidewalk pedestrians](live/people/sidewalk.rs) walk through the [neighborhoods](art/neighborhood/README.md) outside the lot. They have no effect on charging demand or reservations.
 
 ## Verification and footage
+
+[Dirtworks Depot](DIRTWORKS.md) covers the playable quarry, the MCS charging shot and how to record and review the English and Québec French trailers.
 
 See the [runtime map and change guide](../spec/ARCHITECTURE.md) for the shared simulation, 3D client, opening checkpoints and where to add a system. The quick checks run without a window or audio device. Use the first command while changing phase order and the second for the engine and live client suites.
 
@@ -320,7 +355,7 @@ KW_VERIFY_DIR="$PWD/target/preflight" v2/tools/verify-live.sh --quick --logs-onl
 | onboarding, guided, menus | Profile input, tutorial, placement, first customer, repairs, shortcuts, pricing, records, settings, pause, restart and a simulated game-over transition |
 | return | Two separate launches in a disposable save folder. Review the day-two offer, cancel replacement, resume an interrupted trial, earn a taxi stand, leave a challenge, complete a three-day event and verify the saved company and weekly result. |
 | smoke, traffic, management | Projected input, 2D switching, two routed customers, service actions, storage, tariffs, metering and ledger settlement |
-| panels | Opens all five full cabinets and exercises 82 bay breakers, 13 rows and 5 mains. Checks the highlighted bays, zoom, cancelled and completed lever pulls, lamp states, outages, restoration, worker travel and the test point on the charger. Set `KW_PANEL_TOUCH=1` for portrait or `KW_PANEL_TOUCH=landscape` for a sideways phone. |
+| panels | Builds all six sites using the six charger sizes, including the 1 MW cabinets. Exercises all 88 bay breakers, 15 occupied row feeds and six mains. Verifies outages, lock and tag placement, signatures, live-feed rejection, AC and DC meter readings, restoration, travel, meter and lamp behaviour, label selection and lever pulls. Set `KW_PANEL_TOUCH=portrait` or `KW_PANEL_TOUCH=landscape` for a phone. |
 | garage-50, garage-100, garage-150, garage-350, garage-350-touch | Model-specific front and rear hardware, filter taps, reversible slides, module controls and a metered customer after handback. The 50 kW run uses taps alone. The 100 kW run also tests the paid alternative. |
 | garage-filter | A secured 350 kW rehearsal that uses the original element, restores service and completes a customer visit with saves disabled |
 | shift, garage-rack, garage-clear, garage-flow | Paid First Street opening, live session and outage preview, 15 part-label clicks, station overview during repair, module replacement, first visit and receipt, deliberate dismissal, booking hold through departure and explicit release |

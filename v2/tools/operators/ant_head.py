@@ -107,10 +107,10 @@ def shell_finish():
     temples = np.exp(-((angle-1.52)/.34)**2-((z-1556)/63)**2)
     # These are sRGB pigment values. Lift the body colour in shadow while
     # keeping the crown matte and the warmth local to the cheeks.
-    pigment = np.array([.299,.129,.088],np.float32)
-    rgb = (pigment + cheek[:,:,None]*[.195,.105,.033] + muzzle[:,:,None]*[.102,.054,.029]
-           + warm[:,:,None]*[.072,.035,.019] - crown[:,:,None]*[.059,.024,.015]
-           - temples[:,:,None]*[.033,.012,.008])
+    pigment = np.array([.398,.215,.145],np.float32)
+    rgb = (pigment + cheek[:,:,None]*[.176,.112,.048] + muzzle[:,:,None]*[.124,.082,.052]
+           + warm[:,:,None]*[.072,.044,.025] - crown[:,:,None]*[.053,.028,.018]
+           - temples[:,:,None]*[.035,.017,.011])
     rgb *= (1.+.061*cloud+.042*fine+.038*grain-.226*pores+.039*lip-.047*fibres)[:,:,None]
     # Small groups of freckles, different on each cheek. Leave the forward
     # edge of the muzzle clear so her smile survives the small picker crop.

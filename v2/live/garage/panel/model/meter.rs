@@ -160,7 +160,7 @@ fn instruments(m: &mut Layers, b: Layout) {
     }
 }
 
-pub(in super::super) fn meter(m: &mut Layers, b: Layout) {
+pub(in super::super) fn meter(m: &mut Layers, b: Layout, bus_amps: u16) {
     let g = b.gauge();
     let width = b.width() - 0.218;
     let ctr = vec3(0., g.y, 0.105);
@@ -203,10 +203,16 @@ pub(in super::super) fn meter(m: &mut Layers, b: Layout) {
     };
     p.plate(sticker, vec3(0.194, 0.089, 0.021), 0.005, DARK);
     m.ink.label(
-        sticker + Vec3::Z * 0.011,
-        vec2(0.179, 0.076),
+        sticker + vec3(0., 0.024, 0.011),
+        vec2(0.085, 0.025),
         false,
-        [1792, 128, 256, 128],
+        [0, 2960, 512, 112],
+    );
+    ratings::amps(
+        &mut m.ink,
+        sticker + vec3(0., -0.014, 0.011),
+        0.155,
+        bus_amps,
     );
     if !compact {
         m.ink.label(
@@ -276,7 +282,7 @@ mod tests {
             .unwrap()
             .as_float3()
             .unwrap();
-        for slots in [2, 8, 12, 24, 36] {
+        for slots in [2, 6, 8, 12, 24, 36] {
             let layout = Layout {
                 schedule: Board::new(slots, slots, 0),
                 ..default()

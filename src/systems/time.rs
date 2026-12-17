@@ -70,6 +70,11 @@ pub fn time_system(
 const STALLED_SECS: f32 = 5.;
 const MAX_WIND_DOWN_SECS: f32 = 30.;
 
+type MovingTraffic = (
+    Changed<Transform>,
+    Or<(With<Driver>, With<super::AmbientVehicle>)>,
+);
+
 /// Manages the end-of-day wind-down phase.
 ///
 /// When `day_ending` is true this system:
@@ -92,7 +97,7 @@ pub fn day_ending_system(
     mut game_state: ResMut<GameState>,
     mut transformers: Query<&mut Transformer>,
     firetrucks: Query<Entity, With<EmergencyFiretruck>>,
-    moving: Query<(), (With<Driver>, Changed<Transform>)>,
+    moving: Query<(&crate::components::BelongsToSite, Has<Driver>), MovingTraffic>,
     mut last_movement: Local<f32>,
     mut travel: Local<f32>,
     mut previous_elapsed: Local<f32>,
@@ -109,9 +114,16 @@ pub fn day_ending_system(
     }
 
     let wind_down_elapsed = game_clock.total_real_time - game_clock.day_ending_since;
-    // Getting a trapped customer released, stowing a plug and boarding are
-    // progress even though the vehicle itself remains absolutely stationary.
-    if !moving.is_empty() || !handling.is_empty() {
+    // A customer can be stationary for several seconds while a convoy
+    // passes the merge. Traffic elsewhere must not extend a stalled exit.
+    let clearing = moving.iter().any(|(road, customer)| {
+        customer
+            || drivers
+                .iter()
+                .any(|(_, _, at, _)| at.site_id == road.site_id)
+    });
+    // Releasing a plug and boarding also count as progress.
+    if clearing || !handling.is_empty() {
         *last_movement = wind_down_elapsed;
     }
     // Budget the same distance at 1x or 2x, even if the player changes
@@ -182,6 +194,8 @@ pub fn day_ending_system(
 
     if let Some(site) = multi_site.active_site_mut() {
         site.charger_queue.clear();
+        // Active visits just settled, and waiting customers cannot resume.
+        site.utility_meter.energy.open=0.;
     }
 
     // Block day transition while the fire sequence is still playing out
@@ -247,7 +261,7 @@ mod tests {
     fn service_session(fps: usize) -> (App, Entity) {
         let mut app = App::new();
         let id = SiteId(1);
-        let site = SiteState::new(
+        let mut site = SiteState::new(
             id,
             SiteArchetype::ParkingLot,
             "Test".into(),
@@ -256,6 +270,7 @@ mod tests {
             1,
             (16, 13),
         );
+        site.grid.place_transformer(2, 2, 500.).unwrap();
         let mut sites = MultiSiteManager::default();
         sites.owned_sites.insert(id, site);
         sites.viewed_site_id = Some(id);
@@ -535,9 +550,11 @@ mod tests {
         let (mut app, customer) = service_session(8);
         app.world_mut().resource_mut::<GameClock>().game_time = 86_399.75;
         app.update();
-        let sold = imported(&app);
-        assert!(sold > 0.);
+        let first = imported(&app);
+        assert!(first > 0.);
         app.update();
+        let sold=imported(&app);
+        assert!((sold-2.*first).abs()<0.00001);
         assert!(app.world().resource::<GameClock>().day_ending);
         assert_eq!(
             app.world().get::<Driver>(customer).unwrap().state,

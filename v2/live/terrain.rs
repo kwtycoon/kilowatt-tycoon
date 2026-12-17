@@ -165,7 +165,10 @@ pub(super) fn draw(
     // backdrop. A purchase can interrupt the work without restarting it.
     let web = cfg!(target_arch = "wasm32");
     let job = cache.district.as_mut().unwrap();
-    while !web || !redraw {
+    loop {
+        if web && redraw {
+            break;
+        }
         use DistrictPass::*;
         job.next = match job.next {
             Done => break,

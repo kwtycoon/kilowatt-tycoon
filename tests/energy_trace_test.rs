@@ -1,0 +1,509 @@
+//! End-to-end checks across the utility meter, outlet, settlement and local protocol queues.
+#![cfg(all(feature = "ocpp", feature = "ocpi", feature = "openadr"))]
+use bevy::prelude::*;
+use kilowatt_tycoon::ocpi::{
+    message_gen::{
+        ocpi_cdr_system, ocpi_location_system, ocpi_session_start_system,
+        ocpi_session_update_system, ocpi_tariff_system,
+    },
+    queue::OcpiMessageQueue,
+};
+use kilowatt_tycoon::{
+    components::{
+        BelongsToSite, Charger, ChargerTier, ConnectorStandard, Driver, DriverState, LeadSet,
+        VehicleType,
+    },
+    events::*,
+    ocpp::{message_gen::*, ports_registry::PortsRegistry, queue::OcppMessageQueue},
+    openadr::{message_gen::*, queue::OpenAdrMessageQueue},
+    resources::*,
+    systems::*,
+};
+use serde_json::Value;
+fn setup(export: Option<SolarExportPolicy>, event: bool) -> App {
+    let mut app = App::new();
+    let id = SiteId(1);
+    let mut site = SiteState::new(
+        id,
+        SiteArchetype::Dirtworks,
+        "a".into(),
+        2500.,
+        1.,
+        1,
+        (30, 20),
+    );
+    site.grid.place_transformer(2, 2, 2500.).unwrap();
+    if let Some(policy) = export {
+        site.service_strategy.solar_export_policy = policy;
+        site.grid.total_solar_kw = 20.;
+        site.grid.total_battery_kwh = 200.;
+        site.grid.total_battery_kw = 60.;
+        site.bess_state.add_capacity(200., 60.);
+        site.bess_state.mode = BessMode::GridExport;
+    }
+    if event {
+        site.challenge_level = 3;
+        site.grid_events.active_event = Some(GridEventType::Brownout);
+    }
+    let mut sites = MultiSiteManager::default();
+    sites.owned_sites.insert(id, site);
+    sites.viewed_site_id = Some(id);
+    let mut time = Time::<()>::default();
+    time.advance_by(std::time::Duration::from_secs_f64(1. / 48.));
+    let mut clock = GameClock::default();
+    clock.set_speed(GameSpeed::Fast);
+    clock.game_time = 0.;
+    app.insert_resource(sites)
+        .insert_resource(time)
+        .insert_resource(clock)
+        .init_resource::<SiteConfig>()
+        .init_resource::<GameState>()
+        .init_resource::<EnvironmentState>()
+        .init_resource::<PlayerProfile>()
+        .init_resource::<TechnicianState>()
+        .init_resource::<Assets<Image>>()
+        .init_resource::<ImageAssets>()
+        .add_message::<ChargerFaultEvent>()
+        .add_message::<DriverLeftEvent>()
+        .add_message::<ChargingCompleteEvent>()
+        .init_resource::<FleetContractManager>()
+        .init_resource::<OcpiMessageQueue>()
+        .init_resource::<PortsRegistry>()
+        .init_resource::<OcppMessageQueue>()
+        .init_resource::<OpenAdrMessageQueue>()
+        .add_systems(
+            Update,
+            (
+                (
+                    power_dispatch_system,
+                    charging_system,
+                    utility_billing_system,
+                )
+                    .chain(),
+                (
+                    ocpp_boot_system,
+                    ocpp_start_transaction_system,
+                    ocpp_stop_transaction_system,
+                    ocpp_status_system,
+                    ocpp_meter_values_system,
+                    ocpp_charging_profile_system,
+                )
+                    .chain(),
+                (
+                    ocpi_location_system,
+                    ocpi_tariff_system,
+                    ocpi_session_start_system,
+                    ocpi_session_update_system,
+                    ocpi_cdr_system,
+                )
+                    .chain(),
+                (
+                    openadr_register_system,
+                    openadr_solar_telemetry_system,
+                    openadr_bess_telemetry_system,
+                    openadr_grid_telemetry_system,
+                    openadr_event_system,
+                    openadr_export_event_system,
+                    openadr_bess_grid_export_system,
+                )
+                    .chain(),
+            )
+                .chain(),
+        );
+    app
+}
+fn add_mcs(app: &mut App, kwh: f32, i: i32) -> (Entity, Entity) {
+    let tag = || BelongsToSite::new(SiteId(1));
+    let mut c = Charger {
+        id: format!("chg_{i}"),
+        leads: Some(LeadSet::single(ConnectorStandard::Mcs)),
+        tier: ChargerTier::Premium,
+        rated_power_kw: 1000.,
+        max_power_kw: 1000.,
+        session_start_game_time: Some(0.),
+        is_charging: true,
+        requested_power_kw: 1000.,
+        connector_jam_chance: 0.,
+        ..default()
+    };
+    c.mate_connector(0, 10.);
+    let unit = app
+        .world_mut()
+        .spawn((c, tag(), GlobalTransform::default()))
+        .id();
+    let d = Driver {
+        evcc_id: "000000000009".into(),
+        assigned_charger: Some(unit),
+        state: DriverState::Charging,
+        vehicle_type: VehicleType::HaulTruck,
+        inlet: Some(ConnectorStandard::Mcs),
+        charge_needed_kwh: kwh,
+        ..default()
+    };
+    (unit, app.world_mut().spawn((d, tag())).id())
+}
+fn step(app: &mut App) {
+    let mut clock = app.world_mut().resource_mut::<GameClock>();
+    clock.game_time += 60.;
+    clock.total_game_time += 60.;
+    app.update();
+}
+
+fn site(app: &App) -> &SiteState {
+    app.world()
+        .resource::<MultiSiteManager>()
+        .active_site()
+        .unwrap()
+}
+
+fn configure(app: &mut App, edit: impl FnOnce(&mut SiteState)) {
+    edit(
+        app.world_mut()
+            .resource_mut::<MultiSiteManager>()
+            .owned_sites
+            .get_mut(&SiteId(1))
+            .unwrap(),
+    );
+}
+
+fn close_day(app: &mut App) -> DailyFinancials {
+    let mut game = app.world().resource::<GameState>().clone();
+    game.flush_site_costs(
+        &mut app
+            .world_mut()
+            .resource_mut::<MultiSiteManager>()
+            .owned_sites,
+    );
+    assert!(game.ledger.is_balanced());
+    game.ledger.verify_cash(game.cash).unwrap();
+    game.ledger.daily_totals(game.ledger.current_date)
+}
+
+fn signal(app: &App, action: &str) -> Vec<f64> {
+    app.world()
+        .resource::<OpenAdrMessageQueue>()
+        .event_log
+        .iter()
+        .filter(|l| l.action == action)
+        .map(|l| {
+            serde_json::from_str::<Value>(&l.msg).unwrap()["intervals"][0]["payloads"][0]["values"]
+                [0]
+            .as_f64()
+            .unwrap()
+        })
+        .collect()
+}
+
+#[test]
+fn opening_and_delayed_sales_cost_the_same_for_both_demand_windows() {
+    for minutes in [15, 30] {
+        for idle in [0, minutes] {
+            let mut app = setup(None, false);
+            configure(&mut app, |s| {
+                s.site_energy_config.demand_window_seconds = minutes as f32 * 60.
+            });
+            for _ in 0..idle {
+                step(&mut app);
+            }
+            add_mcs(&mut app, 40., 1);
+            for _ in 0..minutes {
+                step(&mut app);
+            }
+            let meter = &site(&app).utility_meter;
+            assert!((meter.peak_demand_kw - 2500. / minutes as f32).abs() < 0.001);
+            assert!((meter.energy.imported - 40. / 0.96).abs() < 0.0001);
+            assert!(meter.energy.residual_kwh().abs() < 0.0001);
+            assert!(meter.energy.unsettled_kwh() < 0.0001);
+            assert!((meter.energy.settled - 40.).abs() < 0.0001);
+            let totals = close_day(&mut app);
+            assert!((totals.demand_charge - 1250. / minutes as f32).abs() < 0.006);
+            assert_eq!(totals.charging_revenue, 18.);
+        }
+    }
+}
+
+#[test]
+fn one_tick_and_interrupted_sales_each_close_exactly_once() {
+    for (requested, delivered, cost) in [(12., 12., 5.4), (100., 16., 7.2)] {
+        let mut app = setup(None, false);
+        let (unit, _) = add_mcs(&mut app, requested, 1);
+        step(&mut app);
+        if requested > delivered {
+            app.world_mut()
+                .get_mut::<Charger>(unit)
+                .unwrap()
+                .connectors
+                .interrupted = true;
+            step(&mut app);
+        }
+        step(&mut app);
+        let messages: Vec<_> = app
+            .world()
+            .resource::<OcppMessageQueue>()
+            .event_log
+            .iter()
+            .filter(|l| matches!(l.action.as_str(), "StartTransaction" | "StopTransaction"))
+            .map(|l| serde_json::from_str::<Value>(&l.msg).unwrap())
+            .collect();
+        assert_eq!(messages.len(), 2);
+        assert_eq!(messages[0][2], "StartTransaction");
+        assert_eq!(messages[0][3]["meterStart"], 0);
+        assert_eq!(messages[1][2], "StopTransaction");
+        assert_eq!(messages[1][3]["meterStop"], (delivered * 1000.) as u32);
+        let records: Vec<_> = app
+            .world()
+            .resource::<OcpiMessageQueue>()
+            .event_log
+            .iter()
+            .filter(|l| l.action == "CDR POST")
+            .collect();
+        assert_eq!(records.len(), 1);
+        let cdr: Value = serde_json::from_str(&records[0].msg).unwrap();
+        assert!((cdr["total_energy"].as_f64().unwrap() - f64::from(delivered)).abs() < 0.0001);
+        assert!((cdr["total_cost"]["before_taxes"].as_f64().unwrap() - cost).abs() < 0.0001);
+        assert!((site(&app).utility_meter.energy.settled - f64::from(delivered)).abs() < 0.0001);
+        assert_eq!(close_day(&mut app).charging_revenue, cost as f32);
+    }
+}
+
+#[test]
+fn battery_export_at_night_is_credited_only_to_storage() {
+    for policy in [SolarExportPolicy::Never, SolarExportPolicy::MaxExport] {
+        let mut app = setup(Some(policy), true);
+        step(&mut app);
+        let energy = site(&app).utility_meter.energy;
+        assert!((energy.battery_export - 1.).abs() < 0.0001);
+        assert_eq!(energy.solar_export, 0.);
+        assert!(energy.residual_kwh().abs() < 0.0001);
+        assert_eq!(signal(&app, "BESS Grid Export"), vec![60.]);
+        assert!(signal(&app, "Solar Export").is_empty());
+        let totals = close_day(&mut app);
+        assert_eq!(totals.solar_export_revenue, 0.);
+        assert_eq!(totals.battery_export_revenue, 0.32);
+    }
+}
+
+#[test]
+fn solar_charging_loss_and_curtailment_reconcile() {
+    let mut app = setup(Some(SolarExportPolicy::Never), false);
+    configure(&mut app, |s| {
+        s.bess_state.mode = BessMode::PeakShaving;
+        s.bess_state.soc_kwh = 199.95;
+    });
+    app.world_mut().resource_mut::<GameClock>().game_time = 12. * 3600.;
+    step(&mut app);
+    let energy = site(&app).utility_meter.energy;
+    assert!(
+        energy.storage_loss > 0. && energy.curtailed > 0.,
+        "{energy:?}"
+    );
+    assert_eq!(energy.solar_export, 0.);
+    assert!(energy.residual_kwh().abs() < 0.0001);
+}
+
+#[test]
+fn brownout_profile_price_and_demand_limit_follow_dispatch() {
+    let mut app = setup(None, true);
+    add_mcs(&mut app, 150., 1);
+    add_mcs(&mut app, 150., 2);
+    step(&mut app);
+    let meter = &site(&app).utility_meter;
+    assert!((meter.total_energy_cost - 7.125).abs() < 0.001);
+    assert_eq!(site(&app).grid_import.current_kva, 1500.);
+    assert_eq!(signal(&app, "Demand Limit"), vec![1500.]);
+    let mut profiles = 0;
+    for l in &app.world().resource::<OcppMessageQueue>().event_log {
+        if l.action == "SetChargingProfile" {
+            profiles += 1;
+            let msg: Value = serde_json::from_str(&l.msg).unwrap();
+            assert_eq!(
+                msg[3]["csChargingProfiles"]["chargingSchedule"]["chargingSchedulePeriod"][0]["limit"],
+                1000000
+            );
+        }
+    }
+    assert_eq!(profiles, 2);
+    configure(&mut app, |s| s.grid_events.active_event = None);
+    step(&mut app);
+    let prices = signal(&app, "Price Signal");
+    assert_eq!(prices.len(), 2);
+    assert!((prices[0] - 0.30).abs() < 0.0001 && (prices[1] - 0.12).abs() < 0.0001);
+}
+
+#[test]
+fn crossing_a_tariff_edge_splits_the_interval() {
+    let mut app = setup(None, false);
+    app.world_mut().resource_mut::<GameClock>().game_time = 9. * 3600. - 30.;
+    configure(&mut app, |s| {
+        let pricing = &mut s.service_strategy.pricing;
+        pricing.mode = PricingMode::TouLinked;
+        pricing.tou.off_peak_price = 0.30;
+        pricing.tou.on_peak_price = 0.60;
+    });
+    add_mcs(&mut app, 40., 1);
+    step(&mut app);
+    let meter = &site(&app).utility_meter;
+    assert!((meter.on_peak_kwh - 1000. / 120.).abs() < 0.001);
+    assert!((meter.off_peak_kwh - 1000. / 120.).abs() < 0.001);
+    assert!((meter.total_energy_cost - 1000. / 120. * (0.12 + 0.28)).abs() < 0.001);
+    step(&mut app);
+    step(&mut app);
+    // Eight kWh off-peak and 32 on-peak. A final-rate repricing would charge $24.
+    let mut costs = vec![];
+    for msg in &app.world().resource::<OcpiMessageQueue>().event_log {
+        if matches!(msg.action.as_str(), "Session PATCH" | "CDR POST") {
+            let j: Value = serde_json::from_str(&msg.msg).unwrap();
+            costs.push((j["total_cost"]["before_taxes"].as_f64().unwrap() * 100.).round() as u32);
+        }
+    }
+    assert_eq!(costs, vec![720, 1680, 2160]);
+    assert_eq!(close_day(&mut app).charging_revenue, 21.60);
+}
+
+#[test]
+fn advertised_rates_follow_site_hours_and_exclude_operator_costs() {
+    let mut app = setup(None, false);
+    configure(&mut app, |s| {
+        s.site_energy_config = SiteEnergyConfig::scooter_hub();
+        s.service_strategy.pricing.mode = PricingMode::TouLinked;
+    });
+    step(&mut app);
+    configure(&mut app, |s| s.site_energy_config.on_peak_start = 0.25);
+    step(&mut app);
+    step(&mut app);
+    let rates: Vec<_> = app
+        .world()
+        .resource::<OcpiMessageQueue>()
+        .event_log
+        .iter()
+        .filter(|l| l.action == "Tariff PUT")
+        .map(|l| serde_json::from_str::<Value>(&l.msg).unwrap())
+        .collect();
+    assert_eq!(rates.len(), 2);
+    let elements = rates[1]["elements"].as_array().unwrap();
+    assert_eq!(elements.len(), 2);
+    assert_eq!(elements[1]["restrictions"]["start_time"], "06:00");
+    assert_eq!(elements[0]["restrictions"]["end_time"], "06:00");
+}
+
+#[test]
+fn outlet_reports_pack_charge_and_ignores_inactive_site_readings() {
+    let mut app = setup(None, false);
+    let (_, driver) = add_mcs(&mut app, 40., 1);
+    let other = SiteId(2);
+    let mut idle = SiteState::new(
+        other,
+        SiteArchetype::ParkingLot,
+        "idle".into(),
+        100.,
+        1.,
+        1,
+        (16, 13),
+    );
+    idle.grid_import.current_kw = 65.;
+    app.world_mut()
+        .resource_mut::<MultiSiteManager>()
+        .owned_sites
+        .insert(other, idle);
+    app.world_mut().spawn((
+        Charger {
+            id: "secondary".into(),
+            is_charging: true,
+            current_power_kw: 65.,
+            ..default()
+        },
+        BelongsToSite::new(other),
+    ));
+    step(&mut app);
+    let energy = site(&app).utility_meter.energy;
+    assert!((energy.open - 16.).abs() < 0.0001);
+    assert!(energy.unbilled_kwh() < 0.0001);
+    let visit = app.world().get::<Driver>(driver).unwrap();
+    let log = &app.world().resource::<OcppMessageQueue>().event_log;
+    let meter = log.iter().find(|l| l.action == "MeterValues").unwrap();
+    let payload = serde_json::from_str::<Value>(&meter.msg).unwrap();
+    let readings = payload[3]["meterValue"][0]["sampledValue"]
+        .as_array()
+        .unwrap();
+    let soc = readings.iter().find(|v| v["measurand"] == "SoC").unwrap();
+    assert_eq!(soc["value"], format!("{:.0}", visit.battery().soc * 100.));
+    assert_ne!(
+        soc["value"],
+        format!("{:.0}", visit.charge_progress() * 100.)
+    );
+    assert!(!log.iter().any(|l| matches!(
+        l.action.as_str(),
+        "SetChargingProfile" | "StartTransaction" | "MeterValues"
+    ) && l.charge_point_id.contains("secondary")));
+    let reports: Vec<_> = app
+        .world()
+        .resource::<OpenAdrMessageQueue>()
+        .event_log
+        .iter()
+        .filter(|l| l.action == "Grid Telemetry")
+        .collect();
+    assert_eq!(reports.len(), 1);
+    assert!(reports[0].msg.contains("grid-site-1"));
+    assert_eq!(
+        app.world()
+            .resource::<MultiSiteManager>()
+            .get_site(other)
+            .unwrap()
+            .utility_meter
+            .energy
+            .seconds,
+        0.
+    );
+}
+
+#[test]
+fn the_same_sale_reconciles_on_every_connector_and_ac_or_dc_nacs() {
+    use ChargerPadType::*;
+    use ConnectorStandard::*;
+    for (pad, inlet, head, vehicle) in [
+        (L2, Ccs1, 0, VehicleType::Sedan), // J1772 fits a CCS1 vehicle's AC inlet.
+        (L2Nacs, Nacs, 0, VehicleType::Sedan),
+        (DCFC150Mixed, Ccs1, 0, VehicleType::Sedan),
+        (DCFC150Mixed, Nacs, 1, VehicleType::Sedan),
+        (MCS1000, Mcs, 0, VehicleType::HaulTruck),
+    ] {
+        let mut app = setup(None, false);
+        let (unit, driver) = add_mcs(&mut app, 1., 1);
+        {
+            let mut c = app.world_mut().get_mut::<Charger>(unit).unwrap();
+            c.charger_type = pad.to_charger_type();
+            c.tier = pad.tier();
+            c.rated_power_kw = pad.power_kw();
+            c.max_power_kw = pad.power_kw();
+            c.requested_power_kw = pad.power_kw();
+            c.leads = Some(pad.lead_set());
+            c.connectors = default();
+            c.mate_connector(head, 10.);
+        }
+        {
+            let mut d = app.world_mut().get_mut::<Driver>(driver).unwrap();
+            d.vehicle_type = vehicle;
+            d.inlet = Some(inlet);
+        }
+        for _ in 0..8 {
+            step(&mut app);
+        }
+        let energy = site(&app).utility_meter.energy;
+        assert!((energy.vehicle - 1.).abs() < 0.0001, "{pad:?} {energy:?}");
+        assert_eq!(energy.settled, 1.);
+        assert!(energy.residual_kwh().abs() < 0.0001);
+        let messages = &app.world().resource::<OcppMessageQueue>().event_log;
+        let payload = |action: &str| {
+            let line = messages.iter().find(|l| l.action == action).unwrap();
+            serde_json::from_str::<Value>(&line.msg).unwrap()[3].clone()
+        };
+        assert_eq!(payload("StartTransaction")["connectorId"], head + 1);
+        assert_eq!(payload("StopTransaction")["meterStop"], 1000);
+        assert_eq!(
+            payload("SetChargingProfile")["csChargingProfiles"]["chargingSchedule"]["chargingSchedulePeriod"]
+                [0]["numberPhases"],
+            if pad.is_dcfc() { 3 } else { 1 }
+        );
+        assert_eq!(close_day(&mut app).charging_revenue, 0.45);
+    }
+}

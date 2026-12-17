@@ -261,7 +261,12 @@ fn charging(app: &mut App) {
             .chain()
             .in_set(ChargerUpdate),
     );
-    app.add_systems(Update, power_dispatch_system.in_set(PowerDispatch));
+    app.add_systems(
+        Update,
+        (grid_event_system, power_dispatch_system)
+            .chain()
+            .in_set(PowerDispatch),
+    );
     app.add_systems(
         Update,
         (
@@ -303,7 +308,6 @@ fn charging(app: &mut App) {
     app.add_systems(
         Update,
         (
-            grid_event_system,
             utility_billing_system,
             demand_warnings::monitor_demand_warnings,
         )

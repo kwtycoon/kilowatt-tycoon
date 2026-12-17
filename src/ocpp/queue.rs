@@ -204,6 +204,8 @@ pub struct OcppChargerState {
 
     /// Active OCPP transaction ID (set by StartTransaction, cleared by StopTransaction).
     pub transaction_id: Option<i32>,
+    pub connector_id: u32,
+    pub(crate) profile: Option<(i64, i32)>,
 
     /// Energy register (Wh) at the start of the current or next transaction.
     pub meter_start_wh: i32,
@@ -233,6 +235,8 @@ impl Default for OcppChargerState {
         Self {
             last_status: None,
             transaction_id: None,
+            connector_id: 1,
+            profile: None,
             meter_start_wh: 0,
             meter: SessionMeter::default(),
             last_meter_game_time: 0.0,

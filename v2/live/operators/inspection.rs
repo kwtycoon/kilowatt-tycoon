@@ -155,7 +155,7 @@ mod tests {
     }
 
     #[test]
-    fn reaches_shoes_and_visor_without_leaving_the_model() {
+    fn reaches_shoes_and_antennae_without_leaving_the_model() {
         let mut lens = Detail::default();
         lens.zoom(3., vec2(-0.5, -0.5));
         assert!(lens.aim.x >= -0.4 && lens.aim.y < 0.16);

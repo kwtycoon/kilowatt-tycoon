@@ -22,10 +22,10 @@ pub(in crate::live) fn combo_inlet(kind: VehicleType) -> bool {
 /// Return the two light pipes so the bench can drive them with its latch.
 pub(in crate::live) fn sample_inlet(
     parent: &mut ChildSpawnerCommands,
-    ac: bool,
+    inlet: kilowatt_tycoon::components::ConnectorStandard,
     parts: &Inlets,
 ) -> Entity {
-    parts.sample_inlet(parent, ac)
+    parts.sample_inlet(parent, inlet)
 }
 
 /// The exposed terminal at its installed depth, centred in the XY plane.

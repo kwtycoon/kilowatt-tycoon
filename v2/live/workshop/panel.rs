@@ -7,7 +7,7 @@ use bevy::{
     ui::{FocusPolicy, RelativeCursorPosition},
 };
 use kilowatt_tycoon::{
-    components::{CONTACT_NAMES, CONTACTS, Charger, LeadWear},
+    components::{Charger, LeadWear},
     resources::GameState,
     systems::ConnectorInspection,
 };
@@ -134,12 +134,12 @@ fn line() -> impl Bundle {
     )
 }
 
-fn contact(list: &mut ChildSpawnerCommands, font: &Handle<Font>, i: usize) {
+fn contact(list: &mut ChildSpawnerCommands, font: &Handle<Font>, i: usize, w: &Workshop) {
     list.spawn((
         Button,
         Action::Pin(i),
         Node {
-            height: px(40.),
+            height: px(if w.cable() == Family::Mcs { 27. } else { 40. }),
             padding: UiRect::horizontal(px(12.)),
             border: UiRect::all(px(1.)),
             ..row(percent(100.), 5.)
@@ -164,7 +164,12 @@ fn contact(list: &mut ChildSpawnerCommands, font: &Handle<Font>, i: usize) {
             },
             Pickable::IGNORE,
         ))
-        .with_child(text(font, CONTACT_NAMES[i], 15., DIM));
+        .with_child(text(
+            font,
+            w.cable().descriptions(w.model != 1)[i],
+            15.,
+            DIM,
+        ));
         r.spawn((
             Node {
                 width: px(74.),
@@ -365,13 +370,14 @@ fn readings(parent: &mut ChildSpawnerCommands, font: &Handle<Font>, w: &Workshop
                 r.spawn(text(font, "WEAR", 13., DIM));
             });
             right.spawn(column(390., 5.)).with_children(|list| {
-                // Power contacts first on both plug families.
-                for i in if w.model == 1 {
-                    [1, 0, 2, 3, 4]
-                } else {
-                    [6, 5, 2, 3, 4]
-                } {
-                    contact(list, font, i);
+                // Start with the energized pair, then earth and signal contacts.
+                let order: &[usize] = match w.cable() {
+                    Family::Mcs => &[6, 5, 2, 3, 4, 0, 1],
+                    Family::Ccs1 => &[6, 5, 2, 3, 4],
+                    _ => &[1, 0, 2, 3, 4],
+                };
+                for &i in order {
+                    contact(list, font, i, w);
                 }
             });
             right.spawn(row(percent(100.), 8.)).with_children(|r| {
@@ -474,7 +480,7 @@ pub(super) fn mount(commands: &mut Commands, assets: &AssetServer, c: &Charger, 
                         font,
                         &format!(
                             "  {id}    /    {}    /    {} kW",
-                            c.connector_name(),
+                            w.cable().name(),
                             crate::live::inspect::power(c.rated_power_kw)
                         ),
                         16.,
@@ -497,6 +503,11 @@ pub(super) fn mount(commands: &mut Commands, assets: &AssetServer, c: &Charger, 
                     } else if c.lead_count() > 1 {
                         for (i, name) in ["A   ·   Right", "B   ·   Left"].into_iter().enumerate()
                         {
+                            let name = if c.lead_set().mixed() {
+                                ["A · CCS1", "B · NACS"][i]
+                            } else {
+                                name
+                            };
                             top.spawn(button(Action::Head(i), 98., 36.))
                                 .with_child(text(font, name, 15., PAPER));
                         }
@@ -569,6 +580,10 @@ pub(super) fn refresh(
     let garage = service.needs_garage(w.unit, c);
     let wear = lead.wear();
     let dc = w.model != 1;
+    let ccs = w.cable() == Family::Ccs1;
+    let labels = w.cable().labels(dc);
+    let descriptions = w.cable().descriptions(dc);
+    let terminals = w.cable().terminals().len();
     let name = if w.head == 0 { "A" } else { "B" };
     for (part, mut node) in &mut timeline {
         match part {
@@ -662,6 +677,11 @@ pub(super) fn refresh(
     }
     for (&key, mut text, mut tint) in &mut fields {
         let (value, color) = match key {
+            Field::Controls
+                if w.view == View::Pinout && matches!(w.cable(), Family::Mcs | Family::Nacs) =>
+            {
+                ("Mating faces     ·     Inlet lock".into(), DIM)
+            }
             Field::Controls if w.view == View::Pinout => {
                 ("Mating faces     ·     Latch at top".into(), DIM)
             }
@@ -670,7 +690,7 @@ pub(super) fn refresh(
                 if empty {
                     "Empty".into()
                 } else {
-                    CONTACTS[i].into()
+                    labels[i].into()
                 },
                 if hover.or(w.pin) == Some(i) {
                     GOLD
@@ -706,7 +726,12 @@ pub(super) fn refresh(
                 ),
                 PAPER,
             ),
-            Field::Condition => (lead.condition().into(), heat(wear)),
+            Field::Condition => (
+                lead.issue(w.cable())
+                    .unwrap_or_else(|| lead.condition())
+                    .into(),
+                heat(wear),
+            ),
             Field::Summary if lead.cycles == 1 => (
                 format!("1 cycle     /     {:.1} kWh delivered", lead.delivered_kwh),
                 DIM,
@@ -734,12 +759,12 @@ pub(super) fn refresh(
                 DIM,
             ),
             Field::Contacts if w.has_motion() => (
-                format!("CONTACTS MATED     {mated} / 5"),
+                format!("CONTACTS MATED     {mated} / {terminals}"),
                 if mated > 0 { MINT } else { DIM },
             ),
             Field::Contacts => ("PLUG CONTACTS".into(), DIM),
             Field::Label(i) => (
-                CONTACTS[i].into(),
+                labels[i].into(),
                 if w.pin == Some(i) || hover == Some(i) {
                     GOLD
                 } else if touching[i] {
@@ -752,7 +777,20 @@ pub(super) fn refresh(
                 format!("{}%", LeadWear::display_percent(lead.contacts[i])),
                 heat(lead.contacts[i]),
             ),
+            Field::Housing if w.cable() == Family::Mcs => ("Release / shell / cooling".into(), DIM),
+            Field::Latch if w.cable() == Family::Mcs => (
+                format!(
+                    "{}%  /  {}%  /  {}%",
+                    LeadWear::display_percent(lead.latch),
+                    LeadWear::display_percent(lead.shell),
+                    LeadWear::display_percent(lead.cooling)
+                ),
+                heat(lead.cooling),
+            ),
             Field::Housing if lead.flex > 0. => ("Latch  /  housing  /  wave flex".into(), DIM),
+            Field::Housing if matches!(w.cable(), Family::Mcs | Family::Nacs) => {
+                ("Release and housing".into(), DIM)
+            }
             Field::Housing => ("Latch and housing".into(), DIM),
             Field::Latch if lead.flex > 0. => (
                 format!(
@@ -776,7 +814,7 @@ pub(super) fn refresh(
                 DIM,
             ),
             Field::Impact => {
-                let limit = lead.power_factor(dc);
+                let limit = lead.power_factor(c.lead_set().standard(w.head));
                 let risk = lead.jam_multiplier();
                 let rate = if limit >= 0.995 {
                     "Full power".to_owned()
@@ -804,7 +842,7 @@ pub(super) fn refresh(
             Field::Status if w.bare_pin() => {
                 ("The J1772 handle ends above the DC pins.".into(), DIM)
             }
-            Field::Status if w.view == View::Section && dc && w.pin.is_some_and(|i| i < 2) => {
+            Field::Status if w.view == View::Section && ccs && w.pin.is_some_and(|i| i < 2) => {
                 ("The AC pin enters an empty plastic well.".into(), DIM)
             }
             Field::Status if w.view == View::Section => {
@@ -814,7 +852,10 @@ pub(super) fn refresh(
                 let note = match mated {
                     0 => "Protective earth makes first contact.",
                     1 => "Only protective earth is touching.",
-                    5 => "All five contacts touch. The sample is unpowered.",
+                    n if n == terminals => "All contacts touch. The sample is unpowered.",
+                    _ if matches!(w.cable(), Family::Mcs | Family::Nacs) => {
+                        "The inlet locks once the plug is seated."
+                    }
                     _ => "The control pilot mates last and breaks first.",
                 };
                 (note.into(), DIM)
@@ -830,7 +871,7 @@ pub(super) fn refresh(
                 "Vehicle connected. Open Garage to manage this bay.".into(),
                 DIM,
             ),
-            Field::Status if dc && w.pin.is_some_and(|i| i < 2) => {
+            Field::Status if ccs && w.pin.is_some_and(|i| i < 2) => {
                 ("AC pin clearance only. This lead carries DC.".into(), DIM)
             }
             Field::Status if !dc && w.pin.is_some_and(|i| i >= 5) => {
@@ -840,8 +881,26 @@ pub(super) fn refresh(
                 "Protective earth mates first and separates last.".into(),
                 DIM,
             ),
+            Field::Status if w.cable() == Family::Mcs && w.pin.is_some() => (
+                match w.pin {
+                    Some(0 | 1) => "The Ethernet pair carries charging data.",
+                    Some(3) => "Insertion detection reports a seated plug.",
+                    Some(4) => "Charge enable signals readiness for power.",
+                    _ => "The cooled lead carries the DC load.",
+                }
+                .into(),
+                DIM,
+            ),
             Field::Status if w.pin == Some(3) => (
                 "The control pilot mates last and separates first.".into(),
+                DIM,
+            ),
+            Field::Status if w.cable() == Family::Nacs && w.pin == Some(4) => (
+                "Proximity reports plug presence to the vehicle.".into(),
+                DIM,
+            ),
+            Field::Status if w.cable() == Family::Nacs && w.pin.is_some() => (
+                "The same two poles carry AC or DC for each session.".into(),
                 DIM,
             ),
             Field::Status if w.pin == Some(4) => (
@@ -852,9 +911,21 @@ pub(super) fn refresh(
                 "Load and mating cycles wear the power contacts.".into(),
                 DIM,
             ),
+            Field::Status if lead.issue(w.cable()) == Some("Cooling circuit") => (
+                "Cooling wear limits power. Replace the cooled assembly.".into(),
+                WARNING,
+            ),
+            Field::Status if lead.issue(w.cable()) == Some("Ethernet pair") => (
+                "Worn data contacts. Replace the lead to restore communication.".into(),
+                WARNING,
+            ),
             Field::Status if wear >= LeadWear::URGENT => (
                 "A worn-out lead needs a technician at 100%.".into(),
                 WARNING,
+            ),
+            Field::Status if w.cable() == Family::Mcs => (
+                "Cycles wear all seven contacts. Power heats the DC pair.".into(),
+                DIM,
             ),
             Field::Status => (
                 "Cycles wear the latch. Power delivery wears contacts.".into(),
@@ -867,8 +938,8 @@ pub(super) fn refresh(
                     (
                         format!(
                             "{}    /    {}    ·    {}",
-                            CONTACTS[i],
-                            CONTACT_NAMES[i],
+                            labels[i],
+                            descriptions[i],
                             if w.bare_pin() {
                                 "No socket"
                             } else {
@@ -880,7 +951,13 @@ pub(super) fn refresh(
                 }
                 (View::Fit, _) => {
                     let (pressed, _, _) = w.mechanism();
-                    let latch = if pressed {
+                    let latch = if matches!(w.cable(), Family::Mcs | Family::Nacs) {
+                        if w.mechanism().1 && !pressed {
+                            "Inlet locked"
+                        } else {
+                            "Inlet unlocked"
+                        }
+                    } else if pressed {
                         "Latch pressed"
                     } else {
                         "Latch at rest"
@@ -891,13 +968,13 @@ pub(super) fn refresh(
                     )
                 }
                 (View::Pinout, _) => (String::new(), DIM),
-                (View::Plug, Some(i)) if dc && i < 2 => {
-                    (format!("{}    /    Empty clearance hole", CONTACTS[i]), DIM)
+                (View::Plug, Some(i)) if ccs && i < 2 => {
+                    (format!("{}    /    Empty clearance hole", labels[i]), DIM)
                 }
                 (view, Some(i)) => {
                     let end = if view == View::Inlet { "Pin" } else { "Socket" };
                     (
-                        format!("{end}    /    {}    ·    {}", CONTACTS[i], CONTACT_NAMES[i]),
+                        format!("{end}    /    {}    ·    {}", labels[i], descriptions[i]),
                         GOLD,
                     )
                 }

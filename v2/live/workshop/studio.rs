@@ -109,8 +109,8 @@ fn poses(view: View, travel: f32) -> (Transform, Transform) {
     (plug, face)
 }
 
-fn center(view: View, i: usize) -> Vec3 {
-    let (x, y, _) = charger::PINS[i];
+fn center(model: usize, view: View, i: usize) -> Vec3 {
+    let (x, y, _) = charger::pins(model)[i];
     match view {
         View::Plug => vec3(-x, y, -0.002),
         _ => vec3(x, y, charger::pin_tip_z(i) - 0.0005),
@@ -125,7 +125,7 @@ pub(in crate::live) fn mating(w: &Workshop, lead: LeadWear) -> [bool; 7] {
     }
     let gap = motion(w.clock).section;
     std::array::from_fn(|i| {
-        charger::used_pins(w.model).contains(&i)
+        charger::used_pins(w.plug_model()).contains(&i)
             && springs::deflection(charger::pin_reach(i) - gap, lead.contacts[i]) > 0.001
     })
 }
@@ -159,7 +159,7 @@ pub(super) fn fit_status(w: &Workshop) -> String {
         return "No socket".into();
     }
     let depth = (charger::pin_reach(i) - step.section) * 1000.;
-    if !charger::used_pins(w.model).contains(&i) {
+    if !charger::used_pins(w.plug_model()).contains(&i) {
         return format!("{:.1} mm to floor", charger::WELL_DEPTH * 1000. - depth);
     }
     if depth < 0. {
@@ -190,7 +190,7 @@ pub(super) fn lens(w: &Workshop) -> Transform {
         ),
         (side, Some(pin)) => {
             let radius = charger::PINS[pin].2;
-            (center(side, pin), 0.039 + 9.5 * radius)
+            (center(w.plug_model(), side, pin), 0.039 + 9.5 * radius)
         }
         (View::Plug, None) => (vec3(0., y, -0.026), if round { 0.34 } else { 0.442 }),
         (View::Inlet, None) => (vec3(0., y, -0.01), if round { 0.403 } else { 0.556 }),
@@ -204,7 +204,7 @@ pub(super) fn lens(w: &Workshop) -> Transform {
 /// perspective projection independently of the picking calculation.
 #[cfg(any(test, not(target_arch = "wasm32")))]
 pub(in crate::live) fn pointer_for(w: &Workshop, pin: usize) -> Vec2 {
-    let (x, y, _) = charger::PINS[pin];
+    let (x, y, _) = charger::pins(w.plug_model())[pin];
     let (plug, inlet) = poses(w.view, 0.);
     let point = if w.view == View::Plug {
         plug.transform_point(vec3(x, y, 0.003))
@@ -230,7 +230,8 @@ pub(super) fn pick(w: &Workshop, cursor: Vec2) -> Option<usize> {
     let p = cursor * vec2(aspect, -1.);
     (0..w.pin_count(w.view))
         .filter_map(|i| {
-            let delta = camera.rotation.inverse() * (center(w.view, i) - camera.translation);
+            let delta = camera.rotation.inverse()
+                * (center(w.plug_model(), w.view, i) - camera.translation);
             let height = -2. * delta.z * (FOV * 0.5).tan();
             let miss = (delta.truncate() / height).distance(p);
             let radius = charger::PINS[i].2 * 1.6 / height;
@@ -272,7 +273,7 @@ pub(super) fn sync(
     let layer = RenderLayers::layer(access::INSPECTION_LAYER);
     let lights = charger::lamps().map(|m| materials.add(m));
     let bodies = charger::finishes().map(|m| materials.add(m));
-    let main = charger::worn_plug(w.model, finish.0, finish.1);
+    let main = charger::worn_plug(w.plug_model(), finish.0, finish.1);
     commands
         .spawn((
             Stage {
@@ -398,7 +399,7 @@ pub(super) fn sync(
                     }
                     root.spawn((
                         Part::Button,
-                        Mesh3d(meshes.add(charger::rocker(w.model))),
+                        Mesh3d(meshes.add(charger::rocker(w.plug_model()))),
                         MeshMaterial3d(bodies[1].clone()),
                         layer.clone(),
                     ));
@@ -413,7 +414,7 @@ pub(super) fn sync(
                 stage
                     .spawn((Part::Inlet(inlet), Transform::default(), Visibility::Hidden))
                     .with_children(|root| {
-                        let lamp = access::sample_inlet(root, inlet == Family::J1772, &inlets);
+                        let lamp = access::sample_inlet(root, inlet, &inlets);
                         root.commands().entity(lamp).insert(Part::Light);
                     });
             }
@@ -485,7 +486,7 @@ pub(super) fn sections(
                     .spawn((Part::Sleeve, Transform::default(), Visibility::Inherited))
                     .with_children(|socket| {
                         let grade = stage.lead.finishes().0[index];
-                        let section = charger::sample_contact(w.model, index, grade);
+                        let section = charger::sample_contact(w.plug_model(), index, grade);
                         for (i, (mut mesh, mat)) in
                             section.into_iter().zip(&stage.bodies).enumerate()
                         {
@@ -520,7 +521,7 @@ pub(super) fn pose(
         return;
     };
     let step = motion(w.clock);
-    if w.view == View::Section && charger::used_pins(w.model).contains(&w.pin.unwrap()) {
+    if w.view == View::Section && charger::used_pins(w.plug_model()).contains(&w.pin.unwrap()) {
         springs::update(
             charger::pin_reach(w.pin.unwrap()) - step.section,
             stage.lead.contacts[w.pin.unwrap()],
@@ -583,7 +584,7 @@ pub(super) fn pose(
                     .filter(|_| w.view == *end || w.view == View::Pinout)
                 {
                     let radius = charger::PINS[i].2 * if *end == View::Plug { 1.49 } else { 1.21 };
-                    let p = center(*end, i)
+                    let p = center(w.plug_model(), *end, i)
                         + Vec3::Z * if *end == View::Plug { 0.0025 } else { 0.00095 };
                     // Leave the engraved polarity or pin designation in
                     // the open sector. Plug and inlet face opposite ways.
@@ -623,19 +624,20 @@ mod tests {
 
     #[test]
     fn earth_makes_first_and_breaks_last_even_with_uneven_wear() {
-        // Independently age each of the five functional sleeves. In the
+        // Independently age each functional sleeve. In the
         // worst case the earth is worn out and the pilot is factory new.
-        for model in [1, 3] {
+        for model in [1, 3, charger::MCS] {
             let mut w = Workshop::new(Entity::PLACEHOLDER, 0, model, GameSpeed::Normal, default());
             w.reset_view(View::Fit, None);
             let live = charger::used_pins(model);
-            for mask in 0u8..32 {
+            let contacts = live.len();
+            for mask in 0u8..(1 << contacts) {
                 let mut lead = LeadWear::default();
                 for (bit, i) in live.clone().enumerate() {
                     lead.contacts[i] = ((mask >> bit) & 1) as f32;
                 }
                 let mut previous = [false; 7];
-                let mut saw = [[false; 6]; 2];
+                let mut saw = [[false; 8]; 2];
                 for tick in 0..=540 {
                     w.clock = tick as f32 / 100.;
                     let state = mating(&w, lead);
@@ -643,7 +645,7 @@ mod tests {
                     let count = state.iter().filter(|&&on| on).count();
                     saw[returning][count] = true;
                     assert!(count == 0 || state[2], "PE must always mate first");
-                    assert!(!state[3] || count == 5, "CP must always mate last");
+                    assert!(!state[3] || count == contacts, "last contact made too soon");
                     for (i, &on) in state.iter().enumerate() {
                         assert!(!on || live.contains(&i));
                         if previous[i] != on {
@@ -657,7 +659,7 @@ mod tests {
                     previous = state;
                 }
                 for seen in saw {
-                    for count in [0, 1, 4, 5] {
+                    for count in [0, 1, contacts - 1, contacts] {
                         assert!(seen[count], "missing stage {count}, mask {mask}");
                     }
                 }
@@ -710,7 +712,7 @@ mod tests {
 
     #[test]
     fn selecting_an_actual_projected_pin_finds_its_same_socket_and_polarity() {
-        for model in 1..=5 {
+        for model in 1..=charger::MCS {
             let mut w = Workshop::new(Entity::PLACEHOLDER, 0, model, GameSpeed::Normal, default());
             for view in [View::Plug, View::Inlet] {
                 for yaw in [-0.43, 0., 0.42] {

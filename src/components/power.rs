@@ -82,10 +82,17 @@ impl Transformer {
         let target_temp =
             self.ambient_temp_c + (self.thermal_limit_c - self.ambient_temp_c) * load_ratio.powi(2);
 
-        // Exponential approach to target (thermal mass)
-        let thermal_constant = 0.02;
-        self.current_temp_c +=
-            (target_temp - self.current_temp_c) * thermal_constant * delta_seconds;
+        // A game day lasts 60 drama seconds. Sustained operation at the
+        // managed ceiling still needs to reach the existing warning and
+        // incident windows. Keep the old cooling rate and temperature curve.
+        let sustained = ((load_ratio - 0.85) / 0.15).clamp(0., 1.);
+        let heating = if target_temp > self.current_temp_c {
+            0.045 * sustained
+        } else {
+            0.
+        };
+        let response = 1. - bevy::math::ops::exp(-(0.02 + heating) * delta_seconds);
+        self.current_temp_c += (target_temp - self.current_temp_c) * response;
     }
 
     pub fn is_warning(&self) -> bool {

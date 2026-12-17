@@ -153,7 +153,8 @@ def build():
         ant.arm(c,side,service=True)
     glove()
     probe()
-    joints = st.assemble()
+    joints = st.assemble(required=('Base', 'Fingers', 'Thumb', 'Probe',
+                                   'ArmL', 'ArmR', 'ForearmL', 'ForearmR'))
     finish(joints)
     dest = Path(__file__).resolve().parents[2]/"art/operators/service.glb"
     with tempfile.TemporaryDirectory(dir=dest.parent) as temp:

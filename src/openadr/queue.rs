@@ -53,6 +53,8 @@ pub struct OpenAdrSiteState {
     pub last_bess_kwh: f32,
     /// Last TOU period we signaled (to detect transitions).
     pub last_tou_period: Option<TouPeriod>,
+    pub last_rates: Option<(f32, f32)>,
+    pub last_import_limit: Option<f32>,
     /// Game time of the last telemetry report sent.
     pub last_telemetry_game_time: f32,
     /// Game time of the last demand-limit event sent.
@@ -91,6 +93,8 @@ impl Default for OpenAdrSiteState {
             last_solar_kw_peak: 0.0,
             last_bess_kwh: 0.0,
             last_tou_period: None,
+            last_rates: None,
+            last_import_limit: None,
             last_telemetry_game_time: 0.0,
             last_demand_event_game_time: 0.0,
             demand_event_active: false,

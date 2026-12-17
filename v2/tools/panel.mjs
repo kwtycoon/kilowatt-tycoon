@@ -6,13 +6,20 @@ import sharp from 'sharp'
 const art = resolve(import.meta.dirname, '../art')
 const fontfile = resolve(art, 'Lato-Bold.ttf')
 const pages = []
+let currentPlate
 const white = '#f6f3de', ink = '#102430', orange = '#ffc445', red = '#be251e'
 function plate(left, top, width, height, fill, detail = '') {
+  currentPlate = {left, top, width, height}
+  if (left < 0 || top < 0 || left + width > 2048 || top + height > 3072) throw Error('Panel plate outside atlas')
   const input = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">
     <rect width="100%" height="100%" fill="${fill}"/>${detail}</svg>`)
   pages.push({ left, top, input })
 }
 async function text(word, color, left, top, w, h, fit = 'contain') {
+  const p = currentPlate
+  if (left < p.left || top < p.top || left+w > p.left+p.width || top+h > p.top+p.height) {
+    throw Error(`Panel legend "${word}" outside its plate at ${p.left},${p.top}`)
+  }
   const input = await sharp({text: {
     text: `<span foreground="${color}">${word}</span>`,
     rgba: true, fontfile, font: 'Lato Bold 120',
@@ -45,7 +52,7 @@ plate(1152,0,640,192,ink,`<rect x="8" y="8" width="624" height="176" rx="6" fill
 await text('WORK ZONE',white,1190,45,564,101,'fill')
 plate(1792,0,256,128,white,Array.from({length:72},(_,j)=>
   `<path d="M${10+j*3.3} 11v68" stroke="${ink}" stroke-width="${1+(j*j%7)*.36}"/>`).join(''))
-await text('DP–800   •   2K2588–M',ink,1808,89,224,23,'fill')
+await text('DP–01   •   2K2588–M',ink,1808,89,224,23,'fill')
 plate(1792,128,256,128,orange)
 await text('ALL BAYS',ink,1803,162,234,61,'fill')
 
@@ -129,6 +136,7 @@ const sites = [
   ['CENTRAL FLEET', 'CF', '#e29a25'],
   ['SCOOTER ALLEY', 'SA', '#278e97'],
   ['BREAKWATER', 'BM', '#176891'],
+  ['DIRTWORKS', 'DW', '#ca6714'],
 ]
 for (const [i,[name,letters,colour]] of sites.entries()) {
   const top=1024+i*160
@@ -160,7 +168,7 @@ plate(1536,1024,512,256,'#d9dcd3',`
   <path d="M16 92h480M16 135h480M16 181h480" stroke="${ink}" stroke-width="3"/>
   ${Array.from({length:82},(_,j)=>`<path d="M${301+j*2.2} 192v42" stroke="${ink}" stroke-width="${1+j%5*.27}"/>`).join('')}`)
 await text('kW   /   STATION SYSTEMS',ink,1568,1050,443,43,'fill')
-await text('TYPE    DP        •        OUTDOOR',ink,1565,1125,430,25,'fill')
+await text('TYPE    DP–01    •    OUTDOOR',ink,1565,1125,430,25,'fill')
 await text('SERIES   0326        19–84–C',ink,1565,1172,432,22,'fill')
 await text('LOT    28F9',ink,1565,1222,207,28,'fill')
 plate(1536,1280,512,128,ink,'<path stroke="#81939a" stroke-width="3" d="M12 12h488v104H12z" fill="none"/>')
@@ -169,18 +177,101 @@ plate(1536,1408,512,128,'#43525a','<path stroke="#9ea9a8" stroke-width="4" d="M3
 await text('SPARE','#d4d4c9',1666,1445,252,57,'fill')
 plate(1536,1536,512,128,ink,`<path stroke="#718489" stroke-width="4" d="M6 5h500v118H6z"/>
   ${Array.from({length:24},(_,j)=>`<path stroke="#acb5af" stroke-width="${j%5+2}" d="M${363+5*j} 24v82"/>`).join('')}`)
-await text('KWT   •   DP',white,1563,1559,291,44,'fill')
+await text('KWT   •   DP–01',white,1563,1559,291,44,'fill')
 await text('STATION   SERIES','#afb7b3',1565,1616,288,22,'fill')
 plate(1024,1664,1024,128,'#10191e',Array.from({length:32},(_,i)=>
   `<rect x="${32*i+5}" y="1" width="21" height="126" rx="4" fill="#636f73"/><path stroke="#9ba09d" stroke-width="4" d="M${32*i+7} 7v114"/>`).join(''))
-plate(0,1824,1024,224,ink,`<path fill="${orange}" d="M20 15h190v194H20z"/>
+plate(0,2048,1024,224,ink,`<path fill="${orange}" d="M20 15h190v194H20z"/>
   <g transform="translate(37 26) scale(1.65)">${bolt}</g>
   <path stroke="#73919a" stroke-width="5" d="M244 147h739"/>`)
-await text('SWITCHBOARD',white,250,1858,730,85,'fill')
-await text('BAY   DISTRIBUTION',white,251,1993,492,35,'fill')
+await text('SWITCHBOARD',white,250,2082,730,85,'fill')
+await text('BAY   DISTRIBUTION',white,251,2217,492,35,'fill')
 plate(1024,1792,1024,256,'#36424d',`
   <path d="M32 36h960M32 212h960" stroke="#879697" stroke-width="5"/>
   ${Array.from({length:58},(_,i)=>`<path d="M${39+i*16.5} 64v119" stroke="#202830" stroke-width="9"/>`).join('')}`)
+
+// Breaker and feeder legends. Compose current ratings from digits in the
+// game so a new contract or partial feeder needs no extra hand-drawn label.
+plate(1024,2048,1024,128,ink)
+for (const [i,glyph] of [...'0123456789A'].entries()) {
+  await text(glyph,i===10?orange:white,1024+i*88+7,2060,74,104,'fill')
+}
+for (const [i,name] of ['240 V   2P','220 V   1P+N','480 V   3P','380 V   3P'].entries()) {
+  const x=i*512
+  plate(x,2272,512,112,'#dbe7e4')
+  await text(name,ink,x+21,2291,470,74,'fill')
+}
+// Trip and protection release inserts. Contents are indexed by equipment,
+// not by station or plug colour.
+for (const [i,name] of ['PIER  GF','SHORE  GF','MARINA  GF','GROUND FAULT'].entries()) {
+  const x=i*384
+  plate(x,2384,384,96,'#1b7569')
+  await text(name,white,x+14,2404,356,56,'fill')
+}
+plate(1536,2384,512,96,orange)
+await text('SERVICE PAD   /   DP–01',ink,1553,2405,478,54,'fill')
+for (const [i,name] of ['AC','DC 50','DC 100','DC 150','DC 350','MCS','FEED','MAIN'].entries()) {
+  const x=i*256
+  plate(x,2480,256,96,['#1a716e','#335569','#335569','#335569','#284661','#853b21','#88551a','#222f37'][i])
+  await text(name,white,x+14,2500,228,56)
+}
+plate(0,2576,768,96,ink)
+await text('DISCONNECT   /   SERVICE PAD',white,14,2593,740,62,'fill')
+plate(768,2576,256,96,orange)
+await text('DP–01',ink,786,2594,220,60,'fill')
+plate(1024,2576,512,160,'#0d2027',`
+  <rect x="8" y="8" width="496" height="144" rx="6" fill="none" stroke="#728188" stroke-width="4"/>
+  <rect x="24" y="24" width="236" height="78" rx="5" fill="#96beb4"/>
+  <path d="M34 60h58l10 -19l13 45l18 -42l20 16h94" stroke="#20534e" stroke-width="5" fill="none"/>
+  <g fill="#b01816"><circle cx="310" cy="61" r="21"/></g>
+  <g fill="#c9d4ce"><circle cx="379" cy="61" r="21"/><circle cx="451" cy="61" r="21"/></g>`)
+await text('TRIP   UNIT','#b8d2ca',1052,2691,227,28,'fill')
+await text('L     S     I','#b8d2ca',1324,2691,174,28,'fill')
+plate(1536,2576,512,160,ink,`<path stroke="#73919a" stroke-width="4" d="M17 95h478"/>`)
+await text('MCS',white,1571,2592,168,62,'fill')
+await text('1 MW',orange,1821,2594,184,61,'fill')
+await text('POWER   CELL','#bfd2d5',1572,2684,426,34,'fill')
+for (const [i,name] of ['PANELBOARD','SWITCHGEAR'].entries()) {
+  const x=i*1024
+  plate(x,2736,1024,224,ink,`<path fill="${orange}" d="M20 15h190v194H20z"/>
+    <g transform="translate(37 26) scale(1.65)">${bolt}</g>
+    <path stroke="#73919a" stroke-width="5" d="M244 147h739"/>`)
+  await text(name,white,x+250,2770,730,85,'fill')
+  await text('BAY   DISTRIBUTION',white,x+251,2905,492,35,'fill')
+}
+plate(0,2960,512,112,ink)
+await text('BUS',white,34,2978,444,76,'fill')
+
+// Terminal inserts, reference source and the independent meter display.
+for (const [i,mark] of ['L1','L2','L3','N','L','PE','DC−','DC+'].entries()) {
+  const x=512+i*108
+  plate(x,2960,108,64,'#162632')
+  await text(mark,white,x+4,2966,100,52)
+}
+plate(1376,2960,384,64,ink)
+await text('PROVER   240 V',white,1386,2968,364,48,'fill')
+for (const [i,mark] of ['V AC','V DC'].entries()) {
+  const x=1760+i*144
+  plate(x,2960,144,64,'#c2e8d9')
+  await text(mark,ink,x+4,2969,136,46)
+}
+// LCD uses the same screen tint around all digits, including in transit.
+const digits = {'0':'abcdef','2':'abdeg','4':'bcfg','8':'abcdefg','-':'g'}
+const segments = ['M5 5h22','M30 8v13','M30 27v13','M5 43h22','M2 27v13','M2 8v13','M5 24h22']
+for (const [i,mark] of ['0.0','220','240','480','---'].entries()) {
+  const x=512+i*152
+  const strokes = [...mark].map((digit,offset) => {
+    if (digit==='.') return '<circle cx="91" cy="42" r="3.5" fill="#102430"/>'
+    const dx=14+offset*46+(mark==='0.0' && offset===0?32:0)
+    return [...digits[digit]].map(s =>
+      `<path transform="translate(${dx} 0)" stroke="${ink}" stroke-width="${'adg'.includes(s)?5.4:7.4}" d="${segments[s.charCodeAt(0)-97]}"/>`).join('')
+  }).join('')
+  plate(x,3024,152,48,'#c2e8d9',strokes)
+}
+plate(1272,3024,384,48,ink)
+await text('TRUE RMS',white,1288,3032,352,32,'fill')
+plate(1656,3024,392,48,ink)
+await text('COM               V',white,1666,3029,372,38,'fill')
 
 // Light ink wear. Fixed seed keeps the generated image reproducible.
 let seed = 0x5e8
@@ -189,10 +280,10 @@ const scratches = Array.from({length:3400},()=>{
   const len = rand()**4*15+1
   const opacity = 0.08+rand()*0.16
   return `<path stroke="${rand()<.5?'#eee4c8':'#4f4845'}" stroke-width="${1+rand()}" opacity="${opacity}"
-    d="M${rand()*2048} ${rand()*2048}l${len} ${len*(rand()-.5)}"/>`
+    d="M${rand()*2048} ${rand()*3072}l${len} ${len*(rand()-.5)}"/>`
 }).join('')
-plate(0,0,2048,2048,'none',scratches)
-await sharp({create:{width:2048,height:2048,channels:3,background:ink}})
+plate(0,0,2048,3072,'none',scratches)
+await sharp({create:{width:2048,height:3072,channels:3,background:ink}})
   .composite(pages).removeAlpha().png().toFile(resolve(art,'charger/panel.png'))
 
 // Powder-coat relief, scattered scuffs and variable gloss. The continuous

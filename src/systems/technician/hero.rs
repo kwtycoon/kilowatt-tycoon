@@ -7,13 +7,13 @@ use crate::resources::{HeroActivity, HeroAssignment, SiteState, WarrantyTier};
 pub(crate) fn parts_bill(
     game: &mut GameState,
     fault: FaultType,
-    cable_cost: f32,
+    charger: &Charger,
     warranty: WarrantyTier,
 ) -> f32 {
     if fault == FaultType::StuckConnector {
         return 0.;
     }
-    let gross = fault.parts_price(cable_cost);
+    let gross = fault.parts_price(charger);
     let net = gross * warranty.parts_cost_multiplier(fault);
     if fault == FaultType::CableTheft {
         game.add_cable_theft_cost(gross);
@@ -34,7 +34,7 @@ pub(super) fn field_parts(
     fault: FaultType,
     warranty: WarrantyTier,
 ) -> f32 {
-    let net = parts_bill(game, fault, charger.cable_replacement_cost(), warranty);
+    let net = parts_bill(game, fault, charger, warranty);
     charger.total_repair_opex += net;
     net
 }

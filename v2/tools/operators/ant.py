@@ -17,12 +17,12 @@ def finishes():
         return m
 
     return SimpleNamespace(
-        chitin=finish("Mahogany cuticle", "80462E", .73, "chitin"),
-        copper=finish("Copper tips", "984825", .66, "chitin"),
-        tip=finish("Amber sensilla", "BC602F", .68, "chitin"),
+        chitin=finish("Mahogany cuticle", "9F6345", .73, "chitin"),
+        copper=finish("Copper tips", "A85731", .66, "chitin"),
+        tip=finish("Amber sensilla", "C3723B", .68, "chitin"),
         umber=finish("Dark chitin crease", "4D221C", .79),
         brow=finish("Swept brow ridges", "46201B", .7, "chitin"),
-        lid=finish("Chestnut eyelids", "844833", .76, "chitin"),
+        lid=finish("Chestnut eyelids", "9D6046", .76, "chitin"),
         lash=finish("Espresso lash line", "281519", .78),
         mouth=finish("Mouth recess", "321419", .96),
         glint=finish("Eye catchlights", "E7DBC7", .5, glow=.32),

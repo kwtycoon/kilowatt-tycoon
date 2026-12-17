@@ -229,14 +229,19 @@ pub struct FloatingWrenchText;
 
 // ============ Charger Sprite Systems ============
 
-/// Get charger image handle based on type, power rating, and state
-pub fn get_charger_image(
-    assets: &ImageAssets,
-    charger_type: ChargerType,
-    rated_power_kw: f32,
-    state: ChargerState,
-) -> Handle<Image> {
-    match charger_type {
+/// Shared by placement, the live sprite and its radial menu.
+pub fn get_charger_image(assets: &ImageAssets, charger: &Charger) -> Handle<Image> {
+    let rated_power_kw = charger.rated_power_kw;
+    let state = charger.state();
+    if charger.lead_set().a == crate::components::ConnectorStandard::Mcs {
+        return match state {
+            ChargerState::Available => assets.charger_mcs_available.clone(),
+            ChargerState::Charging => assets.charger_mcs_charging.clone(),
+            ChargerState::Warning => assets.charger_mcs_warning.clone(),
+            ChargerState::Offline | ChargerState::Disabled => assets.charger_mcs_offline.clone(),
+        };
+    }
+    match charger.charger_type {
         ChargerType::DcFast => {
             // Select DCFC variant based on power rating
             if rated_power_kw <= 75.0 {
@@ -302,13 +307,7 @@ pub fn update_charger_sprites(
 ) {
     for (charger_sprite, mut sprite_component) in &mut charger_sprites {
         if let Ok((_, charger)) = chargers.get(charger_sprite.charger_entity) {
-            let new_image = get_charger_image(
-                &image_assets,
-                charger.charger_type,
-                charger.rated_power_kw,
-                charger.state(),
-            );
-            sprite_component.image = new_image;
+            sprite_component.image = get_charger_image(&image_assets, charger);
         }
     }
 }

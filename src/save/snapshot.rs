@@ -333,7 +333,8 @@ impl Equipment {
         for (&id, site) in &sites.owned_sites {
             for p in &site.pending_charger_kits {
                 let (x, y) = p.pad;
-                if !pads.insert((id, x, y))
+                if p.kit.wiring.configure(p.model) != p.model
+                    || !pads.insert((id, x, y))
                     || site.grid.get_tile(x, y).and_then(|t| t.charger_type) != Some(p.model)
                 {
                     return false;
@@ -352,6 +353,8 @@ impl Equipment {
                 return false;
             };
             if pad.power_kw() != c.rated_power_kw
+                || pad.to_charger_type() != c.charger_type
+                || pad.lead_set() != c.lead_set()
                 || !c.rack.valid(c.rack_spec().count)
                 || c.id.is_empty()
                 || c.connectors.engaged.is_some_and(|i| i >= c.lead_count())
@@ -401,6 +404,7 @@ pub(crate) fn restore_equipment(
         let id = charger.id.clone();
         let order = held.as_ref().filter(|h| h.owns(site_id, &charger));
         charger.connectors.service = order.is_some();
+        charger.isolated = held.as_ref().is_some_and(|h| h.isolated(site_id, &charger));
         let e = spawn_grid_charger(&mut commands, &art, &images, root, site_id, charger);
         if order.is_some_and(|job| job.technician()) {
             manual = Some(e);

@@ -14,6 +14,8 @@ mod callout;
 pub use callout::ServiceCall;
 mod clearance;
 pub use clearance::{BayStatus, Clearance};
+mod isolation;
+use isolation::Worker;
 mod overnight;
 pub(crate) use overnight::HeldWork;
 pub use overnight::MorningWork;
@@ -47,14 +49,8 @@ impl Cabinet {
         }
     }
 
-    fn key(&self) -> (usize, Option<(i32, i32)>) {
-        (
-            self.name
-                .strip_prefix("chg_")
-                .and_then(|s| s.parse().ok())
-                .unwrap_or_default(),
-            self.pad,
-        )
+    fn key(&self) -> electrical::Position {
+        electrical::position(&self.name, self.pad)
     }
 
     fn matches(&self, c: &Charger) -> bool {
@@ -69,6 +65,7 @@ pub struct Order {
     pub unit: Entity,
     pub site: SiteId,
     pub work: Work,
+    worker: Worker,
     cabinet: Cabinet,
     /// Previous owner settings for each other bay isolated by this order.
     outages: Vec<(usize, bool)>,
@@ -81,6 +78,18 @@ pub struct Order {
 }
 
 impl Order {
+    pub fn electrical(&self, site: &SiteState) -> electrical::Electrical {
+        electrical::Electrical::new(
+            site,
+            self.work.board,
+            self.board.iter().map(|(_, c)| electrical::CabinetSupply {
+                model: c.model,
+                kw: c.kw,
+                pad: c.pad,
+            }),
+        )
+    }
+
     /// Numbered branches in the same order as the labels on the door.
     pub fn breakers(&self) -> impl ExactSizeIterator<Item = (Entity, Circuit)> + '_ {
         self.board
@@ -152,7 +161,7 @@ impl Desk<'_, '_> {
             || self
                 .units
                 .iter()
-                .any(|(_, unit, _)| unit.connectors.service)
+                .any(|(_, unit, _)| unit.connectors.service || unit.isolated)
         {
             return Err("Finish the current service job first.");
         }
@@ -222,6 +231,7 @@ impl Desk<'_, '_> {
         Ok(Order {
             site: site.id,
             unit: id,
+            worker: Worker::new(tech, self.morning.operator()),
             cabinet: Cabinet::new(&c),
             outages: Vec::new(),
             board,
@@ -249,7 +259,7 @@ impl Desk<'_, '_> {
                 owner.site_id == order.site
                     && cabinet.matches(unit)
                     && !unit.connectors.service
-                    && (!w.off || unit.is_disabled)
+                    && (!w.off || (unit.is_disabled && unit.isolated))
             })
         })
     }
@@ -261,10 +271,12 @@ impl Desk<'_, '_> {
             let (id, cabinet) = &order.board[i];
             if let Ok((_, mut c, owner)) = self.units.get_mut(*id)
                 && owner.site_id == order.site
-                && cabinet.matches(&c)
                 && !c.connectors.service
             {
-                c.is_disabled = previous;
+                c.isolated = false;
+                if cabinet.matches(&c) {
+                    c.is_disabled = previous;
+                }
             }
         }
     }
@@ -272,7 +284,16 @@ impl Desk<'_, '_> {
     fn current(&self, order: &Order) -> bool {
         let w = &order.work;
         if self.sites.active_site().is_none_or(|s| s.id != order.site)
-            || (w.tech && self.tech.manual != Some(order.unit))
+            || w.recovery
+            || !self.owns_lock(order)
+            || !self.same_directory(order)
+            || (w.verified || w.measuring().is_some_and(|m| !m.live && !w.local_trip))
+                && (!w.lock
+                    || !w.tag
+                    || !w.off
+                    || !w.feeds_ticket()
+                    || w.local_trip
+                    || !self.verify_point(order))
         {
             return false;
         }
@@ -286,6 +307,7 @@ impl Desk<'_, '_> {
             || c.connectors.revision != order.installed
             || !w.power.same_hardware(c)
             || c.is_disabled != (order.disabled || w.blocked())
+            || c.isolated != (w.off && w.feeds_ticket())
             || w.quote.fault != c.current_fault
             || w.quote.occurred != c.fault_occurred_at
             || (w.quote.fault.is_some() && c.service_head() != w.quote.target)
@@ -345,6 +367,15 @@ impl Desk<'_, '_> {
         if order.closed || self.clock.in_service() && self.current(order) {
             return false;
         }
+        if order.work.recovery || order.work.lock || order.work.tag || order.work.off {
+            self.hold_for_owner(order);
+            return false;
+        }
+        self.end_stale(order);
+        true
+    }
+
+    fn end_stale(&mut self, order: &mut Order) {
         self.restore_outages(order);
         let w = &mut order.work;
         settle_labour(&mut self.tech, &mut self.game, order.unit, order.site, w);
@@ -353,8 +384,9 @@ impl Desk<'_, '_> {
         {
             c.connectors.service = false;
             c.pulse = default();
+            c.isolated = false;
             if owner.site_id == order.site && order.cabinet.matches(&c) {
-                if w.blocked() {
+                if w.blocked() || w.recovery {
                     c.is_disabled = order.disabled;
                 }
                 c.total_repair_opex += w.labour();
@@ -373,7 +405,6 @@ impl Desk<'_, '_> {
         w.test = Test::Pending;
         w.facts = "The equipment or ticket changed. The crew left the site.";
         order.closed = true;
-        true
     }
 
     /// Validate the occurrence, commit the action and publish its side
@@ -385,14 +416,34 @@ impl Desk<'_, '_> {
         commands: &mut Commands,
         roll: impl FnOnce() -> f32,
     ) -> Result<(), &'static str> {
-        if action == Action::Cancel && self.cancel_if_stale(order) {
-            return Ok(());
-        }
         if order.closed || self.clock.is_paused() {
             return Err("Work paused.");
         }
+        if order.work.recovery {
+            return self.recover(order, action);
+        }
         if !self.clock.in_service() || !self.current(order) {
-            return Err("The ticket changed. Close this work order.");
+            if order.work.lock || order.work.tag || order.work.off {
+                self.hold_for_owner(order);
+            } else if action == Action::Cancel && self.cancel_if_stale(order) {
+                return Ok(());
+            }
+            return Err("The ticket changed. Secure the work area.");
+        }
+        if action == Action::Check
+            && order.work.feeds_ticket()
+            && order.work.off
+            && !self.verify_point(order)
+        {
+            order.work.verified = false;
+            return Err("Isolation failed. Check for a restart or residual power at the bay.");
+        }
+        if matches!(action, Action::Tag | Action::Lock | Action::Switch)
+            && order.work.off
+            && order.work.feeds_ticket()
+            && self.busy(order.unit)
+        {
+            return Err("Clear the work bay before handling the disconnect.");
         }
         self.read_power(order);
         if let Action::SelectCircuit(circuit) = action
@@ -421,6 +472,9 @@ impl Desk<'_, '_> {
         let opened = w.opened;
         let prior_slot = w.slots[i];
         w.act(action, self.game.cash, roll)?;
+        if previous_circuit.is_none() && w.off {
+            order.worker = Worker::new(w.tech, self.morning.operator());
+        }
         let serviced_rack = matches!(
             action,
             Action::ReplaceModule(_)
@@ -475,7 +529,7 @@ impl Desk<'_, '_> {
             c.pulse = default();
             if self.morning.open_for_load() && !self.clock.day_ending {
                 let lead = c.connectors.heads[w.quote.target];
-                let factor = lead.power_factor(c.charger_type == ChargerType::DcFast);
+                let factor = lead.power_factor(c.lead_set().standard(w.quote.target));
                 c.pulse = crate::components::LoadPulse {
                     seconds_left: action.duration(),
                     target_kw: w.power.available_kw() * factor,
@@ -495,12 +549,7 @@ impl Desk<'_, '_> {
                 && let Some(fault) = w.quote.fault
                 && !w.quote.prepaid
             {
-                standard -= technician::parts_bill(
-                    &mut self.game,
-                    fault,
-                    c.cable_replacement_cost(),
-                    w.quote.warranty,
-                );
+                standard -= technician::parts_bill(&mut self.game, fault, &c, w.quote.warranty);
             }
             if standard > 0. {
                 self.game.add_repair_parts(standard);
@@ -533,6 +582,13 @@ impl Desk<'_, '_> {
             c.connectors.finish = w.finish;
         }
         c.is_disabled = order.disabled || w.blocked();
+        if w.off && w.feeds_ticket() {
+            if !c.isolated {
+                w.interrupted += usize::from(c.isolate());
+            }
+        } else {
+            c.isolated = false;
+        }
         if w.complete() {
             c.pulse = default();
             settle_labour(&mut self.tech, &mut self.game, id, order.site, w);
@@ -585,14 +641,7 @@ impl Desk<'_, '_> {
                         .get_mut(order.board[position].0)
                         .expect("breaker membership validated before switching");
                     order.outages.push((position, unit.is_disabled));
-                    if unit.is_charging && !unit.connectors.interrupted {
-                        order.work.interrupted += 1;
-                        unit.connectors.interrupted = true;
-                        unit.current_power_kw = 0.;
-                        unit.allocated_power_kw = 0.;
-                        unit.requested_power_kw = 0.;
-                    }
-                    unit.is_disabled = true;
+                    order.work.interrupted += usize::from(unit.isolate());
                 }
             }
         }

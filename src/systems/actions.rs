@@ -29,6 +29,13 @@ pub fn try_execute_action(
     action: RemoteAction,
     success_roll: f32,
 ) -> ChargeOpsResult<ActionExecutionResult> {
+    if charger.isolated || charger.connectors.service {
+        return Ok(ActionExecutionResult {
+            success: false,
+            fault_resolved: false,
+            message: "On-site service hold. Only the lock owner can release this circuit.".into(),
+        });
+    }
     if charger.connectors.jammed && action == RemoteAction::ReleaseConnector {
         return Ok(ActionExecutionResult {
             success: false,

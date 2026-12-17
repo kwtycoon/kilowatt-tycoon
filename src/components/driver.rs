@@ -1,5 +1,8 @@
 //! Driver component and related types
 
+mod battery;
+pub use battery::VehicleBattery;
+
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
@@ -145,6 +148,28 @@ impl VehicleType {
         }
     }
 
+    /// Factory inlet options for this vehicle class. Each actual visit
+    /// uses a single trim, selected before choosing a pad.
+    pub fn inlets(self) -> &'static [super::ConnectorStandard] {
+        use super::ConnectorStandard::*;
+        match self {
+            Self::Motorcycle | Self::Scooter => &[J1772],
+            Self::Semi => &[Ccs1, Mcs],
+            machine if machine.is_quarry() => &[Mcs, Ccs1],
+            Self::Compact | Self::Sedan | Self::Suv | Self::Crossover | Self::Pickup => {
+                &[Ccs1, Nacs]
+            }
+            _ => &[Ccs1],
+        }
+    }
+
+    pub fn inlet_for(self, plug: super::ConnectorStandard) -> Option<super::ConnectorStandard> {
+        self.inlets()
+            .iter()
+            .copied()
+            .find(|&inlet| plug.fits(inlet))
+    }
+
     /// Returns the preferred charger type (first in compatibility list).
     pub fn preferred_charger_type(&self) -> ChargerType {
         self.compatible_charger_types()[0]
@@ -209,9 +234,113 @@ impl DriverMood {
     }
 }
 
+/// One physical car has one inlet across waiting, reroutes and departure.
+/// These acceptance limits are game balance values for our vehicle variants.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VehiclePort {
+    pub kind: VehicleType,
+    pub inlet: super::ConnectorStandard,
+}
+
+impl From<VehicleType> for VehiclePort {
+    fn from(kind: VehicleType) -> Self {
+        Self::new(kind, None)
+    }
+}
+
+impl VehiclePort {
+    pub fn new(kind: VehicleType, requested: Option<super::ConnectorStandard>) -> Self {
+        use super::ConnectorStandard::*;
+        let legacy = if kind.inlets().contains(&Ccs1) {
+            Ccs1
+        } else {
+            J1772
+        };
+        let inlet = requested
+            .filter(|s| kind.inlets().contains(s))
+            .unwrap_or(legacy);
+        Self { kind, inlet }
+    }
+
+    /// Roll before looking at installed cables. A lot with no NACS outlets
+    /// must still see the NACS demand it turned away.
+    pub fn variant(kind: VehicleType, serial: u32) -> Self {
+        use super::ConnectorStandard::*;
+        let slot = serial.wrapping_mul(7) % 10;
+        let inlet = if kind.is_quarry() {
+            // The first shift introduces both fleets. Alternate the mix
+            // on subsequent visits so every machine comes in both trims.
+            if serial == 1 || (serial > 4 && slot < 5) {
+                Mcs
+            } else {
+                Ccs1
+            }
+        } else if kind == VehicleType::Semi && slot < 4 {
+            Mcs
+        } else if slot < 3 {
+            Nacs
+        } else {
+            Ccs1
+        };
+        Self::new(kind, Some(inlet))
+    }
+
+    pub fn max_kw(self, mode: ChargerType) -> f32 {
+        use VehicleType::*;
+        if !self.kind.is_compatible_with(mode) {
+            return 0.;
+        }
+        if mode == ChargerType::AcLevel2 {
+            return match self.kind {
+                Scooter => 3.6,
+                Motorcycle => 7.2,
+                Compact => 9.6,
+                _ => 11.5,
+            };
+        }
+        let capacity: f32 = match self.kind {
+            HaulTruck | Semi => 1000.,
+            Excavator => 600.,
+            WheelLoader => 500.,
+            Bulldozer => 450.,
+            Bus | Firetruck | Tractor => 350.,
+            Pickup => 300.,
+            Suv => 250.,
+            Crossover => 225.,
+            Sedan => 200.,
+            Compact => 120.,
+            _ => 150.,
+        };
+        if self.inlet == super::ConnectorStandard::Mcs {
+            capacity
+        } else {
+            capacity.min(350.)
+        }
+    }
+}
+
+/// Track the rate at delivery. Seeded visits may already have energy at
+/// their first reading, which receives that reading's rate.
+#[derive(Default, Clone, Debug)]
+pub struct RetailMeter {
+    kwh: f32,
+    cost: f64,
+}
+impl RetailMeter {
+    pub(crate) fn record(&mut self, kwh: f32, price: f32) {
+        self.cost += f64::from(kwh - self.kwh) * f64::from(price);
+        self.kwh = kwh;
+    }
+    pub(crate) fn total(&self, kwh: f32, price: f32) -> f32 {
+        (self.cost + f64::from(kwh - self.kwh) * f64::from(price)) as f32
+    }
+}
+
 /// Main driver component
 #[derive(Component, Debug, Clone)]
 pub struct Driver {
+    /// None preserves authored visits from before connector variants.
+    pub inlet: Option<super::ConnectorStandard>,
     pub id: String,
     /// Vehicle EVCC identifier (12-char hex MAC), used as OCPP idTag via `VID:<evcc_id>`.
     pub evcc_id: String,
@@ -222,6 +351,7 @@ pub struct Driver {
     pub charge_needed_kwh: f32,
     /// Fraction smaller than one f32 step during real-time service.
     pub charge_carry_kwh: f64,
+    pub retail: RetailMeter,
     pub charge_received_kwh: f32,
     pub state: DriverState,
     pub target_charger_id: Option<String>,
@@ -255,6 +385,7 @@ impl Default for Driver {
             charge_needed_kwh: 30.0,
             charge_received_kwh: 0.0,
             charge_carry_kwh: 0.0,
+            retail: Default::default(),
             state: DriverState::Arriving,
             target_charger_id: None,
             assigned_charger: None,
@@ -264,11 +395,27 @@ impl Default for Driver {
             is_roaming: false,
             zero_power_seconds: 0.0,
             just_switched_charger: false,
+            inlet: None,
         }
     }
 }
 
 impl Driver {
+    pub fn port(&self) -> VehiclePort {
+        VehiclePort::new(self.vehicle_type, self.inlet)
+    }
+
+    pub fn requested_kw(&self, unit: &super::Charger) -> f32 {
+        let Some(head) = unit.head_for(self.port()) else {
+            return 0.;
+        };
+        let limit = self.port().max_kw(unit.charger_type);
+        let standard = unit.lead_set().standard(head);
+        let available =
+            unit.conversion().capacity_kw * unit.connectors.heads[head].power_factor(standard);
+        limit.min(available)
+    }
+
     /// A small allocation can be below one representable step of a partly
     /// filled battery. Track the remainder until it registers on the meter.
     pub(crate) fn receive_energy(&mut self, kwh: f32) {

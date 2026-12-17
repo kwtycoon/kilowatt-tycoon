@@ -57,7 +57,14 @@ pub(in super::super) fn door(b: Layout, numbers: &[usize], side: f32) -> Layers 
     let plaque = (w - 0.15).min(0.774);
     let center = label(h * 0.30);
     let (rect, ratio) = if side < 0. {
-        ([0, 1824, 1024, 224], 224. / 1024.)
+        let badge = if b.lineup {
+            [1024, 2736, 1024, 224]
+        } else if b.columns() == 2 {
+            [0, 2736, 1024, 224]
+        } else {
+            [0, 2048, 1024, 224]
+        };
+        (badge, 224. / 1024.)
     } else {
         ([0, 1024 + b.plate() * 160, 1024, 160], 160. / 1024.)
     };
@@ -124,9 +131,9 @@ pub(in super::super) fn door(b: Layout, numbers: &[usize], side: f32) -> Layers 
         }
         m.ink.label(
             label(-0.18),
-            vec2(0.147, 0.0735),
+            vec2(plaque.min(0.376), plaque.min(0.376) * 0.188),
             false,
-            [1792, 0, 256, 128],
+            [1536, 2384, 512, 96],
         );
     }
     // Each leaf has its own pressed recess, louvres and warning tape.

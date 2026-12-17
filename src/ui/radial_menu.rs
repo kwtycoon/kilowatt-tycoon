@@ -10,7 +10,7 @@
 use bevy::ecs::hierarchy::ChildSpawnerCommands;
 use bevy::prelude::*;
 
-use crate::components::charger::{Charger, ChargerState, ChargerType, FaultType, RemoteAction};
+use crate::components::charger::{Charger, ChargerState, FaultType, RemoteAction};
 use crate::events::{RemoteActionRequestEvent, TechnicianDispatchEvent};
 use crate::helpers::WorldProjection;
 use crate::resources::{
@@ -696,58 +696,7 @@ fn spawn_action_button(
 }
 
 fn get_charger_icon(charger: &Charger, images: &ImageAssets) -> Handle<Image> {
-    // Use the same state-based image selection as the in-world sprite
-    match charger.charger_type {
-        ChargerType::DcFast => {
-            if charger.rated_power_kw <= 75.0 {
-                // 50kW compact DCFC
-                match charger.state() {
-                    ChargerState::Available => images.charger_dcfc50_available.clone(),
-                    ChargerState::Charging => images.charger_dcfc50_charging.clone(),
-                    ChargerState::Warning => images.charger_dcfc50_warning.clone(),
-                    ChargerState::Offline | ChargerState::Disabled => {
-                        images.charger_dcfc50_offline.clone()
-                    }
-                }
-            } else if charger.rated_power_kw <= 125.0 {
-                // 100kW standard DCFC (built-in ad screen)
-                match charger.state() {
-                    ChargerState::Available => images.charger_dcfc100_available.clone(),
-                    ChargerState::Charging => images.charger_dcfc100_charging.clone(),
-                    ChargerState::Warning => images.charger_dcfc100_warning.clone(),
-                    ChargerState::Offline | ChargerState::Disabled => {
-                        images.charger_dcfc100_offline.clone()
-                    }
-                }
-            } else if charger.rated_power_kw <= 200.0 {
-                // 150kW standard DCFC
-                match charger.state() {
-                    ChargerState::Available => images.charger_dcfc150_available.clone(),
-                    ChargerState::Charging => images.charger_dcfc150_charging.clone(),
-                    ChargerState::Warning => images.charger_dcfc150_warning.clone(),
-                    ChargerState::Offline | ChargerState::Disabled => {
-                        images.charger_dcfc150_offline.clone()
-                    }
-                }
-            } else {
-                // 350kW premium DCFC
-                match charger.state() {
-                    ChargerState::Available => images.charger_dcfc350_available.clone(),
-                    ChargerState::Charging => images.charger_dcfc350_charging.clone(),
-                    ChargerState::Warning => images.charger_dcfc350_warning.clone(),
-                    ChargerState::Offline | ChargerState::Disabled => {
-                        images.charger_dcfc350_offline.clone()
-                    }
-                }
-            }
-        }
-        ChargerType::AcLevel2 => match charger.state() {
-            ChargerState::Available => images.charger_l2_available.clone(),
-            ChargerState::Charging => images.charger_l2_charging.clone(),
-            ChargerState::Warning => images.charger_l2_warning.clone(),
-            ChargerState::Offline | ChargerState::Disabled => images.charger_l2_offline.clone(),
-        },
-    }
+    crate::systems::get_charger_image(images, charger)
 }
 
 fn get_status_color(state: ChargerState) -> Color {

@@ -296,7 +296,7 @@ pub(in crate::live) struct Parts {
     trim: Handle<StandardMaterial>,
     stock: [Handle<StandardMaterial>; 4],
     fascias: [Model; 4],
-    sockets: [connector::Socket; 2],
+    sockets: [connector::Socket; 4],
     pin_samples: [Model; 7],
     pub(super) indicators: [Handle<StandardMaterial>; 4],
     wiper: Handle<Mesh>,
@@ -322,7 +322,9 @@ impl FromWorld for Parts {
             }
         }
         let fascias = fascia::prepare(&mut meshes);
-        let sockets = [false, true].map(|bike| connector::Socket::new(&mut meshes, bike));
+        use kilowatt_tycoon::components::ConnectorStandard::*;
+        let sockets =
+            [Ccs1, J1772, Mcs, Nacs].map(|inlet| connector::Socket::new(&mut meshes, inlet));
         let pin_samples = connector::samples(&mut meshes);
         let wiper = wipers::blade().bake(&mut meshes).remove(0).0;
         let mut mats = world.resource_mut::<Assets<StandardMaterial>>();

@@ -3,7 +3,15 @@
 use super::*;
 
 impl Batch {
-    fn fold(&mut self, side: Plane, at: Vec3, width: f32, height: f32, rise: f32, color: u32) {
+    pub(super) fn fold(
+        &mut self,
+        side: Plane,
+        at: Vec3,
+        width: f32,
+        height: f32,
+        rise: f32,
+        color: u32,
+    ) {
         let (w, h) = (width * 0.5, height * 0.5);
         let corner = (w.min(h) * 0.38).min(0.023);
         let line = [
@@ -36,22 +44,24 @@ impl Batch {
     }
 
     fn disc(&mut self, plane: Plane, p: Vec3, r: f32, paint: u32) {
-        for i in 0..24 {
-            let (s, c) = (i as f32 * TAU / 24.).sin_cos();
+        self.flat_disc::<24>(plane, p, r, paint);
+    }
+
+    fn flat_disc<const N: usize>(&mut self, plane: Plane, p: Vec3, r: f32, paint: u32) {
+        for i in 0..N {
+            let (s, c) = (i as f32 * TAU / N as f32).sin_cos();
             self.vertex(
                 p + plane.map(c * r, s * r, 0.),
                 plane.map(0., 0., 1.),
                 tint(paint),
             );
         }
-        self.cap(24);
+        self.cap(N as u32);
     }
 }
 
 impl Parts {
-    // At lot scale the socket is only a few pixels across. Keep the rim,
-    // amber ring, insulator and contact registered to the service model.
-    // The screws and individually moulded contacts live on the moving door.
+    // Same locations and collars at street scale. Omit individual bores.
     pub(super) fn socket_at_distance(&mut self, model: usize) {
         let (at, k) = instruments::isolation(model);
         self.rubber.fold(
@@ -60,23 +70,15 @@ impl Parts {
             0.112 * k,
             0.086 * k,
             0.014 * k,
-            0x18232f,
+            0x162632,
         );
-        self.steel.bore(
-            at,
-            Vec3::Z,
-            &[(-0.007 * k, 0.037 * k), (0., 0.029 * k)],
-            0xb8c3cd,
-        );
-        self.enamel
-            .bore(at, Vec3::Z, &[(0., 0.029 * k), (0., 0.024 * k)], 0xe8ad23);
-        self.rubber.disc(Plane::Front, at, 0.024 * k, 0x141c28);
-        self.steel.disc(
-            Plane::Front,
-            at + Vec3::Z * (0.001 * k),
-            0.007 * k,
-            0xb69251,
-        );
+        for (offset, paint) in instruments::test_points(model) {
+            let p = at + offset;
+            self.enamel
+                .flat_disc::<8>(Plane::Front, p, 0.011 * k, paint);
+            self.rubber
+                .flat_disc::<8>(Plane::Front, p + Vec3::Z * 0.0005, 0.007 * k, 0x061016);
+        }
     }
 
     pub(super) fn hardware(&mut self, model: usize) {
@@ -88,7 +90,7 @@ impl Parts {
             ..
         } = size(model);
         let ac = model == 1;
-        let high = model == 4;
+        let high = matches!(model, 4 | MCS);
         let cap = h - if ac { 0.088 } else { 0.168 };
         // A reader can find the stall from the side even with a car in it.
         for (sign, side) in [(-1., Left), (1., Side)] {

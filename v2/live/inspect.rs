@@ -474,12 +474,18 @@ fn session(driver: &Driver) -> String {
         VehicleType::Suv => "SUV".to_string(),
         other => format!("{other:?}"),
     };
+    let vehicle = format!("{vehicle} · {}", driver.port().inlet.name());
     let state = match driver.state {
         DriverState::Arriving => "Arriving",
         DriverState::Queued | DriverState::WaitingForCharger => "Waiting",
         DriverState::Frustrated => "Frustrated",
         DriverState::Charging => {
-            return format!("{vehicle}  ·  {:.0}%", progress(driver) * 100.);
+            let pack = driver.battery();
+            return format!(
+                "{vehicle}  ·  {:.0}% → {:.0}%",
+                pack.soc * 100.,
+                pack.target_soc * 100.
+            );
         }
         DriverState::Complete => "Awaiting release",
         DriverState::Leaving => "Departing",
@@ -670,7 +676,9 @@ fn refresh(
                     (
                         format!(
                             "{}{}  ·  {length:.2} m  ·  {state}",
-                            c.connector_name(),
+                            c.lead_set()
+                                .standard(usize::from(c.lead_count() > 1 && side < 0.))
+                                .name(),
                             head
                         ),
                         MINT,
@@ -779,6 +787,7 @@ fn refresh(
             Field::Connector => {
                 let i = lead(c);
                 let wear = c.connectors.heads[i].wear();
+                let standard = c.lead_set().standard(i);
                 let lead = if c.lead_count() == 2 {
                     [" A", " B"][i]
                 } else {
@@ -792,12 +801,12 @@ fn refresh(
                     let condition = if fault == FaultType::CableTheft {
                         "Missing"
                     } else {
-                        "Damaged"
+                        c.connectors.heads[i].issue(standard).unwrap_or("Damaged")
                     };
                     (
                         format!(
                             "Inspect {}{lead}    ·    {condition}       [I]",
-                            c.connector_name()
+                            standard.name()
                         ),
                         WARNING,
                     )
@@ -805,7 +814,7 @@ fn refresh(
                     (
                         format!(
                             "Inspect {}{lead}    ·    {}% wear       [I]",
-                            c.connector_name(),
+                            standard.name(),
                             LeadWear::display_percent(wear)
                         ),
                         if wear >= LeadWear::URGENT {
@@ -839,8 +848,11 @@ fn refresh(
                         format!("{:.1} kWh delivered", d.charge_received_kwh)
                     } else {
                         format!(
-                            "{:.1} / {:.1} kWh",
-                            d.charge_received_kwh, d.charge_needed_kwh
+                            "{:.1}/{:.1} kWh · {:.0} kWh pack · {:.0} kW",
+                            d.charge_received_kwh,
+                            d.charge_needed_kwh,
+                            d.battery().capacity_kwh,
+                            d.battery().acceptance_kw(c.charger_type)
                         )
                     }
                 }),
@@ -851,11 +863,7 @@ fn refresh(
                     .get_site(belongs.site_id)
                     .map(|site| {
                         let pricing = &site.service_strategy.pricing;
-                        let price = pricing.effective_price(
-                            clock.game_time,
-                            &site.site_energy_config,
-                            site.charger_utilization,
-                        );
+                        let price = site.customer_price(clock.game_time);
                         let rate_label = if driver.is_some_and(finished) {
                             "Current rate"
                         } else {

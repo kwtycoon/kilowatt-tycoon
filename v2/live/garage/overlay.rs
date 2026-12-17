@@ -23,6 +23,7 @@ pub(super) enum Live {
     Output,
     Payments,
     Cash,
+    Voltage,
     ExitActivity,
     ExitCabinet,
     ExitSupply,
@@ -353,6 +354,9 @@ impl Session {
         if self.fatal() {
             return ("Fatal incident", "alert", WARNING);
         }
+        if w.status == Status::Cancelled {
+            return ("Job closed", "check", GOLD);
+        }
         if w.complete() && self.order.was_disabled() {
             return ("Repaired · disabled", "check", GOLD);
         }
@@ -423,6 +427,19 @@ impl Session {
             Status::Incident(Incident::Injury) => return ("Worker injured", "alert", WARNING),
             Status::Incident(_) => return ("Protection tripped", "alert", WARNING),
             _ => {}
+        }
+        if w.recovery {
+            return ("Owner release", "lock", GOLD);
+        }
+        if let Some(meter) = w.measuring() {
+            return if meter.detected() {
+                ("Voltage detected", "warning", WARNING)
+            } else {
+                ("Voltage test", "detect", GOLD)
+            };
+        }
+        if w.recheck {
+            return ("Recheck at bay", "zap", GOLD);
         }
         if self.rear_view() {
             return (
@@ -511,6 +528,9 @@ impl Session {
                 "The controller monitors the cooling loop and shares the rack between two high-power cables."
             }
             5 => "The media controller drives the display. All three drawers feed one cable.",
+            crate::live::charger::MCS => {
+                "The controller monitors liquid cooling and feeds the megawatt cable."
+            }
             _ => "The harness links the display and reader to the controller.",
         }
     }
@@ -606,6 +626,37 @@ impl Session {
         if self.incident() {
             return w.facts.into();
         }
+        if w.recovery && !w.complete() && w.remaining <= 0. {
+            return "Ticket changed. Secure the work area and release the original lock. The new job stays open.".into();
+        }
+        if let Some(meter) = w.measuring() {
+            use voltage::{Mode, Stage::*};
+            return match meter.stage() {
+                TryStart => "Trying the start control. The charger must stay idle.".into(),
+                Discharge => "Restart blocked. Waiting for the DC bus to discharge.".into(),
+                Prove(mode) => format!(
+                    "Checking the meter on the known 240 V {} source.",
+                    mode.label()
+                ),
+                Measure(..) if meter.live && meter.contact() => {
+                    "Stop. The locked breaker feeds a different bay.".into()
+                }
+                Measure(Mode::Ac, ..) => {
+                    "Testing the incoming supply and each conductor to earth.".into()
+                }
+                Measure(Mode::Dc, ..) => {
+                    "Testing the DC bus across both poles and to earth.".into()
+                }
+                Reprove(mode) => {
+                    format!("Rechecking the meter on the 240 V {} source.", mode.label())
+                }
+                Withdraw if meter.live => "Voltage detected. Keep the service door closed.".into(),
+                Withdraw => "Removing the test leads.".into(),
+            };
+        }
+        if w.recheck {
+            return "Shift change. The lock stays on. Repeat the check at the charger before touching any parts.".into();
+        }
         if self.packing() && !self.wide && !self.travelling() && w.remaining <= 0. {
             return self.exit_message();
         }
@@ -637,7 +688,6 @@ impl Session {
                 }
                 Action::LoadTest => "Bench check. The site is closed.".into(),
                 Action::Startup => "Checking controls, latch and cassette seating.".into(),
-                Action::Check => format!("Testing the socket on charger {:02}…", self.number),
                 Action::ContinueLive => "Opening the service door with unverified power.".into(),
                 _ => format!("{}…", self.label_for(Do(a), &self.before)),
             };
@@ -718,13 +768,17 @@ impl Session {
                 );
             }
             if w.last == Some(Action::Check) {
+                if !w.powered() {
+                    return "A tripped device cannot secure this bay. Return to the panel to check the lock.".into();
+                }
                 return format!(
-                    "Bay {:02} failed the check. Return to the panel and correct the breaker.",
-                    self.number
+                    "Bay {:02} still reads {} V AC. Return to the panel and check the breaker.",
+                    self.number,
+                    self.electrical.breaker(w.board, Circuit::Bay).volts
                 );
             }
             return format!(
-                "Use the test point on charger {:02}. The cabinet is still closed.",
+                "Test for voltage at bay {:02} before opening the service door.",
                 self.number
             );
         }
@@ -927,7 +981,7 @@ fn part_tags(p: &mut ChildSpawnerCommands, ui: &Style, s: &Session, compact: boo
     }
     if !w.door {
         match s.primary() {
-            Some(Do(Check)) => pin(Check, "Verify isolation"),
+            Some(Do(Check)) => pin(Check, "Test for voltage"),
             Some(Do(Action::Startup)) => pin(Action::Startup, "Run startup"),
             Some(Do(LoadTest)) => pin(LoadTest, "Run load test"),
             _ => (),
@@ -1034,8 +1088,12 @@ fn sheet(p: &mut ChildSpawnerCommands, ui: &Style, s: &Session, small: bool, por
     if !s.briefing && !w.complete() && !s.incident() && (s.paused || s.packing()) {
         exit_status(p, ui);
     } else if !s.briefing && !w.complete() && !s.incident() {
-        let (state, tint) = if w.remaining > 0. && w.last == Some(Action::Check) {
-            ("Checking…", GOLD)
+        let (state, tint) = if let Some(meter) = w.measuring() {
+            if meter.detected() {
+                ("Power live", WARNING)
+            } else {
+                ("Checking…", GOLD)
+            }
         } else if w.verified {
             ("Verified", MINT)
         } else if w.powered() {
@@ -1068,6 +1126,22 @@ fn sheet(p: &mut ChildSpawnerCommands, ui: &Style, s: &Session, small: bool, por
             ));
             r.spawn(ui.label(state, 13., tint));
         });
+    }
+    // The printed nameplate remains readable on small screens. When the
+    // worker walks back, identify the actual bay even after a wrong choice.
+    let at_probe =
+        w.location == Location::Bay && w.tag && (w.recheck || (!w.serviced() && !w.door));
+    if (s.can_inspect_breaker() || at_probe) && !s.paused && !s.packing() && !s.travelling() {
+        let device = s
+            .electrical
+            .breaker(w.board, if at_probe { Circuit::Bay } else { w.circuit });
+        p.spawn(ui.label(format!("DP-01   ·   {}", device.label()), 13., PAPER));
+    }
+    if w.measuring().is_some() && !s.paused && !s.packing() {
+        p.spawn((
+            Live::Voltage,
+            ui.label("", if small { 18. } else { 21. }, PAPER),
+        ));
     }
     let warn_circuit = !s.paused
         && !s.packing()
@@ -1497,7 +1571,11 @@ fn sheet(p: &mut ChildSpawnerCommands, ui: &Style, s: &Session, small: bool, por
                 width: percent(0.),
                 ..default()
             },
-            BackgroundColor(MINT),
+            BackgroundColor(if w.measuring().is_some_and(|m| m.detected()) {
+                WARNING
+            } else {
+                MINT
+            }),
             BorderRadius::all(px(3.)),
         ));
     }
@@ -1900,7 +1978,7 @@ fn tag_position(
     bounds: Rect,
     part: Vec2,
     size: Vec2,
-    cart: bool,
+    vertical: bool,
     prefer_left: bool,
 ) -> Option<(Vec2, Rect)> {
     if !size.cmpgt(Vec2::ZERO).all() || size.cmpgt(bounds.size()).any() {
@@ -1913,7 +1991,7 @@ fn tag_position(
     let below = bounds.max.y - part.y - size.y;
     let edge = 19.;
     let ring = 8.;
-    if (cart || left.max(right) < edge) && above.max(below) >= edge {
+    if (vertical || left.max(right) < edge) && above.max(below) >= edge {
         let up = above >= edge;
         let gap = if up { above } else { below }.min(39.);
         let y = if up {
@@ -1982,6 +2060,27 @@ pub(super) fn station(
             }
         };
         let line = match field {
+            Live::Voltage => {
+                use voltage::Stage::*;
+                let Some(meter) = w.measuring() else { continue };
+                let device = s.electrical.breaker(w.board, Circuit::Bay);
+                let target = match meter.stage() {
+                    TryStart => "Start control".into(),
+                    Discharge => "Stored energy".into(),
+                    Prove(_) | Reprove(_) => "Proving unit".into(),
+                    Measure(_, a, b) => {
+                        format!("{} / {}", a.label(device.poles), b.label(device.poles))
+                    }
+                    Withdraw => "Leads clear".into(),
+                };
+                let reading = meter.reading(device);
+                color.set_if_neq(TextColor(if meter.detected() { WARNING } else { PAPER }));
+                match reading {
+                    Some((volts, mode)) => format!("{target}    ·    {volts} V {}", mode.label()),
+                    None if meter.stage().sockets().is_some() => format!("{target}    ·    —"),
+                    None => target,
+                }
+            }
             Live::ExitActivity => s.exit_activity(),
             Live::ExitCabinet => state(w.door, "Open", "Closed"),
             Live::ExitSupply => state(w.off, "Off", "On"),
@@ -2167,10 +2266,18 @@ pub(super) fn paint(
             let size = computed.size() * computed.inverse_scale_factor();
             let part = vec2(x, y);
             let bounds = Rect::new(5., 108., limit.x - 6., limit.y - 4.);
-            let on_cart = matches!(t.action, Do(Action::Fit | Action::Refit));
-            let Some((origin, line)) =
-                tag_position(bounds, part, size, on_cart, w.shield_out && w.head == 1)
-            else {
+            // Leave the printed circuit reference to the right of the
+            // test points visible even on a phone with no space to the left.
+            let probe = matches!(t.action, Do(Action::Check));
+            let above = matches!(t.action, Do(Action::Fit | Action::Refit))
+                || probe && part.x - size.x - bounds.min.x < 19.;
+            let Some((origin, line)) = tag_position(
+                bounds,
+                part,
+                size,
+                above,
+                probe || (w.shield_out && w.head == 1),
+            ) else {
                 *v = Visibility::Hidden;
                 continue;
             };

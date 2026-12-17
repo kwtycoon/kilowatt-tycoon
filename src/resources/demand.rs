@@ -50,9 +50,58 @@ pub fn initial_spawn_delay_for_archetype(archetype: crate::resources::SiteArchet
     }
 }
 
+/// Cumulative arrivals by inlet. Count an incompatible arrival once, even
+/// when it never spawns a driver entity. Queued customers are compatible.
+#[derive(Default, Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ConnectorDemand {
+    pub arrivals: [u32; 4],
+    pub missed: [u32; 4],
+}
+
+impl ConnectorDemand {
+    pub const ORDER: [crate::components::ConnectorStandard; 4] = {
+        use crate::components::ConnectorStandard::*;
+        [J1772, Ccs1, Nacs, Mcs]
+    };
+
+    fn empty(&self) -> bool {
+        *self == Self::default()
+    }
+
+    pub fn record(&mut self, port: crate::components::VehiclePort, matched: bool) {
+        let i = Self::ORDER.iter().position(|&s| s == port.inlet).unwrap();
+        self.arrivals[i] = self.arrivals[i].saturating_add(1);
+        if !matched {
+            self.missed[i] = self.missed[i].saturating_add(1);
+        }
+    }
+}
+
+#[test]
+fn inlet_demand_counts_unmatched_visits_even_without_a_compatible_bay() {
+    use crate::components::{VehiclePort, VehicleType::*};
+    use crate::resources::ChargerPadType::*;
+    let mut counts = ConnectorDemand::default();
+    for kind in [Sedan, HaulTruck, Scooter] {
+        for i in 10..20 {
+            let port = VehiclePort::variant(kind, i);
+            counts.record(port, L2.accepts_port(port) || DCFC150.accepts_port(port));
+        }
+    }
+    assert_eq!(counts.arrivals, [10, 12, 3, 5]);
+    assert_eq!(counts.missed, [0, 0, 3, 5]);
+    let saved = serde_json::to_string(&counts).unwrap();
+    assert_eq!(
+        serde_json::from_str::<ConnectorDemand>(&saved).unwrap(),
+        counts
+    );
+}
+
 /// Demand state resource - tracks procedural driver generation
 #[derive(Resource, Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct DemandState {
+    #[serde(default, skip_serializing_if = "ConnectorDemand::empty")]
+    pub connectors: ConnectorDemand,
     /// Base customer arrival rate (customers per game hour)
     pub base_customers_per_hour: f32,
     /// Timer tracking time until next spawn attempt (in game seconds)
@@ -66,6 +115,7 @@ pub struct DemandState {
 impl Default for DemandState {
     fn default() -> Self {
         Self {
+            connectors: ConnectorDemand::default(),
             base_customers_per_hour: DEFAULT_CUSTOMERS_PER_HOUR,
             time_until_next_spawn: 600.0, // Start with 10 game minutes
             procedural_counter: 0,
@@ -258,6 +308,7 @@ pub fn generate_procedural_driver(rng: &mut impl Rng, id_counter: u32) -> Driver
     let vehicle = random_vehicle_type(rng);
 
     DriverData {
+        inlet: Some(crate::components::VehiclePort::variant(vehicle, id_counter).inlet),
         id: format!("proc_{id_counter}"),
         evcc_id: Some(generate_evcc_mac(rng)),
         vehicle,
@@ -290,6 +341,7 @@ pub fn generate_procedural_driver_for_site(
     };
 
     DriverData {
+        inlet: Some(crate::components::VehiclePort::variant(vehicle, id_counter).inlet),
         id: format!("proc_{id_counter}"),
         evcc_id: Some(generate_evcc_mac(rng)),
         vehicle,

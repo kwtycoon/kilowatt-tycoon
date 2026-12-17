@@ -93,11 +93,18 @@ fn equip(
         site_id:Some(id),starting_reputation:opening.reputation,..default()
     };
     use BuildTool::*;
+    // Stage the real MCS dispenser next to the last wall for the closing
+    // shot. Keep the normal opening and the total purchase unchanged.
+    let (west, east) = if film::enabled() {
+        (ChargerDCFC150, ChargerMCS1000)
+    } else {
+        (ChargerMCS1000, ChargerDCFC150)
+    };
     let orders=[
         (Transformer2500kVA,(1,9)),
-        (ChargerDCFC350,(4,10)),(ChargerDCFC150,(8,10)),
-        (ChargerDCFC350,(12,10)),(ChargerDCFC350,(16,10)),
-        (ChargerDCFC150,(20,10)),(ChargerDCFC150,(24,10)),
+        (ChargerDCFC50,(4,10)),(ChargerDCFC150,(8,10)),
+        (ChargerDCFC350,(12,10)),(west,(16,10)),
+        (east,(20,10)),(ChargerDCFC50,(24,10)),
     ];
     if let Err(reason)=buy_opening(site,&mut opening,orders) {
         warn!("Dirtworks preview could not open: {reason}");
@@ -121,6 +128,7 @@ fn first_shift(start:f32)->DriverSchedule {
     use kilowatt_tycoon::components::{PatienceLevel, VehicleType};
     let drivers=VehicleType::QUARRY_FLEET.into_iter().zip(["Haul 86","Loader 42","Excavator 38","Dozer 60"])
        .enumerate().map(|(i,(vehicle,name))|DriverData {
+        inlet: (i == 0).then_some(kilowatt_tycoon::components::ConnectorStandard::Mcs),
         vehicle,
         id:format!("PitSix-{i}"),
         evcc_id:Some(format!("BE{:010}",i+1)),

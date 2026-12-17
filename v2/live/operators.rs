@@ -1067,7 +1067,12 @@ mod tests {
         let point = |seconds| cue.rotation(seconds, Ant, Limb::SecondHand) * Vec3::Y;
         assert_eq!(point(0.19), Vec3::Y);
         assert!(point(0.20).x > 0.02);
-        for (seconds, axis) in [(15., Vec3::X), (30., -Vec3::Y), (45., -Vec3::X), (60., Vec3::Y)] {
+        for (seconds, axis) in [
+            (15., Vec3::X),
+            (30., -Vec3::Y),
+            (45., -Vec3::X),
+            (60., Vec3::Y),
+        ] {
             assert!(point(seconds).distance(axis) < 0.00001);
         }
     }

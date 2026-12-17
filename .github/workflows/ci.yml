@@ -160,7 +160,8 @@ jobs:
 
   e2e-mobile:
     name: Playwright Mobile E2E
-    runs-on: ubuntu-latest
+    # The Chromium build in tests/e2e supports Ubuntu 24.04.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
 

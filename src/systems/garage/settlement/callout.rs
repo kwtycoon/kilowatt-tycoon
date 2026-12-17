@@ -164,12 +164,7 @@ impl ServiceCall {
             ServiceTask::Cable => {
                 if let Some(fault) = c.current_fault {
                     if !prepaid {
-                        extra -= technician::parts_bill(
-                            game,
-                            fault,
-                            c.cable_replacement_cost(),
-                            self.warranty,
-                        );
+                        extra -= technician::parts_bill(game, fault, c, self.warranty);
                     }
                 } else {
                     c.fit_new_lead(self.head);

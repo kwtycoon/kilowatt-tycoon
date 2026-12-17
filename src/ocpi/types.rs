@@ -102,6 +102,9 @@ pub enum ConnectorType {
     /// CCS1 (US DC fast)
     #[serde(rename = "IEC_62196_T1_COMBO")]
     Iec62196T1Combo,
+    #[serde(rename = "SAE_J3400")]
+    SaeJ3400,
+    Mcs,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]

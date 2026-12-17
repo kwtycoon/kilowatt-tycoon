@@ -35,7 +35,7 @@ pub(super) fn tag(ink: &mut Batch, axis: Plane, at: Vec3, width: f32, index: usi
         at,
         width,
         width * 32. / 72.,
-        [256 + index * 72, 832, 72, 32],
+        [256 + index * 64, 832, 64, 32],
     );
 }
 
@@ -46,8 +46,8 @@ pub(super) fn controller(l: Layout, g: &mut Group) {
     let a = l.controller();
     let v = |x, y, z| a + vec3(x, y, z) * k;
     let p = &mut g.parts;
-    tag(&mut g.ink, Front, v(-0.092, 0.010, 0.049), 0.050 * k, 5);
-    tag(&mut g.ink, Front, v(-0.063, -0.089, 0.039), 0.030 * k, 6);
+    tag(&mut g.ink, Front, v(-0.092, 0.010, 0.049), 0.050 * k, 6);
+    tag(&mut g.ink, Front, v(-0.063, -0.089, 0.039), 0.030 * k, 7);
     stamp(
         &mut p.steel,
         Front,
@@ -155,7 +155,7 @@ pub(super) fn controller(l: Layout, g: &mut Group) {
             Front,
             v(target, y, 0.043),
             0.031 * k,
-            if l.ac { 6 } else { 7 },
+            if l.ac { 7 } else { 8 },
         );
     }
 }
@@ -246,7 +246,7 @@ fn side_duct(l: Layout, p: &mut Parts, side: f32) {
     let k = l.k;
     let a = l.controller() + Vec3::X * (0.224 * k * side);
     let v = |x, y, z| a + vec3(x, y, z) * k;
-    let flow = l.model == 4;
+    let flow = matches!(l.model, 4 | MCS);
     let media = l.model == 5;
     let metal = if media { 0x8f9c99 } else { 0x71818a };
     p.steel.case(

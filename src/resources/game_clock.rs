@@ -136,6 +136,10 @@ pub struct GameClock {
     /// Real-time timestamp (`total_real_time`) when `day_ending` was set to true.
     /// Used to cap the wind-down duration so the game doesn't stall on slow hardware.
     pub day_ending_since: f32,
+    /// Portion of the frame reaching midnight that still belongs to the
+    /// open station. Zero on every subsequent wind-down frame.
+    #[serde(skip)]
+    closing_seconds: f32,
 }
 
 impl Default for GameClock {
@@ -154,6 +158,7 @@ impl Default for GameClock {
             year: 1,
             day_ending: false,
             day_ending_since: 0.0,
+            closing_seconds: 0.,
         }
     }
 }
@@ -273,9 +278,11 @@ impl GameClock {
 
     /// Advance time by delta (real seconds)
     pub fn tick(&mut self, delta: f32) {
+        self.closing_seconds = 0.;
         if self.is_paused() {
             return;
         }
+        let remaining = (DAY_LENGTH_SECONDS - self.game_time).max(0.);
         if self.speed == GameSpeed::Service {
             let carry = &mut self.service_carry;
             accumulate_tick(&mut self.real_time, &mut carry.real_day, delta);
@@ -284,17 +291,46 @@ impl GameClock {
             // at 23:59 and the closed shift no longer sells power.
             accumulate_tick(&mut self.total_game_time, &mut carry.total, delta);
             if !self.day_ending {
+                let left = (f64::from(remaining) - carry.day).max(0.) as f32;
                 accumulate_tick(&mut self.game_time, &mut carry.day, delta);
+                if self.game_time >= DAY_LENGTH_SECONDS {
+                    self.closing_seconds = left.min(delta);
+                }
             }
             return;
         }
         self.real_time += delta;
         self.total_real_time += delta;
         if !self.day_ending {
-            let speed_delta = delta * self.speed.multiplier();
+            let speed_delta = (delta * self.speed.multiplier()).min(remaining);
             self.game_time += speed_delta;
             self.total_game_time += speed_delta;
+            if self.game_time >= DAY_LENGTH_SECONDS {
+                self.closing_seconds = speed_delta;
+            }
         }
+    }
+
+    /// Arrival and pathing stop at closing. Existing energy transfers still
+    /// get the elapsed time up to midnight, independent of the HUD clock.
+    pub(crate) fn energy_seconds(&self, dt: f32) -> f32 {
+        if self.day_ending {
+            self.closing_seconds
+        } else {
+            dt * self.speed.multiplier()
+        }
+    }
+
+    pub(crate) fn energy_end(&self) -> f32 {
+        if self.day_ending {
+            DAY_LENGTH_SECONDS
+        } else {
+            self.game_time
+        }
+    }
+
+    pub(crate) fn energy_closed(&self) -> bool {
+        self.day_ending && self.closing_seconds <= 0.
     }
 
     /// Reset for a new day (called when transitioning from DayEnd to Playing)
@@ -320,6 +356,7 @@ impl GameClock {
         self.previous_speed = GameSpeed::Fast;
         self.day_ending = false;
         self.day_ending_since = 0.0;
+        self.closing_seconds = 0.;
     }
 
     /// Full reset (for new game)
@@ -337,12 +374,29 @@ impl GameClock {
         self.year = 1;
         self.day_ending = false;
         self.day_ending_since = 0.0;
+        self.closing_seconds = 0.;
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn closing_interval_is_clipped_once_even_when_a_frame_crosses_midnight() {
+        for speed in [GameSpeed::Normal, GameSpeed::Fast, GameSpeed::Service] {
+            let mut clock = GameClock::default();
+            clock.set_speed(speed);
+            clock.game_time = DAY_LENGTH_SECONDS - 0.125;
+            clock.tick(0.25);
+            assert!(clock.is_day_complete());
+            clock.day_ending = true;
+            assert_eq!(clock.energy_seconds(0.25), 0.125);
+            clock.tick(0.25);
+            assert!(clock.energy_closed());
+            assert_eq!(clock.energy_seconds(0.25), 0.);
+        }
+    }
+
     #[test]
     fn displayed_speed_matches_elapsed_time() {
         for (speed, seconds, label) in [

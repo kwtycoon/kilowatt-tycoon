@@ -46,7 +46,8 @@ impl Models<'_> {
                     s.number,
                     s.work().revision,
                     s.rating,
-                )
+                );
+                panel::disconnect_label(p, meshes, mats, assets, s);
             });
         commands
             .spawn((
@@ -58,7 +59,15 @@ impl Models<'_> {
             ))
             .with_children(|p| {
                 let numbers: Vec<_> = s.breakers.iter().map(|&(n, _)| n).collect();
-                panel::spawn(p, meshes, mats, assets, &numbers, s.panel_layout())
+                panel::spawn(
+                    p,
+                    meshes,
+                    mats,
+                    assets,
+                    &numbers,
+                    s.panel_layout(),
+                    &s.electrical,
+                )
             });
         commands
             .spawn((
@@ -200,6 +209,7 @@ pub(in crate::live) fn verify_service_routes(scene: &Scene, site: &SiteState) {
     let layout = panel::Layout {
         site: site.archetype,
         schedule: Board::new(n, n, 0),
+        lineup: true, // Check the widest enclosure on each property.
     };
     let mut floor = host::walk::Floor::new(scene, site);
     let board = panel_at(scene, site, layout, &mut floor);
@@ -474,11 +484,6 @@ impl Session {
             upgraded: w.stock,
             original_upgraded: w.guides,
             powered: w.powered(),
-            isolation: if w.last == Some(Action::Check) && w.progress() >= 0.64 {
-                Some(w.verified)
-            } else {
-                (w.verified && w.last != Some(Action::Check)).then_some(true)
-            },
             tested: w.tested() && w.remaining == 0.,
             seconds: w.elapsed,
             finish: w.finish,
@@ -585,6 +590,28 @@ impl Session {
             let offset = (dest.translation - self.worker_pose.translation).clamp_length_max(3.8);
             let p = self.worker_pose.translation + offset * 0.30 + Vec3::Y * 0.82;
             (Transform::IDENTITY, p, -0.36, 0.49, 7.5, 1.)
+        } else if w.recheck || w.measuring().is_some() {
+            // A held repair can reopen with the drawer extended or the rear
+            // hatch open. The test points still live on the front door.
+            // Focus between the touch points and LCD, allowing room above
+            // the prover for the portrait cable label.
+            let face = cabinet::socket_rotation(self.model, pose) * Vec3::Z;
+            let socket = cabinet::target(self.model, pose, cabinet::Part::Isolation);
+            let probing = w.measuring().is_some();
+            (
+                self.bay,
+                socket
+                    + cabinet::socket_rotation(self.model, pose)
+                        * if probing {
+                            vec3(0.052, 0.053, 0.037)
+                        } else {
+                            vec3(0.052, 0., 0.)
+                        },
+                face.x.atan2(face.z) - if probing { 0.08 } else { 0.10 },
+                if probing { 0.12 } else { 0.08 },
+                if probing { 0.535 } else { 0.94 * outer },
+                1.12,
+            )
         } else if self.behind() || pose.rear > 0. {
             use cabinet::Part as C;
             let rear = std::f32::consts::PI;
@@ -700,7 +727,6 @@ impl Session {
                 }
                 Some(Action::Guide | Action::Retainer | Action::Slip) => (-0.14, 0.14, 0.98),
                 Some(Action::LoadTest | Action::Startup) => (-0.27, 0.10, 0.80 * outer),
-                Some(Action::Check) => (-0.43, 0.09, 0.64 * outer),
                 _ => (-0.13, 0.12, 1.12),
             };
             (
@@ -871,7 +897,9 @@ impl Session {
             return;
         }
         let mut actions = Vec::with_capacity(10);
-        if self.wide {
+        if self.work().recheck || self.work().recovery {
+            actions.extend(self.primary());
+        } else if self.wide {
             actions.push(ButtonAction::Return);
             if !self.work().door {
                 actions.push(ButtonAction::Do(Action::Go(
@@ -1118,6 +1146,10 @@ pub(super) fn project(
             // Back the work light up so the far strips stay legible too.
             let (base, offset, intensity) = if w.location == Location::Panel {
                 (s.distribution, vec3(-0.28, 1.59, 1.78), 94000.)
+            } else if w.measuring().is_some() || w.recheck {
+                let block = cabinet::target(s.model, &pose, cabinet::Part::Isolation);
+                let face = cabinet::socket_rotation(s.model, &pose);
+                (s.bay, block + face * vec3(-0.14, 0.44, 0.77), 13400.)
             } else if s.behind() || pose.rear > 0. {
                 let y = match s.detail {
                     Some(cabinet::Part::Output) => 1.85,

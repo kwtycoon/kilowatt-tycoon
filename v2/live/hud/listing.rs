@@ -17,12 +17,18 @@ pub(in crate::live) fn listing(tool: BuildTool) -> Option<Listing> {
     use BuildTool::*;
     let name = title(tool);
     if let Some((model, help)) = crate::live::equipment::catalog(tool) {
-        let leads = if crate::live::charger::dual(model) {
-            "2 DC leads"
+        let leads = if tool == ChargerMCS1000 {
+            "1 cooled MCS lead"
+        } else if tool == ChargerDCFC50 {
+            "2 CCS1 leads"
+        } else if crate::live::charger::dual(model) {
+            "2 leads · CCS1 / NACS"
+        } else if tool == ChargerDCFC100 {
+            "CCS1 or NACS"
         } else if tool.is_dcfc() {
-            "1 DC lead"
+            "1 CCS1 lead"
         } else {
-            "1 AC lead"
+            "J1772 or NACS"
         };
         let image = format!("kw://v2/art/charger/unit-{model}.png");
         return Some(Listing {

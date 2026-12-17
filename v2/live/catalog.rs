@@ -52,6 +52,11 @@ fn studio(
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     let addons = std::env::args().any(|s| s == "--catalog-addons");
+    let first = if !addons && std::env::args().any(|s| s == "--mcs-only") {
+        charger::MCS
+    } else {
+        1
+    };
     let diffuse = server.load("kw://v2/art/lighting/street-diffuse.ktx2");
     let specular = server.load("kw://v2/art/lighting/street-specular.ktx2");
     let (width, height) = if addons { (1536, 1152) } else { (SIDE, SIDE) };
@@ -139,7 +144,7 @@ fn studio(
         }
     } else {
         let atlas = server.load("kw://v2/art/charger/atlas.png");
-        for model in 1..=5 {
+        for model in first..=charger::MCS {
             // Preserve the single AC lead and reveal the 100 kW ad display.
             let yaw = match model {
                 2 => -0.40,
@@ -147,14 +152,18 @@ fn studio(
                 5 => -0.31,
                 _ => -0.51,
             };
-            let center = if model == 5 { 0.26 } else { 0. };
+            let center = match model {
+                5 => 0.26,
+                charger::MCS => 0.075,
+                _ => 0.,
+            };
             commands
                 .spawn((
                     Unit(model),
                     Transform::from_xyz(center, 0., 0.)
                         .with_rotation(Quat::from_rotation_y(yaw))
                         .with_scale(Vec3::splat(2. / charger::size(model).height)),
-                    if model == 1 {
+                    if model == first {
                         Visibility::Inherited
                     } else {
                         Visibility::Hidden
@@ -178,7 +187,7 @@ fn studio(
         target,
         sources,
         addons,
-        model: 1,
+        model: first,
         frames: 0,
     });
 }
@@ -208,7 +217,11 @@ fn capture(mut commands: Commands, server: Res<AssetServer>, mut shoot: ResMut<S
     // Give the deferred pipelines time to compile, then let transforms and
     // shadow maps settle for each newly visible unit before the readback.
     shoot.frames += 1;
-    let settle = if shoot.model == 1 { 32 } else { 4 };
+    let settle = if shoot.model == 1 || shoot.model == charger::MCS {
+        32
+    } else {
+        4
+    };
     if shoot.frames == settle {
         commands
             .spawn(Screenshot::image(shoot.target.clone()))
@@ -232,12 +245,19 @@ fn export(
         addons::save(source, shoot.model);
         addons::COUNT
     } else {
+        if shoot.model == charger::MCS
+            && let Some(path) = std::env::var_os("KW_MCS_RENDER")
+        {
+            let mut source = source.clone();
+            straighten(&mut source);
+            source.save(path).unwrap();
+        }
         let icon = thumbnail(source);
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join(format!("v2/art/charger/unit-{}.png", shoot.model));
         icon.save(&path).unwrap();
         info!("Catalog render saved to {}", path.display());
-        5
+        charger::MCS
     };
     if shoot.model == count {
         exit.write(AppExit::Success);

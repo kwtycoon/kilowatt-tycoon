@@ -192,13 +192,35 @@ pub fn fleet_spawn_system(
 
     super::driver::reserve_service_bays(site_state, &chargers, &mut occupied_bays);
 
-    let compatible_bays: Vec<_> = charger_bays
-        .iter()
-        .filter(|(_, _, pad_type)| vehicle_type.is_compatible_with(pad_type.to_charger_type()))
-        .collect();
-    if compatible_bays.is_empty() {
+    let port = crate::components::VehiclePort::variant(
+        vehicle_type,
+        fleet_mgr.active[contract_idx].vehicles_spawned_today + 1,
+    );
+    // Contract dispatch can choose a different truck before departure.
+    // A vehicle already on the road keeps its original inlet.
+    let Some((port, compatible_bays)) = std::iter::once(port)
+        .chain(
+            vehicle_type
+                .inlets()
+                .iter()
+                .map(|&inlet| crate::components::VehiclePort::new(vehicle_type, Some(inlet))),
+        )
+        .find_map(|port| {
+            let bays: Vec<_> = charger_bays
+                .iter()
+                .filter(|(x, y, pad)| {
+                    site_state
+                        .grid
+                        .get_content(*x, *y)
+                        .accepts_vehicle(vehicle_type)
+                        && pad.accepts_port(port)
+                })
+                .collect();
+            (!bays.is_empty()).then_some((port, bays))
+        })
+    else {
         return;
-    }
+    };
 
     let available_compatible: Vec<_> = compatible_bays
         .iter()
@@ -257,6 +279,7 @@ pub fn fleet_spawn_system(
             &charger_bay_positions,
         ) {
             let driver = Driver {
+                inlet: Some(port.inlet),
                 id: driver_id.clone(),
                 evcc_id,
                 vehicle_name,
@@ -307,6 +330,7 @@ pub fn fleet_spawn_system(
             });
         } else {
             let driver = Driver {
+                inlet: Some(port.inlet),
                 id: driver_id.clone(),
                 evcc_id,
                 vehicle_name,
@@ -362,6 +386,7 @@ pub fn fleet_spawn_system(
         };
 
         let driver = Driver {
+            inlet: Some(port.inlet),
             id: driver_id.clone(),
             evcc_id,
             vehicle_name,
@@ -1478,6 +1503,7 @@ mod tests {
         }
         site.demand_state.enabled = false;
         site.driver_schedule.drivers.push(DriverData {
+            inlet: None,
             id: "scheduled".into(),
             vehicle: VehicleType::Sedan,
             arrival_time: 5. * 3600.,

@@ -186,9 +186,8 @@ impl Stroke {
         let open = Quat::from_rotation_z(-0.64) * Quat::from_rotation_y(0.21);
         let thumb = Transform::from_translation(SADDLE.lerp(goal - aim * (PAD - SADDLE), press))
             .with_rotation(open.slerp(aim, press));
-        // Rest the lower gauntlet underneath the flexible strain relief.
-        // Supporting the barrel here would mask the trigger with the
-        // thick wrist armour as the other hand squeezes the release.
+        // Rest the lower glove under the strain relief so the cuff leaves
+        // the trigger visible while the other hand squeezes the release.
         let support = point(charger::tail(model)) + q * vec3(-0.022, -0.016, 0.002);
         Self {
             palm,

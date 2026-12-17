@@ -7,6 +7,7 @@ use kilowatt_tycoon::resources::SiteArchetype;
 pub(in crate::live) struct Layout {
     pub site: SiteArchetype,
     pub schedule: Board,
+    pub lineup: bool,
 }
 
 impl Default for Layout {
@@ -14,11 +15,24 @@ impl Default for Layout {
         Self {
             site: SiteArchetype::GasStation,
             schedule: Board::new(2, 2, 0),
+            lineup: false,
         }
     }
 }
 
 impl Layout {
+    pub(in crate::live) fn new(site: SiteArchetype, schedule: Board, gear: &Electrical) -> Self {
+        // A dedicated MCS cell needs a wider enclosure even if the
+        // property's managed service is smaller than its branch frame.
+        let lineup =
+            gear.main.bus_amps >= 3000 || gear.branches.iter().any(|b| b.breaker.amps >= 2000);
+        Self {
+            site,
+            schedule,
+            lineup,
+        }
+    }
+
     pub(in crate::live) fn columns(self) -> usize {
         self.schedule.columns()
     }
@@ -34,16 +48,21 @@ impl Layout {
     /// Outside dimensions, including the stainless corner rails. The
     /// clearances around the hinge pins and the hasps don't scale with size.
     pub(in crate::live) fn width(self) -> f32 {
-        match self.columns() {
-            2 => 1.10,
-            4 => 1.88,
-            6 => 2.18,
-            _ => 2.68,
+        match (self.columns(), self.lineup) {
+            (2, false) => 1.10,
+            (2, true) => 1.56,
+            (4, false) => 1.88,
+            (4, true) => 2.42,
+            (6, false) => 2.18,
+            (6, true) => 2.66,
+            (_, false) => 2.68,
+            (_, true) => 3.02,
         }
     }
 
     pub(in crate::live) fn height(self) -> f32 {
-        if self.schedule.slots <= 2 { 1.84 } else { 2.12 }
+        let base = if self.schedule.slots <= 2 { 1.84 } else { 2.12 };
+        if self.lineup { base + 0.13 } else { base }
     }
 
     pub(in crate::live) fn center(self) -> f32 {
@@ -74,7 +93,7 @@ impl Layout {
             FleetDepot => 2,
             ScooterHub => 3,
             Marina => 4,
-            Dirtworks => 6,
+            Dirtworks => 5,
         }
     }
 

@@ -3,6 +3,7 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { contact } from './dirtworks-audio.mjs'
 
 const hz = 48000
 const frames = 30
@@ -71,18 +72,28 @@ export function dialogue (source, dir, locale, cues) {
   return voice
 }
 
+// The tag is off camera. Mixing it separately keeps the host's lips at
+// rest and preserves the breath before the gear shift into the closing line.
+export function announce (voice, dir, locale, [start, end]) {
+  const raw = read(join(dir, 'tag-' + locale + '.mp3'))
+  const tag = level(fit(raw, (end - start) * perFrame))
+  if (voice.slice(start * perFrame).some(v => Math.abs(v) > 0.015)) throw new Error('Announcer overlaps host')
+  voice.set(tag, start * perFrame)
+  return voice
+}
+
 // Continuous ambience, gravel and electrical whine are procedural. Layer
 // actual close transients over that bed, measuring offsets from each take.
 export function spotEffects (dir, foley) {
   const bus = new Float32Array(samples * 2)
   const clips = new Map()
-  const spot = (name, start, gain, from, to = from, rate = 1) => {
+  const spot = (name, start, gain, from, to = from, rate = 1, limit = 30) => {
     if (!clips.has(name)) {
       const sound = float(ff(['-i', join(dir, name + '.mp3'), '-af', 'highpass=f=35']))
       clips.set(name, sound)
     }
     const sound = clips.get(name)
-    const frames = Math.floor((sound.length - 1) / rate)
+    const frames = Math.floor(Math.min(limit * hz, (sound.length - 1) / rate))
     for (let j = 0; j < frames; j++) {
       const i = Math.round(start * hz) + j
       if (i < 0 || i >= samples) continue
@@ -94,13 +105,22 @@ export function spotEffects (dir, foley) {
       bus[i * 2 + 1] += Math.sqrt(0.5 + 0.46 * pan) * v
     }
   }
-  spot('tyres', 0.05, 0.56, 0.77, -0.75)
-  spot('tyres', 4.98, 0.72, -0.65, 0.87, 0.823)
-  spot('crunch', 6.631, 0.96, 0.24, 0.56, 0.928)
-  spot('scrape', 13.901, 1.29, 0.19, 0.41, 0.891)
-  spot('collapse', 21.807, 0.61, 0.62, 0.133, 0.922)
+  spot('tyres', 1.19, 0.45, 0.77, -0.75, 1.12, 3.42)
+  spot('tyres', contact - 1.87, 0.42, -0.65, 0.87, 0.92, 4.56)
+  spot('crunch', contact - 0.219, 0.96, 0.24, 0.56, 0.928)
+  spot('gravel', contact - 0.527, 1.28, -0.3, 0.09, 1.06, 1.64)
+  spot('bucket', 13.793, 0.235, 0.313)
+  spot('scrape', 13.901, 0.98, 0.19, 0.41, 0.891)
+  spot('keys', 15.211, 0.395, -0.156, -0.051, 1.088, 1.916)
+  spot('casters', 20.202, 0.554, 0.09, 0.23, 1.485, 0.921)
+  spot('rivet', 23.131, 3.82, 0.573, 0.157, 0.83)
+  spot('forms', 23.619, 1.19, 0.62, -0.18, 0.95, 1.34)
+  spot('gravel', 23.834, 1.67, 0.088, 0.287, 1.206, 1.383)
+  spot('forms', 25.384, 0.545, -0.17, 0.35, 1.28, 0.531)
+  spot('casters', 27.856, 1.21, -0.21, -0.08, 1.311, 1.471)
+  spot('collapse', 22.684, 0.61, 0.62, 0.133, 0.922)
   spot('plug', 27.579, 0.71, 0.21)
-  spot('wall', 29.114, 0.77, -0.194)
+  spot('wall', 29.391, 0.83, -0.194)
   const result = Buffer.alloc(samples * 4)
   for (let i = 0; i < bus.length; i++) {
     const x = foley.readInt16LE(2 * i) / 32768
@@ -109,7 +129,25 @@ export function spotEffects (dir, foley) {
   return result
 }
 
-export function mix (foley, voice) {
+export function score (dir) {
+  const music = float(execFileSync('ffmpeg', ['-nostdin', '-loglevel', 'error',
+    '-i', join(dir, 'score.mp3'), '-af', 'highpass=f=38', '-ar', String(hz), '-ac', '2',
+    '-f', 'f32le', '-'], { maxBuffer: 14 * 1024 ** 2 }))
+  if (music.length < 2 * samples) throw new Error('Expected a complete 30-second score')
+  const pcm = Buffer.alloc(samples * 4)
+  for (let i = 0; i < samples; i++) {
+    const t = i / hz
+    const fade = Math.min(1, t * 4, (30 - t) * 1.8)
+    const whisper = Math.min(1, (t - 5.29) * 1.4, (10.71 - t) * 1.47)
+    const action = Math.max(0, whisper, Math.min(1, (t - 21.68) * 1.8, (25.361 - t) * 1.37))
+    for (let c = 0; c < 2; c++) {
+      pcm.writeInt16LE(Math.round(32760 * Math.tanh(music[2 * i + c] * fade * (0.32 - 0.153 * action))), i * 4 + c * 2)
+    }
+  }
+  return pcm
+}
+
+export function mix (foley, voice, music) {
   const out = Buffer.alloc(samples * 4)
   const stem = Buffer.alloc(samples * 2)
   let duck = 0
@@ -122,7 +160,8 @@ export function mix (foley, voice) {
       const at = i * 4 + side * 2
       const bed = foley.readInt16LE(at) / 32768
       const early = (voice[i - 1064 - 127 * side] || 0) * 0.036 + (voice[i - 2015 + 237 * side] || 0) * 0.022
-      const s = (dry + early) * 0.91 + bed * (1 - duck * 0.31)
+      const underscore = (music?.readInt16LE(at) ?? 0) / 32768
+      const s = (dry + early) * 0.98 + bed * (0.959 - duck * 0.334) + underscore * (1 - 0.39 * duck)
       out.writeInt16LE(Math.round(Math.max(-0.88, Math.min(0.88, s)) * 32767), at)
     }
   }

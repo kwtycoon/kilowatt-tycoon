@@ -5,7 +5,8 @@ import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promise
 import { join, resolve } from 'node:path'
 import sharp from 'sharp'
 import { locationSound } from './dirtworks-audio.mjs'
-import { dialogue, mix, spotEffects } from './dirtworks-voice.mjs'
+import { endCard } from './dirtworks-card.mjs'
+import { announce, dialogue, mix, score, spotEffects } from './dirtworks-voice.mjs'
 
 const out = resolve(process.argv[2] ?? join(import.meta.dirname, '../captures/dirtworks'))
 const scale = process.env.KW_FILM_UHD === '1' ? 2 : 1
@@ -20,7 +21,7 @@ const source = resolve(process.env.KW_FILM_PLATE || join(out, 'dirtworks-clean' 
 const title = french ? 'Zéro émission. Petit incident.' : 'Zero Emissions. Minor Incident.'
 const name = 'zero-emissions-minor-incident' + (voice || french ? '-' + locale : '')
 const fontfile = resolve(import.meta.dirname, '../art/Lato-Bold.ttf')
-const logo = resolve(import.meta.dirname, '../../assets/ui/logo_full.png')
+const tag = JSON.parse(await readFile(resolve(import.meta.dirname, 'dirtworks-tag.json'), 'utf8'))[locale]
 // [first frame, first frame after the line, text]. Let the sound of the
 // shell, the fallen air conditioner and the wall land in the gaps.
 const cues = JSON.parse(await readFile(resolve(import.meta.dirname, french ? '../live/dirtworks/film/dialogue.fr-CA.json' : '../live/dirtworks/film/dialogue.json'), 'utf8'))
@@ -44,7 +45,10 @@ async function caption (text, file) {
   await frame.png().toFile(file)
 }
 async function render (dir) {
-  const cuesheet = cues.map(([a, b, text], i) => `${i + 1}\n${time(a)} --> ${time(b)}\n${text}\n`).join('\n')
+  // The announcer cue goes in the SRT. Its on-screen copy is the offer
+  // ribbon in the closing graphic, clear of the connector and the chair.
+  const lines = voice === 'elevenlabs' ? [...cues, tag] : cues
+  const cuesheet = lines.map(([a, b, text], i) => `${i + 1}\n${time(a)} --> ${time(b)}\n${text}\n`).join('\n')
   await writeFile(join(dir, name + '.srt'), cuesheet)
   const takes = resolve(import.meta.dirname, '../../.local-audio/dirtworks')
   const recorded = voice === 'elevenlabs'
@@ -53,7 +57,16 @@ async function render (dir) {
   await writeFile(join(dir, 'sound.pcm'), foley)
   if (voice) {
     const actor = recorded ? join(takes, 'ant-' + locale + '.wav') : voice
-    const { out, stem } = mix(foley, dialogue(actor, dir, locale, cues))
+    const music = recorded && process.env.KW_FILM_SCORE !== '0' ? score(takes) : null
+    if (music) {
+      const scoreFile = 'dirtworks-score.wav'
+      execFileSync('ffmpeg', ['-nostdin', '-loglevel', 'error', '-f', 's16le', '-ar', '48000',
+        '-ac', '2', '-i', '-', '-c:a', 'pcm_s16le', scoreFile], { cwd: dir, input: music })
+      outputs.push(scoreFile)
+    }
+    const track = dialogue(actor, dir, locale, cues)
+    if (recorded) announce(track, takes, locale, tag)
+    const { out, stem } = mix(foley, track, music)
     await writeFile(join(dir, 'mix.pcm'), out)
     const file = 'dirtworks-' + locale + '-voice.wav'
     execFileSync('ffmpeg', ['-nostdin', '-loglevel', 'error', '-f', 's16le', '-ar', '48000',
@@ -76,15 +89,18 @@ async function render (dir) {
   add('blank.png', 900 - prev)
   cuts.push('file blank.png', 'option framerate 30', '')
   await writeFile(join(dir, 'cues.ffconcat'), cuts.join('\n'))
-  const wordmark = await sharp(logo).resize({ width: 763 * scale }).png().toBuffer()
-  await sharp({ create: { width, height, channels: 4, background: '#0c1724' } })
-    .composite([{ input: wordmark }]).png().toFile(join(dir, 'end.png'))
+  await endCard(join(dir, 'end.png'), french, scale)
+  // Off-centre the optical axis for the offer without shrinking the action.
+  const offset = 332 * scale
+  const offerFrame = 806
   const clip = name + suffix + '.mp4'
   execFileSync('ffmpeg', ['-nostdin', '-loglevel', 'error', '-threads', '3', '-i', source,
     '-f', 'concat', '-safe', '0', '-i', 'cues.ffconcat', '-i', 'end.png',
     '-f', 's16le', '-ar', '48000', '-ac', '2', '-i', voice ? 'mix.pcm' : 'sound.pcm',
     '-filter_complex_threads', '2', '-filter_complex',
-    "[0:v][1:v]overlay=0:H-h-44*" + scale + "[story];[story][2:v]overlay=enable='gte(n,880)'[picture]",
+    `[0:v][1:v]overlay=0:H-h-44*${scale}[story];` +
+      `[story]pad=iw+${offset}:ih:${offset}:0,crop=${width}:ih:'if(lt(n,${offerFrame}),${offset},0)':0[right];` +
+      `[right][2:v]overlay=0:0:enable='gte(t,${offerFrame}/30)'[picture]`,
     '-map', '[picture]', '-map', '3:a:0', '-c:v', 'libx264', '-threads', '3',
     '-preset', 'veryfast', '-crf', '15', '-pix_fmt', 'yuv420p', '-colorspace', 'bt709', '-color_primaries', 'bt709',
     '-color_trc', 'bt709', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart',

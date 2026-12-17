@@ -38,6 +38,7 @@ struct Close;
 #[derive(Component, Copy, Clone)]
 enum Field {
     Status,
+    SupplyLabel,
     Load,
     Total,
     Charger(usize),
@@ -232,7 +233,20 @@ fn mount(mut commands: Commands, server: Res<AssetServer>) {
             ));
 
             block(p, rect(0., 52., 364., 1.), LINE, 0.);
-            label(p, 18., 60., "Grid load", 16., PAPER);
+            p.spawn((
+                Field::SupplyLabel,
+                Text::new("Grid load"),
+                face(13.),
+                TextColor(PAPER),
+                TextLayout::new_with_no_wrap(),
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: px(18.),
+                    top: px(60.),
+                    ..default()
+                },
+                Pickable::IGNORE,
+            ));
             value(p, Field::Load, 278., 61., 14., DIM);
             value(p, Field::Percent, 346., 57., 20., GRID);
             for (y, mark) in [(LOAD_Y, Mark::Load), (CHARGE_Y, Mark::Charge)] {
@@ -476,13 +490,20 @@ fn refresh(
     let battery = &site.bess_state;
     let tariff = &site.site_energy_config;
     let chart = history.chart(site.id);
-    let step = match meter.peak_demand_kw {
+    // Warm-up averages can exceed every complete demand window.
+    let high = chart
+        .kw
+        .iter()
+        .flatten()
+        .copied()
+        .fold(meter.peak_demand_kw, f32::max);
+    let step = match high {
         x if x > 1000. => 100.,
         x if x > 100. => 20.,
         x if x > 10. => 2.,
         _ => 1.,
     };
-    let axis_max = (meter.peak_demand_kw / step).ceil().max(1.) * step;
+    let axis_max = (high / step).ceil().max(1.) * step;
     let loading_tint = match r.loading {
         Some(load) if load >= 1. => WARNING,
         Some(load) if load >= 0.85 => GOLD,
@@ -500,6 +521,16 @@ fn refresh(
                 };
                 color.set_if_neq(TextColor(tint));
                 name.into()
+            }
+            Field::SupplyLabel => {
+                let limit = site.supply_limit.label();
+                if build.is_open && !limit.is_empty() {
+                    color.set_if_neq(TextColor(GOLD));
+                    format!("Grid · {limit}")
+                } else {
+                    color.set_if_neq(TextColor(PAPER));
+                    "Grid load".into()
+                }
             }
             Field::Load => format!(
                 "{:.0} / {:.0} kVA",
@@ -536,6 +567,9 @@ fn refresh(
                 _ if site.grid.total_battery_kwh == 0. => "Not installed",
                 b if b > 0. => "Discharging",
                 b if b < 0. => "Charging",
+                _ if battery.soc_percent() <= 100. * battery.reserve_fraction + 0.01 => {
+                    "At reserve"
+                }
                 _ => "Idle",
             }
             .into(),
@@ -556,6 +590,9 @@ fn refresh(
                 tariff.demand_window_seconds / 60.,
                 meter.current_avg_kw
             ),
+            Field::Peak if meter.closing_demand_kw() > meter.peak_demand_kw => {
+                format!("{:.1} kW est.", meter.closing_demand_kw())
+            }
             Field::Peak => format!("{:.1} kW", meter.peak_demand_kw),
             Field::Axis(i) => {
                 if chart.count < 2 {
@@ -597,7 +634,7 @@ fn refresh(
                 .map_or_else(String::new, |v| rate(v, "kW")),
             Field::EnergyCost => amount(meter.total_energy_cost),
             Field::ExportCredit => amount(-meter.total_export_revenue),
-            Field::DemandCost => amount(meter.demand_charge),
+            Field::DemandCost => amount(meter.closing_demand_charge()),
             Field::Net => amount(r.net_cost),
         };
         if text.0 != value {

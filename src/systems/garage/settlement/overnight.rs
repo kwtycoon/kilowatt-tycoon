@@ -101,6 +101,14 @@ impl HeldWork {
         self.site == site && self.cabinet.matches(c)
     }
 
+    pub(crate) fn isolated(&self, site: SiteId, c: &Charger) -> bool {
+        self.site == site
+            && (self.cabinet.matches(c)
+                || self.outages.iter().any(|(unit, _)| unit.matches(c))
+                || self.work.circuit == Circuit::Main
+                    && self.peer.as_ref().is_some_and(|p| p.matches(c)))
+    }
+
     pub(crate) fn technician(&self) -> bool {
         self.work.tech
     }
@@ -144,10 +152,10 @@ impl HeldWork {
         {
             return false;
         }
-        let connector = c.connector_price() as f32;
+        let connector = c.connector_price_for((1 - q.target).min(w.count - 1)) as f32;
         let gross = q
             .fault
-            .map_or(connector, |f| f.parts_price(c.cable_replacement_cost()));
+            .map_or(c.connector_price_for(q.target) as f32, |f| f.parts_price(c));
         let net = if q.prepaid {
             0.
         } else {
@@ -350,6 +358,7 @@ impl Desk<'_, '_> {
         let (_, c, _) = self.units.get(order.unit).map_err(|_| "Station removed.")?;
         let mut work = order.work.clone();
         work.last = None;
+        work.voltage = None;
         if !work.opened {
             work.original = c.connectors.heads;
         }
@@ -423,6 +432,7 @@ impl Desk<'_, '_> {
         }
         let mut order = Order {
             unit,
+            worker: Worker::new(held.work.tech, Some(held.operator)),
             outages: supply.outages,
             site: held.site,
             board: self.directory(held.site),
@@ -433,6 +443,8 @@ impl Desk<'_, '_> {
                 board: supply.board,
                 circuit: supply.circuit,
                 legacy_neighbour: None,
+                verified: false,
+                recheck: true,
                 ..held.work
             },
             can_park: false,
@@ -441,13 +453,16 @@ impl Desk<'_, '_> {
         if order.work.power.spec.rated_kw == 0. {
             order.work.power = RackJob::new(c, order.work.quote.target);
         }
+        if order.work.power.spec.count == 0 {
+            order.work.power.spec = c.rack_spec();
+        }
         if !self.current(&order) {
             return Err("The ticket changed. The bay remains closed.");
         }
         if supply.release_legacy {
             self.restore_outages(&mut order);
         }
-        order.work.facts = "Job resumed. The lock, tag and original parts are still in place.";
+        order.work.facts = "Lock and tag retained. Verify isolation again before resuming.";
         if let Some(memory) = self.morning.held.as_deref_mut() {
             memory.record = None;
         }

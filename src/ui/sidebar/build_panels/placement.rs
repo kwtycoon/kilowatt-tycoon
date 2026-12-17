@@ -32,6 +32,7 @@ pub(super) fn spawn(panel: &mut ChildSpawnerCommands, section: ActivePanel) {
 
 #[derive(Resource, Default)]
 pub struct PlacementGuide {
+    wiring: crate::systems::garage::Wiring,
     key: Option<(SiteId, u64, BuildTool, bool)>,
     anchors: Vec<(i32, i32)>,
 }
@@ -51,9 +52,10 @@ impl PlacementGuide {
     fn refresh(&mut self, site: &SiteState, tool: BuildTool, game: &GameState, kit: Kit) -> bool {
         let affordable = game.can_afford_build(kit.price(tool));
         let key = (site.id, site.grid.revision, tool, affordable);
-        if self.key == Some(key) {
+        if self.key == Some(key) && self.wiring == kit.wiring {
             return false;
         }
+        self.wiring = kit.wiring;
         self.key = Some(key);
         self.anchors.clear();
         if affordable && tool.equipment().is_some() {
@@ -97,6 +99,18 @@ fn advice(
         return ("Insufficient funds for this tool.".into(), true);
     }
     if panel == ActivePanel::BuildChargers {
+        if guide.wiring == crate::systems::garage::Wiring::Nacs && guide.anchors.is_empty() {
+            return ("NACS needs a compatible passenger bay.".into(), true);
+        }
+        if tool == BuildTool::ChargerMCS1000
+            && guide.anchors.is_empty()
+            && site.archetype == SiteArchetype::Marina
+        {
+            return (
+                "MCS needs a road or quarry bay for semis or quarry machines.".into(),
+                true,
+            );
+        }
         let free = grid
             .get_parking_bays()
             .len()
@@ -124,6 +138,7 @@ fn advice(
             };
         }
         let help = match site.archetype {
+            _ if tool == BuildTool::ChargerMCS1000 => "MCS serves semis and quarry machines.",
             SiteArchetype::ScooterHub => "Scooters and motorcycles use Level 2.",
             SiteArchetype::FleetDepot => "Buses and semis need DC fast charging.",
             _ => "Choose a charger and click a marked pad.",

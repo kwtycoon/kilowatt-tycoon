@@ -143,18 +143,21 @@ fn cable(q: &mut ChildSpawnerCommands, ui: &Style, s: &Session) {
     let w = s.work();
     q.spawn(row(6.)).with_children(|r| {
         for i in 0..w.count {
+            let family = s.leads.standard(i);
             let state = if i == w.quote.target && s.cut {
                 if w.quote.fault == Some(FaultType::CableTheft) {
                     "Missing".into()
                 } else {
                     "Cut".into()
                 }
+            } else if let Some(issue) = w.original[i].issue(family) {
+                issue.to_string()
             } else {
                 format!("{}% worn", LeadWear::display_percent(w.original[i].wear()))
             };
             ui.small(
                 r,
-                &format!("Cable {}   ·   {state}", HEAD[i]),
+                &format!("{} · {}   ·   {state}", HEAD[i], family.name()),
                 Do(Action::Select(i)),
                 w.head == i,
             );

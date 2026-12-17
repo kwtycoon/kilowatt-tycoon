@@ -4,12 +4,15 @@ use super::*;
 use crate::live::{Orbit, Scene, traffic::{quarry, access::Inlets}};
 use kilowatt_tycoon::components::VehicleType::*;
 use std::collections::HashSet;
+use crate::live::workshop::{self, Action, View, Workshop};
+use kilowatt_tycoon::resources::SelectedChargerEntity;
 
 #[derive(Resource,Default)]
 struct Trial {
     ticks:usize,
     frame:usize,
     mockups:Vec<Entity>,
+    mcs_session:bool,
     served:HashSet<VehicleType>,
     left:HashSet<VehicleType>,
     seen:HashSet<Entity>,
@@ -30,12 +33,48 @@ pub(super) fn install(app:&mut App) {
             assert!(!matches!(state.get(), AppState::DayEnd|AppState::GameOver)&&test.ticks<3600,
                 "Dirtworks did not settle in {:?}. Charged {:?}, departed {:?}",state.get(),test.served,test.left);
         })
+        .add_systems(Update, inspect_lead.before(workshop::control).run_if(in_state(AppState::Playing)))
         .add_systems(PostUpdate, inspect
             .after(crate::live::garage::ServiceCamera)
             .after(crate::live::sync_camera)
             .before(bevy::camera::CameraUpdateSystems)
             .before(TransformSystems::Propagate)
             .run_if(in_state(AppState::Playing)));
+}
+
+// Exercise the real inspector on the paid MCS unit before admitting traffic.
+fn inspect_lead(
+    trial: Res<Trial>,
+    mut selected: ResMut<SelectedChargerEntity>,
+    chargers: Query<(Entity, &Charger)>,
+    mut keys: ResMut<ButtonInput<KeyCode>>,
+    mut buttons: Query<(&Action, &mut Interaction)>,
+    active: Query<&Workshop>,
+) {
+    match trial.frame {
+        280 => {
+            selected.0 = Some(chargers.iter().find(|(_, c)| c.connector_name() == "MCS").unwrap().0);
+            keys.press(KeyCode::KeyI);
+        }
+        281 => keys.release(KeyCode::KeyI),
+        291 => {
+            let (_, mut interaction) = buttons.iter_mut()
+                .find(|(action, _)| **action == Action::View(View::Pinout)).unwrap();
+            *interaction = Interaction::Pressed;
+        }
+        298 => {
+            let w = active.single().unwrap();
+            assert_eq!(w.view, View::Pinout);
+            assert_eq!(w.inlet, workshop::Family::Mcs);
+        }
+        303 => keys.press(KeyCode::Escape),
+        304 => {
+            keys.release(KeyCode::Escape);
+            selected.0 = None;
+            assert!(active.is_empty());
+        }
+        _ => {}
+    }
 }
 
 fn snapshot(commands:&mut Commands,test:&mut Trial,name:&str) {
@@ -60,7 +99,7 @@ fn inspect(
     parts:Res<Inlets>,
     mut build:ResMut<BuildState>,
     mut game:ResMut<GameState>,
-    mut camera:Single<(&mut Transform,&mut Camera),With<Orbit>>,
+    mut camera:Single<(&mut Transform,&mut Camera,Option<&mut bevy::post_process::dof::DepthOfField>),With<Orbit>>,
     mut hud:Single<&mut Camera,(With<IsDefaultUiCamera>,Without<Orbit>)>,
     mut exit:MessageWriter<AppExit>,
     drivers:Query<(Entity,&Driver,&VehicleMovement)>,
@@ -74,7 +113,7 @@ fn inspect(
     assert_eq!(site.grid.get_charger_bays().len(),6);
     test.frame+=1;
     let f=test.frame;
-    hud.is_active=false;
+    hud.is_active=(281..=303).contains(&f);
     camera.1.sub_camera_view=None;
 
     if f==1 {
@@ -104,6 +143,13 @@ fn inspect(
         for e in test.mockups.drain(..) {commands.entity(e).despawn();}
     } else if f<192 {
         let (tag,view,center)=match f {
+            144..=147 => ("island",vec3(-2.14,3.333,8.734),vec3(-8.186,3.546,-4.054)),
+            148..=151 => {
+                let unit = chargers.iter().find(|c| c.connector_name() == "MCS").unwrap();
+                let base = crate::live::equipment::mounting(&scene, site, unit.grid_position.unwrap());
+                ("mcs", base.transform_point(vec3(1.92, 1.74, 3.64)),
+                    base.transform_point(vec3(-0.075, 1.08, 0.)))
+            }
             80..=87=>("frontage",vec3(-30.,9.6,36.),vec3(-3.,4.7,-22.)),
             88..=95=>("overview",eye,aim),
             96..=103=>("cabinet",vec3(13.,4.1,10.),vec3(6.,3.17,0.)),
@@ -117,11 +163,11 @@ fn inspect(
             168..=175=>("module",vec3(34.396,1.517,-27.275),vec3(35.145,1.258,-29.281)),
             176..=183=>("trolley",vec3(27.181,1.74,-27.175),vec3(25.469,1.023,-28.844)),
             184..=191=>("gantry",vec3(0.119,4.47,-13.688),vec3(-10.,3.5,0.)),
-            _=>("island",vec3(-2.14,3.333,8.734),vec3(-8.186,3.546,-4.054))
+            _ => unreachable!(),
         };
         eye=view;
         aim=center;
-        if f%8==4 {snapshot(&mut commands,&mut test,tag);}
+        if f%8==4 || f==146 {snapshot(&mut commands,&mut test,tag);}
     } else if f<280 {
         // Promotional compositions use the same vehicle rigs on the
         // actual numbered pads. Remove every prop before opening.
@@ -151,9 +197,14 @@ fn inspect(
         if f%8==4 {snapshot(&mut commands,&mut test,tag);}
     } else {
         if f==280 { for e in test.mockups.drain(..){commands.entity(e).despawn();} }
+        if f < 310 {
+            if f == 289 { snapshot(&mut commands, &mut test, "mcs-plug"); }
+            if f == 299 { snapshot(&mut commands, &mut test, "mcs-pinout"); }
+            return;
+        }
         let study=std::env::args().any(|a|a=="--yard-study");
         if !study {
-            if f==280 {
+            if f==310 {
                 assert_eq!(site.driver_schedule.drivers.len(),MACHINES.len());
                 // Stuck sockets are covered in the dedicated rescue pass.
                 for mut c in &mut chargers {c.connector_jam_chance=0.;}
@@ -181,6 +232,20 @@ fn inspect(
                         requested=true;
                     }
                 }
+                if kind == HaulTruck && driver.state == kilowatt_tycoon::components::DriverState::Charging {
+                    let unit = chargers.get(driver.assigned_charger.unwrap()).unwrap();
+                    assert_eq!(unit.connector_name(), "MCS");
+                    assert_eq!(unit.connectors.engaged, Some(0));
+                    assert_eq!(unit.lead_count(), 1);
+                    if !requested && !test.mcs_session && driver.charge_received_kwh > 10. {
+                        let base = crate::live::equipment::mounting(&scene, site, unit.grid_position.unwrap());
+                        eye = base.transform_point(vec3(10.44, 2.35, 3.02));
+                        aim = base.transform_point(vec3(0.05, 1.94, 1.92));
+                        snapshot(&mut commands, &mut test, "mcs-session");
+                        test.mcs_session = true;
+                        requested = true;
+                    }
+                }
                 if driver.state==kilowatt_tycoon::components::DriverState::Charging && driver.charge_received_kwh>0.
                     && let Some(body)=poses.body.get(&entity)
                 {
@@ -198,11 +263,17 @@ fn inspect(
             }
         }
         if (study || test.left.len()==4) && test.submitted==test.completed {
-            if !study {assert_eq!(test.served.len(),4,"Missing a charge close-up");}
+            if !study {
+                assert!(test.mcs_session, "Haul truck did not draw energy from MCS");
+                assert_eq!(test.served.len(),4,"Missing a charge close-up");
+            }
             game.ledger.verify_cash(game.cash).unwrap();
             println!("Verified Dirtworks opening, {} images and {} types of electric plant charged and released.",test.completed,test.left.len());
             exit.write(AppExit::Success);
         }
+    }
+    if (148..=151).contains(&f) && let Some(lens) = camera.2.as_mut() {
+        lens.focal_distance = eye.distance(aim) - 0.3;
     }
     *camera.0=Transform::from_translation(eye).looking_at(aim,Vec3::Y);
 }

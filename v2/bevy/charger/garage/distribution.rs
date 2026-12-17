@@ -107,7 +107,7 @@ fn backing(l: Layout, g: &mut Group) {
         card + Vec3::Z * 0.0033 * k,
         0.255 * k,
         0.319 * k,
-        [256 * (l.model - 2), 512, 256, 320],
+        [204 * (l.model - 2), 512, 204, 320],
     );
     p.rubber.case(
         Front,
@@ -217,7 +217,7 @@ fn carrier(l: Layout, g: &mut Group) {
         mm(0., height - 71., 3.),
         0.143,
         0.071,
-        [256 * (l.model - 2), 384, 256, 128],
+        [204 * (l.model - 2), 384, 204, 128],
     );
     for sign in [-1., 1.] {
         let x = (width + 262.) * 0.25 * sign;
@@ -283,9 +283,13 @@ fn intake(l: Layout, g: &mut Group) {
     let p = &mut g.parts;
     let mid = if l.model == 2 { -51. } else { -69. };
     let x_aux = if l.model == 2 { 96. } else { 129. };
-    let pitch = if l.model == 4 { 52. } else { 43. };
-    let heavy = if l.model == 4 { 10. } else { 7. };
-    let shell = if l.model == 4 { 0xaab9bd } else { STONE };
+    let pitch = if matches!(l.model, 4 | MCS) { 52. } else { 43. };
+    let heavy = if matches!(l.model, 4 | MCS) { 10. } else { 7. };
+    let shell = if matches!(l.model, 4 | MCS) {
+        0xaab9bd
+    } else {
+        STONE
+    };
     let left = mid - pitch;
     // Sealed entry shelf. Every gland, including the small earth
     // returns, has a real socket instead of ending above the floor.
@@ -540,7 +544,7 @@ fn branches(l: Layout, g: &mut Group) {
                         mm(x + j * 30., if d < 0. { 565. } else { 923. }, 13.),
                         mm(x + j * 30., if d < 0. { 551. } else { 945. }, 8.),
                     ],
-                    if l.model == 4 { 8. } else { 6.3 },
+                    if matches!(l.model, 4 | MCS) { 8. } else { 6.3 },
                     if j == 0. {
                         ORANGE
                     } else if j < 0. {
@@ -634,7 +638,7 @@ fn output(l: Layout, g: &mut Group) {
         for d in [-1_f32, 1.] {
             let dx = 31. * d;
             let c = if d < 0. { BLACK } else { ORANGE };
-            let r = if l.model == 4 { 10. } else { 8. };
+            let r = if matches!(l.model, 4 | MCS) { 10. } else { 8. };
             let base = a + mm(dx, 0., 15.);
             p.rubber.turned(
                 base,
@@ -736,7 +740,7 @@ fn output(l: Layout, g: &mut Group) {
                     c,
                 );
                 collar(&mut p.steel, a + mm(dx, 66., 8.), r + 2., 12., STEEL);
-                if l.model != 4 {
+                if !matches!(l.model, 4 | MCS) {
                     p.rubber.case(
                         Front,
                         end + mm(0., -3., 6.),
@@ -775,7 +779,7 @@ fn output(l: Layout, g: &mut Group) {
         p.rubber
             .case(Front, header, mm(131., 35., 7.), 0.004, GRAPHITE);
         mark(&mut g.ink, header + mm(0., 0., 4.), 116., 27., 14 + i);
-        if l.model != 4 {
+        if !matches!(l.model, 4 | MCS) {
             let q = mm(x, deck - 26., 15.);
             p.steel.case(Front, q, mm(126., 48., 22.), 0.004, 0x9aabaf);
             for j in -7..=7 {
@@ -789,7 +793,7 @@ fn output(l: Layout, g: &mut Group) {
         }
     }
     mark(&mut g.ink, mm(-mid, 951., 19.), 105., 23., 2);
-    if l.model == 4 {
+    if matches!(l.model, 4 | MCS) {
         liquid(g, deck);
     } else if l.model == 5 {
         media(g, mid);

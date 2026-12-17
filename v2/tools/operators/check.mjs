@@ -438,12 +438,26 @@ function check(model, bytes) {
   }
   assert.equal(sources.size,g.images.length,'unreferenced images')
   console.log(`${model}.glb verified, ${seen.size} joints, ${triangles} triangles, ${materials.size} materials, ${sources.size} maps`)
+  if (model === 'ant' || service) {
+    // Repairs swap in separate arms. Texture indices are local to each GLB,
+    // so compare the shared pigments by material name.
+    const palette = new Map()
+    for (const name of ['Vermilion crew jacket', 'Cream sleeve tape', 'Mahogany cuticle',
+      'Graphite work gloves', 'Burnt orange suede']) {
+      const surface = g.materials.find(m => m.name === name)
+      assert(surface, `missing ${name} on ${model}`)
+      palette.set(name, surface.pbrMetallicRoughness.baseColorFactor ?? [1,1,1,1])
+    }
+    return palette
+  }
 }
 
+const palettes = {}
 for (const name of ['ant', 'mallard', 'doc', 'service']) {
   try {
-    check(name, await readFile(new URL(`../../art/operators/${name}.glb`, import.meta.url)))
+    palettes[name] = check(name, await readFile(new URL(`../../art/operators/${name}.glb`, import.meta.url)))
   } catch (error) {
     throw new Error(`${name}.glb failed validation`, {cause: error})
   }
 }
+assert.deepEqual(palettes.service, palettes.ant, 'repair arms differ from Antonia — rebuild both models')

@@ -201,9 +201,14 @@ pub fn handle_sell_site_clicks(
     mut game_state: ResMut<crate::resources::GameState>,
     mut sold_events: MessageWriter<crate::events::SiteSoldEvent>,
     transformers: Query<&crate::components::power::Transformer>,
+    units: Query<(&crate::components::Charger, &crate::components::BelongsToSite)>,
 ) {
     for (interaction, sell_btn) in &interaction_query {
         if *interaction == Interaction::Pressed {
+            if units.iter().any(|(c, owner)| owner.site_id == sell_btn.site_id &&
+                (c.isolated || c.connectors.service)) {
+                continue;
+            }
             info!("Attempting to sell site {:?}", sell_btn.site_id);
 
             match multi_site.sell_site_with_condition(sell_btn.site_id, |entity| {

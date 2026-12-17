@@ -102,7 +102,12 @@ impl RackJob {
             return c.rack == PowerRack::default();
         }
         let n = self.spec.count;
-        self.spec == c.rack_spec()
+        let mut original = self.spec;
+        // Old AC holds recorded the generic tier efficiency on a through path.
+        if n == 0 && original.efficiency == c.tier.efficiency() {
+            original.efficiency = 1.;
+        }
+        original == c.rack_spec()
             && self.rack == c.rack
             && (self.task == ServiceTask::Cable || n > 0 && c.current_fault.is_none())
             && self

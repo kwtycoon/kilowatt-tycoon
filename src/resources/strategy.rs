@@ -327,17 +327,29 @@ impl DynamicPricingConfig {
         energy_config: &SiteEnergyConfig,
         charger_utilization: f32,
     ) -> f32 {
+        self.price_for_period(
+            energy_config.current_tou_period(game_time),
+            energy_config.current_rate(game_time),
+            charger_utilization,
+        )
+    }
+
+    pub(crate) fn price_for_period(
+        &self,
+        period: super::TouPeriod,
+        utility_rate: f32,
+        charger_utilization: f32,
+    ) -> f32 {
         if let Some(override_price) = self.hacker_price_override {
             return override_price;
         }
         match self.mode {
             PricingMode::Flat => self.flat.price_kwh,
-            PricingMode::TouLinked => match energy_config.current_tou_period(game_time) {
+            PricingMode::TouLinked => match period {
                 crate::resources::TouPeriod::OffPeak => self.tou.off_peak_price,
                 crate::resources::TouPeriod::OnPeak => self.tou.on_peak_price,
             },
             PricingMode::CostPlus => {
-                let utility_rate = energy_config.current_rate(game_time);
                 let markup = utility_rate * (1.0 + self.cost_plus.markup_pct / 100.0);
                 markup.clamp(self.cost_plus.floor, self.cost_plus.ceiling)
             }
