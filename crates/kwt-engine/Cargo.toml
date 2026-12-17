@@ -1,0 +1,10 @@
+[package]
+name = "kwt-engine"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+bevy = { version = "0.17", default-features = false, features = ["std"] }
+serde = { version = "1", features = ["derive"] }

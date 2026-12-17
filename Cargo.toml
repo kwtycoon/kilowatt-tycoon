@@ -1,3 +1,9 @@
+[workspace]
+members = ["crates/kwt-engine"]
+default-members = ["."]
+exclude = ["v2/sim"]
+resolver = "3"
+
 [package]
 name = "kilowatt_tycoon"
 version = "0.1.0"
@@ -11,6 +17,7 @@ v2 = [
     "bevy/bevy_gltf", "bevy/jpeg", "bevy/bevy_post_process", "bevy/bevy_anti_alias",
 ]
 default = ["ocpp", "openadr", "ocpi"]
+headless = ["ocpp", "openadr", "ocpi"]
 # Use dynamic linking for faster native compilation (not supported for WASM)
 native = ["bevy/dynamic_linking"]
 # OCPP 1.6J WebSocket streaming (disabled by default)
@@ -21,6 +28,7 @@ openadr = ["dep:openleadr-wire"]
 ocpi = []
 
 [dependencies]
+kwt-engine = { path = "crates/kwt-engine" }
 bevy = { version = "0.17", default-features = false, features = [
     # Core
     "std",
@@ -82,6 +90,11 @@ futures-util = { version = "0.3", optional = true }
 
 [dev-dependencies]
 kwtycoon_sim = { path = "v2/sim" }
+
+[[example]]
+name = "network"
+path = "examples/network/main.rs"
+required-features = ["headless"]
 
 [[example]]
 name = "v2"

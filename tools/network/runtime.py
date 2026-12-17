@@ -1,0 +1,300 @@
+"""Local owner of a fixed-step Bevy process and its input journal."""
+
+import asyncio
+import fcntl
+import hashlib
+import json
+import sqlite3
+import time
+from collections import deque
+from datetime import UTC, datetime
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+HZ = 30
+ZONES = ["America/New_York", "America/Los_Angeles"]
+PADS = {
+    "DC-01": (1, 0),
+    "DC-02": (1, 1),
+    "AC-01": (2, 0),
+    "AC-02": (2, 1),
+    "AC-03": (2, 2),
+}
+
+
+def stamp():
+    return datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def encode(value):
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+
+def configs(mode, epoch):
+    def local(zone):
+        t = datetime.fromtimestamp(epoch, ZoneInfo(zone))
+        return t.hour * 3600 + t.minute * 60 + t.second
+
+    return [
+        {
+            "site": i + 1,
+            "layout": layout,
+            "seed": 42,
+            "utc_start": int(epoch) % 86400,
+            "start": local(ZONES[i]),
+            "supervised": mode != "local",
+            "arrivals_until": 2**53 - 1,
+        }
+        for i, layout in enumerate(("Edison", "FirstStreet"))
+    ]
+
+
+class Runner:
+    """One exclusive owner. Local checkpoints rebuild the same deterministic
+    worlds from the committed script and inputs, with all adapters detached.
+    """
+
+    def __init__(self, binary, directory, mode="local", backend=None):
+        directory = Path(directory)
+        directory.mkdir(parents=True, exist_ok=True)
+        self.lock = (directory / "owner.lock").open("a")
+        try:
+            fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            self.lock.close()
+            raise RuntimeError("another runner owns this network") from None
+        self.binary, self.mode = binary, mode
+        self.identity = [
+            4,
+            mode,
+            hashlib.sha256((backend or "local").encode()).hexdigest(),
+        ]
+        self.db = sqlite3.connect(directory / "pilot.sqlite")
+        self.db.executescript("""
+            PRAGMA journal_mode=WAL;
+            CREATE TABLE IF NOT EXISTS data(key TEXT PRIMARY KEY,value TEXT);
+            CREATE TABLE IF NOT EXISTS work_log(sequence INTEGER PRIMARY KEY,data TEXT);
+            CREATE TABLE IF NOT EXISTS commands(
+              sender TEXT, op TEXT, body TEXT, tick INTEGER, reason TEXT, PRIMARY KEY(sender,op));
+        """)
+        self.tick = self.seq = 0
+        self.feed = deque(maxlen=512)
+        self.pending = {}
+        self.state = None
+        self.process = None
+        self.last = 0
+        self.lag = self.missed = 0
+        self.listeners = []
+        self.before = []
+        self.on_accept = {}
+
+    def get(self, key, default=None):
+        found = self.db.execute("SELECT value FROM data WHERE key=?", (key,)).fetchone()
+        return json.loads(found[0]) if found else default
+
+    def put(self, key, value):
+        self.db.execute("INSERT OR REPLACE INTO data VALUES(?,?)", (key, encode(value)))
+
+    def items(self, prefix):
+        for (value,) in self.db.execute(
+            "SELECT value FROM data WHERE key GLOB ? ORDER BY key", (prefix + "*",)
+        ):
+            yield json.loads(value)
+
+    def event(self, source, **details):
+        self.seq += 1
+        self.feed.append(
+            dict(
+                sequence=self.seq, utc=stamp(), tick=self.tick, source=source, **details
+            )
+        )
+
+    async def exchange(self, value):
+        self.process.stdin.write((encode(value) + "\n").encode())
+        await self.process.stdin.drain()
+        line = await asyncio.wait_for(self.process.stdout.readline(), 30)
+        if not line:
+            raise RuntimeError(f"simulation stopped after tick {self.tick}")
+        return json.loads(line)
+
+    async def start(self, initial=None):
+        saved = self.get("checkpoint")
+        if saved and saved["identity"] != self.identity:
+            raise RuntimeError("incompatible checkpoint or backend binding")
+        self.epoch = saved["epoch"] if saved else int(time.time())
+        self.config = (
+            saved["config"] if saved else initial or configs(self.mode, self.epoch)
+        )
+        self.process = await asyncio.create_subprocess_exec(
+            str(self.binary),
+            "pump",
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            limit=2**20,
+        )
+        self.meta = await self.exchange(self.config)
+        if self.meta["version"] != self.identity[0] or self.meta["hz"] != HZ:
+            raise RuntimeError("incompatible simulation host")
+        if saved:
+            # First advance through absent inputs, then reproduce each
+            # decision at the exact same interval as the original process.
+            rows = self.db.execute(
+                "SELECT tick,body FROM commands WHERE reason IS NULL ORDER BY tick,rowid"
+            )
+            from itertools import groupby
+
+            for tick, group in groupby(rows, key=lambda r: r[0]):
+                await self.replay(tick - 1, [])
+                await self.replay(tick, [json.loads(r[1]) for r in group])
+            await self.replay(saved["tick"], [])
+            if self.fingerprint() != saved["fingerprint"]:
+                raise RuntimeError("replay diverged, previous checkpoint retained")
+            self.seq = saved["seq"]
+            self.event("recovery", downtime_s=round(time.time() - saved["time"], 3))
+        self.last = time.monotonic()
+
+    async def replay(self, target, commands):
+        while self.tick < target:
+            end = min(target, self.tick + 9000)
+            reply = await self.exchange(
+                {"from": self.tick, "to": end, "commands": commands}
+            )
+            if any(reply["results"]):
+                raise RuntimeError("replay rejected a recorded input")
+            self.state, self.tick = reply["state"], end
+
+    def fingerprint(self):
+        return hashlib.sha256(encode(self.state).encode()).hexdigest()
+
+    def submit(self, sender, op, command, on_accept=None):
+        if not isinstance(op, str) or not 1 <= len(op) <= 96:
+            raise ValueError("missing or invalid operation id")
+        key = sender, op
+        body = encode(command)
+        if key in self.pending:
+            prior, future = self.pending[key]
+            if body != prior:
+                raise ValueError("operation id conflict")
+            return future
+        future = asyncio.get_running_loop().create_future()
+        prior = self.db.execute(
+            "SELECT body,tick,reason FROM commands WHERE sender=? AND op=?", key
+        ).fetchone()
+        if prior:
+            if prior[0] != body:
+                raise ValueError("operation id conflict")
+            future.set_result({"op": op, "tick": prior[1], "reason": prior[2]})
+        elif len(self.pending) >= 128 and sender in ("operator", "admin", "dispatcher"):
+            raise ValueError("command queue full")
+        else:
+            self.pending[key] = body, future
+            if on_accept:
+                self.on_accept[key] = on_accept
+        return future
+
+    def transition(self):
+        # Use elapsed UTC instants, including both occurrences of a folded
+        # local hour. A transition is a journaled command during recovery.
+        if self.tick == 0 or self.tick % HZ:
+            return
+        instant = self.epoch + self.tick // HZ
+        for site, zone in enumerate(ZONES[: len(self.config)], 1):
+            tz = ZoneInfo(zone)
+            delta = (
+                datetime.fromtimestamp(instant, tz).utcoffset()
+                - datetime.fromtimestamp(instant - 1, tz).utcoffset()
+            )
+            if delta:
+                self.submit(
+                    "clock",
+                    f"{site}-{instant}",
+                    {
+                        "type": "site",
+                        "site": site,
+                        "input": {
+                            "kind": "zone_change",
+                            "seconds": int(delta.total_seconds()),
+                        },
+                    },
+                )
+
+    async def step(self):
+        self.transition()
+        for prepare in self.before:
+            prepare(self)
+        # Keep the batch reserved while Bevy runs. New commands wait one interval.
+        batch = list(self.pending.items())
+        result = await self.exchange(
+            {
+                "from": self.tick,
+                "to": self.tick + 1,
+                "commands": [json.loads(v[0]) for _, v in batch],
+            }
+        )
+        state = result["state"]
+        if state["tick"] != self.tick + 1 or any(
+            s["tick"] != state["tick"] for s in state["sites"]
+        ):
+            raise RuntimeError("incomplete network interval")
+        self.tick, self.state = state["tick"], state
+        with self.db:
+            for ((sender, op), (body, _)), reason in zip(
+                batch, result["results"], strict=True
+            ):
+                self.db.execute(
+                    "INSERT INTO commands VALUES (?,?,?,?,?)",
+                    (sender, op, body, self.tick, reason),
+                )
+                commit = self.on_accept.pop((sender, op), None)
+                if commit and not reason:
+                    commit()
+                self.event("command", sender=sender, op=op, reason=reason)
+            for site in state["sites"]:
+                for visit in site["events"]:
+                    self.event(
+                        "simulation",
+                        site=site["id"],
+                        visit=visit["visit"],
+                        stage=visit["stage"],
+                    )
+            for observe in self.listeners:
+                observe(self)
+            self.put(
+                "checkpoint",
+                {
+                    "identity": self.identity,
+                    "epoch": self.epoch,
+                    "config": self.config,
+                    "tick": self.tick,
+                    "seq": self.seq,
+                    "fingerprint": self.fingerprint(),
+                    "time": time.time(),
+                },
+            )
+        self.last = time.monotonic()
+        for (key, (_, future)), reason in zip(batch, result["results"], strict=True):
+            self.pending.pop(key)
+            if not future.done():
+                future.set_result({"op": key[1], "tick": self.tick, "reason": reason})
+
+    async def drive(self, finished=None):
+        base = time.monotonic() - self.tick / HZ
+        while True:
+            await asyncio.sleep(max(0, base + (self.tick + 1) / HZ - time.monotonic()))
+            for _ in range(4):
+                await self.step()
+                self.lag = max(0.0, time.monotonic() - base - (self.tick + 1) / HZ)
+                self.missed += int(self.lag > 0)
+                if not self.lag:
+                    break
+            await asyncio.sleep(0)
+            if finished and finished():
+                return
+
+    async def close(self):
+        if self.process:
+            self.process.stdin.close()
+            # There may still be one outstanding reply if drive was cancelled.
+            await self.process.communicate()
+        self.db.close()
+        self.lock.close()

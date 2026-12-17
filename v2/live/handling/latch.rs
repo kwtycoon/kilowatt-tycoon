@@ -4,7 +4,7 @@ use super::{ACTION_RATE, HandlingPose, Plan, PlugPhase, Visit, VisitStep, charge
 use bevy::prelude::*;
 
 const RETRY: f32 = 1.06;
-const CONFIRM: f32 = 0.62;
+use kwt_engine::handling::CONFIRM;
 const CALL: f32 = 1.38;
 
 #[derive(Clone, Copy, Default)]

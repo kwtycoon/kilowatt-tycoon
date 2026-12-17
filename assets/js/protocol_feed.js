@@ -500,7 +500,8 @@ function visitPanel(check) {
   line("ocpp", check.metered + (reason ? " · " + reason : ""));
   line("ocpi", check.reported + " · " + check.billed);
   if (check.grid) {
-    line("openadr", check.peak + " site peak during visit", () => changeTab("openadr", check.grid));
+    const label = check.grid.signal === "Report" ? " highest reported average" : " site peak during visit";
+    line("openadr", check.peak + label, () => changeTab("openadr", check.grid));
   }
   detail.append(box);
 }

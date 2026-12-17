@@ -263,20 +263,11 @@ fn charging(app: &mut App) {
     );
     app.add_systems(
         Update,
-        (grid_event_system, power_dispatch_system)
-            .chain()
+        grid_event_system
+            .before(power_dispatch_system)
             .in_set(PowerDispatch),
     );
-    app.add_systems(
-        Update,
-        (
-            charging_system,
-            queue_assignment_system,
-            finish_assisted_departures,
-        )
-            .chain()
-            .in_set(ChargingUpdate),
-    );
+    station_energy(app);
     app.add_systems(
         Update,
         (
@@ -307,13 +298,28 @@ fn charging(app: &mut App) {
     );
     app.add_systems(
         Update,
-        (
-            utility_billing_system,
-            demand_warnings::monitor_demand_warnings,
-        )
-            .chain()
+        demand_warnings::monitor_demand_warnings
+            .after(utility_billing_system)
             .in_set(UtilityBilling),
     );
+}
+
+/// Shared by the campaign, station regression tests and native host.
+/// Callers supply grid events beforehand and may observe the billed sample.
+pub(super) fn station_energy(app: &mut App) {
+    use GameSystemSet::*;
+    app.add_systems(Update, power_dispatch_system.in_set(PowerDispatch));
+    app.add_systems(
+        Update,
+        (
+            charging_system,
+            queue_assignment_system,
+            finish_assisted_departures,
+        )
+            .chain()
+            .in_set(ChargingUpdate),
+    );
+    app.add_systems(Update, utility_billing_system.in_set(UtilityBilling));
 }
 
 fn service(app: &mut App) {

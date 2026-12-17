@@ -227,6 +227,7 @@ fn one_tick_and_interrupted_sales_each_close_exactly_once() {
     for (requested, delivered, cost) in [(12., 12., 5.4), (100., 16., 7.2)] {
         let mut app = setup(None, false);
         let (unit, _) = add_mcs(&mut app, requested, 1);
+        let opening = app.world().resource::<GameState>().cash;
         step(&mut app);
         if requested > delivered {
             app.world_mut()
@@ -262,6 +263,13 @@ fn one_tick_and_interrupted_sales_each_close_exactly_once() {
         assert!((cdr["total_energy"].as_f64().unwrap() - f64::from(delivered)).abs() < 0.0001);
         assert!((cdr["total_cost"]["before_taxes"].as_f64().unwrap() - cost).abs() < 0.0001);
         assert!((site(&app).utility_meter.energy.settled - f64::from(delivered)).abs() < 0.0001);
+        let game = app.world().resource::<GameState>();
+        let completed = i32::from(requested == delivered);
+        assert_eq!(game.sessions_completed, completed);
+        assert_eq!(site(&app).sessions_today, completed);
+        assert!((site(&app).total_revenue - cost as f32).abs() < 0.0001);
+        assert_eq!(game.cash, opening + cost as f32);
+        game.ledger.verify_cash(game.cash).unwrap();
         assert_eq!(close_day(&mut app).charging_revenue, cost as f32);
     }
 }

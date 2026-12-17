@@ -61,39 +61,25 @@ impl Driver {
 }
 
 impl VehicleBattery {
-    fn curve(self, mode: ChargerType) -> (f32, f32) {
-        let knee = if mode == ChargerType::AcLevel2 {
-            0.90
-        } else {
-            self.knee
-        };
-        (knee, 0.85 / (1. - knee))
+    fn curve(self, mode: ChargerType) -> kwt_engine::charging::AcceptanceCurve {
+        kwt_engine::charging::AcceptanceCurve {
+            peak_kw: self.inlet.max_kw(mode),
+            knee: if mode == ChargerType::AcLevel2 {
+                0.90
+            } else {
+                self.knee
+            },
+            capacity_kwh: self.capacity_kwh,
+            soc: self.soc,
+        }
     }
 
     pub fn acceptance_kw(self, mode: ChargerType) -> f32 {
-        let (knee, slope) = self.curve(mode);
-        self.inlet.max_kw(mode) * (1. - slope * (self.soc - knee).max(0.)).max(0.)
+        self.curve(mode).acceptance_kw()
     }
 
-    /// Integrate the constant-power plateau and linear SoC taper, including
-    /// a step that crosses the knee. A slower cabinet delays the crossover.
     pub(crate) fn average_kw(self, mode: ChargerType, offer: f32, seconds: f32) -> f32 {
-        let peak = self.inlet.max_kw(mode);
-        let supply = offer.min(peak);
-        if supply <= 0. || seconds <= 0. {
-            return 0.;
-        }
-        let (knee, slope) = self.curve(mode);
-        let cross = knee + (1. - supply / peak) / slope;
-        let hours = seconds / 3600.;
-        let flat = ((cross - self.soc).max(0.) * self.capacity_kwh / supply).min(hours);
-        if flat >= hours {
-            return supply;
-        }
-        let rate = peak * slope / self.capacity_kwh;
-        let start = self.acceptance_kw(mode).min(supply);
-        let tail = -(-rate * (hours - flat)).exp_m1() * start / rate;
-        ((supply * flat + tail) / hours).min(supply)
+        self.curve(mode).average_kw(offer, seconds)
     }
 }
 

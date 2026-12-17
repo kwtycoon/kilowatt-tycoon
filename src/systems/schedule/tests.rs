@@ -36,6 +36,19 @@ fn production_update_orders_shared_writers() {
     let mut app = game();
     app.world_mut().schedule_scope(Update, |world, schedule| {
         schedule.initialize(world).unwrap();
+        // Indexing by type below would hide duplicate registrations.
+        for (ty, name) in path![
+            power_dispatch_system,
+            charging_system,
+            utility_billing_system
+        ] {
+            let count = schedule
+                .systems()
+                .unwrap()
+                .filter(|(_, system)| system.as_ref().type_id() == ty)
+                .count();
+            assert_eq!(count, 1, "expected a single {name}");
+        }
         let systems: HashMap<_, _> = schedule
             .systems()
             .unwrap()

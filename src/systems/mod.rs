@@ -17,6 +17,8 @@ pub mod fleet;
 pub mod gameplay_tips;
 pub mod garage;
 pub mod hacker;
+#[cfg(all(feature = "headless", not(target_arch = "wasm32")))]
+pub mod headless;
 #[cfg(test)]
 mod hero_incidents;
 pub mod incident;
@@ -33,6 +35,8 @@ pub mod site_roots;
 pub mod site_switching;
 pub mod site_visibility;
 pub mod sprite;
+#[cfg(any(test, feature = "headless"))]
+mod station;
 pub mod technician;
 pub mod ticket;
 pub mod tiled_maps;

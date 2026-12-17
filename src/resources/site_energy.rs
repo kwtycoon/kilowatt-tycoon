@@ -1,7 +1,7 @@
 //! Site energy resources for power dispatch, utility billing, solar, and battery storage.
 
 mod balance;
-pub use balance::{EnergyBalance, EnergyInterval};
+pub use kwt_engine::energy::{EnergyBalance, EnergyInterval, GridImport};
 
 use super::game_clock::accumulate_tick;
 use bevy::math::ops;
@@ -814,60 +814,6 @@ impl BessState {
         self.current_power_kw = 0.0;
         self.total_discharged_kwh = 0.0;
         self.total_charged_kwh = 0.0;
-    }
-}
-
-/// Resource tracking the computed grid import after solar/BESS contributions
-/// Tracks both real power (kW) for billing and apparent power (kVA) for infrastructure.
-#[derive(Resource, Debug, Clone, Copy, Default, serde::Serialize, serde::Deserialize)]
-pub struct GridImport {
-    /// Current grid import real power (kW) - what the utility meters for billing
-    pub current_kw: f32,
-    /// Current grid import apparent power (kVA) - what stresses infrastructure
-    pub current_kva: f32,
-    /// AC input to the chargers, before solar and storage (kW).
-    pub gross_load_kw: f32,
-    /// Vehicle-side output excludes converter losses and service tests.
-    #[serde(default)]
-    pub vehicle_kw: f32,
-    /// Output to an on-site test load, with no corresponding driver sale.
-    #[serde(default)]
-    pub service_kw: f32,
-    /// Site load before solar/BESS - apparent power (kVA)
-    pub gross_load_kva: f32,
-    /// Solar contribution (kW) - solar produces real power
-    pub solar_kw: f32,
-    /// BESS contribution (kW, positive = discharge reducing import)
-    pub bess_kw: f32,
-    /// Power being exported to the grid (kW) - excess solar sold back
-    pub export_kw: f32,
-}
-
-impl GridImport {
-    /// Calculate grid import from components (both kW and kVA)
-    /// Note: Solar and BESS inject real power (kW), which reduces grid import
-    /// but the power factor of the remaining load still applies.
-    pub fn calculate(&mut self) {
-        // Net real power = gross load - solar - BESS discharge
-        // (BESS charging adds to grid import, so bess_kw negative = charging)
-        let net_kw = self.gross_load_kw - self.solar_kw - self.bess_kw;
-
-        if net_kw >= 0.0 {
-            self.current_kw = net_kw;
-            self.export_kw = 0.0;
-        } else {
-            // Surplus generation: export the excess
-            self.current_kw = 0.0;
-            self.export_kw = -net_kw;
-        }
-
-        // The battery charger has its own unity-PF supply. Import for
-        // storage still registers when every breaker in the Garage is open.
-        let ev_import = self.current_kw.min(self.gross_load_kw);
-        self.current_kva = self.current_kw - ev_import;
-        if self.gross_load_kw > 0. {
-            self.current_kva += self.gross_load_kva * (ev_import / self.gross_load_kw);
-        }
     }
 }
 

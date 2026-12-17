@@ -1,6 +1,8 @@
 //! Real site, routing, charging, settlement and feeds. One simulated minute per update.
+#[cfg(test)]
+use crate::components::{Charger, Transformer};
 use crate::{
-    components::{Charger, ConnectorStandard, PatienceLevel, Transformer, VehicleType},
+    components::{ConnectorStandard, PatienceLevel, VehicleType},
     events::TransformerWarningEvent,
     ocpi::{message_gen::*, queue::OcpiMessageQueue},
     ocpp::{message_gen::*, ports_registry::PortsRegistry, queue::OcppMessageQueue},
@@ -8,12 +10,13 @@ use crate::{
     resources::*,
     states::{AppState, day_end::report::prepare_day_end_report},
     systems::{
-        northstar_movement::queue_test::{load_site, station_app},
+        station::{load_site, station_app},
         *,
     },
 };
 use bevy::prelude::*;
 use serde_json::json;
+#[cfg(test)]
 use std::io::Write;
 
 fn station() -> App {
@@ -68,7 +71,8 @@ fn station() -> App {
         .resource_mut::<AmbientTrafficTimer>()
         .timer
         .pause();
-    app.init_resource::<TransformerSyncRevision>()
+    app.insert_resource(ScriptRandom(rand::SeedableRng::seed_from_u64(42)))
+        .init_resource::<TransformerSyncRevision>()
         .init_resource::<PortsRegistry>()
         .init_resource::<OcppMessageQueue>()
         .init_resource::<OcpiMessageQueue>()
@@ -81,7 +85,6 @@ fn station() -> App {
             Update,
             (
                 power_system.in_set(GameSystemSet::PowerUpdate),
-                utility_billing_system.in_set(GameSystemSet::UtilityBilling),
                 (
                     ocpp_boot_system,
                     ocpp_heartbeat_system,
@@ -121,24 +124,10 @@ fn station() -> App {
     app
 }
 
-#[test]
-fn dirtworks_full_day() {
+/// Advance exactly the same scripted day in the example and regression test.
+fn run(mut observe: impl FnMut(usize, &mut World)) -> (App, f32) {
     let mut app = station();
-    let world = app.world_mut();
-    let opening = world.resource::<GameState>().cash;
-    let mut chargers = world.query::<&Charger>();
-    let mut transformers = world.query::<&Transformer>();
-    let mut out = std::env::var_os("KW_DAY_TRACE")
-        .map(|path| std::io::BufWriter::new(std::fs::File::create(path).unwrap()));
-    let mut minutes = 0;
-    let mut starts = std::collections::HashMap::new();
-    let mut transactions = 0;
-    let mut wh = 0;
-    let mut purchases = 0.;
-    let mut credits = 0.;
-    let mut sales = 0.;
-    let mut readings = std::collections::VecDeque::new();
-    let mut peak = 0_f64;
+    let opening = app.world().resource::<GameState>().cash;
     for minute in 1..=2300 {
         let mut sites = app.world_mut().resource_mut::<MultiSiteManager>();
         let site = sites.active_site_mut().unwrap();
@@ -150,6 +139,63 @@ fn dirtworks_full_day() {
             };
         app.update();
         let w = app.world_mut();
+        observe(minute, w);
+        if matches!(
+            w.resource::<NextState<AppState>>(),
+            NextState::Pending(AppState::DayEnd)
+        ) {
+            break;
+        }
+    }
+    let w = app.world_mut();
+    let mut close = Schedule::default();
+    close.add_systems((ocpp_day_end_system, prepare_day_end_report).chain());
+    close.run(w);
+    (app, opening)
+}
+
+#[cfg(feature = "headless")]
+pub fn dirtworks_report() -> serde_json::Value {
+    let mut intervals = 0;
+    let mut transactions = 0;
+    let mut stops = 0;
+    let mut cdrs = 0;
+    let (app, opening) = run(|_, w| {
+        if !w.resource::<GameClock>().energy_closed() {
+            intervals += 1;
+        }
+        for line in w.resource_mut::<OcppMessageQueue>().event_log.drain(..) {
+            transactions += usize::from(line.action == "StartTransaction");
+            stops += usize::from(line.action == "StopTransaction");
+        }
+        cdrs += w
+            .resource_mut::<OcpiMessageQueue>()
+            .event_log
+            .drain(..)
+            .filter(|l| l.action == "CDR POST")
+            .count();
+        w.resource_mut::<OpenAdrMessageQueue>().event_log.clear();
+    });
+    let game = app.world().resource::<GameState>();
+    json!({"intervals":intervals,"starts":transactions,"stops":stops,"cdrs":cdrs,"record":game.daily_history.records.last(),"opening":opening,"cash":game.cash,"balanced":game.ledger.is_balanced(),"cash_ok":game.ledger.verify_cash(game.cash).is_ok()})
+}
+
+#[test]
+fn dirtworks_full_day() {
+    let mut out = std::env::var_os("KW_DAY_TRACE")
+        .map(|path| std::io::BufWriter::new(std::fs::File::create(path).unwrap()));
+    let mut minutes = 0;
+    let mut starts = std::collections::HashMap::new();
+    let mut transactions = 0;
+    let mut wh = 0;
+    let mut purchases = 0.;
+    let mut credits = 0.;
+    let mut sales = 0.;
+    let mut readings = std::collections::VecDeque::new();
+    let mut peak = 0_f64;
+    let (app, opening) = run(|minute, w| {
+        let mut chargers = w.query::<&Charger>();
+        let mut transformers = w.query::<&Transformer>();
         let ocpp = std::mem::take(&mut w.resource_mut::<OcppMessageQueue>().event_log);
         let adr = std::mem::take(&mut w.resource_mut::<OpenAdrMessageQueue>().event_log);
         let ocpi = std::mem::take(&mut w.resource_mut::<OcpiMessageQueue>().event_log);
@@ -238,28 +284,8 @@ fn dirtworks_full_day() {
              "peak":m.peak_demand_kw,"avg":m.current_avg_kw,"cost":m.total_energy_cost,"credit":m.total_export_revenue,
              "sales":game.total_energy_delivered_kwh,"cash":game.cash,"units":units,"ocpp":ocpp,"ocpi":ocpi,"adr":adr})).unwrap();
         }
-        if matches!(
-            w.resource::<NextState<AppState>>(),
-            NextState::Pending(AppState::DayEnd)
-        ) {
-            break;
-        }
-    }
-    let w = app.world_mut();
-    let site = w.resource::<MultiSiteManager>().active_site().unwrap();
-    println!(
-        "Minutes {minutes} weather {:?} arrivals {} meter {:?} peak {} utility {} imported {} exported {}:",
-        w.resource::<EnvironmentState>().current_weather,
-        site.driver_schedule.next_driver_index,
-        site.utility_meter.energy,
-        site.utility_meter.peak_demand_kw,
-        site.utility_meter.net_bill(),
-        site.utility_meter.total_imported_kwh(),
-        site.utility_meter.total_exported_kwh
-    );
-    let mut close = Schedule::default();
-    close.add_systems((ocpp_day_end_system, prepare_day_end_report).chain());
-    close.run(w);
+    });
+    let w = app.world();
     let game = w.resource::<GameState>();
     let record = game.daily_history.records.last().unwrap();
     let summary = json!({"record":record,"opening":opening,"cash":game.cash,"journal_cash":game.ledger.cash_balance().to_string(),"profit":record.net_profit(),"sessions":game.sessions_completed,"failed":game.sessions_failed,"ledger":game.ledger.is_balanced(),"cash_ok":game.ledger.verify_cash(game.cash).is_ok(),"ocpp":w.resource::<OcppMessageQueue>().event_log});
@@ -276,6 +302,16 @@ fn dirtworks_full_day() {
         game.sessions_failed,
         record.financials
     );
+    #[cfg(feature = "headless")]
+    {
+        let independent = dirtworks_report();
+        assert_eq!(independent["record"], json!(record));
+        assert_eq!(independent["cash"], json!(game.cash));
+        assert_eq!(independent["intervals"], 1440);
+        for key in ["starts", "stops", "cdrs"] {
+            assert_eq!(independent[key], transactions);
+        }
+    }
     assert!(game.ledger.is_balanced());
     game.ledger.verify_cash(game.cash).unwrap();
     assert_eq!(minutes, 1440);

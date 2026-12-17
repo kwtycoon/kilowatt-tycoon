@@ -189,12 +189,15 @@ impl Plan {
         };
         // Brief still intervals let the hands take weight before the pull and
         // release the latch after insertion. The inverse sequence is also valid.
-        let lift = exit + approach.duration + 0.39;
-        let take = lift + 0.52;
-        let cover = take + carry.duration;
-        let align = cover + 1.64;
-        let seat = align + 0.61;
-        let end = seat + 1.54;
+        let kwt_engine::handling::Timing {
+            lift,
+            take,
+            cover,
+            align,
+            seat,
+            end,
+            ..
+        } = kwt_engine::handling::Timing::new(exit, approach.duration, carry.duration);
         Self {
             body,
             base,

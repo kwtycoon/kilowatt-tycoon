@@ -18,6 +18,8 @@ Built with [Bevy](https://bevyengine.org/) 0.17+ in Rust. Runs native (macOS, Wi
 
 **Generate datasets.** Every charger streams OCPP 1.6J messages to per-charger NDJSON logs or a WebSocket endpoint. OCPI 2.3.0 locations, sessions, CDRs, and tariffs are emitted alongside OpenADR 3.0 DER telemetry and event signals. Export to CSV from the in-game protocol feed, or pipe the logs into the bundled DuckDB analytics pipeline.
 
+**Run the network pilot** with `tools/network/run.sh --demo` on macOS or Linux. Sign in to the [local console](http://127.0.0.1:8765) with the contents of the printed `operator.key` file. Two headless Bevy sites run in real time. Omit `--demo` for persistent local control. See [setup and protocol coverage](tools/network/README.md) for OCPP 2.0.1 and 1.6J, OpenADR 3.1.0 and OCPI 2.3.0.
+
 ## Quick Start
 
 ### Rust

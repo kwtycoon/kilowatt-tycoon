@@ -231,8 +231,13 @@ pub fn utility_billing_system(
     }
 }
 
-#[cfg(all(test, feature = "ocpp", feature = "ocpi", feature = "openadr"))]
-mod dirtworks_day;
+#[cfg(all(
+    any(test, feature = "headless"),
+    feature = "ocpp",
+    feature = "ocpi",
+    feature = "openadr"
+))]
+pub(super) mod dirtworks_day;
 
 #[cfg(test)]
 mod tests {

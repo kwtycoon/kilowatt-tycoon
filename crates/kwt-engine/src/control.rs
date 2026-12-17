@@ -1,0 +1,67 @@
+//! Site decisions. No sockets or backend transaction identifiers here.
+use bevy::prelude::*;
+
+#[derive(Component, Default, Debug, Clone)]
+pub struct OutletControl {
+    /// A confirmed start applies only to this installation and occupant.
+    pub supervised: bool,
+    pub permit: Option<(Entity, usize)>,
+    pub ceiling_kw: Option<f32>,
+    pub withdraw: bool,
+}
+
+impl OutletControl {
+    pub fn admits(&self, occupant: Entity, head: Option<usize>) -> bool {
+        !self.withdraw
+            && (!self.supervised || head.is_some_and(|lead| self.permit == Some((occupant, lead))))
+    }
+    pub fn offer(&self, available: f32) -> f32 {
+        self.ceiling_kw
+            .map_or(available, |kw| available.min(kw.max(0.)))
+    }
+}
+
+/// An outlet register never inherits previous energy from a visit.
+#[derive(Default, Debug, Clone, PartialEq)]
+pub struct Register {
+    pub wh: f64,
+    pub opening_wh: f64,
+    pub baseline_kwh: f32,
+}
+impl Register {
+    pub fn open(&mut self, kwh: f32) {
+        self.opening_wh = self.wh;
+        self.baseline_kwh = kwh;
+    }
+    pub fn read(&mut self, kwh: f32) {
+        self.wh = self
+            .wh
+            .max(self.opening_wh + 1000. * f64::from(kwh - self.baseline_kwh));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn a_visit_can_cross_two_independent_meters() {
+        let (mut a, mut b) = (Register::default(), Register::default());
+        a.open(0.);
+        a.read(12.);
+        b.open(12.);
+        b.read(30.);
+        b.read(30.);
+        assert_eq!((a.wh, b.wh), (12000., 18000.));
+        b.open(0.);
+        b.read(1.);
+        assert_eq!((b.opening_wh, b.wh), (18000., 19000.));
+    }
+}
+
+/// Site-wide real power at the AC meter. This is independent of upstream
+/// apparent power and any one station's downstream requested power.
+#[derive(Resource, Debug, Default)]
+pub struct ImportLimit {
+    pub kw: Option<f32>,
+    pub until: Option<u64>,
+}

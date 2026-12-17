@@ -33,16 +33,7 @@ struct Request {
     kva: f32,
 }
 
-/// Average demand for this simulation step, including the fraction of
-/// a final step actually needed to finish a customer's session.
-fn session_demand(kw: f32, remaining_kwh: Option<f32>, seconds: f32) -> f32 {
-    if seconds > 0.
-        && let Some(remaining) = remaining_kwh
-    {
-        return kw.min(remaining.max(0.) * 3600. / seconds);
-    }
-    kw
-}
+use kwt_engine::charging::session_demand;
 
 /// Power dispatch system - allocates power to chargers within site constraints
 /// Now respects ServiceStrategy.target_power_density, EnvironmentState, and per-site grid capacity
@@ -55,6 +46,8 @@ pub fn power_dispatch_system(
     time: Res<Time>,
     environment: Res<EnvironmentState>,
     drivers: Query<&Driver>,
+    controls: Query<&kwt_engine::control::OutletControl>,
+    import_limit: Option<Res<kwt_engine::control::ImportLimit>>,
     technician: Option<Res<crate::resources::TechnicianState>>,
     transformers: Query<&crate::components::Transformer>,
     mut remaining: Local<std::collections::HashMap<Entity, (f32, VehicleBattery)>>,
@@ -251,6 +244,9 @@ pub fn power_dispatch_system(
             // what can leave the plug. Apply that ceiling before metering.
             let visit = remaining.get(&entity).copied();
             let offer = request * effective_mult;
+            // A controller ceiling limits only customer demand. Never alter
+            // the cabinet profile, service test load or the battery curve.
+            let offer = controls.get(entity).map_or(offer, |c| c.offer(offer));
             let accepted = visit.map_or(offer, |(_, battery)| {
                 if charger.head_for(battery.inlet).is_some() {
                     battery.average_kw(
@@ -340,9 +336,17 @@ pub fn power_dispatch_system(
     // Solar and the battery are upstream. Only the utility ceiling is
     // reduced by an event, and only this last constraint sees their offset.
     let mut grid_budget = (site_limit_kva + solar_kw + bess_contribution_kw).max(0.);
+    let mut real_budget = import_limit
+        .and_then(|l| l.kw)
+        .map(|limit| (limit + solar_kw + bess_contribution_kw).max(0.));
     for request in active_sessions {
         if let Ok((_, mut charger, _)) = chargers.get_mut(request.unit) {
-            let used = grid_budget.min(request.kva);
+            let mut used = grid_budget.min(request.kva);
+            if let Some(remaining) = &mut real_budget {
+                let pf = charger.charger_type.power_factor();
+                used = used.min(*remaining / pf);
+                *remaining = (*remaining - used * pf).max(0.);
+            }
             if request.kva - used > 0.001 {
                 site_state.supply_limit = site_state.supply_limit.max(SupplyLimit::Grid);
             }
@@ -530,17 +534,5 @@ mod tests {
         assert!(read(3).allocated_power_kw < 0.01);
         let total = (0..4).map(|i| read(i).flow.input_kva).sum::<f32>();
         assert!((total - 2500.).abs() < 0.1, "metered {total} kVA");
-    }
-
-    #[test]
-    fn final_interval_draws_only_the_energy_the_car_can_take() {
-        assert_eq!(session_demand(150., Some(0.5), 60.), 30.);
-        assert_eq!(session_demand(150., Some(0.), 60.), 0.);
-        assert_eq!(session_demand(150., Some(10.), 60.), 150.);
-        assert_eq!(session_demand(150., None, 60.), 150.);
-        for seconds in [6., 24., 60., 144., 288.] {
-            let kwh = session_demand(350., Some(0.4), seconds) * seconds / 3600.;
-            assert!((kwh - 0.4).abs() < 0.00001);
-        }
     }
 }

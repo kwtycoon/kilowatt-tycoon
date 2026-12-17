@@ -55,13 +55,18 @@ use crate::systems::sprite::spawn_floating_money;
 /// an alternative charger or leaving the site. Two game-minutes.
 pub const ZERO_POWER_TOLERANCE_GAME_SECONDS: f32 = 120.0;
 
+/// Only scripted hosts install a repeatable stream for bay ties and roaming.
+#[derive(Resource)]
+pub struct ScriptRandom(pub rand::rngs::StdRng);
+
 /// Opt in only when a system will drive each plug operation to completion.
-/// The normal 2D game and headless simulator have instantaneous handoffs.
+/// The 2D game and legacy fixtures retain instantaneous handoffs.
 #[derive(Resource)]
 pub struct PhysicalConnections;
 
 #[derive(bevy::ecs::system::SystemParam)]
 pub struct Connections<'w, 's> {
+    control: Query<'w, 's, &'static kwt_engine::control::OutletControl>,
     physical: Option<Res<'w, PhysicalConnections>>,
     active: Query<'w, 's, &'static ConnectorOperation>,
 }
@@ -92,6 +97,40 @@ impl Connections<'_, '_> {
             phase: PlugPhase::Fitting,
         });
         false
+    }
+
+    /// All three paths keep their original system phase. Only this decision
+    /// can turn physical contact into a customer power request.
+    fn start(
+        &self,
+        commands: &mut Commands,
+        occupant: Entity,
+        driver: &mut Driver,
+        charger: Entity,
+        unit: &mut Charger,
+        maintenance: f32,
+        time: f32,
+    ) -> bool {
+        if !self.ready(
+            commands,
+            occupant,
+            charger,
+            unit,
+            driver.port(),
+            maintenance,
+        ) {
+            return false;
+        }
+        if let Ok(control) = self.control.get(charger)
+            && !control.admits(occupant, unit.connectors.engaged)
+        {
+            return false;
+        }
+        driver.state = DriverState::Charging;
+        unit.is_charging = true;
+        unit.session_start_game_time = Some(time);
+        unit.requested_power_kw = driver.requested_kw(unit);
+        true
     }
 
     fn busy(&self, driver: Entity) -> bool {
@@ -327,7 +366,10 @@ pub fn driver_spawn_system(
     profile: Res<crate::resources::PlayerProfile>,
     transformers: Query<&crate::components::power::Transformer>,
     charger_index: Res<crate::hooks::ChargerIndex>,
-    mut traffic: Option<ResMut<super::ambient_traffic::AmbientTrafficTimer>>,
+    (mut scripted, mut traffic): (
+        Option<ResMut<ScriptRandom>>,
+        Option<ResMut<super::ambient_traffic::AmbientTrafficTimer>>,
+    ),
 ) {
     // Only spawn drivers when station is open
     if !build_state.is_open {
@@ -359,7 +401,12 @@ pub fn driver_spawn_system(
         return;
     }
 
-    let charger_bays = site_state.grid.get_charger_bays();
+    let mut charger_bays = site_state.grid.get_charger_bays();
+    if scripted.is_some() {
+        // The grid stores tiles in a randomly keyed map. Apply seeded
+        // tie-breakers to a stable order in repeatable scenarios.
+        charger_bays.sort_by_key(|&(x, y, _)| (x, y));
+    }
     if charger_bays.is_empty() {
         return;
     }
@@ -422,6 +469,11 @@ pub fn driver_spawn_system(
     // gridlock and reroute failures.
     let mut spawned_vehicle_this_frame = false;
 
+    let mut draw = || {
+        scripted.as_mut().map_or_else(rand::random::<f32>, |rng| {
+            rand::Rng::random::<f32>(&mut rng.0)
+        })
+    };
     // Process scheduled drivers
     while site_state.driver_schedule.next_driver_index < site_state.driver_schedule.drivers.len() {
         let driver_data =
@@ -500,7 +552,7 @@ pub fn driver_spawn_system(
                         .clone()
                         .unwrap_or_else(|| generate_evcc_mac(&mut rand::rng()));
 
-                    let is_roaming = rand::random::<f32>() < 0.25;
+                    let is_roaming = draw() < 0.25;
                     let driver = Driver {
                         id: driver_data.id.clone(),
                         evcc_id,
@@ -559,7 +611,7 @@ pub fn driver_spawn_system(
                 }
 
                 // Fallback: no waiting tile available, spawn as drive-through
-                let is_angry = rand::random::<f32>() < 0.2;
+                let is_angry = draw() < 0.2;
                 let (state, mood) = if is_angry {
                     (DriverState::LeftAngry, DriverMood::Angry)
                 } else {
@@ -652,8 +704,8 @@ pub fn driver_spawn_system(
                         best = Some((bay, score_charger_ocpi(c)));
                         break;
                     }
-                    let score = charger.map_or(0., |(_, c, _)| score_charger_ocpi(c))
-                        + rand::random::<f32>() * 0.01;
+                    let score =
+                        charger.map_or(0., |(_, c, _)| score_charger_ocpi(c)) + draw() * 0.01;
                     if best.is_none_or(|(_, s)| score > s) {
                         best = Some((bay, score));
                     }
@@ -682,7 +734,7 @@ pub fn driver_spawn_system(
                 .clone()
                 .unwrap_or_else(|| generate_evcc_mac(&mut rand::rng()));
 
-            let is_roaming = rand::random::<f32>() < 0.25;
+            let is_roaming = draw() < 0.25;
             let driver = Driver {
                 id: driver_data.id.clone(),
                 evcc_id,
@@ -1210,23 +1262,18 @@ pub fn driver_arrival_system(
                             driver.id, charger.id
                         );
                     } else if charger.can_accept_driver() {
-                        if !connections.ready(
+                        if !connections.start(
                             &mut commands,
                             driver_entity,
+                            &mut driver,
                             charger_entity,
                             &mut charger,
-                            driver.port(),
                             site_state.service_strategy.maintenance_investment,
+                            game_clock.game_time,
                         ) {
                             continue;
                         }
-                        // Charger is available and working
-                        driver.state = DriverState::Charging;
-                        charger.is_charging = true;
-                        // Record session start time for FCFS power allocation
-                        charger.session_start_game_time = Some(game_clock.game_time);
-                        // Set requested power so dispatch can allocate on this frame
-                        charger.requested_power_kw = driver.requested_kw(&charger);
+
                         info!("Driver {} started charging", driver.id);
                     } else if let Some(fault_type) = charger.current_fault {
                         // Charger is BROKEN - driver is frustrated!
@@ -1437,20 +1484,17 @@ pub fn queue_assignment_system(
             // If bay is occupied, skip -- driver stays queued, will retry next frame
         } else {
             driver.assigned_charger = Some(charger_entity);
-            if !connections.ready(
+            if !connections.start(
                 &mut commands,
                 driver_entity,
+                &mut driver,
                 charger_entity,
                 &mut charger,
-                driver.port(),
                 site_state.service_strategy.maintenance_investment,
+                game_clock.game_time,
             ) {
                 continue;
             }
-            driver.state = DriverState::Charging;
-            charger.is_charging = true;
-            charger.session_start_game_time = Some(game_clock.game_time);
-            charger.requested_power_kw = driver.requested_kw(&charger);
 
             site_state.charger_queue.leave_all_queues(driver_entity);
 
@@ -2198,26 +2242,23 @@ pub fn frustrated_driver_system(
             && !charger.is_disabled
         {
             if charger.can_accept_driver() {
-                if !connections.ready(
+                if !connections.start(
                     &mut commands,
                     driver_entity,
+                    &mut driver,
                     charger_entity,
                     &mut charger,
-                    driver.port(),
                     multi_site
                         .get_site(belongs.site_id)
                         .map_or(0., |s| s.service_strategy.maintenance_investment),
+                    game_clock.game_time,
                 ) {
                     continue;
                 }
-                driver.state = DriverState::Charging;
                 driver.zero_power_seconds = 0.0;
                 if is_frustrated {
                     driver.patience += 10.0;
                 }
-                charger.is_charging = true;
-                charger.session_start_game_time = Some(game_clock.game_time);
-                charger.requested_power_kw = driver.requested_kw(&charger);
                 info!(
                     "Driver {} resumed charging - charger {} repaired!",
                     driver.id, charger.id

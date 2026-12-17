@@ -451,3 +451,73 @@ test("pause freezes both halves of an exchange, then handles invalid payloads an
   await expect(rows(page)).toHaveCount(0);
   await expect(button(page, "Pause live feed")).toBeVisible();
 });
+
+test("the monitor reads OCPP 2.0.1 transactions and distinguishes utility kW from kVA", async ({ page }) => {
+  await page.evaluate(() => { (window as any).__kwtycoon_ocpp_ports = []; });
+  const events = ["Started", "Updated", "Ended"].map((eventType, index) =>
+    frame("DC-01", index, [2, "c" + index, "TransactionEvent", {
+      ...(index === 0 ? { idToken: { idToken: "VID:000100000001", type: "Local" } } : {}),
+      eventType, seqNo: index, transactionInfo: { transactionId: "site-1-attempt-2" },
+      meterValue: [{ sampledValue: [
+        { value: index * 500, unitOfMeasure: { unit: "Wh" }, measurand: "Energy.Active.Import.Register" },
+        { value: index === 1 ? 20000 : 0, unitOfMeasure: { unit: "W" }, measurand: "Power.Active.Import" },
+      ] }],
+    }]));
+  await send(page, "ocpp", [events[0], events[1],
+    frame("DC-01", 1, [2, "occupied", "StatusNotification", { connectorStatus: "Occupied" }])]);
+  await expect(stats(page)).toHaveText(["1 / 1", "20", "1", "0"]);
+  await send(page, "ocpp", [events[2]]);
+  await expect(rows(page)).toHaveCount(4);
+  await expect(rows(page).nth(2)).toContainText("Updated · 20 kW · 0.5 kWh");
+  await expect(rows(page).first()).toContainText("Ended · 0 kW · 1 kWh");
+  await rows(page).last().click();
+  await expect(page.locator(".pf-detail")).toContainText("VID:000100000001");
+  await page.keyboard.press("Escape");
+  const log = await download(page, "Matching messages · JSONL");
+  expect(log.content).toContain("VID:000100000001");
+  await button(page, "Resume live feed").click();
+  await button(page, "OpenADR").click();
+  const signals = ["KW", "KVA"].map((units, i) => ({
+    timestamp: stamp(i), ven_id: "site-1", message_type: "Event", action: "Import limit",
+    msg: JSON.stringify({ payloadDescriptors: [{ payloadType: "IMPORT_CAPACITY_LIMIT", units }],
+      intervals: [{ payloads: [{ type: "IMPORT_CAPACITY_LIMIT", values: [50] }] }] }),
+  }));
+  await send(page, "openadr", signals);
+  await expect(rows(page).first()).toContainText("50 kVA");
+  await expect(rows(page).last()).toContainText("50 kW");
+});
+
+test("a delayed network start links its OCPP register, OCPI record and OpenADR demand by physical visit", async ({ page }) => {
+  const id = "DC-01-2";
+  const token = "000100000001";
+  const events = ["Started", "Ended"].map((eventType, i) => ({
+    ...frame("DC-01", i * 3, [2, "txn-" + i, "TransactionEvent", {
+      eventType, seqNo: i, transactionInfo: { transactionId: "T2" },
+      meterValue: [{ sampledValue: [{ value: 2 + i, unitOfMeasure: { unit: "Wh", multiplier: 3 } }] }],
+    }]),
+    site: 1, outlet_session: id, driver_token: "VID:" + token,
+  }));
+  await send(page, "ocpp", events);
+  const details = { id, evse_uid: "DC-01", cdr_token: { uid: token } };
+  await send(page, "ocpi", [
+    { ...ocpi("Session started", 1, details, id), site: 1 },
+    { ...ocpi("CDR", 3, { ...details, total_energy: 1, total_cost: { before_taxes: 0.5 } }, id), site: 1 },
+  ]);
+  await send(page, "openadr", [{
+    timestamp: stamp(2), ven_id: "site-1", message_type: "Report", action: "Report",
+    msg: JSON.stringify({ resources: [{ resourceName: "express", intervals: [
+      { payloads: [{ type: "DEMAND", values: [50] }, { type: "USAGE", values: [0.4] }] },
+    ] }] }),
+  }]);
+  await page.getByRole("searchbox").fill(token);
+  await expect(rows(page)).toHaveCount(2);
+  await rows(page).first().click();
+  await expect(page.locator(".pf-check")).toContainText("Meter and receipt agree");
+  await expect(page.locator(".pf-check .pf-check-line")).toContainText(["1 kWh", "1 kWh · $0.50", "50 kW highest reported average"]);
+  await button(page, "Trace " + id).click();
+  await expect(rows(page)).toHaveCount(2);
+  await rows(page).first().click();
+  await expect(page.locator(".pf-detail")).toContainText(token);
+  await button(page, "OCPP · Txn T2").click();
+  await expect(stats(page).first()).toHaveText("1");
+});

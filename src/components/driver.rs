@@ -199,23 +199,7 @@ pub enum DriverState {
     LeftAngry,
 }
 
-/// The vehicle still occupies its bay while the driver handles the lead.
-/// A controller that supports physical handoffs owns this component until
-/// the driver has stowed the plug and returned to the vehicle.
-#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ConnectorOperation {
-    pub charger: Entity,
-    pub phase: PlugPhase,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PlugPhase {
-    Fitting,
-    Seated,
-    /// The driver has tried the release and is waiting for on-site help.
-    Stuck,
-    Returning,
-}
+pub use kwt_engine::handling::{ConnectorOperation, PlugPhase};
 
 /// Driver mood for sprite selection
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]

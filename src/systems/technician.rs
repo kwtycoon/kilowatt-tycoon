@@ -1016,9 +1016,10 @@ pub fn technician_repair_system(
     profile: Res<crate::resources::PlayerProfile>,
     mut completion: CompletedRepairs,
     mut repair_failed_events: MessageWriter<RepairFailedEvent>,
-    (approach, contact): (
+    (approach, contact, mut scripted): (
         Option<Res<crate::resources::TechnicianApproach>>,
         Option<Res<crate::resources::ServiceContact>>,
+        Option<ResMut<super::ScriptRandom>>,
     ),
     mut dispatch_events: MessageWriter<TechnicianDispatchEvent>,
     mut repair_requests: ResMut<RepairRequestRegistry>,
@@ -1195,7 +1196,12 @@ pub fn technician_repair_system(
         let mut rng = rand::rng();
         // The Garage quote covers a completed job. Ordinary fault
         // dispatch retains the service strategy's failure and retry rules.
-        let repair_failed = callout.is_none() && !releasing && rng.random::<f32>() < failure_chance;
+        let repair_failed = callout.is_none()
+            && !releasing
+            && scripted
+                .as_mut()
+                .map_or_else(|| rng.random::<f32>(), |r| r.0.random::<f32>())
+                < failure_chance;
 
         if repair_failed {
             // Repair failed - charger stays broken (fault remains on charger)

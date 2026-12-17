@@ -45,11 +45,14 @@ function meter(payload) {
   const readings = {};
   for (const point of list(payload.meterValue ?? payload.meter_value)) {
     for (const sample of list(point?.sampledValue ?? point?.sampled_value)) {
-      const v = number(sample?.value);
-      if (v == null) continue;
+      const value = number(sample?.value);
+      if (value == null) continue;
+      const unit = sample.unitOfMeasure?.unit ?? sample.unit;
+      const v = value * 10 ** (sample.unitOfMeasure?.multiplier ?? 0);
+      if (!Number.isFinite(v)) continue;
       switch (sample.measurand ?? "Energy.Active.Import.Register") {
-        case "Energy.Active.Import.Register": readings.energy = sample.unit === "kWh" ? v : v / 1000; break;
-        case "Power.Active.Import": readings.power = sample.unit === "kW" ? v : v / 1000; break;
+        case "Energy.Active.Import.Register": readings.energy = unit === "kWh" ? v : v / 1000; break;
+        case "Power.Active.Import": readings.power = unit === "kW" ? v : v / 1000; break;
         case "Voltage": readings.voltage = v; break;
         case "Current.Import": readings.amps = v; break;
         case "SoC": readings.soc = v; break;
@@ -63,8 +66,8 @@ function decodeOcpp(entry, frame) {
   const [type, id, name, body, description] = list(frame);
   const action = type === 3 ? "CallResult" : type === 4 ? "CallError" : entry.action || name || "Frame";
   const payload = (type === 3 ? name : body) ?? {};
-  const transaction = payload.transactionId ?? payload.transaction_id;
-  const status = type === 4 ? name : payload.status ?? payload.idTagInfo?.status;
+  const transaction = payload.transactionId ?? payload.transaction_id ?? payload.transactionInfo?.transactionId;
+  const status = type === 4 ? name : payload.status ?? payload.connectorStatus ?? payload.idTagInfo?.status ?? payload.idTokenInfo?.status;
   const error = payload.errorCode ?? payload.error_code;
   const row = { action, source: entry.id, charger: entry.id, status, transaction, type,
     pairKey: present(id) ? JSON.stringify([entry.id, id]) : null, group: "Control",
@@ -74,35 +77,45 @@ function decodeOcpp(entry, frame) {
   switch (action) {
     case "BootNotification":
       row.group = "Station";
-      row.note = payload.chargePointModel ?? payload.charge_point_model;
+      row.note = payload.chargePointModel ?? payload.charge_point_model ?? payload.chargingStation?.model;
       break;
     case "StatusNotification":
       row.group = "Station";
       row.note = join(row.note, payload.info);
       break;
     case "Heartbeat": row.group = "Heartbeat"; row.note = "Keep-alive"; break;
+    case "TransactionEvent":
+      row.phase = payload.eventType;
+      row.tag = payload.idToken?.idToken;
+      row.group = "Transactions";
+      Object.assign(row, meter(payload));
+      row.note = join(row.phase, payload.triggerReason, measure(row.power, "kW"), measure(row.energy, "kWh", 3));
+      break;
     case "MeterValues":
       row.group = "Metering";
       Object.assign(row, meter(payload));
       row.note = join(measure(row.power, "kW"), measure(row.energy, "kWh", 2), measure(row.soc, "%"));
       break;
     case "StartTransaction":
+    case "RequestStartTransaction":
     case "RemoteStartTransaction":
     case "Authorize":
       row.group = "Transactions";
-      row.tag = payload.idTag ?? payload.id_tag;
+      row.tag = payload.idTag ?? payload.id_tag ?? payload.idToken?.idToken;
       row.note = row.tag;
       if (payload.meterStart != null) row.register = payload.meterStart / 1000;
       break;
     case "StopTransaction":
+    case "RequestStopTransaction":
     case "RemoteStopTransaction":
       row.group = "Transactions";
       if (payload.meterStop != null) row.register = payload.meterStop / 1000;
       row.note = join(row.note, payload.reason);
       break;
     case "SetChargingProfile": {
-      const profile = payload.csChargingProfiles ?? payload.cs_charging_profiles;
-      const schedule = profile?.chargingSchedule ?? profile?.charging_schedule;
+      const profile = payload.csChargingProfiles ?? payload.cs_charging_profiles ?? payload.chargingProfile;
+      const schedules = profile?.chargingSchedule ?? profile?.charging_schedule;
+      const schedule = Array.isArray(schedules) ? schedules[0] : schedules;
       const limit = (schedule?.chargingSchedulePeriod ?? schedule?.charging_schedule_period)?.[0]?.limit;
       const unit = schedule?.chargingRateUnit ?? schedule?.charging_rate_unit;
       row.note = unit === "A" ? measure(limit, "A") : measure(number(limit) == null ? null : limit / 1000, "kW");
@@ -125,7 +138,8 @@ function adrUnit(key, unit) {
   if (key.includes("PRICE") || key === "EXPORT_RATE" || unit === "$/kWh") return "$/kWh";
   if (key === "GHG") return "g CO₂/kWh";
   if (/_PERCENT$|CHARGE_STATE/.test(key)) return "%";
-  if (key.endsWith("_KWH")) return "kWh";
+  if (key.endsWith("_KWH") || key === "USAGE" || unit === "KWH") return "kWh";
+  if (key === "DEMAND" || (key === "IMPORT_CAPACITY_LIMIT" && unit === "KW")) return "kW";
   if (key.endsWith("_KVA") || key === "IMPORT_CAPACITY_LIMIT" || unit === "KVA") return "kVA";
   if (/_KW($|_PEAK)|DISPATCH_SETPOINT|EXPORT_CAPACITY_AVAILABLE/.test(key) || unit === "KW") return "kW";
   return unit;
@@ -203,7 +217,10 @@ function decodeOcpi(entry, obj, sessions) {
     case "Tariff PUT":
     case "Tariff PUT (Fleet)": note = obj.tariff_alt_text?.[0]?.text || obj.id; break;
     case "EVSE Status": note = status; break;
+    case "Session started": note = join(session, obj.cdr_token?.uid); break;
     case "Session PUT": note = join(session, obj.cdr_token?.party_id, obj.auth_method); break;
+    case "Session update":
+    case "CDR":
     case "Session PATCH":
     case "CDR POST": note = join(measure(energy, "kWh", 2), cost == null ? "" : money(cost, currency),
       measure(obj.total_time == null ? null : obj.total_time * 60, "min", 0)); break;
@@ -242,6 +259,7 @@ export class Feed {
         row = { source: entry.id ?? entry.ven_id ?? entry.party_id, group: "Other",
           action: entry.action || "Message", issue: true, note: "Unparsed payload" };
       }
+      if (!row.site && Number.isInteger(entry.site)) row.site = "site-" + entry.site;
       row.seq = ++this.received;
       row.entry = entry;
       row.kind = this.kind;
@@ -266,7 +284,7 @@ export class Feed {
           this.pairs.delete(row.pairKey);
         }
       }
-      if (row.session && (row.action === "Session PUT" || row.action === "START_SESSION POST")) {
+      if (row.session && (row.action === "Session PUT" || row.action === "Session started" || row.action === "START_SESSION POST")) {
         this.sessions.set(row.session, row);
       }
       this.records.push(row);
@@ -293,18 +311,24 @@ export function inScope(row, scope) {
 
 export const transactionId = row => row?.transaction ?? row?.reply?.transaction;
 
-// OCPP and OCPI number visits independently. Only link a specific visit when
-// the charger, vehicle and simulated start time match. The simulator dates
-// StartTransaction one second before the connector enters Charging.
+const beginsTransaction = r => r.action === "StartTransaction" || r.phase === "Started";
+const endsTransaction = r => r.action === "StopTransaction" || r.phase === "Ended";
+const beginsSession = r => r.action === "Session PUT" || r.action === "Session started";
+
+// OCPP and OCPI number visits independently. The network sends an attempt
+// ID. The offline game dates StartTransaction one second before Charging.
 export function relatedVisit(row, ocpp, ocpi) {
   const txn = transactionId(row);
   if (!row.charger || (txn == null && !row.session)) return;
-  const call = r => r.action === "StartTransaction" && r.charger === row.charger;
-  const session = r => r.action === "Session PUT" && r.charger === row.charger;
+  const call = r => beginsTransaction(r) && r.charger === row.charger;
+  const session = r => beginsSession(r) && r.charger === row.charger;
   const request = row.kind === "ocpp" && ocpp.find(r => call(r) && transactionId(r) === txn);
   const start = row.kind === "ocpi" && ocpi.find(r => session(r) && r.session === row.session);
   if (!request && !start) return;
   const same = (a, b) => {
+    // The network also supplies a stable physical attempt. A delayed
+    // confirmation can be more than a second after the station's start.
+    if (a.entry.outlet_session) return a.entry.outlet_session === b.session;
     if (Math.abs(a.ms - b.ms) > 1000 || !Number.isFinite(a.ms + b.ms)) return false;
     const token = parseMessage(b.entry)?.cdr_token?.uid;
     return token && token !== "000000000000" && a.tag === "VID:" + token;
@@ -325,33 +349,37 @@ function matchesVisit(row, filter) {
 // both starts. A register is cumulative and reported to the nearest Wh.
 // The grid meter includes other vehicles, solar and storage at this site.
 export function visitCheck(row, related, ocpp, ocpi, openadr) {
-  if (!related || !["StopTransaction", "CDR POST"].includes(row.action)) return;
+  if (!related || !(endsTransaction(row) || row.group === "CDR")) return;
   const txn = transactionId(row.kind === "ocpp" ? row : related);
   const id = row.session ?? related.session;
   if (txn == null || !id) return;
   const station = r => r.charger === row.charger && transactionId(r) === txn;
   const visit = r => r.charger === row.charger && r.session === id;
-  const start = ocpp.find(r => r.action === "StartTransaction" && station(r));
-  const stop = ocpp.find(r => r.action === "StopTransaction" && station(r));
-  const session = ocpi.find(r => r.action === "Session PUT" && visit(r));
-  const receipt = ocpi.find(r => r.action === "CDR POST" && visit(r));
-  if (start?.register == null || stop?.register == null || !session || receipt?.energy == null) return;
+  const start = ocpp.find(r => beginsTransaction(r) && station(r));
+  const stop = ocpp.find(r => endsTransaction(r) && station(r));
+  const session = ocpi.find(r => beginsSession(r) && visit(r));
+  const receipt = ocpi.find(r => r.group === "CDR" && visit(r));
+  const opening = start?.register ?? start?.energy;
+  const closing = stop?.register ?? stop?.energy;
+  if (opening == null || closing == null || !session || receipt?.energy == null) return;
 
-  const wh = Math.round((stop.register - start.register) * 1000);
+  const wh = Math.round((closing - opening) * 1000);
   const difference = wh - Math.round(receipt.energy * 1000);
   const period = { start: session.ms, end: receipt.ms, id };
   const site = receipt.site ?? session.site;
   let peak;
   for (const r of openadr) {
-    if (!site || r.site !== site || r.action !== "Grid Telemetry" || r.ms < period.start || r.ms > period.end) continue;
-    const power = number(r.values?.NET_IMPORT_KW);
-    if (power != null && (!peak || power > peak.power)) peak = { source: r.source, power };
+    if (!site || r.site !== site || r.ms < period.start || r.ms > period.end) continue;
+    if (r.action !== "Grid Telemetry" && r.action !== "Report") continue;
+    const power = number(r.values?.NET_IMPORT_KW ?? r.values?.DEMAND);
+    if (power != null && (!peak || power > peak.power)) peak = { source: r.source, action: r.action, power };
   }
+  const end = parseMessage(stop.entry)?.[3];
   return {
-    difference, metered: measure(wh / 1000, "kWh", 3), reason: parseMessage(stop.entry)?.[3]?.reason,
+    difference, metered: measure(wh / 1000, "kWh", 3), reason: end?.transactionInfo?.stoppedReason ?? end?.reason,
     reported: measure(receipt.energy, "kWh", 3), billed: money(receipt.cost, receipt.currency),
     peak: peak && measure(peak.power, "kW", 2),
-    grid: peak && { scope: site, origin: peak.source, signal: "Grid Telemetry", period },
+    grid: peak && { scope: site, origin: peak.source, signal: peak.action, period },
   };
 }
 
@@ -366,7 +394,7 @@ export function filterRows(rows, filter = {}) {
     if (group === "Issues" ? !(row.issue || row.reply?.issue) : group && group !== row.group) return false;
     if (!terms.length) return true;
     const text = [row.action, row.source, row.time, row.entry.timestamp, row.session, row.site,
-      row.note, row.party, row.entry.msg, row.reply?.entry.msg].join(" ").toLowerCase();
+      row.note, row.party, row.entry.driver_token, row.entry.msg, row.reply?.entry.msg].join(" ").toLowerCase();
     return terms.every(term => text.includes(term));
   });
 }
@@ -409,20 +437,25 @@ function ocppSummary(rows, ports) {
   for (const r of rows) {
     if (!r.charger || r.request) continue;
     if (!states.has(r.charger)) states.set(r.charger, "Unknown");
-    if (r.action === "StartTransaction") {
+    if (beginsTransaction(r)) {
       sample(starts, r, ++transactions);
       states.set(r.charger, "Charging");
     }
-    if (r.action === "StopTransaction") states.set(r.charger, "Finishing");
+    // OCPP 2.0.1 keeps the connector Occupied throughout a transaction.
+    // The sampled power tells us when a suspended vehicle resumes charging.
+    if (r.phase === "Updated" && r.power != null) states.set(r.charger, r.power > 0 ? "Charging" : "SuspendedEVSE");
+    if (endsTransaction(r)) states.set(r.charger, "Finishing");
+    if (r.action === "StatusNotification" && r.status === "Occupied" &&
+        ["Charging", "SuspendedEVSE"].includes(states.get(r.charger))) continue;
     if (r.action === "StatusNotification" && r.status) {
       states.set(r.charger, r.status);
     }
-    if (["StatusNotification", "StartTransaction", "StopTransaction"].includes(r.action)) {
+    if (r.phase || ["StatusNotification", "StartTransaction", "StopTransaction"].includes(r.action)) {
       const current = [...states.values()];
       sample(active, r, current.filter(s => s === "Charging").length);
       sample(faults, r, current.filter(s => s === "Faulted").length);
     }
-    if (r.power != null || r.action === "StopTransaction" ||
+    if (r.power != null || endsTransaction(r) ||
         (r.action === "StatusNotification" && r.status !== "Charging")) {
       loads.set(r.charger, r.power ?? 0);
       sample(power, r, [...loads.values()].reduce((a, b) => a + b, 0));
@@ -504,6 +537,7 @@ function adrSummary(rows) {
   };
   for (const r of rows) {
     if (r.action === "Grid Telemetry") update(grid, r, "NET_IMPORT_KW");
+    if (r.action === "Report") update(grid, r, "DEMAND");
     if (r.action === "Solar Telemetry") update(solar, r, "GENERATION_KW");
     if (r.action === "BESS Telemetry") update(battery, r, "SOC_PERCENT", true);
     if (r.action === "Price Signal") update(price, r, "PRICE", true);
@@ -534,7 +568,7 @@ function ocpiSummary(rows) {
       kwh += r.energy - prior; // Session PATCH is a running total.
       sample(energy, r, kwh);
     }
-    if (r.action === "CDR POST") {
+    if (r.group === "CDR" || r.action === "CDR POST") {
       closed.add(r.session);
       sessions.delete(r.session);
       sample(settled, r, closed.size);
@@ -568,7 +602,8 @@ function visitSummary(kind, rows) {
   for (const r of rows) {
     if (r.request) continue;
     if (r.action === "StartTransaction") start = r.register;
-    const end = r.action === "StopTransaction" || r.action === "CDR POST";
+    if (r.phase === "Started") start = r.energy;
+    const end = endsTransaction(r) || r.group === "CDR";
     if (end) closed = true;
     if (kind === "ocpp") {
       const value = r.energy ?? r.register;
@@ -626,12 +661,12 @@ export function latestRows(kind, rows, ports = []) {
 
 export function latestCells(row) {
   if (row.kind === "ocpp") {
-    const status = row.status || (row.action === "MeterValues" ? "Charging" : row.action);
+    const status = row.status || row.phase || (row.action === "MeterValues" ? "Charging" : row.action);
     const reading = row.note === status ? measure(row.register, "kWh", 2) : row.note;
     return [row.charger, status, row.time, reading];
   }
   if (row.kind === "ocpi") {
-    const state = row.action !== "CDR POST" ? "Active" : row.cost === 0 ? "No charge" : "Closed";
+    const state = row.group !== "CDR" && row.action !== "CDR POST" ? "Active" : row.cost === 0 ? "No charge" : "Closed";
     const values = join(measure(row.energy, "kWh", 2), row.cost == null ? "" : money(row.cost, row.currency));
     return [row.session, state, row.charger, values];
   }
@@ -698,7 +733,7 @@ export function inspect(row, ports = [], ocpi = []) {
     const payload = (frame[0] === 3 ? frame[2] : frame[3]) || {};
     const port = ports.findLast(p => p.charge_point_id === row.charger &&
       (!p.commissioned_ts || Date.parse(p.commissioned_ts) <= row.ms));
-    site = port?.location_id;
+    site = port?.location_id ?? site;
     field("Charge point", row.charger);
     field("Site", site);
     field("Retired", port?.decommissioned_ts);
@@ -719,10 +754,10 @@ export function inspect(row, ports = [], ocpi = []) {
     field("Vehicle charge", measure(row.soc, "%"));
     field("Model", payload.chargePointModel);
     field("Firmware", payload.firmwareVersion);
-    field("Driver tag", payload.idTag);
+    field("Driver tag", payload.idTag ?? payload.idToken?.idToken ?? row.entry.driver_token);
     field("Meter start", measure(payload.meterStart, "Wh"));
     field("Meter stop", measure(payload.meterStop, "Wh"));
-    field("Stop reason", payload.reason);
+    field("Stop reason", payload.transactionInfo?.stoppedReason ?? payload.reason);
     field("Message ID", frame[1]);
     field("Reply", row.reply?.note);
   } else if (row.kind === "openadr") {
@@ -730,19 +765,19 @@ export function inspect(row, ports = [], ocpi = []) {
     field("Program", body.programLongName || body.programID || body.programName);
     field("Event", body.eventName);
     field("Report", body.reportName);
-    field("Target", list(body.targets).flatMap(target => list(target?.values)).join(", "));
+    field("Target", list(body.targets).flatMap(target => typeof target === "string" ? [target] : list(target?.values)).join(", "));
     field("Priority", body.priority);
     field("Duration", body.intervalPeriod?.duration);
     field("Starts", body.intervalPeriod?.start);
     for (const r of adrReadings(body)) field(r.label, r.text);
   } else {
     field("Party", row.party);
-    field("Location", body.cdr_location?.name || body.location_id || body.name || site);
+    field("Location", body.cdr_location?.name || body.cdr_location?.id || body.location_id || body.name || site);
     field("Incident", body.attack_type);
     field("Mitigation", body.mitigation);
     field("EVSE", row.charger);
     field("Session", row.session);
-    field("Record", row.action === "CDR POST" ? body.id : null);
+    field("Record", row.group === "CDR" ? body.id : null);
     field("Provider", body.cdr_token?.party_id);
     field("Driver token", body.cdr_token?.uid || body.token?.uid);
     field("Authorization", body.auth_method);
@@ -751,7 +786,7 @@ export function inspect(row, ports = [], ocpi = []) {
     field("End", body.end_date_time);
     field("Energy", measure(row.energy, "kWh", 3));
     field("Cost before tax", row.cost == null ? null : money(row.cost, row.currency));
-    if (row.action === "CDR POST" && row.energy > 0) {
+    if (row.group === "CDR" && row.energy > 0) {
       if (row.cost === 0) field("Settlement", "Energy delivered without a charge");
       else if (row.cost > 0) field("Average rate", rate(row.cost / row.energy, row.currency));
     }
