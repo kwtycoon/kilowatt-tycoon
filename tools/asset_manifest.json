@@ -1876,6 +1876,35 @@
         },
         "colors": [],
         "ai_prompt": "Concrete pull-through lane, tyre marks, amber lines, charging bolt and direction arrow"
+      },
+      {
+        "id": 184,
+        "name": "SnowTrail",
+        "rust_variant": "SnowTrail",
+        "filename": "tile_snow_trail.png",
+        "category": "frostpeak",
+        "properties": {
+          "locked": true,
+          "driveable": true,
+          "buildable": false
+        },
+        "colors": [],
+        "ai_prompt": "Groomed snowmobile trail with parallel ski grooves and a tread imprint in packed snow"
+      },
+      {
+        "id": 185,
+        "name": "SledBay",
+        "rust_variant": "SledBay",
+        "filename": "tile_sled_bay.png",
+        "category": "frostpeak",
+        "properties": {
+          "locked": true,
+          "driveable": false,
+          "buildable": false,
+          "is_parking": true
+        },
+        "colors": [],
+        "ai_prompt": "Snowmobile charging lane with blue sidelines, a blue chevron and an orange bolt on packed snow"
       }
     ],
     "fixed_tiles": [
@@ -2359,6 +2388,22 @@
         ],
         "preferred_charger": "DcFast",
         "ai_prompt": "Top-down electric runabout with a teak foredeck, blue windshield and two cream bucket seats"
+      },
+      {
+        "name": "Snowmobile",
+        "rust_variant": "Snowmobile",
+        "filename": "vehicle_snowmobile.png",
+        "dimensions": {
+          "width": 22,
+          "height": 48
+        },
+        "footprint_tiles": 1,
+        "compatible_chargers": [
+          "DcFast",
+          "AcLevel2"
+        ],
+        "preferred_charger": "DcFast",
+        "ai_prompt": "Top-down electric snowmobile with an orange hood, dark skis and a single rear track"
       }
     ]
   },

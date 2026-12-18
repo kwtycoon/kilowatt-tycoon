@@ -20,7 +20,8 @@
     "art": "node tools/art.mjs",
     "test:viewer": "node --test site-import/tests/game-3d.mjs",
     "contract": "node site-import/contract/generate.mjs",
-    "test:contract": "npm run contract -- --check && node --test site-import/tests/*.test.mjs"
+    "test:contract": "npm run contract -- --check && node --test site-import/tests/*.test.mjs",
+    "test:extension": "node --test site-import/tests/extension.mjs"
   },
   "dependencies": {
     "lucide": "1.91.0"

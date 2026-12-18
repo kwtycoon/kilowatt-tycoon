@@ -76,7 +76,7 @@ pub(super) fn build(h: &House, index: usize) -> Block {
         for floor in 1..h.floors {
             let at = vec3(x, 2.21 + floor as f32 * 2.91, 0.054);
             let lit = (17 * i + 7 * floor as i32 + index as i32).rem_euclid(7) < 4;
-            let tall = (index % 2 == 0 || index == 3) && floor == 1;
+            let tall = (index.is_multiple_of(2) || index == 3) && floor == 1;
             pane(
                 &mut b,
                 at,

@@ -242,7 +242,7 @@ pub(super) fn build(
 
 fn formation(i: usize, t: f32) -> Vec3 {
     let row = i.div_ceil(2) as f32;
-    let side = if i % 2 == 0 { -1. } else { 1. };
+    let side = if i.is_multiple_of(2) { -1. } else { 1. };
     let base = if t < CUT {
         vec3(-8. + (t - 19.) * 5.9, 19.62, -32. + (t - 19.) * 2.)
     } else {

@@ -11,6 +11,11 @@ use std::f32::consts::TAU;
 const DARK: u32 = 0x452821;
 const FUR: u32 = 0x875d42;
 const SNOW: u32 = 0xf4fbff;
+// The fur pile follows the same ellipsoids as the solid hat.
+const CROWN: Vec3 = vec3(0., 318. / 1000., 0.);
+const CROWN_RADII: Vec3 = vec3(0.237, 0.098, 0.247);
+const BRIM: Vec3 = vec3(0., 0.35, 0.152);
+const BRIM_RADII: Vec3 = vec3(0.207, 0.092, 0.109);
 
 fn oval(b: &mut Batch, p: Vec3, r: Vec3, colour: u32) {
     b.add(
@@ -67,13 +72,8 @@ fn hand(s: f32) -> Batch {
 
 fn hat() -> Batch {
     let mut b = Batch::default();
-    oval(&mut b, vec3(0., 0.318, 0.), vec3(0.237, 0.098, 0.247), FUR);
-    oval(
-        &mut b,
-        vec3(0., 0.35, 0.152),
-        vec3(0.207, 0.092, 0.109),
-        0xa57952,
-    );
+    oval(&mut b, CROWN, CROWN_RADII, FUR);
+    oval(&mut b, BRIM, BRIM_RADII, 0xa57952);
     oval(
         &mut b,
         vec3(0., 0.551, -0.036),
@@ -166,10 +166,7 @@ pub(in crate::live::host::motion) fn dress(
     attach(
         root,
         pile(
-            &[
-                (vec3(0., 0.318, 0.), vec3(0.237, 0.098, 0.247), 12600),
-                (vec3(0., 0.35, 0.152), vec3(0.207, 0.092, 0.109), 11900),
-            ],
+            &[(CROWN, CROWN_RADII, 12600), (BRIM, BRIM_RADII, 11900)],
             27,
         ),
         Vec3::ZERO,

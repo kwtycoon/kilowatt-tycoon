@@ -224,15 +224,14 @@ fn vehicle_at(plan: &Plan, i: usize, t: f32) -> Transform {
     pos
 }
 
-fn visit(
-    take: Res<Take>,
-    mut cast: Query<(
-        &Exhibit,
-        &mut Transform,
-        &mut Visibility,
-        Option<(&mut Worker, &mut Demonstration)>,
-    )>,
-) {
+type ExhibitPose = (
+    &'static Exhibit,
+    &'static mut Transform,
+    &'static mut Visibility,
+    Option<(&'static mut Worker, &'static mut Demonstration)>,
+);
+
+fn visit(take: Res<Take>, mut cast: Query<ExhibitPose>) {
     let Some(stage) = &take.tour else {
         return;
     };
@@ -361,7 +360,7 @@ fn extras(
             Extra::AtWheel => t < UNLOAD,
             Extra::Skier(_) | Extra::Bundle(_) => t < 8.5,
             Extra::Passenger => (UNLOAD..14.).contains(&t),
-            Extra::Pair(i) => t >= ARRIVE && t < 19. && (i == 1 || t < 14.),
+            Extra::Pair(i) => (ARRIVE..19.).contains(&t) && (i == 1 || t < 14.),
         };
         *visible = if here {
             Visibility::Inherited

@@ -35,9 +35,11 @@ struct Opening {
     plan: Plan,
 }
 
+type EquipmentPlan = Vec<(BuildTool, (i32, i32))>;
+
 enum Plan {
     Rehearsal {
-        equipment: fn() -> Vec<(BuildTool, (i32, i32))>,
+        equipment: fn() -> EquipmentPlan,
         arrivals: fn(f32) -> DriverSchedule,
         verification: bool,
     },
