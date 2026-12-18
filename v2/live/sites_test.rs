@@ -64,6 +64,7 @@ struct Campaign {
     opening_balance: rust_decimal::Decimal,
     served: Vec<Entity>,
     inspecting: usize,
+    before_follow: Option<Orbit>,
     arrived: Vec<Entity>,
     shots: usize,
     written: usize,
@@ -801,6 +802,7 @@ fn drive(
         };
         if matches!(frame, 1 | 37) {
             assert!(!mode.follow.enabled);
+            test.before_follow = Some(**orbit);
             clock.pause();
             let person = frame == 37;
             let (pose, height) = if person {
@@ -843,17 +845,27 @@ fn drive(
         } else if matches!(frame, 21 | 57) {
             keys.release(KeyCode::Escape);
             assert!(!mode.follow.enabled);
-        } else if frame == 35 {
-            // Rotate to the driver's side to avoid tapping through a trailer.
-            assert!((orbit.fit - orbit.distance).abs() < 0.35);
-            let out = people.exterior[&id].translation - poses.body[&id].translation;
-            // A manual orbit (like a middle-button drag) cancels the
-            // remaining ease back to the fit view.
-            mode.focus = None;
-            orbit.yaw = 0.94 * out.x.signum();
-        } else if frame == 72 {
-            assert!((orbit.fit - orbit.distance).abs() < 0.35);
-            keys.press(KeyCode::KeyV);
+        } else if matches!(frame, 35 | 72) {
+            // Escape restores the view used for the tap. Frostpeak opens
+            // closer to the village, and the second tap follows a rotation.
+            let previous = test.before_follow.take().expect("view before follow");
+            assert!(
+                (previous.distance - orbit.distance).abs() < 0.35
+                    && previous.focus.distance(orbit.focus) < 0.1
+                    && previous.eye().distance(orbit.eye()) < 1.,
+                "day {}, frame {frame}: expected camera at {:?}, got {:?}",
+                test.day,
+                previous.eye(),
+                orbit.eye()
+            );
+            if frame == 35 {
+                // Rotate to the driver's side to avoid tapping through a trailer.
+                let out = people.exterior[&id].translation - poses.body[&id].translation;
+                mode.focus = None;
+                orbit.yaw = 0.94 * out.x.signum();
+            } else {
+                keys.press(KeyCode::KeyV);
+            }
         } else if frame == 73 {
             keys.release(KeyCode::KeyV);
         } else if frame == 94 {
