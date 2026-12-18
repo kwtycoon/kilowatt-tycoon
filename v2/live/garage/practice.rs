@@ -190,6 +190,7 @@ fn open(
     player: Res<PlayerProfile>,
     requests: Res<RepairRequestRegistry>,
     mut hero: ResMut<kilowatt_tycoon::resources::HeroAssignment>,
+    mut hosts: Query<&mut Transform, With<host::Host>>,
 ) {
     let Some(site) = sites
         .active_site_mut()
@@ -266,6 +267,16 @@ fn open(
     };
     let Ok([(_, mut peer), (_, mut c)]) = chargers.get_many_mut([pickup, id]) else {
         return;
+    };
+    let Ok(mut worker) = hosts.single_mut() else {
+        return;
+    };
+    let pad = c.grid_position.unwrap();
+    *worker = shift::approach(equipment::mounting(&scene, site, pad));
+    site.parts_cart.stop = if practice.filter {
+        kilowatt_tycoon::resources::CartStop::Bay(pad)
+    } else {
+        crate::live::cart::Stop::held_by(*worker)
     };
     if c.lead_count() > 1 {
         c.mate_connector(1, 10.);

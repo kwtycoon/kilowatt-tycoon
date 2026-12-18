@@ -452,6 +452,9 @@ impl Job {
         let mut sites = MultiSiteManager::default();
         let mut station = site();
         station.service_strategy.warranty_tier = warranty;
+        if !tech {
+            station.parts_cart.stop = crate::resources::CartStop::Bay((4, 3));
+        }
         sites.owned_sites.insert(SITE, station);
         sites.switch_to_site(SITE).unwrap();
         world.insert_resource(sites);
@@ -491,6 +494,34 @@ impl Job {
         }
     }
 
+    fn park_cart(&mut self) {
+        if !self.order.work.tech {
+            let pad = self.unit().grid_position.unwrap();
+            self.world
+                .resource_mut::<MultiSiteManager>()
+                .active_site_mut()
+                .unwrap()
+                .parts_cart
+                .stop = crate::resources::CartStop::Bay(pad);
+        }
+    }
+
+    fn restock(&mut self) {
+        assert!(!self.order.work.door);
+        let mut sites = self.world.resource_mut::<MultiSiteManager>();
+        let cart = &mut sites.active_site_mut().unwrap().parts_cart;
+        assert!(!cart.full());
+        for part in crate::resources::Spare::ALL {
+            assert!(!cart.restock(part), "cannot refill at the bay");
+        }
+        cart.stop = crate::resources::CartStop::Locker;
+        for part in crate::resources::Spare::ALL {
+            assert_eq!(!cart.has(part), cart.restock(part));
+        }
+        assert!(cart.full());
+        self.park_cart();
+    }
+
     fn unit(&self) -> &Charger {
         self.world.get(self.order.unit).unwrap()
     }
@@ -520,6 +551,58 @@ impl Job {
             }
         }
     }
+}
+
+#[test]
+fn a_hero_needs_the_cart_at_this_bay_and_failed_gestures_leave_it_stocked() {
+    use crate::resources::CartStop;
+    let mut job = Job::new(false, WarrantyTier::None);
+    let initial = job.game().cash;
+    job.play(SECURE);
+    job.play(&[Switch, Lock, Tag, Go(Bay)]);
+    for away in [CartStop::Entrance, CartStop::Locker, CartStop::Bay((6, 3))] {
+        job.world
+            .resource_mut::<MultiSiteManager>()
+            .active_site_mut()
+            .unwrap()
+            .parts_cart
+            .stop = away;
+        for action in [Check, Door, Fit] {
+            assert!(
+                job.try_action(action, no_risk)
+                    .unwrap_err()
+                    .contains("cart")
+            );
+        }
+        assert!(!job.order.work.verified && !job.order.work.door);
+        assert_eq!(job.game().cash, initial);
+    }
+    job.park_cart();
+    assert!(job.try_action(Fit, no_risk).is_err());
+    job.play(&[Check]);
+    job.play(ACCESS);
+    job.world.resource_mut::<GameState>().reset_with_cash(0.);
+    assert!(job.try_action(Fit, no_risk).is_err());
+    assert!(
+        job.world
+            .resource::<MultiSiteManager>()
+            .active_site()
+            .unwrap()
+            .parts_cart
+            .full()
+    );
+    job.world
+        .resource_mut::<GameState>()
+        .reset_with_cash(initial);
+    job.play(&[Fit]);
+    assert!(
+        !job.world
+            .resource::<MultiSiteManager>()
+            .active_site()
+            .unwrap()
+            .parts_cart
+            .has(Spare::Cable)
+    );
 }
 
 #[test]
@@ -621,6 +704,7 @@ fn preventive_work_charges_for_the_chosen_head_without_creating_a_fault_or_claim
         .start(job.other, 1, false)
         .unwrap();
     job.order.work.arrive(Bay);
+    job.park_cart();
     assert!(job.order.work.quote.request.is_none());
     let before = job.game().reputation;
     job.play(&[Finish(1), Upgrade]);
@@ -686,7 +770,14 @@ fn wrong_head_consumes_stock_and_refitting_it_restores_its_actual_history() {
     assert_eq!(job.game().cash, cash - spare_price);
     assert_eq!(job.unit().connectors.heads[1], spare);
     assert_eq!(job.unit().connectors.revision, [4, 7]);
-    job.play(&[Select(0), Finish(2), Upgrade, Retainer, Guide, Remove, Fit]);
+    job.play(&[Select(0), Finish(2), Upgrade, Retainer, Guide, Remove]);
+    assert_eq!(job.try_action(Fit, no_risk), Err(Spare::Cable.missing()));
+    assert_eq!(job.game().cash, cash - spare_price);
+    job.play(&[Refit]);
+    job.play(CLOSE);
+    job.restock();
+    job.play(ACCESS);
+    job.play(&[Fit]);
     job.play(CLOSE);
     job.play(RESTORE);
     job.play(&[LoadTest, Barriers, HandBack]);
@@ -1567,7 +1658,14 @@ fn a_free_reset_recovers_only_the_remaining_capacity_and_a_wrong_swap_costs_mone
     assert!(job.unit().get_derated_power() > reduced && job.unit().get_derated_power() < 46.);
     assert_eq!(job.unit().rack.modules[1].wear, 0.83);
     assert_eq!(job.order.work.parts, 220.);
-    job.play(&[ReplaceModule(1), Drawer(1)]);
+    assert_eq!(
+        job.try_action(ReplaceModule(1), no_risk),
+        Err(Spare::Module.missing())
+    );
+    assert_eq!(job.order.work.parts, 220.);
+    job.play(&[Drawer(1), Door]);
+    job.restock();
+    job.play(&[Door, Drawer(1), ReplaceModule(1), Drawer(1)]);
     assert_eq!(job.unit().get_derated_power(), 46.);
     job.play(&[Door]);
     job.play(RESTORE);

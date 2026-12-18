@@ -72,6 +72,7 @@ fn both_workers_test_every_disconnect_and_wrong_feed_on_all_properties() {
                         .start(ids[ticket], 0, tech)
                         .unwrap();
                     job.order.work.arrive(Bay);
+                    job.park_cart();
                     let w = &job.order.work;
                     assert_eq!(w.board.ticket, ticket);
                     let selection = w.board.switch(i);
@@ -134,6 +135,7 @@ fn changing_the_operator_or_technician_never_transfers_a_personal_lock() {
             .start(ids[0], 0, tech)
             .unwrap();
         job.order.work.arrive(Bay);
+        job.park_cart();
         job.play(SECURE);
         job.play(&[SelectCircuit(Circuit::Main)]);
         job.play(VERIFY);

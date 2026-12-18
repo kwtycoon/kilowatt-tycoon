@@ -3,17 +3,22 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createServer } from 'node:http'
+import { existsSync } from 'node:fs'
 import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import Ajv from 'ajv'
 import { chromium } from 'playwright'
+import { build } from 'vite'
 
 const pack = resolve(process.env.KWT_EXTENSION_DIR ?? fileURLToPath(new URL('../../../target/kwt-extension/', import.meta.url)))
-const contract = new URL('../contract/v1/', import.meta.url)
-const json = async path => JSON.parse(await readFile(new URL(path, contract), 'utf8'))
-const ajv = new Ajv().addSchema(await json('snapshot.schema.json'), 'snapshot.schema.json')
+// Test the extracted kit against its own SDK, schemas and fixtures. A
+// standalone extension from viewer:extension uses the source checkout.
+const sdk = existsSync(join(pack, '../BUILD.json')) ? join(pack, '../sdk') : fileURLToPath(new URL('../', import.meta.url))
+const json = async path => JSON.parse(await readFile(join(sdk, 'contract/v1', path), 'utf8'))
+const schema = await json('snapshot.schema.json')
+const ajv = new Ajv().addSchema(schema, 'snapshot.schema.json')
 const valid = ajv.compile(await json('messages.schema.json'))
 
 async function chrome(t, folder) {
@@ -92,6 +97,12 @@ test('the unpacked offline game boots a real depot, reloads and switches to a re
   assert.deepEqual([one.capacity_w, one.limit_kw, one.instantaneous_kw], [350000, 120, 85])
   assert.deepEqual(await state(page, base), { speed: 'RealTime', drivers: 19, active_sessions: 19, site_kw: 1555, released: true })
   const frame = await (await page.locator('iframe').elementHandle()).contentFrame()
+  await frame.locator('canvas').first().focus()
+  for (const perspective of [false, true]) {
+    await page.keyboard.press('F6')
+    await frame.waitForFunction(view => window.__kwtycoon_bridge.perspective === view, perspective)
+    assert.equal((await state(page, base)).active_sessions, 19)
+  }
   await frame.evaluate(() => location.reload())
   const refreshed = await receipt()
   assert.notEqual(refreshed.request_id, first.request_id)
@@ -106,14 +117,29 @@ test('the unpacked offline game boots a real depot, reloads and switches to a re
   assert.equal(service.positions.find(p => p.uid === 'DC-82').fault.type, 'firmware_fault')
   assert.equal(service.positions.some(p => p.uid === 'DC-01'), false)
   assert.equal((await state(page, base)).drivers, 1)
-  assert.match(await page.locator('#outcome').textContent(), /2 faults/)
-  assert.match(await page.locator('#notes').textContent(), /cable damage/)
+  assert.match(await page.locator('#outcome').textContent(), /At launch .*2 faults/)
+  assert.match(await page.locator('#notes').textContent(), /DC-81 \/ 2 · lead B · cable damage/)
+  const scene = await (await page.locator('iframe').elementHandle()).contentFrame()
   if (process.env.KWT_TEST_MEDIA_DIR) {
-    const scene = await (await page.locator('iframe').elementHandle()).contentFrame()
     const start = await scene.evaluate(() => window.__kwtycoon_bridge.game_time)
     await scene.waitForFunction(at => window.__kwtycoon_bridge.game_time > at + 4, start)
     await page.screenshot({ path: join(process.env.KWT_TEST_MEDIA_DIR, 'service-plaza.png') })
   }
+  // Check the playable game independently of the host's startup receipt.
+  await scene.locator('canvas').first().focus()
+  await page.keyboard.press('j', { delay: 100 })
+  await scene.waitForFunction(() => {
+    const { speed, elements } = window.__kwtycoon_bridge
+    return speed === 'Service' && elements['Button_B · NACS · Cut']?.width > 0 &&
+      elements['Button_A · CCS1 · 0% worn']?.width > 0 && elements['Button_Call technician']?.width > 0
+  })
+  if (process.env.KWT_TEST_MEDIA_DIR) {
+    await page.waitForTimeout(1600)
+    await page.screenshot({ path: join(process.env.KWT_TEST_MEDIA_DIR, 'service-cut.png') })
+  }
+  await page.keyboard.press('t', { delay: 100 })
+  await scene.waitForFunction(() => window.__kwtycoon_bridge.speed === 'RealTime')
+  assert.equal((await state(page, base)).active_sessions, 1)
   await page.locator('#back').click()
   assert.equal(await page.locator('iframe').count(), 0)
 })
@@ -133,13 +159,23 @@ test('a content script on a SaaS page can launch game/index.html offline and obs
   await cp(join(pack, 'game'), join(dir, 'game'), { recursive: true })
   await writeFile(join(dir, 'manifest.json'), JSON.stringify({
     ...manifest, name: 'KWT content script test',
-    content_scripts: [{ matches, js: ['demo.js'] }],
+    content_scripts: [{ matches, js: ['sdk.js', 'demo.js'] }],
     web_accessible_resources: [{ resources: ['game/index.html'], matches }],
   }))
   const snapshots = {
     invalid: await json('fixtures/invalid-connectors.json'),
     misplaced: { location: await json('fixtures/valid-location.json'), pads: [[999, 999]] },
     faults: await json('fixtures/valid-faults.json'),
+    cables: await json('fixtures/valid-cables.json'),
+  }
+  // Include every supported fault in a single run. Keep the fixture's
+  // jammed car, case-insensitive ID and both station and connector scopes.
+  const { faults, location } = snapshots.faults
+  for (const type of schema.definitions.FaultType.enum) {
+    if (Object.values(faults).some(fault => fault.type === type)) continue
+    const uid = 'DC-' + (location.evses.length + 1)
+    location.evses.push({ ...location.evses[0], uid })
+    faults[uid] = type === 'cable_theft' ? { type, connector_id: '2' } : { type }
   }
   await writeFile(join(dir, 'worker.js'), `
     const data = ` + JSON.stringify(snapshots) + `
@@ -147,12 +183,16 @@ test('a content script on a SaaS page can launch game/index.html offline and obs
       if (sender.origin === '` + origin + `' && sender.frameId === 0 && Object.hasOwn(data, key)) respond(data[key])
     })
   `)
-  const helper = (await readFile(new URL('../client.mjs', import.meta.url), 'utf8')).replace('export function mountSite', 'function mountSite')
-  await writeFile(join(dir, 'demo.js'), helper + `
+  await build({
+    configFile: false, publicDir: false, logLevel: 'error',
+    build: { outDir: dir, emptyOutDir: false, target: 'es2022',
+      lib: { entry: join(sdk, 'index.mjs'), name: 'Kwt', formats: ['iife'], fileName: () => 'sdk.js' } },
+  })
+  await writeFile(join(dir, 'demo.js'), `
     let game
     const output = document.createElement('output')
     document.body.append(output)
-    for (const key of ['invalid', 'misplaced', 'faults']) {
+    for (const key of ['invalid', 'misplaced', 'faults', 'cables']) {
       const button = document.createElement('button')
       document.body.append(button)
       button.textContent = key
@@ -164,11 +204,15 @@ test('a content script on a SaaS page can launch game/index.html offline and obs
         frame.width = 1380
         frame.height = 810
         document.body.append(frame)
-        game = mountSite(frame, chrome.runtime.getURL('game/index.html'),
-          () => chrome.runtime.sendMessage(key), event => {
-            log.push(event)
-            if (['kwt:error','kwt:started'].includes(event.type)) output.textContent = JSON.stringify(log)
-          })
+        game = Kwt.mountSite(frame, chrome.runtime.getURL('game/index.html'), async () => {
+          const site = await chrome.runtime.sendMessage(key)
+          // Send the invalid fixture through to test the game-side validator.
+          if (key !== 'invalid') Kwt.validateSnapshot(site)
+          return site
+        }, event => {
+          log.push(event)
+          if (['kwt:error','kwt:started'].includes(event.type)) output.textContent = JSON.stringify(log)
+        })
       }
     }
   `)
@@ -190,9 +234,20 @@ test('a content script on a SaaS page can launch game/index.html offline and obs
   assert.equal(failure.code, 'PLACEMENT_FAILED')
   assert.equal(failure.field, '/pads/0')
   const report = check(await play('faults'))
-  assert.deepEqual([report.cabinets, report.faulted_cabinets, report.occupied_bays, report.restored_sessions], [3, 3, 1, 0])
+  const types = schema.definitions.FaultType.enum
+  assert.deepEqual([report.cabinets, report.faulted_cabinets, report.occupied_bays, report.restored_sessions],
+    [types.length, types.length, 1, 0])
+  assert.deepEqual(new Set(report.positions.map(p => p.fault.type)), new Set(types))
+  assert.equal(report.positions.find(p => p.fault.type === 'cable_theft').fault.game_lead, 'B')
   assert.equal(report.positions[2].fault.type, 'stuck_connector')
   const game = await state(page, base)
   assert.equal(game.site_kw, 0)
   assert.equal(game.drivers, 1)
+  const pair = check(await play('cables'))
+  assert.equal(pair.faulted_cabinets, 2)
+  assert.deepEqual(pair.positions.map(p => [p.uid, p.fault.type, p.fault.game_lead]), [
+    ['DC-CUT', 'cable_damage', 'B'],
+    ['DC-THEFT', 'cable_theft', 'B'],
+  ])
+  assert.equal((await state(page, base)).drivers, 0)
 })

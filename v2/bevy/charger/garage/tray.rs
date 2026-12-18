@@ -4,10 +4,15 @@ use super::*;
 use Plane::{Front, Left, Side, Top};
 use motion::{CART, LOWER, UPPER};
 
-pub(super) fn build(l: Layout, groups: &mut Vec<Group>) {
+pub(crate) const CART_CENTER: Vec3 = vec3(CART, 0., 0.569);
+
+/// The one travelling frame also holds the cassettes in Garage. The
+/// cradle spacing and cover lugs adjust to the equipment being serviced.
+pub(crate) fn cart_frame(model: usize) -> (Mesh, Mesh) {
+    let l = Layout::new(model);
     let mut g = Group::new(Joint::Frame, None);
     let p = &mut g.parts;
-    let center = vec3(CART, 0., 0.569);
+    let center = CART_CENTER;
     let at = |x, y, z| center + vec3(x, y, z);
     for x in [-1., 1.] {
         for z in [-1., 1.] {
@@ -236,7 +241,16 @@ pub(super) fn build(l: Layout, groups: &mut Vec<Group>) {
         ],
         0x1c2530,
     );
-    groups.push(g);
+    // This frame changes visibility independently of the cabinet. Keep
+    // the castings in one vertex-coloured draw, plus the printed legends.
+    join(&mut p.enamel, &mut p.steel);
+    join(&mut p.enamel, &mut p.rubber);
+    for batch in [&mut p.enamel, &mut g.ink] {
+        for pos in &mut batch.positions {
+            *pos = (Vec3::from_array(*pos) - CART_CENTER).to_array();
+        }
+    }
+    (g.parts.enamel.finish(), g.ink.finish())
 }
 
 fn caster(p: &mut Parts, center: Vec3, x: f32) {
@@ -275,4 +289,165 @@ fn caster(p: &mut Parts, center: Vec3, x: f32) {
         0.004,
         0xbcc1bf,
     );
+}
+
+const COLORS: [u32; 4] = [0x39d3b1, 0xf4aa36, 0xe5e7dc, 0xf8693c];
+
+pub(crate) fn case_seat(index: usize) -> Vec3 {
+    let x = if index.is_multiple_of(2) { -0.14 } else { 0.14 };
+    let y = if index < 2 { UPPER } else { LOWER };
+    vec3(x, y + 0.211, 0.)
+}
+
+pub(crate) fn travel_case(index: usize) -> Mesh {
+    let mut b = Batch::default();
+    let color = COLORS[index];
+    let c = case_seat(index);
+    b.case(Top, c, vec3(0.249, 0.232, 0.428), 0.029, color);
+    b.case(
+        Top,
+        c + Vec3::Y * 0.073,
+        vec3(0.255, 0.019, 0.431),
+        0.027,
+        0x1f3038,
+    );
+    for z in [-0.142, 0.142] {
+        b.case(
+            Top,
+            c + Vec3::Z * z,
+            vec3(0.255, 0.243, 0.028),
+            0.006,
+            0x24333c,
+        );
+    }
+    b.case(
+        Top,
+        c + Vec3::Y * 0.135,
+        vec3(0.038, 0.035, 0.14),
+        0.012,
+        0x152534,
+    );
+    b.case(
+        Front,
+        c + Vec3::Z * 0.215,
+        vec3(0.155, 0.063, 0.009),
+        0.008,
+        0x1f3038,
+    );
+    for i in 0..=index {
+        let x = (i as f32 - index as f32 * 0.5) * 0.031;
+        b.case(
+            Front,
+            c + vec3(x, 0., 0.221),
+            vec3(0.018, 0.039, 0.004),
+            0.002,
+            0xfff4cc,
+        );
+    }
+    b.finish()
+}
+
+/// Open-front steel stores cabinet with lipped bins and a striped canopy.
+pub(crate) fn locker_slot(index: usize) -> Vec3 {
+    vec3(0., 0.384 + (COLORS.len() - 1 - index) as f32 * 0.389, 0.058)
+}
+
+pub(crate) fn parts_locker() -> Mesh {
+    let mut p = Batch::default();
+    p.case(
+        Top,
+        vec3(0., 0.089, 0.),
+        vec3(1.56, 0.175, 0.68),
+        0.046,
+        0x23333f,
+    );
+    p.case(
+        Front,
+        vec3(0., 1.12, -0.242),
+        vec3(1.48, 1.92, 0.105),
+        0.042,
+        0x1b2c35,
+    );
+    for side in [-1., 1.] {
+        p.case(
+            Top,
+            vec3(side * 0.706, 1.12, 0.),
+            vec3(0.097, 1.92, 0.61),
+            0.028,
+            0x176f6a,
+        );
+        p.case(
+            Top,
+            vec3(side * 0.706, 1.12, 0.31),
+            vec3(0.083, 1.92, 0.034),
+            0.01,
+            0x39bdaa,
+        );
+    }
+    for (index, color) in COLORS.into_iter().enumerate() {
+        let slot = locker_slot(index);
+        let y = slot.y - 0.154;
+        p.case(
+            Top,
+            vec3(0., y, 0.061),
+            vec3(1.34, 0.051, 0.51),
+            0.02,
+            0x89999a,
+        );
+        for i in -2..=2 {
+            let c = slot + Vec3::X * (i as f32 * 0.256);
+            p.case(Top, c, vec3(0.234, 0.25, 0.465), 0.017, color);
+            p.case(
+                Top,
+                c + Vec3::Y * 0.124,
+                vec3(0.196, 0.008, 0.422),
+                0.008,
+                0x162631,
+            );
+            p.case(
+                Front,
+                c + Vec3::Z * 0.236,
+                vec3(0.24, 0.036, 0.041),
+                0.008,
+                0x21323b,
+            );
+            p.case(
+                Front,
+                c + vec3(0., -0.067, 0.235),
+                vec3(0.135, 0.048, 0.007),
+                0.004,
+                0xfff8e5,
+            );
+        }
+    }
+    p.case(
+        Top,
+        vec3(0., 1.973, 0.03),
+        vec3(1.65, 0.328, 0.783),
+        0.054,
+        0x154447,
+    );
+    p.case(
+        Top,
+        vec3(0., 2.16, 0.03),
+        vec3(1.68, 0.066, 0.805),
+        0.061,
+        0xf6b844,
+    );
+    // A stencilled cross on the supply flag and safety stripes on both sides.
+    for size in [vec3(0.227, 0.075, 0.015), vec3(0.075, 0.227, 0.016)] {
+        p.case(Front, vec3(0., 1.976, 0.429), size, 0.009, 0xfaf1d9);
+    }
+    for x in [-1., 1.] {
+        for i in 0..6 {
+            p.case(
+                Front,
+                vec3(x * (0.24 + i as f32 * 0.092), 1.976, 0.429),
+                vec3(0.049, 0.136, 0.012),
+                0.008,
+                0xf9b441,
+            );
+        }
+    }
+    p.finish()
 }

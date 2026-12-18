@@ -13,7 +13,7 @@ use kilowatt_tycoon::{
         HeroActivity, HeroAssignment, MultiSiteManager, PlayerProfile, SelectedChargerEntity,
         SiteGrid, SiteState, TechStatus, TechnicianApproach, TechnicianState,
     },
-    systems::AdScreenOverlay,
+    systems::AdScreenPanel,
 };
 pub(super) use selection::{BayPicker, Footprint as BayFootprint};
 use std::collections::HashMap;
@@ -164,7 +164,7 @@ fn index_visit(table: &mut HashMap<Entity, Visit>, d: &Driver, op: Option<&Conne
 
 fn readout(c: &Charger, visit: Option<&Visit>) -> Readout {
     let phase = visit.and_then(|v| v.phase);
-    let status = if c.current_fault.is_some() {
+    let status = if c.current_fault.is_some() || c.rack_offline() {
         Status::Fault
     } else if c.is_disabled {
         Status::Disabled
@@ -190,6 +190,7 @@ fn readout(c: &Charger, visit: Option<&Visit>) -> Readout {
         (0., 0., 0.)
     };
     Readout {
+        powered: !c.isolated,
         status,
         deci_kw: (power * 10.).round() as u16,
         deci_kwh: (energy * 10.).round() as u16,
@@ -200,9 +201,6 @@ fn readout(c: &Charger, visit: Option<&Visit>) -> Readout {
         },
     }
 }
-
-#[derive(Component)]
-pub(super) struct Monitor(Entity);
 
 /// Place the lens inside the clear area between the slab and the tyre
 /// stop. The compact AC head has a lower, narrower console.
@@ -250,8 +248,7 @@ pub(super) fn sync(
     chargers: Query<(Entity, Ref<Charger>, &BelongsToSite)>,
     customers: Query<(&Driver, Option<&ConnectorOperation>)>,
     repairs: Repairs,
-    frames: Query<(&ChildOf, &Sprite), With<AdScreenOverlay>>,
-    monitors: Query<(&Monitor, &MeshMaterial3d<StandardMaterial>)>,
+    frames: Query<(&AdScreenPanel, &Sprite)>,
     selected: Res<SelectedChargerEntity>,
     mode: Res<super::ViewMode>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -290,26 +287,6 @@ pub(super) fn sync(
     let Some(site) = sites.active_site() else {
         return;
     };
-    // Use the original screen's current frame. Animation, purchase checks
-    // and playback lifetime remain entirely with the simulation.
-    for (monitor, panel) in &monitors {
-        let next = frames
-            .iter()
-            .find(|(owner, _)| owner.parent() == monitor.0)
-            .map(|(_, sprite)| &sprite.image);
-        if materials
-            .get(&panel.0)
-            .is_some_and(|m| m.base_color_texture.as_ref() != next)
-            && let Some(material) = materials.get_mut(&panel.0)
-        {
-            material.base_color = if next.is_some() {
-                Color::WHITE
-            } else {
-                Color::NONE
-            };
-            material.base_color_texture = next.cloned();
-        }
-    }
     visits.clear();
     for (driver, op) in &customers {
         index_visit(visits, driver, op);
@@ -329,7 +306,9 @@ pub(super) fn sync(
         };
         let model = model_for(c);
         let mut state = readout(c, visits.get(&entity));
-        if let Some(progress) = repairs.progress(entity, c, site) {
+        if state.powered
+            && let Some(progress) = repairs.progress(entity, c, site)
+        {
             state.status = Status::Servicing;
             state.progress = repair_percent(progress);
         }
@@ -354,9 +333,20 @@ pub(super) fn sync(
         };
         if let Some((old, prior, instrument)) = units.get_mut(&entity) {
             if *prior == cabinet {
+                // The simulation owns playback. Keep the status page on the
+                // kiosk until a real video frame is available.
+                let frame = if model == 5 && c.video_ad_enabled {
+                    frames
+                        .iter()
+                        .find(|(panel, _)| panel.charger_entity == entity && panel.playing())
+                        .map(|(_, sprite)| &sprite.image)
+                } else {
+                    None
+                };
                 stock.update(
                     instrument,
                     state,
+                    frame,
                     &mut meshes,
                     &mut materials,
                     &mut commands,
@@ -405,20 +395,6 @@ pub(super) fn sync(
                     Transform::from_xyz(0., 0.004, 0.),
                     NotShadowCaster,
                 ));
-                if model == 5 {
-                    parent.spawn((
-                        Monitor(entity),
-                        Mesh3d(meshes.add(Rectangle::new(0.417, 0.411))),
-                        MeshMaterial3d(materials.add(StandardMaterial {
-                            base_color: Color::NONE,
-                            alpha_mode: AlphaMode::Blend,
-                            unlit: true,
-                            ..default()
-                        })),
-                        Transform::from_translation(charger::DISPLAY),
-                        NotShadowCaster,
-                    ));
-                }
             })
             .id();
         units.insert(entity, (root, cabinet, meter.expect("mounted instrument")));
@@ -567,6 +543,7 @@ mod tests {
             assert_eq!(
                 readout(&c, table.get(&id)),
                 Readout {
+                    powered: true,
                     status: Status::Charging,
                     deci_kw: 1380,
                     deci_kwh: 83,
@@ -575,6 +552,30 @@ mod tests {
             );
             assert_eq!(table[&next].phase, None);
         }
+    }
+
+    #[test]
+    fn a_disabled_or_failed_charger_still_has_a_powered_console() {
+        let mut charger = Charger {
+            charger_type: ChargerType::DcFast,
+            rated_power_kw: 100.,
+            is_disabled: true,
+            ..default()
+        };
+        let disabled = readout(&charger, None);
+        assert_eq!(disabled.status, Status::Disabled);
+        assert!(disabled.powered);
+        charger.is_disabled = false;
+        for module in &mut charger.rack.modules {
+            module.tripped = true;
+        }
+        let failed = readout(&charger, None);
+        assert_eq!(failed.status, Status::Fault);
+        assert!(failed.powered);
+        charger.isolated = true;
+        assert!(!readout(&charger, None).powered);
+        charger.isolated = false;
+        assert_eq!(readout(&charger, None), failed);
     }
 
     #[test]
@@ -612,6 +613,7 @@ mod tests {
         assert_eq!(
             readout(&c, Some(&visit)),
             Readout {
+                powered: true,
                 status: Status::Fault,
                 deci_kw: 0,
                 deci_kwh: 0,

@@ -3,8 +3,8 @@
 // linker doesn't have to specialize Bevy's entire PBR fragment library.
 #import bevy_pbr::{
     forward_io::VertexOutput,
-    pbr_bindings::{material, base_color_texture, base_color_sampler},
-    pbr_types::{STANDARD_MATERIAL_FLAGS_UNLIT_BIT, STANDARD_MATERIAL_FLAGS_ALPHA_MODE_MASK, STANDARD_MATERIAL_FLAGS_ALPHA_MODE_RESERVED_BITS},
+    pbr_bindings::{material, base_color_texture, base_color_sampler, emissive_texture, emissive_sampler},
+    pbr_types::{STANDARD_MATERIAL_FLAGS_UNLIT_BIT, STANDARD_MATERIAL_FLAGS_EMISSIVE_TEXTURE_BIT, STANDARD_MATERIAL_FLAGS_ALPHA_MODE_MASK, STANDARD_MATERIAL_FLAGS_ALPHA_MODE_RESERVED_BITS},
     mesh_view_bindings::{lights, view},
 }
 
@@ -51,7 +51,14 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> @location(0
     let body = color.rgb * (sky + lamps + max(dot(n, direction), 0.) * key) * (1. - .42*material.metallic);
     let reflectance = mix(.08 * material.reflectance, color.rgb, material.metallic);
     let highlight = reflectance * (key * spec * (.42 + gloss * 2.2) + sky * gloss);
-    let emission = material.emissive.rgb * mix(1., view.exposure, material.emissive.a);
+    var emission = material.emissive.rgb * mix(1., view.exposure, material.emissive.a);
+#ifdef VERTEX_UVS_A
+    // The LCD backlight is modulated by the page, including its dark pixels.
+    // Applying the tint alone blows out the whole panel and card reader.
+    if (flags & STANDARD_MATERIAL_FLAGS_EMISSIVE_TEXTURE_BIT) != 0u {
+        emission *= textureSample(emissive_texture, emissive_sampler, uv).rgb;
+    }
+#endif
     let lit = body + highlight + emission;
     return vec4(lit * 1.35 / (1. + .52 * lit), color.a);
 }

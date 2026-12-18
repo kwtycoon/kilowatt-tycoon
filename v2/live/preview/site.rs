@@ -6,7 +6,7 @@ use kilowatt_tycoon::{
     components::{Charger, ChargerType, FaultType, VehicleType},
     resources::*,
     states::AppState,
-    systems::GameSystemSet,
+    systems::{GameSystemSet, garage::electrical::Electrical},
 };
 use serde::Deserialize;
 
@@ -153,7 +153,8 @@ impl Seed {
         self.infrastructure(&mut site.grid, &cabinets);
         if site.grid.width > generated_from {
             // The campaign service entrance was sized for the original lot.
-            // Use the installed transformer bank plus direct AC for this copy.
+            // The transformer bank is rounded up to available sizes. Do
+            // not request a main larger than the game's largest breaker.
             let ac: f32 = cabinets
                 .iter()
                 .filter(|(_, c)| !c.dc)
@@ -161,7 +162,8 @@ impl Seed {
                 .sum();
             site.grid_capacity_kva = site
                 .grid_capacity_kva
-                .max(site.grid.total_transformer_capacity() + ac);
+                .max(site.grid.total_transformer_capacity() + ac)
+                .min(Electrical::max_service_kva(site.archetype));
         }
         site.max_vehicles = site.max_vehicles.max(cabinets.len());
         commands.insert_resource(Pending {

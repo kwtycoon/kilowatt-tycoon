@@ -129,6 +129,13 @@ fn guarded(app: &mut App, id: Entity) {
         .assign(SITE, id);
 }
 fn repair(app: &mut App, id: Entity) {
+    let pad = cabinet(app, id).grid_position.unwrap();
+    app.world_mut()
+        .resource_mut::<MultiSiteManager>()
+        .active_site_mut()
+        .unwrap()
+        .parts_cart
+        .stop = CartStop::Bay(pad);
     app.world_mut()
         .resource_mut::<HeroAssignment>()
         .assign_repair(SITE, id);
@@ -394,6 +401,59 @@ fn theft_uses_rated_replacement_and_warranty_with_no_charge_on_interruption() {
         assert_eq!(cabinet(&app, id).total_repair_opex, price);
         assert!(app.world().resource::<GameState>().ledger.is_balanced());
     }
+}
+
+#[test]
+fn field_work_needs_a_parked_cart_and_draws_one_kit_only_at_completion() {
+    let (mut app, id) = station();
+    let initial = cash(&app);
+    let cart = |app: &App| {
+        app.world()
+            .resource::<MultiSiteManager>()
+            .active_site()
+            .unwrap()
+            .parts_cart
+    };
+    app.world_mut()
+        .get_mut::<Charger>(id)
+        .unwrap()
+        .current_fault = Some(FaultType::GroundFault);
+    app.world_mut()
+        .resource_mut::<HeroAssignment>()
+        .assign_repair(SITE, id);
+    step(&mut app, 8.);
+    assert_eq!(cash(&app), initial);
+    assert!(cart(&app).full());
+    assert_eq!(hero(&app).activity, HeroActivity::Guarding);
+    repair(&mut app, id);
+    step(&mut app, 0.1);
+    assert!(cart(&app).full());
+    app.world_mut()
+        .resource_mut::<MultiSiteManager>()
+        .active_site_mut()
+        .unwrap()
+        .parts_cart
+        .stop = CartStop::Locker;
+    step(&mut app, 8.);
+    assert!(cart(&app).full());
+    assert_eq!(cash(&app), initial);
+    repair(&mut app, id);
+    step(&mut app, 8.);
+    assert!(!cart(&app).has(Spare::Kit));
+    assert!(cart(&app).has(Spare::Cable));
+    assert_eq!(cash(&app), initial - 200.);
+    assert_eq!(cabinet(&app, id).current_fault, None);
+    app.world_mut()
+        .get_mut::<Charger>(id)
+        .unwrap()
+        .current_fault = Some(FaultType::GroundFault);
+    repair(&mut app, id);
+    step(&mut app, 8.);
+    assert_eq!(cash(&app), initial - 200.);
+    assert_eq!(
+        cabinet(&app, id).current_fault,
+        Some(FaultType::GroundFault)
+    );
 }
 
 #[test]

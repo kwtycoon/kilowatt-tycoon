@@ -30,6 +30,7 @@ pub(super) struct ServiceCamera;
 pub(super) use stage::verify_service_routes;
 mod choices;
 mod controls;
+mod delivery;
 mod leave;
 use leave::PackMode;
 pub(super) mod flow;
@@ -62,6 +63,8 @@ impl Garage {
 pub(super) enum ButtonAction {
     Do(Action),
     Hero,
+    BringCart,
+    Restock,
     Hire,
     SendAway(Entity),
     AfterVisit,
@@ -89,6 +92,7 @@ enum Point {
     Equipment(cabinet::Part),
     Directory(panel::Part),
     Barricade,
+    Cart,
     Cabinet,
     Panel,
 }
@@ -140,6 +144,7 @@ struct SavedView {
 
 pub(super) struct Session {
     order: Order,
+    delivery: delivery::Delivery,
     leads: kilowatt_tycoon::components::LeadSet,
     model: usize,
     rating: f32,
@@ -155,6 +160,7 @@ pub(super) struct Session {
     cut: bool,
     route_length: f32,
     distance_left: f32,
+    travel: host::walk::Travel,
     worker: CharacterKind,
     tech_available: bool,
     retry: bool,
@@ -312,7 +318,14 @@ impl Session {
             let q = t.plate?;
             Some((q[0].midpoint(q[3]) + line * 0.09, line * 0.78))
         } else {
-            Some((t.pos, line * 0.77))
+            Some((
+                t.pos,
+                if button == ButtonAction::BringCart {
+                    line
+                } else {
+                    line * 0.77
+                },
+            ))
         }
     }
     #[cfg(not(target_arch = "wasm32"))]
@@ -402,6 +415,9 @@ impl Session {
         !self.briefing && self.work().walking.is_some()
     }
     pub(super) fn running(&self) -> bool {
+        if let Some(h) = &self.delivery.run {
+            return h.fetching() && h.moving();
+        }
         self.travelling()
             && !self.work().tech
             && !self.path.is_empty()
@@ -411,7 +427,9 @@ impl Session {
         (!self.briefing && !self.work().tech).then_some(self.worker_pose)
     }
     pub(super) fn show_worker(&self) -> bool {
-        !self.briefing && !self.fatal() && (self.travelling() || self.wide || self.locating())
+        !self.briefing
+            && !self.fatal()
+            && (self.placing() || self.travelling() || self.wide || self.locating())
     }
     fn name(&self) -> &'static str {
         if self.work().tech {
@@ -469,6 +487,7 @@ pub(super) fn install(app: &mut App) {
                 overlay::refresh,
                 overlay::station,
                 overlay::paint,
+                overlay::cart::update,
                 overlay::needle,
                 overlay::isolate,
             )
@@ -530,7 +549,7 @@ pub(super) struct Input<'w, 's> {
     handling: Res<'w, super::handling::Handling>,
 }
 
-fn number(charger: &Charger) -> usize {
+pub(super) fn number(charger: &Charger) -> usize {
     charger
         .id
         .strip_prefix("chg_")
@@ -809,6 +828,13 @@ pub(super) fn control(
             desk.estimate(&order, &input.profile)
         };
         let mut s = Session {
+            delivery: delivery::Delivery {
+                stock: site.parts_cart,
+                parked: super::cart::Stop::current(&scene, site, &floor),
+                dock: super::cart::Stop::bay(grid, bay),
+                locker: super::cart::Stop::locker(&scene, site),
+                run: None,
+            },
             leads,
             before: order.work.clone(),
             order,
@@ -839,6 +865,7 @@ pub(super) fn control(
             cut,
             route_length: 0.,
             distance_left: 0.,
+            travel: host::walk::Travel::new(host::walk::Travel::REPAIR),
             readings: default(),
             briefing: true,
             guided: input.flow.guided,
@@ -907,6 +934,9 @@ pub(super) fn control(
     };
     let dt = input.clock.delta_secs();
     s.feedback = None;
+    if let Some(site) = desk.sites.get_site(s.order.site) {
+        s.delivery.stock = site.parts_cart;
+    }
     desk.read_power(&mut s.order);
     if let Ok((_, c, _)) = desk.units.get(s.unit()) {
         s.module_kw = c.flow.slot_kw;
@@ -914,11 +944,13 @@ pub(super) fn control(
     s.can_defer =
         s.reservation.is_none() && input.build.is_open && !desk.clock.day_ending && !s.practice;
     s.occupancy = desk.bay_status(s.unit());
-    s.hold = (s.tool.is_none() && desk.can_suspend(&s.order)).then_some(if desk.clock.day_ending {
-        "Resume in morning"
-    } else {
-        "Save job and leave"
-    });
+    s.hold = (s.docked() && s.tool.is_none() && desk.can_suspend(&s.order)).then_some(
+        if desk.clock.day_ending {
+            "Resume in morning"
+        } else {
+            "Save job and leave"
+        },
+    );
     let inactive =
         background_page() || !input.window.focused && input.window.visible && s.restore_focus;
     if inactive && !s.work().complete() {
@@ -998,6 +1030,9 @@ pub(super) fn control(
                 if (s.paused || s.packing()) && s.work().exit_step().is_some() =>
             {
                 s.set_pack(PackMode::Leaving);
+                if !s.docked() && s.delivery.run.is_none() {
+                    s.dispatch_cart(s.delivery.dock);
+                }
                 false
             }
             Some(ButtonAction::Resume) => {
@@ -1013,7 +1048,7 @@ pub(super) fn control(
                 s.release_pointer();
                 false
             }
-            Some(ButtonAction::Overview) => {
+            Some(ButtonAction::Overview) if !s.placing() => {
                 s.before_overview = Some((s.detail, s.pitch, s.yaw, s.zoom, s.breaker_close));
                 s.wide = true;
                 s.note = None;
@@ -1081,18 +1116,25 @@ pub(super) fn control(
             {
                 *patrol = default();
                 s.note = None;
-                if s.practice {
-                    s.worker_pose = shift::approach(s.bay);
-                }
                 desk.hero.clear();
-                s.order.work.walking = Some(Location::Bay);
+                s.order.work.walking = s.docked().then_some(Location::Bay);
                 s.briefing = false;
                 s.order.work.elapsed = 0.;
                 s.frame();
                 false
             }
+            Some(ButtonAction::BringCart) if s.placing() && !s.paused => {
+                s.dispatch_cart(s.delivery.dock);
+                false
+            }
+            Some(ButtonAction::Restock) if s.can_restock() => {
+                s.dispatch_cart(s.delivery.locker);
+                false
+            }
             Some(ButtonAction::Do(action))
                 if !s.paused
+                    && !s.placing()
+                    && s.delivery.run.is_none()
                     && (!s.briefing
                         || matches!(
                             action,
@@ -1102,6 +1144,10 @@ pub(super) fn control(
                                 | Action::Plan(_)
                         )) =>
             {
+                if let Some(part) = s.missing(s.work(), action) {
+                    s.note(s.shortage(part));
+                    return;
+                }
                 if s.begin_precision(action) {
                     s.order.work.tick(dt);
                     return;
@@ -1110,13 +1156,19 @@ pub(super) fn control(
                 let sample = s.roll();
                 match desk.act(&mut s.order, action, &mut commands, || sample) {
                     Ok(()) => {
+                        if let Some(site) = desk.sites.get_site(s.order.site) {
+                            s.delivery.stock = site.parts_cart;
+                        }
                         s.finish_precision(action);
                         if let Some(p) = s.preview.take().filter(|p| p.last == Some(action)) {
                             s.order.work.remaining = s.order.work.remaining.min(p.remaining);
                         }
                         s.before = before;
                         s.note = None;
-                        if action == Action::Refit && s.work().head == s.work().quote.target {
+                        if action == Action::Refit
+                            && s.work().head == s.work().quote.target
+                            && !s.short_cable()
+                        {
                             s.pack = PackMode::Guided;
                         }
                         if matches!(action, Action::SelectCircuit(_)) {
@@ -1239,7 +1291,11 @@ pub(super) fn control(
             if s.breaker_close && !s.chosen && !s.work().off && s.work().remaining <= 0. {
                 s.frame();
             }
-            s.walk(dt, &input, &desk.drivers.as_readonly());
+            if s.delivery.run.is_some() {
+                s.move_cart(dt, &input, &mut desk);
+            } else {
+                s.walk(dt, &input, &desk.drivers.as_readonly());
+            }
         }
     }
 }

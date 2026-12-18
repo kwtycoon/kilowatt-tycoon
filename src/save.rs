@@ -427,6 +427,7 @@ fn build_stamp(world: &mut World) -> u32 {
             include!((
                 id,
                 station.grid.revision,
+                station.parts_cart,
                 &station.service_strategy,
                 &station.site_upgrades,
                 station.bess_state.mode

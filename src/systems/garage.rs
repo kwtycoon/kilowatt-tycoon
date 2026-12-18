@@ -6,8 +6,8 @@
 use crate::{
     components::{Charger, FaultType, LeadWear},
     resources::{
-        BuildTool, ChargerPadType, GameState, RepairRequestId, SiteState, TECHNICIAN_HOURLY_RATE,
-        WarrantyTier,
+        BuildTool, ChargerPadType, GameState, RepairRequestId, SiteState, Spare,
+        TECHNICIAN_HOURLY_RATE, WarrantyTier,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -470,6 +470,19 @@ impl Work {
         }
     }
 
+    /// Only a first installation consumes a spare. Re-seating a paid part
+    /// and fitting an original use the assembly already on the work tray.
+    pub fn spare_for(&self, action: Action) -> Option<Spare> {
+        match action {
+            Action::Fit | Action::FitProud if !self.slots[self.head].purchased => {
+                Some(Spare::Cable)
+            }
+            Action::ReplaceModule(_) => Some(Spare::Module),
+            Action::ReplaceFilter => Some(Spare::Filter),
+            _ => None,
+        }
+    }
+
     pub fn next_price(&self) -> f32 {
         if self.slots[self.head].purchased {
             return 0.;
@@ -487,7 +500,7 @@ impl Work {
             }
     }
 
-    fn enclosed(&self) -> bool {
+    pub fn enclosed(&self) -> bool {
         !self.door
             && !self.shield_out
             && self.power.drawer.is_none()

@@ -5,6 +5,7 @@ use crate::{
     components::Driver,
     events::{ChargerFaultResolvedEvent, ChargingCompleteEvent, RepairCompleteEvent},
     resources::{
+        CartStop,
         ChargerPadType::{self, DCFC150, L2},
         FleetVehicle, GameSpeed, GameState, HeroAssignment, RepairRequestRegistry,
         SiteArchetype::{self, *},
@@ -330,6 +331,12 @@ fn recovery_targets_the_saved_pad_and_waits_for_actual_hero_work() {
     app.update();
     assert_eq!(app.world().resource::<SelectedChargerEntity>().0, Some(id));
     let initial = app.world().resource::<GameState>().cash;
+    app.world_mut()
+        .resource_mut::<MultiSiteManager>()
+        .active_site_mut()
+        .unwrap()
+        .parts_cart
+        .stop = CartStop::Bay((4, 5));
     app.world_mut()
         .resource_mut::<HeroAssignment>()
         .assign_repair(SITE, id);

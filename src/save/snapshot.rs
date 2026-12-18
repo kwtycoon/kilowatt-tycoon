@@ -144,6 +144,16 @@ impl Company {
                 || !grid.is_valid(grid.entry_pos.0, grid.entry_pos.1)
                 || !grid.is_valid(grid.exit_pos.0, grid.exit_pos.1)
                 || grid.iter_tiles().any(|((x, y), _)| !grid.is_valid(x, y))
+                || match site.parts_cart.stop {
+                    CartStop::Bay((x, y)) => !grid.is_valid(x, y),
+                    CartStop::Parked { point, yaw } => {
+                        !yaw.is_finite()
+                            || !point.is_finite()
+                            || point.x.abs() > 2. * grid.width as f32 + 12.
+                            || point.y.abs() > 2. * grid.height as f32 + 12.
+                    }
+                    _ => false,
+                }
             {
                 return false;
             }
@@ -392,7 +402,7 @@ pub(crate) fn restore_equipment(
     let severed = std::mem::take(&mut saved.severed);
     let mut manual = None;
     let mut hardware = HashMap::new();
-    for (site_id, mut charger) in saved.chargers.drain(..) {
+    for (site_id, mut charger) in std::mem::take(&mut saved.chargers) {
         let root = sites
             .get_site(site_id)
             .and_then(|s| s.root_entity)
@@ -401,6 +411,18 @@ pub(crate) fn restore_equipment(
         let order = held.as_ref().filter(|h| h.owns(site_id, &charger));
         charger.connectors.service = order.is_some();
         charger.isolated = held.as_ref().is_some_and(|h| h.isolated(site_id, &charger));
+        // Older checkpoints predate the cart. An accepted job in progress
+        // already has its operator and tools on this particular slab.
+        let active = saved.assignment.as_ref().is_some_and(|(at, unit, hero)| {
+            *at == site_id && *unit == id && hero.requested && !charger.connectors.jammed
+        });
+        if (active || order.is_some_and(|job| !job.technician()))
+            && let Some(pad) = charger.grid_position
+            && let Some(site) = sites.get_site_mut(site_id)
+            && site.parts_cart.initial()
+        {
+            site.parts_cart.stop = CartStop::Bay(pad);
+        }
         let e = spawn_grid_charger(&mut commands, &art, &images, root, site_id, charger);
         if order.is_some_and(|job| job.technician()) {
             manual = Some(e);

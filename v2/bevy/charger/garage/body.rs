@@ -27,8 +27,21 @@ pub(super) fn build(l: Layout, number: usize, rating: f32, groups: &mut Vec<Grou
     ] {
         let mut screen = Group::new(Joint::Door, None);
         screen.parts.lcd = lcd;
+        instruments::console_backlight(&mut screen.parts.led, l.model);
         screen.show = Show::Screen(passed);
         groups.push(screen);
+        if l.model == 5 {
+            let mut kiosk = Group::new(Joint::Frame, None);
+            let status = if passed {
+                Status::Available
+            } else {
+                Status::Servicing
+            };
+            instruments::kiosk(&mut kiosk.parts.lcd, status);
+            instruments::kiosk_backlight(&mut kiosk.parts.led);
+            kiosk.show = Show::Screen(passed);
+            groups.push(kiosk);
+        }
     }
     hardware(l, &mut frame, &mut door);
     interior(l, &mut door, number);

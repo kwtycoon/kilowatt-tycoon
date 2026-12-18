@@ -271,3 +271,25 @@ test('all mock locations have matching inventory and vehicles', () => {
   }
   assert.equal(layouts.size, 8)
 })
+
+test('the loopback adapter never promotes pre-session power and preserves a fault conflict', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'kwt-snapshot-'))
+  t.after(() => rm(dir, { force: true, recursive: true }))
+  const data = read(site)
+  const [first] = data.sessions
+  const at = Date.now()
+  first.start_date_time = new Date(at - 5000).toISOString()
+  data.meters.get(first.id).timestamp = new Date(at - 6000).toISOString()
+  const server = await serve(dir, { sites: [site], read: () => data }, 0, 'http://127.0.0.1:8795')
+  t.after(() => server.close())
+  const get = async () => opening(await (await fetch('http://127.0.0.1:' +
+    server.address().port + '/observe?site=' + site.id)).json())
+  const reading = await get()
+  assert.equal(reading.rows[0].kw, null)
+  data.faults = new Map([['dc-01', { type: 'cable_damage', connector_id: '2' }]])
+  const faulted = await get()
+  assert.equal(faulted.rows[0].fault, 'cable_damage')
+  assert.equal(faulted.rows[0].head, 1)
+  assert.ok(faulted.warnings.some(w => w.code === 'SESSION_UNRESOLVED'))
+  assert.ok(faulted.warnings.some(w => w.code === 'STATUS_CONFLICT'))
+})

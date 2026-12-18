@@ -64,6 +64,7 @@ pub(crate) enum Diagnostic {
 /// from cart to cabinet. Taking the wrong part out is fully reversible.
 #[derive(Component, Debug, Copy, Clone, PartialEq, Default)]
 pub(crate) struct Pose {
+    pub spare: [bool; 2],
     pub door: f32,
     pub shield: f32,
     pub retainers: [f32; 2],
@@ -145,6 +146,7 @@ mod power;
 mod rack;
 #[path = "garage/tray.rs"]
 mod tray;
+pub(crate) use tray::{CART_CENTER, cart_frame, case_seat, locker_slot, parts_locker, travel_case};
 
 /// A switch changes only the relevant child. Reversing an action cannot
 /// reset the finish, fan, wear, tray or any of the other moving parts.
@@ -237,23 +239,23 @@ fn components(model: usize, number: usize, revision: [u32; 2], rating: f32) -> V
     body::build(l, number, rating, &mut groups);
     rack::build(l, &mut groups);
     inserts::build(l, number, revision, &mut groups);
-    tray::build(l, &mut groups);
     combine_frame(&mut groups);
     groups
+}
+
+fn join(to: &mut Batch, from: &mut Batch) {
+    let start = to.offset();
+    to.indices.extend(from.indices.drain(..).map(|i| i + start));
+    to.positions.append(&mut from.positions);
+    to.normals.append(&mut from.normals);
+    to.colors.append(&mut from.colors);
+    to.uvs.append(&mut from.uvs);
+    debug_assert!(to.uvs.is_empty() || to.uvs.len() == to.positions.len());
 }
 
 // Permanent fittings can share a draw per material. Decals from separate
 // print sheets, moving parts and independently switched lamps stay separate.
 fn combine_frame(groups: &mut Vec<Group>) {
-    fn join(to: &mut Batch, from: &mut Batch) {
-        let start = to.offset();
-        to.indices.extend(from.indices.drain(..).map(|i| i + start));
-        to.positions.append(&mut from.positions);
-        to.normals.append(&mut from.normals);
-        to.colors.append(&mut from.colors);
-        to.uvs.append(&mut from.uvs);
-        debug_assert!(to.uvs.is_empty() || to.uvs.len() == to.positions.len());
-    }
     let mut frame = Group::new(Joint::Frame, None);
     for g in groups.iter_mut() {
         if g.joint != Joint::Frame || !matches!(g.show, Show::Always) {
@@ -647,7 +649,11 @@ pub(crate) fn animate(
         let Ok(pose) = cabinets.get(parent.parent()) else {
             continue;
         };
-        let show = segment.show.enabled(pose);
+        let show = segment.show.enabled(pose)
+            && match segment.joint {
+                Joint::Spare(i) => pose.spare[i],
+                _ => true,
+            };
         visible.set_if_neq(if show {
             Visibility::Inherited
         } else {

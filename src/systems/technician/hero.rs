@@ -2,7 +2,7 @@
 //! request identity, parts accounting, hardware reset and completion events.
 use super::*;
 use crate::components::{FaultType, SeveredCable};
-use crate::resources::{HeroActivity, HeroAssignment, SiteState, WarrantyTier};
+use crate::resources::{HeroActivity, HeroAssignment, SiteState, Spare, WarrantyTier};
 
 pub(crate) fn parts_bill(
     game: &mut GameState,
@@ -117,7 +117,7 @@ fn duration(fault: FaultType, site: &SiteState, profile: &crate::resources::Play
 pub fn hero_repair_system(
     mut commands: Commands,
     mut hero: ResMut<HeroAssignment>,
-    sites: Res<MultiSiteManager>,
+    mut sites: ResMut<MultiSiteManager>,
     mut chargers: Query<(&mut Charger, &BelongsToSite)>,
     handlers: Query<(Entity, &ConnectorOperation)>,
     contact: Option<Res<crate::resources::ServiceContact>>,
@@ -185,6 +185,14 @@ pub fn hero_repair_system(
         {
             hero.guard_only();
         }
+        return;
+    }
+    // Arrival at a charger alone never supplies parts. Recheck every tick
+    // so moving the cart mid-job cannot transfer an approval or a charge.
+    let spare = Spare::for_fault(fault);
+    if spare.is_some_and(|part| !site.parts_cart.at(c.grid_position) || !site.parts_cart.has(part))
+    {
+        hero.guard_only();
         return;
     }
     let now = clock.total_game_time;
@@ -270,5 +278,8 @@ pub fn hero_repair_system(
         &mut registry,
         hero.cost,
     );
+    if let Some(part) = spare {
+        sites.active_site_mut().unwrap().parts_cart.consume(part);
+    }
     hero.guard_only();
 }

@@ -37,6 +37,8 @@ Choose **Weekly challenge** to take on three shifts with a fixed budget, weather
 | Click your hero or their name, press O or choose Camera → Hero view | Follow the hero. Use O, Esc or Back to map to return to the previous view |
 | WASD in Hero view | Walk relative to the screen. Hold Shift to run. Drag to look around. Arrow keys return to the map and pan |
 | Hold right-click in Hero view or with the Hero tool | Run toward the pointer, steer by moving it and release to stop. On the map, Shift + hold right-click works without the tool |
+| Drag **Cart** in the Hero tool | Park the cart at a charger. Drop it on the parts locker to refill the bins. |
+| R | Take a partly empty cart to the parts locker. In Garage, latch the service door first. |
 | Shift + click on the map | Send the hero to a spot or a charger without opening the Hero tool |
 | H or Hero | Choose a spot to walk to or a charger to guard. With a charger selected, take the action shown beside H. During an attack, follow the intruder and press H to send help. |
 | U or Upgrades | Open the four upgrade categories. Choose a card for its effect, price and requirements. |
@@ -115,7 +117,7 @@ If the thief finishes the cut and takes the cable, the charger goes out of servi
 
 Select a charger with a damaged or missing cable and open [Garage](#garage). Repair it yourself to save labour or book the technician and keep running the station. When your operator reopens the bay, they stay to guard it.
 
-For other faults, select the equipment to see the price. When your hero does the job, the tester touches the reader and the cabinet light turns amber. The screen and the wrench above it show progress. When service returns, the light turns green.
+For other hardware faults, select the equipment and choose **Bring cart** if needed. Approve the price when the cart arrives. When your hero does the job, the tester touches the reader and the cabinet light turns amber. The screen and the wrench above it show progress. When service returns, the light turns green.
 
 If a technician takes the job, a hero posted there steps aside to watch or can leave to work elsewhere. Only one person handles a repair or frees a stuck plug.
 
@@ -196,7 +198,7 @@ The dimensions, wear rates and service costs are tuned for the game. [Physical h
 
 ### Garage
 
-**Before opening.** For a fault such as Ground Fault, select the charger and choose **Repair with** your operator or press **H**. Your operator can finish before the day starts. Parts are charged once at completion. If you're short, the button shows the gap. Start the day, earn the difference and approve the repair again. **Book tech** reserves a technician at the quoted rate for opening.
+**Before opening.** For a fault such as Ground Fault, select the charger. Choose **Bring cart** or press **H** if the cart is elsewhere. Once it arrives, choose **Repair with** your operator to approve the cost. Your operator can finish before the day starts. Parts are charged once at completion. If you're short, the button shows the gap. Start the day, earn the difference and approve the repair again. **Book tech** reserves a technician at the quoted rate for opening.
 
 **New company.** Run `cargo v2 --mute`, pick an operator and confirm your name. On the welcome card, choose **Service shift**. First Street buys four 50 kW bays and a transformer for $240,000 from your starting cash. You start a few steps from bay 04 while a pickup uses bay 03. On later jobs, the operator walks from their current position. The regular company save and ledger apply.
 
@@ -208,6 +210,16 @@ The dimensions, wear rates and service costs are tuned for the game. [Physical h
 | --- | --- | --- |
 | **Repair as your operator** (Enter) | Walk your hero to the equipment, work the controls and return the bay. Use **G** for hints. | No labour. You decide whether to clean, reset or fit parts. The receipt lists parts, penalties and labour saved. |
 | **Call technician** (T) | Keep managing the station. The worker travels, walks to the bay and completes the job. **Queue technician** puts it behind other work. | The displayed maximum covers the specified parts, travel and labour after warranty. Charges post on completion. A technician already on site saves the trip. |
+
+#### Moving the parts cart
+
+Each property starts with one cart beside the hero. It holds one **cable**, one **power module**, one **air filter** and one **repair kit** for field jobs. The cart stays where you leave it, even if your hero walks away. The bins and parking spot carry over to the next day.
+
+- In **Garage**, choose your hero. Drag the gold **Drag cart** handle to the numbered bay. You can also tap the bay or choose **Bring cart**. The hero collects the cart and wheels it over. Leave it there for the walk to the panel.
+- A clear walk to the panel or back takes at most **2.5 seconds**. A cart trip takes at most **3 seconds** including pickup and parking. Long routes cut to the last few steps. A pause or blocked aisle stops the travel timer. Loading at the locker takes up to **2.4 seconds** extra.
+- To plan ahead on the map, deselect the charger and press **H** or choose **Hero**. Drag **Cart** to a charger to park it there. This costs nothing. **Stop here** parks the cart along the route.
+- Running low? Drag the cart to the **parts locker** on the map or press **R**. In Garage, stow the parts and latch the service door, then choose **Restock at locker**. The hero loads all empty bins at the locker. Bring the cart back to the bay to continue the same job.
+- Loading is free. A new installation uses one spare, even on the wrong head or under warranty. Cleaning, resetting, refitting an original and reseating a paid part use no spares. A hired technician brings separate supplies. Freeing a stuck plug needs no cart.
 
 Close the technician card to keep the lot clear. Select that charger and choose **View job** or press **J** to bring the card back. The same booking continues, and your hero is free to work elsewhere.
 
@@ -286,7 +298,7 @@ Choose **Rear power bay** and **Open rear door** for the supply and output views
 
 Bay 04 has **two separate problems**. The cut cable A blocks handback. The tripped P2 module limits output. You can leave the rack at reduced power and return to it later. Use **Show hints** or **G** for the next suggested action. With hints on, **Enter** takes that action. The other choices stay available. The clock runs in real time during service.
 
-1. Choose **Repair as** your operator. Stop bookings, place barriers, choose **Walk to panel** and **Open panel door**. Select breaker **04**, switch off the bay, fit the personal lock and attach the signed tag. Choose **Close panel door** and **Walk to bay 04**.
+1. Choose **Repair as** your operator and drag the parts cart to **Bay 04**. Stop bookings, place barriers, choose **Walk to panel** and **Open panel door**. Select breaker **04**, switch off the bay, fit the personal lock and attach the signed tag. Choose **Close panel door** and **Walk to bay 04**.
 2. At the charger, choose **Test for voltage** or tap the rear latch. A live reading sends you back to the panel. Once the card shows **Verified**, open the service door. In the power rack, P2 can be reset for free or replaced for $220. The displayed capacity goes from 22.0 kW to 31.2 kW after a reset or 44.0 kW with a new module. The difference comes from the equipment tier and wear. Stow the drawer to return to the cabinet.
 3. **Cable A is under the lower cover.** Click the gold labels attached to the parts or use the buttons below the cabinet. Lift the cover. Unclip the cable guide and release the retainer. Slide out A, then choose **Fit new A** on the cart. Use the arrows or drag to align the marks. Press the part home. An amber stripe means it stopped short. Clip the cable into the guide and hold the retainer control until the indicator enters the green band, then release. Refit the cover and latch the cabinet. The ticket shows the state of the target cable throughout.
 4. Return to the panel, open its door, collect the tag, remove the lock and restore the supply. Close the panel door and walk back to the bay. Run startup and the load test on the charger display. The live LCD shows the measured kW left for the test after paying customers. The upper bar shows the share of requested power delivered, and the lower bar shows elapsed time. The station pays for test energy and earns no revenue from it. A closed site shows **SIM** for the bench check. Clear the barriers and reopen the bay. The next driver receives the capacity you left installed.
@@ -369,6 +381,8 @@ KW_VERIFY_DIR="$PWD/target/preflight" v2/tools/verify-live.sh --quick --logs-onl
 | return | Two separate launches in a disposable save folder. Review the day-two offer, cancel replacement, resume an interrupted trial, earn a taxi stand, leave a challenge, complete a three-day event and verify the saved company and weekly result. |
 | smoke, traffic, management | Projected input, 2D switching, two routed customers, service actions, storage, tariffs, metering and ledger settlement |
 | panels | Builds all seven sites using the six charger sizes, including the 1 MW cabinets. Exercises 98 bay breakers, 18 occupied row feeds and seven mains. Verifies outages, lock and tag placement, signatures, live-feed rejection, AC and DC meter readings, restoration, travel, meter and lamp behaviour, label selection and lever pulls. Set `KW_PANEL_TOUCH=portrait` or `KW_PANEL_TOUCH=landscape` for a phone. |
+| parts-cart | Drag a cart to a charger on the live map. Check free parking, field approval, kit consumption and a drag back to the locker. |
+| garage-cart | Complete two cable jobs at different bays. Bring the empty cart to the second job, fetch a spare at the locker and return for handback. |
 | garage-50, garage-100, garage-150, garage-350, garage-350-touch | Model-specific front and rear hardware, filter taps, reversible slides, module controls and a metered customer after handback. The 50 kW run uses taps alone. The 100 kW run also tests the paid alternative. |
 | garage-filter | A secured 350 kW rehearsal that uses the original element, restores service and completes a customer visit with saves disabled |
 | shift, garage-rack, garage-clear, garage-flow | Paid First Street opening, live session and outage preview, 15 part-label clicks, station overview during repair, module replacement, first visit and receipt, deliberate dismissal, booking hold through departure and explicit release |
@@ -409,6 +423,7 @@ With FFmpeg installed, use these scripts to capture the native game at 1080p and
 | `v2/tools/record-route.sh marina-rescue` | `marina-rescue.mp4` | Two stuck plugs, first on a moving boat and then on a camper. Follow both from the initial tug to the return of the lead. |
 | `v2/tools/record-route.sh mallard` | `mallard.mp4` | A continuous camera move past the bill, crown, cheeks and full suit |
 | `v2/tools/record-route.sh garage` | `garage.mp4` | From the work order through the first customer, with mechanical sound |
+| `v2/tools/record-route.sh garage-cart` | `garage-cart.mp4` | Two cable repairs, one spare and a trip back to the locker |
 | `v2/tools/record-route.sh garage-rack` | `garage-rack.mp4` | Reset and replace P2, change cable A, check the live meter and hand the bay back to a paying customer |
 | `v2/tools/record-route.sh hero` | `hero.mp4` | Guard duty, an interrupted attack, cable damage, DIY repairs and dispatch |
 | `v2/tools/record-route.sh theft` | `theft.mp4` | Follow Copper Jack from the first sparks through the pickup and escape, then inspect the empty holster and the exposed copper left behind. |

@@ -378,3 +378,37 @@ fn quick_tap_finds_the_hero_even_with_a_parked_mouse() {
         Some(old)
     );
 }
+
+#[test]
+fn dragging_a_cart_owns_the_pointer_until_drop_or_cancel() {
+    let mut app = fixture();
+    let handle = vec2(222., 246.);
+    let bay = vec2(596., 295.);
+    let frame = |app: &App| app.world().resource::<ViewMode>().nav.frame;
+    let mut patrol = app.world_mut().resource_mut::<Patrol>();
+    patrol.choosing = true;
+    patrol.cart.tag = Some(Rect::from_center_size(handle, vec2(121., 36.)));
+    tap(&mut app, 1, TouchPhase::Started, handle);
+    elapse(&mut app, 450);
+    tap(&mut app, 1, TouchPhase::Moved, bay);
+    assert_eq!(frame(&app).cart, Some(CartGesture::Hold(bay)));
+    assert!(!frame(&app).panning() && frame(&app).steering.is_none());
+    tap(&mut app, 1, TouchPhase::Canceled, bay);
+    assert_eq!(frame(&app).cart, None);
+    tap(&mut app, 2, TouchPhase::Started, handle);
+    // Bevy stores the last motion sample when the finger lifts.
+    tap(&mut app, 2, TouchPhase::Moved, bay);
+    tap(&mut app, 2, TouchPhase::Ended, bay);
+    assert_eq!(frame(&app).cart, Some(CartGesture::Drop(bay)));
+    assert!(!app.world().resource::<GamePointer>().just_pressed);
+    app.update();
+    assert!(frame(&app).cart.is_none());
+    tap(&mut app, 5, TouchPhase::Started, handle);
+    tap(&mut app, 5, TouchPhase::Ended, handle);
+    assert_eq!(frame(&app).cart, Some(CartGesture::Select));
+    tap(&mut app, 3, TouchPhase::Started, handle);
+    tap(&mut app, 4, TouchPhase::Started, bay);
+    tap(&mut app, 4, TouchPhase::Ended, bay);
+    tap(&mut app, 3, TouchPhase::Ended, bay);
+    assert_eq!(frame(&app).cart, None);
+}

@@ -25,6 +25,7 @@ use kilowatt_tycoon::{
     systems::{GameSystemSet, world_input_enabled},
 };
 
+mod cart_pins;
 mod crew;
 #[cfg(not(target_arch = "wasm32"))]
 #[path = "host_test.rs"]
@@ -35,7 +36,7 @@ mod orders;
 mod sightline;
 mod status;
 pub(super) mod walk;
-pub(super) use orders::{Order, Orders, Patrol, Stride, UnitOrder, call_sign};
+pub(super) use orders::{MapCache, Order, Orders, Patrol, Stride, UnitOrder, advance, call_sign};
 pub(super) const WALK_SPEED: f32 = 1.86;
 pub(super) const STEP_SPEED: f32 = 1.45;
 
@@ -94,6 +95,7 @@ pub(super) fn install(app: &mut App) {
     orders::install(app);
     status::install(app);
     locator::install(app);
+    cart_pins::install(app);
     app.init_resource::<VisitCamera>()
         .init_resource::<Grounding>()
         .add_systems(

@@ -96,13 +96,14 @@ function report(event) {
     el('report').open = true
   } else if (event.type === 'kwt:started') {
     const faults = event.faulted_cabinets
-    outcome.textContent = event.cabinets + ' chargers · ' + event.occupied_bays + ' occupied' +
+    outcome.textContent = 'At launch · ' + event.cabinets + ' chargers · ' + event.occupied_bays + ' occupied' +
       (faults ? ' · ' + faults + (faults === 1 ? ' fault' : ' faults') : '')
     line(event.restored_sessions + ' sessions restored')
     for (const { uid, fault } of event.positions) {
       if (!fault) continue
-      const lead = fault.connector_id ? ' / ' + fault.connector_id : ''
-      line(uid + lead + ' · ' + words(fault.type) + (fault.source === 'simulated' ? ' (simulated)' : ''))
+      const connector = fault.connector_id ? ' / ' + fault.connector_id : ''
+      const lead = fault.game_lead ? ' · lead ' + fault.game_lead : ''
+      line(uid + connector + lead + ' · ' + words(fault.type) + (fault.source === 'simulated' ? ' (simulated)' : ''))
     }
     for (const note of event.warnings) line(words(note.code) + ' · ' + note.field)
   } else {

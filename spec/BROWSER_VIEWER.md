@@ -18,12 +18,23 @@ The input composes [OCPI Locations](https://github.com/ocpi/ocpi/blob/2.3.0/rele
 
 ## Browser handoff
 
-1. Open the normal game URL in an iframe. Set its hash with `new URLSearchParams({ embed: window.location.origin })`. Keep the snapshot out of the URL.
-2. The frame sends `{ type: 'kwt:ready' }` to the specified parent origin. The host verifies the exact game origin and frame window.
-3. The host reads current data and sends `{ type: 'kwt:open', site }` to that frame at the exact game origin. `site` is a bare Location or the [snapshot object](CSMS_INTEGRATION.md#2-start-with-someone-charging).
-4. The frame verifies the parent window and origin, accepts one message and removes the listener. It times out after 30 seconds. A malformed opening fails before normal gameplay starts. Loading the frame again repeats the handshake.
+Use the [parent helper](../v2/site-import/client.mjs) and [v1 schema](../v2/site-import/contract/v1/messages.schema.json). Each iframe load gets a fresh `request_id`. Every message carries `type`, `contract_version: 1` and that same ID. The helper passes game messages to the optional fourth argument of `mountSite`.
 
-[The parent helper](../v2/site-import/client.mjs) and [receiver](../assets/js/site/opening.js) implement this [postMessage exchange](https://developer.mozilla.org/en-US/docs/Web/API/Window/postMessage). Origin checks bind a message to its window. Authorization to read a site belongs to the host. Send only the fields the player needs. The deployment has to allow framing by the host and the parent must permit the game origin.
+| Direction | Message | Meaning |
+| --- | --- | --- |
+| Game → host | `kwt:ready` | The frame is ready for one read. |
+| Host → game | `kwt:open` | Echo both fields and include `site`, a [Location or wrapped snapshot](CSMS_INTEGRATION.md#2-start-with-someone-charging). Send `site: null` if the read fails. |
+| Game → host | `kwt:accepted` | Validation succeeded. `layout` and `cabinets` describe the plan. |
+| Game → host | `kwt:started` | The engine entered play, drew the station and accounted for the imported entities. Includes `layout`, `cabinets`, `occupied_bays`, `restored_sessions`, `faulted_cabinets`, `positions` and `warnings`. |
+| Game → host | `kwt:error` | Terminal failure before or after acceptance. Includes a stable `code` and `field`, a JSON Pointer or an empty string for launch-wide failures. |
+
+The game compares each original slot with a [receipt from Bevy](../v2/live/preview/site/sessions.rs) after spawning the charger and its driver. A missing cabinet, vehicle, mated lead or requested fault fails the launch. Each successful position includes the EVSE UID, actual pad, source connectors, selected connector ID, rendered leads, game vehicle, status, fault, watts of capacity, limit in kW and the original measurement. `instantaneous_kw` is null for missing, stale or non-instantaneous data. Gameplay can draw less. `occupied_bays` counts parked vehicles, including zero-draw and synthetic visits. `restored_sessions` counts only matched active sessions with a restored vehicle.
+
+**Retry behavior** — `SOURCE_TIMEOUT` means no matching reply arrived within 30 seconds. `SOURCE_UNAVAILABLE` means the host read failed. For `NO_CONNECTORS`, `AMBIGUOUS_SESSION`, `UNKNOWN_CONNECTOR` or `INVALID_FAULT` correct the indicated input. For `LAYOUT_CAPACITY` or `PLACEMENT_FAILED` select an adaptive layout or remove invalid pad bindings. For `GRAPHICS_UNAVAILABLE` check WebGL 2 and WebAssembly support. If the iframe itself is blocked the game cannot reply, so offer a host-side timeout and close action.
+
+**Compatibility** — Update both ends together for v1. The helper rejects missing or unsupported handshake versions before reading any data. A bare Location and a wrapped snapshot with no inner version both use v1. A supplied version must be 1. Ignore extra response fields and display unrecognized warning codes. Breaking changes need a new version.
+
+The helper sets the iframe hash using `new URLSearchParams({ embed: window.location.origin })`. The [receiver](../assets/js/site/opening.js) and host check both the exact source window and origin on [postMessage](https://developer.mozilla.org/en-US/docs/Web/API/Window/postMessage). The receiver ignores stale request IDs and removes its listener on the first matching handoff. The host owns authorization. Keep credentials and snapshots out of the URL.
 
 For a small **public fixture** you can also set `url.hash = new URLSearchParams({ site: JSON.stringify(site) })`. This starts from the same data on every refresh. The loader rejects a fragment longer than 131,072 characters. Browser history and anyone with the link can see its contents. Use the iframe for real integrations.
 
@@ -43,11 +54,17 @@ The [site importer](../v2/live/preview/site.rs) uses the game's [Tiled loader](.
 
 The [layout catalog](../assets/js/site/layouts.json) also includes `curbside` for on-street charging. Adaptive layouts extend the private copy of the grid for additional cabinets.
 
-* **Placement.** The launcher skips `REMOVED` entries. It sorts by EVSE UID for automatic placement and keeps the supplied order with explicit layouts or pads. Optional `pads` entries are charger tile coordinates `[x, y]` in that order. The grid resolves the associated parking bay. Invalid bindings leave a gap. Choose a layout that fits the fleet. A site exceeding the available compatible bays cannot be reproduced in full.
-* **Cabinets.** Each EVSE shares one power stage across its leads. Choose the closest existing AC, DC, NACS, mixed or MCS game model. The highest connector `max_electric_power` sets the rating in watts. Keep that rating when the game grid changes. Equipment styles and unsupported connectors are approximations. Display the EVSE UID and retain the game's normal charger index.
-* **Transformer.** Use the game's DC input kVA and installed models to size a bank of in-game transformers. Direct AC has its own path. Optional `transformer_kva` requests a specific total at startup. This is game balance logic.
-* **Sessions.** `CHARGING` opens a parked visit, even with partial session information. Use the matching active session's connector, delivered kWh, latest reported state of charge and optional vehicle information. Missing values use game defaults. `AVAILABLE` is empty. `OUTOFORDER` receives a repairable in-game cable fault. Other non-operating statuses disable the cabinet.
-* **Vehicles.** Type hints are keyed by session ID. Examples include `crossover`, `pickup`, `bus`, `semi`, `tractor`, `motorcycle`, `speedboat`, `camper_van`, `snowmobile` and `haul_truck`. Unsupported or incompatible vehicles fall back to a compatible game model. Use `hero` to pick `Mallard`, `Ant` or `Raccoon`.
+* With an explicit layout or `pads`, the importer preserves EVSE order after skipping `REMOVED`. Otherwise it sorts by UID. The grid resolves ordered charger tile coordinates `[x, y]` to parking bays. An invalid pad fails startup.
+* The highest connector rating sets cabinet watts. A matched lead can cap the opening visit at its lower rating. The game selects a compatible AC, DC, NACS, mixed or MCS style. The DC stages size a transformer bank. AC has its own path. Use `transformer_kva` for a specific initial transformer size and `hero` for `Mallard`, `Ant` or `Raccoon`.
+* When an adaptive lot expands, the game sizes its utility service up to the largest supported main breaker (3,990 kVA at 480 V). The installed transformer bank can exceed that limit. The game still enforces the service limit when vehicles charge together.
+* `CHARGING` starts a visit. `OCCUPIED`, `SUSPENDED` and `FINISHED` start parked with zero draw. The same zero-power departure rules apply as the day advances. An `AVAILABLE` EVSE with an active session becomes charging with positive fresh power or occupied otherwise. The report includes `STATUS_CONFLICT`. A missing session on an occupied bay produces `SYNTHETIC_VISIT`.
+* `OUTOFORDER` and its aliases use the [fault contract](CSMS_INTEGRATION.md#show-a-station-or-connector-fault). A stuck connector holds a driver until release. Other faults and disabled states take priority over active sessions. Unresolved sessions are flagged. `INOPERATIVE`, `UNAVAILABLE`, `UNKNOWN`, `RESERVED`, `BLOCKED` and `PLANNED` are disabled.
+
+### What the game approximates
+
+* Model one independent vehicle position per EVSE. The game has one power channel and one current repair per cabinet. It cannot simulate a shared cabinet feeding multiple satellites. For four equal shares of a 600 kW source, a conservative game setup uses four 150 kW limits. Idle positions do not redistribute capacity.
+* `CONNECTOR_APPROXIMATION` flags substitution or a different lead count. Type 2, CCS2, CHAdeMO and other unsupported plugs use existing models. `SHARED_RATING` means later visits use the common cabinet rating. `FAULT_AFFECTS_CABINET` flags a connector fault blocking sibling leads.
+* Vehicle hints are optional. Missing and incompatible hints yield `VEHICLE_ASSUMED` and `VEHICLE_SUBSTITUTED`. No make or VIN lookup runs. Missing battery inputs use game defaults. `SIMULATED_POWER` marks a charging request with unknown instantaneous power. `STALE_POWER`, `NON_INSTANTANEOUS_POWER` and `METER_IGNORED` explain skipped measurements.
 
 ## Physics and controls
 

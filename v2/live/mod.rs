@@ -9,6 +9,7 @@ use bevy::{
 use kilowatt_tycoon::{resources::*, states::AppState, systems::WorldCamera};
 mod bay;
 mod bends;
+mod cart;
 #[cfg(not(target_arch = "wasm32"))]
 mod catalog;
 #[path = "../bevy/charger.rs"]
@@ -233,6 +234,7 @@ fn interface(app: &mut App) {
 fn field_work(app: &mut App) {
     operators::install(app);
     host::install(app);
+    cart::install(app);
     management::install(app);
     inspect::install(app);
     workshop::install(app);

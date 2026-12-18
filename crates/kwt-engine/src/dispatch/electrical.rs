@@ -83,6 +83,14 @@ pub fn standard(continuous_amps: f32) -> u16 {
         .unwrap_or(0)
 }
 
+/// Largest whole kVA that fits a single three-phase main in the catalogue.
+/// Use this when sizing a new service. An invalid existing breaker must
+/// still fail closed in `standard`.
+pub fn max_three_phase_kva(volts: u16) -> f32 {
+    let amps = f32::from(*STANDARD_AMPS.last().unwrap()) / CONTINUOUS;
+    (amps * f32::from(volts) * SQRT_3 / 1000.).floor()
+}
+
 impl Breaker {
     pub fn label(self) -> String {
         let mut text = format!("{} A · {} V {}", self.amps, self.volts, self.poles.label());
@@ -155,5 +163,16 @@ impl SupplyLimit {
             Self::NoTransformer => "No transformer",
             Self::Shutdown => "Supply off",
         }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn maximum_service_selects_the_largest_breaker_and_an_oversize_service_stays_off() {
+    for volts in [380, 480] {
+        let kva = max_three_phase_kva(volts);
+        let breaker = |power: f32| standard(power / 3. * SQRT_3 * 1000. / f32::from(volts));
+        assert_eq!(breaker(kva), *STANDARD_AMPS.last().unwrap());
+        assert_eq!(breaker(kva + 1.), 0);
     }
 }

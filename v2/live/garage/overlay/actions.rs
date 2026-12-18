@@ -203,6 +203,12 @@ pub(super) fn dock(root: &mut ChildSpawnerCommands, ui: &Style, s: &Session, are
         "Unfinished repair"
     } else if w.complete() {
         "Job complete"
+    } else if s.placing() {
+        "Move the cart"
+    } else if s.empty_at_bay() {
+        "Out of cables"
+    } else if let Some(run) = &s.delivery.run {
+        run.label()
     } else if s.travelling() {
         "On the way"
     } else if tool.is_some() {

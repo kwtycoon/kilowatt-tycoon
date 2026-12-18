@@ -48,6 +48,10 @@ fn game(snapshot: Seed) -> App {
             .set_tile_content(x, y, TileContent::ParkingBaySouth);
         site.grid.set_tile_content(x, y + 1, TileContent::Lot);
     }
+    game_on(site, snapshot)
+}
+
+fn game_on(mut site: SiteState, snapshot: Seed) -> App {
     let mut app = App::new();
     let mut time = Time::<()>::default();
     time.advance_by(Duration::from_secs_f32(0.1));
@@ -86,6 +90,43 @@ fn game(snapshot: Seed) -> App {
         .set_speed(GameSpeed::RealTime);
     app.update();
     app
+}
+
+#[test]
+fn expanded_twenty_cabinet_plaza_has_a_working_main_and_powers_all_visits() {
+    let rows: Vec<_> = (1..=20)
+        .map(|slot| {
+            let mut item = row(slot);
+            item["capacity"] = json!(if slot == 1 { 350000 } else { 150000 });
+            item["leads"] = json!(["IEC_62196_T1_COMBO", "IEC_62196_T1_COMBO"]);
+            item["vehicle_type"] = json!("bus");
+            item["capacity_kwh"] = json!(420);
+            if slot == 2 {
+                item["status"] = json!("AVAILABLE");
+            }
+            item
+        })
+        .collect();
+    let mut snapshot = seed(json!(rows));
+    snapshot.layout = "quick-charge".into();
+    let mut app = game_on(authored(snapshot.kind()), snapshot);
+    let w = app.world_mut();
+    let site = w.resource::<MultiSiteManager>().active_site().unwrap();
+    assert_eq!(site.grid.get_charger_bays().len(), 20);
+    assert!(
+        (site.grid_import.vehicle_kw - 19. * 85.).abs() < 0.1,
+        "service {} kVA, bank {} kVA, delivered {} kW",
+        site.grid_capacity_kva,
+        site.grid.total_transformer_capacity(),
+        site.grid_import.vehicle_kw
+    );
+    assert_eq!(
+        w.query::<&Charger>()
+            .iter(w)
+            .filter(|c| c.current_power_kw > 0.)
+            .count(),
+        19
+    );
 }
 
 #[test]

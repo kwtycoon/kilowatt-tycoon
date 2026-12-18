@@ -86,7 +86,7 @@ fn tint(hex: u32) -> LinearRgba {
     Color::srgb_u8((hex >> 16) as u8, (hex >> 8) as u8, hex as u8).to_linear()
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct Batch {
     macro_lens: bool,
     positions: Vec<[f32; 3]>,
@@ -691,18 +691,12 @@ impl Parts {
             0.016 * k,
             0x30333a,
         );
-        let page = match status {
-            Status::Available => 0,
-            Status::Charging => 1,
-            Status::Fault => 2,
-            _ => 3,
-        };
         self.lcd.decal(
             Front,
             at(sx, sy, 0.043),
             0.239 * k,
             0.177 * k,
-            [256 * page, 192, 256, 192],
+            instruments::status_page(status),
         );
 
         self.rubber.case(
@@ -767,6 +761,7 @@ fn geometry(model: usize, id: usize, status: Status) -> [Batch; 9] {
     parts.rear_hatch(model);
     parts.front_plate(model);
     parts.console(model, id, status);
+    instruments::console_backlight(&mut parts.led, model);
     if dual(model) {
         parts.dock(model, -1.);
     }
@@ -879,6 +874,8 @@ pub(super) fn spawn_configured(
     let mut batches = geometry(model, id, status);
     if model == 5 {
         monitor(&mut batches);
+        instruments::kiosk(&mut batches[7], status);
+        instruments::kiosk_backlight(&mut batches[5]);
     }
     if swivel {
         let material = MeshMaterial3d(materials.add(surfaces[2].1.clone()));

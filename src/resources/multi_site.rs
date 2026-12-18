@@ -326,6 +326,8 @@ pub struct SiteState {
     pub grid_events: GridEventState,
 
     // Site configuration
+    #[serde(default, skip_serializing_if = "super::PartsCart::initial")]
+    pub parts_cart: super::PartsCart,
     pub service_strategy: ServiceStrategy,
     pub site_upgrades: SiteUpgrades,
 
@@ -432,6 +434,7 @@ impl SiteState {
                 _ => SiteEnergyConfig::default(),
             },
             grid_events: GridEventState::default(),
+            parts_cart: super::PartsCart::default(),
             service_strategy: ServiceStrategy::default(),
             site_upgrades: SiteUpgrades::default(),
             charger_utilization: 0.0,

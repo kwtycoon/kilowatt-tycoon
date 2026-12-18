@@ -9,14 +9,17 @@ use kilowatt_tycoon::{
 };
 use std::{cmp::Reverse, collections::BinaryHeap};
 
+mod travel;
+pub(in crate::live) use travel::{Travel, TravelView};
+
 const STEP: f32 = bay::PITCH / 10.;
 const PAD: f32 = 0.31;
+const RESPONSE_RUN: f32 = 4.2;
 
 /// Respond at a run, easing into a short walking step at the tool position.
 /// Measured along the route so an obstacle beside the goal can't slow the
 /// entire approach. The rig's foot phase advances by metres travelled.
 pub(in crate::live) fn service_speed(metres_left: f32) -> f32 {
-    const RESPONSE_RUN: f32 = 4.2;
     let t = ((metres_left - 0.38) / 1.12).clamp(0., 1.);
     WALK_SPEED + (RESPONSE_RUN - WALK_SPEED) * t * t * (3. - 2. * t)
 }
@@ -223,6 +226,10 @@ impl Floor {
                 }
             }
         }
+        // The fixed parts locker faces east. Keep its loading spot open,
+        // but route operators around the steel box on the way to the gate.
+        let locker = crate::live::cart::Stop::locker(scene, site).counter();
+        floor.block(locker.translation.xz(), vec2(0.34, 0.78) + Vec2::splat(PAD));
         floor
     }
 

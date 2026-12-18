@@ -22,6 +22,9 @@ mod dirtworks;
 #[path = "frostpeak/test.rs"]
 mod frostpeak;
 
+#[path = "cart_test.rs"]
+mod cart_test;
+
 #[path = "cast_test.rs"]
 mod cast_test;
 
@@ -238,6 +241,8 @@ pub(super) fn install(app: &mut App) {
         service_test::install(app);
     } else if std::env::args().any(|s| s == "--verify-incidents") {
         incidents_test::install(app);
+    } else if std::env::args().any(|s| s == "--verify-parts-cart") {
+        cart_test::install(app);
     } else if std::env::args().any(|s| s == "--verify-navigation") {
         navigation_test::install(app);
     } else if std::env::args().any(|s| s == "--verify-hero") {

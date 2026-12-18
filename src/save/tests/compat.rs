@@ -83,6 +83,12 @@ fn marina(w: &mut World) -> Entity {
     c.fault_occurred_at = Some(0.);
     c.rack.filter.zones = [0.3, 0.25, 0.5];
     c.rack.modules[0].wear = 0.44;
+    let pad = c.grid_position.unwrap();
+    w.resource_mut::<MultiSiteManager>()
+        .active_site_mut()
+        .unwrap()
+        .parts_cart
+        .stop = CartStop::Bay(pad);
     id
 }
 

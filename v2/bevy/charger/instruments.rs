@@ -79,14 +79,94 @@ pub(crate) fn reader(model: usize) -> Vec3 {
     c.at(x, y, 0.049)
 }
 
+// The luminous bolt is real geometry between the glass and the opaque
+// page. It comes on with the signal strip, even with no atlas or network.
+fn bolt(lights: &mut Batch, at: Vec3, height: f32) {
+    let i = lights.offset();
+    for (x, y) in [
+        (0.23, 0.50),
+        (-0.32, -0.06),
+        (-0.06, -0.06),
+        (-0.23, -0.50),
+        (0.32, 0.06),
+        (0.06, 0.06),
+    ] {
+        lights.vertex(at + vec3(x, y, 0.) * height, Vec3::Z, LinearRgba::WHITE);
+    }
+    lights.indices.extend([
+        i,
+        i + 1,
+        i + 2,
+        i,
+        i + 2,
+        i + 5,
+        i + 3,
+        i + 4,
+        i + 5,
+        i + 3,
+        i + 5,
+        i + 2,
+    ]);
+}
+
+pub(super) fn console_backlight(lights: &mut Batch, model: usize) {
+    let c = Console::for_model(model);
+    let (x, y, rx, ry) = c.layout();
+    bolt(lights, c.at(x, y, 0.0422), 0.118 * c.k);
+    bolt(lights, c.at(rx, ry, 0.0485), 0.058 * c.k);
+}
+
+pub(super) fn kiosk_backlight(lights: &mut Batch) {
+    bolt(lights, DISPLAY - Vec3::Z * 0.00225, 0.138);
+}
+
 /// Values are quantized to the resolution of the display. Progress is
 /// a fraction of the order or of the current repair on a service screen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Readout {
+    /// A charger can be out of service and still have power at the console.
+    pub powered: bool,
     pub status: Status,
     pub deci_kw: u16,
     pub deci_kwh: u16,
     pub progress: u8,
+}
+
+/// The portrait display next to a 100 kW unit uses its own glass, even in
+/// the catalog and when the service door swings away from the cabinet.
+pub(super) fn kiosk(batch: &mut Batch, status: Status) {
+    let center = DISPLAY - Vec3::Z * 0.0015;
+    let ready = status == Status::Available;
+    batch.decal(
+        Plane::Front,
+        center + Vec3::Y * if ready { 0.073 } else { 0. },
+        0.404,
+        0.303,
+        status_page(status),
+    );
+    if ready {
+        batch.decal(
+            Plane::Front,
+            center - Vec3::Y * 0.155,
+            0.404,
+            0.135,
+            [384, 384, 384, 128],
+        );
+    }
+}
+
+/// Self-contained pages for the catalog, kiosk and service door.
+pub(super) fn status_page(status: Status) -> [usize; 4] {
+    match status {
+        Status::Available => [0, 192, 256, 192],
+        Status::Fault => [512, 192, 256, 192],
+        Status::Servicing | Status::Disabled => [768, 192, 256, 192],
+        Status::Reserved => [0, 800, 256, 192],
+        Status::Connecting => [512, 608, 256, 192],
+        Status::Returning => [768, 608, 256, 192],
+        Status::Held => [256, 608, 256, 192],
+        Status::Charging => [256, 192, 256, 192],
+    }
 }
 
 fn decimal(tenths: u16) -> String {
@@ -94,7 +174,7 @@ fn decimal(tenths: u16) -> String {
 }
 
 impl Readout {
-    fn panel(self, model: usize) -> Mesh {
+    fn panel(self, model: usize, advertising: bool) -> Mesh {
         use Plane::Front;
         let c = Console::for_model(model);
         let (x, y, rx, ry) = c.layout();
@@ -111,18 +191,16 @@ impl Readout {
         let at = |u: f32, v: f32| {
             center + vec3((u / 256. - 0.5) * width, (0.5 - v / 192.) * height, 0.00045)
         };
-        let rect = match self.status {
-            Status::Available => [0, 192, 256, 192],
-            Status::Fault => [512, 192, 256, 192],
-            Status::Servicing => [916, 800, 106, 80],
-            Status::Disabled => [768, 192, 256, 192],
-            Status::Reserved => [0, 800, 256, 192],
-            Status::Connecting => [512, 608, 256, 192],
-            Status::Returning => [768, 608, 256, 192],
-            Status::Held => [256, 608, 256, 192],
+        // Only the primary LCD composes numbers over a page template.
+        let page = match self.status {
             Status::Charging => [0, 608, 256, 192],
+            Status::Servicing => [916, 800, 106, 80],
+            _ => status_page(self.status),
         };
-        batch.decal(Front, center, width, height, rect);
+        batch.decal(Front, center, width, height, page);
+        if model == 5 && !advertising {
+            kiosk(&mut batch, self.status);
+        }
         if self.status == Status::Charging {
             let power = decimal(self.deci_kw);
             let energy = decimal(self.deci_kwh);
@@ -290,6 +368,7 @@ pub(crate) struct Stock {
 struct Shell {
     fixed: Vec<(&'static str, Mesh3d, MeshMaterial3d<StandardMaterial>)>,
     lens: Mesh3d,
+    video_lens: Option<Mesh3d>,
     wrap: Mesh3d,
     guides: [Option<Mesh3d>; 2],
     steel: MeshMaterial3d<StandardMaterial>,
@@ -305,9 +384,14 @@ impl Shell {
         atlas: Handle<Image>,
     ) -> Self {
         let mut batches = geometry(model, 0, Status::Available);
-        if model == 5 {
+        let video_lens = (model == 5).then(|| {
             monitor(&mut batches);
-        }
+            // The GIF has transparent pixels. Leave the kiosk bolt out of
+            // the shared light mesh during playback.
+            let video = Mesh3d(meshes.add(batches[5].clone().finish()));
+            kiosk_backlight(&mut batches[5]);
+            video
+        });
         let mut surfaces = finishes_for_unit(Status::Available, atlas);
         let lens = Mesh3d(meshes.add(std::mem::take(&mut batches[5]).finish()));
         let wrap = Mesh3d(meshes.add(std::mem::take(&mut batches[8]).finish()));
@@ -335,6 +419,7 @@ impl Shell {
         Self {
             fixed,
             lens,
+            video_lens,
             wrap,
             guides,
             steel,
@@ -348,7 +433,18 @@ pub(crate) struct Instrument {
     model: usize,
     lamp: Entity,
     display: Handle<Mesh>,
+    ad: Option<Handle<StandardMaterial>>,
     state: Readout,
+}
+
+impl Readout {
+    fn visibility(self) -> Visibility {
+        if self.powered {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        }
+    }
 }
 
 impl Stock {
@@ -405,25 +501,44 @@ impl Stock {
             shell.paper.clone(),
             NotShadowCaster,
         ));
+        let display = meshes.add(state.panel(model, false));
+        // The halo, card reader and both screens share the same supply.
         let lamp = parent
             .spawn((
                 Name::new("Bay signals"),
                 shell.lens.clone(),
                 lens,
                 NotShadowCaster,
+                state.visibility(),
+            ))
+            .with_child((
+                Name::new("Session display"),
+                Mesh3d(display.clone()),
+                shell.glass.clone(),
+                NotShadowCaster,
             ))
             .id();
-        let display = meshes.add(state.panel(model));
-        parent.spawn((
-            Name::new("Session display"),
-            Mesh3d(display.clone()),
-            shell.glass.clone(),
-            NotShadowCaster,
-        ));
+        let ad = (model == 5).then(|| {
+            let material = mats.add(StandardMaterial {
+                base_color: Color::NONE,
+                alpha_mode: AlphaMode::Blend,
+                unlit: true,
+                ..default()
+            });
+            parent.spawn((
+                Name::new("Kiosk video"),
+                Mesh3d(meshes.add(Rectangle::new(0.417, 0.411))),
+                MeshMaterial3d(material.clone()),
+                Transform::from_translation(DISPLAY),
+                NotShadowCaster,
+            ));
+            material
+        });
         Instrument {
             model,
             lamp,
             display,
+            ad,
             state,
         }
     }
@@ -432,12 +547,43 @@ impl Stock {
         &mut self,
         unit: &mut Instrument,
         state: Readout,
+        frame: Option<&Handle<Image>>,
         meshes: &mut Assets<Mesh>,
         mats: &mut Assets<StandardMaterial>,
         commands: &mut Commands,
     ) {
-        if unit.state == state {
+        // Swapping GIF frames only changes the texture. Rebuild the LCD
+        // geometry when playback begins or ends, never for each video frame.
+        let frame = frame.filter(|_| state.powered && state.status == Status::Charging);
+        let mut switched = false;
+        if let Some(ad) = &unit.ad
+            && mats
+                .get(ad)
+                .is_some_and(|mat| mat.base_color_texture.as_ref() != frame)
+            && let Some(mat) = mats.get_mut(ad)
+        {
+            switched = mat.base_color_texture.is_some() != frame.is_some();
+            mat.base_color = if frame.is_some() {
+                Color::WHITE
+            } else {
+                Color::NONE
+            };
+            mat.base_color_texture = frame.cloned();
+        }
+        if unit.state == state && !switched {
             return;
+        }
+        if switched {
+            let shell = &self.shells[&unit.model];
+            let lens = shell
+                .video_lens
+                .as_ref()
+                .filter(|_| frame.is_some())
+                .unwrap_or(&shell.lens);
+            commands.entity(unit.lamp).insert(lens.clone());
+        }
+        if unit.state.powered != state.powered {
+            commands.entity(unit.lamp).insert(state.visibility());
         }
         if unit.state.status != state.status {
             commands
@@ -445,8 +591,81 @@ impl Stock {
                 .insert(self.lens(state.status, mats));
         }
         if let Some(display) = meshes.get_mut(&unit.display) {
-            *display = state.panel(unit.model);
+            *display = state.panel(unit.model, frame.is_some());
         }
         unit.state = state;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_kiosk_swaps_only_its_own_page_for_video_and_recovers_after_isolation() {
+        let mut stock = Stock::default();
+        let mut world = World::new();
+        let mut meshes = Assets::default();
+        let mut materials = Assets::default();
+        let mut state = Readout {
+            powered: true,
+            status: Status::Charging,
+            deci_kw: 920,
+            deci_kwh: 17,
+            progress: 15,
+        };
+        let mut mounted = None;
+        world.commands().spawn_empty().with_children(|parent| {
+            mounted = Some(stock.mount(
+                parent,
+                &mut meshes,
+                &mut materials,
+                5,
+                4,
+                100.,
+                0,
+                [false; 2],
+                false,
+                state,
+                Handle::default(),
+            ));
+        });
+        world.flush();
+        let mut unit = mounted.unwrap();
+        let frame = Handle::default();
+        let both = meshes.get(&unit.display).unwrap().count_vertices();
+        let primary = state.panel(3, false).count_vertices();
+        assert!(both > primary);
+        for (powered, image, visible, vertices) in [
+            (true, Some(&frame), Visibility::Inherited, primary),
+            (true, None, Visibility::Inherited, both),
+            (true, Some(&frame), Visibility::Inherited, primary),
+            (false, Some(&frame), Visibility::Hidden, both),
+            (true, None, Visibility::Inherited, both),
+        ] {
+            state.powered = powered;
+            stock.update(
+                &mut unit,
+                state,
+                image,
+                &mut meshes,
+                &mut materials,
+                &mut world.commands(),
+            );
+            world.flush();
+            assert_eq!(world.get::<Visibility>(unit.lamp), Some(&visible));
+            assert_eq!(
+                meshes.get(&unit.display).unwrap().count_vertices(),
+                vertices
+            );
+            let video = materials.get(unit.ad.as_ref().unwrap()).unwrap();
+            assert_eq!(video.base_color_texture.as_ref(), image.filter(|_| powered));
+            // The transparent ad must never expose a boot symbol behind it.
+            let lens = world.get::<Mesh3d>(unit.lamp).unwrap();
+            assert_eq!(
+                lens == &stock.shells[&5].lens,
+                video.base_color_texture.is_none()
+            );
+        }
     }
 }

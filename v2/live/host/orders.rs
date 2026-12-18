@@ -2,14 +2,18 @@
 //! after the visible model has reached the chosen charger. A redirect removes
 //! the old guard immediately and never authorizes a repair at a new price.
 use super::{motion::Action, walk::Floor, *};
-use crate::live::{equipment, traffic};
+use crate::live::{
+    cart::{Haul, Stop},
+    equipment, traffic,
+};
 use kilowatt_tycoon::{
     components::{
         BelongsToSite, Charger, Driver, FaultType, Hacker, HackerPhase, HackerTarget, Robber,
         RobberPhase,
     },
     resources::{
-        GameClock, GameState, HeroActivity, HeroAssignment, RepairRequestRegistry, TechnicianState,
+        CartStop, GameClock, GameState, HeroActivity, HeroAssignment, RepairRequestRegistry, Spare,
+        TechnicianState,
     },
 };
 
@@ -80,6 +84,8 @@ impl Stride {
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(super) enum Target {
     Point(Vec2),
+    Locker,
+    Park(Entity),
     Unit(Entity, Option<RepairQuote>),
 }
 
@@ -130,6 +136,8 @@ pub(in crate::live) enum UnitOrder {
     Guard,
     Release,
     Garage,
+    BringCart,
+    Restock(Spare),
     Repair(RepairQuote),
     Short { price: f32, missing: f32 },
 }
@@ -142,6 +150,8 @@ impl UnitOrder {
             Self::Guard => format!("Send {name} to guard   [H]"),
             Self::Release => format!("Send {name} to free cable   [H]"),
             Self::Garage => format!("Garage with {name}   [H]"),
+            Self::BringCart => format!("Bring cart with {name}   [H]"),
+            Self::Restock(part) => format!("Restock {}   [H]", part.name().to_lowercase()),
             Self::Repair(quote) => format!("Repair with {name}   ·   ${:.0}   [H]", quote.price),
             Self::Short { missing, .. } => format!("{name}   ·   ${missing:.0} short for parts"),
         }
@@ -151,14 +161,16 @@ impl UnitOrder {
 impl Target {
     fn unit(self) -> Option<Entity> {
         match self {
-            Target::Point(_) => None,
-            Target::Unit(id, _) => Some(id),
+            Target::Point(_) | Target::Locker => None,
+            Target::Park(id) | Target::Unit(id, _) => Some(id),
         }
     }
 }
 
 struct Trip {
     target: Target,
+    haul: Option<Haul>,
+    travel: walk::Travel,
     goal: Vec2,
     facing: Option<Quat>,
     route: Vec<Vec2>,
@@ -178,6 +190,9 @@ pub(in crate::live) struct Patrol {
     site: Option<SiteId>,
     layout_revision: u64,
     pub(in crate::live) choosing: bool,
+    pub(in crate::live) cart: cart_pins::Handles,
+    pub(super) cart_hint: Option<String>,
+    pub(in crate::live) transfer: Option<crate::live::cart::Transfer>,
     pub(super) redirect: bool,
     next: Option<Target>,
     trip: Option<Trip>,
@@ -193,6 +208,12 @@ pub(in crate::live) struct Patrol {
 }
 
 impl Patrol {
+    pub(in crate::live) fn restocking(&self) -> bool {
+        self.trip
+            .as_ref()
+            .is_some_and(|t| t.target == Target::Locker)
+    }
+
     pub(in crate::live) fn walking_to(&self, entity: Entity) -> bool {
         self.trip
             .as_ref()
@@ -200,15 +221,27 @@ impl Patrol {
     }
 
     pub(in crate::live) fn destination(&self) -> Option<Vec2> {
-        self.trip.as_ref().map(|t| t.goal)
+        self.trip
+            .as_ref()
+            .map(|t| t.haul.as_ref().map_or(t.goal, Haul::goal))
     }
 
     pub(super) fn directions(&self) -> impl Iterator<Item = Vec2> + '_ {
-        self.trip.iter().flat_map(|t| t.route.iter().rev().copied())
+        self.trip.iter().flat_map(|t| {
+            t.haul
+                .as_ref()
+                .map_or(&t.route, |h| &h.path)
+                .iter()
+                .rev()
+                .copied()
+        })
     }
 
     pub(super) fn journey(&self, at: Vec2, units: &Query<&Charger>) -> Option<String> {
         let trip = self.trip.as_ref()?;
+        if let Some(h) = &trip.haul {
+            return Some(h.label().into());
+        }
         let distance = walk::length(at, &trip.route);
         if trip.route.is_empty() {
             return Some("Waiting for a clear path".into());
@@ -242,14 +275,18 @@ impl Patrol {
             return Some("Going to the plug".into());
         }
         if let Some(trip) = &self.trip {
+            if let Some(h) = &trip.haul {
+                return Some(h.label().into());
+            }
             return Some(match trip.target {
+                Target::Park(_) | Target::Locker => "Moving the cart".into(),
                 Target::Point(_) => "Moving".into(),
                 Target::Unit(_, Some(_)) => "On the way to repair".into(),
                 Target::Unit(_, None) => "On the way to guard".into(),
             });
         }
         Some(match hero.activity {
-            HeroActivity::Idle if self.away => "Standing by".into(),
+            HeroActivity::Idle if self.away => self.message().unwrap_or("Standing by").into(),
             HeroActivity::Idle => return None,
             HeroActivity::Guarding
                 if self
@@ -330,6 +367,18 @@ impl Patrol {
                     missing: (quote.price - orders.game.cash).ceil(),
                 };
             }
+            if let Some(part) = Spare::for_fault(quote.fault) {
+                if !site.parts_cart.has(part) {
+                    return if self.restocking() {
+                        UnitOrder::Recall("Restocking")
+                    } else {
+                        UnitOrder::Restock(part)
+                    };
+                }
+                if !site.parts_cart.at(c.grid_position) {
+                    return UnitOrder::BringCart;
+                }
+            }
             return UnitOrder::Repair(quote);
         }
         if present {
@@ -377,7 +426,11 @@ fn order(
     projection: WorldProjection,
     picker: equipment::BayPicker,
     buttons: Query<(Ref<Interaction>, Option<&Order>)>,
-    (build, energy): (Res<BuildState>, Res<EnergyView>),
+    (build, energy, garage): (
+        Res<BuildState>,
+        Res<EnergyView>,
+        Res<crate::live::garage::Garage>,
+    ),
     mut selected: ResMut<SelectedChargerEntity>,
     units: Query<(Entity, &Charger, &BelongsToSite)>,
     mut patrol: ResMut<Patrol>,
@@ -390,6 +443,9 @@ fn order(
     let Some(site) = sites.active_site() else {
         return;
     };
+    if garage.active.is_some() {
+        return;
+    }
     if !scene.active
         || profile.character.is_none()
         || mode.flat
@@ -489,6 +545,110 @@ fn order(
         }
         return;
     }
+    let busy = matches!(
+        hero.activity,
+        HeroActivity::Repairing | HeroActivity::Preparing
+    ) || patrol.freeing_plug;
+    use crate::live::navigation::CartGesture;
+    let cart = mode.nav.frame.cart;
+    let locker = |p| patrol.cart.locker.is_some_and(|r| r.contains(p));
+    let key_r = keys.just_pressed(KeyCode::KeyR)
+        && !mode.manage
+        && !mode.view_controls
+        && !keys.any_pressed([
+            KeyCode::ControlLeft,
+            KeyCode::ControlRight,
+            KeyCode::SuperLeft,
+            KeyCode::SuperRight,
+        ])
+        && (patrol.choosing || !site.parts_cart.full());
+    let tap_locker =
+        patrol.choosing && pointer.just_pressed && pointer.screen_position.is_some_and(locker);
+    if cart.is_some() || key_r || tap_locker {
+        *pointer = default();
+        let target = match cart {
+            _ if key_r || tap_locker => Some(Target::Locker),
+            Some(CartGesture::Hold(at) | CartGesture::Drop(at)) if locker(at) => {
+                Some(Target::Locker)
+            }
+            Some(CartGesture::Hold(at) | CartGesture::Drop(at)) => {
+                let target = projection.active().and_then(|camera| {
+                    let pads = || {
+                        units.iter().filter_map(|(id, c, b)| {
+                            if b.site_id != site.id {
+                                return None;
+                            }
+                            let (x, y) = c.grid_position?;
+                            Some((id, site.world_offset() + SiteGrid::grid_to_world(x, y)))
+                        })
+                    };
+                    camera
+                        .charger_at(at, pads())
+                        .or_else(|| picker.covered(camera.ray(at)?))
+                        .or_else(|| picker.pick(camera.ray(at)?))
+                        .or_else(|| {
+                            pads()
+                                .filter_map(|(id, p)| {
+                                    let distance = camera.screen(p.extend(0.), 1.)?.distance(at);
+                                    (distance < 26.).then_some((id, distance))
+                                })
+                                .min_by(|a, b| a.1.total_cmp(&b.1))
+                                .map(|(id, _)| id)
+                        })
+                });
+
+                target
+                    .filter(|id| {
+                        units.get(*id).is_ok_and(|(_, c, b)| {
+                            b.site_id == site.id && !site.parts_cart.at(c.grid_position)
+                        })
+                    })
+                    .map(Target::Park)
+            }
+            _ => None,
+        };
+        if matches!(cart, Some(CartGesture::Hold(_))) {
+            patrol.cart_hint = match target {
+                _ if busy => Some("Hands full".into()),
+                Some(Target::Locker) => Some(
+                    if site.parts_cart.full() {
+                        "Already full"
+                    } else {
+                        "Restock"
+                    }
+                    .into(),
+                ),
+                Some(Target::Park(id)) => units
+                    .get(id)
+                    .ok()
+                    .map(|(_, c, _)| format!("Bay {:02}", crate::live::garage::number(c))),
+                _ => None,
+            };
+            return;
+        }
+        if busy {
+            patrol.notify("Hands full   ·   Recall to leave the job");
+            return;
+        }
+        // A tap selects the cart tool. Parking never authorizes a repair
+        // or starts a guard, even if the charger has a detected fault.
+        if cart.is_some() {
+            selected.0 = None;
+        }
+        match target {
+            Some(Target::Locker) if site.parts_cart.full() => patrol.notify("Cart already full"),
+            Some(Target::Locker) if patrol.restocking() => {}
+            Some(to) => {
+                patrol.next = Some(to);
+                patrol.choosing = false;
+            }
+            None => {
+                patrol.choosing = true;
+                patrol.notify("Drag the cart to a charger or the locker");
+            }
+        }
+        return;
+    }
     let cmd = button.or_else(|| {
         key.then_some(if selected.0.is_some() {
             Order::Unit
@@ -542,6 +702,8 @@ fn order(
                 patrol.next = Some(Target::Point(super::entrance(&scene, site).xz()))
             }
             UnitOrder::Guard | UnitOrder::Release => patrol.next = Some(Target::Unit(id, None)),
+            UnitOrder::BringCart => patrol.next = Some(Target::Park(id)),
+            UnitOrder::Restock(_) => patrol.next = Some(Target::Locker),
             UnitOrder::Repair(quote) => patrol.next = Some(Target::Unit(id, Some(quote))),
             UnitOrder::Short { .. } => patrol.notify("Not enough cash for parts"),
             UnitOrder::Garage => return, // The Garage owns eligible cable jobs.
@@ -554,10 +716,6 @@ fn order(
     let with_hero = visit.meeting() && !visit.toggle;
     let shortcut = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
     let directing = with_hero || shortcut && !mode.view_controls;
-    let busy = matches!(
-        hero.activity,
-        HeroActivity::Repairing | HeroActivity::Preparing
-    ) || patrol.freeing_plug;
     if (with_hero || patrol.choosing || shortcut)
         && !mode.manage
         && !mode.view_controls
@@ -642,6 +800,8 @@ fn order(
             let notice = match patrol.command(id, c, site, &orders) {
                 UnitOrder::Short { .. } => "Not enough cash for parts",
                 UnitOrder::Garage => "Open Garage to inspect the cable",
+                UnitOrder::BringCart => "Bring the cart before approving the repair",
+                UnitOrder::Restock(part) => part.missing(),
                 _ => "Choose Repair to approve the parts cost",
             };
             patrol.notify(notice);
@@ -657,14 +817,14 @@ fn order(
 }
 
 #[derive(Resource, Default)]
-pub(super) struct MapCache(Option<(SiteId, u64, Floor)>);
+pub(in crate::live) struct MapCache(Option<(SiteId, u64, Floor)>);
 
 impl MapCache {
     pub(super) fn cached(&self) -> Option<&Floor> {
         self.0.as_ref().map(|(_, _, floor)| floor)
     }
 
-    pub(super) fn surface(&mut self, scene: &Scene, site: &SiteState) -> &Floor {
+    pub(in crate::live) fn surface(&mut self, scene: &Scene, site: &SiteState) -> &Floor {
         if !self
             .0
             .as_ref()
@@ -707,10 +867,33 @@ pub(super) fn stand(
     ))
 }
 
+/// Only a change to the static lot may displace an unattended cart.
+/// A sold cabinet leaves it on the ground. A new obstacle nudges it onto
+/// the closest reachable patch, keeping the stock and the operator apart.
+fn parking_after_build(scene: &Scene, site: &SiteState, floor: &Floor) -> Option<CartStop> {
+    use kilowatt_tycoon::resources::TileContent;
+    let sold = match site.parts_cart.stop {
+        CartStop::Bay((x, y)) => site.grid.get_content(x, y) != TileContent::ChargerPad,
+        CartStop::Parked { .. } => false,
+        _ => return None,
+    };
+    let stop = Stop::current(scene, site, floor);
+    let entry = super::entrance(scene, site).xz();
+    let p = stop.cart.translation.xz();
+    if floor.path(entry, stop.feet).is_some()
+        && (matches!(stop.address, CartStop::Bay(_)) && !sold || floor.clear(p, p))
+    {
+        return sold.then(|| Stop::loose(stop.cart));
+    }
+    let point = floor.step_aside(entry, p).unwrap_or(entry);
+    let yaw = stop.cart.rotation.to_euler(EulerRot::YXZ).0;
+    Some(CartStop::Parked { point, yaw })
+}
+
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
-pub(super) fn advance(
+pub(in crate::live) fn advance(
     scene: Res<Scene>,
-    sites: Res<MultiSiteManager>,
+    mut sites: ResMut<MultiSiteManager>,
     (clock, time, build, orbit): (Res<GameClock>, Res<Time>, Res<BuildState>, Single<&Orbit>),
     mode: Res<ViewMode>,
     state: Res<State<AppState>>,
@@ -741,6 +924,22 @@ pub(super) fn advance(
         }
         return;
     };
+    // A quote does not authorize moving the cart or finishing a prior
+    // order in the background. Resume that trip when the quote is closed.
+    if garage.active.as_ref().is_some_and(|s| s.briefing) {
+        return;
+    }
+    if garage.active.is_none()
+        && (patrol.site != Some(site.id) || patrol.layout_revision != site.grid.revision)
+        && let Some(stop) = parking_after_build(&scene, site, map.surface(&scene, site))
+    {
+        sites.active_site_mut().unwrap().parts_cart.stop = stop;
+        if patrol.trip.as_ref().is_some_and(|t| t.haul.is_some()) {
+            patrol.trip = None;
+            patrol.notify("Cart moved clear of construction");
+        }
+    }
+    let site = sites.active_site().unwrap();
     let goal = patrol
         .next
         .and_then(Target::unit)
@@ -776,7 +975,12 @@ pub(super) fn advance(
     {
         map.surface(&scene, site);
         *pose = at;
-        *action = if s.running() {
+        patrol.transfer = s.transfer();
+        *action = if patrol.transfer.is_some() {
+            Action::Idle
+        } else if s.pushing_cart() {
+            Action::Push
+        } else if s.running() {
             Action::Run
         } else if s.travelling() {
             Action::Walk
@@ -894,26 +1098,46 @@ pub(super) fn advance(
             *action = Action::Idle;
         }
     }
+    patrol.transfer = None;
     let current = pose.translation.xz();
     if let Some(target) = patrol.next.take() {
-        let (goal, facing) = match target {
+        let floor = map.surface(&scene, site);
+        let delivery = |to: Stop| {
+            let from = Stop::current(&scene, site, floor);
+            (to.feet, None, Some(Haul::new(from, to, site.parts_cart)))
+        };
+        let (goal, facing, haul) = match target {
+            Target::Locker => delivery(Stop::locker(&scene, site)),
+            Target::Park(id) => {
+                let Some(pad) = charger(id).and_then(|c| c.grid_position) else {
+                    return;
+                };
+                if site.parts_cart.at(Some(pad)) {
+                    return;
+                }
+                delivery(Stop::bay(pad, equipment::mounting(&scene, site, pad)))
+            }
             Target::Unit(id, repair) => {
                 let Some((goal, rotation)) =
                     charger(id).and_then(|c| mark(id, c, repair.is_some()))
                 else {
                     return;
                 };
-                (goal, Some(rotation))
+                (goal, Some(rotation), None)
             }
-            Target::Point(goal) => (goal, None),
+            Target::Point(goal) => (goal, None, None),
         };
-        let floor = map.surface(&scene, site);
-        if let Some(route) = floor.path(current, goal) {
+        let first = haul.as_ref().map_or(goal, Haul::goal);
+        if let Some(route) = floor.path(current, first)
+            && (haul.is_none() || floor.path(first, goal).is_some())
+        {
             hero.clear();
             patrol.sidestep.clear();
             patrol.notice = None;
             patrol.trip = Some(Trip {
                 target,
+                haul,
+                travel: walk::Travel::new(walk::Travel::REPAIR),
                 goal,
                 facing,
                 route,
@@ -1100,13 +1324,51 @@ pub(super) fn advance(
     trip.refresh -= dt;
     if trip.revision != site.grid.revision {
         trip.revision = site.grid.revision;
-        if floor.path(current, trip.goal).is_none() {
+        if floor.path(current, trip.goal).is_none()
+            || trip
+                .haul
+                .as_ref()
+                .is_some_and(|h| floor.path(current, h.goal()).is_none())
+        {
             patrol.trip = None;
             patrol.notify("Route closed by construction");
             *action = Action::Idle;
             return;
         }
         trip.refresh = 0.;
+    }
+    if let Some(haul) = &mut trip.haul {
+        let mut cart = site.parts_cart;
+        let done = haul.advance(
+            elapsed,
+            walk::TravelView::Lot(dt / elapsed),
+            &mut pose,
+            &mut cart,
+            floor,
+            |open| open.traffic(&traffic, &drivers, &handling),
+        );
+        let transfer = haul.transfer();
+        *action = if haul.pushing() {
+            Action::Push
+        } else if haul.moving() {
+            Action::Run
+        } else {
+            Action::Idle
+        };
+        if done {
+            let loading = trip.target == Target::Locker;
+            patrol.trip = None;
+            patrol.notify(if loading {
+                "Cart restocked"
+            } else {
+                "Cart parked at the bay"
+            });
+        }
+        patrol.transfer = transfer;
+        if site.parts_cart != cart {
+            sites.active_site_mut().unwrap().parts_cart = cart;
+        }
+        return;
     }
     if trip.refresh <= 0. {
         // Replan around live vehicle envelopes, or yield if traffic
@@ -1126,7 +1388,17 @@ pub(super) fn advance(
     } else {
         WALK_SPEED
     };
-    let p = walk::step(current, &mut trip.route, dt * speed);
+    let budget = if matches!(trip.target, Target::Unit(_, Some(_))) {
+        trip.travel.budget(
+            elapsed,
+            walk::length(current, &trip.route),
+            speed,
+            walk::TravelView::Lot(dt / elapsed),
+        )
+    } else {
+        dt * speed
+    };
+    let p = walk::step(current, &mut trip.route, budget);
     let h = floor.height(p);
     move_body(&mut pose, current, p, h, dt);
     *action = if speed > WALK_SPEED + 0.4 {
@@ -1141,6 +1413,7 @@ pub(super) fn advance(
     let arrived = patrol.trip.take().unwrap();
     *action = Action::Idle;
     match arrived.target {
+        Target::Locker | Target::Park(_) => {}
         Target::Point(goal) => {
             patrol.away = goal.distance(super::entrance(&scene, site).xz()) > 0.01;
             if !patrol.away {
@@ -1154,6 +1427,8 @@ pub(super) fn advance(
             if let Some(quote) = repair
                 && let Some(c) = charger(id)
                 && c.current_fault == Some(quote.fault)
+                && site.parts_cart.at(c.grid_position)
+                && Spare::for_fault(quote.fault).is_none_or(|p| site.parts_cart.has(p))
                 && c.fault_occurred_at == quote.occurred_at
                 && RepairQuote::current(site, id, c, &requests)
                     .is_some_and(|q| q.price <= quote.price)
@@ -1334,6 +1609,8 @@ mod tests {
         let home = super::super::entrance(&scene, &site).xz();
         assert!(!built.clear(start, start));
         assert!(built.clear(home, home));
+        let locker = Stop::locker(&scene, &site);
+        assert!(built.path(home, locker.feet).is_some());
         let here = built.step_aside(home, start).unwrap();
         assert!(built.path(here, home).is_some());
         site.grid.sell(10, 8).unwrap();
@@ -1355,6 +1632,10 @@ mod tests {
         let scene = scene_for(&site);
         let start = super::super::entrance(&scene, &site).xz();
         let on_grass = start + Vec2::X * 5.;
+        site.parts_cart.stop = CartStop::Parked {
+            point: on_grass,
+            yaw: 0.,
+        };
         let beyond = start + Vec2::X * 12.;
         let mut map = MapCache::default();
         let floor = map.surface(&scene, &site);
@@ -1365,6 +1646,10 @@ mod tests {
         let floor = map.surface(&scene, &site);
         assert!(floor.path(start, on_grass).is_none());
         assert!(floor.slide(start, beyond - start).x < -32.);
+        let Some(CartStop::Parked { point, .. }) = parking_after_build(&scene, &site, floor) else {
+            panic!("cart stuck inside transformer");
+        };
+        assert!(point.distance(on_grass) < 4. && floor.path(start, point).is_some());
         let relocated = floor.step_aside(start, on_grass).unwrap();
         assert!(floor.clear(relocated, relocated));
         assert!(relocated.distance(on_grass) < 4.);

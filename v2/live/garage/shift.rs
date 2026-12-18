@@ -201,6 +201,7 @@ fn start(
         return;
     }
     *worker = approach(equipment::mounting(&scene, site, TARGET));
+    site.parts_cart.stop = crate::live::cart::Stop::held_by(*worker);
     fault(&mut c, clock.total_game_time);
     commands.entity(id).insert(SeveredCable);
     // Bay 03 is earning money. This optional, no-parts job gives the

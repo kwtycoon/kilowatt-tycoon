@@ -208,6 +208,13 @@ impl Session {
         if self.leaving() || self.travelling() || w.remaining > 0. {
             return None;
         }
+        if self.placing() {
+            return Some(if self.short_cable() {
+                Restock
+            } else {
+                BringCart
+            });
+        }
         if w.recheck {
             return Some(Do(Check));
         }
@@ -265,6 +272,31 @@ impl Session {
         {
             return Some(if next == Cancel { Exit } else { PackAndLeave });
         }
+        if self.short_cable() && !self.packing() && w.location == Bay {
+            if self.can_restock() {
+                return Some(Restock);
+            }
+            if w.door && !w.power.rear_open && !w.power.filter_out && w.power.drawer.is_none() {
+                if !w.shield_out {
+                    return Some(Do(Door));
+                }
+                let slot = w.slots[w.head];
+                return Some(Do(if slot.assembly == Assembly::Empty {
+                    if slot.free { Refit } else { Guide }
+                } else if slot.free {
+                    Guide
+                } else if slot.loose {
+                    Retainer
+                } else if let Some(i) = (0..w.count).find(|&i| {
+                    let slot = w.slots[i];
+                    slot.assembly == Assembly::Empty || slot.free || slot.loose
+                }) {
+                    Select(i)
+                } else {
+                    Shield
+                }));
+            }
+        }
         Some(Do(suggest(w, self.chosen, self.packing())))
     }
 
@@ -283,7 +315,7 @@ impl Session {
         if self.paused {
             return self.exit_options();
         }
-        if self.leaving() || w.recheck || w.recovery {
+        if self.leaving() || w.recheck || w.recovery || self.empty_at_bay() {
             return list;
         }
         if self.briefing {
@@ -298,6 +330,15 @@ impl Session {
             }
             list.push(Exit);
             return list;
+        }
+        if self.placing() {
+            return if self.short_cable() {
+                vec![BringCart]
+            } else if self.can_restock() {
+                vec![Restock]
+            } else {
+                vec![]
+            };
         }
         if self.tool.is_some() {
             return vec![PutDown];
@@ -449,6 +490,9 @@ impl Session {
                 push(Upgrade);
             }
         }
+        if self.can_restock() && main != Some(Restock) {
+            list.push(Restock);
+        }
         list
     }
 
@@ -457,7 +501,14 @@ impl Session {
     }
     pub(super) fn label_for(&self, action: ButtonAction, w: &Work) -> String {
         let lead = HEAD[w.head];
+        if let Do(a) = action
+            && let Some(part) = self.missing(w, a)
+        {
+            return format!("{} bin empty", part.name());
+        }
         match action {
+            BringCart => return format!("Bring cart to bay {:02}", self.number),
+            Restock => "Restock at locker",
             Hero => return format!("Repair as {}", host::call_sign(self.worker)),
             Hire if self.occupancy != BayStatus::Free => "Book technician",
             Hire if self.tech_available => "Call technician",
@@ -587,7 +638,7 @@ impl Session {
                 Guide => "Unclip cable guide",
                 Remove => return format!("Slide out {lead}"),
                 Fit => return format!("Fit new {lead}   ·   \u{24}{:.0}", w.next_price()),
-                Refit if w.head == w.quote.target && !self.packing() => {
+                Refit if w.head == w.quote.target && !self.packing() && !self.short_cable() => {
                     return format!("Refit old {lead}   ·   Pack up");
                 }
                 Refit => return format!("Refit original {lead}"),
@@ -618,6 +669,7 @@ impl Session {
             } else {
                 Point::Panel
             }),
+            BringCart => Some(Point::Cabinet),
             Do(SelectCircuit(c)) => Some(Point::Directory(P::Switch(self.breaker_index(c)))),
             Do(Switch) => Some(Point::Directory(P::Switch(self.breaker_index(w.circuit)))),
             Do(Directory) => Some(Point::Directory(P::Door)),
@@ -650,6 +702,16 @@ impl Session {
             Do(Guide) => Some(Point::Equipment(C::Guide(i))),
             Do(Remove | Seat) => Some(Point::Equipment(C::Cassette(i))),
             Do(Select(j)) => Some(Point::Equipment(C::Cassette(j))),
+            Do(Fit | FitProud)
+                if !self.work().tech
+                    && !w.slots[i].purchased
+                    && !self
+                        .delivery
+                        .stock
+                        .has(kilowatt_tycoon::resources::Spare::Cable) =>
+            {
+                None
+            }
             Do(Fit | FitProud) => Some(Point::Equipment(C::Spare(i))),
             Do(Refit) => Some(Point::Equipment(C::Old(i))),
             // The reverse face is occluded from the front.
@@ -923,6 +985,65 @@ pub(super) fn read(s: &mut Session, input: &mut Input) -> Option<ButtonAction> {
         }
     }
     if s.paused || s.incident() || s.travelling() {
+        return None;
+    }
+    if keys.just_pressed(KeyCode::KeyR) && s.can_restock() {
+        return Some(Restock);
+    }
+    if s.placing() {
+        let pointer = scene_pointer(&input.pointer, &input.touches);
+        if let Some(start) = pointer.start {
+            let target = s
+                .targets
+                .iter()
+                .copied()
+                .filter(|t| {
+                    (t.pos - start)
+                        .abs()
+                        .cmple(vec2(62., 54.) * input.scale.0)
+                        .all()
+                })
+                .min_by(|a, b| {
+                    a.pos
+                        .distance_squared(start)
+                        .total_cmp(&b.pos.distance_squared(start))
+                });
+            s.drag = target.map(|t| Drag {
+                origin: start,
+                position: start,
+                dragged: false,
+                target: Some(t),
+            });
+        }
+        if let Some(drag) = &mut s.drag {
+            if let Some(p) = pointer.position {
+                drag.position = p;
+                drag.dragged |= drag.origin.distance(p) > 8. * input.scale.0;
+            }
+            if pointer.released || !pointer.pressed {
+                let drag = s.drag.take().unwrap();
+                let at_bay = s.targets.iter().any(|t| {
+                    t.point == Point::Cabinet
+                        && (t.pos - drag.position)
+                            .abs()
+                            .cmple(vec2(65., 58.) * input.scale.0)
+                            .all()
+                });
+                if pointer.released
+                    && pointer.position.is_some()
+                    && at_bay
+                    && drag.target.is_some_and(|t| {
+                        if drag.dragged {
+                            t.point == Point::Cart
+                        } else {
+                            t.point == Point::Cabinet
+                        }
+                    })
+                {
+                    return Some(BringCart);
+                }
+            }
+        }
         return None;
     }
     if keys.just_pressed(KeyCode::KeyZ) && s.can_inspect_breaker() {

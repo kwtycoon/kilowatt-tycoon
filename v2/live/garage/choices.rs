@@ -17,6 +17,8 @@ impl Session {
     pub(super) fn deciding(&self) -> bool {
         self.can_guide()
             && !self.briefing
+            && !self.placing()
+            && !self.empty_at_bay()
             && !self.guided
             && !self.wide
             && (self.detail.is_none()

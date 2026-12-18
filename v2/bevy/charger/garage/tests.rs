@@ -1,5 +1,34 @@
 use super::*;
 
+#[test]
+fn powered_service_screens_follow_the_breaker_including_the_fixed_kiosk() {
+    for model in 1..=MCS {
+        let parts = components(model, 4, [0, 0], 100.);
+        for tested in [false, true] {
+            for powered in [false, true] {
+                let pose = Pose {
+                    tested,
+                    powered,
+                    ..default()
+                };
+                // Module drawers have their own internal load meters.
+                let screens = |joint| {
+                    parts
+                        .iter()
+                        .filter(|group| {
+                            group.joint == joint
+                                && group.show.enabled(&pose)
+                                && !group.parts.lcd.indices.is_empty()
+                        })
+                        .count()
+                };
+                assert_eq!(screens(Joint::Door), usize::from(powered), "model {model}");
+                assert_eq!(screens(Joint::Frame), usize::from(powered && model == 5));
+            }
+        }
+    }
+}
+
 /// Catch invalid custom geometry, accidental DC equipment inside the AC
 /// pedestal and a return to per-fastener draw calls at the service lens.
 #[test]

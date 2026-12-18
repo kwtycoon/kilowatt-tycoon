@@ -211,6 +211,33 @@ impl Stroke {
         }
     }
 
+    pub(super) fn push_cart() -> Self {
+        // Grip across the bar rather than along a charging lead.
+        let grip = vec3(-0.123, 1.232, 0.745 - 0.248);
+        let q = Quat::from_rotation_y(-std::f32::consts::FRAC_PI_2) * Quat::from_rotation_z(-1.15);
+        Self {
+            palm: Transform::from_translation(grip).with_rotation(q),
+            fingers: Transform::from_translation(KNUCKLE),
+            thumb: Transform::from_translation(SADDLE),
+            support: grip.with_x(0.123),
+            grip,
+            key: grip,
+            touch: Vec3::ZERO,
+            weight: 1.,
+        }
+    }
+
+    pub(super) fn lift_case(root: Transform, lift: crate::live::cart::Transfer) -> Self {
+        let grip = root.rotation.inverse() * (lift.hand - root.translation);
+        let mut pose = Self::push_cart();
+        pose.palm = Transform::from_translation(grip).with_rotation(Quat::from_rotation_z(-1.15));
+        pose.grip = grip;
+        pose.key = grip;
+        pose.support = grip + vec3(0.16, -0.12, 0.);
+        pose.weight = lift.grip;
+        pose
+    }
+
     pub(super) fn tester(
         kind: CharacterKind,
         root: Transform,

@@ -4,6 +4,7 @@ use crate::live::inspect::{DIM, GOLD, INK, LINE, MINT, PAPER, TILE, WARNING};
 use ButtonAction::*;
 use bevy::ui::FocusPolicy;
 mod actions;
+pub(super) mod cart;
 mod quote;
 use actions::BASE;
 use kilowatt_tycoon::{
@@ -372,6 +373,15 @@ impl Session {
         if self.leaving() {
             return ("Returning to station", "clock", MINT);
         }
+        if let Some(h) = &self.delivery.run {
+            return (h.label(), "wrench", MINT);
+        }
+        if self.placing() {
+            return ("Parts cart", "wrench", GOLD);
+        }
+        if self.empty_at_bay() {
+            return ("Cable bin empty", "warning", GOLD);
+        }
         if let Some(t) = self.tool {
             return if t.align() {
                 ("Align cassette", "plug", GOLD)
@@ -561,6 +571,57 @@ impl Session {
         }
         if let Some((message, _)) = self.note {
             return message.into();
+        }
+        if let Some(h) = &self.delivery.run {
+            return if h.loading() {
+                "One of everything. This time, for sure.".into()
+            } else if h.fetching() {
+                format!("{} is walking to the cart.", self.name())
+            } else if h.to.address == kilowatt_tycoon::resources::CartStop::Locker {
+                if h.progress() < 0.48 {
+                    "The spare was right where we left it. At the locker.".into()
+                } else {
+                    "Good thing this thing has wheels.".into()
+                }
+            } else if self.delivery.parked.address == kilowatt_tycoon::resources::CartStop::Locker {
+                format!("All four bins full. Back to bay {:02}.", self.number)
+            } else {
+                format!(
+                    "{} is wheeling the cart to bay {:02}.",
+                    self.name(),
+                    self.number
+                )
+            };
+        }
+        if self.placing() {
+            return if self.short_cable() {
+                "No cable on board. Restock at the locker before heading to the bay.".into()
+            } else {
+                format!(
+                    "Drag the cart to bay {:02} or tap the bay to send {}.",
+                    self.number,
+                    self.name()
+                )
+            };
+        }
+        if self.empty_at_bay() {
+            return format!(
+                "Made it to bay {:02}. The cable didn’t. Bring the cart back to the locker.",
+                self.number
+            );
+        }
+        if self.short_cable()
+            && !self.briefing
+            && !self.packing()
+            && !self.travelling()
+            && w.status == Status::Working
+            && w.location == Location::Bay
+            && w.remaining <= 0.
+            && !w.recheck
+        {
+            return self
+                .shortage(kilowatt_tycoon::resources::Spare::Cable)
+                .into();
         }
         if self.briefing {
             use kilowatt_tycoon::components::DriverState;
@@ -1095,7 +1156,13 @@ fn sheet(p: &mut ChildSpawnerCommands, ui: &Style, s: &Session, small: bool, por
     });
     if !s.briefing && !w.complete() && !s.incident() && (s.paused || s.packing()) {
         exit_status(p, ui);
-    } else if !s.briefing && !w.complete() && !s.incident() {
+    } else if !s.briefing
+        && !s.placing()
+        && !s.empty_at_bay()
+        && s.delivery.run.is_none()
+        && !w.complete()
+        && !s.incident()
+    {
         let (state, tint) = if let Some(meter) = w.measuring() {
             if meter.detected() {
                 ("Power live", WARNING)
@@ -1195,7 +1262,10 @@ fn sheet(p: &mut ChildSpawnerCommands, ui: &Style, s: &Session, small: bool, por
     if s.leaving() || s.packing() && w.exit_step().is_some() {
         // The exit checklist replaces the normal inspection readouts.
     } else if s.briefing && !s.paused {
+        cart::manifest(p, ui, s);
         quote::sheet(p, ui, s);
+    } else if !s.paused && (s.placing() || s.empty_at_bay() || s.delivery.run.is_some()) {
+        cart::manifest(p, ui, s);
     } else if s.wide && !s.paused && !s.incident() {
         for (title, field) in [
             ("Drivers", Live::Lot),
@@ -1637,7 +1707,12 @@ pub(super) fn refresh(
                 w.pulse
                     .map(|p| ((p.peak_kw * 10.) as u32, (p.input_kwh * 10000.) as u32))
             ),
-            (s.options(), w.power.rack.modules.map(|m| m.condition())),
+            (
+                s.options(),
+                w.power.rack.modules.map(|m| m.condition()),
+                s.delivery.stock.full(),
+                s.delivery.run.as_ref().map(|h| h.label())
+            ),
             s.guidance(),
             window.physical_size(),
             scale.0,
@@ -1946,6 +2021,13 @@ fn work_card(
 }
 
 fn targets(root: &mut ChildSpawnerCommands, ui: &Style, s: &Session, compact: bool) {
+    if s.empty_at_bay() || s.paused {
+        return;
+    }
+    if s.placing() {
+        cart::pins(root, ui, s);
+        return;
+    }
     part_tags(root, ui, s, compact);
     for i in 0..(s.work().board.switch_count() + 3).max(12) {
         root.spawn((
@@ -2202,12 +2284,10 @@ pub(super) fn paint(
     }
     for mut n in &mut work {
         n.width = percent(
-            100. * if s.travelling() {
-                if s.route_length > 0. {
-                    1. - s.distance_left / s.route_length
-                } else {
-                    0.
-                }
+            100. * if let Some(run) = &s.delivery.run {
+                run.progress()
+            } else if s.travelling() {
+                s.travel.progress(s.distance_left, s.route_length, w.tech)
             } else {
                 w.progress()
             },

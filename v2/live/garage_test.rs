@@ -39,8 +39,20 @@ struct Stroke {
     step: u32,
 }
 
+// The second cable job deliberately takes an empty cart to a different
+// charger before going back for the missing part.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum CartRun {
+    First,
+    Empty,
+    ToLocker,
+    Back,
+}
+
 #[derive(Resource, Default)]
 struct Trial {
+    cart: Option<CartRun>,
+    departure: Option<(f32, &'static str, f32)>,
     unit: Option<Entity>,
     ticks: usize,
     wait: usize,
@@ -88,8 +100,10 @@ pub(super) fn install(app: &mut App) {
     // Size the portrait surface before the first frame. Resizing a live
     // surface in Update leaves one frame with mismatched depth textures.
     if !flag("--verify-garage-touch") && std::env::var_os("KW_TOUR_FRAMES").is_none() {
-        app.add_systems(Startup, |mut window: Single<&mut Window>| {
-            window.resolution.set_physical_resolution(2240, 1260);
+        let cart = flag("--verify-garage-cart");
+        app.add_systems(Startup, move |mut window: Single<&mut Window>| {
+            let (w, h) = if cart { (1280, 720) } else { (2240, 1260) };
+            window.resolution.set_physical_resolution(w, h);
         });
     }
     if flag("--verify-garage-touch") {
@@ -106,6 +120,7 @@ pub(super) fn install(app: &mut App) {
     run.cabinet = unit;
     run.canopy = canopy.then_some(if ac { (4, 5) } else { (10, 9) });
     app.insert_resource(Trial {
+        cart: flag("--verify-garage-cart").then_some(CartRun::First),
         dc: unit
             .and_then(|tool| tool.charger_model())
             .map(|pad| pad.power_kw() as u16),
@@ -302,7 +317,12 @@ fn press(
             BayStatus::Clearing => assert!(s.primary().is_none() && s.briefing),
             BayStatus::Free => {
                 assert_eq!(w.interrupted, 1);
-                if s.briefing || s.primary() == Some(ButtonAction::Do(Action::Suspend)) {
+                if s.briefing
+                    || matches!(
+                        s.primary(),
+                        Some(ButtonAction::BringCart | ButtonAction::Do(Action::Suspend))
+                    )
+                {
                     keys.press(KeyCode::Enter);
                 }
             }
@@ -454,7 +474,14 @@ fn press(
     } else {
         10
     };
-    let dwell = if s.briefing || w.complete() || w.status == Status::Warning {
+    let dwell = if s.briefing
+        || matches!(
+            s.primary(),
+            Some(ButtonAction::BringCart | ButtonAction::Restock)
+        )
+        || w.complete()
+        || w.status == Status::Warning
+    {
         2 * step
     } else if w.door || w.directory {
         step
@@ -465,6 +492,22 @@ fn press(
         return;
     }
     let mut action = s.primary().unwrap();
+    if t.cart == Some(CartRun::Empty) && !s.briefing {
+        assert_eq!(
+            action,
+            ButtonAction::Restock,
+            "the second ticket needs a cable"
+        );
+        assert_eq!(w.parts, 0.);
+        if s.docked() {
+            t.cart = Some(CartRun::ToLocker);
+        } else {
+            action = ButtonAction::BringCart;
+        }
+    } else if t.cart == Some(CartRun::ToLocker) {
+        assert_eq!(action, ButtonAction::BringCart);
+        t.cart = Some(CartRun::Back);
+    }
     if t.live && w.last == Some(Action::Door) && !w.door && w.serviced() {
         assert!(w.powered() && !w.off && w.skipped_check() && !w.verified);
         assert_eq!(action, ButtonAction::Do(Action::Startup));
@@ -682,6 +725,11 @@ fn press(
     }
     if let Some(mut pos) = s.marker(action) {
         let offset = match action {
+            ButtonAction::BringCart => {
+                let (start, line) = s.slide_stroke(action).expect("cart and bay in view");
+                pos = start;
+                line
+            }
             ButtonAction::Do(
                 Action::Filter
                 | Action::CleanFilter
@@ -834,7 +882,8 @@ fn observe(
     ),
 ) {
     t.ticks += 1;
-    assert!(t.ticks < 5600, "garage stalled at stage {}", t.stage);
+    let limit = if t.cart.is_some() { 12500 } else { 5600 };
+    assert!(t.ticks < limit, "garage stalled at stage {}", t.stage);
     if *state.get() == AppState::MainMenu {
         next.set(AppState::Loading);
     }
@@ -855,8 +904,26 @@ fn observe(
             snap(&mut t, &mut commands, None, "covered");
         }
     }
+    if t.stage == 11 {
+        if t.snaps == t.files && record.complete() {
+            assert_eq!(site.parts_cart.stop, CartStop::Bay((6, 5)));
+            assert!(!site.parts_cart.has(Spare::Cable));
+            println!(
+                "Verified two cable jobs, an empty bin at the second bay, locker restock, return and handback. {} frames.",
+                record.frames()
+            );
+            exit.write(AppExit::Success);
+        }
+        return;
+    }
     if t.stage == 0 {
-        let grid = if t.ac { (4, 5) } else { (10, 9) };
+        let grid = if t.cart == Some(CartRun::Empty) {
+            (6, 5)
+        } else if t.ac {
+            (4, 5)
+        } else {
+            (10, 9)
+        };
         let (id, mut c) = units
             .iter_mut()
             .find(|(_, c)| c.grid_position == Some(grid))
@@ -915,7 +982,7 @@ fn observe(
                 arrival_time: 8. * 3600.
                     + if t.clear {
                         1.
-                    } else if t.ac {
+                    } else if t.ac || t.cart.is_some() {
                         900.
                     } else if t.rework || t.fit || t.dc.is_some() {
                         280.
@@ -1042,8 +1109,73 @@ fn observe(
             assert!(orbit.yaw.cos().abs() < 0.15, "side-on service camera");
             snap(&mut t, &mut commands, None, "side");
         }
-        let frame = record.frame_entity(&mut commands);
-        let still = if w.status == Status::Incident(Incident::Fatal) {
+        if let Some(run) = t.cart {
+            // Count from the first actual step, excluding input dwell, the
+            // drag itself and the separate operation of loading the cart.
+            if s.travelling() && s.transfer().is_none() {
+                if t.departure.is_none() {
+                    let (name, limit) = if run == CartRun::ToLocker || !s.docked() {
+                        ("Cart delivery", crate::live::cart::Haul::LIMIT)
+                    } else {
+                        let name = if w.walking == Some(Location::Bay) {
+                            "Back to bay"
+                        } else {
+                            "To panel"
+                        };
+                        (name, crate::live::host::walk::Travel::REPAIR)
+                    };
+                    t.departure = Some((w.elapsed, name, limit));
+                }
+            } else if let Some((start, name, limit)) = t.departure.take() {
+                let elapsed = w.elapsed - start;
+                eprintln!("{name} in {elapsed:.2}s (limit {limit:.1}s)");
+                assert!(elapsed <= limit + 0.001, "{name} took {elapsed:.2}s");
+            }
+            if run == CartRun::Empty
+                || run == CartRun::ToLocker && site.parts_cart.stop != CartStop::Locker
+            {
+                assert!(
+                    !site.parts_cart.has(Spare::Cable),
+                    "only the locker refills the cable"
+                );
+                assert_eq!(w.parts, 0.);
+            }
+            if run == CartRun::Back && !w.slots[0].purchased {
+                assert!(site.parts_cart.full());
+            }
+            if w.slots[0].purchased {
+                assert!(s.docked() && !site.parts_cart.has(Spare::Cable));
+            }
+        }
+        let record_this = t.cart.is_none()
+            || s.briefing
+            || !s.docked()
+            || (t.cart == Some(CartRun::First)
+                && !w.serviced()
+                && (s.travelling() || matches!(w.last, Some(Action::Switch | Action::Go(_)))))
+            || w.complete()
+            || !w.suspended
+            || matches!(w.last, Some(Action::Remove | Action::Fit));
+        let frame = if record_this {
+            record.frame_entity(&mut commands)
+        } else {
+            None
+        };
+        let still = if t.cart == Some(CartRun::Empty) && s.docked() && t.wait >= 12 {
+            Some("empty-bin")
+        } else if t.cart == Some(CartRun::Empty) && !s.briefing && !s.travelling() && t.wait >= 12 {
+            Some("next-bay")
+        } else if t.cart == Some(CartRun::ToLocker)
+            && site.parts_cart.stop == CartStop::Locker
+            && !site.parts_cart.full()
+            && s.transfer().is_some_and(|lift| {
+                (0.3..1.1).contains(&lift.local.rotation.angle_between(Quat::IDENTITY))
+            })
+        {
+            Some("locker")
+        } else if t.cart == Some(CartRun::ToLocker) && site.parts_cart.full() && t.wait >= 12 {
+            Some("stocked")
+        } else if w.status == Status::Incident(Incident::Fatal) {
             if t.wait > 15 { Some("incident") } else { None }
         } else if w.status == Status::Warning {
             Some("warning")
@@ -1072,6 +1204,10 @@ fn observe(
             Some("failed")
         } else if s.briefing && t.wait >= 7 {
             Some(if w.stock[0] { "kit" } else { "brief" })
+        } else if s.primary() == Some(ButtonAction::BringCart) && t.wait >= 15 {
+            Some("cart")
+        } else if s.pushing_cart() && w.elapsed > 1.5 {
+            Some("haul")
         } else if s.travelling() && w.elapsed > 2. {
             Some("route")
         } else if w.remaining > 0.
@@ -1211,6 +1347,22 @@ fn observe(
             assert!(!c.rack.degraded(c.rack_spec().count));
         }
         game.ledger.verify_cash(game.cash).unwrap();
+        if let Some(run) = t.cart {
+            assert!(site.parts_cart.at(c.grid_position));
+            assert!(!site.parts_cart.has(Spare::Cable));
+            assert!(site.parts_cart.has(Spare::Kit));
+            if run == CartRun::First {
+                t.cart = Some(CartRun::Empty);
+                t.stage = 0;
+                t.wait = 0;
+                t.last = 0;
+                t.unit = None;
+            } else {
+                assert_eq!(run, CartRun::Back);
+                t.stage = 11;
+            }
+            return;
+        }
         *strategy = TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(1. / 30.));
         t.stage = 4;
     } else if t.stage == 4 {

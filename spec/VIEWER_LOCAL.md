@@ -4,7 +4,9 @@ Already have a deployed game and a browser extension? Use the [iframe recipe](CS
 
 ## Try the mock first
 
-Complete the [WASM setup](../README.md#wasm), skipping `trunk serve`. Run the following from the repository root.
+To try the [unpacked Chrome extension](BROWSER_PLUGIN.md#run-the-game-offline), load `target/kwt-extension` in Chrome. It includes the demo data and runs offline.
+
+For the two-origin web version, complete the [WASM setup](../README.md#wasm), skipping `trunk serve`. Run the following from the repository root.
 
 ```sh
 npm --prefix v2 ci
@@ -13,7 +15,9 @@ npm --prefix v2 run viewer:mock
 
 Open [Locations](http://127.0.0.1:8794/) and choose a traffic level. Low is the default. **Play** opens one site. **Restart from latest** reads the location again and discards the current run. Returning to the list closes the game. The list updates while it is open.
 
-For a quick test, [open Lakeshore Depot with traffic off](http://127.0.0.1:8794/?site=depot&traffic=off). It starts with 20 cabinets and 19 occupied bays in a fresh tab. Select DC-01 to see the 350 kW cabinet with a 120 kW limit and an initial request of 85 kW. Press **J** to open the garage. For the in-game breaker test, pick **Repair as Mallard**, **Stop bookings**, **Place barriers** and **Go to panel**. Once Mallard arrives, choose **Open panel door**, **Main · All bays**, **Switch off all bays** and **Lot view**. The chargers stop together and the vehicles take time to leave.
+[Riverside Service Plaza](http://127.0.0.1:8794/?site=service&traffic=off) has a firmware fault on DC-82 and cable B damaged on DC-81. Check the import counts at the top of the iframe and choose **Garage** to work on the damaged cable.
+
+For a quick test, [open Lakeshore Depot with traffic off](http://127.0.0.1:8794/?site=depot&traffic=off). It starts with 20 cabinets and 19 occupied bays in a fresh tab. Select DC-01 to see the 350 kW cabinet with a 120 kW limit and an initial request of 85 kW. Press **J** to open the garage. For the in-game breaker test, pick **Repair as Mallard**, **Bring cart to bay 11**, **Stop bookings**, **Place barriers** and **Go to panel**. Once Mallard arrives, choose **Open panel door**, **Main · All bays**, **Switch off all bays** and **Lot view**. The chargers stop together and the vehicles take time to leave.
 
 Stop the mock with Ctrl+C before changing sources. By default the game uses `127.0.0.1:8795`. Set `KWT_GAME_PORT` and `KWT_MOCK_PORT` to use other ports. To reuse an existing Trunk build, set `KWT_VIEWER_ENGINE` to its absolute output directory.
 
@@ -74,6 +78,8 @@ return { location, sessions, meters, vehicles, limits_kw }
 ```
 
 Use the latest [OCPP 2.0.1](https://openchargealliance.org/my-oca/ocpp/) outlet reading for the exact visit. Correlate the OCPP transaction with the OCPI session using your source’s mapping. A station-wide reading cannot identify a visit. Skip uncertain matches. The [meter rules and example](CSMS_INTEGRATION.md#2-start-with-someone-charging) apply here too.
+
+When the API supplies power in kW, `measurements` takes a Map keyed by session ID with `{ power_kw, measured_at, source }` values. Use one format per session. `faults` takes a Map keyed by EVSE UID with `{ type, connector_id? }` values. See the [fault examples](CSMS_INTEGRATION.md#show-a-station-or-connector-fault).
 
 Set `traffic` on the site entry in `sites` to start with `'off'`, `'low'`, `'medium'` or `'high'`. Optional `bays` is an ordered list of EVSE UIDs to reserve slots across reads. Optional `pads` maps those slots to game charger tiles. See [layout and equipment](BROWSER_VIEWER.md#layout-and-equipment).
 

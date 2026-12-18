@@ -2,7 +2,7 @@
 //! for a current assignment. No permanent panel or full-screen overlay.
 use super::*;
 use crate::live::inspect::{DIM, MINT, PANEL, PAPER, TILE};
-use kilowatt_tycoon::resources::HeroAssignment;
+use kilowatt_tycoon::resources::{HeroAssignment, Spare};
 
 #[derive(Component)]
 struct Prompt(f32);
@@ -44,9 +44,10 @@ fn prompt(
     server: Res<AssetServer>,
     (scene, mode, state): (Res<Scene>, Res<ViewMode>, Res<State<AppState>>),
     patrol: Res<Patrol>,
-    (hero, units): (
+    (hero, units, sites): (
         Res<HeroAssignment>,
         Query<&kilowatt_tycoon::components::Charger>,
+        Res<MultiSiteManager>,
     ),
     visit: Res<VisitCamera>,
     selected: Res<SelectedChargerEntity>,
@@ -86,16 +87,29 @@ fn prompt(
             if patrol.choosing {
                 let prompt = patrol
                     .message()
-                    .unwrap_or(if *action == motion::Action::Run {
+                    .unwrap_or(if mode.nav.frame.cart.is_some() {
+                        "Drop on a charger or the locker"
+                    } else if *action == motion::Action::Run {
                         "Running   ·   Release to stop"
                     } else {
-                        "Tap to move or guard   ·   Hold to run"
+                        "Tap to move   ·   Hold to run   ·   Drag cart"
                     });
-                Some((
-                    format!("{name}   ·   {prompt}"),
-                    Order::Cancel,
-                    "Cancel   Esc",
-                ))
+                let mut line = format!("{name}   ·   {prompt}");
+                if mode.nav.frame.cart.is_none()
+                    && let Some(site) = sites.active_site().filter(|s| !s.parts_cart.full())
+                {
+                    let empty = Spare::ALL
+                        .into_iter()
+                        .filter(|&p| !site.parts_cart.has(p))
+                        .map(Spare::name)
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    line.push_str(&format!(
+                        "\nOut of {}   ·   Restock [R]",
+                        empty.to_lowercase()
+                    ));
+                }
+                Some((line, Order::Cancel, "Cancel   Esc"))
             } else if pins.iter().any(|pin| pin.operator) {
                 // Watch and Recall already belong to the active call.
                 None

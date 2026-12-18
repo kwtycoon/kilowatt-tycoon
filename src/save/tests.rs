@@ -183,6 +183,8 @@ fn open_work_order(world: &mut World) -> Order {
     let mut state = SystemState::<Desk>::new(world);
     let mut desk = state.get_mut(world);
     let mut order = desk.start(id, 0, false).unwrap();
+    let pad = desk.units.get(id).unwrap().1.grid_position.unwrap();
+    desk.sites.active_site_mut().unwrap().parts_cart.stop = CartStop::Bay(pad);
     desk.clock.set_speed(GameSpeed::Service);
     order.work.arrive(Location::Bay);
     order
@@ -1174,6 +1176,48 @@ fn retries_do_not_resettle_or_resubmit_and_the_first_score_reply_is_stored() {
         resumed.resource::<GameState>().ledger.transaction_count(),
         world.resource::<GameState>().ledger.transaction_count()
     );
+}
+
+#[test]
+fn each_property_preserves_its_cart_location_and_spares_across_continue() {
+    let folder = TestFolder::new();
+    let mut app = boot(&folder, Launch::New);
+    let world = app.world_mut();
+    add_sites(
+        world,
+        &[
+            SiteArchetype::ParkingLot,
+            SiteArchetype::GasStation,
+            SiteArchetype::Marina,
+        ],
+    );
+    let pad = world
+        .get::<Charger>(charger(world, SiteId(1)))
+        .unwrap()
+        .grid_position
+        .unwrap();
+    let mut sites = world.resource_mut::<MultiSiteManager>();
+    let first = &mut sites.get_site_mut(SiteId(1)).unwrap().parts_cart;
+    first.stop = CartStop::Bay(pad);
+    first.consume(Spare::Cable);
+    let second = &mut sites.get_site_mut(SiteId(2)).unwrap().parts_cart;
+    second.stop = CartStop::Parked {
+        point: Vec2::new(3.2, -8.1),
+        yaw: 1.3,
+    };
+    second.consume(Spare::Kit);
+    let expected =
+        [SiteId(1), SiteId(2), SiteId(3)].map(|id| sites.get_site(id).unwrap().parts_cart);
+    assert!(checkpoint(world, false, false));
+    let mut loaded = boot(&folder, Launch::Continue);
+    restore(loaded.world_mut());
+    let loaded = loaded.world().resource::<MultiSiteManager>();
+    assert_eq!(
+        [SiteId(1), SiteId(2), SiteId(3)].map(|id| loaded.get_site(id).unwrap().parts_cart),
+        expected
+    );
+    assert!(expected[2].full());
+    assert_ne!(expected[0], expected[1]);
 }
 
 #[test]

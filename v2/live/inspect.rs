@@ -900,6 +900,16 @@ fn refresh(
             Field::Tech if queued => ("Service queued".to_string(), GOLD),
             Field::Tech if tech.is_available() => (tech.eta_string(), MINT),
             Field::Tech => ("Busy on another job".to_string(), DIM),
+            Field::Guidance if let Some(UnitOrder::Restock(part)) = offer => {
+                (part.missing().into(), GOLD)
+            }
+            Field::Guidance if matches!(offer, Some(UnitOrder::BringCart)) => (
+                "Drag the cart here or use Bring cart. Approve the repair once it arrives.".into(),
+                GOLD,
+            ),
+            Field::Guidance if matches!(offer, Some(UnitOrder::Repair(_))) => {
+                ("Cart parked. Parts are billed on completion.".into(), MINT)
+            }
             Field::Guidance if let Some(UnitOrder::Short { price, .. }) = offer => {
                 let fault = c.current_fault.unwrap().display_name();
                 let hint = if build.is_open {

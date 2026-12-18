@@ -1,6 +1,6 @@
 #!/bin/sh
 # Record live visits or the interactive maintenance demo.
-# Usage: v2/tools/record-route.sh [driver|parking|marina|marina-rescue|theft|prevention|work-order|cut|hero|mallard|people|garage|garage-rack|connectors|inspection|jam|jam-guard|jam-tech|jam-overview]
+# Usage: v2/tools/record-route.sh [driver|parking|marina|marina-rescue|theft|prevention|work-order|cut|hero|mallard|people|garage|garage-rack|garage-cart|connectors|inspection|jam|jam-guard|jam-tech|jam-overview]
 set -eu
 cd "$(dirname "$0")/../.."
 command -v ffmpeg >/dev/null || { echo 'Install ffmpeg to encode a movie.' >&2; exit 1; }
@@ -15,7 +15,7 @@ case "$movie" in
     mallard) set -- --verify-mallard ;;
     connectors) set -- --verify-connectors ;;
     inspection) set -- --verify-wear ;;
-    marina-rescue|people|garage|garage-rack|jam-tech|jam-overview) set -- "--verify-$movie" ;;
+    marina-rescue|people|garage|garage-rack|garage-cart|jam-tech|jam-overview) set -- "--verify-$movie" ;;
     jam|jam-guard)
         set -- "--verify-$movie"
         # Keep the default Doc recording when comparing the other operators.
@@ -23,7 +23,7 @@ case "$movie" in
             ant|mallard) movie="$movie-$KW_HERO" ;;
         esac
         ;;
-    *) echo 'Choose driver, parking, marina, marina-rescue, theft, prevention, work-order, cut, hero, mallard, people, garage, garage-rack, connectors, inspection, jam, jam-guard, jam-tech or jam-overview.' >&2; exit 2 ;;
+    *) echo 'Choose driver, parking, marina, marina-rescue, theft, prevention, work-order, cut, hero, mallard, people, garage, garage-rack, garage-cart, connectors, inspection, jam, jam-guard, jam-tech or jam-overview.' >&2; exit 2 ;;
 esac
 mkdir -p v2/captures
 frames=$(mktemp -d "$PWD/v2/captures/route.XXXXXX")

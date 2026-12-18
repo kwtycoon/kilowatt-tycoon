@@ -16,14 +16,16 @@ function snapshot(site, data, place) {
     ...site, layout: site.layout ?? autoLayout(data.location, rows),
   })
   const limits_kw = Object.fromEntries(rows.filter(row => row.limit_kw !== null).map(row => [row.uid, row.limit_kw]))
+  const statuses = new Map(data.location.evses.map(unit => [unit.uid, unit.status.toUpperCase()]))
   const evses = [], sessions = [], measurements = {}, vehicles = {}, positions = [], faults = Object.create(null)
   for (const row of rows) {
-    const { uid, status, head, session, kwh, soc, updated, vehicle_type, capacity_kwh, target_soc,
+    const { uid, head, session, kwh, soc, updated, vehicle_type, capacity_kwh, target_soc,
       connectors, measurement, fault } = row
-    evses.push({ uid, status, connectors })
+    // Keep status conflicts visible to the receiving game's own report.
+    evses.push({ uid, status: statuses.get(uid), connectors })
     if (fault?.source === 'supplied') faults[uid] = { type: fault.type, connector_id: fault.connector_id ?? undefined }
     if (pads[row.slot - 1]) positions.push(pads[row.slot - 1])
-    if (!session || !row.occupied) continue
+    if (!session) continue
     const key = 'session-' + row.slot
     sessions.push({ ...keys, id: key, status: 'ACTIVE', location_id: id, evse_uid: uid,
       connector_id: head === null ? undefined : connectors[head].id, kwh,
@@ -31,7 +33,9 @@ function snapshot(site, data, place) {
         start_date_time: updated ?? new Date().toISOString(),
         dimensions: [{ type: 'STATE_OF_CHARGE', volume: soc }],
       }] })
-    if (measurement) measurements[key] = measurement
+    // This adapter redacts the original session start. A pre-session
+    // sample must never become fresh just because the start was stripped.
+    if (measurement && (row.kw !== null || measurement.source !== 'instantaneous')) measurements[key] = measurement
     vehicles[key] = { type: vehicle_type, capacity_kwh, target_soc }
   }
   return { contract_version: 1, layout, hero, transformer_kva, limits_kw, pads: positions, traffic,

@@ -215,6 +215,13 @@ pub(in crate::live) fn verify_service_routes(scene: &Scene, site: &SiteState) {
     let mut floor = host::walk::Floor::new(scene, site);
     let board = panel_at(scene, site, layout, &mut floor);
     let control = stand_at(board);
+    let locker = crate::live::cart::Stop::locker(scene, site).feet;
+    let entrance = host::entrance(scene, site).xz();
+    assert!(
+        floor.path(entrance, locker).is_some(),
+        "locker at {} {locker:?}",
+        site.name
+    );
     let name = &site.name;
     let pads = site.grid.get_charger_bays();
     assert_eq!(pads.len(), n);
@@ -242,7 +249,12 @@ pub(in crate::live) fn verify_service_routes(scene: &Scene, site: &SiteState) {
         let half = panel::barrier_half_size(berth);
         let mut marked = floor.clone();
         marked.barricade(gate, half);
-        for (a, b) in [(control, charger), (charger, control)] {
+        for (a, b) in [
+            (control, charger),
+            (charger, control),
+            (locker, charger),
+            (charger, locker),
+        ] {
             for (route_floor, barriers) in [(&floor, false), (&marked, true)] {
                 let mut prev = a;
                 let path = route_floor.path(a, b).unwrap_or_else(|| {
@@ -296,7 +308,7 @@ fn eased(t: f32) -> f32 {
 }
 
 impl Session {
-    fn barriers(&self) -> Transform {
+    pub(super) fn barriers(&self) -> Transform {
         let mut pose = self.bay.mul_transform(barrier_offset(self.berth));
         pose.translation.y = self.floor.height(pose.translation.xz());
         pose
@@ -314,14 +326,19 @@ impl Session {
         let here = self.worker_pose.translation.xz();
         let goal = stand_at(base);
         let new_trip = self.route_to != Some(loc);
+        if new_trip {
+            self.travel = host::walk::Travel::new(host::walk::Travel::REPAIR);
+        }
+        self.travel.cut = false;
+        let midpoint = self.travel.midpoint(dt);
         self.route_check -= dt;
-        if new_trip || self.route_check <= 0. {
+        if new_trip || midpoint || self.route_check <= 0. {
             let mut walk = self.floor.clone();
             if self.work().barriers {
                 walk.barricade(self.barriers(), panel::barrier_half_size(self.berth));
             }
             walk.traffic(&input.traffic, drivers, &input.handling);
-            if new_trip || self.path.last().is_none_or(|&p| !walk.clear(here, p)) {
+            if new_trip || midpoint || self.path.last().is_none_or(|&p| !walk.clear(here, p)) {
                 self.path = walk.path(here, goal).unwrap_or_default();
                 self.route_to = Some(loc);
                 let distance = host::walk::length(here, &self.path);
@@ -345,9 +362,19 @@ impl Session {
         } else {
             host::walk::service_speed(self.distance_left)
         };
-        let next = host::walk::step(here, &mut self.path, dt * speed);
-        self.distance_left = (self.distance_left - dt * speed).max(0.);
-        let heading = next - here;
+        let budget = self.travel.budget(
+            dt,
+            self.distance_left,
+            speed,
+            host::walk::TravelView::Garage,
+        );
+        let next = host::walk::step(here, &mut self.path, budget);
+        self.distance_left = (self.distance_left - budget).max(0.);
+        let heading = if self.travel.cut {
+            self.path.last().copied().unwrap_or(goal) - next
+        } else {
+            next - here
+        };
         let facing = if self.path.is_empty() {
             base.rotation * Quat::from_rotation_y(std::f32::consts::PI)
         } else if heading.length_squared() > 1e-6 {
@@ -355,10 +382,13 @@ impl Session {
         } else {
             self.worker_pose.rotation
         };
-        self.worker_pose.rotation = self
-            .worker_pose
-            .rotation
-            .slerp(facing, 1. - (-11. * dt).exp());
+        self.worker_pose.rotation = if self.travel.cut {
+            facing
+        } else {
+            self.worker_pose
+                .rotation
+                .slerp(facing, 1. - (-11. * dt).exp())
+        };
         self.worker_pose.translation = vec3(next.x, self.floor.height(next), next.y);
         if self.path.is_empty() {
             self.order.work.arrive(loc);
@@ -452,6 +482,16 @@ impl Session {
             || (0.0..0.5).contains(&swap) && swap > 0.;
         let filter = (if original { b } else { w }).power.rack.filter;
         let mut pose = cabinet::Pose {
+            spare: std::array::from_fn(|i| {
+                w.tech
+                    || w.slots[i].purchased
+                    || (self.docked()
+                        && i == w.head
+                        && self
+                            .delivery
+                            .stock
+                            .has(kilowatt_tycoon::resources::Spare::Cable))
+            }),
             rear: w.measuring().map_or_else(
                 || blend(b.power.rear_open, w.power.rear_open),
                 |m| eased((m.hatch() - 0.16) / 0.66),
@@ -573,6 +613,11 @@ impl Session {
             Point::Directory(part) => self.distribution.transform_point(panel::target(d, part)),
             Point::Barricade => self.barriers().transform_point(vec3(0., 0.95, 0.)),
             Point::Panel => self.distribution.transform_point(vec3(0., 1.52, 0.31)),
+            Point::Cart => self
+                .delivery
+                .parked
+                .cart
+                .transform_point(vec3(0., 0.85, 0.)),
             Point::Cabinet => self.bay.transform_point(vec3(0., 1.24, 0.29)),
         }
     }
@@ -609,6 +654,23 @@ impl Session {
                 Orbit::lot_distance(self.lot_extent, aspect),
                 0.,
             )
+        } else if self.placing() {
+            let a = self.delivery.parked.cart.translation;
+            let b = self.bay.translation;
+            let (yaw, pitch, dist) = overview(a, b, aspect);
+            let dist = if a.distance(b) < 7. {
+                ((a.distance(b) + 2.0) * 1.44).max(7.4)
+            } else {
+                dist
+            };
+            (
+                Transform::IDENTITY,
+                a.midpoint(b).with_y(0.75),
+                yaw,
+                pitch,
+                dist,
+                1.,
+            )
         } else if self.fatal() || self.locating() {
             let a = self.bay.translation;
             let b = self.distribution.translation;
@@ -621,8 +683,28 @@ impl Session {
                 range,
                 0.,
             )
+        } else if let Some(run) = &self.delivery.run
+            && run.to.address == kilowatt_tycoon::resources::CartStop::Locker
+            && !run.fetching()
+            && self.worker_pose.translation.xz().distance(run.to.feet) < 1.6
+        {
+            // Look across the open side of the cart as it comes to rest.
+            // Keep the rack, the glove and both shelves in the same shot.
+            let locker = run.to.counter().translation;
+            let cart = run.to.cart.translation;
+            (
+                Transform::IDENTITY,
+                locker.midpoint(cart) + vec3(0.13, 1.02, -0.13),
+                0.98,
+                0.33,
+                4.65,
+                1.03,
+            )
         } else if self.travelling() {
-            let dest = if w.walking == Some(Location::Bay) {
+            let dest = if let Some(h) = &self.delivery.run {
+                let p = h.goal();
+                Transform::from_xyz(p.x, 0., p.y)
+            } else if w.walking == Some(Location::Bay) {
                 self.bay
             } else {
                 self.distribution
@@ -633,7 +715,16 @@ impl Session {
             let at = self.worker_pose.translation;
             let entry = 1. - eased((at.x + self.lot_extent.x) / 7.);
             let p = at + offset * 0.18 + Vec3::Y * 0.88;
-            (Transform::IDENTITY, p, -0.36 + entry * 1.19, 0.64, 8.1, 1.)
+            if let Some(h) = &self.delivery.run
+                && h.to.address == kilowatt_tycoon::resources::CartStop::Locker
+                && h.pushing()
+                && (0.24..0.72).contains(&h.progress())
+            {
+                // Track the detour from the side before cutting to the rack.
+                (Transform::IDENTITY, p, 0.58, 0.38, 6.2, 1.)
+            } else {
+                (Transform::IDENTITY, p, -0.36 + entry * 1.19, 0.64, 8.1, 1.)
+            }
         } else if self.at_test_bay() {
             // Follow the latch as the worker opens the rear hatch, then
             // frame the fixed test barrier, proving source and meter together.
@@ -814,6 +905,23 @@ impl Session {
                 dist,
                 (b.width() + 0.27) / height,
             )
+        } else if self.briefing && self.cut && self.occupancy == BayStatus::Free {
+            // Look between the cabinet and the spares cart on A. On B
+            // there is room for a side view of the severed lead.
+            let (side, yaw) = if w.quote.target == 0 {
+                (1., 0.12)
+            } else {
+                (-1., -0.52)
+            };
+            let outlet = crate::live::charger::outlet(self.model);
+            (
+                self.bay,
+                vec3(side * (outlet.x - 0.06), outlet.y * 0.61, 0.045),
+                yaw,
+                0.12,
+                2.24 * outlet.y,
+                0.91,
+            )
         } else if (!self.briefing || self.occupancy != BayStatus::Free)
             && w.test == Test::Pending
             && !w.door
@@ -935,7 +1043,9 @@ impl Session {
             return;
         }
         let mut actions = Vec::with_capacity(10);
-        if self.work().recheck || self.work().recovery {
+        if self.placing() {
+            actions.push(ButtonAction::BringCart);
+        } else if self.work().recheck || self.work().recovery {
             actions.extend(self.primary());
         } else if self.wide {
             actions.push(ButtonAction::Return);
@@ -1094,6 +1204,21 @@ impl Session {
                 }
                 _ => None,
             };
+            if a == ButtonAction::BringCart {
+                let p =
+                    eye.rotation.inverse() * (self.world(Point::Cart, cab, dir) - eye.translation);
+                if p.z < -0.05 {
+                    let start = center + vec2(p.x, -p.y) * focal / (-p.z);
+                    self.targets.push(Target {
+                        point: Point::Cart,
+                        action: a,
+                        plate: None,
+                        stroke: Some(xy - start),
+                        pos: start,
+                        radius: 48. * scale,
+                    });
+                }
+            }
             let mut radius = (scale * 25.).max(15.);
             if matches!(point, Point::Directory(_)) {
                 radius = radius.max(stroke.map_or(0., |v| v.length() * 0.74));
@@ -1179,7 +1304,12 @@ pub(super) fn project(
     });
     let to = s.lens(orbit.fit, &window, scale.0, &pose, &dir);
     let speed = if wip_transfer(s.moving()) { 1.7 } else { 1. };
-    if s.drag.is_some_and(|d| d.target.is_none()) {
+    let cut = s.travelling()
+        && s.delivery
+            .run
+            .as_ref()
+            .map_or(s.travel.cut, |run| run.cut());
+    if cut || s.drag.is_some_and(|d| d.target.is_none()) {
         **orbit = to;
     } else {
         orbit.approach(to, time.delta_secs().min(0.1) * speed);

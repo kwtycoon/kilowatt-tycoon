@@ -70,11 +70,19 @@ pub(super) struct Navigation {
     anchor: Option<Vec2>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum CartGesture {
+    Select,
+    Hold(Vec2),
+    Drop(Vec2),
+}
+
 #[derive(Default, Clone, Copy)]
 pub(super) struct Motion {
     pan: Option<(Vec2, Vec2)>,
     pub turn: Vec2,
     pub steering: Option<Vec2>,
+    pub cart: Option<CartGesture>,
     pub stride: Option<Stride>,
     pub zoom: f32,
     pointer: Option<Vec2>,
@@ -104,6 +112,7 @@ enum HeroControl {
 enum Gesture {
     Pending,
     Camera,
+    Cart,
     Run,
 }
 
@@ -123,6 +132,16 @@ impl Drag {
     fn update(&mut self, at: Vec2, now: f64, down: bool, frame: &mut Motion) {
         let slop = if self.touch.is_some() { TOUCH_SLOP } else { 5. };
         let moved = self.start.distance_squared(at) >= slop * slop;
+        if self.gesture == Gesture::Cart {
+            frame.cart = Some(if down {
+                CartGesture::Hold(at)
+            } else if moved {
+                CartGesture::Drop(at)
+            } else {
+                CartGesture::Select
+            });
+            return;
+        }
         if self.gesture == Gesture::Pending {
             // Right-drag steers immediately. A stationary press has a short
             // grace period for a destination tap. With a finger or primary
@@ -249,6 +268,8 @@ pub(super) fn read(
     };
     let clear = photo || !ui.iter().any(|i| *i != Interaction::None);
     let over = |p: Vec2| clear && area.contains(p);
+    let cart =
+        !alt && !locked && !mode.drawer && !mode.view_controls && !mode.follow.enabled && !photo;
     let nav = &mut mode.nav;
     nav.frame = default();
     let mut fingers = touches.iter();
@@ -322,7 +343,11 @@ pub(super) fn read(
                         || button == MouseButton::Left && *control != HeroControl::Shortcut
                 }),
                 started: time.elapsed_secs_f64(),
-                gesture: Gesture::Pending,
+                gesture: if cart && button == MouseButton::Left && patrol.cart.grabs(at) {
+                    Gesture::Cart
+                } else {
+                    Gesture::Pending
+                },
             });
     }
     let Some(drag) = &mut nav.drag else { return };
@@ -335,13 +360,14 @@ pub(super) fn read(
         |id| touches.just_released(id),
     );
     // Losing the pointer or changing tools cannot turn a drag into a tap.
-    let interrupted = drag.hero.is_some()
+    let interrupted = (drag.hero.is_some() || drag.gesture == Gesture::Cart)
         && (hero != drag.hero
             || (window.visible && !window.focused)
             || keys.just_pressed(KeyCode::Escape)
             || keys.just_pressed(KeyCode::KeyO)
             || keys.just_pressed(KeyCode::KeyH));
     let valid = !interrupted
+        && (drag.gesture != Gesture::Cart || (cart && (!released || cursor.is_some_and(over))))
         && drag.site == scene.site
         && cursor.is_some()
         && (down || released)

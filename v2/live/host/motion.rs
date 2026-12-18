@@ -15,11 +15,12 @@ mod skin;
 mod spot;
 
 #[derive(Component, Default, Copy, Clone, Debug, Eq, PartialEq)]
-pub(super) enum Action {
+pub(in crate::live) enum Action {
     #[default]
     Idle,
     Walk,
     Run,
+    Push,
     Repair,
     Observe,
     Guard,
@@ -27,7 +28,7 @@ pub(super) enum Action {
 
 impl Action {
     fn moving(self) -> bool {
-        matches!(self, Self::Walk | Self::Run)
+        matches!(self, Self::Walk | Self::Run | Self::Push)
     }
 }
 
@@ -186,7 +187,12 @@ fn perform(
             .as_deref()
             .filter(|take| take.running() && host.kind == Ant);
         if shooting.is_none() {
-            rig.cycle.update(host.kind, at.translation, action, dt);
+            let gait = if action == Action::Push {
+                Action::Run
+            } else {
+                action
+            };
+            rig.cycle.update(host.kind, at.translation, gait, dt);
         }
         let mut pose = if let Some(take) = shooting {
             body::Cycle::rehearsal(Ant, take.time, take.walk())
@@ -213,7 +219,14 @@ fn perform(
         let stroke = rescue
             .map(|(_, _, frame, r)| release::Stroke::new(host.kind, *at, frame, r))
             .or_else(|| panel.map(|p| release::Stroke::tester(host.kind, *at, p.reader, p.reach)))
-            .or_else(|| shooting.and_then(|take| depot::grip(take, *at)));
+            .or_else(|| shooting.and_then(|take| depot::grip(take, *at)))
+            .or_else(|| (action == Action::Push && !photo).then(release::Stroke::push_cart))
+            .or_else(|| {
+                patrol
+                    .transfer
+                    .filter(|_| !photo)
+                    .map(|t| release::Stroke::lift_case(*at, t))
+            });
         if let Some(grip) = &stroke {
             grip.bend(
                 host.kind,

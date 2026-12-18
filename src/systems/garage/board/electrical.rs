@@ -132,6 +132,18 @@ pub struct Electrical {
 }
 
 impl Electrical {
+    fn voltage(archetype: SiteArchetype) -> u16 {
+        if archetype == SiteArchetype::ScooterHub {
+            380
+        } else {
+            480
+        }
+    }
+
+    pub fn max_service_kva(archetype: SiteArchetype) -> f32 {
+        kwt_engine::dispatch::max_three_phase_kva(Self::voltage(archetype))
+    }
+
     /// The main is fixed by the map contract. Rows can use up to the entire
     /// managed supply while other rows are idle. Sum inputs, never handles.
     pub(crate) fn new(
@@ -145,11 +157,7 @@ impl Electrical {
             .map(|c| c.branch(site, &mut ac))
             .collect();
         debug_assert_eq!(branches.len(), board.count);
-        let volts = if site.archetype == SiteArchetype::ScooterHub {
-            380
-        } else {
-            480
-        };
+        let volts = Self::voltage(site.archetype);
         let per_leg = site.grid_capacity_kva / 3.;
         let mut outgoing = 0;
         let mut area = Zone::Land;

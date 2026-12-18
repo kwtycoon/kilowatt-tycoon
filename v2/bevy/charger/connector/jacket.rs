@@ -523,12 +523,32 @@ fn jacket(
     result
 }
 
-// A blackened lip around a lighter filler, two heavy conductors, earth
-// and two thin pilots. Match the pattern on opposite sides of the cut.
-// The rubber draws back from the cores as the two ends pull apart.
-fn torn_end(mesh: &mut Batch, frame: Frame, sign: f32, r: f32, exposed: f32) {
-    let axis = frame.t * sign;
+// Retract the jacket along its own arc as the halves part. Keep the
+// exposed cores inside the length simulated by the two free ends. This
+// also keeps a dropped lead from sprouting wires through the pavement.
+fn torn_span(mesh: &mut Batch, model: usize, path: &mut [Frame], fixed: bool, exposed: f32) {
+    let r = radius(model);
+    let last = *path.last().unwrap();
+    let tip = if fixed { last } else { path[0] };
+    let peel = (r * 4.6).min(0.092).min(last.distance * 0.35) * exposed;
+    let sign = if fixed { 1. } else { -1. };
+    let frame = at(path, tip.distance - sign * peel);
+    let jacket = if fixed {
+        let i = path.partition_point(|f| f.distance < frame.distance);
+        path[i] = frame;
+        &path[..=i]
+    } else {
+        let i = path.partition_point(|f| f.distance <= frame.distance) - 1;
+        path[i] = frame;
+        &path[i..]
+    };
+    sweep(mesh, model, jacket, None);
+    strain_relief(mesh, model, jacket, fixed);
     let p = frame.p;
+    let axis = (tip.p - p).normalize_or(frame.t * sign);
+    let reach = tip.p.distance(p);
+    // A scorched lip and pale filler separate the conductors from the
+    // jacket. Fan the two heavy cores, earth and pilots out independently.
     mesh.turned(
         p,
         axis,
@@ -548,20 +568,22 @@ fn torn_end(mesh: &mut Batch, frame: Frame, sign: f32, r: f32, exposed: f32) {
     );
     mesh.uvs.resize(mesh.positions.len(), POLYMER);
     for (i, (x, y, size, color, length)) in [
-        (-0.37, 0.16, 0.34, 0xbd482a, 0.54),
-        (0.37, 0.16, 0.34, 0x3991bd, 0.39),
-        (0.00, -0.43, 0.26, 0xe4b638, 0.68),
-        (-0.46, -0.35, 0.13, 0xe6ded3, 0.33),
-        (0.46, -0.35, 0.13, 0x41847b, 0.49),
+        (-0.37, 0.16, 0.34, 0xff4223, 1.00),
+        (0.37, 0.16, 0.34, 0x239ff8, 0.83),
+        (0.00, -0.43, 0.26, 0xffcc27, 0.95),
+        (-0.46, -0.35, 0.13, 0xf4e1ca, 0.63),
+        (0.46, -0.35, 0.13, 0x23b596, 0.78),
     ]
     .into_iter()
     .enumerate()
     {
         let radial = frame.x * x + frame.y() * y;
         let base = p + radial * r;
-        let out = (axis + radial * (0.36 * exposed)).normalize();
-        let bare = r * (0.04 + length * exposed);
-        let sleeve = bare * 0.54;
+        let mut fan = radial * (1.08 * exposed);
+        fan.y *= (tip.p.y / (r * 4.)).clamp(0., 1.);
+        let out = (axis + fan).normalize_or(axis);
+        let bare = r * 0.04 + length * reach;
+        let sleeve = bare * 0.62;
         let gauge = r * size;
         mesh.turned(
             base,
@@ -574,15 +596,15 @@ fn torn_end(mesh: &mut Batch, frame: Frame, sign: f32, r: f32, exposed: f32) {
             base,
             out,
             &[(sleeve * 0.74, gauge * 0.76), (bare, gauge * 0.68)],
-            0xde7437,
+            0xf98734,
         );
         for j in 0..6 {
             let (s, c) = ops::sin_cos(j as f32 * TAU / 6.);
             let offset = frame.x * c + frame.y() * s;
-            let end = bare + exposed * gauge * (0.13 + 0.075 * ((i + j * 3) % 5) as f32);
+            let end = bare + exposed * gauge * (0.32 + 0.21 * ((i + j * 3) % 5) as f32);
             mesh.turned(
                 base + offset * (0.42 * gauge) + out * (0.85 * bare),
-                (out + offset * (0.28 * exposed)).normalize(),
+                (out + offset * (0.39 * exposed)).normalize(),
                 &[(0., gauge * 0.21), (end - 0.85 * bare, gauge * 0.18)],
                 if j % 2 == 0 { 0xffcc82 } else { 0xf0984c },
             );
@@ -621,15 +643,13 @@ pub(crate) fn split_wire(
     reel: Vec3,
 ) -> Mesh {
     let mut mesh = Batch::default();
-    let stub = split_frames(fixed);
+    let mut stub = split_frames(fixed);
     let r = radius(model);
     let tip = *stub.last().unwrap();
     let exposed = tail.map_or(1., |line| {
-        ((tip.p.distance(line[0]) - 0.006) / (2. * r)).clamp(0., 1.)
+        ((tip.p.distance(line[0]) - 0.006) / (6. * r)).clamp(0., 1.)
     });
-    sweep(&mut mesh, model, &stub, None);
-    strain_relief(&mut mesh, model, &stub, true);
-    torn_end(&mut mesh, tip, 1., r, exposed);
+    torn_span(&mut mesh, model, &mut stub, true, exposed);
     if model != 1
         && let Some(eye) = eye
     {
@@ -650,10 +670,8 @@ pub(crate) fn split_wire(
         mesh.uvs.resize(mesh.positions.len(), METAL);
     }
     if let Some(hanging) = tail {
-        let looped = split_frames(hanging);
-        sweep(&mut mesh, model, &looped, None);
-        strain_relief(&mut mesh, model, &looped, false);
-        torn_end(&mut mesh, looped[0], -1., r, exposed);
+        let mut looped = split_frames(hanging);
+        torn_span(&mut mesh, model, &mut looped, false, exposed);
         if model != 1 && eye.is_none() {
             sling(
                 &mut mesh,
@@ -673,6 +691,31 @@ pub(crate) fn split_wire(
 mod tests {
     use super::*;
     use bevy::mesh::VertexAttributeValues;
+
+    #[test]
+    fn both_cut_ends_show_exposed_cores_after_the_jacket_pulls_back() {
+        for model in 1..=MCS {
+            for fixed in [true, false] {
+                let mut path = split_frames(&[Vec3::ZERO, Vec3::Y * 0.18, Vec3::Y * 0.36]);
+                let end = if fixed { 0.36 } else { 0. };
+                let mut mesh = Batch::default();
+                torn_span(&mut mesh, model, &mut path, fixed, 1.);
+                assert_eq!(mesh.positions.len(), mesh.uvs.len());
+                // Look along the cable. The metal must extend well past
+                // the woven outer layer on both sides of the break.
+                let nearest = |metal: bool| {
+                    mesh.positions
+                        .iter()
+                        .zip(&mesh.uvs)
+                        .filter(|(_, uv)| if metal { **uv == METAL } else { uv[0] < 0.5 })
+                        .map(|(p, _)| (p[1] - end).abs())
+                        .reduce(f32::min)
+                        .unwrap()
+                };
+                assert!(nearest(false) - nearest(true) > radius(model) * 2.5);
+            }
+        }
+    }
 
     #[test]
     fn every_fairing_stays_on_the_clear_side_of_its_overshoot_budget() {

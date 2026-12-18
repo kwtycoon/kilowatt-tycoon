@@ -454,7 +454,6 @@ impl Desk<'_, '_> {
         let previous_circuit = order.work.off.then_some(order.work.circuit);
         let id = order.unit;
         let w = &mut order.work;
-        let site = self.sites.get_site(order.site).ok_or("Site unavailable.")?;
         if (matches!(
             action,
             Action::Door | Action::ContinueLive | Action::Barriers | Action::Suspend
@@ -465,6 +464,43 @@ impl Desk<'_, '_> {
             return Err("The bay is occupied. Wait until the vehicle has left.");
         }
         let (_, mut c, _) = self.units.get_mut(id).map_err(|_| "Charger unavailable.")?;
+        let site = self
+            .sites
+            .get_site_mut(order.site)
+            .ok_or("Site unavailable.")?;
+        // The tools stay at the bay while the operator visits the panel.
+        // Hired crews bring their own equipment.
+        let spare = if w.tech
+            || matches!(
+                action,
+                Action::Select(_)
+                    | Action::Plan(_)
+                    | Action::Finish(_)
+                    | Action::Upgrade
+                    | Action::Cancel
+                    | Action::Back
+                    | Action::Suspend
+                    | Action::Barriers
+                    | Action::Go(_)
+                    | Action::Directory
+                    | Action::SelectCircuit(_)
+                    | Action::Switch
+                    | Action::Lock
+                    | Action::Tag
+            ) {
+            None
+        } else {
+            if !site.parts_cart.at(c.grid_position) {
+                return Err("Bring the parts cart to this bay first.");
+            }
+            let spare = w.spare_for(action);
+            if let Some(part) = spare
+                && !site.parts_cart.has(part)
+            {
+                return Err(part.missing());
+            }
+            spare
+        };
         let i = w.head;
         let before = w.parts;
         let first_fit = !w.slots[i].purchased;
@@ -472,6 +508,9 @@ impl Desk<'_, '_> {
         let opened = w.opened;
         let prior_slot = w.slots[i];
         w.act(action, self.game.cash, roll)?;
+        if let Some(part) = spare {
+            site.parts_cart.consume(part);
+        }
         if previous_circuit.is_none() && w.off {
             order.worker = Worker::new(w.tech, self.morning.operator());
         }

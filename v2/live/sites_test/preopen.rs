@@ -24,6 +24,7 @@ pub(super) fn install(app: &mut App) {
 #[derive(Default)]
 struct Trial {
     frame: u32,
+    approved: bool,
     working: bool,
     done: Option<u32>,
 }
@@ -97,7 +98,7 @@ fn exercise(
         c.fault_is_detected = true;
     };
     assert!(
-        frame < 400,
+        frame < 820,
         "repair stalled at {:?}, balance {}, panel {:?}",
         hero.activity,
         game.cash,
@@ -141,11 +142,23 @@ fn exercise(
                     && hero.guards(site.id, id)
                     && hero.activity == HeroActivity::Guarding
             );
-            assert!(has(&format!("Repair with {}", worker.call_sign())));
+            assert!(has("Bring cart") && !site.parts_cart.at(c.grid_position));
             press(false);
+        }
+        18.. if !run.approved => {
+            assert_eq!(game.cash, 200.);
+            assert!(site.parts_cart.full() && hero.target().is_none());
+            if site.parts_cart.at(c.grid_position)
+                && has(&format!("Repair with {}", worker.call_sign()))
+            {
+                assert!(!patrol.walking_to(id));
+                run.approved = true;
+                press(false);
+            }
         }
         18.. if c.current_fault.is_none() && run.done.is_none() => {
             assert!(run.working && hero.guards(site.id, id));
+            assert!(!site.parts_cart.has(kilowatt_tycoon::resources::Spare::Kit));
             assert_eq!(c.last_hero_service, Some(worker));
             assert_eq!(c.total_repair_opex, 200.);
             assert_eq!(game.cash, 0.);
@@ -168,7 +181,7 @@ fn exercise(
                     assert!(tech.is_charger_queued(id) && tech.active_charger().is_none());
                     assert!(has("Booked for opening") && has("Start day to send"));
                     println!(
-                        "Verified {} at Marina bay 02. $99 blocks both controls, $200 buys one repair after probe contact, day stays closed, technician booked for opening.",
+                        "Verified {} at Marina bay 02. $99 blocks both controls, cart delivery is free, $200 buys one repair after approval and probe contact, day stays closed, technician booked for opening.",
                         worker.call_sign()
                     );
                     exit.write(AppExit::Success);

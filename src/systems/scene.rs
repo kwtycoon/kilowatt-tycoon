@@ -1464,16 +1464,18 @@ pub(crate) fn spawn_grid_charger(
             ChargerSprite { charger_entity },
         ));
 
-        // For DCFC100 with ads: spawn the physical screen panel to the right
+        // The 100 kW pedestal has its display even without an ad subscription.
         if has_ad_screen {
             let screen_image = image_assets.charger_dcfc100_screen.clone();
-            // Screen panel uses the same scale as the charger so they match in size
-            charger_children.spawn((
-                Sprite::from_image(screen_image),
-                Transform::from_xyz(intended_size.width / 2.0, 0.0, 0.1)
-                    .with_scale(Vec3::splat(charger_scale)),
-                crate::systems::sprite::AdScreenPanel { charger_entity },
-            ));
+            charger_children
+                .spawn((
+                    Sprite::from_image(screen_image),
+                    Transform::from_xyz(intended_size.width / 2.0, 0.0, 0.1)
+                        .with_scale(Vec3::splat(charger_scale)),
+                ))
+                .with_child(crate::systems::sprite::AdScreenPanel::content(
+                    charger_entity,
+                ));
         }
     });
     charger_entity

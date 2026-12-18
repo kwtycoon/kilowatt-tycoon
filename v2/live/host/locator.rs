@@ -55,7 +55,12 @@ fn a_hero_at_the_repaired_bay_leaves_the_pin_and_its_stem_visible() {
 
 // Project the model through the real optical center, then intersect the ray
 // with the inset rectangle. Clamping x/y separately points at the wrong bay.
-fn position(camera: &Transform, point: Vec3, rect: Rect, safe: Rect) -> (Vec2, Option<f32>) {
+pub(super) fn position(
+    camera: &Transform,
+    point: Vec3,
+    rect: Rect,
+    safe: Rect,
+) -> (Vec2, Option<f32>) {
     let eye = camera.rotation.inverse() * (point - camera.translation);
     let direction = vec2(eye.x, -eye.y);
     let middle = rect.center();
@@ -106,6 +111,8 @@ fn update(
         .filter(|_| {
             status::visible(&scene, &mode, &state)
                 && !mode.manage
+                && !patrol.choosing
+                && mode.nav.frame.cart.is_none()
                 && !visit.meeting()
                 && !energy.open
                 && selected.0.is_none()

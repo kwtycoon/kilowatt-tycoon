@@ -108,8 +108,14 @@ for (const name of await readdir(locations)) {
   const file = join(locations, name);
   await writeFile(file, await smallerTexture(await readFile(file), 448));
 }
+// Meter view fills the frame with tiny text and individual digits. Keep the
+// original pixel grid. Indexed ink colours compress better than a half-size
+// RGBA sheet and preserve the thin strokes of the contactless symbol.
 const cabinet = join(art, "charger/atlas.png");
-await writeFile(cabinet, await smallerTexture(await readFile(cabinet), 512));
+const lcd = await sharp(await readFile(cabinet))
+  .png({ palette: true, dither: 0, compressionLevel: 9, effort: 4 })
+  .toBuffer();
+await writeFile(cabinet, lcd);
 for (const name of await readdir(art)) {
   if (!/^vehicle-.*\.png$/.test(name)) continue;
   const file = join(art, name);
