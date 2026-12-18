@@ -194,7 +194,7 @@ Each insertion wears the active sockets, latch and housing. Delivered kWh and po
 
 To replace a lead before it fails, wait for the driver to return it to the holster. Choose **Replace connector**, check the quote and choose **Go to garage**. **Esc** cancels the quote. A J1772 head costs $55. CCS1 costs $145 through 150 kW and $220 at 350 kW. NACS adds $25 on AC or $50 on DC. An MCS head costs $600. Damaged cables cost $350 for J1772 or CCS1, $400 for NACS and $1,200 for MCS before warranty and labour. Stolen assemblies have separate prices.
 
-The dimensions, wear rates and service costs are tuned for the game. [Physical handling](live/handling.rs) and [wear](../src/components/charger/connector.rs) stay active when you use **F6** or change sites in a 3D run. Standalone 2D counts the same wear with instantaneous handoffs.
+The dimensions, wear rates and service costs are tuned for the game. [Physical handling](live/handling.rs) and [wear](../crates/kwt-engine/src/charger/connector.rs) stay active when you use **F6** or change sites in a 3D run. Standalone 2D counts the same wear with instantaneous handoffs.
 
 ### Garage
 
@@ -265,6 +265,10 @@ The breaker and charger both show the bay number, amps, voltage and pole count. 
 
 Chargers share available input automatically. The power view shows the active limit. Level 2 can run from the built-in supply. DC charging needs transformer capacity. Solar and storage can reduce your utility bill, while the distribution board still limits the total charging load. Power density can recover unused capacity up to the equipment limits.
 
+**Transformer fires.** Sustained DC charging can overheat a transformer even at its rated load. At 90 °C the fire countdown starts. Reduce demand or add capacity to cool the transformer. A fire trips the whole site. Level 2 and DC charging stop, new customers stay away, and the lot lights, signs and charger screens go dark. The power view shows **Supply off**. The company pays a $5,000 fine and loses 10 reputation per burning transformer. A firetruck arrives automatically, sprays the fire out and returns to base.
+
+Steam and smoke fade over 16 seconds of unpaused play. The blackened cabinet, exposed wiring and scorched concrete stay visible until you remove the wreck. The whole site stays dark after you remove the wreck, including Level 2 chargers. Install a replacement for each failed transformer under **Build → Power**. You can use a different pad or rating.
+
 An amber lamp means a bay has power. A green bar means a customer is drawing power. The kW display adds the power delivered to vehicles. The dial reflects the entire station's grid load, including other equipment.
 
 Select a printed label or its button below the cabinet. A mint outline shows which bays share the selected supply. Check how many sessions would stop and their current load before switching. Selecting a label twice keeps the selection.
@@ -327,7 +331,7 @@ The utility view compares apparent grid import against the site's dispatch limit
 
 **Checking a shift.** In the day-end **Operations** view, compare grid imports and solar generation with vehicle deliveries, service tests, losses, exports and the change in stored energy. Revenue per delivered kWh uses settled visits. Revenue per imported kWh shows how much charging revenue the station earned for every kWh purchased from the grid. The [end-to-end tests](../tests/energy_trace_test.rs) also check OCPP meter readings, OCPI receipts and OpenADR signals against the simulated station.
 
-- [SiteGrid](../src/resources/site_grid.rs) and the TMX maps drive the [terrain](live/terrain.rs). [Projection](../src/helpers/projection.rs) accounts for UI scale, the site offset and four metres per tile.
+- [SiteGrid](../crates/kwt-engine/src/grid.rs) and the TMX maps drive the [terrain](live/terrain.rs). [Projection](../src/helpers/projection.rs) accounts for UI scale, the site offset and four metres per tile.
 - [Vehicles](live/traffic.rs), [people](live/people.rs) and [chargers](live/equipment.rs) follow game entities. Northstar handles paths and [traffic spacing](../src/systems/northstar_movement.rs) in both views. The renderer handles bends, wheels, articulated trailers, driver poses and cable attachment.
 - [Power dispatch](../src/systems/power_dispatch.rs), [charging](../src/systems/driver.rs), [utility billing](../src/systems/utility_billing.rs) and the [ledger](../src/resources/ledger.rs) share one simulation.
 - The [operator models](art/operators/README.md) use articulated glTF meshes in the picker, menus and street scenes. See also [vehicle assets](art/vehicles/README.md) and [lighting maps](art/lighting/README.md).
@@ -402,7 +406,7 @@ KW_VERIFY_DIR="$PWD/target/preflight" v2/tools/verify-live.sh --quick --logs-onl
 | navigation | Cursor-anchored pan and zoom, orbit, Home, hero selection, walking, held running, reversal, stopping on release, map return, orders and a full orbit past a guarded charger. Use `KW_HERO=ant` or `KW_HERO=mallard` to change the operator |
 | hero | Walking orders, guarding, incident response, cable damage, solo repair, watching the technician and recall. Use `KW_HERO=ant` or `KW_HERO=mallard` to switch from Doc. |
 | people | Six groups of four at the station, with hand and shoe close-ups covering all 20 character models |
-| lighting, cast, incidents | Weather, time of day, all eleven road vehicle classes, people, staged theft, hacking, overload and emergency response |
+| lighting, cast, incidents | Weather, time of day, all eleven road vehicle classes, people, staged theft, hacking, transformer ignition, the fine and notification, fire suppression, the truck’s return, site blackout and power restoration |
 | frostpeak, frostpeak-film, frostpeak-takeoff | Four paid visits, both vehicle routes, connector contacts, the full rehearsal, Mallard’s getaway and return to normal play |
 | sites, open-days | Seven days with scheduled customers, vehicle, driver and row cameras, 21 neighborhood views and a separate seven-day run with procedural demand |
 | fleet, bays | Qualifying reputation for both fleet contracts and a separate high-budget fixture serving every one of the 98 charger bays |

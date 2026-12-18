@@ -19,23 +19,6 @@ impl Worker {
     }
 }
 
-impl Charger {
-    /// Stop the present interval immediately, including any service load.
-    /// The ordinary billing system settles the interrupted customer once.
-    pub(super) fn isolate(&mut self) -> bool {
-        self.isolated = true;
-        self.is_disabled = true;
-        self.current_power_kw = 0.;
-        self.allocated_power_kw = 0.;
-        self.requested_power_kw = 0.;
-        self.flow = default();
-        self.pulse = default();
-        let first = self.is_charging && !self.connectors.interrupted;
-        self.connectors.interrupted |= self.is_charging;
-        first
-    }
-}
-
 impl Desk<'_, '_> {
     pub(super) fn owns_lock(&self, order: &Order) -> bool {
         match order.worker {

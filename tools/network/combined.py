@@ -218,7 +218,7 @@ if __name__ == "__main__":
         action="store_true",
         help="Keep the disposable network running for browser use",
     )
-    parser.add_argument("--binary", default="target/release/examples/network")
+    parser.add_argument("--binary", default="target/release/kwt-server")
     parser.add_argument("--port", type=int, default=8765)
     with contextlib.suppress(KeyboardInterrupt):
         asyncio.run(run(parser.parse_args()))

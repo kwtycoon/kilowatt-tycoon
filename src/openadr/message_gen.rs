@@ -519,9 +519,10 @@ pub fn openadr_grid_telemetry_system(
                     0.85
                 };
 
-        let fire_active = transformers
-            .iter()
-            .any(|t| t.site_id == *site_id && (t.on_fire || t.destroyed));
+        let fire_active = site_state.grid.transformer_outage()
+            || transformers
+                .iter()
+                .any(|t| t.site_id == *site_id && (t.on_fire || t.destroyed));
 
         let timestamp = sim_start + chrono::Duration::seconds(game_clock.total_game_time as i64);
         let ts_iso = timestamp.to_rfc3339();
@@ -1351,7 +1352,9 @@ pub fn openadr_transformer_fire_system(
         let any_destroyed = transformers
             .iter()
             .any(|t| t.site_id == *site_id && t.destroyed);
-        let site_incident = any_on_fire || any_destroyed;
+        let site_incident = any_on_fire
+            || any_destroyed
+            || multi_site.owned_sites[site_id].grid.transformer_outage();
 
         let timestamp = sim_start + chrono::Duration::seconds(game_clock.total_game_time as i64);
         let ts_iso = timestamp.to_rfc3339();

@@ -1,6 +1,6 @@
 //! Resolve one build action at the point of use. A preview is never permission
 //! to charge later, since another action can change the balance or the grid.
-use super::{BuildState, BuildTool, GameState, Kit, Query, SiteGrid, TileContent, Transformer};
+use super::{BuildState, BuildTool, GameState, Kit, Query, SiteGrid, Transformer};
 use crate::{
     resources::{Equipment, SiteState},
     systems::garage::Purchase,
@@ -34,11 +34,7 @@ impl Placement {
                 price = BuildTool::canopy_cost_for_span(preview.span_chargers);
             }
             Equipment::Booster => {
-                let tile = grid.get_tile(x, y)?;
-                if !grid.is_valid(x, y)
-                    || tile.content != TileContent::Lot
-                    || tile.charger_type.is_some()
-                {
+                if !grid.can_place_booster(x, y) {
                     return None;
                 }
             }
@@ -57,29 +53,23 @@ impl Placement {
 
     fn install(self, site: &mut SiteState) -> Result<(), String> {
         let (x, y) = self.target;
-        let grid = &mut site.grid;
-        match self.item {
-            Equipment::Charger(model) => {
-                let (pad, kit) = (self.pad, self.kit);
-                let model = kit.wiring.configure(model);
-                grid.place_charger(x, y, model)?;
-                site.pending_charger_kits.push(Purchase { pad, model, kit });
-                if model.has_built_in_video_ads() {
-                    site.pending_video_ad_chargers.insert(pad);
-                }
-                Ok(())
+        let item = match self.item {
+            Equipment::Charger(model) => Equipment::Charger(self.kit.wiring.configure(model)),
+            other => other,
+        };
+        site.grid.install(x, y, item)?;
+        if let Equipment::Charger(model) = item {
+            let pad = self.pad;
+            site.pending_charger_kits.push(Purchase {
+                pad,
+                model,
+                kit: self.kit,
+            });
+            if model.has_built_in_video_ads() {
+                site.pending_video_ad_chargers.insert(pad);
             }
-            Equipment::Transformer(kva) => grid.place_transformer(x, y, kva),
-            Equipment::Solar => grid.place_solar(x, y),
-            Equipment::Canopy => grid.place_photovoltaic_canopy(x, y).map(|_| ()),
-            Equipment::Battery => grid.place_battery(x, y),
-            Equipment::Security => grid.place_security_system(x, y),
-            Equipment::Booster => {
-                grid.set_tile_content(x, y, TileContent::BoosterPad);
-                Ok(())
-            }
-            Equipment::Amenity(kind) => grid.place_amenity(x, y, kind),
         }
+        Ok(())
     }
 }
 
@@ -148,6 +138,15 @@ pub(crate) fn try_place_tile(
 ) {
     let tool = build_state.selected_tool;
     if tool == BuildTool::Sell {
+        // Handle a sale before the first power update of a restored site.
+        if let Some(item) = site.grid.sale_target(x, y)
+            && let Some(entity) = item.transformer
+            && transformers
+                .get(entity)
+                .is_ok_and(|t| t.site_id == site.id && (t.on_fire || t.destroyed))
+        {
+            site.grid.record_transformer_failure(item.anchor);
+        }
         let Ok(item) = site.grid.remove_equipment(x, y) else {
             return;
         };
@@ -155,7 +154,7 @@ pub(crate) fn try_place_tile(
             site.pending_video_ad_chargers.remove(&item.anchor);
             site.pending_charger_kits.retain(|p| p.pad != item.anchor);
         }
-        let basis = item.cost_basis(|entity| {
+        let basis = crate::resources::site_grid::cost_basis(item, |entity| {
             transformers
                 .get(entity)
                 .is_ok_and(|t| t.site_id == site.id && t.destroyed)

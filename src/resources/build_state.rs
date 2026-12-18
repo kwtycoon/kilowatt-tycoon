@@ -2,9 +2,10 @@
 
 use super::site_grid::{
     AmenityType, BATTERY_UNIT_KWH, ChargerPadType, GROUND_SOLAR_ARRAY_KW_PEAK,
-    PHOTOVOLTAIC_CANOPY_KW_PER_CHARGER, StructureSize, TileContent,
+    PHOTOVOLTAIC_CANOPY_KW_PER_CHARGER, StructureSize,
 };
 use bevy::prelude::*;
+use kwt_engine::grid::Equipment;
 
 /// Tool types available in build mode
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -33,47 +34,6 @@ pub enum BuildTool {
     AmenityRestaurant,       // Level 3 amenity
     AmenityDriverRestLounge, // Driver Rest Lounge (gig-worker dormitory)
     Sell,
-}
-
-/// Hardware shared by the catalog, the placement rules and both sale paths.
-/// Keep this derived from the selected tool or installed hardware, out of saves.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) enum Equipment {
-    Charger(ChargerPadType),
-    Transformer(f32),
-    Solar,
-    Canopy,
-    Battery,
-    Security,
-    Booster,
-    Amenity(AmenityType),
-}
-
-impl Equipment {
-    /// Reverse lookup is only needed when valuing installed hardware. Custom
-    /// scenario equipment without a catalog entry has no purchase to refund.
-    pub(crate) fn catalog_cost(self) -> i32 {
-        let base = match self {
-            Self::Charger(model) => Self::Charger(model.cabinet()),
-            other => other,
-        };
-        BuildTool::all_placeables()
-            .iter()
-            .find(|tool| tool.equipment() == Some(base))
-            .map_or(0, BuildTool::cost)
-    }
-
-    pub(crate) fn anchor(self) -> Option<TileContent> {
-        match self {
-            Self::Transformer(_) => Some(TileContent::TransformerPad),
-            Self::Solar => Some(TileContent::SolarPad),
-            Self::Battery => Some(TileContent::BatteryPad),
-            Self::Security => Some(TileContent::SecurityPad),
-            Self::Amenity(kind) => Some(kind.tile_content()),
-            Self::Booster => Some(TileContent::BoosterPad),
-            Self::Charger(_) | Self::Canopy => None,
-        }
-    }
 }
 
 impl BuildTool {
@@ -311,25 +271,4 @@ impl BuildState {
     }
 }
 
-/// Validation result for opening the station
-#[derive(Debug, Clone)]
-pub struct OpenValidation {
-    pub can_open: bool,
-    pub issues: Vec<String>,
-}
-
-impl OpenValidation {
-    pub fn valid() -> Self {
-        Self {
-            can_open: true,
-            issues: Vec::new(),
-        }
-    }
-
-    pub fn invalid(issues: Vec<String>) -> Self {
-        Self {
-            can_open: false,
-            issues,
-        }
-    }
-}
+pub use kwt_engine::grid::OpenValidation;

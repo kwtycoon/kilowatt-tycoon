@@ -11,7 +11,9 @@ use bevy_northstar::prelude::*;
 use std::collections::{HashMap, VecDeque};
 
 /// Movement phase for technician animation
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(
+    serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq, Eq, Hash, Default,
+)]
 pub enum TechnicianPhase {
     #[default]
     WalkingToCharger, // Walking from entry to charger
@@ -38,7 +40,7 @@ pub struct Technician {
 ///
 /// Pathfinding is handled by bevy_northstar's `AgentPos`, `Pathfind`, and `NextPos`.
 /// This component tracks phase and speed for the movement system.
-#[derive(Component, Debug, Clone)]
+#[derive(serde::Serialize, serde::Deserialize, Component, Debug, Clone)]
 pub struct TechnicianMovement {
     /// Current movement phase
     pub phase: TechnicianPhase,

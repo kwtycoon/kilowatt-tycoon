@@ -38,7 +38,7 @@ fn unit(seed: u32) -> f32 {
     (m ^ (m >> 13)) as f32 / u32::MAX as f32
 }
 
-fn noise(p: Vec2) -> f32 {
+pub(super) fn noise(p: Vec2) -> f32 {
     let g = p.floor();
     let seed = ((g.x + 128.) as u32) + 353 * (g.y + 128.) as u32;
     let t = p - g;
@@ -148,33 +148,7 @@ impl Plume {
                 ],
             );
         }
-        for i in 0..55 {
-            let s = i * 61 + 1;
-            let t = (unit(s) + time * (0.186 + unit(s + 1) * 0.21)).fract();
-            let jitter = (unit(s + 3) - 0.5) * 2.;
-            let p = base
-                + vec3(
-                    jitter * (1.63 + 2.6 * t) + 4.8 * t * t,
-                    1.25 + 12.6 * t,
-                    (unit(s + 2) - 0.5) * (3.1 + 4.5 * t),
-                );
-            let opacity = (4.5 * t).min(1.) * (1. - t) * 0.69;
-            let c = 0.033 + unit(s + 4) * 0.058 + t * 0.13;
-            let glow = (1. - t * 4.).max(0.) * strength;
-            let steam = (1. - strength) * 0.56;
-            self.add(
-                1,
-                p,
-                Vec2::splat(2.3 + 4.9 * t + 1.65 * unit(s + 8)),
-                unit(s + 11) * TAU + time * jitter * 0.58,
-                [
-                    c + glow * 0.56 + steam,
-                    c + glow * 0.095 + steam,
-                    c * 1.075 + glow * 0.01 + steam,
-                    opacity,
-                ],
-            );
-        }
+        self.smoke(base, width, time, strength, 0.);
         for i in 0..52 {
             let s = i * 151 + 1;
             let t = (unit(s) + time * (0.47 + unit(s + 2))).fract();
@@ -191,6 +165,54 @@ impl Plume {
                 vec2(0.043, 0.21),
                 -0.15 - x * 0.22,
                 [12., 2.91, 0.24, (1. - t) * strength],
+            );
+        }
+    }
+
+    // Keep the last billows moving after the water stops. Pale steam
+    // clears first, leaving a narrowing trail of cooler grey smoke.
+    fn smoke(&mut self, base: Vec3, width: f32, time: f32, strength: f32, age: f32) {
+        let fade = (1. - age / SMOKE_SECONDS).max(0.);
+        if fade == 0. {
+            return;
+        }
+        for i in 0..55 {
+            let s = i * 61 + 1;
+            let speed = 0.186 + unit(s + 1) * 0.21;
+            let t = (unit(s) + time * speed).fract();
+            let jitter = (unit(s + 3) - 0.5) * 2.;
+            let across = unit(s + 2) - 0.5;
+            // Sample at emission so steam already aloft keeps rising.
+            let cool = (age - t / speed).clamp(0., 1.);
+            let cloud = vec3(
+                jitter * (1.63 + 2.6 * t) + 4.8 * t * t,
+                1.25 + 12.6 * t,
+                across * (3.1 + 4.5 * t),
+            );
+            let vent = if i % 3 == 0 { 0.24 } else { -0.18 };
+            let curl = (time * 2.3 - t * 9. + vent * 8.).sin();
+            let wisp = vec3(
+                width * vent + (jitter + curl) * (0.08 + 0.44 * t) + 2.7 * t * t,
+                0.07 + 5.6 * t,
+                across * (0.25 + 1.6 * t),
+            );
+            let opacity = ((4.5 + cool * 11.) * t).min(1.) * (1. - t) * 0.69 * fade;
+            let c = 0.033 + unit(s + 4) * 0.058 + t * 0.13;
+            let glow = (1. - t * 4.).max(0.) * strength;
+            let steam =
+                (1. - strength) * 0.56 * (1. - cool) + cool * (0.38 - 0.32 * t + 0.14 * jitter);
+            let size = (2.3 + 4.9 * t + 1.65 * unit(s + 8)).lerp(0.68 + 3.4 * t, cool);
+            self.add(
+                1,
+                base + cloud.lerp(wisp, cool),
+                vec2(size, size * (1. + 0.46 * cool)),
+                unit(s + 11) * TAU + time * jitter * 0.58,
+                [
+                    c + glow * 0.56 + steam,
+                    c + glow * 0.095 + steam,
+                    c * 1.075 + glow * 0.01 + steam,
+                    opacity,
+                ],
             );
         }
     }
@@ -275,8 +297,11 @@ impl Plume {
     }
 }
 
+const SMOKE_SECONDS: f32 = 16.;
+
 #[derive(Default)]
 struct Batch {
+    last_burning: std::collections::HashMap<Entity, f32>,
     mesh: Handle<Mesh>,
     entity: Option<Entity>,
     material: Option<Handle<StandardMaterial>>,
@@ -303,6 +328,7 @@ fn render(
     dust: Query<&Dust>,
 ) {
     let Batch {
+        last_burning,
         mesh,
         entity,
         material,
@@ -332,6 +358,16 @@ fn render(
         used += 1;
     };
     let time = clock.total_real_time;
+    // Track the physical unit even in the flat view. Loading cold wreckage
+    // or replacing a bank on the same pad must never restart the plume.
+    last_burning.retain(|id, last| {
+        (0.0..SMOKE_SECONDS).contains(&(time - *last)) && transformers.contains(*id)
+    });
+    for (id, t) in &transformers {
+        if t.on_fire {
+            last_burning.insert(id, time);
+        }
+    }
     let view = camera.rotation();
     if scene.active
         && let Some(site) = sites.active_site()
@@ -348,8 +384,11 @@ fn render(
                 cloud.append(sprites, clock.game_time / 3600., wet);
             }
         }
-        for (id, transformer) in &transformers {
-            if !transformer.on_fire || transformer.site_id != site.id {
+        for (&id, &last) in last_burning.iter() {
+            let Ok((_, transformer)) = transformers.get(id) else {
+                continue;
+            };
+            if transformer.site_id != site.id {
                 continue;
             }
             let (x, y) = transformer.grid_pos;
@@ -358,6 +397,13 @@ fn render(
             );
             let (width, height) = terrain::transformer_size(transformer.rating_kva);
             let base = p + Vec3::Y * height;
+            if transformer.destroyed {
+                sprites.smoke(base, width, time, 0., time - last);
+                continue;
+            }
+            if !transformer.on_fire {
+                continue;
+            }
             let strength = responders
                 .iter()
                 .find(|(_, v)| v.transformer_entity == id && v.phase == FiretruckPhase::Spraying)
@@ -458,6 +504,19 @@ fn render(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn residual_smoke_fades_without_flames_or_embers() {
+        let opacity = |age| {
+            let mut plume = Plume::default();
+            plume.smoke(Vec3::ZERO, 4., 11., 0., age);
+            assert!(plume.0.iter().all(|p| p.tile == 1));
+            plume.0.iter().map(|p| p.color[3]).sum::<f32>()
+        };
+        assert!(opacity(0.) > opacity(8.));
+        assert!(opacity(8.) > 0.);
+        assert_eq!(opacity(SMOKE_SECONDS), 0.);
+    }
+
     #[test]
     fn spray_reaches_the_equipment_from_the_moving_outlet() {
         let mut droplets = Plume::default();

@@ -1,6 +1,6 @@
 //! Exercise the player-facing build operation, including rejection and the ledger.
 use super::*;
-use crate::resources::{SiteArchetype, SiteId};
+use crate::resources::{EquipmentResale, SiteArchetype, SiteId};
 use bevy::ecs::system::SystemState;
 
 fn empty_site() -> SiteState {
@@ -236,11 +236,13 @@ fn replacement_on_the_same_pad_does_not_inherit_scrap_status() {
         Some(pos)
     );
     assert_eq!(game.cash, paid);
+    assert!(site.grid.transformer_outage());
     assert_eq!(game.ledger.transaction_count(), entries);
     assert_eq!(
         click(&mut world, &mut game, &mut site, tool, pos),
         Some(pos)
     );
+    assert!(!site.grid.transformer_outage());
     assert_eq!(site.grid.equipment_resale(|e| e == old), 40_000.);
     assert_eq!(
         click(&mut world, &mut game, &mut site, BuildTool::Sell, pos),

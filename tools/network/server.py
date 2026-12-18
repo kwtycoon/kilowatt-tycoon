@@ -396,7 +396,7 @@ async def serve(args):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--binary", type=Path, default=Path("target/release/examples/network")
+        "--binary", type=Path, default=Path("target/release/kwt-server")
     )
     parser.add_argument("--state", type=Path, default=Path.home() / ".kwt-network")
     parser.add_argument(

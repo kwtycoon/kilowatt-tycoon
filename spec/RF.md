@@ -21,7 +21,7 @@ These are game thresholds. [Cisco Meraki's wireless design guidance](https://doc
 
 ## Link budget
 
-[The RF model](../src/resources/rf.rs) uses three-dimensional distance in metres. [SiteProjection](../src/helpers/projection.rs) converts one tile to 4 m. The entrance and boosters transmit from 5 m above the lot. Charger receivers sit at the centre of their pads at 1.3 m. The handheld uses its actual position and height. Distances below 1 m use the 1 m value to bound the point-source approximation.
+[The RF model](../crates/kwt-engine/src/rf.rs) uses three-dimensional distance in metres. [SiteProjection](../crates/kwt-engine/src/grid/geometry.rs) converts one tile to 4 m. The entrance and boosters transmit from 5 m above the lot. Charger receivers sit at the centre of their pads at 1.3 m. The handheld uses its actual position and height. Distances below 1 m use the 1 m value to bound the point-source approximation.
 
 For a clear path and unity receiving gain, [ITU-R P.525](https://www.itu.int/rec/R-REC-P.525-5-202411-I/en) gives the free-space loss. The model treats boosters as coordinated access points with ideal backhaul. It assumes +12 dBm effective isotropic radiated power (EIRP) at the entrance and +16 dBm per booster.
 
@@ -31,7 +31,7 @@ loss_dB(d) = 20 log10(4πd / λ)
 signal_dBm = max over radios (EIRP_dBm − loss_dB(d) − roof_loss_dB)
 ```
 
-The [obstruction model](../src/resources/rf/path.rs) clips each path against the [same footprints and 4.255 m roof deck used in 3D](../src/helpers/amenity.rs). Even the quiet rest lounge casts a radio shadow. Each roof crossing uses two edges, following the diffraction parameter and single-edge loss in [ITU-R P.526, equations 26 and 31 and the flat-roof discussion in §4.3](https://www.itu.int/dms_pubrec/itu-r/rec/p/R-REC-P.526-16-202511-I%21%21PDF-E.pdf#page=20).
+The [obstruction model](../crates/kwt-engine/src/rf/path.rs) clips each path against the [same footprints and 4.255 m roof deck used in 3D](../crates/kwt-engine/src/grid/geometry.rs). Even the quiet rest lounge casts a radio shadow. Each roof crossing uses two edges, following the diffraction parameter and single-edge loss in [ITU-R P.526, equations 26 and 31 and the flat-roof discussion in §4.3](https://www.itu.int/dms_pubrec/itu-r/rec/p/R-REC-P.526-16-202511-I%21%21PDF-E.pdf#page=20).
 
 For each edge, let h be its height above the straight ray, and a and b the horizontal distances in metres to the two ends of that path. The game floors those distances at 1 m.
 
@@ -102,4 +102,4 @@ A second test holds the load at 150 kW and walks a 1.3 m high receiver from the 
 
 A roof test places a quiet 3 × 3 rest lounge at (7, 5) between the entrance at (0, 6) and a receiver at (14, 6). The simulation predicts 22.3 dB of additional loss. Received power falls from −63.0 to −85.3 dBm with unchanged noise. A booster at (13, 6) restores a clear path. A separate two-charger test checks that the forecast matches the installed booster even when the weakest charger changes.
 
-Run `cargo v2-check resources::rf::tests` for the numerical references, `cargo v2-check rf_sources` for charger and vehicle isolation, and `cargo v2-check wrist_displays` for the handheld. Use `v2/tools/verify-live.sh --quick management` to check the map, the 3D station shortcut, the Operations reading and the placement preview.
+Run `cargo test --locked -p kwt-engine -- rf::` for the numerical references, `cargo v2-check rf_sources` for charger and vehicle isolation, and `cargo v2-check wrist_displays` for the handheld. Use `v2/tools/verify-live.sh --quick management` to check the map, the 3D station shortcut, the Operations reading and the placement preview.

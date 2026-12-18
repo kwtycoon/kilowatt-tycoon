@@ -365,8 +365,11 @@ fn itinerary(s: &garage::Session, leave_from_panel: bool) -> VecDeque<Step> {
     use Location::{Bay, Panel};
     use Step::*;
     use Task::*;
-    let mut steps = VecDeque::from([
-        Button(Hero),
+    let mut steps = VecDeque::from([Button(Hero)]);
+    if !s.docked() {
+        steps.push_back(Button(ButtonAction::BringCart));
+    }
+    steps.extend([
         Button(Do(Suspend)),
         Button(Do(Barriers)),
         Capture("location"),

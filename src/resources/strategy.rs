@@ -3,139 +3,14 @@
 use bevy::math::ops;
 use bevy::prelude::*;
 
-use crate::components::charger::{ChargerType, FaultType};
+use crate::components::charger::ChargerType;
 
 use super::{AmenityType, MultiSiteManager, SiteGrid};
 
 pub use kwt_engine::dispatch::SolarExportPolicy;
 
-/// Extended warranty tier — controls how much of the parts and labour cost is covered on dispatch.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
-pub enum WarrantyTier {
-    /// No coverage, no premium.
-    #[default]
-    None,
-    /// Covers GroundFault and CableDamage parts at 100%. Does NOT cover CableTheft.
-    Standard,
-    /// Covers ALL fault parts at 100%, including CableTheft cable replacement.
-    Comprehensive,
-    /// Covers ALL fault parts at 100% plus 80% of labour costs.
-    Premium,
-}
-
-impl WarrantyTier {
-    pub fn display_name(&self) -> &'static str {
-        match self {
-            WarrantyTier::None => "None",
-            WarrantyTier::Standard => "Standard",
-            WarrantyTier::Comprehensive => "Full",
-            WarrantyTier::Premium => "Premium",
-        }
-    }
-
-    pub fn description(&self) -> &'static str {
-        match self {
-            WarrantyTier::None => "No warranty coverage",
-            WarrantyTier::Standard => "Damaged parts only. No theft. Price scales with # chargers.",
-            WarrantyTier::Comprehensive => {
-                "All parts including theft. Price is for all chargers at site. Price will scale with the number of chargers."
-            }
-            WarrantyTier::Premium => "All parts including theft. 80% of labor covered.",
-        }
-    }
-
-    pub fn next(&self) -> Self {
-        match self {
-            WarrantyTier::None => WarrantyTier::Standard,
-            WarrantyTier::Standard => WarrantyTier::Comprehensive,
-            WarrantyTier::Comprehensive => WarrantyTier::Premium,
-            WarrantyTier::Premium => WarrantyTier::None,
-        }
-    }
-
-    pub fn prev(&self) -> Self {
-        match self {
-            WarrantyTier::None => WarrantyTier::Premium,
-            WarrantyTier::Standard => WarrantyTier::None,
-            WarrantyTier::Comprehensive => WarrantyTier::Standard,
-            WarrantyTier::Premium => WarrantyTier::Comprehensive,
-        }
-    }
-
-    /// Multiplier applied to parts cost at dispatch. 0.0 = fully covered, 1.0 = no coverage.
-    pub fn parts_cost_multiplier(&self, fault_type: FaultType) -> f32 {
-        match self {
-            WarrantyTier::None => 1.0,
-            WarrantyTier::Standard => match fault_type {
-                FaultType::GroundFault | FaultType::CableDamage => 0.0,
-                _ => 1.0,
-            },
-            WarrantyTier::Comprehensive | WarrantyTier::Premium => match fault_type {
-                FaultType::GroundFault | FaultType::CableDamage | FaultType::CableTheft => 0.0,
-                _ => 1.0,
-            },
-        }
-    }
-
-    /// Multiplier applied to labour cost on repair completion. 0.2 = 80% covered, 1.0 = no coverage.
-    pub fn labor_cost_multiplier(&self) -> f32 {
-        match self {
-            WarrantyTier::Premium => 0.2,
-            _ => 1.0,
-        }
-    }
-
-    /// Monthly premium for a single charger at this warranty tier.
-    pub fn charger_monthly_premium(&self, charger_type: ChargerType, rated_power_kw: f32) -> f32 {
-        match self {
-            WarrantyTier::None => 0.0,
-            WarrantyTier::Standard => match charger_type {
-                ChargerType::AcLevel2 => 40.0,
-                ChargerType::DcFast => {
-                    if rated_power_kw <= 50.0 {
-                        60.0
-                    } else if rated_power_kw <= 100.0 {
-                        75.0
-                    } else if rated_power_kw <= 150.0 {
-                        90.0
-                    } else {
-                        110.0
-                    }
-                }
-            },
-            WarrantyTier::Comprehensive => match charger_type {
-                ChargerType::AcLevel2 => 65.0,
-                ChargerType::DcFast => {
-                    if rated_power_kw <= 50.0 {
-                        175.0
-                    } else if rated_power_kw <= 100.0 {
-                        250.0
-                    } else if rated_power_kw <= 150.0 {
-                        325.0
-                    } else {
-                        500.0
-                    }
-                }
-            },
-            WarrantyTier::Premium => match charger_type {
-                ChargerType::AcLevel2 => 130.0,
-                ChargerType::DcFast => {
-                    if rated_power_kw <= 50.0 {
-                        350.0
-                    } else if rated_power_kw <= 100.0 {
-                        500.0
-                    } else if rated_power_kw <= 150.0 {
-                        650.0
-                    } else {
-                        1000.0
-                    }
-                }
-            },
-        }
-    }
-}
-
 pub use kwt_engine::pricing::*;
+pub use kwt_engine::technician::WarrantyTier;
 
 // === ServiceStrategy ===
 
@@ -205,22 +80,13 @@ impl ServiceStrategy {
     /// Get the failure rate multiplier based on maintenance investment
     /// Higher maintenance = lower failure rates
     pub fn failure_rate_multiplier(&self) -> f32 {
-        // $0/hr = 2x failures, $10/hr = 1x, $30+/hr = 0.3x
-        let normalized = (self.maintenance_investment / 10.0).clamp(0.0, 3.0);
-        (2.0 - normalized * 0.57).max(0.3)
+        kwt_engine::faults::failure_rate_multiplier(self.maintenance_investment)
     }
 
     /// Probability that a technician repair attempt fails.
     /// Scales with maintenance investment: $0/hr = 30%, $10/hr = 20%, $30+/hr = 5%.
     pub fn repair_failure_chance(&self) -> f32 {
-        let inv = self.maintenance_investment;
-        if inv <= 10.0 {
-            // 30% at $0/hr, linearly to 20% at $10/hr
-            0.30 - (inv / 10.0) * 0.10
-        } else {
-            // 20% at $10/hr, linearly to 5% at $30/hr, clamped
-            (0.20 - ((inv - 10.0) / 20.0) * 0.15).max(0.05)
-        }
+        kwt_engine::technician::repair_failure_chance(self.maintenance_investment)
     }
 
     /// Get hourly OPEX from maintenance investment

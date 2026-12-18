@@ -206,7 +206,7 @@ impl TrafficPosition {
         };
         let mine = line(self, i, theirs);
         let peer = line(other, j, ours);
-        if i == 0 || (j > 0 && (mine, self.entity) < (peer, other.entity)) {
+        if i == 0 || (j > 0 && (mine, self.order()) < (peer, other.order())) {
             Some(f32::INFINITY)
         } else {
             Some(mine.max(0.))
@@ -226,6 +226,7 @@ mod tests {
     ) -> TrafficPosition {
         TrafficPosition {
             entity: Entity::from_raw_u32(id).unwrap(),
+            priority: None,
             site: SiteId(1),
             cells: std::array::from_fn(|n| route.get(n).map(|&(x, y)| UVec3::new(x, y, 0))),
             gap: vehicle_type.following_gap_tiles(),

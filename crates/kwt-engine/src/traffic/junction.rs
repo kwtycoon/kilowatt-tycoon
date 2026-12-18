@@ -3,9 +3,9 @@
 use super::*;
 use bevy::platform::collections::HashMap;
 
-#[derive(Default)]
+#[derive(Resource, Default)]
 pub struct Junction {
-    stopped: HashMap<Entity, f32>,
+    pub(crate) stopped: HashMap<Entity, f32>,
 }
 
 /// One decision per snapshot. A cancelled arrival needs only to reach
@@ -102,7 +102,7 @@ impl Junction {
             cars[a]
                 .progress
                 .total_cmp(&cars[b].progress)
-                .then_with(|| cars[a].entity.cmp(&cars[b].entity))
+                .then_with(|| cars[a].order().cmp(&cars[b].order()))
         });
         let (cycle, queue): (Vec<_>, Vec<_>) = candidates
             .iter()
@@ -312,6 +312,7 @@ mod tests {
             cells[1] = Some(at + UVec3::Y);
             TrafficPosition {
                 entity: Entity::PLACEHOLDER,
+                priority: None,
                 site: SiteId(1),
                 cells,
                 gap: 1.,

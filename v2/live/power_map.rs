@@ -140,7 +140,7 @@ fn draw(
         let p = point(pad);
         low = low.min(p);
         high = high.max(p);
-        if !c.is_operational() || c.current_power_kw < IDLE {
+        if !site.supply.feeds(c) || !c.is_operational() || c.current_power_kw < IDLE {
             continue;
         }
         let bay_z = grid
@@ -197,8 +197,20 @@ fn draw(
         })
         .collect();
     // Level 2 can draw directly from the utility without a transformer.
-    if utility.is_empty() && grid_power.abs() >= IDLE {
+    if utility.is_empty() && (!site.supply.energized() || grid_power.abs() >= IDLE) {
         utility.push((SiteGrid::grid_to_world(0, grid.height / 2), 1.4));
+    }
+    if !site.supply.energized() {
+        let (first, height) = utility[0];
+        labels.push(Readout {
+            world: offset + first,
+            height,
+            text: "Supply off".into(),
+            color: GRID,
+            selected: false,
+            charger: None,
+        });
+        utility.clear();
     }
     let mut solar: Vec<_> = grid
         .solar_positions

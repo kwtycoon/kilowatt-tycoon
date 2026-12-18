@@ -1,0 +1,556 @@
+//! A single continuously operating passenger station. The caller supplies
+//! demand and elapsed ticks. Network and campaign policy are optional hosts.
+mod checkpoint;
+pub use checkpoint::StationCheckpoint;
+mod service;
+use super::{Binding, Layout, Passengers, app, prepare};
+use crate::{
+    charger::Charger,
+    charging::{DeliverySite, DeliveryTick, StationCharging},
+    clock::{GameClock, GameSpeed},
+    dispatch::{DispatchSettings, DispatchSite, Service, SolarExportPolicy, StationDispatch},
+    driver::DriverState,
+    equipment::SiteInstallation,
+    faults::{ChargerOperations, FaultConditions, FaultDepartures, Monitoring, StationFaults},
+    grid::SiteGrid,
+    lifecycle::*,
+    metering::{BessState, SiteEnergyConfig, SolarState, StationBilling, UtilityMeter},
+    navigation::{LanePreferences, RoadLayout, create_northstar_grid},
+    period::{LocalSite, Periods},
+    power::{PhaseLoads, ThermalStep, Transformer, VoltageState},
+    pricing::DynamicPricingConfig,
+    rf::{RadioSources, RfEnvironment},
+    schedule::{self, GameSystemSet},
+    session::Progress,
+    site::{BelongsToSite, SiteId},
+    technician::TechnicianState,
+    traffic::{Arrivals, Departures, FailedPaths, FailedReroutes, MovingVehicles},
+};
+use bevy::prelude::*;
+use rand::SeedableRng;
+use std::path::Path;
+
+/// Extension points for host systems observing arrivals and departures.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub enum StationPhase {
+    Spawn,
+    Depart,
+}
+
+/// Scripted stations advance wear without drawing random incidents by default.
+#[derive(Resource, Default)]
+pub struct FaultRolls(pub Option<rand_chacha::ChaCha12Rng>);
+impl FaultRolls {
+    pub fn seeded(seed: u64) -> Self {
+        Self(Some(rand_chacha::ChaCha12Rng::seed_from_u64(seed)))
+    }
+}
+
+pub struct Station {
+    app: App,
+    pub tick: u64,
+    pub periods: Periods,
+    start: u32,
+}
+
+#[derive(serde::Serialize, serde::Deserialize, Clone, Resource)]
+pub struct StationSite {
+    pub id: SiteId,
+    pub name: String,
+    pub pads: Vec<(i32, i32)>,
+    /// Weather and transformer settings supplied by the station host.
+    pub temperature_f: f32,
+    pub ambient_c: f32,
+    pub shed_load: bool,
+    pub monitoring: Monitoring,
+    #[serde(skip)]
+    pub radio: RfEnvironment,
+    pub grid_import: crate::energy::GridImport,
+    pub grid: SiteGrid,
+    pub capacity: f32,
+    pub arrivals: DriverSchedule,
+    #[serde(skip)]
+    pub queue: ChargerQueue,
+    pub meter: UtilityMeter,
+    pub pricing: DynamicPricingConfig,
+    pub tariff: SiteEnergyConfig,
+    pub solar: SolarState,
+    pub battery: BessState,
+    pub maintenance: f32,
+    pub sessions: u64,
+    pub revenue: f64,
+    layout: Layout,
+    #[serde(skip)]
+    root: Option<Entity>,
+    throttle: f32,
+    phases: PhaseLoads,
+    voltage: VoltageState,
+}
+
+impl LocalSite for StationSite {
+    type Operator = ();
+    type Lake = ();
+    fn meter(&mut self) -> &mut UtilityMeter {
+        &mut self.meter
+    }
+    fn arrivals(&mut self) -> &mut DriverSchedule {
+        &mut self.arrivals
+    }
+}
+
+impl DeliverySite for StationSite {
+    fn parking(&self) -> Parking<'_> {
+        Parking {
+            id: self.id,
+            grid: &self.grid,
+        }
+    }
+    fn retail_rate(&self, _: f32, _: f32) -> f32 {
+        self.meter
+            .pending()
+            .expect("dispatch before delivery")
+            .retail_price
+    }
+}
+
+impl VisitSites for StationSite {
+    fn visit_site(&mut self, id: SiteId) -> Option<VisitSite<'_>> {
+        (id == self.id).then_some(VisitSite {
+            parking: Parking {
+                id,
+                grid: &self.grid,
+            },
+            queue: &mut self.queue,
+            maintenance: self.maintenance,
+        })
+    }
+}
+
+impl Station {
+    /// Load from the directory containing the game's TMX maps and tilesets.
+    /// No arrivals are generated until supplied by the caller.
+    pub fn new(
+        maps: impl AsRef<Path>,
+        id: SiteId,
+        layout: Layout,
+        start: u32,
+        seed: u64,
+    ) -> Result<Self, String> {
+        let mut plan = layout.load(maps)?;
+        prepare(&mut plan.grid, &plan.units)?;
+        let mut app = app::<(), ()>(GameSpeed::Service);
+        app.insert_resource(StationSite {
+            id,
+            layout,
+            name: plan.template.name,
+            pads: plan.units.iter().map(|(pad, _)| *pad).collect(),
+            temperature_f: 77.,
+            ambient_c: 25.,
+            shed_load: true,
+            monitoring: default(),
+            radio: default(),
+            grid_import: default(),
+            grid: plan.grid,
+            capacity: plan.capacity,
+            root: None,
+            arrivals: default(),
+            queue: default(),
+            meter: default(),
+            pricing: default(),
+            tariff: default(),
+            solar: default(),
+            battery: default(),
+            maintenance: 10.,
+            sessions: 0,
+            revenue: 0.,
+            throttle: 1.,
+            phases: default(),
+            voltage: default(),
+        })
+        .insert_resource(ScriptRandom(rand_chacha::ChaCha12Rng::seed_from_u64(seed)))
+        .insert_resource(PhysicalConnections)
+        .add_systems(Startup, install)
+        .init_resource::<FaultRolls>()
+        .init_resource::<crate::traffic::Junction>()
+        .add_systems(Update, scan.in_set(GameSystemSet::GridSync))
+        .add_systems(
+            Update,
+            (enforce, wear, eject)
+                .chain()
+                .in_set(GameSystemSet::ChargerUpdate),
+        )
+        .add_systems(
+            Update,
+            (patience, recover)
+                .chain()
+                .in_set(GameSystemSet::PatienceUpdate),
+        )
+        .add_systems(Update, thermal.in_set(GameSystemSet::PowerUpdate))
+        .add_systems(PostUpdate, handle);
+        schedule::configure(&mut app, || true, || true, || true);
+        schedule::vehicles(
+            &mut app,
+            (spawn.in_set(StationPhase::Spawn), lanes),
+            (drive, park, depart.in_set(StationPhase::Depart)),
+            (
+                |paths: FailedPaths| paths.retry(),
+                |routes: FailedReroutes| routes.retry(),
+            ),
+            arrive,
+        );
+        service::install(&mut app);
+        schedule::energy(&mut app, dispatch, charge, promote, bill);
+        Ok(Self {
+            app,
+            start,
+            tick: 0,
+            periods: default(),
+        })
+    }
+    /// Install host resources and observers before the first tick.
+    pub fn app_mut(&mut self) -> &mut App {
+        &mut self.app
+    }
+
+    pub fn change_offset(&mut self, seconds: i32) -> Result<u32, &'static str> {
+        self.periods.change_offset::<()>(
+            self.app.world_mut(),
+            self.tick,
+            &mut self.start,
+            seconds,
+        )?;
+        Ok(self.start)
+    }
+    pub fn world(&self) -> &World {
+        self.app.world()
+    }
+    pub fn world_mut(&mut self) -> &mut World {
+        self.app.world_mut()
+    }
+    pub fn site(&self) -> &StationSite {
+        self.world().resource::<StationSite>()
+    }
+    pub fn site_mut(&mut self) -> Mut<'_, StationSite> {
+        self.world_mut().resource_mut::<StationSite>()
+    }
+
+    /// Add any due arrivals from the same fixture as the native network.
+    pub fn script(&mut self) {
+        let tick = self.tick;
+        let mut s = self.site_mut();
+        s.layout.script(s.id, &mut s.arrivals, tick);
+    }
+    pub fn step(&mut self) {
+        self.periods
+            .advance::<StationSite>(&mut self.app, &mut self.tick, self.start);
+    }
+}
+
+fn install(rolls: Res<FaultRolls>, mut commands: Commands, mut site: ResMut<StationSite>) {
+    let installation = SiteInstallation::spawn(&mut commands, site.id, Vec2::ZERO);
+    site.root = Some(installation.root);
+    commands
+        .entity(installation.root)
+        .insert(create_northstar_grid(&site.grid));
+    for (model, mut c) in
+        installation.reconcile_chargers::<(), _, _>(&mut commands, &site.grid, [], |_| false)
+    {
+        if rolls.0.is_none() {
+            c.connector_jam_chance = 0.;
+        }
+        let id = installation.spawn_charger(&mut commands, model, c);
+        commands.entity(id).insert(Binding::default());
+    }
+    installation.reconcile_transformers(&mut commands, &mut site.grid, []);
+}
+
+fn spawn(
+    mut entrance: Entrance<()>,
+    mut s: ResMut<StationSite>,
+    clock: Res<GameClock>,
+    mut rng: ResMut<ScriptRandom>,
+) {
+    let s = &mut *s;
+    let parking = Parking {
+        id: s.id,
+        grid: &s.grid,
+    };
+    if let Some(lot) = entrance.lot(parking, s.root, 20, true, true) {
+        entrance.scheduled(
+            &lot,
+            &mut s.arrivals,
+            clock.game_time,
+            Some(&mut rng),
+            |_, _| {},
+            || (),
+        );
+    }
+}
+
+fn lanes(s: Res<StationSite>, lanes: LanePreferences) {
+    let layout = if s.layout.parking_lot() {
+        RoadLayout::ParkingLot
+    } else {
+        RoadLayout::GasStation
+    };
+    lanes.apply(|id| (id == s.id).then_some((&s.grid, layout)));
+}
+fn drive(vehicles: MovingVehicles) {
+    vehicles.advance(1., false);
+}
+fn park(vehicles: Arrivals, site: Res<StationSite>) {
+    vehicles.detect(|_, kind| site.grid.vehicle_exit(kind));
+}
+fn depart(vehicles: Departures, site: Res<StationSite>) {
+    vehicles.route(|_, kind| site.grid.vehicle_exit(kind));
+}
+
+fn arrive(
+    mut visits: Visits<()>,
+    mut s: ResMut<StationSite>,
+    index: Res<ChargerIndex>,
+    clock: Res<GameClock>,
+    mut faults: MessageWriter<ChargerFaultEvent>,
+) {
+    visits.arrive(
+        &mut *s,
+        &index,
+        clock.game_time,
+        clock.total_game_time,
+        |_| true,
+        &mut faults,
+    );
+}
+fn promote(mut visits: Visits<()>, mut s: ResMut<StationSite>, clock: Res<GameClock>) {
+    let id = s.id;
+    visits.promote(s.visit_site(id).unwrap(), clock.game_time);
+}
+fn enforce(mut units: ChargerOperations<()>, clock: Res<GameClock>, time: Res<Time>) {
+    units.enforce(clock.total_game_time);
+    units.cooldown(time.delta_secs());
+}
+fn scan(sources: RadioSources<()>, mut site: ResMut<StationSite>, clock: Res<GameClock>) {
+    let s = &mut *site;
+    sources.scan(s.id, &s.grid, &mut s.radio, s.temperature_f, clock.hour());
+}
+
+fn wear(
+    mut units: StationFaults<()>,
+    s: Res<StationSite>,
+    clock: Res<GameClock>,
+    time: Res<Time>,
+    mut rolls: ResMut<FaultRolls>,
+    mut faults: MessageWriter<ChargerFaultEvent>,
+) {
+    units.wear(
+        time.delta_secs(),
+        clock.total_game_time,
+        rolls.0.as_mut().map(|r| r as &mut dyn rand::RngCore),
+        |_| {
+            Some(FaultConditions {
+                maintenance_investment: s.maintenance,
+                grid: &s.grid,
+                radio: &s.radio,
+            })
+        },
+        |_, _, _| {},
+    );
+    units.detect(
+        clock.total_game_time,
+        |_| Monitoring {
+            staff: s.monitoring.staff || s.radio.staff_detection_bonus,
+            ..s.monitoring
+        },
+        |_, e| {
+            faults.write(e);
+        },
+    );
+    units.downtime(time.delta_secs());
+}
+fn eject(mut departures: FaultDepartures<()>, mut left: MessageWriter<DriverLeftEvent>) {
+    departures.eject(|e| {
+        left.write(e);
+    });
+}
+fn patience(patience: Patience<()>, mut site: ResMut<StationSite>, time: Res<Time>) {
+    patience.advance(
+        &mut *site,
+        time.delta_secs(),
+        time.delta_secs(),
+        |s, _| Some((&mut s.queue, 1.)),
+        || {},
+    );
+}
+fn recover(
+    mut visits: Visits<()>,
+    mut s: ResMut<StationSite>,
+    index: Res<ChargerIndex>,
+    clock: Res<GameClock>,
+    time: Res<Time>,
+    mut left: MessageWriter<DriverLeftEvent>,
+) {
+    visits.recover(
+        &mut *s,
+        &index,
+        clock.game_time,
+        time.delta_secs(),
+        &mut left,
+        || {},
+    );
+}
+
+fn handle(
+    passengers: Passengers<()>,
+    site: Res<StationSite>,
+    clock: Res<GameClock>,
+    time: Res<Time>,
+) {
+    passengers.advance(clock.total_game_time, time.delta_secs(), site.maintenance);
+}
+
+fn dispatch(
+    tech: Res<TechnicianState>,
+    mut power: StationDispatch<()>,
+    mut s: ResMut<StationSite>,
+    clock: Res<GameClock>,
+    time: Res<Time>,
+) {
+    let s = &mut *s;
+    let service = Service {
+        grid: &s.grid,
+        kind: default(),
+        grid_capacity_kva: s.capacity,
+    };
+    if let Some(result) = power.run(
+        DispatchSite {
+            id: s.id,
+            service,
+            solar: &mut s.solar,
+            battery: &mut s.battery,
+            meter: &mut s.meter,
+            tariff: &s.tariff,
+            pricing: &s.pricing,
+        },
+        DispatchSettings {
+            seconds: time.delta_secs(),
+            end: clock.game_time,
+            timestamp: clock.total_game_time,
+            limit_kva: service.dispatch_limit_kva(0., 0.),
+            throttle: s.throttle,
+            bypass_throttle: false,
+            sunlight: 1.,
+            demand_multiplier: 1.,
+            solar_policy: SolarExportPolicy::Never,
+            import_multiplier: 1.,
+            export_multiplier: 1.,
+        },
+        |e| tech.blocks_charger(e),
+    ) {
+        s.grid_import = result.grid;
+    }
+}
+
+/// Optional host-provided price for this visit.
+#[derive(serde::Serialize, serde::Deserialize, Clone, Component)]
+pub struct AgreedRate {
+    pub id: String,
+    pub price: f32,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn charge(
+    tech: Res<TechnicianState>,
+    mut rolls: ResMut<FaultRolls>,
+    mut commands: Commands,
+    mut charging: StationCharging<(), AgreedRate>,
+    mut s: ResMut<StationSite>,
+    time: Res<Time>,
+    clock: Res<GameClock>,
+    mut left: MessageWriter<DriverLeftEvent>,
+    mut complete: MessageWriter<ChargingCompleteEvent>,
+) {
+    let tick = DeliveryTick {
+        seconds: time.delta_secs(),
+        end: clock.game_time,
+        closed: false,
+        waves: None,
+    };
+    charging.run(
+        &mut *s,
+        tick,
+        |e| tech.blocks_charger(e),
+        |s, u| {
+            let c = u.charger;
+            let d = u.driver;
+            let completion = match u.progress {
+                Progress::Interrupted => None,
+                Progress::Delivered(_) if d.state == DriverState::LeftAngry => {
+                    left.write(d.departure(u.driver_entity, 0.));
+                    return;
+                }
+                Progress::Delivered(step) if step.complete => {
+                    let jammed = rolls.0.as_mut().is_some_and(|rng| {
+                        c.check_connector_jam(clock.total_game_time, s.radio.jam_multiplier, rng)
+                    });
+                    let outcome = d.complete_visit(c, jammed);
+                    if outcome == Completion::Unpaid {
+                        outcome.release(&mut commands, u.driver_entity, d, 0., &mut left);
+                        return;
+                    }
+                    Some(outcome)
+                }
+                _ => return,
+            };
+            let receipt = c.close_meter(
+                d,
+                clock.game_time,
+                s.pricing.flat.price_kwh,
+                u.contract.map(|f| (f.id.as_str(), f.price)),
+            );
+            let (kwh, revenue) = (receipt.energy_kwh, receipt.revenue);
+            s.meter.energy.settled += f64::from(kwh);
+            s.revenue += f64::from(revenue);
+            if let Some(outcome) = completion {
+                c.recover_reliability_session(1.);
+                s.sessions += 1;
+                complete.write(ChargingCompleteEvent {
+                    driver_entity: u.driver_entity,
+                    charger_entity: u.charger_entity,
+                    energy_delivered: kwh,
+                    revenue,
+                });
+                outcome.release(&mut commands, u.driver_entity, d, revenue, &mut left);
+            } else {
+                left.write(d.departure(u.driver_entity, revenue));
+            }
+        },
+    );
+}
+
+fn thermal(
+    mut site: ResMut<StationSite>,
+    time: Res<Time>,
+    units: Query<(&Charger, &BelongsToSite)>,
+    mut banks: Query<&mut Transformer>,
+) {
+    let s = &mut *site;
+    let step = ThermalStep {
+        site: s.id,
+        service: Service {
+            grid: &s.grid,
+            kind: default(),
+            grid_capacity_kva: s.capacity,
+        },
+        closed: false,
+        seconds: time.delta_secs(),
+        ambient_c: s.ambient_c,
+        shed_load: s.shed_load,
+    };
+    if let Some(result) = step.apply(&mut s.phases, &mut s.voltage, &units, &mut banks) {
+        s.throttle = result.throttle;
+    }
+}
+fn bill(billing: StationBilling<()>, mut site: ResMut<StationSite>) {
+    let s = &mut *site;
+    billing.bill(s.id, &mut s.meter, &s.tariff, 1., |_, _| {});
+}

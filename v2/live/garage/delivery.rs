@@ -17,8 +17,11 @@ impl Session {
         self.work().tech || self.delivery.stock.stop == self.delivery.dock.address
     }
 
-    pub(in crate::live) fn cart_at_bay(&self) -> Option<(Transform, usize)> {
-        self.docked()
+    pub(in crate::live) fn repair_tray(&self) -> Option<(Transform, usize)> {
+        // Parking doesn't open the cases. Set out the repair tray while
+        // the operator is at the rear test hatch (or opens the unit live).
+        let w = self.work();
+        (self.docked() && (w.tech || w.verified || w.door || w.skipped_check() || w.serviced()))
             .then_some((self.delivery.dock.cart, self.model))
     }
 
@@ -28,6 +31,10 @@ impl Session {
 
     pub(in crate::live) fn pushing_cart(&self) -> bool {
         self.delivery.run.as_ref().is_some_and(Haul::pushing)
+    }
+
+    pub(in crate::live) fn parking(&self) -> Option<f32> {
+        self.delivery.run.as_ref()?.parking_at_bay()
     }
 
     pub(super) fn placing(&self) -> bool {
@@ -103,6 +110,7 @@ impl Session {
             return;
         }
         self.delivery.run = Some(Haul::new(pickup, destination, self.delivery.stock));
+        self.approach = None;
         self.note = None;
         self.order.work.walking = Some(Location::Bay);
         self.frame();
@@ -136,17 +144,15 @@ impl Session {
         if done {
             self.delivery.parked = run.to;
             self.delivery.run = None;
-            self.frame();
             if self.delivery.stock.stop == CartStop::Locker {
+                self.frame();
                 self.order.work.walking = None;
                 self.feedback = Some(Click::Detent);
                 if self.leaving() {
                     self.dispatch_cart(self.delivery.dock);
                 }
             } else {
-                self.order.work.arrive(Location::Bay);
-                self.worker_pose.rotation =
-                    self.bay.rotation * Quat::from_rotation_y(std::f32::consts::PI);
+                self.arrive(Location::Bay);
                 self.feedback = Some(Click::Detent);
             }
         }

@@ -2,7 +2,7 @@
 //! Work orders keep the operator's hands free for the trip to the panel.
 use super::{
     Scene,
-    charger::garage as cabinet,
+    charger::garage::tray as cabinet,
     equipment,
     host::{self, walk},
 };
@@ -163,6 +163,18 @@ impl Haul {
     }
     pub fn pushing(&self) -> bool {
         self.leg == Leg::Push
+    }
+    pub fn approaching_bay(&self) -> bool {
+        self.pushing()
+            && matches!(self.to.address, CartStop::Bay(_))
+            && self
+                .travel
+                .progress(self.distance, self.from.feet.distance(self.to.feet), false)
+                >= 0.5
+    }
+    pub fn parking_at_bay(&self) -> Option<f32> {
+        (self.leg == Leg::Park && matches!(self.to.address, CartStop::Bay(_)))
+            .then_some(self.time / TURN)
     }
     pub fn loading(&self) -> bool {
         self.leg == Leg::Load

@@ -3,11 +3,28 @@
 use crate::{handling::PlugPhase, site::SiteId};
 use bevy::prelude::*;
 use std::collections::VecDeque;
+#[cfg(feature = "northstar")]
 mod movement;
+#[cfg(feature = "northstar")]
 pub use movement::*;
+#[cfg(feature = "northstar")]
+mod crew;
+#[cfg(feature = "northstar")]
+pub use crew::*;
+mod requests;
+pub use requests::*;
+mod billing;
+pub use billing::*;
+mod service;
+pub use service::*;
+mod dispatch;
+pub use dispatch::*;
+mod repair;
+pub use repair::*;
+mod visit;
+pub use visit::*;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub struct RepairRequestId(pub u64);
+pub use crate::charger::RepairRequestId;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum RepairRequestSource {
@@ -109,6 +126,7 @@ pub enum TechnicianGender {
 
 impl TechnicianGender {
     /// 50/50 coin flip.
+    #[cfg(feature = "northstar")]
     pub fn random() -> Self {
         if rand::random::<bool>() {
             Self::Female
@@ -211,7 +229,11 @@ pub struct TechnicianState {
 impl Default for TechnicianState {
     fn default() -> Self {
         Self {
+            #[cfg(feature = "northstar")]
             gender: TechnicianGender::random(),
+            // A rules-only world needs no sprite selection or random source.
+            #[cfg(not(feature = "northstar"))]
+            gender: TechnicianGender::Male,
             current_site_id: None,
             job_time_elapsed: 0.0,
             mode: TechnicianMode::Idle,

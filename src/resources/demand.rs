@@ -368,11 +368,7 @@ pub fn time_of_day_multiplier_for_archetype(
     time_of_day_multiplier(hour)
 }
 
-/// Generate a 12-character lowercase hex string resembling a MAC address (e.g. `0a324bef89cd`).
-pub fn generate_evcc_mac(rng: &mut impl Rng) -> String {
-    let bytes: [u8; 6] = rng.random();
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
+pub use kwt_engine::lifecycle::generate_evcc_mac;
 
 /// Generate a procedural driver with randomized attributes
 pub fn generate_procedural_driver(rng: &mut impl Rng, id_counter: u32) -> DriverData {

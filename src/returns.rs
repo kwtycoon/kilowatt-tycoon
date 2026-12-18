@@ -248,9 +248,7 @@ pub fn prepare_visits(
     let id = site.id;
     let old = visits.jobs.remove(&id);
     let member = visits.regular(id);
-    let offline = transformers
-        .iter()
-        .any(|t| t.site_id == id && (t.on_fire || t.destroyed));
+    let offline = !site.live_supply(&transformers).energized();
     let units: Vec<_> = chargers
         .iter()
         .filter_map(|(unit, owner)| (owner.site_id == id).then_some(unit))
@@ -293,12 +291,7 @@ fn recovery(
     if !matches!(visit.phase, Phase::Accepted | Phase::Offered) {
         return;
     }
-    let power = || {
-        !transformers
-            .iter()
-            .any(|t| t.site_id == id && (t.on_fire || t.destroyed))
-            && planning::headroom_kva(site) > 0.
-    };
+    let power = || site.live_supply(&transformers).energized() && planning::headroom_kva(site) > 0.;
     let fixed = match &mut visit.job {
         Job::Booking(_) | Job::Welcome => return,
         Job::Restore {

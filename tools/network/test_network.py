@@ -20,7 +20,7 @@ from stations import Station, ceiling
 
 import openadr
 
-BINARY = Path(os.environ.get("KWT_BINARY", "target/debug/examples/network")).resolve()
+BINARY = Path(os.environ.get("KWT_BINARY", "target/debug/kwt-server")).resolve()
 
 
 def action(kind, site=1, **params):
@@ -77,6 +77,58 @@ class Network(IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(RuntimeError, "incompatible"):
             await self.boot("hybrid")
         self.assertEqual((await self.boot()).state, expected)
+
+    async def test_snapshot_then_only_the_committed_tail(self):
+        r = await self.boot(initial=configs("local", 0))
+        r.submit("operator", "before", action("price", price=0.49))
+        await r.step()
+        await r.replay(42 * HZ, [])
+        await r.step()
+        anchor = r.tick
+        self.assertEqual(r.get("checkpoint")["anchor"]["tick"], anchor)
+        r.submit("operator", "after", action("limit", outlet=0, kw=11, until=anchor + 90))
+        await r.step()
+        await r.step()
+        expected = r.state
+        calls = []
+        replay = Runner.replay
+
+        async def record(owner, end, commands):
+            calls.append((owner.tick, end, len(commands)))
+            await replay(owner, end, commands)
+
+        with patch.object(Runner, "replay", record):
+            r = await self.boot()
+        self.assertEqual(r.state, expected)
+        self.assertTrue(all(start >= anchor for start, _, _ in calls))
+        self.assertEqual(sum(count for _, _, count in calls), 1)
+        retry = await r.submit("operator", "before", action("price", price=0.49))
+        self.assertEqual(retry["tick"], 1)
+
+    async def test_legacy_journal_upgrades_and_corruption_fails_closed(self):
+        r = await self.boot(initial=configs("local", 0))
+        r.submit("operator", "one", action("price", price=0.58))
+        await r.step()
+        expected = r.state
+        old = r.get("checkpoint")
+        old.pop("anchor")
+        with r.db:
+            r.put("checkpoint", old)
+            r.db.execute("DELETE FROM data WHERE key='native_checkpoint'")
+        r = await self.boot()
+        self.assertEqual(r.state, expected)
+        await r.step()
+        committed = r.get("checkpoint")
+        self.assertEqual(committed["anchor"]["tick"], r.tick)
+        blob = r.get("native_checkpoint")
+        with r.db:
+            r.put("native_checkpoint", blob[:-8])
+        with self.assertRaisesRegex(RuntimeError, "invalid native checkpoint"):
+            await self.boot()
+        self.assertEqual(self.r.get("checkpoint"), committed)
+        with self.r.db:
+            self.r.put("native_checkpoint", blob)
+        self.assertEqual((await self.boot()).tick, committed["tick"])
 
     async def test_observers_permissions_and_dispatch(self):
         r = await self.boot(initial=configs("local", 0))

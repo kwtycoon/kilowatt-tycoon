@@ -320,7 +320,7 @@ impl PowerRack {
 
 /// The meter reading for one dispatch interval. A completed transaction
 /// can clear is_charging before the transformer consumes this reading.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Default, PartialEq)]
 pub struct PowerFlow {
     pub settled: bool,
     pub request_kw: f32,
@@ -332,7 +332,7 @@ pub struct PowerFlow {
 }
 
 /// A temporary load on the repaired path, never a paid vehicle session.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Default, PartialEq)]
 pub struct LoadPulse {
     pub seconds_left: f32,
     pub target_kw: f32,

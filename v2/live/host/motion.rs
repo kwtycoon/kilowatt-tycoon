@@ -153,6 +153,7 @@ fn perform(
     build: Res<BuildState>,
     floor: Res<super::orders::MapCache>,
     patrol: Res<super::orders::Patrol>,
+    garage: Res<crate::live::garage::Garage>,
     mode: Res<ViewMode>,
     state: Res<State<AppState>>,
     handling: Res<crate::live::handling::Handling>,
@@ -221,6 +222,14 @@ fn perform(
             .or_else(|| panel.map(|p| release::Stroke::tester(host.kind, *at, p.reader, p.reach)))
             .or_else(|| shooting.and_then(|take| depot::grip(take, *at)))
             .or_else(|| (action == Action::Push && !photo).then(release::Stroke::push_cart))
+            .or_else(|| {
+                let s = garage.active.as_ref().filter(|_| !photo)?;
+                if let Some(t) = s.parking() {
+                    return Some(release::Stroke::let_go(host.kind, t));
+                }
+                let (point, amount) = s.display_press()?;
+                Some(release::Stroke::tap(host.kind, *at, point, amount))
+            })
             .or_else(|| {
                 patrol
                     .transfer

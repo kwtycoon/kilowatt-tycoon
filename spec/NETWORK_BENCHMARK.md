@@ -4,9 +4,11 @@ On an Apple M2 Pro with 32 GiB RAM, ten independent Quick Charge Express worlds 
 
 ## Method
 
-Measured on 17 December 2026 on macOS-27.2.1-arm64-arm-64bit-Mach-O. The [release example](../examples/network/bench.rs) used the default game features plus `headless`, no rendering, no viewers, no protocol clients and no database. The coordinator stepped worlds sequentially on a monotonic clock at 30 Hz. No dedicated compute pool was installed. The machine also ran development and validation workloads, so timing includes host scheduling noise.
+Measured on 17 December 2026 on macOS-27.2.1-arm64-arm-64bit-Mach-O. The [release example](../crates/kwt-server/src/bench.rs) used the default game features plus `headless`, no rendering, no viewers, no protocol clients and no database. The coordinator stepped worlds sequentially on a monotonic clock at 30 Hz. No dedicated compute pool was installed. The machine also ran development and validation workloads, so timing includes host scheduling noise.
 
 The [benchmark](../tools/network/benchmark.py) alternates one and ten worlds in separate processes. Each process warms up at 1× for 60 seconds, then measures 600 seconds at 1×. Four patient drivers arrive in a burst every 90 seconds, requesting 0.35 kWh each at two 150 kW pads. Random seed 42. Startup and accelerated final drain are separate from the active time percentiles. The runner retains late steps. A catch-up step starts after its scheduled time without a preceding sleep.
+
+These measurements predate the server split. The current [benchmark runner](../crates/kwt-server/src/bench.rs) builds with `cargo build --locked --release -p kwt-server`.
 
 ## Whole-network timings
 
@@ -62,7 +64,7 @@ The timed binary was built during E5–E6 from a working tree based on `0da499b5
 
 ## Native networks
 
-On 17 December 2026 the [release host](../examples/network/scale.rs) ran hundreds of First Street sites on the same M2 Pro. The host used the game’s Bevy systems with `headless` and the shared `kwt-engine` rules. One coordinator advanced every world sequentially at 30 Hz. Each site ran eight 50 kW cabinets, a 500 kVA service and eight drivers requesting 1.5 kWh each. Site starts were staggered over two seconds. No live sockets, browser, persistence or rendering were included in the process.
+On 17 December 2026 the [release host](../crates/kwt-server/src/scale.rs) ran hundreds of First Street sites on the same M2 Pro. The host used the game’s Bevy systems with `headless` and the shared `kwt-engine` rules. One coordinator advanced every world sequentially at 30 Hz. Each site ran eight 50 kW cabinets, a 500 kVA service and eight drivers requesting 1.5 kWh each. Site starts were staggered over two seconds. No live sockets, browser, persistence or rendering were included in the process.
 
 Both workloads powered every charger at the 40-second sample. The peaks were 88 MW and 176 MW respectively. The short run stopped during delivery. The 500-site repeat finished **4,000 visits, 4,000 receipts, 4,000 exits and 6,000 kWh**. Every step ran even after a late deadline.
 

@@ -296,12 +296,14 @@ fn ordinary(
         label(
             SiteGrid::multi_tile_center(x, y, StructureSize::TwoByTwo),
             4.3,
-            if t.destroyed {
-                "Offline".into()
+            if t.on_fire {
+                "On fire".into()
+            } else if t.destroyed {
+                "Destroyed".into()
             } else {
                 format!("{:.0}%   {:.0} °C", t.load_percentage(), t.current_temp_c)
             },
-            if t.is_critical() || t.destroyed {
+            if t.on_fire || t.is_critical() || t.destroyed {
                 red
             } else if t.is_warning() {
                 amber

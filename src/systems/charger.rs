@@ -1,85 +1,36 @@
-//! Charger systems
-
+//! Campaign policy and scheduling for the engine's charger systems.
 use bevy::prelude::*;
+pub use kwt_engine::faults::STAFF_DETECTION_DELAY_SECS;
+use kwt_engine::{
+    faults::{
+        ChargerOperations, FaultConditions, FaultDepartures, Inspection, Monitoring, StationFaults,
+    },
+    rf::RadioSources,
+};
 use rand::Rng;
 
 use crate::components::charger::{Charger, FaultType};
-use crate::components::driver::{Driver, DriverState};
 use crate::data::LoadedChargers;
 use crate::events::{ChargerFaultEvent, DriverLeftEvent};
 use crate::resources::{
-    EnvironmentState, GameClock, GameState, MultiSiteManager, OemTier,
-    PHOTOVOLTAIC_CANOPY_FAULT_MULTIPLIER, SiteConfig, TutorialState, TutorialStep,
+    CharacterKind, EnvironmentState, GameClock, GameState, MultiSiteManager, OemTier, SiteConfig,
+    TutorialState, TutorialStep,
 };
 
-pub const STAFF_DETECTION_DELAY_SECS: f32 = 60.0;
-
-fn charger_canopy_fault_multiplier(
-    charger: &Charger,
-    site_grid: &crate::resources::SiteGrid,
-) -> f32 {
-    charger
-        .grid_position
-        .filter(|&(x, y)| site_grid.canopy_at_charger_pad(x, y).is_some())
-        .map(|_| PHOTOVOLTAIC_CANOPY_FAULT_MULTIPLIER)
-        .unwrap_or(1.0)
-}
-
-fn stochastic_fault_probabilities(
-    base_fault_prob: f32,
-    comm_mult: f32,
-    staff_mult: f32,
-    failure_mult: f32,
-    canopy_fault_mult: f32,
-) -> (f32, f32) {
-    let comm_prob =
-        0.4 * base_fault_prob * comm_mult * staff_mult * failure_mult * canopy_fault_mult;
-    let hw_prob = 0.6 * base_fault_prob * staff_mult * failure_mult * canopy_fault_mult;
-    (comm_prob, hw_prob)
-}
-
-/// Build all sources before evaluating any receivers, including in build
-/// mode. Driver transforms are local to their site root in map pixels.
 pub fn rf_environment_system(
-    chargers: Query<(&Charger, &crate::components::BelongsToSite)>,
-    drivers: Query<(&Driver, &crate::components::BelongsToSite, &Transform)>,
+    sources: RadioSources<CharacterKind>,
     mut multi_site: ResMut<MultiSiteManager>,
     environment: Res<EnvironmentState>,
     game_clock: Res<GameClock>,
 ) {
     for site in multi_site.owned_sites.values_mut() {
-        site.rf_environment.begin(
+        site.driver_count = sources.scan(
+            site.id,
             &site.grid,
+            &mut site.rf_environment,
             environment.temperature_for_site(site.archetype),
             game_clock.hour(),
         );
-        site.driver_count = 0;
-    }
-    for (driver, owner, pose) in &drivers {
-        if !matches!(driver.state, DriverState::LeftAngry | DriverState::Leaving)
-            && let Some(site) = multi_site.get_site_mut(owner.site_id)
-        {
-            site.driver_count += 1;
-            site.rf_environment.vehicle(pose.translation.truncate());
-        }
-    }
-    for (charger, owner) in &chargers {
-        if charger.is_operational()
-            && let Some(site) = multi_site.get_site_mut(owner.site_id)
-        {
-            site.rf_environment
-                .charging(charger.grid_position, charger.current_power_kw);
-        }
-    }
-    for (charger, owner) in &chargers {
-        if let Some(pad) = charger.grid_position
-            && let Some(site) = multi_site.get_site_mut(owner.site_id)
-        {
-            site.rf_environment.measure(pad);
-        }
-    }
-    for site in multi_site.owned_sites.values_mut() {
-        site.rf_environment.finish();
     }
 }
 
@@ -137,56 +88,24 @@ pub fn spawn_chargers_system(
     }
 }
 
-/// Update charger cooldowns
+pub fn charger_state_system(mut units: ChargerOperations<CharacterKind>, clock: Res<GameClock>) {
+    if !clock.is_paused() {
+        units.enforce(clock.total_game_time);
+    }
+}
+
 pub fn charger_cooldown_system(
-    mut chargers: Query<&mut Charger>,
-    game_clock: Res<GameClock>,
+    mut units: ChargerOperations<CharacterKind>,
+    clock: Res<GameClock>,
     time: Res<Time>,
 ) {
-    if game_clock.is_paused() {
-        return;
-    }
-
-    let delta = time.delta_secs() * game_clock.speed.multiplier();
-
-    for mut charger in &mut chargers {
-        charger.update_cooldowns(delta);
+    if !clock.is_paused() {
+        units.cooldown(time.delta_secs() * clock.speed.multiplier());
     }
 }
 
-/// Helper to inject a fault and immediately clear all session state.
-/// This ensures no power flows through a faulted charger even within the same frame.
-/// The fault is NOT immediately visible to the player - detection depends on OEM tier.
-pub(super) fn inject_fault(charger: &mut Charger, fault_type: FaultType, game_time: f32) {
-    charger.current_fault = Some(fault_type);
-    charger.fault_occurred_at = Some(game_time);
-    charger.fault_detected_at = None;
-    charger.fault_is_detected = false;
-    charger.fault_discovered = false;
-    charger.reboot_attempts = 0;
-    // Degrade reliability on fault occurrence (severity-based)
-    charger.degrade_reliability_fault(&fault_type);
-    // Immediately clear ALL session state to prevent any power flow
-    charger.stop_session();
-}
-
-/// Mechanical release happens after the energy ledger has closed. A head
-/// at its wear limit uses the existing cable fault and service workflow.
 pub fn release_connector(charger: &mut Charger, game_time: f32) {
-    if charger.connectors.jammed {
-        return;
-    }
-    let Some(i) = charger.connectors.engaged.take() else {
-        return;
-    };
-    charger.connectors.instant = false;
-    if charger.connectors.heads[i].wear() >= 1.
-        && charger.current_fault.is_none()
-        && !charger.is_charging
-    {
-        inject_fault(charger, FaultType::CableDamage, game_time);
-        charger.connectors.damaged_head = Some(i);
-    }
+    charger.release_connector(game_time);
 }
 
 /// Both inspectors use the same equipment account and resale rule.
@@ -265,7 +184,7 @@ pub fn scripted_fault_system(
             && charger.current_fault.is_none()
         {
             // Trigger the fault and clear all session state immediately
-            inject_fault(&mut charger, fault_type, game_clock.total_game_time);
+            charger.inject_fault(fault_type, game_clock.total_game_time);
 
             // Clear the trigger so it doesn't fire again
             charger.scripted_fault_time = None;
@@ -286,197 +205,49 @@ pub fn scripted_fault_system(
     }
 }
 
-/// Safety watchdog system - enforces state consistency every frame.
-/// If a charger cannot deliver power (disabled or faulted), this system
-/// force-clears all session-related fields to prevent any other system
-/// from accidentally thinking a charging session is active.
-pub fn charger_state_system(mut chargers: Query<&mut Charger>, game_clock: Res<GameClock>) {
-    if game_clock.is_paused() {
-        return;
-    }
-
-    for mut charger in &mut chargers {
-        if charger.connectors.instant && (!charger.is_charging || !charger.can_deliver_power()) {
-            release_connector(&mut charger, game_clock.total_game_time);
-        }
-        // SAFETY WATCHDOG: If hardware cannot deliver power, force-clear ALL session state.
-        // This is the authoritative enforcer - even if other systems incorrectly set
-        // is_charging = true, this will catch and correct it every frame.
-        if !charger.can_deliver_power() {
-            charger.is_charging = false;
-            charger.current_power_kw = 0.0;
-            charger.requested_power_kw = 0.0;
-            charger.allocated_power_kw = 0.0;
-            continue;
-        }
-
-        // Clear power if not charging (but hardware is functional)
-        if !charger.is_charging {
-            charger.current_power_kw = 0.0;
-            charger.requested_power_kw = 0.0;
-            charger.allocated_power_kw = 0.0;
-        }
-    }
-}
-
-/// Check for connector jam when session ends (uses tier-adjusted chance).
-/// Suppressed during the FixCharger tutorial step to avoid blocking tutorial progression.
 pub fn check_connector_jam(
     charger: &mut Charger,
     game_time: f32,
     tutorial_active: bool,
     rf_jam_multiplier: f32,
 ) -> bool {
-    if tutorial_active {
-        return false;
-    }
-
-    let effective_chance = charger.effective_jam_chance() * rf_jam_multiplier;
-    if effective_chance > 0.0 {
-        let mut rng = rand::rng();
-        if rng.random::<f32>() < effective_chance {
-            if charger.connectors.engaged.is_some() && !charger.connectors.instant {
-                charger.connectors.jammed = true;
-                inject_fault(charger, FaultType::StuckConnector, game_time);
-                // The driver reports a physically trapped vehicle directly.
-                // A new arrival and an O&M subscription are both unnecessary.
-                charger.fault_discovered = true;
-                charger.fault_is_detected = true;
-                charger.fault_detected_at = Some(game_time);
-            } else {
-                // Standalone 2D has instantaneous handoffs and no operator.
-                inject_fault(charger, FaultType::CableDamage, game_time);
-            }
-            return true;
-        }
-    }
-    false
+    !tutorial_active && charger.check_connector_jam(game_time, rf_jam_multiplier, &mut rand::rng())
 }
 
-/// Stochastic fault system - randomly injects faults based on charger tier MTBF
-///
-/// Chargers can develop faults both while charging (high stress) and while idle (wear and tear).
-/// Idle fault probability is 10x lower than charging fault probability.
-///
-/// Also applies per-tick maintenance effects:
-/// - `failure_rate_multiplier` from the site's maintenance investment
-/// - Wear (operating_hours) reduction from maintenance
-/// - Passive reliability recovery from maintenance
 pub fn stochastic_fault_system(
-    mut chargers: Query<(Entity, &mut Charger, &crate::components::BelongsToSite)>,
+    mut units: StationFaults<CharacterKind>,
     game_clock: Res<GameClock>,
     time: Res<Time>,
     mut game_state: ResMut<GameState>,
-    multi_site: Res<crate::resources::MultiSiteManager>,
+    multi_site: Res<MultiSiteManager>,
     tutorial_state: Option<Res<TutorialState>>,
 ) {
-    if game_clock.is_paused() {
-        return;
-    }
-
-    // Suppress non-tutorial faults during the FixCharger tutorial step
-    if tutorial_state
-        .as_ref()
-        .is_some_and(|ts| ts.current_step == Some(TutorialStep::FixCharger))
+    if game_clock.is_paused()
+        || tutorial_state
+            .as_ref()
+            .is_some_and(|ts| ts.current_step == Some(TutorialStep::FixCharger))
     {
         return;
     }
-
-    let delta_game_seconds = time.delta_secs() * game_clock.speed.multiplier();
-    let delta_hours = delta_game_seconds / 3600.0;
-
-    let mut rng = rand::rng();
-
-    for (_entity, mut charger, belongs_to_site) in &mut chargers {
-        let site = multi_site.get_site(belongs_to_site.site_id);
-        let strategy = site.map(|s| &s.service_strategy);
-
-        // Maintenance effects: wear reduction and passive reliability recovery
-        if let Some(strat) = strategy {
-            let maintenance_rate = (strat.maintenance_investment / 50.0).clamp(0.0, 1.0);
-            let wear_recovery = (strat.maintenance_investment / 30.0).min(1.0);
-            charger.operating_hours =
-                (charger.operating_hours - wear_recovery * delta_hours).max(0.0);
-            charger.recover_reliability_maintenance(maintenance_rate, delta_hours);
-        }
-
-        // Only check operating chargers without existing faults for fault injection
-        if charger.current_fault.is_some()
-            || charger.is_disabled
-            || charger.connectors.service
-            || charger.connectors.callout.is_some()
-        {
-            continue;
-        }
-
-        // Track operating hours (both charging and idle count towards wear)
-        charger.operating_hours += delta_hours;
-        charger.hours_since_last_fault += delta_hours;
-
-        // RF-driven fault injection: comm faults scale with RF noise, hw faults use MTBF
-        let failure_mult = strategy.map(|s| s.failure_rate_multiplier()).unwrap_or(1.0);
-        let rf = site.map(|s| &s.rf_environment);
-        let canopy_fault_mult = site
-            .map(|s| charger_canopy_fault_multiplier(&charger, &s.grid))
-            .unwrap_or(1.0);
-
-        let base_fault_prob = charger.fault_probability(delta_hours);
-        let staff_mult = rf.map(|r| r.staff_fault_multiplier).unwrap_or(1.0);
-        let link = rf.map(|r| r.charger(charger.grid_position));
-        let comm_mult = link.map_or(0.5, |r| r.comm_fault_multiplier());
-
-        // Communication faults: driven by RF environment
-        let (comm_prob, hw_prob) = stochastic_fault_probabilities(
-            base_fault_prob,
-            comm_mult,
-            staff_mult,
-            failure_mult,
-            canopy_fault_mult,
-        );
-        if comm_prob > 0.0 && rng.random::<f32>() < comm_prob {
-            inject_fault(
-                &mut charger,
-                FaultType::CommunicationError,
-                game_clock.total_game_time,
-            );
-            charger.hours_since_last_fault = 0.0;
-            if let Some(link) = link {
-                info!(
-                    "RF comm fault on {} (signal {:.1} dBm, noise {:.1} dBm, SINR {:.1} dB)",
-                    charger.id,
-                    link.signal_dbm,
-                    link.noise_dbm,
-                    link.sinr_db()
-                );
+    units.wear(time.delta_secs()*game_clock.speed.multiplier(), game_clock.total_game_time,
+        Some(&mut rand::rng()),
+        |id| multi_site.get_site(id).map(|s|FaultConditions {
+            maintenance_investment:s.service_strategy.maintenance_investment,
+            grid:&s.grid, radio:&s.rf_environment,
+        }),
+        |id,charger,fault| {
+            if fault == FaultType::CommunicationError {
+                if let Some(site) = multi_site.get_site(id) {
+                    let link = site.rf_environment.charger(charger.grid_position);
+                    info!("RF comm fault on {} (signal {:.1} dBm, noise {:.1} dBm, SINR {:.1} dB)",
+                        charger.id,link.signal_dbm,link.noise_dbm,link.sinr_db());
+                }
+            } else {
+                info!("Hardware fault on {} (tier {:?}, {:.0} operating hours): {:?} (detection pending)",
+                    charger.id,charger.tier,charger.operating_hours,fault);
             }
-            if !game_state.first_fault_seen {
-                game_state.first_fault_seen = true;
-            }
-            continue;
-        }
-
-        // Hardware faults: MTBF-based, unaffected by RF
-        if hw_prob > 0.0 && rng.random::<f32>() < hw_prob {
-            let fault_type = match rng.random_range(0..100) {
-                0..=34 => FaultType::PaymentError,   // 35%
-                35..=64 => FaultType::FirmwareFault, // 30%
-                65..=84 => FaultType::GroundFault,   // 20%
-                _ => FaultType::CableDamage,         // 15%
-            };
-
-            inject_fault(&mut charger, fault_type, game_clock.total_game_time);
-            charger.hours_since_last_fault = 0.0;
-
-            info!(
-                "Hardware fault on {} (tier {:?}, {:.0} operating hours): {:?} (detection pending)",
-                charger.id, charger.tier, charger.operating_hours, fault_type
-            );
-
-            if !game_state.first_fault_seen {
-                game_state.first_fault_seen = true;
-            }
-        }
-    }
+            game_state.first_fault_seen = true;
+        });
 }
 
 /// Guaranteed Day 1 technician fault - ensures players experience the technician dispatch mechanic.
@@ -557,11 +328,7 @@ pub fn guaranteed_day1_technician_fault_system(
     // Inject ground fault on the selected charger
     if let Ok((_entity, mut charger, _belongs_to_site)) = chargers.get_mut(selected_entity) {
         // Use GroundFault - requires technician (15 min repair)
-        inject_fault(
-            &mut charger,
-            FaultType::GroundFault,
-            game_clock.total_game_time,
-        );
+        charger.inject_fault(FaultType::GroundFault, game_clock.total_game_time);
 
         info!(
             "Day 1 guaranteed technician fault triggered on {} after {} sessions: GroundFault (detection pending)",
@@ -581,94 +348,31 @@ pub fn guaranteed_day1_technician_fault_system(
     }
 }
 
-/// Kick out any drivers at a charger that just developed a fault.
-///
-/// Handles drivers in both Charging and WaitingForCharger states.
-/// WaitingForCharger can occur when the charging system detects the fault first
-/// and pauses the session before this kick system runs.
-///
-/// Drivers are immediately sent away angry with no payment - the charger breaking
-/// during their session is a critical failure that ruins the customer experience.
-///
-/// Note: This system does NOT need to clear charger.is_charging because inject_fault()
-/// already clears all session state when a fault is injected (see line 89).
 pub fn kick_drivers_from_faulted_chargers(
-    mut drivers: Query<(Entity, &mut Driver)>,
-    chargers: Query<(Entity, &Charger), Changed<Charger>>,
+    mut departures: FaultDepartures<CharacterKind>,
     mut game_state: ResMut<GameState>,
     mut left_events: MessageWriter<DriverLeftEvent>,
 ) {
-    for (charger_entity, charger) in chargers.iter() {
-        // Only process chargers that have a fault
-        if charger.current_fault.is_none() {
-            continue;
-        }
+    departures.eject(|event| {
+        game_state.record_reputation(crate::resources::ReputationSource::ChargerFault);
+        game_state.sessions_failed += 1;
+        game_state.daily_history.current_day.sessions_failed_today += 1;
+        left_events.write(event);
+    });
+}
 
-        // Find any driver assigned to this charger who is charging or waiting
-        for (driver_entity, mut driver) in drivers.iter_mut() {
-            if driver.assigned_charger == Some(charger_entity)
-                && matches!(
-                    driver.state,
-                    DriverState::Charging | DriverState::WaitingForCharger
-                )
-            {
-                let previous_state = driver.state;
-
-                // Driver leaves immediately - angry, no payment
-                driver.state = DriverState::LeftAngry;
-
-                game_state.record_reputation(crate::resources::ReputationSource::ChargerFault);
-                game_state.sessions_failed += 1;
-                game_state.daily_history.current_day.sessions_failed_today += 1;
-
-                info!(
-                    "Driver {} kicked out - charger {} broke during session (was {:?})",
-                    driver.id, charger.id, previous_state
-                );
-
-                left_events.write(DriverLeftEvent {
-                    driver_entity,
-                    driver_id: driver.id.clone(),
-                    angry: true,
-                    revenue: 0.0,
-                });
-            }
-        }
+fn monitoring(tier: OemTier, staff: bool) -> Monitoring {
+    Monitoring {
+        delay_secs: tier.detection_delay_secs(),
+        staff,
+        remote_recovery: tier
+            .has_auto_remediation()
+            .then(|| tier.reliability_recovery_multiplier()),
     }
 }
 
-// ============ Fault Detection System ============
-
-/// Fault detection system - handles the delay between when a fault occurs and when
-/// the player is notified, based on OEM tier.
-///
-/// Without O&M: faults are not detected until a driver tries to use the charger.
-/// With O&M: detection is near-instant (~10s).
-/// Both O&M tiers auto-remediate software faults (no player action needed).
-fn auto_remediate_software_fault(
-    charger: &mut Charger,
-    fault_type: FaultType,
-    occurred_at: f32,
-    resolved_at: f32,
-    oem_tier: OemTier,
-) {
-    info!(
-        "Auto-remediation: instantly clearing {:?} on {}",
-        fault_type, charger.id
-    );
-
-    let downtime = resolved_at - occurred_at;
-    charger.current_fault = None;
-    charger.reboot_attempts = 0;
-    charger.recover_reliability_fast_fix(downtime, oem_tier.reliability_recovery_multiplier());
-    charger.fault_occurred_at = None;
-    charger.fault_detected_at = None;
-    charger.fault_is_detected = false;
-    charger.fault_discovered = false;
-}
-
 pub fn fault_detection_system(
-    mut chargers: Query<(Entity, &mut Charger, &crate::components::BelongsToSite)>,
+    mut units: StationFaults<CharacterKind>,
     game_clock: Res<GameClock>,
     multi_site: Res<MultiSiteManager>,
     mut game_state: ResMut<GameState>,
@@ -677,101 +381,29 @@ pub fn fault_detection_system(
     if game_clock.is_paused() {
         return;
     }
-
-    for (entity, mut charger, belongs) in &mut chargers {
-        let Some(fault_type) = charger.current_fault else {
-            continue;
-        };
-
-        let oem_tier = multi_site
-            .get_site(belongs.site_id)
-            .map(|site| site.site_upgrades.oem_tier)
-            .unwrap_or(OemTier::None);
-        let should_auto_remediate =
-            oem_tier.has_auto_remediation() && !fault_type.requires_technician();
-
-        let Some(occurred_at) = charger.fault_occurred_at else {
-            // Fault exists but no timestamp - legacy, mark as detected immediately.
-            // If O&M can remotely resolve it, do so rather than leaving it stuck
-            // behind missing timing data.
-            if !charger.fault_is_detected {
-                charger.fault_is_detected = true;
-                charger.fault_discovered = true;
-                charger.fault_detected_at = Some(game_clock.total_game_time);
-            }
-
-            if should_auto_remediate {
-                auto_remediate_software_fault(
-                    &mut charger,
-                    fault_type,
-                    game_clock.total_game_time,
-                    game_clock.total_game_time,
-                    oem_tier,
-                );
-            }
-            continue;
-        };
-
-        // Use total_game_time for elapsed calculation (monotonic, survives day boundaries)
-        let elapsed = game_clock.total_game_time - occurred_at;
-
-        let staff_bonus = multi_site
-            .get_site(belongs.site_id)
-            .map(|s| s.rf_environment.staff_detection_bonus)
-            .unwrap_or(false);
-
-        let should_detect = match oem_tier.detection_delay_secs() {
-            Some(delay) => elapsed >= delay,
-            None => {
-                if staff_bonus {
-                    elapsed >= STAFF_DETECTION_DELAY_SECS
-                } else {
-                    false
-                }
-            }
-        };
-
-        if should_detect && !charger.fault_is_detected {
-            charger.fault_is_detected = true;
-            charger.fault_discovered = true; // Sync legacy flag so drivers don't re-discover
-            charger.fault_detected_at = Some(game_clock.total_game_time);
-
-            info!(
-                "Fault detected on {} ({:?}) after {:.0}s (O&M: {:?})",
-                charger.id, fault_type, elapsed, oem_tier
-            );
-
-            fault_events.write(ChargerFaultEvent {
-                charger_entity: entity,
-                charger_id: charger.id.clone(),
-                fault_type,
-                auto_remediated: should_auto_remediate,
-            });
-
-            // Achievement tracking: reset fleet session streak on fault at a fleet site
-            if let Some(site) = multi_site.get_site(belongs.site_id)
-                && site.archetype.is_fleet()
+    units.detect(
+        game_clock.total_game_time,
+        |id| {
+            multi_site
+                .get_site(id)
+                .map_or_else(Monitoring::default, |site| {
+                    monitoring(
+                        site.site_upgrades.oem_tier,
+                        site.rf_environment.staff_detection_bonus,
+                    )
+                })
+        },
+        |id, event| {
+            if multi_site
+                .get_site(id)
+                .is_some_and(|site| site.archetype.is_fleet())
             {
                 game_state.fleet_sessions_without_fault = 0;
             }
-        }
-
-        // Preserve the normal detection delay, but once it has elapsed the
-        // remote-fix path should still fire even if some other system marked the
-        // fault as detected first.
-        if should_detect && should_auto_remediate {
-            auto_remediate_software_fault(
-                &mut charger,
-                fault_type,
-                occurred_at,
-                game_clock.total_game_time,
-                oem_tier,
-            );
-        }
-    }
+            fault_events.write(event);
+        },
+    );
 }
-
-// ============ O&M Upgrade → Existing Fault Handler ============
 
 /// When an O&M package is purchased, immediately process pre-existing faults at
 /// the site so the player gets the benefit they just paid for:
@@ -793,56 +425,18 @@ pub fn handle_oem_upgrade_existing_faults(
             if belongs.site_id != event.site_id {
                 continue;
             }
+
+            if let Some(notification) = charger.inspect_fault(
+                entity,
+                game_clock.total_game_time,
+                monitoring(event.new_tier, false),
+                Inspection::Upgrade,
+            ) {
+                fault_events.write(notification);
+            }
             let Some(fault_type) = charger.current_fault else {
                 continue;
             };
-
-            // Detect any faults that haven't been detected yet (e.g. legacy faults
-            // without timestamps that fault_detection_system marks detected but
-            // doesn't emit events for, or faults the system hasn't reached yet).
-            if !charger.fault_is_detected && event.new_tier.detection_delay_secs().is_some() {
-                charger.fault_is_detected = true;
-                charger.fault_discovered = true;
-                charger.fault_detected_at = Some(game_clock.total_game_time);
-
-                let will_auto_remediate =
-                    event.new_tier.has_auto_remediation() && !fault_type.requires_technician();
-
-                fault_events.write(ChargerFaultEvent {
-                    charger_entity: entity,
-                    charger_id: charger.id.clone(),
-                    fault_type,
-                    auto_remediated: will_auto_remediate,
-                });
-
-                info!(
-                    "O&M upgrade: detecting pre-existing {:?} on {}",
-                    fault_type, charger.id
-                );
-            }
-
-            // Auto-remediate detected software faults
-            if charger.fault_is_detected
-                && event.new_tier.has_auto_remediation()
-                && !fault_type.requires_technician()
-            {
-                let occurred_at = charger
-                    .fault_occurred_at
-                    .unwrap_or(game_clock.total_game_time);
-                auto_remediate_software_fault(
-                    &mut charger,
-                    fault_type,
-                    occurred_at,
-                    game_clock.total_game_time,
-                    event.new_tier,
-                );
-
-                info!(
-                    "O&M upgrade: auto-remediated {:?} on {}",
-                    fault_type, charger.id
-                );
-                continue;
-            }
 
             // Auto-dispatch technician for detected hardware faults
             if charger.fault_is_detected
@@ -880,34 +474,22 @@ pub fn handle_oem_upgrade_existing_faults(
     }
 }
 
-// ============ Reliability Degradation System ============
-
-/// Degrades charger reliability while faulted (ongoing downtime penalty).
-/// Also tracks analytics for downtime.
 pub fn reliability_degradation_system(
-    mut chargers: Query<(Entity, &mut Charger, &crate::components::BelongsToSite)>,
+    mut units: StationFaults<CharacterKind>,
     game_clock: Res<GameClock>,
     time: Res<Time>,
 ) {
-    if game_clock.is_paused() {
-        return;
-    }
-
-    let delta_game_seconds = time.delta_secs() * game_clock.speed.multiplier();
-    let delta_hours = delta_game_seconds / 3600.0;
-
-    for (_entity, mut charger, _belongs) in &mut chargers {
-        // Only degrade while charger has an active fault
-        if charger.current_fault.is_some() {
-            charger.degrade_reliability_downtime(delta_hours);
-        }
+    if !game_clock.is_paused() {
+        units.downtime(time.delta_secs() * game_clock.speed.multiplier());
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::resources::TileContent;
+    use crate::components::{Driver, DriverState};
+    use crate::resources::{PHOTOVOLTAIC_CANOPY_FAULT_MULTIPLIER, TileContent};
+    use kwt_engine::faults::{charger_canopy_fault_multiplier, stochastic_fault_probabilities};
 
     #[test]
     fn rf_sources_follow_power_vehicle_positions_and_site_ownership() {

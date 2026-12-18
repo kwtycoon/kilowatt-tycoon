@@ -6,8 +6,8 @@ use bevy::{
 };
 use kilowatt_tycoon::{
     components::{
-        BelongsToSite, Charger, ChargerState, Driver, DriverState, FaultType, LeadWear,
-        ServiceTask, VehicleType,
+        BelongsToSite, Charger, ChargerEconomy, ChargerState, Driver, DriverState, FaultType,
+        LeadWear, ServiceTask, VehicleType,
     },
     resources::{
         BuildState, GameClock, HeroActivity, MultiSiteManager,

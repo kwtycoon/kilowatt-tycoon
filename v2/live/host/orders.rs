@@ -982,7 +982,7 @@ pub(in crate::live) fn advance(
             Action::Push
         } else if s.running() {
             Action::Run
-        } else if s.travelling() {
+        } else if s.travelling() || s.stepping() {
             Action::Walk
         } else {
             Action::Idle

@@ -2,62 +2,9 @@
 //! request identity, parts accounting, hardware reset and completion events.
 use super::*;
 use crate::components::{FaultType, SeveredCable};
-use crate::resources::{HeroActivity, HeroAssignment, SiteState, Spare, WarrantyTier};
+use crate::resources::{HeroActivity, HeroAssignment, SiteState, Spare};
 
-pub(crate) fn parts_bill(
-    game: &mut GameState,
-    fault: FaultType,
-    charger: &Charger,
-    warranty: WarrantyTier,
-) -> f32 {
-    if fault == FaultType::StuckConnector {
-        return 0.;
-    }
-    let gross = fault.parts_price(charger);
-    let net = gross * warranty.parts_cost_multiplier(fault);
-    if fault == FaultType::CableTheft {
-        game.add_cable_theft_cost(gross);
-    } else {
-        game.add_repair_parts(gross);
-    }
-    if gross > net {
-        game.add_warranty_recovery(gross - net);
-    }
-    net
-}
-
-/// Ordinary field jobs buy parts once, on dispatch or DIY completion.
-/// Garage work accounts for its own fitted parts at handback.
-pub(super) fn field_parts(
-    game: &mut GameState,
-    charger: &mut Charger,
-    fault: FaultType,
-    warranty: WarrantyTier,
-) -> f32 {
-    let net = parts_bill(game, fault, charger, warranty);
-    charger.total_repair_opex += net;
-    net
-}
-
-/// The ledger needs the full expense and a single warranty credit.
-/// Receipts and per-charger OPEX show what the company actually paid.
-pub(crate) fn labour_bill(
-    game: &mut GameState,
-    theft: bool,
-    gross: f32,
-    warranty: WarrantyTier,
-) -> f32 {
-    let net = gross * warranty.labor_cost_multiplier();
-    if theft {
-        game.add_cable_theft_cost(gross);
-    } else {
-        game.add_repair_labor(gross);
-    }
-    if gross > net {
-        game.add_warranty_recovery(gross - net);
-    }
-    net
-}
+use kwt_engine::technician::field_parts;
 
 #[derive(bevy::ecs::system::SystemParam)]
 pub struct CompletedRepairs<'w> {
@@ -77,33 +24,31 @@ impl CompletedRepairs<'_> {
         registry: &mut RepairRequestRegistry,
         cost: f32,
     ) {
-        let downtime = now - c.fault_occurred_at.unwrap_or(now);
         let recovery = site.map_or(1., |s| {
             s.site_upgrades.oem_tier.reliability_recovery_multiplier()
         });
-        c.recover_reliability_fast_fix(downtime, recovery);
+        registry.complete_fault(id, c, now, recovery);
+        self.notify(commands, id, &c.id, game, cost);
+    }
+
+    pub(super) fn notify(
+        &mut self,
+        commands: &mut Commands,
+        id: Entity,
+        charger_id: &str,
+        game: &mut GameState,
+        cost: f32,
+    ) {
         game.record_reputation(crate::resources::ReputationSource::Repair);
-        if let Some(fault) = c.current_fault.take() {
-            c.repair_connector(fault);
-            if fault != FaultType::StuckConnector {
-                c.operating_hours = 0.;
-            }
-        }
-        c.fault_discovered = false;
-        c.reboot_attempts = 0;
-        c.fault_occurred_at = None;
-        c.fault_detected_at = None;
-        c.fault_is_detected = true;
         commands.entity(id).try_remove::<SeveredCable>();
-        registry.resolve_for_charger(id, now, RepairResolution::Resolved);
         self.repairs.write(RepairCompleteEvent {
             charger_entity: id,
-            charger_id: c.id.clone(),
+            charger_id: charger_id.to_owned(),
             repair_cost: cost,
         });
         self.resolved.write(ChargerFaultResolvedEvent {
             charger_entity: id,
-            charger_id: c.id.clone(),
+            charger_id: charger_id.to_owned(),
         });
     }
 }
@@ -162,7 +107,7 @@ pub fn hero_repair_system(
         return;
     };
     let operation = handlers.iter().find(|(_, op)| op.charger == id);
-    let busy = customer_blocks_phase(&c, operation.map(|(_, op)| op.phase));
+    let busy = c.customer_blocks_work(operation.map(|(_, op)| op.phase));
     // An operator already posted here can respond to a raised hand. There
     // is no parts approval, and this grant expires with this occurrence.
     if fault == FaultType::StuckConnector {
@@ -255,7 +200,7 @@ pub fn hero_repair_system(
     // elsewhere mid-job creates neither a part expense nor a dispatch.
     if !prepaid {
         field_parts(
-            &mut game,
+            &mut *game,
             &mut c,
             fault,
             site.service_strategy.warranty_tier,

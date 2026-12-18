@@ -1,10 +1,14 @@
 //! Utility rates, demand windows and interval billing shared by both hosts.
 use crate::energy::{EnergyBalance, EnergyInterval};
+mod station;
+pub use station::*;
 mod storage;
 mod tariff;
 use bevy::prelude::*;
 use rust_decimal::Decimal;
 use std::collections::VecDeque;
+#[cfg(feature = "northstar")]
+pub(crate) use storage::BatteryCarry;
 pub use storage::{BessMode, BessState, SolarState};
 pub use tariff::{SiteEnergyConfig, TouPeriod};
 
@@ -52,15 +56,15 @@ fn one_second() -> f64 {
 }
 
 /// Rolling integrals avoid rescanning up to 15 minutes at render rate.
-#[derive(Debug, Clone, Default)]
-struct DemandWindow {
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Default)]
+pub(crate) struct DemandWindow {
     seconds: f64,
     kw_seconds: f64,
     refill_seconds: f64,
 }
 
-#[derive(Debug, Clone, Default)]
-struct MeterCarry {
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Default)]
+pub(crate) struct MeterCarry {
     off_peak: f64,
     on_peak: f64,
     cost: f64,
@@ -70,7 +74,7 @@ struct MeterCarry {
 }
 
 /// Fractional remainders for the site's operating expenses. Reset with the meter.
-#[derive(Default, Debug, Clone)]
+#[derive(serde::Serialize, serde::Deserialize, Default, Debug, Clone)]
 pub struct CostCarry {
     pub maintenance: f64,
     pub amenity: f64,
@@ -87,9 +91,9 @@ pub struct UtilityMeter {
     /// Rolling samples for demand window averaging
     demand_samples: VecDeque<DemandSample>,
     #[serde(skip)]
-    window: DemandWindow,
+    pub(crate) window: DemandWindow,
     #[serde(skip)]
-    carry: MeterCarry,
+    pub(crate) carry: MeterCarry,
     #[serde(skip)]
     pub cost_carry: CostCarry,
     #[serde(default, skip_serializing_if = "meter_default")]

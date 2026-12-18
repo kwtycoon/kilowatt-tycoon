@@ -4,29 +4,29 @@
 
 An operator starts a network, signs in from a browser and visits any site. Another operator sees the same drivers, meter readings and faults. Closing both tabs leaves the chargers connected. A backend limit changes actual energy delivery and a partner can retrieve the resulting inventory and availability.
 
-Build [`kwt-engine`](SIMULATION_ENGINE.md#crate-boundaries) incrementally with the game as its first consumer. The server runs the full Bevy simulation headlessly, including vehicle movement, queues and the time spent handling a connector. First [prove Quick Charge Express](#one-site-proof) at real speed. Then [benchmark ten copies](#ten-site-benchmark) on the same machine. Use the measurements to decide how many sites one runner can host.
+Both the game and [`kwt-server`](../crates/kwt-server/Cargo.toml) use [`kwt-engine`](SIMULATION_ENGINE.md#crate-boundaries). The server runs the full Bevy simulation headlessly, including vehicle movement, queues and the time spent handling a connector. First [prove Quick Charge Express](#one-site-proof) at real speed. Then [benchmark ten copies](#ten-site-benchmark) on the same machine. Use the measurements to decide how many sites one runner can host.
 
 ## Implemented pilot
 
 Run `tools/network/run.sh` from the repo root. [Setup and scope](../tools/network/README.md) covers sign-in, live protocol options, inventory pulls and the repair-order API. [Measurements](NETWORK_BENCHMARK.md) cover the one-site proof, ten-world baseline and two-site protocol tests.
 
-* [The owner](../tools/network/runtime.py) drives one native [network](../src/systems/headless/network.rs). Each site owns a Bevy world. The network owns company cash, the fleet manager and the technician calendar. The owner journals inputs in SQLite and checks replay before reconnecting.
+* [The owner](../tools/network/runtime.py) drives one native [network](../crates/kwt-server/src/network.rs). Each site owns a Bevy world. The network owns company cash, the fleet manager and the technician calendar. The owner checkpoints the network in SQLite and verifies the remaining journal replay before reconnecting.
 * The [native scale runner](../tools/network/README.md#hundreds-of-native-sites) exercises hundreds of sites and thousands of chargers with the same network coordinator. Each site runs at full speed even when the host requests only aggregate totals or views one site. [Measure connected capacity separately](NETWORK_BENCHMARK.md#native-networks) before expanding the browser pilot.
 * [The console](../tools/network/dashboard.js) interpolates poses and shows measured power, visits, physical connector stages and activity. The console also uses the [game’s F2 monitor](../assets/js/protocol_feed.js) to trace [simulated driver tokens](../tools/network/README.md#follow-a-driver) across protocols. The game remains a local client. Its 3D view has no remote login yet.
 * The local pilot exercises E0–E8 and the browser and inventory portions of E9, including [read-only site imports](BROWSER_VIEWER.md) through OCPI. Independent CSMS testing, partner interoperability, long-running recovery, cloud hosting and synchronized server motion remain separate gates. Current measurements apply to this machine and workload only.
 
 ## Runner dependencies
 
-Follow the [engine roadmap](SIMULATION_ENGINE.md#incremental-extraction). The first headless process and the eventual server have different dependencies.
+The [engine roadmap](SIMULATION_ENGINE.md#incremental-extraction) has separate checks for the game and server.
 
 | Stage | Where the runner lives | What it proves |
 | --- | --- | --- |
 | E0–E4 · Game fixtures | Keep v2 tests in `kilowatt_tycoon`. As each calculation moves, the existing systems call `kwt-engine`. | The game and its fixtures use the same implementation. The engine builds in isolation. |
-| E5 · One site | Use a native example in the root package. Share setup and stepping with [`station_app`](../src/systems/station.rs). Leave test probes and assertions in tests. | The [Dirtworks day](../src/systems/utility_billing/dirtworks_day.rs) still reconciles. Quick Charge Express completes physical visits with no renderer or viewer. |
+| E5 · One site | Run `cargo run --locked -p kwt-server -- replay 1 120 0` and the [campaign parity check](../src/systems/station/parity.rs). | The [Dirtworks day](../src/systems/utility_billing/dirtworks_day.rs) still reconciles. Quick Charge Express completes physical visits with no renderer or viewer. |
 | E6 · Ten sites | Repeat the verified one-site workload in ten Bevy worlds in one native process. | The benchmark measures the cost of the same behavior at both scales. |
-| Independent server | Add `crates/kwt-server` when `kwt-engine` can run the supported site without the game crate. | Its dependency tree excludes `kilowatt_tycoon` and `kwtycoon_sim`. Repeat the same proof and benchmark on the new host. |
+| Independent server | Test `kwt-server` independently with `cargo test --locked -p kwt-server`. | Its dependency tree excludes `kilowatt_tycoon` and `kwtycoon_sim`. Repeat the same proof and benchmark on the new host. |
 
-Keep the root example until the handoff is ready. If a required system still reads game state, extract its inputs and keep a single implementation. Retain Bevy ECS, transforms, the site grid and Northstar. Omit the window, GPU renderer, 3D models, audio and UI. The game keeps its own launch path and saves.
+Each [server station](../crates/kwt-server/src/lib.rs) wraps one [engine station](SIMULATION_ENGINE.md#run-a-standalone-station). The server supplies network inputs and observes completed intervals. The game keeps its own launch path, campaign state, saves and [Dirtworks example](../examples/dirtworks.rs).
 
 ## One-site proof
 
@@ -69,7 +69,7 @@ Use this separate functional fixture to catch interference between different sit
 | Quick Charge Express, Edison | 180 kVA utility limit, 500 kVA transformer, `DC-01` with `DCFC150Mixed` and `DC-02` with `DCFC150Nacs` | A CCS1 vehicle on the first cabinet, then a NACS vehicle one second later |
 | First Street, Santa Clarita | 60 kVA utility limit, two `L2` and one `L2Nacs` at 11.5 kW each | Two compatible vehicles drawing 11.5 kW each. Leave `AC-03` idle. |
 
-These are proposed test settings. The site names and [archetype geography](../src/resources/multi_site.rs) are familiar, while the capacities deliberately constrain one site. Use the [installed pad definitions](../src/resources/site_grid.rs) for the leads. There are five independently usable outlets and seven physical connectors. Both DC cabinets have two leads and serve one vehicle apiece.
+These are proposed test settings. The site names and [archetype geography](../src/resources/multi_site.rs) are familiar, while the capacities deliberately constrain one site. Use the [installed pad definitions](../crates/kwt-engine/src/grid.rs) for the leads. There are five independently usable outlets and seven physical connectors. Both DC cabinets have two leads and serve one vehicle apiece.
 
 | Step | Exercise | Pass condition |
 | --- | --- | --- |
@@ -102,7 +102,7 @@ Native host
 2. Step each world once, sequentially. Each consumes its own queue and produces ordered observations. A site cannot read another site's entities or mutate shared resources.
 3. Collect results in site ID and local sequence order. At E6 compare site reports. From E8 apply shared effects once, using the originating IDs. A technician released in this step becomes available for another site in the next step.
 
-Keep socket I/O and subscribers outside the loop. An in-process pilot can stall if a site fails. Stop the run on an incomplete step, report the affected site and retain the last complete summary with its timestamp. Never present a stale reading as part of a fresh total. This limitation is acceptable for the local test. Before unattended operation, test a stalled site and decide whether it needs isolation. Defer distributed scheduling and network-wide atomic checkpoints.
+Keep socket I/O and subscribers outside the loop. An in-process pilot can stall if a site fails. Stop the run on an incomplete step, report the affected site and retain the last complete summary with its timestamp. Never present a stale reading as part of a fresh total. This limitation is acceptable for the local test. Before unattended operation, test a stalled site and decide whether it needs isolation. Distributed scheduling and coordination across processes remain future work.
 
 ### Company accounts and fleet contracts
 
@@ -142,7 +142,7 @@ sites:
       - { id: AC-03, model: L2, availability: csms }
 ```
 
-Resolve a site template or explicit layout into [`SiteGrid`](../src/resources/site_grid.rs) and a validated electrical plan. Record actual positions, transformer banks, phase assignments, hardware models, connector mapping, timezone and assumptions in the resolved revision. Reject an unusable layout or ambiguous hardware mapping. A collection of nameplate ratings cannot determine the service limit. Credentials live behind a server-side reference.
+Resolve a site template or explicit layout into [`SiteGrid`](../crates/kwt-engine/src/grid.rs) and a validated electrical plan. Record actual positions, transformer banks, phase assignments, hardware models, connector mapping, timezone and assumptions in the resolved revision. Reject an unusable layout or ambiguous hardware mapping. A collection of nameplate ratings cannot determine the service limit. Credentials live behind a server-side reference.
 
 | Identity | Rule |
 | --- | --- |
@@ -168,13 +168,17 @@ From the E5 real-time proof onward, supply elapsed time and a UTC anchor. Real t
 
 ### Traffic and transport
 
+The [native station configuration](../crates/kwt-server/src/lib.rs) defaults to scripted incidents. Wear, cooldowns, detection and downtime still advance. Use the `Fault` and `Jam` inputs to reproduce a specific outage or trapped lead. Setting `random_faults` to `true` enables spontaneous failures and jam rolls using a separate stream seeded by the station's `seed`. Leave this off for the scripted benchmark.
+
 Start with scripted inputs and controlled randomness. Later combine [procedural demand](../src/resources/demand.rs) with [scenario events](../src/systems/scenario_events.rs). Give events stable occurrence IDs. A completed script leaves a continuous run active until explicit shutdown. Defer full replay until a concrete test requires it.
 
 In the connected part of E7, have the host read sockets concurrently. Keep deadlines, heartbeat and bounded reconnect retries per station. Measure the [existing thread-per-connection design](../src/ocpp/connection.rs) before changing transport. Earlier work at `3d93ed4` on `jw/ocppclient` offers examples of scripted setup, epoch selection and assertions.
 
 ## Recovery
 
-Start with a local checkpoint of one site at a completed interval. A [campaign save](../src/save/snapshot.rs) restores a playable morning. [`SiteState`](../src/resources/multi_site.rs) skips runtime entity handles and its charger queue. Keep game saves separate and reconstruct relationships from stable IDs.
+At a completed tick, [`Network::checkpoint`](../crates/kwt-server/src/checkpoint.rs) captures the company and every [engine station](SIMULATION_ENGINE.md#run-a-standalone-station). The [private pipe](../crates/kwt-server/src/pump.rs) accepts `"checkpoint": true` on an advance request and returns an opaque string alongside the normal state. Checkpoints include sites outside the current watch list. Start a fresh process with `{"restore":"<checkpoint>"}` to receive the normal metadata and the full `restored` state. The next batch must start at that tick.
+
+The [local owner](../tools/network/README.md#recovery-and-limits) stores protocol state and delivery records in SQLite alongside the simulation checkpoint. It verifies recovery before enabling external effects. A [campaign save](../src/save/snapshot.rs) restores a playable morning and remains separate from live network recovery.
 
 | Step | Persist when introduced | Recovery test |
 | --- | --- | --- |

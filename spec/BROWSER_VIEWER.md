@@ -40,7 +40,7 @@ For a small **public fixture** you can also set `url.hash = new URLSearchParams(
 
 ## Layout and equipment
 
-The [site importer](../v2/live/preview/site.rs) uses the game's [Tiled loader](../src/data/tiled_loader.rs) and [grid](../src/resources/site_grid.rs). You can supply a layout or let the launcher choose from the location, vehicle types and connectors. These are the authored maps used by the examples.
+The [site importer](../v2/live/preview/site.rs) uses the game's [Tiled loader](../crates/kwt-engine/src/grid/map.rs) and [grid](../crates/kwt-engine/src/grid.rs). You can supply a layout or let the launcher choose from the location, vehicle types and connectors. These are the authored maps used by the examples.
 
 | Layout | Map | Authored bays |
 | --- | --- | ---: |

@@ -20,7 +20,7 @@ For a persistent local network with operator control, run
 tools/network/run.sh
 ```
 
-The first run of either command builds the release example and creates a virtual environment in `target/kwt-network-venv`. For the persistent network, sign in with the contents of `~/.kwt-network/operator.key`. Try the viewer key in a second browser profile. Use `--state path/to/another-directory` for a fresh network and `--port 0` to choose a free port. The printed URL is local. Keep the state directory private and out of source control.
+The first run of either command builds `kwt-server` in release mode and creates a virtual environment in `target/kwt-network-venv`. For the persistent network, sign in with the contents of `~/.kwt-network/operator.key`. Try the viewer key in a second browser profile. Use `--state path/to/another-directory` for a fresh network and `--port 0` to choose a free port. The printed URL is local. Keep the state directory private and out of source control.
 
 * **Edison** has two DC cabinets, a 180 kVA service and a 500 kVA transformer. DC-01 has a CCS1 and a NACS lead. DC-02 has two NACS leads. Each cabinet serves one car at a time.
 * **Santa Clarita** has three 11.5 kW AC cabinets on a 60 kVA service. AC-01 and AC-03 use J1772. AC-02 uses NACS. The five cabinets have seven physical leads in total.
@@ -31,10 +31,10 @@ Ctrl+C stops the process. Launch again with the same configuration and state dir
 
 ## Hundreds of native sites
 
-Run the [native host](../../examples/network/scale.rs) directly from the repository root. This starts 250 independent First Street worlds with eight 50 kW chargers each. The example uses local admission and no protocol peers, renderer, web server or database.
+Run the [native host](../../crates/kwt-server/src/scale.rs) directly from the repository root. This starts 250 independent First Street worlds with eight 50 kW chargers each. The example uses local admission and no protocol peers, renderer, web server or database.
 
 ```sh
-cargo run --locked --release --features headless --example network -- scale 250 270
+cargo run --locked --release -p kwt-server -- scale 250 270
 ```
 
 The arguments are site count and duration in seconds. Omit the duration to continue until Ctrl+C. Append `--unpaced` after a positive duration for a faster correctness run. Each site sends eight drivers two seconds apart every five minutes. Starting offsets vary by up to two seconds. Each visit requests 1.5 kWh. Cars still drive in, park, fit the connector, pay and drive out.
@@ -52,12 +52,12 @@ For programmatic control, the existing private `pump` pipe accepts one JSON obje
 {"from":2101,"to":2129,"watch":[1],"commands":[]}
 ```
 
-For mixed layouts, send `{"sites":[...],"watch":[...]}` with the usual [site configurations](../../src/systems/headless/mod.rs). Omit `watch` on subsequent steps to keep the selection or use `[]` for no site detail. The host sends maps on selection changes, ordered by the returned IDs. Each reply includes network totals, shared operations and detailed snapshots for the selected sites. Intermediate events are transient. A protocol adapter that needs all events must consume each relevant tick. The browser pilot continues to use the original array configuration and full two-site responses.
+For mixed layouts, send `{"sites":[...],"watch":[...]}` with the usual [site configurations](../../crates/kwt-server/src/lib.rs). Omit `watch` on subsequent steps to keep the selection or use `[]` for no site detail. The host sends maps on selection changes, ordered by the returned IDs. Each reply includes network totals, shared operations and detailed snapshots for the selected sites. Intermediate events are transient. A protocol adapter that needs all events must consume each relevant tick. The browser pilot continues to use the original array configuration and full two-site responses.
 
 Run the [subscription test](test_scale.py) at scale after building the example. It checks a command, expiration, delivery at every charger and the final meter, postings and exits. CI uses three sites by default.
 
 ```sh
-KWT_BINARY=target/release/examples/network KWT_SCALE_SITES=250 python3 -m unittest tools/network/test_scale.py
+KWT_BINARY=target/release/kwt-server KWT_SCALE_SITES=250 python3 -m unittest tools/network/test_scale.py
 ```
 
 ## Follow a driver
@@ -129,13 +129,17 @@ Use site IDs 1 and 2 and zero-based outlet indices. Read the actual `incidents` 
 
 Use the current order revision to change a future window. A null window cancels before departure. Partners can supply `window_utc` with two ISO 8601 instants instead. Dispatchers can poll `GET /api/service?after=0` for up to 100 durable events and resume after the last sequence. The dispatcher never repairs equipment directly. One worker accepts a single visit at a time. Scheduling reserves travel and estimated work in trapped-driver, priority and age order. The pilot uses UTC days for the shift and regular fleet contract period. A missed window needs rescheduling.
 
-A one-off `fleet` command takes `id`, eligible site IDs in `eligible`, `due` tick, `kwh` and `price`. The lowest eligible ID wins. A recurring `contract` accepts a passenger [fleet definition](../../src/resources/fleet.rs) in `definition` and a vehicle energy target in `kwh`. The pilot supports sedans and up to 96 scheduled vehicles per contract day. Cash entries for sales, daily retainers, utility costs and repair attempts have separate identities. Use `{"type":"drain"}` as an admin command to stop further scripted arrivals and close after vehicles, active service and pending station transactions clear. A stuck connector must still be repaired.
+A one-off `fleet` command takes `id`, eligible site IDs in `eligible`, `due` tick, `kwh` and `price`. The lowest eligible ID wins. A recurring `contract` accepts a passenger [fleet definition](../../crates/kwt-engine/src/fleet.rs) in `definition` and a vehicle energy target in `kwh`. The pilot supports sedans and up to 96 scheduled vehicles per contract day. Cash entries for sales, daily retainers, utility costs and repair attempts have separate identities. Use `{"type":"drain"}` as an admin command to stop further scripted arrivals and close after vehicles, active service and pending station transactions clear. A stuck connector must still be repaired.
 
 ## Recovery and limits
 
-[The owner](runtime.py) holds a local exclusive lock. SQLite stores the scenario, inputs, command results, adapter state and a fingerprint of the last complete tick. Recovery replays the Bevy worlds with adapters detached and checks the result before reconnecting. Changing mode, endpoint binding or host schema requires a fresh state directory. External deadlines keep running during outages. Simulation time pauses during downtime. A long run takes progressively longer to replay. Event history and completed records currently need retention policies. A blocked process can stall both sites.
+[The owner](runtime.py) holds a local exclusive lock. It writes a compressed [network checkpoint](../../crates/kwt-server/src/checkpoint.rs) on the first completed step and every 900 ticks (30 simulated seconds) thereafter. The checkpoint covers all sites, company accounts, fleet commitments and technician work. SQLite commits the checkpoint and its digest in the same transaction as that tick's inputs, command results, adapter changes and state fingerprint.
 
-The game and [native host](../../src/systems/headless) use the [same engine](../../spec/SIMULATION_ENGINE.md#crate-boundaries) for metering, dispatch, charging, connector transitions, traffic and technician visits. They share the root package's Bevy schedule and map loader. The passenger fixture supplies fixed walking times to the latch controller. The engine also supplies outlet admission, accounts and the worker calendar. The console draws a separate interpolated map. The [browser handoff](../../spec/BROWSER_VIEWER.md) starts a temporary game seeded from the selected site. This is a single-network, local pilot. Hosted tenancy, production authentication, independent partner qualification and synchronization of exact vehicle poses remain [separate gates](../../spec/NETWORK_SIMULATOR.md#delivery-gates).
+On restart the owner verifies the digest against the scenario and backend binding, restores the network and checks its state fingerprint. It replays only subsequent accepted inputs with adapters detached, then verifies the last committed tick before reconnecting. Normal operation leaves at most 899 ticks to replay. Older journals replay from the beginning once and acquire a checkpoint on the next commit. The journal retains command IDs and results so retries still work across checkpoints.
+
+A corrupt or incompatible checkpoint stops startup and leaves the database in place. Changing mode, endpoint binding or host schema requires a fresh state directory. External deadlines keep running during outages. Simulation time pauses during downtime. Event history and completed records currently need retention policies. A blocked process can stall both sites.
+
+The game and [native host](../../crates/kwt-server/src) use the [same engine](../../spec/SIMULATION_ENGINE.md#crate-boundaries) for metering, dispatch, charging, connector transitions, traffic and technician visits. Each site uses a windowless engine station with fixed passenger walking times. The native server owns company accounts, bookings, external controls and the worker calendar. Set `KWT_MAPS` to the directory containing the TMX maps and tilesets when running the binary outside its source checkout. The console draws a separate interpolated map. The [browser handoff](../../spec/BROWSER_VIEWER.md) starts a temporary game seeded from the selected site. This is a single-network, local pilot. Hosted tenancy, production authentication, independent partner qualification and synchronization of exact vehicle poses remain [separate gates](../../spec/NETWORK_SIMULATOR.md#delivery-gates).
 
 ## Verify
 
@@ -143,15 +147,16 @@ After the first launch, use the following commands from the repository root.
 
 ```sh
 cargo test --locked -p kwt-engine
+cargo test --locked -p kwt-server
 cargo test --locked --workspace --features v2,headless --lib
-cargo test --locked --features v2,headless --lib -- headless:: dirtworks_full_day
-target/release/examples/network day
-target/release/examples/network bench 1 110 0
+cargo test --locked --features v2,headless --lib -- campaign_clock_and_elapsed_host_agree dirtworks_full_day
+cargo run --locked --features headless --example dirtworks
+target/release/kwt-server bench 1 110 0
 python3 tools/network/benchmark.py target/network-trials
 py=target/kwt-network-venv/bin/python
-KWT_BINARY=target/release/examples/network "$py" -m unittest discover -s tools/network
-"$py" tools/network/loopback.py target/release/examples/network ocpp2.0.1
-"$py" tools/network/loopback.py target/release/examples/network ocpp1.6
+KWT_BINARY=target/release/kwt-server "$py" -m unittest discover -s tools/network
+"$py" tools/network/loopback.py target/release/kwt-server ocpp2.0.1
+"$py" tools/network/loopback.py target/release/kwt-server ocpp1.6
 "$py" tools/network/combined.py
 ```
 

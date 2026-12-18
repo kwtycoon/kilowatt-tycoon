@@ -1,4 +1,4 @@
-"""Compare isolated processes. Run against a release example from the repo root."""
+"""Compare isolated processes. Run against the kwt-server binary from the repo root."""
 
 import argparse
 import hashlib
@@ -70,7 +70,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("out", type=Path)
     parser.add_argument(
-        "--binary", type=Path, default=Path("target/release/examples/network")
+        "--binary", type=Path, default=Path("target/release/kwt-server")
     )
     parser.add_argument("--repeats", type=int, default=3)
     parser.add_argument("--warmup", type=int, default=60)
@@ -82,7 +82,7 @@ def main():
         "cpu": platform.processor(),
         "revision": read("git", "rev-parse", "HEAD"),
         "sha256": hashlib.sha256(args.binary.read_bytes()).hexdigest(),
-        "features": "default + headless",
+        "features": "kwt-server (default)",
     }
     if platform.system() == "Darwin":
         host.update(

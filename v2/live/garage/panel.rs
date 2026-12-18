@@ -74,6 +74,8 @@ pub(in crate::live) struct Pose {
     pub output_kw: f32,
     /// One bit per bay drawing vehicle power. Supply lamps are independent.
     pub drawing: u64,
+    /// Unfed circuits, independent of the physical lever and lock positions.
+    pub unpowered: u64,
     pub lock: f32,
     pub tag: f32,
     pub seconds: f32,
@@ -213,7 +215,10 @@ impl Movement {
     fn placement(self, pose: &Pose) -> (Transform, bool) {
         let board = pose.layout;
         let schedule = board.schedule;
-        let live = |i| {
+        let live = |i: usize| {
+            if pose.unpowered & (1u64 << i) != 0 {
+                return false;
+            }
             if opening(pose, i) >= 0.5 || opening(pose, schedule.count) >= 0.5 {
                 return false;
             }
@@ -245,7 +250,7 @@ impl Movement {
             Self::Frame => (board.mount(pose.selected), pose.chosen),
             Self::Segment(place, bar) => (
                 model::led(board, place, bar),
-                model::lit(pose.output_kw, place, bar),
+                pose.unpowered != u64::MAX && model::lit(pose.output_kw, place, bar),
             ),
             Self::Gauge => (
                 Transform::from_translation(board.gauge()).with_rotation(Quat::from_rotation_z(
@@ -748,6 +753,22 @@ mod tests {
         pose.selected = schedule.index(Circuit::Main);
         for i in 0..schedule.switch_count() {
             assert!(!Movement::Line(i).placement(&pose).1);
+        }
+    }
+
+    #[test]
+    fn supply_trip_extinguishes_the_board_without_moving_its_breakers() {
+        let mut pose = Pose {
+            drawing: 1,
+            output_kw: 35.,
+            ..default()
+        };
+        assert!(Movement::Draw(0).placement(&pose).1);
+        pose.unpowered = u64::MAX;
+        for i in 0..pose.layout.schedule.switch_count() {
+            assert!(!Movement::Line(i).placement(&pose).1);
+            assert!(!Movement::Draw(i).placement(&pose).1);
+            assert_eq!(opening(&pose, i), 0.);
         }
     }
 

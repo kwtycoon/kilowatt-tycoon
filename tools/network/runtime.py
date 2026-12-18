@@ -12,6 +12,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 HZ = 30
+CHECKPOINT_INTERVAL = 30 * HZ
 ZONES = ["America/New_York", "America/Los_Angeles"]
 PADS = {
     "DC-01": (1, 0),
@@ -50,9 +51,7 @@ def configs(mode, epoch):
 
 
 class Runner:
-    """One exclusive owner. Local checkpoints rebuild the same deterministic
-    worlds from the committed script and inputs, with all adapters detached.
-    """
+    """Restore a committed native world and replay its tail with adapters detached."""
 
     def __init__(self, binary, directory, mode="local", backend=None):
         directory = Path(directory)
@@ -76,8 +75,10 @@ class Runner:
             CREATE TABLE IF NOT EXISTS work_log(sequence INTEGER PRIMARY KEY,data TEXT);
             CREATE TABLE IF NOT EXISTS commands(
               sender TEXT, op TEXT, body TEXT, tick INTEGER, reason TEXT, PRIMARY KEY(sender,op));
+            CREATE INDEX IF NOT EXISTS accepted_ticks ON commands(tick) WHERE reason IS NULL;
         """)
         self.tick = self.seq = 0
+        self.anchor = None
         self.feed = deque(maxlen=512)
         self.pending = {}
         self.state = None
@@ -125,21 +126,42 @@ class Runner:
         self.config = (
             saved["config"] if saved else initial or configs(self.mode, self.epoch)
         )
+        start = self.config
+        self.anchor = saved.get("anchor") if saved else None
+        if self.anchor is not None:
+            blob = self.get("native_checkpoint")
+            if (
+                not isinstance(blob, str)
+                or not 0 < self.anchor["tick"] <= saved["tick"]
+                or self.checksum(blob) != self.anchor["sha256"]
+            ):
+                raise RuntimeError("invalid native checkpoint, database retained")
+            start = {"restore": blob}
         self.process = await asyncio.create_subprocess_exec(
             str(self.binary),
             "pump",
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
-            limit=2**20,
+            limit=16 * 2**20,
         )
-        self.meta = await self.exchange(self.config)
+        self.meta = await self.exchange(start)
         if self.meta["version"] != self.identity[0] or self.meta["hz"] != HZ:
             raise RuntimeError("incompatible simulation host")
         if saved:
-            # First advance through absent inputs, then reproduce each
-            # decision at the exact same interval as the original process.
+            if self.anchor is not None:
+                self.state = self.meta.pop("restored")
+                self.tick = self.state["tick"]
+                if (
+                    self.tick != self.anchor["tick"]
+                    or self.fingerprint() != self.anchor["fingerprint"]
+                ):
+                    raise RuntimeError("restored world diverged, database retained")
+            # Older journals have no native image. Replay those once from
+            # zero. Keep all command IDs for idempotent retries after restart.
             rows = self.db.execute(
-                "SELECT tick,body FROM commands WHERE reason IS NULL ORDER BY tick,rowid"
+                "SELECT tick,body FROM commands WHERE reason IS NULL "
+                "AND tick > ? AND tick <= ? ORDER BY tick,rowid",
+                (self.tick, saved["tick"]),
             )
             from itertools import groupby
 
@@ -162,6 +184,11 @@ class Runner:
             if any(reply["results"]):
                 raise RuntimeError("replay rejected a recorded input")
             self.state, self.tick = reply["state"], end
+
+    def checksum(self, blob):
+        # Bind opaque bytes to the scenario and owner, including endpoint mode.
+        context = encode([self.identity, self.epoch, self.config])
+        return hashlib.sha256((context + blob).encode()).hexdigest()
 
     def fingerprint(self):
         return hashlib.sha256(encode(self.state).encode()).hexdigest()
@@ -224,11 +251,16 @@ class Runner:
             prepare(self)
         # Keep the batch reserved while Bevy runs. New commands wait one interval.
         batch = list(self.pending.items())
+        capture = (
+            self.anchor is None
+            or self.tick + 1 - self.anchor["tick"] >= CHECKPOINT_INTERVAL
+        )
         result = await self.exchange(
             {
                 "from": self.tick,
                 "to": self.tick + 1,
                 "commands": [json.loads(v[0]) for _, v in batch],
+                "checkpoint": capture,
             }
         )
         state = result["state"]
@@ -259,18 +291,30 @@ class Runner:
                     )
             for observe in self.listeners:
                 observe(self)
+            fingerprint = self.fingerprint()
+            anchor = self.anchor
+            if capture:
+                blob = result["checkpoint"]
+                anchor = {
+                    "tick": self.tick,
+                    "sha256": self.checksum(blob),
+                    "fingerprint": fingerprint,
+                }
+                self.put("native_checkpoint", blob)
             self.put(
                 "checkpoint",
                 {
+                    "anchor": anchor,
                     "identity": self.identity,
                     "epoch": self.epoch,
                     "config": self.config,
                     "tick": self.tick,
                     "seq": self.seq,
-                    "fingerprint": self.fingerprint(),
+                    "fingerprint": fingerprint,
                     "time": time.time(),
                 },
             )
+        self.anchor = anchor
         self.last = time.monotonic()
         for (key, (_, future)), reason in zip(batch, result["results"], strict=True):
             self.pending.pop(key)

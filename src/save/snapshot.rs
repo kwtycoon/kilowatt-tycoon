@@ -11,7 +11,7 @@ use crate::{
     states::day_end::interactions::{MorningRate, advance_morning, clear_session},
     systems::{
         garage::{HeldWork, MorningWork},
-        scene::{spawn_grid_charger, spawn_grid_transformer},
+        scene::spawn_grid_charger,
     },
 };
 use bevy::prelude::*;
@@ -423,7 +423,19 @@ pub(crate) fn restore_equipment(
         {
             site.parts_cart.stop = CartStop::Bay(pad);
         }
-        let e = spawn_grid_charger(&mut commands, &art, &images, root, site_id, charger);
+        let (x, y) = charger.grid_position.expect("validated charger position");
+        let model = sites
+            .get_site(site_id)
+            .and_then(|s| s.grid.get_tile(x, y))
+            .and_then(|t| t.charger_type)
+            .expect("validated installation");
+        let e = spawn_grid_charger(
+            &mut commands,
+            Some((&art, &images)),
+            kwt_engine::equipment::SiteInstallation { site_id, root },
+            model,
+            charger,
+        );
         if order.is_some_and(|job| job.technician()) {
             manual = Some(e);
         }
@@ -435,8 +447,14 @@ pub(crate) fn restore_equipment(
         hardware.insert(key, e);
     }
     for transformer in saved.transformers.drain(..) {
-        if let Some(site) = sites.get_site_mut(transformer.site_id) {
-            spawn_grid_transformer(&mut commands, site, transformer);
+        if let Some(site) = sites.get_site_mut(transformer.site_id)
+            && let Some(root) = site.root_entity
+        {
+            kwt_engine::equipment::SiteInstallation {
+                site_id: site.id,
+                root,
+            }
+            .spawn_transformer(&mut commands, &mut site.grid, transformer);
         }
     }
     for (site, ticket) in saved.tickets.drain(..) {

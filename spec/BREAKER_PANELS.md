@@ -2,7 +2,7 @@
 
 **Implemented simulation · seven properties**
 
-The [equipment schedule](../src/systems/garage/board/electrical.rs) supplies the main, row feeders and a dedicated branch for each cabinet. Buying a charger includes its switchgear. Players choose charging equipment, transformer capacity and when to interrupt customers for repairs. The game adds no breaker picker, extra invoice or wiring step.
+The [equipment schedule](../crates/kwt-engine/src/dispatch/panel.rs) supplies the main, row feeders and a dedicated branch for each cabinet. Buying a charger includes its switchgear. Players choose charging equipment, transformer capacity and when to interrupt customers for repairs. The game adds no breaker picker, extra invoice or wiring step.
 
 This is a simplified model for play. The ratings are fictional. Real installations require the local code, equipment listings and manufacturer limits, conductor and termination ratings, fault-current and interrupting ratings, protection coordination, grounding, clearances and site-specific engineering. The service animation is unsuitable for field instruction.
 
@@ -12,7 +12,7 @@ The US road-charging reference is the 2023 NEC, an edition [adopted in Phoenix](
 
 ### Branch schedule
 
-These are **fictional equipment nameplates** for the [build catalog](../src/resources/site_grid.rs). A pair of leads sharing one cabinet gets one supply. J1772, CCS1, NACS, mixed leads, wear and cosmetic options leave that supply unchanged.
+These are **fictional equipment nameplates** for the [build catalog](../crates/kwt-engine/src/grid.rs). A pair of leads sharing one cabinet gets one supply. J1772, CCS1, NACS, mixed leads, wear and cosmetic options leave that supply unchanged.
 
 | Cabinet | AC supply | Max input | 125% | Automatic breaker | Visual |
 | --- | --- | ---: | ---: | ---: | --- |
@@ -23,7 +23,7 @@ These are **fictional equipment nameplates** for the [build catalog](../src/reso
 | DC 350 kW | 480 V three-phase | 462 A | 577.5 A | 600 A, 3 poles | Large case with trip unit |
 | MCS 1 MW | 480 V three-phase | 1,320 A | 1,650 A | 2,000 A, 3 poles | Dedicated switchgear cell |
 
-For DC, estimate maximum input amps from rated output watts divided by `√3 × 480 × efficiency × power factor`. Round input up to the stated design allowance, then choose a supported rating from [Table 240.6(A)](https://docinfofiles.nfpa.org/files/AboutTheCodes/70/70_A2025_NEC_P10_SD_PCSubmittals.pdf#page=294). Use the [installed tiers](../src/systems/scene.rs) and [game coefficients](../src/components/charger.rs) of 88%, 92%, 92%, 96%, 96% and 0.95 power factor. Real product input limits and permitted protection take precedence, as illustrated by [ChargePoint's equipment tables](https://docs.chargepoint.com/cpdocs-sec/content/3-dc/express/express-block/sdg-na/05-electrical-design-pb2-sdg-na.htm).
+For DC, estimate maximum input amps from rated output watts divided by `√3 × 480 × efficiency × power factor`. Round input up to the stated design allowance, then choose a supported rating from [Table 240.6(A)](https://docinfofiles.nfpa.org/files/AboutTheCodes/70/70_A2025_NEC_P10_SD_PCSubmittals.pdf#page=294). Use the [installed tiers](../src/systems/scene.rs) and [game coefficients](../crates/kwt-engine/src/charger.rs) of 88%, 92%, 92%, 96%, 96% and 0.95 power factor. Real product input limits and permitted protection take precedence, as illustrated by [ChargePoint's equipment tables](https://docs.chargepoint.com/cpdocs-sec/content/3-dc/express/express-block/sdg-na/05-electrical-design-pb2-sdg-na.htm).
 
 **Level 2** uses a [48 A AC pass-through model](https://energylibrary.tesla.com/docs/Public/Charging/WallConnector/Gen3/Install/UniversalWC/en-us/GUID-5CC6694C-47C9-4515-A156-A5B21EB81C88.html). Its limit is 11.52 kVA at 240 V or 10.56 kVA at 220 V. Onboard conversion is outside the station meter. Direct Level 2 remains available from the property’s built-in supply.
 
@@ -51,7 +51,7 @@ The main is fixed. Each row uses its heaviest phase up to the managed service li
 
 ## Matching graphics and working lockout
 
-The [directory](../src/systems/garage/board.rs) and [3D cabinet](../v2/live/garage/panel.rs) use the installed bay order. The circuit ID, pole count, amps and voltage on a breaker match the disconnect label on its charger. Doors cover unused ways. The lock eye, moving handle, signed tag and pointer all follow the same switch.
+The [directory](../crates/kwt-engine/src/dispatch/board.rs) and [3D cabinet](../v2/live/garage/panel.rs) use the installed bay order. The circuit ID, pole count, amps and voltage on a breaker match the disconnect label on its charger. Doors cover unused ways. The lock eye, moving handle, signed tag and pointer all follow the same switch.
 
 The service desk holds every affected charger out of service, rejects remote starts and blocks test load pulses. A changed ticket or installation preserves the original owner's lock and outages. The owner can secure the work area and release the original switch. Restoration preserves pre-existing closures and leaves replacement equipment disabled. A morning handover retains physical work and the signed lock. It requires fresh verification, including on a job parked with an open door.
 

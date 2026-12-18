@@ -13,8 +13,8 @@ if ! cmp -s tools/network/requirements.txt "$venv/installed.txt"; then
     "$venv/bin/python" -m pip install -r tools/network/requirements.txt
     cp tools/network/requirements.txt "$venv/installed.txt"
 fi
-cargo build --locked --release --features headless --example network
+cargo build --locked --release -p kwt-server
 if [ "${1:-}" = "--demo" ]; then
-    exec "$venv/bin/python" tools/network/combined.py --binary "$target/release/examples/network" "$@"
+    exec "$venv/bin/python" tools/network/combined.py --binary "$target/release/kwt-server" "$@"
 fi
-exec "$venv/bin/python" tools/network/server.py --binary "$target/release/examples/network" "$@"
+exec "$venv/bin/python" tools/network/server.py --binary "$target/release/kwt-server" "$@"

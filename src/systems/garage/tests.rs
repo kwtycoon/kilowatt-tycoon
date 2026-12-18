@@ -47,7 +47,7 @@ fn stolen() -> Charger {
     crate::systems::release_connector(&mut unit, 0.);
     unit.connectors.heads[1].latch = 0.43;
     unit.connectors.revision = [4, 7];
-    crate::systems::charger::inject_fault(&mut unit, FaultType::CableTheft, 0.);
+    unit.inject_fault(FaultType::CableTheft, 0.);
     unit
 }
 

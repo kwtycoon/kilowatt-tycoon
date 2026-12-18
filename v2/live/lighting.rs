@@ -15,9 +15,19 @@ use kilowatt_tycoon::{
 };
 
 mod sky;
+mod supply;
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) use supply::DarkFixture;
+pub(super) use supply::SiteLighting;
 
 pub(super) fn install(app: &mut App) {
     sky::install(app);
+    app.add_systems(
+        PostUpdate,
+        supply::switch
+            .after(super::terrain::draw)
+            .before(TransformSystems::Propagate),
+    );
     bevy::shader::load_shader_library!(app, "lighting/forward.wgsl");
     #[cfg(target_arch = "wasm32")]
     {
@@ -456,14 +466,18 @@ pub(super) fn update(
         // them at twilight and in bad weather. Daytime LEDs are emissive.
         let strength = (1. - daylight).max(cloud * 0.52).max(golden * 0.38);
         for (rated, mut lamp) in &mut masts {
-            let intensity = rated.0 * (1. - daylight).max(0.16 * cloud);
+            let intensity = if site.supply.energized() {
+                rated.0 * (1. - daylight).max(0.16 * cloud)
+            } else {
+                0.
+            };
             if lamp.intensity != intensity {
                 lamp.intensity = intensity;
             }
         }
         if strength > 0.005 {
             for (charger, owner) in &chargers {
-                if owner.site_id != site.id || charger.is_disabled {
+                if owner.site_id != site.id || charger.is_disabled || !site.supply.feeds(charger) {
                     continue;
                 }
                 let Some((x, y)) = charger.grid_position else {

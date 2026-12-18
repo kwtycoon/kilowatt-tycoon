@@ -882,6 +882,47 @@ fn both_decks_open_once_and_a_late_pause_preserves_the_opening_checkpoint() {
 }
 
 #[test]
+fn continuing_after_scrapping_a_transformer_still_requires_a_replacement() {
+    let folder = TestFolder::new();
+    let mut app = boot(&folder, Launch::New);
+    let w = app.world_mut();
+    add_sites(w, &[SiteArchetype::ParkingLot]);
+    let mut bank = w.query::<&mut Transformer>().single_mut(w).unwrap();
+    bank.destroyed = true;
+    let (x, y) = bank.grid_pos;
+    w.run_system_once(systems::sync_site_supply).unwrap();
+    w.resource_mut::<MultiSiteManager>()
+        .active_site_mut()
+        .unwrap()
+        .grid
+        .sell(x, y)
+        .unwrap();
+    w.run_system_once(systems::sync_transformers_with_grid)
+        .unwrap();
+    assert!(w.query::<&Transformer>().iter(w).next().is_none());
+    watch_build(w);
+
+    let mut loaded = boot(&folder, Launch::Continue);
+    let w = loaded.world_mut();
+    restore(w);
+    w.run_system_once(systems::sync_site_supply).unwrap();
+    let mut sites = w.resource_mut::<MultiSiteManager>();
+    let site = sites.active_site_mut().unwrap();
+    assert!(site.grid.transformer_outage() && !site.supply.energized());
+    site.grid.place_transformer(x, y, 500.).unwrap();
+    w.run_system_once(systems::sync_transformers_with_grid)
+        .unwrap();
+    w.run_system_once(systems::sync_site_supply).unwrap();
+    assert!(
+        w.resource::<MultiSiteManager>()
+            .active_site()
+            .unwrap()
+            .supply
+            .energized()
+    );
+}
+
+#[test]
 fn last_closed_build_is_recoverable_while_time_and_sales_advance() {
     let folder = TestFolder::new();
     let mut app = boot(&folder, Launch::New);

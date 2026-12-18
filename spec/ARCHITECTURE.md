@@ -20,8 +20,8 @@ Start with the code that owns the decision. A player can reach the same operatio
 | Change | Shared state and rules | 3D entry points |
 | --- | --- | --- |
 | Start a shift, open a menu, continue tomorrow | [Playing lifecycle](../src/states/playing.rs), [day report](../src/states/day_end/), [checkpoints](../src/save.rs) | [Deck](../v2/live/deck.rs), [menu](../v2/live/menu.rs), [summary](../v2/live/summary.rs) |
-| Add a lot or change traffic | [TMX loader](../src/data/tiled_loader.rs), [site grid](../src/resources/site_grid.rs), [root and route ownership](../src/systems/site_roots.rs), [vehicles](../src/systems/northstar_movement.rs) | [Terrain](../v2/live/terrain.rs), [traffic](../v2/live/traffic.rs) |
-| Price, place or sell equipment | [Catalog](../src/resources/build_state.rs), [build transactions](../src/systems/build_input/transaction.rs), [sales](../src/resources/site_grid/sale.rs) | [Build preview](../v2/live/input.rs), [equipment](../v2/live/equipment.rs), [service opening](../v2/live/garage/shift.rs) |
+| Add a lot or change traffic | [TMX loader](../crates/kwt-engine/src/grid/map.rs), [site grid](../crates/kwt-engine/src/grid.rs), [root and route ownership](../src/systems/site_roots.rs), [vehicles](../src/systems/northstar_movement.rs) | [Terrain](../v2/live/terrain.rs), [traffic](../v2/live/traffic.rs) |
+| Price, place or sell equipment | [Catalog](../src/resources/build_state.rs), [build transactions](../src/systems/build_input/transaction.rs), [sales](../crates/kwt-engine/src/grid/sale.rs) | [Build preview](../v2/live/input.rs), [equipment](../v2/live/equipment.rs), [service opening](../v2/live/garage/shift.rs) |
 | Change an upgrade, promotion or prerequisite | [Station upgrades](../src/resources/site_upgrades.rs), [purchase controls](../src/ui/sidebar/upgrades_panel.rs) | [Comparison cards](../v2/live/upgrades/catalog.rs), [gallery](../v2/live/upgrades/panel.rs) |
 | Change rental prices or location controls | [Listings and ownership](../src/resources/multi_site.rs), [rent confirmation](../src/ui/sidebar/rent_panel.rs), [property tabs](../src/ui/site_tabs.rs) | [Locations sheet](../v2/live/locations.rs) |
 | Change actual kW, energy or receipts | [Dispatch](../src/systems/power_dispatch.rs), [sessions](../src/systems/driver.rs), [utility billing](../src/systems/utility_billing.rs), [ledger](../src/resources/ledger.rs) | [Energy view](../v2/live/energy.rs), [power map](../v2/live/power_map.rs) |
@@ -110,20 +110,20 @@ The main sources of fragile behavior were dependencies hidden in UI registration
 
 | Authority | Owns | Common mistakes |
 | --- | --- | --- |
-| [Charger](../src/components/charger.rs) and [hardware](../src/components/charger/) | Fault, real power allocation, connector state, rack capacity, wear and installed parts | A displayed rating is a ceiling. Use the live allocation to meter power. Check which connector the customer holds. |
+| [Charger](../crates/kwt-engine/src/charger.rs) and [hardware](../crates/kwt-engine/src/charger/) | Fault, real power allocation, connector state, rack capacity, wear and installed parts | A displayed rating is a ceiling. Use the live allocation to meter power. Check which connector the customer holds. |
 | [Driver](../src/components/driver.rs), [traffic](../src/components/traffic.rs) and [emotion](../src/components/emotion.rs) | Visit, vehicle, parking reservation, route and patience | A parked driver can still be plugging in, withdrawing or asking for help. A free-looking model does not imply an available bay. |
-| [Power](../src/components/power.rs) and [site energy](../src/resources/site_energy.rs) | Transformer and site load, solar, batteries and demand | Keep instantaneous power, energy over a time interval and the peak used in billing distinct. |
+| [Power](../crates/kwt-engine/src/power.rs) and [site energy](../src/resources/site_energy.rs) | Transformer and site load, solar, batteries and demand | Keep instantaneous power, energy over a time interval and the peak used in billing distinct. |
 | [Ticket](../src/components/ticket.rs) and [repair registry](../src/resources/repair_requests.rs) | Customer support and authorization for physical work respectively | Resolving the complaint alone cannot buy parts, release a jammed lead or restore the cabinet. |
 | [Technician state](../src/resources/technician.rs) and [avatar](../src/components/technician.rs) | A global worker and its physical representation on a lot | Removing an avatar must leave the authorized work recoverable. Each worker gets one movement source at a time. |
-| [Site](../src/components/site.rs) and [charger index](../src/hooks/charger_hooks.rs) | Site root, ownership and lookup by site plus local ID or position | Bay labels and pad coordinates repeat. Store stable IDs in a checkpoint and rebind entities during restore. |
+| [Site](../crates/kwt-engine/src/site.rs) and [charger index](../src/hooks/charger_hooks.rs) | Site root, ownership and lookup by site plus local ID or position | Bay labels and pad coordinates repeat. Store stable IDs in a checkpoint and rebind entities during restore. |
 | [Robber](../src/components/robber.rs) and [hacker](../src/components/hacker.rs) | Actor type, target and stage of the incident | Test intervention before and after physical contact. Replacing a target invalidates a pending interaction. |
 
 ### Follow a purchase through the engine
 
-1. [BuildTool](../src/resources/build_state.rs) maps each tool to a model and base price. The model determines the anchor tile and footprint. The [cable kit](../src/systems/garage.rs) prices the same number of leads that the [installed charger](../src/components/charger/connector.rs) exposes.
+1. [BuildTool](../src/resources/build_state.rs) maps each tool to a model and base price. The model determines the anchor tile and footprint. The [cable kit](../src/systems/garage.rs) prices the same number of leads that the [installed charger](../crates/kwt-engine/src/charger/connector.rs) exposes.
 2. The [placement guide](../src/ui/sidebar/build_panels/placement.rs) caches legal anchors for the current site, grid revision, tool and affordability. Both 3D marker systems consume that list. The player can still select the base charger to remove an expensive option.
-3. [Placement](../src/systems/build_input/transaction.rs) resolves the tile and installed price again on each click. A failed placement leaves the ledger untouched. The service shift stages every item on a copy of the lot and commits one payment after the whole setup passes opening checks.
-4. [Sale targeting](../src/resources/site_grid/sale.rs) checks the installed layer and footprint before removal. A roof comes off before the charger beneath it. Selling a charger restores its original surface. A destroyed transformer has no resale value, and its replacement has a new installation identity.
+3. [Placement](../src/systems/build_input/transaction.rs) resolves the tile and installed price again on each click. The [engine](../crates/kwt-engine/src/equipment.rs) installs the equipment and reconciles the physical entities. A failed placement leaves the ledger untouched. The service shift stages every item on a copy of the lot and commits one payment after the whole setup passes opening checks.
+4. [Sale targeting](../crates/kwt-engine/src/grid/sale.rs) checks the installed layer and footprint before removal. A roof comes off before the charger beneath it. Selling a charger restores its original surface. A destroyed transformer has no resale value, and its replacement has a new installation identity.
 5. Resale currently pays half the **current catalog base price** per sellable item. Custom finishes and optional cable guides add no resale credit. A whole-site sale also credits 20% of that site's lifetime revenue. A noncatalog scenario transformer has no purchase price to refund. Saves keep the model and rating, so changing catalog prices also affects existing companies. Historical-cost refunds would require saving the amount paid and migrating older saves.
 6. [SiteUpgrades](../src/resources/site_upgrades.rs) owns prices, prerequisites, repeat promotions and billing. A [locked strategy control](../src/ui/sidebar/strategy_panels.rs) carries one offer for the overhead label and the 3D preview link. The viewed station determines which controls are unlocked. A card previews a copy. Buying a locked upgrade never purchases its prerequisites. The UI checks that the player is still viewing the reviewed site, then requests a purchase against the live balance.
 7. Both charger inspectors share the [button handler](../src/ui/radial_menu.rs). It ignores a press from a previous selection and consumes the current selection on success. [Cable protection](../src/systems/charger.rs) uses the equipment ledger and the same depreciation rule. [Interaction tests](../src/ui/radial_menu/tests.rs) cover simultaneous presses and changes of target.
@@ -143,7 +143,7 @@ The [incident checks](../src/systems/hero_incidents.rs) exercise wrong-site inpu
 
 ## Systems (`src/systems/`)
 
-[The Update schedule](../src/systems/schedule.rs) owns frame order and the run conditions for each phase. Register simulation work in the appropriate set. Add an explicit dependency between operations inside a phase when one consumes the other's result. A skipped phase still orders its neighbours.
+The [engine schedule](../crates/kwt-engine/src/schedule.rs) owns frame order. The [game](../src/systems/schedule.rs) supplies the run conditions for each phase. Register simulation work in the appropriate set. Add an explicit dependency between operations inside a phase when one consumes the other's result. A skipped phase still orders its neighbours.
 
 | Order | Phase | Work |
 | --- | --- | --- |
@@ -287,8 +287,8 @@ UI modules organized by feature:
 Vehicle movement uses `bevy_northstar` for pathfinding:
 
 ### Integration
-- [Grid conversion](../src/resources/northstar_grid.rs) builds navigation from the site's logical tiles.
-- [Vehicle movement](../src/systems/northstar_movement.rs) applies the physical clearance and motion rules.
+- [Grid conversion](../crates/kwt-engine/src/navigation.rs) builds navigation from the site's logical tiles.
+- [Lane preferences](../crates/kwt-engine/src/navigation/lanes.rs) select routes. [Vehicle movement](../crates/kwt-engine/src/traffic.rs) applies the physical clearance and motion rules.
 
 ### Key Systems
 - `northstar_move_vehicles`: Smooth visual interpolation
@@ -395,7 +395,7 @@ Transformer logic also belongs to the site root. A placement keeps its live enti
 
 ### Adding a New Charger Type
 
-1. Add the model, kW rating and hardware properties to [ChargerPadType](../src/resources/site_grid.rs). Check the connector count and tier used at spawn.
+1. Add the model, kW rating and hardware properties to [ChargerPadType](../crates/kwt-engine/src/grid.rs). Check the connector count and tier used at spawn.
 2. Add the tool to `BuildTool::catalog_entry`, `BuildTool::all_placeables` and the appropriate [build tab](../src/ui/sidebar/mod.rs). A new model needs one base price for purchase and resale.
 3. Update the classic sprites and the live equipment model, including the cable and cabinet geometry. Review service pricing and parts for the new rating.
 4. Run `cargo v2-check -- build_input placement_guide scene::tests` and check a real sale after a reload.

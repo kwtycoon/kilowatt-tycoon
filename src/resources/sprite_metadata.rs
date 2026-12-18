@@ -79,8 +79,8 @@ pub fn prop_world_size(tile_width: f32, tile_height: f32) -> SpriteSize {
 
 /// Get the intended footprint for a single photovoltaic canopy overlay.
 pub fn photovoltaic_canopy_world_size() -> SpriteSize {
-    let tile_size = crate::resources::TILE_SIZE;
-    SpriteSize::size(tile_size * 2.0, tile_size * 2.0)
+    let size = kwt_engine::grid::CANOPY_SIZE;
+    SpriteSize::size(size.x, size.y)
 }
 
 /// Get intended world size for vehicle sprites

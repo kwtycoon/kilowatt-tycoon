@@ -114,10 +114,7 @@ impl Order {
 }
 
 pub fn eligible(c: &Charger) -> bool {
-    matches!(
-        c.current_fault,
-        None | Some(FaultType::CableDamage | FaultType::CableTheft)
-    ) && !c.connectors.jammed
+    kwt_engine::technician::eligible(c)
 }
 
 #[derive(SystemParam)]
@@ -588,7 +585,7 @@ impl Desk<'_, '_> {
                 && let Some(fault) = w.quote.fault
                 && !w.quote.prepaid
             {
-                standard -= technician::parts_bill(&mut self.game, fault, &c, w.quote.warranty);
+                standard -= technician::parts_bill(&mut *self.game, fault, &c, w.quote.warranty);
             }
             if standard > 0. {
                 self.game.add_repair_parts(standard);

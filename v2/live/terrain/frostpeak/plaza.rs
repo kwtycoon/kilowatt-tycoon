@@ -568,6 +568,7 @@ fn shelter(set: &mut Resort, deck: Shelter, bents: &[f32], name: &str) {
             Transform::default(),
             Visibility::Inherited,
             Roof,
+            crate::live::lighting::SiteLighting,
             Obstacle::new(p(0., 4.32, 0.), w, 1.25, d),
         ))
         .with_children(|frame| {

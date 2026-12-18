@@ -396,8 +396,12 @@ impl GameState {
     }
 
     pub fn add_penalty(&mut self, amount: f32) {
+        self.record_penalty(amount, "Ticket escalation penalty");
+    }
+
+    pub(crate) fn record_penalty(&mut self, amount: f32, reason: &str) {
         self.ledger
-            .record_expense(amount, Account::Penalties, "Ticket escalation penalty");
+            .record_expense(amount, Account::Penalties, reason);
         self.cash = self.ledger.cash_balance_f32();
     }
 

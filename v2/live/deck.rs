@@ -713,7 +713,12 @@ fn guide(site: &SiteState) -> Option<(Tab, String)> {
         return None;
     }
     let pads = grid.get_charger_bays();
-    if pads.is_empty() {
+    if grid.transformer_outage() {
+        Some((
+            Tab::BuildInfra,
+            "Replace failed transformers to restore power".into(),
+        ))
+    } else if pads.is_empty() {
         let prompt = match site.archetype {
             SiteArchetype::ScooterHub => "Build a Level 2 charger for two-wheelers",
             SiteArchetype::FleetDepot => "Build a DC charger for heavy vehicles",

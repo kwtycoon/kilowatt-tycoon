@@ -6,7 +6,7 @@ The game is the first consumer of [`kwt-engine`](SIMULATION_ENGINE.md#crate-boun
 
 ## Current pilot
 
-The [operator service](../tools/network/server.py) checks the role and effective control preset before accepting a command. The [adapter](../tools/network/stations.py) correlates physical attempts, backend IDs and retries. [Site validation](../src/systems/headless/control.rs) runs again at a completed tick boundary. Live sockets are opt-in. The [protocol guide](../tools/network/README.md#authority) lists the exact supported subsets.
+The [operator service](../tools/network/server.py) checks the role and effective control preset before accepting a command. The [adapter](../tools/network/stations.py) correlates physical attempts, backend IDs and retries. [Site validation](../crates/kwt-server/src/control.rs) runs again at a completed tick boundary. Live sockets are opt-in. The [protocol guide](../tools/network/README.md#authority) lists the exact supported subsets.
 
 | Scope | Current writer | Behavior |
 | --- | --- | --- |
@@ -30,7 +30,7 @@ The simulated driver token is visible to observers and retained in exports. It i
 | --- | --- | --- |
 | `kilowatt_tycoon` | Preserve v2 input, schedule and local decisions. Call each extracted rule once. | Render the shared simulation, handle local player input and retain synthetic feeds without requiring an endpoint. |
 | `kwt-engine` | Run the [shared site rules and Bevy movement](SIMULATION_ENGINE.md#crate-boundaries), including contact, admission, energy and repair time. | Expose the same physical state and measured outcomes to an independent host. |
-| Native host, eventually `kwt-server` | Drive the same schedule without a window at the [proposed fixed step](SIMULATION_ENGINE.md#continuous-time). | Own credentials, OCPP and OCPI messages, backend IDs, retries and deadlines. Route commands and publish snapshots. |
+| `kwt-server` and its Python adapter | Drive the same schedule without a window at the [proposed fixed step](SIMULATION_ENGINE.md#continuous-time). | Own credentials, OCPP and OCPI messages, backend IDs, retries and deadlines. Route commands and publish snapshots. |
 
 Keep each boundary as small as its caller needs. E2 requires a function call. At E7 an in-memory test can supply a limit or admission result without a protocol stack. Keep wire types, polling and network I/O outside the simulation. Every adapter must use the energy measured by the engine.
 
@@ -140,7 +140,7 @@ Distinguish receipt, acceptance and observed effect. A profile can be accepted w
 
 ### Field service authority
 
-In E8 keep [local dispatch](../src/systems/technician/dispatch.rs) as the campaign default. Use the [network calendar](../crates/kwt-engine/src/operations.rs) for external commitments and the [local queue and timers](../crates/kwt-engine/src/technician.rs) for site work. Keep partner authentication and delivery in the host's separate work order adapter. Use the [network calendar](NETWORK_SIMULATOR.md#work-orders-and-technician-visits) for reservations.
+In E8 keep [local dispatch](../src/systems/technician/dispatch.rs) as the campaign default. Use the [network calendar](../crates/kwt-server/src/operations.rs) for external commitments and the [local queue and timers](../crates/kwt-engine/src/technician.rs) for site work. Keep partner authentication and delivery in the host's separate work order adapter. Use the [network calendar](NETWORK_SIMULATOR.md#work-orders-and-technician-visits) for reservations.
 
 - **Intake.** The site reports an incident. A partner can request work against it. Filing an order neither creates a fault nor authorizes travel.
 - **Approval.** Choose local rules or one external dispatcher per site. Prevent automatic maintenance, closing assistance and queue recovery from bypassing an appointment. Preserve local safety actions for trapped drivers.

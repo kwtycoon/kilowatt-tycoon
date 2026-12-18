@@ -3,78 +3,19 @@
 //! orders its neighbours, including the closed-station repair path.
 use super::*;
 use crate::states::simulation_running;
-use bevy_northstar::prelude::PathingSet;
+use kwt_engine::schedule as shared;
 
 #[cfg(test)]
 mod tests;
 
-#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum GameSystemSet {
-    SiteUpdate,
-    Input,
-    TimeUpdate,
-    Environment,
-    BuildInput,
-    GridSync,
-    DriverSpawn,
-    MovementUpdate,
-    Arrival,
-    ChargerUpdate,
-    PowerDispatch,
-    ChargingUpdate,
-    PatienceUpdate,
-    TicketUpdate,
-    PowerUpdate,
-    UtilityBilling,
-    ActionExecution,
-    WinLoseCheck,
-    EndOfShift,
-    SpriteUpdate,
-    UiUpdate,
-}
+pub use shared::{GameSystemSet, RandomIncidents};
 
-/// Random incident generation, separate from responding to incidents. A
-/// scripted playtest can supply its own faults and actors at known times.
-#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
-pub struct RandomIncidents;
-
-/// Keep one dependency spine. In particular, the UI never decides whether
-/// navigation happens before billing. Start Day is accepted in UiUpdate, so
-/// Last can checkpoint the opening layout before the first clock tick.
 pub(super) fn configure(app: &mut App) {
-    use GameSystemSet::*;
-    app.configure_sets(
-        Update,
-        (
-            SiteUpdate.run_if(is_game_visible),
-            Input.run_if(is_playing),
-            (TimeUpdate, Environment)
-                .chain()
-                .run_if(simulation_running.and(is_station_open)),
-            (BuildInput, GridSync).chain().run_if(is_playing),
-            (
-                DriverSpawn,
-                PathingSet,
-                MovementUpdate,
-                Arrival,
-                ChargerUpdate,
-                PowerDispatch,
-                ChargingUpdate,
-                PatienceUpdate,
-                TicketUpdate,
-                PowerUpdate,
-                UtilityBilling,
-            )
-                .chain()
-                .run_if(simulation_running.and(is_station_open)),
-            // Booking a tech and hands-on repairs are also legal before opening.
-            ActionExecution.run_if(is_playing),
-            (WinLoseCheck, EndOfShift)
-                .chain()
-                .run_if(simulation_running.and(is_station_open)),
-            (SpriteUpdate, UiUpdate).chain().run_if(is_game_visible),
-        )
-            .chain(),
+    shared::configure(
+        app,
+        is_game_visible,
+        is_playing,
+        simulation_running.and(is_station_open),
     );
 }
 
@@ -122,6 +63,7 @@ fn sites(app: &mut App) {
                 crate::resources::strategy::sync_amenity_from_grid,
                 sync_site_pathfinding,
             ),
+            sync_site_supply,
             cleanup_sold_charger_references,
             rf_environment_system,
         )
@@ -162,52 +104,37 @@ fn controls(app: &mut App) {
 }
 
 pub(super) fn vehicles(app: &mut App) {
-    use GameSystemSet::*;
-    // Apply each arrival before the next source selects a bay. Booked
-    // regulars insert between fleet and retail via ReturnsPlugin.
-    app.add_systems(
-        Update,
+    // ReturnsPlugin inserts booked regulars between fleet and retail.
+    shared::vehicles(
+        app,
         (
             fleet::fleet_spawn_system,
             driver_spawn_system,
             ambient_to_customer_system.run_if(crate::weekly::company_mode),
             spawn_ambient_traffic.run_if(crate::weekly::company_mode),
             vehicle_lane_preferences,
-        )
-            .chain()
-            .in_set(DriverSpawn),
-    );
-    app.add_systems(
-        Update,
+        ),
         (
             northstar_move_vehicles,
             northstar_arrival_detection,
             northstar_trigger_departure,
-            northstar_cleanup_exited,
+        ),
+        (
             northstar_cleanup_ambient,
             northstar_handle_pathfinding_failed,
             northstar_handle_reroute_failed,
-            northstar_clear_cooldown_on_success,
-        )
-            .chain()
-            .in_set(MovementUpdate),
+        ),
+        driver_arrival_system,
     );
-    app.add_systems(Update, driver_arrival_system.in_set(Arrival));
 }
 
 fn field_actors(app: &mut App) {
     use GameSystemSet::*;
-    app.add_systems(
-        Update,
-        (
-            sync_viewed_technician_avatar_system,
-            technician_movement_system,
-            technician_arrival_detection,
-            cleanup_exited_technicians,
-            recover_orphaned_leaving_technician_system,
-        )
-            .chain()
-            .in_set(MovementUpdate),
+    shared::crew(
+        app,
+        sync_viewed_technician_avatar_system,
+        technician_movement_system,
+        technician_arrival_detection,
     );
     app.add_systems(
         Update,
@@ -289,6 +216,7 @@ fn charging(app: &mut App) {
             update_transformer_overload_fire_state,
             dispatch_firetrucks_to_transformer_fires,
             update_emergency_firetruck_response,
+            sync_site_supply,
             sync_transformer_fire_vfx,
             animate_transformer_fire_vfx,
             update_water_spray_vfx,
@@ -307,19 +235,13 @@ fn charging(app: &mut App) {
 /// Shared by the campaign, station regression tests and native host.
 /// Callers supply grid events beforehand and may observe the billed sample.
 pub(super) fn station_energy(app: &mut App) {
-    use GameSystemSet::*;
-    app.add_systems(Update, power_dispatch_system.in_set(PowerDispatch));
-    app.add_systems(
-        Update,
-        (
-            charging_system,
-            queue_assignment_system,
-            finish_assisted_departures,
-        )
-            .chain()
-            .in_set(ChargingUpdate),
+    shared::energy(
+        app,
+        power_dispatch_system,
+        charging_system,
+        queue_assignment_system,
+        utility_billing_system,
     );
-    app.add_systems(Update, utility_billing_system.in_set(UtilityBilling));
 }
 
 fn service(app: &mut App) {

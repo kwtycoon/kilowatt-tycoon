@@ -6,7 +6,7 @@ import subprocess
 from pathlib import Path
 from unittest import TestCase
 
-BINARY = Path(os.environ.get("KWT_BINARY", "target/debug/examples/network")).resolve()
+BINARY = Path(os.environ.get("KWT_BINARY", "target/debug/kwt-server")).resolve()
 
 
 class NativeNetwork(TestCase):

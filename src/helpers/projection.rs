@@ -1,36 +1,19 @@
 //! Camera projection shared by the map, build tools and world-anchored UI.
 //! The simulation always uses the 2D map's world units, including each site's offset.
-use crate::{resources::TILE_SIZE, systems::WorldCamera};
+#[cfg(test)]
+use crate::resources::TILE_SIZE;
+use crate::systems::WorldCamera;
 use bevy::{
     ecs::system::SystemParam,
     math::bounding::{Aabb3d, RayCast3d},
     prelude::*,
 };
 
-/// Attach to the perspective camera and keep the active site's world center current.
-/// The original map camera needs no extra components.
-#[derive(Component, Clone, Copy, Debug)]
-pub struct SiteProjection {
-    pub center: Vec2,
-}
+pub use kwt_engine::grid::geometry::SiteProjection;
 
 /// A unit rectangle transformed into a world-space fault indicator.
 #[derive(Component, Clone, Copy)]
 pub struct ChargerHitTarget(pub Entity);
-
-impl SiteProjection {
-    pub const TILE_METERS: f32 = 4.;
-    const SCALE: f32 = Self::TILE_METERS / TILE_SIZE;
-
-    pub fn scene(&self, world: Vec2, height: f32) -> Vec3 {
-        let relative = (world - self.center) * Self::SCALE;
-        vec3(relative.x, height, -relative.y)
-    }
-
-    pub fn world(&self, scene: Vec3) -> Vec2 {
-        self.center + vec2(scene.x, -scene.z) / Self::SCALE
-    }
-}
 
 #[derive(SystemParam)]
 pub struct WorldProjection<'w, 's> {

@@ -145,8 +145,7 @@ mod power;
 #[path = "garage/rack.rs"]
 mod rack;
 #[path = "garage/tray.rs"]
-mod tray;
-pub(crate) use tray::{CART_CENTER, cart_frame, case_seat, locker_slot, parts_locker, travel_case};
+pub(crate) mod tray;
 
 /// A switch changes only the relevant child. Reversing an action cannot
 /// reset the finish, fan, wear, tray or any of the other moving parts.

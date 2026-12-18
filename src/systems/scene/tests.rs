@@ -2,7 +2,7 @@
 //! same position and revision can occur on two sites in one company.
 use super::*;
 use crate::components::BelongsToSite;
-use crate::resources::{MultiSiteManager, SiteArchetype, SiteState};
+use crate::resources::{MultiSiteManager, SiteArchetype, SiteId, SiteState};
 use crate::systems::spawn_missing_site_roots;
 
 const FIRST: SiteId = SiteId(1);

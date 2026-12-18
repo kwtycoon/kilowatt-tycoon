@@ -9,6 +9,7 @@ fn first_street_leaves_the_narrow_aisle_free_for_an_oncoming_driver() {
     let south = north - UVec3::Y;
     let inbound = TrafficPosition {
         entity: Entity::from_raw_u32(2).unwrap(),
+        priority: None,
         site: SiteId(1),
         gap: 1.5,
         progress: 0.05,
@@ -44,6 +45,7 @@ fn straight_through_traffic_cannot_coast_into_a_reserved_exit() {
     let lane = [exit - UVec3::X * 2, exit - UVec3::X, exit];
     let truck = TrafficPosition {
         entity: Entity::from_raw_u32(1).unwrap(),
+        priority: None,
         site: SiteId(1),
         gap: 2.5,
         progress: 0.98,
@@ -78,6 +80,7 @@ fn a_retreating_driver_owns_the_cell_it_is_returning_to() {
     let held = start + UVec3::Y;
     let truck = TrafficPosition {
         entity: Entity::from_raw_u32(1).unwrap(),
+        priority: None,
         site: SiteId(1),
         cells: forecast(&[start, held, held + UVec3::Y]),
         gap: 3.5,
@@ -114,6 +117,7 @@ fn scooter_crossing_is_reserved_through_the_end_of_a_retreat() {
     let north = crossing + UVec3::Y;
     let arrival = TrafficPosition {
         entity: Entity::from_raw_u32(1).unwrap(),
+        priority: None,
         site: SiteId(1),
         cells: forecast(&[east, crossing, north, north - UVec3::X]),
         gap: 1.,
@@ -178,6 +182,7 @@ fn near_turn_precedes_a_later_intersection_of_the_same_routes() {
     let x = UVec3::new(5, 3, 0);
     let arrival = TrafficPosition {
         entity: Entity::from_raw_u32(1).unwrap(),
+        priority: None,
         site: SiteId(1),
         cells: forecast(&[
             x + UVec3::X,
@@ -211,6 +216,7 @@ fn merging_departures_yield_without_blocking_the_leader() {
     let junction = UVec3::new(5, 5, 0);
     let first = TrafficPosition {
         entity: Entity::from_raw_u32(1).unwrap(),
+        priority: None,
         site: SiteId(1),
         gap: 1.5,
         cells: forecast(&[junction - UVec3::X, junction, junction + UVec3::X]),

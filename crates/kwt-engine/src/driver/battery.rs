@@ -14,7 +14,7 @@ pub struct VehicleBattery {
 
 /// A meter may include energy spent on heating. Anchor state of charge at
 /// the reading, then advance it with energy delivered by the simulation.
-#[derive(Clone, Copy, Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug)]
 pub struct BatteryReading {
     capacity_kwh: f32,
     soc: f32,

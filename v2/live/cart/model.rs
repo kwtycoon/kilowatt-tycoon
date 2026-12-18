@@ -53,7 +53,7 @@ fn draw(
     };
     let stop = Stop::current(&scene, site, map.surface(&scene, site));
     let counter = Stop::locker(&scene, site).counter();
-    let dock = garage.active.as_ref().and_then(|s| s.cart_at_bay());
+    let dock = garage.active.as_ref().and_then(|s| s.repair_tray());
     let (frame, model) = dock.unwrap_or((stop.cart, 2));
     if let Ok((_, mut pose)) = lockers.single_mut() {
         pose.set_if_neq(counter);

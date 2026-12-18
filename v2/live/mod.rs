@@ -194,7 +194,7 @@ fn scene(app: &mut App) {
     app.add_systems(
         PostUpdate,
         lighting::update
-            .after(sync_camera)
+            .after(terrain::draw)
             .before(TransformSystems::Propagate),
     );
     lighting::install(app);

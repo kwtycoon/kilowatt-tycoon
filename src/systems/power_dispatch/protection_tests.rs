@@ -49,7 +49,10 @@ fn setup(site: SiteState, pads: &[ChargerPadType]) -> (App, Vec<Entity>) {
         .init_resource::<GameState>()
         .init_resource::<EnvironmentState>()
         .add_message::<TransformerWarningEvent>()
-        .add_systems(Update, (power_dispatch_system, power_system).chain());
+        .add_systems(
+            Update,
+            (sync_site_supply, power_dispatch_system, power_system).chain(),
+        );
     // Reverse spawn order to catch accidental use of ECS order for phases.
     let mut units: Vec<_> = pads
         .iter()
@@ -98,6 +101,8 @@ fn ac_is_pass_through_and_balanced_even_with_missing_dc_and_local_generation() {
         app.update();
         let s = read(&app);
         assert_eq!(s.supply_limit, SupplyLimit::NoTransformer);
+        assert!(s.supply.feeds(app.world().get::<Charger>(ids[0]).unwrap()));
+        assert!(!s.supply.feeds(app.world().get::<Charger>(ids[1]).unwrap()));
         assert!(s.grid_import.solar_kw > 1000.);
         for (i, phase) in [(0, Phase::A), (2, Phase::B), (4, Phase::C)] {
             let c = app.world().get::<Charger>(ids[i]).unwrap();
@@ -116,6 +121,86 @@ fn ac_is_pass_through_and_balanced_even_with_missing_dc_and_local_generation() {
         close(s.grid_import.vehicle_kw, 3. * kw);
         close(s.grid_import.current_kva, 0.);
     }
+}
+
+#[test]
+fn supply_tracks_idle_service_protection_and_individual_circuits() {
+    let (mut app, ids) = setup(site(FleetDepot, 3000., &[500.]), &[L2, DCFC150]);
+    let live = |app: &App| {
+        let site = read(app);
+        [0, 1].map(|i| {
+            site.supply
+                .feeds(app.world().get::<Charger>(ids[i]).unwrap())
+        })
+    };
+    for id in &ids {
+        app.world_mut().get_mut::<Charger>(*id).unwrap().is_charging = false;
+    }
+    app.update();
+    assert_eq!(live(&app), [true, true]);
+    close(read(&app).grid_import.gross_load_kva, 0.);
+    app.world_mut().get_mut::<Charger>(ids[0]).unwrap().isolated = true;
+    app.update();
+    assert_eq!(live(&app), [false, true]);
+    app.world_mut().get_mut::<Charger>(ids[0]).unwrap().isolated = false;
+    let w = app.world_mut();
+    let bank = w
+        .query_filtered::<Entity, With<Transformer>>()
+        .single(w)
+        .unwrap();
+    w.get_mut::<Transformer>(bank).unwrap().on_fire = true;
+    app.update();
+    assert_eq!(live(&app), [false, false]);
+    assert_eq!(read(&app).supply_limit, SupplyLimit::Shutdown);
+    let mut t = app.world_mut().get_mut::<Transformer>(bank).unwrap();
+    t.on_fire = false;
+    t.destroyed = true;
+    for id in &ids {
+        let mut charger = app.world_mut().get_mut::<Charger>(*id).unwrap();
+        charger.is_charging = true;
+        charger.requested_power_kw = charger.rated_power_kw;
+    }
+    app.update();
+    assert_eq!(live(&app), [false, false]);
+    close(read(&app).grid_import.gross_load_kva, 0.);
+    // The dead unit is gone, but even the direct AC path must stay off.
+    app.world_mut().despawn(bank);
+    app.world_mut()
+        .resource_mut::<MultiSiteManager>()
+        .active_site_mut()
+        .unwrap()
+        .grid
+        .sell(1, 1)
+        .unwrap();
+    app.update();
+    assert_eq!(live(&app), [false, false]);
+    close(read(&app).grid_import.gross_load_kva, 0.);
+    close(read(&app).voltage_state.current_voltage_pct, 0.);
+    assert_eq!(read(&app).supply_limit, SupplyLimit::Shutdown);
+    app.world_mut()
+        .resource_mut::<MultiSiteManager>()
+        .active_site_mut()
+        .unwrap()
+        .grid
+        .place_transformer(4, 1, 500.)
+        .unwrap();
+    app.world_mut().spawn(Transformer {
+        site_id: ID,
+        grid_pos: (4, 1),
+        rating_kva: 500.,
+        ..default()
+    });
+    app.update();
+    assert_eq!(live(&app), [true, true]);
+    assert!(read(&app).grid_import.vehicle_kw > 150.);
+    app.world_mut()
+        .resource_mut::<MultiSiteManager>()
+        .active_site_mut()
+        .unwrap()
+        .grid_capacity_kva = 0.;
+    app.update();
+    assert_eq!(live(&app), [false, false]);
+    close(read(&app).grid_import.gross_load_kva, 0.);
 }
 
 #[test]
@@ -245,4 +330,116 @@ fn full_fleet_pressure_still_heats_the_bank_while_a_starter_stays_cool() {
             critical
         );
     }
+}
+
+#[test]
+fn sustained_dc_load_dispatches_one_crew_and_finishes_suppression_after_midnight() {
+    use crate::{
+        events::{TransformerFireEvent, TransformerOverloadWarningEvent},
+        resources::ImageAssets,
+        states::AppState,
+        systems::{
+            EmergencyFiretruck, FiretruckPhase, day_ending_system,
+            dispatch_firetrucks_to_transformer_fires, time_system,
+            update_emergency_firetruck_response, update_transformer_overload_fire_state,
+        },
+    };
+
+    for speed in [GameSpeed::Normal, GameSpeed::Fast] {
+        let mut s = site(FleetDepot, 3000., &[500.]);
+        s.service_strategy.target_power_density = 1.;
+        let (mut app, _) = setup(s, &[DCFC150; 24]);
+        app.init_resource::<NextState<AppState>>()
+            .init_resource::<ImageAssets>()
+            .init_resource::<Assets<Image>>()
+            .add_message::<TransformerFireEvent>()
+            .add_message::<TransformerOverloadWarningEvent>()
+            .add_systems(Update, time_system.before(power_dispatch_system))
+            .add_systems(
+                Update,
+                (
+                    update_transformer_overload_fire_state,
+                    dispatch_firetrucks_to_transformer_fires,
+                    update_emergency_firetruck_response,
+                    sync_site_supply,
+                    day_ending_system,
+                )
+                    .chain()
+                    .after(power_system),
+            );
+        // Run the real dispatch and thermal model from a cold start. Leave
+        // enough of the day to ignite, but not enough to finish spraying.
+        let mut clock = app.world_mut().resource_mut::<GameClock>();
+        clock.set_speed(speed);
+        clock.game_time = 2. * 3600.;
+        let game = app.world().resource::<GameState>();
+        let (cash, reputation) = (game.cash, game.reputation);
+        let mut engines = app.world_mut().query::<(Entity, &EmergencyFiretruck)>();
+        let mut phases = Vec::new();
+        let mut engine = None;
+        let mut spraying_at_close = false;
+        for _ in 0..900 {
+            app.update();
+            let w = app.world();
+            let closing = w.resource::<GameClock>().day_ending;
+            let mut trucks = engines.iter(w);
+            if let Some((id, truck)) = trucks.next() {
+                assert!(trucks.next().is_none());
+                assert_eq!(*engine.get_or_insert(id), id);
+                if phases.last() != Some(&truck.phase) {
+                    phases.push(truck.phase);
+                }
+                spraying_at_close |= closing && truck.phase == FiretruckPhase::Spraying;
+                assert!(matches!(
+                    *w.resource::<NextState<AppState>>(),
+                    NextState::Unchanged
+                ));
+            } else if matches!(
+                *w.resource::<NextState<AppState>>(),
+                NextState::Pending(AppState::DayEnd)
+            ) {
+                break;
+            }
+        }
+        use FiretruckPhase::*;
+        assert_eq!(phases, [Responding, Spraying, Returning]);
+        assert!(spraying_at_close);
+        let w = app.world_mut();
+        assert!(matches!(
+            *w.resource::<NextState<AppState>>(),
+            NextState::Pending(AppState::DayEnd)
+        ));
+        let bank = w.query::<&Transformer>().single(w).unwrap();
+        assert!(bank.destroyed && !bank.on_fire && !bank.firetruck_dispatched);
+        let game = w.resource::<GameState>();
+        assert_eq!(game.cash, cash - 5_000.);
+        assert_eq!(game.reputation, reputation - 10);
+        assert_eq!(
+            game.ledger.journal.last().unwrap().narration.as_str(),
+            "Transformer fire fine"
+        );
+    }
+}
+
+#[test]
+fn a_frozen_temperature_cannot_ignite_a_closed_station() {
+    use crate::{
+        events::{TransformerFireEvent, TransformerOverloadWarningEvent},
+        systems::update_transformer_overload_fire_state,
+    };
+    let (mut app, _) = setup(site(FleetDepot, 3000., &[500.]), &[]);
+    app.add_message::<TransformerFireEvent>()
+        .add_message::<TransformerOverloadWarningEvent>()
+        .add_systems(
+            Update,
+            update_transformer_overload_fire_state.after(power_system),
+        );
+    let w = app.world_mut();
+    w.resource_mut::<GameClock>().day_ending = true;
+    let mut bank = w.query::<&mut Transformer>().single_mut(w).unwrap();
+    bank.current_temp_c = 100.;
+    bank.overload_seconds = Transformer::FIRE_IGNITION_OVERLOAD_SECONDS - 0.05;
+    app.update();
+    let w = app.world_mut();
+    assert!(!w.query::<&Transformer>().single(w).unwrap().on_fire);
 }

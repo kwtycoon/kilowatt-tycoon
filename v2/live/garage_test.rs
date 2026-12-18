@@ -52,6 +52,7 @@ enum CartRun {
 #[derive(Resource, Default)]
 struct Trial {
     cart: Option<CartRun>,
+    operator: Option<Entity>,
     departure: Option<(f32, &'static str, f32)>,
     unit: Option<Entity>,
     ticks: usize,
@@ -159,6 +160,13 @@ type ButtonBounds = (
     &'static UiGlobalTransform,
     Option<&'static CalculatedClip>,
 );
+
+type Operators<'w, 's> = Query<
+    'w,
+    's,
+    (Entity, &'static Transform, &'static InheritedVisibility),
+    With<crate::live::host::Host>,
+>;
 
 type StationButton = (
     &'static Choice,
@@ -453,10 +461,11 @@ fn press(
     }
     t.wait += 1;
     if t.canopy && s.briefing && w.finish == 0 && (10..=15).contains(&t.wait) {
-        // Orbit across the near column, then restore the front view.
-        let from = vec2(window.width() * 0.12, window.height() * 0.28);
+        // The cut A lead starts just right of centre. Orbit toward that
+        // side to reach the column within the camera's yaw limits.
+        let from = vec2(window.width() * 0.42, window.height() * 0.28);
         let turn = if (11..=13).contains(&t.wait) {
-            184.
+            -192.
         } else {
             0.
         };
@@ -469,18 +478,21 @@ fn press(
         };
         return;
     }
-    let step = if std::env::var_os("KW_TOUR_FRAMES").is_some() {
-        30
-    } else {
-        10
-    };
-    let dwell = if s.briefing
+    let step = if movie { 30 } else { 10 };
+    let at_display = s.primary() == Some(ButtonAction::Do(Action::Suspend));
+    let dwell = if !movie && t.cart == Some(CartRun::Back) && at_display {
+        // Take the shortcut on the first frame back from restocking.
+        // The final step to the display must not be an input lockout.
+        assert!(s.stepping());
+        1
+    } else if s.briefing
         || matches!(
             s.primary(),
             Some(ButtonAction::BringCart | ButtonAction::Restock)
         )
         || w.complete()
         || w.status == Status::Warning
+        || t.cart.is_some() && at_display
     {
         2 * step
     } else if w.door || w.directory {
@@ -863,7 +875,7 @@ fn observe(
     mut commands: Commands,
     run: Res<Run>,
     mut t: ResMut<Trial>,
-    (garage, flow): (Res<Garage>, Res<ServiceFlow>),
+    (garage, flow, operators): (Res<Garage>, Res<ServiceFlow>, Operators),
     state: Res<State<AppState>>,
     mut next: ResMut<NextState<AppState>>,
     mut sites: ResMut<MultiSiteManager>,
@@ -1106,10 +1118,41 @@ fn observe(
         assert!(clock.in_service());
         let w = s.work();
         if t.canopy && s.briefing && w.finish == 0 && t.wait == 12 {
-            assert!(orbit.yaw.cos().abs() < 0.15, "side-on service camera");
+            assert!(
+                orbit.yaw.cos().abs() < 0.15,
+                "side-on service camera at {} rad",
+                orbit.yaw
+            );
             snap(&mut t, &mut commands, None, "side");
         }
         if let Some(run) = t.cart {
+            if !s.briefing && !w.complete() {
+                // Inspect the actual scene after visibility propagation.
+                let (id, pose, visible) = operators.single().unwrap();
+                assert_eq!(*t.operator.get_or_insert(id), id);
+                assert_eq!(*pose, s.worker_pose);
+                if !w.suspended {
+                    assert!(s.repair_tray().is_none(), "cases opened during setup");
+                }
+                let ready = !w.directory
+                    && !w.door
+                    && matches!(
+                        s.primary(),
+                        Some(ButtonAction::Do(
+                            Action::Directory | Action::Check | Action::Door
+                        ))
+                    );
+                if s.travelling() || !w.suspended || w.last == Some(Action::Suspend) || ready {
+                    assert!(visible.get(), "operator vanished at {:?}", w.last);
+                } else if w.remaining > 0.
+                    && matches!(
+                        w.last,
+                        Some(Action::Check | Action::Directory | Action::Door | Action::Fit)
+                    )
+                {
+                    assert!(!visible.get(), "operator blocking the close-up");
+                }
+            }
             // Count from the first actual step, excluding input dwell, the
             // drag itself and the separate operation of loading the cart.
             if s.travelling() && s.transfer().is_none() {
@@ -1150,9 +1193,7 @@ fn observe(
         let record_this = t.cart.is_none()
             || s.briefing
             || !s.docked()
-            || (t.cart == Some(CartRun::First)
-                && !w.serviced()
-                && (s.travelling() || matches!(w.last, Some(Action::Switch | Action::Go(_)))))
+            || (t.cart == Some(CartRun::First) && !w.serviced())
             || w.complete()
             || !w.suspended
             || matches!(w.last, Some(Action::Remove | Action::Fit));
@@ -1163,6 +1204,8 @@ fn observe(
         };
         let still = if t.cart == Some(CartRun::Empty) && s.docked() && t.wait >= 12 {
             Some("empty-bin")
+        } else if t.cart.is_some() && s.docked() && !s.briefing && !w.suspended && t.wait >= 12 {
+            Some("arrival")
         } else if t.cart == Some(CartRun::Empty) && !s.briefing && !s.travelling() && t.wait >= 12 {
             Some("next-bay")
         } else if t.cart == Some(CartRun::ToLocker)
@@ -1221,6 +1264,7 @@ fn observe(
             Some("probe")
         } else if w.remaining > 0. && (0.35..=0.62).contains(&w.progress()) {
             match w.last {
+                Some(Action::Suspend) => Some("display"),
                 Some(Action::KnockFilter(_)) => Some("knock"),
                 Some(Action::CleanFilter) => Some("sweep"),
                 Some(Action::Fit) => Some("install"),

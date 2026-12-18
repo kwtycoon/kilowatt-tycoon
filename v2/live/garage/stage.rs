@@ -204,6 +204,23 @@ fn stand_at(base: Transform) -> Vec2 {
     base.transform_point(vec3(0.12, 0., 1.18)).xz()
 }
 
+/// Full-body views. All other working views use the close-up gloves.
+enum StationShot {
+    Front,
+    Barriers,
+    Panel,
+    Rear,
+    Interior,
+}
+
+/// The last step from the cart handle to the controls runs alongside
+/// player input. A new trip can leave from any point in this stride.
+pub(super) struct Approach {
+    start: Transform,
+    end: Transform,
+    progress: f32,
+}
+
 #[cfg(test)]
 pub(in crate::live) fn verify_service_routes(scene: &Scene, site: &SiteState) {
     let n = site.grid.get_parking_bays().len();
@@ -308,6 +325,50 @@ fn eased(t: f32) -> f32 {
 }
 
 impl Session {
+    pub(super) fn arrive(&mut self, loc: Location) {
+        self.order.work.arrive(loc);
+        self.route_to = None;
+        self.frame();
+        let (base, offset) = match loc {
+            Location::Bay if self.work().off => (self.bay, vec3(-0.83, 0., 1.18)),
+            Location::Bay => (self.bay, vec3(-0.51, 0., 1.01)),
+            Location::Panel => (self.distribution, vec3(-0.79, 0., 1.18)),
+        };
+        let start = self.worker_pose;
+        let mut feet = base.transform_point(offset).xz();
+        if !self.floor.clear(start.translation.xz(), feet) {
+            feet = start.translation.xz();
+        }
+        let face = base.translation.xz() - feet;
+        let end = Transform::from_xyz(feet.x, self.floor.height(feet), feet.y)
+            .with_rotation(Quat::from_rotation_y(face.x.atan2(face.y)));
+        self.approach = Some(Approach {
+            start,
+            end,
+            progress: 0.,
+        });
+    }
+
+    fn settle(&mut self, dt: f32) {
+        let Some(step) = &mut self.approach else {
+            return;
+        };
+        // An immediate display tap can start before the feet have settled.
+        // Square up in time for contact without delaying the button.
+        let tapping =
+            self.order.work.last == Some(Action::Suspend) && self.order.work.remaining > 0.;
+        step.progress += dt / if tapping { 0.22 } else { 0.46 };
+        let t = eased(step.progress);
+        self.worker_pose.translation = step.start.translation.lerp(step.end.translation, t);
+        self.worker_pose.rotation = step
+            .start
+            .rotation
+            .slerp(step.end.rotation, eased(step.progress * 1.38));
+        if t >= 1. {
+            self.approach = None;
+        }
+    }
+
     pub(super) fn barriers(&self) -> Transform {
         let mut pose = self.bay.mul_transform(barrier_offset(self.berth));
         pose.translation.y = self.floor.height(pose.translation.xz());
@@ -316,8 +377,10 @@ impl Session {
 
     pub(super) fn walk(&mut self, dt: f32, input: &Input, drivers: &Query<&Driver>) {
         let Some(loc) = self.work().walking else {
+            self.settle(dt);
             return;
         };
+        self.approach = None;
         let base = if loc == Location::Bay {
             self.bay
         } else {
@@ -375,9 +438,7 @@ impl Session {
         } else {
             next - here
         };
-        let facing = if self.path.is_empty() {
-            base.rotation * Quat::from_rotation_y(std::f32::consts::PI)
-        } else if heading.length_squared() > 1e-6 {
+        let facing = if heading.length_squared() > 1e-6 {
             Quat::from_rotation_y(heading.x.atan2(heading.y))
         } else {
             self.worker_pose.rotation
@@ -391,9 +452,7 @@ impl Session {
         };
         self.worker_pose.translation = vec3(next.x, self.floor.height(next), next.y);
         if self.path.is_empty() {
-            self.order.work.arrive(loc);
-            self.route_to = None;
-            self.frame();
+            self.arrive(loc);
         }
     }
 
@@ -485,7 +544,7 @@ impl Session {
             spare: std::array::from_fn(|i| {
                 w.tech
                     || w.slots[i].purchased
-                    || (self.docked()
+                    || (self.repair_tray().is_some()
                         && i == w.head
                         && self
                             .delivery
@@ -594,6 +653,7 @@ impl Session {
             load: 0.,
             output_kw: 0.,
             drawing: 0,
+            unpowered: 0,
             chosen: self.chosen || w.off,
             off: blend(b.off, w.off),
             trip: blend(b.local_trip, w.local_trip),
@@ -620,6 +680,79 @@ impl Session {
                 .transform_point(vec3(0., 0.85, 0.)),
             Point::Cabinet => self.bay.transform_point(vec3(0., 1.24, 0.29)),
         }
+    }
+
+    pub(in crate::live) fn show_worker(&self) -> bool {
+        !self.briefing
+            && !self.fatal()
+            && (self.travelling()
+                || self.placing()
+                || self.wide
+                || self.locating()
+                || self.station_shot().is_some())
+    }
+
+    /// Keep the operator and the lens in the same shot. During a drag the
+    /// player still owns the outside view until they commit the gesture.
+    fn station_shot(&self) -> Option<StationShot> {
+        use StationShot::*;
+        let w = self.work();
+        if self.parking().is_some() {
+            return Some(Front);
+        }
+        if self.briefing
+            || self.travelling()
+            || self.detail.is_some()
+            || self.tool.is_some()
+            || w.status != Status::Working
+            || w.measuring().is_some()
+            || w.remaining > 0. && !matches!(w.last, Some(Action::Suspend | Action::Barriers))
+        {
+            return None;
+        }
+        if w.location == Location::Panel {
+            return (!w.directory).then_some(Panel);
+        }
+        if self.at_test_bay() {
+            return Some(Rear);
+        }
+        if w.door {
+            return (self.model != 1
+                && !w.shield_out
+                && !self.behind()
+                && !self.cooling_open()
+                && !self.rack_open())
+            .then_some(Interior);
+        }
+        if w.test != Test::Pending || w.serviced() && !w.off {
+            return None;
+        }
+        if w.suspended
+            && !w.off
+            && !self.empty_at_bay()
+            && !(w.last == Some(Action::Suspend) && w.remaining > 0.)
+        {
+            Some(Barriers)
+        } else {
+            Some(Front)
+        }
+    }
+
+    pub(in crate::live) fn display_press(&self) -> Option<(Vec3, f32)> {
+        let w = self.work();
+        if w.last != Some(Action::Suspend) || w.remaining <= 0. || w.tech || !self.show_worker() {
+            return None;
+        }
+        let screen = cabinet::target(
+            self.model,
+            &cabinet::Pose::default(),
+            cabinet::Part::Display,
+        );
+        let t = w.progress();
+        Some((
+            self.bay.transform_point(screen),
+            eased(t / 0.48) * eased((1. - t) / 0.38),
+        ))
     }
 
     fn lens(
@@ -700,6 +833,34 @@ impl Session {
                 4.65,
                 1.03,
             )
+        } else if let Some(shot) = self.station_shot() {
+            match shot {
+                // Lower the lens as the wheels turn. Keep the display
+                // clear above the hand and the cases beside the worker.
+                StationShot::Front => (self.bay, vec3(0.14, 0.98, 0.54), 0.26, 0.25, 4.65, 1.14),
+                StationShot::Barriers => (self.bay, vec3(0., 0.72, 2.42), -0.43, 0.54, 9.42, 1.24),
+                StationShot::Panel => {
+                    let b = self.panel_layout();
+                    (
+                        self.distribution,
+                        vec3(-0.11, b.center() - 0.16, 0.52),
+                        0.27,
+                        0.19,
+                        4.75,
+                        (b.width() + 0.64) / 2.55,
+                    )
+                }
+                // Show both the returning operator and the test hatch.
+                StationShot::Rear => (self.bay, vec3(-0.12, 1.01, 0.08), -2.29, 0.23, 4.16, 1.15),
+                StationShot::Interior => (
+                    self.bay,
+                    vec3(0.04, 0.99 * outer, 0.25),
+                    0.26,
+                    0.13,
+                    3.49 * outer,
+                    1.28,
+                ),
+            }
         } else if self.travelling() {
             let dest = if let Some(h) = &self.delivery.run {
                 let p = h.goal();
@@ -715,7 +876,37 @@ impl Session {
             let at = self.worker_pose.translation;
             let entry = 1. - eased((at.x + self.lot_extent.x) / 7.);
             let p = at + offset * 0.18 + Vec3::Y * 0.88;
-            if let Some(h) = &self.delivery.run
+            if self
+                .delivery
+                .run
+                .as_ref()
+                .is_some_and(|h| h.approaching_bay())
+            {
+                // The opposite row faces away from the entrance. Pick
+                // up the final push on the cart side of the charger.
+                let follow = Transform::from_translation(p).with_rotation(self.bay.rotation);
+                (follow, Vec3::ZERO, -0.36, 0.64, 8.1, 1.)
+            } else if self.delivery.run.is_none() && w.walking != Some(w.location) {
+                // Follow from the working side of each station. Switch
+                // sides at the existing travel cut rather than orbiting
+                // through the back of the board at the last step.
+                let arriving = self
+                    .travel
+                    .progress(self.distance_left, self.route_length, w.tech)
+                    >= 0.5;
+                let station = if arriving {
+                    w.walking
+                } else {
+                    Some(w.location)
+                };
+                let (base, angle) = if station == Some(Location::Panel) {
+                    (self.distribution, 0.32)
+                } else {
+                    (self.bay, -0.67)
+                };
+                let follow = Transform::from_translation(p).with_rotation(base.rotation);
+                (follow, Vec3::ZERO, angle, 0.59, 7.55, 1.)
+            } else if let Some(h) = &self.delivery.run
                 && h.to.address == kilowatt_tycoon::resources::CartStop::Locker
                 && h.pushing()
                 && (0.24..0.72).contains(&h.progress())
@@ -1275,14 +1466,25 @@ pub(super) fn project(
     let Some(s) = garage.active.as_mut() else {
         return;
     };
-    let (pose, mut dir) = s.poses();
-    if let Some(site) = utilities.get_site(s.order.site) {
-        dir.load = site.phase_loads.total_load() / site.grid_capacity_kva.max(1.);
-    }
+    let (mut pose, mut dir) = s.poses();
     let mut readings = panel::Readings::default();
-    for (i, (id, _)) in s.order.breakers().enumerate() {
-        if let Ok(unit) = chargers.get(id) {
-            readings.record(i, s.work().board.feeds(s.work().circuit, i), unit);
+    if let Some(site) = utilities.get_site(s.order.site) {
+        if site.supply.energized() {
+            dir.load = site.phase_loads.total_load() / site.grid_capacity_kva.max(1.);
+        } else {
+            dir.unpowered = u64::MAX;
+        }
+        for (i, (id, _)) in s.order.breakers().enumerate() {
+            if let Ok(unit) = chargers.get(id) {
+                if !site.supply.feeds(unit) {
+                    dir.unpowered |= 1u64 << i;
+                    if id == s.order.unit {
+                        pose.powered = false;
+                    }
+                    continue;
+                }
+                readings.record(i, s.work().board.feeds(s.work().circuit, i), unit);
+            }
         }
     }
     s.readings = readings;
@@ -1303,13 +1505,26 @@ pub(super) fn project(
         offset: -(rect.min * factor),
     });
     let to = s.lens(orbit.fit, &window, scale.0, &pose, &dir);
-    let speed = if wip_transfer(s.moving()) { 1.7 } else { 1. };
+    let speed = if let Some(t) = s.parking() {
+        0.66 * eased(t / 0.83)
+    } else if s.station_shot().is_some() && !s.locating() {
+        0.64
+    } else if wip_transfer(s.moving()) {
+        1.7
+    } else {
+        1.
+    };
     let cut = s.travelling()
         && s.delivery
             .run
             .as_ref()
             .map_or(s.travel.cut, |run| run.cut());
-    if cut || s.drag.is_some_and(|d| d.target.is_none()) {
+    // A close insert uses the operator's gloves. Change both the camera
+    // and the visible rig on that frame, never midway through a wide shot.
+    let exterior = s.show_worker();
+    let change = s.exterior.is_some_and(|was| was != exterior);
+    s.exterior = (!s.briefing).then_some(exterior);
+    if cut || change || s.drag.is_some_and(|d| d.target.is_none()) {
         **orbit = to;
     } else {
         orbit.approach(to, time.delta_secs().min(0.1) * speed);

@@ -220,7 +220,7 @@ if __name__ == "__main__":
     asyncio.run(
         main(
             Path(
-                sys.argv[1] if len(sys.argv) > 1 else "target/release/examples/network"
+                sys.argv[1] if len(sys.argv) > 1 else "target/release/kwt-server"
             ),
             sys.argv[2] if len(sys.argv) > 2 else "ocpp2.0.1",
         )

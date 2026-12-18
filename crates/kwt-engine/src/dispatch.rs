@@ -6,6 +6,12 @@ use crate::{
     rack::{Conversion, PowerFlow},
 };
 use bevy::prelude::Entity;
+mod board;
+mod panel;
+mod station;
+pub use board::*;
+pub use panel::*;
+pub use station::*;
 mod electrical;
 mod limits;
 mod storage;

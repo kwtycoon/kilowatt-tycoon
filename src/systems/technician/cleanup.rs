@@ -16,31 +16,9 @@ pub fn cleanup_technicians_on_day_end(
     tech_state.reset_for_new_day();
 }
 
-/// Releasing an avatar does not authorize travel or buy parts. The
-/// dispatch phase sees the idle technician later in the same frame.
-pub fn cleanup_exited_technicians(
-    mut commands: Commands,
-    mut tech_state: ResMut<TechnicianState>,
-    technicians: Query<(Entity, &TechnicianMovement), With<Technician>>,
-) {
-    for (entity, movement) in &technicians {
-        if movement.phase == TechnicianPhase::Exited {
-            commands.entity(entity).try_despawn();
-            if tech_state.status() == TechStatus::LeavingSite {
-                tech_state.set_idle();
-            }
-        }
-    }
-}
-
-pub fn recover_orphaned_leaving_technician_system(
-    mut tech_state: ResMut<TechnicianState>,
-    technicians: Query<(), With<Technician>>,
-) {
-    if tech_state.status() == TechStatus::LeavingSite && technicians.is_empty() {
-        tech_state.set_idle();
-    }
-}
+pub use kwt_engine::technician::{
+    cleanup_exited_technicians, recover_orphaned_leaving_technician_system,
+};
 
 pub fn cleanup_sold_site_technician_state(
     mut commands: Commands,

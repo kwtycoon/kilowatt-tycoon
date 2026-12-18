@@ -86,7 +86,7 @@ Archetype strings are parsed in `src/data/tiled_loader.rs` (`parse_archetype`). 
 
 ### Tile Layer (`tiles`)
 
-Contains all base terrain. Each tile ID maps to a `TileContent` variant via `tile_id_to_content()` in `src/data/tiled_loader.rs`. Common tile IDs (0-indexed from tileset):
+Contains all base terrain. Each tile ID maps to a `TileContent` variant via `tile_id_to_content()` in `crates/kwt-engine/src/grid/map.rs`. Common tile IDs (0-indexed from tileset):
 
 | ID | Content | Buildable | Driveable |
 |----|---------|-----------|-----------|
@@ -138,7 +138,7 @@ Tiles that are automatically locked (player cannot sell) are determined by conte
 
 ## Parking Area Behavior
 
-The `parking_area` zone has driveway fill logic in `src/data/loader.rs`:
+The `parking_area` zone has driveway fill logic in `crates/kwt-engine/src/grid/layout.rs`:
 
 ```rust
 if max_y < 11 {
@@ -219,11 +219,12 @@ When adding a new level (as was done for Level 4 - Scooter Alley), touch all of 
 
 | File | Purpose |
 |------|---------|
-| `src/data/tiled_loader.rs` | TMX parsing, archetype recognition, tile ID mapping |
-| `src/data/loader.rs` | Zone processing, tile content parsing, layout application |
+| `crates/kwt-engine/src/grid/map.rs` | TMX parsing and tile ID mapping |
+| `src/data/tiled_loader.rs` | Campaign archetype recognition |
+| `crates/kwt-engine/src/grid/layout.rs` | Template metadata and legacy layout application |
 | `src/states/loading.rs` | Asset loading, TMX map registration, scenario selection |
 | `src/resources/multi_site.rs` | `SiteArchetype` enum, climate offsets, site state |
-| `src/resources/site_grid.rs` | `TileContent` enum, grid placement logic |
+| `crates/kwt-engine/src/grid.rs` | `TileContent` enum, grid placement logic |
 | `src/resources/demand.rs` | Procedural driver generation, per-archetype vehicle mix |
 | `src/systems/ambient_traffic.rs` | Ambient traffic spawning, per-archetype vehicle weights |
 | `src/systems/driver.rs` | Driver spawn system, scheduled + procedural arrivals |

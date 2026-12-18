@@ -28,8 +28,11 @@ pub(super) use quarry::{aggregate, windrow};
 mod sight;
 pub(super) use sight::Obstacle;
 mod streets;
+mod transformers;
 mod trees;
 mod utilities;
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) use transformers::Housing;
 mod water;
 pub(super) const FAR_QUAY: f32 = 8. + water::WIDTH;
 pub(super) use utilities::transformer_size;
@@ -58,6 +61,10 @@ pub(super) fn catalog_block(tile: kilowatt_tycoon::resources::TileContent, kva: 
 }
 
 pub(super) fn install(app: &mut App) {
+    app.add_systems(
+        PostUpdate,
+        transformers::sync.after(super::sync_camera).before(draw),
+    );
     water::install(app);
     paving::install(app);
     trees::install(app);
@@ -448,12 +455,7 @@ pub(super) fn draw(
                 }
                 ChargerPad => forecourt::island(&mut b, grid, i, j, p),
                 WheelStop => forecourt::wheel_stop(&mut b, p),
-                TransformerPad => utilities::transformer(
-                    sight::separate(&mut separate),
-                    x + 2.,
-                    z - 2.,
-                    grid.get_transformer_at(i, j).map_or(0., |t| t.kva),
-                ),
+                TransformerPad => {} // The housing can burn out without a grid edit.
                 BatteryPad => utilities::battery(sight::separate(&mut separate), x + 2., z - 2.),
                 SecurityPad => utilities::security(sight::separate(&mut separate), x + 2., z - 2.),
                 DumpsterPad => locations::bin(sight::separate(&mut separate), x + 2., z - 2.),
@@ -562,7 +564,11 @@ pub(super) fn draw(
         }
     }
     let root = commands
-        .spawn((Transform::default(), Visibility::default()))
+        .spawn((
+            super::lighting::SiteLighting,
+            Transform::default(),
+            Visibility::default(),
+        ))
         .with_children(|parent| {
             if site.archetype == SiteArchetype::Frostpeak {
                 frostpeak::plough(

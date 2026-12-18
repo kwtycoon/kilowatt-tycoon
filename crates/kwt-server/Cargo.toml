@@ -1,0 +1,19 @@
+[package]
+name = "kwt-server"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+kwt-engine = { path = "../kwt-engine", features = ["northstar"] }
+bevy = { version = "0.17", default-features = false, features = ["std"] }
+serde = { version = "1", features = ["derive"] }
+# Keep f32 tariff and meter values in their original decimal representation.
+serde_json = { version = "1", features = ["arbitrary_precision", "float_roundtrip"] }
+crc32fast = "1"
+base64 = "0.22"
+miniz_oxide = "0.8"
+
+[dev-dependencies]
+rand = "0.9"

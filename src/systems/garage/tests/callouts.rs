@@ -63,7 +63,7 @@ impl Job {
         let mut state = SystemState::<Desk>::new(&mut self.world);
         let mut desk = state.get_mut(&mut self.world);
         let mut c = desk.units.get_mut(self.order.unit).unwrap().1;
-        call.finish(&mut c, &mut desk.game, labour, false);
+        call.finish(&mut c, &mut *desk.game, labour, false);
     }
 }
 

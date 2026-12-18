@@ -187,6 +187,8 @@ pub(super) struct Session {
     pub(super) distribution: Transform,
     berth: bool,
     pub(super) worker_pose: Transform,
+    approach: Option<stage::Approach>,
+    exterior: Option<bool>,
     path: Vec<Vec2>,
     route_to: Option<Location>,
     route_check: f32,
@@ -426,10 +428,8 @@ impl Session {
     pub(super) fn walking_pose(&self) -> Option<Transform> {
         (!self.briefing && !self.work().tech).then_some(self.worker_pose)
     }
-    pub(super) fn show_worker(&self) -> bool {
-        !self.briefing
-            && !self.fatal()
-            && (self.placing() || self.travelling() || self.wide || self.locating())
+    pub(super) fn stepping(&self) -> bool {
+        self.approach.is_some() && !self.travelling()
     }
     fn name(&self) -> &'static str {
         if self.work().tech {
@@ -857,6 +857,8 @@ pub(super) fn control(
             root,
             ui_root,
             worker_pose,
+            approach: None,
+            exterior: None,
             path: default(),
             route_to: None,
             route_check: 0.,

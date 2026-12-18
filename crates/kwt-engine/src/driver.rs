@@ -191,7 +191,9 @@ impl VehicleType {
 }
 
 /// Driver behavioral state
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Reflect)]
+#[derive(
+    serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Reflect,
+)]
 pub enum DriverState {
     #[default]
     Arriving,
@@ -207,7 +209,9 @@ pub enum DriverState {
 pub use crate::handling::{ConnectorOperation, PlugPhase};
 
 /// Driver mood for sprite selection
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(
+    serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq, Eq, Hash, Default,
+)]
 pub enum DriverMood {
     #[default]
     Neutral,
@@ -315,7 +319,7 @@ impl VehiclePort {
 
 /// Track the rate at delivery. Seeded visits may already have energy at
 /// their first reading, which receives that reading's rate.
-#[derive(Default, Clone, Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Default, Clone, Debug)]
 pub struct RetailMeter {
     kwh: f32,
     cost: f64,
@@ -331,7 +335,7 @@ impl RetailMeter {
 }
 
 /// Main driver component
-#[derive(Component, Debug, Clone)]
+#[derive(serde::Serialize, serde::Deserialize, Component, Debug, Clone)]
 pub struct Driver {
     /// None preserves authored visits from before connector variants.
     pub inlet: Option<crate::connector::ConnectorStandard>,
@@ -351,6 +355,7 @@ pub struct Driver {
     pub charge_received_kwh: f32,
     pub state: DriverState,
     pub target_charger_id: Option<String>,
+    #[serde(skip)] // Bound by cabinet ID in a station checkpoint.
     pub assigned_charger: Option<Entity>,
     pub assigned_bay: Option<(i32, i32)>,
     /// Grid tile where the driver is waiting for a bay to open (no bay assigned yet).
@@ -482,7 +487,9 @@ pub struct InQueue {
 // ============ Vehicle Movement ============
 
 /// Movement phase for vehicle animation
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(
+    serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq, Eq, Hash, Default,
+)]
 pub enum MovementPhase {
     #[default]
     Arriving, // Driving from entry toward parking spot
@@ -506,7 +513,7 @@ pub enum MovementPhase {
 /// ## Ambient Traffic
 /// Uses manual waypoint interpolation. All fields are actively used:
 /// `waypoints`, `current_waypoint`, and `progress` track movement along the path.
-#[derive(Component, Debug, Clone)]
+#[derive(serde::Serialize, serde::Deserialize, Component, Debug, Clone)]
 pub struct VehicleMovement {
     /// Current movement phase
     pub phase: MovementPhase,

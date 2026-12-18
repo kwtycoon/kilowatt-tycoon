@@ -41,8 +41,15 @@ cargo run
 # Run in release mode (faster)
 cargo run --release
 
-# Run tests
+# Run game tests
 cargo test
+
+# Test the shared station simulation and native server independently
+cargo test --locked -p kwt-engine
+cargo test --locked -p kwt-server
+
+# Replay two minutes at ten sites without launching the game
+cargo run --locked -p kwt-server -- replay 10 120 0
 
 # Check the shared engine and 3D client without a window or audio
 cargo v2-check

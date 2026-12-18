@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/kwt-engine"]
+members = ["crates/kwt-engine", "crates/kwt-server"]
 default-members = ["."]
 exclude = ["v2/sim"]
 resolver = "3"
@@ -92,8 +92,8 @@ futures-util = { version = "0.3", optional = true }
 kwtycoon_sim = { path = "v2/sim" }
 
 [[example]]
-name = "network"
-path = "examples/network/main.rs"
+name = "dirtworks"
+path = "examples/dirtworks.rs"
 required-features = ["headless"]
 
 [[example]]

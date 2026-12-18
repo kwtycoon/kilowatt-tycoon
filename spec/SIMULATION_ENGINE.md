@@ -2,7 +2,7 @@
 
 **Design and local pilot · v2 design baseline `a265a27` · [run the pilot](../tools/network/README.md)**
 
-[`kwt-engine`](../crates/kwt-engine/src/lib.rs) is a workspace member. The game is its first consumer. The [opt-in host](../examples/network/main.rs) reuses the game's Bevy schedule. Drivers take time to reach the charger, wait for access, connect, charge and leave even when nobody is watching.
+The game and [native server](../crates/kwt-server/src/lib.rs) depend directly on [`kwt-engine`](../crates/kwt-engine/src/lib.rs). Each host supplies its own policies and inputs. A station simulates drivers, queues, charging and repairs even with no viewers.
 
 The [Dirtworks day](../src/systems/utility_billing/dirtworks_day.rs) is the financial regression check. The [measurements](NETWORK_BENCHMARK.md) separate one-site physical timing, ten-site capacity and the two-site connected scenario.
 
@@ -10,28 +10,37 @@ The [Dirtworks day](../src/systems/utility_billing/dirtworks_day.rs) is the fina
 
 ## Crate boundaries
 
-The [root package](../Cargo.toml) remains the default member. Both the game and the [native simulator](../examples/network/main.rs) enable the engine's `northstar` feature through this package. The [production schedule](../src/systems/schedule.rs) still registers each simulation step once. Game imports re-export the engine's data types, so each Bevy world has one driver, movement and technician component type.
+The [root package](../Cargo.toml) remains the default workspace member. Each host enables the engine's `northstar` feature independently. The [game schedule](../src/systems/schedule.rs) and [standalone station](../crates/kwt-engine/src/headless/station.rs) register the shared phases and supply their own resources.
 
-| Shared behavior in `kwt-engine` | Inputs and effects in `kilowatt_tycoon` |
+| Shared behavior in `kwt-engine` | Inputs and effects in the game and server |
 | --- | --- |
-| [Metering](../crates/kwt-engine/src/metering.rs) and [pricing](../crates/kwt-engine/src/pricing.rs) consume each interval once, weight demand by duration and split tariffs at boundaries. | Read the clock and grid events, reconcile open visits and post charges to the company ledger. |
-| [Dispatch](../crates/kwt-engine/src/dispatch.rs) reserves physical capacity in arrival order, applies solar, storage and grid limits, and calculates [conversion losses](../crates/kwt-engine/src/rack.rs). | Supply the installed equipment in stable order, weather, service pulses and operator settings. Apply the resulting flows to the cabinets. |
-| [Drivers](../crates/kwt-engine/src/driver.rs) and [sessions](../crates/kwt-engine/src/session.rs) track delivered energy, interruptions, completion, contract and retail receipts. | Resolve charger entities and apply contact loads, faults, ads, reputation and financial postings. |
+| [Map loading](../crates/kwt-engine/src/grid/map.rs), [placement](../crates/kwt-engine/src/grid.rs) and [navigation](../crates/kwt-engine/src/navigation.rs) turn authored terrain into a playable grid with gates, bays, waiting spaces and routes. | Choose the map and campaign settings. Supply prices, orders, site selection and world offsets. |
+| [Equipment](../crates/kwt-engine/src/equipment.rs) creates the site root, assigns local charger IDs, reconciles installed models and binds transformers to placements. | Apply purchased kits and ads, restore saved service history, post refunds and attach sprites. |
+| [Station billing](../crates/kwt-engine/src/metering/station.rs) reconciles open visits, consumes each interval once and accrues operating costs. The [meter](../crates/kwt-engine/src/metering.rs) weights demand by duration and splits import and export at tariff boundaries. | Supply tariff, perk and service rates. Track grid event totals and post charges to the company ledger. |
+| [Station dispatch](../crates/kwt-engine/src/dispatch/station.rs) builds the [breaker panel](../crates/kwt-engine/src/dispatch/panel.rs), ranks requests by arrival, applies solar, storage and grid limits, and records utilization and cabinet flows. | Select the site and supply elapsed time, weather, operating policy, maintenance blocks and scenario effects. |
+| [Transformer protection](../crates/kwt-engine/src/power/thermal.rs) distributes loads across phases and banks, updates temperature and voltage, and calculates throttling, warnings and ignition. | Supply climate, time scale and upgrades. Dispatch firetrucks and apply penalties. |
+| [Charger faults](../crates/kwt-engine/src/faults.rs) enforce output and cooldowns, detect faults, clear software faults and process [remote commands](../crates/kwt-engine/src/faults/remote.rs). [Wear](../crates/kwt-engine/src/faults/wear.rs) uses maintenance, canopy coverage and [radio interference](../crates/kwt-engine/src/rf.rs). | Supply the monitoring contract, incident stream and time. Handle tutorials, scripted events, notifications, service orders, reputation and failure counters. |
+| [Driver lifecycle](../crates/kwt-engine/src/lifecycle.rs) chooses compatible bays, reserves waiting spaces, spawns vehicles, processes arrivals and promotes queues. It handles patience, rerouting, abandoned visits and departures. | Supply demand, bookings, time, site conditions and vehicle visuals. Apply reputation changes and settle payments through the [game systems](../src/systems/driver.rs). |
+| [Station charging](../crates/kwt-engine/src/charging/station.rs) resolves the local outlet, delivers energy, applies contact and wave loads, and closes [session receipts](../crates/kwt-engine/src/session.rs). Closing a receipt updates charger totals, including energy from interrupted sessions. Only completed visits increase the session count. | Provide lake motion and contract rates. Choose tutorial exceptions and apply ads, reputation, financial postings and visual effects. |
 | [Connector handling](../crates/kwt-engine/src/handling.rs) owns fitting, latch confirmation, stuck and returning transitions. [Lead wear](../crates/kwt-engine/src/connector/wear.rs) follows the mated head. | The 3D rig supplies path measurements, physical clearance and rescue timing. The passenger fixture supplies fixed walking times. The flat game retains instant connections. |
-| [Traffic](../crates/kwt-engine/src/traffic.rs) moves vehicles through junctions and handles arrival, departure and retries. [Technicians](../crates/kwt-engine/src/technician.rs) queue jobs, travel, arrive and track billable work. | Supply site-specific lane masks, exits, repair requests, upgrades and the 3D pedestrian surface. The [network calendar](../crates/kwt-engine/src/operations.rs) assigns travel between sites before local dispatch. |
+| [Traffic](../crates/kwt-engine/src/traffic.rs) moves vehicles through junctions and handles arrival, departure and retries. [Lane preferences](../crates/kwt-engine/src/navigation/lanes.rs) route vehicles around stalls and queues. | Supply the road layout and exits for each site. |
+| The [clock](../crates/kwt-engine/src/clock.rs) handles speed, pause, elapsed time, closing intervals and wind-down budgets. [Utility periods](../crates/kwt-engine/src/period.rs) track continuous operation through midnight and offset changes. | Provide elapsed frames and water motion in the campaign. Supply the local start and one tick per network step in the simulator. |
+| The [Bevy schedule](../crates/kwt-engine/src/schedule.rs) orders phases and registers vehicle, energy and crew systems. The [windowless app](../crates/kwt-engine/src/headless.rs) initializes Northstar, site indexes, the clock and messages. | Supply campaign run conditions, scenario systems, network controls, reporting and views. |
+| [Technician dispatch](../crates/kwt-engine/src/technician/dispatch.rs) reconciles requests, queues approvals and prioritizes rescues. [Visits](../crates/kwt-engine/src/technician/visit.rs) advance travel and work, check access and route the worker between jobs. [Repairs](../crates/kwt-engine/src/technician/repair.rs) settle attempts, reset hardware and track retries. | Supply elapsed time, site visibility, upgrades, rates, failure draws and pedestrian access. The [game systems](../src/systems/technician.rs) post ledger entries, reputation and visual feedback. The [headless host](../crates/kwt-server/src/service.rs) admits trips authorized by the network calendar. |
+| [Fleet terms](../crates/kwt-engine/src/fleet.rs) define arrival windows, contracted rates, daily counts and breach rules. | The [game](../src/resources/fleet.rs) manages offers and progression. The [server](../crates/kwt-server/src/contracts.rs) assigns bookings and settles the company account. |
 
-The game and simulator still share site construction, queue assignment, ECS registration and campaign resources through the root package. The standalone server remains a later step. Northstar brings Bevy rendering dependencies into the build. A headless world runs without installing the renderer. The default engine build omits Northstar for lightweight rule tests.
+The standalone station runs both retail and contracted visits. Northstar brings rendering dependencies into the build. The server installs no renderer. The default engine build omits Northstar for lightweight rule tests.
 
 ```text
 kilowatt_tycoon (existing game and v2 fixtures) ──▶ kwt-engine
-kwt-server      (future native runner)          ──▶ kwt-engine
+kwt-server      (native network runner)         ──▶ kwt-engine
 ```
 
 | Package | Responsibility |
 | --- | --- |
-| `kilowatt_tycoon` | Install the shared simulation in the existing Bevy app. Keep campaign rules, saves, progression, input, both views, audio and synthetic feeds. Retain systems here until each can move safely. |
-| `kwt-engine` | Own shared site rules, ECS components, movement, energy accounting, outlet controls, network accounts and scheduling. Keep presentation and protocol transports in the hosts. |
-| `kwt-server` | Add when the [runner can stand alone](NETWORK_SIMULATOR.md#runner-dependencies). Build a headless Bevy app for each site, supply elapsed time and inputs, and handle persistence, real connections and browser access. |
+| `kilowatt_tycoon` | Install the shared simulation in the existing Bevy app. Keep campaign rules, saves, progression, input, both views, audio and synthetic feeds. |
+| `kwt-engine` | Own shared site rules, ECS components, scheduling, site construction, movement, billing, equipment and on-site repairs. |
+| `kwt-server` | Coordinate station worlds, network accounts, fleet bookings, the technician calendar, commands and observations. The [Python adapter](../tools/network/README.md) handles persistence, sockets and browser access. |
 | [`kwtycoon_sim`](../v2/sim/Cargo.toml) | Preserve the independent showcase package and the game's development dependency. Exclude `v2/sim` from the new workspace so its [own lockfile](../v2/sim/Cargo.lock) and standalone tests keep working. |
 
 Keep the root profiles, Bevy patches, [Cargo aliases](../.cargo/config.toml), feature defaults and launch target. Update the [root lockfile](../Cargo.lock) for the local package without unrelated upgrades. When moving ECS systems, match the game's pinned Bevy source and version and its [Northstar dependency](../Cargo.toml). Check for duplicate ECS packages. Build the engine independently so game features cannot hide missing dependencies. The headless host needs no window, GPU, renderer, audio device or connected browser.
@@ -42,11 +51,26 @@ The [game](../src/main.rs) installs [`ChargeOpsPlugin`](../src/lib.rs). [`LivePl
 
 | Existing code | What it already proves | What to reuse |
 | --- | --- | --- |
-| [`station_app`](../src/systems/station.rs) | A windowless Bevy app can run a real property, pathfinding, arrivals, queues, dispatch and charging at a fixed step. | Keep the site roots, equipment sync, Northstar and existing `schedule::configure` and `schedule::vehicles` calls. It still uses image resources and registers some systems by hand. |
+| [`station_app`](../src/systems/station.rs) | A windowless Bevy app can run a real property, pathfinding, arrivals, queues, dispatch and charging at a fixed step. | Keep the site roots, equipment sync, Northstar and existing `schedule::configure` and `schedule::vehicles` calls. It runs without image resources. The host supplies the campaign systems and resources to the shared schedule. |
 | [`dirtworks_full_day`](../src/systems/utility_billing/dirtworks_day.rs) | The station harness runs three MCS cabinets, scripted arrivals, solar, storage, brownouts, utility billing and synthetic OCPP, OCPI and OpenADR observations. | Reuse the scenario, stepping loop and report checks. The fixture explicitly runs closing systems. Preserve that order and close once. |
 | [Energy traces](../tests/energy_trace_test.rs) | Small prepared visits isolate final intervals, interruptions, service limits and pricing. | Keep these expectations independent of the full-day harness. They make a mismatch easier to diagnose. |
 
-The native `headless` feature shares [station setup](../src/systems/station.rs) and the full-day fixture with the example. The fixture uses accelerated time, instant handling and synthetic feeds. The [headless tests](../src/systems/headless/tests.rs) separately compare an independent v2 service-clock run with the elapsed-time runner at every tick. Real-time handling uses the shared timing waypoints with fixed passenger walking times. The game still derives its walking times from the rig.
+The game's `headless` feature enables the [Dirtworks example](../examples/dirtworks.rs), an accelerated campaign day with instant handling and synthetic feeds. The [campaign parity test](../src/systems/station/parity.rs) compares driver movement and outlet states with an independently clocked engine station every tick. The server builds without game features.
+
+### Run a standalone station
+
+The [station example](../crates/kwt-engine/examples/station.rs) runs two simulated minutes without the game crate. Enable the `northstar` feature. Construct [`headless::Station`](../crates/kwt-engine/src/headless/station.rs) with the maps directory, site ID, [layout](../crates/kwt-engine/src/headless/layout.rs), local start in seconds and seed. Each `step()` advances one 30 Hz interval. Call `script()` once before each step while accepting the fixture's arrival waves, or supply a driver schedule directly. Stop supplying arrivals and keep stepping to drain the station.
+
+After a completed step, call [`Station::checkpoint()`](../crates/kwt-engine/src/headless/station/checkpoint.rs) before issuing the next inputs. Store the versioned `StationCheckpoint` with a lossless Serde codec. For JSON enable `serde_json`'s `float_roundtrip` feature to preserve fractional meter balances. `Station::restore(maps, checkpoint)` builds a fresh world, verifies the layout, rebinds visits, queues, controls and repair requests by stable IDs, and resumes both random streams. The next `step()` advances exactly one interval. The host must restore its own extensions and observers before stepping. Campaign saves keep their existing format.
+
+The [engine tests](../crates/kwt-engine/tests/headless.rs) build all four layouts, run Quick Charge Express through departure and settle a visit across a price change at midnight. The [network parity test](../crates/kwt-server/src/tests.rs) checks each outlet's active state, lead, power, revenue and receipt sequence every tick for two minutes per layout.
+
+```sh
+cargo run --locked -p kwt-engine --features northstar --example station
+cargo test --locked -p kwt-engine --features northstar --test headless
+cargo test --locked -p kwt-server standalone_station_matches_network_outlets_each_tick
+cargo run --locked -p kwt-server -- replay 10 120 0
+```
 
 ## Incremental extraction
 
@@ -80,7 +104,7 @@ Check receipt, site revenue, company ledger, cash and completed count separately
 
 ### First extraction
 
-[`session_demand` and its tests](../crates/kwt-engine/src/charging.rs) retain the final-interval arithmetic. For a 150 kW offer over 60 seconds with 0.5 kWh remaining, the average demand is 30 kW. [Game dispatch](../src/systems/power_dispatch.rs) calls this rule after battery acceptance and before capacity allocation. The game retains an independent dispatch test.
+[`session_demand` and its tests](../crates/kwt-engine/src/charging.rs) retain the final-interval arithmetic. For a 150 kW offer over 60 seconds with 0.5 kWh remaining, the average demand is 30 kW. [Station dispatch](../crates/kwt-engine/src/dispatch/station.rs) calls this rule after battery acceptance and before capacity allocation. The game retains an independent dispatch test.
 
 The [vehicle battery](../crates/kwt-engine/src/driver/battery.rs) passes numerical inputs to `AcceptanceCurve`. The [energy module](../crates/kwt-engine/src/energy.rs) supplies shared balances and meter samples. Keep serialized names and unit conversions stable as more wrappers move.
 
@@ -92,12 +116,12 @@ The [resource installer](../src/resources/mod.rs) and [`Company` save](../src/sa
 
 | Concern and v2 starting point | Shared by the network | Owned by each site |
 | --- | --- | --- |
-| [`MultiSiteManager` and `SiteState`](../src/resources/multi_site.rs), [`BelongsToSite`](../src/components/site.rs) | Site directory, durable identities, membership and configuration revisions | Layout, installed equipment, local entities, electrical topology and operating state |
-| [`GameClock`](../src/resources/game_clock.rs) and [time systems](../src/systems/time.rs) | One simulation timeline, interval boundaries and run policy | Local calendar, opening hours, tariff windows, weather, demand and random streams |
-| [Chargers](../src/components/charger.rs) and [drivers](../src/systems/driver.rs) | Station identity mapping, policy defaults and network reporting | Charger state, arrivals, queue, contact, allocation, energy, customer visits, receipts and satisfaction |
+| [`MultiSiteManager` and `SiteState`](../src/resources/multi_site.rs), [`BelongsToSite`](../crates/kwt-engine/src/site.rs) | Site directory, durable identities, membership and configuration revisions | Layout, installed equipment, local entities, electrical topology and operating state |
+| [`GameClock`](../crates/kwt-engine/src/clock.rs) and [time systems](../src/systems/time.rs) | One simulation timeline, interval boundaries and run policy | Local calendar, opening hours, tariff windows, weather, demand and random streams |
+| [Chargers](../crates/kwt-engine/src/charger.rs) and [drivers](../crates/kwt-engine/src/lifecycle.rs) | Station identity mapping, policy defaults and network reporting | Charger state, arrivals, queue, contact, allocation, energy, customer visits, receipts and satisfaction |
 | [`GameState`](../src/resources/game_state.rs) and [ledger](../src/resources/ledger.rs) | Company ledger, cash balance and company totals | Site counters, meter registers, utility periods, pending costs and amounts earned |
 | [`FleetContractManager`](../src/resources/fleet.rs) and [fleet systems](../src/systems/fleet.rs) | Contract terms, booking windows, assignments, performance, penalties and retainers | Assigned vehicle, agreed rate, physical service and outcome |
-| [`TechnicianState`](../src/resources/technician.rs) and [repair requests](../src/resources/repair_requests.rs) | Work orders, dispatch approval, roster, availability, travel and bookings | Fault occurrence, local repair request, bay access, work, parts consumed and release |
+| [`TechnicianState`](../crates/kwt-engine/src/technician.rs) and [repair requests](../crates/kwt-engine/src/technician/requests.rs) | Work orders, dispatch approval, roster, availability, travel and bookings | Fault occurrence, local repair request, bay access, work, parts consumed and release |
 
 The campaign keeps progression, reputation rewards, win conditions, view selection and day reports. The host handles storage, authentication, subscriptions and sockets. Pass stable IDs and amounts across worlds. Keep Bevy entities and presentation resources local.
 
@@ -105,16 +129,16 @@ The campaign keeps progression, reputation rewards, win conditions, view selecti
 
 Keep the existing simulation running when rendering is absent. Extract each dependency with a comparison against v2.
 
-1. **Route and drive.** Use [`schedule::vehicles`](../src/systems/schedule.rs) with site pathfinding, Northstar and the [shared vehicle systems](../crates/kwt-engine/src/traffic.rs). Preserve transforms, footprints, lane choice, braking, junction conflicts, reversing, blocked paths and rerouting. Movement consumes the next path cell and updates `AgentPos`. A reservation cannot park a vehicle or free an occupied bay.
+1. **Route and drive.** Use [`schedule::vehicles`](../crates/kwt-engine/src/schedule.rs) with site pathfinding, Northstar and the [shared vehicle systems](../crates/kwt-engine/src/traffic.rs). Preserve transforms, footprints, lane choice, braking, junction conflicts, reversing, blocked paths and rerouting. Movement consumes the next path cell and updates `AgentPos`. A reservation cannot park a vehicle or free an occupied bay.
 2. **Wait and park.** Retain waiting tiles, queue promotion, patience, the trip from the waiting area to the bay and actual arrival detection. Keep the vehicle in the simulation during departure until it reaches the exit. Check congestion and clearance with the [traffic fixtures](../src/systems/northstar_movement/queue_test.rs) and [turning tests](../v2/live/parking_test/clearance.rs).
-3. **Connect and disconnect.** Both the [3D rig](../v2/live/handling/latch.rs) and [headless host](../src/systems/headless/mod.rs) call the same [latch controller](../crates/kwt-engine/src/handling.rs). A short charge still needs time to step away. An interrupted approach must return from the reached depth. A stuck lead waits for a release and any physical handover. [Instant handling](../src/systems/driver.rs) remains available for existing 2D play and legacy fixtures.
+3. **Connect and disconnect.** Both the [3D rig](../v2/live/handling/latch.rs) and [headless passenger](../crates/kwt-engine/src/headless/passenger.rs) call the same [latch controller](../crates/kwt-engine/src/handling.rs). A short charge still needs time to step away. An interrupted approach must return from the reached depth. A stuck lead waits for a release and any physical handover. [Instant handling](../src/systems/driver.rs) remains available for existing 2D play and legacy fixtures.
 4. **Display the result.** The [3D traffic view](../v2/live/traffic.rs) projects movement into meshes, steering and suspension. Keep animation, camera effects and sound in the client. The shared simulation owns positions, occupancy, readiness and completion. A remote camera change cannot alter the pace of handling.
 
 Install exactly one writer for connector phases per world. Enabling `PhysicalConnections` without a system advancing `ConnectorOperation` would strand drivers in `Fitting`. The [admission checks](CONTROL_AUTHORITIES.md#physical-readiness) apply even with no client.
 
 ### Preserve the production schedule
 
-[`SystemsPlugin`](../src/systems/mod.rs) calls [`schedule::install`](../src/systems/schedule.rs). Extract registrations in place. Retain the set names, explicit ordering edges, deferred command visibility and run conditions that the game depends on. Keep game-specific run conditions and registration in the game. An engine calculation can ship while its ECS wrapper stays in v2. Share the entire system only when its resources, queries and outputs can be used by both hosts.
+[`SystemsPlugin`](../src/systems/mod.rs) calls [`schedule::install`](../src/systems/schedule.rs). The [engine schedule](../crates/kwt-engine/src/schedule.rs) accepts the visibility, play and open-station conditions from the host. Retain the set names, explicit ordering edges, deferred command visibility and run conditions that the game depends on. Keep game-specific run conditions and registration in the game. An engine calculation can ship while its ECS wrapper stays in v2. Share the entire system only when its resources, queries and outputs can be used by both hosts.
 
 1. Apply site selection, input, time, environment and grid synchronization in their existing order. A network site takes its identity from the host.
 2. Run spawning, pathfinding, movement and arrival before charger updates. Preserve the current handling phase and deferred command visibility. A seated connector becomes eligible at the next appropriate admission check.
@@ -122,15 +146,21 @@ Install exactly one writer for connector phases per world. Enabling `PhysicalCon
 4. Run dispatch, charge the vehicle, assign queued drivers, update patience and thermal state, then consume the interval in utility billing. Keep grid input, cabinet losses, service tests and energy at the vehicle distinct.
 5. In the game, leave `ActionExecution` after billing. Keep booking and hero work available before opening. Preserve closing settlement before [OCPP](../src/ocpp/mod.rs) and [OCPI](../src/ocpi/mod.rs) observe the visit. [OpenADR](../src/openadr/mod.rs) observes utility billing.
 
-The [production ordering test](../src/systems/schedule/tests.rs) checks dependencies. The [live plugin test](../v2/live/schedule_test.rs) initializes schedules. Neither proves a sale ran once. Count registrations and observe actual intervals in the fixtures. Keep [dispatch](../src/systems/power_dispatch.rs), [charging](../src/systems/driver.rs) and [billing](../src/systems/utility_billing.rs) in `PowerDispatch`, `ChargingUpdate` and `UtilityBilling` respectively. Billing consumes a pending sample, so a second invocation can otherwise go unnoticed.
+The [production ordering test](../src/systems/schedule/tests.rs) checks dependencies. The [live plugin test](../v2/live/schedule_test.rs) initializes schedules. Neither proves a sale ran once. Count registrations and observe actual intervals in the fixtures. Keep [dispatch](../src/systems/power_dispatch.rs), [charging](../src/systems/driver.rs) and [billing](../src/systems/utility_billing.rs) in `PowerDispatch`, `ChargingUpdate` and `UtilityBilling` respectively. Billing consumes a pending sample, so a second invocation can otherwise go unnoticed. The [standalone interval tests](../crates/kwt-engine/tests/station_energy.rs) exercise the same engine code in a plain Bevy world. They check that a service pulse contributes to transformer load and the utility bill while the driver pays only for energy delivered to the vehicle.
 
-Keep site roots and transforms as simulation inputs. The existing test harness can use empty image resources during extraction. Move visual work in [scene construction](../src/systems/scene.rs), floating money and toasts behind observations. Verify the one-site run without installing a renderer or loading graphics assets.
+Keep site roots and transforms as simulation inputs. The [engine construction test](../crates/kwt-engine/tests/site.rs) builds Quick Charge Express directly in a Bevy world and replaces hardware on occupied pads. The [headless visit test](../crates/kwt-server/src/tests.rs) checks that the station completes visits without image resources or charger sprites. The game attaches artwork in [scene construction](../src/systems/scene.rs).
 
 ### Preserve site selection
 
 Reuse the [OCPI objects for the selected site](BROWSER_VIEWER.md#browser-handoff) as inputs to the game. The [one-time import](BROWSER_VIEWER.md#physics-and-controls) creates normal Bevy entities. After loading, the local game renders directly from its own world.
 
 The campaign stores multiple properties but dispatch, charging, billing and [protocol observations](../src/protocol_session.rs) follow `viewed_site_id`. Preserve the inactive-property test and existing exceptions like [demand boosts](../src/systems/time.rs). In E6 give each world one owned, selected property. The host supplies the same interval to every site. Changing a browser subscription cannot select the simulated property or advance time.
+
+### Charger incidents
+
+Keep the state check and cooldown step before fault injection. Run detection, driver ejection and downtime in that order before dispatch. Injection cuts power immediately. Detection uses elapsed time across midnight. A reported software fault still waits for the contract delay before automatic repair. A physically trapped driver keeps the bay after payment until the lead is released.
+
+The [engine tests](../crates/kwt-engine/tests/station_faults.rs) use explicit draws and a plain Bevy world. The [headless tests](../crates/kwt-server/src/tests.rs) cover midnight, replay, a jammed visit and technician handoff. Run `cargo test --locked -p kwt-engine --test station_faults` and `cargo test --locked --features v2,headless --lib -- headless::` for those paths.
 
 ### Visits and settlement
 
@@ -142,32 +172,35 @@ Keep [`settle_meter`](../src/systems/driver.rs) and the current `GameState` call
 
 ### Continuous time
 
-- **Campaign and Dirtworks regression.** Keep [`GameClock`](../src/resources/game_clock.rs), pause, speed multipliers, the final fractional interval, wind-down and [day-end reporting](../src/states/day_end/report.rs). The report flushes costs across owned sites and resets meters.
+- **Campaign and Dirtworks regression.** Keep [`GameClock`](../crates/kwt-engine/src/clock.rs), pause, speed multipliers, the final fractional interval, wind-down and [day-end reporting](../src/states/day_end/report.rs). The report flushes costs across owned sites and resets meters.
 - **Headless real time from E5.** Start with one fixed 30 Hz simulation step at 1× elapsed time. Drive the existing ordered Bevy schedule once per step. Movement, handling, charging, thermal state and billing share the same elapsed interval. Keep the campaign speed settings local. Audit `visual_multiplier` in movement, `drama_multiplier` in thermal logic and the 3D handling rate. Each must consume elapsed time only once on the server.
 - **Late ticks.** Track elapsed time with a monotonic clock. Preserve outstanding time and run bounded catch-up steps. Report lag instead of skipping motion or stretching one step. [Vehicle movement](../crates/kwt-engine/src/traffic.rs) limits progress per traffic update. A one-second jump changes how far cars can travel. Protocol deadlines, snapshots and rendering never trigger a simulation step.
-- **Local midnight.** Split the interval at the boundary. Close only that site's period. Carry open visit energy and accrued price forward without counting it again. Keep outlet registers, queues, repair progress and transaction bindings. Preserve first-come order using a monotonic start sequence. [Dispatch](../src/systems/power_dispatch.rs) currently sorts by time of day, which wraps. Leave the campaign's closing behavior intact.
+- **Local midnight.** [`Periods::advance`](../crates/kwt-engine/src/period.rs) closes the local utility meter before the first tick of the new day. The customer retains the accrued price and energy. When the receipt arrives, the engine settles the carried kWh in each earlier period exactly once. It rebases local session starts to keep first-come ordering through midnight and UTC offset changes. Queues, hardware and technician work stay live.
 
 Test an older vehicle charging across midnight, a new arrival after midnight and a price change. Reconcile energy in each period and one final receipt. Repeat across a restart and with a second site in a different time zone. Ending a run is a separate explicit operation.
 
 ### Technician visits
 
-Start E8 with one technician. [`RepairRequestRegistry`](../src/resources/repair_requests.rs) matches site, charger and fault occurrence. [`TechnicianState`](../src/resources/technician.rs) represents one company worker. Keep future bookings outside the [recoverable dispatch queue](../src/systems/technician/dispatch.rs).
+The engine models one technician. [`RepairRequestRegistry`](../crates/kwt-engine/src/technician/requests.rs) matches the site, charger and fault occurrence. The game supplies the [campaign rate card](../src/resources/technician.rs). The [network calendar](NETWORK_SIMULATOR.md#work-orders-and-technician-visits) keeps future bookings outside the local queue and advances travel between sites once. The headless host rechecks the incident and places the technician on the property before local dispatch.
 
-1. Preserve the campaign's [visible technician check](../src/systems/technician.rs) and [offscreen waiting tests](../tests/day_boundary_hardening_test.rs). In the headless world, simulate the technician's walk from the entrance to the assigned work position. Derive readiness from movement and access without requiring a rendered avatar. Both hosts must check the correct charger, customer access, connector state and isolation.
-2. The [network calendar](NETWORK_SIMULATOR.md#work-orders-and-technician-visits) advances travel once after site confirmation. The site revalidates on arrival, applies work and verification, then reports outcome and release separately. Retain the request's parts billing guard across retries. Compare with [paused booking and billing tests](../src/systems/hero_incidents.rs).
-3. Defer a second worker until [equipment lock ownership](../src/systems/garage/settlement/isolation.rs) distinguishes individual technicians across reassignment and restart. Today `Worker::Technician` identifies a role.
+Both hosts use [`Crew`](../crates/kwt-engine/src/technician/crew.rs) to check the worker's site, cabinet, phase and bay. The headless worker walks from the entrance without a renderer. The engine checks customer access, connector state and service holds before advancing billable time. The 3D host also supplies physical approach and contact information. [Billing](../crates/kwt-engine/src/technician/billing.rs) charges parts once per request and labour per attempt. [Approved service calls](../crates/kwt-engine/src/technician/service.rs) retain the installation details and price cap.
+
+Run `cargo test --locked -p kwt-engine --test technician` for [standalone dispatch and repair checks](../crates/kwt-engine/tests/technician.rs). Add `--features northstar` for worker positioning. Host regressions cover [offscreen waiting](../tests/day_boundary_hardening_test.rs), [paused booking and billing](../src/systems/hero_incidents.rs) and [headless handoff](../crates/kwt-server/src/tests.rs).
+
+Defer a second worker until [equipment lock ownership](../src/systems/garage/settlement/isolation.rs) distinguishes individual technicians across reassignment and restart. Today `Worker::Technician` identifies a role.
 
 ## Regression checks
 
 Run the relevant gates before and after each extraction. Keep [electrical protection](../src/systems/power_dispatch/protection_tests.rs), [legacy saves](../src/save/tests/compat.rs), [site isolation](../tests/multi_site_test.rs), [ledger reconciliation](../tests/ledger_integration_test.rs) and [fleet resume](../src/systems/fleet.rs) covered. Check opening saves, paused and closed stations, interrupted Garage work, site switching and F6.
 
-CI tests the engine independently. The game remains the default workspace member, so its test command alone can miss failures in engine unit tests.
+CI tests the engine and server independently and checks the server dependency tree for either game package. The game remains the default workspace member.
 
 ```sh
 cargo test --locked -p kwt-engine
 cargo check --locked -p kwt-engine --features northstar
+cargo test --locked -p kwt-server
 cargo test --locked --workspace --features v2,headless --lib --bins --tests
-cargo test --locked --features v2,headless --lib -- headless:: dirtworks_full_day
+cargo test --locked --features v2,headless --lib -- campaign_clock_and_elapsed_host_agree dirtworks_full_day
 cargo check --locked -p kwt-engine --target wasm32-unknown-unknown
 cargo tree --locked -p kwt-engine --edges normal
 ```

@@ -2,7 +2,9 @@
 
 use bevy::prelude::*;
 
-use crate::components::driver::{Driver, DriverState, MovementPhase, VehicleMovement};
+use crate::components::driver::{Driver, VehicleMovement};
+#[cfg(test)]
+use crate::components::driver::{DriverState, MovementPhase};
 use crate::components::power::Transformer;
 use crate::resources::{GameClock, GameState, MultiSiteManager};
 use crate::states::AppState;
@@ -46,29 +48,10 @@ pub fn time_system(
         .map_or(dt, |t| t.delta_secs().min(0.25).max(dt));
     let weather = environment.map_or_else(default, |env| env.current_weather);
     game_clock.lake.advance(dt * speed, shown * speed, weather);
-    game_clock.tick(dt);
-
-    // When the day timer completes, begin the wind-down phase.
-    // Charging sessions are ended immediately by `day_ending_system` and vehicles
-    // drive off the map. The actual DayEnd transition happens once all drivers have exited.
-    if game_clock.is_day_complete() && !game_clock.day_ending {
-        info!(
-            "Day {} timer complete at game_time {:.0} — winding down",
-            game_clock.day, game_clock.game_time
-        );
-        game_clock.day_ending = true;
-        game_clock.day_ending_since = game_clock.total_real_time;
-        // Snap the clock to 23:59 so the HUD shows 11:59 PM during wind-down.
-        // (tick() will no longer advance game_time while day_ending is true.)
-        game_clock.game_time = 86340.0; // 23h 59m 0s
+    if game_clock.advance_shift(dt) {
+        info!("Day {} timer complete — winding down", game_clock.day);
     }
 }
-
-/// At 1x a bus can still be leaving the far side of the depot after
-/// five seconds. Give moving traffic time to clear without ever extending
-/// the billing day. A blocked road keeps the original five-second timeout.
-const STALLED_SECS: f32 = 5.;
-const MAX_WIND_DOWN_SECS: f32 = 30.;
 
 type MovingTraffic = (
     Changed<Transform>,
@@ -98,15 +81,11 @@ pub fn day_ending_system(
     mut transformers: Query<&mut Transformer>,
     firetrucks: Query<Entity, With<EmergencyFiretruck>>,
     moving: Query<(&crate::components::BelongsToSite, Has<Driver>), MovingTraffic>,
-    mut last_movement: Local<f32>,
-    mut travel: Local<f32>,
-    mut previous_elapsed: Local<f32>,
+    mut wind_down: Local<kwt_engine::clock::WindDown>,
     handling: Query<(), With<crate::components::ConnectorOperation>>,
 ) {
     if !game_clock.day_ending {
-        *last_movement = 0.;
-        *travel = 0.;
-        *previous_elapsed = 0.;
+        *wind_down = default();
         return;
     }
     if game_clock.in_service() && game_clock.is_paused() {
@@ -122,74 +101,24 @@ pub fn day_ending_system(
                 .iter()
                 .any(|(_, _, at, _)| at.site_id == road.site_id)
     });
-    // Releasing a plug and boarding also count as progress.
-    if clearing || !handling.is_empty() {
-        *last_movement = wind_down_elapsed;
-    }
-    // Budget the same distance at 1x or 2x, even if the player changes
-    // speed while the last customers leave. Pausing consumes no budget.
-    *travel +=
-        (wind_down_elapsed - *previous_elapsed).max(0.) * game_clock.speed.drama_multiplier();
-    *previous_elapsed = wind_down_elapsed;
-    let force_end =
-        *travel >= MAX_WIND_DOWN_SECS || wind_down_elapsed - *last_movement >= STALLED_SECS;
+    let responding = !firetrucks.is_empty();
+    let force_end = wind_down.timed_out(&game_clock, clearing || !handling.is_empty(), responding);
 
     let mut any_remaining = false;
 
     for (mut driver, movement, belongs, fleet) in &mut drivers {
-        match driver.state {
-            // End active charging sessions — credit partial revenue and depart
-            DriverState::Charging => {
-                if let Some(charger_entity) = driver.assigned_charger
-                    && let Ok(mut charger) = chargers.get_mut(charger_entity)
-                {
-                    let revenue = super::driver::settle_meter(
-                        &mut game_state,
-                        &mut charger,
-                        multi_site.get_site_mut(belongs.site_id),
-                        &driver,
-                        fleet,
-                        game_clock.game_time,
-                    );
-
-                    info!(
-                        "Day ending: {} partial session — {:.1} kWh, ${:.2}",
-                        driver.id, driver.charge_received_kwh, revenue
-                    );
-                }
-                driver.state = DriverState::Leaving;
-                any_remaining = true;
+        any_remaining |= driver.wind_down(movement.phase, |driver, charger_entity| {
+            if let Ok(mut charger) = chargers.get_mut(charger_entity) {
+                super::driver::settle_meter(
+                    &mut game_state,
+                    &mut charger,
+                    multi_site.get_site_mut(belongs.site_id),
+                    driver,
+                    fleet,
+                    game_clock.game_time,
+                );
             }
-
-            // Queued / waiting / frustrated drivers leave immediately
-            DriverState::Queued | DriverState::WaitingForCharger | DriverState::Frustrated => {
-                driver.state = DriverState::Leaving;
-                driver.waiting_tile = None;
-                any_remaining = true;
-            }
-
-            // Arriving drivers that have parked leave immediately; in-transit ones
-            // will be caught on the next frame once they park.
-            DriverState::Arriving => {
-                if movement.phase == MovementPhase::Parked {
-                    driver.state = DriverState::Leaving;
-                    driver.waiting_tile = None;
-                }
-                any_remaining = true;
-            }
-
-            // Completed drivers are transitioning to departure — let them continue
-            DriverState::Complete => {
-                any_remaining = true;
-            }
-
-            // Already departing — just wait for them to exit
-            DriverState::Leaving | DriverState::LeftAngry => {
-                if movement.phase != MovementPhase::Exited {
-                    any_remaining = true;
-                }
-            }
-        }
+        });
     }
 
     if let Some(site) = multi_site.active_site_mut() {
@@ -200,8 +129,7 @@ pub fn day_ending_system(
 
     // Block day transition while the fire sequence is still playing out
     let fire_active = transformers.iter().any(|t| t.on_fire);
-    let firetrucks_active = !firetrucks.is_empty();
-    if fire_active || firetrucks_active {
+    if fire_active || responding {
         any_remaining = true;
     }
 

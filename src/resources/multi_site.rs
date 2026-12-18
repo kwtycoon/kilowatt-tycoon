@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
 pub use super::rf::RfEnvironment;
-use super::site_grid::SiteGrid;
+use super::site_grid::{EquipmentResale, SiteGrid};
 use super::{
     BessState, ChargerQueue, DemandState, DriverSchedule, GridEventState, GridImport,
     ServiceStrategy, SiteEnergyConfig, SiteUpgrades, SolarState, UtilityMeter,
@@ -274,7 +274,7 @@ impl ScenarioEffects {
     }
 }
 
-pub use kwt_engine::dispatch::SupplyLimit;
+pub use kwt_engine::dispatch::{SiteSupply, SupplyLimit};
 
 /// Complete state for a single site
 ///
@@ -363,6 +363,9 @@ pub struct SiteState {
     pub thermal_throttle_factor: f32,
     #[serde(skip)]
     pub supply_limit: SupplyLimit,
+    /// Present service availability, independent of the last metered interval.
+    #[serde(skip)]
+    pub supply: SiteSupply,
 
     /// Remaining game-seconds of hacker overload attack (0 = inactive).
     /// While active, load shedding is bypassed and chargers draw max power.
@@ -453,6 +456,7 @@ impl SiteState {
             pending_charger_kits: Vec::new(),
             thermal_throttle_factor: 1.0,
             supply_limit: SupplyLimit::None,
+            supply: SiteSupply::default(),
             hacker_overload_remaining_secs: 0.0,
             scenario_effects: ScenarioEffects::default(),
             rf_environment: RfEnvironment::default(),
@@ -479,34 +483,19 @@ impl SiteState {
         )
     }
 
-    /// Combined supply for planning. Direct AC uses its own secondary and
-    /// never consumes DC transformer capacity. Dispatch checks each path.
     pub fn effective_capacity_kva(&self) -> f32 {
-        let bays = self.grid.get_charger_bays();
-        let ac = bays.iter().filter(|(_, _, c)| !c.is_dcfc()).count();
-        if ac == bays.len() && (ac > 0 || !self.grid.has_transformer()) {
-            return self.grid_capacity_kva;
-        }
-        let ac_kva = if self.archetype == SiteArchetype::ScooterHub {
-            10.56
-        } else {
-            11.5
-        };
-        (self.grid.total_transformer_capacity() + ac as f32 * ac_kva).min(self.grid_capacity_kva)
+        kwt_engine::dispatch::Service::from(self).effective_capacity_kva()
     }
 
     /// Utility import limit. Onsite supply may offset a temporary penalty,
     /// but the charging lineup always has its own gross contract ceiling.
     pub fn dispatch_limit_kva(&self) -> f32 {
-        let base = self.grid_capacity_kva;
-        // Apply capacity penalties from active scenario effects and grid events.
-        let grid_event_penalty = self
+        let event = self
             .grid_events
             .active_event
-            .map_or(0.0, |e| e.capacity_reduction());
-        let scenario_penalty = self.scenario_effects.capacity_penalty();
-        let total_penalty = (grid_event_penalty + scenario_penalty).min(0.9);
-        base * (1.0 - total_penalty)
+            .map_or(0., |e| e.capacity_reduction());
+        kwt_engine::dispatch::Service::from(self)
+            .dispatch_limit_kva(event, self.scenario_effects.capacity_penalty())
     }
 
     /// Get the world offset for this site (for positioning entities)
@@ -666,19 +655,8 @@ impl MultiSiteManager {
         // Load grid directly from TMX (single source of truth)
         if let Some(tiled_handle) = game_data.tiled_maps.get(&listing.archetype) {
             if let Some(tiled_asset) = tiled_assets.get(tiled_handle) {
-                // Extract initial layout to get zone-based entry/exit positions
-                let template =
-                    crate::data::tiled_loader::extract_template_from_map(&tiled_asset.map);
-                if let Some(ref template) = template
-                    && let Some(ref layout) = template.initial_layout
-                    && let Some(entry_pos) = layout.entry_pos
-                    && let Some(exit_pos) = layout.exit_pos
-                {
-                    site_state.grid = crate::data::tiled_loader::build_site_grid_from_map(
-                        &tiled_asset.map,
-                        entry_pos,
-                        exit_pos,
-                    );
+                if let Some((_, grid)) = kwt_engine::grid::map::site_from_map(&tiled_asset.map) {
+                    site_state.grid = grid;
                     info!("Loaded grid from TMX for {}", listing.name);
                 } else {
                     error!(

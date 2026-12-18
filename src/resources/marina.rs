@@ -69,6 +69,12 @@ pub struct Lake {
     exposure: f32,
 }
 
+impl kwt_engine::charger::CableMotion for Lake {
+    fn travel(&self, berth: Transform, dc: bool, rated_kw: f32, fraction: f32) -> f32 {
+        self.flex_metres(berth, boot(dc, rated_kw), fraction)
+    }
+}
+
 impl Lake {
     pub fn advance(&mut self, simulated: f32, displayed: f32, weather: WeatherType) {
         self.previous = self.now;
@@ -116,15 +122,7 @@ impl Lake {
     }
 }
 
-pub fn berth(x: i32, y: i32, width: i32, height: i32) -> Transform {
-    // Same four metre grid as the 3D world. All marina slips face land.
-    Transform::from_xyz(
-        (2 * x + 1 - width) as f32 * 2.,
-        0.,
-        (height - 2 * y - 1) as f32 * 2.,
-    )
-    .with_rotation(Quat::from_rotation_y(std::f32::consts::PI))
-}
+pub use kwt_engine::charging::berth;
 
 pub fn boot(dc: bool, rated_kw: f32) -> Vec3 {
     // Cable exit from the moulded grip, in boat-local metres. The live

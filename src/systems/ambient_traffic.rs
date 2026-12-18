@@ -6,8 +6,8 @@
 
 use bevy::prelude::*;
 use bevy_northstar::prelude::*;
+use kwt_engine::lifecycle::{diversion_bay, divert_vehicle};
 use rand::Rng;
-use rand::prelude::IteratorRandom;
 
 use crate::components::VehicleFootprint;
 use crate::components::driver::{DriverMood, MovementPhase, VehicleMovement, VehicleType};
@@ -105,8 +105,7 @@ pub fn spawn_drive_by_vehicle(
     commands: &mut Commands,
     root_entity: Entity,
     grid: &SiteGrid,
-    image_assets: &ImageAssets,
-    images: &Assets<Image>,
+    art: Option<(&ImageAssets, &Assets<Image>)>,
     vehicle_type: VehicleType,
     direction: TrafficDirection,
     speed: f32,
@@ -150,8 +149,6 @@ pub fn spawn_drive_by_vehicle(
         length_tiles: footprint_len,
     };
 
-    let mood_image = get_mood_image(image_assets, mood);
-
     // bevy_northstar components for pathfinding
     let agent_pos = AgentPos(UVec3::new(start_grid_x as u32, road_y as u32, 0));
     let pathfind = Pathfind::new_2d(end_grid_x as u32, road_y as u32).mode(PathfindMode::AStar);
@@ -187,7 +184,10 @@ pub fn spawn_drive_by_vehicle(
         // Capture entity ID for use in child sprites
         ambient_entity = entity_commands.id();
 
-        // Spawn visual sprites as children within the same spawn block
+        let Some((image_assets, images)) = art else {
+            return;
+        };
+        let mood_image = get_mood_image(image_assets, mood);
         entity_commands.with_children(|vehicle_parent| {
             // Spawn vehicle sprite (scale adjusted for PNG)
             // Z = 2.0 to render above parking lines/decals (Z ~1.3)
@@ -230,11 +230,11 @@ pub fn spawn_ambient_traffic(
     time: Res<Time>,
     game_clock: Res<GameClock>,
     mut multi_site: ResMut<MultiSiteManager>,
-    image_assets: Res<ImageAssets>,
-    images: Res<Assets<Image>>,
+    image_assets: Option<Res<ImageAssets>>,
+    images: Option<Res<Assets<Image>>>,
     environment: Res<EnvironmentState>,
     blocking_map: Res<BlockingMap>,
-    entrance: super::driver::RoadTraffic,
+    entrance: kwt_engine::lifecycle::RoadTraffic,
 ) {
     if game_clock.is_paused() {
         return;
@@ -276,7 +276,7 @@ pub fn spawn_ambient_traffic(
         .delta()
         .mul_f32(demand_multiplier * archetype_multiplier * traffic.factor());
     if !timer.tick(site_id, game_clock.day, scaled_delta)
-        || super::driver::entry_is_blocked(site_state, &blocking_map, &entrance)
+        || kwt_engine::lifecycle::entry_is_blocked(site_state.parking(), &blocking_map, &entrance)
     {
         return;
     }
@@ -350,8 +350,7 @@ pub fn spawn_ambient_traffic(
         &mut commands,
         root_entity,
         &site_state.grid,
-        &image_assets,
-        &images,
+        image_assets.as_deref().zip(images.as_deref()),
         vehicle_type,
         direction,
         speed,
@@ -429,25 +428,6 @@ pub fn update_ambient_sprite_positions(
 // NOTE: cleanup_ambient_sprites was removed - cleanup is now handled by
 // cleanup_driver_sprites in sprite.rs which checks for both Driver and AmbientVehicle parents.
 
-fn diversion_bay(
-    grid: &SiteGrid,
-    bays: &[(i32, i32, crate::resources::ChargerPadType)],
-    occupied: &[(i32, i32)],
-    vehicle: impl Into<crate::components::VehiclePort>,
-    rng: &mut impl Rng,
-) -> Option<(i32, i32)> {
-    let port = vehicle.into();
-    let vehicle = port.kind;
-    bays.iter()
-        .filter(|(x, y, pad)| {
-            grid.get_content(*x, *y).accepts_vehicle(vehicle)
-                && pad.accepts_port(port)
-                && !occupied.contains(&(*x, *y))
-        })
-        .choose(rng)
-        .map(|&(x, y, _)| (x, y))
-}
-
 /// Interested traffic gets one chance to turn in, at the first cell
 /// after entry. Reuse the source entity, heading and rolling speed. Waiting
 /// for the cell boundary keeps the old lane reservation and the new path
@@ -478,10 +458,10 @@ pub fn ambient_to_customer_system(
         ),
         Without<crate::components::Driver>,
     >,
-    transformers: Query<&crate::components::power::Transformer>,
     game_clock: Res<GameClock>,
+    transformers: Query<&crate::components::power::Transformer>,
 ) {
-    use crate::components::driver::{Driver, DriverState, PatienceLevel};
+    use crate::components::driver::{Driver, PatienceLevel};
     if !build_state.is_open || game_clock.day_ending || game_clock.is_paused() || query.is_empty() {
         return;
     }
@@ -492,9 +472,7 @@ pub fn ambient_to_customer_system(
         // Vehicles already on the road finish their route past the lot.
         return;
     }
-    let online = !transformers
-        .iter()
-        .any(|t| t.site_id == site.id && (t.on_fire || t.destroyed));
+    let online = site.live_supply(&transformers).energized();
     let mut rng = rand::rng();
     let charger_bays = site.grid.get_charger_bays();
     let mut occupied_bays: Vec<_> = existing_drivers
@@ -503,7 +481,8 @@ pub fn ambient_to_customer_system(
         .filter_map(|(d, _)| d.assigned_bay)
         .collect();
 
-    super::driver::reserve_service_bays(site, &chargers, &mut occupied_bays);
+    site.parking()
+        .reserve_service_bays(&chargers, &mut occupied_bays);
     for (entity, mut ambient, mut movement, cell, belongs) in &mut query {
         if belongs.site_id != site.id || !matches!(ambient.direction, TrafficDirection::LeftToRight)
         {
@@ -519,9 +498,9 @@ pub fn ambient_to_customer_system(
             .flatten();
         if online {
             // Count missing hardware separately from an occupied bay.
-            let matched = charger_bays.iter().any(|&(x, y, pad)| {
-                site.grid.get_content(x, y).accepts_vehicle(port.kind) && pad.accepts_port(port)
-            });
+            let matched = charger_bays
+                .iter()
+                .any(|&(x, y, pad)| site.grid.accepts_visit((x, y), pad, port));
             site.demand_state.connectors.record(port, matched);
         }
         let Some((bay_x, bay_y)) = bay else {
@@ -531,47 +510,28 @@ pub fn ambient_to_customer_system(
             continue;
         };
         occupied_bays.push((bay_x, bay_y));
-        let driver_id = format!("ambient_{}", entity.index());
-
         let is_roaming = rng.random::<f32>() < 0.25;
-        let driver = Driver {
-            id: driver_id.clone(),
-            evcc_id: crate::resources::generate_evcc_mac(&mut rng),
-            vehicle_name: format!("{:?}", ambient.vehicle_type),
-            vehicle_type: ambient.vehicle_type,
-            patience_level: PatienceLevel::Medium,
-            patience: PatienceLevel::Medium.initial_patience(),
-            charge_needed_kwh: crate::resources::demand::charge_needed_for_vehicle(
-                &mut rng,
-                ambient.vehicle_type,
-            ),
-            charge_received_kwh: 0.0,
-            charge_carry_kwh: 0.0,
-            opening_reading: None,
-            retail: Default::default(),
-            target_charger_id: None,
-            assigned_charger: None,
-            assigned_bay: Some((bay_x, bay_y)),
-            waiting_tile: None,
-            state: DriverState::Arriving,
-            mood: DriverMood::Neutral,
-            is_roaming,
-            zero_power_seconds: 0.0,
-            just_switched_charger: false,
-            inlet: Some(port.inlet),
-        };
-
-        movement.phase = MovementPhase::Arriving;
-        movement.speed = 110.;
-        let pathfind = Pathfind::new_2d(bay_x as u32, bay_y as u32).mode(PathfindMode::AStar);
-        commands
-            .entity(entity)
-            .try_remove::<(AmbientVehicle, Path)>()
-            .try_insert((driver, pathfind));
-
-        info!(
-            "Ambient vehicle {} diverted to bay ({}, {})",
-            driver_id, bay_x, bay_y
+        let evcc_id = crate::resources::generate_evcc_mac(&mut rng);
+        let energy =
+            crate::resources::demand::charge_needed_for_vehicle(&mut rng, ambient.vehicle_type);
+        commands.entity(entity).try_remove::<AmbientVehicle>();
+        divert_vehicle(
+            &mut commands,
+            entity,
+            &mut movement,
+            (bay_x, bay_y),
+            Driver {
+                id: format!("ambient_{}", entity.index()),
+                evcc_id,
+                vehicle_name: format!("{:?}", ambient.vehicle_type),
+                vehicle_type: ambient.vehicle_type,
+                patience_level: PatienceLevel::Medium,
+                patience: PatienceLevel::Medium.initial_patience(),
+                charge_needed_kwh: energy,
+                is_roaming,
+                inlet: Some(port.inlet),
+                ..default()
+            },
         );
     }
 }

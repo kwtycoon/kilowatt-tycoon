@@ -227,6 +227,20 @@ impl Stroke {
         }
     }
 
+    /// Open the fingers and lower the arm as the cart rolls into its bay.
+    pub(super) fn let_go(kind: CharacterKind, t: f32) -> Self {
+        let mut pose = Self::push_cart();
+        let rest = Quat::from_rotation_y(std::f32::consts::PI);
+        let release = body::ease(t / 0.76);
+        pose.palm.translation = pose
+            .grip
+            .lerp(Limb::rest(kind).wrist - rest * WRIST, release);
+        pose.palm.rotation = pose.palm.rotation.slerp(rest, release);
+        pose.fingers.rotation = Quat::from_rotation_y(-0.95 * body::ease(t / 0.35));
+        pose.weight = 1. - release;
+        pose
+    }
+
     pub(super) fn lift_case(root: Transform, lift: crate::live::cart::Transfer) -> Self {
         let grip = root.rotation.inverse() * (lift.hand - root.translation);
         let mut pose = Self::push_cart();
@@ -236,6 +250,28 @@ impl Stroke {
         pose.support = grip + vec3(0.16, -0.12, 0.);
         pose.weight = lift.grip;
         pose
+    }
+
+    /// Touch the display with the same glove that was on the cart.
+    pub(super) fn tap(kind: CharacterKind, root: Transform, target: Vec3, amount: f32) -> Self {
+        let limb = Limb::rest(kind);
+        let key = root.rotation.inverse() * (target - root.translation);
+        let rest = Quat::from_rotation_y(std::f32::consts::PI);
+        let q = rest * Quat::from_rotation_x(-0.47);
+        let grip = key - q * PAD;
+        let start = limb.wrist - rest * WRIST;
+        let palm = Transform::from_translation(start.lerp(grip, amount))
+            .with_rotation(rest.slerp(q, amount));
+        Self {
+            palm,
+            fingers: Transform::from_translation(KNUCKLE),
+            thumb: Transform::from_translation(SADDLE),
+            grip,
+            key,
+            touch: PAD,
+            support: Limb::SUPPORT.wrist,
+            weight: amount,
+        }
     }
 
     pub(super) fn tester(

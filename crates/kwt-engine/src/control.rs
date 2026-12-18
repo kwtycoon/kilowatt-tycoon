@@ -22,7 +22,7 @@ impl OutletControl {
 }
 
 /// An outlet register never inherits previous energy from a visit.
-#[derive(Default, Debug, Clone, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize, Default, Debug, Clone, PartialEq)]
 pub struct Register {
     pub wh: f64,
     pub opening_wh: f64,
@@ -60,7 +60,7 @@ mod tests {
 
 /// Site-wide real power at the AC meter. This is independent of upstream
 /// apparent power and any one station's downstream requested power.
-#[derive(Resource, Debug, Default)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Resource, Debug, Default)]
 pub struct ImportLimit {
     pub kw: Option<f32>,
     pub until: Option<u64>,

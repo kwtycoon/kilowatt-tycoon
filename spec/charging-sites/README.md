@@ -67,7 +67,7 @@ Treat these as art and traffic defaults. Use the site's actual country and equip
 
 ## Charger choices inside a layout
 
-Reuse the [game's current models](../../src/resources/site_grid.rs) for 11.5 kW AC, 50/100/150/350 kW DC and 1 MW MCS. Add configurable AC examples at 7, 11 and 22 kW. Keep imported ratings exact even when the nearest visual model differs. A [site with 180 and 400 kW units](https://www.bchydro.com/news/press_centre/news_releases/2026/ev-charging-hub-revelstoke.html) should still show those ratings.
+Reuse the [game's current models](../../crates/kwt-engine/src/grid.rs) for 11.5 kW AC, 50/100/150/350 kW DC and 1 MW MCS. Add configurable AC examples at 7, 11 and 22 kW. Keep imported ratings exact even when the nearest visual model differs. A [site with 180 and 400 kW units](https://www.bchydro.com/news/press_centre/news_releases/2026/ev-charging-hub-revelstoke.html) should still show those ratings.
 
 - **AC wall box or post** — one or two usable ports, possibly on a shared circuit. First priority for Europe is Type 2 and CCS2 support through import, vehicle compatibility, cable handling and inspection. Preserve phase, socket vs tethered format and actual ratings.
 - **Integrated DC unit** — distinguish two alternative leads serving one vehicle from two outputs serving two vehicles. Preserve older CHAdeMO equipment when present. Use regional CCS or confirmed MCS for heavy lanes. Power alone cannot identify a connector.

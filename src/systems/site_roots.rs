@@ -39,17 +39,17 @@ pub fn spawn_missing_site_roots(
             .find(|(_, root)| root.site_id == id)
             .map(|(entity, _)| entity)
             .unwrap_or_else(|| {
-                commands
-                    .spawn((
-                        SiteRoot::new(id),
-                        Transform::from_translation(site.world_offset().extend(0.)),
-                        if visible {
-                            Visibility::Visible
-                        } else {
-                            Visibility::Hidden
-                        },
-                    ))
-                    .id()
+                let installation = kwt_engine::equipment::SiteInstallation::spawn(
+                    &mut commands,
+                    id,
+                    site.world_offset(),
+                );
+                commands.entity(installation.root).insert(if visible {
+                    Visibility::Visible
+                } else {
+                    Visibility::Hidden
+                });
+                installation.root
             });
         if site.root_entity.is_some() {
             // Invalidate revision-based equipment and tile projections when

@@ -10,7 +10,7 @@ use crate::{
 pub const ZERO_POWER_TOLERANCE_GAME_SECONDS: f32 = 120.0;
 
 /// Final outlet reading shared by protocol queues after the driver departs.
-#[derive(Debug, Clone)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone)]
 pub struct OutletReceipt {
     pub serial: u64,
     pub opened_at: f32,

@@ -4,7 +4,6 @@
 use super::*;
 use crate::{
     components::{DriverMood, DriverState},
-    events::DriverLeftEvent,
     resources::FleetVehicle,
     systems::driver,
 };
@@ -51,7 +50,7 @@ impl Clearance<'_, '_> {
         site: &SiteState,
         drivers: &Query<&Driver>,
     ) -> BayStatus {
-        let bay = driver::linked_bay(site, c);
+        let bay = site.parking().linked_bay(c);
         let mut occupied = c.is_charging
             || c.connectors.engaged.is_some()
             || self.handling.iter().any(|op| op.charger == id);
@@ -187,16 +186,9 @@ impl Desk<'_, '_> {
             driver::record_interruption(&mut self.game);
             0.
         };
-        site.charger_queue.leave_all_queues(visitor);
-        d.state = DriverState::LeftAngry;
+        d.dismiss(visitor, &mut site.charger_queue);
         d.mood = DriverMood::Angry;
-        d.waiting_tile = None;
-        commands.write_message(DriverLeftEvent {
-            driver_entity: visitor,
-            driver_id: d.id.clone(),
-            angry: true,
-            revenue,
-        });
+        commands.write_message(d.departure(visitor, revenue));
         order.work.interrupted += 1;
         Ok(())
     }

@@ -31,18 +31,13 @@ pub struct HooksPlugin;
 
 impl Plugin for HooksPlugin {
     fn build(&self, app: &mut App) {
-        // Initialize the charger index resource
-        app.init_resource::<ChargerIndex>();
-
-        // Register charger hooks
-        app.world_mut()
-            .register_component_hooks::<crate::components::charger::Charger>()
-            .on_add(on_charger_added)
-            .on_remove(on_charger_removed);
-
-        // Register power tracking hooks
-        app.world_mut()
-            .register_component_hooks::<crate::components::power::Transformer>()
-            .on_add(on_transformer_added);
+        kwt_engine::lifecycle::install_index::<crate::resources::CharacterKind>(app);
+        register_power_hooks(app);
     }
+}
+
+pub(crate) fn register_power_hooks(app: &mut App) {
+    app.world_mut()
+        .register_component_hooks::<crate::components::power::Transformer>()
+        .on_add(on_transformer_added);
 }

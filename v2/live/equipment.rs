@@ -11,7 +11,7 @@ use kilowatt_tycoon::{
     },
     resources::{
         HeroActivity, HeroAssignment, MultiSiteManager, PlayerProfile, SelectedChargerEntity,
-        SiteGrid, SiteState, TechStatus, TechnicianApproach, TechnicianState,
+        SiteGrid, SiteState, SiteSupply, TechStatus, TechnicianApproach, TechnicianState,
     },
     systems::AdScreenPanel,
 };
@@ -162,7 +162,7 @@ fn index_visit(table: &mut HashMap<Entity, Visit>, d: &Driver, op: Option<&Conne
     }
 }
 
-fn readout(c: &Charger, visit: Option<&Visit>) -> Readout {
+fn readout(supply: SiteSupply, c: &Charger, visit: Option<&Visit>) -> Readout {
     let phase = visit.and_then(|v| v.phase);
     let status = if c.current_fault.is_some() || c.rack_offline() {
         Status::Fault
@@ -190,7 +190,7 @@ fn readout(c: &Charger, visit: Option<&Visit>) -> Readout {
         (0., 0., 0.)
     };
     Readout {
-        powered: !c.isolated,
+        powered: supply.feeds(c),
         status,
         deci_kw: (power * 10.).round() as u16,
         deci_kwh: (energy * 10.).round() as u16,
@@ -305,7 +305,7 @@ pub(super) fn sync(
             continue;
         };
         let model = model_for(c);
-        let mut state = readout(c, visits.get(&entity));
+        let mut state = readout(site.supply, c, visits.get(&entity));
         if state.powered
             && let Some(progress) = repairs.progress(entity, c, site)
         {
@@ -541,7 +541,7 @@ mod tests {
                 index_visit(&mut table, d, op);
             }
             assert_eq!(
-                readout(&c, table.get(&id)),
+                readout(SiteSupply::AcAndDc, &c, table.get(&id)),
                 Readout {
                     powered: true,
                     status: Status::Charging,
@@ -562,20 +562,20 @@ mod tests {
             is_disabled: true,
             ..default()
         };
-        let disabled = readout(&charger, None);
+        let disabled = readout(SiteSupply::AcAndDc, &charger, None);
         assert_eq!(disabled.status, Status::Disabled);
         assert!(disabled.powered);
         charger.is_disabled = false;
         for module in &mut charger.rack.modules {
             module.tripped = true;
         }
-        let failed = readout(&charger, None);
+        let failed = readout(SiteSupply::AcAndDc, &charger, None);
         assert_eq!(failed.status, Status::Fault);
         assert!(failed.powered);
         charger.isolated = true;
-        assert!(!readout(&charger, None).powered);
+        assert!(!readout(SiteSupply::AcAndDc, &charger, None).powered);
         charger.isolated = false;
-        assert_eq!(readout(&charger, None), failed);
+        assert_eq!(readout(SiteSupply::AcAndDc, &charger, None), failed);
     }
 
     #[test]
@@ -587,31 +587,52 @@ mod tests {
             request: 40.,
             delivered: 43.,
         };
-        assert_eq!(readout(&c, None).status, Status::Available);
-        assert_eq!(readout(&c, Some(&visit)).status, Status::Reserved);
+        assert_eq!(
+            readout(SiteSupply::AcAndDc, &c, None).status,
+            Status::Available
+        );
+        assert_eq!(
+            readout(SiteSupply::AcAndDc, &c, Some(&visit)).status,
+            Status::Reserved
+        );
         visit.phase = Some(PlugPhase::Fitting);
-        assert_eq!(readout(&c, Some(&visit)).status, Status::Connecting);
+        assert_eq!(
+            readout(SiteSupply::AcAndDc, &c, Some(&visit)).status,
+            Status::Connecting
+        );
         visit.phase = Some(PlugPhase::Seated);
         c.is_charging = true;
         c.current_power_kw = 0.;
-        assert_eq!(readout(&c, Some(&visit)).status, Status::Held);
+        assert_eq!(
+            readout(SiteSupply::AcAndDc, &c, Some(&visit)).status,
+            Status::Held
+        );
         c.current_power_kw = 143.;
-        assert_eq!(readout(&c, Some(&visit)).progress, 100);
+        assert_eq!(readout(SiteSupply::AcAndDc, &c, Some(&visit)).progress, 100);
         c.is_charging = false;
         visit.phase = Some(PlugPhase::Stuck);
         c.current_fault = Some(kilowatt_tycoon::components::FaultType::StuckConnector);
-        assert_eq!(readout(&c, Some(&visit)).status, Status::Fault);
+        assert_eq!(
+            readout(SiteSupply::AcAndDc, &c, Some(&visit)).status,
+            Status::Fault
+        );
         c.current_fault = None;
-        let released = readout(&c, Some(&visit));
+        let released = readout(SiteSupply::AcAndDc, &c, Some(&visit));
         assert_eq!(released.status, Status::Returning);
         assert_eq!(released.deci_kw, 0);
         visit.phase = Some(PlugPhase::Returning);
-        assert_eq!(readout(&c, Some(&visit)).status, Status::Returning);
+        assert_eq!(
+            readout(SiteSupply::AcAndDc, &c, Some(&visit)).status,
+            Status::Returning
+        );
         c.is_disabled = true;
-        assert_eq!(readout(&c, Some(&visit)).status, Status::Disabled);
+        assert_eq!(
+            readout(SiteSupply::AcAndDc, &c, Some(&visit)).status,
+            Status::Disabled
+        );
         c.current_fault = Some(kilowatt_tycoon::components::FaultType::CableDamage);
         assert_eq!(
-            readout(&c, Some(&visit)),
+            readout(SiteSupply::AcAndDc, &c, Some(&visit)),
             Readout {
                 powered: true,
                 status: Status::Fault,

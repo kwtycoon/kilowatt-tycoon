@@ -127,7 +127,7 @@ pub fn prepare_day_end_report(
     mut multi_site: ResMut<crate::resources::MultiSiteManager>,
     carbon_market: Res<crate::resources::site_energy::CarbonCreditMarket>,
     player_profile: Res<crate::resources::PlayerProfile>,
-    image_assets: Res<crate::resources::ImageAssets>,
+    image_assets: Option<Res<crate::resources::ImageAssets>>,
     mut achievement_state: ResMut<crate::resources::achievements::AchievementState>,
     achievement_events: Option<MessageWriter<AchievementUnlockedEvent>>,
     achievement_snapshot: Option<Res<crate::resources::achievements::AchievementSnapshot>>,
@@ -276,18 +276,21 @@ pub fn prepare_day_end_report(
     game_state.daily_history.records.push(daily_record);
 
     // Get the character avatar handle
-    let avatar_handle = match player_profile.character {
-        Some(crate::resources::player_profile::CharacterKind::Ant) => {
-            image_assets.character_main_ant.clone()
-        }
-        Some(crate::resources::player_profile::CharacterKind::Mallard) => {
-            image_assets.character_main_mallard.clone()
-        }
-        Some(crate::resources::player_profile::CharacterKind::Raccoon) => {
-            image_assets.character_main_raccoon.clone()
-        }
-        None => image_assets.character_main_ant.clone(),
-    };
+    let avatar_handle = image_assets
+        .as_ref()
+        .map(|image_assets| match player_profile.character {
+            Some(crate::resources::player_profile::CharacterKind::Ant) => {
+                image_assets.character_main_ant.clone()
+            }
+            Some(crate::resources::player_profile::CharacterKind::Mallard) => {
+                image_assets.character_main_mallard.clone()
+            }
+            Some(crate::resources::player_profile::CharacterKind::Raccoon) => {
+                image_assets.character_main_raccoon.clone()
+            }
+            None => image_assets.character_main_ant.clone(),
+        })
+        .unwrap_or_default();
 
     let char_name = player_profile
         .character
@@ -446,17 +449,20 @@ pub fn prepare_day_end_report(
     // Get the highest-tier badge earned today
     let top_badge_data: Option<(AchievementKind, Handle<Image>)> =
         new_badges.first().map(|badge| {
-            let icon = match badge.tier() {
-                crate::resources::achievements::AchievementTier::Bronze => {
-                    image_assets.icon_medal_bronze.clone()
-                }
-                crate::resources::achievements::AchievementTier::Silver => {
-                    image_assets.icon_medal_silver.clone()
-                }
-                crate::resources::achievements::AchievementTier::Gold => {
-                    image_assets.icon_medal_gold.clone()
-                }
-            };
+            let icon = image_assets
+                .as_ref()
+                .map(|image_assets| match badge.tier() {
+                    crate::resources::achievements::AchievementTier::Bronze => {
+                        image_assets.icon_medal_bronze.clone()
+                    }
+                    crate::resources::achievements::AchievementTier::Silver => {
+                        image_assets.icon_medal_silver.clone()
+                    }
+                    crate::resources::achievements::AchievementTier::Gold => {
+                        image_assets.icon_medal_gold.clone()
+                    }
+                })
+                .unwrap_or_default();
             (*badge, icon)
         });
 

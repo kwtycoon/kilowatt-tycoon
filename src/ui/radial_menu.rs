@@ -10,7 +10,7 @@
 use bevy::ecs::hierarchy::ChildSpawnerCommands;
 use bevy::prelude::*;
 
-use crate::components::charger::{Charger, ChargerState, FaultType, RemoteAction};
+use crate::components::charger::{Charger, ChargerEconomy, ChargerState, FaultType, RemoteAction};
 use crate::events::{RemoteActionRequestEvent, TechnicianDispatchEvent};
 use crate::helpers::WorldProjection;
 use crate::resources::{

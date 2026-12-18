@@ -60,6 +60,12 @@ impl TechnicianRate {
     }
 }
 
+impl kwt_engine::technician::LabourRate for TechnicianRate {
+    fn multiplier(self) -> f32 {
+        self.multiplier()
+    }
+}
+
 // Preserve rates already agreed in saves from the Doc-only preview.
 impl<'de> serde::Deserialize<'de> for TechnicianRate {
     fn deserialize<D: serde::Deserializer<'de>>(data: D) -> Result<Self, D::Error> {

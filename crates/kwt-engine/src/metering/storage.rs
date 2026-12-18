@@ -15,7 +15,7 @@ pub struct SolarState {
     /// Total energy generated this session (kWh)
     pub total_generated_kwh: f32,
     #[serde(skip)]
-    generated_carry: f64,
+    pub(crate) generated_carry: f64,
 }
 
 impl Default for SolarState {
@@ -109,8 +109,8 @@ impl BessMode {
     }
 }
 
-#[derive(Debug, Default, Clone)]
-struct BatteryCarry {
+#[derive(serde::Serialize, serde::Deserialize, Debug, Default, Clone)]
+pub(crate) struct BatteryCarry {
     stored: f64,
     charged: f64,
     discharged: f64,
@@ -128,7 +128,7 @@ pub struct BessState {
     /// Current state of charge (kWh)
     pub soc_kwh: f32,
     #[serde(skip)]
-    carry: BatteryCarry,
+    pub(crate) carry: BatteryCarry,
     /// Fraction held back by all automatic dispatch modes.
     #[serde(
         default = "default_reserve",

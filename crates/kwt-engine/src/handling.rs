@@ -9,7 +9,7 @@ pub struct ConnectorOperation {
     pub phase: PlugPhase,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlugPhase {
     Fitting,
     Seated,
@@ -20,7 +20,7 @@ pub enum PlugPhase {
 
 /// Waypoints in seconds from leaving the vehicle. The 3D rig supplies
 /// measured path durations. A host without a rig supplies walking times.
-#[derive(Clone, Copy, Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug)]
 pub struct Timing {
     pub exit: f32,
     pub lift: f32,
@@ -81,7 +81,7 @@ pub struct Stroke {
     pub retry_mark: Option<f32>,
 }
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Default)]
 pub struct Latch {
     pub retry: f32,
     pub check: f32,
@@ -144,7 +144,7 @@ impl Latch {
 }
 
 /// Progress belongs to the occupant, never to the camera or the socket.
-#[derive(Component, Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Component, Debug)]
 pub struct Handoff {
     pub timing: Timing,
     pub cursor: f32,

@@ -9,11 +9,10 @@
 
 use bevy::prelude::*;
 
-use crate::components::charger::Charger;
-use crate::components::{BelongsToSite, Driver, DriverState};
 use crate::resources::{
-    CharacterPerk, EnvironmentState, GameClock, MultiSiteManager, PlayerProfile, accumulate_tick,
+    CharacterKind, CharacterPerk, EnvironmentState, GameClock, MultiSiteManager, PlayerProfile,
 };
+use kwt_engine::metering::{OperatingCosts, StationBilling};
 
 /// Minimum challenge level required for grid events.
 /// Level 1 (starter) keeps fixed TOU rates with no events.
@@ -100,8 +99,7 @@ pub fn utility_billing_system(
     mut multi_site: ResMut<MultiSiteManager>,
     game_clock: Res<GameClock>,
     profile: Res<PlayerProfile>,
-    chargers: Query<(&Charger, &BelongsToSite)>,
-    visits: Query<(&Driver, &BelongsToSite)>,
+    billing: StationBilling<CharacterKind>,
 ) {
     if game_clock.is_paused() || game_clock.energy_closed() {
         return;
@@ -126,22 +124,11 @@ pub fn utility_billing_system(
         }) => demand_charge_multiplier,
         _ => 1.0,
     };
-    let Some(sample) = meter.bill_pending(
+    let Some(sample) = billing.bill(
+        viewed_id,
+        meter,
         tariff,
         demand_perk_multiplier,
-        || {
-            visits
-                .iter()
-                .filter(|(d, owner)| {
-                    owner.site_id == viewed_id
-                        && !matches!(
-                            d.state,
-                            DriverState::Leaving | DriverState::LeftAngry | DriverState::Complete
-                        )
-                })
-                .map(|(d, _)| f64::from(d.charge_received_kwh))
-                .sum()
-        },
         |surcharge, revenue| {
             events.event_import_surcharge_today += surcharge;
             if events.active_event.is_some() {
@@ -153,42 +140,19 @@ pub fn utility_billing_system(
         return;
     };
 
-    // Accumulate maintenance and amenity costs separately (flushed to ledger at day-end)
-    let tick_hours = sample.seconds / 3600.0;
-    let maint_this_tick = site_state.service_strategy.hourly_maintenance_cost() * tick_hours;
-    if maint_this_tick > 0.0 {
-        accumulate_tick(
-            &mut site_state.pending_maintenance,
-            &mut meter.cost_carry.maintenance,
-            maint_this_tick,
-        );
+    let strategy = &site_state.service_strategy;
+    OperatingCosts {
+        maintenance: &mut site_state.pending_maintenance,
+        amenity: &mut site_state.pending_amenity,
+        warranty: &mut site_state.pending_warranty,
     }
-    let amenity_this_tick = site_state.service_strategy.amenity_cost_per_hour() * tick_hours;
-    if amenity_this_tick > 0.0 {
-        accumulate_tick(
-            &mut site_state.pending_amenity,
-            &mut meter.cost_carry.amenity,
-            amenity_this_tick,
-        );
-    }
-
-    // Accumulate warranty on site (flushed to ledger at day-end)
-    let warranty_hourly = site_state
-        .service_strategy
-        .hourly_warranty_cost_for_chargers(
-            chargers
-                .iter()
-                .filter(|(_, b)| b.site_id == viewed_id)
-                .map(|(c, _)| (c.charger_type, c.rated_power_kw)),
-        );
-    let warranty_this_tick = warranty_hourly * tick_hours;
-    if warranty_this_tick > 0.0 {
-        accumulate_tick(
-            &mut site_state.pending_warranty,
-            &mut meter.cost_carry.warranty,
-            warranty_this_tick,
-        );
-    }
+    .accrue(
+        meter,
+        &sample,
+        strategy.hourly_maintenance_cost(),
+        strategy.amenity_cost_per_hour(),
+        strategy.hourly_warranty_cost_for_chargers(billing.cabinets(viewed_id)),
+    );
 }
 
 #[cfg(all(

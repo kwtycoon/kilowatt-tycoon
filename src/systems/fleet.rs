@@ -2,14 +2,12 @@
 //! and applying fleet visual markers.
 
 use bevy::prelude::*;
-use bevy_northstar::prelude::*;
+#[cfg(test)]
+use bevy_northstar::prelude::{AgentPos, BlockingMap};
 use rand::Rng;
 
-use crate::components::VehicleFootprint;
-use crate::components::charger::Charger;
 use crate::components::driver::{
-    ConnectorOperation, Driver, DriverMood, DriverState, MovementPhase, PatienceLevel,
-    VehicleMovement,
+    Driver, DriverState, MovementPhase, PatienceLevel, VehicleMovement,
 };
 use crate::events::DriverArrivedEvent;
 use crate::helpers::ui_builders::colors;
@@ -50,52 +48,18 @@ pub(crate) fn approach_seconds(distance: u32) -> f32 {
     (distance as f32 * 1.35 + 12.) * seconds_per_tile
 }
 
-/// Fill the nearest equally rated spaces from the far end. A convoy
-/// following the same route can peel off in sequence without stacking up
-/// behind a rider braking at the first slot. The final booking takes the
-/// shortest approach. Only reserve the one bay being assigned now.
-pub(crate) fn convoy_bay(
-    entry: (i32, i32),
-    remaining: u32,
-    candidates: impl Iterator<Item = (i32, i32, f32)>,
-) -> Option<(i32, i32)> {
-    let mut bays: Vec<_> = candidates.collect();
-    let distance = |x: i32, y: i32| entry.0.abs_diff(x) + entry.1.abs_diff(y);
-    bays.sort_unstable_by(|&(x, y, a), &(u, v, b)| {
-        b.total_cmp(&a)
-            .then_with(|| (distance(x, y), y, x).cmp(&(distance(u, v), v, u)))
-    });
-    let rating = bays.first()?.2;
-    bays.into_iter()
-        .take(remaining as usize)
-        .take_while(|&(_, _, kw)| kw == rating)
-        .last()
-        .map(|(x, y, _)| (x, y))
-}
-
+pub(crate) use kwt_engine::lifecycle::convoy_bay;
+use kwt_engine::lifecycle::{Approach, Entrance, spawn_vehicle};
 /// Spawn fleet vehicles based on active contracts and current game time.
 ///
 /// Runs in `GameSystemSet::DriverSpawn`. Spawns at most one fleet vehicle per
 /// frame (same constraint as the regular driver spawn system).
 pub fn fleet_spawn_system(
-    mut commands: Commands,
     build_state: Res<BuildState>,
     multi_site: Res<crate::resources::MultiSiteManager>,
     game_clock: Res<GameClock>,
     mut fleet_mgr: ResMut<FleetContractManager>,
-    existing_drivers: Query<
-        (
-            &Driver,
-            &crate::components::BelongsToSite,
-            Has<ConnectorOperation>,
-        ),
-        With<AgentPos>,
-    >,
-    chargers: Query<(Entity, &Charger, &crate::components::BelongsToSite), Without<Driver>>,
-    mut arrived_events: MessageWriter<DriverArrivedEvent>,
-    blocking_map: Res<BlockingMap>,
-    entrance: super::driver::RoadTraffic,
-    charger_index: Res<crate::hooks::ChargerIndex>,
+    mut entrance: Entrance<crate::resources::CharacterKind>,
     transformers: Query<&crate::components::power::Transformer>,
 ) {
     if !build_state.is_open || game_clock.is_paused() || game_clock.day_ending {
@@ -159,86 +123,21 @@ pub fn fleet_spawn_system(
         return;
     };
 
-    // Gate on site capacity
-    let charger_bays = site_state.grid.get_charger_bays();
-    if charger_bays.is_empty() {
+    if !site_state.live_supply(&transformers).energized() {
         return;
     }
-    let charger_bay_positions: Vec<(i32, i32)> =
-        charger_bays.iter().map(|&(x, y, _)| (x, y)).collect();
-    let current_driver_count = existing_drivers
-        .iter()
-        .filter(|(_, b, _)| b.site_id == viewed_id)
-        .count();
-    if current_driver_count >= site_state.max_vehicles {
-        return;
-    }
-
-    let entry_pos = site_state.grid.entry_pos;
-    if super::driver::entry_is_blocked(site_state, &blocking_map, &entrance)
-        || transformers
-            .iter()
-            .any(|t| t.site_id == viewed_id && (t.on_fire || t.destroyed))
-    {
-        return;
-    }
-
-    let mut occupied_bays: Vec<(i32, i32)> = existing_drivers
-        .iter()
-        .filter(|(_, b, _)| b.site_id == viewed_id)
-        .filter(|(d, _, handling)| d.reserves_bay(*handling))
-        .filter_map(|(d, _, _)| d.assigned_bay)
-        .collect();
-
-    super::driver::reserve_service_bays(site_state, &chargers, &mut occupied_bays);
-
-    let port = crate::components::VehiclePort::variant(
-        vehicle_type,
-        fleet_mgr.active[contract_idx].vehicles_spawned_today + 1,
-    );
-    // Contract dispatch can choose a different truck before departure.
-    // A vehicle already on the road keeps its original inlet.
-    let Some((port, compatible_bays)) = std::iter::once(port)
-        .chain(
-            vehicle_type
-                .inlets()
-                .iter()
-                .map(|&inlet| crate::components::VehiclePort::new(vehicle_type, Some(inlet))),
-        )
-        .find_map(|port| {
-            let bays: Vec<_> = charger_bays
-                .iter()
-                .filter(|(x, y, pad)| {
-                    site_state
-                        .grid
-                        .get_content(*x, *y)
-                        .accepts_vehicle(vehicle_type)
-                        && pad.accepts_port(port)
-                })
-                .collect();
-            (!bays.is_empty()).then_some((port, bays))
-        })
-    else {
+    let Some(lot) = entrance.lot(
+        site_state.parking(),
+        site_state.root_entity,
+        site_state.max_vehicles,
+        true,
+        false,
+    ) else {
         return;
     };
-
-    let available_compatible: Vec<_> = compatible_bays
-        .iter()
-        .filter(|(x, y, _)| !occupied_bays.contains(&(*x, *y)))
-        .collect();
-
-    let root_entity = match site_state.root_entity {
-        Some(e) => e,
-        None => return,
-    };
-    let exit_pos = site_state.grid.exit_pos;
-    let world_pos = SiteGrid::grid_to_world(entry_pos.0, entry_pos.1);
-    let pos = Vec3::new(world_pos.x, world_pos.y, 1.0);
-
     let contract = &fleet_mgr.active[contract_idx];
     let contract_id = contract.def.id.clone();
-    let company_color = contract.company_color();
-    let company_name = contract.def.company_name.clone();
+    let company_color = crate::resources::fleet_color(&contract.def.company_color);
     let fleet_id_counter = contract.vehicles_spawned_today + 1;
     let driver_id = format!("fleet_{}_{}", contract_id, fleet_id_counter);
 
@@ -248,7 +147,7 @@ pub fn fleet_spawn_system(
         crate::resources::demand::random_vehicle_name_for_type(&mut rng, vehicle_type);
 
     let fleet_marker = FleetVehicle {
-        contract_id: contract_id.clone(),
+        contract_id,
         company_color,
         contracted_price_per_kwh: contract.def.contracted_price_per_kwh,
         service_from: if contract.def.time_windows[window_idx].end_hour == 24 {
@@ -259,161 +158,30 @@ pub fn fleet_spawn_system(
         outcome_recorded: false,
     };
 
-    if available_compatible.is_empty() {
-        // No bay -- try waiting tile, else drive-through angry
-        let occupied_waiting: Vec<(i32, i32)> = existing_drivers
-            .iter()
-            .filter(|(_, b, _)| b.site_id == viewed_id)
-            .filter(|(d, _, _)| {
-                !matches!(
-                    d.state,
-                    DriverState::Leaving | DriverState::LeftAngry | DriverState::Complete
-                )
-            })
-            .filter_map(|(d, _, _)| d.waiting_tile)
-            .collect();
-
-        if let Some((wx, wy)) = site_state.grid.find_waiting_tile(
-            &occupied_waiting,
-            &occupied_bays,
-            &charger_bay_positions,
-        ) {
-            let driver = Driver {
-                inlet: Some(port.inlet),
-                id: driver_id.clone(),
-                evcc_id,
-                vehicle_name,
-                vehicle_type,
-                patience_level: PatienceLevel::High,
-                patience: PatienceLevel::High.initial_patience(),
-                charge_needed_kwh: charge_kwh,
-                waiting_tile: Some((wx, wy)),
-                state: DriverState::Arriving,
-                ..default()
-            };
-            let movement = VehicleMovement {
-                speed: APPROACH_SPEED,
-                rolling_speed: APPROACH_SPEED,
-                phase: MovementPhase::Arriving,
-                waypoints: vec![world_pos],
-                ..default()
-            };
-            let footprint = VehicleFootprint {
-                length_tiles: vehicle_type.footprint_length_tiles(),
-            };
-            let agent_pos = AgentPos(UVec3::new(entry_pos.0 as u32, entry_pos.1 as u32, 0));
-            let pathfind = Pathfind::new_2d(wx as u32, wy as u32).mode(PathfindMode::AStar);
-
-            let mut entity = Entity::PLACEHOLDER;
-            commands.entity(root_entity).with_children(|parent| {
-                entity = parent
-                    .spawn((
-                        driver,
-                        movement,
-                        footprint,
-                        fleet_marker,
-                        agent_pos,
-                        pathfind,
-                        Blocking,
-                        Transform::from_translation(pos),
-                        GlobalTransform::default(),
-                        Visibility::default(),
-                        crate::components::BelongsToSite::new(viewed_id),
-                    ))
-                    .id();
-            });
-
-            arrived_events.write(DriverArrivedEvent {
-                driver_entity: entity,
-                driver_id: driver_id.clone(),
-                target_charger_id: None,
-            });
-        } else {
-            let driver = Driver {
-                inlet: Some(port.inlet),
-                id: driver_id.clone(),
-                evcc_id,
-                vehicle_name,
-                vehicle_type,
-                patience_level: PatienceLevel::High,
-                patience: 0.0,
-                charge_needed_kwh: charge_kwh,
-                state: DriverState::LeftAngry,
-                mood: DriverMood::Angry,
-                ..default()
-            };
-            let movement = VehicleMovement {
-                speed: APPROACH_SPEED,
-                rolling_speed: APPROACH_SPEED,
-                phase: MovementPhase::DepartingAngry,
-                waypoints: vec![world_pos],
-                ..default()
-            };
-            let footprint = VehicleFootprint {
-                length_tiles: vehicle_type.footprint_length_tiles(),
-            };
-            let agent_pos = AgentPos(UVec3::new(entry_pos.0 as u32, entry_pos.1 as u32, 0));
-            let pathfind =
-                Pathfind::new_2d(exit_pos.0 as u32, exit_pos.1 as u32).mode(PathfindMode::AStar);
-
-            commands.entity(root_entity).with_children(|parent| {
-                parent.spawn((
-                    driver,
-                    movement,
-                    footprint,
-                    fleet_marker,
-                    agent_pos,
-                    pathfind,
-                    Transform::from_translation(pos),
-                    GlobalTransform::default(),
-                    Visibility::default(),
-                    crate::components::BelongsToSite::new(viewed_id),
-                ));
-            });
-        }
-    } else {
-        let remaining = contract.def.time_windows[window_idx].vehicle_count
-            - contract.window_spawned[window_idx];
-        let candidates = available_compatible.iter().map(|bay| {
-            let power = super::driver::charger_at_bay(&charger_index, site_state, (bay.0, bay.1))
-                .and_then(|e| chargers.get(e).ok())
-                .filter(|(_, c, _)| c.can_book())
-                .map_or(0., |(_, c, _)| c.rated_power_kw);
-            (bay.0, bay.1, power)
-        });
-        let Some((bay_x, bay_y)) = convoy_bay(entry_pos, remaining, candidates) else {
-            return;
-        };
-
-        let driver = Driver {
-            inlet: Some(port.inlet),
-            id: driver_id.clone(),
-            evcc_id,
-            vehicle_name,
-            vehicle_type,
-            patience_level: PatienceLevel::High,
-            patience: PatienceLevel::High.initial_patience(),
-            charge_needed_kwh: charge_kwh,
-            state: DriverState::Arriving,
-            ..default()
-        };
-        spawn_at_bay(
-            &mut commands,
-            &mut arrived_events,
-            root_entity,
-            viewed_id,
-            driver,
-            (bay_x, bay_y),
-            entry_pos,
-            fleet_marker,
-        );
-
-        info!(
-            "[Fleet] {} ({:?}) from '{}' heading to bay ({}, {})",
-            driver_id, vehicle_type, company_name, bay_x, bay_y
-        );
+    let port = crate::components::VehiclePort::variant(vehicle_type, fleet_id_counter);
+    let driver = Driver {
+        inlet: Some(port.inlet),
+        id: driver_id,
+        evcc_id,
+        vehicle_name,
+        vehicle_type,
+        patience_level: PatienceLevel::High,
+        patience: PatienceLevel::High.initial_patience(),
+        charge_needed_kwh: charge_kwh,
+        state: DriverState::Arriving,
+        ..default()
+    };
+    let remaining =
+        contract.def.time_windows[window_idx].vehicle_count - contract.window_spawned[window_idx];
+    if !entrance.convoy(
+        &lot,
+        driver,
+        remaining,
+        APPROACH_SPEED,
+        (fleet_marker, Visibility::default()),
+    ) {
+        return;
     }
-
     let contract = &mut fleet_mgr.active[contract_idx];
     contract.vehicles_spawned_today += 1;
     if let Some(count) = contract.window_spawned.get_mut(window_idx) {
@@ -428,46 +196,32 @@ pub(crate) fn spawn_at_bay(
     commands: &mut Commands,
     arrived: &mut MessageWriter<DriverArrivedEvent>,
     root: Entity,
-    site: crate::resources::SiteId,
+    parking: kwt_engine::lifecycle::Parking,
     mut driver: Driver,
     bay: (i32, i32),
     entry: (i32, i32),
     marker: impl Component,
 ) {
-    let driver_id = driver.id.clone();
     driver.assigned_bay = Some(bay);
-    let start = SiteGrid::grid_to_world(entry.0, entry.1);
     let movement = VehicleMovement {
         speed: APPROACH_SPEED,
         rolling_speed: APPROACH_SPEED,
         phase: MovementPhase::Arriving,
-        waypoints: vec![start],
         ..default()
     };
-    let footprint = VehicleFootprint {
-        length_tiles: driver.vehicle_type.footprint_length_tiles(),
-    };
-    let driver_entity = commands
-        .spawn((
-            ChildOf(root),
-            driver,
+    spawn_vehicle(
+        commands,
+        arrived,
+        Approach {
+            root,
+            site: parking.id,
+            entry,
+            exit: parking.grid.vehicle_exit(driver.vehicle_type),
             movement,
-            footprint,
-            marker,
-            AgentPos(UVec3::new(entry.0 as u32, entry.1 as u32, 0)),
-            Pathfind::new_2d(bay.0 as u32, bay.1 as u32).mode(PathfindMode::AStar),
-            Blocking,
-            Transform::from_translation(start.extend(1.)),
-            GlobalTransform::default(),
-            Visibility::default(),
-            crate::components::BelongsToSite::new(site),
-        ))
-        .id();
-    arrived.write(DriverArrivedEvent {
-        driver_entity,
-        driver_id,
-        target_charger_id: None,
-    });
+        },
+        driver,
+        (marker, Visibility::default()),
+    );
 }
 
 /// Track fleet vehicle outcomes and apply SLA penalties.

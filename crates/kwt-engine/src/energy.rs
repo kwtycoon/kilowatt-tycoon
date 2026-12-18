@@ -86,7 +86,7 @@ impl GridImport {
 
 /// Immutable sample shared by utility billing and site telemetry. Asset
 /// changes, pause and day-end must never replay an earlier sample.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Default)]
 pub struct EnergyInterval {
     pub grid: GridImport,
     pub seconds: f32,

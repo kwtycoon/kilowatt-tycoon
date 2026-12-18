@@ -3,7 +3,11 @@
 //! All rendering uses PNG assets (generated from SVG source files).
 //! If assets are missing, the game will fail during the Loading state.
 
-use std::collections::HashMap;
+use kwt_engine::equipment::SiteInstallation;
+pub use kwt_engine::equipment::{
+    ChargerDiff, ChargerSyncRevision, InstalledPad, TransformerDiff, TransformerSyncRevision,
+    compute_charger_diff, compute_transformer_diff,
+};
 
 use bevy::prelude::*;
 use bevy::sprite::Anchor;
@@ -13,41 +17,17 @@ use crate::components::power::{Transformer, TransformerVisualTier};
 use crate::helpers::{canopy_layout, canopy_scale};
 use crate::resources::{
     AmenityType, ChargerPadType, GRID_HEIGHT, GRID_OFFSET_X, GRID_OFFSET_Y, GRID_WIDTH,
-    GROUND_SOLAR_ARRAY_KW_PEAK, ImageAssets, SiteGrid, SiteId, StructureSize, TILE_SIZE,
-    TileContent,
+    GROUND_SOLAR_ARRAY_KW_PEAK, ImageAssets, SiteGrid, StructureSize, TILE_SIZE, TileContent,
 };
 use crate::systems::sprite::get_charger_image;
 
 #[cfg(test)]
 mod tests;
 
-/// Track the purchased pad independently of the exact nameplate. A
-/// 120 kW unit on the 150 kW model must survive unrelated grid edits.
-#[derive(Component)]
-pub struct InstalledPad(ChargerPadType);
-
-/// Resource tracking last processed grid revision per site for charger sync.
-/// Systems use this to detect when the grid has changed and needs re-sync.
-#[derive(Resource, Default)]
-pub struct ChargerSyncRevision(pub HashMap<SiteId, u64>);
-
 /// One overhead infrastructure layer, attached to the viewed root. Keep
 /// its revision on the actual layer so deleting a layer invalidates it.
 #[derive(Component)]
 pub struct GridVisualRevision(u64);
-
-/// Resource tracking last processed grid revision per site for transformer sync.
-#[derive(Resource, Default)]
-pub struct TransformerSyncRevision(pub HashMap<SiteId, u64>);
-
-/// Result of computing transformer diff between grid and existing entities.
-#[derive(Debug, Default)]
-pub struct TransformerDiff {
-    /// Transformer entities to despawn (no longer in grid)
-    pub to_despawn: Vec<((i32, i32), Entity)>,
-    /// Transformer placements to spawn (new in grid): (pos, kva)
-    pub to_spawn: Vec<((i32, i32), f32)>,
-}
 
 /// Marker for grid tile visuals
 #[derive(Component)]
@@ -1116,308 +1096,66 @@ pub fn spawn_chargers_from_grid(
     // which runs during Playing state regardless of is_open
 }
 
-/// Result of computing charger diff between grid and existing entities.
-/// This is a pure data structure for testability.
-#[derive(Debug, Default)]
-pub struct ChargerDiff {
-    /// Positions where chargers should be despawned (no longer in grid)
-    pub to_despawn: Vec<((i32, i32), Entity)>,
-    /// Positions where chargers should be spawned (new in grid)
-    pub to_spawn: Vec<(i32, i32, ChargerPadType)>,
-}
-
-/// Compute the diff between desired charger positions (from grid) and existing charger entities.
-/// Pure function - no ECS side effects, can be unit tested.
-pub fn compute_charger_diff(
-    grid: &SiteGrid,
-    existing_positions: &HashMap<(i32, i32), Entity>,
-) -> ChargerDiff {
-    use std::collections::HashSet;
-
-    // Collect desired charger positions from grid
-    let desired_chargers: HashSet<(i32, i32)> = grid
-        .iter_tiles()
-        .filter_map(|((x, y), tile)| {
-            if tile.content == TileContent::ChargerPad && tile.charger_type.is_some() {
-                Some((x, y))
-            } else {
-                None
-            }
-        })
-        .collect();
-
-    let mut diff = ChargerDiff::default();
-
-    // Find chargers to despawn (exist but no longer in grid)
-    for (&pos, &entity) in existing_positions {
-        if !desired_chargers.contains(&pos) {
-            diff.to_despawn.push((pos, entity));
-        }
-    }
-
-    // Find chargers to spawn (in grid but don't exist)
-    for &(x, y) in &desired_chargers {
-        if !existing_positions.contains_key(&(x, y))
-            && let Some(tile) = grid.get_tile(x, y)
-            && let Some(charger_type) = tile.charger_type
-        {
-            diff.to_spawn.push((x, y, charger_type));
-        }
-    }
-
-    // Simultaneous placements (e.g. a template) must advertise stable local
-    // IDs regardless of the random iteration order of the position set.
-    diff.to_spawn.sort_unstable_by_key(|&(x, y, _)| (y, x));
-    diff
-}
-
-/// Compute the diff between desired transformer positions (from grid) and existing
-/// transformer entities. Pure function for testability.
-pub fn compute_transformer_diff(
-    grid: &SiteGrid,
-    existing_positions: &HashMap<(i32, i32), Entity>,
-) -> TransformerDiff {
-    use std::collections::HashSet;
-
-    let desired: HashSet<(i32, i32)> = grid.transformers.iter().map(|t| t.pos).collect();
-
-    let mut diff = TransformerDiff::default();
-
-    for (&pos, &entity) in existing_positions {
-        if !desired.contains(&pos) {
-            diff.to_despawn.push((pos, entity));
-        }
-    }
-
-    for tp in &grid.transformers {
-        if !existing_positions.contains_key(&tp.pos) {
-            diff.to_spawn.push((tp.pos, tp.kva));
-        }
-    }
-
-    diff
-}
-
-/// Sync charger entities with the grid.
-/// Runs in Playing state regardless of is_open, ensuring chargers exist as entities
-/// whenever they are placed on the grid (both build mode and during the day).
-///
-/// Uses revision-based change detection: only runs when grid.revision changes,
-/// eliminating race conditions from frame ordering.
-///
-/// Spawns both the Charger entity and its ChargerSprite in the same command chain.
+/// Apply campaign purchases to the shared installation plan once per grid revision.
 pub fn sync_chargers_with_grid(
     mut commands: Commands,
     mut multi_site: ResMut<crate::resources::MultiSiteManager>,
-    existing_chargers: Query<(Entity, &Charger, &crate::components::BelongsToSite)>,
-    models: Query<&InstalledPad>,
-    image_assets: Res<ImageAssets>,
-    images: Res<Assets<Image>>,
+    existing: Query<(
+        Entity,
+        &Charger,
+        &crate::components::BelongsToSite,
+        Option<&InstalledPad>,
+    )>,
+    image_assets: Option<Res<ImageAssets>>,
+    images: Option<Res<Assets<Image>>>,
     mut sync_revision: ResMut<ChargerSyncRevision>,
 ) {
-    // Get active site info (read-only first pass)
-    let (
-        site_id,
-        current_revision,
-        root_entity,
-        diff,
-        advertiser_probability,
-        mut next_charger_num,
-    ) = {
-        let Some(site) = multi_site.active_site() else {
-            return;
-        };
-
-        let grid = &site.grid;
-        let site_id = site.id;
-        let current_revision = grid.revision;
-        // Get advertiser interest probability for video ad rolls
-        let advertiser_probability = site.service_strategy.advertiser_interest_probability();
-
-        // Check if we've already processed this revision
-        if sync_revision.0.get(&site_id) == Some(&current_revision) {
-            return; // No changes since last sync
-        }
-
-        // Get site root entity
-        let Some(root_entity) = site.root_entity else {
-            warn!(
-                "Site {:?} has no root entity, cannot sync chargers",
-                site_id
-            );
-            return;
-        };
-
-        // Count-based numbering aliases a surviving chg_03 after selling
-        // chg_02. Allocate above this property's highest existing suffix.
-        let mut next_number = 1_u64;
-        let mut existing_positions: HashMap<(i32, i32), Entity> = HashMap::new();
-        let mut replacements = Vec::new();
-        for (entity, charger, belongs) in &existing_chargers {
-            if belongs.site_id != site_id {
-                continue;
-            }
-            if let Some(number) = charger.id.strip_prefix("chg_")
-                && let Ok(number) = number.parse::<u32>()
-            {
-                next_number = next_number.max(u64::from(number) + 1);
-            }
-            if let Some(pos) = charger.grid_position {
-                // A sale and rebuild can land between two grid syncs. A
-                // paid kit on the same model also needs a fresh cabinet.
-                if site.pending_charger_kits.iter().any(|p| p.pad == pos)
-                    || grid
-                        .get_tile(pos.0, pos.1)
-                        .and_then(|tile| tile.charger_type)
-                        .is_some_and(|pad| {
-                            models.get(entity).map_or_else(
-                                |_| pad.power_kw() != charger.rated_power_kw,
-                                |installed| pad != installed.0,
-                            )
-                        })
-                {
-                    replacements.push((pos, entity));
-                } else {
-                    existing_positions.insert(pos, entity);
-                }
-            }
-        }
-
-        let mut diff = compute_charger_diff(grid, &existing_positions);
-        diff.to_despawn.extend(replacements);
-
-        (
-            site_id,
-            current_revision,
-            root_entity,
-            diff,
-            advertiser_probability,
-            next_number,
-        )
+    let Some(site) = multi_site.active_site() else {
+        return;
     };
-
-    // Despawn chargers that are no longer in the grid
-    for ((x, y), entity) in diff.to_despawn.iter() {
-        commands.entity(*entity).try_despawn();
-        info!(
-            "Despawned charger at ({}, {}) for site {:?} - removed from grid",
-            x, y, site_id
-        );
+    let Some(root) = site.root_entity else { return };
+    let site_id = site.id;
+    let revision = site.grid.revision;
+    if sync_revision.0.get(&site_id) == Some(&revision) {
+        return;
     }
 
-    // Collect positions to spawn so we can check pending_video_ad_chargers
-    let spawn_positions: Vec<_> = diff.to_spawn.iter().map(|(x, y, _)| (*x, *y)).collect();
-
-    // Get pending video ad chargers for this site (mutable access)
-    let pending_video_ad: std::collections::HashSet<(i32, i32)> = {
-        if let Some(site) = multi_site.active_site_mut() {
-            // Take the positions that match what we're spawning
-            let matched: std::collections::HashSet<_> = spawn_positions
-                .iter()
-                .filter(|pos| site.pending_video_ad_chargers.contains(pos))
-                .copied()
-                .collect();
-            // Remove them from pending
-            for pos in &matched {
-                site.pending_video_ad_chargers.remove(pos);
-            }
-            matched
-        } else {
-            std::collections::HashSet::new()
+    let installation = SiteInstallation { site_id, root };
+    let site = multi_site.active_site_mut().unwrap();
+    let purchases = std::mem::take(&mut site.pending_charger_kits);
+    let units = installation.reconcile_chargers(&mut commands, &site.grid, &existing, |pos| {
+        purchases.iter().any(|p| p.pad == pos)
+    });
+    let probability = site.service_strategy.advertiser_interest_probability();
+    for (model, mut charger) in units {
+        let pad = charger.grid_position.unwrap();
+        charger.video_ad_enabled =
+            site.pending_video_ad_chargers.remove(&pad) && rand::random::<f32>() < probability;
+        if let Some(purchase) = purchases.iter().find(|p| p.pad == pad && p.model == model) {
+            purchase.kit.install(&mut charger);
         }
-    };
-
-    let purchases = multi_site
-        .active_site_mut()
-        .map(|site| std::mem::take(&mut site.pending_charger_kits))
-        .unwrap_or_default();
-    for (x, y, charger_pad_type) in diff.to_spawn.iter() {
-        let power_kw = charger_pad_type.power_kw();
-        let bevy_charger_type = charger_pad_type.to_charger_type();
-        let tier = charger_pad_type.tier();
-
-        // Check if this charger should have video ads enabled
-        // Player selected video ads for this charger AND an advertiser bought the space
-        let has_video_ad_selected = pending_video_ad.contains(&(*x, *y));
-        let video_ad_enabled = if has_video_ad_selected {
-            // Roll probability to see if an advertiser buys the space
-            let roll: f32 = rand::random();
-            roll < advertiser_probability
-        } else {
-            false
-        };
-
-        let mut charger = Charger {
-            id: format!("chg_{next_charger_num:02}"),
-            name: format!("Charger {next_charger_num}"),
-            charger_type: bevy_charger_type,
-            leads: Some(charger_pad_type.lead_set()),
-            max_power_kw: power_kw,
-            rated_power_kw: power_kw,
-            grid_position: Some((*x, *y)),
-            tier,
-            connector_jam_chance: 0.02, // 2% base chance
-            video_ad_enabled,
-            ..default()
-        };
-        if let Some(installation) = purchases
-            .iter()
-            .find(|p| p.pad == (*x, *y) && p.model == *charger_pad_type)
-        {
-            installation.kit.install(&mut charger);
-        }
-
-        let entity = spawn_grid_charger(
+        spawn_grid_charger(
             &mut commands,
-            &image_assets,
-            &images,
-            root_entity,
-            site_id,
+            image_assets.as_deref().zip(images.as_deref()),
+            installation,
+            model,
             charger,
         );
-        commands
-            .entity(entity)
-            .insert(InstalledPad(*charger_pad_type));
-
-        if has_video_ad_selected {
-            if video_ad_enabled {
-                info!(
-                    "Synced charger with video ads (sold to advertiser) at ChargerPad ({}, {}) for site {:?}",
-                    x, y, site_id
-                );
-            } else {
-                info!(
-                    "Synced charger with video ads (no advertiser at this price) at ChargerPad ({}, {}) for site {:?}",
-                    x, y, site_id
-                );
-            }
-        } else {
-            info!(
-                "Synced charger at ChargerPad ({}, {}) for site {:?}",
-                x, y, site_id
-            );
-        }
-        next_charger_num += 1;
     }
-
-    // Update last processed revision
-    sync_revision.0.insert(site_id, current_revision);
+    sync_revision.0.insert(site_id, revision);
 }
 
-/// Build the same cabinet and child sprites for purchases and restored sites.
-/// The caller has already validated the pad against the site's layout.
+/// Only the game adds artwork to the cabinet and its optional ad screen.
 pub(crate) fn spawn_grid_charger(
     commands: &mut Commands,
-    image_assets: &ImageAssets,
-    images: &Assets<Image>,
-    root_entity: Entity,
-    site_id: SiteId,
+    art: Option<(&ImageAssets, &Assets<Image>)>,
+    installation: SiteInstallation,
+    model: ChargerPadType,
     charger: Charger,
 ) -> Entity {
-    let (x, y) = charger
-        .grid_position
-        .expect("installed charger has a grid position");
-    let grid_pos = SiteGrid::grid_to_world(x, y);
+    let Some((image_assets, images)) = art else {
+        return installation.spawn_charger(commands, model, charger);
+    };
     let power_kw = charger.rated_power_kw;
     // Get image handle and calculate scale from actual PNG dimensions
     let charger_image = get_charger_image(image_assets, &charger);
@@ -1429,8 +1167,8 @@ pub(crate) fn spawn_grid_charger(
         intended_size.scale_for_image(image)
     } else {
         warn!(
-            "Charger image not loaded yet for {:?} at ({}, {}), using fallback scale",
-            charger.charger_type, x, y
+            "Charger image not loaded yet for {:?} at {:?}, using fallback scale",
+            charger.charger_type, charger.grid_position
         );
         // Fallback: use a reasonable default scale
         0.125 // This matches 32px / 256px for typical charger
@@ -1447,15 +1185,9 @@ pub(crate) fn spawn_grid_charger(
         0.0
     };
 
-    let mut charger_commands = commands.spawn((
-        ChildOf(root_entity),
-        charger,
-        Transform::from_xyz(grid_pos.x, grid_pos.y, 5.0),
-        Visibility::default(),
-        crate::components::BelongsToSite::new(site_id),
-    ));
-    let charger_entity = charger_commands.id();
-
+    let charger_entity = installation.spawn_charger(commands, model, charger);
+    let mut charger_commands = commands.entity(charger_entity);
+    charger_commands.insert(Visibility::default());
     // Spawn ChargerSprite as child (local coordinates relative to parent)
     charger_commands.with_children(|charger_children| {
         charger_children.spawn((
@@ -1481,85 +1213,26 @@ pub(crate) fn spawn_grid_charger(
     charger_entity
 }
 
-/// Both construction and checkpoint restoration bind the unit to its lot
-/// and its particular installation. A sale removes the placement, so a new
-/// transformer on the same pad never inherits the first unit's damage.
-pub(crate) fn spawn_grid_transformer(
-    commands: &mut Commands,
-    site: &mut crate::resources::SiteState,
-    transformer: Transformer,
-) {
-    let (x, y) = transformer.grid_pos;
-    let Some(root) = site.root_entity else { return };
-    let Some(pad) = site.grid.get_transformer_at_mut(x, y) else {
-        return;
-    };
-    pad.entity = Some(commands.spawn((transformer, ChildOf(root))).id());
-}
-
-/// Sync transformer logic entities with the grid.
-/// Mirrors `sync_chargers_with_grid`: uses revision-based change detection to despawn
-/// transformer entities that were sold and spawn new ones that were placed.
 pub fn sync_transformers_with_grid(
     mut commands: Commands,
     mut multi_site: ResMut<crate::resources::MultiSiteManager>,
-    existing_transformers: Query<(Entity, &Transformer)>,
+    existing: Query<(Entity, &Transformer)>,
     mut sync_revision: ResMut<TransformerSyncRevision>,
 ) {
     let Some(site) = multi_site.active_site() else {
         return;
     };
-
+    let Some(root) = site.root_entity else { return };
     let site_id = site.id;
-    let grid = &site.grid;
-    let current_revision = grid.revision;
-
-    if site.root_entity.is_none() || sync_revision.0.get(&site_id) == Some(&current_revision) {
+    let revision = site.grid.revision;
+    if sync_revision.0.get(&site_id) == Some(&revision) {
         return;
     }
-
-    let mut existing_positions: HashMap<(i32, i32), Entity> = HashMap::new();
-    for (entity, transformer) in &existing_transformers {
-        if transformer.site_id != site_id {
-            continue;
-        }
-        let (x, y) = transformer.grid_pos;
-        if let Some(pad) = grid.get_transformer_at(x, y)
-            && (pad.entity != Some(entity) || pad.kva != transformer.rating_kva)
-        {
-            commands.entity(entity).try_despawn();
-            continue;
-        }
-        existing_positions.insert(transformer.grid_pos, entity);
-    }
-
-    let diff = compute_transformer_diff(grid, &existing_positions);
-
-    for ((x, y), entity) in &diff.to_despawn {
-        commands.entity(*entity).try_despawn();
-        info!(
-            "Despawned transformer at ({}, {}) for site {:?} - removed from grid",
-            x, y, site_id
-        );
-    }
-
-    let Some(site) = multi_site.active_site_mut() else {
-        return;
-    };
-    for ((x, y), kva) in &diff.to_spawn {
-        let transformer = Transformer {
-            site_id,
-            grid_pos: (*x, *y),
-            rating_kva: *kva,
-            thermal_limit_c: 110.0,
-            ..default()
-        };
-        spawn_grid_transformer(&mut commands, site, transformer);
-        info!(
-            "Spawned transformer logic entity at ({}, {}) with {} kVA for site {:?}",
-            x, y, kva, site_id
-        );
-    }
-
-    sync_revision.0.insert(site_id, current_revision);
+    let site = multi_site.active_site_mut().unwrap();
+    SiteInstallation { site_id, root }.reconcile_transformers(
+        &mut commands,
+        &mut site.grid,
+        existing,
+    );
+    sync_revision.0.insert(site_id, revision);
 }

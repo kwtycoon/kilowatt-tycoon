@@ -5,6 +5,10 @@ use kilowatt_tycoon::resources::TileContent;
 
 fn apron(b: &mut Block, x: f32, z: f32) {
     b.stone.block([x, 0.068, z], [7.753, 0.153, 7.757], STONE);
+    markings(b, x, z);
+}
+
+fn markings(b: &mut Block, x: f32, z: f32) {
     for s in [-1., 1.] {
         b.paint
             .block([x + s * 3.49, 0.145, z], [0.102, 0.012, 6.96], 0xd09730);
@@ -29,7 +33,9 @@ fn apron(b: &mut Block, x: f32, z: f32) {
     }
 }
 
+mod burnout;
 mod power;
+pub(super) use burnout::wreck;
 pub(in super::super) use power::transformer_size;
 pub(super) use power::{laminate, solar, transformer};
 
@@ -96,6 +102,28 @@ fn fan(b: &mut Block, center: Vec3, radius: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn burned_transformers_are_unlit_and_stay_on_their_pads() {
+        for kva in [100., 500., 1000., 2500.] {
+            let mut b = Block::default();
+            wreck(&mut b, 0., 0., kva);
+            assert!(b.lights.0.is_none() && b.windows.0.is_none());
+            for batch in [b.stone, b.fixtures, b.walls, b.paint] {
+                let mesh = batch.0.unwrap();
+                let positions = mesh
+                    .attribute(Mesh::ATTRIBUTE_POSITION)
+                    .unwrap()
+                    .as_float3()
+                    .unwrap();
+                assert!(
+                    positions
+                        .iter()
+                        .all(|p| p[0].abs() < 4. && p[2].abs() < 4. && p[1] < 4.3)
+                );
+            }
+        }
+    }
+
     #[test]
     fn transformer_ratings_have_distinct_silhouettes_inside_two_tiles() {
         let counts = [100., 500., 1000., 2500.].map(power::transformer_blocks);

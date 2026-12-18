@@ -81,7 +81,7 @@ pub fn spawn_fire_started_toast(
         NoticeKind::Fire,
         "Transformer fire",
         format!(
-            "Fire crew dispatched. {fine} fine and a reputation hit. Remove the wreckage and rebuild."
+            "Fire crew dispatched. {fine} fine and a reputation hit. Power stays off until you replace the transformer."
         ),
     );
     if let Some(site) = sites.viewed_site_id {

@@ -1,102 +1,23 @@
-//! Charger component lifecycle hooks. Charger IDs and grid positions are local
-//! to a site, even when several properties are loaded into the same ECS world.
-
-use bevy::ecs::lifecycle::HookContext;
-use bevy::ecs::world::DeferredWorld;
-use bevy::prelude::*;
-use std::collections::HashMap;
-
-use crate::components::{BelongsToSite, charger::Charger};
-use crate::resources::SiteId;
-
-#[derive(Default, Debug)]
-struct SiteChargers {
-    by_id: HashMap<String, Entity>,
-    by_position: HashMap<(i32, i32), Entity>,
+//! Install the shared site-local index for chargers with campaign service history.
+use crate::resources::CharacterKind;
+use bevy::ecs::{lifecycle::HookContext, world::DeferredWorld};
+pub use kwt_engine::lifecycle::ChargerIndex;
+pub fn on_charger_added(world: DeferredWorld, context: HookContext) {
+    kwt_engine::lifecycle::on_charger_added::<CharacterKind>(world, context)
 }
-
-/// Updated automatically for chargers spawned with a [`BelongsToSite`] tag.
-#[derive(Resource, Default, Debug)]
-pub struct ChargerIndex {
-    sites: HashMap<SiteId, SiteChargers>,
-}
-
-impl ChargerIndex {
-    /// Resolve an advertised charger ID within the owning property.
-    pub fn get_by_id(&self, site: SiteId, id: &str) -> Option<Entity> {
-        self.sites.get(&site)?.by_id.get(id).copied()
-    }
-
-    /// Resolve a pad in a site's local tile coordinates.
-    pub fn get_by_position(&self, site: SiteId, x: i32, y: i32) -> Option<Entity> {
-        self.sites.get(&site)?.by_position.get(&(x, y)).copied()
-    }
-
-    /// Get all registered chargers across all sites.
-    pub fn all_entities(&self) -> impl Iterator<Item = Entity> + '_ {
-        self.sites.values().flat_map(|s| s.by_id.values().copied())
-    }
-
-    /// Get the number of registered chargers across all sites.
-    pub fn count(&self) -> usize {
-        self.sites.values().map(|s| s.by_id.len()).sum()
-    }
-
-    pub fn contains_id(&self, site: SiteId, id: &str) -> bool {
-        self.get_by_id(site, id).is_some()
-    }
-
-    pub fn contains_position(&self, site: SiteId, x: i32, y: i32) -> bool {
-        self.get_by_position(site, x, y).is_some()
-    }
-}
-
-/// A charger without a site cannot safely be resolved by either local key.
-fn keys(world: &DeferredWorld, entity: Entity) -> Option<(SiteId, String, Option<(i32, i32)>)> {
-    let site = world.get::<BelongsToSite>(entity)?.site_id;
-    let charger = world.get::<Charger>(entity)?;
-    Some((site, charger.id.clone(), charger.grid_position))
-}
-
-pub fn on_charger_added(mut world: DeferredWorld, HookContext { entity, .. }: HookContext) {
-    if let Some((site, id, position)) = keys(&world, entity)
-        && let Some(mut index) = world.get_resource_mut::<ChargerIndex>()
-    {
-        let local = index.sites.entry(site).or_default();
-        if !id.is_empty() {
-            local.by_id.insert(id, entity);
-        }
-        if let Some(pos) = position {
-            local.by_position.insert(pos, entity);
-        }
-    }
-}
-
-pub fn on_charger_removed(mut world: DeferredWorld, HookContext { entity, .. }: HookContext) {
-    if let Some((site, id, position)) = keys(&world, entity)
-        && let Some(mut index) = world.get_resource_mut::<ChargerIndex>()
-        && let Some(local) = index.sites.get_mut(&site)
-    {
-        // Deferred commands can add a replacement before removing the old unit.
-        // Never erase a key that already points to the new entity.
-        if local.by_id.get(&id) == Some(&entity) {
-            local.by_id.remove(&id);
-        }
-        if let Some(pos) = position
-            && local.by_position.get(&pos) == Some(&entity)
-        {
-            local.by_position.remove(&pos);
-        }
-        if local.by_id.is_empty() && local.by_position.is_empty() {
-            index.sites.remove(&site);
-        }
-    }
+pub fn on_charger_removed(world: DeferredWorld, context: HookContext) {
+    kwt_engine::lifecycle::on_charger_removed::<CharacterKind>(world, context)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::hooks::HooksPlugin;
+    use crate::{
+        components::{BelongsToSite, Charger},
+        resources::SiteId,
+    };
+    use bevy::prelude::*;
 
     fn add_charger(app: &mut App, site: SiteId) -> Entity {
         app.world_mut()

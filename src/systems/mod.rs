@@ -18,7 +18,7 @@ pub mod gameplay_tips;
 pub mod garage;
 pub mod hacker;
 #[cfg(all(feature = "headless", not(target_arch = "wasm32")))]
-pub mod headless;
+pub use utility_billing::dirtworks_day::dirtworks_report;
 #[cfg(test)]
 mod hero_incidents;
 pub mod incident;

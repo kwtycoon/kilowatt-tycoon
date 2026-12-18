@@ -224,7 +224,7 @@ fn inject_fault_on_random_charger(
     for mut charger in chargers.iter_mut() {
         if charger.current_fault.is_none() {
             if seen == pick {
-                inject_fault(&mut charger, fault_type, game_time);
+                charger.inject_fault(fault_type, game_time);
                 return;
             }
             seen += 1;
@@ -256,20 +256,9 @@ fn inject_faults_on_n_chargers(
     let mut faulted = 0;
     for (i, mut charger) in chargers.iter_mut().enumerate() {
         if targets.contains(&i) {
-            inject_fault(&mut charger, fault_type, game_time);
+            charger.inject_fault(fault_type, game_time);
             faulted += 1;
         }
     }
     faulted
-}
-
-fn inject_fault(charger: &mut Charger, fault_type: FaultType, game_time: f32) {
-    charger.current_fault = Some(fault_type);
-    charger.fault_occurred_at = Some(game_time);
-    charger.fault_detected_at = None;
-    charger.fault_is_detected = false;
-    charger.fault_discovered = false;
-    charger.reboot_attempts = 0;
-    charger.degrade_reliability_fault(&fault_type);
-    charger.stop_session();
 }

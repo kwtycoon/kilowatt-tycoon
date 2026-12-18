@@ -16,9 +16,9 @@ Run `cargo v2 --mute` and choose **Service shift** after operator setup for a re
 
 **While a driver is parked**, choose **Service after visit** for a free hold until closing, or **Book technician** to authorize the job now. Both wait for the customer to finish, pay and pull clear. Only an approved job survives closing. Preventive work reserves the equipment without creating an outage ticket or awarding repair reputation. A damaged cable still uses the original fault, replacement history and repair credit.
 
-The work order tracks the cable and power rack independently. Bay 04 begins with damaged cable A and a worn, tripped P2. Each installed drawer supplies a share of the dispenser’s output. A reset leaves wear intact. A purchased replacement changes the serial, share and conversion loss of that drawer alone. The [rack model](src/components/charger/power_rack.rs) feeds [dispatch](src/systems/power_dispatch.rs) and the energy dashboard. The load test consumes spare capacity without generating a sale. Ratings, wear thresholds, costs and hazards are game parameters.
+The work order tracks the cable and power rack independently. Bay 04 begins with damaged cable A and a worn, tripped P2. Each installed drawer supplies a share of the dispenser’s output. A reset leaves wear intact. A purchased replacement changes the serial, share and conversion loss of that drawer alone. The [rack model](crates/kwt-engine/src/charger/power_rack.rs) feeds [dispatch](src/systems/power_dispatch.rs) and the energy dashboard. The load test consumes spare capacity without generating a sale. Ratings, wear thresholds, costs and hazards are game parameters.
 
-**Intake cleaning.** Try `cargo v2 --garage --dc=350 --task=filter --mute` to take over a secured bay with the tray out. On a normal DC ticket, choose **Inspect cooling** and **Pull filter**. Tap a dark section or its meter to shake the dust loose. Swipe right to brush across all three. You can put the element back with dirt still on it. The game carries the remaining restriction into the next charge. A new element also clears embedded material. The [airflow model](src/components/charger/power_rack.rs) links that choice to module temperature, wear and available output. A held job retains the open tray, each section and any parts already paid for.
+**Intake cleaning.** Try `cargo v2 --garage --dc=350 --task=filter --mute` to take over a secured bay with the tray out. On a normal DC ticket, choose **Inspect cooling** and **Pull filter**. Tap a dark section or its meter to shake the dust loose. Swipe right to brush across all three. You can put the element back with dirt still on it. The game carries the remaining restriction into the next charge. A new element also clears embedded material. The [airflow model](crates/kwt-engine/src/charger/power_rack.rs) links that choice to module temperature, wear and available output. A held job retains the open tray, each section and any parts already paid for.
 
 **Voltage test.** After signing the lockout tag, return to the charger and tap the rear latch or choose **Test for voltage**. The worker opens the rear hatch and checks the fixed, guarded terminals with a portable meter. The front service door stays shut. A live reading stops the test and leaves the lock and tag in place.
 
@@ -152,7 +152,7 @@ Use one **Configure** action on a selected charger and in the purchase preview. 
 
 ### Fit the parts inside the existing models
 
-Use the [existing exterior selection](v2/live/equipment.rs), [lead count](src/components/charger/connector.rs) and [model dimensions](v2/bevy/charger.rs) for the first release. The envelopes below come from the game. The interiors are proposed. Select by electrical family and number of leads before rating.
+Use the [existing exterior selection](v2/live/equipment.rs), [lead count](crates/kwt-engine/src/charger/connector.rs) and [model dimensions](v2/bevy/charger.rs) for the first release. The envelopes below come from the game. The interiors are proposed. Select by electrical family and number of leads before rating.
 
 | Model | Current use | Width × depth × height in mm | Proposed interior |
 | --- | --- | --- | --- |
@@ -166,7 +166,7 @@ Start with finishes, labels and one alternative lead/support assembly at the cur
 
 ## Turn complaints into diagnoses
 
-Start with the [seven existing fault types](src/components/charger.rs). Store observed symptoms separately from suspected causes. A log code narrows the search. It cannot identify a part by itself. The [ChargeX minimum required error codes](https://inl.gov/chargex/mrec/) distinguish vehicle locking, incomplete insertion, cabinet heating and cable heating. The CX references below are diagnostic analogies for game content.
+Start with the [seven existing fault types](crates/kwt-engine/src/charger.rs). Store observed symptoms separately from suspected causes. A log code narrows the search. It cannot identify a part by itself. The [ChargeX minimum required error codes](https://inl.gov/chargex/mrec/) distinguish vehicle locking, incomplete insertion, cabinet heating and cable heating. The CX references below are diagnostic analogies for game content.
 
 | Complaint | Evidence to look for | Job and proof |
 | --- | --- | --- |
@@ -186,8 +186,8 @@ A real component exchange can involve compatibility checks, access restrictions 
 
 | Owns | Extend | Key decision |
 | --- | --- | --- |
-| Installed unit | [Charger](src/components/charger.rs) and [Connectors](src/components/charger/connector.rs) | Persist an assembly revision, slot IDs, fitted part IDs, condition and cosmetics. Migrate legacy cabinets using electrical type, head count and rating. Preserve all seven contact values, latch, shell and flex per lead. |
-| Electrical reach | [Site grid](src/resources/site_grid.rs), [power map](v2/live/power_map.rs) and [dispatch](src/systems/power_dispatch.rs) | Add explicit panel, branch and equipment relationships. The drawn route is a visualization. Never infer electrical isolation from its screen position. Recompute affected loads before billing the next tick. |
+| Installed unit | [Charger](crates/kwt-engine/src/charger.rs) and [Connectors](crates/kwt-engine/src/charger/connector.rs) | Persist an assembly revision, slot IDs, fitted part IDs, condition and cosmetics. Migrate legacy cabinets using electrical type, head count and rating. Preserve all seven contact values, latch, shell and flex per lead. |
+| Electrical reach | [Site grid](crates/kwt-engine/src/grid.rs), [power map](v2/live/power_map.rs) and [dispatch](src/systems/power_dispatch.rs) | Add explicit panel, branch and equipment relationships. The drawn route is a visualization. Never infer electrical isolation from its screen position. Recompute affected loads before billing the next tick. |
 | Fault and ownership | [Repair requests](src/resources/repair_requests.rs) | Attach the job to site ID, charger ID, request ID and fault occurrence. Capture the chosen head and its part serial once. Reject stale actions if the target changed. Preventive work has a separate job ID. |
 | Physical work | [Technician](src/systems/technician.rs), [hero](src/systems/technician/hero.rs) and [ServiceContact](src/resources/technician.rs) | Extend contact from a single panel to named targets. Require the selected worker to be present at each target. A diagnostic touch can reveal evidence. Elapsed time or a second helper cannot complete an unperformed action. |
 | Inspection and input | [Live workshop](v2/live/workshop.rs), [charger meshes](v2/bevy/charger.rs) and [equipment](v2/live/equipment.rs) | Keep the paused bench for learning. Open **Work on site** at the real world transform. Pick the visible component under the pointer. Support tap-to-select then tap-to-place, dragging and keyboard focus. |

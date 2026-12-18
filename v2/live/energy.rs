@@ -512,7 +512,9 @@ fn refresh(
     for (field, mut text, mut color) in &mut labels {
         let value = match *field {
             Field::Status => {
-                let (name, tint) = if !build.is_open {
+                let (name, tint) = if !site.supply.energized() {
+                    ("Supply off", GOLD)
+                } else if !build.is_open {
                     ("Closed", DIM)
                 } else if clock.is_paused() {
                     ("Paused", GOLD)

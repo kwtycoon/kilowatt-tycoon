@@ -11,6 +11,7 @@ use crate::{
 };
 use bevy::{ecs::system::SystemParam, prelude::*};
 mod junction;
+pub(crate) use junction::Junction;
 mod sweep;
 #[cfg(test)]
 mod tests;
@@ -32,7 +33,7 @@ pub struct VehicleTileRoute {
 }
 /// Cooldown timer for vehicles that failed to reroute.
 /// This prevents rapid retry loops that can cause stuttering and stuck vehicles.
-#[derive(Component)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Component)]
 pub struct RerouteCooldown {
     /// Time remaining before retry (in real seconds)
     pub timer: f32,
@@ -53,7 +54,7 @@ impl Default for RerouteCooldown {
 const MAX_STUCK_TIME: f32 = 5.0;
 
 /// Cooldown timer for pathfinding failures (no path found).
-#[derive(Component)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Component)]
 pub struct PathfindCooldown {
     pub timer: f32,
     pub total_stuck_time: f32,
@@ -80,6 +81,7 @@ enum Destination {
 #[derive(Clone, Copy)]
 struct TrafficPosition {
     entity: Entity,
+    priority: Option<usize>,
     site: SiteId,
     destination: Destination,
     cells: [Option<UVec3>; 10],
@@ -93,6 +95,10 @@ struct TrafficPosition {
 }
 
 impl TrafficPosition {
+    fn order(&self) -> (Option<usize>, Entity) {
+        (self.priority, self.entity)
+    }
+
     fn reserved(&self) -> Option<UVec3> {
         self.backing_from
             .or_else(|| self.cells[1].filter(|_| self.progress > 0.))
@@ -163,7 +169,7 @@ impl TrafficPosition {
                     || (self.progress == 0.
                         && other.cells[1] == Some(next)
                         && self.merge_room(other, 1, 1).is_none()
-                        && other.entity < self.entity
+                        && other.order() < self.order()
                         && merging.is_some_and(|able| able[id])))
             {
                 return 0.;
@@ -216,7 +222,7 @@ impl TrafficPosition {
                         limit = limit.min(room * TILE_SIZE);
                         break;
                     }
-                    if (mine, self.entity) > (theirs, other.entity) {
+                    if (mine, self.order()) > (theirs, other.order()) {
                         let room = if entrance < j {
                             mine - 1.
                         } else if i > 0 && j > 0 {
@@ -345,7 +351,8 @@ pub struct MovingVehicles<'w, 's> {
     commands: Commands<'w, 's>,
     grid: Query<'w, 's, &'static CardinalGrid>,
     parked: Option<Res<'w, BlockingMap>>,
-    junction: Local<'s, junction::Junction>,
+    junction: Local<'s, Junction>,
+    saved_junction: Option<ResMut<'w, Junction>>,
     time: Res<'w, Time>,
     query: Query<
         'w,
@@ -371,10 +378,19 @@ impl MovingVehicles<'_, '_> {
             grid,
             parked,
             mut junction,
+            mut saved_junction,
             time,
             mut query,
         } = self;
 
+        // World-local entity allocation can change after a checkpoint.
+        // Use the same visit-ID order for every headless tie at a merge.
+        let mut order = Vec::new();
+        if saved_junction.is_some() {
+            order.extend(query.iter().filter_map(|row| row.7.map(|d| d.id.as_str())));
+            order.sort_unstable();
+        }
+        let junction = saved_junction.as_deref_mut().unwrap_or(&mut junction);
         // A dismissed arrival replans at the next cell centre. Keep its
         // current approach reserved but ignore the aisle it will never use.
         let turning_away = |phase: MovementPhase, d: &Driver| {
@@ -429,6 +445,7 @@ impl MovingVehicles<'_, '_> {
                     let cells = std::array::from_fn(|_| ahead.next());
                     Some(TrafficPosition {
                         entity,
+                        priority: driver.and_then(|d| order.binary_search(&d.id.as_str()).ok()),
                         site: owner?.site_id,
                         destination,
                         cells,
@@ -444,6 +461,7 @@ impl MovingVehicles<'_, '_> {
                 },
             )
             .collect();
+        drop(order);
 
         let limits = junction.limits(
             &traffic,

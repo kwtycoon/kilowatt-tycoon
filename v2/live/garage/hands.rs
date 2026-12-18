@@ -173,7 +173,7 @@ impl Session {
     fn grip(&self) -> Option<Point> {
         let w = self.moving();
         let action = w.last?;
-        if w.remaining <= 0. || self.wide || self.incident() || self.travelling() || self.briefing {
+        if w.remaining <= 0. || self.show_worker() || self.incident() || self.briefing {
             return None;
         }
         match action {

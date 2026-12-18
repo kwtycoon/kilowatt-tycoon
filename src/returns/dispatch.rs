@@ -9,7 +9,7 @@ use crate::{
     events::{ChargingCompleteEvent, DriverArrivedEvent},
     hooks::ChargerIndex,
     resources::{BuildState, FleetTimeWindow, GameClock, MultiSiteManager, SiteId},
-    systems::{driver, fleet},
+    systems::fleet,
 };
 use bevy::prelude::*;
 use bevy_northstar::prelude::{AgentPos, BlockingMap};
@@ -103,7 +103,7 @@ pub(super) fn arrivals(
     chargers: Query<&Charger>,
     mut arrived: MessageWriter<DriverArrivedEvent>,
     blocking: Res<BlockingMap>,
-    traffic: driver::RoadTraffic,
+    traffic: kwt_engine::lifecycle::RoadTraffic,
     index: Res<ChargerIndex>,
     transformers: Query<&Transformer>,
 ) {
@@ -128,10 +128,8 @@ pub(super) fn arrivals(
     };
     let kind = booking.customer.vehicle();
     let entry = site.grid.vehicle_entry(kind);
-    if driver::access_blocked(site, &blocking, &traffic, entry)
-        || transformers
-            .iter()
-            .any(|t| t.site_id == site.id && (t.on_fire || t.destroyed))
+    if kwt_engine::lifecycle::access_blocked(site.parking(), &blocking, &traffic, entry)
+        || !site.live_supply(&transformers).energized()
     {
         return;
     }
@@ -149,7 +147,7 @@ pub(super) fn arrivals(
         }
         let Some(unit) = d
             .assigned_charger
-            .or_else(|| driver::charger_at_bay(&index, site, d.assigned_bay?))
+            .or_else(|| site.parking().charger_at_bay(&index, d.assigned_bay?))
         else {
             continue;
         };
@@ -181,12 +179,11 @@ pub(super) fn arrivals(
         .filter_map(|(x, y, pad)| {
             if (pad.is_dcfc() && dc_full)
                 || occupied.contains(&(x, y))
-                || !site.grid.get_content(x, y).accepts_vehicle(kind)
-                || !pad.accepts_port(kind.into())
+                || !site.grid.accepts_visit((x, y), pad, kind.into())
             {
                 return None;
             }
-            let entity = driver::charger_at_bay(&index, site, (x, y))?;
+            let entity = site.parking().charger_at_bay(&index, (x, y))?;
             let c = chargers.get(entity).ok()?;
             let kw = planning::available_kw(site, c)
                 .min(crate::components::VehiclePort::from(kind).max_kw(c.charger_type));
@@ -209,7 +206,7 @@ pub(super) fn arrivals(
         &mut commands,
         &mut arrived,
         root,
-        site.id,
+        site.parking(),
         booking.driver(site.id, seat),
         bay,
         entry,
