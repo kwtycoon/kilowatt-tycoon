@@ -285,7 +285,13 @@ pub(in crate::live) fn animate(
 pub(in crate::live) fn install(app: &mut App) {
     app.add_systems(
         PostUpdate,
-        (animate, kit::animate).before(TransformSystems::Propagate),
+        (
+            animate,
+            kit::animate
+                .after(super::ServiceCamera)
+                .after(crate::live::lighting::update),
+        )
+            .before(TransformSystems::Propagate),
     );
 }
 
@@ -299,10 +305,28 @@ pub(super) fn disconnect_label(
     let at = super::cabinet::disconnect_plate(s.model);
     let device = s.electrical.breaker(s.work().board, Circuit::Bay);
     let finish = Finish::new(materials, server);
-    let mut labels = model::disconnect(at, s.model, s.number, device);
-    kit::legends(&mut labels, s.model, device.poles);
-    labels.hardware(meshes, &finish).door(parent, s.model);
-    kit::spawn(parent, meshes, &finish, device);
+    model::disconnect(at, s.model, s.number, device)
+        .hardware(meshes, &finish)
+        .door(parent, s.model);
+    // The printed disconnect reference moves with the public door. The
+    // protective barrier and all test positions stay on the rear chassis.
+    parent
+        .spawn((
+            Name::new("Rear distribution · protected test points"),
+            super::cabinet::test_block(s.model),
+            Visibility::Inherited,
+            Pickable::IGNORE,
+        ))
+        .with_children(|p| {
+            kit::spawn(
+                p,
+                meshes,
+                &finish,
+                &finish.backlit(materials),
+                s.model,
+                device,
+            )
+        });
 }
 
 pub(in crate::live) fn spawn(
@@ -394,6 +418,7 @@ mod tests {
             (ScooterHub, 36),
             (Marina, 12),
             (Dirtworks, 6),
+            (Frostpeak, 10),
         ]
         .into_iter()
         .flat_map(|(site, n)| {
@@ -406,7 +431,7 @@ mod tests {
     }
 
     #[test]
-    fn six_site_plates_and_all_charger_legends_fit_the_printed_atlas() {
+    fn all_site_plates_and_all_charger_legends_fit_the_printed_atlas() {
         use bevy::mesh::VertexAttributeValues;
         let atlas = include_bytes!("../../art/charger/panel.png");
         let size = |i| u32::from_be_bytes(atlas[i..i + 4].try_into().unwrap());

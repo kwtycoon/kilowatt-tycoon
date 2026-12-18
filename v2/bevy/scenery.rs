@@ -97,6 +97,7 @@ pub(super) struct Block {
     pub gravel: Batch,
     pub mulch: Batch,
     pub brick: Batch,
+    pub timber: Batch,
     pub stone: Batch,
     pub fixtures: Batch,
     pub foliage: Foliage,
@@ -299,6 +300,15 @@ pub(super) fn bake(
         commands.spawn((
             Mesh3d(meshes.add(batch.tiled(scale))),
             MeshMaterial3d(materials.add(material)),
+        ));
+    }
+    if city.timber.0.is_some() {
+        commands.spawn((
+            Mesh3d(meshes.add(city.timber.tiled(2.12))),
+            MeshMaterial3d(materials.add(StandardMaterial {
+                perceptual_roughness: 0.73,
+                ..masonry(server, "cedar")
+            })),
         ));
     }
     if let Some(glass) = city.glass.0 {

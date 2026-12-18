@@ -21,22 +21,4 @@ impl SiteRoot {
     }
 }
 
-/// Component that tags an entity as belonging to a specific site
-///
-/// This enables concurrent operation of multiple sites - all entities exist
-/// in the ECS simultaneously, and systems filter by site ID to process each
-/// site independently.
-///
-/// Note: Entities are also children of their site's SiteRoot entity for
-/// automatic transform propagation.
-#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
-pub struct BelongsToSite {
-    pub site_id: SiteId,
-}
-
-impl BelongsToSite {
-    /// Create a new site tag
-    pub fn new(site_id: SiteId) -> Self {
-        Self { site_id }
-    }
-}
+pub use kwt_engine::site::BelongsToSite;

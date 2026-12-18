@@ -2,6 +2,8 @@
 mod bench;
 #[cfg(not(target_arch = "wasm32"))]
 mod pump;
+#[cfg(not(target_arch = "wasm32"))]
+mod scale;
 #[cfg(target_arch = "wasm32")]
 fn main() {}
 #[cfg(not(target_arch = "wasm32"))]
@@ -12,6 +14,13 @@ fn main() {
     let result = match mode.as_str() {
         "pump" => return pump::run().expect("network stopped"),
         "day" => dirtworks_report(),
+        "scale" => {
+            if let Err(e) = scale::run(args) {
+                eprintln!("{e}");
+                std::process::exit(2);
+            }
+            return;
+        }
         "bench" | "replay" => {
             let count = args
                 .next()
@@ -27,7 +36,9 @@ fn main() {
             bench::run(count, warm, seconds, mode == "bench")
         }
         _ => {
-            eprintln!("usage: network day | pump | bench|replay [sites [seconds [warmup]]]");
+            eprintln!(
+                "usage: network day | pump | scale [sites [seconds [--unpaced]]] | bench|replay [sites [seconds [warmup]]]"
+            );
             std::process::exit(2)
         }
     };

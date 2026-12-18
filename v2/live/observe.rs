@@ -132,7 +132,7 @@ struct Framing {
     handling: bool,
 }
 
-pub(super) fn caption(commands: &mut Commands, server: &AssetServer) {
+fn caption(mut commands: Commands, server: Res<AssetServer>) {
     commands
         .spawn((
             Caption,
@@ -206,6 +206,7 @@ pub(super) fn body(kind: VehicleType) -> (Vec3, Vec3) {
         Bus => (2.25, 3.02),
         Firetruck => (2.25, 2.76),
         Tractor => (width, 2.50),
+        Snowmobile => (width, 1.22),
         Speedboat => (width, 1.46),
         CamperVan => (2.09, 2.77),
         HaulTruck => (width, 4.88),
@@ -428,6 +429,7 @@ fn vehicle_name(kind: VehicleType) -> &'static str {
         Firetruck => "Fire engine",
         Semi => "Semi truck",
         Tractor => "Tractor",
+        Snowmobile => "Electric snowmobile",
         Speedboat => "Speedboat",
         CamperVan => "Electric camper",
         HaulTruck => "Electric haul truck",
@@ -440,6 +442,12 @@ fn vehicle_name(kind: VehicleType) -> &'static str {
 }
 
 pub(super) fn install(app: &mut App) {
+    app.add_systems(Startup, caption).add_systems(
+        PostUpdate,
+        track
+            .run_if(not(any_match_filter::<super::management::BlockingModal>))
+            .before(super::sync_camera),
+    );
     app.add_systems(
         Update,
         select

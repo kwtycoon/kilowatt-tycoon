@@ -7,48 +7,9 @@ use bevy::prelude::*;
 use crate::components::charger::{Charger, FaultType};
 use crate::resources::SiteId;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub struct RepairRequestId(pub u64);
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub enum RepairRequestSource {
-    FaultOccurrence,
-    DriverDiscovery,
-    OemDetection,
-    ManualDispatch,
-    AutoDispatch,
-    Retry,
-    Reconciliation,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub enum RepairResolution {
-    Resolved,
-    Cancelled,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub enum RepairRequestStatus {
-    OpenUndiscovered,
-    OpenDiscovered,
-    /// Approved work. The current driver still has the plug or parking bay.
-    WaitingForBay,
-    Queued,
-    EnRoute,
-    WaitingAtSite,
-    WalkingOnSite,
-    Repairing,
-    NeedsRetry,
-    Resolved,
-    Cancelled,
-}
-
-impl RepairRequestStatus {
-    pub fn is_open(self) -> bool {
-        !matches!(self, Self::Resolved | Self::Cancelled)
-    }
-}
-
+pub use kwt_engine::technician::{
+    RepairRequestId, RepairRequestSource, RepairRequestStatus, RepairResolution,
+};
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct RepairRequest {
     pub id: RepairRequestId,
@@ -96,9 +57,7 @@ pub struct RepairRequestRegistry {
     active_by_charger: HashMap<Entity, RepairRequestId>,
 }
 
-pub(super) fn placeholder() -> Entity {
-    Entity::PLACEHOLDER
-}
+use kwt_engine::technician::placeholder;
 
 impl RepairRequestRegistry {
     /// Restore a request only after mapping its site-local cabinet ID to this

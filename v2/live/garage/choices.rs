@@ -118,6 +118,19 @@ impl Session {
             )
     }
 
+    pub(super) fn at_test_bay(&self) -> bool {
+        let w = self.work();
+        w.recheck
+            || w.measuring().is_some()
+            || (w.location == Location::Bay
+                && w.tag
+                && !w.door
+                && !w.serviced()
+                && !w.verified
+                && w.status == Status::Working
+                && !w.recovery)
+    }
+
     pub(super) fn behind(&self) -> bool {
         self.rear_view() || self.work().last == Some(RearDoor) && self.work().remaining > 0.
     }
@@ -220,10 +233,7 @@ impl Session {
             if w.last == Some(Check) {
                 return w.facts.into();
             }
-            return format!(
-                "Bay {:02}   ·   Test for voltage at the charger.",
-                self.number
-            );
+            return format!("Bay {:02}   ·   Test inside the rear hatch.", self.number);
         }
         if w.tested() {
             return w.test_summary();

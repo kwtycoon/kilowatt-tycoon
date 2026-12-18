@@ -2,7 +2,7 @@
 //! identical to a manually composed view. Every preset remains a live orbit.
 use super::Orbit;
 use bevy::prelude::*;
-use kilowatt_tycoon::resources::SiteArchetype;
+use kilowatt_tycoon::resources::{SiteArchetype, SiteState, TileContent};
 
 pub(super) fn views(kind: SiteArchetype, fit: f32) -> [Orbit; 3] {
     let frame = |x, z, yaw, pitch, distance| Orbit {
@@ -33,6 +33,11 @@ pub(super) fn views(kind: SiteArchetype, fit: f32) -> [Orbit; 3] {
             frame(0., -20., 0.42, 0.219, 76.),
             frame(12., -41., 0.51, 0.098, 15.),
             frame(-47., 9., 1.32, 0.208, 34.),
+        ],
+        Frostpeak => [
+            frame(0., -7., -0.094, 0.123, 68.),
+            frame(-23., -35., 0.16, 0.078, 21.),
+            frame(43., -16., -0.76, 0.094, 17.),
         ],
         Dirtworks => [
             frame(1., -16., -0.38, 0.315, 84.),
@@ -73,16 +78,40 @@ pub(super) fn workshop(current: &Orbit) -> Orbit {
     views[index]
 }
 
-pub(super) fn visit(kind: SiteArchetype, current: &Orbit, shift: bool) -> Orbit {
-    if shift && kind == SiteArchetype::Dirtworks {
+// Keep the avenue view between the buildings. Follow the bank as more
+// charging bays lengthen the street or add another block beside it.
+fn canal(extent: Vec2, fit: f32) -> [Orbit; 3] {
+    let frame = |focus, yaw, pitch, distance| Orbit {
+        focus,
+        yaw,
+        pitch,
+        distance,
+        fit,
+    };
+    let (w, d) = (extent.x, extent.y);
+    let left = 32. - w;
+    [
+        frame(vec3(left, 1.95, -7.), -0.115, 0.295, d + 36.),
+        frame(vec3(w * 0.628 - 3., 1.85, -d - 31.), -0.96, 0.195, 29.),
+        frame(vec3(left, 1.85, -d + 30.), 2.86, 0.185, 26.),
+    ]
+}
+
+pub(super) fn visit(site: &SiteState, current: &Orbit, shift: bool) -> Orbit {
+    if site.grid.count_content(TileContent::Sidewalk) != 0 {
+        cycle(canal(Orbit::lot_extent(&site.grid), current.fit), current)
+    } else if shift && site.archetype == SiteArchetype::Dirtworks {
         workshop(current)
     } else {
-        next(kind, current)
+        next(site.archetype, current)
     }
 }
 
 pub(super) fn next(kind: SiteArchetype, current: &Orbit) -> Orbit {
-    let shots = views(kind, current.fit);
+    cycle(views(kind, current.fit), current)
+}
+
+fn cycle(shots: [Orbit; 3], current: &Orbit) -> Orbit {
     let index = shots
         .iter()
         .position(|s| s.focus.distance_squared(current.focus) < 0.25)
@@ -103,5 +132,26 @@ fn cycles_landmarks_then_restarts_after_panning_away() {
         }
         current.focus.x += 2.;
         assert_eq!(next(kind, &current).focus, views[0].focus);
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn canal_views_follow_the_first_street_and_the_quay() {
+    for extent in [
+        vec2(32., 28.),
+        vec2(32., 44.),
+        vec2(48., 44.),
+        vec2(80., 44.),
+    ] {
+        let shots = canal(extent, 90.);
+        let [avenue, bank, reverse] = shots;
+        for street in [avenue, reverse] {
+            // The outer shop walls begin 12 metres from the lane centre.
+            assert!((street.eye().x - (32. - extent.x)).abs() < 12.);
+        }
+        let near = -extent.y - 8.;
+        assert!((near - 30. ..near).contains(&bank.focus.z));
+        assert_eq!(cycle(shots, &reverse).focus, avenue.focus);
     }
 }

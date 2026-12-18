@@ -14,6 +14,7 @@ fn real_contracts_and_every_permitted_cabinet_in_every_position() {
         (ScooterHub, 36, 4, 1600),
         (Marina, 12, 3, 2000),
         (Dirtworks, 6, 2, 4000),
+        (Frostpeak, 10, 3, 1600),
     ] {
         let mut site = load_site(kind);
         let board = Board::new(slots, slots, 0);
@@ -55,7 +56,12 @@ fn real_contracts_and_every_permitted_cabinet_in_every_position() {
             if occupants.is_empty() {
                 continue;
             }
-            assert_eq!(occupants.len(), slots);
+            // CCS1 sleds share the service but cannot use a NACS-only or
+            // MCS pedestal. In those layouts only the road row is built.
+            let road_only = kind == Frostpeak
+                && !pad.accepts_vehicle(crate::components::VehicleType::Snowmobile);
+            assert_eq!(occupants.len(), if road_only { 6 } else { slots });
+            let board = Board::new(slots, occupants.len(), 0);
             let gear = Electrical::new(&site, board, occupants);
             assert_eq!(gear.main.breaker.amps, main);
             assert_eq!(
@@ -64,7 +70,7 @@ fn real_contracts_and_every_permitted_cabinet_in_every_position() {
             );
             assert_eq!(gear.main.breaker.poles, Poles::Three);
             assert_eq!(gear.main.bus_amps, main.max(rating));
-            assert_eq!(gear.rows.len(), row_count);
+            assert_eq!(gear.rows.len(), if road_only { 2 } else { row_count });
             let mut pier = 0;
             for (i, b) in gear.branches.iter().enumerate() {
                 let local_ac = kind == ScooterHub && !pad.is_dcfc();
@@ -122,7 +128,7 @@ fn real_contracts_and_every_permitted_cabinet_in_every_position() {
             }
         }
     }
-    assert_eq!(ways, 109);
+    assert_eq!(ways, 123);
 }
 
 #[test]

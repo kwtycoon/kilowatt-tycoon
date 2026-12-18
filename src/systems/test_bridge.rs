@@ -44,6 +44,14 @@ struct BridgeSnapshot {
     day_number: u32,
     cash: f32,
     game_time: f32,
+    speed: crate::resources::GameSpeed,
+    station_open: bool,
+    traffic: Option<crate::resources::TrafficLevel>,
+    drive_bys: usize,
+    drivers: usize,
+    active_sessions: usize,
+    active_kwh: f32,
+    site_kw: f32,
     sessions_completed: i32,
     energy_kwh: f32,
     selected_build_tool: Option<String>,
@@ -237,12 +245,18 @@ pub fn update_test_bridge(
     ui: UiElementQueries,
     hud: Query<&Camera, With<IsDefaultUiCamera>>,
     world_camera: WorldProjection,
+    drivers: Query<&crate::components::Driver>,
+    drive_bys: Query<(), With<super::AmbientVehicle>>,
 ) {
     let view = world_camera.active();
     let dpr = view
         .as_ref()
         .and_then(|view| view.camera.target_scaling_factor())
         .unwrap_or(1.0);
+    let (active_sessions, active_kwh) = drivers
+        .iter()
+        .filter(|d| d.state == crate::components::DriverState::Charging)
+        .fold((0, 0.), |(n, kwh), d| (n + 1, kwh + d.charge_received_kwh));
     let mut snapshot = BridgeSnapshot {
         app_state: format!("{:?}", *app_state.get()),
         perspective: view.as_ref().is_some_and(|view| view.site.is_some()),
@@ -252,6 +266,18 @@ pub fn update_test_bridge(
         day_number: game_clock.day,
         cash: game_state.cash,
         game_time: game_clock.game_time,
+        speed: game_clock.speed,
+        station_open: build_state.is_open,
+        traffic: multi_site
+            .active_site()
+            .map(|site| site.demand_state.traffic),
+        drive_bys: drive_bys.iter().len(),
+        drivers: drivers.iter().len(),
+        active_sessions,
+        active_kwh,
+        site_kw: multi_site
+            .active_site()
+            .map_or(0., |site| site.grid_import.vehicle_kw),
         sessions_completed: game_state.sessions_completed,
         energy_kwh: game_state.total_energy_delivered_kwh,
         selected_build_tool: if build_state.selected_tool != BuildTool::Select {
@@ -319,6 +345,7 @@ pub fn update_test_bridge(
             crate::resources::GameSpeed::Fast => "SpeedButton_Fast",
             crate::resources::GameSpeed::Paused => "SpeedButton_Paused",
             crate::resources::GameSpeed::Service => "SpeedButton_Service",
+            crate::resources::GameSpeed::RealTime => "SpeedButton_RealTime",
         };
         snapshot.elements.insert(name.into(), to_rect(ugt, cn, dpr));
     }

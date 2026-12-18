@@ -111,6 +111,7 @@ pub(super) struct Binder<'w, 's> {
     surfaces: Query<'w, 's, &'static Mesh3d>,
     meshes: ResMut<'w, Assets<Mesh>>,
     materials: ResMut<'w, Assets<StandardMaterial>>,
+    images: ResMut<'w, Assets<Image>>,
     matrices: ResMut<'w, Assets<SkinnedMeshInverseBindposes>>,
     derived: Local<'s, HashMap<AssetId<Mesh>, Option<Handle<Mesh>>>>,
 }
@@ -158,6 +159,7 @@ pub(super) fn bind(
     mut library: Binder,
     hosts: Query<(Entity, &Host, &Transform), Without<Rig>>,
     grounding: Res<Grounding>,
+    rehearsal: Option<Res<crate::live::frostpeak::takeoff::Take>>,
     models: Models,
 ) {
     for (entity, host, world) in &hosts {
@@ -204,6 +206,32 @@ pub(super) fn bind(
                 right,
                 &[right, forearm],
             );
+        }
+        if host.kind == Mallard
+            && let Some(take) = &rehearsal
+        {
+            let joint = frostpeak::LEFT;
+            let forearm = commands.spawn((Transform::IDENTITY, ChildOf(left))).id();
+            let rest = wrists[1].unwrap().1;
+            let axis = (joint.normalize() + (rest - joint).normalize()).normalize();
+            library.skin(
+                &mut commands,
+                Part::Sleeve { joint, axis },
+                left,
+                &[left, forearm],
+            );
+            let winter = frostpeak::dress(
+                &mut commands,
+                entity,
+                head,
+                chest,
+                forearm,
+                &mut library.meshes,
+                &mut library.materials,
+                &mut library.images,
+                take.crest.clone(),
+            );
+            commands.entity(entity).insert(winter);
         }
         let shadows = library
             .children

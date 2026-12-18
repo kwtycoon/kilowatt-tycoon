@@ -134,69 +134,11 @@ impl Station {
     }
 }
 
-use crate::components::{TechnicianMovement, TechnicianPhase};
-use bevy_northstar::prelude::AgentPos;
-
-// As in the live scene, use a pedestrian approach. The occupied cell belongs
-// to the car until departure. Report its logical destination to the existing
-// arrival system only after reaching a walkable neighbour.
-fn walk(
-    mut commands: Commands,
-    time: Res<Time>,
-    sites: Res<MultiSiteManager>,
-    mut crew: Query<(
-        Entity,
-        &TechnicianWalk,
-        &TechnicianMovement,
-        &mut Transform,
-        &mut AgentPos,
-    )>,
-    cars: Query<&AgentPos, (With<Driver>, Without<TechnicianWalk>)>,
-) {
-    use std::collections::{HashMap, VecDeque};
+// The headless host uses the site's driveable tiles for the final approach.
+fn walk(crew: kwt_engine::technician::Pedestrians, sites: Res<MultiSiteManager>) {
     let grid = &sites.active_site().unwrap().grid;
-    for (id, dest, motion, mut pose, mut pos) in &mut crew {
-        let goal = ivec2(dest.0.0, dest.0.1);
-        let start = pos.0.truncate().as_ivec2();
-        let mut queue = VecDeque::from([start]);
-        let mut parent = HashMap::from([(start, start)]);
-        while let Some(cell) = queue.pop_front() {
-            let at_work = motion.phase == TechnicianPhase::WalkingToCharger
-                && (cell - goal).abs().element_sum() == 1;
-            if at_work || cell == goal {
-                if cell == start {
-                    pos.0 = goal.as_uvec2().extend(0);
-                    commands.entity(id).remove::<TechnicianWalk>();
-                    break;
-                }
-                let mut next = cell;
-                while parent[&next] != start {
-                    next = parent[&next];
-                }
-                let target = SiteGrid::grid_to_world(next.x, next.y);
-                let xy = pose
-                    .translation
-                    .truncate()
-                    .move_towards(target, motion.speed * time.delta_secs());
-                pose.translation = xy.extend(pose.translation.z);
-                if xy == target {
-                    pos.0 = next.as_uvec2().extend(0);
-                }
-                break;
-            }
-            for delta in [IVec2::X, IVec2::Y, IVec2::NEG_X, IVec2::NEG_Y] {
-                let n = cell + delta;
-                if parent.contains_key(&n)
-                    || !grid
-                        .get_tile(n.x, n.y)
-                        .is_some_and(|t| t.content.is_driveable())
-                    || cars.iter().any(|c| c.0.truncate() == n.as_uvec2())
-                {
-                    continue;
-                }
-                parent.insert(n, cell);
-                queue.push_back(n);
-            }
-        }
-    }
+    crew.advance(|n| {
+        grid.get_tile(n.x, n.y)
+            .is_some_and(|tile| tile.content.is_driveable())
+    });
 }

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Three live photo-mode views per site, captured during a five-day campaign.
+# Three live photo-mode views per site, captured during one campaign.
 set -eu
 cd "$(dirname "$0")/../.."
 command -v ffmpeg >/dev/null || { echo 'Install ffmpeg to encode a movie.' >&2; exit 1; }
@@ -22,7 +22,9 @@ if ! KW_TOUR_FRAMES="$frames" "${CARGO_TARGET_DIR:-target}/debug/kilowatt_tycoon
     exit 1
 fi
 grep -m1 '^Verified' "$log"
-test -f "$frames/01169.png"
+count=$(awk '/^Neighborhood frames / {print $3}' "$log")
+test "$count" -gt 0
+test -f "$frames/$(printf '%05d' "$((count - 1))").png"
 ffmpeg -y -loglevel error -framerate 30 -i "$frames/%05d.png" \
     -c:v libx264 -threads 4 -crf 15 -pix_fmt yuv420p \
     -movflags +faststart "$frames/movie.mp4"

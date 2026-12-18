@@ -106,7 +106,7 @@ impl Take {
     }
 }
 
-pub(super) fn install(app: &mut App) {
+pub(in crate::live) fn install(app: &mut App) {
     app.init_resource::<Take>()
         .add_systems(
             PreUpdate,

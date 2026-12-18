@@ -1,6 +1,7 @@
 //! The company, challenge and operator picker share the same setup screen.
 //! Only the core loads or replaces a company, including after a restart.
 use super::*;
+use crate::live::preview::site::catalog;
 use crate::live::{deck::money, operators::Portrait};
 use kilowatt_tycoon::{
     resources::SiteArchetype,
@@ -14,6 +15,7 @@ pub(super) enum Page {
     Home,
     Replace,
     Challenge(WeeklyChoice),
+    Explore,
 }
 
 #[derive(Component, Clone, Copy, PartialEq, Eq, Debug)]
@@ -22,6 +24,8 @@ enum ButtonAction {
     New,
     Confirm,
     Weekly,
+    Explore,
+    Sample(usize),
     Older,
     Newer,
     Play,
@@ -124,6 +128,7 @@ pub(super) fn picker_action(p: &mut ChildSpawnerCommands, face: &Face, saves: &C
         button(p, face, ButtonAction::Menu, "Back to company", "");
     } else {
         button(p, face, ButtonAction::Weekly, "Weekly challenge", "");
+        button(p, face, ButtonAction::Explore, "Explore sites", "");
     }
 }
 
@@ -138,11 +143,108 @@ pub(super) fn present(
 ) {
     let slot = saves.summary.as_ref().filter(|_| saves.show_continue);
     match (page, slot) {
+        (Page::Explore, _) => explore(p, face, assets),
         (Page::Challenge(choice), _) => challenge(p, face, assets, choice, records),
         (Page::Replace, Some(summary)) => confirm(p, face, assets, summary),
         (Page::Home, Some(summary)) => company(p, face, assets, summary, saves),
         _ => choose(p, face, assets, kind, saves),
     }
+}
+
+fn explore(p: &mut ChildSpawnerCommands, face: &Face, assets: &AssetServer) {
+    #[cfg(target_arch = "wasm32")]
+    crate::live::web_assets::show_location_photos();
+    p.spawn(panel(1218.)).with_children(|body| {
+        body.spawn(spread()).with_children(|header| {
+            header.spawn(column(5.)).with_children(|intro| {
+                intro.spawn(label(face, "Explore sites", 34., PAPER));
+                intro.spawn(label(
+                    face,
+                    "Pick a site to play a practice shift. Your company and scores stay unchanged.",
+                    18.,
+                    BODY,
+                ));
+            });
+            button(header, face, ButtonAction::Back, "Back", "Esc");
+        });
+        for (group, title) in [(true, "Everyday charging"), (false, "Special sites")] {
+            body.spawn(column(12.)).with_children(|section| {
+                section.spawn(label(face, title, 20., MINT));
+                section.spawn(spread()).with_children(|cards| {
+                    for (i, site) in catalog()
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, s)| s.adaptive == group)
+                    {
+                        cards
+                            .spawn((
+                                Button,
+                                ButtonAction::Sample(i),
+                                Control::Card(false),
+                                Name::new(site.name.clone()),
+                                Node {
+                                    width: px(276),
+                                    height: px(248),
+                                    border: UiRect::all(px(2)),
+                                    ..column(0.)
+                                },
+                                surface(RAISED, 14.),
+                            ))
+                            .with_children(|card| {
+                                card.spawn((
+                                    ImageNode::new(assets.load(format!(
+                                        "kw://v2/live/locations/{}.jpg",
+                                        site.photo
+                                    ))),
+                                    crate::live::hud::PhotoCrop::new(272. / 133., 0.5),
+                                    Node {
+                                        width: px(272),
+                                        height: px(133),
+                                        min_height: px(0),
+                                        flex_shrink: 0.,
+                                        ..default()
+                                    },
+                                    BorderRadius::top(px(12)),
+                                    Pickable::IGNORE,
+                                ));
+                                card.spawn((
+                                    Node {
+                                        padding: UiRect::all(px(14)),
+                                        ..column(5.)
+                                    },
+                                    Pickable::IGNORE,
+                                ))
+                                .with_children(|info| {
+                                    info.spawn(label(face, &site.name, 21., PAPER));
+                                    info.spawn(label(face, &site.description, 16., BODY));
+                                    info.spawn((
+                                        Node {
+                                            margin: UiRect::top(px(6)),
+                                            ..spread()
+                                        },
+                                        Pickable::IGNORE,
+                                    ))
+                                    .with_children(|line| {
+                                        line.spawn(label(
+                                            face,
+                                            format!("{} chargers", site.sample),
+                                            16.,
+                                            DIM,
+                                        ));
+                                        line.spawn(label(
+                                            face,
+                                            format!("{}  ·  Play  →", i + 1),
+                                            16.,
+                                            MINT,
+                                        ));
+                                    });
+                                });
+                            });
+                    }
+                });
+            });
+        }
+    });
 }
 
 // Use the same campaign photography as the locations drawer. The operator
@@ -161,6 +263,7 @@ fn station(
         SiteArchetype::FleetDepot => "fleet",
         SiteArchetype::ScooterHub => "scooter",
         SiteArchetype::Marina => "marina",
+        SiteArchetype::Frostpeak => "frostpeak",
         SiteArchetype::Dirtworks => "dirtworks",
     };
     p.spawn((
@@ -329,6 +432,7 @@ fn company(
                     button(line, face, ButtonAction::New, "New game", "");
                     button(line, face, ButtonAction::Weekly, "Weekly challenge", "");
                 });
+                button(buttons, face, ButtonAction::Explore, "Explore sites", "");
             });
         });
     });
@@ -455,6 +559,14 @@ fn interact(
         press
     } else if *page != Page::Home && keys.clear_just_pressed(KeyCode::Escape) {
         Some(Back)
+    } else if *page == Page::Explore {
+        use KeyCode::*;
+        [
+            Digit1, Digit2, Digit3, Digit4, Digit5, Digit6, Digit7, Digit8,
+        ]
+        .into_iter()
+        .position(|key| keys.clear_just_pressed(key))
+        .map(Sample)
     } else if matches!(*page, Page::Challenge(_)) && keys.clear_just_pressed(KeyCode::ArrowLeft) {
         Some(Older)
     } else if matches!(*page, Page::Challenge(_)) && keys.clear_just_pressed(KeyCode::ArrowRight) {
@@ -468,12 +580,20 @@ fn interact(
             // Destructive confirmation always takes an explicit click.
             Page::Replace => Back,
             Page::Challenge(_) => Play,
+            Page::Explore => return,
         })
     } else {
         None
     };
     let Some(choice) = choice else { return };
     let next = match (*page, choice) {
+        (Page::Explore, Sample(i)) => {
+            let Some(layout) = catalog().get(i) else {
+                return;
+            };
+            layout.explore(&mut commands);
+            Some(SaveAction::Explore)
+        }
         (Page::Home, Resume) if saves.show_continue => Some(SaveAction::Continue),
         (Page::Replace, Confirm) => Some(SaveAction::New),
         (Page::Challenge(week), Play) => Some(SaveAction::Weekly(week)),
@@ -492,6 +612,7 @@ fn interact(
         return;
     }
     let next = match (*page, choice) {
+        (Page::Home, Explore) => Page::Explore,
         (Page::Home, Weekly) => Page::Challenge(WeeklyChoice::Current),
         (Page::Home, New) => Page::Replace,
         (Page::Challenge(week), Older | Newer) => Page::Challenge(browse(week, choice == Older)),
@@ -558,6 +679,25 @@ mod tests {
                 .resource::<ButtonInput<KeyCode>>()
                 .just_pressed(KeyCode::Enter)
         );
+    }
+
+    #[test]
+    fn explore_from_either_home_only_starts_a_sample_on_a_card_press() {
+        for i in 0..catalog().len() {
+            let mut app = launcher();
+            app.world_mut().resource_mut::<CompanySaves>().show_continue = i % 2 == 0;
+            press(&mut app, ButtonAction::Explore);
+            assert_eq!(*app.world().resource::<Page>(), Page::Explore);
+            assert!(requests(&mut app).is_empty());
+            press(&mut app, ButtonAction::Back);
+            assert_eq!(*app.world().resource::<Page>(), Page::Home);
+            press(&mut app, ButtonAction::Explore);
+            press(&mut app, ButtonAction::Sample(i));
+            assert!(matches!(
+                requests(&mut app).as_slice(),
+                [SaveAction::Explore]
+            ));
+        }
     }
 
     #[test]

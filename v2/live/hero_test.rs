@@ -377,8 +377,10 @@ fn stage(
                     .expect("walk status must offer View");
                 *watch = Interaction::Pressed;
             }
-            68 | 120 => press(KeyCode::F8, &mut keys),
-            95 => {
+            // The open lawn is a direct route. Complete both moving
+            // portraits and leave photo mode before the hero reaches A.
+            45 | 97 => press(KeyCode::F8, &mut keys),
+            72 => {
                 assert!(mode.photo.is_some() && patrol.walking_to(a));
                 let p = at.translation + Vec3::Y * 0.94;
                 let axis = (orbit.focus - orbit.eye()).normalize();
@@ -388,8 +390,8 @@ fn stage(
                 );
                 trial.snap = Some("stride");
             }
-            98 => press(KeyCode::KeyC, &mut keys),
-            117 => {
+            75 => press(KeyCode::KeyC, &mut keys),
+            94 => {
                 assert_eq!(mode.portrait, Some(crate::live::host::Shot::Face));
                 let face = at.transform_point(vec3(0., 1.62, 0.105));
                 assert!(
@@ -399,11 +401,11 @@ fn stage(
                 );
                 trial.snap = Some("on-patrol");
             }
-            124 => {
+            101 => {
                 trial.stride_start = Some(at.translation);
                 press(KeyCode::KeyG, &mut keys);
             }
-            130 => {
+            107 => {
                 // G belongs to the garage guide. It must not interrupt patrol.
                 assert!(mode.photo.is_none() && patrol.walking_to(a));
                 assert!(at.translation.distance(trial.stride_start.unwrap()) > 0.05);
@@ -411,6 +413,10 @@ fn stage(
                 press(KeyCode::KeyO, &mut keys);
             }
             _ if hero.guards(site.id, a) => {
+                assert!(
+                    t > 107 && mode.photo.is_none(),
+                    "guard arrived during portrait"
+                );
                 assert!(at.translation.distance(pad(4).translation) < 1.45);
                 trial.next();
             }

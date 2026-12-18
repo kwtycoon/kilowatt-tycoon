@@ -40,6 +40,47 @@ fn sync_hands(clock: Res<GameClock>, mut hands: Query<(&Hand, &mut Transform)>) 
 }
 
 impl Clock {
+    // Each town builds its own tower around the same four working faces.
+    pub(in super::super) fn dials(b: &mut Block, p: Vec3, backlit: bool) -> Self {
+        for k in 0..4 {
+            let rot = Quat::from_rotation_y(k as f32 * FRAC_PI_2);
+            let center = p + rot * vec3(0., 2.08, 1.55);
+            let v = |angle: f32| rot * vec3(angle.sin(), angle.cos(), 0.);
+            let out = rot * Vec3::Z;
+            for (r, a, length, tint) in [
+                (1.221, 0., 0.125, IRON),
+                (1.124, 0.124, 0.034, BRASS),
+                (1.071, 0.157, 0.016, CREAM),
+            ] {
+                let dial = if backlit && tint == CREAM {
+                    &mut b.windows
+                } else {
+                    &mut b.walls
+                };
+                dial.add(
+                    Cylinder::new(r, length).mesh().resolution(36).build(),
+                    center + out * (a + length * 0.5),
+                    Vec3::ONE,
+                    rot * Quat::from_rotation_x(FRAC_PI_2),
+                    tint,
+                );
+            }
+            for j in 0..12 {
+                let t = j as f32 * PI / 6.;
+                b.fixtures.add(
+                    Cuboid::default().into(),
+                    center + v(t) * 0.934 + out * 0.189,
+                    vec3(0.068, if j % 3 == 0 { 0.196 } else { 0.133 }, 0.03),
+                    rot * Quat::from_rotation_z(-t),
+                    IRON,
+                );
+            }
+            b.fixtures
+                .rod(center + out * 0.205, center + out * 0.303, 0.09, BRASS);
+        }
+        Self(Some(p))
+    }
+
     pub(in super::super) fn spawn(
         self,
         row: &mut ChildSpawnerCommands,
@@ -108,7 +149,7 @@ pub(super) fn cistern(b: &mut Block, p: Vec3) {
     );
 }
 
-fn clock(b: &mut Block, x: f32, z: f32, h: f32) -> Vec3 {
+pub(super) fn clock(b: &mut Block, x: f32, z: f32, h: f32) -> Vec3 {
     let p = vec3(x, h + 3.274, z - 1.62);
     // The extra storey raises the dials just above the street trees.
     b.brick.block(
@@ -161,38 +202,7 @@ fn clock(b: &mut Block, x: f32, z: f32, h: f32) -> Vec3 {
             );
         }
     }
-    // Four clock dials under a weathered, hipped copper roof.
-    for k in 0..4 {
-        let rot = Quat::from_rotation_y(k as f32 * FRAC_PI_2);
-        let center = p + rot * vec3(0., 2.08, 1.55);
-        let v = |angle: f32| rot * vec3(angle.sin(), angle.cos(), 0.);
-        let out = rot * Vec3::Z;
-        for (r, a, length, tint) in [
-            (1.221, 0., 0.125, IRON),
-            (1.124, 0.124, 0.034, BRASS),
-            (1.071, 0.157, 0.016, CREAM),
-        ] {
-            b.walls.add(
-                Cylinder::new(r, length).mesh().resolution(36).build(),
-                center + out * (a + length * 0.5),
-                Vec3::ONE,
-                rot * Quat::from_rotation_x(FRAC_PI_2),
-                tint,
-            );
-        }
-        for j in 0..12 {
-            let t = j as f32 * PI / 6.;
-            b.fixtures.add(
-                Cuboid::default().into(),
-                center + v(t) * 0.934 + out * 0.189,
-                vec3(0.068, if j % 3 == 0 { 0.196 } else { 0.133 }, 0.03),
-                rot * Quat::from_rotation_z(-t),
-                IRON,
-            );
-        }
-        b.fixtures
-            .rod(center + out * 0.205, center + out * 0.303, 0.09, BRASS);
-    }
+    Clock::dials(b, p, false);
     b.fixtures.add(
         Cone::new(2.63, 1.832).mesh().resolution(4).build(),
         p + Vec3::Y * 5.082,

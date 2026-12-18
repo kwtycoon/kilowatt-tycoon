@@ -238,16 +238,6 @@ pub struct FleetVehicle {
     pub outcome_recorded: bool,
 }
 
-/// Fleet sessions use the dispatch price even if retail pricing or the
-/// operator's contract status changes before the session ends.
-pub(crate) fn session_revenue(
-    fleet: Option<&FleetVehicle>,
-    energy_kwh: f32,
-    retail_price: f32,
-) -> f32 {
-    energy_kwh * fleet.map_or(retail_price, |vehicle| vehicle.contracted_price_per_kwh)
-}
-
 /// Marker for the fleet glow overlay children attached to a vehicle.
 #[derive(Component, Debug, Default)]
 pub struct FleetOverlay;
@@ -424,7 +414,27 @@ mod tests {
 
     #[test]
     fn fleet_sessions_honor_each_contracted_rate() {
-        assert_eq!(session_revenue(None, 10., 0.50), 5.);
+        use kwt_engine::session::ClosingReading;
+        let driver = crate::components::Driver {
+            charge_received_kwh: 10.,
+            ..Default::default()
+        };
+        let revenue = |contract: Option<(&str, f32)>| {
+            driver
+                .receipt(
+                    ClosingReading {
+                        previous_serial: 0,
+                        opened_at: 0.,
+                        opening_kwh: 0.,
+                        head: 0,
+                        interrupted: false,
+                    },
+                    0.50,
+                    contract,
+                )
+                .revenue
+        };
+        assert_eq!(revenue(None), 5.);
         for (def, expected) in builtin_fleet_contracts().into_iter().zip([2.50, 1.]) {
             let marker = FleetVehicle {
                 contract_id: def.id,
@@ -433,7 +443,10 @@ mod tests {
                 service_from: 0.,
                 outcome_recorded: false,
             };
-            assert_eq!(session_revenue(Some(&marker), 10., 0.50), expected);
+            assert_eq!(
+                revenue(Some((&marker.contract_id, marker.contracted_price_per_kwh))),
+                expected
+            );
         }
     }
 

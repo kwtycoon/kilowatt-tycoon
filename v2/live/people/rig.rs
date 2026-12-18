@@ -11,13 +11,17 @@ use bevy::{
 };
 
 use super::cast::FILES;
+mod winter;
 
 #[derive(Resource, Default)]
-struct Wardrobe([std::sync::OnceLock<Handle<Gltf>>; FILES.len()]);
+struct Wardrobe {
+    files: [std::sync::OnceLock<Handle<Gltf>>; FILES.len()],
+    winter: winter::Rack,
+}
 
 impl Wardrobe {
     fn outfit(&self, server: &AssetServer, index: usize) -> &Handle<Gltf> {
-        self.0[index].get_or_init(|| {
+        self.files[index].get_or_init(|| {
             // The rehearsal makes a private speaking copy of Pat's mesh.
             // Other actors can release their vertex data after upload.
             let speaking = index == super::cast::Model::Foreman as usize
@@ -52,6 +56,7 @@ pub(super) fn preload(mut commands: Commands, server: Res<AssetServer>) {
 #[derive(SystemParam)]
 pub(super) struct Library<'w> {
     wardrobe: Res<'w, Wardrobe>,
+    sites: Option<Res<'w, MultiSiteManager>>,
     server: Res<'w, AssetServer>,
     files: Res<'w, Assets<Gltf>>,
     skins: Res<'w, Assets<GltfSkin>>,
@@ -75,12 +80,36 @@ impl Library<'_> {
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn ready(&self) -> bool {
         self.wardrobe
-            .0
+            .files
             .iter()
             .all(|h| h.get().is_some_and(|file| self.files.get(file).is_some()))
     }
 
     pub(super) fn spawn(&self, commands: &mut Commands, role: Role) -> Option<Skin> {
+        self.layered(commands, role, None)
+    }
+
+    pub(super) fn outdoor(
+        &self,
+        commands: &mut Commands,
+        role: Role,
+        meshes: &mut Assets<Mesh>,
+        materials: &mut Assets<StandardMaterial>,
+    ) -> Option<Skin> {
+        let snow = self
+            .sites
+            .as_ref()
+            .and_then(|s| s.active_site())
+            .is_some_and(|s| s.archetype == kilowatt_tycoon::resources::SiteArchetype::Frostpeak);
+        self.layered(commands, role, snow.then_some((meshes, materials)))
+    }
+
+    fn layered(
+        &self,
+        commands: &mut Commands,
+        role: Role,
+        layers: Option<(&mut Assets<Mesh>, &mut Assets<StandardMaterial>)>,
+    ) -> Option<Skin> {
         let (model, dye) = role.costume();
         let file = self
             .files
@@ -93,18 +122,32 @@ impl Library<'_> {
             *p = self.nodes.get(handle)?.transform.translation;
         }
         let joints = std::array::from_fn(|_| commands.spawn_empty().id());
+        let rig = || SkinnedMesh {
+            inverse_bindposes: skin.inverse_bind_matrices.clone(),
+            joints: joints.to_vec(),
+        };
         let body = commands
             .spawn((
                 Mesh3d(mesh.mesh.clone()),
                 MeshMaterial3d(file.materials[dye].clone()),
-                SkinnedMesh {
-                    inverse_bindposes: skin.inverse_bind_matrices.clone(),
-                    joints: joints.to_vec(),
-                },
+                rig(),
                 NoFrustumCulling,
                 Pickable::IGNORE,
             ))
             .id();
+        // The coat shares the animated joints. Parenting it to the original
+        // mesh keeps its visibility and lifetime in sync with the actor.
+        if let Some((meshes, materials)) = layers
+            && let Some(outfit) = self.wardrobe.winter.outfit(role, &bind, meshes, materials)
+        {
+            commands.spawn((
+                ChildOf(body),
+                outfit,
+                rig(),
+                NoFrustumCulling,
+                Pickable::IGNORE,
+            ));
+        }
         Some(Skin { bind, joints, body })
     }
 }
@@ -215,6 +258,14 @@ impl Seat {
 }
 fn seat(role: Role) -> Option<Seat> {
     match role {
+        Role::Rider(VehicleType::Snowmobile, _) => Some(Seat {
+            saddle: vec3(0., 0.817, -0.25),
+            fork_z: 0.397,
+            grip: vec3(0.339, 1.095, 0.235),
+            sweep: vec3(1., 0., -0.24),
+            sole: vec3(0.245, 0.306, -0.047),
+            lean: 0.29,
+        }),
         Role::Rider(VehicleType::Motorcycle, _) => Some(Seat {
             saddle: vec3(0., 0.841, -0.25),
             fork_z: 0.4518331,
@@ -519,7 +570,9 @@ impl Motion {
                 ((seat.grips[0].z - arm_span) * 0.71 + 0.029 + short * 0.29).clamp(0., 0.145);
             Vec3::Y * (bind[0].y - bind[1].y + 0.071) + Vec3::Z * rail
         } else if let Some(bike) = &rider {
-            bike.saddle + Vec3::Y * (bind[0].y - bind[1].y + 0.061) + Vec3::Z * short * 0.46
+            bike.saddle
+                + Vec3::Y * (bind[0].y - bind[1].y + 0.061 + self.unweight)
+                + Vec3::Z * short * 0.46
         } else {
             bind[0]
                 + vec3(
@@ -531,7 +584,7 @@ impl Motion {
         let lean = rider
             .as_ref()
             .map_or(w * (0.106 + 0.045 * reach) + 0.423 * crouch, |bike| {
-                bike.lean + short * (0.92 + 1.3 * self.steering.abs())
+                bike.lean + self.unweight * 1.43 + short * (0.92 + 1.3 * self.steering.abs())
             });
         // Shift attention between the display and handheld device. Keep a
         // reader's wrists, shoulders and gaze directed at the same object.

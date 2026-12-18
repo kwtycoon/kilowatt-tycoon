@@ -21,6 +21,7 @@ use heavy::truck;
 mod light;
 mod powertrain;
 pub(in crate::live) mod quarry;
+pub(in crate::live) mod sled;
 use light::{pickup, tractor};
 mod wheels;
 mod wipers;
@@ -139,6 +140,9 @@ pub(super) fn hubs(kind: VehicleType) -> [Vec3; 2] {
     if kind == CamperVan {
         return camper::hubs();
     }
+    if kind == Snowmobile {
+        return [vec3(0.507, 0., -0.805), vec3(0., 0., 0.87)];
+    }
     if kind == Speedboat {
         // Forward and aft stations for the tracking camera. Neither is
         // a road contact and the berth has no wheel stop.
@@ -165,6 +169,7 @@ pub(super) fn bounds(kind: VehicleType) -> (f32, f32, f32) {
     match kind {
         CamperVan => camper::BOUNDS,
         HaulTruck | WheelLoader | Excavator | Bulldozer => quarry::bounds(kind),
+        Snowmobile => (-1.543, 1.513, 1.185),
         Speedboat => super::marine::BOUNDS,
         Scooter => (-0.93, 0.99, 0.78),
         Motorcycle => (-1.03, 1.03, 0.84),
@@ -617,6 +622,9 @@ pub(super) fn check_panels(kind: VehicleType, variant: Option<u32>, out: &mut Ve
     }
     if kind == Speedboat {
         return super::marine::panels(out);
+    }
+    if kind == Snowmobile {
+        return sled::panels(out);
     }
     if let Some(v) = variant {
         let (i, scale) = vehicle::assembly(v);

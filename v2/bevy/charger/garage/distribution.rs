@@ -1,9 +1,12 @@
-//! Distribution side of the DC cabinets. The incoming section and each
+//! Distribution side of the charging cabinets. The incoming section and each
 //! branch share the same backing. The output shelf is specific to the
 //! converter family. Dimensions below are in mm on the compact chassis.
 use super::*;
 use Plane::{Front, Rear, Top};
 use detail::{stamp, strip};
+
+#[path = "testing.rs"]
+mod testing;
 
 const BLACK: u32 = 0x192733;
 const GRAPHITE: u32 = 0x344350;
@@ -43,10 +46,15 @@ pub(super) fn build(l: Layout, number: usize, groups: &mut Vec<Group>) {
     instruments::rear_label(&mut door.parts.labels, l.model, number);
     backing(l, &mut door);
     let mut bay = Group::new(Joint::Frame, Some(Part::Inlet));
-    carrier(l, &mut bay);
-    intake(l, &mut bay);
-    branches(l, &mut bay);
-    output(l, &mut bay);
+    if l.ac {
+        testing::pedestal(l, &mut bay.parts);
+    } else {
+        carrier(l, &mut bay);
+        intake(l, &mut bay);
+        branches(l, &mut bay);
+        output(l, &mut bay);
+    }
+    testing::barrier(l, &mut bay.parts);
     let p = &mut bay.parts;
     for b in [
         &mut p.steel,
@@ -58,7 +66,10 @@ pub(super) fn build(l: Layout, number: usize, groups: &mut Vec<Group>) {
     ] {
         transform(b, l.distribution());
     }
-    groups.extend([bay, door, guard(l)]);
+    groups.extend([bay, door]);
+    if !l.ac {
+        groups.push(guard(l));
+    }
     for i in 0..l.modules() {
         groups.push(lever(i));
     }
@@ -98,6 +109,16 @@ fn backing(l: Layout, g: &mut Group) {
             let a = rail + vec3(0., (j as f32 - 2.) * (h - 0.210) * 0.25, 0.005);
             p.steel.screw(Front, a, 0.005);
         }
+    }
+    if l.ac {
+        for a in [l.bottom + 0.101, l.top - 0.101] {
+            let q = vec3(l.rear_hinge().x, a, z);
+            p.steel
+                .case(Front, q + Vec3::X * 0.018, mm(39., 64., 9.), 0.003, STEEL);
+            p.steel
+                .turned(q, Vec3::Y, &[(-0.034, 0.007), (0.034, 0.007)], STEEL);
+        }
+        return;
     }
     let card = vec3(0., y + 0.191 * k, z + 0.006);
     p.rubber
@@ -281,9 +302,9 @@ fn collar(b: &mut Batch, p: Vec3, r: f32, h: f32, c: u32) {
 fn intake(l: Layout, g: &mut Group) {
     let w = l.span() * 1000.;
     let p = &mut g.parts;
-    let mid = if l.model == 2 { -51. } else { -69. };
+    let mid = l.test_center().x * 1000.;
     let x_aux = if l.model == 2 { 96. } else { 129. };
-    let pitch = if matches!(l.model, 4 | MCS) { 52. } else { 43. };
+    let pitch = l.terminal_pitch() * 1000.;
     let heavy = if matches!(l.model, 4 | MCS) { 10. } else { 7. };
     let shell = if matches!(l.model, 4 | MCS) {
         0xaab9bd

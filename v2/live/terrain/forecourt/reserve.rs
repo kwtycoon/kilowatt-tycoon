@@ -3,7 +3,6 @@
 //! Keep the centre free and preserve sightlines over the outer boundary.
 use super::*;
 
-const SOIL: f32 = 0.049;
 const GALV: u32 = 0x667070;
 
 // Steel security panels with a low kick rail, pressed caps and corner bolts.
@@ -104,7 +103,7 @@ fn tropical(b: &mut Block, base: Vec3, rng: &mut StdRng) {
 pub(super) fn edges(b: &mut Block, grid: &SiteGrid, at: (i32, i32), p: Vec3, kind: SiteArchetype) {
     let (i, j) = at;
     let mut rng = seed(i, j);
-    let p = p + Vec3::Y * SOIL;
+    let p = p + Vec3::Y * LAWN_TOP;
     let edge = i.min(grid.width - i - 1);
     if kind == SiteArchetype::FleetDepot {
         let across = i - grid.width / 2;
@@ -118,6 +117,10 @@ pub(super) fn edges(b: &mut Block, grid: &SiteGrid, at: (i32, i32), p: Vec3, kin
                 scrub(b, p + Vec3::Z * 0.37, &mut rng);
             }
         } else if edge == 0 {
+            if i == 0 && j == fleet_gate(grid) {
+                // Clear both the steel fence panel and the planting bed.
+                return;
+            }
             let sign = if i == 0 { -1. } else { 1. };
             panel(b, p + Vec3::X * sign * 1.79, Vec3::Z, true);
             if j % 2 == 0 {

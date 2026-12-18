@@ -110,12 +110,16 @@ impl Cycle {
     }
     // A rehearsal can jump to an arbitrary frame or pause in mid-step.
     // Derive the gait from distance, leaving the player's cycle intact.
-    pub(super) fn rehearsal(seconds: f32, (metres, walking): (f32, f32)) -> Body {
+    pub(super) fn rehearsal(
+        kind: CharacterKind,
+        seconds: f32,
+        (metres, walking): (f32, f32),
+    ) -> Body {
         let mut scripted = Self::new(Vec3::ZERO);
         scripted.seconds = seconds;
-        scripted.phase = 0.17 + (metres / Self::stride(Ant)).fract();
+        scripted.phase = 0.17 + (metres / Self::stride(kind)).fract();
         scripted.blend[0] = walking;
-        scripted.on(Ant, |_| 0.)
+        scripted.on(kind, |_| 0.)
     }
 
     pub fn update(&mut self, kind: CharacterKind, at: Vec3, action: Action, dt: f32) {
@@ -449,6 +453,16 @@ fn bone(start: Vec3, end: Vec3, a: Vec3, b: Vec3) -> Transform {
 }
 
 fn solve(leg: Leg, pelvis: Transform, boot: Transform, weight: f32) -> [Transform; 2] {
+    solve_towards(leg, pelvis, boot, weight, 0.133)
+}
+
+pub(super) fn solve_towards(
+    leg: Leg,
+    pelvis: Transform,
+    boot: Transform,
+    weight: f32,
+    splay: f32,
+) -> [Transform; 2] {
     let a = pelvis.transform_point(leg.hip);
     let b = boot.transform_point(leg.ankle);
     let upper = leg.hip.distance(leg.knee);
@@ -460,7 +474,7 @@ fn solve(leg: Leg, pelvis: Transform, boot: Transform, weight: f32) -> [Transfor
     let rest = (leg.ankle - leg.hip).normalize();
     let bend = leg.knee - leg.hip;
     let pole = (bend - rest * bend.dot(rest)).normalize_or(Vec3::Z);
-    let desired = vec3(leg.hip.x.signum() * 0.133, 0., 1.).normalize();
+    let desired = vec3(leg.hip.x.signum() * splay, 0., 1.).normalize();
     let pole = pole.lerp(desired, weight.clamp(0., 1.));
     let knee = a + axis * x + (pole - axis * pole.dot(axis)).normalize_or(Vec3::Z) * h;
     [

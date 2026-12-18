@@ -170,6 +170,9 @@ impl Plan {
         // below the grip free for the boot and its moving length of cable.
         let step = match kind {
             Speedboat => along * 0.255,
+            // Leave clearance for the rider's visor when leaning over the
+            // front ski. Centre the feet just ahead of the hand guard.
+            Snowmobile => normal * 0.142 - along * 0.105,
             vehicle if vehicle.pulls_through() => along * 0.095,
             _ => base.rotation * Vec3::Z * 0.095,
         };
@@ -180,6 +183,7 @@ impl Plan {
         let exit = match kind {
             Scooter | Motorcycle => 1.90,
             Bus => 4.1,
+            Snowmobile => 2.18,
             Speedboat => 2.74,
             CamperVan => 2.94,
             HaulTruck => 5.36,
@@ -494,7 +498,10 @@ impl Plan {
             board = Some(u);
             if !matches!(
                 self.kind,
-                VehicleType::Scooter | VehicleType::Motorcycle | VehicleType::Speedboat
+                VehicleType::Scooter
+                    | VehicleType::Motorcycle
+                    | VehicleType::Snowmobile
+                    | VehicleType::Speedboat
             ) {
                 door = people::door_open(self.kind, u);
             }
@@ -606,7 +613,10 @@ impl Plan {
             action.walk = (shift * PI).sin().max(0.) * 0.84;
             action.metres =
                 if returning { 1. - shift } else { shift } * rest.distance(self.port.translation);
-            if matches!(self.kind, VehicleType::Scooter | VehicleType::Motorcycle) {
+            if matches!(
+                self.kind,
+                VehicleType::Scooter | VehicleType::Motorcycle | VehicleType::Snowmobile
+            ) {
                 action.gaze = Some(self.seated.translation);
             }
             action.wait = ease(u, 0.95, 1.54);

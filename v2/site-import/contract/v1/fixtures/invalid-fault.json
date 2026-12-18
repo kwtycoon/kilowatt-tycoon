@@ -1,0 +1,9 @@
+{
+  "location": {
+    "country_code": "CA", "party_id": "ABC", "id": "L6",
+    "evses": [{ "uid": "AC-01", "status": "FAULTED", "connectors": [
+      { "id": "1", "standard": "IEC_62196_T1", "power_type": "AC_1_PHASE", "max_electric_power": 11000 }
+    ] }]
+  },
+  "faults": { "AC-01": { "type": "unmapped" } }
+}

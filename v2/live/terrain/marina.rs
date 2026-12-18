@@ -14,6 +14,7 @@ mod lake;
 mod parking;
 mod quay;
 mod sail;
+pub(super) use sail::clubhouse_sloop;
 mod shore;
 
 pub(super) fn camper(b: &mut Block, p: Vec3, i: i32) {

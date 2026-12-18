@@ -99,7 +99,32 @@ fn advice(
         return ("Insufficient funds for this tool.".into(), true);
     }
     if panel == ActivePanel::BuildChargers {
-        if guide.wiring == crate::systems::garage::Wiring::Nacs && guide.anchors.is_empty() {
+        let resort = site.archetype == SiteArchetype::Frostpeak;
+        let nacs = selected && guide.wiring == crate::systems::garage::Wiring::Nacs;
+        let free = grid
+            .get_parking_bays()
+            .len()
+            .saturating_sub(grid.get_charger_bays().len());
+        if free == 0 {
+            return (
+                "No free charger pads. Sell a charger to reuse its bay.".into(),
+                true,
+            );
+        }
+        if resort && tool == BuildTool::ChargerMCS1000 {
+            return (
+                "No MCS trucks visit Frostpeak. Choose Level 2 or CCS1 to serve both routes."
+                    .into(),
+                true,
+            );
+        }
+        if nacs && guide.anchors.is_empty() {
+            if resort {
+                return (
+                    "No free car bays. Sleds need a standard Level 2 or CCS1 plug.".into(),
+                    true,
+                );
+            }
             return ("NACS needs a compatible passenger bay.".into(), true);
         }
         if tool == BuildTool::ChargerMCS1000
@@ -111,15 +136,8 @@ fn advice(
                 true,
             );
         }
-        let free = grid
-            .get_parking_bays()
-            .len()
-            .saturating_sub(grid.get_charger_bays().len());
-        if free == 0 || selected && guide.anchors.is_empty() {
-            return (
-                "No free charger pads. Sell a charger to reuse its bay.".into(),
-                true,
-            );
+        if selected && guide.anchors.is_empty() {
+            return ("No free pads fit this charger.".into(), true);
         }
         if !has_power && tool.is_dcfc() {
             return match count_up_to_two(site, StructureSize::TwoByTwo) {
@@ -131,11 +149,37 @@ fn advice(
                     "DC needs a transformer. Reserve the only free 2 × 2 spot for it.".into(),
                     true,
                 ),
+                _ if resort => (
+                    if nacs {
+                        "NACS serves cars only. Add a transformer before opening."
+                    } else {
+                        "Use CCS1 for both cars and sleds. Add a transformer before opening."
+                    }
+                    .into(),
+                    false,
+                ),
                 _ => (
                     "Choose a marked pad. Add a transformer before opening.".into(),
                     false,
                 ),
             };
+        }
+        if resort {
+            if nacs {
+                return (
+                    format!(
+                        "Car pads  {}   ·   Choose CCS1 or standard Level 2 for sleds.",
+                        guide.anchors.len()
+                    ),
+                    false,
+                );
+            }
+            let tip = if tool.is_dcfc() {
+                "A 50 kW CCS1 charger covers a sled’s 40 kW limit."
+            } else {
+                "Cars use the road. Sleds take Level 2 or CCS1 in the blue lanes."
+            };
+            return (format!("Free pads  {free}   ·   {tip}"), false);
         }
         let help = match site.archetype {
             _ if tool == BuildTool::ChargerMCS1000 => "MCS serves semis and quarry machines.",
@@ -351,7 +395,7 @@ mod tests {
     }
 
     #[test]
-    fn placement_guide_matches_the_four_authored_lots() {
+    fn placement_guide_matches_the_authored_lots() {
         use SiteArchetype::*;
         let game = GameState::default();
         let mut guide = PlacementGuide::default();
@@ -367,9 +411,17 @@ mod tests {
                 true,
             ),
             ("04_scooter_alley.tmx", ScooterHub, 36, 36, true, true),
+            ("05_breakwater_marina.tmx", Marina, 12, 47, true, true),
+            ("06_dirtworks_depot.tmx", Dirtworks, 6, 79, true, false),
+            ("07_frostpeak_resort.tmx", Frostpeak, 10, 92, true, false),
         ] {
             let site = authored_site(file, kind);
-            guide.refresh(&site, BuildTool::ChargerL2, &game, Kit::default());
+            let tool = if kind == Dirtworks {
+                BuildTool::ChargerDCFC350
+            } else {
+                BuildTool::ChargerL2
+            };
+            guide.refresh(&site, tool, &game, Kit::default());
             assert_eq!(guide.anchors.len(), pads, "{file}");
             guide.refresh(&site, BuildTool::Transformer500kVA, &game, Kit::default());
             assert_eq!(guide.anchors.len(), transformer_sites, "{file}");
@@ -395,6 +447,67 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn frostpeak_advice_and_click_targets_follow_the_selected_connector() {
+        use crate::systems::garage::Wiring;
+        let game = GameState {
+            cash: 1_000_000.,
+            ..default()
+        };
+        let mut site = authored_site("07_frostpeak_resort.tmx", SiteArchetype::Frostpeak);
+        let mut guide = PlacementGuide::default();
+        for (tool, wiring, pads, hint, warning) in [
+            (
+                BuildTool::ChargerL2,
+                Wiring::Original,
+                10,
+                "blue lanes",
+                false,
+            ),
+            (BuildTool::ChargerL2, Wiring::Nacs, 6, "Car pads  6", false),
+            (
+                BuildTool::ChargerDCFC150,
+                Wiring::Nacs,
+                6,
+                "cars only",
+                false,
+            ),
+            (
+                BuildTool::ChargerDCFC150,
+                Wiring::Mixed,
+                10,
+                "transformer",
+                false,
+            ),
+            (
+                BuildTool::ChargerMCS1000,
+                Wiring::Original,
+                6,
+                "No MCS trucks",
+                true,
+            ),
+        ] {
+            guide.refresh(
+                &site,
+                tool,
+                &game,
+                Kit {
+                    wiring,
+                    ..default()
+                },
+            );
+            assert_eq!(guide.anchors(&site, tool).len(), pads);
+            let (message, alert) = advice(&site, ActivePanel::BuildChargers, tool, &guide);
+            assert!(message.contains(hint), "{message}");
+            assert_eq!(alert, warning);
+        }
+        site.grid.place_transformer(1, 7, 500.).unwrap();
+        let tool = BuildTool::ChargerDCFC50;
+        guide.refresh(&site, tool, &game, Kit::default());
+        let (message, warning) = advice(&site, ActivePanel::BuildChargers, tool, &guide);
+        assert!(!warning && message.contains("40 kW"), "{message}");
     }
 
     #[test]

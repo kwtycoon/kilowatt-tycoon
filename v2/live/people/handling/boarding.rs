@@ -60,7 +60,7 @@ impl Passage {
         match self.kind {
             VehicleType::Speedboat => launch::heading(t, left),
             k if k.is_quarry() => ladder::heading(t, left),
-            VehicleType::Motorcycle | VehicleType::Scooter => {
+            VehicleType::Motorcycle | VehicleType::Scooter | VehicleType::Snowmobile => {
                 let after = if left {
                     ease(t, 0.742, 0.969)
                 } else {
@@ -248,7 +248,15 @@ impl Passage {
     fn bike(&self, t: f32) -> Route {
         let [a, b] = self.pavement;
         let scooter = self.kind == VehicleType::Scooter;
-        let planted = vec3(-0.391, 0., if scooter { 0.272 } else { 0.103 });
+        let planted = vec3(
+            if self.kind == VehicleType::Snowmobile {
+                -0.48
+            } else {
+                -0.391
+            },
+            0.,
+            if scooter { 0.272 } else { 0.103 },
+        );
         let left = path(
             t,
             &[

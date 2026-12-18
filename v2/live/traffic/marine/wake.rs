@@ -26,7 +26,12 @@ impl MaterialExtension for Spindrift {
 pub(in crate::live) type Surface = ExtendedMaterial<StandardMaterial, Spindrift>;
 
 pub(in crate::live) fn install(app: &mut App) {
-    app.add_plugins(MaterialPlugin::<Surface>::default());
+    app.add_plugins(MaterialPlugin::<Surface>::default())
+        .configure_sets(
+            PostUpdate,
+            bevy::camera::visibility::VisibilitySystems::CheckVisibility
+                .before(bevy::pbr::check_entities_needing_specialization::<Surface>),
+        );
 }
 
 pub(super) fn material() -> Surface {

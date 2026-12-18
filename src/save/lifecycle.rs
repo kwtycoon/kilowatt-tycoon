@@ -15,6 +15,17 @@ use bevy::prelude::*;
 #[derive(Resource)]
 struct AccountBeforeWeek(PlayerProfile, AchievementState);
 
+// The game can enter a sample after reading a real save. Suspend both
+// storage and online identity until the next trip through Loading.
+#[derive(Resource)]
+pub(super) struct BeforeExplore {
+    files: Files,
+    api: Option<crate::api::SupabaseConfig>,
+    profile: PlayerProfile,
+    badges: AchievementState,
+    units: UnitSystem,
+}
+
 fn remove_entities<F: bevy::ecs::query::QueryFilter>(world: &mut World) {
     let entities: Vec<_> = world.query_filtered::<Entity, F>().iter(world).collect();
     for id in entities {
@@ -75,6 +86,28 @@ pub(super) fn reset(world: &mut World, mut started: Local<bool>) {
         world.insert_resource(before.1);
     }
     weekly::leave(world);
+    if let Some(before) = world.remove_resource::<BeforeExplore>() {
+        world.insert_resource(before.files);
+        world.insert_resource(before.profile);
+        world.insert_resource(before.badges);
+        world.insert_resource(before.units);
+        if let Some(api) = before.api {
+            world.insert_resource(api);
+        }
+    }
+    if matches!(*world.resource::<Launch>(), Launch::Explore) {
+        let before = BeforeExplore {
+            files: std::mem::replace(
+                &mut *world.resource_mut::<Files>(),
+                Files::new(super::Device::Off),
+            ),
+            api: world.remove_resource(),
+            profile: std::mem::take(&mut *world.resource_mut::<PlayerProfile>()),
+            badges: std::mem::take(&mut *world.resource_mut::<AchievementState>()),
+            units: world.resource::<UnitSystem>().clone(),
+        };
+        world.insert_resource(before);
+    }
     world.resource_mut::<PlayerProfile>().character = None;
     macro_rules! reset {
         ($($kind:ty),* $(,)?) => {$(world.insert_resource(<$kind>::default());)*};
@@ -174,7 +207,7 @@ pub(super) fn launch(world: &mut World) {
         world.insert_resource(snapshot.units.clone());
     }
     match route {
-        Launch::Home => {}
+        Launch::Home | Launch::Explore => {}
         Launch::Continue if saves.garage_only => {}
         Launch::Continue => {
             if let Some(company) = company {

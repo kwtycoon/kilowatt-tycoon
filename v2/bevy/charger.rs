@@ -767,7 +767,6 @@ fn geometry(model: usize, id: usize, status: Status) -> [Batch; 9] {
     parts.rear_hatch(model);
     parts.front_plate(model);
     parts.console(model, id, status);
-    parts.socket_at_distance(model);
     if dual(model) {
         parts.dock(model, -1.);
     }

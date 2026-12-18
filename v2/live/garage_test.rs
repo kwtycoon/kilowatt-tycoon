@@ -274,6 +274,10 @@ fn press(
     };
     s.test_roll = Some(if t.fatal { 0.0 } else { 0.8 });
     let w = s.work();
+    if t.live {
+        assert_ne!(w.walking, Some(Location::Panel));
+        assert_ne!(w.location, Location::Panel);
+    }
     if t.clear {
         t.wait += 1;
         match s.occupancy {
@@ -461,6 +465,13 @@ fn press(
         return;
     }
     let mut action = s.primary().unwrap();
+    if t.live && w.last == Some(Action::Door) && !w.door && w.serviced() {
+        assert!(w.powered() && !w.off && w.skipped_check() && !w.verified);
+        assert_eq!(action, ButtonAction::Do(Action::Startup));
+        let panel = ButtonAction::Do(Action::Go(Location::Panel));
+        assert!(s.marker(panel).is_none());
+        assert!(!ui.iter().any(|(button, _)| *button == panel));
+    }
     if s.briefing {
         if w.finish == 0 {
             action = ButtonAction::Do(Action::Finish(1));
@@ -525,7 +536,11 @@ fn press(
         action = ButtonAction::Do(Action::ReplaceModule(1));
     } else if t.live && w.status == Status::Warning {
         action = ButtonAction::Do(Action::ContinueLive);
-    } else if t.live && action == ButtonAction::Do(Action::Go(Location::Panel)) {
+    } else if t.live
+        && !w.skipped_check()
+        && action == ButtonAction::Do(Action::Go(Location::Panel))
+    {
+        // Only override the initial route. Follow the game's own handback.
         action = ButtonAction::Do(Action::Door);
     } else if t.fit && !t.failed && w.slots[0].proud {
         let slot = w.slots[0];
@@ -654,7 +669,7 @@ fn press(
         );
     }
     t.wait = 0;
-    if t.ac {
+    if t.ac && !t.live {
         keys.press(match action {
             ButtonAction::Do(Action::Finish(_)) => KeyCode::KeyC,
             ButtonAction::Do(Action::Upgrade) => KeyCode::KeyU,
@@ -1132,6 +1147,8 @@ fn observe(
                 Some("receipt")
             } else if w.test == Test::Loaded {
                 Some("passed")
+            } else if t.live && w.last == Some(Action::Door) && !w.door && w.serviced() {
+                Some("startup-ready")
             } else if w.location == Location::Bay && w.last == Some(Action::Check) && w.verified {
                 Some("verified")
             } else if w.location == Location::Bay

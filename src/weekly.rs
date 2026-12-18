@@ -213,20 +213,20 @@ impl Run {
             if count == 0 {
                 continue;
             }
-            // Boats cannot use a roadside bay. Make the split visible before
-            // opening, when a player can still decide where to build.
-            let group = if self.challenge.archetype == SiteArchetype::Marina {
-                let boats = pending
-                    .filter(|d| d.vehicle == VehicleType::Speedboat)
-                    .count();
-                let rvs = count - boats;
-                let boat = if boats == 1 { "boat" } else { "boats" };
-                let rv = if rvs == 1 { "RV" } else { "RVs" };
-                match (boats, rvs) {
-                    (0, _) => format!("{rvs} {rv}"),
-                    (_, 0) => format!("{boats} {boat}"),
-                    _ => format!("{boats} {boat} + {rvs} {rv}"),
-                }
+            // Show the mix before opening so the player can equip both lanes.
+            let split = match self.challenge.archetype {
+                SiteArchetype::Marina => Some((VehicleType::Speedboat, "boat", "RV")),
+                SiteArchetype::Frostpeak => Some((VehicleType::Snowmobile, "sled", "car")),
+                _ => None,
+            };
+            let group = if let Some((kind, special, road)) = split {
+                let n = pending.filter(|d| d.vehicle == kind).count();
+                [(n, special), (count - n, road)]
+                    .into_iter()
+                    .filter(|(n, _)| *n > 0)
+                    .map(|(n, label)| format!("{n} {label}{}", if n == 1 { "" } else { "s" }))
+                    .collect::<Vec<_>>()
+                    .join(" + ")
             } else {
                 format!("{count} due")
             };
@@ -300,6 +300,9 @@ impl Run {
             return "Every departure was on time. To beat this score, keep the same service and cut the peak power bill.".into();
         }
         let tip = match self.challenge.archetype {
+            SiteArchetype::Frostpeak => {
+                "Use two car chargers and two trail chargers by day three. A 50 kW charger can serve any sled."
+            }
             SiteArchetype::Marina => {
                 "Try two powered slips and two RV bays by day three. Check lead wear between shifts."
             }

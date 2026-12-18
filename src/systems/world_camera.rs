@@ -279,7 +279,7 @@ pub(crate) fn update_world_camera_layout(
 }
 
 /// Set up the 2D camera with controller for pan/zoom
-fn setup_camera(mut commands: Commands) {
+pub fn setup_camera(mut commands: Commands) {
     // World camera: renders ONLY into the non-UI viewport.
     // The viewport, position, and fit zoom are computed/updated by `update_world_camera_layout`.
     commands.spawn((

@@ -16,7 +16,10 @@ fn plan(grid: &SiteGrid) -> Vec<Mast> {
         .get_parking_bays()
         .into_iter()
         .filter_map(|(x, y)| {
-            if matches!(grid.get_content(x, y), BoatSlip | CamperBay | QuarryBay) {
+            if matches!(
+                grid.get_content(x, y),
+                BoatSlip | CamperBay | QuarryBay | SledBay
+            ) {
                 return None;
             }
             let (dx, dy) = grid.get_content(x, y).charger_offset()?;
@@ -106,6 +109,10 @@ pub(super) fn build(
     mats: &mut Assets<StandardMaterial>,
     server: &AssetServer,
 ) {
+    // The resort downlights are fixed to the timber frames.
+    if kind == SiteArchetype::Frostpeak {
+        return;
+    }
     let height = match kind {
         SiteArchetype::FleetDepot => 9.4,
         SiteArchetype::ScooterHub => 6.75,

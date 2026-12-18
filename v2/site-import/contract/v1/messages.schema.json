@@ -1,0 +1,81 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "SiteMessage",
+  "description": "The game sends Ready, Accepted and one terminal Started or Failure. The host replies once with Open.",
+  "oneOf": [
+    { "$ref": "#/definitions/Ready" }, { "$ref": "#/definitions/Open" },
+    { "$ref": "#/definitions/Accepted" }, { "$ref": "#/definitions/Started" }, { "$ref": "#/definitions/Failure" }
+  ],
+  "definitions": {
+    "Ready": {
+      "type": "object", "required": ["type", "request_id", "contract_version"],
+      "properties": {
+        "type": { "const": "kwt:ready" }, "request_id": { "type": "string" }, "contract_version": { "const": 1 }
+      }
+    },
+    "Open": {
+      "type": "object", "required": ["type", "request_id", "contract_version", "site"],
+      "properties": {
+        "type": { "const": "kwt:open" }, "request_id": { "type": "string" }, "contract_version": { "const": 1 },
+        "site": { "anyOf": [{ "$ref": "snapshot.schema.json" }, { "type": "null" }] }
+      }
+    },
+    "Accepted": {
+      "type": "object", "required": ["type", "request_id", "contract_version", "layout", "cabinets"],
+      "properties": {
+        "type": { "const": "kwt:accepted" }, "request_id": { "type": "string" }, "contract_version": { "const": 1 },
+        "layout": { "$ref": "snapshot.schema.json#/definitions/Layout" }, "cabinets": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "Started": {
+      "type": "object",
+      "required": ["type", "request_id", "contract_version", "layout", "cabinets", "faulted_cabinets", "occupied_bays", "restored_sessions", "positions", "warnings"],
+      "properties": {
+        "type": { "const": "kwt:started" }, "request_id": { "type": "string" }, "contract_version": { "const": 1 },
+        "layout": { "$ref": "snapshot.schema.json#/definitions/Layout" },
+        "cabinets": { "type": "integer", "minimum": 0 }, "occupied_bays": { "type": "integer", "minimum": 0 },
+        "faulted_cabinets": { "type": "integer", "minimum": 0 }, "restored_sessions": { "type": "integer", "minimum": 0 },
+        "positions": { "type": "array", "items": { "$ref": "#/definitions/Position" } },
+        "warnings": { "type": "array", "items": { "$ref": "#/definitions/Warning" } }
+      }
+    },
+    "Warning": {
+      "type": "object", "required": ["code", "field"],
+      "properties": { "code": { "type": "string" }, "field": { "type": "string" } }
+    },
+    "Failure": {
+      "type": "object", "required": ["type", "request_id", "contract_version", "code", "field"],
+      "properties": {
+        "type": { "const": "kwt:error" }, "request_id": { "type": "string" }, "contract_version": { "const": 1 },
+        "code": { "type": "string" }, "field": { "type": "string" }
+      }
+    },
+    "GameLead": { "enum": ["J1772", "CCS1", "NACS", "MCS"] },
+    "FaultReport": {
+      "type": "object", "required": ["type", "source", "connector_id", "game_lead"],
+      "properties": {
+        "type": { "$ref": "snapshot.schema.json#/definitions/FaultType" },
+        "source": { "enum": ["supplied", "simulated"] },
+        "connector_id": { "type": ["string", "null"] },
+        "game_lead": { "enum": ["A", "B", null] }
+      }
+    },
+    "Position": {
+      "type": "object",
+      "required": ["slot", "pad", "uid", "status", "occupied", "restored_session", "vehicle_type", "connectors", "connector_id", "fault", "game_leads", "game_connector", "capacity_w", "limit_kw", "instantaneous_kw", "measurement"],
+      "properties": {
+        "slot": { "type": "integer", "minimum": 1 }, "pad": { "$ref": "snapshot.schema.json#/definitions/Pad" },
+        "uid": { "type": "string" }, "status": { "$ref": "snapshot.schema.json#/definitions/Status" },
+        "occupied": { "type": "boolean" }, "restored_session": { "type": "boolean" },
+        "vehicle_type": { "type": ["string", "null"] }, "connector_id": { "type": ["string", "null"] },
+        "connectors": { "type": "array", "items": { "$ref": "snapshot.schema.json#/definitions/Connector" } },
+        "fault": { "anyOf": [{ "$ref": "#/definitions/FaultReport" }, { "type": "null" }] },
+        "game_leads": { "type": "array", "items": { "$ref": "#/definitions/GameLead" } },
+        "game_connector": { "anyOf": [{ "$ref": "#/definitions/GameLead" }, { "type": "null" }] },
+        "capacity_w": { "type": "number", "exclusiveMinimum": 0 }, "limit_kw": { "type": ["number", "null"], "minimum": 0 },
+        "instantaneous_kw": { "type": ["number", "null"], "minimum": 0 },
+        "measurement": { "anyOf": [{ "$ref": "snapshot.schema.json#/definitions/Measurement" }, { "type": "null" }] }
+      }
+    }
+  }
+}

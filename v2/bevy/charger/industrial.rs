@@ -61,26 +61,6 @@ impl Batch {
 }
 
 impl Parts {
-    // Same locations and collars at street scale. Omit individual bores.
-    pub(super) fn socket_at_distance(&mut self, model: usize) {
-        let (at, k) = instruments::isolation(model);
-        self.rubber.fold(
-            Plane::Front,
-            at - Vec3::Z * (0.021 * k),
-            0.112 * k,
-            0.086 * k,
-            0.014 * k,
-            0x162632,
-        );
-        for (offset, paint) in instruments::test_points(model) {
-            let p = at + offset;
-            self.enamel
-                .flat_disc::<8>(Plane::Front, p, 0.011 * k, paint);
-            self.rubber
-                .flat_disc::<8>(Plane::Front, p + Vec3::Z * 0.0005, 0.007 * k, 0x061016);
-        }
-    }
-
     pub(super) fn hardware(&mut self, model: usize) {
         use Plane::*;
         let Size {
@@ -208,7 +188,8 @@ impl Parts {
             0.002,
             0xffffff,
         );
-        let label_y = if ac { bottom + 0.17 } else { cap - 0.511 };
+        // On the short hatch, keep the logo between the bay number and latch.
+        let label_y = if ac { bottom + 0.245 } else { cap - 0.511 };
         self.labels.decal(
             Rear,
             rear(0., label_y, 0.0135),
@@ -217,6 +198,13 @@ impl Parts {
             [768, 512, 256, 96],
         );
         if ac {
+            // Flush quarter-turn latch for the pedestal's rear compartment.
+            let latch = rear(-(panel - 0.092) * 0.29, 1., 0.015);
+            self.rubber.disc(Rear, latch, 0.021, 0x24313a);
+            self.steel
+                .disc(Rear, latch - Vec3::Z * 0.003, 0.015, 0xa5b2b6);
+            self.rubber
+                .fold(Rear, latch - Vec3::Z * 0.004, 0.005, 0.018, 0.002, 0x182027);
             return;
         }
         let width = panel - 0.117;
@@ -250,14 +238,14 @@ impl Parts {
         }
         self.labels.decal(
             Rear,
-            rear(-0.061, 0.999, 0.0135),
+            rear(0.061, 0.999, 0.0135),
             0.166,
             0.125,
             [256, 800, 256, 192],
         );
         self.rubber.fold(
             Rear,
-            rear(width * 0.29, 1.00, 0.011),
+            rear(-width * 0.29, 1.00, 0.011),
             0.046,
             0.186,
             0.009,
@@ -265,7 +253,7 @@ impl Parts {
         );
         self.steel.fold(
             Rear,
-            rear(width * 0.29, 1.00, 0.019),
+            rear(-width * 0.29, 1.00, 0.019),
             0.030,
             0.167,
             0.008,

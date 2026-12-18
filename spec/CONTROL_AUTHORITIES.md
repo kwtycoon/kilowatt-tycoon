@@ -29,7 +29,7 @@ The simulated driver token is visible to observers and retained in exports. It i
 | Owner | First responsibility | Later responsibility |
 | --- | --- | --- |
 | `kilowatt_tycoon` | Preserve v2 input, schedule and local decisions. Call each extracted rule once. | Render the shared simulation, handle local player input and retain synthetic feeds without requiring an endpoint. |
-| `kwt-engine` | Compute [final-interval demand](SIMULATION_ENGINE.md#first-extraction) from numerical inputs. | Run the Bevy systems for movement, contact, admission and power. Report physical state, outcomes and measured energy. |
+| `kwt-engine` | Run the [shared site rules and Bevy movement](SIMULATION_ENGINE.md#crate-boundaries), including contact, admission, energy and repair time. | Expose the same physical state and measured outcomes to an independent host. |
 | Native host, eventually `kwt-server` | Drive the same schedule without a window at the [proposed fixed step](SIMULATION_ENGINE.md#continuous-time). | Own credentials, OCPP and OCPI messages, backend IDs, retries and deadlines. Route commands and publish snapshots. |
 
 Keep each boundary as small as its caller needs. E2 requires a function call. At E7 an in-memory test can supply a limit or admission result without a protocol stack. Keep wire types, polling and network I/O outside the simulation. Every adapter must use the energy measured by the engine.
@@ -54,6 +54,8 @@ For example, a charging station management system (CSMS) can authorize starts wh
 
 ## Operating presets
 
+The [browser handoff](BROWSER_VIEWER.md#ownership) can read a snapshot from any preset that publishes the pilot's OCPI objects. A CSMS can supply the same fields from its own API. The browser plays an independent copy. Its actions have no authority over the source network.
+
 | Preset | Admission and transaction identity | Other decisions |
 | --- | --- | --- |
 | Standalone | Keep local start rules and synthetic IDs. The campaign always defaults here. | Existing pricing, power allocation, player actions and repair rules. |
@@ -70,7 +72,7 @@ A direct controller can supply only a power ceiling with local transactions. Tha
 
 ## Physical readiness
 
-A scenario can introduce a vehicle at the entrance. The [movement systems](../src/systems/northstar_movement.rs) determine when it reaches the bay. The [connector operation](../src/components/driver.rs) determines when it can draw power and when the driver can leave. The server advances both with zero viewers. A browser can request an action but cannot report that a vehicle has parked, seated a connector or cleared a space.
+A scenario can introduce a vehicle at the entrance. The [movement systems](../crates/kwt-engine/src/traffic.rs) determine when it reaches the bay. The [connector operation](../crates/kwt-engine/src/handling.rs) determines when it can draw power and when the driver can leave. The server advances both with zero viewers. A browser can request an action but cannot report that a vehicle has parked, seated a connector or cleared a space.
 
 | Observed state | What the simulation permits | Check with external control |
 | --- | --- | --- |
@@ -138,7 +140,7 @@ Distinguish receipt, acceptance and observed effect. A profile can be accepted w
 
 ### Field service authority
 
-In E8 keep [local dispatch](../src/systems/technician/dispatch.rs) as the campaign default. Put scheduling rules in `kwt-engine` as the shared workflow is extracted. Keep partner authentication and delivery in the host's separate work order adapter. Use the [network calendar](NETWORK_SIMULATOR.md#work-orders-and-technician-visits) for reservations.
+In E8 keep [local dispatch](../src/systems/technician/dispatch.rs) as the campaign default. Use the [network calendar](../crates/kwt-engine/src/operations.rs) for external commitments and the [local queue and timers](../crates/kwt-engine/src/technician.rs) for site work. Keep partner authentication and delivery in the host's separate work order adapter. Use the [network calendar](NETWORK_SIMULATOR.md#work-orders-and-technician-visits) for reservations.
 
 - **Intake.** The site reports an incident. A partner can request work against it. Filing an order neither creates a fault nor authorizes travel.
 - **Approval.** Choose local rules or one external dispatcher per site. Prevent automatic maintenance, closing assistance and queue recovery from bypassing an appointment. Preserve local safety actions for trapped drivers.

@@ -3,14 +3,12 @@
 use super::{ACTION_RATE, HandlingPose, Plan, PlugPhase, Visit, VisitStep, charger, plan::ease};
 use bevy::prelude::*;
 
-const RETRY: f32 = 1.06;
-use kwt_engine::handling::CONFIRM;
+use kwt_engine::handling::{CONFIRM, Latch, RETRY, Stroke};
 const CALL: f32 = 1.38;
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct Handoff {
-    retry: f32,
-    check: f32,
+    progress: Latch,
     pub waiting: Option<f32>,
     pub rescue: Option<super::Rescue>,
     pub approach_rate: Option<f32>,
@@ -22,74 +20,74 @@ pub(super) struct Handoff {
 }
 
 impl Visit {
-    /// Stop at each boundary even on a slow frame. No reversal of the main
-    /// walk may skip the lock or put energy through the lead during a retry.
+    /// Feed the rig's measured stroke, turn and rescue time into the shared
+    /// controller. The rig never advances the plug phase independently.
     pub(super) fn handle(
         &mut self,
         phase: &mut PlugPhase,
-        dt: f32,
+        mut dt: f32,
         release: bool,
         jammed: bool,
     ) -> bool {
         let latch = &mut self.latch;
-        if *phase == PlugPhase::Stuck {
-            // A late join or a new camera projection must resume at the same
-            // seated depth. Wait and re-grip on the same clock as the helpers.
-            self.plan.catch_latch(&mut self.cursor);
-            self.cursor = self.plan.hold_at();
-            let elapsed = dt * 1.8 / ACTION_RATE;
-            if jammed {
-                *latch.waiting.get_or_insert(CALL) += elapsed;
-                return false;
-            }
-            latch
-                .released_at
-                .get_or_insert(latch.waiting.unwrap_or(CALL));
-            if !latch.free(dt / ACTION_RATE) {
-                return false;
-            }
-            let waiting = latch.waiting.get_or_insert(CALL);
-            *waiting = (waiting.min(CALL) - elapsed).max(0.);
-            if *waiting <= 0. {
-                latch.waiting = None;
-                *phase = PlugPhase::Returning;
-            }
-            return false;
-        }
-
-        if *phase == PlugPhase::Fitting && !release {
-            let retry_mark = self.plan.retry_mark();
-            if self.plan.loose_fit() && latch.retry < RETRY && self.cursor + dt >= retry_mark {
-                latch.retry = (latch.retry + (self.cursor + dt - retry_mark)).min(RETRY);
-                self.cursor = retry_mark;
-                return false;
-            }
-            if self.cursor + dt >= self.plan.seat {
-                latch.check = (latch.check + (self.cursor + dt - self.plan.seat)).min(CONFIRM);
-                self.cursor = self.plan.seat;
-                if latch.check >= CONFIRM {
-                    *phase = PlugPhase::Seated;
+        let before = *phase;
+        let mut blocked = jammed;
+        match before {
+            PlugPhase::Stuck => {
+                self.plan.catch_latch(&mut self.cursor);
+                let elapsed = dt * 1.8 / ACTION_RATE;
+                if jammed {
+                    *latch.waiting.get_or_insert(CALL) += elapsed;
+                } else {
+                    latch
+                        .released_at
+                        .get_or_insert(latch.waiting.unwrap_or(CALL));
+                    if latch.free(dt / ACTION_RATE) {
+                        let waiting = latch.waiting.get_or_insert(CALL);
+                        *waiting = (waiting.min(CALL) - elapsed).max(0.);
+                        if *waiting <= 0. {
+                            latch.waiting = None;
+                        }
+                    } else {
+                        blocked = true;
+                    }
+                    blocked |= latch.waiting.is_some();
                 }
-                return false;
             }
-        }
-        if *phase == PlugPhase::Fitting && release {
-            // Back out from the reached depth, including a failed seating.
-            if latch.retry > 0. && latch.retry < RETRY {
-                self.cursor = latch.retry_cursor(&self.plan);
+            PlugPhase::Fitting if release => {
+                if latch.progress.retry > 0. && latch.progress.retry < RETRY {
+                    self.cursor = latch.retry_cursor(&self.plan);
+                }
+                self.interrupted = true;
+                self.turn = self.plan.turn_back(self.cursor);
             }
-            latch.retry = 0.;
-            latch.check = 0.;
+            PlugPhase::Seated if jammed => self.plan.catch_latch(&mut self.cursor),
+            PlugPhase::Returning => {
+                if let Some(turn) = &mut self.turn {
+                    dt = turn.advance(dt);
+                    if dt <= 0. {
+                        return false;
+                    }
+                    self.turn = None;
+                }
+            }
+            _ => {}
         }
-        if jammed && *phase == PlugPhase::Seated {
-            self.plan.catch_latch(&mut self.cursor);
-        }
-        let finished = self.advance(phase, dt, release);
-        if jammed && *phase == PlugPhase::Returning && self.cursor <= self.plan.hold_at() {
-            self.cursor = self.plan.hold_at();
-            self.latch.waiting = Some(0.);
-            *phase = PlugPhase::Stuck;
-            return false;
+        let finished = latch.progress.advance(
+            phase,
+            &mut self.cursor,
+            Stroke {
+                seat: self.plan.seat,
+                end: self.plan.end,
+                hold_at: self.plan.hold_at(),
+                retry_mark: self.plan.loose_fit().then(|| self.plan.retry_mark()),
+            },
+            dt,
+            release,
+            blocked,
+        );
+        if *phase == PlugPhase::Stuck && before != PlugPhase::Stuck {
+            latch.waiting = Some(0.);
         }
         finished
     }
@@ -99,7 +97,8 @@ impl Handoff {
     // The failed insertion backs off until even the longest pin is clear.
     // Re-use the original keyed stroke for both moves, including the wrists.
     fn retry_cursor(&self, plan: &Plan) -> f32 {
-        let retreat = ease(self.retry, 0.12, 0.44) * (1. - ease(self.retry, 0.62, RETRY));
+        let retreat =
+            ease(self.progress.retry, 0.12, 0.44) * (1. - ease(self.progress.retry, 0.62, RETRY));
         plan.retry_mark().lerp(plan.align + 0.36, retreat)
     }
 
@@ -135,19 +134,25 @@ impl Handoff {
             self.handover(&mut frame);
             return Some(frame);
         }
-        if self.retry > 0. && self.retry < RETRY {
+        if self.progress.retry > 0. && self.progress.retry < RETRY {
             let mut frame = plan.sample(self.retry_cursor(plan), false);
             frame.step = VisitStep::Reseat;
-            let pull = 0.65 * ease(self.retry, 0.08, 0.23) * (1. - ease(self.retry, 0.23, 0.45));
-            let brace = 1. - ease(self.retry, 0.01, 0.15) + ease(self.retry, 0.64, 0.94);
+            let pull = 0.65
+                * ease(self.progress.retry, 0.08, 0.23)
+                * (1. - ease(self.progress.retry, 0.23, 0.45));
+            let brace =
+                1. - ease(self.progress.retry, 0.01, 0.15) + ease(self.progress.retry, 0.64, 0.94);
             frame.action.effort = frame.action.effort * brace + pull;
-            frame.latch =
-                1. - 0.74 * ease(self.retry, 0.34, 0.48) * (1. - ease(self.retry, 0.55, 0.68));
+            frame.latch = 1.
+                - 0.74
+                    * ease(self.progress.retry, 0.34, 0.48)
+                    * (1. - ease(self.progress.retry, 0.55, 0.68));
             return Some(frame);
         }
-        if self.check > 0. && self.check < CONFIRM {
+        if self.progress.check > 0. && self.progress.check < CONFIRM {
             let mut frame = plan.sample(cursor, false);
-            let test = ease(self.check, 0.055, 0.21) * (1. - ease(self.check, 0.23, 0.4));
+            let test = ease(self.progress.check, 0.055, 0.21)
+                * (1. - ease(self.progress.check, 0.23, 0.4));
             // A short check against the locked catch. Keep all terminals
             // inside their wells and let the support hand relax first.
             frame.plug.translation += frame.plug.rotation * Vec3::Z * (0.0012 * test);
@@ -155,7 +160,9 @@ impl Handoff {
             if frame.action.support.is_some() {
                 frame.action.support = Some(frame.plug.mul_transform(charger::brace(plan.model)));
                 frame.action.assist = 1.
-                    - 0.22 * ease(self.check, 0.28, 0.44) * (1. - ease(self.check, 0.44, CONFIRM));
+                    - 0.22
+                        * ease(self.progress.check, 0.28, 0.44)
+                        * (1. - ease(self.progress.check, 0.44, CONFIRM));
             }
             frame.action.effort = 0.37 * test;
             frame.step = VisitStep::Check;

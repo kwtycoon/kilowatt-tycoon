@@ -7,6 +7,15 @@ The [street builder](../../live/terrain/streets.rs) places the surrounding roads
 - [Scooter Alley](../../live/terrain/streets/saigon.rs) uses Vietnamese storefront lettering. The [lettering mesh](letters.bin) comes from the bundled [Lato Bold typeface](../Lato-Bold.ttf) under the [SIL Open Font License](../OFL.txt).
 - [Street trees](../../live/terrain/trees.rs) write depth alongside the other scenery. The [fragment shader](trees.wgsl) fades trunks and leaves together when the camera passes through a crown.
 
+[Frostpeak Resort](../../FROSTPEAK.md) uses a shared snow surface across the ski slope, circuit, ploughed banks and breakaway canopy lip. From the repository root, after installing the v2 Node dependencies, rebuild the seamless materials, mipmapped fir atlas and overhead sprites with these commands.
+
+```sh
+node v2/tools/frostpeak-snow.mjs
+node v2/tools/frostpeak-cedar.mjs
+node v2/tools/frostpeak-fir.mjs
+node v2/tools/frostpeak-sprites.mjs
+```
+
 ## Rebuild surfaces and lettering
 
 From the repository root, install the Node dependencies with `npm ci --prefix v2`. For lettering, activate the [Blender Python environment](../operators/README.md#edit-and-export). The game uses the bundled outputs offline.
@@ -19,4 +28,4 @@ python v2/tools/storefront-type.py
 
 The first script writes the brick and stone textures. The second generates lawn and decomposed granite. Each surface includes an albedo and a tangent-space normal map. The third script triangulates a small alphabet with Vietnamese accents. When adding signs, include the required precomposed characters in the alphabet.
 
-Run `v2/tools/verify-live.sh sites` to check all twelve camera presets and save `v2/captures/campaign/district-*.png`. Use `v2/tools/record-neighborhoods.sh` to record the same views in motion.
+Run `v2/tools/verify-live.sh sites` to check the 21 camera presets and save `v2/captures/campaign/district-*.png`. Use `v2/tools/record-neighborhoods.sh` to record the same views in motion.

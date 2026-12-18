@@ -287,6 +287,8 @@ pub(super) fn dock(root: &mut ChildSpawnerCommands, ui: &Style, s: &Session, are
                         _ if test.detected() => "Stop   ·   Voltage present",
                         TryStart => "Checking restart",
                         Discharge => "DC discharge interval",
+                        OpenHatch => "Opening rear hatch",
+                        CloseHatch => "Closing rear hatch",
                         Prove(Ac) => "AC   ·   1 of 3   Prove meter",
                         Measure(Ac, ..) => "AC   ·   2 of 3   Test input",
                         Reprove(Ac) => "AC   ·   3 of 3   Recheck meter",

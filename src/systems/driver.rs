@@ -51,9 +51,8 @@ use crate::resources::{
 use crate::systems::charger::check_connector_jam;
 use crate::systems::sprite::spawn_floating_money;
 
-/// How long (in game-seconds) a driver tolerates receiving 0 kW before seeking
-/// an alternative charger or leaving the site. Two game-minutes.
-pub const ZERO_POWER_TOLERANCE_GAME_SECONDS: f32 = 120.0;
+pub use kwt_engine::session::ZERO_POWER_TOLERANCE_GAME_SECONDS;
+use kwt_engine::session::{ChargeStep, ClosingReading, Progress};
 
 /// Only scripted hosts install a repeatable stream for bay ties and roaming.
 #[derive(Resource)]
@@ -432,8 +431,10 @@ pub fn driver_spawn_system(
         return;
     }
 
-    if site_state.archetype != crate::resources::SiteArchetype::Marina
-        && entry_is_blocked(site_state, &blocking_map, &entrance)
+    if !matches!(
+        site_state.archetype,
+        crate::resources::SiteArchetype::Marina | crate::resources::SiteArchetype::Frostpeak
+    ) && entry_is_blocked(site_state, &blocking_map, &entrance)
     {
         return;
     }
@@ -1549,31 +1550,22 @@ pub(super) fn settle_meter(
     time: f32,
 ) -> f32 {
     let price = site.as_ref().map_or(0., |s| s.customer_price(time));
-    let energy = driver.charge_received_kwh;
-    let revenue = if fleet.is_some() {
-        crate::resources::fleet::session_revenue(fleet, energy, price)
-    } else {
-        driver.retail.total(energy, price)
-    };
     let interrupted = std::mem::take(&mut charger.connectors.interrupted);
-    charger.receipt = Some(crate::components::OutletReceipt {
-        serial: charger.receipt.as_ref().map_or(1, |r| r.serial + 1),
-        opened_at: charger.opened_at.take().unwrap_or(time),
-        opening_kwh: charger.total_energy_delivered_kwh,
-        energy_kwh: energy,
-        revenue,
-        head: charger.last_head(),
-        evcc_id: driver.evcc_id.clone(),
-        roaming: driver.is_roaming,
-        contract: fleet.map(|f| f.contract_id.clone()),
-        interrupted,
-    });
-
-    charger.is_charging = false;
-    charger.current_power_kw = 0.;
-    charger.requested_power_kw = 0.;
-    charger.allocated_power_kw = 0.;
-    charger.session_start_game_time = None;
+    let receipt = driver.receipt(
+        ClosingReading {
+            previous_serial: charger.receipt.as_ref().map_or(0, |r| r.serial),
+            opened_at: charger.opened_at.take().unwrap_or(time),
+            opening_kwh: charger.total_energy_delivered_kwh,
+            head: charger.last_head(),
+            interrupted,
+        },
+        price,
+        fleet.map(|f| (f.contract_id.as_str(), f.contracted_price_per_kwh)),
+    );
+    let energy = receipt.energy_kwh;
+    let revenue = receipt.revenue;
+    charger.receipt = Some(receipt);
+    charger.stop_session();
     if charger.connectors.instant {
         super::charger::release_connector(charger, time);
     }
@@ -1675,88 +1667,51 @@ pub fn charging_system(
             continue;
         };
 
-        if charger.connectors.interrupted {
-            let revenue = settle_meter(
-                &mut game_state,
-                &mut charger,
-                multi_site.get_site_mut(belongs.site_id),
-                &driver,
-                fleet,
-                game_clock.game_time,
-            );
-            // The physical controller still owns the lead. Depart only once
-            // the customer has unplugged, stowed it and returned to the car.
-            driver.state = DriverState::LeftAngry;
-            driver.waiting_tile = None;
-            left_events.write(DriverLeftEvent {
-                driver_entity,
-                driver_id: driver.id.clone(),
-                angry: true,
-                revenue,
-            });
-            continue;
-        }
-
-        // Ordinary closing sessions are settled by day_ending_system.
-        if game_clock.energy_closed() {
-            continue;
-        }
-
-        // Check if technician just arrived at this charger
-        if is_technician_active_on_charger(&tech_state, charger_entity) {
-            // Mood will be set by emotion system based on state
-            driver.state = DriverState::Frustrated;
-            driver.patience -= 20.0;
-            info!(
-                "Driver {} interrupted - technician arrived at charger {}",
-                driver.id, charger.id
-            );
-            continue;
-        }
-
-        // ROBUST CHECK: Use centralized operational guard instead of state matching.
-        // If the charger hardware cannot deliver power (disabled or faulted),
-        // the session must pause immediately.
-        if !charger.can_deliver_power() {
-            // Charger faulted or disabled during session - session pauses
-            driver.state = DriverState::WaitingForCharger;
-            // The watchdog system will clear charger.is_charging,
-            // but we also ensure no energy flows this frame
-            continue;
-        }
-
-        // Charger is functional - session can proceed.
-        // Note: We do NOT unconditionally set is_charging = true here.
-        // The is_charging flag should only be set when a session truly starts
-        // (in driver_arrival_system or queue_assignment_system).
-
-        // Update requested power (what the session wants based on charger rating/health)
-        // This was initially set when charging started; update it in case health changed
-        charger.requested_power_kw = driver.requested_kw(&charger);
-
-        // Use allocated power from dispatch system (respects site constraints)
-        // Dispatch runs before this system, so allocated_power_kw is always valid.
-        // If allocation is 0, the grid is at capacity and this charger must wait.
-        let power_kw = charger
-            .allocated_power_kw
-            .min(driver.port().max_kw(charger.charger_type));
-        let energy_kwh = power_kw * (delta_game_seconds / 3600.0);
-
-        charger.current_power_kw = power_kw;
-        let before = driver.charge_received_kwh;
-        driver.receive_energy(energy_kwh);
-        if fleet.is_none()
-            && driver.charge_received_kwh > before
-            && let Some(site) = multi_site.get_site(belongs.site_id)
-        {
-            let rate = site.utility_meter.pending.as_ref().map_or_else(
+        let step = ChargeStep {
+            mode: charger.charger_type,
+            allocated_kw: charger.allocated_power_kw,
+            seconds: delta_game_seconds,
+            interrupted: charger.connectors.interrupted,
+            closed: game_clock.energy_closed(),
+            servicing: is_technician_active_on_charger(&tech_state, charger_entity),
+            operational: charger.can_deliver_power(),
+        };
+        let delivery = match driver.advance_charge(step, || {
+            if fleet.is_some() {
+                return None;
+            }
+            let site = multi_site.get_site(belongs.site_id)?;
+            Some(site.utility_meter.pending().map_or_else(
                 || site.interval_price(game_clock.game_time, delta_game_seconds),
                 |sample| sample.retail_price,
-            );
-            let kwh = driver.charge_received_kwh;
-            driver.retail.record(kwh, rate);
-        }
-        charger.apply_contact_load(driver.charge_received_kwh - before, power_kw);
+            ))
+        }) {
+            Progress::Paused => continue,
+            Progress::Interrupted => {
+                let revenue = settle_meter(
+                    &mut game_state,
+                    &mut charger,
+                    multi_site.get_site_mut(belongs.site_id),
+                    &driver,
+                    fleet,
+                    game_clock.game_time,
+                );
+                // The physical controller still owns the lead. Depart only once
+                // the customer has unplugged, stowed it and returned to the car.
+                left_events.write(DriverLeftEvent {
+                    driver_entity,
+                    driver_id: driver.id.clone(),
+                    angry: true,
+                    revenue,
+                });
+                continue;
+            }
+
+            Progress::Delivered(delivery) => delivery,
+        };
+        charger.requested_power_kw = driver.requested_kw(&*charger);
+        charger.current_power_kw = delivery.power_kw;
+        charger.apply_contact_load(delivery.energy_kwh, delivery.power_kw);
         if driver.vehicle_type == VehicleType::Speedboat
             && let Some((x, y)) = driver.assigned_bay
             && let Some(site) = multi_site.get_site(belongs.site_id)
@@ -1765,57 +1720,32 @@ pub fn charging_system(
             // This is a mechanical load. Even a grid-constrained lead with
             // no current remains attached to a moving boat.
             let berth = crate::resources::marina::berth(x, y, site.grid.width, site.grid.height);
-            let part = if energy_kwh > 0. {
-                (driver.charge_received_kwh - before) / energy_kwh
-            } else {
-                1.
-            };
-            charger.apply_wave_load(&game_clock.lake, berth, part);
+            charger.apply_wave_load(&game_clock.lake, berth, delivery.connected_fraction);
         }
 
-        // Track zero-power duration (Rule 2: driver sees 0 kW on dashboard).
-        if power_kw > 0.0 {
-            driver.zero_power_seconds = 0.0;
-        } else {
-            driver.zero_power_seconds += delta_game_seconds;
+        if driver.state == DriverState::LeftAngry {
+            charger.stop_session();
+            game_state.record_reputation(ReputationSource::AngryDriver(-3));
+            game_state.sessions_failed += 1;
+            game_state.daily_history.current_day.sessions_failed_today += 1;
 
-            if driver.zero_power_seconds >= ZERO_POWER_TOLERANCE_GAME_SECONDS {
-                // Driver has been getting nothing for too long — leave angry.
-                // The frustrated_driver_system handles alternative-charger search
-                // each frame for WaitingForCharger/Frustrated drivers, so here we
-                // just transition to LeftAngry since the charger IS operational
-                // but the grid simply cannot allocate power to it.
-                charger.is_charging = false;
-                charger.current_power_kw = 0.0;
-                charger.requested_power_kw = 0.0;
-                charger.allocated_power_kw = 0.0;
-                charger.session_start_game_time = None;
+            info!(
+                "Driver {} left angry - received 0 kW for {:.0}s",
+                driver.id, driver.zero_power_seconds
+            );
 
-                driver.state = DriverState::LeftAngry;
-                driver.waiting_tile = None;
-
-                game_state.record_reputation(ReputationSource::AngryDriver(-3));
-                game_state.sessions_failed += 1;
-                game_state.daily_history.current_day.sessions_failed_today += 1;
-
-                info!(
-                    "Driver {} left angry - received 0 kW for {:.0}s",
-                    driver.id, driver.zero_power_seconds
-                );
-
-                left_events.write(DriverLeftEvent {
-                    driver_entity,
-                    driver_id: driver.id.clone(),
-                    angry: true,
-                    revenue: 0.0,
-                });
-                continue;
-            }
+            left_events.write(DriverLeftEvent {
+                driver_entity,
+                driver_id: driver.id.clone(),
+                angry: true,
+                revenue: 0.0,
+            });
+            continue;
         }
 
         // Accumulate video ad revenue if enabled (only while actively charging with power > 0).
         // Revenue is flushed to the ledger at session completion, not per-frame.
-        if charger.video_ad_enabled && power_kw > 0.0 {
+        if charger.video_ad_enabled && delivery.power_kw > 0.0 {
             let ad_rate_per_second = multi_site
                 .get_site(belongs.site_id)
                 .map(|s| s.service_strategy.ad_space_price_per_hour / 3600.0)
@@ -1830,7 +1760,7 @@ pub fn charging_system(
         }
 
         // Check if charging complete
-        if driver.is_charging_complete() {
+        if delivery.complete {
             // Get site state for pricing and upgrades
             let Some(site_state) = multi_site.get_site(belongs.site_id) else {
                 continue;
@@ -1859,11 +1789,7 @@ pub fn charging_system(
                 );
 
                 // End charging session immediately (no successful completion)
-                charger.is_charging = false;
-                charger.current_power_kw = 0.0;
-                charger.requested_power_kw = 0.0;
-                charger.allocated_power_kw = 0.0;
-                charger.session_start_game_time = None;
+                charger.stop_session();
 
                 // Driver leaves frustrated - couldn't disconnect, no payment
                 driver.state = DriverState::LeftAngry;
@@ -2118,11 +2044,7 @@ pub fn patience_system(
             if let Some(charger_entity) = driver.assigned_charger
                 && let Ok(mut charger) = chargers.get_mut(charger_entity)
             {
-                charger.is_charging = false;
-                charger.current_power_kw = 0.0;
-                charger.requested_power_kw = 0.0;
-                charger.allocated_power_kw = 0.0;
-                charger.session_start_game_time = None;
+                charger.stop_session();
                 info!(
                     "Cleared charging state on charger {} (driver {} left angry)",
                     charger.id, driver.id
@@ -2298,11 +2220,7 @@ pub fn frustrated_driver_system(
             if let Some(old_entity) = driver.assigned_charger
                 && let Ok((_, mut old_charger, _)) = chargers.get_mut(old_entity)
             {
-                old_charger.is_charging = false;
-                old_charger.current_power_kw = 0.0;
-                old_charger.requested_power_kw = 0.0;
-                old_charger.allocated_power_kw = 0.0;
-                old_charger.session_start_game_time = None;
+                old_charger.stop_session();
             }
             driver.assigned_charger = Some(alt_entity);
             driver.assigned_bay = Some(alt_bay);
@@ -2333,11 +2251,7 @@ pub fn frustrated_driver_system(
             if let Some(charger_entity) = driver.assigned_charger
                 && let Ok((_, mut charger, _)) = chargers.get_mut(charger_entity)
             {
-                charger.is_charging = false;
-                charger.current_power_kw = 0.0;
-                charger.requested_power_kw = 0.0;
-                charger.allocated_power_kw = 0.0;
-                charger.session_start_game_time = None;
+                charger.stop_session();
                 info!(
                     "Cleared charging state on charger {} (frustrated driver {} left)",
                     charger.id, driver.id

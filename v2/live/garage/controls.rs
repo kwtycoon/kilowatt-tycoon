@@ -405,7 +405,11 @@ impl Session {
                 if w.tag && !w.serviced() {
                     push(Check);
                 }
-                push(Go(Panel));
+                // Once the repaired bay is ready to start, there is no
+                // breaker to restore. Keep panel access for rework or a trip.
+                if main != Some(Do(Action::Startup)) {
+                    push(Go(Panel));
+                }
                 push(Door);
                 if w.barriers && !w.off {
                     push(Barriers);
@@ -619,7 +623,13 @@ impl Session {
             Do(Directory) => Some(Point::Directory(P::Door)),
             Do(Lock) => Some(Point::Directory(P::Lock)),
             Do(Tag) => Some(Point::Directory(P::Tag)),
-            Do(Check) => Some(Point::Equipment(C::Isolation)),
+            Do(Check) => Some(Point::Equipment(
+                if w.power.rear_open || w.measuring().is_some_and(|meter| meter.kit_out()) {
+                    C::Isolation
+                } else {
+                    C::Rear
+                },
+            )),
             Do(Go(Bay)) => Some(Point::Cabinet),
             Do(Suspend) => Some(Point::Equipment(C::Display)),
             Do(Action::Startup | LoadTest) => Some(Point::Equipment(C::Reader)),
@@ -1224,6 +1234,52 @@ mod tests {
             assert_eq!(w.status, Status::HandedBack);
             assert_eq!(w.test, Test::Loaded);
             assert!(w.slots[i].purchased && !w.slots[1 - i].purchased);
+        }
+    }
+
+    #[test]
+    fn a_repair_without_lockout_only_needs_the_panel_if_protection_trips() {
+        let mut w = ticket(0);
+        for a in [Suspend, Barriers, Door] {
+            act(&mut w, a, 0.);
+        }
+        assert_eq!(w.status, Status::Warning);
+        for a in [
+            ContinueLive,
+            Shield,
+            Guide,
+            Retainer,
+            Remove,
+            Fit,
+            Guide,
+            Retainer,
+        ] {
+            w.act(a, 10_000., || 0.8).unwrap();
+            w.tick(w.remaining);
+        }
+        // Compare the same repair with and without a trip on the last exposure.
+        for (roll, tripped) in [(0.8, false), (0.08, true)] {
+            let mut job = w.clone();
+            job.act(Shield, 0., || roll).unwrap();
+            job.tick(job.remaining);
+            if tripped {
+                assert_eq!(job.status, Status::Incident(Incident::Trip));
+                act(&mut job, Back, 0.);
+            }
+            act(&mut job, Door, 0.);
+            assert!(job.skipped_check() && !job.verified);
+            assert_eq!(job.off, tripped);
+            if tripped {
+                assert_eq!(suggest(&job, false, false), Go(Panel));
+                assert!(job.act(Action::Startup, 0., || panic!()).is_err());
+            } else {
+                for next in [Action::Startup, LoadTest, Barriers, HandBack] {
+                    assert_eq!(suggest(&job, false, false), next);
+                    act(&mut job, next, 0.);
+                    assert_eq!(job.location, Bay);
+                }
+                assert_eq!(job.status, Status::HandedBack);
+            }
         }
     }
 

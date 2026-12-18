@@ -337,8 +337,13 @@ fn render(
         && let Some(site) = sites.active_site()
     {
         precipitation::draw(sprites, &scene, site, &weather, &camera, time);
-        if site.archetype == kilowatt_tycoon::resources::SiteArchetype::Dirtworks {
-            let wet = weather.current_weather == kilowatt_tycoon::resources::WeatherType::Rainy;
+        if matches!(
+            site.archetype,
+            kilowatt_tycoon::resources::SiteArchetype::Dirtworks
+                | kilowatt_tycoon::resources::SiteArchetype::Frostpeak
+        ) {
+            let wet = site.archetype == kilowatt_tycoon::resources::SiteArchetype::Dirtworks
+                && weather.current_weather == kilowatt_tycoon::resources::WeatherType::Rainy;
             for cloud in &dust {
                 cloud.append(sprites, clock.game_time / 3600., wet);
             }

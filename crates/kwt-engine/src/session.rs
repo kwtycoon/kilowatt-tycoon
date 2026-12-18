@@ -1,0 +1,211 @@
+//! One delivery step after dispatch, and the final reading used by billing
+//! and protocol feeds. The host applies account, service and visual effects.
+use crate::{
+    connector::ChargerType,
+    driver::{Driver, DriverState},
+};
+
+/// How long (in game-seconds) a driver tolerates receiving 0 kW before seeking
+/// an alternative charger or leaving the site. Two game-minutes.
+pub const ZERO_POWER_TOLERANCE_GAME_SECONDS: f32 = 120.0;
+
+/// Final outlet reading shared by protocol queues after the driver departs.
+#[derive(Debug, Clone)]
+pub struct OutletReceipt {
+    pub serial: u64,
+    pub opened_at: f32,
+    pub opening_kwh: f32,
+    pub energy_kwh: f32,
+    pub revenue: f32,
+    pub head: usize,
+    pub evcc_id: String,
+    pub roaming: bool,
+    pub contract: Option<String>,
+    pub interrupted: bool,
+}
+
+pub struct ChargeStep {
+    pub mode: ChargerType,
+    pub allocated_kw: f32,
+    pub seconds: f32,
+    pub interrupted: bool,
+    pub closed: bool,
+    pub servicing: bool,
+    pub operational: bool,
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Progress {
+    Interrupted,
+    Paused,
+    Delivered(Delivery),
+}
+
+#[derive(Debug, PartialEq)]
+pub struct Delivery {
+    pub power_kw: f32,
+    pub energy_kwh: f32,
+    pub connected_fraction: f32,
+    pub complete: bool,
+}
+
+/// The outlet owns the opening register and its own sequence of receipts.
+pub struct ClosingReading {
+    pub previous_serial: u64,
+    pub opened_at: f32,
+    pub opening_kwh: f32,
+    pub head: usize,
+    pub interrupted: bool,
+}
+
+impl Driver {
+    /// Resolve a charging visit before applying wear or posting revenue.
+    /// Evaluate the interval rate only when energy crosses the retail meter.
+    pub fn advance_charge(
+        &mut self,
+        step: ChargeStep,
+        retail_rate: impl FnOnce() -> Option<f32>,
+    ) -> Progress {
+        if step.interrupted {
+            self.state = DriverState::LeftAngry;
+            self.waiting_tile = None;
+            return Progress::Interrupted;
+        }
+        // The closing sweep will settle the remaining sessions.
+        if step.closed {
+            return Progress::Paused;
+        }
+        if step.servicing {
+            self.state = DriverState::Frustrated;
+            self.patience -= 20.;
+            return Progress::Paused;
+        }
+        if !step.operational {
+            self.state = DriverState::WaitingForCharger;
+            return Progress::Paused;
+        }
+
+        let power_kw = step.allocated_kw.min(self.port().max_kw(step.mode));
+        let offered = power_kw * (step.seconds / 3600.);
+        let before = self.charge_received_kwh;
+        self.receive_energy(offered);
+        let energy_kwh = self.charge_received_kwh - before;
+        if energy_kwh > 0.
+            && let Some(rate) = retail_rate()
+        {
+            self.retail.record(self.charge_received_kwh, rate);
+        }
+        if power_kw > 0. {
+            self.zero_power_seconds = 0.;
+        } else {
+            self.zero_power_seconds += step.seconds;
+            if self.zero_power_seconds >= ZERO_POWER_TOLERANCE_GAME_SECONDS {
+                self.state = DriverState::LeftAngry;
+                self.waiting_tile = None;
+            }
+        }
+        Progress::Delivered(Delivery {
+            power_kw,
+            energy_kwh,
+            // A connected vehicle still exerts mechanical load at zero power.
+            connected_fraction: if offered > 0. {
+                energy_kwh / offered
+            } else {
+                1.
+            },
+            complete: self.is_charging_complete(),
+        })
+    }
+
+    /// Contract visits retain the dispatch price for the whole delivery.
+    pub fn receipt(
+        &self,
+        reading: ClosingReading,
+        closing_price: f32,
+        contract: Option<(&str, f32)>,
+    ) -> OutletReceipt {
+        let energy = self.charge_received_kwh;
+        let revenue = match contract {
+            Some((_, rate)) => energy * rate,
+            None => self.retail.total(energy, closing_price),
+        };
+        OutletReceipt {
+            serial: reading.previous_serial + 1,
+            opened_at: reading.opened_at,
+            opening_kwh: reading.opening_kwh,
+            energy_kwh: energy,
+            revenue,
+            head: reading.head,
+            evcc_id: self.evcc_id.clone(),
+            roaming: self.is_roaming,
+            contract: contract.map(|(id, _)| id.to_owned()),
+            interrupted: reading.interrupted,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn step(allocated_kw: f32) -> ChargeStep {
+        ChargeStep {
+            mode: ChargerType::DcFast,
+            allocated_kw,
+            seconds: 60.,
+            interrupted: false,
+            closed: false,
+            servicing: false,
+            operational: true,
+        }
+    }
+
+    #[test]
+    fn interruption_at_closing_bills_delivered_intervals_without_an_extra_tick() {
+        let mut driver = Driver {
+            state: DriverState::Charging,
+            ..Default::default()
+        };
+        driver.advance_charge(step(60.), || Some(0.25));
+        driver.advance_charge(step(60.), || Some(0.50));
+        let result = driver.advance_charge(
+            ChargeStep {
+                interrupted: true,
+                closed: true,
+                ..step(60.)
+            },
+            || panic!(),
+        );
+        assert_eq!(result, Progress::Interrupted);
+        assert_eq!(driver.state, DriverState::LeftAngry);
+        let receipt = driver.receipt(
+            ClosingReading {
+                previous_serial: 3,
+                opened_at: 1.,
+                opening_kwh: 23.,
+                head: 1,
+                interrupted: true,
+            },
+            2.,
+            None,
+        );
+        assert_eq!(
+            (receipt.serial, receipt.energy_kwh, receipt.revenue),
+            (4, 2., 0.75)
+        );
+    }
+
+    #[test]
+    fn power_restores_patience_only_for_the_zero_power_timeout() {
+        let mut d = Driver {
+            state: DriverState::Charging,
+            ..Default::default()
+        };
+        for kw in [0., 20., 0.] {
+            d.advance_charge(step(kw), || None);
+            assert_eq!(d.state, DriverState::Charging);
+        }
+        d.advance_charge(step(0.), || None);
+        assert_eq!(d.state, DriverState::LeftAngry);
+    }
+}

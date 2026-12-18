@@ -271,9 +271,5 @@ fn inject_fault(charger: &mut Charger, fault_type: FaultType, game_time: f32) {
     charger.fault_discovered = false;
     charger.reboot_attempts = 0;
     charger.degrade_reliability_fault(&fault_type);
-    charger.is_charging = false;
-    charger.current_power_kw = 0.0;
-    charger.requested_power_kw = 0.0;
-    charger.allocated_power_kw = 0.0;
-    charger.session_start_game_time = None;
+    charger.stop_session();
 }

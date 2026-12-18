@@ -210,6 +210,12 @@ pub(super) fn perform(
     let action = w.last;
     let tester = matches!(action, Some(Action::Startup | Action::LoadTest));
     let voltage = w.measuring();
+    let hatch = voltage.filter(|m| {
+        matches!(
+            m.stage(),
+            voltage::Stage::OpenHatch | voltage::Stage::CloseHatch
+        )
+    });
     let (pose, d) = s.poses();
     let grip = s.reach(&pose, &d);
     let progress = w.progress();
@@ -218,7 +224,10 @@ pub(super) fn perform(
         Some(Action::ReplaceModule(_) | Action::ReplaceFilter)
     );
     let tapping = matches!(action, Some(Action::KnockFilter(_)));
-    let weight = if tapping {
+    let weight = if let Some(hatch) = hatch {
+        let t = hatch.fraction();
+        ease(t / 0.16) * ease((1. - t) / 0.18)
+    } else if tapping {
         ease(progress / 0.25) * ease((0.81 - progress) / 0.54)
     } else if swap {
         ease(progress / 0.11) * ease((1. - progress) / 0.11)
@@ -237,12 +246,7 @@ pub(super) fn perform(
                     | Action::Shield
             )
         );
-    let base = if action == Some(Action::Check) {
-        s.bay
-            .mul_transform(Transform::from_rotation(cabinet::socket_rotation(
-                s.model, &pose,
-            )))
-    } else if s.behind() {
+    let base = if action == Some(Action::Check) || s.behind() {
         s.bay
             .mul_transform(Transform::from_rotation(Quat::from_rotation_y(
                 std::f32::consts::PI,
@@ -254,11 +258,12 @@ pub(super) fn perform(
     };
     for (id, h) in &hands {
         let side = h.side;
-        let left = matches!(action, Some(Action::KnockFilter(0)))
+        let left = hatch.is_some()
+            || matches!(action, Some(Action::KnockFilter(0)))
             || w.head == 0 && matches!(action, Some(Action::Retainer | Action::Slip));
         let lead = voltage.and_then(|test| panel::kit::lead(s.model, test, side > 0.));
         let Some(grip) = grip.filter(|_| {
-            if voltage.is_some() {
+            if voltage.is_some() && hatch.is_none() {
                 lead.is_some()
             } else {
                 both || (side < 0.) == left

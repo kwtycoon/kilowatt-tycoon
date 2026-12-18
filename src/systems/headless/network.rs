@@ -305,8 +305,17 @@ impl Network {
     }
 
     pub fn snapshot(&mut self) -> Value {
+        self.snapshot_for(|_| true)
+    }
+
+    /// Filter presentation only. Every site has already advanced at 30 Hz,
+    /// including those with no active subscription.
+    pub fn snapshot_for(&mut self, include: impl Fn(u32) -> bool) -> Value {
         let mut sites = vec![];
         for (&id, s) in &mut self.sites {
+            if !include(id) {
+                continue;
+            }
             let worker = s.worker_position();
             let w = s.app.world_mut();
             let tokens: BTreeMap<_, _> = w

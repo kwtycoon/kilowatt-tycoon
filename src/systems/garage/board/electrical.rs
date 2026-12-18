@@ -8,12 +8,8 @@ use crate::{
     resources::{SiteArchetype, SiteState, TileContent},
 };
 
-const SQRT_3: f32 = 1.732_050_8;
-const CONTINUOUS: f32 = 1.25;
-pub const STANDARD_AMPS: &[u16] = &[
-    15, 20, 25, 30, 35, 40, 45, 50, 60, 70, 80, 90, 100, 110, 125, 150, 175, 200, 225, 250, 300,
-    350, 400, 450, 500, 600, 700, 800, 1000, 1200, 1600, 2000, 2500, 3000, 4000, 5000, 6000,
-];
+pub use kwt_engine::dispatch::{Branch, Breaker, Poles, STANDARD_AMPS, Zone};
+use kwt_engine::dispatch::{SQRT_3, standard};
 
 pub(crate) type Position = (usize, Option<(i32, i32)>);
 
@@ -25,114 +21,6 @@ pub(crate) fn position(name: &str, pad: Option<(i32, i32)>) -> Position {
         .and_then(|s| s.parse().ok())
         .unwrap_or_default();
     (if pad.is_some() { number } else { usize::MAX }, pad)
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Poles {
-    PhaseNeutral,
-    Two,
-    Three,
-}
-
-impl Poles {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::PhaseNeutral => "1P+N",
-            Self::Two => "2P",
-            Self::Three => "3P",
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Zone {
-    #[default]
-    Land,
-    Shore,
-    Pier,
-    ShoreAndPier,
-}
-
-impl Zone {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Land => "",
-            Self::Shore => "Shore GF",
-            Self::Pier => "Pier GF",
-            Self::ShoreAndPier => "Shore + pier GF",
-        }
-    }
-
-    fn merge(self, other: Self) -> Self {
-        if self == Self::Land {
-            other
-        } else if other == Self::Land || self == other {
-            self
-        } else {
-            Self::ShoreAndPier
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Breaker {
-    pub volts: u16,
-    pub poles: Poles,
-    /// Zero denotes a service outside the equipment catalogue. Fail closed.
-    pub amps: u16,
-    pub zone: Zone,
-}
-
-fn standard(continuous_amps: f32) -> u16 {
-    if continuous_amps <= 0. {
-        return 0;
-    }
-    STANDARD_AMPS
-        .iter()
-        .copied()
-        .find(|&amp| f32::from(amp) >= CONTINUOUS * continuous_amps)
-        .unwrap_or(0)
-}
-
-impl Breaker {
-    pub fn label(self) -> String {
-        let mut text = format!("{} A · {} V {}", self.amps, self.volts, self.poles.label());
-        if self.zone != Zone::Land {
-            text.push_str(" · ");
-            text.push_str(self.zone.label());
-        }
-        text
-    }
-}
-
-/// Each AC bank has a single-phase secondary per supply phase. Imported DC
-/// cabinets use a common 480 V three-phase secondary at every property.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Branch {
-    pub breaker: Breaker,
-    pub input_amps: u16,
-    pub phase: Option<Phase>,
-}
-
-impl Branch {
-    pub fn input_kva(self) -> f32 {
-        let single = f32::from(self.input_amps) * f32::from(self.breaker.volts) / 1000.;
-        if self.phase.is_some() {
-            single
-        } else {
-            single * SQRT_3
-        }
-    }
-
-    /// Per-phase apparent power upstream of the ideal secondary sections.
-    pub(crate) fn phases(self, kva: f32) -> [f32; 3] {
-        match self.phase {
-            None => [kva / 3.; 3],
-            Some(Phase::A) => [kva, 0., 0.],
-            Some(Phase::B) => [0., kva, 0.],
-            Some(Phase::C) => [0., 0., kva],
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug)]

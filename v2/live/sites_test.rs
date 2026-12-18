@@ -1,8 +1,8 @@
-//! Native six-day campaign smoke test. Time, arrivals and opening capital
-//! are scripted. The full-lot pass buys all 88 chargers and requests a
+//! Native seven-day campaign smoke test. Time, arrivals and opening capital
+//! are scripted. The full-lot pass buys all 98 chargers and requests a
 //! distinct installed ID for every visit.
 //! The loaded game owns site rental, construction, day transitions, routing,
-//! charging, utility settlement, and the same account across all six sites.
+//! charging, utility settlement, and the same account across all seven sites.
 use super::super::{
     Orbit, Scene, ViewMode,
     deck::Action,
@@ -43,12 +43,12 @@ mod preopen;
 #[derive(Resource, Default)]
 struct Campaign {
     marina: bool,
-    depot_only: bool,
+    only: Option<SiteArchetype>,
     rescue: bool,
     request_help: bool,
     every_bay: bool,
     // In the panel run the player changes properties without opening for
-    // traffic. The normal six-day test has no service fixture installed.
+    // traffic. The normal seven-day test has no service fixture installed.
     panels: Option<usize>,
     study: bool,
     watched: usize,
@@ -117,8 +117,8 @@ impl Campaign {
     fn stop(&self) -> &'static Stop {
         if self.marina {
             &ROUTE[4]
-        } else if self.depot_only {
-            &ROUTE[5]
+        } else if let Some(site) = self.only {
+            ROUTE.iter().find(|s| s.kind == site).unwrap()
         } else {
             &ROUTE[self.day - 1]
         }
@@ -135,18 +135,26 @@ impl Campaign {
 struct Stop {
     kind: SiteArchetype,
     bays: usize,
+    main_amps: u16,
+    panel_hour: f32,
+    connector_hour: f32,
+    tour_hour: f32,
     transformer: Option<(BuildTool, i32, i32)>,
     pads: &'static [(i32, i32)],
     visitors: &'static [VehicleType],
 }
 
-const ROUTE: [Stop; 6] = {
+const ROUTE: [Stop; 7] = {
     use BuildTool::*;
     use SiteArchetype::*;
     use VehicleType::*;
     [
         Stop {
             kind: ParkingLot,
+            main_amps: 2500,
+            panel_hour: 16.15,
+            connector_hour: 9.6,
+            tour_hour: 7.2,
             bays: 8,
             transformer: Some((Transformer500kVA, 13, 1)),
             pads: &[(4, 5), (8, 9), (10, 5)],
@@ -154,6 +162,10 @@ const ROUTE: [Stop; 6] = {
         },
         Stop {
             kind: GasStation,
+            main_amps: 800,
+            panel_hour: 10.7,
+            connector_hour: 10.5,
+            tour_hour: 10.9,
             bays: 2,
             transformer: Some((Transformer500kVA, 14, 1)),
             pads: &[(2, 1), (4, 1)],
@@ -161,6 +173,10 @@ const ROUTE: [Stop; 6] = {
         },
         Stop {
             kind: FleetDepot,
+            main_amps: 5000,
+            panel_hour: 13.5,
+            connector_hour: 7.1,
+            tour_hour: 13.0,
             bays: 24,
             transformer: Some((Transformer1000kVA, 4, 6)),
             pads: &[(6, 16), (17, 17), (21, 16), (10, 17)],
@@ -168,6 +184,10 @@ const ROUTE: [Stop; 6] = {
         },
         Stop {
             kind: ScooterHub,
+            main_amps: 1600,
+            panel_hour: 9.3,
+            connector_hour: 11.2,
+            tour_hour: 13.72,
             bays: 36,
             transformer: None,
             pads: &[(5, 7), (11, 11), (20, 16)],
@@ -175,6 +195,10 @@ const ROUTE: [Stop; 6] = {
         },
         Stop {
             kind: Marina,
+            main_amps: 2000,
+            panel_hour: 16.25,
+            connector_hour: 13.5,
+            tour_hour: 15.9,
             bays: 12,
             transformer: Some((Transformer1000kVA, 2, 9)),
             pads: &[(10, 13), (11, 8)],
@@ -182,15 +206,38 @@ const ROUTE: [Stop; 6] = {
         },
         Stop {
             kind: Dirtworks,
+            main_amps: 4000,
+            panel_hour: 11.25,
+            connector_hour: 8.85,
+            tour_hour: 8.45,
             bays: 6,
             transformer: Some((Transformer2500kVA, 1, 9)),
             pads: &[(16, 10), (12, 10), (20, 10), (8, 10)],
             visitors: &VehicleType::QUARRY_FLEET,
         },
+        Stop {
+            kind: Frostpeak,
+            main_amps: 1600,
+            panel_hour: 8.75,
+            connector_hour: 9.0,
+            tour_hour: 8.56,
+            bays: 10,
+            transformer: Some((Transformer1000kVA, 1, 7)),
+            pads: &[(7, 7), (9, 12)],
+            visitors: &[Suv, Snowmobile],
+        },
     ]
 };
 
 impl Stop {
+    fn request_kwh(&self) -> f32 {
+        match self.kind {
+            SiteArchetype::ScooterHub => 3.,
+            SiteArchetype::Frostpeak => 14.,
+            _ => 44.,
+        }
+    }
+
     fn tool(&self) -> BuildTool {
         if self.kind == SiteArchetype::ScooterHub {
             BuildTool::ChargerL2
@@ -230,7 +277,11 @@ pub(super) fn install(app: &mut App, every_bay: bool) {
         panels: panels.then_some(0),
         marina,
         rescue,
-        depot_only: every_bay && std::env::args().any(|s| s == "--yard-only"),
+        only: std::env::args().find_map(|s| match s.as_str() {
+            "--yard-only" if every_bay && !panels => Some(SiteArchetype::Dirtworks),
+            "--resort-only" if every_bay && !panels => Some(SiteArchetype::Frostpeak),
+            _ => None,
+        }),
         every_bay,
         study: marina || std::env::args().any(|s| s == "--verify-connectors"),
         filming,
@@ -384,6 +435,10 @@ fn check_pads(
                 slips += 1;
                 VehicleType::Speedboat
             }
+            TileContent::SledBay => {
+                assert_eq!((dx, dy), (-1, 0));
+                VehicleType::Snowmobile
+            }
             TileContent::QuarryBay => {
                 assert_eq!((dx, dy), (-1, 0));
                 for kind in VehicleType::QUARRY_FLEET {
@@ -421,6 +476,11 @@ fn check_pads(
             assert!(!route.is_partial());
             for p in route.path() {
                 let surface = grid.get_content(p.x as i32, p.y as i32);
+                assert_eq!(
+                    matches!(surface, TileContent::SledBay | TileContent::SnowTrail),
+                    vehicle == VehicleType::Snowmobile,
+                    "{vehicle:?} at {p:?}"
+                );
                 let afloat = matches!(surface, TileContent::Fairway | TileContent::BoatSlip);
                 assert_eq!(
                     afloat,
@@ -535,15 +595,31 @@ fn drive(
         test.day = stop_number;
         test.frame = 0;
         if test.day == 1 {
-            // The six scripted openings exceed one large lot's budget.
+            // The seven scripted openings exceed one large lot's budget.
             // Use a single funded ledger for the entire campaign.
-            game.reset_with_cash(if test.mixed_panels() {
-                7_500_000. // Includes six 1 MW cabinets for the lockout walkthrough.
-            } else if test.every_bay {
-                5_350_000.
+            let hardware: i32 = ROUTE
+                .iter()
+                .map(|stop| {
+                    let transformer = stop.transformer.map_or(0, |(tool, _, _)| tool.cost());
+                    let n = if test.every_bay {
+                        stop.bays
+                    } else {
+                        stop.pads.len()
+                    };
+                    transformer + n as i32 * stop.tool().cost()
+                })
+                .sum();
+            let rent: f32 = sites
+                .available_sites_list()
+                .iter()
+                .map(|lot| lot.rent_cost)
+                .sum();
+            let allowance = if test.mixed_panels() {
+                2_000_000
             } else {
-                1_900_000.
-            });
+                200_000
+            };
+            game.reset_with_cash((hardware + allowance) as f32 + rent);
         }
         test.pads.clear();
         test.charged_at.clear();
@@ -573,7 +649,7 @@ fn drive(
     let stop = test.stop();
     assert!(mode.compact && !mode.flat);
     let view = projection.active().unwrap();
-    if test.day > 1 || test.marina || test.depot_only {
+    if test.day > 1 || test.marina || test.only.is_some() {
         match frame {
             8 => click(Click::Sites),
             11 | 15 => click(Click::Switch(stop.kind)),
@@ -591,7 +667,7 @@ fn drive(
     }
     assert_eq!(
         sites.owned_sites.len(),
-        test.day + usize::from(test.marina || test.depot_only)
+        test.day + usize::from(test.marina || test.only.is_some())
     );
     let site = sites.active_site_mut().unwrap();
     assert_eq!(site.archetype, stop.kind, "viewed site on day {}", test.day);
@@ -918,9 +994,9 @@ fn drive(
             } else if test.marina {
                 8.45 * 3600.
             } else if test.study {
-                [9.6, 10.5, 7.1, 11.2, 13.5, 8.85][test.day - 1] * 3600.
+                stop.connector_hour * 3600.
             } else if test.neighborhoods {
-                [7.2, 10.9, 13., 13.72, 15.9, 8.45][test.day - 1] * 3600.
+                stop.tour_hour * 3600.
             } else if test.every_bay && stop.bays > 8 {
                 0.
             } else {
@@ -951,6 +1027,8 @@ fn drive(
                         // Match the installed hardware even if another map's
                         // berth ordering differs from the tour's arrival order.
                         let vehicle = match site.grid.get_content(bx, by) {
+                            TileContent::SledBay => VehicleType::Snowmobile,
+                            _ if stop.kind == SiteArchetype::Frostpeak => VehicleType::Suv,
                             TileContent::BoatSlip => VehicleType::Speedboat,
                             TileContent::CamperBay => VehicleType::CamperVan,
                             _ => stop.visitors[i % stop.visitors.len()],
@@ -980,11 +1058,7 @@ fn drive(
                             } else {
                                 clock.game_time + i as f32 * gap
                             },
-                            charge_needed_kwh: if stop.kind == SiteArchetype::ScooterHub {
-                                3.
-                            } else {
-                                44.
-                            },
+                            charge_needed_kwh: stop.request_kwh(),
                             notes: String::new(),
                         }
                     })
@@ -1026,26 +1100,26 @@ fn observe(
         return;
     }
     test.elapsed += 1;
+    let daily_limit = if test.study {
+        7200
+    } else if test.filming {
+        2100
+    } else if test.every_bay {
+        1800
+    } else {
+        950
+    };
+    // Allow a complete shift at each stop and one more for loading,
+    // reports and the return trip. A slow site still trips its own limit.
+    let stops = if test.marina || test.only.is_some() {
+        1
+    } else {
+        ROUTE.len()
+    };
     assert!(
-        test.elapsed
-            < if test.study {
-                26000
-            } else if test.filming {
-                10800
-            } else {
-                6700
-            }
-            && test.frame
-                < if test.study {
-                    7200
-                } else if test.filming {
-                    2100
-                } else if test.every_bay {
-                    1800
-                } else {
-                    950
-                },
-        "campaign stalled on day {} frame {}, {} arrived, {} charged, state {:?}",
+        test.elapsed < (stops + 1) * daily_limit && test.frame < daily_limit,
+        "campaign stalled at tick {} on day {} frame {}, {} arrived, {} charged, state {:?}",
+        test.elapsed,
         test.day,
         test.frame,
         test.arrived.len(),
@@ -1059,6 +1133,7 @@ fn observe(
     if test.day > ROUTE.len() {
         if test.neighborhoods {
             assert_eq!(recording.frames(), ROUTE.len() * 3 * Campaign::TAKE);
+            println!("Neighborhood frames {}", recording.frames());
         }
         assert_eq!(site.archetype, SiteArchetype::ParkingLot);
         assert_eq!(
@@ -1296,11 +1371,7 @@ fn observe(
         let kwh = site.energy_delivered_kwh_today;
         let cost_per_kwh = super::PRICE;
         let sessions = test.served.len();
-        let requested = if stop.kind == SiteArchetype::ScooterHub {
-            3.
-        } else {
-            44.
-        };
+        let requested = stop.request_kwh();
         assert_eq!(kwh, requested * sessions as f32);
         assert!((site.total_revenue - kwh * cost_per_kwh).abs() < 0.03);
         assert!(game.ledger.is_balanced());
@@ -1312,9 +1383,12 @@ fn observe(
             "Day {} settled {sessions} visits, {kwh:.2} kWh, ${:.2} collected",
             clock.day, site.total_revenue
         );
-        if test.depot_only {
+        if test.only.is_some() {
             assert_eq!(game.sessions_completed, stop.bays as i32);
-            println!("Verified all six Dirtworks paid visits, routes, clearances and ledger.");
+            println!(
+                "Verified all {} {} paid visits, routes, clearances and ledger.",
+                stop.bays, site.name
+            );
             exit.write(AppExit::Success);
             return;
         }

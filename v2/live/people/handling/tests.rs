@@ -468,7 +468,7 @@ fn boarding_preserves_driving_pose_and_boot_contact_on_steps() {
         let customer = skin(look);
         for kind in [
             Compact, Sedan, Crossover, Suv, Pickup, Semi, Tractor, Firetruck, Bus, Motorcycle,
-            Scooter, Speedboat, CamperVan,
+            Scooter, Snowmobile, Speedboat, CamperVan,
         ] {
             let variant = traffic::passenger(kind, id);
             let body = Transform::from_xyz(9., 0., 6.)
@@ -820,5 +820,46 @@ fn quarry_operators_use_each_rung_and_keep_one_boot_planted() {
             assert_eq!(door_open(kind, 0.22), 1.);
             assert_eq!(door_open(kind, 0.57), 0.);
         }
+    }
+}
+
+#[test]
+fn snowmobile_helmets_clear_the_windshield_and_bars_at_the_inlet() {
+    use crate::live::handling::tests::every_installation;
+    let sled = VehicleType::Snowmobile;
+    for look in cast::BIKE..cast::BIKE + cast::KITS {
+        let person = skin(look);
+        let role = Role::Rider(sled, look);
+        let mut gap = f32::MAX;
+        let mut mark = (0, 0., Vec3::ZERO);
+        every_installation(|kind, _, p| {
+            if kind != sled {
+                return;
+            }
+            for i in 0..=37 {
+                let t = p.cover + (p.seat + 0.61 - p.cover) * i as f32 / 37.;
+                let f = p.sample(t, false);
+                let motion = Motion::new(f.root.translation, t);
+                let pose = attend(&person, look, f.root, &motion, f.action);
+                let helmet = f.root.mul_transform(helmet_fit(role, pose.joints[17]));
+                // A fitted shell around the ears and visor. Test in chassis
+                // coordinates so the same guard works on either row.
+                let skull = local(p.body, helmet.transform_point(vec3(0., 0.121, 0.084)));
+                for (center, half) in [
+                    (vec3(-0.344, 1.092, -0.315), vec3(0.108, 0.052, 0.048)),
+                    (vec3(0., 1.15, -0.532), vec3(0.188, 0.101, 0.069)),
+                ] {
+                    let space = ((skull - center).abs() - half).max(Vec3::ZERO).length();
+                    if space < gap {
+                        gap = space;
+                        mark = (p.model, t, skull);
+                    }
+                }
+            }
+        });
+        assert!(
+            gap > 0.176,
+            "helmet intersects controls for rider {look}, centre clearance {gap} at {mark:?}"
+        );
     }
 }

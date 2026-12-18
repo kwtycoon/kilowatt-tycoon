@@ -12,6 +12,18 @@ pub struct PauseMenuUI;
 #[derive(Resource)]
 pub struct CustomPauseUi;
 
+/// The web launcher owns navigation. Game links and imported locations
+/// can have different URLs while displaying exactly the same canvas.
+#[cfg(target_arch = "wasm32")]
+pub fn landing_visible(doc: &web_sys::Document) -> bool {
+    doc.get_element_by_id("splash-page").is_some()
+        && doc.body().is_some_and(|b| {
+            !b.class_name()
+                .split_ascii_whitespace()
+                .any(|c| c == "game-mode")
+        })
+}
+
 /// Browser Back hides the canvas but leaves the same Bevy instance alive.
 /// Enter the usual pause menu before the next simulation tick, so Forward
 /// can resume the exact shift. Leave pages embedding just the canvas alone.
@@ -25,10 +37,7 @@ pub(super) fn pause_behind_landing_page(
         && build.is_open
         && matches!(*next, NextState::Unchanged)
         && let Some(window) = web_sys::window()
-        && window.location().hash().is_ok_and(|hash| hash != "#play")
-        && window
-            .document()
-            .is_some_and(|doc| doc.get_element_by_id("splash-page").is_some())
+        && window.document().is_some_and(|doc| landing_visible(&doc))
     {
         next.set(AppState::Paused);
     }

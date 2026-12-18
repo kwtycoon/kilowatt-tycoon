@@ -282,7 +282,7 @@ fn wooded_bank(b: &mut Block, rng: &mut StdRng, center: Vec3, radii: Vec3, count
     }
 }
 
-pub(super) fn district(b: &mut Block, lamps: &mut Vec<Vec3>, w: f32, d: f32, road: f32) {
+pub(super) fn channel(b: &mut Block, lamps: &mut Vec<Vec3>, w: f32, d: f32) {
     let near = -d - 8.;
     let far = near - WIDTH;
     for (start, end) in [(-LIMIT, far), (near, LIMIT)] {
@@ -296,6 +296,12 @@ pub(super) fn district(b: &mut Block, lamps: &mut Vec<Vec3>, w: f32, d: f32, roa
     for sign in [-1., 1.] {
         bridge(b, lamps, sign * (w + 8.35), near);
     }
+}
+
+pub(super) fn district(b: &mut Block, lamps: &mut Vec<Vec3>, w: f32, d: f32, road: f32) {
+    channel(b, lamps, w, d);
+    let near = -d - 8.;
+    let far = near - WIDTH;
     let mut rng = StdRng::seed_from_u64(473921);
     // Road continuation up the valley, interrupted only by a footpath
     // behind the sheds. Both sidewalks meet the existing bridge aprons.

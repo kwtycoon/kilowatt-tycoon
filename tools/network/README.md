@@ -12,6 +12,8 @@ tools/network/run.sh --demo
 
 Open [the console](http://127.0.0.1:8765) and sign in with the contents of the printed `operator.key` file. This disposable network runs local OCPP 2.0.1 and OpenADR test peers in managed mode. It ignores configured partner endpoints. The sibling `ocpi.key` holds its temporary OCPI test token. Press **F2** and search for `000100000001`. At about 35 seconds the utility limits Edison to 50 kW and the CSMS caps DC-01 at 20 kW. Both limits clear 30 seconds later. The exercise repeats with each five-minute arrival wave when DC-01 is active. Ctrl+C removes the demo state.
 
+To play either lot in the full game, follow the [local snapshot recipe](../../spec/VIEWER_LOCAL.md#connect-the-native-network-pilot). The adapter reads the demo's OCPI objects and OCPP meter readings using the read-only keys in the same directory.
+
 For a persistent local network with operator control, run
 
 ```sh
@@ -26,6 +28,37 @@ The first run of either command builds the release example and creates a virtual
 * Try **Jam latch** during charging. Once the driver needs to unplug, file the incident, then authorize a dispatch. A visit includes inter-site travel, a walk, physical clearance checks, work and a return walk. The first trip takes 30 real minutes before the walk. The technician can fail a repair, requiring a new approval.
 
 Ctrl+C stops the process. Launch again with the same configuration and state directory to recover. The campaign has its own saves, startup, clock, renderer and synthetic feeds. This pilot never opens a campaign save or posts to the leaderboard.
+
+## Hundreds of native sites
+
+Run the [native host](../../examples/network/scale.rs) directly from the repository root. This starts 250 independent First Street worlds with eight 50 kW chargers each. The example uses local admission and no protocol peers, renderer, web server or database.
+
+```sh
+cargo run --locked --release --features headless --example network -- scale 250 270
+```
+
+The arguments are site count and duration in seconds. Omit the duration to continue until Ctrl+C. Append `--unpaced` after a positive duration for a faster correctness run. Each site sends eight drivers two seconds apart every five minutes. Starting offsets vary by up to two seconds. Each visit requests 1.5 kWh. Cars still drive in, park, fit the connector, pay and drive out.
+
+Watch `totals.powered` for actual delivery and `totals.receipts` and `totals.exits` for settlement and departure. The first JSON line includes startup and the first step. Subsequent lines report once per simulated second. Each timed step advances **every** site at 30 Hz. The runner reports work and peak step time per second, cumulative missed deadlines and worst lag, and current lag. It keeps late steps. See [measured capacity](../../spec/NETWORK_BENCHMARK.md#native-networks) for tested sizes and limitations.
+
+### Native subscriptions
+
+For programmatic control, the existing private `pump` pipe accepts one JSON object per line. It advances only when the owning process supplies steps. For example, start 250 sites, view site 250, cap site 1 while it is off screen, then switch to site 1.
+
+```jsonl
+{"eight_bay_sites":250,"watch":[250]}
+{"from":0,"to":2100,"commands":[]}
+{"from":2100,"to":2101,"commands":[{"type":"site","site":1,"input":{"kind":"limit","outlet":0,"kw":3,"until":2130}}]}
+{"from":2101,"to":2129,"watch":[1],"commands":[]}
+```
+
+For mixed layouts, send `{"sites":[...],"watch":[...]}` with the usual [site configurations](../../src/systems/headless/mod.rs). Omit `watch` on subsequent steps to keep the selection or use `[]` for no site detail. The host sends maps on selection changes, ordered by the returned IDs. Each reply includes network totals, shared operations and detailed snapshots for the selected sites. Intermediate events are transient. A protocol adapter that needs all events must consume each relevant tick. The browser pilot continues to use the original array configuration and full two-site responses.
+
+Run the [subscription test](test_scale.py) at scale after building the example. It checks a command, expiration, delivery at every charger and the final meter, postings and exits. CI uses three sites by default.
+
+```sh
+KWT_BINARY=target/release/examples/network KWT_SCALE_SITES=250 python3 -m unittest tools/network/test_scale.py
+```
 
 ## Follow a driver
 
@@ -102,7 +135,7 @@ A one-off `fleet` command takes `id`, eligible site IDs in `eligible`, `due` tic
 
 [The owner](runtime.py) holds a local exclusive lock. SQLite stores the scenario, inputs, command results, adapter state and a fingerprint of the last complete tick. Recovery replays the Bevy worlds with adapters detached and checks the result before reconnecting. Changing mode, endpoint binding or host schema requires a fresh state directory. External deadlines keep running during outages. Simulation time pauses during downtime. A long run takes progressively longer to replay. Event history and completed records currently need retention policies. A blocked process can stall both sites.
 
-The [engine](../../crates/kwt-engine) supplies shared calculations, energy values, plug timing, admission, accounts and scheduling. The [native host](../../src/systems/headless) still uses the game's ECS systems and loads maps from the checkout. Vehicle routing and bay occupancy run in Bevy. The headless passenger fixture supplies fixed walking durations to the common plug timing. The console draws a separate interpolated map. The game's full 3D rig and F6 stay in the game. This is a single-network, local pilot. Hosted tenancy, production authentication, independent partner qualification and the remote game viewer remain [separate gates](../../spec/NETWORK_SIMULATOR.md#delivery-gates).
+The game and [native host](../../src/systems/headless) use the [same engine](../../spec/SIMULATION_ENGINE.md#crate-boundaries) for metering, dispatch, charging, connector transitions, traffic and technician visits. They share the root package's Bevy schedule and map loader. The passenger fixture supplies fixed walking times to the latch controller. The engine also supplies outlet admission, accounts and the worker calendar. The console draws a separate interpolated map. The [browser handoff](../../spec/BROWSER_VIEWER.md) starts a temporary game seeded from the selected site. This is a single-network, local pilot. Hosted tenancy, production authentication, independent partner qualification and synchronization of exact vehicle poses remain [separate gates](../../spec/NETWORK_SIMULATOR.md#delivery-gates).
 
 ## Verify
 
@@ -110,6 +143,7 @@ After the first launch, use the following commands from the repository root.
 
 ```sh
 cargo test --locked -p kwt-engine
+cargo test --locked --workspace --features v2,headless --lib
 cargo test --locked --features v2,headless --lib -- headless:: dirtworks_full_day
 target/release/examples/network day
 target/release/examples/network bench 1 110 0

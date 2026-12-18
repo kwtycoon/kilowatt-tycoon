@@ -127,19 +127,20 @@ pub(super) fn spawn(
     materials: &mut Assets<Surface>,
     w: f32,
     d: f32,
+    canal: bool,
 ) {
     let z = -d - 8. - WIDTH * 0.5;
     let material = Surface {
         base: StandardMaterial {
-            base_color: lot::color(0x244e55),
+            base_color: lot::color(if canal { 0x086385 } else { 0x244e55 }),
             perceptual_roughness: 0.134,
-            reflectance: 0.45,
+            reflectance: if canal { 0.19 } else { 0.45 },
             ..default()
         },
         extension: Current::new(vec4(z, WIDTH * 0.5, w + 8.35, 0.42)),
     };
     parent.spawn((
-        Name::new("Mill River"),
+        Name::new(if canal { "Canal" } else { "Mill River" }),
         Mesh3d(meshes.add(Plane3d::default().mesh().size(LIMIT * 2., WIDTH + 0.12))),
         MeshMaterial3d(materials.add(material)),
         Transform::from_xyz(0., LEVEL, z),

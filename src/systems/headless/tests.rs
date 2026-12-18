@@ -474,3 +474,66 @@ fn campaign_clock_and_elapsed_host_agree_at_service_speed() {
     assert_eq!(host.site().utility_meter.energy, other.utility_meter.energy);
     assert_eq!(host.site().total_revenue, other.total_revenue);
 }
+
+#[test]
+fn consumed_manifests_do_not_accumulate_or_evict_pending_arrivals() {
+    let mut s = Station::new(Config {
+        arrivals_until: 0,
+        ..Config::new(1, Layout::EightBay)
+    });
+    {
+        let mut sites = s.app.world_mut().resource_mut::<MultiSiteManager>();
+        let site = sites.active_site_mut().unwrap();
+        for n in 0..=64 {
+            script(site, Layout::EightBay, (n / 8 * 300 + n % 8 * 2) * HZ);
+        }
+        let schedule = &mut site.driver_schedule;
+        schedule.next_driver_index = 64;
+        schedule.drivers[64].arrival_time = 2.;
+    }
+    advance(&mut s, 1);
+    let schedule = &s.site().driver_schedule;
+    assert_eq!(schedule.next_driver_index, 0);
+    assert_eq!(schedule.drivers.len(), 1);
+    assert_eq!(schedule.drivers[0].id, "visit-00064");
+    advance(&mut s, 2);
+    assert_eq!(s.observations().arrivals, 1);
+    assert!(s.observations().active.contains_key("visit-00064"));
+}
+
+#[test]
+fn eight_bay_sites_keep_charging_outside_the_subscription() {
+    let mut network = Network::new(vec![
+        Config::new(1, Layout::EightBay),
+        Config::new(253, Layout::EightBay),
+    ])
+    .unwrap();
+    for _ in 0..70 * HZ {
+        network.step();
+    }
+    for site in network.sites.values() {
+        let obs = site.observations();
+        assert_eq!(obs.outlets.len(), 8);
+        assert_eq!(obs.arrivals, 8);
+        assert_eq!(
+            obs.outlets.iter().filter(|o| o.kw > 0.).count(),
+            8,
+            "{obs:?}"
+        );
+    }
+    let selected = network.snapshot_for(|id| id == 253);
+    assert_eq!(selected["sites"].as_array().unwrap().len(), 1);
+    assert_eq!(selected["sites"][0]["id"], 253);
+    for _ in 0..200 * HZ {
+        network.step();
+    }
+    for site in network.sites.values() {
+        let obs = site.observations();
+        assert_eq!(
+            (obs.arrivals, obs.exits, site.site().sessions_today),
+            (8, 8, 8)
+        );
+        assert!(obs.outlets.iter().all(|o| o.receipts == 1));
+    }
+    assert_eq!(network.accounts.postings.len(), 16);
+}

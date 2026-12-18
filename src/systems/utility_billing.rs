@@ -119,68 +119,6 @@ pub fn utility_billing_system(
     let events = &mut site_state.grid_events;
     // Only a new dispatch may incur costs. An idle, paused or newly loaded
     // site can still show an earlier reading, but there is no energy to post.
-    let Some(mut sample) = meter.pending.take() else {
-        return;
-    };
-    meter.energy.record(&sample);
-    // A vehicle can be waiting for a different bay after a fault. Keep its
-    // earlier delivery open until it either pays or actually departs.
-    meter.energy.open = visits
-        .iter()
-        .filter(|(d, owner)| {
-            owner.site_id == viewed_id
-                && !matches!(
-                    d.state,
-                    DriverState::Leaving | DriverState::LeftAngry | DriverState::Complete
-                )
-        })
-        .map(|(d, _)| f64::from(d.charge_received_kwh))
-        .sum::<f64>()
-        .min(meter.energy.unsettled_kwh());
-    let grid = sample.grid;
-    let grid_kw = grid.current_kw;
-    meter.current_grid_import_kw = grid_kw;
-    let refill = (grid_kw - (grid.gross_load_kw - grid.solar_kw).max(0.)).max(0.);
-    meter.measure_demand(
-        sample.end,
-        grid_kw,
-        refill,
-        tariff.demand_window_seconds,
-        sample.seconds,
-    );
-
-    for (period, seconds) in tariff.tariff_parts(sample.end, sample.seconds) {
-        if seconds <= 0. {
-            continue;
-        }
-        let hours = seconds / 3600.;
-        let (buy, sell) = match period {
-            crate::resources::TouPeriod::OnPeak => {
-                (tariff.on_peak_rate, tariff.on_peak_export_rate)
-            }
-            crate::resources::TouPeriod::OffPeak => {
-                (tariff.off_peak_rate, tariff.off_peak_export_rate)
-            }
-        };
-        let imported = grid_kw * hours;
-        let buy_rate = buy * sample.import_multiplier;
-        meter.add_energy(imported, period, buy_rate);
-        sample.import_rate += buy_rate * (seconds / sample.seconds);
-        events.event_import_surcharge_today +=
-            imported * buy * (sample.import_multiplier - 1.).max(0.);
-        let exported = grid.export_kw * hours;
-        let price = sell * sample.export_multiplier;
-        sample.export_rate += price * (seconds / sample.seconds);
-        meter.add_export(exported, price);
-        meter.record_battery_export(grid.battery_export_kw() * hours, price);
-        if events.active_event.is_some() {
-            events.event_revenue_today += exported * price;
-            events.current_event_revenue += exported * price;
-        }
-    }
-
-    meter.interval = Some(sample);
-
     // Update demand charge based on current peak
     let demand_perk_multiplier = match profile.active_perk() {
         Some(CharacterPerk::UtilityInsider {
@@ -188,10 +126,32 @@ pub fn utility_billing_system(
         }) => demand_charge_multiplier,
         _ => 1.0,
     };
-    site_state.utility_meter.update_demand_charge(
-        site_state.site_energy_config.demand_rate_per_kw,
+    let Some(sample) = meter.bill_pending(
+        tariff,
         demand_perk_multiplier,
-    );
+        || {
+            visits
+                .iter()
+                .filter(|(d, owner)| {
+                    owner.site_id == viewed_id
+                        && !matches!(
+                            d.state,
+                            DriverState::Leaving | DriverState::LeftAngry | DriverState::Complete
+                        )
+                })
+                .map(|(d, _)| f64::from(d.charge_received_kwh))
+                .sum()
+        },
+        |surcharge, revenue| {
+            events.event_import_surcharge_today += surcharge;
+            if events.active_event.is_some() {
+                events.event_revenue_today += revenue;
+                events.current_event_revenue += revenue;
+            }
+        },
+    ) else {
+        return;
+    };
 
     // Accumulate maintenance and amenity costs separately (flushed to ledger at day-end)
     let tick_hours = sample.seconds / 3600.0;
@@ -199,7 +159,7 @@ pub fn utility_billing_system(
     if maint_this_tick > 0.0 {
         accumulate_tick(
             &mut site_state.pending_maintenance,
-            &mut site_state.utility_meter.carry.maintenance,
+            &mut meter.cost_carry.maintenance,
             maint_this_tick,
         );
     }
@@ -207,7 +167,7 @@ pub fn utility_billing_system(
     if amenity_this_tick > 0.0 {
         accumulate_tick(
             &mut site_state.pending_amenity,
-            &mut site_state.utility_meter.carry.amenity,
+            &mut meter.cost_carry.amenity,
             amenity_this_tick,
         );
     }
@@ -225,7 +185,7 @@ pub fn utility_billing_system(
     if warranty_this_tick > 0.0 {
         accumulate_tick(
             &mut site_state.pending_warranty,
-            &mut site_state.utility_meter.carry.warranty,
+            &mut meter.cost_carry.warranty,
             warranty_this_tick,
         );
     }

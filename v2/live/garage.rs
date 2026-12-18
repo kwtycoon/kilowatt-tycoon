@@ -543,11 +543,8 @@ fn background_page() -> bool {
     #[cfg(target_arch = "wasm32")]
     {
         web_sys::window().is_some_and(|w| {
-            w.document().is_some_and(|doc| {
-                doc.hidden()
-                    || (doc.get_element_by_id("splash-page").is_some()
-                        && w.location().hash().is_ok_and(|h| h != "#play"))
-            })
+            w.document()
+                .is_some_and(|doc| doc.hidden() || kilowatt_tycoon::states::landing_visible(&doc))
         })
     }
     #[cfg(not(target_arch = "wasm32"))]

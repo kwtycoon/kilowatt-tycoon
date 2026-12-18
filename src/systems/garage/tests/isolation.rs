@@ -1,4 +1,4 @@
-//! The actual six maps, both lock owners, every handle. Exercise the desk,
+//! The actual seven maps, both lock owners, every handle. Exercise the desk,
 //! not a duplicate model of the switch logic.
 use super::*;
 use crate::{
@@ -23,7 +23,7 @@ fn installed(kind: SiteArchetype) -> (Job, Vec<Entity>) {
     for (i, (x, y)) in bays.into_iter().enumerate() {
         let p = match kind {
             SiteArchetype::Dirtworks => [MCS1000, DCFC350Mixed, DCFC50][i % 3],
-            SiteArchetype::Marina => [DCFC100, DCFC150Mixed][i % 2],
+            SiteArchetype::Marina | SiteArchetype::Frostpeak => [DCFC100, DCFC150Mixed][i % 2],
             SiteArchetype::ScooterHub => [L2, L2Nacs][i % 2],
             _ => [DCFC350Nacs, DCFC50, DCFC100Nacs, DCFC150Mixed, MCS1000, L2][i % 6],
         };
@@ -49,7 +49,7 @@ fn installed(kind: SiteArchetype) -> (Job, Vec<Entity>) {
 }
 
 #[test]
-fn both_workers_test_every_disconnect_and_wrong_feed_on_the_six_properties() {
+fn both_workers_test_every_disconnect_and_wrong_feed_on_all_properties() {
     for tech in [false, true] {
         let mut verified = 0;
         let mut wrong = 0;
@@ -120,7 +120,7 @@ fn both_workers_test_every_disconnect_and_wrong_feed_on_the_six_properties() {
                 }
             }
         }
-        assert_eq!((verified, wrong), (109, 103));
+        assert_eq!((verified, wrong), (123, 116));
     }
 }
 
@@ -279,7 +279,7 @@ fn release_after_a_superseded_wrong_feed_keeps_a_local_trip_open() {
 }
 
 #[test]
-fn no_access_until_the_last_prover_reading_and_probe_withdrawal() {
+fn no_access_until_the_probes_are_withdrawn_and_the_rear_hatch_is_latched() {
     use voltage::{Mode::*, Stage::*};
     for (model, converter) in [(ChargerType::AcLevel2, false), (ChargerType::DcFast, true)] {
         let c = Charger {
@@ -307,13 +307,19 @@ fn no_access_until_the_last_prover_reading_and_probe_withdrawal() {
                 stages.push(m.stage());
             }
             transitions += 1;
+            if m.kit_out() {
+                assert_eq!(m.hatch(), 1.);
+            } else {
+                assert!(!m.contact());
+            }
             assert!(transitions < 500);
             w.tick(0.025);
         }
         assert_eq!(stages.first(), Some(&TryStart));
-        assert_eq!(stages.last(), Some(&Withdraw));
+        assert_eq!(stages[if converter { 2 } else { 1 }], OpenHatch);
+        assert_eq!(&stages[stages.len() - 2..], &[Withdraw, CloseHatch]);
         assert_eq!(
-            stages[stages.len() - 2],
+            stages[stages.len() - 3],
             if converter { Reprove(Dc) } else { Reprove(Ac) }
         );
         assert_eq!(stages.contains(&Discharge), converter);

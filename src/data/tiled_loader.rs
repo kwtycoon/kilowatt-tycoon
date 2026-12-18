@@ -29,6 +29,7 @@ pub fn parse_archetype(s: &str) -> Option<SiteArchetype> {
         "fleet_depot" | "fleetdepot" => Some(SiteArchetype::FleetDepot),
         "marina" => Some(SiteArchetype::Marina),
         "dirtworks" => Some(SiteArchetype::Dirtworks),
+        "frostpeak" => Some(SiteArchetype::Frostpeak),
         "scooter_hub" | "scooterhub" | "scooter_alley" | "scooteralley" => {
             Some(SiteArchetype::ScooterHub)
         }
@@ -51,6 +52,8 @@ pub fn parse_tile_content(content_type: &str) -> TileContent {
         "OpenWater" => TileContent::OpenWater,
         "Dock" => TileContent::Dock,
         "CamperBay" => TileContent::CamperBay,
+        "SnowTrail" => TileContent::SnowTrail,
+        "SledBay" => TileContent::SledBay,
         "QuarryBay" => TileContent::QuarryBay,
         "BoatSlip" => TileContent::BoatSlip,
         "Concrete" => TileContent::Concrete,
@@ -77,6 +80,7 @@ pub fn parse_tile_content(content_type: &str) -> TileContent {
         "WheelStop" => TileContent::WheelStop,
         "StreetTree" => TileContent::StreetTree,
         "LightPole" => TileContent::LightPole,
+        "Sidewalk" => TileContent::Sidewalk,
         // Worn asphalt
         "AsphaltWorn" => TileContent::AsphaltWorn,
         "AsphaltSkid" => TileContent::AsphaltSkid,
@@ -194,6 +198,8 @@ pub fn tile_id_to_content(tile_id: u32) -> TileContent {
         180 => TileContent::Dock,
         181 => TileContent::CamperBay,
         183 => TileContent::QuarryBay,
+        184 => TileContent::SnowTrail,
+        185 => TileContent::SledBay,
         182 => TileContent::BoatSlip,
         166..=177 => TileContent::Concrete, // APAC driveable paving variants
         _ => {
@@ -363,6 +369,8 @@ fn should_tile_be_locked(tile_id: u32, content: &TileContent) -> bool {
             | TileContent::Dock
             | TileContent::CamperBay
             | TileContent::QuarryBay
+            | TileContent::SnowTrail
+            | TileContent::SledBay
             | TileContent::BoatSlip
             | TileContent::StoreWall
             | TileContent::StoreEntrance
@@ -408,6 +416,9 @@ fn tile_content_to_string(content: &TileContent) -> String {
         TileContent::Dock => "Dock",
         TileContent::CamperBay => "CamperBay",
         TileContent::QuarryBay => "QuarryBay",
+        TileContent::SnowTrail => "SnowTrail",
+        TileContent::SledBay => "SledBay",
+        TileContent::Sidewalk => "Sidewalk",
         TileContent::BoatSlip => "BoatSlip",
         TileContent::Concrete => "Concrete",
         TileContent::ChargerPad => "ChargerPad",

@@ -15,7 +15,7 @@ mod mallard;
 
 // Keep both portrait hours with their entrance so a new stop also
 // has a lighting setup. Only the first three stops appear in the reel.
-const STOPS: [(SiteArchetype, CharacterKind, [f32; 2]); 6] = [
+const STOPS: [(SiteArchetype, CharacterKind, [f32; 2]); 7] = [
     (
         SiteArchetype::ParkingLot,
         CharacterKind::Mallard,
@@ -34,6 +34,11 @@ const STOPS: [(SiteArchetype, CharacterKind, [f32; 2]); 6] = [
     ),
     (SiteArchetype::Marina, CharacterKind::Raccoon, [9.2, 16.5]),
     (SiteArchetype::Dirtworks, CharacterKind::Ant, [10.2, 17.3]),
+    (
+        SiteArchetype::Frostpeak,
+        CharacterKind::Mallard,
+        [8.5, 16.4],
+    ),
 ];
 
 #[derive(Resource, Default)]
@@ -59,6 +64,7 @@ const SHOTS: [(Shot, &str); 5] = [
 ];
 
 pub(super) fn install(app: &mut App) {
+    assert_eq!(STOPS.len(), SiteArchetype::all_variants().len());
     Recording::install(app);
     if std::env::args().any(|s| s == "--verify-mallard") {
         mallard::install(app);
@@ -108,7 +114,7 @@ fn drive(
 ) {
     tour.ticks += 1;
     assert!(
-        tour.ticks < 2000,
+        tour.ticks < 500 + STOPS.len() * (145 + DETAIL_FRAMES * SHOTS.len()),
         "host tour stalled at map {} frame {}",
         tour.site,
         tour.frame
@@ -247,7 +253,9 @@ fn inspect(
                         == 3 * HOST_FRAMES + SECOND_LIGHT_FRAMES + DETAIL_FRAMES * SHOTS.len()
             );
             println!(
-                "Verified all six entrances, three operators, O and pointer focus, solo portraits, 30 detail shots, alternate lighting, Escape, camera return and F6."
+                "Verified all {} entrances, three operators, O and pointer focus, solo portraits, {} detail shots, alternate lighting, Escape, camera return and F6.",
+                STOPS.len(),
+                STOPS.len() * SHOTS.len()
             );
             exit.write(AppExit::Success);
         }
@@ -295,15 +303,20 @@ fn inspect(
             let site = sites.active_site().unwrap();
             let (id, host, transform) = hosts.single().expect("one active operator");
             assert_eq!((site.archetype, host.site, host.kind), (map, site.id, kind));
-            assert!(transform.translation.x < -2. * site.grid.width as f32 - 1.);
+            if map == SiteArchetype::Frostpeak {
+                // The resort's host starts between the car and sled shelters.
+                assert!(transform.translation.xz().distance(vec2(-1.26, 1.61)) < 0.01);
+            } else {
+                assert!(transform.translation.x < -2. * site.grid.width as f32 - 1.);
+            }
             assert_eq!(mode.photo.is_some(), photo);
             assert_eq!(mode.portrait, photo.then_some(Shot::Full));
             assert!((3.75..4.05).contains(&lens.focal_distance));
             assert_eq!(hud.is_active, !photo);
             assert_eq!(captions.iter().count(), usize::from(!photo));
-            // Dirtworks has level gravel up to the gate. The other
-            // entrances have a 13 cm kerb at the entrance.
-            let ground = if map == SiteArchetype::Dirtworks {
+            // Level gravel at the quarry and packed snow at the lodge.
+            // The street entrances have a 13 cm kerb.
+            let ground = if matches!(map, SiteArchetype::Dirtworks | SiteArchetype::Frostpeak) {
                 0.
             } else {
                 PAVEMENT

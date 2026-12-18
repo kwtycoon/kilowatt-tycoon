@@ -25,6 +25,8 @@ pub enum GameSpeed {
     #[default]
     Fast,
     Service,
+    /// One second per second with all gameplay controls available.
+    RealTime,
 }
 
 impl GameSpeed {
@@ -33,7 +35,7 @@ impl GameSpeed {
             GameSpeed::Paused => 0.0,
             GameSpeed::Normal => 1440.0, // 86400 / 60 = 1440
             GameSpeed::Fast => 2880.0,   // 86400 / 30 = 2880
-            GameSpeed::Service => 1.0,
+            GameSpeed::Service | GameSpeed::RealTime => 1.0,
         }
     }
 
@@ -43,7 +45,7 @@ impl GameSpeed {
     pub fn drama_multiplier(&self) -> f32 {
         match self {
             GameSpeed::Paused => 0.0,
-            GameSpeed::Normal | GameSpeed::Service => 1.0,
+            GameSpeed::Normal | GameSpeed::Service | GameSpeed::RealTime => 1.0,
             GameSpeed::Fast => 2.0,
         }
     }
@@ -56,7 +58,7 @@ impl GameSpeed {
             GameSpeed::Paused => 0.0,
             GameSpeed::Normal => 45.0,
             GameSpeed::Fast => 90.0,
-            GameSpeed::Service => 1.0,
+            GameSpeed::Service | GameSpeed::RealTime => 1.0,
         }
     }
 
@@ -68,7 +70,7 @@ impl GameSpeed {
             GameSpeed::Paused => 0.0,
             GameSpeed::Normal => 3.0,
             GameSpeed::Fast => 6.0,
-            GameSpeed::Service => 1.0,
+            GameSpeed::Service | GameSpeed::RealTime => 1.0,
         }
     }
 
@@ -77,7 +79,7 @@ impl GameSpeed {
             GameSpeed::Paused => "Paused",
             GameSpeed::Normal => "1x",
             GameSpeed::Fast => "2x",
-            GameSpeed::Service => "Real time",
+            GameSpeed::Service | GameSpeed::RealTime => "Real time",
         }
     }
 }
@@ -93,13 +95,7 @@ struct ServiceCarry {
     real_total: f64,
 }
 
-/// Keep the fraction lost on rounding each frame. During a long shift a
-/// service tick can be smaller than one step on a clock or a power meter.
-pub(crate) fn accumulate_tick(counter: &mut f32, leftover: &mut f64, delta: f32) {
-    let total = f64::from(*counter) + f64::from(delta) + *leftover;
-    *counter = total as f32;
-    *leftover = total - f64::from(*counter);
-}
+pub(crate) use kwt_engine::metering::accumulate_tick;
 
 /// Central game clock resource
 #[derive(Resource, Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -283,7 +279,7 @@ impl GameClock {
             return;
         }
         let remaining = (DAY_LENGTH_SECONDS - self.game_time).max(0.);
-        if self.speed == GameSpeed::Service {
+        if matches!(self.speed, GameSpeed::Service | GameSpeed::RealTime) {
             let carry = &mut self.service_carry;
             accumulate_tick(&mut self.real_time, &mut carry.real_day, delta);
             accumulate_tick(&mut self.total_real_time, &mut carry.real_total, delta);
@@ -383,7 +379,12 @@ mod tests {
     use super::*;
     #[test]
     fn closing_interval_is_clipped_once_even_when_a_frame_crosses_midnight() {
-        for speed in [GameSpeed::Normal, GameSpeed::Fast, GameSpeed::Service] {
+        for speed in [
+            GameSpeed::Normal,
+            GameSpeed::Fast,
+            GameSpeed::Service,
+            GameSpeed::RealTime,
+        ] {
             let mut clock = GameClock::default();
             clock.set_speed(speed);
             clock.game_time = DAY_LENGTH_SECONDS - 0.125;
@@ -403,6 +404,7 @@ mod tests {
             (GameSpeed::Normal, 60., "1x"),
             (GameSpeed::Fast, 30., "2x"),
             (GameSpeed::Service, DAY_LENGTH_SECONDS, "Real time"),
+            (GameSpeed::RealTime, DAY_LENGTH_SECONDS, "Real time"),
         ] {
             let mut clock = GameClock::default();
             clock.set_speed(speed);
@@ -413,42 +415,69 @@ mod tests {
     }
 
     #[test]
-    fn service_seconds_are_consistent_across_frame_rates_and_pauses() {
-        let speed = GameSpeed::Service;
-        assert_eq!(speed.drama_multiplier(), 1.);
-        assert_eq!(speed.visual_multiplier(), 1.);
-        assert_eq!(speed.hack_multiplier(), 1.);
-        for fps in [30, 60, 120] {
-            let mut clock = GameClock {
-                game_time: 83_000.,
-                total_game_time: 8_000_000.,
-                real_time: 102.,
-                total_real_time: 80_000.,
-                ..default()
-            };
-            clock.set_speed(GameSpeed::Fast);
-            clock.pause();
-            let prior = clock.running_speed();
-            clock.set_speed(speed);
-            for i in 0..45 * fps {
-                if i == 41 {
-                    clock.pause();
-                    assert!(clock.in_service());
-                    clock.tick(600.);
-                    clock.resume();
+    fn real_seconds_are_consistent_across_frame_rates_and_pauses() {
+        for speed in [GameSpeed::Service, GameSpeed::RealTime] {
+            assert_eq!(speed.drama_multiplier(), 1.);
+            assert_eq!(speed.visual_multiplier(), 1.);
+            assert_eq!(speed.hack_multiplier(), 1.);
+            for fps in [30, 60, 120] {
+                let mut clock = GameClock {
+                    game_time: 83_000.,
+                    total_game_time: 8_000_000.,
+                    real_time: 102.,
+                    total_real_time: 80_000.,
+                    ..default()
+                };
+                clock.set_speed(GameSpeed::Fast);
+                clock.pause();
+                let prior = clock.running_speed();
+                clock.set_speed(speed);
+                for i in 0..45 * fps {
+                    if i == 41 {
+                        clock.pause();
+                        assert_eq!(clock.in_service(), speed == GameSpeed::Service);
+                        clock.tick(600.);
+                        clock.resume();
+                    }
+                    clock.tick(1. / fps as f32);
                 }
-                clock.tick(1. / fps as f32);
+                assert_eq!(clock.game_time, 83_045.);
+                assert_eq!(clock.total_game_time, 8_000_045.);
+                assert_eq!(clock.real_time, 147.);
+                assert_eq!(clock.total_real_time, 80_045.);
+                clock.set_speed(prior);
+                clock.pause();
+                assert!(!clock.in_service());
+                clock.resume();
+                assert_eq!(clock.speed, GameSpeed::Fast);
             }
-            assert_eq!(clock.game_time, 83_045.);
-            assert_eq!(clock.total_game_time, 8_000_045.);
-            assert_eq!(clock.real_time, 147.);
-            assert_eq!(clock.total_real_time, 80_045.);
-            clock.set_speed(prior);
-            clock.pause();
-            assert!(!clock.in_service());
-            clock.resume();
-            assert_eq!(clock.speed, GameSpeed::Fast);
         }
+    }
+
+    #[test]
+    fn real_time_survives_a_repair_without_changing_the_campaign_clock() {
+        let mut clock = GameClock::default();
+        assert_eq!(clock.speed, GameSpeed::Normal);
+        clock.set_speed(GameSpeed::RealTime);
+        assert!(!clock.in_service());
+        clock.tick(5.);
+        let prior = clock.running_speed();
+        clock.set_speed(GameSpeed::Service);
+        assert!(clock.in_service());
+        clock.tick(2.);
+        clock.set_speed(prior);
+        clock.toggle_pause();
+        clock.tick(10.);
+        clock.toggle_pause();
+        assert!(!clock.in_service());
+        clock.tick(3.);
+        assert_eq!(clock.game_time, 10.);
+        clock.set_speed(GameSpeed::Normal);
+        clock.tick(1.);
+        assert_eq!(clock.game_time, 1450.);
+        clock.set_speed(GameSpeed::Fast);
+        clock.tick(1.);
+        assert_eq!(clock.game_time, 4330.);
     }
 
     #[test]

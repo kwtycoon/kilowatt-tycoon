@@ -2,14 +2,30 @@ use kilowatt_tycoon::systems::headless::*;
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
-fn interval(ticks: u64) -> Duration {
+/// Absolute deadlines keep wall time independent of step and output cost.
+pub fn wait_until(due: Instant, burst: &mut u32) -> bool {
+    let now = Instant::now();
+    if now < due {
+        std::thread::sleep(due - now);
+        *burst = 0;
+        return false;
+    }
+    *burst += 1;
+    if *burst == 4 {
+        std::thread::yield_now();
+        *burst = 0;
+    }
+    true
+}
+
+pub fn interval(ticks: u64) -> Duration {
     Duration::from_secs_f64(ticks as f64 / HZ as f64)
 }
 
 /// Pace whole intervals on absolute deadlines. Never discard the backlog or
 /// let a single long frame turn into a large movement or metering step.
 pub fn run(count: u32, warm: u64, seconds: u64, paced: bool) -> Value {
-    assert!((1..=100).contains(&count) && seconds > 0);
+    assert!((1..=u32::from(u16::MAX)).contains(&count) && seconds > 0);
     let start = Instant::now();
     let steps = seconds * HZ;
     let mut sites: Vec<_> = (1..=count)
@@ -35,20 +51,8 @@ pub fn run(count: u32, warm: u64, seconds: u64, paced: bool) -> Value {
         if i == warm * HZ {
             opening = summary(&sites[0]);
         }
-        if paced {
-            if Instant::now() < due {
-                std::thread::sleep(due.saturating_duration_since(Instant::now()));
-                burst = 0;
-            } else if i > 0 {
-                if measuring {
-                    catch_up += 1;
-                }
-                burst += 1;
-                if burst == 4 {
-                    std::thread::yield_now();
-                    burst = 0;
-                }
-            }
+        if paced && i > 0 && wait_until(due, &mut burst) && measuring {
+            catch_up += 1;
         }
         let t = Instant::now();
         for s in &mut sites {

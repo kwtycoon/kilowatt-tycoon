@@ -1,4 +1,4 @@
-//! Exercise the physical controls at all six fully built sites. Deliberately
+//! Exercise the physical controls at all seven fully built sites. Deliberately
 //! use the real pointer projection, the live service clock and the live desk.
 use super::*;
 use crate::live::{
@@ -14,7 +14,7 @@ use std::collections::VecDeque;
 
 const CAPTURE_WAIT: usize = 12;
 
-/// Six full properties exercise every cabinet frame, both single-phase
+/// Seven full properties exercise every cabinet frame, both single-phase
 /// supplies and the dedicated shore / pier protection in the same company.
 pub(super) fn fixture(
     site: SiteArchetype,
@@ -29,6 +29,8 @@ pub(super) fn fixture(
         ParkingLot | ScooterHub => ChargerL2,
         GasStation if i == 0 => ChargerDCFC350,
         GasStation => ChargerDCFC50,
+        Frostpeak if grid.get_content(x + 1, y) == TileContent::SledBay => ChargerDCFC50,
+        Frostpeak => ChargerDCFC150,
         Marina if grid.get_content(x, y + 1) == TileContent::BoatSlip => ChargerDCFC100,
         Marina | FleetDepot => ChargerDCFC150,
         Dirtworks => ChargerMCS1000,
@@ -61,6 +63,7 @@ struct Inspection {
     first: bool,
     walking: bool,
     photo: bool,
+    hatch_photo: bool,
     readings: Vec<kilowatt_tycoon::systems::garage::voltage::Stage>,
     reported: bool,
 }
@@ -109,6 +112,7 @@ fn check_hardware(
     view: Single<&VisibleEntities, With<Orbit>>,
     moving: Query<(Entity, &Movement)>,
     instruments: Query<(&MeterPiece, &Children)>,
+    cabinets: Query<&crate::live::charger::garage::Pose>,
 ) {
     if let Some(s) = garage.active.as_ref()
         && let Some(test) = s.work().measuring()
@@ -116,11 +120,23 @@ fn check_hardware(
         let visible = view.get(std::any::TypeId::of::<Mesh3d>());
         let device = s.electrical.breaker(s.work().board, Circuit::Bay);
         let reading = test.reading(device);
+        let cabinet = cabinets.single().expect("one active service bay");
+        assert_eq!(cabinet.door, 0., "front latch must stay shut while testing");
+        if test.kit_out() {
+            assert_eq!(cabinet.rear, 1., "probes inside a closed hatch");
+        }
         let drawn = |piece| {
             instruments
                 .iter()
                 .any(|(p, children)| *p == piece && children.iter().any(|c| visible.contains(&c)))
         };
+        if !test.kit_out() {
+            assert!(!drawn(MeterPiece::Case));
+            assert!(!drawn(MeterPiece::Lead(true)) && !drawn(MeterPiece::Lead(false)));
+            assert!(reading.is_none());
+            return;
+        }
+        assert_eq!(test.hatch(), 1.);
         assert!(drawn(MeterPiece::Case));
         assert!(drawn(MeterPiece::Value(reading.map(|r| r.0))));
         if let Some((_, mode)) = reading {
@@ -294,6 +310,11 @@ fn meter_photos(
     let Some(meter) = w.measuring() else { return };
     assert!(w.lock && w.tag && !w.verified && !w.door);
     assert_eq!(meter.live, !w.feeds_ticket());
+    if !meter.live && !run.hatch_photo && meter.stage() == OpenHatch && meter.fraction() >= 0.84 {
+        run.hatch_photo = true;
+        let name = format!("{}-rear-access", photo_prefix(&test));
+        snap(&mut commands, &mut test, &name);
+    }
     let device = s.electrical.breaker(w.board, Circuit::Bay);
     let Some((volts, mode)) = meter.reading(device) else {
         return;
@@ -535,8 +556,9 @@ fn inspect(
         if test.shots == test.written && !run.reported {
             run.reported = true;
             // Independently count the physical controls. Dirtworks adds
-            // six branch breakers, two row feeds and one main.
-            assert_eq!(run.tested, if test.marina { 16 } else { 109 });
+            // six branches, two rows and one main. Frostpeak has
+            // ten branches, three rows and a main.
+            assert_eq!(run.tested, if test.marina { 16 } else { 123 });
             assert_eq!(run.fitted, run.tested);
             assert_eq!(run.rejected, sites_to_test);
             println!(
@@ -580,7 +602,7 @@ fn inspect(
         clock.game_time = if test.marina {
             0.
         } else {
-            [16.15, 10.7, 13.5, 9.3, 16.25, 11.25][test.day - 1] * 3600.
+            test.stop().panel_hour * 3600.
         };
         println!(
             "{}  {} full positions, work order {}",
@@ -619,10 +641,7 @@ fn inspect(
         if test.mixed_panels() {
             use kilowatt_tycoon::systems::garage::electrical::{Poles, Zone};
             let gear = &s.electrical;
-            assert_eq!(
-                gear.main.breaker.amps,
-                [2500, 800, 5000, 1600, 2000, 4000][test.day - 1]
-            );
+            assert_eq!(gear.main.breaker.amps, test.stop().main_amps);
             assert_eq!(gear.branches.len(), s.breakers.len());
             let mut piers = 0;
             for (_, unit, owner) in &units {
@@ -858,6 +877,9 @@ fn inspect(
             }
         } else if name == "test" {
             assert!(w.location == Location::Bay && !w.door && !w.verified);
+            assert!(s.marker(ButtonAction::Do(Task::Check)).is_some());
+            assert!(s.marker(ButtonAction::Do(Task::Door)).is_none());
+            run.hatch_photo = false;
         } else if name == "wrong-feed" {
             assert!(
                 w.powered()
@@ -873,6 +895,8 @@ fn inspect(
             run.rejected += 1;
         } else if name == "verified" {
             assert!(w.verified && w.location == Location::Bay && !w.door);
+            assert!(!w.power.rear_open);
+            assert!(s.marker(ButtonAction::Do(Task::Check)).is_none());
             let dc = w.power.spec.count > 0;
             assert_eq!(
                 run.readings.len(),

@@ -82,6 +82,7 @@ impl Layout {
             ScooterHub => 0x278e97,
             Marina => 0x176891,
             Dirtworks => 0xca6714,
+            Frostpeak => 0x137fac,
         }
     }
 
@@ -94,6 +95,16 @@ impl Layout {
             ScooterHub => 3,
             Marina => 4,
             Dirtworks => 5,
+            Frostpeak => 6,
+        }
+    }
+
+    pub(super) fn plate_rect(self) -> [usize; 4] {
+        // A shorter strip alongside the legends leaves the original six labels in place.
+        if self.site == SiteArchetype::Frostpeak {
+            [1024, 2176, 1024, 96]
+        } else {
+            [0, 1024 + self.plate() * 160, 1024, 160]
         }
     }
 

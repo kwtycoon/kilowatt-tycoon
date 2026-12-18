@@ -54,6 +54,18 @@ fn station(archetype: SiteArchetype) -> Station {
     use ChargerPadType::*;
     use SiteArchetype::*;
     match archetype {
+        Frostpeak => Station {
+            name: "Frostpeak Resort",
+            title: "First chair",
+            operator: Mallard,
+            description: "Cars and snowmobiles need separate bays. Add a car charger on day two and a trail charger on day three. Departures at 9 AM, 3 PM and 9 PM.",
+            budget: 90_000,
+            kva: 180.,
+            transformer: Some((1, 7)),
+            pads: &[(7, 7), (9, 12)],
+            model: DCFC50,
+            daily: [2, 3, 4],
+        },
         Dirtworks => Station {
             name: "Dirtworks Depot",
             title: "Back to the pit",
@@ -233,6 +245,7 @@ impl Challenge {
             SiteArchetype::GasStation,
             SiteArchetype::ScooterHub,
             SiteArchetype::Dirtworks,
+            SiteArchetype::Frostpeak,
         ];
         // Keep pre-launch practice weeks on their original five-map calendar.
         let period = if index < 0 { 5 } else { rotation.len() as i64 };
@@ -383,6 +396,8 @@ impl Challenge {
         let variation = ((self.seed() + number * 3 + day) % 7) as f32;
         let even = slot.is_multiple_of(2);
         match self.archetype {
+            Frostpeak if even => (Suv, "Summit AWD", 32. + variation),
+            Frostpeak => (Snowmobile, "Alpenglow E28", 10. + variation),
             Dirtworks => match (number - 1) % 4 {
                 0 => (HaulTruck, "Talon H90 haul truck", 170. + variation * 5.),
                 1 => (WheelLoader, "Scoop L42 wheel loader", 82. + variation * 4.),

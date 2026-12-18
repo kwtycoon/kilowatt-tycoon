@@ -1,0 +1,166 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "SiteSnapshot",
+  "description": "Kilowatt Tycoon v1. Send a single sanitized OCPI Location or a snapshot with optional session and game data. IDs compare case-insensitively.",
+  "oneOf": [{ "$ref": "#/definitions/Location" }, { "$ref": "#/definitions/Site" }],
+  "definitions": {
+    "Id": { "type": "string", "pattern": "\\S" },
+    "Timestamp": {
+      "type": "string",
+      "description": "ISO 8601 date and time with an explicit timezone.",
+      "pattern": "^\\d{4}-\\d\\d-\\d\\d[Tt]\\d\\d:\\d\\d:\\d\\d(?:\\.\\d+)?(?:[Zz]|[+-]\\d\\d:\\d\\d)$"
+    },
+    "Layout": {
+      "enum": ["first-street", "quick-charge", "fleet-depot", "curbside", "scooter-alley", "marina", "dirtworks", "frostpeak"]
+    },
+    "Pad": {
+      "description": "Charger pad tile [x, y]. The game verifies placement at startup.",
+      "type": "array", "minItems": 2, "maxItems": 2,
+      "items": { "type": "integer", "minimum": 0, "maximum": 2147483647 }
+    },
+    "Site": {
+      "type": "object", "required": ["location"], "additionalProperties": false,
+      "properties": {
+        "contract_version": { "const": 1 },
+        "location": { "$ref": "#/definitions/Location" },
+        "sessions": { "type": "array", "items": { "$ref": "#/definitions/Session" } },
+        "faults": {
+          "description": "One current fault per EVSE UID. Omit connector_id for station-wide faults.",
+          "type": "object", "propertyNames": { "$ref": "#/definitions/Id" },
+          "additionalProperties": { "$ref": "#/definitions/Fault" }
+        },
+        "limits_kw": {
+          "description": "Cabinet ceiling in kW by EVSE UID. A zero ceiling inhibits delivery.",
+          "type": "object", "propertyNames": { "$ref": "#/definitions/Id" },
+          "additionalProperties": { "type": "number", "minimum": 0 }
+        },
+        "measurements": {
+          "description": "One normalized reading per session ID. Omit when unknown. Do not also send a meter for that session.",
+          "type": "object", "propertyNames": { "$ref": "#/definitions/Id" },
+          "additionalProperties": { "$ref": "#/definitions/Measurement" }
+        },
+        "meters": {
+          "description": "One correlated OCPP 2.0.1 MeterValue per session ID.",
+          "type": "object", "propertyNames": { "$ref": "#/definitions/Id" },
+          "additionalProperties": { "$ref": "#/definitions/MeterValue" }
+        },
+        "vehicles": {
+          "description": "Visual and battery hints by session ID.",
+          "type": "object", "propertyNames": { "$ref": "#/definitions/Id" },
+          "additionalProperties": { "anyOf": [{ "$ref": "#/definitions/Vehicle" }, { "$ref": "#/definitions/VehicleHint" }] }
+        },
+        "traffic": { "enum": ["off", "low", "medium", "high"], "default": "low" },
+        "hero": { "enum": ["Mallard", "Ant", "Raccoon"], "default": "Mallard" },
+        "layout": { "$ref": "#/definitions/Layout" },
+        "pads": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/definitions/Pad" } },
+        "transformer_kva": { "type": "number", "exclusiveMinimum": 0, "description": "Optional transformer size in kVA." }
+      }
+    },
+    "Location": {
+      "type": "object", "required": ["country_code", "party_id", "id", "evses"],
+      "properties": {
+        "country_code": { "$ref": "#/definitions/Id" }, "party_id": { "$ref": "#/definitions/Id" },
+        "id": { "$ref": "#/definitions/Id" }, "name": { "$ref": "#/definitions/Id" },
+        "parking_type": { "type": "string" }, "publish": { "type": "boolean" },
+        "last_updated": { "$ref": "#/definitions/Timestamp" },
+        "evses": { "type": "array", "items": { "$ref": "#/definitions/Evse" } }
+      }
+    },
+    "Status": {
+      "enum": ["AVAILABLE", "CHARGING", "OCCUPIED", "FINISHED", "SUSPENDED", "OUTOFORDER", "OUT_OF_ORDER", "FAULTED", "UNAVAILABLE", "INOPERATIVE", "BLOCKED", "RESERVED", "PLANNED", "UNKNOWN", "REMOVED"]
+    },
+    "Evse": {
+      "type": "object", "required": ["uid", "status"],
+      "properties": {
+        "uid": { "$ref": "#/definitions/Id" }, "status": { "$ref": "#/definitions/Status" },
+        "last_updated": { "$ref": "#/definitions/Timestamp" },
+        "connectors": { "type": "array", "items": { "$ref": "#/definitions/Connector" } }
+      },
+      "if": { "properties": { "status": { "const": "REMOVED" } } },
+      "else": { "required": ["connectors"], "properties": { "connectors": { "type": "array", "minItems": 1 } } }
+    },
+    "Connector": {
+      "type": "object", "required": ["id", "standard", "max_electric_power"],
+      "properties": {
+        "id": { "$ref": "#/definitions/Id" },
+        "standard": { "$ref": "#/definitions/Id" },
+        "power_type": { "$ref": "#/definitions/Id" },
+        "max_electric_power": { "type": "number", "exclusiveMinimum": 0, "description": "Rated output in watts." }
+      }
+    },
+    "FaultType": {
+      "enum": ["communication_error", "stuck_connector", "cable_damage", "payment_error", "ground_fault", "firmware_fault", "cable_theft"]
+    },
+    "Fault": {
+      "type": "object", "required": ["type"], "additionalProperties": false,
+      "properties": {
+        "type": { "$ref": "#/definitions/FaultType" },
+        "connector_id": { "$ref": "#/definitions/Id" }
+      }
+    },
+    "Session": {
+      "type": "object", "required": ["id", "country_code", "party_id", "location_id", "status", "evse_uid"],
+      "properties": {
+        "id": { "$ref": "#/definitions/Id" }, "country_code": { "$ref": "#/definitions/Id" },
+        "party_id": { "$ref": "#/definitions/Id" }, "location_id": { "$ref": "#/definitions/Id" },
+        "evse_uid": { "$ref": "#/definitions/Id" }, "connector_id": { "$ref": "#/definitions/Id" },
+        "status": { "enum": ["ACTIVE", "COMPLETED", "INVALID", "PENDING", "RESERVATION"] },
+        "start_date_time": { "$ref": "#/definitions/Timestamp" },
+        "last_updated": { "$ref": "#/definitions/Timestamp" },
+        "kwh": { "type": ["number", "null"], "minimum": 0, "description": "Delivered energy in kWh." },
+        "charging_periods": { "type": "array", "items": { "$ref": "#/definitions/Period" } }
+      }
+    },
+    "Period": {
+      "type": "object", "required": ["start_date_time", "dimensions"],
+      "properties": {
+        "start_date_time": { "$ref": "#/definitions/Timestamp" },
+        "dimensions": {
+          "type": "array", "items": {
+            "type": "object", "required": ["type", "volume"],
+            "properties": { "type": { "type": "string" }, "volume": { "type": "number" } },
+            "if": { "properties": { "type": { "const": "STATE_OF_CHARGE" } } },
+            "then": { "properties": { "volume": { "type": "number", "minimum": 0, "maximum": 100 } } }
+          }
+        }
+      }
+    },
+    "Vehicle": {
+      "type": "string", "pattern": "\\S",
+      "description": "A game vehicle name. Unknown or incompatible hints are substituted with a warning.",
+      "examples": ["compact", "sedan", "suv", "crossover", "pickup", "bus", "semi", "tractor", "firetruck", "scooter", "motorcycle", "speedboat", "camper_van", "haul_truck", "wheel_loader", "excavator", "bulldozer", "snowmobile"]
+    },
+    "VehicleHint": {
+      "type": "object", "properties": {
+        "type": { "anyOf": [{ "$ref": "#/definitions/Vehicle" }, { "type": "null" }] },
+        "capacity_kwh": { "type": ["number", "null"], "exclusiveMinimum": 0 },
+        "target_soc": { "type": ["number", "null"], "minimum": 0, "maximum": 100, "description": "Percent." }
+      }
+    },
+    "Measurement": {
+      "type": "object", "required": ["power_kw", "measured_at", "source"],
+      "properties": {
+        "power_kw": { "type": "number", "minimum": 0 },
+        "measured_at": { "$ref": "#/definitions/Timestamp" },
+        "source": { "enum": ["instantaneous", "averaged", "estimated"] }
+      }
+    },
+    "MeterValue": {
+      "type": "object", "required": ["timestamp", "sampledValue"],
+      "properties": {
+        "timestamp": { "$ref": "#/definitions/Timestamp" },
+        "sampledValue": { "type": "array", "items": {
+          "type": "object", "required": ["value"],
+          "properties": {
+            "value": { "type": "number" }, "measurand": { "type": "string" },
+            "location": { "type": "string" }, "phase": { "type": "string" },
+            "unitOfMeasure": {
+              "type": "object",
+              "properties": { "unit": { "type": "string" }, "multiplier": { "type": "integer" } }
+            }
+          }
+        } }
+      }
+    }
+  }
+}

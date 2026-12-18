@@ -13,6 +13,7 @@ use crate::components::VehicleFootprint;
 use crate::components::driver::{DriverMood, MovementPhase, VehicleMovement, VehicleType};
 use crate::resources::{
     EnvironmentState, GameClock, ImageAssets, MultiSiteManager, SiteArchetype, SiteGrid, SiteId,
+    TrafficLevel,
 };
 use crate::systems::sprite::{DriverCharacterSprite, VehicleSprite, get_mood_image, vehicle_body};
 
@@ -46,7 +47,6 @@ pub struct AmbientTrafficTimer {
 impl Default for AmbientTrafficTimer {
     fn default() -> Self {
         Self {
-            // Reduced from 2.0s to 1.2s for more visual activity
             timer: Timer::from_seconds(1.2, TimerMode::Repeating),
             site_day: None,
             pending: false,
@@ -254,6 +254,13 @@ pub fn spawn_ambient_traffic(
         return;
     };
 
+    let traffic = site_state.demand_state.traffic;
+    if traffic == TrafficLevel::Off {
+        // Release any reserved gap and start a fresh interval on re-enable.
+        timer.drive_by_arrived();
+        timer.timer.reset();
+        return;
+    }
     // Scale timer speed based on demand multipliers
     // Higher demand = more traffic on the road
     let demand_multiplier =
@@ -267,7 +274,7 @@ pub fn spawn_ambient_traffic(
 
     let scaled_delta = time
         .delta()
-        .mul_f32(demand_multiplier * archetype_multiplier);
+        .mul_f32(demand_multiplier * archetype_multiplier * traffic.factor());
     if !timer.tick(site_id, game_clock.day, scaled_delta)
         || super::driver::entry_is_blocked(site_state, &blocking_map, &entrance)
     {
@@ -280,6 +287,7 @@ pub fn spawn_ambient_traffic(
     let vehicle_type = match site_state.archetype {
         SiteArchetype::Dirtworks if roll < 74 => VehicleType::HaulTruck,
         SiteArchetype::Dirtworks => VehicleType::WheelLoader,
+        SiteArchetype::Frostpeak => VehicleType::Suv,
         SiteArchetype::Marina => VehicleType::CamperVan,
         SiteArchetype::ScooterHub => match roll {
             0..74 => VehicleType::Scooter,
@@ -480,6 +488,10 @@ pub fn ambient_to_customer_system(
     let Some(site) = multi_site.active_site_mut() else {
         return;
     };
+    if site.demand_state.traffic == TrafficLevel::Off {
+        // Vehicles already on the road finish their route past the lot.
+        return;
+    }
     let online = !transformers
         .iter()
         .any(|t| t.site_id == site.id && (t.on_fire || t.destroyed));
@@ -535,6 +547,7 @@ pub fn ambient_to_customer_system(
             ),
             charge_received_kwh: 0.0,
             charge_carry_kwh: 0.0,
+            opening_reading: None,
             retail: Default::default(),
             target_charger_id: None,
             assigned_charger: None,
@@ -640,6 +653,26 @@ mod tests {
         app.world_mut()
             .resource_mut::<Time>()
             .advance_by(Duration::from_secs(2));
+        // Even with a drive-by pending and a customer due, Off holds
+        // both sources and releases the lane. Re-enabling Low should
+        // start from a fresh interval, even with Scooter Alley's 3x rate.
+        let set = |app: &mut App, traffic, due| {
+            let mut sites = app.world_mut().resource_mut::<MultiSiteManager>();
+            let demand = &mut sites.active_site_mut().unwrap().demand_state;
+            demand.traffic = traffic;
+            demand.time_until_next_spawn = due;
+        };
+        app.world_mut()
+            .resource_mut::<AmbientTrafficTimer>()
+            .tick(id, 1, Duration::from_secs(2));
+        set(&mut app, TrafficLevel::Off, 0.);
+        app.update();
+        assert!(!app.world().resource::<AmbientTrafficTimer>().pending);
+        set(&mut app, TrafficLevel::Low, f32::MAX);
+        app.update();
+        let w = app.world_mut();
+        assert_eq!(w.query::<&AgentPos>().iter(w).count(), 0);
+        set(&mut app, TrafficLevel::High, 0.);
         // Keep demand due on every frame. A new arrival gets one clear gap
         // and then blocks the next two attempts while still at the entrance.
         for turn in 0..12 {

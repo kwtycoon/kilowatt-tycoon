@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Locations · Demo CSMS</title>
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./app.mjs"></script>
+</head>
+<body>
+  <header>
+    <div class="brand"><span class="bolt"></span>Charge Network</div>
+    <span class="demo">Demo CSMS</span>
+    <div class="clock"><span class="pulse"></span>Simulated live data</div>
+  </header>
+  <main>
+    <div class="intro">
+      <div>
+        <h1>Locations</h1>
+        <p id="summary"></p>
+      </div>
+      <div class="controls">
+        <label class="traffic">Game traffic
+          <select id="traffic">
+            <option value="off">Off</option>
+            <option value="low" selected>Low</option>
+            <option value="medium">Medium</option>
+            <option value="high">High</option>
+          </select>
+        </label>
+        <label class="search"><span aria-hidden="true"></span>
+          <input type="search" aria-label="Filter locations" placeholder="Find a location or city">
+        </label>
+      </div>
+    </div>
+    <div class="table">
+      <div class="head columns"><span>Location</span><span>Site type</span><span>Charging</span><span>Live power</span><span>Kilowatt Tycoon</span></div>
+      <div id="locations"></div>
+      <p id="empty" hidden>No locations match your search.</p>
+    </div>
+    <div class="note">Start a temporary game with the current chargers and drivers. Game actions stay in Kilowatt Tycoon.</div>
+  </main>
+  <dialog aria-label="Charging location">
+    <div class="toolbar">
+      <button id="back" type="button">← Locations</button>
+      <select id="switch" aria-label="Switch location"></select>
+      <details class="copy" id="report">
+        <summary aria-live="polite" id="outcome">Opening location</summary>
+        <section>
+          <strong>Starting conditions</strong>
+          <ul id="notes"></ul>
+          <small>Actions in this game stay here.</small>
+        </section>
+      </details>
+      <button id="restart" type="button" title="Start over with the latest location data">Restart from latest</button>
+    </div>
+    <div id="frame"></div>
+  </dialog>
+</body>
+</html>

@@ -213,12 +213,8 @@ pub(crate) fn on_exit_day_end(
 pub(crate) struct MorningRate(pub crate::resources::CarbonCreditMarket);
 
 pub(crate) fn clear_session(charger: &mut crate::components::Charger) {
-    charger.is_charging = false;
-    charger.current_power_kw = 0.0;
-    charger.requested_power_kw = 0.0;
-    charger.allocated_power_kw = 0.0;
+    charger.stop_session();
     charger.reset_readings();
-    charger.session_start_game_time = None;
     charger.energy_delivered_kwh_today = 0.0;
     charger.pending_ad_revenue = 0.0;
     // The emergency wind-down limit can discard an unroutable vehicle.

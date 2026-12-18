@@ -1,104 +1,12 @@
 //! The cabinet limits power. Its installed leads determine which inlets fit.
 //! Keep the original seven wear slots so a saved contact keeps its identity.
-use super::{CONTACT_NAMES, CONTACTS, Charger, ChargerType};
+use super::Charger;
+#[cfg(test)]
+use super::ChargerType;
 use crate::components::{VehiclePort, VehicleType};
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
-pub enum ConnectorStandard {
-    J1772,
-    Ccs1,
-    Nacs,
-    Mcs,
-}
-
-impl ConnectorStandard {
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::J1772 => "J1772",
-            Self::Ccs1 => "CCS1",
-            Self::Nacs => "NACS",
-            Self::Mcs => "MCS",
-        }
-    }
-
-    pub const fn positions(self) -> usize {
-        match self {
-            Self::J1772 | Self::Nacs => 5,
-            Self::Ccs1 | Self::Mcs => 7,
-        }
-    }
-
-    pub const fn terminals(self) -> std::ops::Range<usize> {
-        match self {
-            Self::Ccs1 => 2..7,
-            _ => 0..self.positions(),
-        }
-    }
-
-    pub const fn labels(self, dc: bool) -> [&'static str; 7] {
-        match self {
-            Self::Mcs => ["PHY1", "PHY2", "PE", "ID", "CE", "DC−", "DC+"],
-            Self::Nacs if dc => ["DC+", "DC−", "PE", "CP", "PP", "", ""],
-            Self::Nacs => ["L1", "L2/N", "PE", "CP", "PP", "", ""],
-            Self::Ccs1 | Self::J1772 => CONTACTS,
-        }
-    }
-
-    pub const fn descriptions(self, dc: bool) -> [&'static str; 7] {
-        match self {
-            Self::Mcs => [
-                "Ethernet +",
-                "Ethernet −",
-                "Protective earth",
-                "Insertion detection",
-                "Charge enable",
-                "DC negative",
-                "DC positive",
-            ],
-            Self::Nacs => [
-                if dc { "DC positive" } else { "Line 1" },
-                if dc {
-                    "DC negative"
-                } else {
-                    "Line 2 / neutral"
-                },
-                "Protective earth",
-                "Control pilot",
-                "Proximity pilot",
-                "",
-                "",
-            ],
-            Self::Ccs1 | Self::J1772 => CONTACT_NAMES,
-        }
-    }
-
-    pub const fn power_pair(self) -> usize {
-        match self {
-            Self::J1772 | Self::Nacs => 0,
-            Self::Ccs1 | Self::Mcs => 5,
-        }
-    }
-
-    pub const fn supports(self, mode: ChargerType) -> bool {
-        match self {
-            Self::J1772 => matches!(mode, ChargerType::AcLevel2),
-            Self::Ccs1 | Self::Mcs => matches!(mode, ChargerType::DcFast),
-            Self::Nacs => true,
-        }
-    }
-
-    pub fn fits(self, inlet: Self) -> bool {
-        self == inlet || (self == Self::J1772 && inlet == Self::Ccs1)
-    }
-}
-
-/// Leads A and B share one channel. B is absent on a single-lead dispenser.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct LeadSet {
-    pub a: ConnectorStandard,
-    pub b: Option<ConnectorStandard>,
-}
+pub use kwt_engine::connector::{ConnectorStandard, LeadSet};
 
 /// KWT2 stored the literal "CCS" even on Level 2 chargers. Preserve the
 /// original value until the player actually buys a new set of leads.
@@ -127,59 +35,6 @@ pub(super) mod saved_leads {
             Saved::Installed(set) => Ok(Some(set)),
             Saved::Legacy(text) if text == "CCS" => Ok(None),
             _ => Err(serde::de::Error::custom("unknown connector set")),
-        }
-    }
-}
-
-impl LeadSet {
-    pub const fn single(a: ConnectorStandard) -> Self {
-        Self { a, b: None }
-    }
-
-    pub const fn dual(a: ConnectorStandard, b: ConnectorStandard) -> Self {
-        Self { a, b: Some(b) }
-    }
-
-    pub fn count(self) -> usize {
-        1 + usize::from(self.b.is_some())
-    }
-
-    pub fn standard(self, head: usize) -> ConnectorStandard {
-        match head {
-            0 => self.a,
-            1 => self.b.expect("no second lead"),
-            _ => panic!("invalid lead"),
-        }
-    }
-
-    pub fn matching(self, port: VehiclePort, mode: ChargerType) -> Option<usize> {
-        if !port.kind.is_compatible_with(mode) {
-            return None;
-        }
-        (0..self.count()).find(|&head| {
-            let lead = self.standard(head);
-            lead.supports(mode) && lead.fits(port.inlet)
-        })
-    }
-
-    pub fn mixed(self) -> bool {
-        self.b.is_some_and(|b| b != self.a)
-    }
-
-    pub fn accepts(self, vehicle: VehicleType, mode: ChargerType) -> bool {
-        vehicle.is_compatible_with(mode)
-            && (0..self.count()).any(|i| {
-                let standard = self.standard(i);
-                standard.supports(mode) && vehicle.inlet_for(standard).is_some()
-            })
-    }
-
-    pub fn legacy(mode: ChargerType, kw: f32) -> Self {
-        use ConnectorStandard::*;
-        match mode {
-            ChargerType::AcLevel2 => Self::single(J1772),
-            ChargerType::DcFast if kw as u32 != 100 && kw > 20. => Self::dual(Ccs1, Ccs1),
-            ChargerType::DcFast => Self::single(Ccs1),
         }
     }
 }

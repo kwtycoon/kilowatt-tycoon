@@ -4,6 +4,8 @@ The game reads the [finished score](../../assets/sounds/README.md) and synthesiz
 
 ## Generating new takes
 
+For the two original Frostpeak loops, run `python3 tools/audio/frostpeak.py` with the Python requirements installed. It writes both files to `assets/sounds/score/` locally. The arrangement and synthesis are in [frostpeak.py](frostpeak.py).
+
 Run the following from the repository root with the [ElevenLabs CLI](https://elevenlabs.io/docs/eleven-agents/operate/cli) installed. The CLI uses its own login or an exported `ELEVENLABS_API_KEY`. Keep credentials out of the repository and the browser build.
 
 ```sh
@@ -15,6 +17,22 @@ python3 tools/audio/score.py --generate marina
 ```
 
 Only `--generate` spends credits. Choose one or more cue names from [score.py](score.py), or `all` for every missing music take. The shared [client](elevenlabs.py) calls the [music](https://elevenlabs.io/docs/api-reference/music/compose) and [sound effects](https://elevenlabs.io/docs/api-reference/text-to-sound-effects/convert) APIs. Results vary. Move an existing take out of `.local-audio/takes/` before requesting another version.
+
+## The Off-Season
+
+The [Frostpeak film](../../v2/FROSTPEAK.md#record-locally) has its own soundtrack. The game loops stay separate. [The session](frostpeak_record.py) uses Chris for Mallard in both languages, a swing cue and isolated winter sound effects. The sign-off combines Brian’s original English and Québec French offers from Breakwater with the Service Shift jingle.
+
+Use the Python environment above. These commands validate the local takes, import the campaign clips if absent and build the two dialogue stems. Pass `--projects` to set the campaign directory if it lives outside `../kilowatt-tycoon-video/projects`.
+
+```sh
+python3 tools/audio/frostpeak_record.py campaign en fr-CA band foley
+python3 tools/audio/frostpeak_edit.py en
+python3 tools/audio/frostpeak_edit.py fr-CA
+```
+
+The stems and original recordings stay in `.local-audio/frostpeak/`. Only the [cue sheets](../../v2/live/frostpeak/takeoff/) go into the game. Run the editor with `--check` to compare recorded timing with the existing animation without rewriting either file.
+
+For a new recording session, `python3 tools/audio/frostpeak_record.py --generate en fr-CA band foley` spends ElevenLabs credits for missing takes. A new performance can change the alignment. Check the word cuts in [the dialogue edit](frostpeak_edit.py), regenerate the cues and rebuild the game before shooting. The [final mixer](frostpeak_take.py) fits the snow impact, the silent beat and the [spoken and sung endings](frostpeak_tag.py) to the current edit.
 
 ## Working from cached takes
 

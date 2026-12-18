@@ -15,14 +15,8 @@ pub(super) fn build(l: Layout, number: usize, rating: f32, groups: &mut Vec<Grou
     door.parts.service_door(l.model);
     door.parts.front_plate(l.model);
     door.parts.console(l.model, 0, Status::Servicing);
-    door.parts.test_socket(l.model);
     instruments::face_label(&mut door.parts.labels, l.model, number, rating);
-    if l.ac {
-        frame.parts.rear_hatch(l.model);
-        instruments::rear_label(&mut frame.parts.labels, l.model, number);
-    } else {
-        distribution::build(l, number, groups);
-    }
+    distribution::build(l, number, groups);
     // The glass remains on the door when isolated. Ink and backlight only
     // appear when the corresponding power state has actually been reached.
     let mut ready = Parts::default();
@@ -70,7 +64,7 @@ pub(super) fn build(l: Layout, number: usize, rating: f32, groups: &mut Vec<Grou
     groups.extend([frame, door, latch()]);
 }
 
-/// Rolled corners wrap both sides. Only the pedestal has a solid rear.
+/// Rolled corners wrap both sides, leaving both service openings clear.
 fn walls(l: Layout, p: &mut Parts) {
     let hw = size(l.model).width * 0.5;
     let r = if l.ac { 0.051 } else { 0.091 };
@@ -85,7 +79,7 @@ fn walls(l: Layout, p: &mut Parts) {
         .into_iter()
         .enumerate()
     {
-        if q == 2 && !l.ac {
+        if q == 2 {
             prev = None;
         }
         for i in 0..=12 {
@@ -110,15 +104,6 @@ fn walls(l: Layout, p: &mut Parts) {
     let recess = l.width - 0.026;
     // The zinc liner catches the work light along the edge and darkens
     // progressively into the recess even on devices without contact shadows.
-    if l.ac {
-        p.rubber.case(
-            Front,
-            vec3(0., mid, -l.front + 0.021),
-            vec3(l.width + 0.036, h, 0.028),
-            0.008,
-            0x26303a,
-        );
-    }
     for s in [-1., 1.] {
         p.steel.case(
             Top,

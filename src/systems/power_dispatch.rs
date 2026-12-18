@@ -9,8 +9,8 @@ use bevy::prelude::*;
 use crate::components::charger::{Charger, ChargerState};
 use crate::components::{BelongsToSite, Driver, DriverState, PowerFlow, VehicleBattery};
 use crate::resources::{
-    EnergyInterval, EnvironmentState, GameClock, GameState, MultiSiteManager, SiteConfig,
-    SolarExportPolicy,
+    EnergyInterval, EnvironmentState, GameClock, GameState, GridImport, MultiSiteManager,
+    SiteConfig,
 };
 use crate::resources::{SiteId, SupplyLimit};
 use crate::systems::garage::{
@@ -19,21 +19,13 @@ use crate::systems::garage::{
 };
 use crate::systems::hacker::HACKER_OVERLOAD_POWER_DENSITY;
 
-mod limits;
+use kwt_engine::dispatch::{Capacity, Dispatch, Request};
 #[cfg(test)]
 mod protection_tests;
+#[cfg(test)]
 mod storage;
 
-struct Request {
-    unit: Entity,
-    index: usize,
-    start: f32,
-    duty: f32,
-    kw: f32,
-    kva: f32,
-}
-
-use kwt_engine::charging::session_demand;
+use kwt_engine::charging::customer_demand;
 
 /// Power dispatch system - allocates power to chargers within site constraints
 /// Now respects ServiceStrategy.target_power_density, EnvironmentState, and per-site grid capacity
@@ -126,9 +118,10 @@ pub fn power_dispatch_system(
     {
         throttle = 0.;
     }
-    let mut supply = limits::Capacity::new(
-        board,
-        &gear,
+    let supply = Capacity::new(
+        board.columns(),
+        gear.main.phase_kva,
+        gear.rows.iter().map(|r| r.phase_kva),
         site_state.grid.total_transformer_capacity(),
         throttle,
     );
@@ -240,25 +233,15 @@ pub fn power_dispatch_system(
             // limit before density (the game's deliberate overdrive) and
             // before solar, battery dispatch or the final fractional step.
             let request = charger.requested_power_kw.min(charger.get_derated_power());
-            // Density can boost a slow station, but the car still limits
-            // what can leave the plug. Apply that ceiling before metering.
-            let visit = remaining.get(&entity).copied();
-            let offer = request * effective_mult;
-            // A controller ceiling limits only customer demand. Never alter
-            // the cabinet profile, service test load or the battery curve.
-            let offer = controls.get(entity).map_or(offer, |c| c.offer(offer));
-            let accepted = visit.map_or(offer, |(_, battery)| {
-                if charger.head_for(battery.inlet).is_some() {
-                    battery.average_kw(
-                        charger.charger_type,
-                        offer.min(charger.rated_power_kw),
-                        delta_game_seconds,
-                    )
-                } else {
-                    0.
-                }
-            });
-            let kw = session_demand(accepted, visit.map(|(kwh, _)| kwh), delta_game_seconds);
+            let kw = customer_demand(
+                charger.charger_type,
+                charger.lead_set(),
+                charger.rated_power_kw,
+                request * effective_mult,
+                controls.get(entity).ok(),
+                remaining.get(&entity).copied(),
+                delta_game_seconds,
+            );
             (charger.session_start_game_time.unwrap_or(0.), kw)
         } else {
             continue;
@@ -272,6 +255,9 @@ pub fn power_dispatch_system(
             let kva = charger.input_kva(kw);
             active_sessions.push(Request {
                 unit: entity,
+                branch,
+                conversion,
+                power_factor: charger.charger_type.power_factor(),
                 index,
                 start: start_time,
                 duty,
@@ -301,76 +287,41 @@ pub fn power_dispatch_system(
         };
     }
 
-    // Sort by session start time (FCFS - earlier sessions get priority)
-    active_sessions.sort_by(|a, b| a.start.total_cmp(&b.start));
-    let mut gross_charger_load_kw = 0.;
-    let mut gross_charger_load_kva = 0.;
-    for request in &mut active_sessions {
-        let (kva, limit) = supply.reserve(&gear, request.index, request.kva);
-        site_state.supply_limit = site_state.supply_limit.max(limit);
-        let ratio = if request.kva > 0. {
-            kva / request.kva
-        } else {
-            0.
-        };
-        request.kw *= ratio;
-        request.kva = kva;
-        if let Ok((_, c, _)) = chargers.get(request.unit) {
-            gross_charger_load_kw += c.input_kw(request.kw) * request.duty;
-        }
-        gross_charger_load_kva += kva * request.duty;
-    }
-
     if total_requested_kva > site_limit_kva && site_limit_kva > 0. {
         game_state.grid_overload_triggered = true;
     }
     let start_kwh = site_state.bess_state.stored_kwh();
-    let bess_contribution_kw = storage::dispatch(
-        site_state,
-        game_clock.energy_end(),
-        delta_game_seconds,
-        gross_charger_load_kw,
-        gross_charger_load_kva,
-    );
-
-    // Solar and the battery are upstream. Only the utility ceiling is
-    // reduced by an event, and only this last constraint sees their offset.
-    let mut grid_budget = (site_limit_kva + solar_kw + bess_contribution_kw).max(0.);
-    let mut real_budget = import_limit
-        .and_then(|l| l.kw)
-        .map(|limit| (limit + solar_kw + bess_contribution_kw).max(0.));
+    let dispatch = Dispatch {
+        tariff: &site_state.site_energy_config,
+        meter: &site_state.utility_meter,
+        end: game_clock.energy_end(),
+        seconds: delta_game_seconds,
+        solar_kw,
+        solar_policy: site_state.service_strategy.solar_export_policy,
+        export_multiplier: site_state.grid_events.current_export_multiplier(),
+        limit_kva: site_limit_kva,
+        import_limit_kw: import_limit.and_then(|l| l.kw),
+    };
+    let (bess_contribution_kw, limit) =
+        dispatch.allocate(supply, &mut site_state.bess_state, &mut active_sessions);
+    site_state.supply_limit = site_state.supply_limit.max(limit);
     for request in active_sessions {
         if let Ok((_, mut charger, _)) = chargers.get_mut(request.unit) {
-            let mut used = grid_budget.min(request.kva);
-            if let Some(remaining) = &mut real_budget {
-                let pf = charger.charger_type.power_factor();
-                used = used.min(*remaining / pf);
-                *remaining = (*remaining - used * pf).max(0.);
-            }
-            if request.kva - used > 0.001 {
-                site_state.supply_limit = site_state.supply_limit.max(SupplyLimit::Grid);
-            }
-            let ratio = if request.kva > 0. {
-                used / request.kva
-            } else {
-                0.
-            };
-            let kw = request.kw * ratio * request.duty;
+            request.deliver(&mut charger.flow);
             if !charger.flow.service {
-                charger.allocated_power_kw = kw;
+                charger.allocated_power_kw = charger.flow.output_kw;
             }
-            charger.flow.output_kw = kw;
-            grid_budget = (grid_budget - used).max(0.);
         }
     }
 
     // Freeze the conversion point before heating or ageing a drawer.
     // Billing, transformer loading, and the cabinet all consume this same
     // interval. Only the customer term reaches the sales ledger.
-    let mut actual_charger_load_kw = 0.;
-    let mut actual_charger_load_kva = 0.;
-    let mut vehicle_kw = 0.;
-    let mut service_kw = 0.;
+    let mut grid = GridImport {
+        solar_kw,
+        bess_kw: bess_contribution_kw,
+        ..default()
+    };
     for (_, mut charger, belongs) in &mut chargers {
         if belongs.site_id != *site_id {
             continue;
@@ -379,40 +330,16 @@ pub fn power_dispatch_system(
             charger.requested_power_kw = 0.;
         }
         let spec = charger.rack_spec();
-        let mut flow = charger.flow;
-        if flow.output_kw > 0. {
-            let conversion = charger.conversion();
-            flow.input_kw = conversion.input_kw(flow.output_kw);
-            flow.input_kva = flow.input_kw / charger.charger_type.power_factor();
-            flow.slot_kw = conversion.share.map(|v| v * flow.output_kw);
-            charger.flow = flow;
-        }
+        let flow = charger.flow;
+        grid.add_flow(flow);
         if flow.service {
-            service_kw += flow.output_kw;
             charger.pulse.advance(flow, delta_game_seconds);
-        } else {
-            vehicle_kw += flow.output_kw;
         }
-        actual_charger_load_kw += flow.input_kw;
-        actual_charger_load_kva += flow.input_kva;
         charger.rack.run(spec, &flow, delta_game_seconds);
     }
-
-    // Update grid import resource for this site (both kW for billing and kVA for infrastructure)
-    site_state.grid_import.gross_load_kw = actual_charger_load_kw;
-    site_state.grid_import.vehicle_kw = vehicle_kw;
-    site_state.grid_import.service_kw = service_kw;
-    site_state.grid_import.gross_load_kva = actual_charger_load_kva;
-    site_state.grid_import.solar_kw = solar_kw;
-    site_state.grid_import.bess_kw = bess_contribution_kw;
-    site_state.grid_import.calculate();
-
-    // Never is a solar policy. Preserve an explicit battery export, even
-    // at night on a site that has panels installed.
-    if site_state.service_strategy.solar_export_policy == SolarExportPolicy::Never {
-        site_state.grid_import.export_kw = site_state.grid_import.battery_export_kw();
-    }
-    site_state.utility_meter.pending = Some(EnergyInterval {
+    grid.finish(site_state.service_strategy.solar_export_policy);
+    site_state.grid_import = grid;
+    site_state.utility_meter.stage(EnergyInterval {
         grid: site_state.grid_import,
         seconds: delta_game_seconds,
         end: game_clock.energy_end(),

@@ -501,7 +501,7 @@ pub(crate) fn target(model: usize, pose: &Pose, part: Part) -> Vec3 {
                 vec3(0., -0.046, 0.023).lerp(vec3(0.019, 0., -0.065), transfer),
             )
         }
-        Part::Isolation => anchor(Joint::Door, instruments::isolation(model).0),
+        Part::Isolation => test_block(model).translation,
         Part::Reader => anchor(Joint::Door, instruments::reader(model)),
         Part::Display => {
             let c = instruments::Console::for_model(model);

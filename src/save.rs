@@ -82,6 +82,7 @@ pub enum SaveAction {
     RetryScore,
     Menu,
     Discard,
+    Explore,
     Weekly(WeeklyChoice),
 }
 
@@ -91,6 +92,7 @@ enum Launch {
     Home,
     Continue,
     New,
+    Explore,
     Weekly(WeeklyChoice),
 }
 
@@ -363,11 +365,19 @@ fn actions(world: &mut World) {
             Launch::Continue
         }
         SaveAction::Continue | SaveAction::RetryService => return,
+        SaveAction::Explore if setup => Launch::Explore,
+        SaveAction::Explore => return,
         SaveAction::New => Launch::New,
         SaveAction::Weekly(choice) => Launch::Weekly(choice),
         SaveAction::Discard => Launch::Home,
         SaveAction::Menu => {
-            if !challenge && !setup && !closing && !open && !checkpoint(world, false, false) {
+            if !challenge
+                && !setup
+                && !closing
+                && !open
+                && !world.contains_resource::<lifecycle::BeforeExplore>()
+                && !checkpoint(world, false, false)
+            {
                 return;
             }
             if closing

@@ -168,6 +168,12 @@ fn invalid_starts_leave_the_existing_game_alone() {
 fn expand(world: &mut World, kind: SiteArchetype, day: u32) {
     use SiteArchetype::*;
     let (tool, model, pads): (_, _, &[(i32, i32)]) = match (kind, day) {
+        (Frostpeak, 2) => (BuildTool::ChargerDCFC50, ChargerPadType::DCFC50, &[(13, 7)]),
+        (Frostpeak, 3) => (
+            BuildTool::ChargerDCFC50,
+            ChargerPadType::DCFC50,
+            &[(13, 12)],
+        ),
         (Marina, 2) => (BuildTool::ChargerDCFC50, ChargerPadType::DCFC50, &[(4, 13)]),
         (Marina, 3) => (BuildTool::ChargerDCFC50, ChargerPadType::DCFC50, &[(8, 8)]),
         (ParkingLot, 2) => (BuildTool::ChargerL2, ChargerPadType::L2, &[(6, 5)]),
@@ -274,7 +280,7 @@ fn all_weeklies_can_be_completed_with_their_own_cash_and_power() {
 }
 
 #[test]
-#[ignore = "full rotation of five stations, seven customer groups and four weather patterns"]
+#[ignore = "full rotation of all stations, seven customer groups and four weather patterns"]
 fn all_weekly_rotations_are_playable() {
     play_weeks(SiteArchetype::all_variants().len() as u64 * 7 * 4);
 }

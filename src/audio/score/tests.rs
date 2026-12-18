@@ -4,8 +4,8 @@ use SiteArchetype::*;
 #[cfg(not(target_arch = "wasm32"))]
 use std::collections::HashSet;
 
-const SITES: [SiteArchetype; 6] = [
-    ParkingLot, GasStation, FleetDepot, ScooterHub, Marina, Dirtworks,
+const SITES: [SiteArchetype; 7] = [
+    ParkingLot, GasStation, FleetDepot, ScooterHub, Marina, Dirtworks, Frostpeak,
 ];
 
 #[test]
@@ -136,5 +136,5 @@ fn every_screen_and_speed_has_its_own_stereo_vorbis_performance() {
         let frames = u64::from_le_bytes(audio.bytes[end + 6..end + 14].try_into().unwrap());
         assert_eq!(decoder.count() as u64 / 2, frames, "{path}");
     }
-    assert_eq!(names.len(), 15);
+    assert_eq!(names.len(), 3 + SITES.len() * 2);
 }

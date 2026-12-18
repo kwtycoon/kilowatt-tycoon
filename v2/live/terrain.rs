@@ -10,6 +10,10 @@ use rand::{Rng, SeedableRng, rngs::StdRng};
 mod canopy;
 pub(super) use canopy::{CanopyDeck, build as catalog_canopy};
 mod forecourt;
+pub(super) use forecourt::{LAWN_TOP, fleet_gate, lawn_span};
+mod frostpeak;
+pub(super) use frostpeak::{cornice, racer, shelters, snowbanks, snowpack};
+mod surface;
 pub(super) use kilowatt_tycoon::helpers::parking::stall_extent;
 mod guides;
 mod horizon;
@@ -27,6 +31,7 @@ mod streets;
 mod trees;
 mod utilities;
 mod water;
+pub(super) const FAR_QUAY: f32 = 8. + water::WIDTH;
 pub(super) use utilities::transformer_size;
 
 /// Reuse the placed equipment at its normal scale, with the footprint
@@ -58,10 +63,11 @@ pub(super) fn install(app: &mut App) {
     trees::install(app);
     streets::install(app);
     quarry::install(app);
+    frostpeak::install(app);
 }
 
 struct District {
-    dimensions: (i32, i32, i32, SiteArchetype),
+    dimensions: (i32, i32, i32, SiteArchetype, bool),
     root: Entity,
     next: DistrictPass,
 }
@@ -90,7 +96,7 @@ pub(super) fn draw(
     mut commands: Commands,
     scene: Res<Scene>,
     camera: Single<(&Transform, &Orbit), With<Camera3d>>,
-    mut obstacles: Query<(&sight::Obstacle, &mut Visibility)>,
+    mut obstacles: Query<(&sight::Obstacle, &mut Visibility, Has<frostpeak::Roof>)>,
     sites: Res<MultiSiteManager>,
     server: Res<AssetServer>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -104,8 +110,12 @@ pub(super) fn draw(
     }
     let site = sites.active_site();
     let (camera, orbit) = *camera;
-    for (obstacle, mut visibility) in &mut obstacles {
-        let hidden = obstacle.obscures(camera.translation, orbit.focus);
+    for (obstacle, mut visibility, shelter) in &mut obstacles {
+        let hidden = obstacle.obscures(camera.translation, orbit.focus)
+            || (shelter
+                && (orbit.pitch > 0.36
+                    || (orbit.distance < 29. && orbit.pitch > 0.19)
+                    || build.selected_tool != kilowatt_tycoon::resources::BuildTool::Select));
         visibility.set_if_neq(if hidden {
             Visibility::Hidden
         } else {
@@ -143,7 +153,15 @@ pub(super) fn draw(
     let w = grid.width as f32 * 2.;
     let d = grid.height as f32 * 2.;
     let road = center(0, grid.entry_pos.1).z - 2.;
-    let dimensions = (grid.width, grid.height, grid.entry_pos.1, site.archetype);
+    // Canal Street shares the parking lot rules, but has a different district.
+    let curbside = grid.count_content(Sidewalk) != 0;
+    let dimensions = (
+        grid.width,
+        grid.height,
+        grid.entry_pos.1,
+        site.archetype,
+        curbside,
+    );
     if cache
         .district
         .as_ref()
@@ -155,6 +173,12 @@ pub(super) fn draw(
         let root = commands
             .spawn((Transform::default(), Visibility::default()))
             .id();
+        #[cfg(target_arch = "wasm32")]
+        if site.archetype == SiteArchetype::Frostpeak {
+            commands.entity(root).with_children(|parent| {
+                frostpeak::snow_base(parent, &mut meshes, &mut materials);
+            });
+        }
         cache.district = Some(District {
             dimensions,
             root,
@@ -172,13 +196,32 @@ pub(super) fn draw(
         use DistrictPass::*;
         job.next = match job.next {
             Done => break,
+            Street if site.archetype == SiteArchetype::Frostpeak => {
+                commands.entity(job.root).with_children(|parent| {
+                    frostpeak::build(parent, &mut meshes, &mut materials, &server, grid, center);
+                });
+                Done
+            }
             Street => {
                 let mut district = Block::default();
                 let mut lamps = Vec::new();
-                let mut trees =
-                    streets::layout(&mut district, &mut lamps, w, d, road, site.archetype);
+                let mut trees = streets::layout(
+                    &mut district,
+                    &mut lamps,
+                    w,
+                    d,
+                    road,
+                    site.archetype,
+                    curbside,
+                );
                 commands.entity(job.root).with_children(|parent| {
-                    horizon::spawn(parent, &mut meshes, &mut materials, site.archetype, w, d);
+                    // The channel runs out to the same valley as Mill River.
+                    let landscape = if curbside {
+                        SiteArchetype::GasStation
+                    } else {
+                        site.archetype
+                    };
+                    horizon::spawn(parent, &mut meshes, &mut materials, landscape, w, d);
                     if site.archetype == SiteArchetype::Dirtworks {
                         let mut yard = quarry::Yard {
                             parent,
@@ -190,8 +233,8 @@ pub(super) fn draw(
                     }
                     if site.archetype == SiteArchetype::Marina {
                         water::lake(parent, &mut meshes, &mut rivers);
-                    } else if site.archetype == SiteArchetype::GasStation {
-                        water::spawn(parent, &mut meshes, &mut rivers, w, d);
+                    } else if curbside || site.archetype == SiteArchetype::GasStation {
+                        water::spawn(parent, &mut meshes, &mut rivers, w, d, curbside);
                     }
                     if site.archetype == SiteArchetype::ScooterHub {
                         let mut towers = Block::default();
@@ -205,6 +248,11 @@ pub(super) fn draw(
                             .with_children(|row| {
                                 bake(towers, row, &mut meshes, &mut materials, &server)
                             });
+                    }
+                    if curbside {
+                        let mut parks = streets::Gardens::default();
+                        parks.district(&mut district, w, d);
+                        parks.draw(parent, &mut meshes, &mut materials, &server);
                     }
                     pavement.build(&mut district.paving, parent, &mut meshes);
                     bake(district, parent, &mut meshes, &mut materials, &server);
@@ -229,7 +277,7 @@ pub(super) fn draw(
             }
             FarShops | NearShops => {
                 let (side, setback, angle) = if job.next == FarShops {
-                    (-1., 8., 0.)
+                    (-1., if curbside { FAR_QUAY + 5.1 } else { 8. }, 0.)
                 } else {
                     (1., 20.7, std::f32::consts::PI)
                 };
@@ -241,8 +289,11 @@ pub(super) fn draw(
                     commands.entity(job.root).with_children(|parent| {
                         let mut shops = Block::default();
                         let depth = d + setback;
-                        let clock =
-                            streets::frontage(&mut shops, w, -depth, site.archetype, side > 0.);
+                        let clock = if curbside && side < 0. {
+                            streets::canal_bank(&mut shops, w, -depth)
+                        } else {
+                            streets::frontage(&mut shops, w, -depth, site.archetype, side > 0.)
+                        };
                         parent
                             .spawn((
                                 Transform::from_rotation(Quat::from_rotation_y(angle)),
@@ -275,13 +326,16 @@ pub(super) fn draw(
         return;
     }
     let mut lawn = Batch::default();
+    let mut courtyards = streets::Gardens::default();
     let mut berths = Batch::default();
     let mut tileset = Batch::default();
     let mut service_lights = Vec::new();
-    if matches!(
-        site.archetype,
-        SiteArchetype::ParkingLot | SiteArchetype::GasStation
-    ) {
+    if !curbside
+        && matches!(
+            site.archetype,
+            SiteArchetype::ParkingLot | SiteArchetype::GasStation
+        )
+    {
         streets::verges(&mut lawn, w, d, road);
     }
     // The shore ends one tile inland from the quay edge. The water below
@@ -291,11 +345,14 @@ pub(super) fn draw(
     } else {
         -d
     };
-    if site.archetype != SiteArchetype::Dirtworks {
+    if !matches!(
+        site.archetype,
+        SiteArchetype::Dirtworks | SiteArchetype::Frostpeak
+    ) {
         b.paving.block(
             [0., -0.11, (d + back) * 0.5],
             [2. * w, 0.22, d - back],
-            0xffffff,
+            if curbside { 0xbed1e5 } else { 0xffffff },
         );
     }
     // Fixed artwork has no collision semantics beyond its underlying grass.
@@ -305,6 +362,7 @@ pub(super) fn draw(
         .get(&site.archetype)
         .and_then(|m| maps.get(m));
     let tiles = map
+        .filter(|_| !curbside)
         .and_then(|m| m.map.layers().find(|l| l.name == "tiles"))
         .and_then(|l| l.as_tile_layer());
     let mut separate = Vec::new();
@@ -316,6 +374,9 @@ pub(super) fn draw(
             let p = center(i, j);
             let (x, z) = (p.x, p.z);
             let t = grid.get_content(i, j);
+            if curbside {
+                streets::curbside(&mut b, &mut separate, grid, i, j, p);
+            }
             let id = tiles
                 .as_ref()
                 .and_then(|l| l.get_tile(i, grid.height - 1 - j))
@@ -354,9 +415,12 @@ pub(super) fn draw(
                 locations::fleet(&mut b, grid, i, j, p);
             }
             match t {
+                SledBay | SnowTrail => {}
+                Empty | Grass if site.archetype == SiteArchetype::Frostpeak => {}
                 QuarryBay => {} // Permanent striping and gantries belong to the district.
                 Empty | Grass | Road | Entry | Exit | LoadingZone
                     if site.archetype == SiteArchetype::Dirtworks => {}
+                Empty | Grass if curbside => courtyards.tile(&mut b, grid, i, j, p),
                 Empty | Grass => forecourt::verge(&mut b, &mut lawn, grid, i, j, p, site.archetype),
                 Road | Entry | Exit => {
                     if j == grid.entry_pos.1 {
@@ -410,6 +474,7 @@ pub(super) fn draw(
                         );
                     }
                 }
+                Concrete if site.archetype == SiteArchetype::Frostpeak => {}
                 Concrete if site.archetype == SiteArchetype::ScooterHub => {
                     locations::paving(
                         &mut tileset,
@@ -424,6 +489,7 @@ pub(super) fn draw(
                 }
                 Planter if matches!(id, 154 | 158 | 162) => locations::produce(&mut b, x, z, id),
                 SolarPad => utilities::solar(sight::separate(&mut separate), x + 4., z - 2.),
+                OfficeBackdrop if curbside => {}
                 StoreWall | Storefront | StoreEntrance | OfficeBackdrop | MallFacade => {
                     let height = if t == OfficeBackdrop { 7.6 } else { 3.9 };
                     b.brick
@@ -448,6 +514,7 @@ pub(super) fn draw(
                     service_lights.push(front);
                     service_lights.push(front - Vec3::Z * (sz as f32 * 4. - 0.962));
                 }
+                LightPole if curbside => service_lights.push(streets::lantern(&mut b, i, p)),
                 LightPole | GasStationSign => {
                     b.fixtures.post(x, z, 0., 5., 0.1, STEEL);
                     for k in 0..3 {
@@ -458,6 +525,7 @@ pub(super) fn draw(
                         );
                     }
                 }
+                CanopyColumn | StreetTree if site.archetype == SiteArchetype::Frostpeak => {}
                 CanopyColumn | GaragePillar | Bollard => {
                     b.stone
                         .post(x, z, 0., if t == Bollard { 1. } else { 4. }, 0.26, STONE)
@@ -496,6 +564,17 @@ pub(super) fn draw(
     let root = commands
         .spawn((Transform::default(), Visibility::default()))
         .with_children(|parent| {
+            if site.archetype == SiteArchetype::Frostpeak {
+                frostpeak::plough(
+                    grid,
+                    center,
+                    &mut b,
+                    parent,
+                    &mut meshes,
+                    &mut materials,
+                    &server,
+                );
+            }
             canopy::build(grid, center, parent, &mut meshes, &mut materials, &server);
             masts::build(
                 grid,
@@ -506,6 +585,9 @@ pub(super) fn draw(
                 &mut materials,
                 &server,
             );
+            if curbside {
+                courtyards.draw(parent, &mut meshes, &mut materials, &server);
+            }
             pavement.build(&mut b.paving, parent, &mut meshes);
             pavement.build(&mut berths, parent, &mut meshes);
             bake(b, parent, &mut meshes, &mut materials, &server);

@@ -134,6 +134,7 @@ fn parked_inlets_clear_the_wheels_and_have_full_flange_support() {
         (Tractor, None),
         (Scooter, None),
         (Motorcycle, None),
+        (Snowmobile, None),
         (Speedboat, None),
     ] {
         let mut socket = inlet(kind, variant);

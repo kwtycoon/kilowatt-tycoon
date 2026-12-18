@@ -67,7 +67,8 @@
     <script>
     window.dataLayer = window.dataLayer || [];
     function gtag(){dataLayer.push(arguments);}
-    if (location.hostname.endsWith('tycoon.com')) {
+    const siteOpening = /^#(embed|site)=/.test(location.hash);
+    if (!siteOpening && location.hostname.endsWith('tycoon.com')) {
       var s = document.createElement('script');
       s.async = true;
       s.src = 'https://www.googletagmanager.com/gtag/js?id=G-7HZ49YK3E6';
@@ -100,7 +101,7 @@
                 return;
             }
             started = true;
-            launchGame(loadGame);
+            launchGame(loadGame, siteOpening);
         }
 
         function startGame() {
@@ -226,7 +227,9 @@
 <script src="assets/js/audio.js"></script>
 <script src="assets/js/launch.js"></script>
 <script>
-    if (location.hash === '#play') {
+    if (siteOpening) {
+        showGame();
+    } else if (location.hash === '#play') {
         history.replaceState({ view: 'splash' }, '', location.pathname + location.search);
         startGame();
     }

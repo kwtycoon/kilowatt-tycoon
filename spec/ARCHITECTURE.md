@@ -1,5 +1,16 @@
 # Kilowatt Tycoon architecture
 
+## Design philosophy
+
+**Reuse what exists. Compose the pieces.** When adding a capability, first ask who already owns each fact, rule and interaction. Build the smallest adapter that lets those owners work together.
+
+* **Keep one owner for each decision.** The game and native simulator share the engine's rules. Viewing a remote network must leave its clock and controls with the server. Starting a game from a snapshot creates a new company with its own clock and decisions.
+* **Adopt existing standards at the level that fits.** Start with a protocol where it is already deployed. Otherwise reuse its objects, field names, identifiers, units and meanings. A partner can supply the useful fields through its existing API. Implementing a subset does not establish protocol compliance.
+* **Separate integration from presentation.** Keep credentials, provider-specific joins and transport in adapters. The game chooses the camera, representative vehicle art and bay placement. Add a shared field only when an actual use case needs it. Record its owner and meaning.
+* **Prove reuse incrementally.** Connect one real producer and one consumer, exercise failures and compare against the original path before extracting more. Leave the game playable at each step.
+
+The [browser handoff](BROWSER_VIEWER.md) composes OCPI Locations and Sessions, optional OCPP measurements and the existing v2 game. The host supplies opening conditions once. The same Bevy world handles everything that follows. The [CSMS guide](CSMS_INTEGRATION.md) walks through the integration.
+
 ## Where the game runs
 
 The desktop and browser games use one Bevy world. [The executable](../src/main.rs) installs [ChargeOpsPlugin](../src/lib.rs) for the simulation and shared UI. The 3D build adds [LivePlugin](../v2/live/mod.rs). Switching views with F6 keeps the company, entities, work orders and clock.
@@ -299,7 +310,7 @@ Run `cargo v2-check scooter_alley_clears -- --nocapture` for a sample of four op
 
 To reproduce a failed run, copy the involved vehicles into a [closing queue test](../src/systems/northstar_movement/queue_test/closing.rs). Use each vehicle's occupied cell, next waypoint, remaining route, fraction of the current step, direction of travel and bay. Include the vehicles immediately behind the blockage. Even a rider on a different route can occupy the only space for reversing. Run `cargo v2-check queue_test::closing` to check that every vehicle reaches the exit without skipping cells or crossing another vehicle's center.
 
-Keep [turn clearance](../src/systems/northstar_movement/sweep.rs) separate from [deadlock recovery](../src/systems/northstar_movement/junction.rs). A stopped rider can reserve another driver's only retreat. The junction follows those reservations and chooses one safe move. Cancelled road arrivals can return to the centre they still own. A through driver at the entrance can back up and wait on the same route. Boats keep their separate fairway rules.
+Keep [turn clearance](../crates/kwt-engine/src/traffic/sweep.rs) separate from [deadlock recovery](../crates/kwt-engine/src/traffic/junction.rs). A stopped rider can reserve another driver's only retreat. The junction follows those reservations and chooses one safe move. Cancelled road arrivals can return to the centre they still own. A through driver at the entrance can back up and wait on the same route. Boats keep their separate fairway rules.
 
 Grid positions alone miss the rear swing of a reversing model. Run `cargo v2-check reversing_rider_clears` for a [headless collision check](../v2/live/parking_test/clearance.rs) using the actual turning curve and body dimensions. Follow with `v2/tools/verify-live.sh --quick fleet fleet-fast` to check the rendered vehicles at both speeds.
 

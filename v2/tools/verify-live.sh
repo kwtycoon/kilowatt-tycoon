@@ -20,7 +20,7 @@ traffic wear service garage garage-practice garage-hire garage-rates garage-clea
 garage-flow garage-ac garage-tech garage-live garage-fatal garage-touch
 garage-rework garage-fit garage-rack jam jam-tech jam-guard jam-overview jam-close
 management upgrades lighting parking cast people incidents hero navigation preopen
-sites open-days fleet fleet-fast bays panels marina connectors dirtworks'
+sites open-days fleet fleet-fast bays panels marina connectors dirtworks frostpeak frostpeak-takeoff frostpeak-film'
 variants='garage-canopy garage-canopy-ac garage-canopy-tech garage-rates-ant
 garage-rates-mallard garage-exit garage-filter garage-50 garage-100 garage-150
 garage-350 garage-350-touch marina-rescue'
@@ -56,7 +56,7 @@ else
 fi
 game="${CARGO_TARGET_DIR:-target}/debug/kilowatt_tycoon"
 export BEVY_ASSET_ROOT="$PWD" CARGO_MANIFEST_DIR="$PWD" RUST_LOG="${RUST_LOG:-warn}"
-unset KW_TOUR_FRAMES KW_SAVE_DIR
+unset KW_TOUR_FRAMES KW_FROSTPEAK_FRAMES KW_SAVE_DIR
 output=${KW_VERIFY_DIR:-}
 logs=${output:-v2/captures}/checks
 mkdir -p "$logs"

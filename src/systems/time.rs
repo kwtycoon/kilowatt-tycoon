@@ -380,6 +380,56 @@ mod tests {
     }
 
     #[test]
+    fn real_time_obeys_separate_battery_request_and_cabinet_limit() {
+        use kwt_engine::control::OutletControl;
+        for fps in [30, 120] {
+            let (mut app, customer) = service_session(fps);
+            let world = app.world_mut();
+            world
+                .resource_mut::<GameClock>()
+                .set_speed(GameSpeed::RealTime);
+            let mut driver = world.get_mut::<Driver>(customer).unwrap();
+            let id = driver.assigned_charger.unwrap();
+            driver.resume_charge(10., Some(0.4), Some(0.9), Some(100.), Some(60.));
+            world.get_mut::<Charger>(id).unwrap().requested_power_kw = 60.;
+            world.entity_mut(id).insert(OutletControl {
+                ceiling_kw: Some(40.),
+                ..default()
+            });
+            // 40 kW for 45 s delivers 0.5 kWh. A paused second does not count.
+            for frame in 0..45 * fps {
+                if frame == fps {
+                    app.world_mut().resource_mut::<GameClock>().pause();
+                    for _ in 0..fps {
+                        app.update();
+                    }
+                    app.world_mut().resource_mut::<GameClock>().resume();
+                }
+                app.update();
+            }
+            let world = app.world_mut();
+            let unit = world.get::<Charger>(id).unwrap();
+            assert_eq!(unit.rated_power_kw, 100.);
+            assert_eq!(unit.requested_power_kw, 60.);
+            assert!((unit.current_power_kw - 40.).abs() < 0.001);
+            let driver = world.get::<Driver>(customer).unwrap();
+            assert!((driver.charge_received_kwh - 10.5).abs() < 0.00001);
+            assert!((driver.battery().soc - 0.405).abs() < 0.00001);
+            assert!(!world.resource::<GameClock>().in_service());
+            assert!((world.resource::<GameClock>().game_time - 45.).abs() < 0.00001);
+            world.get_mut::<OutletControl>(id).unwrap().ceiling_kw = Some(0.);
+            app.update();
+            assert_eq!(app.world().get::<Charger>(id).unwrap().current_power_kw, 0.);
+            app.world_mut()
+                .get_mut::<OutletControl>(id)
+                .unwrap()
+                .ceiling_kw = None;
+            app.update();
+            assert!((app.world().get::<Charger>(id).unwrap().current_power_kw - 60.).abs() < 0.001);
+        }
+    }
+
+    #[test]
     fn service_outage_pays_only_prior_delivery_without_a_completion_or_fault() {
         for (delivered, restored, closing) in [
             (12., false, false),

@@ -167,11 +167,7 @@ pub(super) fn inject_fault(charger: &mut Charger, fault_type: FaultType, game_ti
     // Degrade reliability on fault occurrence (severity-based)
     charger.degrade_reliability_fault(&fault_type);
     // Immediately clear ALL session state to prevent any power flow
-    charger.is_charging = false;
-    charger.current_power_kw = 0.0;
-    charger.requested_power_kw = 0.0;
-    charger.allocated_power_kw = 0.0;
-    charger.session_start_game_time = None;
+    charger.stop_session();
 }
 
 /// Mechanical release happens after the energy ledger has closed. A head

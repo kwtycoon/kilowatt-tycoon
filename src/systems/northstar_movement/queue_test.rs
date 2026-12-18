@@ -1,7 +1,7 @@
 //! Exercise the customer queue through actual closing time without rendering.
-//! Uses normal demand and real charge durations. Repeat the five layouts with
-//! `KW_TRAFFIC_RUNS=50 cargo v2-check queue_test:: -- --nocapture`. For a
-//! sweep of all bay positions use `cargo v2-check queue_test -- --ignored --nocapture`.
+//! Uses normal demand and real charge durations. Repeat all layouts with
+//! `KW_TRAFFIC_RUNS=50 cargo v2-check -- queue_test:: --nocapture`. For a
+//! sweep of all bay positions use `cargo v2-check -- queue_test --ignored --nocapture`.
 mod closing;
 
 use super::*;
@@ -14,7 +14,7 @@ use std::collections::{HashMap, HashSet};
 
 type Unit = ((i32, i32), ChargerPadType);
 
-// Use the same pads as the four-day native playtest.
+// Cover starter lots as well as installations with several cabinets.
 #[test]
 fn first_street_clears() {
     check(SiteArchetype::ParkingLot, &[(4, 5), (8, 9)]);
@@ -41,6 +41,45 @@ fn scooter_alley_clears() {
 #[test]
 fn dirtworks_clears() {
     check(SiteArchetype::Dirtworks, &[(8, 10), (12, 10), (20, 10)]);
+}
+
+#[test]
+fn frostpeak_resort_clears() {
+    check(
+        SiteArchetype::Frostpeak,
+        &[(7, 7), (9, 12), (15, 7), (17, 12)],
+    );
+}
+
+#[test]
+fn frostpeak_sled_and_car_queues_stay_separate_even_at_capacity() {
+    use crate::components::VehicleType::{Snowmobile, Suv};
+    use crate::resources::TileContent::SnowTrail;
+    let grid = load_site(SiteArchetype::Frostpeak).grid;
+    assert_ne!(grid.vehicle_entry(Snowmobile), grid.vehicle_entry(Suv));
+    assert_ne!(grid.vehicle_exit(Snowmobile), grid.vehicle_exit(Suv));
+    let bays = grid.get_parking_bays();
+    assert_eq!(bays.len(), 10);
+    assert_eq!(grid.waiting_spaces.len(), 4);
+    for (kind, expected) in [(Snowmobile, 4), (Suv, 6)] {
+        let available: Vec<_> = bays
+            .iter()
+            .copied()
+            .filter(|&(x, y)| grid.get_content(x, y).accepts_vehicle(kind))
+            .collect();
+        assert_eq!(available.len(), expected);
+        let mut line = Vec::new();
+        for _ in 0..2 {
+            let (x, y) = grid
+                .find_waiting_tile(&line, &available, &available)
+                .unwrap();
+            assert_eq!(grid.get_content(x, y) == SnowTrail, kind == Snowmobile);
+            line.push((x, y));
+        }
+        // A full line may never spill into the other network, even if
+        // both of its waiting spaces are available.
+        assert_eq!(grid.find_waiting_tile(&line, &available, &available), None);
+    }
 }
 
 #[test]
@@ -189,10 +228,7 @@ fn record_exits(
 
 fn run_day(site: SiteState, units: &[Unit], fps: usize, speed: GameSpeed) -> Outcome {
     let file = site.name.clone();
-    let exit = site.grid.exit_pos;
-    let fairway = site
-        .grid
-        .vehicle_exit(crate::components::VehicleType::Speedboat);
+    let site_id = site.id;
     let mut app = station_app(site, units, fps, speed);
     let mut visits = HashMap::new();
     let mut queued = HashSet::new();
@@ -255,11 +291,12 @@ fn run_day(site: SiteState, units: &[Unit], fps: usize, speed: GameSpeed) -> Out
             if let Some(last) = visits.insert(e, pos) {
                 skipped += usize::from((last.as_ivec3() - pos.as_ivec3()).abs().element_sum() > 1);
             }
-            let target = if kind == crate::components::VehicleType::Speedboat {
-                fairway
-            } else {
-                exit
-            };
+            let target = world
+                .resource::<MultiSiteManager>()
+                .get_site(site_id)
+                .unwrap()
+                .grid
+                .vehicle_exit(kind);
             if (pos.x as i32, pos.y as i32) != target {
                 eprintln!("{file} {e:?} removed away from exit at {pos:?}");
                 forced += 1;

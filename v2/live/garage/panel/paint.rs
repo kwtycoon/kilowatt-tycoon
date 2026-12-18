@@ -26,6 +26,16 @@ impl Finish {
             }),
         ])
     }
+
+    /// Keep the portable LCD readable in both direct sun and night scenes.
+    /// Only its digits and unit symbols use this copy of the label material.
+    pub(super) fn backlit(&self, materials: &mut Assets<StandardMaterial>) -> Self {
+        let mut surfaces = self.0.clone();
+        let mut screen = materials.get(&surfaces[2]).expect("label sheet").clone();
+        screen.unlit = true;
+        surfaces[2] = materials.add(screen);
+        Self(surfaces)
+    }
 }
 
 /// Share the same GPU buffers between all the moving breakers. Visibility

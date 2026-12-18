@@ -181,6 +181,11 @@ enum Limb {
 #[derive(Component)]
 pub(super) struct AntMouth;
 
+/// The lower half of Mallard's bill can articulate independently of
+/// the head. It shares a material in the portrait and field editions.
+#[derive(Component)]
+pub(super) struct LowerBill;
+
 /// Signed side in model space. The radio is on Antonia's left (+X).
 #[derive(Component, Clone, Copy, Debug)]
 pub(super) struct Antenna {
@@ -356,6 +361,16 @@ impl Models<'_> {
                         surface.insert(MeshMaterial3d(handle.clone()));
                     } else {
                         surface.insert(MeshMaterial3d(material.clone()));
+                    }
+                    if kind == Mallard
+                        && node.name == "Head"
+                        && self
+                            .files
+                            .get(&self.art.files[index(kind)])
+                            .and_then(|file| file.named_materials.get("Warm lower mandible"))
+                            == Some(material)
+                    {
+                        surface.insert(LowerBill);
                     }
                     if node.name == "Lids" {
                         surface.insert((

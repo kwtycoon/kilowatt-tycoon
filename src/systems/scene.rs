@@ -21,6 +21,11 @@ use crate::systems::sprite::get_charger_image;
 #[cfg(test)]
 mod tests;
 
+/// Track the purchased pad independently of the exact nameplate. A
+/// 120 kW unit on the 150 kW model must survive unrelated grid edits.
+#[derive(Component)]
+pub struct InstalledPad(ChargerPadType);
+
 /// Resource tracking last processed grid revision per site for charger sync.
 /// Systems use this to detect when the grid has changed and needs re-sync.
 #[derive(Resource, Default)]
@@ -1205,6 +1210,7 @@ pub fn sync_chargers_with_grid(
     mut commands: Commands,
     mut multi_site: ResMut<crate::resources::MultiSiteManager>,
     existing_chargers: Query<(Entity, &Charger, &crate::components::BelongsToSite)>,
+    models: Query<&InstalledPad>,
     image_assets: Res<ImageAssets>,
     images: Res<Assets<Image>>,
     mut sync_revision: ResMut<ChargerSyncRevision>,
@@ -1263,7 +1269,12 @@ pub fn sync_chargers_with_grid(
                     || grid
                         .get_tile(pos.0, pos.1)
                         .and_then(|tile| tile.charger_type)
-                        .is_some_and(|pad| pad.power_kw() != charger.rated_power_kw)
+                        .is_some_and(|pad| {
+                            models.get(entity).map_or_else(
+                                |_| pad.power_kw() != charger.rated_power_kw,
+                                |installed| pad != installed.0,
+                            )
+                        })
                 {
                     replacements.push((pos, entity));
                 } else {
@@ -1356,7 +1367,7 @@ pub fn sync_chargers_with_grid(
             installation.kit.install(&mut charger);
         }
 
-        spawn_grid_charger(
+        let entity = spawn_grid_charger(
             &mut commands,
             &image_assets,
             &images,
@@ -1364,6 +1375,9 @@ pub fn sync_chargers_with_grid(
             site_id,
             charger,
         );
+        commands
+            .entity(entity)
+            .insert(InstalledPad(*charger_pad_type));
 
         if has_video_ad_selected {
             if video_ad_enabled {

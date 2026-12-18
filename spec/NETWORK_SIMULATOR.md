@@ -11,8 +11,9 @@ Build [`kwt-engine`](SIMULATION_ENGINE.md#crate-boundaries) incrementally with t
 Run `tools/network/run.sh` from the repo root. [Setup and scope](../tools/network/README.md) covers sign-in, live protocol options, inventory pulls and the repair-order API. [Measurements](NETWORK_BENCHMARK.md) cover the one-site proof, ten-world baseline and two-site protocol tests.
 
 * [The owner](../tools/network/runtime.py) drives one native [network](../src/systems/headless/network.rs). Each site owns a Bevy world. The network owns company cash, the fleet manager and the technician calendar. The owner journals inputs in SQLite and checks replay before reconnecting.
+* The [native scale runner](../tools/network/README.md#hundreds-of-native-sites) exercises hundreds of sites and thousands of chargers with the same network coordinator. Each site runs at full speed even when the host requests only aggregate totals or views one site. [Measure connected capacity separately](NETWORK_BENCHMARK.md#native-networks) before expanding the browser pilot.
 * [The console](../tools/network/dashboard.js) interpolates poses and shows measured power, visits, physical connector stages and activity. The console also uses the [game’s F2 monitor](../assets/js/protocol_feed.js) to trace [simulated driver tokens](../tools/network/README.md#follow-a-driver) across protocols. The game remains a local client. Its 3D view has no remote login yet.
-* The local pilot exercises E0–E8 and the browser and inventory portions of E9. The original gates below retain the goals for an independent CSMS, partner interoperability, long-running recovery, cloud hosting and an in-game remote viewer. Current measurements apply to this machine and workload only.
+* The local pilot exercises E0–E8 and the browser and inventory portions of E9, including [read-only site imports](BROWSER_VIEWER.md) through OCPI. Independent CSMS testing, partner interoperability, long-running recovery, cloud hosting and synchronized server motion remain separate gates. Current measurements apply to this machine and workload only.
 
 ## Runner dependencies
 
@@ -53,6 +54,12 @@ Run one site and then ten independent copies of that same Quick Charge Express w
 
 **Decision.** At 30 Hz the ten worlds together have about 33.3 ms per step. The proposed target is a 99th percentile step time within that budget, no growing backlog and matching site outcomes in every run. Report missed deadlines even when the target is met. If ten fall behind, profile routing, movement, handling, power and billing separately. Measure a smaller site count or test another process. Keep physical behavior and timing intact. Repeat the benchmark on each candidate host.
 
+## Native capacity
+
+Use `network scale 250 270` as a repeatable 2,000-charger workload. Each site owns eight cabinets on the existing First Street map. Preserve the full movement, handling, dispatch, metering and departure schedule. Require all chargers to supply power concurrently, one payment and exit per visit and no accumulating simulation lag. Run the [control and subscription check](../tools/network/test_scale.py) separately. The historical one- and ten-site proofs remain the trace comparison for changes to the game.
+
+Keep a single coordinator while the [measured workload](NETWORK_BENCHMARK.md#native-networks) fits. Scale the detail feed with the number of viewed sites. A subscriber change only affects serialization. On a larger host, measure the tick budget again with protocol traffic, durability and subscribers enabled before introducing parallel workers. Preserve the input cutoff and deterministic posting order across workers.
+
 ## Two-site integration test
 
 Use this separate functional fixture to catch interference between different sites. The ten-site benchmark measures capacity. This test checks independent routing, electrical limits and controls. Run each step without a browser.
@@ -66,7 +73,7 @@ These are proposed test settings. The site names and [archetype geography](../sr
 
 | Step | Exercise | Pass condition |
 | --- | --- | --- |
-| E6 · Local | Script four arrivals on the flat part of the [battery curves](../src/components/driver/battery.rs). Keep weather and density neutral, with no solar, storage or random incidents. Advance at 30 Hz. | Compare steady intervals after all four vehicles have driven in and connected. Edison stays within 180 kVA. First Street supplies 23 kW. Each site matches its own run in isolation, even with site order reversed. |
+| E6 · Local | Script four arrivals on the flat part of the [battery curves](../crates/kwt-engine/src/driver/battery.rs). Keep weather and density neutral, with no solar, storage or random incidents. Advance at 30 Hz. | Compare steady intervals after all four vehicles have driven in and connected. Edison stays within 180 kVA. First Street supplies 23 kW. Each site matches its own run in isolation, even with site order reversed. |
 | E7 · In memory | After 60 seconds of concurrent charging cap `DC-01` at 20 kW. Withdraw idle `AC-03` and restore it. Clear the cap. | `DC-02` can use the freed capacity. The AC sessions continue unchanged. First-come order returns after clearing. Reconcile outlet Wh, vehicle energy, receipts and utility intervals including losses. |
 | E7 · Connected | Repeat with a loopback CSMS and then a test backend. Use the hybrid setup below with an availability override for `AC-03`. | Five independent sockets and four confirmed transactions. Correlate each meter and stop with its outlet transaction. Only real station traffic reaches the peer. |
 | E8 · Company | Enable the shared ledger with a positive tariff. Replay one receipt. | Four completed visits in this fixture yield four charging payments. The balance is unchanged on replay. |
@@ -196,11 +203,13 @@ Expose the order, assignment, travel, wait, work and result through status reads
 
 ## Browser and feed
 
+The [browser game](BROWSER_VIEWER.md) can start from either pilot site. The [local adapter](VIEWER_LOCAL.md#connect-the-native-network-pilot) reads OCPI inventory and sessions plus optional OCPP outlet measurements. Each click starts a temporary local game with its own actors, clock, traffic and F2 feed. The console retains network control and its network-wide F2 feed.
+
 1. Authenticate the operator and check network membership. Give viewers read access, operators scoped commands and administrators configuration access. Keep credentials out of browsers and logs.
 2. Send a timestamped summary and site snapshot with stable vehicle IDs, position, heading, speed, movement phase, queue and bay assignments, connector progress and meter state. Include event sequence numbers. On gaps, replay retained events or refresh. Bound subscriber queues and flag stale sites.
 3. Submit commands with operation IDs and target revisions. Show pending, rejected and observed states. Use the owning backend's administrative API for delegated actions or show them as unavailable.
 4. Supply a remote source for the [F2 feed](../README.md#nerd-curtain). The current [WASM bridge](../src/protocol_feed.rs) publishes tab-local logs. Preserve direction, site, charger, visit, transaction and call correlation. Keep protocol records distinct from simulation events.
-5. Start the 3D viewer read-only. Interpolate between authoritative vehicle poses. Render steering, wheels, pedestrians and cable motion from observed state. The browser cannot advance traffic, finish a plug operation or settle a visit. Keep campaign saves and leaderboard submissions disabled in remote mode.
+5. For exact motion, add the simulator's authoritative vehicle poses and physical contact stages to the existing read-only 3D visit. Interpolate those poses instead of inferring travel from OCPI. A remote browser cannot advance server traffic, finish a plug operation or settle a visit. Keep campaign saves and leaderboard submissions disabled in remote mode.
 
 Closing a tab ends its subscription. Changing the selected site affects only that viewer. An explicit stop drains or interrupts remaining sessions and closes connections.
 

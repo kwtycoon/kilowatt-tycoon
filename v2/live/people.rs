@@ -17,6 +17,8 @@ mod rig;
 mod sidewalk;
 #[cfg(test)]
 pub(super) use sidewalk::clearance;
+#[cfg(target_arch = "wasm32")]
+pub(super) use sidewalk::install_walkers;
 mod hands;
 mod tailor;
 use bevy::{camera::visibility::VisibilitySystems, prelude::*};
@@ -123,6 +125,8 @@ struct Motion {
     brace: Vec3,
     impatience: f32,
     steering: f32,
+    /// Weight transfer over the running boards, in metres.
+    unweight: f32,
     helmet: bool,
     cabin: Option<traffic::DriverSeat>,
 }
@@ -143,6 +147,7 @@ impl Motion {
             brace: vec3(-0.05, 0.95, 0.5),
             impatience: 0.,
             steering: 0.,
+            unweight: 0.,
             helmet: false,
             cabin: None,
         }
@@ -256,6 +261,30 @@ struct Cast {
     lacquer: Option<Handle<StandardMaterial>>,
     glass: Option<Handle<StandardMaterial>>,
     tools: Option<grinder::Stock>,
+}
+
+fn helmet_fit(role: Role, head: Transform) -> Transform {
+    // Place the shell and visor over the same fitted skull.
+    let (dx, dy, dz, h) = match role.costume().0 {
+        cast::Model::Pilot => (0.003, -0.012, -0.063, 0.975),
+        cast::Model::Skater => (0.003, -0.019, -0.071, 0.94),
+        cast::Model::Mechanic => (0., -0.009, -0.062, 0.99),
+        _ => (0., 0., 0., 1.),
+    };
+    head.mul_transform(Transform::from_xyz(dx, dy, dz).with_scale(vec3(1., h, 1.)))
+}
+
+fn rider_finish(glass: bool) -> StandardMaterial {
+    let (coat, roughness, metal) = if glass {
+        (0.9, 0.136, 0.42)
+    } else {
+        (0.66, 0.258, 0.18)
+    };
+    StandardMaterial {
+        clearcoat: coat,
+        clearcoat_perceptual_roughness: if glass { 0.106 } else { 0.19 },
+        ..lot::finish(0xffffff, roughness, metal)
+    }
 }
 
 fn actor_meshes(role: Role, meshes: &mut Assets<Mesh>) -> Vec<(Bone, Handle<Mesh>)> {
@@ -428,7 +457,10 @@ fn sync(
             let parked = driver
                 .is_some_and(|d| d.assigned_bay.is_some() && d.state == DriverState::Charging)
                 && movement.is_none_or(|m| m.phase == MovementPhase::Parked);
-            let ride = matches!(kind, VehicleType::Scooter | VehicleType::Motorcycle);
+            let ride = matches!(
+                kind,
+                VehicleType::Scooter | VehicleType::Motorcycle | VehicleType::Snowmobile
+            );
             let variant = actors
                 .get(&entity)
                 .and_then(|a| a.role.look())
@@ -514,19 +546,14 @@ fn sync(
         let actor = match actors.entry(entity) {
             std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
             std::collections::hash_map::Entry::Vacant(entry) => {
-                let Some(skin) = library.spawn(&mut commands, role) else {
+                let Some(skin) = library.outdoor(&mut commands, role, &mut meshes, &mut mats)
+                else {
                     continue;
                 };
                 #[cfg(not(target_arch = "wasm32"))]
                 commands.entity(skin.body).insert(WornBy(entity));
                 let surface = if matches!(role, Role::Rider(..)) {
-                    lacquer.get_or_insert_with(|| {
-                        mats.add(StandardMaterial {
-                            clearcoat: 0.66,
-                            clearcoat_perceptual_roughness: 0.19,
-                            ..lot::finish(0xffffff, 0.258, 0.18)
-                        })
-                    })
+                    lacquer.get_or_insert_with(|| mats.add(rider_finish(false)))
                 } else {
                     fabric.get_or_insert_with(|| mats.add(lot::finish(0xffffff, 0.435, 0.096)))
                 };
@@ -539,13 +566,7 @@ fn sync(
                     .map(|(bone, mesh)| {
                         let material = if matches!(bone, Bone::Visor) {
                             glass
-                                .get_or_insert_with(|| {
-                                    mats.add(StandardMaterial {
-                                        clearcoat: 0.9,
-                                        clearcoat_perceptual_roughness: 0.106,
-                                        ..lot::finish(0xffffff, 0.136, 0.42)
-                                    })
-                                })
+                                .get_or_insert_with(|| mats.add(rider_finish(true)))
                                 .clone()
                         } else {
                             surface.clone()
@@ -855,17 +876,7 @@ fn sync(
         }
         for &(bone, part) in &actor.parts {
             let local = match bone {
-                Bone::Helmet | Bone::Visor => {
-                    // Place the shell and visor over the same fitted skull.
-                    let (dx, dy, dz, h) = match role.costume().0 {
-                        cast::Model::Pilot => (0.003, -0.012, -0.063, 0.975),
-                        cast::Model::Skater => (0.003, -0.019, -0.071, 0.94),
-                        cast::Model::Mechanic => (0., -0.009, -0.062, 0.99),
-                        _ => (0., 0., 0., 1.),
-                    };
-                    solved.joints[17]
-                        .mul_transform(Transform::from_xyz(dx, dy, dz).with_scale(vec3(1., h, 1.)))
-                }
+                Bone::Helmet | Bone::Visor => helmet_fit(role, solved.joints[17]),
                 Bone::Prop => solved.prop,
             };
             place(part, local);
@@ -935,7 +946,7 @@ fn beside(
         1.
     };
     let gap = match kind {
-        VehicleType::Scooter | VehicleType::Motorcycle => 0.86,
+        VehicleType::Scooter | VehicleType::Motorcycle | VehicleType::Snowmobile => 0.86,
         VehicleType::Bus | VehicleType::Semi | VehicleType::Firetruck => 1.53,
         _ => 1.38,
     };

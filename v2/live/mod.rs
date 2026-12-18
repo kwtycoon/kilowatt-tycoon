@@ -21,6 +21,7 @@ mod drawer;
 mod effects;
 mod energy;
 mod equipment;
+mod frostpeak;
 mod garage;
 mod handling;
 mod host;
@@ -43,6 +44,7 @@ mod operators;
 mod people;
 mod photo;
 mod power_map;
+mod preview;
 #[cfg(not(target_arch = "wasm32"))]
 mod record;
 mod records;
@@ -86,9 +88,10 @@ pub fn register_assets(app: &mut App) {
         // same handles for that view without delaying the operator picker.
         let web = |root: String| {
             AssetSourceBuilder::default().with_reader(move || {
-                Box::new(web_assets::WebAssets(
-                    bevy::asset::io::wasm::HttpWasmAssetReader::new(&root),
-                ))
+                Box::new(web_assets::WebAssets {
+                    http: bevy::asset::io::wasm::HttpWasmAssetReader::new(&root),
+                    root: root.clone(),
+                })
             })
         };
         app.register_asset_source("kw", web(web_assets::art_root()));
@@ -133,7 +136,7 @@ impl Plugin for LivePlugin {
         interface(app);
         field_work(app);
         actors(app);
-        dirtworks::install(app);
+        preview::install(app);
         #[cfg(not(target_arch = "wasm32"))]
         if std::env::args().any(|s| matches!(s.as_str(), "--catalog-assets" | "--catalog-addons")) {
             catalog::install(app);
@@ -160,22 +163,13 @@ fn scene(app: &mut App) {
                 navigation::restore_cursor.after(bevy::ui::UiSystems::Focus),
             ),
         )
-        .add_systems(Startup, toolbar)
         .add_systems(
             Update,
             navigation::read
+                .run_if(not(resource_exists::<frostpeak::takeoff::Take>))
                 .after(photo::toggle)
                 .before(kilowatt_tycoon::systems::GameSystemSet::BuildInput)
                 .before(kilowatt_tycoon::systems::GameSystemSet::Input),
-        )
-        .add_systems(
-            PostUpdate,
-            (
-                lens_controls,
-                observe::track.run_if(not(any_match_filter::<management::BlockingModal>)),
-            )
-                .chain()
-                .before(sync_camera),
         )
         .add_systems(Startup, (setup, lot::prepare))
         .add_systems(PostStartup, share_target)
@@ -204,9 +198,22 @@ fn scene(app: &mut App) {
     );
     lighting::install(app);
     terrain::install(app);
+    // Traffic, mooring lines and leads can acquire a visible mesh after
+    // transforms propagate. Include them in the very first render extract.
+    app.configure_sets(
+        PostUpdate,
+        VisibilitySystems::CheckVisibility
+            .before(bevy::pbr::check_entities_needing_specialization::<StandardMaterial>),
+    );
+    photo::install(app);
+    observe::install(app);
 }
 
 fn interface(app: &mut App) {
+    app.add_systems(Startup, toolbar).add_systems(
+        PostUpdate,
+        lens_controls.before(observe::track).before(sync_camera),
+    );
     input::install(app);
     hud::install(app);
     deck::install(app);
@@ -221,8 +228,6 @@ fn interface(app: &mut App) {
     regulars::install(app);
     summary::install(app);
     locations::install(app);
-    photo::install(app);
-    observe::install(app);
 }
 
 fn field_work(app: &mut App) {
@@ -468,6 +473,8 @@ fn sync_camera(
         mode.detail = None;
         **orbit = if change && site.archetype == SiteArchetype::Dirtworks && dirtworks::preview() {
             dirtworks::opening(fit)
+        } else if change && site.archetype == SiteArchetype::Frostpeak {
+            frostpeak::opening(fit)
         } else {
             Orbit {
                 distance: fit,
@@ -500,8 +507,16 @@ fn sync_camera(
     } else {
         0.
     };
+    // The Canal Street photo orbit can look across the channel. Keep the
+    // other sites' pan limits and let the camera settle on its actual target.
+    let north = if orbit.focus.z < -extent.y && site.grid.count_content(TileContent::Sidewalk) != 0
+    {
+        -extent.y - terrain::FAR_QUAY
+    } else {
+        -extent.y
+    };
     orbit.focus = orbit.focus.clamp(
-        vec3(-extent.x - sidewalk, 0., -extent.y),
+        vec3(-extent.x - sidewalk, 0., north),
         vec3(extent.x, 2., extent.y + sidewalk * 3.5),
     );
     if on_foot {
@@ -512,6 +527,7 @@ fn sync_camera(
 
 #[derive(Resource, Default)]
 struct ViewMode {
+    opening_row: bool,
     flat: bool,
     compact: bool,
     drawer: bool,

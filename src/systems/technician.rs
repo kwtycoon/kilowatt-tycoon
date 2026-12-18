@@ -38,19 +38,14 @@ pub use dispatch::{
 pub use hero::{CompletedRepairs, hero_repair_system};
 pub(crate) use hero::{labour_bill, parts_bill};
 
-/// Only a trapped driver *asking* for help admits an on-site worker during
-/// handling. Even a second fault on the very same head has to wait until it
-/// is back on the rack. Never start the clock during the driver's own tries.
 fn customer_blocks_phase(charger: &Charger, phase: Option<PlugPhase>) -> bool {
-    if charger.is_charging {
-        return true;
-    }
-    if charger.current_fault == Some(FaultType::StuckConnector) {
-        return !charger.connectors.jammed
-            || charger.connectors.engaged.is_none()
-            || phase != Some(PlugPhase::Stuck);
-    }
-    charger.connectors.engaged.is_some() || phase.is_some()
+    kwt_engine::technician::customer_blocks_phase(
+        charger.is_charging,
+        charger.current_fault == Some(FaultType::StuckConnector),
+        charger.connectors.jammed,
+        charger.connectors.engaged.is_some(),
+        phase,
+    )
 }
 
 /// Get a random technician failure message for family-friendly frustration
@@ -184,22 +179,8 @@ fn despawn_technician_avatar(
     }
 }
 
-/// Destination reported to the shared arrival system once the avatar reaches
-/// its physical work spot. A pedestrian never claims a vehicle's occupied cell.
-#[derive(Component)]
-pub struct TechnicianWalk(pub (i32, i32));
-
-fn route_technician(
-    mut avatar: bevy::ecs::system::EntityCommands,
-    dest: (i32, i32),
-    on_foot: bool,
-) {
-    if on_foot {
-        avatar.try_insert(TechnicianWalk(dest));
-    } else {
-        avatar.try_insert(Pathfind::new_2d(dest.0 as u32, dest.1 as u32).mode(PathfindMode::AStar));
-    }
-}
+pub use kwt_engine::technician::TechnicianWalk;
+use kwt_engine::technician::route_technician;
 
 fn spawn_walking_avatar(
     commands: &mut Commands,
@@ -677,8 +658,6 @@ pub fn technician_travel_system(
     }
 
     let delta = time.delta_secs() * game_clock.speed.multiplier();
-    tech_state.job_time_elapsed +=
-        delta.min(tech_state.travel_remaining().unwrap_or_default().max(0.));
     let travel_remaining = tech_state.tick_travel(delta).unwrap_or(0.0);
 
     if travel_remaining <= 0.0 {
@@ -860,58 +839,14 @@ pub fn sync_viewed_technician_avatar_system(
     );
 }
 
-/// Move technicians smoothly toward their NextPos (bevy_northstar pathfinding).
-///
-/// This is the technician equivalent of `northstar_move_vehicles`.
+/// The flat game follows Northstar. Pedestrian hosts supply their own route.
 pub fn technician_movement_system(
-    mut commands: Commands,
-    time: Res<Time>,
+    walkers: kwt_engine::technician::Walkers,
     game_clock: Res<GameClock>,
     build_state: Res<crate::resources::BuildState>,
-    mut query: Query<
-        (
-            Entity,
-            &mut AgentPos,
-            &NextPos,
-            &mut Transform,
-            &TechnicianMovement,
-        ),
-        Without<TechnicianWalk>,
-    >,
 ) {
-    if game_clock.is_paused() || !build_state.is_open {
-        return;
-    }
-
-    let speed_multiplier = game_clock.speed.visual_multiplier();
-
-    for (entity, mut agent_pos, next_pos, mut transform, movement) in query.iter_mut() {
-        // Calculate world position from grid position
-        let target_world = SiteGrid::grid_to_world(next_pos.0.x as i32, next_pos.0.y as i32);
-        let current = transform.translation.truncate();
-
-        // Use the technician's speed for smooth movement
-        let speed = movement.speed * speed_multiplier;
-        let step = speed * time.delta_secs();
-
-        let distance = current.distance(target_world);
-
-        if distance <= step || distance < 1.0 {
-            // Arrived at next position
-            transform.translation.x = target_world.x;
-            transform.translation.y = target_world.y;
-
-            // Update agent position to match
-            agent_pos.0 = next_pos.0;
-
-            // Remove NextPos to signal we're ready for the next step
-            commands.entity(entity).try_remove::<NextPos>();
-        } else {
-            // Move towards target
-            let direction = (target_world - current).normalize();
-            transform.translation.x += direction.x * step;
-            transform.translation.y += direction.y * step;
-        }
+    if !game_clock.is_paused() && build_state.is_open {
+        walkers.advance(game_clock.speed.visual_multiplier());
     }
 }
 
@@ -948,44 +883,25 @@ pub fn technician_arrival_detection(
 
     for (entity, agent_pos, mut technician, mut movement, mut emotion, belongs) in query.iter_mut()
     {
-        match movement.phase {
-            TechnicianPhase::WalkingToCharger => {
-                // Check if we've reached the target bay
-                if let Some((bay_x, bay_y)) = technician.target_bay {
-                    let at_bay = agent_pos.0.x == bay_x as u32 && agent_pos.0.y == bay_y as u32;
-                    if at_bay {
-                        movement.phase = TechnicianPhase::Working;
-                        technician.phase = TechnicianPhase::Working;
-                        tech_state.begin_repairing();
-                        if let Some(request_id) = tech_state.active_request_id() {
-                            let _ = repair_requests
-                                .set_status(request_id, RepairRequestStatus::Repairing);
-                        }
-                        emotion.set_reason(
-                            TechnicianEmotionReason::StartingRepair,
-                            game_clock.total_real_time,
-                        );
-                        info!("Technician arrived at charger, starting repair");
-                    }
+        let exit = multi_site
+            .get_site(belongs.site_id)
+            .map(|site| site.grid.exit_pos)
+            .unwrap_or((15, 11));
+        match technician.arrive(&mut movement, agent_pos.0, exit) {
+            Some(TechnicianPhase::Working) => {
+                tech_state.begin_repairing();
+                if let Some(request_id) = tech_state.active_request_id() {
+                    let _ = repair_requests.set_status(request_id, RepairRequestStatus::Repairing);
                 }
+                emotion.set_reason(
+                    TechnicianEmotionReason::StartingRepair,
+                    game_clock.total_real_time,
+                );
+                info!("Technician arrived at charger, starting repair");
             }
-            TechnicianPhase::WalkingToExit => {
-                // Check if we've reached the exit position for this site
-                let exit_pos = multi_site
-                    .get_site(belongs.site_id)
-                    .map(|site| site.grid.exit_pos)
-                    .unwrap_or((15, 11));
-
-                let at_exit =
-                    agent_pos.0.x == exit_pos.0 as u32 && agent_pos.0.y == exit_pos.1 as u32;
-
-                if at_exit {
-                    movement.phase = TechnicianPhase::Exited;
-                    technician.phase = TechnicianPhase::Exited;
-                    // Remove pathfinding components
-                    commands.entity(entity).try_remove::<AgentPos>();
-                    info!("Technician reached exit");
-                }
+            Some(TechnicianPhase::Exited) => {
+                commands.entity(entity).try_remove::<AgentPos>();
+                info!("Technician reached exit");
             }
             _ => {}
         }
@@ -1118,10 +1034,7 @@ pub fn technician_repair_system(
     let delta = time.delta_secs() * rate;
     // A posted hero is an observer. Only the technician's actual time
     // advances this repair, with the agreed rate applied on completion.
-    let remaining = tech_state.repair_remaining().unwrap_or_default().max(0.);
-    let work = delta.min(remaining);
-    tech_state.job_time_elapsed += work;
-    let repair_remaining = tech_state.tick_repair(work).unwrap_or(0.0);
+    let repair_remaining = tech_state.tick_repair(delta).unwrap_or(0.0);
 
     if repair_remaining <= 0.0 {
         // Repair attempt complete

@@ -176,6 +176,7 @@ pub(super) struct Panel {
 #[derive(Resource, Default)]
 pub(in crate::live) struct Patrol {
     site: Option<SiteId>,
+    layout_revision: u64,
     pub(in crate::live) choosing: bool,
     pub(super) redirect: bool,
     next: Option<Target>,
@@ -626,7 +627,8 @@ fn order(
             }),
         )
         .or_else(|| picker.covered(ray))
-        .or_else(|| picker.pick(ray));
+        .or_else(|| picker.pick(ray))
+        .filter(|id| units.contains(*id));
     if let Some(id) = target {
         // A map tap is always free. For parts, first open the inspector
         // with the actual quote and wait for the explicit repair action.
@@ -871,6 +873,25 @@ pub(super) fn advance(
             pose.translation = vec3(position.x, height, position.y);
             pose.rotation = facing;
             patrol.away = true;
+        }
+    }
+    if patrol.layout_revision != site.grid.revision {
+        patrol.layout_revision = site.grid.revision;
+        // Construction takes effect immediately, even with the day paused.
+        // Only a changed static footprint can displace the operator. Moving
+        // traffic still waits or detours and never causes a relocation.
+        let here = pose.translation.xz();
+        let floor = map.surface(&scene, site);
+        if hero.target().is_none() && !patrol.in_garage && !floor.clear(here, here) {
+            let entrance = super::entrance(&scene, site).xz();
+            let mut open = floor.clone();
+            open.traffic(&traffic, &drivers, &handling);
+            let p = open.step_aside(entrance, here).unwrap_or(entrance);
+            pose.translation = vec3(p.x, floor.height(p), p.y);
+            patrol.away = p.distance(entrance) > 0.01;
+            patrol.sidestep.clear();
+            patrol.notify("Stepped clear of construction");
+            *action = Action::Idle;
         }
     }
     let current = pose.translation.xz();
@@ -1244,18 +1265,126 @@ mod tests {
         assert!(forward.distance(-Vec2::Y * RUN_SPEED * 0.1) < 1e-5);
     }
 
+    fn authored_site(name: &str) -> SiteState {
+        let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("assets/maps/{name}.tmx"));
+        let map = tiled::Loader::new().load_tmx_map(source).unwrap();
+        let template = extract_template_from_map(&map).unwrap();
+        let layout = template.initial_layout.unwrap();
+        let mut site = SiteState::new(
+            SiteId(1),
+            parse_archetype(&template.archetype).unwrap(),
+            template.name,
+            template.grid_capacity_kva,
+            template.popularity,
+            template.challenge_level,
+            template.grid_size.into(),
+        );
+        site.grid =
+            build_site_grid_from_map(&map, layout.entry_pos.unwrap(), layout.exit_pos.unwrap());
+        site
+    }
+
+    fn scene_for(site: &SiteState) -> Scene {
+        Scene {
+            active: true,
+            site: Some(site.id),
+            center: site.world_offset()
+                + SiteGrid::footprint_center(0, 0, site.grid.width, site.grid.height),
+        }
+    }
+
+    #[test]
+    fn the_fleet_fence_opens_at_the_pedestrian_gate() {
+        let site = authored_site("03_central_fleet_plaza");
+        let scene = scene_for(&site);
+        let start = super::super::entrance(&scene, &site).xz();
+        let floor = Floor::new(&scene, &site);
+        let across = Vec2::X * 5.;
+        assert!(floor.clear(start, start + across));
+        let fence = start + Vec2::Y * 4.;
+        assert!(!floor.clear(fence, fence + across));
+        assert!(floor.slide(fence, across).x < -60.);
+    }
+
+    #[test]
+    fn frostpeak_walkers_use_the_ploughed_crossing_and_an_open_meeting_point() {
+        let mut site = authored_site("07_frostpeak_resort");
+        let scene = scene_for(&site);
+        let floor = Floor::new(&scene, &site);
+        let start = super::super::entrance(&scene, &site).xz();
+        assert!(floor.clear(vec2(2., 3.), vec2(2., 34.)));
+        assert!(!floor.clear(vec2(-1., 27.), vec2(-1., 31.)));
+        assert!(floor.path(start, vec2(-1., 31.)).is_some());
+
+        let count = |site: &SiteState| {
+            let mut n = 0;
+            let at = |x, y| scene.map(site.world_offset() + SiteGrid::grid_to_world(x, y));
+            crate::live::terrain::snowbanks(&site.grid, at, |_| n += 1);
+            n
+        };
+        let before = count(&site);
+        site.grid.place_transformer(1, 7, 500.).unwrap();
+        assert_eq!(count(&site), before - 1);
+        site.grid.sell(2, 8).unwrap();
+        assert_eq!(count(&site), before);
+
+        site.grid.place_transformer(10, 8, 500.).unwrap();
+        let built = Floor::new(&scene, &site);
+        let home = super::super::entrance(&scene, &site).xz();
+        assert!(!built.clear(start, start));
+        assert!(built.clear(home, home));
+        let here = built.step_aside(home, start).unwrap();
+        assert!(built.path(here, home).is_some());
+        site.grid.sell(10, 8).unwrap();
+        assert_eq!(super::super::entrance(&scene, &site).xz(), start);
+    }
+
+    #[test]
+    fn walk_straight_onto_the_lawn_until_a_transformer_occupies_it() {
+        let mut site = SiteState::new(
+            SiteId(1),
+            SiteArchetype::ParkingLot,
+            "Front lawn".into(),
+            500.,
+            80.,
+            1,
+            (16, 13),
+        );
+        site.grid = SiteGrid::new(16, 13);
+        let scene = scene_for(&site);
+        let start = super::super::entrance(&scene, &site).xz();
+        let on_grass = start + Vec2::X * 5.;
+        let beyond = start + Vec2::X * 12.;
+        let mut map = MapCache::default();
+        let floor = map.surface(&scene, &site);
+        assert_eq!(floor.path(start, on_grass).unwrap(), [on_grass]);
+        assert!(floor.slide(start, beyond - start).distance(beyond) < 0.001);
+        assert!((floor.height(on_grass) - 0.049).abs() < 0.001);
+        site.grid.place_transformer(0, 8, 500.).unwrap();
+        let floor = map.surface(&scene, &site);
+        assert!(floor.path(start, on_grass).is_none());
+        assert!(floor.slide(start, beyond - start).x < -32.);
+        let relocated = floor.step_aside(start, on_grass).unwrap();
+        assert!(floor.clear(relocated, relocated));
+        assert!(relocated.distance(on_grass) < 4.);
+        assert!(floor.path(relocated, start).is_some());
+        let detour = floor
+            .path(start, beyond)
+            .expect("walk around the transformer");
+        assert!(detour.len() > 1);
+        site.grid.sell(1, 9).unwrap();
+        let floor = map.surface(&scene, &site);
+        assert_eq!(floor.path(start, beyond).unwrap(), [beyond]);
+        assert!(floor.slide(start, beyond - start).distance(beyond) < 0.001);
+    }
+
     #[test]
     fn from_the_sidewalk_to_all_cabinets_with_dry_feet() {
         use kilowatt_tycoon::resources::TileContent;
         let mut count = 0;
         let mut covered = [0; 2];
         let mut layouts = Vec::new();
-        let scene_for = |site: &SiteState| Scene {
-            active: true,
-            site: Some(site.id),
-            center: site.world_offset()
-                + SiteGrid::footprint_center(0, 0, site.grid.width, site.grid.height),
-        };
         for name in [
             "01_first_street",
             "02_quick_charge_express",
@@ -1263,23 +1392,9 @@ mod tests {
             "04_scooter_alley",
             "05_breakwater_marina",
             "06_dirtworks_depot",
+            "07_frostpeak_resort",
         ] {
-            let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join(format!("assets/maps/{name}.tmx"));
-            let map = tiled::Loader::new().load_tmx_map(source).unwrap();
-            let template = extract_template_from_map(&map).unwrap();
-            let layout = template.initial_layout.unwrap();
-            let mut site = SiteState::new(
-                SiteId(1),
-                parse_archetype(&template.archetype).unwrap(),
-                template.name,
-                template.grid_capacity_kva,
-                template.popularity,
-                template.challenge_level,
-                template.grid_size.into(),
-            );
-            site.grid =
-                build_site_grid_from_map(&map, layout.entry_pos.unwrap(), layout.exit_pos.unwrap());
+            let mut site = authored_site(name);
             for (x, y) in site.grid.get_parking_bays() {
                 let unit = if site.archetype == SiteArchetype::Dirtworks {
                     ChargerPadType::DCFC350
@@ -1332,6 +1447,7 @@ mod tests {
                     .xz()
             };
             let floor = Floor::new(&scene, &site);
+            floor.check_buildable(&scene, &site, entrance);
             let sidewalk = floor.slide(entrance, vec2(0.9, -1.));
             assert!(sidewalk.y < entrance.y - 0.95, "blocked entrance on {name}");
             assert!(floor.clear(entrance, sidewalk));
@@ -1411,12 +1527,16 @@ mod tests {
                         // Repeat the rescue with the bay occupied all the way
                         // to the stop, including long fleet noses and the pier.
                         use kilowatt_tycoon::components::VehicleType::*;
+                        let bay = site.grid.get_content(i, j);
                         let (kind, variant) = match site.archetype {
                             SiteArchetype::FleetDepot => (Bus, None),
                             SiteArchetype::Dirtworks => (HaulTruck, None),
                             SiteArchetype::ScooterHub => (Motorcycle, None),
+                            SiteArchetype::Frostpeak if bay == TileContent::SledBay => {
+                                (Snowmobile, None)
+                            }
                             SiteArchetype::Marina => {
-                                if site.grid.get_content(i, j) == TileContent::BoatSlip {
+                                if bay == TileContent::BoatSlip {
                                     (Speedboat, None)
                                 } else {
                                     (CamperVan, None)
@@ -1450,13 +1570,20 @@ mod tests {
                                 }
                                 SiteArchetype::Marina => vehicle == kind,
                                 SiteArchetype::Dirtworks => vehicle.is_quarry(),
+                                SiteArchetype::Frostpeak => {
+                                    matches!(vehicle, Sedan | Crossover | Suv | Snowmobile)
+                                        && bay.accepts_vehicle(vehicle)
+                                }
                                 _ => skin.is_some() || matches!(vehicle, Pickup | Tractor),
                             };
                             if !allowed {
                                 continue;
                             }
                             for reversed in [false, true] {
-                                if reversed && vehicle.footprint_length_tiles() > 1 {
+                                if reversed
+                                    && (vehicle.footprint_length_tiles() > 1
+                                        || vehicle.pulls_through())
+                                {
                                     continue;
                                 }
                                 let z = 4. - traffic::fit(vehicle, skin).pull_in(reversed);
@@ -1523,7 +1650,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(count, 88);
-        assert_eq!(covered, [14, 56], "exercise both PV row orientations");
+        assert_eq!(count, 98);
+        assert_eq!(covered, [14, 62], "exercise both PV row orientations");
     }
 }

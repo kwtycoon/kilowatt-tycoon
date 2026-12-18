@@ -7,7 +7,7 @@ use crate::components::BelongsToSite;
 use crate::components::charger::{Charger, ChargerState};
 use crate::resources::{
     ImageAssets, MultiSiteManager, PHOTOVOLTAIC_CANOPY_FAULT_MULTIPLIER, SelectedChargerEntity,
-    TechStatus, TechnicianState,
+    TechStatus, TechnicianLocation, TechnicianState,
 };
 use crate::ui::sidebar::{ActivePanel, PanelContent, colors};
 

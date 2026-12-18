@@ -237,7 +237,7 @@ impl Action {
             ModuleSwitch(_) => 0.72,
             ReplaceModule(_) => 1.9,
             Go(_) => 0., // Worker travel has its own actual route.
-            Check => voltage::VoltageTest::new(true, false).duration(),
+            Check => voltage::VoltageTest::new(true, false, false).duration(),
             Secure => 2.5,
             Startup => 1.7,
             LoadTest => 2.8,
@@ -592,7 +592,7 @@ impl Work {
         self.location = target;
         self.facts = match target {
             Location::Bay if self.verified => "Isolation verified. The door is ready.",
-            Location::Bay if self.tag => "Test isolation at the charger before opening.",
+            Location::Bay if self.tag => "Test inside the rear compartment before servicing.",
             Location::Bay if self.opened => "Check the head you worked on.",
             Location::Bay => "Block the bay, then find its panel.",
             Location::Panel if self.off => "The lock owner is here for handback.",
@@ -843,6 +843,7 @@ impl Work {
                 self.voltage = Some(voltage::VoltageTest::new(
                     self.power.spec.count > 0,
                     self.powered(),
+                    self.power.rear_open,
                 ));
                 "Checking for restart and testing for voltage at the bay."
             }
@@ -879,7 +880,13 @@ impl Work {
             }
             Door if bay && self.door && !self.shield_out => {
                 self.door = false;
-                "Door latched. Run the station checks once power returns."
+                if self.off {
+                    "Door latched. The breaker is still off."
+                } else if self.serviced() {
+                    "Door latched. Run startup at the charger."
+                } else {
+                    "Door latched. The supply is on."
+                }
             }
             Shield if bay && self.door => {
                 if self.shield_out
@@ -1039,7 +1046,7 @@ impl Work {
             Check if !bay => {
                 return Err("Test isolation at the charger, back at the work bay.");
             }
-            Check if self.door => return Err("Close the cabinet to access the test points."),
+            Check if self.door => return Err("Close the front service door before testing."),
             Check if !self.off => {
                 return Err("The selected feed is still on. Check the bay number at the panel.");
             }

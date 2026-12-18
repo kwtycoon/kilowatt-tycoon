@@ -29,7 +29,7 @@ pub(super) fn install(app: &mut App) {
 // Wait for a single finger to lift so a pinch never closes the photo.
 // A quick tap can start and end between two WebGL frames. Consume both
 // edges before navigation can interpret the same tap as a hero order.
-fn exit_tap(touches: &mut Touches, pending: &mut Option<u64>) -> bool {
+pub(super) fn exit_tap(touches: &mut Touches, pending: &mut Option<u64>) -> bool {
     let contacts = {
         let mut fingers = touches.iter().chain(touches.iter_just_released());
         (fingers.next(), fingers.next())
@@ -117,7 +117,7 @@ pub(super) fn toggle(
             && let Some(site) = sites.active_site()
         {
             mode.focus = Some(super::neighborhood::visit(
-                site.archetype,
+                site,
                 mode.focus.as_ref().unwrap_or(&orbit),
                 keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]),
             ));

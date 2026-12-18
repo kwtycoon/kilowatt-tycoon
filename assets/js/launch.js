@@ -122,7 +122,18 @@ async function readStartupPack(url, priority = "high") {
   }
 }
 
-async function readStartupAsset(path, station) {
+async function readStartupAsset(path, station, root) {
+  const bytes = await packedAsset(path, station);
+  if (bytes || !siteOpening) return bytes;
+  // Switching locations can cancel a response after the headers arrive.
+  // Finish reading the body inside the fallible JS call. Bevy's HTTP
+  // reader unwraps that second promise, which can panic on frame removal.
+  const response = await fetch(root + "/" + path);
+  if (!response.ok) throw new Error(`Failed to load ${path} (${response.status})`);
+  return new Uint8Array(await response.arrayBuffer());
+}
+
+async function packedAsset(path, station) {
   // The pack contains reduced textures. Let the full reader supply its
   // matching ground, portrait and lighting assets instead.
   if (detailed && path.startsWith("v2/")) return;
@@ -146,6 +157,12 @@ const menuPainted = new Promise(resolve => { showModels = resolve; });
 let releaseScenery;
 const stationVisible = new Promise(resolve => { releaseScenery = resolve; });
 function whenStationVisible() { return stationVisible; }
+// Explore needs the card photos before a station is built. Leave the
+// heavier scenery and vehicles queued until play begins.
+let releaseLocationPhotos;
+const locationPhotos = new Promise(resolve => { releaseLocationPhotos = resolve; });
+function showLocationPhotos() { releaseLocationPhotos(); }
+function whenLocationPhotosNeeded() { return Promise.race([locationPhotos, stationVisible]); }
 function stationLotBuilt() {
   if (!releaseScenery) return;
   const resolve = releaseScenery;
@@ -368,7 +385,7 @@ function earlySetup() {
   return setup;
 }
 
-async function launchGame(loadGame) {
+async function launchGame(loadGame, siteOpening = false) {
   const launch = document.getElementById("game-launch");
   const status = document.getElementById("launch-status");
   const percent = document.getElementById("launch-percent");
@@ -398,6 +415,7 @@ async function launchGame(loadGame) {
 
   function fail(message) {
     stopTips();
+    launch.inert = false;
     document.getElementById("launch-choice").hidden = true;
     document.getElementById("launch-confirm").hidden = true;
     launch.classList.add("failed");
@@ -408,8 +426,21 @@ async function launchGame(loadGame) {
   launch.hidden = false;
   kwAudio.visibility();
   const stopTips = showStationTips(classic);
+  let opening;
+  if (siteOpening) {
+    launch.querySelector(".alternate-view").hidden = true;
+    report("Opening your location", 0);
+    try {
+      const { beginOpening } = await import("./site/opening.js");
+      opening = await beginOpening(location.hash);
+    } catch {
+      fail("Couldn’t open this location. Check the site data and try again.");
+      return;
+    }
+  }
   const gl = document.createElement("canvas").getContext("webgl2");
   if (!gl || !window.WebAssembly) {
+    opening?.fail(null, "GRAPHICS_UNAVAILABLE");
     launch.querySelector(".alternate-view").hidden = true;
     fail("Kilowatt Tycoon needs WebAssembly and WebGL 2. Enable hardware acceleration and try again.");
     return;
@@ -417,7 +448,12 @@ async function launchGame(loadGame) {
   gl.getExtension("WEBGL_lose_context")?.loseContext();
   // Direct practice and recording routes create their own temporary
   // company. Never offer a real save or operator on those routes.
-  const direct = params.get("garage") === "1" || params.has("dirtworks") ||
+  if (siteOpening) {
+    const { details, warnings, ...seed } = opening.seed;
+    window.kwSiteOpening = JSON.stringify(seed);
+    showModels();
+  }
+  const direct = siteOpening || params.get("garage") === "1" || params.has("dirtworks") ||
     params.has("verify-dirtworks") || params.has("verify-dirtworks-film");
   const setup = classic || direct ? null : earlySetup();
 
@@ -461,7 +497,9 @@ async function launchGame(loadGame) {
     // the canvas until Bevy leaves Loading and renders its first game frame.
     loadGame(compileEngine).then(() => { started = true; }, error => { failure = error; });
     let ready = false;
+    const startupDeadline = performance.now() + 120_000;
     while (!failure) {
+      if (opening && performance.now() > startupDeadline) throw Error("Site startup timed out");
       const state = window.__kwtycoon_bridge?.app_state;
       if (started && state && state !== "Loading") {
         if (!ready) performance.mark("kw-engine-ready");
@@ -485,16 +523,22 @@ async function launchGame(loadGame) {
     // above the canvas through restore so the picker cannot flash or accept
     // a second press. A rejected request reveals the normal game menu.
     launch.inert = true;
-    if (setup?.choice) {
+    if (setup?.choice || siteOpening) {
       report("Preparing your station", 100);
-      launchRequest = { choice: setup.choice };
-      const deadline = performance.now() + 5000;
-      while (!failure && launchRequest.accepted !== false &&
-             !performance.getEntriesByName("kw-station-drawn").length && performance.now() < deadline) {
+      if (setup?.choice) launchRequest = { choice: setup.choice };
+      const deadline = performance.now() + (opening ? 30_000 : 5000);
+      while (!failure && launchRequest?.accepted !== false &&
+             (!performance.getEntriesByName("kw-station-drawn").length || (opening && !window.kwSiteReport)) &&
+             performance.now() < deadline) {
         await new Promise(requestAnimationFrame);
       }
       launchRequest = null;
       if (failure) throw failure;
+      if (opening) {
+        if (window.__kwtycoon_bridge?.app_state !== "Playing" ||
+            !performance.getEntriesByName("kw-station-drawn").length) throw Error("Site did not start");
+        opening.started(JSON.parse(window.kwSiteReport));
+      }
     }
     report("Station ready", 100);
     await new Promise(requestAnimationFrame);
@@ -510,9 +554,18 @@ async function launchGame(loadGame) {
     showModels();
     if (classic) stationLotBuilt();
   } catch (error) {
-    console.error(error);
-    fail("Couldn’t load the game. Check your connection and try again.");
+    if (opening) {
+      opening.fail(error);
+      fail("Couldn’t start the full location. Check the layout and charger positions, then retry.");
+    } else {
+      console.error(error);
+      fail("Couldn’t load the game. Check your connection and try again.");
+    }
   } finally {
+    if (siteOpening) {
+      delete window.kwSiteOpening;
+      delete window.kwSiteReport;
+    }
     window.removeEventListener("error", onError);
     window.removeEventListener("unhandledrejection", onError);
   }

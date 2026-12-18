@@ -308,25 +308,31 @@ pub(crate) struct Segment {
     surface: Surface,
 }
 
+/// All meter coordinates use the fixed distribution frame. The portable
+/// kit stays full-size on the smaller pedestal, only its terminal pitch varies.
+pub(crate) fn test_block(model: usize) -> Transform {
+    let layout = Layout::new(model);
+    let frame = layout.distribution();
+    Transform::from_translation(frame.transform_point(layout.test_center()))
+        .with_rotation(frame.rotation)
+}
+
+pub(crate) fn terminal_scale(model: usize) -> f32 {
+    Layout::new(model).k
+}
+
 pub(crate) fn terminal(model: usize, index: usize) -> Vec3 {
-    instruments::test_points(model)
-        .nth(index)
-        .expect("fitted test point")
-        .0
+    let layout = Layout::new(model);
+    layout.test_offset(index) * layout.k
 }
 
-pub(crate) fn test_block(model: usize) -> (Vec3, f32) {
-    instruments::isolation(model)
-}
-
-/// Place the circuit reference on the same moving surface as the test points.
-/// The pedestal needs a shallow strip below its reader.
+/// The circuit ID stays on the customer door, independent of the test bay.
 pub(crate) fn disconnect_plate(model: usize) -> Vec3 {
-    let (socket, _) = instruments::isolation(model);
-    match model {
-        1 => socket + vec3(0.086, -0.085, -0.026),
-        2 => socket + vec3(0.171, -0.006, -0.012),
-        _ => socket + vec3(0.203, -0.006, -0.012),
+    let front = Layout::new(model).front;
+    if model == 1 {
+        vec3(0., 0.866, front + 0.014)
+    } else {
+        vec3(0., 0.756, front + 0.019)
     }
 }
 
@@ -339,12 +345,6 @@ impl Segment {
             surface: Surface::Static,
         }
     }
-}
-
-/// The probe follows the outside of the door even on an interrupted job
-/// where the cabinet is already open at the start of the next shift.
-pub(crate) fn socket_rotation(model: usize, pose: &Pose) -> Quat {
-    Layout::new(model).door(pose.door).rotation
 }
 
 pub(crate) fn install(app: &mut App) {

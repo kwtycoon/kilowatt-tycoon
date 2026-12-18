@@ -30,6 +30,8 @@ pub(in crate::live) struct Worker {
     pub hands: [Option<Contact>; 2],
     pub lean: f32,
     pub gaze: Vec2,
+    /// A trail rider keeps the same protective gear while plugging in.
+    pub sled: Option<(f32, f32)>,
     /// Transition from the chair to the walking cycle, before hand IK.
     pub rise: f32,
     /// Crouch on landing and floor height relative to the actor.
@@ -41,6 +43,20 @@ pub(in crate::live) struct Worker {
 }
 
 impl Worker {
+    pub(in crate::live) fn rider(index: u8, time: f32) -> Self {
+        let mut worker = Self::new(cast::BIKE + index % cast::KITS, time);
+        worker.sled = Some((0., 0.));
+        worker
+    }
+
+    fn role(&self) -> Role {
+        if self.sled.is_some() {
+            Role::Rider(VehicleType::Snowmobile, self.look)
+        } else {
+            Role::Cabin(self.look)
+        }
+    }
+
     pub(in crate::live) fn new(look: u8, time: f32) -> Self {
         Self {
             look,
@@ -49,6 +65,7 @@ impl Worker {
             hands: [None; 2],
             lean: 0.,
             gaze: Vec2::ZERO,
+            sled: None,
             rise: 0.,
             landing: 0.,
             floor: None,
@@ -75,12 +92,28 @@ fn dress(
     mut commands: Commands,
     wardrobe: rig::Library,
     shade: Res<rig::Shade>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
     jobs: Query<(Entity, &Worker), Without<Body>>,
 ) {
     for (id, worker) in &jobs {
-        let Some(skin) = wardrobe.spawn(&mut commands, Role::Cabin(worker.look)) else {
+        let Some(skin) =
+            wardrobe.outdoor(&mut commands, worker.role(), &mut meshes, &mut materials)
+        else {
             continue;
         };
+        if worker.sled.is_some() {
+            for (bone, mesh) in actor_meshes(worker.role(), &mut meshes) {
+                let finish = rider_finish(matches!(bone, Bone::Visor));
+                commands.spawn((
+                    ChildOf(id),
+                    Headgear,
+                    Mesh3d(mesh),
+                    MeshMaterial3d(materials.add(finish)),
+                    Pickable::IGNORE,
+                ));
+            }
+        }
         commands.entity(skin.body).insert(ChildOf(id));
         for &joint in &skin.joints {
             commands
@@ -246,13 +279,56 @@ impl Worker {
 type NeedsPose = Or<(Changed<Worker>, Added<Body>)>;
 
 fn pose(
-    jobs: Query<(&Worker, &Body, &Children), NeedsPose>,
+    jobs: Query<
+        (
+            &Worker,
+            &Body,
+            &Children,
+            Option<&crate::live::handling::Demonstration>,
+        ),
+        NeedsPose,
+    >,
     mut parts: Query<&mut Transform>,
     headgear: Query<(), With<Headgear>>,
 ) {
-    for (work, body, children) in &jobs {
+    for (work, body, children, demo) in &jobs {
         let skin = &body.0;
-        let palette = solve(work, skin);
+        let palette = if let Some(frame) = demo.and_then(|s| s.frame.as_ref()) {
+            let motion = Motion::new(frame.root.translation, work.time);
+            let mut customer = handling::visit(
+                skin,
+                work.look,
+                frame.root,
+                &motion,
+                frame.action,
+                |_| None,
+                |_| 0.,
+            );
+            hands::articulate(
+                &mut customer.joints,
+                &skin.bind,
+                frame.root,
+                Some(frame),
+                None,
+            );
+            customer.joints
+        } else if let Some((steer, lift)) = work.sled {
+            let mut motion = Motion::new(Vec3::ZERO, work.time);
+            motion.helmet = true;
+            motion.steering = steer;
+            motion.unweight = lift;
+            let mut rider = motion.solve(work.role(), &skin.bind);
+            hands::articulate(
+                &mut rider.joints,
+                &skin.bind,
+                Transform::IDENTITY,
+                None,
+                Some(hands::Held::Steering(1.)),
+            );
+            rider.joints
+        } else {
+            solve(work, skin)
+        };
         if let (Some(stamps), Some(y)) = (body.1, work.floor) {
             let feet = rig::shade(
                 Role::Cabin(work.look),
@@ -271,7 +347,12 @@ fn pose(
             if headgear.contains(child)
                 && let Ok(mut prop) = parts.get_mut(child)
             {
-                prop.set_if_neq(palette[17]);
+                let head = if work.sled.is_some() {
+                    helmet_fit(work.role(), palette[17])
+                } else {
+                    palette[17]
+                };
+                prop.set_if_neq(head);
             }
         }
         for (bone, &frame) in skin.joints.iter().zip(&palette) {

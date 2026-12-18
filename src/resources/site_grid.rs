@@ -18,16 +18,12 @@ pub struct TransformerPlacement {
     pub entity: Option<Entity>,
 }
 
-/// Size of each tile in world pixels
-pub const TILE_SIZE: f32 = 64.0;
+pub use kwt_engine::site::{GRID_OFFSET_X, GRID_OFFSET_Y, TILE_SIZE};
 
 /// Default grid dimensions (used when no TMX map specifies a size)
 pub const GRID_WIDTH: i32 = 16;
 pub const GRID_HEIGHT: i32 = 12;
 
-/// Grid offset from world origin (to center the grid in the view)
-pub const GRID_OFFSET_X: f32 = 50.0;
-pub const GRID_OFFSET_Y: f32 = 50.0;
 /// Peak solar capacity added per covered charger bay for photovoltaic canopies.
 pub const PHOTOVOLTAIC_CANOPY_KW_PER_CHARGER: f32 = 6.0;
 /// Fault probability multiplier for chargers protected by a photovoltaic canopy.
@@ -189,6 +185,9 @@ pub enum TileContent {
     Concrete,  // Basic concrete surface (driveable)
     Planter,   // Decorative planter (not driveable)
     QuarryBay, // Wide through lane with a DC service island on the left
+    SnowTrail, // Packed snow leading from the forest circuit to the charging lanes
+    SledBay,
+    Sidewalk, // Pedestrian paving beside a curbside charging lane
 }
 
 impl TileContent {
@@ -198,6 +197,7 @@ impl TileContent {
             self,
             TileContent::Road
                 | TileContent::Fairway
+                | TileContent::SnowTrail
                 | TileContent::Lot
                 | TileContent::Entry
                 | TileContent::Exit
@@ -229,18 +229,20 @@ impl TileContent {
                 | TileContent::BoatSlip
                 | TileContent::CamperBay
                 | TileContent::QuarryBay
+                | TileContent::SledBay
         )
     }
 
     /// A lane with the island alongside, an unobstructed exit and no wheel stop.
     pub fn pulls_through(self) -> bool {
-        matches!(self, Self::CamperBay | Self::QuarryBay)
+        matches!(self, Self::CamperBay | Self::QuarryBay | Self::SledBay)
     }
 
     /// Charger compatibility alone cannot distinguish a berth from a road bay.
     pub fn accepts_vehicle(self, vehicle: VehicleType) -> bool {
         match vehicle {
             VehicleType::Speedboat => self == Self::BoatSlip,
+            VehicleType::Snowmobile => self == Self::SledBay,
             VehicleType::CamperVan => self == Self::CamperBay,
             machine if machine.is_quarry() => self == Self::QuarryBay,
             _ => matches!(self, Self::ParkingBayNorth | Self::ParkingBaySouth),
@@ -256,7 +258,7 @@ impl TileContent {
     /// Returns (dx, dy) where the charger pad should be placed relative to the bay
     pub fn charger_offset(&self) -> Option<(i32, i32)> {
         match self {
-            TileContent::CamperBay | TileContent::QuarryBay => Some((-1, 0)),
+            TileContent::CamperBay | TileContent::QuarryBay | TileContent::SledBay => Some((-1, 0)),
             TileContent::BoatSlip | TileContent::ParkingBayNorth => Some((0, -1)), // Charger below
             TileContent::ParkingBaySouth => Some((0, 1)),                          // Charger above
             _ => None,
@@ -758,10 +760,7 @@ impl SiteGrid {
 
     /// Convert grid coordinates to world position (center of tile)
     pub fn grid_to_world(grid_x: i32, grid_y: i32) -> Vec2 {
-        Vec2::new(
-            GRID_OFFSET_X + (grid_x as f32 + 0.5) * TILE_SIZE,
-            GRID_OFFSET_Y + (grid_y as f32 + 0.5) * TILE_SIZE,
-        )
+        kwt_engine::site::grid_to_world(grid_x, grid_y)
     }
 
     /// Convert anchor grid coordinates to world position (center of multi-tile structure)
@@ -780,9 +779,7 @@ impl SiteGrid {
 
     /// Convert world position to grid coordinates
     pub fn world_to_grid(world_pos: Vec2) -> (i32, i32) {
-        let x = ((world_pos.x - GRID_OFFSET_X) / TILE_SIZE).floor() as i32;
-        let y = ((world_pos.y - GRID_OFFSET_Y) / TILE_SIZE).floor() as i32;
-        (x, y)
+        kwt_engine::site::world_to_grid(world_pos)
     }
 
     /// Check if grid coordinates are valid for the default grid size (static method for backward compat)
@@ -1207,6 +1204,7 @@ impl SiteGrid {
 
     pub fn accepts_charger(&self, bay: (i32, i32), model: ChargerPadType) -> bool {
         match self.get_content(bay.0, bay.1) {
+            TileContent::SledBay => model.accepts_vehicle(VehicleType::Snowmobile),
             TileContent::QuarryBay => model.accepts_vehicle(VehicleType::HaulTruck),
             TileContent::BoatSlip | TileContent::CamperBay => {
                 model.accepts_vehicle(VehicleType::CamperVan)
@@ -1451,16 +1449,17 @@ impl SiteGrid {
         bays
     }
 
-    // Water routes are authored just like the entrance road. Only a fairway
-    // meeting the edge of the property can be a channel entrance or exit.
+    // Only the authored spine meeting each edge is a gate. A sled can
+    // enter on the lower trail and leave on the upper return trail.
     fn access_point(&self, kind: VehicleType, road: (i32, i32)) -> (i32, i32) {
-        if kind == VehicleType::Speedboat
-            && let Some(y) =
-                (0..self.height).find(|&y| self.get_content(road.0, y) == TileContent::Fairway)
-        {
-            return (road.0, y);
-        }
-        road
+        let surface = match kind {
+            VehicleType::Speedboat => TileContent::Fairway,
+            VehicleType::Snowmobile => TileContent::SnowTrail,
+            _ => return road,
+        };
+        (0..self.height)
+            .find(|&y| self.get_content(road.0, y) == surface)
+            .map_or(road, |y| (road.0, y))
     }
 
     pub fn vehicle_entry(&self, kind: VehicleType) -> (i32, i32) {
@@ -1516,11 +1515,12 @@ impl SiteGrid {
         }
         if !self.waiting_spaces.is_empty() {
             let (bx, by) = charger_bay_positions[0];
-            let floating = self.get_content(bx, by) == TileContent::BoatSlip;
+            let bay = self.get_content(bx, by);
             return self.waiting_spaces.iter().copied().find(|&(x, y)| {
                 let tile = self.get_content(x, y);
                 tile.is_driveable()
-                    && (tile == TileContent::Fairway) == floating
+                    && (tile == TileContent::Fairway) == (bay == TileContent::BoatSlip)
+                    && (tile == TileContent::SnowTrail) == (bay == TileContent::SledBay)
                     && !occupied_waiting.contains(&(x, y))
                     && !occupied_bays.contains(&(x, y))
             });

@@ -25,6 +25,7 @@ pub fn base_demand_for_archetype(archetype: crate::resources::SiteArchetype) -> 
         SiteArchetype::ScooterHub => 18.0,
         SiteArchetype::Marina => 6.5,
         SiteArchetype::Dirtworks => 2.4,
+        SiteArchetype::Frostpeak => 5.2,
     }
 }
 
@@ -44,7 +45,7 @@ pub fn initial_spawn_delay_for_archetype(archetype: crate::resources::SiteArchet
     use crate::resources::SiteArchetype;
     match archetype {
         SiteArchetype::ScooterHub => 60.0,
-        SiteArchetype::Marina => 120.0,
+        SiteArchetype::Marina | SiteArchetype::Frostpeak => 120.0,
         SiteArchetype::Dirtworks => 60.0,
         _ => 600.0,
     }
@@ -97,9 +98,68 @@ fn inlet_demand_counts_unmatched_visits_even_without_a_compatible_bay() {
     );
 }
 
+/// Frequency of unscheduled arrivals. Never changes driving speed, a
+/// visitor's charge rate or the timetable for an explicit booking.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TrafficLevel {
+    Off,
+    Low,
+    Medium,
+    #[default]
+    High,
+}
+
+impl TrafficLevel {
+    pub fn factor(self) -> f32 {
+        match self {
+            Self::Off => 0.,
+            Self::Low => 0.05,
+            Self::Medium => 0.25,
+            Self::High => 1.,
+        }
+    }
+
+    pub fn next(self) -> Self {
+        match self {
+            Self::Off => Self::Low,
+            Self::Low => Self::Medium,
+            Self::Medium => Self::High,
+            Self::High => Self::Off,
+        }
+    }
+}
+
+#[test]
+fn traffic_changes_arrival_frequency_without_replacing_or_accumulating_demand() {
+    let mut state = DemandState::default();
+    assert_eq!(state.traffic, TrafficLevel::High);
+    state.reset_timer(26.);
+    for seconds_left in [26., 25., 20., 0.] {
+        state.traffic = state.traffic.next();
+        state.tick(20.);
+        assert_eq!(state.time_until_next_spawn, seconds_left);
+        assert_eq!(state.should_spawn(), seconds_left == 0.);
+    }
+    state.traffic = TrafficLevel::Off;
+    state.tick(86400.);
+    assert!(!state.should_spawn());
+    assert_eq!(state.time_until_next_spawn, 0.);
+    let saved = serde_json::to_string(&state).unwrap();
+    assert!(!saved.contains("traffic"));
+    assert_eq!(
+        serde_json::from_str::<DemandState>(&saved).unwrap().traffic,
+        TrafficLevel::High
+    );
+}
+
 /// Demand state resource - tracks procedural driver generation
 #[derive(Resource, Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct DemandState {
+    // An imported game is temporary. Ordinary campaigns retain their
+    // existing cadence and save format.
+    #[serde(skip)]
+    pub traffic: TrafficLevel,
     #[serde(default, skip_serializing_if = "ConnectorDemand::empty")]
     pub connectors: ConnectorDemand,
     /// Base customer arrival rate (customers per game hour)
@@ -115,6 +175,7 @@ pub struct DemandState {
 impl Default for DemandState {
     fn default() -> Self {
         Self {
+            traffic: TrafficLevel::default(),
             connectors: ConnectorDemand::default(),
             base_customers_per_hour: DEFAULT_CUSTOMERS_PER_HOUR,
             time_until_next_spawn: 600.0, // Start with 10 game minutes
@@ -188,12 +249,12 @@ impl DemandState {
 
     /// Update the spawn timer
     pub fn tick(&mut self, delta_game_seconds: f32) {
-        self.time_until_next_spawn -= delta_game_seconds;
+        self.time_until_next_spawn -= delta_game_seconds * self.traffic.factor();
     }
 
     /// Check if it's time to spawn a new driver
     pub fn should_spawn(&self) -> bool {
-        self.enabled && self.time_until_next_spawn <= 0.0
+        self.enabled && self.traffic != TrafficLevel::Off && self.time_until_next_spawn <= 0.0
     }
 
     /// Reset spawn timer with a new interval
@@ -275,6 +336,16 @@ pub fn time_of_day_multiplier_for_archetype(
         };
     }
 
+    if archetype == SiteArchetype::Frostpeak {
+        // First chair, a midday top-up and the last run before dusk.
+        return match hour {
+            7..=9 | 15..=17 => 1.6,
+            11..=13 => 1.25,
+            0..=5 | 21..=23 => 0.12,
+            _ => 0.75,
+        };
+    }
+
     if archetype == SiteArchetype::Dirtworks {
         // Return from the benches in waves around shift changes.
         return match hour {
@@ -330,11 +401,13 @@ pub fn generate_procedural_driver_for_site(
     id_counter: u32,
     archetype: crate::resources::SiteArchetype,
 ) -> DriverData {
-    // Introduce both sides of the marina before mixing in the day's traffic.
+    // Introduce each kind of bay before mixing in the day's traffic.
     let vehicle = match (archetype, id_counter) {
         (crate::resources::SiteArchetype::Dirtworks, 1..=4) => {
             VehicleType::QUARRY_FLEET[(id_counter - 1) as usize]
         }
+        (crate::resources::SiteArchetype::Frostpeak, 1) => VehicleType::Suv,
+        (crate::resources::SiteArchetype::Frostpeak, 2) => VehicleType::Snowmobile,
         (crate::resources::SiteArchetype::Marina, 1) => VehicleType::Speedboat,
         (crate::resources::SiteArchetype::Marina, 2) => VehicleType::CamperVan,
         _ => random_vehicle_type_for_site(rng, archetype),
@@ -357,6 +430,7 @@ pub fn generate_procedural_driver_for_site(
 /// Generate realistic charge needs based on vehicle type (2-900 kWh range)
 pub fn charge_needed_for_vehicle(rng: &mut impl Rng, vehicle: VehicleType) -> f32 {
     match vehicle {
+        VehicleType::Snowmobile => rng.random_range(7.0..20.0),
         VehicleType::Speedboat => rng.random_range(50.0..145.0),
         VehicleType::CamperVan => rng.random_range(34.0..86.0),
         // Opportunity charges between quarry runs, not full pack sizes.
@@ -412,6 +486,12 @@ fn random_vehicle_type_for_site(
             x if x < 0.86 => VehicleType::Excavator,
             _ => VehicleType::Bulldozer,
         },
+        SiteArchetype::Frostpeak => match roll {
+            x if x < 0.4 => VehicleType::Snowmobile,
+            x if x < 0.76 => VehicleType::Suv,
+            x if x < 0.91 => VehicleType::Crossover,
+            _ => VehicleType::Sedan,
+        },
         SiteArchetype::Marina if roll < 0.53 => VehicleType::Speedboat,
         SiteArchetype::Marina => VehicleType::CamperVan,
         SiteArchetype::ScooterHub => match roll {
@@ -447,6 +527,7 @@ fn random_vehicle_name(rng: &mut impl Rng, vehicle: VehicleType) -> String {
         VehicleType::WheelLoader => vec!["Scoop L42 wheel loader", "Scoop L46 wheel loader"],
         VehicleType::Excavator => vec!["Strata E38 excavator", "Strata E40 excavator"],
         VehicleType::Bulldozer => vec!["Ridge D60 bulldozer", "Ridge D65 bulldozer"],
+        VehicleType::Snowmobile => vec!["Alpenglow E28", "Drift 137", "Lynx Pass 28"],
         VehicleType::Speedboat => vec!["Skerry 22", "Wake 21", "Aster Runabout"],
         VehicleType::CamperVan => vec!["Tamarack RV", "Boreal Tourer", "Horizon Camper"],
         VehicleType::Compact => vec![

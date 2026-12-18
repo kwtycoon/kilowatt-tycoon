@@ -1,3 +1,31 @@
+use crate::{
+    connector::{ChargerType, LeadSet},
+    control::OutletControl,
+    driver::VehicleBattery,
+};
+
+/// A controller limits customer energy only. Service pulses and the installed
+/// profile never see this limit. Apply the car's taper before the last step.
+pub fn customer_demand(
+    mode: ChargerType,
+    leads: LeadSet,
+    rated_kw: f32,
+    offer_kw: f32,
+    control: Option<&OutletControl>,
+    visit: Option<(f32, VehicleBattery)>,
+    seconds: f32,
+) -> f32 {
+    let offer = control.map_or(offer_kw, |c| c.offer(offer_kw));
+    let Some((remaining, battery)) = visit else {
+        return offer;
+    };
+    if leads.matching(battery.inlet, mode).is_none() {
+        return 0.;
+    }
+    let accepted = battery.average_kw(mode, offer.min(rated_kw), seconds);
+    session_demand(accepted, Some(remaining), seconds)
+}
+
 /// Average demand for this simulation step, including the fraction of
 /// a final step actually needed to finish a customer's session.
 pub fn session_demand(kw: f32, remaining_kwh: Option<f32>, seconds: f32) -> f32 {

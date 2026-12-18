@@ -81,9 +81,12 @@ pub(super) fn install(app: &mut App) {
     // These walkers are decoration. Each outfit would fetch a new skinned
     // mesh and compute its tangents on the browser's main thread. Customers
     // and technicians continue to spawn through the normal actor system.
-    if cfg!(target_arch = "wasm32") {
-        return;
+    if !cfg!(target_arch = "wasm32") {
+        install_walkers(app);
     }
+}
+
+pub(in crate::live) fn install_walkers(app: &mut App) {
     app.add_systems(
         PostUpdate,
         stroll
@@ -99,7 +102,7 @@ fn paths(kind: SiteArchetype) -> [&'static [(u8, f32)]; 2] {
     use super::cast::{GUITAR, SKATER};
     use SiteArchetype::*;
     match kind {
-        Dirtworks => [&[], &[]],
+        Dirtworks | Frostpeak => [&[], &[]],
         Marina => [&[], &[(10, 0.22), (13, -0.35), (15, 0.73), (8, -0.84)]],
         ParkingLot => [
             &[(20, 0.18), (9, 0.22), (2, -0.31), (GUITAR, -0.73)],

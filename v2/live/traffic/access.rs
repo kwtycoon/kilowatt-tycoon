@@ -127,8 +127,14 @@ pub(in crate::live) fn door(kind: VehicleType, variant: Option<u32>) -> Doorway 
             slide: Vec3::ZERO,
         };
     }
-    if matches!(kind, Scooter | Motorcycle) {
-        let (seat, sill, grip) = if kind == Scooter {
+    if matches!(kind, Scooter | Motorcycle | Snowmobile) {
+        let (seat, sill, grip) = if kind == Snowmobile {
+            (
+                vec3(0., 0.817, 0.25),
+                vec3(-0.245, 0.306, 0.047),
+                vec3(-0.339, 1.095, -0.235),
+            )
+        } else if kind == Scooter {
             (
                 vec3(0., 0.815, 0.24),
                 vec3(-0.145, 0.343, -0.05),
@@ -145,7 +151,7 @@ pub(in crate::live) fn door(kind: VehicleType, variant: Option<u32>) -> Doorway 
             seat,
             sill,
             step: None,
-            ground: vec3(-0.65, 0., 0.1),
+            ground: vec3(if kind == Snowmobile { -0.92 } else { -0.65 }, 0., 0.1),
             handle: grip,
             grab: grip,
             hinged: false,
@@ -226,6 +232,7 @@ fn default_variant(kind: VehicleType) -> u32 {
 /// the outward connector axis along +Z and the key at local twelve o'clock.
 pub(in crate::live) fn inlet(kind: VehicleType, variant: Option<u32>) -> Transform {
     let (surface, normal) = match kind {
+        Snowmobile => (super::sled::PORT, Vec3::NEG_X),
         Speedboat => return super::marine::inlet(),
         CamperVan => return super::camper::inlet(),
         HaulTruck | WheelLoader | Excavator | Bulldozer => (super::quarry::port(kind), Vec3::NEG_X),
@@ -452,6 +459,7 @@ mod tests {
             (Bus, None),
             (Motorcycle, None),
             (Scooter, None),
+            (Snowmobile, None),
         ];
         for (kind, variant) in variants {
             let pose = inlet(kind, variant);
@@ -488,7 +496,7 @@ mod tests {
                     );
                 }
             }
-            if matches!(kind, Scooter | Motorcycle) {
+            if matches!(kind, Scooter | Motorcycle | Snowmobile) {
                 assert_eq!(entry.handle_at(1.), entry.handle);
             } else {
                 assert!(entry.handle.distance(entry.handle_at(1.)) > 0.45);

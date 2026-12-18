@@ -365,6 +365,18 @@ fn click(
     test.mouse_down = true;
 }
 
+fn check_catalogue(sites: &MultiSiteManager) {
+    let offers = sites.available_sites_list();
+    let kinds = SiteArchetype::all_variants();
+    assert_eq!(offers.len(), kinds.len());
+    for kind in kinds {
+        assert!(
+            offers.iter().any(|site| site.archetype == *kind),
+            "missing station {kind:?}"
+        );
+    }
+}
+
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn check(
     mut commands: Commands,
@@ -608,7 +620,7 @@ fn check(
         255 => {
             assert_eq!(setup.as_deref(), Some(&SetupStep::CharacterSelection));
             assert_eq!(sites.owned_sites.len(), 1);
-            assert_eq!(sites.available_sites_list().len(), 6);
+            check_catalogue(&sites);
             assert_eq!(roots.iter().count(), 1);
             assert_eq!(clock.day, 1);
             assert_eq!(clock.game_time, 0.);
@@ -747,12 +759,13 @@ fn check(
             assert_eq!(*state.get(), AppState::Playing);
             assert_eq!(game.result, GameResult::InProgress);
             assert_eq!(sites.owned_sites.len(), 1);
-            assert_eq!(sites.available_sites_list().len(), 6);
+            check_catalogue(&sites);
             assert_eq!(roots.iter().count(), 1);
             assert_eq!(clock.day, 1);
             test.finished = true;
             println!(
-                "Verified station menus, shortcuts, records, camera, pause, restart and replay with six maps and {} captures.",
+                "Verified station menus, shortcuts, records, camera, pause, restart and replay with {} maps and {} captures.",
+                sites.available_sites_list().len(),
                 test.shots
             );
             exit.write(AppExit::Success);

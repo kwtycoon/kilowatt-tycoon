@@ -1,6 +1,6 @@
 //! Camera actions stay together. The common station actions remain visible
 //! while less frequent view commands live in a single keyboard-aware panel.
-use super::{Orbit, Scene, ViewMode, management, observe, photo};
+use super::{Orbit, Scene, ViewMode, management, photo};
 use bevy::{ecs::hierarchy::ChildSpawnerCommands, prelude::*, ui::FocusPolicy};
 use kilowatt_tycoon::{
     components::{BelongsToSite, Charger},
@@ -43,7 +43,6 @@ const PAPER: Color = Color::srgb_u8(236, 242, 251);
 const GOLD: Color = Color::srgb_u8(255, 202, 79);
 
 pub(super) fn toolbar(mut commands: Commands, assets: Res<AssetServer>) {
-    observe::caption(&mut commands, &assets);
     let font = assets.load("kw://v2/art/Lato-Bold.ttf");
     let text = |value: &str, size, color| {
         (
@@ -292,7 +291,8 @@ pub(super) fn lens_controls(
         && !mode.locations
         && build.selected_tool == BuildTool::Select
         && selected.0.is_none();
-    let mut row = keyboard.just_pressed(KeyCode::KeyV);
+    let mut row = keyboard.just_pressed(KeyCode::KeyV)
+        || (can_visit && std::mem::take(&mut mode.opening_row));
     let mut district = keyboard.just_pressed(KeyCode::KeyC);
     let quarry = sites
         .active_site()
@@ -379,11 +379,7 @@ pub(super) fn lens_controls(
         mode.manage = false;
         let current = mode.focus.as_ref().unwrap_or(&orbit);
         mode.focus = if district {
-            Some(super::neighborhood::visit(
-                site.archetype,
-                current,
-                workshop,
-            ))
+            Some(super::neighborhood::visit(site, current, workshop))
         } else {
             let busy: Vec<_> = units
                 .iter()
@@ -410,7 +406,7 @@ pub(super) fn lens_controls(
 
 /// Frame a short run of bays looking in from its access aisle. Use the same
 /// stable order on every keypress, even when a new customer starts charging.
-fn charging_row(
+pub(super) fn charging_row(
     scene: &Scene,
     site: &SiteState,
     busy: &[(i32, i32)],
@@ -426,6 +422,9 @@ fn charging_row(
         bays = site.grid.get_parking_bays();
     }
     bays.sort_unstable_by_key(|&(x, y)| (y, x));
+    // Curbside posts face each other across the street. Look in from the
+    // driving lane so the trees along the sidewalk don't hide the cabinet.
+    let curbside = site.grid.count_content(TileContent::Sidewalk) != 0;
     let mut remaining = bays.as_slice();
     let mut shots = Vec::new();
     let point = |x, y| scene.map(SiteGrid::grid_to_world(x, y) + site.world_offset());
@@ -446,6 +445,7 @@ fn charging_row(
         let end = point(group[count - 1].0, y);
         let span = start.distance(end);
         let (height, pitch, angle, distance) = match site.archetype {
+            SiteArchetype::ParkingLot if curbside => (1.42, 0.254, -0.63, 12.4),
             SiteArchetype::FleetDepot => (1.68, 0.31, 0.82, (14. + span * 0.80).max(20.)),
             SiteArchetype::Marina => (1.0, 0.30, 0.68, 12.4 + span * 0.8),
             SiteArchetype::ScooterHub => (0.95, 0.26, 0.56, 7.5 + span * 0.84),
@@ -478,6 +478,32 @@ fn charging_row(
         .into_iter()
         .min_by_key(|(sessions, _)| std::cmp::Reverse(*sessions))
         .map(|(_, shot)| shot)
+}
+
+#[test]
+fn frames_both_curbside_posts_from_the_driving_lane() {
+    let mut site = SiteState::new(
+        SiteId(1),
+        SiteArchetype::ParkingLot,
+        String::new(),
+        500.,
+        1.,
+        1,
+        (16, 14),
+    );
+    site.grid.set_tile_content(5, 3, TileContent::Sidewalk);
+    site.grid
+        .set_tile_content(6, 4, TileContent::ParkingBaySouth);
+    site.grid
+        .set_tile_content(9, 4, TileContent::ParkingBayNorth);
+    let scene = Scene {
+        center: site.world_offset() + SiteGrid::grid_to_world(6, 4),
+        ..default()
+    };
+    let left = charging_row(&scene, &site, &[], &Orbit::default()).unwrap();
+    let right = charging_row(&scene, &site, &[], &left).unwrap();
+    assert!(left.eye().x > left.focus.x);
+    assert!(right.eye().x < right.focus.x);
 }
 
 #[cfg(test)]

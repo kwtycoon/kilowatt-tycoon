@@ -58,10 +58,10 @@ impl Glove {
 }
 
 #[derive(Clone, Copy)]
-struct Limb {
-    shoulder: Vec3,
-    elbow: Vec3,
-    wrist: Vec3,
+pub(super) struct Limb {
+    pub shoulder: Vec3,
+    pub elbow: Vec3,
+    pub wrist: Vec3,
 }
 
 impl Limb {
@@ -110,7 +110,7 @@ impl Limb {
         )
     }
 
-    fn solve_toward(self, shoulder: Vec3, wrist: Vec3, pole: Vec3) -> [Transform; 2] {
+    pub(super) fn solve_toward(self, shoulder: Vec3, wrist: Vec3, pole: Vec3) -> [Transform; 2] {
         let upper = self.elbow - self.shoulder;
         let lower = self.wrist - self.elbow;
         let ray = wrist - shoulder;

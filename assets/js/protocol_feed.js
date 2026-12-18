@@ -440,11 +440,11 @@ function showMessages(data) {
   $(".pf-pages").hidden = !paginated;
   action("newer").disabled = !page;
   action("older").disabled = end >= matches.length;
-  action("analyze").hidden = kind !== "ocpp";
+  action("analyze").hidden = kind !== "ocpp" || !window.kwwhatAnalyze;
   action("analyze").disabled = !data.length || analyzing || packing;
   action("ports").hidden = kind !== "ocpp";
   action("ports").disabled = !ports().length;
-  action("bundle").hidden = kind !== "ocpp";
+  action("bundle").hidden = kind !== "ocpp" || !window.kwwhatExport;
   action("bundle").disabled = !data.length || packing || analyzing;
   action("export").disabled = !data.length && !(kind === "ocpp" && ports().length);
   action("csv").disabled = !data.length;

@@ -1,4 +1,4 @@
-//! Working plant uses the same seated skin and grips as arriving traffic.
+//! Moving equipment and staged traffic use the same seated skin and grips as arriving traffic.
 //! Bone transforms are relative to the seat so a slew carries the whole
 //! operator. Parenting to the machine handles cleanup on a site switch.
 use super::*;
@@ -24,11 +24,12 @@ pub(super) fn install(app: &mut App) {
 fn seat(
     mut commands: Commands,
     wardrobe: rig::Library,
-    machines: Query<(Entity, &PlantDriver, &Action), Without<Occupied>>,
+    machines: Query<(Entity, &PlantDriver, Option<&Action>), Without<Occupied>>,
 ) {
     for (machine, driver, pose) in &machines {
         let kind = driver.0;
         let look = match kind {
+            VehicleType::Suv => 4,
             VehicleType::Excavator => cast::FITTER,
             VehicleType::HaulTruck | VehicleType::Bulldozer => cast::FOREMAN,
             _ => 12,
@@ -53,7 +54,7 @@ fn seat(
         let pedestal = commands
             .spawn((
                 ChildOf(machine),
-                pose.house(),
+                pose.map_or(Transform::IDENTITY, |action| action.house()),
                 Visibility::Inherited,
                 Cushion,
             ))

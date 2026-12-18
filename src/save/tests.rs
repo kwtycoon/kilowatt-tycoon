@@ -636,7 +636,7 @@ fn real_map_company_restores_hardware_and_site_scoped_dispatches() {
     );
     assert_eq!(
         sites.active_site().unwrap().archetype,
-        SiteArchetype::Dirtworks
+        SiteArchetype::Frostpeak
     );
     for (id, site) in sites.owned_sites_list() {
         assert_eq!(site.bess_state.soc_kwh, 129.);
@@ -1281,4 +1281,49 @@ fn a_year_of_metered_sales_and_expenses_keeps_a_compact_balanced_history() {
     );
     assert!(resumed.ledger.is_balanced());
     assert_eq!(continued.world().resource::<GameClock>().year, 2);
+}
+
+#[test]
+fn explore_suspends_the_company_and_restores_continue_on_exit() {
+    use crate::api::SupabaseConfig;
+    let folder = TestFolder::new();
+    let mut app = boot_in_view(&folder, Launch::New, true);
+    add_sites(app.world_mut(), &[SiteArchetype::ParkingLot]);
+    watch_build(app.world_mut());
+    let slot = folder.0.join("kwtycoon.company.a");
+    let paid = std::fs::read(&slot).unwrap();
+    let mut app = boot_in_view(&folder, Launch::Home, true);
+    app.add_systems(Update, lifecycle::reset);
+    app.update(); // first boot
+    app.insert_resource(SupabaseConfig::new("test", "test"));
+    app.insert_resource(SetupStep::CharacterSelection);
+    app.world_mut().write_message(SaveAction::Explore);
+    actions(app.world_mut());
+    app.update();
+    let w = app.world_mut();
+    lifecycle::launch(w);
+    assert!(!w.contains_resource::<SupabaseConfig>());
+    assert_eq!(w.resource::<CompanySaves>().status, SaveStatus::Disabled);
+    assert!(w.resource::<CompanySaves>().summary.is_none());
+    add_sites(w, &[SiteArchetype::GasStation]);
+    watch_build(w);
+    assert!(!checkpoint(w, false, true));
+    w.write_message(SaveAction::Menu);
+    actions(w);
+    app.update();
+    let w = app.world_mut();
+    lifecycle::launch(w);
+    assert!(w.contains_resource::<SupabaseConfig>());
+    assert!(w.resource::<CompanySaves>().show_continue);
+    assert_eq!(std::fs::read(slot).unwrap(), paid);
+    assert!(!folder.0.join("kwtycoon.company.b").exists());
+    w.insert_resource(Launch::Continue);
+    lifecycle::launch(w);
+    assert_eq!(
+        w.resource::<MultiSiteManager>()
+            .active_site()
+            .unwrap()
+            .archetype,
+        SiteArchetype::ParkingLot
+    );
 }

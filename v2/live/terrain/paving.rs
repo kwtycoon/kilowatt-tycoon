@@ -118,6 +118,7 @@ fn finish(kind: SiteArchetype, weather: WeatherType) -> Vec4 {
     // Porous darktop at the depots stays legible under a high tropical
     // sun. The same depressions accumulate water when a storm arrives.
     let (retention, dust, finish) = match kind {
+        SiteArchetype::Frostpeak => (0.92, 0.16, 0.),
         SiteArchetype::Marina => (0.85, 0.02, 0.),
         SiteArchetype::GasStation => (1., 0.04, 1.),
         SiteArchetype::ParkingLot => (0.90, 0.06, 0.),

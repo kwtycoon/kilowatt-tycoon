@@ -55,6 +55,7 @@ impl Sky {
             SiteArchetype::ParkingLot => (0.27, 0.48),
             SiteArchetype::GasStation => (0.35, 0.71),
             SiteArchetype::Marina => (0.24, 0.62),
+            SiteArchetype::Frostpeak => (0.07, 0.22),
             SiteArchetype::Dirtworks => (0.15, 0.33),
             SiteArchetype::FleetDepot => (0.11, 0.13),
             SiteArchetype::ScooterHub => (0.39, 0.91),

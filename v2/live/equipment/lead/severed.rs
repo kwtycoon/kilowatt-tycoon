@@ -16,6 +16,7 @@ const CLAMP: usize = SUPPORT + 1;
 const HALF_KERF: f32 = 0.003;
 
 struct Split {
+    side: f32,
     pin: Vec3,
     node: [Vec3; NODES + 1],
     prev: [Vec3; NODES + 1],
@@ -36,14 +37,14 @@ impl Split {
 
     #[cfg(test)]
     fn new(model: usize, grind: Option<Grind>) -> Self {
-        Self::suspended(model, grind, charger::anchor(model, 1.))
+        Self::suspended(model, grind, charger::anchor(model, 1.), 1.)
     }
 
-    fn suspended(model: usize, grind: Option<Grind>, anchor: Vec3) -> Self {
+    fn suspended(model: usize, grind: Option<Grind>, anchor: Vec3, side: f32) -> Self {
         // Rest lengths come from the original loop. Carry over the last
         // deflected shape, never bake that stretch into the free spans.
-        let line = charger::retracted(model, 1.);
-        let tangent = cut_tangent(model);
+        let line = charger::retracted(model, side);
+        let tangent = cut_tangent(model) * vec3(side, 1., 1.);
         let split = |line: [Vec3; NODES]| {
             let mut node: [_; NODES + 1] = std::array::from_fn(|i| line[i - usize::from(i > CUT)]);
             node[CUT] -= tangent * HALF_KERF;
@@ -55,13 +56,14 @@ impl Split {
         let mut prev = node;
         // Stored bend unloads into the adjacent links too. The two tips
         // initially separate along the cut normal, then swing independently.
-        let kick = vec3(0.63, -0.39, 0.95);
-        prev[CUT] -= vec3(0.38, 0.18, -0.38) * STEP;
+        let kick = vec3(0.63 * side, -0.39, 0.95);
+        prev[CUT] -= vec3(0.38 * side, 0.18, -0.38) * STEP;
         for (j, weight) in [1., 0.69, 0.38, 0.14].into_iter().enumerate() {
             prev[CUT + 1 + j] -= kick * (STEP * weight);
         }
         let r = charger::radius(model);
         Self {
+            side,
             pin: anchor,
             prev,
             length: std::array::from_fn(|i| rest[i].distance(rest[i + 1])),
@@ -147,7 +149,8 @@ impl Split {
         let next = end - up * self.length[NODES - 1];
         let clearance = dynamics::Clearance::suspended(model, take, self.pin);
         if self.released.is_none() {
-            if end.distance(charger::holster(model, 1.).transform_point(charger::tail(model)))
+            if end
+                .distance(charger::holster(model, self.side).transform_point(charger::tail(model)))
                 < 0.0001
             {
                 return self.advance(dt);
@@ -274,14 +277,15 @@ impl Split {
                     continue;
                 }
                 p.y = p.y.max(self.floor);
-                p.x = p.x.max(
-                    self.wall
-                        + if i == CLAMP && tether.is_some() {
-                            0.014
-                        } else {
-                            0.
-                        },
-                );
+                p.x = self.side
+                    * (p.x * self.side).max(
+                        self.wall
+                            + if i == CLAMP && tether.is_some() {
+                                0.014
+                            } else {
+                                0.
+                            },
+                    );
             }
         }
         if let Some(clearance) = towing {
@@ -331,7 +335,12 @@ pub(super) struct Broken {
 impl Leads {
     /// Both cut faces in cabinet space, sampled from the displayed jacket.
     pub(in crate::live) fn loose_ends(&self, charger: Entity) -> Option<[Vec3; 2]> {
-        let lead = self.rigs.get(&charger)?.reels.first()?.broken.as_ref()?;
+        let lead = self
+            .rigs
+            .get(&charger)?
+            .reels
+            .iter()
+            .find_map(|r| r.broken.as_ref())?;
         (!lead.missing).then(|| lead.path.ends())
     }
 
@@ -400,7 +409,7 @@ impl Reel {
         station: Station,
         dt: f32,
     ) {
-        let Some(damage) = station.damage else {
+        let Some(damage) = station.damage[usize::from(self.side < 0.)] else {
             if let Some(broken) = self.broken.take() {
                 if broken.path.released.is_some() && self.moving.is_none() {
                     self.position_plug(commands, model, charger::holster(model, self.side), 0.);
@@ -420,7 +429,7 @@ impl Reel {
             // Keep the scored mesh resident through the break. Switching
             // assets here can leave a frame with neither span drawn.
             let (grind, mesh) = self.scoring.take().unzip();
-            let path = Split::suspended(model, grind, self.pin);
+            let path = Split::suspended(model, grind, self.pin, self.side);
             let mesh = mesh.unwrap_or_else(|| {
                 let mesh = meshes.add(path.mesh(model, false));
                 commands
@@ -520,6 +529,25 @@ mod tests {
             assert!(stub.distance(tip) > 16.);
             assert!(tip.z < cable.node[NODES].z - 0.5);
             assert!(tip.y < 0.10, "model {model} tip above the roadway: {tip:?}");
+            assert!(
+                cable.mesh(model, false).count_vertices()
+                    > cable.mesh(model, true).count_vertices()
+            );
+        }
+    }
+
+    #[test]
+    fn a_cut_on_the_second_lead_stays_on_its_own_side() {
+        for model in (1..=5).filter(|&m| charger::dual(m)) {
+            let line = charger::retracted(model, -1.);
+            let mut cable = Split::suspended(model, None, charger::anchor(model, -1.), -1.);
+            for _ in 0..120 {
+                cable.advance(1. / 60.);
+                assert_eq!(cable.node[0], line[0]);
+                assert_eq!(cable.node[NODES], line[NODES - 1]);
+                assert!(cable.ends().iter().all(|p| p.is_finite() && p.x < 0.));
+            }
+            assert!(cable.ends()[0].distance(cable.ends()[1]) > 0.38);
             assert!(
                 cable.mesh(model, false).count_vertices()
                     > cable.mesh(model, true).count_vertices()

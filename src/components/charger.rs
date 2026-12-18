@@ -30,33 +30,7 @@ fn read_hero_service<'de, D: serde::Deserializer<'de>>(
     })
 }
 
-/// Charger type enum
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
-#[serde(rename_all = "snake_case")]
-pub enum ChargerType {
-    #[default]
-    DcFast,
-    AcLevel2,
-}
-
-impl ChargerType {
-    pub fn display_name(&self) -> &'static str {
-        match self {
-            ChargerType::DcFast => "DCFC",
-            ChargerType::AcLevel2 => "L2",
-        }
-    }
-
-    /// Power factor for this charger type.
-    /// DC Fast Chargers typically have active power factor correction (PFC).
-    /// The game meters AC at the vehicle inlet with unity power factor.
-    pub fn power_factor(&self) -> f32 {
-        match self {
-            ChargerType::DcFast => 0.95, // Active PFC per spec
-            ChargerType::AcLevel2 => 1.0,
-        }
-    }
-}
+pub use kwt_engine::connector::ChargerType;
 
 /// Charger operational state
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Reflect)]
@@ -91,14 +65,7 @@ impl ChargerState {
     }
 }
 
-/// Electrical phase assignment
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
-pub enum Phase {
-    #[default]
-    A,
-    B,
-    C,
-}
+pub use kwt_engine::dispatch::Phase;
 
 /// Fault types that can occur on chargers
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -300,20 +267,7 @@ impl RemoteAction {
     }
 }
 
-/// Final outlet reading shared by protocol queues after the driver departs.
-#[derive(Debug, Clone)]
-pub struct OutletReceipt {
-    pub serial: u64,
-    pub opened_at: f32,
-    pub opening_kwh: f32,
-    pub energy_kwh: f32,
-    pub revenue: f32,
-    pub head: usize,
-    pub evcc_id: String,
-    pub roaming: bool,
-    pub contract: Option<String>,
-    pub interrupted: bool,
-}
+pub use kwt_engine::session::OutletReceipt;
 
 /// Main charger component
 #[derive(Component, Debug, Clone, Serialize, Deserialize)]
@@ -478,6 +432,15 @@ impl Default for Charger {
 }
 
 impl Charger {
+    /// End power delivery without releasing a physically attached lead.
+    pub(crate) fn stop_session(&mut self) {
+        self.is_charging = false;
+        self.current_power_kw = 0.;
+        self.requested_power_kw = 0.;
+        self.allocated_power_kw = 0.;
+        self.session_start_game_time = None;
+    }
+
     /// Compute current state from underlying fields (single source of truth).
     /// State is derived from is_disabled, current_fault, and is_charging.
     pub fn state(&self) -> ChargerState {
@@ -538,8 +501,11 @@ impl Charger {
     }
 
     pub fn get_derated_power(&self) -> f32 {
-        // Apply health-based derating and tier efficiency
-        let lead = self.connectors.engaged.map_or(1., |i| {
+        self.capacity_at_head(self.connectors.engaged)
+    }
+
+    pub(super) fn capacity_at_head(&self, head: Option<usize>) -> f32 {
+        let lead = head.map_or(1., |i| {
             self.connectors.heads[i].power_factor(self.lead_set().standard(i))
         });
         self.conversion().capacity_kw * lead

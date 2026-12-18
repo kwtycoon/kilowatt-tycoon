@@ -183,6 +183,7 @@ pub(super) fn customer(
     // group always gets a new face before a second local in another coat.
     let local = match (boat, site) {
         (true, _) => Some(Angler),
+        (_, Some(SiteArchetype::Frostpeak)) => Some(Sweater),
         (_, Some(SiteArchetype::FleetDepot)) => Some(Mechanic),
         _ => None,
     };
@@ -190,6 +191,10 @@ pub(super) fn customer(
         .map(|n| (seed % DRIVERS + n) % DRIVERS)
         .filter(|&i| {
             let m = LOOKS[i as usize].0;
+            if matches!(site, Some(SiteArchetype::Frostpeak)) {
+                // Use long sleeves and outdoor gear at the trailhead.
+                return matches!(m, Sweater | Angler | Mechanic | Pilot | Retiree);
+            }
             (!boat || !matches!(m, Executive | Teacher | Mechanic | Commuter | Nurse))
                 && (m != Angler || boat || matches!(site, Some(SiteArchetype::Marina)))
         })

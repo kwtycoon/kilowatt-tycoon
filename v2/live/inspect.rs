@@ -607,6 +607,7 @@ fn refresh(
     repairs: super::equipment::Repairs,
     menu: Query<&RadialMenu, With<DockedInspector>>,
     chargers: Query<(&Charger, &BelongsToSite)>,
+    controls: Query<&kwt_engine::control::OutletControl>,
     drivers: Query<&Driver>,
     sites: Res<MultiSiteManager>,
     clock: Res<GameClock>,
@@ -646,6 +647,7 @@ fn refresh(
         let (value, tint) = match field {
             Field::Name => (
                 c.id.strip_prefix("chg_")
+                    .filter(|n| c.name == format!("Charger {}", n.trim_start_matches('0')))
                     .map_or_else(|| c.name.clone(), |n| format!("Charger {n}")),
                 PAPER,
             ),
@@ -682,6 +684,16 @@ fn refresh(
                             head
                         ),
                         MINT,
+                    )
+                } else if let Some(limit) = controls.get(entity).ok().and_then(|c| c.ceiling_kw) {
+                    (
+                        format!(
+                            "{}  ·  {} kW  ·  Limit {} kW",
+                            c.charger_type.display_name(),
+                            power(c.rated_power_kw),
+                            power(limit)
+                        ),
+                        GOLD,
                     )
                 } else {
                     (

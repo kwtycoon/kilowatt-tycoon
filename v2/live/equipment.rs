@@ -381,7 +381,11 @@ pub(super) fn sync(
                     c.rated_power_kw,
                     cabinet.finish,
                     cabinet.upgraded,
-                    site.archetype != kilowatt_tycoon::resources::SiteArchetype::Marina,
+                    site.archetype != kilowatt_tycoon::resources::SiteArchetype::Marina
+                        && !site.grid.charger_bay_for_pad(x, y).is_some_and(|(i, j)| {
+                            site.grid.get_content(i, j)
+                                == kilowatt_tycoon::resources::TileContent::SledBay
+                        }),
                     state,
                     server.load("kw://v2/art/charger/atlas.png"),
                 ));
@@ -498,12 +502,12 @@ pub(super) fn leads(
             service: job.is_some(),
             loot: people.loot.get(&entity).map(|t| t.lead),
             grind: people.cuts.get(&entity).copied(),
-            damage: match c.current_fault {
-                _ if heads[0] != Assembly::Original => None,
+            damage: std::array::from_fn(|i| match c.current_fault {
+                _ if i != c.service_head() || heads[i] != Assembly::Original => None,
                 Some(FaultType::CableDamage) if cut => Some(lead::Damage::Cut),
                 Some(FaultType::CableTheft) => Some(lead::Damage::Stolen),
                 _ => None,
-            },
+            }),
             wear,
             entity,
             model: model_for(c),

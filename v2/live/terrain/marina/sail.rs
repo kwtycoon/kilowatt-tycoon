@@ -79,7 +79,7 @@ fn hull(b: &mut Block, length: f32, beam: f32, color: u32) {
     }
 }
 
-fn clubhouse_sloop(length: f32, color: u32, sailing: bool) -> Block {
+pub(in super::super) fn clubhouse_sloop(length: f32, color: u32, sailing: bool) -> Block {
     let mut b = Block::default();
     let w = length * 0.162;
     hull(&mut b, length, w, color);

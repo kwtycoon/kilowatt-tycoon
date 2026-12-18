@@ -359,6 +359,16 @@ fn focus_lens(
 }
 
 pub(super) fn entrance(scene: &Scene, site: &SiteState) -> Vec3 {
+    if site.archetype == SiteArchetype::Frostpeak {
+        // The packed shoulder between the two routes doubles as a utility
+        // site. Use the paved aisle for arrivals and recalls if it is built.
+        use kilowatt_tycoon::resources::TileContent::{Empty, Grass};
+        return if matches!(site.grid.get_content(10, 8), Grass | Empty) {
+            vec3(-1.26, 0., 1.61)
+        } else {
+            vec3(0., 0., 13.)
+        };
+    }
     if site.archetype == SiteArchetype::Dirtworks {
         // The quarry has a level gravel shoulder. In the preview the
         // operator is on duty beside the third island at shift change.

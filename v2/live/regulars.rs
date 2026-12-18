@@ -134,6 +134,7 @@ fn fascia(customer: Customer) -> &'static str {
         Customer::Cabs => "TAXI",
         Customer::Crew => "CREW",
         Customer::Quarry => "PIT 6",
+        Customer::Patrol => "PATROL",
         Customer::Couriers => "COURIER",
         Customer::Launches => "WATER TAXI",
         Customer::Campers => "RV",
@@ -316,7 +317,7 @@ fn badge(customer: Customer, tall: bool) -> Block {
                 .block([cx, roof + 0.249, z], [0.619, 0.016, 0.159], AMBER);
             (vec3(cx, roof + 0.142, z), vec3(0.646, 0.176, 0.18))
         }
-        Customer::Couriers => {
+        Customer::Couriers | Customer::Patrol => {
             b.paint.block([0., 0.854, 0.72], [0.37, 0.078, 0.35], STEEL);
             b.paint
                 .block([0., 0.984, 0.72], [0.431, 0.212, 0.342], ENAMEL);

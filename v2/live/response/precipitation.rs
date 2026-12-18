@@ -57,6 +57,10 @@ pub(super) fn draw(
         center: scene.center,
     };
     let offset = site.world_offset();
+    let covered_bays = (site.archetype == kilowatt_tycoon::resources::SiteArchetype::Frostpeak)
+        .then(|| {
+            super::terrain::shelters(|i, j| map.scene(SiteGrid::grid_to_world(i, j) + offset, 0.))
+        });
     let storm = kind == Kind::Rain;
     let velocity = if storm {
         vec3(1.55, -10., 0.66)
@@ -86,6 +90,13 @@ pub(super) fn draw(
         let ray = p - here;
         let depth = look.dot(ray);
         if !(1.65..34.).contains(&depth) || ray.length_squared() > 1.98 * depth * depth {
+            continue;
+        }
+        if p.y < 5.2
+            && covered_bays
+                .as_ref()
+                .is_some_and(|deck| deck.iter().any(|r| r.covers(p)))
+        {
             continue;
         }
         if p.y < 5. && covered(&site.grid, SiteGrid::world_to_grid(map.world(p) - offset)) {
@@ -128,7 +139,7 @@ mod tests {
     use kilowatt_tycoon::resources::SiteArchetype;
 
     #[test]
-    fn a_cold_rain_freezes_at_the_northeast_station_only() {
+    fn a_cold_rain_freezes_in_the_northeast_and_at_the_resort() {
         let weather = EnvironmentState {
             current_weather: WeatherType::Rainy,
             temperature_f: 65.,
@@ -136,8 +147,9 @@ mod tests {
         };
         for &site in SiteArchetype::all_variants() {
             let kind = precipitation(weather.current_weather, weather.temperature_for_site(site));
-            assert_eq!(kind == Some(Kind::Snow), site == SiteArchetype::GasStation);
-            assert_eq!(kind == Some(Kind::Rain), site != SiteArchetype::GasStation);
+            let snowy = matches!(site, SiteArchetype::GasStation | SiteArchetype::Frostpeak);
+            assert_eq!(kind == Some(Kind::Snow), snowy);
+            assert_eq!(kind == Some(Kind::Rain), !snowy);
         }
         assert!(precipitation(WeatherType::Sunny, 30.).is_none());
         assert!(precipitation(WeatherType::Heatwave, 99.).is_none());

@@ -3620,7 +3620,11 @@ name = "kwt-engine"
 version = "0.1.0"
 dependencies = [
  "bevy",
+ "bevy_northstar",
+ "rand 0.9.2",
+ "rust_decimal",
  "serde",
+ "serde_json",
 ]
 
 [[package]]

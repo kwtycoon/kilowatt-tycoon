@@ -16,6 +16,10 @@ extern "C" {
     pub(super) fn lot_built();
     #[wasm_bindgen(js_name = whenStationVisible)]
     async fn station_visible();
+    #[wasm_bindgen(js_name = whenLocationPhotosNeeded)]
+    async fn location_photos();
+    #[wasm_bindgen(js_name = showLocationPhotos)]
+    pub(super) fn show_location_photos();
     #[wasm_bindgen(js_name = showStationEntry)]
     pub(super) fn station_ready() -> bool;
     #[wasm_bindgen(js_name = enableClassicArt)]
@@ -24,8 +28,8 @@ extern "C" {
     async fn classic_art();
     #[wasm_bindgen(js_name = nextAssetFrame)]
     async fn next_asset_frame();
-    #[wasm_bindgen(js_name = readStartupAsset)]
-    async fn startup_asset(path: &str, station: bool) -> JsValue;
+    #[wasm_bindgen(catch, js_name = readStartupAsset)]
+    async fn startup_asset(path: &str, station: bool, root: &str) -> Result<JsValue, JsValue>;
     #[wasm_bindgen(catch, js_name = loadGameModel)]
     async fn model(path: &str) -> Result<js_sys::Uint8Array, JsValue>;
 }
@@ -51,7 +55,10 @@ pub(super) fn defer_sprites(
     });
 }
 
-pub(super) struct WebAssets(pub HttpWasmAssetReader);
+pub(super) struct WebAssets {
+    pub http: HttpWasmAssetReader,
+    pub root: String,
+}
 
 impl AssetReader for WebAssets {
     async fn read<'a>(&'a self, path: &'a Path) -> Result<impl Reader + 'a, AssetReaderError> {
@@ -75,26 +82,29 @@ impl AssetReader for WebAssets {
                         .iter()
                         .any(|dir| art.starts_with(dir))
                 });
-                // Fetch the two ground textures with the menus so even an
-                // immediate Continue lands on pavement. Let shader sources
-                // load early for the same reason.
+                // Ground cannot wait for the model decode queue. Snow is
+                // requested only on entering Frostpeak, never at other sites.
                 let ground = path == Path::new("v2/art/lighting/albedo.jpg")
-                    || path == Path::new("v2/art/neighborhood/lawn.png");
+                    || path == Path::new("v2/art/neighborhood/lawn.png")
+                    || path == Path::new("v2/art/neighborhood/snow.png");
                 let station = station_sprite(path);
                 let optional = !ground
                     && !path.extension().is_some_and(|e| e == "wgsl")
-                    && (station
-                        || scenery
-                        || path.starts_with("characters")
-                        || path.starts_with("v2/live/locations")
-                            && path != Path::new("v2/live/locations/first-street.jpg"));
+                    && (station || scenery || path.starts_with("characters"));
                 if classic {
                     classic_art().await;
+                } else if path.starts_with("v2/live/locations")
+                    && path != Path::new("v2/live/locations/first-street.jpg")
+                {
+                    location_photos().await;
                 } else if optional {
                     station_visible().await;
                 }
-                if let Ok(bytes) = startup_asset(&path.to_string_lossy(), station)
+                if let Ok(bytes) = startup_asset(&path.to_string_lossy(), station, &self.root)
                     .await
+                    .map_err(|e| {
+                        std::io::Error::other(format!("Failed to read {}: {e:?}", path.display()))
+                    })?
                     .dyn_into::<js_sys::Uint8Array>()
                 {
                     if station {
@@ -102,7 +112,7 @@ impl AssetReader for WebAssets {
                     }
                     Box::new(VecReader::new(bytes.to_vec()))
                 } else {
-                    let reader = self.0.read(path).await?;
+                    let reader = self.http.read(path).await?;
                     if classic || optional {
                         next_asset_frame().await;
                     }
@@ -113,17 +123,17 @@ impl AssetReader for WebAssets {
     }
 
     async fn read_meta<'a>(&'a self, path: &'a Path) -> Result<impl Reader + 'a, AssetReaderError> {
-        self.0.read_meta(path).await
+        self.http.read_meta(path).await
     }
 
     async fn read_directory<'a>(
         &'a self,
         path: &'a Path,
     ) -> Result<Box<PathStream>, AssetReaderError> {
-        self.0.read_directory(path).await
+        self.http.read_directory(path).await
     }
 
     async fn is_directory<'a>(&'a self, path: &'a Path) -> Result<bool, AssetReaderError> {
-        self.0.is_directory(path).await
+        self.http.is_directory(path).await
     }
 }

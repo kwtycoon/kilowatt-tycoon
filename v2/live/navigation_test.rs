@@ -248,10 +248,29 @@ fn play(
                 patrol.destination().is_none() && hero.target().is_none() && selection.0.is_none(),
                 "a run became an order"
             );
+            // Cross the former invisible strip between the public sidewalk
+            // and the open transformer verge, without steering to the gate.
+            trial.walking = host.translation;
+            trial.cursor = screen(
+                view.site.unwrap().world(orbit.focus + Vec3::X * 1.35),
+                orbit.focus.y,
+            );
+            assert!(rect.contains(trial.cursor));
+            point(trial.cursor, Right, true);
+        }
+        171..=193 => point(trial.cursor, Right, true),
+        194 => {
+            point(trial.cursor, Right, false);
+            let run = host.translation - trial.walking;
+            assert!(run.x > 2.0 && run.z.abs() < 0.2, "blocked verge {run:?}");
+            assert!((host.translation.y - crate::live::terrain::LAWN_TOP).abs() < 0.003);
+            trial.pending = Some("lawn");
+        }
+        200 => {
             keys.press(Escape);
         }
-        171 => keys.release(Escape),
-        197 => {
+        201 => keys.release(Escape),
+        227 => {
             assert!(
                 !visit.meeting()
                     && orbit.focus.length() < 0.05
@@ -261,35 +280,35 @@ fn play(
             trial.cursor = screen(at(4, 9), 1.);
             point(trial.cursor, Left, true);
         }
-        198 => point(trial.cursor, Left, false),
-        199 => keys.release(ShiftLeft),
-        203 => {
+        228 => point(trial.cursor, Left, false),
+        229 => keys.release(ShiftLeft),
+        233 => {
             assert!(patrol.walking_to(trial.guard.unwrap()) && hero.target().is_none());
             trial.pending = Some("route");
         }
-        205 => click("Stop here"),
-        206 => {
+        235 => click("Stop here"),
+        236 => {
             trial.walking = host.translation;
         }
-        210 => {
+        240 => {
             assert!(trial.walking == host.translation && hero.target().is_none());
             keys.press(KeyH);
         }
-        211 => {
+        241 => {
             keys.release(KeyH);
             point(trial.cursor, Left, true);
         }
-        212 => point(trial.cursor, Left, false),
-        216 => {
+        242 => point(trial.cursor, Left, false),
+        246 => {
             assert!(patrol.walking_to(trial.guard.unwrap()));
             keys.press(KeyO);
         }
-        217 => keys.release(KeyO),
-        244 => {
+        247 => keys.release(KeyO),
+        274 => {
             assert!(visit.meeting() && hero.target().is_none());
             trial.pending = Some("follow");
         }
-        245.. => {
+        275.. => {
             let unit = trial.guard.unwrap();
             if hero.guards(site.id, unit) {
                 assert!(selection.0.is_none() && !mode.follow.enabled);
@@ -397,7 +416,7 @@ fn verify(
     }
     if trial.finished && trial.shots == 0 {
         println!(
-            "Verified cursor pan and zoom, orbit, Home, hero focus, direct walk, hold to run, reverse, release, map return, quick redirect, stop, guard on arrival, a full unobstructed orbit and hero re-selection at the live charger."
+            "Verified cursor pan and zoom, orbit, Home, hero focus, direct walk, hold to run, reverse, release, sidewalk to lawn, map return, quick redirect, stop, guard on arrival, a full unobstructed orbit and hero re-selection at the live charger."
         );
         exit.write(AppExit::Success);
     }

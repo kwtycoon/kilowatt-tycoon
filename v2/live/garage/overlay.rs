@@ -634,6 +634,11 @@ impl Session {
             return match meter.stage() {
                 TryStart => "Trying the start control. The charger must stay idle.".into(),
                 Discharge => "Restart blocked. Waiting for the DC bus to discharge.".into(),
+                OpenHatch => "Opening the rear hatch. The terminal guard stays in place.".into(),
+                CloseHatch if meter.live => {
+                    "Voltage present. Closing the hatch and keeping the lock on.".into()
+                }
+                CloseHatch => "Leads clear. Latching the rear hatch.".into(),
                 Prove(mode) => format!(
                     "Checking the meter on the known 240 V {} source.",
                     mode.label()
@@ -781,7 +786,7 @@ impl Session {
                 );
             }
             return format!(
-                "Test for voltage at bay {:02} before opening the service door.",
+                "Bay {:02} · Test at the guarded terminals inside the rear hatch.",
                 self.number
             );
         }
@@ -984,7 +989,7 @@ fn part_tags(p: &mut ChildSpawnerCommands, ui: &Style, s: &Session, compact: boo
     }
     if !w.door {
         match s.primary() {
-            Some(Do(Check)) => pin(Check, "Test for voltage"),
+            Some(Do(Check)) => pin(Check, "Rear voltage test"),
             Some(Do(Action::Startup)) => pin(Action::Startup, "Run startup"),
             Some(Do(LoadTest)) => pin(LoadTest, "Run load test"),
             _ => (),
@@ -2071,6 +2076,8 @@ pub(super) fn station(
                 let target = match meter.stage() {
                     TryStart => "Start control".into(),
                     Discharge => "Stored energy".into(),
+                    OpenHatch => "Rear access".into(),
+                    CloseHatch => "Rear latch".into(),
                     Prove(_) | Reprove(_) => "Proving unit".into(),
                     Measure(_, a, b) => {
                         format!("{} / {}", a.label(device.poles), b.label(device.poles))
@@ -2274,8 +2281,7 @@ pub(super) fn paint(
             let size = computed.size() * computed.inverse_scale_factor();
             let part = vec2(x, y);
             let bounds = Rect::new(5., 108., limit.x - 6., limit.y - 4.);
-            // Leave the printed circuit reference to the right of the
-            // test points visible even on a phone with no space to the left.
+            // Keep the number and latch visible on narrow screens.
             let probe = matches!(t.action, Do(Action::Check));
             let above = matches!(t.action, Do(Action::Fit | Action::Refit))
                 || probe && part.x - size.x - bounds.min.x < 19.;

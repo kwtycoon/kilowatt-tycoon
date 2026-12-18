@@ -115,7 +115,7 @@ pub(crate) struct Station {
     pub model: usize,
     pub base: Transform,
     pub active: Option<Deployment>,
-    pub damage: Option<Damage>,
+    pub damage: [Option<Damage>; 2],
     pub loot: Option<Deployment>,
     pub(in crate::live) grind: Option<Grind>,
     pub wear: [Wear; 2],
@@ -586,7 +586,7 @@ impl Leads {
                     reel.wear = wear;
                 }
                 reel.sync(commands, meshes, model, stock, active, dt);
-                if index == 0 && (station.damage.is_some() || reel.damaged()) {
+                if station.damage[index].is_some() || reel.damaged() {
                     reel.damage(
                         commands,
                         meshes,
@@ -596,7 +596,7 @@ impl Leads {
                     );
                 }
                 if index == 0
-                    && station.damage.is_none()
+                    && station.damage[index].is_none()
                     && (station.grind.is_some() || reel.scoring.is_some())
                 {
                     reel.score(

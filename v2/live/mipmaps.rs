@@ -99,6 +99,10 @@ pub(super) fn surface_maps(
         let file = path.path();
         if !file.extension().is_some_and(|ext| ext == "jpg")
             || !(file.starts_with("v2/art/botany")
+                || file.starts_with("v2/art/operators")
+                    && file
+                        .file_name()
+                        .is_some_and(|f| f.to_string_lossy().starts_with("duck-"))
                 || file.starts_with("v2/art/charger")
                     && file
                         .file_name()

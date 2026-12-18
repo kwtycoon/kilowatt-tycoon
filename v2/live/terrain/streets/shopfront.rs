@@ -9,6 +9,10 @@ pub(super) fn retail(b: &mut Block, x: f32, face: f32, w: f32, style: usize, tri
     }
 }
 
+pub(super) fn awning_depth(style: usize) -> f32 {
+    if style.is_multiple_of(3) { 1.46 } else { 1.02 }
+}
+
 pub(super) fn glazing(b: &mut Block, x: f32, face: f32, w: f32, style: usize, trim: u32) -> f32 {
     let bays = ((w - 1.) / 2.45).round() as i32;
     let step = (w - 1.02) / bays as f32;
@@ -134,7 +138,7 @@ pub(super) fn glazing(b: &mut Block, x: f32, face: f32, w: f32, style: usize, tr
     }
 
     // Canvas and a scallop-free valance on slim, angled iron supports.
-    let depth = if style.is_multiple_of(3) { 1.46 } else { 1.02 };
+    let depth = awning_depth(style);
     let awning = Quat::from_rotation_x(0.29);
     b.fixtures.add(
         Cuboid::default().into(),

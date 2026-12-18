@@ -53,12 +53,102 @@ impl Timing {
     }
 }
 
+impl ConnectorOperation {
+    /// A customer who has already drawn power must disconnect before
+    /// switching chargers, including after a temporary outage.
+    pub fn should_release(
+        &self,
+        driver: &crate::driver::Driver,
+        powered: &mut bool,
+        accepting: bool,
+    ) -> bool {
+        use crate::driver::DriverState::*;
+        *powered |= driver.state == Charging;
+        matches!(driver.state, Leaving | Complete | LeftAngry)
+            || driver.assigned_charger != Some(self.charger)
+            || (driver.state != Charging && (*powered || !accepting))
+    }
+}
+
+pub const RETRY: f32 = 1.06;
+
+/// Measured points on the host's path. A jam can lengthen the withdrawal
+/// stroke. A worn inlet can require a second attempt before confirmation.
+pub struct Stroke {
+    pub seat: f32,
+    pub end: f32,
+    pub hold_at: f32,
+    pub retry_mark: Option<f32>,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Latch {
+    pub retry: f32,
+    pub check: f32,
+}
+
+impl Latch {
+    /// Stop at every physical boundary, even on a slow frame. While stuck,
+    /// the host keeps the latch blocked until any rescue handover is done.
+    pub fn advance(
+        &mut self,
+        phase: &mut PlugPhase,
+        cursor: &mut f32,
+        path: Stroke,
+        dt: f32,
+        release: bool,
+        blocked: bool,
+    ) -> bool {
+        use PlugPhase::*;
+        match *phase {
+            Fitting if release => {
+                *self = Self::default();
+                *phase = Returning;
+            }
+            Fitting => {
+                let next = *cursor + dt;
+                if let Some(mark) = path.retry_mark
+                    && self.retry < RETRY
+                    && next >= mark
+                {
+                    self.retry = (self.retry + (next - mark)).min(RETRY);
+                    *cursor = mark;
+                    return false;
+                }
+                *cursor = next.min(path.seat);
+                self.check = (self.check + (next - path.seat).max(0.)).min(CONFIRM);
+                if self.check >= CONFIRM {
+                    *phase = Seated;
+                }
+            }
+            // Even a short charge must give the occupant time to step away.
+            Seated if release && *cursor >= path.end => *phase = Returning,
+            Seated => *cursor = (*cursor + dt).min(path.end),
+            Returning => {
+                *cursor = (*cursor - dt).max(0.);
+                if blocked && *cursor <= path.hold_at {
+                    *cursor = path.hold_at;
+                    *phase = Stuck;
+                }
+                return *phase == Returning && *cursor == 0.;
+            }
+            Stuck => {
+                *cursor = path.hold_at;
+                if !blocked {
+                    *phase = Returning;
+                }
+            }
+        }
+        false
+    }
+}
+
 /// Progress belongs to the occupant, never to the camera or the socket.
 #[derive(Component, Debug)]
 pub struct Handoff {
     pub timing: Timing,
     pub cursor: f32,
-    check: f32,
+    latch: Latch,
     pub powered: bool,
 }
 
@@ -67,39 +157,26 @@ impl Handoff {
         Self {
             timing,
             cursor: 0.,
-            check: 0.,
+            latch: Latch::default(),
             powered: false,
         }
     }
 
     /// Return true only once the lead is docked and the driver is back.
     pub fn advance(&mut self, phase: &mut PlugPhase, dt: f32, release: bool, jammed: bool) -> bool {
-        use PlugPhase::*;
-        let t = self.timing;
-        match *phase {
-            Fitting if release => *phase = Returning,
-            Fitting => {
-                let next = self.cursor + dt;
-                self.cursor = next.min(t.seat);
-                self.check += (next - t.seat).max(0.);
-                if self.check >= CONFIRM {
-                    *phase = Seated;
-                }
-            }
-            Seated if release && self.cursor >= t.end => *phase = Returning,
-            Seated => self.cursor = (self.cursor + dt).min(t.end),
-            Returning => {
-                self.cursor = (self.cursor - dt).max(0.);
-                if jammed && self.cursor <= t.seat {
-                    self.cursor = t.seat;
-                    *phase = Stuck;
-                }
-                return self.cursor == 0.;
-            }
-            Stuck if !jammed => *phase = Returning,
-            Stuck => (),
-        }
-        false
+        self.latch.advance(
+            phase,
+            &mut self.cursor,
+            Stroke {
+                seat: self.timing.seat,
+                end: self.timing.end,
+                hold_at: self.timing.seat,
+                retry_mark: None,
+            },
+            dt,
+            release,
+            jammed,
+        )
     }
 
     pub fn stage(&self, phase: PlugPhase) -> &'static str {
@@ -137,5 +214,28 @@ mod tests {
         assert_eq!(phase, PlugPhase::Returning);
         assert!(!action.advance(&mut phase, 2., true, false));
         assert!(action.advance(&mut phase, 1., true, false));
+    }
+}
+
+#[cfg(test)]
+mod release_tests {
+    use super::*;
+    #[test]
+    fn a_large_tick_cannot_skip_confirmation_or_free_a_jammed_plug() {
+        let mut action = Handoff::new(Timing::new(2., 1., 1.));
+        let mut phase = PlugPhase::Fitting;
+        let seat = action.timing.seat;
+        assert!(!action.advance(&mut phase, seat, false, false));
+        assert_eq!(phase, PlugPhase::Fitting);
+        assert!(!action.advance(&mut phase, 5., false, false));
+        assert_eq!(phase, PlugPhase::Seated);
+        for _ in 0..4 {
+            assert!(!action.advance(&mut phase, 50., true, true));
+        }
+        assert_eq!(phase, PlugPhase::Stuck);
+        assert_eq!(action.cursor, seat);
+        assert!(!action.advance(&mut phase, 50., true, false));
+        assert_eq!(phase, PlugPhase::Returning);
+        assert!(action.advance(&mut phase, 50., true, false));
     }
 }

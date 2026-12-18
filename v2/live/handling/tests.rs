@@ -17,6 +17,7 @@ pub(in crate::live) const FLEET: &[(VehicleType, Option<u32>)] = &[
     (Pickup, None),
     (Motorcycle, None),
     (Scooter, None),
+    (Snowmobile, None),
     (CamperVan, None),
     (HaulTruck, None),
     (WheelLoader, None),
@@ -106,7 +107,7 @@ fn every_inlet_meets_the_nose_along_its_own_axis_in_both_rows() {
             }
             assert_eq!(
                 board.door,
-                if matches!(kind, Motorcycle | Scooter | Speedboat) {
+                if matches!(kind, Motorcycle | Scooter | Snowmobile | Speedboat) {
                     0.
                 } else {
                     1.
@@ -303,23 +304,25 @@ fn paused_short_and_interrupted_visits_cannot_release_a_vehicle_with_an_open_doo
         } else {
             v.plan.seat - 0.01
         };
-        assert!(!v.advance(&mut phase, elapsed, false));
+        assert!(!v.handle(&mut phase, elapsed, false, false));
         let before = v.plan.sample(v.cursor, false);
         for _ in 0..10 {
-            assert!(!v.advance(&mut phase, 0., false));
+            assert!(!v.handle(&mut phase, 0., false, false));
             same(before.plug, v.plan.sample(v.cursor, false).plug);
             assert_eq!(phase, PlugPhase::Fitting);
         }
         if !interrupted {
-            assert!(!v.advance(&mut phase, 0.025, false));
+            assert!(!v.handle(&mut phase, 0.025, false, false));
+            assert_eq!(phase, PlugPhase::Fitting);
+            assert!(!v.handle(&mut phase, kwt_engine::handling::CONFIRM, false, false));
             assert_eq!(phase, PlugPhase::Seated);
-            assert!(!v.advance(&mut phase, 1.6, true));
+            assert!(!v.handle(&mut phase, 1.6, true, false));
             assert_eq!(v.cursor, v.plan.end);
         }
-        assert!(!v.advance(&mut phase, 0.06, true));
+        assert!(!v.handle(&mut phase, 0.06, true, false));
         assert_eq!(phase, PlugPhase::Returning);
         let mut ticks = 0;
-        while !v.advance(&mut phase, 0.08, true) {
+        while !v.handle(&mut phase, 0.08, true, false) {
             ticks += 1;
             assert!(ticks < 360 && v.cursor > 0.);
         }
@@ -440,7 +443,7 @@ fn interrupted_walks_pivot_without_teleporting_the_load_or_releasing_the_bay() {
                 };
                 let mut phase = PlugPhase::Fitting;
                 let start = visit.frame(false);
-                assert!(!visit.advance(&mut phase, 0.01, true));
+                assert!(!visit.handle(&mut phase, 0.01, true, false));
                 assert_eq!(phase, PlugPhase::Returning);
                 let mut last = visit.frame(true);
                 same(start.root, last.root);
@@ -448,10 +451,10 @@ fn interrupted_walks_pivot_without_teleporting_the_load_or_releasing_the_bay() {
                 let mut steps = 0;
                 while visit.turn.is_some() {
                     assert!(steps < 64);
-                    assert!(!visit.advance(&mut phase, 0., true));
+                    assert!(!visit.handle(&mut phase, 0., true, false));
                     same(visit.frame(true).plug, last.plug);
                     same(visit.frame(true).root, last.root);
-                    assert!(!visit.advance(&mut phase, 1. / 60., true));
+                    assert!(!visit.handle(&mut phase, 1. / 60., true, false));
                     let now = visit.frame(true);
                     assert!(now.root.rotation.angle_between(last.root.rotation) < 0.18);
                     assert!(now.plug.translation.distance(last.plug.translation) < 0.098);
@@ -497,12 +500,12 @@ fn aborting_a_partial_insertion_cannot_pull_the_pin_further_in() {
         };
         let mut phase = PlugPhase::Fitting;
         let start = visit.frame(false);
-        assert!(!visit.advance(&mut phase, 0.01, true));
+        assert!(!visit.handle(&mut phase, 0.01, true, false));
         same(visit.frame(true).plug, start.plug);
         let depth = |f: HandlingPose| f.plug.translation.distance(start.plug.translation);
         let mut last = 0.;
         while visit.cursor > visit.plan.align + 0.01 {
-            assert!(!visit.advance(&mut phase, 0.01, true));
+            assert!(!visit.handle(&mut phase, 0.01, true, false));
             let now = depth(visit.frame(true));
             assert!(now >= last - 0.00001);
             last = now;

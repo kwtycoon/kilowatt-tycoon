@@ -251,7 +251,7 @@ pub(in super::super) fn meter(m: &mut Layers, b: Layout, bus_amps: u16) {
         label + Vec3::Z * 0.004,
         vec2(size, height),
         false,
-        [0, 1024 + b.plate() * 160, 1024, 160],
+        b.plate_rect(),
     );
     p.plate(
         label - Vec3::Y * (height * 0.5 + 0.021),

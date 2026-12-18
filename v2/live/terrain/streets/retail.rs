@@ -407,7 +407,7 @@ fn cinema(b: &mut Block, x: f32, z: f32, w: f32) {
     }
 }
 
-fn bicycle(b: &mut Block, x: f32, z: f32, color: u32) {
+pub(super) fn bicycle(b: &mut Block, x: f32, z: f32, color: u32) {
     let p = |x1: f32, h: f32| vec3(x + x1, h, z);
     let rear = p(-0.531, 0.481);
     let front = p(0.531, 0.481);
@@ -457,7 +457,7 @@ fn bicycle(b: &mut Block, x: f32, z: f32, color: u32) {
         .rod(crank, vec3(x - 0.26, 0.134, z - 0.126), 0.013, INK);
 }
 
-fn farmstand(b: &mut Block, x: f32, z: f32) {
+pub(super) fn farmstand(b: &mut Block, x: f32, z: f32) {
     let fruit = Sphere::new(0.111).mesh().ico(0).unwrap();
     for (i, tint) in [0xa73629, 0xd8982d, 0x87a24c, 0xcc5e24]
         .into_iter()

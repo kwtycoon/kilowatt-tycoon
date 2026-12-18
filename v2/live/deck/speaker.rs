@@ -87,6 +87,7 @@ fn title(site: SiteArchetype, speed: GameSpeed) -> &'static str {
         SiteArchetype::FleetDepot => ["Desert Relay", "Shift Change"],
         SiteArchetype::ScooterHub => ["Café Traffic", "Two-Step Alley"],
         SiteArchetype::Marina => ["Kingston Blue", "Full Wake"],
+        SiteArchetype::Frostpeak => ["First Chair", "Fresh Tracks"],
         SiteArchetype::Dirtworks => ["Bedrock", "Haul Road"],
     };
     tracks[usize::from(speed == GameSpeed::Fast)]

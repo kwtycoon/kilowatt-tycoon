@@ -742,12 +742,108 @@ fn module_core_lifts_clear_before_turning_and_returns_to_its_own_bed() {
     }
 }
 
+/// Cast from the rear along the probe axis. A terminal can be at the
+/// correct coordinate and still be buried inside a front cassette rail.
+fn occludes_terminal(batch: &Batch, frame: Transform, tip: Vec3) -> bool {
+    batch.indices.as_chunks::<3>().0.iter().any(|face| {
+        let [a, b, c] =
+            face.map(|i| frame.transform_point(Vec3::from(batch.positions[i as usize])) - tip);
+        if a.z.min(b.z).min(c.z) >= -0.0001 {
+            return false;
+        }
+        let u = b - a;
+        let v = c - a;
+        let det = u.xy().perp_dot(v.xy());
+        if det.abs() < 1e-10 {
+            return false;
+        }
+        let x = v.xy().perp_dot(a.xy()) / det;
+        let y = a.xy().perp_dot(u.xy()) / det;
+        x >= 0. && y >= 0. && x + y <= 1. && a.z + x * u.z + y * v.z < -0.0001
+    })
+}
+
+#[test]
+fn voltage_contacts_are_recessed_in_the_stationary_rear_compartment() {
+    for model in 1..=MCS {
+        let layout = Layout::new(model);
+        let block = test_block(model);
+        let shapes = components(model, 1, [0; 2], 50.);
+        let mouths = if layout.ac { 3 } else { 6 };
+        for i in 0..mouths {
+            let p = block.transform_point(terminal(model, i));
+            assert!(p.z > -layout.front + 0.006 && p.z < 0.);
+            assert!(p.y > layout.bottom && p.y < layout.top);
+            // Look for the actual ring vertices, not just the projection
+            // used by the hands. Neither door should own these collars.
+            let on_ring = |v: &[f32; 3]| {
+                let delta = Vec3::from_array(*v) - p;
+                delta.z.abs() < 1e-5 && (delta.xy().length() - 0.010 * layout.k).abs() < 1e-5
+            };
+            let collars = |joint| {
+                shapes
+                    .iter()
+                    .filter(|g| g.joint == joint)
+                    .flat_map(|g| g.parts.enamel.positions.iter())
+                    .filter(|v| on_ring(v))
+                    .count()
+            };
+            assert!(collars(Joint::Frame) >= 6, "model {model} terminal {i}");
+            assert_eq!(collars(Joint::Door) + collars(Joint::Rear), 0);
+            let blocked = |rear| {
+                let pose = Pose { rear, ..default() };
+                shapes.iter().any(|g| {
+                    if !matches!(g.joint, Joint::Rear | Joint::Frame | Joint::Original(_)) {
+                        return false;
+                    }
+                    let frame = layout.frame(&pose, g.joint);
+                    let parts = &g.parts;
+                    [
+                        &parts.rubber,
+                        &parts.enamel,
+                        &parts.steel,
+                        &parts.glass,
+                        &parts.wrap,
+                    ]
+                    .iter()
+                    .any(|b| occludes_terminal(b, frame, p))
+                })
+            };
+            assert!(
+                blocked(0.),
+                "model {model} terminal {i} exposed with the hatch closed"
+            );
+            assert!(
+                !blocked(1.),
+                "model {model} terminal {i} obstructed with the hatch open"
+            );
+        }
+        for t in [0., 0.5, 1.] {
+            let pose = Pose {
+                door: 1. - t,
+                rear: t,
+                ..default()
+            };
+            let hinge = layout.rear_hinge();
+            assert!(
+                layout
+                    .frame(&pose, Joint::Rear)
+                    .transform_point(hinge)
+                    .distance(hinge)
+                    < 1e-5
+            );
+            assert_eq!(target(model, &pose, Part::Isolation), block.translation);
+        }
+    }
+}
+
 #[test]
 fn every_dc_shell_has_a_reversible_intake_and_a_branch_per_drawer() {
     for model in 1..=MCS {
         let l = Layout::new(model);
         let groups = components(model, 3, [0; 2], 100.);
-        for joint in [Joint::Filter, Joint::Rear, Joint::Guard, Joint::Brush] {
+        assert!(groups.iter().any(|g| g.joint == Joint::Rear));
+        for joint in [Joint::Filter, Joint::Guard, Joint::Brush] {
             assert_eq!(groups.iter().any(|g| g.joint == joint), !l.ac);
         }
         let levers = groups

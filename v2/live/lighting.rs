@@ -371,6 +371,7 @@ pub(super) fn update(
         } else {
             0.
         };
+        let alpine = site.archetype == kilowatt_tycoon::resources::SiteArchetype::Frostpeak;
         let mist = 0.43 + storm * 0.28 + 0.12 * freezing;
         fog.color = Color::srgba(
             0.21 + daylight * (0.50 - cloud * 0.24),
@@ -384,10 +385,23 @@ pub(super) fn update(
             .mix(&lot::color(0xc8d7e8), freezing * 0.64);
         let horizon = lot::color(0x17243e).mix(&sky_tint, daylight);
         camera.clear_color = ClearColorConfig::Custom(horizon);
+        if alpine {
+            fog.color = Color::srgba(
+                0.17 + daylight * 0.49,
+                0.27 + daylight * 0.54,
+                0.42 + daylight * 0.53,
+                0.74 + 0.16 * storm,
+            );
+        }
         fog.directional_light_color = Color::NONE;
         fog.falloff = FogFalloff::Linear {
             start: orbit.distance + 14. - storm * 10.,
-            end: orbit.distance + 112. - storm * 49. - freezing * 16.,
+            end: orbit.distance
+                + if alpine {
+                    394. - storm * 201.
+                } else {
+                    112. - storm * 49. - freezing * 16.
+                },
         };
         let (key, direction, shadows) = &mut *sun;
         // Budget the nearest shadow map for skin, mirrors and panel trim
@@ -428,6 +442,9 @@ pub(super) fn update(
         );
         key.color = lot::color(0x8eabff).mix(&sky_light, daylight);
         key.illuminance = 2200. + daylight * (23500. - golden * 7000.) * sun_factor;
+        if cfg!(target_arch = "wasm32") && alpine {
+            key.illuminance *= 1. - 0.39 * daylight;
+        }
         key.shadow_normal_bias = 1.42;
         key.shadow_depth_bias = 0.018;
         if let Some(env) = env {

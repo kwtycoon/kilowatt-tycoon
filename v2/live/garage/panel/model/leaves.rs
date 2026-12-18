@@ -66,7 +66,7 @@ pub(in super::super) fn door(b: Layout, numbers: &[usize], side: f32) -> Layers 
         };
         (badge, 224. / 1024.)
     } else {
-        ([0, 1024 + b.plate() * 160, 1024, 160], 160. / 1024.)
+        (b.plate_rect(), 160. / 1024.)
     };
     p.plate(
         center,

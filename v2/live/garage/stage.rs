@@ -113,6 +113,7 @@ pub(in crate::live) fn panel_at(
         FleetDepot => (13.5, 16.5, true),
         ScooterHub => (14.5, 11., true),
         Marina => (11.5, 13., true),
+        Frostpeak => (3.5, 8., true),
         Dirtworks => (3., 11., true),
     };
     let point = |x, y| scene.map(site.world_offset() + SiteGrid::grid_to_world(x, y));
@@ -451,7 +452,10 @@ impl Session {
             || (0.0..0.5).contains(&swap) && swap > 0.;
         let filter = (if original { b } else { w }).power.rack.filter;
         let mut pose = cabinet::Pose {
-            rear: blend(b.power.rear_open, w.power.rear_open),
+            rear: w.measuring().map_or_else(
+                || blend(b.power.rear_open, w.power.rear_open),
+                |m| eased((m.hatch() - 0.16) / 0.66),
+            ),
             guard: blend(b.power.guard_up, w.power.guard_up),
             branch: std::array::from_fn(|i| {
                 let setting = |w: &Work| {
@@ -630,28 +634,35 @@ impl Session {
             let entry = 1. - eased((at.x + self.lot_extent.x) / 7.);
             let p = at + offset * 0.18 + Vec3::Y * 0.88;
             (Transform::IDENTITY, p, -0.36 + entry * 1.19, 0.64, 8.1, 1.)
-        } else if w.recheck || w.measuring().is_some() {
-            // A held repair can reopen with the drawer extended or the rear
-            // hatch open. The test points still live on the front door.
-            // Focus between the touch points and LCD, allowing room above
-            // the prover for the portrait cable label.
-            let face = cabinet::socket_rotation(self.model, pose) * Vec3::Z;
-            let socket = cabinet::target(self.model, pose, cabinet::Part::Isolation);
-            let probing = w.measuring().is_some();
-            (
-                self.bay,
-                socket
-                    + cabinet::socket_rotation(self.model, pose)
-                        * if probing {
-                            vec3(0.052, 0.053, 0.037)
-                        } else {
-                            vec3(0.052, 0., 0.)
-                        },
-                face.x.atan2(face.z) - if probing { 0.08 } else { 0.10 },
-                if probing { 0.12 } else { 0.08 },
-                if probing { 0.535 } else { 0.94 * outer },
-                1.12,
-            )
+        } else if self.at_test_bay() {
+            // Follow the latch as the worker opens the rear hatch, then
+            // frame the fixed test barrier, proving source and meter together.
+            let rear = std::f32::consts::PI;
+            let block = cabinet::test_block(self.model);
+            let open = w.measuring().is_some_and(|m| m.kit_out());
+            if open {
+                let side = panel::kit::meter(self.model).x.signum();
+                (
+                    self.bay,
+                    block.transform_point(vec3(side * 0.050, 0.052, 0.035)),
+                    rear - side * 0.09,
+                    0.105,
+                    0.555,
+                    1.12,
+                )
+            } else {
+                let ac = self.model == 1;
+                let center = if ac { 1.10 } else { 0.905 };
+                let focus = vec3(-pose.rear * 0.10 * outer, center, block.translation.z);
+                (
+                    self.bay,
+                    focus,
+                    rear - 0.15,
+                    0.125,
+                    if ac { 1.18 } else { 2.45 * outer },
+                    1.14,
+                )
+            }
         } else if self.behind() || pose.rear > 0. {
             use cabinet::Part as C;
             let rear = std::f32::consts::PI;
@@ -802,19 +813,6 @@ impl Session {
                 if w.directory { 0.025 } else { 0.103 },
                 dist,
                 (b.width() + 0.27) / height,
-            )
-        } else if w.tag && !w.door && !w.serviced() && !w.verified {
-            let test = cabinet::target(self.model, pose, cabinet::Part::Isolation);
-            let latch = cabinet::target(self.model, pose, cabinet::Part::Door);
-            let center =
-                test.midpoint(latch) + Vec3::Y * if self.model == 1 { 0.045 } else { 0.11 };
-            (
-                self.bay,
-                center,
-                -0.12,
-                0.08,
-                if self.model == 1 { 0.80 } else { 1.26 },
-                1.04,
             )
         } else if (!self.briefing || self.occupancy != BayStatus::Free)
             && w.test == Test::Pending
@@ -1004,6 +1002,14 @@ impl Session {
         let center = rect.center();
         let focal = rect.height() * 0.5 / (0.63f32 * 0.5).tan();
         for a in actions {
+            // An occluded front latch must never be clickable through the
+            // rear hatch. A repeat test remains available from the toolbar.
+            if !self.wide
+                && matches!(a, ButtonAction::Do(Action::Door | Action::Check))
+                && self.at_test_bay() != (a == ButtonAction::Do(Action::Check))
+            {
+                continue;
+            }
             let Some(point) = self.spot(a) else {
                 continue;
             };
@@ -1186,11 +1192,14 @@ pub(super) fn project(
             // Back the work light up so the far strips stay legible too.
             let (base, offset, intensity) = if w.location == Location::Panel {
                 (s.distribution, vec3(-0.28, 1.59, 1.78), 94000.)
-            } else if w.measuring().is_some() || w.recheck {
-                let block = cabinet::target(s.model, &pose, cabinet::Part::Isolation);
-                let face = cabinet::socket_rotation(s.model, &pose);
-                (s.bay, block + face * vec3(-0.14, 0.44, 0.77), 13400.)
-            } else if s.behind() || pose.rear > 0. {
+            } else if w.measuring().is_some_and(|m| m.kit_out()) {
+                let block = cabinet::test_block(s.model);
+                (
+                    s.bay,
+                    block.transform_point(vec3(-0.14, 0.44, 0.77)),
+                    13400.,
+                )
+            } else if s.at_test_bay() || s.behind() || pose.rear > 0. {
                 let y = match s.detail {
                     Some(cabinet::Part::Output) => 1.85,
                     Some(cabinet::Part::Inlet) => 0.85,

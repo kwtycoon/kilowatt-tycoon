@@ -2,7 +2,9 @@
 //! determines where both sidewalks break and the public road continues.
 use super::*;
 mod climate;
+mod curbside;
 pub(super) use climate::desert_bed;
+pub(super) use curbside::{Gardens, canal_bank, curbside, lantern};
 mod first;
 mod harbor;
 mod industrial;
@@ -30,6 +32,7 @@ pub(super) fn turn_row(b: &mut Block, row: Block, at: Vec3, side: f32) {
         (row.mulch, &mut b.mulch),
         (row.gravel, &mut b.gravel),
         (row.stone, &mut b.stone),
+        (row.timber, &mut b.timber),
         (row.brick, &mut b.brick),
         (row.fixtures, &mut b.fixtures),
         (row.windows, &mut b.windows),
@@ -204,9 +207,10 @@ impl Trees {
             SiteArchetype::ScooterHub | SiteArchetype::FleetDepot => {
                 palms::palm(group, p, Vec3::X, h, kind == SiteArchetype::ScooterHub)
             }
-            SiteArchetype::Marina | SiteArchetype::GasStation | SiteArchetype::Dirtworks => {
-                northeast::site_tree(group, rng, p, h)
-            }
+            SiteArchetype::Marina
+            | SiteArchetype::GasStation
+            | SiteArchetype::Dirtworks
+            | SiteArchetype::Frostpeak => northeast::site_tree(group, rng, p, h),
             SiteArchetype::ParkingLot => tree(group, rng, p, h, FALL[index % 3]),
         }
     }
@@ -857,11 +861,12 @@ pub(super) fn layout(
     d: f32,
     road: f32,
     kind: SiteArchetype,
+    canal: bool,
 ) -> Trees {
     let mut trees = Trees::default();
     let tropical = kind == SiteArchetype::ScooterHub;
     let mut rng = StdRng::seed_from_u64(1966 + kind as u64);
-    let north = matches!(kind, SiteArchetype::GasStation | SiteArchetype::Marina);
+    let north = canal || matches!(kind, SiteArchetype::GasStation | SiteArchetype::Marina);
     // One continuous street, just below the station asphalt datum. Sidewalks
     // stop at the public lanes, even for sites with a mid-block entrance.
     if !north && kind != SiteArchetype::Dirtworks {
@@ -869,7 +874,7 @@ pub(super) fn layout(
             .block([0., -0.161, 0.], [380., 0.28, 380.], 0xdddddf);
     }
     match kind {
-        SiteArchetype::Dirtworks => return trees,
+        SiteArchetype::Dirtworks | SiteArchetype::Frostpeak => return trees,
         SiteArchetype::FleetDepot => {
             industrial::district(b, w, d, road);
             industrial::skyline(b, w, d);
@@ -880,6 +885,7 @@ pub(super) fn layout(
             return trees;
         }
         SiteArchetype::GasStation => waterfront::district(b, lamps, w, d, road),
+        SiteArchetype::ParkingLot if canal => waterfront::channel(b, lamps, w, d),
         SiteArchetype::ParkingLot => {
             // Preserve the shop rows and clock. Skip the distant city and
             // side parks on WebGL, where this geometry is built in one tick.
@@ -892,7 +898,7 @@ pub(super) fn layout(
     let front = d + 4.;
     let rear = -d - 8.;
     for sign in [-1., 1.] {
-        if north {
+        if north && !canal {
             northeast::verge(b, &mut rng, w, d, road, sign);
         }
         crossing(b, w, sign, road);
@@ -1106,7 +1112,7 @@ pub(super) fn frontage(
     match kind {
         SiteArchetype::FleetDepot => industrial::frontage(back, w, rear, opposite),
         SiteArchetype::ScooterHub => saigon::frontage(back, w, rear, opposite),
-        SiteArchetype::Marina | SiteArchetype::Dirtworks => {}
+        SiteArchetype::Marina | SiteArchetype::Dirtworks | SiteArchetype::Frostpeak => {}
         SiteArchetype::GasStation => retail::frontage(back, w, rear, opposite),
         SiteArchetype::ParkingLot => return shopping_street(back, w, rear, opposite),
     }
@@ -1292,7 +1298,7 @@ fn storefronts_leave_two_unbroken_walking_lanes() {
             }
         };
         let mut block = Block::default();
-        let trees = layout(&mut block, &mut Vec::new(), w, d, road, kind);
+        let trees = layout(&mut block, &mut Vec::new(), w, d, road, kind, false);
         for south in [false, true] {
             check(&block, south, false);
             for (_, tree) in &trees.0 {

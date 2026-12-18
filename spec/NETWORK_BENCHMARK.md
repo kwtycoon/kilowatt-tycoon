@@ -60,6 +60,27 @@ Peak queue was two. No driver abandoned. Each outlet recorded 5,600 Wh and 16 re
 
 The timed binary was built during E5–E6 from a working tree based on `0da499b573b4`, before the later service and protocol additions. Its SHA-256 was `1a2ec485dabf13da85bda941c292ee6df164d9d3f2ea95c0a2e5bf350f55da8d`. An unpaced release replay after integration matched all 640 transitions by tick and vehicle and every common outlet and energy field. Sixteen same-tick entries changed relative order between builds. Raw trace checksums across these builds therefore differ. The one- and ten-world replays of the integrated build agree byte for byte.
 
+## Native networks
+
+On 17 December 2026 the [release host](../examples/network/scale.rs) ran hundreds of First Street sites on the same M2 Pro. The host used the game’s Bevy systems with `headless` and the shared `kwt-engine` rules. One coordinator advanced every world sequentially at 30 Hz. Each site ran eight 50 kW cabinets, a 500 kVA service and eight drivers requesting 1.5 kWh each. Site starts were staggered over two seconds. No live sockets, browser, persistence or rendering were included in the process.
+
+Both workloads powered every charger at the 40-second sample. The peaks were 88 MW and 176 MW respectively. The short run stopped during delivery. The 500-site repeat finished **4,000 visits, 4,000 receipts, 4,000 exits and 6,000 kWh**. Every step ran even after a late deadline.
+
+| Sites | Chargers | Duration (s) | Startup (ms) | Mean step (ms) | Max step (ms) | Missed | Worst lag (ms) | End lag (ms) | Peak RSS (MiB) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 250 | 2,000 | 90 | 492 | 7.73 | 15.54 | 0 | 0.00 | 0.00 | 197.6 |
+| 500 | 4,000 | 210 | 1035 | 13.39 | 42.24 | 6 | 11.96 | 0.00 | 403.7 |
+
+Startup includes loading the maps and step one. Work excludes sleep and report serialization. The first run timed 2,699 further steps and the repeat timed 6,299. One compact JSON report was written per simulated second. Resident memory comes from `/usr/bin/time -l`. These single trials included other work on the machine. An earlier 500-site run finished the same visits but measured 605.63 s of process wall time for a 230 s monotonic window, with 1,354 late steps and 4.05 s maximum lag. That clock discrepancy prompted the repeat with idle sleep inhibited. No cause for the discrepancy was established.
+
+The [control test](../tools/network/test_scale.py) separately stepped 250 sites for 270 simulated seconds without pacing. It viewed one site, limited another, changed subscriptions and then requested totals only. The limit expired on schedule. All 2,000 vehicles paid and exited, totaling 3,000 kWh and 2,000 ledger entries. Selected replies stayed below 1 MiB. Shared fleet and work order history can still enlarge a reply.
+
+A separate unpaced four-site check over ten five-minute waves (`scale 4 2999 --unpaced`) recorded 320 arrivals, receipts and exits and 480 kWh. All 32 chargers powered vehicles in every wave, including after removal of the first 64 consumed arrivals at each site.
+
+An additional 70-second local check used a Python client on the private `pump` pipe at 30 Hz with 500 sites. It requested one detailed site per tick and decoded the full reply. While viewing site 500, the client limited site 1’s first outlet to 3 kW, switched to site 1 and verified 44 → 3 → 44 kW across expiry. Network power changed by exactly 41 kW. The largest reply was 9,224 bytes. Mean round trip was 13.55 ms and p99 was 26.74 ms. There were 24 late steps with 55.59 ms worst lag and zero end lag. This ad hoc client used no protocol sockets.
+
+[Reproduce the runs](../tools/network/README.md#hundreds-of-native-sites) with `scale 250 90` and `scale 500 210`. Both used a working tree based on `7fbc6f1`. The first binary’s SHA-256 was `fc514fc3856fe865a53da2b9f26e2790c2c6597bfb6290277987f7582175f3ea` and the repeat’s was `aaf0eb40a96afca459b681d00e951330082a33e6d2643397b91a2cf0fd421424`. Use these figures for the native workload only. Longer runs need separate measurements of retained postings, utility periods, calendar history and the connected adapters.
+
 ## Connected checks
 
 The [combined 1× run](../tools/network/combined.py) used the mixed two-site release host with five loopback OCPP 2.0.1 connections, the SQLite journal, OpenADR events and OCPI reads. During a 50 kW utility cap on Edison, DC-01 honored 20 kW and Santa Clarita stayed at 23 kW. Four terminal OCPP registers matched four OCPI CDRs at 5,000 Wh, 5,000 Wh, 500 Wh and 500 Wh. The tests also matched driver tokens across protocols. A signed-in viewer exported OCPP traffic with the test vehicle ID, followed that ID to the $2.25 CDR and checked the 5 kWh meter difference and 50 kW utility report in F2.

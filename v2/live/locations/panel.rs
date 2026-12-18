@@ -33,6 +33,7 @@ pub(super) fn load(mut commands: Commands, server: Res<AssetServer>) {
         (ScooterHub, "scooter"),
         (Marina, "marina"),
         (Dirtworks, "dirtworks"),
+        (Frostpeak, "frostpeak"),
     ]
     .into_iter()
     .map(|(kind, file)| {
@@ -386,6 +387,7 @@ fn audience(kind: SiteArchetype) -> &'static str {
         SiteArchetype::GasStation => "Highway stop · Cars & pickups",
         SiteArchetype::FleetDepot => "Fleet depot · Heavy trucks",
         SiteArchetype::Marina => "Speedboats & camper vans",
+        SiteArchetype::Frostpeak => "Ski resort · Cars & snowmobiles",
         SiteArchetype::Dirtworks => "Quarry · Heavy equipment",
         SiteArchetype::ScooterHub => "Scooters & motorcycles · L2",
     }
@@ -401,6 +403,9 @@ fn quote(p: &mut ChildSpawnerCommands, art: &Art, e: &Listing, running: bool) {
         }
         SiteArchetype::FleetDepot => {
             "Buses and heavy trucks need DC fast charging. Start with a transformer and a DC charger."
+        }
+        SiteArchetype::Frostpeak => {
+            "Equip a car bay by the lodge and a snowmobile lane on the trail. Sleds take Level 2 or CCS1 up to 40 kW."
         }
         SiteArchetype::Dirtworks => {
             "Six drive-through lanes for electric haul trucks, loaders, excavators and dozers. Install a transformer and DC fast chargers."
@@ -431,7 +436,7 @@ fn quote(p: &mut ChildSpawnerCommands, art: &Art, e: &Listing, running: bool) {
             SiteArchetype::ParkingLot | SiteArchetype::ScooterHub => {
                 ("One 11.5 kW Level 2 charger", BuildTool::ChargerL2.cost())
             }
-            SiteArchetype::Marina => (
+            SiteArchetype::Marina | SiteArchetype::Frostpeak => (
                 "Two Level 2 chargers, one on each side",
                 2 * BuildTool::ChargerL2.cost(),
             ),

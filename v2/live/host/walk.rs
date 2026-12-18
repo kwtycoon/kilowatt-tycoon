@@ -2,7 +2,7 @@
 //! uses entire four-metre squares, so resolve those gaps on a finer grid.
 //! Routes are only built on an order, a layout change or a blocked step.
 use super::*;
-use crate::live::{bay, equipment, traffic};
+use crate::live::{bay, equipment, terrain, traffic};
 use kilowatt_tycoon::{
     components::{Driver, VehicleType},
     resources::{SiteArchetype, TileContent},
@@ -45,11 +45,18 @@ pub(in crate::live) fn step(current: Vec2, route: &mut Vec<Vec2>, mut budget: f3
     p
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Surface {
+    Level,
+    Lawn,
+    Blocked,
+}
+
 #[derive(Clone)]
 pub(in crate::live) struct Floor {
     origin: Vec2,
     size: IVec2,
-    solid: Vec<bool>,
+    surface: Vec<Surface>,
     pads: Vec<Transform>,
     west: f32,
     entry: f32,
@@ -62,31 +69,47 @@ impl Floor {
         let grid = &site.grid;
         let size = ivec2((grid.width + 1) * 10, grid.height * 10 + 26);
         let half = vec2(grid.width as f32, grid.height as f32) * 2.;
-        let center = |x, y| {
-            scene
-                .map(site.world_offset() + SiteGrid::grid_to_world(x, y))
-                .xz()
-        };
+        let position = |x, y| scene.map(site.world_offset() + SiteGrid::grid_to_world(x, y));
+        let center = |x, y| position(x, y).xz();
         let mut floor = Self {
             origin: -half - Vec2::X * 4.,
             size,
-            solid: vec![false; (size.x * size.y) as usize],
+            surface: vec![Surface::Level; (size.x * size.y) as usize],
             pads: Vec::new(),
             west: -half.x,
             entry: center(0, grid.entry_pos.1).y,
             quarry: site.archetype == SiteArchetype::Dirtworks,
         };
-        // The operator starts on the public sidewalk. The perimeter
-        // landscaping has one walk-through at the real entrance crossing.
-        for id in 0..floor.solid.len() {
+        // The western sidewalk abuts the lot. Let feet cross a clear verge
+        // directly, without routing all the way back to the driveway.
+        let open_edge = |z: f32| {
+            if z.abs() > half.y - PAD {
+                return false;
+            }
+            let row = ((half.y - z) / bay::PITCH).floor() as i32;
+            let Some(tile) = grid.get_tile(0, row) else {
+                return false;
+            };
+            match tile.content {
+                Grass | Empty if !tile.is_locked => {
+                    site.archetype != SiteArchetype::FleetDepot || row == terrain::fleet_gate(grid)
+                }
+                Lot | Concrete | Road | Entry | Exit => true,
+                _ => false,
+            }
+        };
+        for id in 0..floor.surface.len() {
             let p = floor.point(id);
-            let gate = (p.y - floor.entry).abs() < 1.54;
-            let sidewalk = (p.x + half.x + 1.32).abs() <= 0.59;
-            floor.solid[id] = if p.x < -half.x + PAD {
-                !sidewalk && !(gate && p.x > -half.x - 1.8)
+            let closed = if p.x < -half.x + PAD {
+                let sidewalk = (p.x + half.x + 1.32).abs() <= 0.59;
+                let gate = (p.y - floor.entry).abs() < 1.54;
+                !sidewalk && !(p.x > -half.x - 1.8 && (gate || open_edge(p.y)))
             } else {
                 p.y.abs() > half.y - PAD || p.x > half.x - PAD
             };
+            if closed {
+                floor.surface[id] = Surface::Blocked;
+            }
         }
         for ((x, y), tile) in grid.iter_tiles() {
             let p = center(x, y);
@@ -95,6 +118,14 @@ impl Floor {
                     let pose = equipment::mounting(scene, site, (x, y));
                     // Leave the aisle in front of the controls accessible.
                     floor.block(p, Vec2::splat(0.70));
+                    if grid
+                        .charger_bay_for_pad(x, y)
+                        .is_some_and(|(i, j)| grid.get_content(i, j) == SledBay)
+                    {
+                        for side in [-1., 1.] {
+                            floor.block(p + vec2(-1.36, 1.21 * side), Vec2::splat(0.72));
+                        }
+                    }
                     if floor.quarry {
                         // The rear pair of guards and the twin gantry
                         // uprights remain in place even with the unit sold.
@@ -126,7 +157,23 @@ impl Floor {
                     floor.pads.push(pose);
                     continue;
                 }
-                Grass | Empty | Dock | BoatSlip | CamperBay | QuarryBay | ParkingBayNorth
+                Grass | Empty => {
+                    // The quarry shoulder and the resort's packed snow sit
+                    // flush with the road. Other maps render a raised verge.
+                    if !tile.is_locked
+                        && !floor.quarry
+                        && site.archetype != SiteArchetype::Frostpeak
+                    {
+                        let (shift, depth) = terrain::lawn_span(grid, x, y);
+                        floor.paint(
+                            p + Vec2::Y * shift,
+                            vec2(bay::PITCH, depth) * 0.5,
+                            Surface::Lawn,
+                        );
+                    }
+                    continue;
+                }
+                Dock | BoatSlip | CamperBay | QuarryBay | SledBay | SnowTrail | ParkingBayNorth
                 | ParkingBaySouth => {
                     continue;
                 }
@@ -137,16 +184,22 @@ impl Floor {
             };
             floor.block(p, Vec2::splat(r));
         }
+        if site.archetype == SiteArchetype::Frostpeak {
+            terrain::snowbanks(grid, position, |bank| {
+                let (p, size) = bank.footprint();
+                floor.block(p, size + Vec2::splat(PAD));
+            });
+        }
         if floor.quarry {
             // Walk out to the visitor stripe in front of Fleet Service.
             // Keep the operator out of the dig face and crusher traffic.
-            for id in 0..floor.solid.len() {
+            for id in 0..floor.surface.len() {
                 let p = floor.point(id);
                 if p.y < -24.23
                     && p.x > floor.west
                     && !(p.y > -27.46 && (20.32..37.32).contains(&p.x))
                 {
-                    floor.solid[id] = true;
+                    floor.surface[id] = Surface::Blocked;
                 }
             }
         }
@@ -158,10 +211,15 @@ impl Floor {
                 .filter(|(_, t)| t.content == BoatSlip)
                 .map(|((x, y), _)| center(x, y).x - 2.19)
                 .collect();
-            for i in 0..floor.solid.len() {
+            for i in 0..floor.surface.len() {
                 let p = floor.point(i);
                 if p.y < -11.67 {
-                    floor.solid[i] = p.y < -19.4 || !fingers.iter().any(|x| (x - p.x).abs() < 0.51);
+                    floor.surface[i] =
+                        if p.y >= -19.4 && fingers.iter().any(|x| (x - p.x).abs() < 0.51) {
+                            Surface::Level
+                        } else {
+                            Surface::Blocked
+                        };
                 }
             }
         }
@@ -190,6 +248,10 @@ impl Floor {
     }
 
     fn block(&mut self, center: Vec2, half: Vec2) {
+        self.paint(center, half, Surface::Blocked);
+    }
+
+    fn paint(&mut self, center: Vec2, half: Vec2, surface: Surface) {
         let cell = |p: Vec2| (p - self.origin) / STEP - Vec2::splat(0.5);
         let lo = cell(center - half).ceil().as_ivec2().max(IVec2::ZERO);
         let hi = cell(center + half)
@@ -198,7 +260,12 @@ impl Floor {
             .min(self.size - IVec2::ONE);
         for y in lo.y..=hi.y {
             for x in lo.x..=hi.x {
-                self.solid[(y * self.size.x + x) as usize] = true;
+                // Tile iteration is unordered. Painting the lawn must never
+                // clear the safety margin of an adjacent structure.
+                let cell = &mut self.surface[(y * self.size.x + x) as usize];
+                if *cell != Surface::Blocked {
+                    *cell = surface;
+                }
             }
         }
     }
@@ -242,8 +309,14 @@ impl Floor {
         if self.quarry && (16.1..39.91).contains(&at.x) && at.y < -25.15 {
             return 0.083 * ((-at.y - 25.15) / 0.912).clamp(0., 1.);
         }
-        if !self.quarry && at.x < self.west && (at.y - self.entry).abs() > 1.9 {
+        if !self.quarry && at.x < self.west && (at.y - self.entry + 2.).abs() > 4. {
             return PAVEMENT;
+        }
+        if self
+            .id(self.cell(at))
+            .is_some_and(|i| self.surface[i] == Surface::Lawn)
+        {
+            return terrain::LAWN_TOP;
         }
         for b in &self.pads {
             let p = b.rotation.inverse() * (vec3(at.x, 0., at.y) - b.translation);
@@ -266,7 +339,7 @@ impl Floor {
             return None;
         }
         let i = (xy.y * self.size.x + xy.x) as usize;
-        (!self.solid[i]).then_some(i)
+        (self.surface[i] != Surface::Blocked).then_some(i)
     }
 
     pub fn clear(&self, a: Vec2, b: Vec2) -> bool {
@@ -311,6 +384,61 @@ impl Floor {
             })
     }
 
+    /// A building can appear where the operator was standing. Pick the
+    /// closest free footing connected to the entrance, never a pocket
+    /// between buildings. Cardinal neighbours suffice here because a
+    /// legal diagonal in path() requires both cardinal steps to be clear.
+    fn connected(&self, entrance: Vec2) -> Vec<bool> {
+        let mut seen = vec![false; self.surface.len()];
+        let Some(start) = self.nearest(entrance) else {
+            return seen;
+        };
+        seen[start] = true;
+        let mut frontier = vec![start];
+        while let Some(i) = frontier.pop() {
+            let p = self.cell(self.point(i));
+            for delta in [IVec2::X, IVec2::Y, IVec2::NEG_X, IVec2::NEG_Y] {
+                if let Some(other) = self.id(p + delta)
+                    && !seen[other]
+                {
+                    seen[other] = true;
+                    frontier.push(other);
+                }
+            }
+        }
+        seen
+    }
+
+    pub(super) fn step_aside(&self, entrance: Vec2, here: Vec2) -> Option<Vec2> {
+        self.connected(entrance)
+            .into_iter()
+            .enumerate()
+            .filter(|(_, reachable)| *reachable)
+            .map(|(i, _)| self.point(i))
+            .min_by(|a, b| {
+                a.distance_squared(here)
+                    .total_cmp(&b.distance_squared(here))
+            })
+    }
+
+    #[cfg(test)]
+    pub(super) fn check_buildable(&self, scene: &Scene, site: &SiteState, entrance: Vec2) {
+        let connected = self.connected(entrance);
+        for ((x, y), tile) in site.grid.iter_tiles() {
+            if tile.is_locked || !matches!(tile.content, TileContent::Grass | TileContent::Empty) {
+                continue;
+            }
+            let p = scene
+                .map(site.world_offset() + SiteGrid::grid_to_world(x, y))
+                .xz();
+            assert!(
+                self.id(self.cell(p)).is_some_and(|i| connected[i]),
+                "unreachable open ground at {} {x},{y} {p:?}",
+                site.name
+            );
+        }
+    }
+
     // Return the string-pulled corners in reverse order for cheap pop().
     pub fn path(&self, from: Vec2, to: Vec2) -> Option<Vec<Vec2>> {
         let start = self.nearest(from)?;
@@ -318,8 +446,8 @@ impl Floor {
         if self.clear(from, to) {
             return Some(vec![to]);
         }
-        let mut cost = vec![u32::MAX; self.solid.len()];
-        let mut parent = vec![0; self.solid.len()];
+        let mut cost = vec![u32::MAX; self.surface.len()];
+        let mut parent = vec![0; self.surface.len()];
         let mut open = BinaryHeap::new();
         let dest = self.cell(to);
         cost[start] = 0;

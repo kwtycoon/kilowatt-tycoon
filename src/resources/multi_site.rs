@@ -12,9 +12,7 @@ use super::{
 };
 use crate::components::power::{PhaseLoads, VoltageState};
 
-/// Unique identifier for a site instance
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-pub struct SiteId(pub u32);
+pub use kwt_engine::site::SiteId;
 
 /// Spacing between sites in world coordinates (pixels)
 pub const SITE_SPACING: f32 = 2000.0;
@@ -41,6 +39,7 @@ pub enum SiteArchetype {
     ScooterHub,
     Marina,
     Dirtworks,
+    Frostpeak,
 }
 
 impl SiteArchetype {
@@ -53,6 +52,7 @@ impl SiteArchetype {
             SiteArchetype::ScooterHub => "Scooter Alley",
             SiteArchetype::Marina => "Breakwater Marina",
             SiteArchetype::Dirtworks => "Dirtworks Depot",
+            SiteArchetype::Frostpeak => "Frostpeak Resort",
         }
     }
 
@@ -67,6 +67,9 @@ impl SiteArchetype {
             }
             SiteArchetype::FleetDepot => {
                 "Commercial fleet depot with 24 bays for buses and trucks and a 3,000 kVA connection."
+            }
+            SiteArchetype::Frostpeak => {
+                "Six car bays and four snowmobile lanes share the power at a mountain ski resort."
             }
             SiteArchetype::Dirtworks => {
                 "An electric aggregate quarry with six pull-through DC lanes and a 2,500 kVA grid connection."
@@ -89,6 +92,7 @@ impl SiteArchetype {
             SiteArchetype::ScooterHub,
             SiteArchetype::Marina,
             SiteArchetype::Dirtworks,
+            SiteArchetype::Frostpeak,
         ]
     }
 
@@ -100,6 +104,7 @@ impl SiteArchetype {
             SiteArchetype::ParkingLot => 5.0, // Mild climate, beginner-friendly
             SiteArchetype::GasStation => -35.0, // NJ winter: can dip below 0F during cold snaps
             SiteArchetype::FleetDepot => 15.0, // Industrial area, hot
+            SiteArchetype::Frostpeak => -57.0, // High winter in the Laurentians
             SiteArchetype::Dirtworks => 11.0, // Exposed quarry benches
             SiteArchetype::Marina => -5.0,    // Kingston boating season
             SiteArchetype::ScooterHub => 15.0, // Ho Chi Minh City tropical climate
@@ -183,6 +188,15 @@ impl SiteArchetype {
                 latitude: "33.4152",
                 longitude: "-112.0071",
             },
+            SiteArchetype::Frostpeak => SiteGeo {
+                address: "7 Chemin des Sommets",
+                city: "Mont-Tremblant",
+                postal_code: "J8E 1T1",
+                country: "CAN",
+                country_code: "CA",
+                latitude: "46.2119",
+                longitude: "-74.5863",
+            },
             SiteArchetype::Dirtworks => SiteGeo {
                 address: "6 Quarry Loop",
                 city: "Lancaster",
@@ -260,39 +274,7 @@ impl ScenarioEffects {
     }
 }
 
-/// The most consequential constraint seen in the last dispatch interval.
-/// Recomputed each tick, including for the Garage load bank.
-#[derive(Clone, Copy, Debug, Default, Eq, Ord, PartialEq, PartialOrd)]
-pub enum SupplyLimit {
-    #[default]
-    None,
-    Cabinet,
-    Row,
-    Main,
-    Phase,
-    Grid,
-    Transformer,
-    Thermal,
-    NoTransformer,
-    Shutdown,
-}
-
-impl SupplyLimit {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::None => "",
-            Self::Cabinet => "Cabinet limit",
-            Self::Row => "Row limit",
-            Self::Main => "Main limit",
-            Self::Phase => "Phase limit",
-            Self::Grid => "Grid limit",
-            Self::Transformer => "Transformer limit",
-            Self::Thermal => "Heat limit",
-            Self::NoTransformer => "No transformer",
-            Self::Shutdown => "Supply off",
-        }
-    }
-}
+pub use kwt_engine::dispatch::SupplyLimit;
 
 /// Complete state for a single site
 ///
@@ -455,6 +437,7 @@ impl SiteState {
             charger_utilization: 0.0,
             max_vehicles: match archetype {
                 SiteArchetype::ScooterHub => 50,
+                SiteArchetype::Frostpeak => 14, // Ten stalls and four waiting spaces
                 SiteArchetype::Dirtworks => 10, // Six lanes, two pull-offs and the gates
                 _ => 20,
             },
@@ -475,36 +458,22 @@ impl SiteState {
 
     /// Single price for retail settlement, advertisements and live estimates.
     pub fn customer_price(&self, time: f32) -> f32 {
-        self.period_price(self.site_energy_config.current_tou_period(time))
-    }
-
-    fn period_price(&self, period: super::TouPeriod) -> f32 {
-        let utility_rate = match period {
-            super::TouPeriod::OnPeak => self.site_energy_config.on_peak_rate,
-            super::TouPeriod::OffPeak => self.site_energy_config.off_peak_rate,
-        } * self.grid_events.current_import_multiplier();
-        self.service_strategy.pricing.price_for_period(
-            period,
-            utility_rate,
+        self.service_strategy.pricing.price_at(
+            &self.site_energy_config,
+            time,
+            self.grid_events.current_import_multiplier(),
             self.charger_utilization,
         )
     }
 
-    /// Average price of one dispatch interval, weighted by time in each tariff.
     pub(crate) fn interval_price(&self, end: f32, seconds: f32) -> f32 {
-        if seconds <= 0. {
-            return self.customer_price(end);
-        }
-        let [(_, off), (_, on)] = self.site_energy_config.tariff_parts(end, seconds);
-        if off <= 0. {
-            return self.period_price(super::TouPeriod::OnPeak);
-        }
-        if on <= 0. {
-            return self.period_price(super::TouPeriod::OffPeak);
-        }
-        (off * self.period_price(super::TouPeriod::OffPeak)
-            + on * self.period_price(super::TouPeriod::OnPeak))
-            / seconds
+        self.service_strategy.pricing.interval_price(
+            &self.site_energy_config,
+            end,
+            seconds,
+            self.grid_events.current_import_multiplier(),
+            self.charger_utilization,
+        )
     }
 
     /// Combined supply for planning. Direct AC uses its own secondary and

@@ -12,7 +12,7 @@ use kilowatt_tycoon::components::VehicleType;
 use std::{collections::HashMap, f32::consts::PI};
 
 #[derive(Component)]
-pub(super) struct Fork;
+pub(in crate::live) struct Fork;
 
 /// The authored stand is folded under the frame and points aft at rest.
 /// Its inclined hinge brings the shoe out to the left as the foot comes

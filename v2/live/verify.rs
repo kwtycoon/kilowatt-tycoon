@@ -19,6 +19,9 @@ use std::{path::PathBuf, time::Duration};
 #[path = "dirtworks/test.rs"]
 mod dirtworks;
 
+#[path = "frostpeak/test.rs"]
+mod frostpeak;
+
 #[path = "cast_test.rs"]
 mod cast_test;
 
@@ -141,7 +144,14 @@ pub(super) fn install(app: &mut App) {
         Update,
         kilowatt_tycoon::systems::RandomIncidents.run_if(|| false),
     );
-    if super::dirtworks::option("verify-dirtworks-film") {
+    if super::preview::option("verify-frostpeak") {
+        frostpeak::install(app);
+        return;
+    }
+    if super::preview::option("verify-frostpeak-takeoff")
+        || super::preview::option("verify-frostpeak-film")
+        || super::dirtworks::option("verify-dirtworks-film")
+    {
         return;
     }
     if std::env::args().any(|s| s == "--verify-dirtworks") {

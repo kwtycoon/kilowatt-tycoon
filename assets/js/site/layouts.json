@@ -1,0 +1,10 @@
+[
+  { "id": "first-street", "name": "First Street Station", "description": "Parking lot", "map": "ParkingLot", "photo": "first-street", "sample": 8, "adaptive": true },
+  { "id": "quick-charge", "name": "QuickCharge Express", "description": "Fast charging hub", "map": "GasStation", "photo": "quickcharge", "sample": 8, "adaptive": true },
+  { "id": "fleet-depot", "name": "Central Fleet Plaza", "description": "Fleet depot", "map": "FleetDepot", "photo": "fleet", "sample": 24, "adaptive": true },
+  { "id": "curbside", "name": "Canal Street", "description": "Curbside", "map": "ParkingLot", "photo": "curbside", "sample": 2, "adaptive": true },
+  { "id": "scooter-alley", "name": "Scooter Alley", "description": "Scooters and motorcycles", "map": "ScooterHub", "photo": "scooter", "sample": 36, "adaptive": false },
+  { "id": "marina", "name": "Breakwater Marina", "description": "Boats and camper vans", "map": "Marina", "photo": "marina", "sample": 12, "adaptive": false },
+  { "id": "dirtworks", "name": "Dirtworks Depot", "description": "Electric quarry", "map": "Dirtworks", "photo": "dirtworks", "sample": 6, "adaptive": false },
+  { "id": "frostpeak", "name": "Frostpeak Resort", "description": "Cars and snowmobiles", "map": "Frostpeak", "photo": "frostpeak", "sample": 10, "adaptive": false }
+]

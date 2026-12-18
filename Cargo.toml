@@ -28,7 +28,7 @@ openadr = ["dep:openleadr-wire"]
 ocpi = []
 
 [dependencies]
-kwt-engine = { path = "crates/kwt-engine" }
+kwt-engine = { path = "crates/kwt-engine", features = ["northstar"] }
 bevy = { version = "0.17", default-features = false, features = [
     # Core
     "std",

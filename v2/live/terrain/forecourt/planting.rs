@@ -293,6 +293,7 @@ pub(in crate::live::terrain) fn turf(
             };
             (count, DRY, 1.13)
         }
+        SiteArchetype::Frostpeak => (15, RUSH, 0.7),
         SiteArchetype::ScooterHub => (25, JADE, 1.06),
         SiteArchetype::GasStation => (22, RUSH, 0.86),
         SiteArchetype::Marina | SiteArchetype::ParkingLot => (24, MEADOW, 0.77),

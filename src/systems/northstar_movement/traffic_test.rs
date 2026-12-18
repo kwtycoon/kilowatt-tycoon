@@ -37,6 +37,12 @@ fn every_bay_clears_in_multiple_orders_at_both_clock_speeds() {
             2150,
         ),
         (
+            "07_frostpeak_resort",
+            Frostpeak,
+            &[Suv, Crossover, Sedan],
+            1410,
+        ),
+        (
             "06_dirtworks_depot",
             Dirtworks,
             &VehicleType::QUARRY_FLEET,
@@ -123,6 +129,7 @@ fn check_site(file: &str, kind: SiteArchetype, types: &[VehicleType], spacing: u
             let kind = match grid.get_content(bay.0, bay.1) {
                 crate::resources::TileContent::BoatSlip => VehicleType::Speedboat,
                 crate::resources::TileContent::CamperBay => VehicleType::CamperVan,
+                crate::resources::TileContent::SledBay => VehicleType::Snowmobile,
                 _ => types[i % types.len()],
             };
             let entry = grid.vehicle_entry(kind);

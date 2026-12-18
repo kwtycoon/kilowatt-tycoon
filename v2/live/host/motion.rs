@@ -7,6 +7,7 @@ use kilowatt_tycoon::resources::GameClock;
 
 mod body;
 mod depot;
+mod frostpeak;
 mod release;
 mod scanner;
 mod skin;
@@ -49,6 +50,7 @@ struct Rig {
 
 pub(super) fn install(app: &mut App) {
     depot::install(app);
+    frostpeak::install(app);
     #[cfg(not(target_arch = "wasm32"))]
     if std::env::args().any(|arg| arg == "--verify-3d")
         && std::env::args().any(|arg| arg == "--film-work-order")
@@ -187,7 +189,7 @@ fn perform(
             rig.cycle.update(host.kind, at.translation, action, dt);
         }
         let mut pose = if let Some(take) = shooting {
-            body::Cycle::rehearsal(take.time, take.walk())
+            body::Cycle::rehearsal(Ant, take.time, take.walk())
         } else if photo && !action.moving() {
             body::Body::default()
         } else {

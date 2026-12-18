@@ -56,10 +56,12 @@ impl Mode {
 pub enum Stage {
     TryStart,
     Discharge,
+    OpenHatch,
     Prove(Mode),
     Measure(Mode, Terminal, Terminal),
     Reprove(Mode),
     Withdraw,
+    CloseHatch,
 }
 
 use Mode::*;
@@ -80,6 +82,8 @@ impl Stage {
         match self {
             TryStart => 0.64,
             Discharge => 0.84,
+            OpenHatch => 1.20,
+            CloseHatch => 0.95,
             Prove(_) | Reprove(_) => 0.80,
             Measure(..) => 0.48,
             Withdraw => 0.26,
@@ -90,18 +94,21 @@ impl Stage {
 // One line-to-line (or line-to-neutral) pair and both conductors to PE.
 const PEDESTAL: &[Stage] = &[
     TryStart,
+    OpenHatch,
     Prove(Ac),
     Measure(Ac, A, B),
     Measure(Ac, A, Earth),
     Measure(Ac, B, Earth),
     Reprove(Ac),
     Withdraw,
+    CloseHatch,
 ];
 // The converter cabinet also contains a stored-energy DC link. Verify
 // the meter on the reference in each mode, on both sides of its readings.
 const CONVERTER: &[Stage] = &[
     TryStart,
     Discharge,
+    OpenHatch,
     Prove(Ac),
     Measure(Ac, A, B),
     Measure(Ac, A, C),
@@ -116,10 +123,18 @@ const CONVERTER: &[Stage] = &[
     Measure(Dc, Positive, Earth),
     Reprove(Dc),
     Withdraw,
+    CloseHatch,
 ];
 // A known live reading ends the test at the first pair. Never continue
 // through a simulated discharge or present a chain of false zeros.
-const ENERGIZED: &[Stage] = &[TryStart, Prove(Ac), Measure(Ac, A, B), Withdraw];
+const ENERGIZED: &[Stage] = &[
+    TryStart,
+    OpenHatch,
+    Prove(Ac),
+    Measure(Ac, A, B),
+    Withdraw,
+    CloseHatch,
+];
 
 #[derive(Debug, Clone, Copy)]
 pub struct VoltageTest {
@@ -127,11 +142,14 @@ pub struct VoltageTest {
     index: usize,
     elapsed: f32,
     pub live: bool,
+    // An overnight job may already have the distribution compartment
+    // open. Leave it exactly as found, including the inner branch guard.
+    already_open: bool,
     failed: bool,
 }
 
 impl VoltageTest {
-    pub(super) fn new(converter: bool, live: bool) -> Self {
+    pub(super) fn new(converter: bool, live: bool, already_open: bool) -> Self {
         Self {
             sequence: if live {
                 ENERGIZED
@@ -143,12 +161,15 @@ impl VoltageTest {
             index: 0,
             elapsed: 0.,
             live,
+            already_open,
             failed: false,
         }
     }
 
     fn interval(self, stage: Stage) -> f32 {
-        if self.live && matches!(stage, Measure(..)) {
+        if self.already_open && matches!(stage, OpenHatch | CloseHatch) {
+            0.
+        } else if self.live && matches!(stage, Measure(..)) {
             1.18
         } else {
             stage.seconds()
@@ -160,7 +181,7 @@ impl VoltageTest {
     }
 
     pub fn stage(self) -> Stage {
-        self.sequence.get(self.index).copied().unwrap_or(Withdraw)
+        self.sequence.get(self.index).copied().unwrap_or(CloseHatch)
     }
 
     pub fn previous(self) -> Option<Stage> {
@@ -168,7 +189,28 @@ impl VoltageTest {
     }
 
     pub fn fraction(self) -> f32 {
+        if self.index == self.sequence.len() {
+            return 1.;
+        }
         (self.elapsed / self.interval(self.stage())).clamp(0., 1.)
+    }
+
+    /// Temporary access to the rear compartment is part of the meter
+    /// sequence. It never releases the front door or a service interlock.
+    pub fn hatch(self) -> f32 {
+        if self.already_open {
+            return 1.;
+        }
+        match self.stage() {
+            TryStart | Discharge => 0.,
+            OpenHatch => self.fraction(),
+            CloseHatch => 1. - self.fraction(),
+            _ => 1.,
+        }
+    }
+
+    pub fn kit_out(self) -> bool {
+        matches!(self.stage(), Prove(_) | Measure(..) | Reprove(_) | Withdraw)
     }
 
     /// The first part of every step is probe travel. Never display a zero
@@ -182,7 +224,7 @@ impl VoltageTest {
         self.live
             && match self.stage() {
                 Measure(..) => self.contact(),
-                Withdraw => true,
+                Withdraw | CloseHatch => true,
                 _ => false,
             }
     }
@@ -269,9 +311,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn rechecking_an_open_compartment_never_cycles_the_hatch() {
+        for live in [false, true] {
+            let mut test = VoltageTest::new(true, live, true);
+            let mut readings = Vec::new();
+            while test.index < test.sequence.len() {
+                assert!(!matches!(test.stage(), OpenHatch | CloseHatch));
+                assert_eq!(test.hatch(), 1.);
+                if test.contact() && readings.last() != Some(&test.stage()) {
+                    readings.push(test.stage());
+                }
+                test.advance(1. / 60., false, live, true);
+            }
+            assert_eq!(readings.len(), if live { 2 } else { 13 });
+            assert_eq!(test.hatch(), 1.);
+            assert_eq!(test.passed(), !live);
+            assert!(!test.kit_out());
+        }
+    }
+
+    #[test]
     fn a_failed_reference_invalidates_every_zero_in_that_mode() {
         for converter in [false, true] {
-            let plan = VoltageTest::new(converter, false);
+            let plan = VoltageTest::new(converter, false, false);
             for &bad in plan
                 .sequence
                 .iter()

@@ -34,6 +34,7 @@ pub(super) enum Action {
     Garage,
     Weather,
     Start,
+    Traffic,
     Speed(GameSpeed),
 }
 
@@ -46,6 +47,7 @@ enum Label {
     Bays,
     Weather,
     Time,
+    Traffic,
     Start,
     Hint,
 }
@@ -101,6 +103,10 @@ fn panel(node: Node) -> impl Bundle {
         BorderRadius::all(px(15)),
     )
 }
+
+// These buttons persist across companies. A sample can start after Startup.
+#[derive(Component)]
+pub(super) struct SiteControl;
 
 fn spawn(mut commands: Commands, assets: Res<AssetServer>) {
     let font = assets.load("kw://v2/art/Lato-Bold.ttf");
@@ -213,9 +219,12 @@ fn spawn(mut commands: Commands, assets: Res<AssetServer>) {
             ));
             row.spawn((button(Action::Start), ui::StartDayButton))
                 .with_child((text("", 16., PAPER), Label::Start));
-            for speed in [GameSpeed::Normal, GameSpeed::Fast] {
-                row.spawn((button(Action::Speed(speed)), ui::SpeedButton(speed)))
-                    .with_child(text(speed.display_name(), 16., PAPER));
+            for speed in [GameSpeed::RealTime, GameSpeed::Normal, GameSpeed::Fast] {
+                let mut control = row.spawn((button(Action::Speed(speed)), ui::SpeedButton(speed)));
+                if speed == GameSpeed::RealTime {
+                    control.insert(SiteControl);
+                }
+                control.with_child(text(speed.display_name(), 16., PAPER));
             }
         });
     commands
@@ -255,6 +264,12 @@ fn spawn(mut commands: Commands, assets: Res<AssetServer>) {
                     b.spawn(icon("tune", GOLD));
                     b.spawn(text("Manage", 16., PAPER));
                 });
+            row.spawn((
+                button(Action::Traffic),
+                Name::new("Change traffic"),
+                SiteControl,
+            ))
+            .with_child((text("", 16., PAPER), Label::Traffic));
         });
     // Cover only the playing field. The toolbar and live header remain
     // one-click destinations, and a tap beyond the menu only dismisses it.
@@ -482,7 +497,7 @@ pub(super) fn cancel_tool(build: &mut BuildState) {
 fn navigate(
     mut mode: ResMut<ViewMode>,
     mut nav: ResMut<ui::NavigationState>,
-    sites: Res<MultiSiteManager>,
+    mut sites: ResMut<MultiSiteManager>,
     mut build: ResMut<BuildState>,
     mut energy: ResMut<super::management::EnergyView>,
     mut selected: ResMut<SelectedChargerEntity>,
@@ -567,6 +582,11 @@ fn navigate(
                 mode.locations = !mode.locations;
                 mode.confirm_rental = None;
                 mode.drawer = false;
+            }
+            Some(Action::Traffic) => {
+                if let Some(site) = sites.active_site_mut() {
+                    site.demand_state.traffic = site.demand_state.traffic.next();
+                }
             }
             Some(Action::Guide | Action::Start) => {
                 cancel_tool(&mut build);
@@ -739,6 +759,11 @@ impl Bays {
                 }
                 ChargerState::Available if charger.reserved_for_service() => b.held += 1,
                 ChargerState::Available => b.ready += 1,
+                ChargerState::Charging
+                    if charger.requested_power_kw == 0. && charger.connectors.engaged.is_some() =>
+                {
+                    b.handling += 1
+                }
                 ChargerState::Charging => b.charging += 1,
                 ChargerState::Warning | ChargerState::Offline => b.faults += 1,
                 ChargerState::Disabled => b.disabled += 1,
@@ -830,6 +855,7 @@ fn readings(
     for (mut text, mut color, label) in &mut fields {
         let value = match label {
             Label::Site => site.name.clone(),
+            Label::Traffic => format!("Traffic · {:?}", site.demand_state.traffic),
             Label::Cash => money(game.cash),
             Label::Load => format!("{:.0} kVA", site.phase_loads.total_load()),
             Label::Rating => format!("{}/100", game.reputation),
@@ -907,7 +933,7 @@ fn readings(
             }
             Action::Guide | Action::Weather => false,
             Action::Activity => mode.drawer && nav.secondary == Tab::StatsOperations,
-            Action::Garage => false,
+            Action::Garage | Action::Traffic => false,
         };
         let color = if *action == Action::Start && on {
             match (opening.is_some(), *interaction == Interaction::None) {

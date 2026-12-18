@@ -1,5 +1,5 @@
 //! Portable voltmeter, separate battery proving unit and two shrouded leads.
-//! Positions here are relative to the block on the service door. Neither
+//! Positions here are relative to the fixed rear terminal guard. Neither
 //! instrument is powered by the cabinet. Both leave with the worker.
 use super::super::{Garage, cabinet};
 use super::*;
@@ -9,7 +9,11 @@ use kilowatt_tycoon::systems::garage::voltage::{Mode, Stage, Terminal, VoltageTe
 const BLACK: u32 = 0x16212b;
 const RED: u32 = 0xdc3429;
 const YELLOW: u32 = 0xffb61b;
-const METER: Vec3 = Vec3::new(0.131, 0.070, 0.037);
+// Hang the meter on the free side of the terminal bank. The single-head
+// pedestal has its cable cassette on the left when seen from the rear.
+pub(in crate::live::garage) fn meter(model: usize) -> Vec3 {
+    vec3(if model == 1 { -0.131 } else { 0.131 }, 0.070, 0.037)
+}
 const SOURCE: Vec3 = Vec3::new(0., 0.101, 0.032);
 const DISPLAY: Vec3 = Vec3::new(0., 0.051, 0.026);
 const AC_POINTS: &[Terminal] = &[A, B, Earth];
@@ -33,8 +37,8 @@ fn point(model: usize, terminal: Terminal) -> Vec3 {
     }
 }
 
-pub(super) fn legends(m: &mut Layers, model: usize, poles: Poles) {
-    let (at, k) = cabinet::test_block(model);
+fn legends(m: &mut Layers, model: usize, poles: Poles) {
+    let k = cabinet::terminal_scale(model);
     for &terminal in points(model) {
         let index = match terminal {
             A if poles == Poles::PhaseNeutral => 4,
@@ -48,22 +52,22 @@ pub(super) fn legends(m: &mut Layers, model: usize, poles: Poles) {
             _ => unreachable!(),
         };
         m.ink.label(
-            at + point(model, terminal) + vec3(0., 0.019, -0.0064) * k,
-            vec2(0.023, 0.0135) * k,
+            point(model, terminal) + vec3(0., 0.018, -0.0046) * k,
+            vec2(0.026, 0.014) * k,
             false,
             [512 + index * 108, 2960, 108, 64],
         );
     }
 }
 
-fn equipment() -> Layers {
+fn equipment(at: Vec3) -> Layers {
     let mut m = Layers::default();
     let b = &mut m.enamel;
-    let p = |x, y, z| METER + vec3(x, y, z);
+    let p = |x, y, z| at + vec3(x, y, z);
     // High-visibility protective boot, stepped bezel, LCD and range dial.
-    b.plate(METER, vec3(0.105, 0.187, 0.040), 0.009, YELLOW);
+    b.plate(at, vec3(0.105, 0.187, 0.040), 0.009, YELLOW);
     b.plate(p(0., 0., 0.017), vec3(0.092, 0.171, 0.012), 0.005, BLACK);
-    b.plate(
+    m.lit.plate(
         p(0., 0.051, 0.022),
         vec3(0.082, 0.039, 0.006),
         0.002,
@@ -189,9 +193,19 @@ pub(super) fn spawn(
     parent: &mut ChildSpawnerCommands,
     meshes: &mut Assets<Mesh>,
     finish: &Finish,
+    display: &Finish,
+    model: usize,
     device: Breaker,
 ) {
+    let mut labels = Layers::default();
+    legends(&mut labels, model, device.poles);
+    labels.draw(parent, meshes, finish, None);
     let mut place = |part, m: Layers| {
+        let surface = if matches!(part, Piece::Value(_) | Piece::Units(_)) {
+            display
+        } else {
+            finish
+        };
         parent
             .spawn((
                 part,
@@ -200,9 +214,10 @@ pub(super) fn spawn(
                 Visibility::Hidden,
                 Pickable::IGNORE,
             ))
-            .with_children(|p| m.draw(p, meshes, finish, None));
+            .with_children(|p| m.draw(p, meshes, surface, None));
     };
-    place(Piece::Case, equipment());
+    let at = meter(model);
+    place(Piece::Case, equipment(at));
     for (i, reading) in [Some(0), Some(220), Some(240), Some(480), None]
         .into_iter()
         .enumerate()
@@ -212,7 +227,7 @@ pub(super) fn spawn(
         }
         let mut m = Layers::default();
         m.ink.label(
-            METER + DISPLAY - Vec3::X * 0.011,
+            at + DISPLAY - Vec3::X * 0.011,
             vec2(0.055, 0.028),
             false,
             [512 + i * 152, 3024, 152, 48],
@@ -222,7 +237,7 @@ pub(super) fn spawn(
     for (i, mode) in [Mode::Ac, Mode::Dc].into_iter().enumerate() {
         let mut m = Layers::default();
         m.ink.label(
-            METER + DISPLAY + Vec3::X * 0.027,
+            at + DISPLAY + Vec3::X * 0.027,
             vec2(0.021, 0.011),
             false,
             [1760 + i * 144, 2960, 144, 64],
@@ -275,15 +290,29 @@ pub(in crate::live::garage) fn lead(
 
 pub(super) fn animate(
     garage: Res<Garage>,
-    roots: Query<&cabinet::Pose>,
-    mut parts: Query<(&Piece, &ChildOf, &mut Transform, &mut Visibility)>,
+    mut lens: Query<(
+        &crate::live::Orbit,
+        &mut bevy::post_process::dof::DepthOfField,
+    )>,
+    mut parts: Query<(&Piece, &mut Transform, &mut Visibility)>,
 ) {
     let Some(s) = garage.active.as_ref() else {
         return;
     };
-    let test = s.work().measuring().filter(|_| !s.wide && !s.travelling());
+    let test = s
+        .work()
+        .measuring()
+        .filter(|t| t.kit_out() && !s.wide && !s.travelling());
+    if test.is_some()
+        && let Ok((orbit, mut lens)) = lens.single_mut()
+    {
+        // The meter hangs in front of the recessed terminals. Keep both
+        // planes readable through the close-up focus change.
+        lens.focal_distance = orbit.distance;
+        lens.aperture_f_stops = 16.;
+    }
     let reading = test.and_then(|t| t.reading(s.electrical.breaker(s.work().board, Circuit::Bay)));
-    for (&piece, parent, mut xf, mut vis) in &mut parts {
+    for (&piece, mut xf, mut vis) in &mut parts {
         let local = test.and_then(|test| match piece {
             Piece::Case => Some(Transform::IDENTITY),
             Piece::Value(v) => (reading.map(|r| r.0) == v).then_some(Transform::IDENTITY),
@@ -292,13 +321,8 @@ pub(super) fn animate(
             }
             Piece::Lead(red) => lead(s.model, test, red),
         });
-        if let Some(local) = local
-            && let Ok(pose) = roots.get(parent.parent())
-        {
-            let origin = cabinet::target(s.model, pose, cabinet::Part::Isolation);
-            let block = Transform::from_translation(origin)
-                .with_rotation(cabinet::socket_rotation(s.model, pose));
-            xf.set_if_neq(block.mul_transform(local));
+        if let Some(local) = local {
+            xf.set_if_neq(local);
             vis.set_if_neq(Visibility::Inherited);
         } else {
             vis.set_if_neq(Visibility::Hidden);
@@ -335,7 +359,10 @@ mod tests {
                 },
                 ..default()
             };
-            for door in [false, true] {
+            for (door, rear) in [(false, false), (true, false), (true, true)] {
+                if rear && model == 1 {
+                    continue; // Only the DC rack has a serviceable branch guard.
+                }
                 let mut w = Work::new(&c, Quote::new(&c, &site, 0, false), false, Board::default());
                 w.arrive(Location::Bay);
                 w.suspended = true;
@@ -344,6 +371,8 @@ mod tests {
                 w.lock = true;
                 w.tag = true;
                 w.door = door;
+                w.power.rear_open = rear;
+                w.power.guard_up = rear;
                 w.recheck = door;
                 w.act(Action::Check, 0., || panic!("unexpected exposure"))
                     .unwrap();
@@ -352,10 +381,16 @@ mod tests {
                     ..default()
                 };
                 let origin = cabinet::target(model, &pose, cabinet::Part::Isolation);
-                let face = cabinet::socket_rotation(model, &pose);
+                let face = cabinet::test_block(model).rotation;
+                assert_eq!(origin, cabinet::test_block(model).translation);
+                assert!(origin.z < 0. && (face * Vec3::Z).z < -0.99);
                 let mut touched = vec![];
                 while let Some(test) = w.measuring() {
+                    if rear {
+                        assert_eq!(test.hatch(), 1.);
+                    }
                     if test.contact() {
+                        assert_eq!(test.hatch(), 1.);
                         let pair = test.stage().sockets().unwrap();
                         assert_ne!(pair[0], pair[1]);
                         let mut grips = [Vec3::ZERO; 2];
@@ -374,6 +409,10 @@ mod tests {
                     w.tick(1. / 60.);
                 }
                 assert!(w.verified && !w.recheck);
+                assert_eq!(
+                    (w.door, w.power.rear_open, w.power.guard_up),
+                    (door, rear, rear)
+                );
                 assert!(points(model).iter().all(|t| touched.contains(t)));
                 assert!(touched.contains(&RefBlack) && touched.contains(&RefRed));
             }

@@ -1,5 +1,5 @@
 //! cargo v2 --verify-3d --verify-open-days
-//! Five consecutive midnight-to-midnight openings on one ordinary account.
+//! Seven consecutive midnight-to-midnight openings on one ordinary account.
 //! Only input timing is fixed. The game supplies all customers, drive-bys,
 //! diversion rolls, weather, prices, pathfinding and power allocation.
 
@@ -28,23 +28,46 @@ struct Station {
     pads: &'static [(i32, i32)],
 }
 
-// A modest subset of the campaign fixture's connected pads. One 500 kVA
-// transformer covers up to three DC cabinets. The bike shop needs only AC.
-const STATIONS: [Station; 6] = [
+// Keep this within one account's budget. One fast dispenser can finish
+// freight jobs that would time out on a pair of 50 kW dispensers. The
+// two mixed-fleet properties need a charger for each separate route.
+impl Station {
+    fn tool(&self) -> BuildTool {
+        match self.kind {
+            SiteArchetype::FleetDepot | SiteArchetype::Dirtworks => BuildTool::ChargerDCFC350,
+            SiteArchetype::ScooterHub => BuildTool::ChargerL2,
+            _ => BuildTool::ChargerDCFC50,
+        }
+    }
+
+    fn supply(&self) -> BuildTool {
+        match self.kind {
+            SiteArchetype::ParkingLot | SiteArchetype::GasStation => BuildTool::Transformer100kVA,
+            _ => BuildTool::Transformer500kVA,
+        }
+    }
+
+    fn equipment_cost(&self) -> i32 {
+        self.pads.len() as i32 * self.tool().cost()
+            + self.transformer.map_or(0, |_| self.supply().cost())
+    }
+}
+
+const STATIONS: [Station; 7] = [
     Station {
         kind: SiteArchetype::ParkingLot,
         transformer: Some((13, 1)),
-        pads: &[(4, 5), (8, 9)],
+        pads: &[(4, 5)],
     },
     Station {
         kind: SiteArchetype::GasStation,
         transformer: Some((14, 1)),
-        pads: &[(2, 1), (4, 1)],
+        pads: &[(2, 1)],
     },
     Station {
         kind: SiteArchetype::FleetDepot,
         transformer: Some((4, 6)),
-        pads: &[(6, 16), (17, 17)],
+        pads: &[(6, 16)],
     },
     Station {
         kind: SiteArchetype::ScooterHub,
@@ -59,7 +82,12 @@ const STATIONS: [Station; 6] = [
     Station {
         kind: SiteArchetype::Dirtworks,
         transformer: Some((1, 9)),
-        pads: &[(12, 10), (16, 10)],
+        pads: &[(12, 10)],
+    },
+    Station {
+        kind: SiteArchetype::Frostpeak,
+        transformer: Some((1, 7)),
+        pads: &[(7, 7), (9, 12)],
     },
 ];
 
@@ -178,6 +206,17 @@ fn drive(
         test.visits = Visits::default();
         if test.day == 1 {
             assert_eq!(game.cash, LotTemplate::Large.starting_budget() as f32);
+            // Fail before a long run if a new station or a price change
+            // has made the shopping list unaffordable.
+            let lots = sites.available_sites_list();
+            let outlay: f32 = STATIONS
+                .iter()
+                .map(|plan| {
+                    let lot = lots.iter().find(|lot| lot.archetype == plan.kind).unwrap();
+                    plan.equipment_cost() as f32 + lot.rent_cost
+                })
+                .sum();
+            assert!(game.cash > outlay, "Opening all stations costs ${outlay}");
             // RandomIncidents is disabled by verify::install. The first-day
             // lesson and connector jams are rolled separately from that set.
             game.first_technician_fault_injected = true;
@@ -187,18 +226,7 @@ fn drive(
     let Some(plan) = STATIONS.get(test.day - 1) else {
         return;
     };
-    let tool = if matches!(
-        plan.kind,
-        SiteArchetype::Marina | SiteArchetype::ParkingLot | SiteArchetype::GasStation
-    ) {
-        // Budget DC on the small lots keeps all six openings affordable
-        // at the standard starting balance without a cash injection.
-        BuildTool::ChargerDCFC50
-    } else if plan.transformer.is_some() {
-        BuildTool::ChargerDCFC150
-    } else {
-        BuildTool::ChargerL2
-    };
+    let tool = plan.tool();
     let place = |pointer: &mut GamePointer, tool, (x, y)| {
         let site = sites.active_site().unwrap();
         assert_eq!(site.archetype, plan.kind);
@@ -218,10 +246,10 @@ fn drive(
         11 | 15 if test.day > 1 => Press::Rent,
         24 => Press::Deck(Action::Open(Tab::BuildChargers)),
         27 if plan.transformer.is_some() => Press::Tab(Tab::BuildInfra),
-        30 if plan.transformer.is_some() => Press::Tool(BuildTool::Transformer500kVA),
+        30 if plan.transformer.is_some() => Press::Tool(plan.supply()),
         33 => {
             if let Some(pos) = plan.transformer {
-                place(&mut pointer, BuildTool::Transformer500kVA, pos);
+                place(&mut pointer, plan.supply(), pos);
             }
             return;
         }
@@ -255,10 +283,7 @@ fn drive(
                 .find(|s| s.archetype == plan.kind)
                 .unwrap()
                 .rent_cost;
-            let cost = plan.pads.len() as i32 * tool.cost()
-                + plan
-                    .transformer
-                    .map_or(0, |_| BuildTool::Transformer500kVA.cost());
+            let cost = plan.equipment_cost();
             assert!(game.cash > 0.);
             super::verify_purchase(test.balance, &game, rental, cost);
             for (mut c, owner) in &mut chargers {
@@ -318,7 +343,7 @@ fn observe(
 ) {
     test.ticks += 1;
     assert!(
-        test.ticks < 7800 && test.frame < 1400,
+        test.ticks < 1400 * (STATIONS.len() + 1) && test.frame < 1400,
         "Open-days test stalled on day {} at {} in {:?}, {} paid visits",
         test.day,
         clock.time_of_day(),
@@ -344,7 +369,7 @@ fn observe(
                 .all(|s| s.sessions_today == 0 && s.total_sessions > 0)
         );
         println!(
-            "Verified six full open days with default demand, {} settled sessions and ${:.2} in charging revenue",
+            "Verified seven full open days with default demand, {} settled sessions and ${:.2} in charging revenue",
             game.sessions_completed,
             sites.total_revenue_all_sites()
         );

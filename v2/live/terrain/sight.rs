@@ -25,6 +25,7 @@ impl Obstacle {
         let mut hi = Vec3::splat(f32::NEG_INFINITY);
         for batch in [
             &block.walls,
+            &block.timber,
             &block.brick,
             &block.stone,
             &block.fixtures,

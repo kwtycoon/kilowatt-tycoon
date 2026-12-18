@@ -31,6 +31,7 @@ pub(crate) fn load_site(kind: SiteArchetype) -> SiteState {
         FleetDepot => ("03_central_fleet_plaza", Some((4, 6))),
         ScooterHub => ("04_scooter_alley", None),
         Marina => ("05_breakwater_marina", Some((2, 9))),
+        Frostpeak => ("07_frostpeak_resort", Some((1, 7))),
         Dirtworks => ("06_dirtworks_depot", Some((1, 9))),
     };
     let map = tiled::Loader::new()

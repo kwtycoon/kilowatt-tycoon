@@ -10,7 +10,17 @@ The [Dirtworks day](../src/systems/utility_billing/dirtworks_day.rs) is the fina
 
 ## Crate boundaries
 
-The [root package](../Cargo.toml) remains the default member. The [library](../crates/kwt-engine) owns session demand, battery acceptance, energy types, connector timing, outlet admission and registers, accounts and the single-worker calendar. The game's [ECS wrappers](../src/systems/schedule.rs) register dispatch, charging, queueing and billing once for both hosts. Site setup and most ECS systems still depend on game resources. The independent server package remains a later extraction.
+The [root package](../Cargo.toml) remains the default member. Both the game and the [native simulator](../examples/network/main.rs) enable the engine's `northstar` feature through this package. The [production schedule](../src/systems/schedule.rs) still registers each simulation step once. Game imports re-export the engine's data types, so each Bevy world has one driver, movement and technician component type.
+
+| Shared behavior in `kwt-engine` | Inputs and effects in `kilowatt_tycoon` |
+| --- | --- |
+| [Metering](../crates/kwt-engine/src/metering.rs) and [pricing](../crates/kwt-engine/src/pricing.rs) consume each interval once, weight demand by duration and split tariffs at boundaries. | Read the clock and grid events, reconcile open visits and post charges to the company ledger. |
+| [Dispatch](../crates/kwt-engine/src/dispatch.rs) reserves physical capacity in arrival order, applies solar, storage and grid limits, and calculates [conversion losses](../crates/kwt-engine/src/rack.rs). | Supply the installed equipment in stable order, weather, service pulses and operator settings. Apply the resulting flows to the cabinets. |
+| [Drivers](../crates/kwt-engine/src/driver.rs) and [sessions](../crates/kwt-engine/src/session.rs) track delivered energy, interruptions, completion, contract and retail receipts. | Resolve charger entities and apply contact loads, faults, ads, reputation and financial postings. |
+| [Connector handling](../crates/kwt-engine/src/handling.rs) owns fitting, latch confirmation, stuck and returning transitions. [Lead wear](../crates/kwt-engine/src/connector/wear.rs) follows the mated head. | The 3D rig supplies path measurements, physical clearance and rescue timing. The passenger fixture supplies fixed walking times. The flat game retains instant connections. |
+| [Traffic](../crates/kwt-engine/src/traffic.rs) moves vehicles through junctions and handles arrival, departure and retries. [Technicians](../crates/kwt-engine/src/technician.rs) queue jobs, travel, arrive and track billable work. | Supply site-specific lane masks, exits, repair requests, upgrades and the 3D pedestrian surface. The [network calendar](../crates/kwt-engine/src/operations.rs) assigns travel between sites before local dispatch. |
+
+The game and simulator still share site construction, queue assignment, ECS registration and campaign resources through the root package. The standalone server remains a later step. Northstar brings Bevy rendering dependencies into the build. A headless world runs without installing the renderer. The default engine build omits Northstar for lightweight rule tests.
 
 ```text
 kilowatt_tycoon (existing game and v2 fixtures) ──▶ kwt-engine
@@ -20,7 +30,7 @@ kwt-server      (future native runner)          ──▶ kwt-engine
 | Package | Responsibility |
 | --- | --- |
 | `kilowatt_tycoon` | Install the shared simulation in the existing Bevy app. Keep campaign rules, saves, progression, input, both views, audio and synthetic feeds. Retain systems here until each can move safely. |
-| `kwt-engine` | Start with ordinary Rust functions. Incrementally share Bevy ECS components, transforms, Northstar pathfinding, movement, connector handling, charging and site operations. Own the simulation schedule and physical results as each group moves. |
+| `kwt-engine` | Own shared site rules, ECS components, movement, energy accounting, outlet controls, network accounts and scheduling. Keep presentation and protocol transports in the hosts. |
 | `kwt-server` | Add when the [runner can stand alone](NETWORK_SIMULATOR.md#runner-dependencies). Build a headless Bevy app for each site, supply elapsed time and inputs, and handle persistence, real connections and browser access. |
 | [`kwtycoon_sim`](../v2/sim/Cargo.toml) | Preserve the independent showcase package and the game's development dependency. Exclude `v2/sim` from the new workspace so its [own lockfile](../v2/sim/Cargo.lock) and standalone tests keep working. |
 
@@ -72,7 +82,7 @@ Check receipt, site revenue, company ledger, cash and completed count separately
 
 [`session_demand` and its tests](../crates/kwt-engine/src/charging.rs) retain the final-interval arithmetic. For a 150 kW offer over 60 seconds with 0.5 kWh remaining, the average demand is 30 kW. [Game dispatch](../src/systems/power_dispatch.rs) calls this rule after battery acceptance and before capacity allocation. The game retains an independent dispatch test.
 
-The [driver wrapper](../src/components/driver/battery.rs) passes numerical inputs to `AcceptanceCurve`. The [energy module](../crates/kwt-engine/src/energy.rs) supplies shared balances and meter samples. Keep serialized names and unit conversions stable as more wrappers move.
+The [vehicle battery](../crates/kwt-engine/src/driver/battery.rs) passes numerical inputs to `AcceptanceCurve`. The [energy module](../crates/kwt-engine/src/energy.rs) supplies shared balances and meter samples. Keep serialized names and unit conversions stable as more wrappers move.
 
 A re-export preserves an import path. It cannot preserve access to `pub(crate)` fields or let the game add inherent methods to an engine type. Move related methods with the type or keep a game wrapper. Preserve serialization names, defaults and rounding. When a move would pull `GameState`, Garage, a Bevy entity or image assets into a numerical function, keep that dependency in the caller.
 
@@ -95,9 +105,9 @@ The campaign keeps progression, reputation rewards, win conditions, view selecti
 
 Keep the existing simulation running when rendering is absent. Extract each dependency with a comparison against v2.
 
-1. **Route and drive.** Use [`schedule::vehicles`](../src/systems/schedule.rs) with site pathfinding, Northstar and the [shared vehicle systems](../src/systems/northstar_movement.rs). Preserve transforms, footprints, lane choice, braking, junction conflicts, reversing, blocked paths and rerouting. Movement consumes the next path cell and updates `AgentPos`. A reservation cannot park a vehicle or free an occupied bay.
+1. **Route and drive.** Use [`schedule::vehicles`](../src/systems/schedule.rs) with site pathfinding, Northstar and the [shared vehicle systems](../crates/kwt-engine/src/traffic.rs). Preserve transforms, footprints, lane choice, braking, junction conflicts, reversing, blocked paths and rerouting. Movement consumes the next path cell and updates `AgentPos`. A reservation cannot park a vehicle or free an occupied bay.
 2. **Wait and park.** Retain waiting tiles, queue promotion, patience, the trip from the waiting area to the bay and actual arrival detection. Keep the vehicle in the simulation during departure until it reaches the exit. Check congestion and clearance with the [traffic fixtures](../src/systems/northstar_movement/queue_test.rs) and [turning tests](../v2/live/parking_test/clearance.rs).
-3. **Connect and disconnect.** Today [`Connections::ready`](../src/systems/driver.rs) mates instantly without `PhysicalConnections`. The [3D handling system](../v2/live/handling.rs) supplies the missing progression. Extract the driver's approach, fitting, seated contact, release, return and walk back into timed simulation steps. Preserve jams, interrupted approaches and blocked releases. Compare phase order against the 3D path before switching its writer. Keep instant handling available for existing 2D play and legacy fixtures only.
+3. **Connect and disconnect.** Both the [3D rig](../v2/live/handling/latch.rs) and [headless host](../src/systems/headless/mod.rs) call the same [latch controller](../crates/kwt-engine/src/handling.rs). A short charge still needs time to step away. An interrupted approach must return from the reached depth. A stuck lead waits for a release and any physical handover. [Instant handling](../src/systems/driver.rs) remains available for existing 2D play and legacy fixtures.
 4. **Display the result.** The [3D traffic view](../v2/live/traffic.rs) projects movement into meshes, steering and suspension. Keep animation, camera effects and sound in the client. The shared simulation owns positions, occupancy, readiness and completion. A remote camera change cannot alter the pace of handling.
 
 Install exactly one writer for connector phases per world. Enabling `PhysicalConnections` without a system advancing `ConnectorOperation` would strand drivers in `Fitting`. The [admission checks](CONTROL_AUTHORITIES.md#physical-readiness) apply even with no client.
@@ -118,6 +128,8 @@ Keep site roots and transforms as simulation inputs. The existing test harness c
 
 ### Preserve site selection
 
+Reuse the [OCPI objects for the selected site](BROWSER_VIEWER.md#browser-handoff) as inputs to the game. The [one-time import](BROWSER_VIEWER.md#physics-and-controls) creates normal Bevy entities. After loading, the local game renders directly from its own world.
+
 The campaign stores multiple properties but dispatch, charging, billing and [protocol observations](../src/protocol_session.rs) follow `viewed_site_id`. Preserve the inactive-property test and existing exceptions like [demand boosts](../src/systems/time.rs). In E6 give each world one owned, selected property. The host supplies the same interval to every site. Changing a browser subscription cannot select the simulated property or advance time.
 
 ### Visits and settlement
@@ -132,7 +144,7 @@ Keep [`settle_meter`](../src/systems/driver.rs) and the current `GameState` call
 
 - **Campaign and Dirtworks regression.** Keep [`GameClock`](../src/resources/game_clock.rs), pause, speed multipliers, the final fractional interval, wind-down and [day-end reporting](../src/states/day_end/report.rs). The report flushes costs across owned sites and resets meters.
 - **Headless real time from E5.** Start with one fixed 30 Hz simulation step at 1× elapsed time. Drive the existing ordered Bevy schedule once per step. Movement, handling, charging, thermal state and billing share the same elapsed interval. Keep the campaign speed settings local. Audit `visual_multiplier` in movement, `drama_multiplier` in thermal logic and the 3D handling rate. Each must consume elapsed time only once on the server.
-- **Late ticks.** Track elapsed time with a monotonic clock. Preserve outstanding time and run bounded catch-up steps. Report lag instead of skipping motion or stretching one step. [Vehicle movement](../src/systems/northstar_movement.rs) limits progress per traffic update. A one-second jump changes how far cars can travel. Protocol deadlines, snapshots and rendering never trigger a simulation step.
+- **Late ticks.** Track elapsed time with a monotonic clock. Preserve outstanding time and run bounded catch-up steps. Report lag instead of skipping motion or stretching one step. [Vehicle movement](../crates/kwt-engine/src/traffic.rs) limits progress per traffic update. A one-second jump changes how far cars can travel. Protocol deadlines, snapshots and rendering never trigger a simulation step.
 - **Local midnight.** Split the interval at the boundary. Close only that site's period. Carry open visit energy and accrued price forward without counting it again. Keep outlet registers, queues, repair progress and transaction bindings. Preserve first-come order using a monotonic start sequence. [Dispatch](../src/systems/power_dispatch.rs) currently sorts by time of day, which wraps. Leave the campaign's closing behavior intact.
 
 Test an older vehicle charging across midnight, a new arrival after midnight and a price change. Reconcile energy in each period and one final receipt. Repeat across a restart and with a second site in a different time zone. Ending a run is a separate explicit operation.
@@ -153,6 +165,8 @@ CI tests the engine independently. The game remains the default workspace member
 
 ```sh
 cargo test --locked -p kwt-engine
+cargo check --locked -p kwt-engine --features northstar
+cargo test --locked --workspace --features v2,headless --lib --bins --tests
 cargo test --locked --features v2,headless --lib -- headless:: dirtworks_full_day
 cargo check --locked -p kwt-engine --target wasm32-unknown-unknown
 cargo tree --locked -p kwt-engine --edges normal
@@ -164,7 +178,7 @@ Run the current game and showcase checks separately. As a test moves, confirm it
 cargo check --locked -p kilowatt_tycoon --bin kilowatt_tycoon
 cargo test --locked --features v2 --example v2
 cargo test --locked --manifest-path v2/sim/Cargo.toml
-cargo v2-check -- final_interval_draws_only_the_energy_the_car_can_take taper_crosses_the_knee_independently_of_tick_size
+cargo test --locked -p kwt-engine -- final_interval_draws_only_the_energy_the_car_can_take taper_crosses_the_knee_independently_of_tick_size
 cargo v2-check -- dirtworks_full_day quick_charge_express_clears first_street_clears
 cargo v2-check -- northstar_movement::tests:: parking_test::clearance::
 cargo v2-check -- schedule:: schedule_test:: systems::time:: protocol_session:: save:: fleet

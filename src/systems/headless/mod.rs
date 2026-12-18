@@ -32,6 +32,8 @@ pub enum Layout {
     Express,
     Edison,
     FirstStreet,
+    /// Fully equipped First Street for sustained native network traffic.
+    EightBay,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -57,7 +59,11 @@ impl Config {
             utc_start: 0,
             seed: 42,
             supervised: false,
-            arrivals_until: 4 * HZ,
+            arrivals_until: if layout == Layout::EightBay {
+                20 * HZ
+            } else {
+                4 * HZ
+            },
         }
     }
 }
@@ -73,12 +79,13 @@ pub struct Station {
 impl Station {
     pub fn new(config: Config) -> Self {
         use ChargerPadType::*;
-        let ac = config.layout == Layout::FirstStreet;
-        let mut site = station::load_site(if ac {
-            SiteArchetype::ParkingLot
-        } else {
-            SiteArchetype::GasStation
-        });
+        let mut site = station::load_site(
+            if matches!(config.layout, Layout::FirstStreet | Layout::EightBay) {
+                SiteArchetype::ParkingLot
+            } else {
+                SiteArchetype::GasStation
+            },
+        );
         site.id = SiteId(config.site);
         site.demand_state.enabled = false;
         let units = match config.layout {
@@ -86,6 +93,25 @@ impl Station {
             Layout::Edison => {
                 site.grid_capacity_kva = 180.;
                 vec![((2, 1), DCFC150Mixed), ((4, 1), DCFC150Nacs)]
+            }
+            Layout::EightBay => {
+                let mut pads: Vec<_> = site
+                    .grid
+                    .get_parking_bays()
+                    .into_iter()
+                    .map(|(x, y)| {
+                        let (dx, dy) = site
+                            .grid
+                            .get_content(x, y)
+                            .charger_offset()
+                            .expect("bay without pad");
+                        ((x + dx, y + dy), DCFC50)
+                    })
+                    .collect();
+                pads.sort_by_key(|(pad, _)| *pad);
+                assert_eq!(pads.len(), 8);
+                site.grid_capacity_kva = 500.;
+                pads
             }
             Layout::FirstStreet => {
                 site.grid_capacity_kva = 60.;
@@ -181,20 +207,42 @@ impl Station {
         clock.day = self.periods.len() as u32 + 1;
         self.app.update();
         self.reconcile();
+        // A native network can run across many shifts. Release consumed
+        // manifests while retaining any arrivals waiting for the entry lane.
+        if self.tick.is_multiple_of(HZ) {
+            let mut sites = self.app.world_mut().resource_mut::<MultiSiteManager>();
+            let schedule = &mut sites.active_site_mut().unwrap().driver_schedule;
+            if schedule.next_driver_index >= 64 {
+                schedule.drivers.drain(..schedule.next_driver_index);
+                schedule.next_driver_index = 0;
+            }
+        }
     }
 }
 
 fn script(site: &mut SiteState, layout: Layout, tick: u64) {
-    let express = layout == Layout::Express;
-    let cycle = if express { 90 * HZ } else { 300 * HZ };
+    // Stagger heavy waves at tick precision across sites, never by skipping
+    // physics. Each physical bay has a distinct customer in each wave.
+    let (cycle, count, spacing, offset) = match layout {
+        Layout::Express => (90 * HZ, 4, HZ, 0),
+        Layout::EightBay => (
+            300 * HZ,
+            8,
+            2 * HZ,
+            u64::from(site.id.0).saturating_sub(1) % (2 * HZ),
+        ),
+        Layout::Edison | Layout::FirstStreet => (300 * HZ, 2, HZ, 0),
+    };
+    let Some(tick) = tick.checked_sub(offset) else {
+        return;
+    };
     let local = tick % cycle;
-    let count = if express { 4 } else { 2 };
-    if !local.is_multiple_of(HZ) || local / HZ >= count {
+    let i = local / spacing;
+    if !local.is_multiple_of(spacing) || i >= count {
         return;
     }
-    let i = local / HZ;
     let n = tick / cycle * count + i;
-    let inlet = if !express && i == 1 {
+    let inlet = if matches!(layout, Layout::Edison | Layout::FirstStreet) && i == 1 {
         ConnectorStandard::Nacs
     } else {
         ConnectorStandard::Ccs1
@@ -213,12 +261,20 @@ fn script(site: &mut SiteState, layout: Layout, tick: u64) {
         inlet: Some(inlet),
         vehicle_name: format!("{vehicle:?}"),
         arrival_time: 0.,
-        target_charger: Some(format!("chg_{:02}", i % 2 + 1)),
+        target_charger: Some(format!(
+            "chg_{:02}",
+            if layout == Layout::EightBay {
+                i + 1
+            } else {
+                i % 2 + 1
+            }
+        )),
         patience: PatienceLevel::High,
         charge_needed_kwh: match layout {
             Layout::Express => 0.35,
             Layout::Edison => 5.,
             Layout::FirstStreet => 0.5,
+            Layout::EightBay => 1.5,
         },
         notes: String::new(),
     });
@@ -263,12 +319,7 @@ fn handle(
                 .insert(Handoff::new(Timing::new(2.25, 2., 1.5)));
             continue;
         };
-        action.powered |= d.state == DriverState::Charging;
-        let release = matches!(
-            d.state,
-            DriverState::Leaving | DriverState::Complete | DriverState::LeftAngry
-        ) || d.assigned_charger != Some(op.charger)
-            || (d.state != DriverState::Charging && (action.powered || !unit.can_accept_driver()));
+        let release = op.should_release(d, &mut action.powered, unit.can_accept_driver());
         if release && unit.connectors.jammed && unit.current_fault.is_none() {
             charger::inject_fault(
                 &mut unit,

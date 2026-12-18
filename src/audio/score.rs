@@ -29,6 +29,7 @@ fn station(site: SiteArchetype) -> [Path; 2] {
         SiteArchetype::FleetDepot => pair!("fleet"),
         SiteArchetype::ScooterHub => pair!("alley"),
         SiteArchetype::Marina => pair!("marina"),
+        SiteArchetype::Frostpeak => pair!("frostpeak"),
         SiteArchetype::Dirtworks => pair!("dirtworks"),
     }
 }

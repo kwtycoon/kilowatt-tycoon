@@ -2,6 +2,7 @@
 //! switching, charge state and vehicle lifetimes belong to the core game.
 pub(super) mod access;
 mod bikes;
+pub(in crate::live) use bikes::Fork;
 #[cfg(test)]
 pub(in crate::live) mod geometry;
 pub(in crate::live) mod marine;
@@ -9,6 +10,7 @@ mod signals;
 mod special;
 pub(in crate::live) use special::camper;
 pub(in crate::live) use special::quarry;
+pub(in crate::live) use special::sled;
 mod suspension;
 mod trailer;
 use super::{
@@ -108,6 +110,7 @@ pub(super) fn install(app: &mut App) {
         .init_resource::<Parts>()
         .init_resource::<marine::Library>()
         .init_resource::<camper::Library>()
+        .init_resource::<sled::Library>()
         .init_resource::<Ports>()
         .init_resource::<Poses>()
         .init_resource::<signals::Bulbs>()
@@ -267,7 +270,7 @@ pub(super) fn driver_seat(kind: VehicleType) -> Option<DriverSeat> {
 pub(super) fn parked_nose(kind: VehicleType, nose: Vec3, out: Vec3) -> Vec3 {
     // A long vehicle owns the leading cell. Always leave its trailing
     // occupied cells on the open side, regardless of its Northstar yaw.
-    if kind.footprint_length_tiles() > 1 || nose.dot(out) < -0.5 {
+    if kind.pulls_through() || kind.footprint_length_tiles() > 1 || nose.dot(out) < -0.5 {
         -out
     } else {
         out
@@ -297,6 +300,46 @@ pub(super) fn passenger(kind: VehicleType, id: Entity) -> Option<u32> {
         VehicleType::Suv => [2, 5][paint],
         _ => return None,
     })
+}
+
+/// Retain the fascia, shadow and the four individual contact patches
+/// on scripted cars as well as ordinary customer vehicles.
+pub(super) fn coachwork(
+    parent: &mut ChildSpawnerCommands,
+    models: &vehicle::Models,
+    parts: &Parts,
+    v: u32,
+) {
+    models.spawn_live(parent, v);
+    parts.fascia(parent, v);
+    parts.shadow(parent, 3.22, 6.37, 0.);
+    // Tighter occlusion at each tyre complements the
+    // soft chassis shadow, especially on wet paving.
+    for hub in vehicle::hubs(v) {
+        for x in [-hub.x, hub.x] {
+            parent.spawn((
+                Mesh3d(parts.plane.clone()),
+                MeshMaterial3d(parts.contact.clone()),
+                NotShadowCaster,
+                vehicle::RoadMount(vec3(x, 0.024, hub.z)),
+                Transform::from_xyz(x, 0.024, hub.z).with_scale(vec3(0.72, 1., 0.96)),
+            ));
+        }
+    }
+}
+
+pub(super) fn present_inlet(
+    parts: &Parts,
+    parent: &mut ChildSpawnerCommands,
+    kind: VehicleType,
+    variant: Option<u32>,
+) {
+    parts.access(
+        parent,
+        kind,
+        variant,
+        kilowatt_tycoon::components::ConnectorStandard::Ccs1,
+    );
 }
 
 struct Car {
@@ -422,12 +465,13 @@ fn project(
     routes: Query<(&AgentPos, Option<&NextPos>, Option<&Path>)>,
     models: vehicle::Models,
     bikes: bikes::Models,
-    (mut parts, mut meshes, boats, campers, plant): (
+    (mut parts, mut meshes, boats, campers, plant, mut snow): (
         ResMut<Parts>,
         ResMut<Assets<Mesh>>,
         Res<marine::Library>,
         Res<camper::Library>,
         Res<quarry::Library>,
+        ResMut<sled::Library>,
     ),
     mut paints: special::Paints,
     mut ports: ResMut<Ports>,
@@ -525,23 +569,20 @@ fn project(
                     ))
                     .with_children(|parent| {
                         if let Some(v) = variant {
-                            models.spawn_live(parent, v);
-                            parts.fascia(parent, v);
-                            parts.shadow(parent, 3.22, 6.37, 0.);
-                            // Tighter occlusion at each tyre complements the
-                            // soft chassis shadow, especially on wet paving.
-                            for hub in vehicle::hubs(v) {
-                                for x in [-hub.x, hub.x] {
-                                    parent.spawn((
-                                        Mesh3d(parts.plane.clone()),
-                                        MeshMaterial3d(parts.contact.clone()),
-                                        NotShadowCaster,
-                                        vehicle::RoadMount(vec3(x, 0.024, hub.z)),
-                                        Transform::from_xyz(x, 0.024, hub.z)
-                                            .with_scale(vec3(0.72, 1., 0.96)),
-                                    ));
-                                }
+                            coachwork(parent, &models, &parts, v);
+                            if site.archetype
+                                == kilowatt_tycoon::resources::SiteArchetype::Frostpeak
+                                && kind == VehicleType::Suv
+                            {
+                                snow.rack(&mut meshes, &parts, parent);
                             }
+                        } else if kind == VehicleType::Snowmobile {
+                            let livery = match driver.map(|d| d.vehicle_name.as_str()) {
+                                Some("Alpenglow E28") => 0,
+                                Some("Drift 137") => 1,
+                                _ => id.index() as usize % 3,
+                            };
+                            snow.spawn(&mut meshes, &parts, parent, livery);
                         } else if kind == VehicleType::Speedboat {
                             boats.spawn(parent, id);
                         } else if kind == VehicleType::CamperVan {

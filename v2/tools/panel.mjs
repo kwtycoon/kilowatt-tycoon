@@ -150,6 +150,14 @@ for (const [i,[name,letters,colour]] of sites.entries()) {
   await text('STATION SERVICES    /    POWER DISTRIBUTION','#afd1d2',181,120+top,732,22,'fill')
 }
 
+// The trail sign uses the shorter strip directly below the number set.
+plate(1024,2176,1024,96,ink,`
+  <path d="M8 6h140v84H8z" fill="#137fac"/>
+  <path d="M180 65h810" stroke="#9ccadd" stroke-width="2"/>`)
+await text('FP',white,1048,2201,106,44,'fill')
+await text('FROSTPEAK',white,1203,2188,775,42,'fill')
+await text('RESORT SERVICES    /    POWER DISTRIBUTION','#afd1d2',1205,2248,732,13,'fill')
+
 // Plated rating decal, a circuit trace on the inner leaf and a louvred
 // wire duct. These stay sharp when the service lens is brought up close.
 plate(1024,1024,512,640,'#ced3c9',`

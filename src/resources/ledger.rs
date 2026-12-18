@@ -642,17 +642,7 @@ impl Ledger {
 
 // ============ Helpers ============
 
-/// Apply the same cent rounding as a journal posting to estimates and receipts.
-pub(crate) fn posted_amount(value: f32) -> f64 {
-    use rust_decimal::prelude::ToPrimitive;
-    to_decimal(value).to_f64().unwrap_or(0.)
-}
-
-fn to_decimal(value: f32) -> Decimal {
-    Decimal::from_f32_retain(value)
-        .unwrap_or(Decimal::ZERO)
-        .round_dp(2)
-}
+pub(crate) use kwt_engine::metering::{posted_amount, to_decimal};
 
 fn decimal_to_f32(value: Decimal) -> f32 {
     use rust_decimal::prelude::ToPrimitive;

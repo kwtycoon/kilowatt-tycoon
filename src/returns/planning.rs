@@ -157,6 +157,7 @@ pub(super) fn next_job(
     let customers: &[Customer] = match site.archetype {
         SiteArchetype::ParkingLot | SiteArchetype::GasStation => &[Customer::Cabs],
         SiteArchetype::FleetDepot => &[Customer::Crew],
+        SiteArchetype::Frostpeak => &[Customer::Patrol, Customer::Cabs],
         SiteArchetype::Dirtworks => &[Customer::Quarry],
         SiteArchetype::ScooterHub => &[Customer::Couriers, Customer::Cabs],
         SiteArchetype::Marina => &[Customer::Launches, Customer::Campers],

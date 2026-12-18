@@ -1,5 +1,7 @@
 # Kilowatt Tycoon 2
 
+**Start with an existing site.** After the [WASM setup](../README.md#wasm), run `npm --prefix v2 run viewer:mock` from the repository root and pick a [location](http://127.0.0.1:8794/). Each click starts a temporary company in the regular 3D game, with its own real-time clock and local F2 feed. [Connect a CSMS](../spec/CSMS_INTEGRATION.md) or see the [code map and tests](site-import/README.md).
+
 From the repository root, run `cargo v2` on desktop or [`trunk serve`](../README.md#wasm) for the browser. Both launch the main game with its existing `ChargeOpsPlugin`, [3D renderer](live/mod.rs), TMX maps and company ledger. The browser uses WebGL 2 forward rendering and FXAA. Regular `cargo run` and the browser's **Play in 2D** link start the classic game.
 
 Sound starts off on a new device. Switch it on during loading, tap the speaker beside the notification bell or press **F9**. In the garage, the speaker moves to the bay controls. **Menu → Music** cycles through 100%, 40% and off. You can keep the alerts and mechanical sounds with the music off. Both settings stay with the device, including in practice. Each station has a [distinct score](../assets/sounds/README.md) at 1× and 2×.
@@ -80,6 +82,8 @@ The **Menu** pauses the game. Drag or zoom the selected operator just as in the 
 | Central Fleet Plaza | 24 | Heavy vehicles and Metro Transit buses | A Phoenix freight yard with a gantry, containers and loading docks |
 | Scooter Alley | 36 | Two-wheelers and delivery fleets | Ho Chi Minh City shop houses, sidewalk markets and cafés |
 | [Breakwater Marina](MARINA.md) | 12 | Six water slips for speedboats and six pull-through RV pads | Kingston waterfront, finger piers and a marked channel |
+| [Dirtworks Depot](DIRTWORKS.md) | 6 | Pull-through charging for quarry machinery | Aggregate plant, excavation terraces and haul roads |
+| [Frostpeak Resort](FROSTPEAK.md) | 10 | Six car bays and four dedicated snowmobile lanes | Laurentian ski lodge, chairlift, ski slopes and a banked forest circuit |
 
 Fleet offers appear at qualifying locations at 80 reputation or higher. Review the scheduled vehicles, fixed price, retainer and penalties, then accept or decline for the day. See [fleet contract rules](../spec/FLEET.md).
 
@@ -90,6 +94,8 @@ After placing a charger, press **Esc** once to put down the build tool. Select t
 Click your hero’s name on the map, even when the arrow points offscreen. In **Hero view**, use **WASD** to walk or **Shift + WASD** to run. A quick click or tap sends the hero to a destination. Tap a charger to guard it.
 
 **Hold the right mouse button** to run. Move the pointer to steer and release to stop. In Hero view, aim away from the center of the screen. With the **Hero** tool on the map, the hero runs up to the pointer. You can also press and hold a finger or the left mouse button briefly before moving it. Drag immediately with a finger or left button to move the camera. Steering past a charger never orders a repair.
+
+You can cross level grass, gravel and packed snow on foot, including empty utility sites. A new transformer or building closes its footprint to walkers. If your hero is standing there, they step clear. Selling it opens the shortcut again. Fences, snowbanks and service barriers still block movement.
 
 The camera looks for a clear angle past cabinets and traffic. Drag to orbit, or scroll to change the distance. The camera rises over obstacles when you turn and settles back down when the view clears.
 
@@ -241,6 +247,7 @@ Each charger comes with its own numbered breaker. The game sizes the hardware au
 | Scooter Alley | 36 | 01–09, 10–18, 19–27, 28–36 | 1,600 A |
 | Breakwater Marina | 12 | 01–04, 05–08, 09–12 | 2,000 A |
 | Dirtworks Depot | 6 | 01–04, 05–06 | 4,000 A |
+| Frostpeak Resort | 10 | 01–04, 05–08, 09–10 | 1,600 A |
 
 The breaker and charger both show the bay number, amps, voltage and pole count. Look for **DP-01** at the service pad. Level 2 has a narrow teal handle. DC cabinets use progressively larger cases, and each megawatt charger gets a dedicated compartment. Breakwater labels identify shore and pier ground-fault protection. See the [game’s electrical schedule](../spec/BREAKER_PANELS.md) for the simulated ratings.
 
@@ -252,9 +259,11 @@ Select a printed label or its button below the cabinet. A mint outline shows whi
 
 Press **Z** or tap **Close-up** to see the selected lever, lock and signed tag. Tap the lever, use **Switch off**, or pull the lever down and release. Slide it back before letting go to cancel. Pull up to restore power. **Full panel** returns to the entire board. Restoring a circuit preserves pre-existing closures.
 
-At the charger, choose **Test for voltage**. The worker checks that the charger cannot restart, proves the meter on a separate source, tests the labelled terminals and checks the meter again. A pedestal gets an AC check. Fast chargers also show a compressed discharge wait and a DC bus check. The display goes blank between contacts. **Verified** appears only when the test finishes. These are fictional service procedures and timings for play.
+At the charger, tap the rear latch or choose **Test for voltage**. The worker checks for restart, opens the rear hatch and tests the labelled points in the fixed terminal guard. The worker checks the portable meter on a separate proving source before and after the readings. The front service door stays closed. A pedestal gets an AC check. Fast chargers also show a compressed discharge wait and a DC bus check. The display goes blank between contacts. **Verified** appears only when the test finishes. These are fictional service procedures and timings for play.
 
 A signed tag on the wrong feed leaves the work bay live. Return to the panel to correct it. Remote commands and load tests cannot energize a locked circuit. Only the worker who applied the lock can release it. If the work order or equipment changes, follow **Owner release** to secure the work area and return to the original switch.
+
+In the game's live-work scenario, a completed repair with uninterrupted power goes straight to **Run startup test** at the charger. Skipping isolation still carries the incident risk and never earns **Verified**. If protection trips or a breaker remains off, the panel still needs attention.
 
 #### DC cabinets
 
@@ -278,7 +287,7 @@ Choose **Rear power bay** and **Open rear door** for the supply and output views
 Bay 04 has **two separate problems**. The cut cable A blocks handback. The tripped P2 module limits output. You can leave the rack at reduced power and return to it later. Use **Show hints** or **G** for the next suggested action. With hints on, **Enter** takes that action. The other choices stay available. The clock runs in real time during service.
 
 1. Choose **Repair as** your operator. Stop bookings, place barriers, choose **Walk to panel** and **Open panel door**. Select breaker **04**, switch off the bay, fit the personal lock and attach the signed tag. Choose **Close panel door** and **Walk to bay 04**.
-2. At the charger, choose **Test for voltage** or tap the labelled test points on the cabinet. A live reading sends you back to the panel. Once the card shows **Verified**, open the service door. In the power rack, P2 can be reset for free or replaced for $220. The displayed capacity goes from 22.0 kW to 31.2 kW after a reset or 44.0 kW with a new module. The difference comes from the equipment tier and wear. Stow the drawer to return to the cabinet.
+2. At the charger, choose **Test for voltage** or tap the rear latch. A live reading sends you back to the panel. Once the card shows **Verified**, open the service door. In the power rack, P2 can be reset for free or replaced for $220. The displayed capacity goes from 22.0 kW to 31.2 kW after a reset or 44.0 kW with a new module. The difference comes from the equipment tier and wear. Stow the drawer to return to the cabinet.
 3. **Cable A is under the lower cover.** Click the gold labels attached to the parts or use the buttons below the cabinet. Lift the cover. Unclip the cable guide and release the retainer. Slide out A, then choose **Fit new A** on the cart. Use the arrows or drag to align the marks. Press the part home. An amber stripe means it stopped short. Clip the cable into the guide and hold the retainer control until the indicator enters the green band, then release. Refit the cover and latch the cabinet. The ticket shows the state of the target cable throughout.
 4. Return to the panel, open its door, collect the tag, remove the lock and restore the supply. Close the panel door and walk back to the bay. Run startup and the load test on the charger display. The live LCD shows the measured kW left for the test after paying customers. The upper bar shows the share of requested power delivered, and the lower bar shows elapsed time. The station pays for test energy and earns no revenue from it. A closed site shows **SIM** for the bench check. Clear the barriers and reopen the bay. The next driver receives the capacity you left installed.
 
@@ -288,7 +297,7 @@ Bay 04 has **two separate problems**. The cut cable A blocks handback. The tripp
 
 If hardware is out, choose **Guide me out**. Follow the highlighted actions to secure the original cables, stow open equipment and latch the cabinet. You can then pack up and leave. The game never buys a part or accepts a warning for you.
 
-**Save for later.** Between shifts a secured, verified job can be saved at the bay after physical work, once the worker puts the tool down. Paid parts, removed originals, extended drawers and the original signed lock and tag survive the handover. Choose **Recheck isolation** at the charger to resume, even if the service door is already open. Weekly challenges and practice have no overnight handover.
+**Save for later.** Between shifts a secured, verified job can be saved at the bay after physical work, once the worker puts the tool down. Paid parts, removed originals, extended drawers and the original signed lock and tag survive the handover. Choose **Recheck voltage** at the charger to resume. The worker uses the rear test points even when the front door is already open. A rear hatch left open overnight stays open. Weekly challenges and practice have no overnight handover.
 
 The hardware and risks are fictional. Opening an unverified unit requires a separate warning. **Enter** and **Esc** back out of that warning. Deliberately working live can cause a trip, equipment damage, injury or a fatal incident. A fatality ends the shift and leaves the previous company checkpoint intact. See [the design notes](../GARAGE.md) for the research and remaining ideas.
 
@@ -298,7 +307,7 @@ The top bar shows active-site load in kVA. Open [Energy](live/energy.rs) to trac
 
 The utility view compares apparent grid import against the site's dispatch limit. The chart tracks the rolling meter average. The estimate combines energy and demand charges less export credits. **Controls** opens **Manage → Power controls**. Resume time to see the next dispatch.
 
-**Reading a visit.** Select a bay to see the vehicle’s battery percentage and target. The progress bar tracks this visit’s requested kWh. The [battery model](../src/components/driver/battery.rs) uses illustrative pack sizes and charging curves by vehicle class. Power falls as the pack fills. The vehicle keeps its pack and target when it changes bays. L2, CCS1, NACS and MCS all use the same settlement path.
+**Reading a visit.** Select a bay to see the vehicle’s battery percentage and target. The progress bar tracks this visit’s requested kWh. The [battery model](../crates/kwt-engine/src/driver/battery.rs) uses illustrative pack sizes and charging curves by vehicle class. Power falls as the pack fills. The vehicle keeps its pack and target when it changes bays. L2, CCS1, NACS and MCS all use the same settlement path.
 
 **Reading the bill.** The chart shows the running average. The billed peak uses complete 15-minute windows, or 30 minutes at Scooter Hub. Until the first window fills, the estimate treats its remaining minutes as zero load. An import spanning a rate change is split across the two prices. A retail rate change applies to new delivery. A fleet visit keeps its contract price.
 
@@ -314,6 +323,8 @@ The utility view compares apparent grid import against the site's dispatch limit
 - [Sidewalk pedestrians](live/people/sidewalk.rs) walk through the [neighborhoods](art/neighborhood/README.md) outside the lot. They have no effect on charging demand or reservations.
 
 ## Verification and footage
+
+[Frostpeak Resort](FROSTPEAK.md) includes an equipped preview and controls for [Mallard’s 30-second short](FROSTPEAK-SCRIPT.md). Use `cargo v2-dev --frostpeak=takeoff` to start at the duck call. Press Esc to play.
 
 [Dirtworks Depot](DIRTWORKS.md) covers the playable quarry, the MCS charging shot and how to record and review the English and Québec French trailers.
 
@@ -357,7 +368,7 @@ KW_VERIFY_DIR="$PWD/target/preflight" v2/tools/verify-live.sh --quick --logs-onl
 | onboarding, guided, menus | Profile input, tutorial, placement, first customer, repairs, shortcuts, pricing, records, settings, pause, restart and a simulated game-over transition |
 | return | Two separate launches in a disposable save folder. Review the day-two offer, cancel replacement, resume an interrupted trial, earn a taxi stand, leave a challenge, complete a three-day event and verify the saved company and weekly result. |
 | smoke, traffic, management | Projected input, 2D switching, two routed customers, service actions, storage, tariffs, metering and ledger settlement |
-| panels | Builds all six sites using the six charger sizes, including the 1 MW cabinets. Exercises all 88 bay breakers, 15 occupied row feeds and six mains. Verifies outages, lock and tag placement, signatures, live-feed rejection, AC and DC meter readings, restoration, travel, meter and lamp behaviour, label selection and lever pulls. Set `KW_PANEL_TOUCH=portrait` or `KW_PANEL_TOUCH=landscape` for a phone. |
+| panels | Builds all seven sites using the six charger sizes, including the 1 MW cabinets. Exercises 98 bay breakers, 18 occupied row feeds and seven mains. Verifies outages, lock and tag placement, signatures, live-feed rejection, AC and DC meter readings, restoration, travel, meter and lamp behaviour, label selection and lever pulls. Set `KW_PANEL_TOUCH=portrait` or `KW_PANEL_TOUCH=landscape` for a phone. |
 | garage-50, garage-100, garage-150, garage-350, garage-350-touch | Model-specific front and rear hardware, filter taps, reversible slides, module controls and a metered customer after handback. The 50 kW run uses taps alone. The 100 kW run also tests the paid alternative. |
 | garage-filter | A secured 350 kW rehearsal that uses the original element, restores service and completes a customer visit with saves disabled |
 | shift, garage-rack, garage-clear, garage-flow | Paid First Street opening, live session and outage preview, 15 part-label clicks, station overview during repair, module replacement, first visit and receipt, deliberate dismissal, booking hold through departure and explicit release |
@@ -371,25 +382,29 @@ KW_VERIFY_DIR="$PWD/target/preflight" v2/tools/verify-live.sh --quick --logs-onl
 | garage-fit, garage-rework, garage-live, garage-fatal | Incomplete fit, over-tightening, reversible movement, loose guides, rework, exposure and incident recovery |
 | wear, service | 42 inspection views, three cable and inlet pairings, projected contact selection, clearance wells, unmated pins, mating order, spring motion, sample wear, lead replacement, the last paid session, interrupted release, technician repair and journal reconciliation |
 | jam, jam-tech, jam-guard, jam-close, jam-overview | Worn insertion, latch check, stuck lock, calls to a walking hero or technician, posted guard, closing response, overhead progress, one payment, stowing and departure |
-| connectors | Follow visits through all 16 regular stages on five sites, checking the physical connection, bay reservation, metered kWh and wear on the correct lead |
+| connectors | Follow visits through all 16 regular stages on seven sites, checking the physical connection, bay reservation, metered kWh and wear on the correct lead |
 | marina | In-water charging, a camper visit, cable alignment, paused inspection, wave wear and payment |
 | marina-rescue | Release a stuck plug on a moving speedboat and then on a camper, checking alignment, contact, wear, departure and payment |
 | navigation | Cursor-anchored pan and zoom, orbit, Home, hero selection, walking, held running, reversal, stopping on release, map return, orders and a full orbit past a guarded charger. Use `KW_HERO=ant` or `KW_HERO=mallard` to change the operator |
 | hero | Walking orders, guarding, incident response, cable damage, solo repair, watching the technician and recall. Use `KW_HERO=ant` or `KW_HERO=mallard` to switch from Doc. |
 | people | Six groups of four at the station, with hand and shoe close-ups covering all 20 character models |
 | lighting, cast, incidents | Weather, time of day, all eleven road vehicle classes, people, staged theft, hacking, overload and emergency response |
-| sites, open-days | Five days with scheduled customers, vehicle, driver and row cameras, fifteen neighborhood views and a separate five-day run with procedural demand |
-| fleet, bays | Qualifying reputation for both fleet contracts and a separate high-budget fixture serving every one of the 82 charger bays |
+| frostpeak, frostpeak-film, frostpeak-takeoff | Four paid visits, both vehicle routes, connector contacts, the full rehearsal, Mallard’s getaway and return to normal play |
+| sites, open-days | Seven days with scheduled customers, vehicle, driver and row cameras, 21 neighborhood views and a separate seven-day run with procedural demand |
+| fleet, bays | Qualifying reputation for both fleet contracts and a separate high-budget fixture serving every one of the 98 charger bays |
+
+The separate `kilowatt-tycoon-video` repository holds the finished films, scripts, camera takes and offline edits. Open its `index.html` to watch the films or `CLIPS.md` to rebuild them. Doc interrupts a theft at bay 03 in `projects/work-order` (*Bon de travail*). The AI calls Doc back to bay 04 in `projects/service-shift` (*My Replacement*).
 
 With FFmpeg installed, use these scripts to capture the native game at 1080p and 30 fps. Temporary frames are removed after encoding.
 
 | Script | Output under `v2/captures/` | Footage |
 | --- | --- | --- |
 | `v2/tools/record-operators.sh` | `operators.mp4` | The picker, turntables, twelve detail views and station visits |
-| `v2/tools/record-neighborhoods.sh` | `neighborhoods.mp4` | Fifteen moving photo-mode shots, three per site |
+| `v2/tools/record-frostpeak.sh --film` | `frostpeak/frostpeak-film-en.mp4` | The Off-Season with captions and stereo sound. Add `--locale fr-CA` for Québec French |
+| `v2/tools/record-neighborhoods.sh` | `neighborhoods.mp4` | Twenty-one moving photo-mode shots, three per site |
 | `v2/tools/record-route.sh people` | `people.mp4` | Silent close-ups of gestures, grips, rolling shoes and the station crowd |
 | `v2/tools/record-route.sh` | `driver.mp4` | A complete customer visit |
-| `v2/tools/record-route.sh connectors` | `connectors.mp4` | Handling clips from all thirteen vehicle classes |
+| `v2/tools/record-route.sh connectors` | `connectors.mp4` | Handling clips for cars, trucks, two-wheelers, boats, heavy equipment and snowmobiles |
 | `v2/tools/record-route.sh marina` | `marina.mp4` | A speedboat approach, docking, connection, rocking at berth and departure, followed by a camper visit |
 | `v2/tools/record-route.sh marina-rescue` | `marina-rescue.mp4` | Two stuck plugs, first on a moving boat and then on a camper. Follow both from the initial tug to the return of the lead. |
 | `v2/tools/record-route.sh mallard` | `mallard.mp4` | A continuous camera move past the bill, crown, cheeks and full suit |

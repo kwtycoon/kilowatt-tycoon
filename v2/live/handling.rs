@@ -170,43 +170,14 @@ impl Visit {
         }
         self.plan.sample(self.cursor, returning)
     }
+}
 
-    fn advance(&mut self, phase: &mut PlugPhase, dt: f32, release: bool) -> bool {
-        if release && *phase != PlugPhase::Returning {
-            // Even a very short charge needs time to release the handle.
-            // If interrupted before insertion, simply retrace the path.
-            if *phase == PlugPhase::Seated && self.cursor < self.plan.end {
-                self.cursor = (self.cursor + dt).min(self.plan.end);
-                return false;
-            }
-            self.interrupted = *phase == PlugPhase::Fitting;
-            if self.interrupted {
-                self.turn = self.plan.turn_back(self.cursor);
-            }
-            *phase = PlugPhase::Returning;
-            // Show the start of the walk back before the close view adjusts
-            // the next timestep. This also protects fast, single-tick sessions.
-            return false;
-        }
-        if *phase == PlugPhase::Returning {
-            let mut remaining = dt;
-            if let Some(turn) = &mut self.turn {
-                remaining = turn.advance(dt);
-                if remaining <= 0. {
-                    return false;
-                }
-                self.turn = None;
-            }
-            self.cursor = (self.cursor - remaining).max(0.);
-            self.cursor <= 0.
-        } else {
-            self.cursor = (self.cursor + dt).min(self.plan.end);
-            if self.cursor >= self.plan.seat {
-                *phase = PlugPhase::Seated;
-            }
-            false
-        }
-    }
+/// A staged *visual* visit. No Driver, energy request, seat command or
+/// account. Bodywork, skin, lead and inlet all read the same solved pose.
+#[derive(Component)]
+pub(super) struct Demonstration {
+    pub charger: Entity,
+    pub frame: Option<HandlingPose>,
 }
 
 #[derive(Resource, Default)]
@@ -330,6 +301,7 @@ fn advance(
     time: Res<Time>,
     crew: rescue::Crew,
     mode: Res<ViewMode>,
+    cast: Query<(Entity, &Demonstration)>,
 ) {
     let dt = if state.get().is_simulation_active() && (build.is_open || clock.day_ending) {
         time.delta_secs() * clock.speed.drama_multiplier() * ACTION_RATE
@@ -339,6 +311,12 @@ fn advance(
     work.delta = dt;
     work.poses.clear();
     work.cables.clear();
+    for (id, demo) in &cast {
+        if let Some(frame) = demo.frame {
+            work.poses.insert(id, frame);
+            work.cables.insert(demo.charger, id);
+        }
+    }
     for (id, d, owner, gt, operation) in &mut drivers {
         // Also seat the plug for a restored already-charging session.
         if operation.is_none() && d.state != DriverState::Charging {
@@ -465,13 +443,7 @@ fn advance(
         visit.seen = true;
         let mut returning = false;
         if let Some(mut op) = operation {
-            visit.powered |= d.state == DriverState::Charging;
-            let release = matches!(
-                d.state,
-                DriverState::Leaving | DriverState::Complete | DriverState::LeftAngry
-            ) || d.assigned_charger != Some(pad)
-                || (d.state != DriverState::Charging
-                    && (visit.powered || !unit.can_accept_driver()));
+            let release = op.should_release(d, &mut visit.powered, unit.can_accept_driver());
             let elapsed = if reset { 0. } else { dt };
             let was = op.phase;
             let mut phase = was;
