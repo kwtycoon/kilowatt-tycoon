@@ -63,11 +63,15 @@
     }
     </script>
 
+    <!-- The launcher needs the route even on previews with analytics removed. -->
+    <script>
+    const siteOpening = /^#(embed|site)=/.test(location.hash);
+    </script>
+
     <!-- Google tag (gtag.js) — production only -->
     <script>
     window.dataLayer = window.dataLayer || [];
     function gtag(){dataLayer.push(arguments);}
-    const siteOpening = /^#(embed|site)=/.test(location.hash);
     if (!siteOpening && location.hostname.endsWith('tycoon.com')) {
       var s = document.createElement('script');
       s.async = true;

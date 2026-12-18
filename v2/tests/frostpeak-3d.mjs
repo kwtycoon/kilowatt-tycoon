@@ -77,11 +77,15 @@ for (const { mode, width, height, touch } of cases) {
       }
 
       await page.goto(url.href, { waitUntil: 'domcontentloaded' })
+      // The preview owns a temporary company. Don't offer the player's save
+      // or operator picker, even while the engine is still downloading.
+      assert.equal(await page.locator('#launch-choice').evaluate((form) => form.hidden), true)
       await page.waitForFunction(
         (rehearsal) => {
           const b = window.__kwtycoon_bridge
           return (
             b?.app_state === 'Playing' &&
+            document.querySelector('#game-launch').hidden &&
             b.perspective &&
             b.hud_hidden === rehearsal &&
             b.num_owned_sites === 1

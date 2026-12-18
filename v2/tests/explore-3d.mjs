@@ -57,7 +57,7 @@ async function checkShift(page, count) {
 
 test('each card starts a playable shift and returns to the same company menu', async t => {
   const page = await game(t, 'play')
-  await page.locator('#launch-options').click()
+  // An untouched launcher opens the full menu on its own, even on a warm cache.
   await page.waitForFunction(() => document.querySelector('#game-launch').hidden)
   const saves = () => page.evaluate(() => Object.entries(localStorage)
     .filter(([key]) => /kwtycoon\.(company|weekly)/.test(key)).sort())

@@ -453,8 +453,10 @@ async function launchGame(loadGame, siteOpening = false) {
     window.kwSiteOpening = JSON.stringify(seed);
     showModels();
   }
-  const direct = siteOpening || params.get("garage") === "1" || params.has("dirtworks") ||
-    params.has("verify-dirtworks") || params.has("verify-dirtworks-film");
+  const direct = siteOpening || params.get("garage") === "1" ||
+    params.has("dirtworks") || params.has("verify-dirtworks") || params.has("verify-dirtworks-film") ||
+    params.has("frostpeak") || params.has("verify-frostpeak") || params.has("verify-frostpeak-film") ||
+    params.has("verify-frostpeak-takeoff");
   const setup = classic || direct ? null : earlySetup();
 
   function prefetchStartup() {
