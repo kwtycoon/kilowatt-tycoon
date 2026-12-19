@@ -16,6 +16,22 @@ use std::{
 
 pub type Unit = ((i32, i32), ChargerPadType);
 
+/// Select the station assets once, at construction or restore. An explicit
+/// path keeps the original directory API and never falls back to other data.
+#[derive(Clone, Debug)]
+pub enum Maps {
+    /// The same TMX and TSX bytes on native and Wasm, with no runtime files.
+    Bundled,
+    /// Native filesystem directory or a logical path on Wasm.
+    Directory(PathBuf),
+}
+
+impl<P: AsRef<Path>> From<P> for Maps {
+    fn from(path: P) -> Self {
+        Self::Directory(path.as_ref().to_owned())
+    }
+}
+
 pub fn prepare(grid: &mut SiteGrid, units: &[Unit]) -> Result<(), String> {
     for &(pad, model) in units {
         grid.install_at_pad(pad, model)?;
@@ -28,7 +44,6 @@ pub fn prepare(grid: &mut SiteGrid, units: &[Unit]) -> Result<(), String> {
 
 // Tiled resolves external references against the referring file. Resolve
 // "maps/../tilesets/..." lexically, without consulting a filesystem.
-#[cfg(any(target_arch = "wasm32", test))]
 fn embedded(path: &Path) -> io::Result<&'static [u8]> {
     use std::path::Component;
     let mut parts = Vec::new();
@@ -62,7 +77,7 @@ fn embedded(path: &Path) -> io::Result<&'static [u8]> {
     }
 }
 
-// Tiled 0.15 accepts a short CSV layer, then indexes past its end when
+// A short CSV layer can cause an out-of-bounds access when
 // site_from_map visits the last cells. Validate the declared shape before
 // handing over the data, including on panic-abort Wasm builds.
 fn check_csv_layers(bytes: &[u8]) -> io::Result<()> {
@@ -115,6 +130,7 @@ fn check_csv_layers(bytes: &[u8]) -> io::Result<()> {
 /// the revision, so a native host can relocate its maps directory.
 #[derive(Default)]
 struct MapReader {
+    bundled: bool,
     revision: blake3::Hasher,
     files: Vec<PathBuf>,
 }
@@ -125,16 +141,10 @@ impl tiled::ResourceReader for MapReader {
 
     fn read_from(&mut self, path: &Path) -> io::Result<Self::Resource> {
         self.files.push(path.to_owned());
-        #[cfg(target_arch = "wasm32")]
-        let bytes = Cow::Borrowed(embedded(path)?);
-        #[cfg(not(target_arch = "wasm32"))]
-        let bytes: Cow<'static, [u8]> = {
-            use std::io::Read;
-            let mut bytes = Vec::new();
-            tiled::FilesystemResourceReader
-                .read_from(path)?
-                .read_to_end(&mut bytes)?;
-            Cow::Owned(bytes)
+        let bytes = if cfg!(target_arch = "wasm32") || self.bundled {
+            Cow::Borrowed(embedded(path)?)
+        } else {
+            Cow::Owned(std::fs::read(path)?)
         };
         if path.extension().is_some_and(|ext| ext == "tmx") {
             check_csv_layers(&bytes)?;
@@ -149,7 +159,7 @@ pub fn load_grid(
     file: &Path,
     transformer: Option<(i32, i32)>,
 ) -> Result<(SiteTemplateData, SiteGrid), String> {
-    read_grid(file, transformer).map(|(template, grid, _)| (template, grid))
+    read_grid(file, transformer, MapReader::default()).map(|(template, grid, _)| (template, grid))
 }
 
 // Validate before site_from_map iterates the declared area or converts
@@ -194,8 +204,9 @@ fn check_geometry(map: &tiled::Map) -> Result<(), String> {
 fn read_grid(
     file: &Path,
     transformer: Option<(i32, i32)>,
+    reader: MapReader,
 ) -> Result<(SiteTemplateData, SiteGrid, [u8; 32]), String> {
-    let mut loader = tiled::Loader::with_reader(MapReader::default());
+    let mut loader = tiled::Loader::with_reader(reader);
     let map = loader.load_tmx_map(file).map_err(|e| {
         // XML errors from an external TSX do not include its name.
         let files = loader
@@ -269,16 +280,24 @@ impl Layout {
     }
 
     /// Load and validate all equipment on the station grid.
-    pub fn installed(self, maps: impl AsRef<Path>) -> Result<Plan, String> {
+    pub fn installed(self, maps: impl Into<Maps>) -> Result<Plan, String> {
         let mut plan = self.load(maps)?;
         prepare(&mut plan.grid, &plan.units).map_err(|e| format!("{}: {e}", self.source().0))?;
         Ok(plan)
     }
 
-    pub fn load(self, maps: impl AsRef<Path>) -> Result<Plan, String> {
+    pub fn load(self, maps: impl Into<Maps>) -> Result<Plan, String> {
         use ChargerPadType::*;
         let (file, pad) = self.source();
-        let (template, grid, assets) = read_grid(&maps.as_ref().join(file), Some(pad))?;
+        let mut reader = MapReader::default();
+        let root = match maps.into() {
+            Maps::Bundled => {
+                reader.bundled = true;
+                PathBuf::from("maps")
+            }
+            Maps::Directory(path) => path,
+        };
+        let (template, grid, assets) = read_grid(&root.join(file), Some(pad), reader)?;
         let mut capacity = template.grid_capacity_kva;
         let units = match self {
             Layout::Express => vec![((2, 1), DCFC150), ((4, 1), DCFC150)],

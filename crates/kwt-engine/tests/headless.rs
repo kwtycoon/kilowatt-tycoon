@@ -6,21 +6,28 @@ use kwt_engine::{
     clock::GameClock,
     driver::{Driver, DriverState},
     handling::{ConnectorOperation, PlugPhase},
-    headless::{Layout, Station},
+    headless::{Layout, Maps, Station},
     lifecycle::ChargerIndex,
     period::HZ,
     power::Transformer,
     site::SiteId,
 };
 fn station(id: u32, layout: Layout, start: u32) -> Station {
-    Station::new(
-        concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/maps"),
-        SiteId(id),
-        layout,
-        start,
-        42,
-    )
-    .unwrap()
+    Station::new(Maps::Bundled, SiteId(id), layout, start, 42).unwrap()
+}
+
+#[test]
+fn bundled_and_directory_maps_have_the_same_revision_without_fallback() {
+    let maps = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/maps");
+    for &layout in Layout::ALL {
+        let packaged = layout.installed(Maps::Bundled).unwrap();
+        let external = layout.installed(&maps).unwrap();
+        assert_eq!(packaged.revision, external.revision, "{layout:?}");
+        assert_eq!(packaged.units, external.units, "{layout:?}");
+        let missing = maps.join("missing-maps");
+        let error = layout.installed(&missing).err().expect("missing directory");
+        assert!(error.contains("missing-maps"), "{error}");
+    }
 }
 
 #[test]

@@ -127,18 +127,13 @@ pub struct Station {
     next_charger: u64,
 }
 
-#[cfg(target_arch = "wasm32")]
-fn maps() -> &'static std::path::Path {
-    std::path::Path::new("maps")
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn maps() -> std::path::PathBuf {
-    std::env::var_os("KWT_MAPS")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| {
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/maps")
-        })
+fn maps() -> kwt_engine::headless::Maps {
+    use kwt_engine::headless::Maps;
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(path) = std::env::var_os("KWT_MAPS") {
+        return Maps::Directory(path.into());
+    }
+    Maps::Bundled
 }
 
 impl Station {

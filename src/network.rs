@@ -1,7 +1,7 @@
 //! Connected play. The host supplies observations and takes commands.
 //! Rendering, picking and input still use the ordinary game world.
 use bevy::prelude::*;
-use kwt_engine::headless::Plan;
+use kwt_engine::headless::{Maps, Plan};
 use kwt_server::{
     Command, EventBatch, Layout, NetworkEvent, NetworkId, Operation, Outlet, Transition, Visit,
     operations::Calendar,
@@ -495,12 +495,9 @@ impl Session {
             let plan = match self.plans.iter().find(|(layout, _)| *layout == s.layout) {
                 Some((_, plan)) => plan,
                 None => {
-                    #[cfg(target_arch = "wasm32")]
-                    let maps = "maps";
-                    #[cfg(not(target_arch = "wasm32"))]
-                    let maps = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/maps");
                     let index = self.plans.len();
-                    self.plans.push((s.layout, s.layout.installed(maps)?));
+                    self.plans
+                        .push((s.layout, s.layout.installed(Maps::Bundled)?));
                     &self.plans[index].1
                 }
             };

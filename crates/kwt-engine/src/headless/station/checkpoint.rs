@@ -369,7 +369,7 @@ impl Station {
 
 impl Station {
     /// Restore into a fresh world. Never mutate a running station on failure.
-    pub fn restore(maps: impl AsRef<Path>, mut saved: StationCheckpoint) -> Result<Self, String> {
+    pub fn restore(maps: impl Into<Maps>, mut saved: StationCheckpoint) -> Result<Self, String> {
         if saved.version != VERSION
             || saved.tick == 0
             || saved.start >= 86400

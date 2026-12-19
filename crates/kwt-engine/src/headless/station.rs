@@ -4,7 +4,7 @@ mod checkpoint;
 mod installation;
 pub use checkpoint::StationCheckpoint;
 mod service;
-use super::{Binding, Layout, Passengers, TrafficProfile, app};
+use super::{Binding, Layout, Maps, Passengers, TrafficProfile, app};
 use crate::{
     charger::Charger,
     charging::{DeliverySite, DeliveryTick, StationCharging},
@@ -30,7 +30,6 @@ use crate::{
 use bevy::prelude::*;
 use rand::SeedableRng;
 pub use service::{LabourPercent, RepairBill, StationRepairs};
-use std::path::Path;
 
 /// Extension points for host systems observing arrivals and departures.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
@@ -185,10 +184,10 @@ impl VisitSites for StationSite {
 }
 
 impl Station {
-    /// Load from the directory containing the game's TMX maps and tilesets.
+    /// Use [Maps::Bundled] or supply a directory containing the TMX maps.
     /// No arrivals are generated until supplied by the caller.
     pub fn new(
-        maps: impl AsRef<Path>,
+        maps: impl Into<Maps>,
         id: SiteId,
         layout: Layout,
         start: u32,

@@ -42,6 +42,7 @@ Kilowatt Tycoon is written in Rust with [Bevy](https://bevyengine.org/). The gam
 | --- | --- |
 | **Explore a site from a charging station management system (CSMS)** | Add [Play in Kilowatt Tycoon](spec/CSMS_INTEGRATION.md) to a location. A snapshot opens a temporary game with that site's equipment, vehicles and limits. Changes stay in the game. After [web setup](#wasm), run `npm --prefix v2 run viewer:mock` in a second terminal and [pick a site](http://127.0.0.1:8794/). |
 | **Simulate traffic without graphics** | Run `cargo run --locked -p kwt-server -- scale 10 120 --unpaced` for two simulated minutes across ten sites. Track arrivals, power and energy in the JSON output. Use the [network interface](spec/NETWORK_INTERFACE.md) to issue commands and inspect events. |
+| **Embed a station or a network in Rust** | Try the [standalone Rust examples](tools/network/README.md#embed-the-simulation-in-rust). Both include their maps and run without the game, a window or a server process. |
 | **Share a live network** | Try `cargo v2-dev --network-demo` locally. In a [connected game](spec/CONNECTED_PLAY.md), one player controls the network. Other viewers can follow different vehicles, sites or meters at the same time. |
 | **Test a CSMS or roaming integration** | Run a [local pilot](tools/network/README.md) or embed the [private Wasm package](spec/PROTOCOL_INTEGRATION.md). Connect simulated chargers to a CSMS over OCPP and expose locations, tariffs, sessions and receipts to a roaming partner over OCPI. |
 

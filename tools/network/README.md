@@ -6,6 +6,29 @@ Run two simulated charging sites in real time. The owner process keeps both site
 
 For a new integration run `make web-host` at the repository root. The [Company guide](../../spec/PROTOCOL_INTEGRATION.md) covers the private Wasm package, OCPP 1.6J and 2.0.1, OCPI 2.3.0 and recovery of in-flight commands. The Python pilot below remains a local demonstration with its own transport.
 
+## Embed the simulation in Rust
+
+Use Rust 1.97.1 or newer. Run the [single-station example](../../crates/kwt-engine/examples/station.rs) for fixed stepping and metering or the [two-site example](../../crates/kwt-server/examples/multi_site.rs) for a shared clock, charger commands, subscriptions and mid-charge recovery.
+
+```sh
+cargo run --locked -p kwt-engine --features northstar --example station
+cargo run --locked -p kwt-server --example multi_site
+python3 tools/network/test_rust_consumers.py
+```
+
+The last command creates fresh Cargo projects outside the workspace, builds each with only its public dependency and runs the binaries from a separate directory. Pass `--tag <local-release-tag>` to test a tagged checkout with Git dependencies. This check uses the tag's copy of each example. It leaves the workspace lockfile alone.
+
+For a new application, copy the example into `src/main.rs` and add the matching dependency. Substitute a tested Git tag for `<tag>` when a release is available.
+
+```toml
+[dependencies]
+kwt-engine = { git = "https://github.com/kwtycoon/kilowatt-tycoon", tag = "<tag>", features = ["northstar"] }
+# A network application only needs the server, which already enables northstar.
+kwt-server = { git = "https://github.com/kwtycoon/kilowatt-tycoon", tag = "<tag>" }
+```
+
+`Maps::Bundled` uses the built-in assets. Pass the same map source to the engine when restoring. A server exposes the equipment directory at tick zero. The first scheduled step installs the hardware and enables physical commands and checkpointing. Switch the observed site by filtering `snapshot_for`. Only the host advances the shared clock. See the [network interface](../../spec/NETWORK_INTERFACE.md) for command outcomes and event cursors.
+
 ## Run the network without a filesystem
 
 The [Wasm example](../../crates/kwt-server/examples/wasm_network.rs) is a small library consumer of `kwt-server`. Build and run it from the checkout root with Node 24 and Rust. Install the CLI version matching the workspace lockfile.
@@ -26,7 +49,7 @@ The [runner](wasm.mjs) reads the linked module and its generated bindings. The g
 
 For real-time service supply the host's Unix milliseconds to `Network::live` or `Company::live`. Use `with_epoch` for an explicit start. See [the shared clock](../../spec/PROTOCOL_INTEGRATION.md#follow-utc-or-replay-the-same-run). Execute authorized commands at tick boundaries and advance the owner with `step()` at 30 ticks per simulated second. Use `snapshot_for` at join and `snapshot_since` with each subscriber's last delivered event cursor for updates. Save `checkpoint()` after a completed tick and restore it with the same owner type. Network checkpoint 3 stores the UTC epoch, local offsets and demand settings with the identities and event history. Version 2 migrates with accelerated traffic and the deterministic 2026 origin. Version 1 is incompatible. The host owns scheduling, durable storage, transport, credentials and session routing. The standalone network example and no-modules company bindings are test fixtures. Use the ES module from `make web-host` in an integration. With the v2 development dependencies installed, run `sh tools/network/test-package.sh` to verify the archive, exports, checksums and TypeScript declarations in a clean consumer.
 
-[The engine](../../crates/kwt-engine/src/headless/layout.rs) embeds the two source TMX maps and their shared TSX directly on Wasm. Native builds still read the filesystem and honor `KWT_MAPS`. The example constructs every member of `Layout::ALL`, generated alongside the enum. When adding a layout, include each new source by its logical path and extend the expected layout and outlet counts in the runner. A missing source fails the Wasm build. Invalid dependencies and incompatible revisions return errors.
+[The engine](../../crates/kwt-engine/src/headless/layout.rs) embeds the two source TMX maps and their shared TSX in both native and Wasm builds. Native hosts can opt into external files with `KWT_MAPS`. The example constructs every member of `Layout::ALL`, generated alongside the enum. When adding a layout, include each new source by its logical path and extend the expected layout and outlet counts in the runner. A missing bundled source fails the build. Invalid dependencies and incompatible revisions return errors.
 
 For the normal 3D game, see [connected play](../../spec/CONNECTED_PLAY.md) for the page bindings, game bundle and two-tab test.
 
@@ -168,7 +191,7 @@ On restart the owner verifies the digest against the scenario and backend bindin
 
 Station checkpoint v2 records a revision derived from the loaded map, its dependencies and installed equipment. Relocating unchanged files is safe. A changed revision or a v1 station checkpoint without a revision requires the original compatible build or a fresh run. A corrupt or incompatible checkpoint stops startup and leaves the database in place. Changing mode, endpoint binding or host schema requires a fresh state directory. The owner follows the saved UTC epoch after downtime, processing all overdue steps in bounded batches. A backward host clock correction waits for the next deadline. Deadlines, meters and outgoing protocol timestamps use the completed tick. External peers may time out while the owner is offline. Event history and completed records currently need retention policies. A blocked process can stall both sites.
 
-The game and [native host](../../crates/kwt-server/src) use the [same engine](../../spec/SIMULATION_ENGINE.md#crate-boundaries) for metering, dispatch, charging, connector transitions, traffic and technician visits. Each site uses a windowless engine station with fixed passenger walking times. The native server owns company accounts, bookings, external controls and the worker calendar. Set `KWT_MAPS` to the directory containing the TMX maps and tilesets when running the binary outside its source checkout. The console draws a separate interpolated map. The [browser handoff](../../spec/BROWSER_VIEWER.md) starts a temporary game seeded from the selected site. This is a single-network, local pilot. Hosted tenancy, production authentication, independent partner qualification and synchronization over a deployed connection remain [separate gates](../../spec/NETWORK_SIMULATOR.md#delivery-gates).
+The game and [native host](../../crates/kwt-server/src) use the [same engine](../../spec/SIMULATION_ENGINE.md#crate-boundaries) for metering, dispatch, charging, connector transitions, traffic and technician visits. Each site uses a windowless engine station with fixed passenger walking times. The native server owns company accounts, bookings, external controls and the worker calendar. The binary includes the built-in maps. To use different files, set `KWT_MAPS` to the directory containing the TMX maps with a sibling `tilesets` directory. Changed resources invalidate checkpoints made with the previous revision. The console draws a separate interpolated map. The [browser handoff](../../spec/BROWSER_VIEWER.md) starts a temporary game seeded from the selected site. This is a single-network, local pilot. Hosted tenancy, production authentication, independent partner qualification and synchronization over a deployed connection remain [separate gates](../../spec/NETWORK_SIMULATOR.md#delivery-gates).
 
 ## Verify
 
