@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 
 const NOW: &str = "2026-01-01T00:00:00Z";
-const BOTH: [Version; 2] = [Version::V16, Version::V201];
+const BOTH: [Version; 2] = Version::ALL;
 
 fn record(v: Version, action: &str, payload: &Value, response: bool) {
     v.validate(action, payload, response)
@@ -392,6 +392,35 @@ fn documented_actions(v: Version) -> BTreeMap<&'static str, &'static str> {
         "{version} support matrix"
     );
     rows
+}
+
+#[test]
+fn public_action_names_round_trip_and_enforce_the_sender() {
+    use kwt_ocpp::{v16, v201};
+    for version in Version::ALL {
+        assert_eq!(
+            Version::from_subprotocol(version.subprotocol()),
+            Some(version)
+        );
+        for &name in version.actions() {
+            let encoded = match version {
+                Version::V16 => json!(name.parse::<v16::Action>().unwrap()),
+                Version::V201 => json!(name.parse::<v201::Action>().unwrap()),
+            };
+            assert_eq!(encoded, name);
+        }
+        assert!(!version.host_can_send("BootNotification"));
+        assert!(!version.host_can_send("Authorize"));
+        assert!(!version.host_can_send("Reset"));
+        assert!(!version.host_can_send("Unknown"));
+        assert!(version.host_can_send("DataTransfer"));
+        assert!(version.host_can_send("FirmwareStatusNotification"));
+    }
+    assert!(Version::from_subprotocol("ocpp2").is_none());
+    assert!("TransactionEvent".parse::<v16::Action>().is_err());
+    assert!("StartTransaction".parse::<v201::Action>().is_err());
+    assert_eq!(v201::Action::TransactionEvent.as_str(), "TransactionEvent");
+    assert!(!v16::Action::StartTransaction.host_can_send());
 }
 
 #[test]

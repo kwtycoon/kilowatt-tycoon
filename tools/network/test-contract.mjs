@@ -8,6 +8,7 @@ import * as contract from '@kwt/host/contract'
 import {
   ActionKind, CommandStatus, ControlRequest, createCompany, createStation, executeGame, handleOcpi,
   Host, Layout, OcpiMethod, OcpiModule, OcpiVersion, OcppAction, OcppVersion,
+  OcpiCommand, ocpiCommand, OcpiStatus, OcppMessageType, receiveOcpp, sendOcpp, takeOcpp,
   operate, OperationKind, ProtocolGroup, readClock, readEquipment, readReport,
   release_manifest, StrategyControl, TICK_HZ, TrafficProfile,
 } from '@kwt/host/node'
@@ -134,13 +135,28 @@ for (const ocpp of Object.values(OcppVersion)) {
     for (const station of group.stations) {
       assert.equal(JSON.parse(station.identity()).protocol, ocpp)
       station.connected()
-      assert.equal(JSON.parse(station.take_outbound()[0])[2], OcppAction.BootNotification)
+      const [[kind, boot, name]] = takeOcpp(station)
+      assert.equal(kind, OcppMessageType.Call)
+      assert.equal(name, OcppAction.BootNotification)
+      receiveOcpp(station, [OcppMessageType.CallResult, boot,
+        { status: 'Accepted', currentTime: readClock(host.company).utc, interval: 30 }])
+      assert.throws(() => sendOcpp(station, OcppAction.BootNotification, {}))
+      assert.throws(() => sendOcpp(station, OcppAction.Reset, {}))
+      const id = sendOcpp(station, OcppAction.DataTransfer, { vendorId: 'KWT' })
+      assert.ok(id)
     }
     const request = { method: OcpiMethod.Get, path: OcpiModule.Locations }
     check('OcpiRequest', request)
     const response = handleOcpi(group.cpo, request)
     check('OcpiResponse', response)
-    assert.equal(response.body.status_code, 1000)
+    assert.equal(response.body.status_code, OcpiStatus.Success)
+    assert.equal(OcpiStatus.Success, 1000)
+    const stop = ocpiCommand(OcpiCommand.StopSession, 'stop-1',
+      { session_id: 'absent', response_url: 'https://example.invalid/stopped' })
+    assert.equal(stop.path, 'commands/STOP_SESSION')
+    check('OcpiRequest', stop)
+    assert.equal(handleOcpi(group.cpo, stop).body.data.result, contract.OcpiCommandResponse.UnknownSession)
+    assert.throws(() => ocpiCommand('stop_session', 'id', {}))
     assert.equal(response.body.data.length, 1)
   })
 }

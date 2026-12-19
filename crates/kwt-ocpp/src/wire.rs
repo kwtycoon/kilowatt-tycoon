@@ -3,6 +3,13 @@ use crate::{v16, v201};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+/// OCPP-J frame identifiers shared by both negotiated subprotocols.
+pub mod message_type {
+    pub const CALL: u64 = 2;
+    pub const CALL_RESULT: u64 = 3;
+    pub const CALL_ERROR: u64 = 4;
+}
+
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(rename = "OcppVersion"))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -46,6 +53,18 @@ impl Version {
             Self::V201 => v201::direction(action),
         }
     }
+    /// Only the adapter may originate metering and lifecycle messages.
+    pub fn host_can_send(self, action: &str) -> bool {
+        match self {
+            Self::V16 => action
+                .parse::<v16::Action>()
+                .is_ok_and(v16::Action::host_can_send),
+            Self::V201 => action
+                .parse::<v201::Action>()
+                .is_ok_and(v201::Action::host_can_send),
+        }
+    }
+
     pub fn validate(self, action: &str, payload: &Value, response: bool) -> Result<(), String> {
         if !payload.is_object() {
             return Err("payload must be an object".into());
@@ -104,21 +123,66 @@ impl Version {
 // One declaration per action binds its direction and both payload types.
 // The same catalogue drives request handling, host calls and correlation.
 macro_rules! messages {
-    ($($name:ident $direction:ident $module:ident $request:ident $response:ident;)*)=>{
-        pub const ACTIONS:&[&str]= &[$(stringify!($name)),*];
-        pub fn direction(action:&str)->Option<crate::Direction> {
-            match action {$(stringify!($name)=>Some(crate::Direction::$direction),)*_=>None}
+    // Host and adapter messages both travel from station to CSMS.
+    (@policy Adapter) => { (crate::Direction::Station, false) };
+    (@policy Host) => { (crate::Direction::Station, true) };
+    (@policy Central) => { (crate::Direction::Central, false) };
+    (@policy Both) => { (crate::Direction::Both, true) };
+    ($($name:ident $sender:ident $module:ident $request:ident $response:ident;)*) => {
+        /// The actions for this protocol version. Parse raw wire names on
+        /// receipt and use the typed variant for host decisions.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+        pub enum Action { $($name,)* }
+
+        impl Action {
+            pub const fn as_str(self) -> &'static str {
+                match self { $(Self::$name => stringify!($name),)* }
+            }
+
+            const fn policy(self) -> (crate::Direction, bool) {
+                match self { $(Self::$name => crate::wire::messages!(@policy $sender),)* }
+            }
+
+            pub const fn direction(self) -> crate::Direction {
+                self.policy().0
+            }
+
+            pub const fn host_can_send(self) -> bool {
+                self.policy().1
+            }
         }
-        pub(super) fn validate(action:&str,payload:serde_json::Value,response:bool)->Result<(),String>{
-            match action {
-                $(stringify!($name)=>{
+
+        impl AsRef<str> for Action {
+            fn as_ref(&self) -> &str {
+                self.as_str()
+            }
+        }
+
+        impl std::str::FromStr for Action {
+            type Err = String;
+            fn from_str(value: &str) -> Result<Self, Self::Err> {
+                match value {
+                    $(stringify!($name) => Ok(Self::$name),)*
+                    _ => Err(format!("unknown action {value}")),
+                }
+            }
+        }
+
+        pub const ACTIONS: &[&str] = &[$(Action::$name.as_str()),*];
+
+        pub fn direction(action: &str) -> Option<crate::Direction> {
+            action.parse::<Action>().ok().map(Action::direction)
+        }
+
+        pub(super) fn validate(action: &str, payload: serde_json::Value, response: bool) -> Result<(), String> {
+            match action.parse::<Action>()? {
+                $(Action::$name => {
                     if response {
-                        serde_json::from_value::<messages::$module::$response>(payload).map(|_|())
+                        serde_json::from_value::<messages::$module::$response>(payload).map(|_| ())
                     } else {
-                        serde_json::from_value::<messages::$module::$request>(payload).map(|_|())
-                    }.map_err(|e|format!("{action}: {e}"))
+                        serde_json::from_value::<messages::$module::$request>(payload).map(|_| ())
+                    }.map_err(|e| format!("{action}: {e}"))
                 })*
-                _=>Err(format!("unknown action {action}"))
             }
         }
     };
@@ -161,7 +225,7 @@ impl Frame {
             .to_owned();
         match values.as_slice() {
             [kind, _, Value::String(action), payload]
-                if kind.as_u64() == Some(2) && !action.is_empty() =>
+                if kind.as_u64() == Some(message_type::CALL) && !action.is_empty() =>
             {
                 Ok(Self::Call {
                     id,
@@ -169,7 +233,9 @@ impl Frame {
                     payload: payload.clone(),
                 })
             }
-            [kind, _, payload] if kind.as_u64() == Some(3) && payload.is_object() => {
+            [kind, _, payload]
+                if kind.as_u64() == Some(message_type::CALL_RESULT) && payload.is_object() =>
+            {
                 Ok(Self::Result {
                     id,
                     payload: payload.clone(),
@@ -181,12 +247,14 @@ impl Frame {
                 Value::String(code),
                 Value::String(description),
                 details,
-            ] if kind.as_u64() == Some(4) && details.is_object() => Ok(Self::Error {
-                id,
-                code: code.clone(),
-                description: description.clone(),
-                details: details.clone(),
-            }),
+            ] if kind.as_u64() == Some(message_type::CALL_ERROR) && details.is_object() => {
+                Ok(Self::Error {
+                    id,
+                    code: code.clone(),
+                    description: description.clone(),
+                    details: details.clone(),
+                })
+            }
             _ => Err("invalid OCPP envelope".into()),
         }
     }
@@ -203,7 +271,7 @@ impl Frame {
                 code,
                 description,
                 details,
-            } => json!([4, id, code, description, details]).to_string(),
+            } => json!([message_type::CALL_ERROR, id, code, description, details]).to_string(),
         }
     }
 }

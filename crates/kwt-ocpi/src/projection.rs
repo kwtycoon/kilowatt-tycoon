@@ -116,7 +116,7 @@ impl Cpo {
     pub(super) fn send_location(&mut self, site: u32) {
         let location = &self.locations[&site];
         let path = location.id.clone();
-        self.push(Method::Put, "locations", &path, json!(location));
+        self.push(Method::Put, module::LOCATIONS, &path, json!(location));
     }
     fn update_status(&mut self, charger: ChargerId, status: EvseStatus) {
         let uid = self.config.evse_uid(charger);
@@ -134,7 +134,7 @@ impl Cpo {
         let path = format!("{}/{}", location.id, uid);
         self.push(
             Method::Patch,
-            "locations",
+            module::LOCATIONS,
             &path,
             json!({"status":status,"last_updated":at}),
         );
@@ -150,7 +150,7 @@ impl Cpo {
         }
         let at = self.time();
         let tariff = self.config.tariff(site, rate, at.clone());
-        self.push(Method::Put, "tariffs", &id, json!(tariff));
+        self.push(Method::Put, module::TARIFFS, &id, json!(tariff));
         self.tariffs.insert(id.clone(), tariff);
         if let Some(old) = self.rate_ids.insert(site.0, id.clone())
             && old != id
@@ -169,7 +169,7 @@ impl Cpo {
             }
             self.send_location(site.0);
             self.tariffs.remove(&old);
-            self.push(Method::Delete, "tariffs", &old, Value::Null);
+            self.push(Method::Delete, module::TARIFFS, &old, Value::Null);
         }
     }
     fn open_session(&mut self, session: SessionId, attempt: AttemptId, opening: f64) {
@@ -241,7 +241,7 @@ impl Cpo {
             status: SessionStatus::Active,
             last_updated: now,
         };
-        self.push(Method::Put, "sessions", &id, json!(value));
+        self.push(Method::Put, module::SESSIONS, &id, json!(value));
         self.sessions.insert(
             id,
             Record {
@@ -322,8 +322,8 @@ impl Cpo {
                 last_updated: now,
             };
             let body = json!(session);
-            self.push(Method::Put, "sessions", &id, body);
-            self.push(Method::Post, "cdrs", "", json!(cdr));
+            self.push(Method::Put, module::SESSIONS, &id, body);
+            self.push(Method::Post, module::CDRS, "", json!(cdr));
             self.cdrs.insert(id.clone(), cdr);
             self.retire_profile(&id);
         } else if self.config.push
@@ -333,7 +333,7 @@ impl Cpo {
             // A replacement avoids appending the same cumulative period
             // again on every PATCH.
             let body = json!(session);
-            self.push(Method::Put, "sessions", &id, body);
+            self.push(Method::Put, module::SESSIONS, &id, body);
         }
     }
 

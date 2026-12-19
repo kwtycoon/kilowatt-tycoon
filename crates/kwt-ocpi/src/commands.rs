@@ -114,7 +114,7 @@ impl Cpo {
         let kind = req.query.token_type.unwrap_or(TokenType::Rfid);
         let key = key(country, party, uid, kind);
         let existing = self.tokens.get(&key);
-        let unknown = || self.response(404, 2004, "Unknown token", Value::Null);
+        let unknown = || self.response(404, status::UNKNOWN_TOKEN, "Unknown token", Value::Null);
         let body = match req.method {
             Method::Get => return existing.map_or_else(unknown, |value| self.ok(value.clone())),
             Method::Put => req.body.clone(),
@@ -204,7 +204,8 @@ impl Cpo {
             return self.admission(attempt, Some(grant));
         }
         let path = format!(
-            "tokens/{}/authorize?type={}",
+            "{}/{}/authorize?type={}",
+            module::TOKENS,
             token_segment(&token.uid),
             json!(token.token_type).as_str().unwrap()
         );
@@ -293,8 +294,11 @@ impl Cpo {
         };
         let mut grant = None;
         let mut reject = Rejected;
+        let Some(action) = CommandKind::from_name(action) else {
+            return self.command_response(NotSupported);
+        };
         let op = match action {
-            "START_SESSION" | "RESERVE_NOW" | "UNLOCK_CONNECTOR" => {
+            CommandKind::StartSession | CommandKind::ReserveNow | CommandKind::UnlockConnector => {
                 let Some(loc) = b["location_id"].as_str() else {
                     return self.invalid();
                 };
@@ -303,14 +307,20 @@ impl Cpo {
                     .values()
                     .find(|l| l.id.eq_ignore_ascii_case(loc))
                 else {
-                    return self.response(404, 2003, "Unknown location", Value::Null);
+                    return self.response(
+                        404,
+                        status::UNKNOWN_LOCATION,
+                        "Unknown location",
+                        Value::Null,
+                    );
                 };
                 let evse = b["evse_uid"].as_str();
                 let connector = b["connector_id"].as_str();
                 if connector.is_some() && evse.is_none() {
                     return self.invalid();
                 }
-                if action == "UNLOCK_CONNECTOR" && (connector.is_none() || evse.is_none()) {
+                if action == CommandKind::UnlockConnector && (connector.is_none() || evse.is_none())
+                {
                     return self.invalid();
                 }
                 let port = site
@@ -319,13 +329,13 @@ impl Cpo {
                     .filter(|e| evse.is_none_or(|id| id.eq_ignore_ascii_case(&e.uid)))
                     .filter_map(|e| self.ports.get(&e.uid))
                     .find(|port| {
-                        if action == "RESERVE_NOW" {
+                        if action == CommandKind::ReserveNow {
                             port.status == ChargerStatus::Available
                         } else {
                             port.contact.as_ref().is_some_and(|c| {
                                 connector
                                     .is_none_or(|s| s == c.attempt.connector.number.to_string())
-                                    && (action == "UNLOCK_CONNECTOR" || port.awaiting)
+                                    && (action == CommandKind::UnlockConnector || port.awaiting)
                             })
                         }
                     });
@@ -333,7 +343,7 @@ impl Cpo {
                     return self.command_response(Rejected);
                 };
                 let charger = port.equipment.id;
-                if action == "UNLOCK_CONNECTOR" {
+                if action == CommandKind::UnlockConnector {
                     let attempt = port.contact.as_ref().unwrap().attempt;
                     callback.target = Some(Target::Unlock(attempt));
                     Operation::Unlock { attempt }
@@ -345,7 +355,7 @@ impl Cpo {
                     if reference.as_ref().is_some_and(|r| r.len() > 36) {
                         return self.invalid();
                     }
-                    if action == "RESERVE_NOW" {
+                    if action == CommandKind::ReserveNow {
                         let Some(id) = b["reservation_id"]
                             .as_str()
                             .filter(|s| !s.is_empty() && s.len() <= 36)
@@ -393,7 +403,7 @@ impl Cpo {
                     }
                 }
             }
-            "STOP_SESSION" => {
+            CommandKind::StopSession => {
                 let Some(id) = b["session_id"].as_str() else {
                     return self.invalid();
                 };
@@ -408,7 +418,7 @@ impl Cpo {
                 callback.target = Some(Target::Stop(session));
                 Operation::Stop { session }
             }
-            "CANCEL_RESERVATION" => {
+            CommandKind::CancelReservation => {
                 let Some(id) = b["reservation_id"].as_str() else {
                     return self.invalid();
                 };
@@ -426,7 +436,6 @@ impl Cpo {
                     id,
                 }
             }
-            _ => return self.command_response(NotSupported),
         };
         if callback.target.is_some_and(|t| self.busy(t)) {
             if matches!(callback.target, Some(Target::Stop(_))) {

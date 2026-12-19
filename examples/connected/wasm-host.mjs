@@ -1,8 +1,7 @@
 // One company, one clock. Each local connection can see and operate the same
 // sites, but only the current controller may issue game commands.
 import { randomUUID } from 'node:crypto'
-import { encode } from '../encode.mjs'
-import { createCompany, GameCompany, Layout, release_manifest, TICK_HZ, TrafficProfile } from './runtime.mjs'
+import { createCompany, GameCompany, Layout, pollPlayer, release_manifest, TICK_HZ, TrafficProfile } from './runtime.mjs'
 
 const demoSites = [Layout.Express, Layout.Edison, Layout.FirstStreet, Layout.EightBay].map((layout, i) => ({
   layout, site: i + 1, seed: 42, random_faults: false,
@@ -73,6 +72,6 @@ export class Host {
   }
 
   poll(token, now, request) {
-    return JSON.parse(this.company.poll_player(token, now, encode(request)))
+    return pollPlayer(this.company, token, now, request)
   }
 }

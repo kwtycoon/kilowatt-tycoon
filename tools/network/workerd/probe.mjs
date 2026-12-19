@@ -1,9 +1,10 @@
 // Test-only entry point. A local runner controls the clock and replaces the
 // process. All adapter messages use simulated peers. No production routes.
 import {
-  CommandStatus, createCompany, createCpo, createStation, GameCompany, handleOcpi,
-  initSync, Layout, OcpiCpo, OcpiMethod, OcpiModule, OcppAction, OcppStation, OcppVersion,
-  OperationKind, readClock, readEquipment, release_manifest, TICK_HZ, TrafficProfile,
+  ActionKind, CommandStatus, ControlRequest, createCompany, createCpo, createStation, GameCompany, handleOcpi,
+  initSync, Layout, OcpiCpo, OcpiMethod, OcpiModule, OcpiStatus, OcppAction, OcppMessageType, OcppStation, OcppVersion,
+  OperationKind, pollPlayer, readClock, readEquipment, receiveOcpp, release_manifest,
+  StrategyControl, TICK_HZ, TrafficProfile,
 } from './index.mjs'
 import binary from './host.wasm'
 
@@ -47,7 +48,7 @@ function start(version) {
 
 function get(path) {
   const { body } = handleOcpi(cpo, { method: OcpiMethod.Get, path })
-  check(body.status_code === 1000, 'OCPI ' + path)
+  check(body.status_code === OcpiStatus.Success, 'OCPI ' + path)
   return body.data
 }
 
@@ -60,7 +61,7 @@ function service() {
     if (!commands.length && !messages.length) {
       cpo.sync(company)
       for (const message of parse(cpo.take_outbound())) {
-        cpo.receive_response(BigInt(message.id), '{"status_code":1000}')
+        cpo.receive_response(BigInt(message.id), encode({ status_code: OcpiStatus.Success }))
       }
       return
     }
@@ -72,11 +73,11 @@ function service() {
     }
     for (const raw of messages) {
       const [kind, id, action, body] = parse(raw)
-      if (kind === 3 && id === 'hold' && action.status === 'UnknownVendorId') {
+      if (kind === OcppMessageType.CallResult && id === 'hold' && action.status === 'UnknownVendorId') {
         log.callbacks++
         continue
       }
-      check(kind === 2, 'unexpected reply ' + raw)
+      check(kind === OcppMessageType.Call, 'unexpected reply ' + raw)
       const reply = {}
       if (action === OcppAction.BootNotification || action === OcppAction.Heartbeat) {
         reply.currentTime = readClock(company).utc
@@ -95,7 +96,7 @@ function service() {
         check((body.transactionInfo?.transactionId ?? body.transactionId) === log.transaction, 'transaction changed')
         log.ends++
       }
-      station.receive(encode([3, id, reply]))
+      receiveOcpp(station, [OcppMessageType.CallResult, id, reply])
     }
   }
   throw Error('OCPP did not settle')
@@ -113,9 +114,9 @@ function wake(ms) {
     parse(company.snapshot_since(BigInt(log.after)))
   check(transitions.after === log.after && transitions.through === event_cursor, 'cursor discontinuity')
   log.after = event_cursor
-  check(Date.parse(clock.utc) === epoch + Math.floor(clock.tick * 1000 / 30), 'UTC drift')
+  check(Date.parse(clock.utc) === epoch + Math.floor(clock.tick * 1000 / TICK_HZ), 'UTC drift')
   const meter = sites[0].outlets[0]
-  if (clock.tick === 40 * 30) {
+  if (clock.tick === 40 * TICK_HZ) {
     check(clock.utc_day === 2 && meter.contact != null && meter.kw > 0, 'inactive at UTC midnight')
     check(log.starts === 1 && log.ends === 0, 'transaction did not cross UTC midnight')
     log.midnightWh = meter.wh
@@ -131,28 +132,28 @@ function wake(ms) {
 // controller a lost handoff reply and an invalidated command in one batch.
 function handoff() {
   const { tick, utc } = readClock(company)
-  return parse(company.poll_player('first', Date.parse(utc), encode({
+  return pollPlayer(company, 'first', Date.parse(utc), {
     tick, cursor: log.after, batch: { revision: 2, requests: [
-      { id: 1, intent: { control: 'handoff' } },
+      { id: 1, intent: { control: ControlRequest.Handoff } },
       { id: 2, intent: { command: {
         network_id: 'probe', site: 1, installation: 0,
-        action: { kind: 'strategy', control: 'EnergyPrice', decrease: false },
+        action: { kind: ActionKind.Strategy, control: StrategyControl.EnergyPrice, decrease: false },
       } } },
     ] },
-  })))
+  })
 }
 
 function save() {
   const now = Date.parse(readClock(company).utc)
   company.join_player('first', now)
   company.join_player('second', now)
-  const waiting = parse(company.poll_player('second', now, encode({
-    batch: { revision: 1, requests: [{ id: 1, intent: { control: 'request' } }] },
-  })))
+  const waiting = pollPlayer(company, 'second', now, {
+    batch: { revision: 1, requests: [{ id: 1, intent: { control: ControlRequest.Request } }] },
+  })
   check(waiting.control.waiting && waiting.control.revision === 2, 'missing request for control')
   const reply = handoff()
   check(!reply.control.yours && reply.control.revision === 3, 'handoff failed')
-  check(reply.replies.length === 1 && reply.replies[0].outcome.status === 'rejected', 'stale write')
+  check(reply.replies.length === 1 && reply.replies[0].outcome.status === CommandStatus.Rejected, 'stale write')
   log.handoff = reply
 
   // An operation for the host is pending at the same boundary as the charge.
@@ -175,7 +176,7 @@ function resume(saved) {
     log = saved.log
   }
   check(encode(handoff()) === encode(log.handoff), 'lost or duplicated player outcome')
-  const owner = parse(company.poll_player('second', Date.parse(readClock(company).utc), '{}'))
+  const owner = pollPlayer(company, 'second', Date.parse(readClock(company).utc))
   check(owner.control.yours && owner.replies.length === 0, 'wrong player or leaked reply')
   const [, id, action] = parse(log.pending)
   check(parse(station.pending_host_requests())[id] === action, 'wrong outstanding request')

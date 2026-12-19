@@ -327,21 +327,9 @@ impl Station {
     }
     /// Host-owned instrumentation and facilities, e.g. signed certificates,
     /// status changes and vendor messages. The adapter owns the lifecycle.
-    pub fn send(&mut self, action: &str, payload: Value) -> Result<String, String> {
-        if !matches!(
-            self.version.direction(action),
-            Some(Direction::Station | Direction::Both)
-        ) || matches!(
-            action,
-            "BootNotification"
-                | "Authorize"
-                | "StartTransaction"
-                | "StopTransaction"
-                | "TransactionEvent"
-                | "Heartbeat"
-                | "MeterValues"
-                | "StatusNotification"
-        ) {
+    pub fn send(&mut self, action: impl AsRef<str>, payload: Value) -> Result<String, String> {
+        let action = action.as_ref();
+        if !self.version.host_can_send(action) {
             return Err("invalid host-originated action".into());
         }
         self.version.validate(action, &payload, false)?;

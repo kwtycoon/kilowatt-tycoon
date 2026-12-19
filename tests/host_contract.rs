@@ -3,7 +3,8 @@
 #![cfg(feature = "host-schema")]
 
 use kwt_company::{Company, player};
-use kwt_ocpp::Version;
+use kwt_ocpi::{CommandKind, status, types};
+use kwt_ocpp::{Version, message_type};
 use kwt_server::{
     BusinessReport, ChargerStatus, Config, HZ, InstalledCharger, NetworkClock, Operation, Scenario,
 };
@@ -40,6 +41,10 @@ fn contract() -> Value {
     outputs.subschema_for::<NetworkClock>();
     outputs.subschema_for::<InstalledCharger>();
     outputs.subschema_for::<BusinessReport>();
+    outputs.subschema_for::<types::CommandResponseType>();
+    outputs.subschema_for::<types::CommandResultType>();
+    outputs.subschema_for::<types::EvseStatus>();
+    outputs.subschema_for::<types::SessionStatus>();
     outputs.subschema_for::<kwt_ocpi::Response>();
     outputs.subschema_for::<kwt_ocpi::Outbound>();
     for (name, value) in outputs.take_definitions(true) {
@@ -56,11 +61,32 @@ fn contract() -> Value {
         "interface": Company::INTERFACE_VERSION,
         "tick_hz": HZ,
         "max_requests": player::MAX_REQUESTS,
+        "ocpp_message_type": {
+            "CALL": message_type::CALL,
+            "CALL_RESULT": message_type::CALL_RESULT,
+            "CALL_ERROR": message_type::CALL_ERROR,
+        },
         "ocpp": Version::ALL.map(|version| {
             assert_eq!(json!(version), version.subprotocol());
-            json!({"name":format!("{version:?}"), "protocol":version, "actions":version.actions()})
+            let host_actions: Vec<_> = version.actions().iter().filter(|a| version.host_can_send(a)).collect();
+            json!({
+                "name":format!("{version:?}"), "protocol":version,
+                "actions":version.actions(), "host_actions":host_actions,
+            })
         }),
-        "ocpi": {"version":kwt_ocpi::VERSION, "endpoints":kwt_ocpi::ENDPOINTS},
+        "ocpi": {
+            "version": kwt_ocpi::VERSION,
+            "endpoints": kwt_ocpi::ENDPOINTS,
+            "commands": CommandKind::ALL.map(CommandKind::as_str),
+            "status": {
+                "SUCCESS": status::SUCCESS,
+                "CLIENT_ERROR": status::CLIENT_ERROR,
+                "INVALID_PARAMETERS": status::INVALID_PARAMETERS,
+                "UNKNOWN_LOCATION": status::UNKNOWN_LOCATION,
+                "UNKNOWN_TOKEN": status::UNKNOWN_TOKEN,
+                "SERVER_ERROR": status::SERVER_ERROR,
+            },
+        },
     });
     schema
 }

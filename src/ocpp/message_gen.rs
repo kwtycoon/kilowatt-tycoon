@@ -114,11 +114,12 @@ pub fn ocpp_boot_system(
             firmware_version: Some("1.0.0".to_string()),
             ..Default::default()
         };
-        queue.push_with_log(
+        queue.call(
             charger_id.clone(),
             ts_iso.clone(),
-            "BootNotification",
-            serialize_call(&uid, "BootNotification", &boot),
+            Action::BootNotification,
+            &uid,
+            &boot,
         );
 
         // BootNotification CallResult (synthetic)
@@ -127,12 +128,7 @@ pub fn ocpp_boot_system(
             current_time: timestamp,
             interval: HEARTBEAT_INTERVAL_GAME_SECS,
         };
-        queue.push_with_log(
-            charger_id.clone(),
-            ts_iso.clone(),
-            "",
-            serialize_callresult(&uid, &boot_resp),
-        );
+        queue.result(charger_id.clone(), ts_iso.clone(), &uid, &boot_resp);
 
         // Initial StatusNotification
         let ocpp_status = charger_state_to_ocpp_status(charger.state());
@@ -209,11 +205,12 @@ fn push_status_notif(
         vendor_id,
         vendor_error_code,
     };
-    queue.push_with_log(
+    queue.call(
         charger_id.to_string(),
         ts_iso.to_string(),
-        "StatusNotification",
-        serialize_call(&new_unique_id(), "StatusNotification", &notif),
+        Action::StatusNotification,
+        &new_unique_id(),
+        &notif,
     );
 }
 
@@ -342,22 +339,18 @@ pub fn ocpp_start_transaction_system(
                 id_tag: id_tag.clone(),
                 charging_profile: None,
             };
-            queue.push_with_log(
+            queue.call(
                 charger_id.clone(),
                 ts_remote.clone(),
-                "RemoteStartTransaction",
-                serialize_call(&remote_uid, "RemoteStartTransaction", &remote_start),
+                Action::RemoteStartTransaction,
+                &remote_uid,
+                &remote_start,
             );
 
             let remote_resp = RemoteStartTransactionResponse {
                 status: RemoteStartStopStatus::Accepted,
             };
-            queue.push_with_log(
-                charger_id.clone(),
-                ts_remote,
-                "",
-                serialize_callresult(&remote_uid, &remote_resp),
-            );
+            queue.result(charger_id.clone(), ts_remote, &remote_uid, &remote_resp);
         }
 
         // Emit the full OCPP 1.6 connector lifecycle with proper timestamp offsets.
@@ -377,11 +370,12 @@ pub fn ocpp_start_transaction_system(
             vendor_id: None,
             vendor_error_code: None,
         };
-        queue.push_with_log(
+        queue.call(
             charger_id.clone(),
             ts_prep,
-            "StatusNotification",
-            serialize_call(&new_unique_id(), "StatusNotification", &preparing),
+            Action::StatusNotification,
+            &new_unique_id(),
+            &preparing,
         );
 
         // 2. StartTransaction Call
@@ -393,11 +387,12 @@ pub fn ocpp_start_transaction_system(
             timestamp,
             reservation_id: None,
         };
-        queue.push_with_log(
+        queue.call(
             charger_id.clone(),
             ts_tx.clone(),
-            "StartTransaction",
-            serialize_call(&uid, "StartTransaction", &start_tx),
+            Action::StartTransaction,
+            &uid,
+            &start_tx,
         );
 
         // 3. StartTransaction CallResult (synthetic -- provides transactionId)
@@ -408,12 +403,7 @@ pub fn ocpp_start_transaction_system(
                 ..Default::default()
             },
         };
-        queue.push_with_log(
-            charger_id.clone(),
-            ts_tx,
-            "",
-            serialize_callresult(&uid, &start_resp),
-        );
+        queue.result(charger_id.clone(), ts_tx, &uid, &start_resp);
 
         // 4. StatusNotification(Charging) -- suppresses duplicate from status_system
         let charging = StatusNotificationRequest {
@@ -425,11 +415,12 @@ pub fn ocpp_start_transaction_system(
             vendor_id: None,
             vendor_error_code: None,
         };
-        queue.push_with_log(
+        queue.call(
             charger_id,
             ts_charging,
-            "StatusNotification",
-            serialize_call(&new_unique_id(), "StatusNotification", &charging),
+            Action::StatusNotification,
+            &new_unique_id(),
+            &charging,
         );
 
         // Record transaction state + update last_status to Charging so
@@ -547,11 +538,12 @@ pub fn ocpp_stop_transaction_system(
             reason,
             transaction_data: Some(vec![final_meter]),
         };
-        queue.push_with_log(
+        queue.call(
             charger_id.clone(),
             ts_stop,
-            "StopTransaction",
-            serialize_call(&new_unique_id(), "StopTransaction", &stop_tx),
+            Action::StopTransaction,
+            &new_unique_id(),
+            &stop_tx,
         );
 
         // 2. Finishing + Available (normal completion only).
@@ -763,11 +755,12 @@ pub fn ocpp_meter_values_system(
                 sampled_value: sampled,
             }],
         };
-        queue.push_with_log(
+        queue.call(
             charger_id,
             ts_iso,
-            "MeterValues",
-            serialize_call(&new_unique_id(), "MeterValues", &meter),
+            Action::MeterValues,
+            &new_unique_id(),
+            &meter,
         );
 
         if let Some(state) = queue.charger_state.get_mut(&entity) {
@@ -829,21 +822,17 @@ fn push_heartbeat(
 ) {
     let uid = new_unique_id();
     let ts_iso = timestamp.to_rfc3339();
-    queue.push_with_log(
+    queue.call(
         charger_id.to_string(),
         ts_iso.clone(),
-        "Heartbeat",
-        serialize_call(&uid, "Heartbeat", &HeartbeatRequest {}),
+        Action::Heartbeat,
+        &uid,
+        &HeartbeatRequest {},
     );
     let response = HeartbeatResponse {
         current_time: timestamp,
     };
-    queue.push_with_log(
-        charger_id.to_string(),
-        ts_iso,
-        "",
-        serialize_callresult(&uid, &response),
-    );
+    queue.result(charger_id.to_string(), ts_iso, &uid, &response);
 }
 
 // ─────────────────────────────────────────────────────
@@ -887,23 +876,19 @@ pub fn ocpp_reset_system(
         // Reset Call (CSMS → CP direction)
         let uid = new_unique_id();
         let reset_req = ResetRequest { kind: reset_type };
-        queue.push_with_log(
+        queue.call(
             charger_id.clone(),
             ts_iso.clone(),
-            "Reset",
-            serialize_call(&uid, "Reset", &reset_req),
+            Action::Reset,
+            &uid,
+            &reset_req,
         );
 
         // Reset CallResult (CP → CSMS)
         let reset_resp = ResetResponse {
             status: ResetResponseStatus::Accepted,
         };
-        queue.push_with_log(
-            charger_id,
-            ts_iso,
-            "",
-            serialize_callresult(&uid, &reset_resp),
-        );
+        queue.result(charger_id, ts_iso, &uid, &reset_resp);
 
         // Clear boot state so ocpp_boot_system replays the full sequence
         let state = queue.get_or_create(event.charger_entity);
@@ -1007,22 +992,18 @@ pub fn ocpp_charging_profile_system(
                 },
             },
         };
-        queue.push_with_log(
+        queue.call(
             charger_id.clone(),
             ts_iso.clone(),
-            "SetChargingProfile",
-            serialize_call(&uid, "SetChargingProfile", &profile),
+            Action::SetChargingProfile,
+            &uid,
+            &profile,
         );
 
         let resp = SetChargingProfileResponse {
             status: ChargingProfileStatus::Accepted,
         };
-        queue.push_with_log(
-            charger_id,
-            ts_iso.clone(),
-            "",
-            serialize_callresult(&uid, &resp),
-        );
+        queue.result(charger_id, ts_iso.clone(), &uid, &resp);
     }
 }
 

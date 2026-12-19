@@ -2,6 +2,7 @@
 import {
   ActionKind, CommandStatus, configureScenario, createCompany, createCpo, createStation,
   executeGame, handleOcpi, Layout, OcpiMethod, OcpiModule, OcppVersion, operate, OperationKind,
+  OcpiCommand, ocpiCommand, OcppAction, OcppMessageType, receiveOcpp, sendOcpp, takeOcpp,
   PlayerInputKind, readClock, readEquipment, readReport, StrategyControl, TrafficProfile,
   type CommandOutcome, type GameCommand, type Intent, type SiteConfig,
 } from '@kwt/host'
@@ -14,7 +15,19 @@ configureScenario(company, { arrivals: [], faults: [] })
 const charger = readEquipment(company)[0].id
 const station = createStation(company, charger, OcppVersion.V201)
 const cpo = createCpo(company)
+const id: string = sendOcpp(station, OcppAction.DataTransfer, { vendorId: 'KWT' })
+receiveOcpp(station, [OcppMessageType.CallResult, id, { status: 'Accepted' }])
+for (const frame of takeOcpp(station)) {
+  if (frame[0] === OcppMessageType.Call) {
+    const action: OcppAction = frame[2]
+  }
+}
+const stop = ocpiCommand(OcpiCommand.StopSession, 'req', { session_id: 'session', response_url: 'https://example.invalid/result' })
 const response = handleOcpi(cpo, { method: OcpiMethod.Get, path: OcpiModule.Locations })
+const ocpiCode: number = response.body.status_code
+const timestamp: string = response.body.timestamp
+// @ts-expect-error module-specific data must be checked before use
+const locations: string[] = response.body.data
 const command: GameCommand = {
   network_id: 'west', site: 1, installation: 0,
   action: { kind: ActionKind.Strategy, control: StrategyControl.EnergyPrice, decrease: true },
@@ -42,6 +55,14 @@ createCompany({ networkId: 'west', sites: [{ site: 1, layout: 'unknown' }] })
 createCompany({ networkId: 'west', sites: [site], nowMs: 0, epoch: '2028-01-01T00:00:00Z' })
 // @ts-expect-error custom traffic bounds are a pair
 const badRange: TrafficProfile = { custom: { dc_kwh: [42] } }
+// @ts-expect-error the station owns boot messages
+sendOcpp(station, OcppAction.BootNotification, {})
+// @ts-expect-error the CSMS originates reset commands
+sendOcpp(station, OcppAction.Reset, {})
+// @ts-expect-error wrong command spelling
+ocpiCommand('stop_session', 'req', {})
+// @ts-expect-error invalid OCPP frame
+receiveOcpp(station, [OcppMessageType.CallError, 'id', 'InternalError'])
 // @ts-expect-error wrong version
 createStation(company, charger, 'ocpp2')
 // @ts-expect-error strategy needs a control and direction

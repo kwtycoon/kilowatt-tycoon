@@ -38,6 +38,11 @@ function valuesFor(schema) {
     table(name + 'Kind', schema.definitions[name].oneOf.map(variant => variant.properties[tag].const))
   }
   const { ocpp, ocpi } = data
+  for (const [name, mapping] of [['OcppMessageType', data.ocpp_message_type], ['OcpiStatus', ocpi.status]]) {
+    const entries = Object.entries(mapping)
+    table(name, entries.map(([, value]) => value), value => pascal(entries.find(([, n]) => n === value)[0]))
+  }
+  table('OcpiCommand', ocpi.commands)
   assert.deepEqual(ocpp.map(v => v.protocol), literals(schema.definitions.OcppVersion))
   table('OcppVersion', ocpp.map(v => v.protocol), protocol => ocpp.find(v => v.protocol === protocol).name)
   table('OcppAction', [...new Set(ocpp.flatMap(v => v.actions))].sort())
@@ -80,6 +85,11 @@ export async function buildContract(root, manifest) {
       types.push('export type ' + name + ' = (typeof ' + name + ')[keyof typeof ' + name + ']')
     }
   }
+  const hostActions = [...new Set(data.ocpp.flatMap(v => {
+    for (const action of v.host_actions) assert.ok(v.actions.includes(action))
+    return v.host_actions
+  }))].sort()
+  types.push('export type OcppHostAction = ' + hostActions.map(action => JSON.stringify(action)).join(' | '))
   for (const [name, value] of Object.entries({
     TICK_HZ: data.tick_hz, MAX_REQUESTS: data.max_requests, INTERFACE_VERSION: data.interface,
   })) {

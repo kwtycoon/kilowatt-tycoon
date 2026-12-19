@@ -51,6 +51,15 @@ impl Request {
             ..Self::default()
         }
     }
+    /// Construct a CPO command path from its wire action.
+    pub fn command(action: CommandKind, id: &str, body: Value) -> Self {
+        Self::post(
+            &format!("{}/{}", module::COMMANDS, action.as_str()),
+            id,
+            body,
+        )
+    }
+
     pub fn post(path: &str, id: &str, body: Value) -> Self {
         Self {
             path: path.into(),
@@ -68,7 +77,19 @@ impl Request {
 pub struct Response {
     pub status: u16,
     pub headers: BTreeMap<String, String>,
-    pub body: Value,
+    pub body: ResponseBody,
+}
+
+/// Common envelope across all modules. Only the data payload is module-specific.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "OcpiResponseBody"))]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ResponseBody {
+    pub status_code: u16,
+    pub status_message: String,
+    pub timestamp: String,
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    pub data: Value,
 }
 
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -97,41 +118,115 @@ pub(super) struct Cached {
 }
 
 const PAGE: usize = 100;
+/// Published OCPI module names. Add resource IDs only when constructing a path.
+pub mod module {
+    pub const CREDENTIALS: &str = "credentials";
+    pub const LOCATIONS: &str = "locations";
+    pub const TARIFFS: &str = "tariffs";
+    pub const SESSIONS: &str = "sessions";
+    pub const CDRS: &str = "cdrs";
+    pub const TOKENS: &str = "tokens";
+    pub const COMMANDS: &str = "commands";
+    pub const CHARGING_PROFILES: &str = "chargingprofiles";
+}
+
+/// OCPI body status codes. The HTTP transport status is separate.
+pub mod status {
+    pub const SUCCESS: u16 = 1000;
+    pub const CLIENT_ERROR: u16 = 2000;
+    pub const INVALID_PARAMETERS: u16 = 2001;
+    pub const UNKNOWN_LOCATION: u16 = 2003;
+    pub const UNKNOWN_TOKEN: u16 = 2004;
+    pub const SERVER_ERROR: u16 = 3000;
+}
+
+/// Supported remote operations under the commands module.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CommandKind {
+    StartSession,
+    StopSession,
+    ReserveNow,
+    CancelReservation,
+    UnlockConnector,
+}
+
+impl CommandKind {
+    pub const ALL: [Self; 5] = [
+        Self::StartSession,
+        Self::StopSession,
+        Self::ReserveNow,
+        Self::CancelReservation,
+        Self::UnlockConnector,
+    ];
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::StartSession => "START_SESSION",
+            Self::StopSession => "STOP_SESSION",
+            Self::ReserveNow => "RESERVE_NOW",
+            Self::CancelReservation => "CANCEL_RESERVATION",
+            Self::UnlockConnector => "UNLOCK_CONNECTOR",
+        }
+    }
+
+    pub fn from_name(value: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.as_str() == value)
+    }
+}
+
+fn relative_path(path: &str) -> &str {
+    let path = path.trim_matches('/');
+    path.strip_prefix(VERSION)
+        .and_then(|suffix| suffix.strip_prefix('/'))
+        .unwrap_or(path)
+}
+
 /// Published OCPI module identifiers and their CPO roles.
 pub const ENDPOINTS: &[(&str, &str)] = &[
-    ("credentials", "RECEIVER"),
-    ("locations", "SENDER"),
-    ("tariffs", "SENDER"),
-    ("sessions", "SENDER"),
-    ("cdrs", "SENDER"),
-    ("tokens", "RECEIVER"),
-    ("commands", "RECEIVER"),
-    ("chargingprofiles", "RECEIVER"),
+    (module::CREDENTIALS, "RECEIVER"),
+    (module::LOCATIONS, "SENDER"),
+    (module::TARIFFS, "SENDER"),
+    (module::SESSIONS, "SENDER"),
+    (module::CDRS, "SENDER"),
+    (module::TOKENS, "RECEIVER"),
+    (module::COMMANDS, "RECEIVER"),
+    (module::CHARGING_PROFILES, "RECEIVER"),
 ];
 
 impl Cpo {
     pub(super) fn response(&self, status: u16, code: u16, message: &str, data: Value) -> Response {
-        let mut body = json!({"status_code":code,"status_message":message,"timestamp":self.time()});
-        if !data.is_null() {
-            body["data"] = data;
-        }
         Response {
             status,
-            body,
+            body: ResponseBody {
+                status_code: code,
+                status_message: message.to_owned(),
+                timestamp: self.time(),
+                data,
+            },
             headers: BTreeMap::new(),
         }
     }
     pub(super) fn ok(&self, data: Value) -> Response {
-        self.response(200, 1000, "Success", data)
+        self.response(200, status::SUCCESS, "Success", data)
     }
     pub(super) fn invalid(&self) -> Response {
-        self.response(400, 2001, "Invalid or missing parameters", Value::Null)
+        self.response(
+            400,
+            status::INVALID_PARAMETERS,
+            "Invalid or missing parameters",
+            Value::Null,
+        )
     }
     pub(super) fn missing(&self) -> Response {
-        self.response(404, 2000, "Object not found", Value::Null)
+        self.response(404, status::CLIENT_ERROR, "Object not found", Value::Null)
     }
     pub(super) fn unsupported(&self) -> Response {
-        self.response(405, 2000, "Method not supported", Value::Null)
+        self.response(
+            405,
+            status::CLIENT_ERROR,
+            "Method not supported",
+            Value::Null,
+        )
     }
     fn details(&self) -> Value {
         let endpoints:Vec<_>=ENDPOINTS.iter().map(|(name,role)|json!({
@@ -144,18 +239,15 @@ impl Cpo {
     /// Return only the current local credential. Nothing is cached here.
     pub fn credentials(&self, request: &Request, registered: bool, local_token: &str) -> Response {
         use Method::*;
-        if !matches!(
-            request.path.trim_matches('/'),
-            "credentials" | "2.3.0/credentials"
-        ) {
+        if relative_path(&request.path) != module::CREDENTIALS {
             return self.missing();
         }
         match request.method {
             Post if registered => {
-                return self.response(405, 2000, "Already registered", Value::Null);
+                return self.response(405, status::CLIENT_ERROR, "Already registered", Value::Null);
             }
             Get | Put | Delete if !registered => {
-                return self.response(405, 2000, "Not registered", Value::Null);
+                return self.response(405, status::CLIENT_ERROR, "Not registered", Value::Null);
             }
             Delete => return self.ok(Value::Null),
             Patch => return self.unsupported(),
@@ -173,7 +265,12 @@ impl Cpo {
             Get => {}
         }
         if !valid_credential(local_token) {
-            return self.response(500, 3000, "Local credential unavailable", Value::Null);
+            return self.response(
+                500,
+                status::SERVER_ERROR,
+                "Local credential unavailable",
+                Value::Null,
+            );
         }
         self.ok(json!({"token":local_token,"url":format!("{}/versions",self.config.base_url),
             "roles":[{"role":"CPO","country_code":self.config.country_code,"party_id":self.config.party_id,
@@ -192,40 +289,41 @@ impl Cpo {
                 return self.ok(self.details());
             }
         }
-        let path = path.strip_prefix("2.3.0/").unwrap_or(path);
+        let path = relative_path(path);
         let parts: Vec<_> = path.split('/').collect();
         match parts.as_slice() {
-            ["credentials"] => self.response(
+            [module::CREDENTIALS] => self.response(
                 400,
-                2001,
+                status::INVALID_PARAMETERS,
                 "Use host-mediated credential exchange",
                 Value::Null,
             ),
-            ["tokens", country, party, uid] => self.token_request(req, country, party, uid),
-            ["commands", action] if req.method == Method::Post => {
+            [module::TOKENS, country, party, uid] => self.token_request(req, country, party, uid),
+            [module::COMMANDS, action] if req.method == Method::Post => {
                 self.once(req, |state| state.command(req, action))
             }
-            ["chargingprofiles", session] => {
+            [module::CHARGING_PROFILES, session] => {
                 self.once(req, |state| state.profile_request(req, session))
             }
-            ["sessions", session, "charging_preferences"] if req.method == Method::Put => {
+            [module::SESSIONS, session, "charging_preferences"] if req.method == Method::Put => {
                 if !self.sessions.contains_key(&session.to_ascii_uppercase()) {
                     self.missing()
                 } else {
                     self.ok(json!("PROFILE_TYPE_NOT_SUPPORTED"))
                 }
             }
-            ["locations" | "sessions" | "tariffs" | "cdrs", ..] if req.method != Method::Get => {
-                self.unsupported()
-            }
-            [module @ ("locations" | "sessions" | "tariffs" | "cdrs")] => {
+            [
+                module::LOCATIONS | module::SESSIONS | module::TARIFFS | module::CDRS,
+                ..,
+            ] if req.method != Method::Get => self.unsupported(),
+            [module @ (module::LOCATIONS | module::SESSIONS | module::TARIFFS | module::CDRS)] => {
                 self.page(module, &req.query)
             }
-            ["locations", location, rest @ ..] => self.get_location(location, rest),
-            ["tariffs", id] => self.get(self.tariffs.get(&id.to_ascii_uppercase())),
-            ["sessions", id] => self.get(self.session(id)),
-            ["cdrs", id] => self.get(self.cdr(id)),
-            ["commands", ..] => self.unsupported(),
+            [module::LOCATIONS, location, rest @ ..] => self.get_location(location, rest),
+            [module::TARIFFS, id] => self.get(self.tariffs.get(&id.to_ascii_uppercase())),
+            [module::SESSIONS, id] => self.get(self.session(id)),
+            [module::CDRS, id] => self.get(self.cdr(id)),
+            [module::COMMANDS, ..] => self.unsupported(),
             _ => self.missing(),
         }
     }
@@ -239,7 +337,12 @@ impl Cpo {
             .values()
             .find(|l| l.id.eq_ignore_ascii_case(id))
         else {
-            return self.response(404, 2003, "Unknown location", Value::Null);
+            return self.response(
+                404,
+                status::UNKNOWN_LOCATION,
+                "Unknown location",
+                Value::Null,
+            );
         };
         let Some((uid, tail)) = rest.split_first() else {
             return self.ok(json!(location));
@@ -281,22 +384,22 @@ impl Cpo {
             count += 1;
         };
         match module {
-            "locations" => {
+            module::LOCATIONS => {
                 for v in self.locations.values() {
                     add(&v.last_updated, &|| json!(v));
                 }
             }
-            "tariffs" => {
+            module::TARIFFS => {
                 for v in self.tariffs.values() {
                     add(&v.last_updated, &|| json!(v));
                 }
             }
-            "sessions" => {
+            module::SESSIONS => {
                 for s in self.sessions.values() {
                     add(&s.value.last_updated, &|| json!(s.value));
                 }
             }
-            "cdrs" => {
+            module::CDRS => {
                 for v in self.cdrs.values() {
                     add(&v.last_updated, &|| json!(v));
                 }
@@ -341,7 +444,12 @@ impl Cpo {
             return if &c.req == req {
                 c.response.clone()
             } else {
-                self.response(409, 2001, "Request ID reused", Value::Null)
+                self.response(
+                    409,
+                    status::INVALID_PARAMETERS,
+                    "Request ID reused",
+                    Value::Null,
+                )
             };
         }
         let response = apply(self);
@@ -425,7 +533,7 @@ impl Cpo {
             .get(&id)
             .filter(|d| d.issued)
             .ok_or("unknown delivery")?;
-        if response["status_code"].as_u64() != Some(1000) {
+        if response["status_code"].as_u64() != Some(u64::from(status::SUCCESS)) {
             return Err("peer did not acknowledge delivery".into());
         }
         if let Some(auth) = d.authorization.clone() {

@@ -5,7 +5,7 @@ pub use rust_ocpp::{v1_6, v2_0_1};
 pub mod v16;
 pub mod v201;
 mod wire;
-pub use wire::{Direction, Frame, Version};
+pub use wire::{Direction, Frame, Version, message_type};
 
 mod checkpoint;
 mod configuration;

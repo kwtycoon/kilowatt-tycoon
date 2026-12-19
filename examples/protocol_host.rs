@@ -1,11 +1,14 @@
 //! A private Rust host for one supervised visit. The small CSMS and callback
 //! below are local fixtures. Production hosts authenticate the WebSocket and
 //! HTTP peer, check the command's scope and persist outcomes before replying.
-use kwt_company::Company;
-use kwt_company::player::{PlayerSessions, PollRequest};
-use kwt_company::server::{CommandStatus, Config, HZ, Layout, NetworkId};
-use kwt_ocpi::{Cpo, Request};
-use kwt_ocpp::{CommandSource, Frame, Station, Version};
+use kwt_company::player::{Batch, Intent, PlayerSessions, PollRequest, Submission};
+use kwt_company::server::{CommandStatus, Config, HZ, Input, Layout, NetworkId};
+use kwt_company::{Action, Company, GameCommand};
+use kwt_ocpi::{
+    CommandKind, Cpo, Request, status,
+    types::{CommandResponseType, CommandResultType},
+};
+use kwt_ocpp::{CommandSource, Frame, Station, Version, v201::Action as OcppAction};
 use serde_json::json;
 
 // Replace this exchange with a WebSocket negotiated as ocpp2.0.1.
@@ -31,14 +34,14 @@ fn exchange(
             else {
                 return Err("unexpected station response".into());
             };
-            let payload = match action.as_str() {
-                "BootNotification" => json!({
+            let payload = match action.parse::<OcppAction>()? {
+                OcppAction::BootNotification => json!({
                     "status": "Accepted", "interval": 30, "currentTime": company.clock().utc
                 }),
-                "Heartbeat" => json!({"currentTime": company.clock().utc}),
-                "Authorize" => json!({"idTokenInfo": {"status": "Accepted"}}),
-                "StatusNotification" => json!({}),
-                "TransactionEvent" => {
+                OcppAction::Heartbeat => json!({"currentTime": company.clock().utc}),
+                OcppAction::Authorize => json!({"idTokenInfo": {"status": "Accepted"}}),
+                OcppAction::StatusNotification => json!({}),
+                OcppAction::TransactionEvent => {
                     let id = payload["transactionInfo"]["transactionId"]
                         .as_str()
                         .ok_or("missing transaction")?;
@@ -104,13 +107,29 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let observer = players.poll(&mut company, "observer", now, PollRequest::default())?;
     assert!(!observer.control.yours);
     // The page reports its last cursor alongside networkTakeIntents().
-    let poll: PollRequest = serde_json::from_value(json!({
-        "tick":company.tick(), "cursor":company.network().event_cursor(),
-        "batch":{"revision":opening.control.revision,"requests":[{"id":1,"intent":{"command":{
-            "network_id":"example", "site":1, "installation":0, "charger_id":charger,
-            "action":{"kind":"operate","input":{"kind":"limit","outlet":0,"kw":17.25}}
-        }}}]}
-    }))?;
+    let poll = PollRequest {
+        tick: Some(company.tick()),
+        cursor: Some(company.network().event_cursor()),
+        batch: Some(Batch {
+            revision: opening.control.revision,
+            requests: vec![Submission {
+                id: 1,
+                intent: Intent::Command(GameCommand {
+                    network_id: company.network().id().clone(),
+                    site: 1,
+                    installation: 0,
+                    charger_id: Some(charger),
+                    action: Action::Operate {
+                        input: Input::Limit {
+                            outlet: 0,
+                            kw: Some(17.25),
+                            until: None,
+                        },
+                    },
+                }),
+            }],
+        }),
+    };
     let refused = players.poll(&mut company, "observer", now, poll.clone())?;
     assert_eq!(refused.replies[0].outcome.status, CommandStatus::Rejected);
     let applied = players.poll(&mut company, "controller", now, poll.clone())?;
@@ -142,14 +161,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // An accepted command still needs an authoritative decision and a
     // physical stop. A real host resolves the URL against its partner list.
     let callback = "https://example.invalid/stop";
-    let stop = Request::post(
-        "commands/STOP_SESSION",
+    let stop = Request::command(
+        CommandKind::StopSession,
         "request-1",
         json!({
             "session_id": session, "response_url": callback
         }),
     );
-    assert_eq!(cpo.handle_request(&stop).body["data"]["result"], "ACCEPTED");
+    assert_eq!(
+        cpo.handle_request(&stop).body.data["result"],
+        json!(CommandResponseType::Accepted)
+    );
     cpo.dispatch(|command| company.execute(command))?;
     company.step();
     exchange(&mut company, &mut station, &mut transaction)?;
@@ -157,8 +179,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let responses = cpo.take_outbound();
     assert_eq!(responses.len(), 1);
     assert_eq!(responses[0].path, callback);
-    assert_eq!(responses[0].body["result"], "ACCEPTED");
-    cpo.receive_response(responses[0].id, &json!({"status_code": 1000}))?;
+    assert_eq!(
+        responses[0].body["result"],
+        json!(CommandResultType::Accepted)
+    );
+    cpo.receive_response(responses[0].id, &json!({"status_code": status::SUCCESS}))?;
 
     let cdr = cpo.cdrs().next().ok_or("missing charge detail record")?;
     let report = company.business_report();

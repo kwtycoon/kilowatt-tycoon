@@ -10,7 +10,7 @@ use std::collections::{HashMap, VecDeque};
 use bevy::prelude::*;
 use chrono::{DateTime, Duration, Utc};
 
-use super::types::ChargePointStatus;
+use super::types::{Action, ChargePointStatus, serialize_call, serialize_callresult};
 use crate::protocol_session::SessionMeter;
 
 /// Maximum messages buffered before oldest are dropped.
@@ -158,12 +158,34 @@ impl OcppMessageQueue {
         self.disk_buffer.drain(..).collect()
     }
 
-    /// Push a message onto the outbound queue and the in-memory event log.
-    ///
-    /// This is the preferred entry point for message generation systems.
-    /// It records the full CSV-ready metadata (timestamp, action) needed by
-    /// analytics consumers while also feeding the WebSocket and disk paths.
-    pub fn push_with_log(
+    /// Record one action for both the analytics row and the OCPP frame.
+    pub(super) fn call(
+        &mut self,
+        charger_id: String,
+        timestamp: String,
+        action: Action,
+        id: &str,
+        payload: &impl serde::Serialize,
+    ) {
+        self.push_with_log(
+            charger_id,
+            timestamp,
+            action.as_str(),
+            serialize_call(id, action.as_str(), payload),
+        );
+    }
+
+    pub(super) fn result(
+        &mut self,
+        charger_id: String,
+        timestamp: String,
+        id: &str,
+        payload: &impl serde::Serialize,
+    ) {
+        self.push_with_log(charger_id, timestamp, "", serialize_callresult(id, payload));
+    }
+
+    fn push_with_log(
         &mut self,
         charger_id: String,
         timestamp_iso: String,

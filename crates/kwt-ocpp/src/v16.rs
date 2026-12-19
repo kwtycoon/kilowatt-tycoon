@@ -33,11 +33,7 @@ pub use rust_ocpp::v1_6::types::{
 
 // ─── OCPP 1.6J Call envelope ─────────────────────────────────────
 
-/// OCPP message-type ID for a Call (request from Charge Point to CSMS).
-const CALL: u8 = 2;
-
-/// OCPP message-type ID for a CallResult (response from CSMS to Charge Point).
-const CALLRESULT: u8 = 3;
+use crate::message_type::{CALL, CALL_RESULT};
 
 /// Serialize an OCPP 1.6J Call: `[2, "uniqueId", "Action", {payload}]`
 pub fn serialize_call(unique_id: &str, action: &str, payload: &impl Serialize) -> String {
@@ -48,7 +44,7 @@ pub fn serialize_call(unique_id: &str, action: &str, payload: &impl Serialize) -
 /// Serialize an OCPP 1.6J CallResult: `[3, "uniqueId", {payload}]`
 pub fn serialize_callresult(unique_id: &str, payload: &impl Serialize) -> String {
     let payload_value = serde_json::to_value(payload).unwrap_or_default();
-    serde_json::to_string(&(CALLRESULT, unique_id, payload_value)).unwrap_or_default()
+    serde_json::to_string(&(CALL_RESULT, unique_id, payload_value)).unwrap_or_default()
 }
 
 /// Map equipment faults to their OCPP 1.6 error codes.
@@ -69,31 +65,31 @@ pub fn fault_to_ocpp_error(fault: kwt_server::FaultType) -> ChargePointErrorCode
 pub use rust_ocpp::v1_6::messages;
 
 crate::wire::messages! {
-    Authorize Station authorize AuthorizeRequest AuthorizeResponse;
-    BootNotification Station boot_notification BootNotificationRequest BootNotificationResponse;
+    Authorize Adapter authorize AuthorizeRequest AuthorizeResponse;
+    BootNotification Adapter boot_notification BootNotificationRequest BootNotificationResponse;
     CancelReservation Central cancel_reservation CancelReservationRequest CancelReservationResponse;
     ChangeAvailability Central change_availability ChangeAvailabilityRequest ChangeAvailabilityResponse;
     ChangeConfiguration Central change_configuration ChangeConfigurationRequest ChangeConfigurationResponse;
     ClearCache Central clear_cache ClearCacheRequest ClearCacheResponse;
     ClearChargingProfile Central clear_charging_profile ClearChargingProfileRequest ClearChargingProfileResponse;
     DataTransfer Both data_transfer DataTransferRequest DataTransferResponse;
-    DiagnosticsStatusNotification Station diagnostics_status_notification DiagnosticsStatusNotificationRequest DiagnosticsStatusNotificationResponse;
-    FirmwareStatusNotification Station firmware_status_notification FirmwareStatusNotificationRequest FirmwareStatusNotificationResponse;
+    DiagnosticsStatusNotification Host diagnostics_status_notification DiagnosticsStatusNotificationRequest DiagnosticsStatusNotificationResponse;
+    FirmwareStatusNotification Host firmware_status_notification FirmwareStatusNotificationRequest FirmwareStatusNotificationResponse;
     GetCompositeSchedule Central get_composite_schedule GetCompositeScheduleRequest GetCompositeScheduleResponse;
     GetConfiguration Central get_configuration GetConfigurationRequest GetConfigurationResponse;
     GetDiagnostics Central get_diagnostics GetDiagnosticsRequest GetDiagnosticsResponse;
     GetLocalListVersion Central get_local_list_version GetLocalListVersionRequest GetLocalListVersionResponse;
-    Heartbeat Station heart_beat HeartbeatRequest HeartbeatResponse;
-    MeterValues Station meter_values MeterValuesRequest MeterValuesResponse;
+    Heartbeat Adapter heart_beat HeartbeatRequest HeartbeatResponse;
+    MeterValues Adapter meter_values MeterValuesRequest MeterValuesResponse;
     RemoteStartTransaction Central remote_start_transaction RemoteStartTransactionRequest RemoteStartTransactionResponse;
     RemoteStopTransaction Central remote_stop_transaction RemoteStopTransactionRequest RemoteStopTransactionResponse;
     ReserveNow Central reserve_now ReserveNowRequest ReserveNowResponse;
     Reset Central reset ResetRequest ResetResponse;
     SendLocalList Central send_local_list SendLocalListRequest SendLocalListResponse;
     SetChargingProfile Central set_charging_profile SetChargingProfileRequest SetChargingProfileResponse;
-    StartTransaction Station start_transaction StartTransactionRequest StartTransactionResponse;
-    StatusNotification Station status_notification StatusNotificationRequest StatusNotificationResponse;
-    StopTransaction Station stop_transaction StopTransactionRequest StopTransactionResponse;
+    StartTransaction Adapter start_transaction StartTransactionRequest StartTransactionResponse;
+    StatusNotification Adapter status_notification StatusNotificationRequest StatusNotificationResponse;
+    StopTransaction Adapter stop_transaction StopTransactionRequest StopTransactionResponse;
     TriggerMessage Central trigger_message TriggerMessageRequest TriggerMessageResponse;
     UnlockConnector Central unlock_connector UnlockConnectorRequest UnlockConnectorResponse;
     UpdateFirmware Central update_firmware UpdateFirmwareRequest UpdateFirmwareResponse;

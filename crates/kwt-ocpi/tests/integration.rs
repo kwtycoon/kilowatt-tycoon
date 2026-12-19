@@ -72,14 +72,14 @@ impl Test {
     }
     fn data(&mut self, path: &str) -> Value {
         let r = self.c.handle_request(&Request::get(path));
-        assert_eq!(r.body["status_code"], 1000, "{r:?}");
-        r.body["data"].clone()
+        assert_eq!(r.body.status_code, 1000, "{r:?}");
+        r.body.data
     }
     fn command(&mut self, id: &str, action: &str, body: Value) -> Value {
         let req = Request::post(&format!("commands/{action}"), id, body);
         let r = self.c.handle_request(&req);
-        assert_eq!(r.body["status_code"], 1000, "{r:?}");
-        r.body["data"]["result"].clone()
+        assert_eq!(r.body.status_code, 1000, "{r:?}");
+        r.body.data["result"].clone()
     }
     fn outlet(&self) -> &kwt_server::Outlet {
         &self.n.sites[&1].observations().outlets[0]
@@ -200,7 +200,7 @@ fn discovery_credentials_pagination_filters_and_untrusted_paths() {
     let response = t.c.handle_request(&page);
     assert_eq!(response.headers["X-Total-Count"], "2");
     assert!(response.headers["Link"].contains("offset=1&limit=1&date_from="));
-    let a = &response.body["data"][0];
+    let a = &response.body.data[0];
     assert_eq!(a["publish"], false);
     let head = &a["evses"][0]["connectors"][0];
     let path = format!(
@@ -219,7 +219,9 @@ fn discovery_credentials_pagination_filters_and_untrusted_paths() {
     page.query.date_to = Some(a["last_updated"].as_str().unwrap().parse().unwrap());
     assert_eq!(t.c.handle_request(&page).headers["X-Total-Count"], "0");
     assert_eq!(
-        t.c.handle_request(&Request::get("locations/nope")).body["status_code"],
+        t.c.handle_request(&Request::get("locations/nope"))
+            .body
+            .status_code,
         2003
     );
     let registration = Request::post(
@@ -229,7 +231,9 @@ fn discovery_credentials_pagination_filters_and_untrusted_paths() {
         "roles":[{"country_code":"US","party_id":"TST","role":"EMSP","business_details":{"name":"Test"}}]}),
     );
     assert_eq!(
-        t.c.credentials(&registration, false, "local-secret").body["data"]["token"],
+        t.c.credentials(&registration, false, "local-secret")
+            .body
+            .data["token"],
         "local-secret"
     );
     assert_eq!(
@@ -339,7 +343,7 @@ fn commands_settle_once_after_an_in_flight_restart() {
         ..Request::get(&format!("sessions/{id}/charging_preferences"))
     };
     assert_eq!(
-        t.c.handle_request(&preferences).body["data"],
+        t.c.handle_request(&preferences).body.data,
         "PROFILE_TYPE_NOT_SUPPORTED"
     );
     assert_eq!(t.c.meter(&id).unwrap().meter_wh, t.outlet().wh);
@@ -381,13 +385,13 @@ fn tokens_update_reserve_and_real_time_authorization() {
         body: token(),
         ..Request::get(path)
     };
-    assert_eq!(t.c.handle_request(&req).body["status_code"], 1000);
+    assert_eq!(t.c.handle_request(&req).body.status_code, 1000);
     assert_eq!(t.data(path), token());
     req.method = Method::Patch;
     req.body = json!({"valid":false});
-    assert_eq!(t.c.handle_request(&req).body["status_code"], 2001);
+    assert_eq!(t.c.handle_request(&req).body.status_code, 2001);
     req.body["last_updated"] = json!(EPOCH);
-    assert_eq!(t.c.handle_request(&req).body["status_code"], 1000);
+    assert_eq!(t.c.handle_request(&req).body.status_code, 1000);
     assert_eq!(t.data(path)["valid"], false);
     let tag: Token = serde_json::from_value(token()).unwrap();
     t.c.bind_token(&tag, "customer").unwrap();
@@ -447,7 +451,7 @@ fn an_absolute_profile_keeps_the_time_elapsed_before_startup() {
         "charging_profile_period":[{"start_period":0,"limit":30000},{"start_period":3600,"limit":20000}]}}),
     );
     req.method = Method::Put;
-    assert_eq!(t.c.handle_request(&req).body["data"]["result"], "ACCEPTED");
+    assert_eq!(t.c.handle_request(&req).body.data["result"], "ACCEPTED");
     t.sync();
     t.restore();
     t.n.step();
@@ -477,7 +481,7 @@ fn profile_updates_delivery_and_expires_without_clearing_an_operator_limit() {
         "charging_rate_unit":"W","duration":4,"charging_profile_period":[{"start_period":0,"limit":30000},{"start_period":2,"limit":20000}]}}),
     );
     req.method = Method::Put;
-    assert_eq!(t.c.handle_request(&req).body["data"]["result"], "ACCEPTED");
+    assert_eq!(t.c.handle_request(&req).body.data["result"], "ACCEPTED");
     t.sync();
     t.until(|t| t.outlet().kw == 30.);
     t.restore();
@@ -485,7 +489,7 @@ fn profile_updates_delivery_and_expires_without_clearing_an_operator_limit() {
     get.request_id = "query".into();
     get.query.response_url = Some(CALLBACK.into());
     get.query.duration = Some(10);
-    assert_eq!(t.c.handle_request(&get).body["data"]["result"], "ACCEPTED");
+    assert_eq!(t.c.handle_request(&get).body.data["result"], "ACCEPTED");
     let report = t
         .drain()
         .into_iter()
@@ -499,7 +503,7 @@ fn profile_updates_delivery_and_expires_without_clearing_an_operator_limit() {
     t.until(|t| t.outlet().kw == 45.);
     get.request_id = "clear".into();
     get.method = Method::Delete;
-    assert_eq!(t.c.handle_request(&get).body["data"]["result"], "ACCEPTED");
+    assert_eq!(t.c.handle_request(&get).body.data["result"], "ACCEPTED");
     t.sync();
     assert_eq!(t.outlet().limit, Some(45.));
 }

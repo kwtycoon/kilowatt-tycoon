@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import {
   createCompany, handleOcpi, Layout, OcpiMethod, OcpiModule,
-  OcppAction, OcppVersion, readClock,
+  OcpiStatus, OcppAction, OcppMessageType, OcppVersion, readClock, receiveOcpp, takeOcpp,
 } from './runtime.mjs'
 import { ProtocolGroup } from './protocol-group.mjs'
 
@@ -14,8 +14,8 @@ for (const version of Object.values(OcppVersion)) {
   const active = ProtocolGroup.attach(company, { ocpp: version })
   const [station] = active.stations
   station.connected()
-  const [call, id, action] = JSON.parse(station.take_outbound()[0])
-  assert.equal(call, 2)
+  const [[call, id, action]] = takeOcpp(station)
+  assert.equal(call, OcppMessageType.Call)
   assert.equal(action, OcppAction.BootNotification)
 
   // Synchronize the adapters through the same event cursor. Persist any
@@ -28,11 +28,13 @@ for (const version of Object.values(OcppVersion)) {
   resumed.disconnected()
   resumed.connected()
   assert.equal(JSON.parse(resumed.in_flight())[1], privateState.boot)
-  assert.deepEqual(resumed.take_outbound(), [])
+  assert.deepEqual(takeOcpp(resumed), [])
   const { utc } = readClock(group.company)
-  resumed.receive(JSON.stringify([3, privateState.boot, { status: 'Accepted', interval: 30, currentTime: utc }]))
+  receiveOcpp(resumed, [
+    OcppMessageType.CallResult, privateState.boot, { status: 'Accepted', interval: 30, currentTime: utc },
+  ])
   const response = handleOcpi(group.cpo, { method: OcpiMethod.Get, path: OcpiModule.Locations })
-  assert.equal(response.body.status_code, 1000)
+  assert.equal(response.body.status_code, OcpiStatus.Success)
   assert.equal(response.body.data.length, 1)
   console.log(version, 'resumed at', utc, 'with OCPI location', response.body.data[0].id)
   group.free()

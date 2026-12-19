@@ -1029,6 +1029,29 @@
       "description": "The host supplies a distinct namespace per persistent network. The\ndeterministic local default keeps single-network tools reproducible.",
       "type": "string"
     },
+    "OcpiCommandResponse": {
+      "enum": [
+        "NOT_SUPPORTED",
+        "REJECTED",
+        "ACCEPTED",
+        "UNKNOWN_SESSION"
+      ],
+      "type": "string"
+    },
+    "OcpiCommandResult": {
+      "enum": [
+        "ACCEPTED",
+        "CANCELED_RESERVATION",
+        "EVSE_OCCUPIED",
+        "EVSE_INOPERATIVE",
+        "FAILED",
+        "NOT_SUPPORTED",
+        "REJECTED",
+        "TIMEOUT",
+        "UNKNOWN_RESERVATION"
+      ],
+      "type": "string"
+    },
     "OcpiConfig": {
       "additionalProperties": false,
       "properties": {
@@ -1085,6 +1108,20 @@
         }
       },
       "type": "object"
+    },
+    "OcpiEvseStatus": {
+      "enum": [
+        "AVAILABLE",
+        "BLOCKED",
+        "CHARGING",
+        "INOPERATIVE",
+        "OUTOFORDER",
+        "RESERVED",
+        "UNKNOWN",
+        "PLANNED",
+        "REMOVED"
+      ],
+      "type": "string"
     },
     "OcpiMethod": {
       "enum": [
@@ -1225,7 +1262,9 @@
     },
     "OcpiResponse": {
       "properties": {
-        "body": true,
+        "body": {
+          "$ref": "#/definitions/OcpiResponseBody"
+        },
         "headers": {
           "additionalProperties": {
             "type": "string"
@@ -1245,6 +1284,40 @@
         "body"
       ],
       "type": "object"
+    },
+    "OcpiResponseBody": {
+      "description": "Common envelope across all modules. Only the data payload is module-specific.",
+      "properties": {
+        "data": true,
+        "status_code": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "status_message": {
+          "type": "string"
+        },
+        "timestamp": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "status_code",
+        "status_message",
+        "timestamp"
+      ],
+      "type": "object"
+    },
+    "OcpiSessionStatus": {
+      "enum": [
+        "ACTIVE",
+        "COMPLETED",
+        "INVALID",
+        "PENDING",
+        "RESERVATION"
+      ],
+      "type": "string"
     },
     "OcpiTokenType": {
       "enum": [
@@ -2557,6 +2630,13 @@
     "interface": 5,
     "max_requests": 32,
     "ocpi": {
+      "commands": [
+        "START_SESSION",
+        "STOP_SESSION",
+        "RESERVE_NOW",
+        "CANCEL_RESERVATION",
+        "UNLOCK_CONNECTOR"
+      ],
       "endpoints": [
         [
           "credentials",
@@ -2591,6 +2671,14 @@
           "RECEIVER"
         ]
       ],
+      "status": {
+        "CLIENT_ERROR": 2000,
+        "INVALID_PARAMETERS": 2001,
+        "SERVER_ERROR": 3000,
+        "SUCCESS": 1000,
+        "UNKNOWN_LOCATION": 2003,
+        "UNKNOWN_TOKEN": 2004
+      },
       "version": "2.3.0"
     },
     "ocpp": [
@@ -2624,6 +2712,11 @@
           "TriggerMessage",
           "UnlockConnector",
           "UpdateFirmware"
+        ],
+        "host_actions": [
+          "DataTransfer",
+          "DiagnosticsStatusNotification",
+          "FirmwareStatusNotification"
         ],
         "name": "V16",
         "protocol": "ocpp1.6"
@@ -2695,10 +2788,36 @@
           "UnpublishFirmware",
           "UpdateFirmware"
         ],
+        "host_actions": [
+          "ClearedChargingLimit",
+          "DataTransfer",
+          "FirmwareStatusNotification",
+          "Get15118EVCertificate",
+          "GetCertificateStatus",
+          "LogStatusNotification",
+          "NotifyChargingLimit",
+          "NotifyCustomerInformation",
+          "NotifyDisplayMessages",
+          "NotifyEVChargingNeeds",
+          "NotifyEVChargingSchedule",
+          "NotifyEvent",
+          "NotifyMonitoringReport",
+          "NotifyReport",
+          "PublishFirmwareStatusNotification",
+          "ReportChargingProfiles",
+          "ReservationStatusUpdate",
+          "SecurityEventNotification",
+          "SignCertificate"
+        ],
         "name": "V201",
         "protocol": "ocpp2.0.1"
       }
     ],
+    "ocpp_message_type": {
+      "CALL": 2,
+      "CALL_ERROR": 4,
+      "CALL_RESULT": 3
+    },
     "tick_hz": 30
   }
 }

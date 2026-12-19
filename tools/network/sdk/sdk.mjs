@@ -1,6 +1,7 @@
 // Filesystem-free object API shared by Node and worker hosts. The Wasm
 // bindings remain available for callers that already hold serialized JSON.
 import { GameCompany, OcpiCpo, OcppStation } from './kwt_host.js'
+import { OcpiCommand, OcpiMethod, OcpiModule } from './contract.mjs'
 import { encode } from './encode.mjs'
 
 export function createCompany({ networkId, sites, nowMs, epoch, ...unknown }) {
@@ -31,6 +32,10 @@ export function configureScenario(company, scenario) {
   company.configure_scenario(encode(scenario))
 }
 
+export function pollPlayer(company, token, nowMs, request = {}) {
+  return JSON.parse(company.poll_player(token, nowMs, encode(request)))
+}
+
 export function executeGame(company, command) {
   return JSON.parse(company.execute(encode(command)))
 }
@@ -46,8 +51,26 @@ export function createStation(company, charger, version) {
   return new OcppStation(company, encode(charger), version)
 }
 
+export function sendOcpp(station, action, payload) {
+  if (typeof action !== 'string') throw new TypeError('Expected an OCPP action')
+  return station.send(action, encode(payload))
+}
+
+export function receiveOcpp(station, frame) {
+  station.receive(encode(frame))
+}
+
+export function takeOcpp(station) {
+  return station.take_outbound().map(text => JSON.parse(text))
+}
+
 export function createCpo(company, config = {}) {
   return new OcpiCpo(company, encode(config))
+}
+
+export function ocpiCommand(action, requestId, body) {
+  if (!Object.values(OcpiCommand).includes(action)) throw new TypeError('Unknown OCPI command')
+  return { method: OcpiMethod.Post, path: OcpiModule.Commands + '/' + action, request_id: requestId, body }
 }
 
 export function handleOcpi(cpo, request) {

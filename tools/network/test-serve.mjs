@@ -10,10 +10,13 @@ test('the asynchronous page transport uses the supplied backend without loading 
     resolve(name, context, next) {
       const result = next(name, context)
       assert.notEqual(result.url, guest, 'the page loaded a second simulation')
+      assert.ok(!result.url.endsWith('/kwt_host.js'), 'the page loaded generated Wasm bindings')
       return result
     },
   })
   t.after(() => hook.deregister())
+  const { Layout } = await import('@kwt/host/contract')
+  assert.equal(Layout.Express, 'Express')
   const { serve } = await import('@kwt/host/serve')
   mkdirSync('public')
   writeFileSync('public/index.html', '<head></head>kilowatt_tycoon-fixture TrunkApplicationStarted')

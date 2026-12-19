@@ -26,7 +26,10 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, VecDeque};
 use types::*;
 use wire::{Cached, Delivery, valid_url};
-pub use wire::{ENDPOINTS, Method, Outbound, Query, Request, Response};
+pub use wire::{
+    CommandKind, ENDPOINTS, Method, Outbound, Query, Request, Response, ResponseBody, module,
+    status,
+};
 
 pub const VERSION: &str = "2.3.0";
 pub const CHECKPOINT_VERSION: u32 = 3;
