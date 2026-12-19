@@ -1,6 +1,6 @@
 //! Exercise both negotiated subprotocols against the same physical fixture.
 //! Only the test harness plays the role of a CSMS.
-use kwt_ocpp::{Admission, CommandSource, Frame, Registration, Station, Version};
+use kwt_ocpp::{Admission, CommandSource, Direction, Frame, Registration, Station, Version};
 use kwt_server::{Config, HZ, Layout, Network};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -366,13 +366,39 @@ fn remote_admission_requires_a_real_seated_attempt_and_a_start_reply() {
     }
 }
 
+fn documented_actions(v: Version) -> BTreeMap<&'static str, &'static str> {
+    let mut rows = BTreeMap::new();
+    let version = if v == Version::V16 { "1.6J" } else { "2.0.1" };
+    for line in include_str!("../../../spec/PROTOCOL_SUPPORT.md").lines() {
+        let fields: Vec<_> = line.split('|').map(str::trim).collect();
+        if fields
+            .get(1)
+            .is_some_and(|&value| value == version || value == "Both")
+        {
+            assert_eq!(fields.len(), 9, "{line}");
+            let action = fields[2];
+            let caller = v
+                .direction(action)
+                .unwrap_or_else(|| panic!("unknown {v:?} {action}"));
+            assert_eq!(fields[3], format!("{caller:?}"), "{line}");
+            assert!(matches!(fields[4], "Simulated" | "Host"), "{line}");
+            assert!(fields[5..8].iter().all(|cell| !cell.is_empty()), "{line}");
+            assert!(rows.insert(action, fields[4]).is_none(), "duplicate {line}");
+        }
+    }
+    assert_eq!(
+        rows.keys().copied().collect::<BTreeSet<_>>(),
+        v.actions().iter().copied().collect(),
+        "{version} support matrix"
+    );
+    rows
+}
+
 #[test]
 fn complete_crate_catalogues_and_defensive_envelopes() {
     for (version, len) in [(Version::V16, 28), (Version::V201, 64)] {
         assert_eq!(version.actions().iter().collect::<BTreeSet<_>>().len(), len);
-        for action in version.actions() {
-            assert!(version.direction(action).is_some());
-        }
+        assert_eq!(documented_actions(version).len(), len);
         let mut r = Rig::new(version);
         r.flush();
         for (action, payload, expected) in [
@@ -656,6 +682,33 @@ fn device_operations_are_owned_by_the_host() {
     }
 }
 
+// Route one independent request per action. A host-delegated call must
+// never acquire an implicit success or silently change the simulation.
+fn check_routing(v: Version, action: &str, payload: Value) {
+    let delegated = documented_actions(v)[action] == "Host";
+    let mut r = Rig::build(v, 0);
+    r.flush();
+    let direction = v.direction(action).unwrap();
+    if direction != Direction::Station {
+        r.send("probe", action, payload.clone());
+        let pending = r.station.take_host_requests();
+        assert_eq!(!pending.is_empty(), delegated, "{v:?} {action}");
+        if delegated {
+            assert_eq!(pending.len(), 1);
+            assert!(r.station.take_commands().is_empty());
+            r.station.host_unavailable("probe").unwrap();
+            assert!(
+                matches!(&r.station.take_outbound()[..], [Frame::Error {code, ..}] if code == "NotSupported")
+            );
+        }
+    }
+    if direction != Direction::Central && delegated {
+        r.station
+            .send(action, payload)
+            .unwrap_or_else(|e| panic!("{v:?} {action}: {e}"));
+    }
+}
+
 #[test]
 fn independent_schema_fixtures_when_provided() {
     let Some(file) = std::env::var_os("KWT_OCPP_FIXTURES") else {
@@ -670,11 +723,22 @@ fn independent_schema_fixtures_when_provided() {
             errors.push(format!("{v:?} {action} response={response} {e}"));
         } else {
             record(v, &action, &payload, response);
-            seen.insert((action, response));
+            if seen.insert((v.subprotocol(), action.clone(), response)) && !response {
+                check_routing(v, &action, payload);
+            }
         }
     }
     assert!(errors.is_empty(), "{}", errors.join("\n"));
-    assert_eq!(seen.len(), 2 * Version::V201.actions().len());
+    for v in BOTH {
+        for &action in v.actions() {
+            for response in [false, true] {
+                assert!(
+                    seen.contains(&(v.subprotocol(), action.to_owned(), response)),
+                    "missing {v:?} {action} response={response}"
+                );
+            }
+        }
+    }
 }
 
 #[test]

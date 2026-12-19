@@ -5,13 +5,13 @@ Use this file to claim work, hand it off and decide whether to ship `v2.0.0`. Th
 | Milestone | Target | Original estimate | Tasks done | Exit gate |
 | --- | --- | --- | --- | --- |
 | [M1 Repository cleanup](#m1-repository-cleanup) | `alpha.1` | 1 week | 3 / 5 | A new contributor can build, test and launch from a clean checkout. |
-| [M2 Embeddable engine and server](#m2-embeddable-engine-and-server) | `alpha.2` | 2 weeks | 9 / 16 | External Rust and JS consumers run from tagged source and packages. The installed host passes [runtime](#sdk-005-verify-the-installed-host-in-workerd) and [protocol interoperability](#protocol-interoperability-gate) checks. |
+| [M2 Embeddable engine and server](#m2-embeddable-engine-and-server) | `alpha.2` | 2 weeks | 10 / 16 | External Rust and JS consumers run from tagged source and packages. The installed host passes [runtime](#sdk-005-verify-the-installed-host-in-workerd) and [protocol interoperability](#protocol-interoperability-gate) checks. |
 | [M3 Connected gameplay](#m3-connected-gameplay) | `alpha.3` | 2 weeks | 3 / 11 | Solo, controller and observer use the same game HUD. Two tabs can operate, observe and recover the same company. |
 | [M4 3D verification](#m4-3d-verification) | `beta.1` | 3 weeks | 0 / 7 | The [platform matrix](#platform-matrix), HUD comparisons and performance checks pass. |
 | [M5 Maintenance and CI](#m5-maintenance-and-ci) | `rc.1` | 1 week | 0 / 5 | Contributors and CI can reproduce the release checks, including shared HUD regressions. |
 | [M6 Release and distribution](#m6-release-and-distribution) | `v2.0.0` | 1 week | 1 / 5 | The verified artifacts are published and the live smoke test passes. |
 
-Sixteen of 49 tasks have passed every check. All six milestones remain open. The count includes 48 required tasks and one recommended task, [SDK-006](#sdk-006-publish-deterministic-integration-scenarios). The original ten-week estimate assumed one developer and predates the protocol and shared HUD gates. [Deferred work](#deferred-work) stays outside the counts and gates.
+Seventeen of 49 tasks have passed every check. All six milestones remain open. The count includes 48 required tasks and one recommended task, [SDK-006](#sdk-006-publish-deterministic-integration-scenarios). The original ten-week estimate assumed one developer and predates the protocol and shared HUD gates. [Deferred work](#deferred-work) stays outside the counts and gates.
 
 ## Release assessment
 
@@ -65,7 +65,7 @@ Copy these lines under a task as needed. Keep large logs and captures in linked 
 
 ## Protocol interoperability gate
 
-**Hold M2 until PROTO-001 through PROTO-005 are Done and every M2 row below passes.** Repeat the checks against the exact release candidate for [REL-004](#rel-004-decide-whether-to-ship). A missing, failed or stale result blocks sign-off. Schema checks, the Python pilot and [simulated replies](../tools/network/host.mjs) provide regression coverage. Only an independent peer exchanging messages with the installed `@kwt/host` adapters qualifies for the table.
+**Hold M2 until PROTO-001 through PROTO-005 are Done and every M2 row below passes.** Repeat the checks against the exact release candidate for [REL-004](#rel-004-decide-whether-to-ship). A missing, failed or stale result blocks sign-off. Schema checks, the Python pilot and [simulated replies](../tools/network/host.mjs) provide regression coverage. The [support matrix](PROTOCOL_SUPPORT.md) defines the local scope. Only an independent peer exchanging messages with the installed `@kwt/host` adapters qualifies for the table.
 
 | Protocol | Independent peer | M2 evidence | Candidate evidence |
 | --- | --- | --- | --- |
@@ -181,7 +181,7 @@ For each result, record the revision, host archive digest, peer implementation a
 
 ### SDK-003 Define the compatibility contract
 
-- [ ] **Open** · Unassigned · Needs ARCH-002
+- [ ] **In progress** · Codex · `v2` · 2026-12-19 · Needs ARCH-002
   - [ ] Apply semantic versioning to supported public APIs. Document how command, snapshot, checkpoint, protocol and layout revisions relate to the game and host [release manifest](../tools/network/release.mjs).
   - [ ] Test matching and mismatched versions and layouts. Reject incompatible input with an actionable error, preserve the last valid state and document which checkpoints require the original binary.
   - Handoff — The current host reports interface 2 and checkpoint revisions Company 2, network 3, station 2, OCPP 1 and OCPI 1. The earlier local pair used interface 1, Company 1 and network 2. Both report package version `0.1.0`. Select pairs using the [manifest and binding hashes](../tools/network/release.mjs). Test migration and rejection explicitly.
@@ -205,10 +205,11 @@ For each result, record the revision, host archive digest, peer implementation a
 
 ### PROTO-001 Publish the protocol support matrix
 
-- [ ] **In progress** · Codex · `v2` · 2026-12-19
-  - [ ] Inventory all 28 [OCPP 1.6J](../crates/kwt-ocpp/src/v16.rs) and 64 [OCPP 2.0.1](../crates/kwt-ocpp/src/v201.rs) actions and the [OCPI 2.3.0 modules and roles](../crates/kwt-ocpi/src/wire.rs). Classify each operation as simulated, host-delegated or unsupported. Include direction, supported parameters, rejection behavior and a test reference.
-  - [ ] Document which operations change physical state, which require a host reply and when a queued command becomes final. Verify the matrix against both catalogues and OCPI discovery. Flag coverage drift in CI.
-  - [ ] Link the matrix from the [integration guide](PROTOCOL_INTEGRATION.md). Distinguish the connected adapters from the [solo feed](PROTOCOL_FEED.md) and [Python pilot](../tools/network/README.md). State the limits of the tested profiles.
+- [x] **Done** · Codex · `v2` · 2026-12-19
+  - [x] Inventory all 28 [OCPP 1.6J](../crates/kwt-ocpp/src/v16.rs) and 64 [OCPP 2.0.1](../crates/kwt-ocpp/src/v201.rs) actions and the [OCPI 2.3.0 modules and roles](../crates/kwt-ocpi/src/wire.rs). Classify each operation as simulated, host-delegated or unsupported. Include direction, supported parameters, rejection behavior and a test reference.
+  - [x] Document which operations change physical state, which require a host reply and when a queued command becomes final. Verify the matrix against both catalogues and OCPI discovery. Flag coverage drift in CI.
+  - [x] Link the matrix from the [integration guide](PROTOCOL_INTEGRATION.md). Distinguish the connected adapters from the [solo feed](PROTOCOL_FEED.md) and [Python pilot](../tools/network/README.md). State the limits of the tested profiles.
+  - Evidence — [Support matrix](PROTOCOL_SUPPORT.md) · 20 shared names, eight 1.6J-only and 44 2.0.1-only actions. [Rust routing](../crates/kwt-ocpp/tests/roundtrip.rs) checked the caller and host delegation against typed requests. Ten OCPP tests passed with 368 independent fixtures. [Python](../tools/network/protocol_schemas.py) validated 1,455 messages across all 92 request and response pairs and correctly failed a copy missing SetMonitoringBase. Ten [OCPI tests](../crates/kwt-ocpi/tests/integration.rs) passed including the eight discovered roles, unsupported session preferences and a physical unlock across restart. These local tests do not close PROTO-002.
 
 ### PROTO-002 Verify independent peers
 
@@ -223,6 +224,7 @@ For each result, record the revision, host archive digest, peer implementation a
   - [ ] Exercise the [failure policy](CONTROL_AUTHORITIES.md#failure-policy) for both OCPP versions. Delay authorization past departure, lose a start reply, disconnect mid-charge, expire a profile offline and lose the stop acknowledgement after settlement. Reconcile uncertain calls by their original IDs before retrying.
   - [ ] Interrupt OCPI after command handoff, after execution and before callback or CDR acknowledgement. Exercise duplicate, conflicting, expired and out-of-order requests and replies. Verify that immediate acceptance and the eventual physical result remain distinguishable.
   - [ ] [Restore the saved group](PROTOCOL_INTEGRATION.md#save-and-resume) at each boundary. Reject mismatched checkpoints and recover journal gaps. Require ordered meter readings, no stale action on the next driver and one financial effect per billable transaction. Retain unresolved outcomes for host reconciliation.
+  - Evidence — The [OCPI unlock regression](../crates/kwt-ocpi/tests/integration.rs) caught a missing server admission decision. An unlock now closes the outstanding authorization in the journal, so both adapters can observe the same connector through release. A restored retry produces one callback, zero Wh and no CDR. [Server tests](../crates/kwt-server/src/interface_tests.rs) also cover an unlock after approval in the same tick. Other interruption boundaries remain open.
 
 ### PROTO-004 Reconcile energy and money across interfaces
 
@@ -433,8 +435,8 @@ The [workspace run on `5186dca`](https://github.com/kwtycoon/kilowatt-tycoon/act
 
 - [ ] **Open** · Unassigned
   - [x] Include the [control inventory test](../tests/control_inventory.rs) in the [workspace CI](../.github/workflows/ci.yml) test job on pull requests.
-  - [ ] Retain formatting, Clippy, unit tests, asset and protocol checks. Extend dependency and consumer checks to the extracted Company.
-  - [ ] Compare PROTO-001 with the [OCPP schema checks](../tools/network/protocol_schemas.py) and [OCPI discovery tests](../crates/kwt-ocpi/tests/integration.rs). Fail when the advertised surface and documented coverage diverge.
+  - [x] Retain formatting, Clippy, unit tests, asset and protocol checks. Extend dependency and consumer checks to the extracted Company.
+  - [x] Compare PROTO-001 with the [OCPP schema checks](../tools/network/protocol_schemas.py) and [OCPI discovery tests](../crates/kwt-ocpi/tests/integration.rs). Fail when the advertised surface and documented coverage diverge.
   - [ ] Require the inventory and a production HUD browser check for changes to the game, UI, Company or engine. Open Manage in solo and both connected roles, apply one change, refuse an observer write and verify feedback. Prove that changes confined to `src`, `crates`, `v2/live` or HUD assets trigger the checks.
   - Evidence — The workspace job runs `cargo test --locked --workspace --all-features`, which includes the inventory test. The [prototype run](https://github.com/kwtycoon/kilowatt-tycoon/actions/runs/50503078381) passed on `5186dca`. The cleanup retired that workflow. The model and import checks now run in workspace CI. Production browser coverage remains open here.
   - Evidence — `d66e4c4` · The all-feature Linux workspace passed 1,437 tests, with three long checks and ten documentation snippets ignored. Strict Clippy, 21 Python network tests, ten OCPP round-trip tests and schema checks on 732 wire messages passed. These were local runs with reduced build optimization. Keep independent peer results separate.

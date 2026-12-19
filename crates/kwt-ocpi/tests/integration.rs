@@ -100,6 +100,86 @@ impl Test {
 }
 
 #[test]
+fn documented_endpoints_match_cpo_discovery() {
+    use std::collections::BTreeSet;
+    let mut t = Test::new(false);
+    let details = t.data("2.3.0");
+    let endpoints = details["endpoints"].as_array().unwrap();
+    let actual: BTreeSet<_> = endpoints
+        .iter()
+        .map(|e| {
+            (
+                e["identifier"].as_str().unwrap(),
+                e["role"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(endpoints.len(), actual.len());
+    let mut documented = BTreeSet::new();
+    let mut operations = BTreeSet::new();
+    let (_, table) = include_str!("../../../spec/PROTOCOL_SUPPORT.md")
+        .split_once("| Module | Role |")
+        .unwrap();
+    for line in table.lines().skip(2).take_while(|s| s.starts_with('|')) {
+        let row: Vec<_> = line.split('|').map(str::trim).collect();
+        assert_eq!(row.len(), 9, "{line}");
+        assert!(
+            matches!(row[4], "Simulated" | "Host" | "Unsupported"),
+            "{line}"
+        );
+        assert!(row[1..8].iter().all(|cell| !cell.is_empty()), "{line}");
+        assert!(operations.insert((row[1], row[3])), "duplicate {line}");
+        documented.insert((row[1], row[2]));
+    }
+    assert_eq!(documented, actual);
+    for action in [
+        "START_SESSION",
+        "STOP_SESSION",
+        "UNLOCK_CONNECTOR",
+        "RESERVE_NOW",
+        "CANCEL_RESERVATION",
+    ] {
+        assert!(
+            operations.contains(&("commands", &*format!("In POST {action}"))),
+            "missing {action}"
+        );
+    }
+}
+
+#[test]
+fn unlock_follows_the_fitted_connector_through_restore() {
+    let mut t = Test::new(true);
+    t.until(|t| t.outlet().awaiting_admission);
+    let attempt = t.outlet().contact.as_ref().unwrap().attempt;
+    let mut body = json!({"response_url": CALLBACK, "location_id":"LOC-site-1",
+        "evse_uid": evse_uid(t.outlet().charger_id), "connector_id":"99"});
+    assert_eq!(
+        t.command("wrong", "UNLOCK_CONNECTOR", body.clone()),
+        "REJECTED"
+    );
+    assert!(t.c.take_commands().is_empty());
+    body["connector_id"] = json!(attempt.connector.number.to_string());
+    assert_eq!(
+        t.command("unlock", "UNLOCK_CONNECTOR", body.clone()),
+        "ACCEPTED"
+    );
+    t.sync();
+    t.restore();
+    assert_eq!(t.command("unlock", "UNLOCK_CONNECTOR", body), "ACCEPTED");
+    assert!(t.c.take_commands().is_empty());
+    t.until(|t| t.outlet().contact.is_none());
+    let replies: Vec<_> = t
+        .drain()
+        .into_iter()
+        .filter(|m| m.path == CALLBACK)
+        .collect();
+    assert_eq!(replies.len(), 1);
+    assert_eq!(replies[0].body["result"], "ACCEPTED");
+    assert_eq!(t.c.cdrs().count(), 0);
+    assert_eq!(t.outlet().wh, 0.);
+}
+
+#[test]
 fn discovery_credentials_pagination_filters_and_untrusted_paths() {
     let mut t = Test::new(false);
     assert_eq!(t.data("versions")[0]["version"], "2.3.0");
@@ -245,6 +325,14 @@ fn commands_settle_once_after_an_in_flight_restart() {
     let mut t = Test::new(true);
     t.start();
     let id = t.c.sessions().next().unwrap().id.clone();
+    let preferences = Request {
+        method: Method::Put,
+        ..Request::get(&format!("sessions/{id}/charging_preferences"))
+    };
+    assert_eq!(
+        t.c.handle_request(&preferences).body["data"],
+        "PROFILE_TYPE_NOT_SUPPORTED"
+    );
     assert_eq!(t.c.meter(&id).unwrap().meter_wh, t.outlet().wh);
     let stop = json!({"session_id":id,"response_url":CALLBACK});
     assert_eq!(t.command("halt", "STOP_SESSION", stop.clone()), "ACCEPTED");

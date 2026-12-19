@@ -115,6 +115,8 @@ For browser integration, open the same game with `?network`. Use `company.advanc
 
 ## OCPP per cabinet
 
+The [support matrix](PROTOCOL_SUPPORT.md) lists each negotiated action, caller, supported fields, rejection behavior and test coverage for both OCPP versions. Consult the [OCPI module and role table](PROTOCOL_SUPPORT.md#ocpi-230) when routing requests to the CPO.
+
 One endpoint corresponds to one physical cabinet. Its two possible leads share one EVSE and one meter. Negotiate either `ocpp1.6` or `ocpp2.0.1` on the host's socket and construct the station for that version. Use a separate connection for each station.
 
 1. Call `station.connected()` on open. Forward every string from `station.take_outbound()` without wrapping it in another JSON encoder.

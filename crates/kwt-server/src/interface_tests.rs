@@ -307,7 +307,19 @@ fn refusal_or_unlock_releases_the_attempt_without_a_sale() {
         } else {
             Operation::Unlock { attempt }
         };
+        let cursor = n.event_cursor();
         assert_eq!(issue(&mut n, action).status, Pending);
+        assert!(!first(&n).awaiting_admission);
+        assert_eq!(first(&n).contact.as_ref().unwrap().attempt, attempt);
+        let changes = n.events_since(cursor).unwrap();
+        assert_eq!(changes.events.len(), 1);
+        assert_eq!(
+            changes.events[0].event,
+            Transition::AuthorizationDecided {
+                attempt,
+                allow: false
+            }
+        );
         let mut n = Network::restore(&n.checkpoint().unwrap()).unwrap();
         step_until(&mut n, |n| first(n).contact.is_none());
         assert_eq!(first(&n).wh, 0.);
@@ -320,6 +332,23 @@ fn refusal_or_unlock_releases_the_attempt_without_a_sale() {
         );
         assert!(n.accounts.postings.is_empty());
     }
+}
+
+#[test]
+fn unlock_after_approval_does_not_decide_admission_twice() {
+    let mut n = network(true);
+    let Contact { visit, attempt, .. } = waiting(&mut n);
+    assert_eq!(
+        issue(&mut n, Operation::Start { attempt, visit }).status,
+        Pending
+    );
+    let cursor = n.event_cursor();
+    assert_eq!(issue(&mut n, Operation::Unlock { attempt }).status, Pending);
+    assert_eq!(n.event_cursor(), cursor);
+    let mut n = Network::restore(&n.checkpoint().unwrap()).unwrap();
+    step_until(&mut n, |n| first(n).contact.is_none());
+    assert_eq!(first(&n).wh, 0.);
+    assert!(n.accounts.postings.is_empty());
 }
 
 #[test]

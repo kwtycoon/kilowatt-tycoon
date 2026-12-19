@@ -102,6 +102,16 @@ impl Outlet {
 }
 
 impl Station {
+    /// Close an outstanding admission in both the outlet and its journal.
+    /// An unlock may also follow an earlier decision in this same tick.
+    pub(super) fn resolve_admission(&mut self, outlet: usize, attempt: AttemptId, allow: bool) {
+        let pending =
+            &mut self.world_mut().resource_mut::<Observations>().outlets[outlet].awaiting_admission;
+        if std::mem::take(pending) {
+            self.emit(Transition::AuthorizationDecided { attempt, allow });
+        }
+    }
+
     pub(super) fn set_ceiling(
         &mut self,
         outlet: usize,
@@ -279,10 +289,7 @@ impl Station {
                         w.get_mut::<Driver>(entity).unwrap().dismiss(entity, queue);
                     });
                 }
-                w.resource_mut::<Observations>().outlets[outlet].awaiting_admission = false;
-                w.resource_mut::<PendingEvents>()
-                    .0
-                    .push(Transition::AuthorizationDecided { attempt, allow });
+                self.resolve_admission(outlet, attempt, allow);
                 outcome = Pending;
             }
             Stop { attempt, .. } => {

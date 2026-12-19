@@ -299,7 +299,7 @@ impl Station {
             }
             Unlock { attempt } => {
                 let i = self.connected(attempt)?;
-                self.unlock(i)?;
+                self.unlock(i, attempt)?;
                 return Ok(CommandStatus::Pending);
             }
         };

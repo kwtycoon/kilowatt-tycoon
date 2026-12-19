@@ -1,7 +1,7 @@
 """Check the Rust wire against the independent schemas in the pilot's pinned ocpp.
 
 Fixtures exist only in the build directory. Generate minimal calls and replies
-for all 2.0.1 actions, then check both those and the real simulation traffic.
+for both action catalogues, then check those and real simulation traffic.
 """
 import json
 import sys
@@ -49,16 +49,25 @@ def example(node, root, full=False):
     return "A" * max(1, node.get("minLength", 1))
 
 
+def actions(version):
+    # The Python library also ships 1.6 extensions outside our catalogue.
+    # Rust tests check the same table against the compiled directions.
+    matrix = Path(__file__).resolve().parents[2] / "spec" / "PROTOCOL_SUPPORT.md"
+    label = {"ocpp1.6": "1.6J", "ocpp2.0.1": "2.0.1"}[version]
+    return {line.split("|")[2].strip() for line in matrix.read_text().splitlines()
+            if line.startswith(("| Both |", f"| {label} |"))}
+
+
 def prepare(path):
     with path.open("w") as stream:
-        for schema in sorted((ROOT / "v201" / "schemas").glob("*Request.json")):
-            action = schema.name.removesuffix("Request.json")
-            for response in (False, True):
-                root, validator = load("ocpp2.0.1", action, response)
-                for full in (False, True):
-                    payload = example(root, root, full)
-                    validator.validate(payload)
-                    print(json.dumps(["ocpp2.0.1", action, response, payload]), file=stream)
+        for version in VERSIONS:
+            for action in sorted(actions(version)):
+                for response in (False, True):
+                    root, validator = load(version, action, response)
+                    for full in (False, True):
+                        payload = example(root, root, full)
+                        validator.validate(payload)
+                        print(json.dumps([version, action, response, payload]), file=stream)
 
 
 def verify(path):
@@ -72,12 +81,13 @@ def verify(path):
             raise ValueError(f"{version} {action} response={response} {error.json_path} {error.message}")
         covered[version].add((action, response))
         count += 1
-    for version, expected in (("ocpp1.6", 28), ("ocpp2.0.1", 64)):
+    for version in VERSIONS:
+        expected = actions(version)
         pairs = covered[version]
         both = {a for a, r in pairs if (a, not r) in pairs}
         print(f"{version}: checked requests and responses for {len(both)} actions")
-        if len(both) != expected:
-            raise ValueError(f"Expected {expected} complete {version} pairs")
+        if both != expected:
+            raise ValueError(f"{version} catalogue mismatch: {sorted(both ^ expected)}")
     print(f"Validated {count} wire messages")
 
 

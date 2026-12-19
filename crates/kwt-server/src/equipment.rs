@@ -159,7 +159,7 @@ impl Station {
 
     /// Withdraw a seated, unpowered lead via the passenger's normal return
     /// stroke. The engine retains contact until the latch physically opens.
-    pub(super) fn unlock(&mut self, i: usize) -> Result<(), &'static str> {
+    pub(super) fn unlock(&mut self, i: usize, attempt: AttemptId) -> Result<(), &'static str> {
         let id = self.entity(i)?;
         let w = self.world_mut();
         let c = w.get::<Charger>(id).ok_or("installation missing")?;
@@ -189,7 +189,7 @@ impl Station {
                 .dismiss(driver, &mut site.queue);
         });
         w.get_mut::<OutletControl>(id).unwrap().permit = None;
-        w.resource_mut::<Observations>().outlets[i].awaiting_admission = false;
+        self.resolve_admission(i, attempt, false);
         Ok(())
     }
 }
