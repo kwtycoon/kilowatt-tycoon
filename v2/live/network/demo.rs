@@ -73,15 +73,13 @@ fn grant(revision: u32, yours: bool) -> Control {
 fn drive(mut host: NonSendMut<Demo>, mut session: ResMut<Session>, time: Res<Time<Real>>) {
     if let Some(batch) = session.take_batch() {
         let revision = batch.revision;
-        for (id, intent) in batch.requests.into_iter().zip(batch.intents) {
+        for request in batch.requests {
+            let (id, intent) = (request.id, request.intent);
             if session.control().is_none_or(|c| c.revision != revision) {
                 break;
             }
             match intent {
                 Intent::Command(c) if session.can_operate() => {
-                    session.outcome(id, host.network.execute(&c));
-                }
-                Intent::Game(c) if session.can_operate() => {
                     session.outcome(id, host.network.execute_game(&c));
                 }
                 Intent::Control(action) => {

@@ -72,7 +72,7 @@ Start the game with `?network`. Attach the page integration before launch or use
 | `networkControl(json)` | Supply the current connection's network-wide control state. Send after every join or resync. |
 | `networkSnapshot(json, false)` | Supply a later tick for the same network and ordered site list. Prefer `Company::snapshot_since` for events between updates. Invalid layouts, mismatched site ticks and stale updates leave the prior picture intact. |
 | `networkPresent(tick)` | Optional fractional presentation tick between the last two snapshots. Positions and angles interpolate. Meter readings, attempts and other discrete state change at the confirmed boundary. The default is the latest tick. |
-| `networkTakeIntents()` | Drain `{revision, requests, intents}` as a JSON string or return `undefined` when empty. The two arrays have matching indexes. Each of at most 32 intents holds a `command` or a `control` request. |
+| `networkTakeIntents()` | Drain `{revision, requests}` as a JSON string or return `undefined` when empty. Each request contains `{id, intent}` with one game `command` or a `control` request. Keep the ID and intent together on retry. |
 | `networkOutcome(request, json)` | Give the originating tab the `CommandOutcome` JSON for this request. Returns false for an unknown, expired or already handled reply. A grant or control update still goes through `networkControl`. |
 | `networkDisconnect()` | Keep the last confirmed scene, clear queued input and revoke local control until a full resync and fresh grant. |
 
@@ -123,7 +123,7 @@ Sam receives the same revision and owner with `yours: false` and `waiting: true`
 
 ### Feedback and activity
 
-For each authorized command at index `i`, return the result of `GameCompany.execute(JSON.stringify(batch.intents[i].command))` to that connection with `batch.requests[i]`. Use `networkOutcome(request, json)` on the page. Forward the outcome unchanged, including its tick and event cursor. Supply a display-safe reason for host refusals. Only forward game commands to this entry point. The host handles ownership requests itself and responds with a new grant. A request number only correlates feedback on one connection. It conveys no authority and cannot make a retried command idempotent. Existing integrations can keep forwarding the command objects without the optional replies, at the cost of missing per-command feedback.
+For each `{ id, intent }` in `batch.requests`, execute an authorized command with `GameCompany.execute(JSON.stringify(intent.command))` and return the result to that connection using `networkOutcome(id, json)`. Forward the outcome unchanged, including its tick and event cursor. Supply a display-safe reason for host refusals. The host handles `intent.control` and sends the updated grant. Each ID correlates feedback within a connection. The host checks authority and remembers previous outcomes for retries.
 
 For a reboot, bind `fault_revision` to the selected outlet in the displayed frame. Two successive faults may both have no technician ticket. The host checks the current installation, charger and fault revision and chooses a soft reboot for communication or payment issues, or a hard reboot for firmware. The two cooldowns are independent.
 

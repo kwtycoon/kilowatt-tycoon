@@ -64,7 +64,7 @@ def project(runner):
             if site_id != site["id"]:
                 continue
             u = site["outlets"][index]
-            if u["fault"]:
+            if u["active_fault"]:
                 status = "OUTOFORDER"
             elif u["disabled"]:
                 status = "INOPERATIVE"

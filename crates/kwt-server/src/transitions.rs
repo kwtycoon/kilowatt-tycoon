@@ -125,7 +125,6 @@ impl Outlet {
                 events.push(Transition::FaultRaised { charger, fault });
             }
             self.active_fault = c.current_fault;
-            self.fault = c.current_fault.map(|f| format!("{f:?}"));
         }
         if let Some(fault) = c.current_fault
             && c.fault_is_detected

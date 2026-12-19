@@ -3,10 +3,10 @@ use crate::{
     components::{Charger, Driver},
     resources::*,
 };
-use kwt_server::{Config, Input, Network};
+use kwt_server::{CommandStatus, Config, Input, Network};
 
-fn fixture() -> Network {
-    Network::new(
+fn fixture() -> Company {
+    Company::new(
         Layout::ALL
             .iter()
             .copied()
@@ -17,7 +17,7 @@ fn fixture() -> Network {
     .unwrap()
 }
 
-fn frame(network: &mut Network) -> Snapshot {
+fn frame(network: &mut Company) -> Snapshot {
     serde_json::from_value(network.snapshot_for(|_| true)).unwrap()
 }
 
@@ -46,9 +46,8 @@ fn grant(revision: u32, yours: bool) -> Control {
     }
 }
 
-fn limit(site: u32, kw: f32) -> Command {
-    Command::Site {
-        site,
+fn limit(kw: f32) -> Action {
+    Action::Operate {
         input: Input::Limit {
             outlet: 0,
             kw: Some(kw),
@@ -57,17 +56,23 @@ fn limit(site: u32, kw: f32) -> Command {
     }
 }
 
-fn deliver(app: &mut App, network: &mut Network, expected: u32) {
-    let (revision, intents) = app
+fn deliver(app: &mut App, network: &mut Company, expected: u32) {
+    let batch = app
         .world_mut()
         .resource_mut::<Session>()
-        .take_intents()
+        .take_batch()
         .unwrap();
-    assert_eq!(revision, expected);
-    let [Intent::Command(c)] = intents.as_slice() else {
+    assert_eq!(batch.revision, expected);
+    let [
+        Submission {
+            intent: Intent::Command(c),
+            ..
+        },
+    ] = batch.requests.as_slice()
+    else {
         panic!("expected one command")
     };
-    network.apply(c).unwrap();
+    network.play(c).unwrap();
 }
 
 fn reading(app: &App) -> (u64, f32, f64, f64) {
@@ -99,7 +104,7 @@ fn two_games_follow_one_network_through_control_transfer_and_restore() {
     for (game, yours) in [(&mut a, true), (&mut b, false)] {
         let mut s = game.world_mut().resource_mut::<Session>();
         s.set_control(grant(1, yours)).unwrap();
-        assert_eq!(s.submit(limit(1, 60.)).is_ok(), yours);
+        assert_eq!(s.act(1, limit(60.)).is_ok(), yours);
     }
     assert_eq!(start, reading(&a));
     deliver(&mut a, &mut network, 1);
@@ -128,8 +133,11 @@ fn two_games_follow_one_network_through_control_transfer_and_restore() {
     let mut next = b.world_mut().resource_mut::<Session>();
     next.request(ControlRequest::Request).unwrap();
     assert!(matches!(
-        next.take_intents().unwrap().1.as_slice(),
-        [Intent::Control(ControlRequest::Request)]
+        next.take_batch().unwrap().requests.as_slice(),
+        [Submission {
+            intent: Intent::Control(ControlRequest::Request),
+            ..
+        }]
     ));
     next.select(3).unwrap();
     b.update();
@@ -143,23 +151,26 @@ fn two_games_follow_one_network_through_control_transfer_and_restore() {
     .unwrap();
     old.request(ControlRequest::Handoff).unwrap();
     assert!(matches!(
-        old.take_intents().unwrap().1.as_slice(),
-        [Intent::Control(ControlRequest::Handoff)]
+        old.take_batch().unwrap().requests.as_slice(),
+        [Submission {
+            intent: Intent::Control(ControlRequest::Handoff),
+            ..
+        }]
     ));
-    old.submit(limit(2, 85.)).unwrap();
+    old.act(2, limit(85.)).unwrap();
     old.set_control(grant(3, false)).unwrap();
-    assert!(old.take_intents().is_none());
+    assert!(old.take_batch().is_none());
     assert!(old.set_control(grant(2, true)).is_err());
-    assert!(old.submit(limit(3, 85.)).is_err());
+    assert!(old.act(3, limit(85.)).is_err());
     let mut next = b.world_mut().resource_mut::<Session>();
     next.set_control(grant(3, true)).unwrap();
     next.select(1).unwrap();
-    next.submit(limit(1, 48.)).unwrap();
+    next.act(1, limit(48.)).unwrap();
     deliver(&mut b, &mut network, 3);
     network.step();
     let checkpoint = network.checkpoint().unwrap();
     drop(network);
-    let mut restored = Network::restore(&checkpoint).unwrap();
+    let mut restored = Company::restore(&checkpoint).unwrap();
     restored.step();
     let confirmed = frame(&mut restored);
     for game in [&mut a, &mut b] {
@@ -282,54 +293,84 @@ fn malformed_or_mismatched_frames_leave_the_last_valid_world_intact() {
     }
     s.push(next).unwrap();
     s.set_control(grant(2, true)).unwrap();
-    s.submit(limit(1, 60.)).unwrap();
+    s.act(1, limit(60.)).unwrap();
     s.disconnect();
-    assert!(s.take_intents().is_none());
+    assert!(s.take_batch().is_none());
     assert!(s.set_control(grant(3, true)).is_err());
-    assert!(s.submit(limit(1, 60.)).is_err());
+    assert!(s.act(1, limit(60.)).is_err());
 }
 
 #[test]
 fn a_transient_fault_reaches_both_activity_logs_once_even_between_frames() {
-    use crate::ui::{ToastContainer, ToastNotification};
-    use kwt_engine::charger::FaultType;
+    use crate::ui::{NoticeHistory, ToastContainer};
+    use kwt_server::{FaultType, HZ, Scenario, ScheduledFault, TechnicianPlan};
 
-    let mut host = Network::new(vec![Config {
+    let mut host = Company::new(vec![Config {
         arrivals_until: 0,
         ..Config::accelerated(1, Layout::Express)
     }])
     .unwrap();
-    host.step();
-    let initial = frame(&mut host);
-    let after = initial.event_cursor;
-    let charger = initial.sites[0].outlets[0].charger_id;
-    let mut a = client(initial.clone());
-    let mut b = client(initial);
-    let station = host.sites.get_mut(&1).unwrap();
-    let entity = station.entity(0).unwrap();
-    station
-        .world_mut()
-        .resource_mut::<kwt_engine::headless::StationSite>()
-        .monitoring
-        .delay_secs = Some(0.);
-    station
-        .world_mut()
-        .get_mut::<kwt_engine::charger::Charger>(entity)
-        .unwrap()
-        .inject_fault(FaultType::CommunicationError, 0.);
-    host.step();
-    host.apply(&Command::Operate {
-        network_id: host.id().clone(),
-        operation: Operation::Reset { charger },
+    let charger = host.network().equipment().next().unwrap().id;
+    host.configure_scenario(Scenario {
+        faults: [ScheduledFault {
+            tick: 2,
+            charger,
+            fault: FaultType::GroundFault,
+        }]
+        .into(),
+        technician: Some(TechnicianPlan {
+            available_from: 1,
+            available_until: 300 * HZ,
+            travel_ticks: 3 * HZ,
+            repair_ticks: 3 * HZ as u32,
+        }),
+        ..Default::default()
     })
     .unwrap();
     host.step();
+    let upgrade = GameCommand::bind(
+        host.network().id().clone(),
+        1,
+        0,
+        &host.network().sites[&1].observations().outlets,
+        Action::Upgrade {
+            id: UpgradeId::OemDetect,
+        },
+    )
+    .unwrap();
+    host.play(&upgrade).unwrap();
+    let initial = frame(&mut host);
+    let after = initial.event_cursor;
+    let mut a = client(initial.clone());
+    let mut b = client(initial);
+    for _ in 0..20 * HZ {
+        host.step();
+        if host.network().sites[&1].observations().outlets[0].fault_reported {
+            break;
+        }
+    }
+    assert!(host.network().sites[&1].observations().outlets[0].fault_reported);
+    let incident = host.network().sites[&1].incident(0).unwrap();
+    assert_eq!(
+        host.dispatch_repair(charger, incident, 1).status,
+        CommandStatus::Pending
+    );
+    for _ in 0..120 * HZ {
+        host.step();
+        if host.network().sites[&1].observations().outlets[0]
+            .active_fault
+            .is_none()
+        {
+            break;
+        }
+    }
     let next: Snapshot =
         serde_json::from_value(host.snapshot_since(after, |_| true).unwrap()).unwrap();
-    assert!(next.sites[0].outlets[0].fault.is_none());
+    assert!(next.sites[0].outlets[0].active_fault.is_none());
     for app in [&mut a, &mut b] {
-        app.world_mut().spawn(ToastContainer);
-        app.add_systems(Update, post_notices.after(projection::sync));
+        let root = app.world_mut().spawn(ToastContainer).id();
+        app.add_systems(Update, notices::post_activity.after(projection::sync));
+        app.update();
         let mut session = app.world_mut().resource_mut::<Session>();
         let mut bad = next.clone();
         bad.transitions.as_mut().unwrap().after += 1;
@@ -344,9 +385,7 @@ fn a_transient_fault_reaches_both_activity_logs_once_even_between_frames() {
         bad.sites[0].outlets[0].charger_id.serial += 10;
         assert!(session.push(bad).is_err());
         assert_eq!(session.latest().unwrap().event_cursor, after);
-        assert!(session.notices.is_empty());
         session.push(next.clone()).unwrap();
-        assert_eq!(session.notices.len(), 2);
         assert!(session.push(next.clone()).is_err());
         app.update();
         app.update();
@@ -356,8 +395,18 @@ fn a_transient_fault_reaches_both_activity_logs_once_even_between_frames() {
             .resync(next.clone())
             .unwrap();
         app.update();
-        let w = app.world_mut();
-        assert_eq!(w.query::<&ToastNotification>().iter(w).count(), 2);
+        let history = app.world().get::<NoticeHistory>(root).unwrap();
+        for ending in ["offline", "fault cleared"] {
+            assert_eq!(
+                history
+                    .recent()
+                    .iter()
+                    .filter(|r| r.title.ends_with(ending))
+                    .count(),
+                1,
+                "{ending}"
+            );
+        }
     }
 }
 
@@ -377,19 +426,19 @@ fn the_game_rejects_incompatible_company_interfaces_before_projection() {
         );
     }
     let mut client = Session::default();
-    snapshot.interface_version = Some(Company::INTERFACE_VERSION + 1);
+    snapshot.interface_version = Company::INTERFACE_VERSION + 1;
     let error = client.resync(snapshot.clone()).unwrap_err();
     assert!(error.contains(&format!("expected {}", Company::INTERFACE_VERSION)));
     assert!(client.latest().is_none());
-    snapshot.interface_version = Some(Company::INTERFACE_VERSION);
+    snapshot.interface_version = Company::INTERFACE_VERSION;
     client.resync(snapshot).unwrap();
     let before = client.latest().unwrap().tick;
     n.step();
     let mut update = frame(&mut n);
-    update.interface_version = Some(Company::INTERFACE_VERSION + 1);
+    update.interface_version = Company::INTERFACE_VERSION + 1;
     assert!(client.push(update.clone()).is_err());
     assert_eq!(client.latest().unwrap().tick, before);
-    update.interface_version = Some(Company::INTERFACE_VERSION);
+    update.interface_version = Company::INTERFACE_VERSION;
     client.push(update).unwrap();
 }
 
@@ -401,14 +450,23 @@ fn a_company_cannot_bypass_compatibility_by_omitting_the_version() {
     let mut client = Session::default();
     client.resync(initial).unwrap();
     company.step();
-    let mut next: Snapshot = serde_json::from_value(company.snapshot_for(|_| true)).unwrap();
-    next.interface_version = None;
-    assert!(
-        client
-            .resync(next)
-            .unwrap_err()
-            .contains("missing company interface version")
-    );
+    let current = company.snapshot_for(|_| true);
+    for field in ["interface_version", "company", "property"] {
+        let mut invalid = current.clone();
+        let obj = if field == "property" {
+            &mut invalid["sites"][0]
+        } else {
+            &mut invalid
+        };
+        obj.as_object_mut().unwrap().remove(field);
+        let message = serde_json::from_value::<Snapshot>(invalid)
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(message.contains(field), "{message}");
+    }
+    let mut station_only = Network::new(vec![Config::new(1, Layout::Express)]).unwrap();
+    assert!(serde_json::from_value::<Snapshot>(station_only.snapshot_for(|_| true)).is_err());
     assert_eq!(client.latest().unwrap().tick, 1);
 }
 
@@ -421,33 +479,33 @@ fn command_results_are_local_correlated_and_invalidated_on_handoff() {
     let mut s = Session::default();
     s.resync(frame(&mut n)).unwrap();
     s.set_control(grant(4, true)).unwrap();
-    s.submit(limit(1, 60.)).unwrap();
-    s.submit(limit(2, 40.)).unwrap();
+    s.act(1, limit(60.)).unwrap();
+    s.act(2, limit(40.)).unwrap();
     let batch = s.take_batch().unwrap();
     assert_eq!((batch.revision, batch.requests.len()), (4, 2));
-    assert_ne!(batch.requests[0], batch.requests[1]);
+    assert_ne!(batch.requests[0].id, batch.requests[1].id);
     assert_eq!(s.feedback.pop().unwrap().phase, Phase::Waiting);
     s.feedback.pop();
     let refusal = CommandOutcome {
-        tick: n.tick,
-        event_cursor: n.event_cursor(),
+        tick: n.tick(),
+        event_cursor: n.network().event_cursor(),
         status: Status::Rejected,
         reason: Some("Permission changed".into()),
     };
-    assert!(s.outcome(batch.requests[1], refusal.clone()));
+    assert!(s.outcome(batch.requests[1].id, refusal.clone()));
     let reply = s.feedback.pop().unwrap();
     assert_eq!(
         (reply.site, reply.phase),
         (Some(SiteId(2)), Phase::Rejected)
     );
     assert_eq!(reply.detail, "Permission changed");
-    assert!(!s.outcome(batch.requests[1], refusal.clone()));
+    assert!(!s.outcome(batch.requests[1].id, refusal.clone()));
     s.set_control(grant(5, false)).unwrap();
-    assert!(!s.outcome(batch.requests[0], refusal.clone()));
+    assert!(!s.outcome(batch.requests[0].id, refusal.clone()));
     assert!(s.feedback.pop().is_none());
     s.set_control(grant(6, true)).unwrap();
-    s.submit(limit(1, 60.)).unwrap();
-    let id = s.take_batch().unwrap().requests[0];
+    s.act(1, limit(60.)).unwrap();
+    let id = s.take_batch().unwrap().requests[0].id;
     s.resync(frame(&mut n)).unwrap();
     s.set_control(grant(6, true)).unwrap();
     assert!(!s.outcome(id, refusal));
@@ -456,7 +514,7 @@ fn command_results_are_local_correlated_and_invalidated_on_handoff() {
 
 #[test]
 fn a_connected_clock_keeps_counting_past_the_solo_month_boundary() {
-    let mut network = Network::with_epoch(
+    let mut network = Company::with_epoch(
         kwt_server::NetworkId::default(),
         "2028-01-30T23:00:00Z".parse().unwrap(),
         vec![Config {
@@ -472,6 +530,8 @@ fn a_connected_clock_keeps_counting_past_the_solo_month_boundary() {
     view.tick += 30 * kwt_engine::period::DAY;
     view.sites[0].tick = view.tick;
     view.clock = kwt_server::NetworkClock::at(view.clock.epoch, view.tick);
+    view.company.day = view.clock.utc_day as u32;
+    view.company.game.ledger.current_date = view.clock.utc.date_naive();
     let mut app = client(view);
     let mut clock = app.world_mut().resource_mut::<GameClock>();
     assert_eq!(clock.day, 31);

@@ -94,15 +94,17 @@ export class Host {
     }
   }
 
-  submit(token, tab, { revision, intents, requests }) {
-    if (!Number.isSafeInteger(revision) || !Array.isArray(intents) || !Array.isArray(requests)
-      || requests.length !== intents.length || intents.length > 32) throw new Error('Invalid batch')
-    // The game numbers requests in send order. Validate the entire batch
-    // before applying any action. Never re-run a request that aged out.
-    const entries = intents.map((intent, i) => {
-      const id = requests[i]
-      if (!Number.isSafeInteger(id) || id <= (requests[i - 1] ?? 0) || id > 0xffffffff
-        || !intent || Object.keys(intent).length !== 1 || (!intent.command && !intent.control)) {
+  submit(token, tab, batch) {
+    const { revision, requests } = batch
+    if (!Number.isSafeInteger(revision) || !Array.isArray(requests) || requests.length > 32
+      || Object.keys(batch).length !== 2) throw new Error('Invalid batch')
+    // Validate the whole batch before applying any command. Every ID
+    // identifies exactly one intent within this tab's grant revision.
+    const entries = requests.map((entry, i) => {
+      const { id, intent } = entry ?? {}
+      if (!Number.isSafeInteger(id) || id <= (requests[i - 1]?.id ?? 0) || id > 0xffffffff
+        || Object.keys(entry).length !== 2 || !intent || Object.keys(intent).length !== 1
+        || !(intent.command || ['request', 'handoff', 'release'].includes(intent.control))) {
         throw new Error('Invalid request')
       }
       const body = JSON.stringify([revision, intent])

@@ -86,8 +86,6 @@ pub struct Outlet {
     pub charging: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) remote_stop: bool,
-    /// Legacy display value. Use active_fault for typed fault handling.
-    pub fault: Option<String>,
     pub limit: Option<f32>,
     pub engaged: Option<usize>,
     pub disabled: bool,

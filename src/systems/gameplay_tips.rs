@@ -56,9 +56,7 @@ pub fn check_gameplay_tips(
     }
 
     #[cfg(feature = "v2")]
-    if session
-        .is_some_and(|s| !s.connected() || s.displayed_frame().is_none_or(|f| f.company.is_none()))
-    {
+    if session.is_some_and(|s| !s.connected() || s.displayed_frame().is_none()) {
         return;
     }
     // Station-local wall time wraps at midnight and changes when switching sites.

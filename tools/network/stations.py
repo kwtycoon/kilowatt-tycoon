@@ -180,7 +180,7 @@ class Client(ChargePoint):
         await self.call(
             call.StatusNotification(
                 lead,
-                "OtherError" if self.link.unit["fault"] else "NoError",
+                "OtherError" if self.link.unit["active_fault"] else "NoError",
                 status,
                 timestamp=self.link.runner.utc,
             ),
@@ -458,7 +458,7 @@ class Station:
             if visit == tx["visit"] and unit["attempt"] == tx["attempt"]:
                 if unit["charging"]:
                     tx.update(state="active", next_sample=runner.tick)
-                elif self.runner.instant >= tx["deadline"] or unit["fault"] or unit["disabled"]:
+                elif self.runner.instant >= tx["deadline"] or unit["active_fault"] or unit["disabled"]:
                     tx.update(
                         state="stopping",
                         reason="DeAuthorized",
@@ -610,7 +610,7 @@ class Station:
                 due = time.monotonic() + interval
             unit = self.unit
             for i in range(len(unit["leads"])):
-                if unit["fault"]:
+                if unit["active_fault"]:
                     status = "Faulted"
                 elif unit["disabled"] or unit["engaged"] not in (None, i):
                     status = "Unavailable"

@@ -75,7 +75,7 @@ test('installed host connects two game tabs and handles a lost response', {
   await button(a, 'Close station panel')
   assert.equal(writes.length, 2)
   assert.deepEqual(writes[0], writes[1])
-  assert.deepEqual(writes[0].replies.map(reply => reply.request), writes[0].batch.requests)
+  assert.deepEqual(writes[0].replies.map(reply => reply.request), writes[0].batch.requests.map(entry => entry.id))
   assert.equal(writes[0].replies[0].outcome.status, 'applied')
   loseReplyOn = undefined
   const before = (await state(a)).game_time

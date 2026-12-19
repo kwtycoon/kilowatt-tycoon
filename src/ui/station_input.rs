@@ -14,11 +14,6 @@ pub fn station_restriction(session: Option<&Session>) -> Option<&'static str> {
     let session = session?;
     if !session.connected() {
         Some("Offline")
-    } else if session
-        .displayed_frame()
-        .is_none_or(|s| s.company.is_none())
-    {
-        Some("Station only")
     } else if !session.can_operate() {
         Some("View only")
     } else {
@@ -36,7 +31,7 @@ struct Target {
 
 impl Target {
     fn for_site(session: &Session, site: &Site) -> Option<Self> {
-        if station_restriction(Some(session)).is_some() || site.property.is_none() {
+        if station_restriction(Some(session)).is_some() {
             return None;
         }
         Some(Self {
@@ -154,10 +149,13 @@ mod tests {
                 input.act(SiteId(site), Action::Traffic)
             })
             .unwrap();
-        let batch = app.world_mut().resource_mut::<Session>().take_intents();
+        let batch = app.world_mut().resource_mut::<Session>().take_batch();
         if outcome.is_ok() {
-            let (_, intents) = batch.unwrap();
-            assert!(matches!(intents.as_slice(), [Intent::Game(command)] if command.site == site));
+            let batch = batch.unwrap();
+            assert_eq!(batch.requests.len(), 1);
+            assert!(
+                matches!(&batch.requests[0].intent, Intent::Command(command) if command.site == site)
+            );
         } else {
             assert!(batch.is_none());
         }

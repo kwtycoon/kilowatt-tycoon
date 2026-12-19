@@ -20,10 +20,11 @@ async function request(page, name, revision) {
   await button(page, name)
   const batch = await take(page)
   assert.equal(batch?.revision, revision, name + ' grant')
-  assert.equal(batch.intents.length, 1, name + ' submitted more than once')
-  assert.equal(batch.requests.length, batch.intents.length)
-  assert.ok(Number.isSafeInteger(batch.requests[0]) && batch.requests[0] > 0)
-  return { intent: batch.intents[0], id: batch.requests[0] }
+  assert.equal(batch.requests.length, 1, name + ' submitted more than once')
+  const entry = batch.requests[0]
+  assert.ok(Number.isSafeInteger(entry.id) && entry.id > 0)
+  assert.ok(entry.intent)
+  return entry
 }
 
 async function intent(page, name, revision) {

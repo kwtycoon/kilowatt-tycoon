@@ -19,8 +19,8 @@ This catalog covers the game boundary. Host equipment and protocol work belongs 
 | Receive ownership | Session | Host | Host | Install a fresh per-connection grant after a full snapshot. Reject a stale revision or ownership with no owner. A changed revision clears queued actions. | [Fn.control](../../v2/live/network/web.rs) |
 | Interpolate | Session | Local | View | Use the last two snapshots for display. No local tick, extra settlement or additional passenger admission follows from a redraw. | [Fn.present](../../v2/live/network/web.rs) |
 | Disconnect | Session | Local | View | Show the last confirmed frame and disable writes. Discard pending input. Rejoin with a full frame and grant before enabling any new writes. | [Fn.disconnect](../../v2/live/network/web.rs) |
-| Send player changes | Session | Host | Host | Drain the bounded queue with its revision. Use corresponding request numbers for tab-specific outcomes. The host checks sender, grant and scope, and applies each command once. | [Fn.take_intents](../../v2/live/network/web.rs), Intent.Game |
-| Raw Rust command path | Integration | Internal | Internal | Legacy Session submission can serialize a different command under the same outer key. The full game consumer decodes GameCommand only. Never turn a parse failure into a raw-command fallback. | Intent.Command |
+| Send player changes | Session | Host | Host | Drain the bounded queue with its revision. Use corresponding request numbers for tab-specific outcomes. The host checks sender, grant and scope, and applies each command once. | [Fn.take_intents](../../v2/live/network/web.rs), Intent.Command |
+
 
 ## Other entry points into the same simulation
 

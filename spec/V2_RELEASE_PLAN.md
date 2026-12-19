@@ -7,11 +7,11 @@ Use this file to claim work, hand it off and decide whether to ship `v2.0.0`. Th
 | [M1 Repository cleanup](#m1-repository-cleanup) | `alpha.1` | 1 week | 3 / 5 | A new contributor can build, test and launch from a clean checkout. |
 | [M2 Embeddable engine and server](#m2-embeddable-engine-and-server) | `alpha.2` | 2 weeks | 12 / 16 | External Rust and JS consumers run from tagged source and packages. The installed host passes [runtime](#sdk-005-verify-the-installed-host-in-workerd) and [protocol interoperability](#protocol-interoperability-gate) checks. |
 | [M3 Connected gameplay](#m3-connected-gameplay) | `alpha.3` | 2 weeks | 6 / 11 | Solo, controller and observer use the same game HUD. Two tabs can operate, observe and recover the same company. |
-| [M4 3D verification](#m4-3d-verification) | `beta.1` | 3 weeks | 0 / 7 | The [platform matrix](#platform-matrix), HUD comparisons and performance checks pass. |
+| [M4 3D verification](#m4-3d-verification) | `beta.1` | 3 weeks | 1 / 7 | The [platform matrix](#platform-matrix), HUD comparisons and performance checks pass. |
 | [M5 Maintenance and CI](#m5-maintenance-and-ci) | `rc.1` | 1 week | 1 / 5 | Contributors and CI can reproduce the release checks, including shared HUD regressions. |
 | [M6 Release and distribution](#m6-release-and-distribution) | `v2.0.0` | 1 week | 1 / 5 | The verified artifacts are published and the live smoke test passes. |
 
-Twenty-three of 49 tasks have passed every check. All six milestones remain open. The count includes 48 required tasks and one recommended task, [SDK-006](#sdk-006-publish-deterministic-integration-scenarios). The original ten-week estimate assumed one developer and predates the protocol and shared HUD gates. [Deferred work](#deferred-work) stays outside the counts and gates.
+Twenty-four of 49 tasks have passed every check. All six milestones remain open. The count includes 48 required tasks and one recommended task, [SDK-006](#sdk-006-publish-deterministic-integration-scenarios). The original ten-week estimate assumed one developer and predates the protocol and shared HUD gates. [Deferred work](#deferred-work) stays outside the counts and gates.
 
 ## Release assessment
 
@@ -223,7 +223,7 @@ For each result, record the revision, host archive digest, peer implementation a
 
 ### PROTO-003 Recover interrupted protocol operations
 
-- [ ] **Open** · Unassigned · Needs SDK-001
+- [ ] **In progress** · Codex · `v2` · 2026-12-19 · Needs SDK-001
   - [ ] Exercise the [failure policy](CONTROL_AUTHORITIES.md#failure-policy) for both OCPP versions. Delay authorization past departure, lose a start reply, disconnect mid-charge, expire a profile offline and lose the stop acknowledgement after settlement. Reconcile uncertain calls by their original IDs before retrying.
   - [ ] Interrupt OCPI after command handoff, after execution and before callback or CDR acknowledgement. Exercise duplicate, conflicting, expired and out-of-order requests and replies. Verify that immediate acceptance and the eventual physical result remain distinguishable.
   - [ ] [Restore the saved group](PROTOCOL_INTEGRATION.md#save-and-resume) at each boundary. Reject mismatched checkpoints and recover journal gaps. Require ordered meter readings, no stale action on the next driver and one financial effect per billable transaction. Retain unresolved outcomes for host reconciliation.
@@ -340,7 +340,7 @@ Use the [connected play guide](CONNECTED_PLAY.md) for the host boundary, the [co
   - [ ] Mark each [inventory](controls/README.md) entry required for v2.0, intentionally solo-only or deferred with a task ID. Keep scope separate from access and implementation status. Preserve host and internal boundaries.
   - [ ] Link each required behavior to a passing test or recorded walkthrough for the applicable roles. Include readings, automatic outcomes, shortcuts and aliases. Review every Partial, Gap and Local risk entry and close gaps in required behavior.
   - [ ] Hide unsupported actions or disable them with a reason across buttons, keys, touch and notices. Verify that none can mutate a local copy or show false success. Keep Garage access, inspection and technician dispatch in scope.
-  - Evidence — `cargo test --locked --test control_inventory --features v2 --config .cargo/v2-fast.toml -- --nocapture` passed. The [inventory check](../tests/control_inventory.rs) counts 576 controls and outcomes, 1,166 bindings, 127 enum families and 26 object policies. “Routed” records a command path. The scenarios above verify its effects.
+  - Evidence — `cargo test --locked --test control_inventory --features v2 --config .cargo/v2-fast.toml -- --nocapture` passed. The [inventory check](../tests/control_inventory.rs) counts 575 controls and outcomes, 1,165 bindings, 127 enum families and 26 object policies. “Routed” records a command path. The scenarios above verify its effects.
 
 ### NET-007 Audit connected controls and verify the packaged host
 
@@ -356,14 +356,14 @@ Use the [architecture test guide](ARCHITECTURE.md#small-verification-loops), [na
 
 ### 3D-001 Make 3D the default and retain classic mode
 
-- [ ] **Review** · Unassigned
+- [x] **Done** · Codex · `v2` · 2026-12-19
   - [x] Confirm `cargo v2` selects the live 3D renderer and the browser’s default Play route enters a 3D company.
   - [x] Launch the [default desktop build](../Cargo.toml) in 3D with `cargo run --locked`. Use [classic mode](../README.md) with `cargo run --locked -- --2d`. The [argument tests](../src/main.rs) in `d66e4c4` also cover screenshot mode and connected play.
   - [x] Start with `?view=2d#play` and load a current company. In a separate new company, build a charger, use the camera menu to switch to 2D and back, check the balance and open for charging.
-  - [ ] Test explicit classic desktop launch and F6 in both directions. Preserve the company, camera usability, active visits and work orders without extra simulation steps.
+  - [x] Test explicit classic desktop launch and F6 in both directions. Preserve the company, camera usability, active visits and work orders without extra simulation steps.
   - Evidence — Linux x86_64 with Vulkan software rendering · `d66e4c4` · `--verify-3d --verify-logs-only` passed placement, picking, F6 in both directions, storage, billing and journal settlement. The first 1.5 kWh sale earned $0.72. After a slow GPU caused day end on map six, `02880e9` captured all eight maps at 1600 × 900 via `--2d --screenshot`. [Captures now go to the build directory](levels/HOWTO.md#screenshot-mode).
   - Evidence — The [native alias](../.cargo/config.toml) supplies `--features v2` and `--3d`. The [browser station picker](../tests/e2e/specs/gameplay-flow.spec.ts) asserts 3D after starting, renting, reloading and visiting properties.
-  - Handoff — The jam-tech route reached payment and exit after the 3D to 2D round trip, then compared energy alone to site revenue. The [updated verification](../v2/live/rescue_test.rs) checks one energy receipt and one separately prorated idle fee. Require a complete fresh run including this assertion.
+  - Evidence — Linux x86_64 · `f94872c` · [Jam-tech verification](../v2/live/rescue_test.rs) exited successfully after 1,759 frames. Switching from 3D to 2D and back preserved the held vehicle, attached lead and on-site help. The ledger matched one $19.20 sale, one $147.21 idle fee for the long hold and no parts charge.
 
 ### 3D-002 Verify rendering and interaction
 

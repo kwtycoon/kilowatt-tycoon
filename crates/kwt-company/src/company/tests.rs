@@ -600,8 +600,6 @@ fn idle_charge_uses_the_completed_visits_rate_once_across_restore() {
     let history = frame(&mut host);
     let fees: Vec<_> = history
         .company
-        .as_ref()
-        .unwrap()
         .activity
         .iter()
         .filter_map(|a| {
@@ -904,14 +902,7 @@ fn company_rejects_foreign_versions_and_skewed_reporting() {
 
 fn alert_sequence(host: &mut Company, site: u32, fact: Fact) -> u64 {
     host.record(Some(site), fact);
-    frame(host)
-        .company
-        .as_ref()
-        .unwrap()
-        .activity
-        .last()
-        .unwrap()
-        .sequence
+    frame(host).company.activity.last().unwrap().sequence
 }
 
 #[test]
@@ -1040,7 +1031,7 @@ fn the_power_drawer_and_late_join_report_measured_output_demand_and_radio() {
     assert!(source.event_surcharge > 0.);
     let mut restored = Company::restore(&host.checkpoint().unwrap()).unwrap();
     let frame = frame(&mut restored).clone();
-    let p = frame.sites[0].property.as_ref().unwrap();
+    let p = &frame.sites[0].property;
     assert_eq!(p.grid_events.active_event, Some(GridEventType::Brownout));
     assert!(p.grid_events.event_import_surcharge_today > 0.);
     assert_eq!(p.radio.coverage(), source.radio.coverage());
@@ -1137,8 +1128,6 @@ fn thermal_alerts_follow_real_banks_and_expire_on_cooling_across_restore() {
         let client = frame(game);
         client
             .company
-            .as_ref()
-            .unwrap()
             .activity
             .iter()
             .filter_map(|a| {

@@ -3,7 +3,7 @@
 use super::*;
 use kilowatt_tycoon::network::{Action as GameAction, Cabinet, Displayed, Session};
 use kilowatt_tycoon::ui::input::Interaction;
-use kwt_server::{ChargerStatus, Command as NetworkCommand, Contact, Input, Outlet};
+use kwt_server::{ChargerStatus, Contact, Input, Outlet};
 
 pub(super) fn status(outlet: &Outlet) -> Option<(&'static str, Color)> {
     Some(match outlet.status {
@@ -240,14 +240,7 @@ fn press(
         {
             continue;
         }
-        if shown.0.property.is_some() {
-            let _ = session.act(b.site, GameAction::Operate { input });
-        } else {
-            let _ = session.submit(NetworkCommand::Site {
-                site: b.site,
-                input,
-            });
-        }
+        let _ = session.act(b.site, GameAction::Operate { input });
     }
 }
 

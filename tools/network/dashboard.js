@@ -83,13 +83,13 @@ const order = () =>
       !["Resolved", "Cancelled"].includes(o.status),
   );
 function status(u) {
-  if (u.fault) return u.fault;
+  if (u.active_fault) return u.active_fault.replaceAll("_", " ");
   if (u.disabled) return "Withdrawn";
   if (u.charging) return u.kw > 0 ? "Charging" : "Suspended";
   return u.engaged !== null ? "Connected" : "Available";
 }
 function color(u) {
-  if (u.disabled || u.fault) return "#ffb57c";
+  if (u.disabled || u.active_fault) return "#ffb57c";
   return u.charging ? "#77dccb" : "#b1f881";
 }
 async function request(url, body) {
@@ -320,7 +320,7 @@ function update() {
   $("limit").disabled = $("clear").disabled = data.mode !== "local";
   $("stop").disabled = data.mode !== "local" || !u.charging;
   $("jam").disabled = !u.charging;
-  $("fault").disabled = !!u.fault || u.charging;
+  $("fault").disabled = !!u.active_fault || u.charging;
   const job = order(),
     incident = s.incidents[pad];
   $("tech").textContent =

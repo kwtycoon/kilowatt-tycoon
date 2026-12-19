@@ -24,8 +24,9 @@ fn issue(site: &Site, i: usize) -> bool {
     (outlet.fault_reported && outlet.active_fault.is_some())
         || site
             .property
-            .as_ref()
-            .is_some_and(|p| p.cabinets[i].rack_degraded())
+            .cabinets
+            .get(i)
+            .is_some_and(|c| c.rack_degraded())
 }
 
 impl FaultLink {
@@ -56,9 +57,7 @@ pub(super) fn other_faults<'a>(
         return;
     };
     for site in frame.sites.iter().filter(|s| Some(SiteId(s.id)) != viewed) {
-        let Some(property) = &site.property else {
-            continue;
-        };
+        let property = &site.property;
         for (i, c) in property.cabinets.iter().enumerate() {
             if !issue(site, i) {
                 continue;

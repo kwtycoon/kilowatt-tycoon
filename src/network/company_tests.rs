@@ -1,7 +1,7 @@
 use super::*;
 use crate::{resources::*, systems::garage::Kit};
 use kwt_company::company::Fact;
-use kwt_server::{CommandStatus, Config, HZ, Input, Network};
+use kwt_server::{Command, CommandStatus, Config, HZ, Input, Network};
 use serde_json::json;
 
 fn station(id: u32, layout: kwt_server::Layout) -> Config {
@@ -66,9 +66,9 @@ fn one_controller_commits_the_actual_edited_property_and_ledger_on_both_clients(
     assert!(viewer.act(1, upgrade.clone()).is_err());
     client.act(1, upgrade.clone()).unwrap();
     assert_eq!(host.game().cash, cash);
-    let (revision, intents) = client.take_intents().unwrap();
-    assert_eq!(revision, 9);
-    let intent = serde_json::to_value(&intents[0]).unwrap();
+    let batch = client.take_batch().unwrap();
+    assert_eq!(batch.revision, 9);
+    let intent = serde_json::to_value(&batch.requests[0].intent).unwrap();
     host.apply_json(&intent["command"].to_string()).unwrap();
     assert!(host.apply_json(&intent["command"].to_string()).is_err());
     assert_eq!(
@@ -123,19 +123,12 @@ fn one_controller_commits_the_actual_edited_property_and_ledger_on_both_clients(
     assert_eq!(latest.sites[0].outlets[1].pad, tile);
     assert_eq!(latest.sites[0].outlets[1].rating, 50.);
     assert_eq!(latest.sites[0].outlets[1].limit, Some(22.5));
-    assert!(
-        latest.sites[0]
-            .property
-            .as_ref()
-            .unwrap()
-            .upgrades
-            .has_dynamic_pricing
-    );
+    assert!(latest.sites[0].property.upgrades.has_dynamic_pricing);
     assert_eq!(latest.sites[1].installation, 0);
     for session in [client, viewer] {
         let mut session = session;
         session.push(latest.clone()).unwrap();
-        let game = &session.latest().unwrap().company.as_ref().unwrap().game;
+        let game = &session.latest().unwrap().company.game;
         assert!(game.ledger.is_balanced());
         assert_eq!(
             (game.ledger.cash_balance() * rust_decimal::Decimal::from(100)).round(),
@@ -190,8 +183,8 @@ fn hud_and_trusted_commands_share_one_physical_history() {
             },
         )
         .unwrap();
-    let (_, intents) = player.take_intents().unwrap();
-    let wire = serde_json::to_value(&intents[0]).unwrap()["command"].clone();
+    let batch = player.take_batch().unwrap();
+    let wire = serde_json::to_value(&batch.requests[0].intent).unwrap()["command"].clone();
     assert_eq!(wire["network_id"], "fleet-west");
     assert_eq!(wire["charger_id"], json!(charger));
     for (field, bad) in [
@@ -242,10 +235,7 @@ fn hud_and_trusted_commands_share_one_physical_history() {
     assert_eq!(host.execute(&price).status, Applied);
     let mut restored = Company::restore(&host.checkpoint().unwrap()).unwrap();
     let rejoined = join(&mut restored);
-    let site = rejoined.latest().unwrap().sites[0]
-        .property
-        .as_ref()
-        .unwrap();
+    let site = &rejoined.latest().unwrap().sites[0].property;
     assert_eq!(site.strategy.pricing, tariff);
     play(
         &mut restored,
@@ -320,9 +310,10 @@ fn admission_feedback_waits_for_the_exact_physical_contact_even_if_reply_is_late
             )
             .unwrap();
         let mut batch = client.take_batch().unwrap();
-        assert_eq!(batch.requests, vec![1]);
+        assert_eq!(batch.requests.len(), 1);
+        assert_eq!(batch.requests[0].id, 1);
         assert_eq!(client.feedback.pop().unwrap().phase, Phase::Waiting);
-        let super::Intent::Game(c) = batch.intents.pop().unwrap() else {
+        let super::Intent::Command(c) = batch.requests.pop().unwrap().intent else {
             panic!()
         };
         command = Some(c);
@@ -407,15 +398,7 @@ fn activity_is_scoped_persistent_and_read_locally_without_card_replay() {
     host.step();
     let checkpoint = host.checkpoint().unwrap();
     let scoped: Snapshot = serde_json::from_value(host.snapshot_for(|s| s == 1)).unwrap();
-    assert!(
-        scoped
-            .company
-            .as_ref()
-            .unwrap()
-            .activity
-            .iter()
-            .all(|i| i.site != Some(2))
-    );
+    assert!(scoped.company.activity.iter().all(|i| i.site != Some(2)));
     let mut frame: Snapshot =
         serde_json::from_value(host.snapshot_since(initial.event_cursor, |_| true).unwrap())
             .unwrap();
@@ -425,7 +408,7 @@ fn activity_is_scoped_persistent_and_read_locally_without_card_replay() {
         restored.snapshot_for(|_| true)["company"]["activity"]
     );
     // Present an active demand alert without mutating private host history.
-    let facts = &mut frame.company.as_mut().unwrap().activity;
+    let facts = &mut frame.company.activity;
     let alert = facts
         .iter_mut()
         .find(|i| i.site == Some(1) && matches!(i.event, Fact::Traffic(_)))
@@ -434,15 +417,15 @@ fn activity_is_scoped_persistent_and_read_locally_without_card_replay() {
         cost: 400.,
         peak: 190.,
     };
-    let count = frame.company.as_ref().unwrap().activity.len();
+    let count = frame.company.activity.len();
     assert!(count >= 2);
     for (app, root) in [(&mut a, root_a), (&mut b, root_b)] {
         let mut session = app.world_mut().resource_mut::<Session>();
         let mut bad = frame.clone();
-        bad.company.as_mut().unwrap().activity[0].site = Some(42);
+        bad.company.activity[0].site = Some(42);
         assert!(session.push(bad).is_err());
         let mut bad = frame.clone();
-        bad.company.as_mut().unwrap().activity[1].sequence = 0;
+        bad.company.activity[1].sequence = 0;
         assert!(session.push(bad).is_err());
         session.push(frame.clone()).unwrap();
         app.update();
@@ -502,12 +485,7 @@ fn a_late_join_projects_measured_power_demand_and_radio() {
     let mut restored = Company::restore(&host.checkpoint().unwrap()).unwrap();
     let source = host.network().sites[&1].site().clone();
     let frame = join(&mut restored).latest().unwrap().clone();
-    let power_history = frame.sites[0]
-        .property
-        .as_ref()
-        .unwrap()
-        .power_history
-        .clone();
+    let power_history = frame.sites[0].property.power_history.clone();
     let client = crate::network::tests::client(frame);
     let view = client
         .world()
@@ -565,13 +543,14 @@ fn service_feedback_resolves_a_window_missed_before_departure() {
         )
         .unwrap();
     let mut batch = session.take_batch().unwrap();
-    let super::Intent::Game(c) = batch.intents.pop().unwrap() else {
+    let id = batch.requests[0].id;
+    let super::Intent::Command(c) = batch.requests.pop().unwrap().intent else {
         panic!()
     };
     assert_eq!(session.feedback.pop().unwrap().phase, Phase::Waiting);
     let outcome = game.execute_game(&c);
     assert_eq!(outcome.status, CommandStatus::Pending);
-    assert!(session.outcome(batch.requests[0], outcome));
+    assert!(session.outcome(id, outcome));
     assert_eq!(session.feedback.pop().unwrap().phase, Phase::Pending);
     game.step();
     let job = game.network().calendar.orders.values().next().unwrap();

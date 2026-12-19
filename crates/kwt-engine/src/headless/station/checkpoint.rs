@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
 
 /// The stream cursor counts 32-bit words, including a partially used block.
 #[derive(Serialize, Deserialize)]

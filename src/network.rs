@@ -2,16 +2,15 @@
 //! Rendering, picking and input still use the ordinary game world.
 use bevy::prelude::*;
 use kwt_engine::headless::{Maps, Plan};
-use kwt_server::{Command, Layout, NetworkEvent, NetworkId, Operation, Transition};
+use kwt_server::{Layout, NetworkId, Operation, Transition};
 use serde::{Deserialize, Serialize};
-use std::collections::VecDeque;
 
 pub use company::{Action, Company, CompanyFrame, GameCommand, Hero, Order, Property};
 use kwt_company::company;
 mod feedback;
 mod notices;
-pub use feedback::Batch;
 pub(crate) use feedback::action_label;
+pub use feedback::{Batch, Submission};
 mod projection;
 pub use projection::{Cabinet, Displayed, NetworkVehicle};
 #[cfg(test)]
@@ -46,10 +45,7 @@ pub enum ControlRequest {
 #[derive(Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Intent {
-    Command(Command),
-    // Both are opaque commands to the embedding page.
-    #[serde(rename = "command")]
-    Game(GameCommand),
+    Command(GameCommand),
     Control(ControlRequest),
 }
 
@@ -63,7 +59,6 @@ pub struct Session {
     control: Option<Control>,
     pending: Vec<(Intent, feedback::Request)>,
     pub(crate) feedback: feedback::Tracker,
-    notices: VecDeque<NetworkEvent>,
     dirty: bool,
     connected: bool,
     generation: u64,
@@ -113,27 +108,6 @@ impl Session {
         Ok(())
     }
 
-    pub fn submit(&mut self, command: Command) -> Result<(), &'static str> {
-        if !self.can_operate() {
-            return Err("network control required");
-        }
-        let frame = self.displayed_frame().ok_or("no network snapshot")?;
-        let Command::Site { site, input } = command else {
-            return Err("not a player station control");
-        };
-        let displayed = frame
-            .sites
-            .iter()
-            .find(|s| s.id == site)
-            .ok_or("unknown station")?;
-        let operation =
-            Operation::bind(kwt_engine::site::SiteId(site), &displayed.outlets, &input)?;
-        self.enqueue(Intent::Command(Command::Operate {
-            network_id: frame.network_id.clone(),
-            operation,
-        }))
-    }
-
     /// Bind the command to the installation that the player actually saw.
     pub fn act(&mut self, site: u32, action: Action) -> Result<(), &'static str> {
         if !self.can_operate() {
@@ -145,9 +119,6 @@ impl Session {
             .iter()
             .find(|s| s.id == site)
             .ok_or("unknown station")?;
-        if displayed.property.is_none() {
-            return Err("game company unavailable");
-        }
         let command = GameCommand::bind(
             frame.network_id.clone(),
             site,
@@ -155,7 +126,7 @@ impl Session {
             &displayed.outlets,
             action,
         )?;
-        self.enqueue(Intent::Game(command))
+        self.enqueue(Intent::Command(command))
     }
 
     pub fn request(&mut self, request: ControlRequest) -> Result<(), &'static str> {
@@ -183,23 +154,12 @@ impl Session {
         Ok(())
     }
 
-    pub fn take_intents(&mut self) -> Option<(u32, Vec<Intent>)> {
-        if self.pending.is_empty() {
-            return None;
-        }
-        Some((
-            self.control.as_ref()?.revision,
-            self.pending.drain(..).map(|(intent, _)| intent).collect(),
-        ))
-    }
-
     /// Keep the last confirmed picture. No queued write can cross a reconnect.
     pub fn disconnect(&mut self) {
         self.control = None;
         self.connected = false;
         self.pending.clear();
         self.feedback.clear();
-        self.notices.clear();
         self.previous = None;
         self.dirty = true;
     }
@@ -211,11 +171,7 @@ impl Session {
         self.disconnect();
         // The joining snapshot is a baseline, never a notification replay.
         frame.transitions = None;
-        self.joined_through = frame
-            .company
-            .as_ref()
-            .and_then(|c| c.activity.last())
-            .map_or(0, |a| a.sequence);
+        self.joined_through = frame.company.activity.last().map_or(0, |a| a.sequence);
         self.connected = true;
         self.generation = self.generation.wrapping_add(1);
         self.viewed = frame
@@ -294,18 +250,6 @@ impl Session {
             // Do not retain a copy of every meter interval in each view.
             for e in batch.events {
                 self.feedback.observe(e.sequence, &e.event);
-                if frame.company.as_ref().is_none_or(|c| c.activity.is_empty())
-                    && matches!(
-                        e.event,
-                        Transition::FaultDetected { .. }
-                            | Transition::FaultCleared { reported: true, .. }
-                    )
-                {
-                    if self.notices.len() == 48 {
-                        self.notices.pop_front();
-                    }
-                    self.notices.push_back(e);
-                }
             }
         }
         self.feedback.frame(&frame);
@@ -359,8 +303,8 @@ impl Session {
             return Some(shown);
         }
         let turn = |a: f32, b: f32| a + t * (b - a).sin().atan2((b - a).cos());
-        if let (Some(a), Some(b)) = (&mut shown.property, &next.property) {
-            let (a, b) = (&mut a.hero, &b.hero);
+        {
+            let (a, b) = (&mut shown.property.hero, &next.property.hero);
             a.position = a.position.lerp(b.position, t);
             a.yaw = turn(a.yaw, b.yaw);
             a.metres += t * (b.metres - a.metres);
@@ -390,17 +334,8 @@ impl Session {
     }
 
     fn validate(&mut self, frame: &Snapshot) -> Result<(), String> {
-        // Standalone Network observations predate the command interface.
-        // A full Company must declare the contract before it can drive a game.
-        if frame.company.is_some() && frame.interface_version.is_none() {
-            return Err(format!(
-                "missing company interface version (expected {})",
-                Company::INTERFACE_VERSION
-            ));
-        }
-        if let Some(version) = frame.interface_version
-            && version != Company::INTERFACE_VERSION
-        {
+        let version = frame.interface_version;
+        if version != Company::INTERFACE_VERSION {
             return Err(format!(
                 "incompatible game and company interface {version} (expected {})",
                 Company::INTERFACE_VERSION
@@ -412,9 +347,9 @@ impl Session {
         if !frame.clock.is_valid_at(frame.tick) {
             return Err("inconsistent network clock".into());
         }
-        if let Some(company) = &frame.company
-            && (u64::from(company.day) != frame.clock.utc_day
-                || company.game.ledger.current_date != frame.clock.utc.date_naive())
+        let company = &frame.company;
+        if u64::from(company.day) != frame.clock.utc_day
+            || company.game.ledger.current_date != frame.clock.utc.date_naive()
         {
             return Err("invalid company day".into());
         }
@@ -426,11 +361,7 @@ impl Session {
             {
                 return Err("inconsistent local time".into());
             }
-            if s.tick != frame.tick
-                || s.id == 0
-                || !ids.insert(s.id)
-                || s.property.is_some() != frame.company.is_some()
-            {
+            if s.tick != frame.tick || s.id == 0 || !ids.insert(s.id) {
                 return Err("inconsistent site tick or id".into());
             }
             let plan = match self.plans.iter().find(|(layout, _)| *layout == s.layout) {
@@ -445,40 +376,6 @@ impl Session {
             projection::validate(s, plan).map_err(|e| format!("site {}: {e}", s.id))?;
         }
         Ok(())
-    }
-}
-
-/// Physical service events can occur between any two presented frames.
-/// Feed them into the same station activity log as the rest of the game.
-fn post_notices(
-    mut commands: Commands,
-    mut session: ResMut<Session>,
-    container: Single<Entity, With<crate::ui::ToastContainer>>,
-) {
-    use crate::ui::{NoticeKind, ToastNotification};
-    if session.notices.is_empty() {
-        return;
-    }
-    while let Some(event) = session.notices.pop_front() {
-        let (charger, fault, state) = match event.event {
-            Transition::FaultDetected { charger, fault } => (charger, fault, "offline"),
-            Transition::FaultCleared { charger, fault, .. } => (charger, fault, "fault cleared"),
-            _ => continue,
-        };
-        let label = session
-            .latest()
-            .and_then(|frame| frame.sites.iter().find(|s| s.id == charger.location.0))
-            .and_then(|site| {
-                let index = site.outlets.iter().position(|o| o.charger_id == charger)?;
-                Some(site.property.as_ref()?.cabinets.get(index)?.name.as_str())
-            });
-        let title = match label {
-            Some(name) => format!("{name} {state}"),
-            None => format!("Charger {} {state}", charger.serial),
-        };
-        ToastNotification::new(NoticeKind::Fault, title, fault.display_name())
-            .at(event.location)
-            .post(&mut commands, *container);
     }
 }
 
@@ -502,7 +399,7 @@ pub(crate) fn install(app: &mut App) {
         .add_systems(Startup, crate::systems::setup_camera)
         .add_systems(
             Update,
-            (projection::sync, post_notices, notices::post_activity)
+            (projection::sync, notices::post_activity)
                 .chain()
                 .before(crate::systems::GameSystemSet::Input)
                 .before(crate::systems::GameSystemSet::BuildInput)

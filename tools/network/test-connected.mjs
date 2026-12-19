@@ -7,7 +7,7 @@ import { Host } from './examples/wasm-host.mjs'
 import { release_manifest } from './examples/runtime.mjs'
 
 const start = Date.parse('2027-12-31T23:59:59Z')
-const batch = (revision, request, intent) => ({ revision, requests: [request], intents: [intent] })
+const batch = (revision, request, intent) => ({ revision, requests: [{ id: request, intent }] })
 const price = {
   network_id: 'demo', site: 4, installation: 0,
   action: { kind: 'strategy', control: 'EnergyPrice', decrease: false },
@@ -83,9 +83,20 @@ test('a lost reply survives restore without replaying a price change or misrouti
   ].entries()) {
     assert.equal(send(3 + i, command).replies[0].outcome.status, 'rejected')
   }
+  const firstEntry = { id: 7, intent: { command: price } }
+  for (const malformed of [
+    firstEntry, null, { id: 8 }, { id: 9, intent: { control: 'unknown' } },
+    { id: 10, intent: { control: 'release', command: price } },
+  ]) {
+    assert.throws(() => host.poll(a, start, {
+      batch: { revision: 1, requests: [firstEntry, malformed] },
+    }), /Invalid request/)
+  }
   assert.throws(() => host.poll(a, start, {
-    batch: { revision: 1, requests: [7, 7], intents: [{ command: price }, { command: price }] },
-  }), /Invalid request/)
+    batch: { revision: 1, requests: [7], intents: [{ command: price }] },
+  }), /Invalid batch/)
+  // A malformed second request must leave the first unapplied.
+  assert.equal(JSON.parse(host.poll(a, start, {}).snapshot).sites[3].price, 0.55)
   for (let i = 7; i < 70; i++) send(i, { ...price, network_id: 'elsewhere' })
   assert.throws(() => send(1, price), /Expired/)
   assert.equal(JSON.parse(host.poll(a, start, {}).snapshot).sites[3].price, 0.55)

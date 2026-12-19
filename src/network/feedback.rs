@@ -1,17 +1,22 @@
 //! Correlation for this game's input. IDs stay in the tab, outside the game
 //! commands and the company checkpoint. The host can reply in any order.
-use super::{Action, Command, Intent, Operation, Order, Session, Snapshot, Transition};
+use super::{Action, Intent, Operation, Order, Session, Snapshot, Transition};
 use crate::resources::SiteId;
 use crate::ui::feedback::{Phase, Response};
 use kwt_server::{AttemptId, ChargerId, CommandOutcome, CommandStatus, Input, SessionId};
 use std::collections::{BTreeMap, VecDeque};
 
-/// A parallel id list keeps existing command and control envelopes intact.
+/// A player action and its reply ID always travel together.
+#[derive(serde::Serialize)]
+pub struct Submission {
+    pub id: u32,
+    pub intent: Intent,
+}
+
 #[derive(serde::Serialize)]
 pub struct Batch {
     pub revision: u32,
-    pub requests: Vec<u32>,
-    pub intents: Vec<Intent>,
+    pub requests: Vec<Submission>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -206,7 +211,7 @@ impl Request {
     pub(super) fn new(intent: &Intent, frame: &Snapshot) -> Self {
         let mut quiet = false;
         let (site, label, subject) = match intent {
-            Intent::Game(c) => {
+            Intent::Command(c) => {
                 quiet = matches!(
                     c.action,
                     Action::Hero {
@@ -236,12 +241,6 @@ impl Request {
                 };
                 (Some(SiteId(c.site)), action_label(&c.action), effect)
             }
-            Intent::Command(Command::Operate { operation, .. }) => (
-                Some(operation.location()),
-                "Charger",
-                Completion::for_operation(operation),
-            ),
-            Intent::Command(_) => (None, "Station", Completion::Immediate),
             Intent::Control(_) => (None, "Network control", Completion::Immediate),
         };
         Self {
@@ -361,16 +360,15 @@ impl Session {
             return None;
         }
         let revision = self.control.as_ref()?.revision;
-        let (intents, requests) = self
+        let requests = self
             .pending
             .drain(..)
-            .map(|(intent, request)| (intent, self.feedback.track(request)))
-            .unzip();
-        Some(Batch {
-            revision,
-            requests,
-            intents,
-        })
+            .map(|(intent, request)| Submission {
+                id: self.feedback.track(request),
+                intent,
+            })
+            .collect();
+        Some(Batch { revision, requests })
     }
 
     /// Returns false for a late or duplicate response. The station view

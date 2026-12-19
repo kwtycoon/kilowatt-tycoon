@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 
 // Pre-release snapshots are tied to one schema. Reject any other version
 // before attaching a station or allowing commands against its equipment.
-const VERSION: u32 = 4;
+const VERSION: u32 = 5;
 const MAX_BYTES: usize = 128 * 1024 * 1024;
 
 #[derive(Serialize, Deserialize)]
@@ -284,7 +284,6 @@ fn validate_identities(s: &mut Station) -> Result<(), String> {
             .ok_or("missing charger control")?;
         let lead = c.connectors.engaged;
         if o.active_fault != c.current_fault
-            || o.fault != c.current_fault.map(|f| format!("{f:?}"))
             || o.fault_reported != (c.current_fault.is_some() && c.fault_is_detected)
             || o.status != o.hardware_status(c)
             || o.charging != c.is_charging

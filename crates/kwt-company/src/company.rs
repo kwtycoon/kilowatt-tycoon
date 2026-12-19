@@ -184,7 +184,7 @@ pub struct Company {
 impl Company {
     pub const CHECKPOINT_VERSION: u32 = 2;
     /// The browser and host must use compatible snapshots and game commands.
-    pub const INTERFACE_VERSION: u32 = 3;
+    pub const INTERFACE_VERSION: u32 = 4;
 
     /// The shared command and snapshot contract. Layout revisions identify the
     /// bundled plans, independently of the campaign and protocol save formats.

@@ -1077,7 +1077,7 @@ mod tests {
         assert!(
             app.world_mut()
                 .resource_mut::<kilowatt_tycoon::network::Session>()
-                .take_intents()
+                .take_batch()
                 .is_none()
         );
     }

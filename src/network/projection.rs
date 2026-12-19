@@ -37,6 +37,7 @@ pub(super) fn validate(s: &Site, plan: &Plan) -> Result<(), &'static str> {
         return Err("incompatible layout");
     }
     let grid = s.lot.as_ref().unwrap_or(&plan.grid);
+    let p = &s.property;
     if grid.width != plan.grid.width
         || grid.height != plan.grid.height
         || grid.entry_pos != plan.grid.entry_pos
@@ -52,22 +53,20 @@ pub(super) fn validate(s: &Site, plan: &Plan) -> Result<(), &'static str> {
                 .iter()
                 .map(|o| o.pad)
                 .eq(plan.units.iter().map(|u| u.0)))
-        || s.property.as_ref().is_some_and(|p| {
-            !p.power_history.valid()
-                || !p.hero.position.is_finite()
-                || !p.hero.yaw.is_finite()
-                || !p.hero.metres.is_finite()
-                || (s.tick > 0 && p.cabinets.len() != s.outlets.len())
-                || p.cabinets
-                    .iter()
-                    .zip(&s.outlets)
-                    .any(|(c, o)| c.grid_position != Some(o.pad))
-                || p.transformers.iter().any(|t| {
-                    t.site_id.0 != s.id
-                        || grid
-                            .get_transformer_at(t.grid_pos.0, t.grid_pos.1)
-                            .is_none()
-                })
+        || !p.power_history.valid()
+        || !p.hero.position.is_finite()
+        || !p.hero.yaw.is_finite()
+        || !p.hero.metres.is_finite()
+        || (s.tick > 0 && p.cabinets.len() != s.outlets.len())
+        || p.cabinets
+            .iter()
+            .zip(&s.outlets)
+            .any(|(c, o)| c.grid_position != Some(o.pad))
+        || p.transformers.iter().any(|t| {
+            t.site_id.0 != s.id
+                || grid
+                    .get_transformer_at(t.grid_pos.0, t.grid_pos.1)
+                    .is_none()
         })
     {
         return Err("incompatible equipment");
@@ -132,7 +131,7 @@ pub(super) fn validate(s: &Site, plan: &Plan) -> Result<(), &'static str> {
 }
 
 fn read_outlet(c: &mut Charger, s: &Site, index: usize) {
-    if let Some(actual) = s.property.as_ref().and_then(|p| p.cabinets.get(index)) {
+    if let Some(actual) = s.property.cabinets.get(index) {
         c.clone_from(actual);
     }
     let o = &s.outlets[index];
@@ -143,12 +142,11 @@ fn read_outlet(c: &mut Charger, s: &Site, index: usize) {
     c.flow.output_kw = o.kw;
     c.profile_kw = o.limit;
     c.total_revenue = o.revenue;
-    if let Some(p) = &s.property {
-        c.last_hero_service = p
-            .hero
-            .has_serviced(o.charger_id.serial)
-            .then_some(p.hero.kind);
-    }
+    let p = &s.property;
+    c.last_hero_service = p
+        .hero
+        .has_serviced(o.charger_id.serial)
+        .then_some(p.hero.kind);
     c.current_fault = o.active_fault;
     c.fault_discovered = o.fault_reported;
     c.fault_is_detected = o.fault_reported;
@@ -213,10 +211,8 @@ impl Projection {
                 .insert((Cabinet(i), Visibility::Inherited));
             self.chargers.push(entity);
         }
-        if let Some(property) = &s.property
-            && !property.transformers.is_empty()
-        {
-            for bank in &property.transformers {
+        if !s.property.transformers.is_empty() {
+            for bank in &s.property.transformers {
                 site.spawn_transformer(commands, &mut state.grid, bank.clone());
             }
         } else {
@@ -336,15 +332,14 @@ pub(super) fn sync(
         for (cabinet, mut c) in &mut chargers {
             read_outlet(&mut c, &s, cabinet.0);
         }
-        if let Some(property) = &s.property {
-            for mut t in &mut transformers {
-                if let Some(current) = property
-                    .transformers
-                    .iter()
-                    .find(|b| b.grid_pos == t.grid_pos && b.site_id == t.site_id)
-                {
-                    t.clone_from(current);
-                }
+        let property = &s.property;
+        for mut t in &mut transformers {
+            if let Some(current) = property
+                .transformers
+                .iter()
+                .find(|b| b.grid_pos == t.grid_pos && b.site_id == t.site_id)
+            {
+                t.clone_from(current);
             }
         }
         installed
@@ -378,20 +373,9 @@ pub(super) fn sync(
         frame.clock.utc_day.try_into().unwrap_or(u32::MAX),
         frame.clock.utc.date_naive(),
     );
-    if let Some(company) = &frame.company {
-        game.clone_from(&company.game);
-        if let Some(awards) = achievements.as_mut() {
-            awards.clone_from(&company.achievements);
-        }
-    } else {
-        game.cash = frame.cash_cents as f32 / 100.;
-        game.sessions_completed = frame
-            .sites
-            .iter()
-            .map(|s| s.sessions)
-            .sum::<u64>()
-            .min(i32::MAX as u64) as i32;
-        game.total_energy_delivered_kwh = (frame.delivered_wh / 1000.) as f32;
+    game.clone_from(&frame.company.game);
+    if let Some(awards) = achievements.as_mut() {
+        awards.clone_from(&frame.company.achievements);
     }
     build.is_open = true;
     // No time system is installed in connected mode. This speed only
@@ -414,18 +398,17 @@ pub(super) fn sync(
     }
     if let Some(current) = sites.owned_sites.get_mut(&site.site_id) {
         project_readings(current, &s);
-        if let Some(p) = &s.property {
-            if let Some(profile) = profile.as_mut() {
-                profile.character = Some(p.hero.kind);
-                profile.name = p.hero.kind.display_name().to_owned();
-            }
-            if let Some(assignment) = hero.as_mut() {
-                assignment.clone_from(&p.hero.assignment);
-                if assignment.activity != HeroActivity::Idle
-                    && let Some(i) = s.outlets.iter().position(|o| Some(o.pad) == p.hero.pad)
-                {
-                    assignment.reattach(site.site_id, projection.chargers[i]);
-                }
+        let p = &s.property;
+        if let Some(profile) = profile.as_mut() {
+            profile.character = Some(p.hero.kind);
+            profile.name = p.hero.kind.display_name().to_owned();
+        }
+        if let Some(assignment) = hero.as_mut() {
+            assignment.clone_from(&p.hero.assignment);
+            if assignment.activity != HeroActivity::Idle
+                && let Some(i) = s.outlets.iter().position(|o| Some(o.pad) == p.hero.pad)
+            {
+                assignment.reattach(site.site_id, projection.chargers[i]);
             }
         }
     }
@@ -444,31 +427,30 @@ pub(super) fn sync(
 
 fn project_readings(current: &mut SiteState, s: &Site) {
     current.charger_count = s.outlets.len();
-    if let Some(p) = &s.property {
-        current.site_upgrades.clone_from(&p.upgrades);
-        current.service_strategy.clone_from(&p.strategy);
-        current.demand_state.traffic = p.traffic;
-        current
-            .demand_state
-            .connectors
-            .clone_from(&p.connector_demand);
-        current.rf_environment.clone_from(&p.radio);
-        current.solar_state.clone_from(&p.solar);
-        current.bess_state.clone_from(&p.battery);
-        current.utility_meter.clone_from(&p.meter);
-        current.power_history.clone_from(&p.power_history);
-        current.grid_events.clone_from(&p.grid_events);
-        current.site_energy_config.clone_from(&p.tariff);
-        current.charger_utilization = p.utilization;
-        current.total_revenue = p.revenue;
-        current.sessions_today = p.sessions_today;
-        current.parts_cart = p.cart;
-        [
-            current.pending_maintenance,
-            current.pending_amenity,
-            current.pending_warranty,
-        ] = p.costs;
-    }
+    let p = &s.property;
+    current.site_upgrades.clone_from(&p.upgrades);
+    current.service_strategy.clone_from(&p.strategy);
+    current.demand_state.traffic = p.traffic;
+    current
+        .demand_state
+        .connectors
+        .clone_from(&p.connector_demand);
+    current.rf_environment.clone_from(&p.radio);
+    current.solar_state.clone_from(&p.solar);
+    current.bess_state.clone_from(&p.battery);
+    current.utility_meter.clone_from(&p.meter);
+    current.power_history.clone_from(&p.power_history);
+    current.grid_events.clone_from(&p.grid_events);
+    current.site_energy_config.clone_from(&p.tariff);
+    current.charger_utilization = p.utilization;
+    current.total_revenue = p.revenue;
+    current.sessions_today = p.sessions_today;
+    current.parts_cart = p.cart;
+    [
+        current.pending_maintenance,
+        current.pending_amenity,
+        current.pending_warranty,
+    ] = p.costs;
     current.driver_count = s.visits.len();
     current.service_strategy.pricing.flat.price_kwh = s.price;
     current.grid_import = s.grid;
@@ -524,8 +506,8 @@ fn project_service(
                 charger_entity,
                 charger_id: s
                     .property
-                    .as_ref()
-                    .and_then(|p| p.cabinets.get(job.outlet))
+                    .cabinets
+                    .get(job.outlet)
                     .map_or_else(|| outlet.charger_id.serial.to_string(), |c| c.id.clone()),
             });
             continue;

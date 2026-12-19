@@ -17,9 +17,7 @@ use bevy::prelude::*;
 use kwt_server::{ChargerId, operations::Status};
 
 pub(super) fn validate(frame: &Snapshot) -> Result<(), String> {
-    let Some(company) = &frame.company else {
-        return Ok(());
-    };
+    let company = &frame.company;
     let mut last = (0, 0);
     if company.activity.len() > HISTORY {
         return Err("too much station history".into());
@@ -54,7 +52,7 @@ pub(super) fn validate(frame: &Snapshot) -> Result<(), String> {
 fn station_label(id: ChargerId, site: &Site) -> String {
     let index = site.outlets.iter().position(|o| o.charger_id == id);
     index
-        .and_then(|i| site.property.as_ref()?.cabinets.get(i))
+        .and_then(|i| site.property.cabinets.get(i))
         .map(|c| c.name.clone())
         .unwrap_or_else(|| format!("Charger {}", id.serial))
 }
@@ -185,7 +183,7 @@ fn format_notice(
         ),
         Fact::Grid { event, active } => {
             let site = site?;
-            let p = site.property.as_ref()?;
+            let p = &site.property;
             if *active {
                 let live = p.grid_events.active_event == Some(*event);
                 (
@@ -210,7 +208,7 @@ fn format_notice(
         }
         Fact::Overload { active } => {
             let site = site?;
-            let p = site.property.as_ref()?;
+            let p = &site.property;
             if *active {
                 (
                     fire_toasts::overload_notice(
@@ -244,7 +242,7 @@ fn format_notice(
         ),
         Fact::Demand { cost, peak } => {
             let s = site?;
-            let p = s.property.as_ref()?;
+            let p = &s.property;
             (
                 demand_toasts::demand_notice(
                     &DemandBurdenEvent {
@@ -365,9 +363,7 @@ pub(super) fn post_activity(
             sequence: 0,
         };
     }
-    let Some(company) = &frame.company else {
-        return;
-    };
+    let company = &frame.company;
     if company
         .activity
         .last()
@@ -435,9 +431,7 @@ pub(super) fn post_activity(
             if let Some(kind) = family {
                 commands.entity(e).insert(kind);
                 if let Some(s) = site
-                    && s.property
-                        .as_ref()
-                        .is_some_and(|p| !p.upgrades.has_power_management())
+                    && !s.property.upgrades.has_power_management()
                 {
                     commands.entity(e).insert(toast::UpgradeHint {
                         site: SiteId(s.id),

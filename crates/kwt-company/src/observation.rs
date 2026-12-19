@@ -5,12 +5,11 @@ use kwt_server::{EventBatch, Layout, NetworkId, Outlet, Visit, operations::Calen
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
-/// The part of Network::snapshot_for consumed by the game. No checkpoint
+/// A complete Company frame for the game. No checkpoint
 /// internals, credentials or transport details are needed on a client.
 #[derive(Clone, Deserialize)]
 pub struct Snapshot {
-    #[serde(default)]
-    pub interface_version: Option<u32>,
+    pub interface_version: u32,
     pub network_id: NetworkId,
     pub clock: kwt_server::NetworkClock,
     pub event_cursor: u64,
@@ -21,8 +20,7 @@ pub struct Snapshot {
     pub cash_cents: i64,
     pub delivered_wh: f64,
     pub calendar: Calendar,
-    #[serde(default)]
-    pub company: Option<CompanyFrame>,
+    pub company: CompanyFrame,
 }
 
 #[derive(Clone, Deserialize)]
@@ -35,8 +33,7 @@ pub struct Site {
     pub installation: u64,
     #[serde(default)]
     pub lot: Option<kwt_engine::grid::SiteGrid>,
-    #[serde(default)]
-    pub property: Option<Property>,
+    pub property: Property,
     pub tick: u64,
     pub utc_offset_seconds: i32,
     pub local_seconds: f32,

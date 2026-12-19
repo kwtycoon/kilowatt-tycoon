@@ -48,10 +48,7 @@ pub(super) fn project(
     if s.id != site.id.0 || scene.site != Some(site.id) {
         return;
     }
-    let Some(hero) = s.property.as_ref().map(|p| &p.hero) else {
-        patrol.next = None;
-        return;
-    };
+    let hero = &s.property.hero;
     if patrol.site != Some(site.id) || patrol.layout_revision != site.grid.revision {
         *patrol = Patrol {
             site: Some(site.id),
