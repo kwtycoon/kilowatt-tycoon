@@ -6,7 +6,9 @@ use bevy::prelude::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Phase {
+    #[cfg(feature = "v2")]
     Waiting,
+    #[cfg(feature = "v2")]
     Pending,
     Applied,
     Rejected,
@@ -36,7 +38,9 @@ impl Response {
 
     fn line(&self) -> String {
         let status = match self.phase {
+            #[cfg(feature = "v2")]
             Phase::Waiting => "Sending",
+            #[cfg(feature = "v2")]
             Phase::Pending => "Pending",
             Phase::Applied => "Applied",
             Phase::Rejected => "Unavailable",
@@ -70,6 +74,7 @@ impl ControlFeedback {
             self.history.push(response.clone());
         }
         self.seconds = match response.phase {
+            #[cfg(feature = "v2")]
             Phase::Pending | Phase::Waiting => 5.,
             Phase::Rejected => 4.,
             Phase::Applied => 2.,
@@ -194,6 +199,7 @@ fn display(
     };
     text.set_if_neq(Text::new(message.line()));
     color.set_if_neq(TextColor(match message.phase {
+        #[cfg(feature = "v2")]
         Phase::Waiting | Phase::Pending => Color::srgb_u8(255, 213, 129),
         Phase::Applied => Color::srgb_u8(137, 240, 193),
         Phase::Rejected => Color::srgb_u8(255, 160, 138),

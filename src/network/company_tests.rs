@@ -426,7 +426,10 @@ fn activity_is_scoped_persistent_and_read_locally_without_card_replay() {
     );
     // Present an active demand alert without mutating private host history.
     let facts = &mut frame.company.as_mut().unwrap().activity;
-    let alert = facts.iter_mut().find(|i| i.site == Some(1)).unwrap();
+    let alert = facts
+        .iter_mut()
+        .find(|i| i.site == Some(1) && matches!(i.event, Fact::Traffic(_)))
+        .expect("site one's new traffic action");
     alert.event = Fact::Demand {
         cost: 400.,
         peak: 190.,
