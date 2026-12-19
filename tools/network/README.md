@@ -6,6 +6,8 @@ Run two simulated charging sites in real time. The owner process keeps both site
 
 For a new integration run `make web-host` at the repository root. The [Company guide](../../spec/PROTOCOL_INTEGRATION.md) covers the private Wasm package, OCPP 1.6J and 2.0.1, OCPI 2.3.0 and recovery of in-flight commands. The Python pilot below remains a local demonstration with its own transport.
 
+For a repeatable experiment, run `node target/kwt-host/examples/scenario.mjs > outcomes.json` after `make web-host`. The [two-site scenario](../../spec/PROTOCOL_INTEGRATION.md#compare-repair-decisions) checks a restore and compares two technician dispatch policies with the same traffic and faults.
+
 ## Embed the simulation in Rust
 
 Use Rust 1.97.1 or newer. Run the [single-station example](../../crates/kwt-engine/examples/station.rs) for fixed stepping and metering or the [two-site example](../../crates/kwt-server/examples/multi_site.rs) for a shared clock, charger commands, subscriptions and mid-charge recovery. The [company host](../../crates/kwt-company/examples/company_host.rs) adds a price change, a repair and an occupied visit across UTC midnight. It compares restored and uninterrupted runs.

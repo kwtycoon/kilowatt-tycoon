@@ -5,13 +5,13 @@ Use this file to claim work, hand it off and decide whether to ship `v2.0.0`. Th
 | Milestone | Target | Original estimate | Tasks done | Exit gate |
 | --- | --- | --- | --- | --- |
 | [M1 Repository cleanup](#m1-repository-cleanup) | `alpha.1` | 1 week | 3 / 5 | A new contributor can build, test and launch from a clean checkout. |
-| [M2 Embeddable engine and server](#m2-embeddable-engine-and-server) | `alpha.2` | 2 weeks | 8 / 16 | External Rust and JS consumers run from tagged source and packages. The installed host passes [runtime](#sdk-005-verify-the-installed-host-in-workerd) and [protocol interoperability](#protocol-interoperability-gate) checks. |
+| [M2 Embeddable engine and server](#m2-embeddable-engine-and-server) | `alpha.2` | 2 weeks | 9 / 16 | External Rust and JS consumers run from tagged source and packages. The installed host passes [runtime](#sdk-005-verify-the-installed-host-in-workerd) and [protocol interoperability](#protocol-interoperability-gate) checks. |
 | [M3 Connected gameplay](#m3-connected-gameplay) | `alpha.3` | 2 weeks | 3 / 11 | Solo, controller and observer use the same game HUD. Two tabs can operate, observe and recover the same company. |
 | [M4 3D verification](#m4-3d-verification) | `beta.1` | 3 weeks | 0 / 7 | The [platform matrix](#platform-matrix), HUD comparisons and performance checks pass. |
 | [M5 Maintenance and CI](#m5-maintenance-and-ci) | `rc.1` | 1 week | 0 / 5 | Contributors and CI can reproduce the release checks, including shared HUD regressions. |
 | [M6 Release and distribution](#m6-release-and-distribution) | `v2.0.0` | 1 week | 1 / 5 | The verified artifacts are published and the live smoke test passes. |
 
-Fifteen of 49 tasks have passed every check. All six milestones remain open. The count includes 48 required tasks and one recommended task, [SDK-006](#sdk-006-publish-deterministic-integration-scenarios). The original ten-week estimate assumed one developer and predates the protocol and shared HUD gates. [Deferred work](#deferred-work) stays outside the counts and gates.
+Sixteen of 49 tasks have passed every check. All six milestones remain open. The count includes 48 required tasks and one recommended task, [SDK-006](#sdk-006-publish-deterministic-integration-scenarios). The original ten-week estimate assumed one developer and predates the protocol and shared HUD gates. [Deferred work](#deferred-work) stays outside the counts and gates.
 
 ## Release assessment
 
@@ -197,14 +197,15 @@ For each result, record the revision, host archive digest, peer implementation a
 
 ### SDK-006 Publish deterministic integration scenarios
 
-- [ ] **In progress** · Codex · `v2` · 2026-12-19 · **Recommended** for v2.0 · Needs SRV-001
-  - [ ] Provide a browser-free fixture using the existing [scenario inputs](../crates/kwt-server/src/scenario.rs). Pin the epoch, seeds, sites, arrival times, energy, patience, scheduled faults, technician availability, travel and repair times.
-  - [ ] Fork a checkpoint. Verify that identical inputs and decisions reproduce the same events and totals. Let the host change decisions on one fork while preserving external conditions. Keep the decision policy in the host.
-  - [ ] Export [machine-readable outcomes](../crates/kwt-server/src/business.rs) with stable IDs and units. Cover served, retried and abandoned drivers, successful and failed attempts, Wh, charging revenue, downtime, availability, repair costs, technician time and operating profit.
+- [x] **Done** · Codex · `v2` · 2026-12-19 · **Recommended** for v2.0 · Needs SRV-001
+  - [x] Provide a browser-free fixture using the existing [scenario inputs](../crates/kwt-server/src/scenario.rs). Pin the epoch, seeds, sites, arrival times, energy, patience, scheduled faults, technician availability, travel and repair times.
+  - [x] Fork a checkpoint. Verify that identical inputs and decisions reproduce the same events and totals. Let the host change decisions on one fork while preserving external conditions. Keep the decision policy in the host.
+  - [x] Export [machine-readable outcomes](../crates/kwt-server/src/business.rs) with stable IDs and units. Cover served, retried and abandoned drivers, successful and failed attempts, Wh, charging revenue, downtime, availability, repair costs, technician time and operating profit.
+  - Evidence — `611f92c` plus the [installed scenario](../examples/connected/scenario.mjs) · Linux, Node 22.24.0, `wasm-dev` · [offline package test](../tools/network/test-package.sh). Replaying from tick 150 reproduced 2,391 ordered events, three decisions and the business totals at tick 7,200. Two served, one retry, one abandonment, two successful and two failed attempts. Moving the second site's dispatch from 5 to 110 seconds increased downtime on its first charger from 1,220 to 4,070 ticks. The alternate cabinet served the later driver. Both runs charged 134 cents, spent 55,126 cents on repairs and ended with a 55,814-cent operating loss. [Reproduce and export JSON](PROTOCOL_INTEGRATION.md#compare-repair-decisions).
 
 ### PROTO-001 Publish the protocol support matrix
 
-- [ ] **Open** · Unassigned
+- [ ] **In progress** · Codex · `v2` · 2026-12-19
   - [ ] Inventory all 28 [OCPP 1.6J](../crates/kwt-ocpp/src/v16.rs) and 64 [OCPP 2.0.1](../crates/kwt-ocpp/src/v201.rs) actions and the [OCPI 2.3.0 modules and roles](../crates/kwt-ocpi/src/wire.rs). Classify each operation as simulated, host-delegated or unsupported. Include direction, supported parameters, rejection behavior and a test reference.
   - [ ] Document which operations change physical state, which require a host reply and when a queued command becomes final. Verify the matrix against both catalogues and OCPI discovery. Flag coverage drift in CI.
   - [ ] Link the matrix from the [integration guide](PROTOCOL_INTEGRATION.md). Distinguish the connected adapters from the [solo feed](PROTOCOL_FEED.md) and [Python pilot](../tools/network/README.md). State the limits of the tested profiles.

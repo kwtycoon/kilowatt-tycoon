@@ -53,4 +53,13 @@ node node_modules/@kwt/host/smoke.mjs
 cp -R node_modules/@kwt/host/examples .
 cp "$integration" .
 node examples/protocol-host.mjs
+node examples/scenario.mjs > scenario.json
+node --input-type=module <<'JS'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+const run = JSON.parse(readFileSync('scenario.json'))
+assert.equal(run.replay_matched, true)
+assert.notEqual(run.early.events_sha256, run.late.events_sha256)
+console.log('Restored two-site scenario matched all', run.early.event_count, 'events and totals')
+JS
 node --test test-connected.mjs

@@ -11,6 +11,7 @@ Run `make web` at the repository root after the [web prerequisites](../README.md
 | `manifest.json` | Host compatibility metadata and binding hashes. `JSON.parse(release_manifest())` reads the versions and revisions directly from the loaded Wasm. |
 | `smoke.mjs` | Run with Node 24 in the host directory. Only the test supplies simulated peer replies. |
 | `examples/serve.mjs` | Connect two regular game tabs to an in-memory Node host on loopback. Pass the unpacked public game directory as the first argument. |
+| `examples/scenario.mjs` | Replay a checkpoint and compare two repair schedules with the same traffic. Outputs JSON. |
 | `examples/protocol-host.mjs` | Restart a company with OCPP and OCPI state and handle an outstanding boot reply. Uses local fixtures for both OCPP versions. |
 
 The browser and the authority can run on different machines. The private host owns all connections, credentials, grants, routing, persistence and scheduling. Run `node node_modules/@kwt/host/examples/protocol-host.mjs` in a consumer project after installing the archive. For a local game, run `node node_modules/@kwt/host/examples/serve.mjs ./game` with the extracted game in `./game`. The demo lets any local user join. Use your own authentication, site permissions and storage before deploying.
@@ -95,6 +96,18 @@ const traffic_profile = { custom: {
 ```
 
 Put `traffic_profile` on the site. Omitted custom fields inherit defaults. The 24 relative weights begin at local midnight. The maximum is one arrival per second per site. The game's `traffic_level` scales future realistic or custom arrivals by 100% (`high`, default), 25% (`medium`), 5% (`low`) or zero (`off`). Fixed accelerated waves, scenario bookings and fleet schedules retain their own timing. Restoring retains the seed, profile, level, cutoff and elapsed time.
+
+## Compare repair decisions
+
+After installing the host, run the [Node example](../examples/connected/scenario.mjs) without a browser or network connection.
+
+```sh
+node node_modules/@kwt/host/examples/scenario.mjs > outcomes.json
+```
+
+The example calls `configure_scenario` once before tick one with [fixed inputs](../crates/kwt-server/src/scenario.rs). Two Express sites share a technician. A cable fails at site 2. At site 1 an unapproved connection loses its cabinet to a fault. The driver moves to a second unit, where the host grants the new attempt. The early and late policies differ only in when the host requests the site 2 repair. Pending dispatch does not imply a completed repair.
+
+The program compares every event, decision and cumulative [business report](../crates/kwt-server/src/business.rs) between the original and an identical replay from tick 150. It then runs the late policy from the same checkpoint. JSON includes the inputs, units, ordered event digests, decisions and both reports. Compare chargers by location and serial. Time runs at 30 ticks per second and availability is a fraction. A retried driver can finish successfully. Count served and abandoned visits separately from attempts. Energy includes all delivered Wh, including energy delivered before a failed attempt. Operating profit includes accrued expenses.
 
 ## Connect game clients
 
