@@ -1,0 +1,41 @@
+# Independent charging protocol checks
+
+Run this from the repository root on Linux after `make web`.
+
+```sh
+sh tools/network/interop/run.sh
+```
+
+For an existing build, point `CARGO_TARGET_DIR` at the directory containing `kwt-web-release.json` and both archives. Use Node 22.24 or 24, npm, Git, OpenSSL, Rust 1.96 or newer, a C toolchain and uv with Python 3.12. The [runner](run.sh) verifies the package pair and installs the host archive offline in an empty consumer. It needs network access to obtain the independent peers and their dependencies. It builds the test-only Rust binary under the target directory. It creates temporary test keys, a virtual environment and a detached upstream checkout and removes them on exit.
+
+* [EVerest ocpp-csms](https://github.com/EVerest/ocpp-csms/tree/3f3240c505df906867833ba63fd0fb28fba9ade8) runs its unmodified 1.6 and 2.0.1 central systems. [The controller](csms.py) selects the upstream class and invokes its management API. OCPP calls and results cross five negotiated loopback WebSockets per run. EVerest approves online requests. Denial uses its configuration and SendLocalList calls to install a blocked token before the next arrival.
+* [ocpi-kit 0.10.0](https://docs.rs/ocpi-kit/0.10.0/ocpi_kit/) runs its registration client, typed modules, eMSP test peer, receiver stores and callback router over HTTPS. [The eMSP process](emsp.rs) initiates requests and records typed callbacks. [The host](roaming.mjs) authenticates the test partner, discovers receiver URLs, forwards the unmodified JSON payloads and acknowledges deliveries. Trust the ephemeral CA only for this test. All exchanges use synthetic identities on loopback.
+* The pipes select operations and read observations. [Assertions](reconcile.mjs) compare the actual responses, peer stores, register samples, company journal, adapter readings and receipts. These checks cover the [two-site exercise](../../../spec/NETWORK_SIMULATOR.md#two-site-integration-test). They do not certify a deployment, online refusal handling, TLS for OCPP, certificate provisioning or every action in the [support matrix](../../../spec/PROTOCOL_SUPPORT.md).
+
+## M2 trace
+
+Tested 2026-12-19 UTC with Linux, Node 22.24.0, Python 3.12, ocpp 2.0.0 and websockets 13.1. The EVerest revision above pins Josev at `6aaaacf690008217bd094447d91c2a723c6261ee`. Both protocol runs used the same installed host.
+
+* Source [`e2330b2`](https://github.com/kwtycoon/kilowatt-tycoon/commit/e2330b2271c07f037ee7cc218a84988bc904e34b)
+* Host SHA-256 `d25ad479dab76429e66b242c3645dea276f36a787bfc5cee40cabc5111f37302`
+* Game SHA-256 `12ee77f3b25dd2b5e5fdc7e70c9a841eb61bb7746575b6b061bae5b04a9324e3`
+
+| Operation | Expected | Observed in each run |
+| --- | --- | --- |
+| Boot, heartbeat and admission | 5 registered cabinets, 4 allowed visits, 1 denied | All five booted and sent heartbeats. The second attempt on DC-01 was refused before energy or payment. |
+| At 95 s, cap DC-01 at 20 kW and withdraw AC-03 | DC-02 takes the released capacity. AC-01 and AC-02 stay at 11.5 kW | DC loads went from 138 and 19.32 to 20 and 137.32 kW. The other site held at 23 kW. |
+| Reconnect DC-01 during the cap, restore AC-03, clear cap, remotely stop DC-01 | Same transaction, no duplicated start, continuous billing | DC loads returned to 138 and 19.32 kW, then 0 and 138 kW. One receipt on DC-01. |
+| Discover OCPI 2.3.0, exchange credentials, page by one, round-trip an RFID token | 8 interfaces, 2 locations, 5 EVSEs, 7 connectors, 2 tariffs | All present. AC-03 changed to INOPERATIVE while the four other EVSEs stayed CHARGING. |
+| Read 4 active sessions. Set, query and clear a profile on AC-01, stop AC-02 | 4 immediate replies followed by 4 distinct callbacks | All accepted. Readback 3,500 W. AC-01 returned to 11.5 kW, AC-02 went to zero. |
+| Settle, restore, resend the same stop | One CDR per sale. No duplicate command or income | 4 CDRs matched the completed sessions on both push and pull. $3.97 of energy and two local $0.02 idle fees posted once. |
+
+The network code is `E01`. Each row below used connector 1, attempt 1 and physical session 1 on its own cabinet. Joining by transaction number alone would conflate four different visits. OCPP 1.6J shows the number issued by the CSMS. OCPP 2.0.1 shows the station ID for the transaction and inclusive sequence range.
+
+| EVSE | 1.6J number | 2.0.1 ID and sequence | Wh measured | Energy charge |
+| --- | --- | --- | ---: | ---: |
+| E01-1-1 | 1 | `1-1` · 0–87 | 3,034.444 | $1.37 |
+| E01-1-2 | 1 | `2-1` · 0–194 | 5,000 | $2.25 |
+| E01-2-1 | 1 | `1-1` · 0–161 | 500 | $0.22 |
+| E01-2-2 | 1 | `2-1` · 0–94 | 297.083 | $0.13 |
+
+The test matched 532 periodic 1.6J registers and 540 2.0.1 registers including start and end. [Rounding and meter tolerances](../../../spec/PROTOCOL_INTEGRATION.md#reconcile-a-charge) apply. Rerun against the exact candidate and copy only the redacted summary, digest, source revision and date into the [release evidence](../../../spec/V2_RELEASE_PLAN.md#protocol-interoperability-gate).

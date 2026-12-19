@@ -5,13 +5,13 @@ Use this file to claim work, hand it off and decide whether to ship `v2.0.0`. Th
 | Milestone | Target | Original estimate | Tasks done | Exit gate |
 | --- | --- | --- | --- | --- |
 | [M1 Repository cleanup](#m1-repository-cleanup) | `alpha.1` | 1 week | 3 / 5 | A new contributor can build, test and launch from a clean checkout. |
-| [M2 Embeddable engine and server](#m2-embeddable-engine-and-server) | `alpha.2` | 2 weeks | 13 / 16 | External Rust and JS consumers run from tagged source and packages. The installed host passes [runtime](#sdk-005-verify-the-installed-host-in-workerd) and [protocol interoperability](#protocol-interoperability-gate) checks. |
+| [M2 Embeddable engine and server](#m2-embeddable-engine-and-server) | `alpha.2` | 2 weeks | 14 / 16 | External Rust and JS consumers run from tagged source and packages. The installed host passes [runtime](#sdk-005-verify-the-installed-host-in-workerd) and [protocol interoperability](#protocol-interoperability-gate) checks. |
 | [M3 Connected gameplay](#m3-connected-gameplay) | `alpha.3` | 2 weeks | 6 / 11 | Solo, controller and observer use the same game HUD. Two tabs can operate, observe and recover the same company. |
 | [M4 3D verification](#m4-3d-verification) | `beta.1` | 3 weeks | 1 / 7 | The [platform matrix](#platform-matrix), HUD comparisons and performance checks pass. |
 | [M5 Maintenance and CI](#m5-maintenance-and-ci) | `rc.1` | 1 week | 1 / 5 | Contributors and CI can reproduce the release checks, including shared HUD regressions. |
 | [M6 Release and distribution](#m6-release-and-distribution) | `v2.0.0` | 1 week | 1 / 5 | The verified artifacts are published and the live smoke test passes. |
 
-Twenty-five of 49 tasks have passed every check. All six milestones remain open. The count includes 48 required tasks and one recommended task, [SDK-006](#sdk-006-publish-deterministic-integration-scenarios). The original ten-week estimate assumed one developer and predates the protocol and shared HUD gates. [Deferred work](#deferred-work) stays outside the counts and gates.
+Twenty-six of 49 tasks have passed every check. All six milestones remain open. The count includes 48 required tasks and one recommended task, [SDK-006](#sdk-006-publish-deterministic-integration-scenarios). The original ten-week estimate assumed one developer and predates the protocol and shared HUD gates. [Deferred work](#deferred-work) stays outside the counts and gates.
 
 ## Release assessment
 
@@ -21,7 +21,7 @@ Twenty-five of 49 tasks have passed every check. All six milestones remain open.
 | --- | --- |
 | Can we close M1? | The [root guide](../README.md) covers players and integrators. The Linux and macOS builds passed. Complete the contributor walkthrough and licensing review. |
 | Can another application run the game? | [All three Rust examples](../tools/network/README.md#embed-the-simulation-in-rust) run independently. [The installed example](CONNECTED_PLAY.md#try-the-installed-host) served the regular game to two tabs. The [handoff and recovery checks](#net-003-verify-two-tab-control-and-recovery) passed. The [local workerd test](#sdk-005-verify-the-installed-host-in-workerd) restored both adapters mid-charge. Repeat against the candidate tag. |
-| Can an external system operate the network? | [SDK-001](#sdk-001-check-the-existing-wasm-host-archive) passed with simulated peers. The [interoperability gate](#protocol-interoperability-gate) remains open for both OCPP versions and OCPI 2.3.0. |
+| Can an external system operate the network? | The installed host passed [independent tests](../tools/network/interop/README.md#m2-trace) with EVerest for OCPP 1.6J and 2.0.1 and ocpi-kit for OCPI 2.3.0. Repeat the [interoperability gate](#protocol-interoperability-gate) for the candidate. |
 | Is the shared HUD ready? | Both connected roles opened all six Manage entries. [Compare solo and connected play](#hud-001-verify-the-shared-game-hud), verify the effects of each setting and test feedback during recovery. The [visual comparison](#3d-002-verify-rendering-and-interaction) remains open. |
 | Which connected controls still need work? | Of 144 writes, 68 are routed, 30 partial and 46 missing. [Classify release scope](#hud-004-account-for-every-control) before the [packaged host audit](#net-007-audit-connected-controls-and-verify-the-packaged-host). Some of the remainder belongs to NET-008. |
 | Can we ship the 3D build? | The [solo checks](#qa-001-play-a-solo-company-through-multiple-days) cover all eight properties. The [service-shift recovery test](#qa-002-verify-repairs-and-persistence) now passes. Verify mid-shift view switching, frame budgets, two-hour soak and [platform matrix](#platform-matrix). |
@@ -70,9 +70,9 @@ Copy these lines under a task as needed. Keep large logs and captures in linked 
 
 | Protocol | Independent peer | M2 evidence | Candidate evidence |
 | --- | --- | --- | --- |
-| OCPP 1.6J | Charging station management system (CSMS) | ⬜ Pending | ⬜ Pending |
-| OCPP 2.0.1 | CSMS | ⬜ Pending | ⬜ Pending |
-| OCPI 2.3.0 | E-mobility service provider (eMSP) | ⬜ Pending | ⬜ Pending |
+| OCPP 1.6J | Charging station management system (CSMS) | [✅ Passed](../tools/network/interop/README.md#m2-trace) | ⬜ Pending |
+| OCPP 2.0.1 | CSMS | [✅ Passed](../tools/network/interop/README.md#m2-trace) | ⬜ Pending |
+| OCPI 2.3.0 | E-mobility service provider (eMSP) | [✅ Passed](../tools/network/interop/README.md#m2-trace) | ⬜ Pending |
 
 For each result, record the revision, host archive digest, peer implementation and version, date and tested operations. Link a redacted trace comparing expected and observed outcomes. Use synthetic identities. Keep credentials, private host code, deployment configuration and raw partner logs outside the repository. Rerun affected rows when the artifact or tested behavior changes.
 
@@ -216,11 +216,11 @@ For each result, record the revision, host archive digest, peer implementation a
 
 ### PROTO-002 Verify independent peers
 
-- [ ] **In progress** · Codex · `v2` · 2026-12-19 · Needs PROTO-001, SDK-001
-  - [ ] Run the [two-site test](NETWORK_SIMULATOR.md#two-site-integration-test) through the installed package with an independent CSMS for each OCPP version. Exercise registration, heartbeat, accepted and denied admission, metering, profile changes, remote stop and reconnect. Match the CSMS-issued 1.6J transaction number or station-issued 2.0.1 ID and sequence to the physical session.
-  - [ ] Connect the same Company to an independent OCPI 2.3.0 eMSP. Verify discovery, host-mediated credentials, paged inventory, tariffs, tokens, active sessions, charging profiles, asynchronous command callbacks and final charge detail records (CDRs).
-  - [ ] Correlate each peer's messages with the same network, cabinet, connector, attempt and session. Confirm another site's traffic remains independent. Complete the M2 column of the [interoperability table](#protocol-interoperability-gate) for all three rows.
-  - Handoff — Testing the installed archive with EVerest ocpp-csms and ocpi-kit on loopback. Keep the candidate column open until the release build is identified and independently rerun.
+- [x] **Done** · Codex · `v2` · 2026-12-19 · Needs PROTO-001, SDK-001
+  - [x] Run the [two-site test](NETWORK_SIMULATOR.md#two-site-integration-test) through the installed package with an independent CSMS for each OCPP version. Exercise registration, heartbeat, accepted and denied admission, metering, profile changes, remote stop and reconnect. Match the CSMS-issued 1.6J transaction number or station-issued 2.0.1 ID and sequence to the physical session.
+  - [x] Connect the same Company to an independent OCPI 2.3.0 eMSP. Verify discovery, host-mediated credentials, paged inventory, tariffs, tokens, active sessions, charging profiles, asynchronous command callbacks and final charge detail records (CDRs).
+  - [x] Correlate each peer's messages with the same network, cabinet, connector, attempt and session. Confirm another site's traffic remains independent. Complete the M2 column of the [interoperability table](#protocol-interoperability-gate) for all three rows.
+  - Evidence — [Independent two-site run and trace](../tools/network/interop/README.md#m2-trace) · The installed archive passed with EVerest ocpp-csms over five WebSockets per version and ocpi-kit over HTTPS. Both runs matched four visits, a CSMS-issued local blocklist denial, a reconnect, four asynchronous callbacks and four CDRs. Company income split into $3.97 of energy and $0.04 of local idle fees. The same stop after recovery created no second payment. Repeat against the release candidate.
 
 ### PROTO-003 Recover interrupted protocol operations
 

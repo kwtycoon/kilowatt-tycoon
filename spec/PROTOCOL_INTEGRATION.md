@@ -266,6 +266,10 @@ const active = request(cpo, 'sessions').body.data.filter(s => s.status === 'ACTI
 
 The host can register adapters before the first tick. Hardware controls require installation on the first step. `equipment()` returns a cabinet ID, pad, rating, EVSE and `[connectorId, standard]` pairs. Key durable mappings by network and installation. Upgrades retain those IDs. A replacement gets a new serial, even at the same tile. A retired station reports `is_retired()` and the OCPI location keeps the removed EVSE. Close its connection and create a new station for the new ID.
 
+## Test against independent peers
+
+After `make web`, run `sh tools/network/interop/run.sh` from the checkout. The [setup and trace](../tools/network/interop/README.md) describe the test dependencies, limits and results. It uses one installed company for five real WebSocket connections to EVerest and simultaneous HTTPS exchanges with the ocpi-kit eMSP. The peers run on loopback with temporary test credentials. This optional test downloads the upstream software separately. Neither peer ships with the game or host.
+
 ## Reconcile a charge
 
 Start with the same network, physical charger, connector, attempt and session. Use the transaction number from the CSMS for 1.6J and the transaction ID and sequence from the station for 2.0.1. Compare each OCPP timestamp to the physical reading at that tick. The [installed billing tests](../tools/network/test-billing.mjs) exercise both versions.
