@@ -172,10 +172,12 @@ Navigate to the Rent tab and select your level.
 ### Screenshot mode
 
 ```bash
-cargo run --release -- --screenshot
+cargo run --locked --release -- --screenshot
 ```
 
-Auto-captures a PNG of each level into `spec/levels/`.
+This captures a PNG of each level in `target/levels/` with the simulation clock paused.
+Use `KW_VERIFY_DIR` to choose a different parent directory or add `--3d` for the live renderer.
+Review the results before copying selected images into `spec/levels/` for the guide.
 
 ### Scooter scenario
 

@@ -4,13 +4,14 @@
 //! 1. Bypasses the main menu
 //! 2. Loads each site archetype in sequence
 //! 3. Takes a screenshot of each
-//! 4. Saves to `spec/levels/` with descriptive names
+//! 4. Saves to `target/levels/` or `$KW_VERIFY_DIR/levels/`
 //! 5. Exits when complete
 
 use bevy::app::AppExit;
 use bevy::ecs::message::MessageWriter;
 use bevy::prelude::*;
-use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk};
+use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
+use std::path::{Path, PathBuf};
 
 use crate::events::SiteSoldEvent;
 use crate::resources::{
@@ -57,7 +58,7 @@ pub enum ScreenshotState {
     TakingScreenshot,
     /// Waiting for the renderer to return the requested frame
     WaitingForCapture,
-    /// A listing or rental was unavailable
+    /// The lot could not be loaded or its image could not be written
     Failed,
     /// Screenshot saved, advancing to next
     Advancing,
@@ -78,7 +79,21 @@ fn get_screenshot_filename(index: usize, archetype: SiteArchetype) -> String {
         SiteArchetype::Curbside => "canal_street",
         SiteArchetype::Dirtworks => "dirtworks_depot",
     };
-    format!("spec/levels/level_{:02}_{}.png", level_num, name)
+    format!("level_{:02}_{}.png", level_num, name)
+}
+
+fn write_capture(
+    image: &Image,
+    directory: &Path,
+    name: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
+    std::fs::create_dir_all(directory)?;
+    image
+        .clone()
+        .try_into_dynamic()?
+        .into_rgb8()
+        .save(directory.join(name))?;
+    Ok(())
 }
 
 /// Run condition: screenshot mode is enabled
@@ -184,22 +199,33 @@ pub fn screenshot_automation_system(
         ScreenshotState::TakingScreenshot => {
             let current_archetype = archetypes[mode.current_index];
             let filename = get_screenshot_filename(mode.current_index, current_archetype);
+            let directory = std::env::var_os("KW_VERIFY_DIR")
+                .filter(|path| !path.is_empty())
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from("target"))
+                .join("levels");
 
             info!(
                 "Screenshot mode: Capturing {} -> {}",
                 current_archetype.display_name(),
-                filename
+                directory.join(&filename).display()
             );
 
             // Spawn screenshot capture
-            commands
-                .spawn(Screenshot::primary_window())
-                .observe(save_to_disk(filename))
-                .observe(
-                    |_: On<ScreenshotCaptured>, mut mode: ResMut<ScreenshotMode>| {
-                        mode.state = ScreenshotState::Advancing;
-                    },
-                );
+            commands.spawn(Screenshot::primary_window()).observe(
+                move |capture: On<ScreenshotCaptured>, mut mode: ResMut<ScreenshotMode>| {
+                    match write_capture(&capture.image, &directory, &filename) {
+                        Ok(()) => mode.state = ScreenshotState::Advancing,
+                        Err(error) => {
+                            error!(
+                                "Failed to write {}: {error}",
+                                directory.join(&filename).display()
+                            );
+                            mode.state = ScreenshotState::Failed;
+                        }
+                    }
+                },
+            );
             mode.state = ScreenshotState::WaitingForCapture;
         }
         ScreenshotState::Advancing => {

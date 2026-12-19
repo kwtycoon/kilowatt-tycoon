@@ -10,7 +10,7 @@
 //! - `--network-demo` with v2 connects the game to an in-process network.
 //! - `--verify-3d` exercises placement and charging on the original game.
 //! - `--mute` runs without a native audio device. Automatic for tests and captures.
-//! - `--screenshot`: Capture screenshots of all levels to `spec/levels/`
+//! - `--screenshot` captures all levels to `target/levels/` or `$KW_VERIFY_DIR/levels/`.
 
 use bevy::asset::AssetMetaCheck;
 use bevy::prelude::*;
@@ -66,7 +66,7 @@ fn start_in_3d() -> bool {
         .any(|s| s == "view=2d")
 }
 
-fn main() {
+fn main() -> AppExit {
     // WASM: install panic hook so panics show in the browser console
     #[cfg(target_arch = "wasm32")]
     console_error_panic_hook::set_once();
@@ -129,7 +129,7 @@ fn main() {
     #[cfg(feature = "v2")]
     if connected && let Err(error) = live::network::connect(&mut app, screenshot_mode) {
         eprintln!("Unable to join network: {error}");
-        return;
+        return AppExit::error();
     }
     app.add_plugins(ChargeOpsPlugin);
     if !live {
@@ -168,7 +168,7 @@ fn main() {
 
     // Render extraction needs the first PostUpdate, including the mesh
     // asset events for Bevy's fallback buffers, even during web startup.
-    app.run();
+    app.run()
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
