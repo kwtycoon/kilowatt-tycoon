@@ -28,7 +28,7 @@ use wire::{Cached, Delivery, valid_url};
 pub use wire::{Method, Outbound, Query, Request, Response};
 
 pub const VERSION: &str = "2.3.0";
-pub const CHECKPOINT_VERSION: u32 = 1;
+pub const CHECKPOINT_VERSION: u32 = 2;
 
 /// Hosts can give each site its own advertised geography. The default is
 /// explicitly a private simulation fixture with no real-world address.

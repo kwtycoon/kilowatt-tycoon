@@ -63,6 +63,7 @@ impl Outlet {
         vehicle_id: Option<&str>,
         lead: usize,
         supervised: bool,
+        connected_tick: u64,
         events: &mut Vec<Transition>,
     ) {
         let attempt = AttemptId {
@@ -70,6 +71,7 @@ impl Outlet {
             number: self.attempt,
         };
         self.contact = Some(Contact {
+            connected_tick,
             attempt,
             visit: visit.into(),
             session: None,

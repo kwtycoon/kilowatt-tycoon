@@ -61,7 +61,7 @@ JS
 node node_modules/@kwt/host/smoke.mjs
 # Run from outside node_modules as a new application using only the public package.
 cp -R node_modules/@kwt/host/examples .
-cp "$checks/test-connected.mjs" "$checks/test-routing.mjs" .
+cp "$checks/test-connected.mjs" "$checks/test-routing.mjs" "$checks/protocol-fixture.mjs" "$checks/test-recovery.mjs" .
 node examples/protocol-host.mjs
 node examples/scenario.mjs > scenario.json
 node --input-type=module <<'JS'
@@ -72,4 +72,4 @@ assert.equal(run.replay_matched, true)
 assert.notEqual(run.early.events_sha256, run.late.events_sha256)
 console.log('Restored two-site scenario matched all', run.early.event_count, 'events and totals')
 JS
-node --test test-connected.mjs test-routing.mjs
+node --test test-connected.mjs test-routing.mjs test-recovery.mjs

@@ -329,6 +329,7 @@ fn observe(
                 (!driver.evcc_id.is_empty()).then_some(driver.evcc_id.as_str()),
                 head,
                 control.supervised,
+                tick,
                 &mut pending.0,
             );
         }

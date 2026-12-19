@@ -350,6 +350,69 @@ fn one_contact_one_session_across_pause_resume_stop_and_checkpoint() {
 }
 
 #[test]
+fn admission_deadlines_survive_restart_and_bind_only_the_seated_attempt() {
+    let config = Config {
+        supervised: true,
+        admission_timeout_ticks: Some(3),
+        arrivals_until: 1,
+        ..Config::accelerated(1, Layout::Express)
+    };
+    for invalid in [
+        Config {
+            supervised: false,
+            ..config.clone()
+        },
+        Config {
+            admission_timeout_ticks: Some(0),
+            ..config.clone()
+        },
+    ] {
+        assert!(Network::new(vec![invalid]).is_err());
+    }
+    let mut live = Network::new(vec![config]).unwrap();
+    let contact = waiting(&mut live);
+    assert_eq!(live.tick, contact.connected_tick);
+    let admit = Operation::Authorize {
+        visit: contact.visit.clone(),
+        attempt: contact.attempt,
+        allow: true,
+    };
+    let cursor = live.event_cursor();
+    live.step();
+    live.step();
+    let mut resumed = Network::restore(&live.checkpoint().unwrap()).unwrap();
+    assert_eq!(first(&resumed).contact.as_ref(), Some(&contact));
+    assert!(first(&resumed).awaiting_admission);
+    let mut on_time = Network::restore(&resumed.checkpoint().unwrap()).unwrap();
+    assert_eq!(issue(&mut on_time, admit.clone()).status, Pending);
+    step_until(&mut on_time, |n| first(n).wh > 0.);
+    for n in [&mut live, &mut resumed] {
+        n.step();
+        assert_eq!(n.tick, contact.connected_tick + 3);
+        assert!(!first(n).awaiting_admission);
+        assert_eq!(issue(n, admit.clone()).status, Rejected);
+        step_until(n, |n| first(n).contact.is_none());
+        assert_eq!(first(n).receipts, 0);
+        assert_eq!(first(n).wh, 0.);
+        let events = n.events_since(cursor).unwrap().events;
+        let decisions: Vec<_> = events
+            .iter()
+            .filter_map(|e| match e.event {
+                Transition::AuthorizationDecided { attempt, allow } => {
+                    Some((e.tick, attempt, allow))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            decisions,
+            [(contact.connected_tick + 3, contact.attempt, false)]
+        );
+    }
+    assert_eq!(live.events_since(cursor), resumed.events_since(cursor));
+}
+
+#[test]
 fn refusal_or_unlock_releases_the_attempt_without_a_sale() {
     for deny in [true, false] {
         let mut n = network(true);

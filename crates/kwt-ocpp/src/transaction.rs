@@ -161,9 +161,6 @@ impl Station {
                 self.commands.cancel_queued(
                     |e| matches!(e,Effect::Admission{attempt,..} if *attempt==contact.attempt),
                 );
-                self.link
-                    .queue
-                    .retain(|c| !matches!(c.origin,Origin::Authorize(a) if a==n));
                 if self
                     .plug
                     .as_ref()
@@ -341,9 +338,27 @@ impl Station {
         if let Some(p) = self.plug.as_mut().filter(|p| p.attempt.number == n) {
             p.finished = true;
         }
+        // Unsent requests for a refused contact must not become a fresh
+        // remote transaction after reconnect. A CALL already handed off is
+        // ambiguous and still needs its original reply. An externally admitted
+        // physical session must keep its start even if the link was offline.
+        self.link
+            .queue
+            .retain(|c| !matches!(c.origin, Origin::Authorize(a) if a == n));
         let Some(tx) = self.transactions.get_mut(&n) else {
             return;
         };
+        if tx.session.is_none()
+            && let Some(index) = self
+                .link
+                .queue
+                .iter()
+                .position(|c| matches!(c.origin, Origin::Start(a) if a == n))
+        {
+            self.link.queue.remove(index);
+            self.transactions.remove(&n);
+            return;
+        }
         if tx.ending.is_some() {
             return;
         }

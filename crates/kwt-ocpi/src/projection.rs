@@ -384,6 +384,7 @@ impl Cpo {
             } => {
                 if let Some(p) = self.ports.get_mut(&uid) {
                     p.contact = Some(Contact {
+                        connected_tick: self.clock.tick,
                         attempt: *attempt,
                         visit: visit.clone(),
                         session: None,

@@ -29,7 +29,9 @@ Supply a durable, unique `NetworkId` to `Network::with_id` or `Company::with_id`
 | `AttemptId` | A connector and the cabinet's fitting counter. A refused contact can end without a charging session. |
 | `SessionId` | A charger and a serial allocated when the engine starts charging. Suspension, resumption, a power limit or restoring a checkpoint keeps the same session. |
 
-Use `network.locations()` for named locations, tariffs and live outlets, `network.equipment()` for typed inventory and `network.outlet(charger_id)` for current status, register, limits, reservations and physical contact. A `Contact` binds a site-local visit to its attempt and optional session. It remains available during physical release. Check `charging` to distinguish a live session from a closed one whose connector is still seated. The zero-based outlet index, game entity, vehicle name and display label are local implementation details.
+Use `network.locations()` for named locations, tariffs and live outlets, `network.equipment()` for typed inventory and `network.outlet(charger_id)` for current status, register, limits, reservations and physical contact. A `Contact` binds a site-local visit to its attempt, `connected_tick` and optional session. It remains available during physical release. Check `charging` to distinguish a live session from a closed one whose connector is still seated. The zero-based outlet index, game entity, vehicle name and display label are local implementation details.
+
+Sites using `supervised: true` can set `admission_timeout_ticks` to a positive integer. For example, `900` allows 30 seconds at 30 Hz. The server denies an unanswered contact at `connected_tick + admission_timeout_ticks` before exposing that tick to the host. The refusal closes the authorization once. The driver releases the cable normally. Omit this field when the host handles expiry.
 
 ## Submit commands between fixed steps
 
@@ -84,7 +86,7 @@ Every full or filtered frame carries the same [UTC clock](PROTOCOL_INTEGRATION.m
 
 Checkpoint the owner between completed ticks. Restore with the matching `Network::restore` or `Company::restore`. Persist the checkpoint and the host's corresponding consumer state together. The network-level `delivered_wh` field always sums the lifetime meter readings of every installation, including retired equipment and sites outside the current view. The checkpoint includes the namespace, installation and session counters, active attempts and permits, meter registers, holds, ordered history and cursor. Restore validates the saved layout revision, equipment, occupants and history before returning the replacement world. It emits no synthetic installation, admission or sale.
 
-Only network checkpoint format **5** is supported. It preserves tick zero in UTC, each site's offset, traffic profile, demand settings, session pause and independent power limits. A work order names the exact installed charger. A game checkpoint also requires its company owner. Restore a complete group with its [matching runtime](PROTOCOL_INTEGRATION.md#compatibility-and-upgrades).
+Only network checkpoint format **6** is supported. It preserves tick zero in UTC, each site's offset, traffic profile, demand settings, session pause and independent power limits. A work order names the exact installed charger. A game checkpoint also requires its company owner. Restore a complete group with its [matching runtime](PROTOCOL_INTEGRATION.md#compatibility-and-upgrades).
 
 Run these from the workspace root with the [matching Wasm tools](../tools/network/README.md#run-the-network-without-a-filesystem).
 

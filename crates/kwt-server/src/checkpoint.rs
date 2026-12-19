@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 
 // Pre-release snapshots are tied to one schema. Reject any other version
 // before attaching a station or allowing commands against its equipment.
-const VERSION: u32 = 5;
+const VERSION: u32 = 6;
 const MAX_BYTES: usize = 128 * 1024 * 1024;
 
 #[derive(Serialize, Deserialize)]
@@ -148,7 +148,7 @@ impl Network {
             } = property;
             let id = config.site;
             config.validate_clock()?;
-            config.traffic_profile.validate(config.layout)?;
+            config.validate_policy()?;
             if id == 0
                 || sites.contains_key(&id)
                 || station.id() != SiteId(id)
@@ -326,7 +326,13 @@ fn validate_identities(s: &mut Station) -> Result<(), String> {
             return Err("inconsistent charger identity".into());
         }
         if let Some(contact) = &o.contact
-            && (contact.attempt.number != o.attempt
+            && (contact.connected_tick == 0
+                || contact.connected_tick > s.tick()
+                || o.awaiting_admission
+                    && s.config
+                        .admission_timeout_ticks
+                        .is_some_and(|ticks| s.tick() - contact.connected_tick >= u64::from(ticks))
+                || contact.attempt.number != o.attempt
                 || o.attempt == 0
                 || lead.and_then(|h| o.connector_id(h)) != Some(contact.attempt.connector)
                 || !active.insert(&contact.visit)

@@ -94,6 +94,8 @@ pub struct SessionId {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Contact {
+    /// Tick at which the connector was seated, including across restarts.
+    pub connected_tick: u64,
     /// Driver visit key, local to this location.
     pub visit: String,
     pub attempt: AttemptId,

@@ -75,6 +75,10 @@ pub struct Config {
     pub random_faults: bool,
     #[serde(default)]
     pub supervised: bool,
+    /// For supervised sites, refuse a still-unanswered contact after this many
+    /// simulation ticks. Omit when a host owns its own deadline policy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub admission_timeout_ticks: Option<u32>,
     #[serde(default)]
     pub traffic_profile: TrafficProfile,
     #[serde(default)]
@@ -102,10 +106,23 @@ impl Config {
             seed: default_seed(),
             random_faults: false,
             supervised: false,
+            admission_timeout_ticks: None,
             traffic_profile: TrafficProfile::Realistic,
             traffic_level: TrafficLevel::High,
             arrivals_until: continuous(),
         }
+    }
+
+    fn validate_policy(&self) -> Result<(), String> {
+        if self
+            .admission_timeout_ticks
+            .is_some_and(|ticks| !self.supervised || ticks == 0)
+        {
+            return Err(
+                "admission_timeout_ticks requires a supervised site and a positive duration".into(),
+            );
+        }
+        self.traffic_profile.validate(self.layout)
     }
 
     /// One accelerated wave by default. Set arrivals_until for longer runs.
@@ -140,7 +157,7 @@ fn maps() -> kwt_engine::headless::Maps {
 impl Station {
     pub fn new(mut config: Config) -> Result<Self, String> {
         config.initialize_clock()?;
-        config.traffic_profile.validate(config.layout)?;
+        config.validate_policy()?;
         let mut engine = EngineStation::new(
             maps(),
             SiteId(config.site),
@@ -241,5 +258,8 @@ impl Station {
             );
         }
         self.engine.step();
+        if let Some(ticks) = self.config.admission_timeout_ticks {
+            self.expire_admissions(ticks);
+        }
     }
 }

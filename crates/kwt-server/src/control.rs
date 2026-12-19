@@ -110,6 +110,35 @@ impl Outlet {
 }
 
 impl Station {
+    // Evaluate before exposing the completed tick to the host. A reply at
+    // the deadline is stale, even if the cable hasn't been pulled yet.
+    pub(super) fn expire_admissions(&mut self, ticks: u32) {
+        let now = self.tick();
+        for index in 0..self.observations().outlets.len() {
+            let outlet = &self.observations().outlets[index];
+            if !outlet.awaiting_admission {
+                continue;
+            }
+            let Some(contact) = &outlet.contact else {
+                continue;
+            };
+            if now - contact.connected_tick < u64::from(ticks) {
+                continue;
+            }
+            let attempt = contact.attempt;
+            let deny = Input::Admission {
+                outlet: index,
+                visit: contact.visit.clone(),
+                attempt: attempt.number,
+                allow: false,
+            };
+            if self.apply(&deny).is_err() {
+                // A simultaneous fault may already have dismissed the driver.
+                self.resolve_admission(index, attempt, false);
+            }
+        }
+    }
+
     /// Close an outstanding admission in both the outlet and its journal.
     /// An unlock may also follow an earlier decision in this same tick.
     pub(super) fn resolve_admission(&mut self, outlet: usize, attempt: AttemptId, allow: bool) {

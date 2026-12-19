@@ -29,7 +29,7 @@ The public integration API covers the [standalone Rust entry points](../tools/ne
 | `interface` | Game commands, outcomes and snapshots evolve together. Revision 4 binds each request number to one intent and requires company and property data on every game snapshot. Reboot requires the cabinet’s current `fault_revision` because remote faults can lack a technician ticket. A full Company must declare the current revision. Increment this number on incompatible changes, including changed units or command semantics. Use a standalone Network for station simulations and a Company for the game. |
 | `tick_hz`, `layout_revisions` | Compare the client's clock rate and embedded map bytes to the host. A revision names one layout. The installation counter identifies purchases and sales inside a running site. |
 | `protocols` | Negotiate the [wire version](PROTOCOL_SUPPORT.md) with each peer independently. A wire version does not identify the adapter's saved state. |
-| `checkpoints` | Current writers emit Company 2, network 5, station 3, OCPP 1 and OCPI 1. Read each format only through its matching restore API. |
+| `checkpoints` | Current writers emit Company 2, network 6, station 3, OCPP 1 and OCPI 2. Read each format only through its matching restore API. |
 | `packages`, `browser`, `bindings` | Compare each archive and entry point against the sizes and SHA-256 digests in the trusted release manifest. Keep the original artifacts for deterministic replay. |
 
 Before joining, compare `JSON.parse(game.networkCompatibility())` from the loaded browser with `JSON.parse(release_manifest())` from the loaded host. The example checks `game`, `interface`, `tick_hz` and all four `layout_revisions`. A mismatch returns HTTP 409 with the incompatible field before allocating a player or granting control. A compatible client still needs authorization on each write.
@@ -47,7 +47,7 @@ initSync({ module })
 
 const sites = [{
   site: 1, layout: 'Express', seed: 42, utc_offset_seconds: 0,
-  supervised: true, random_faults: false
+  supervised: true, admission_timeout_ticks: 900, random_faults: false
 }]
 const company = GameCompany.live('trial', Date.now(), JSON.stringify(sites))
 const cpo = new OcpiCpo(company, '{}')
@@ -56,6 +56,8 @@ const stations = equipment.map(cabinet =>
   new OcppStation(company, JSON.stringify(cabinet.id), 'ocpp2.0.1')
 )
 ```
+
+For supervised admission, set `admission_timeout_ticks` to a positive number of simulation ticks. With 900 ticks at 30 Hz an unanswered contact expires 30 seconds after `contact.connected_tick`. The deadline is exclusive. The server declines the attempt, journals the decision and releases the driver normally. A late authorization cannot energize the next visit. Resolve any outstanding OCPP start with its original call ID, including after departure. Omit the setting if the host supplies its own expiry policy.
 
 Use `supervised: true` when the central system must approve contact before the vehicle gets power. Set `station.external_admission(true)` before arrival for remote-only admission through another channel. Use `supervised: false` to report locally admitted sessions.
 
@@ -204,21 +206,41 @@ Repeat until drained before the next simulation step. `applied` means committed.
 
 The first checkpoint is available after tick 1. Until then, retain the original site configuration and UTC epoch so a restart can recreate tick zero with `with_epoch`. Wait for the first deadline when following wall time.
 
-Pause stepping and command execution for the duration of the save. Synchronize every adapter against the same company, drain host requests into the host's own protected store, and atomically persist the company, adapter checkpoints and any host-owned outstanding request IDs. Use the same binary for restoration.
+Pause stepping and command execution while saving. Synchronize every adapter against the same company, drain device requests and persist the entire group atomically before acknowledging durable writes. Keep the host's authenticated peer assignments, device requests and connection records private. Use the same binary for restoration.
+
+The Node [checkpoint example](../examples/connected/protocol-group.mjs) handles commands already taken from the adapters. To use it, let the group own command handoff for the lifetime of the company. Call `group.take(endpoint)` instead of separately draining that endpoint. Run the code below at a simulation boundary and repeat until no work remains.
 
 ```js
-for (const endpoint of [...stations, cpo]) endpoint.sync(company)
-const saved = {
-  company: company.checkpoint(),
-  cpo: cpo.checkpoint(company),
-  stations: stations.map(endpoint => endpoint.checkpoint(company))
+import { ProtocolGroup } from './examples/protocol-group.mjs'
+
+const group = new ProtocolGroup(company, stations, cpo)
+function serviceBoundary(group, authorize) {
+  group.sync()
+  for (const endpoint of group.endpoints) {
+    for (const { id, command, outcome } of group.take(endpoint)) {
+      // Supply a synchronous, connection-specific policy. An outcome in
+      // a recovered record means the command already ran.
+      if (outcome === undefined) group.execute(endpoint, id, authorize(endpoint, command))
+      group.complete(endpoint, id)
+    }
+  }
+  group.sync()
 }
-const resumed = GameCompany.restore(saved.company)
-const endpoints = saved.stations.map(s => OcppStation.restore(resumed, s))
-const roaming = OcpiCpo.restore(resumed, saved.cpo)
+const record = group.checkpoint({ deviceRequests: [] })
+// Commit record to the host's store before making dependent effects visible.
+const { group: resumed, privateState } = ProtocolGroup.restore(record)
 ```
 
-A fresh host should call `disconnected()` for sockets that did not survive. A command already handed to the host is available by ID in `pending_commands()`. Return the saved outcome to its original adapter. Commands still queued inside the adapter will be delivered by the next `take_commands()`. Do not resubmit a command whose execution is uncertain. Store checkpoint data as private network information.
+The group retains adapter-local request IDs, command bodies and completed outcomes. It checks for mismatched records and incompatible versions before handing back a live instance. The checksum detects accidental mixing. Use authenticated storage for the whole private record. Call `free()` on the old group after switching. An application using the Rust API or its own storage format needs the same ordering.
+
+| Interruption | Recovery |
+| --- | --- |
+| Socket lost during admission or settlement | Call `disconnected()` on the restored socket's station. Reopen it on a fresh authenticated connection. Inspect `in_flight()` and reconcile that ID. A queued start with no physical session is dropped on refusal. A start already handed off still needs its original answer, even after departure. |
+| Host received a command | Use the original adapter and request number. Return a saved outcome before advancing. Without a durable decision, reconcile uncertain execution before attempting the command. Expired OCPI requests cannot be executed through the group. |
+| Callback or CDR acknowledgment missing | Inspect `cpo.in_flight()`. Acknowledge confirmed deliveries. Use `retry` with the original ID only if the peer confirms the delivery was missing. |
+| Adapter missed the retained event window | Stop the group. Reload the last matching company, adapters and pending host requests. Replay recorded inputs from that boundary, synchronizing each tick. Reconcile any effects already visible to peers before resuming transport. |
+
+The [installed-package tests](../tools/network/test-recovery.mjs) deliberately interrupt each of these operations, including the gap after 4,200 unsynchronized ticks. No external service is contacted.
 
 ## OCPI 2.3.0 per network
 
