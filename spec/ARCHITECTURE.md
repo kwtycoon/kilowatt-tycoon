@@ -97,6 +97,8 @@ Keep runtime entity IDs out of saved relationships. Resolve hardware by site and
 
 ## Architecture review and remaining work
 
+The [post-upgrade review](ARCHITECTURE_REVIEW.md) maps every crate and the main module groups to their owners. It tracks the autosave and replay fixes, then prioritizes host retries, construction, accounting and Company extraction with tests for each change.
+
 The main sources of fragile behavior were dependencies hidden in UI registration, multiple writers for derived state, duplicated pricing rules and tests that arranged systems differently from a live shift. The update schedule, company lifecycle, navigation grid, purchase logic and repair checks give those decisions specific owners.
 
 | Next boundary | Why it matters | How to verify a change |

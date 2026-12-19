@@ -5,13 +5,13 @@ Use this file to claim work, hand it off and decide whether to ship `v2.0.0`. Th
 | Milestone | Target | Original estimate | Tasks done | Exit gate |
 | --- | --- | --- | --- | --- |
 | [M1 Repository cleanup](#m1-repository-cleanup) | `alpha.1` | 1 week | 2 / 5 | A new contributor can build, test and launch from a clean checkout. |
-| [M2 Embeddable engine and server](#m2-embeddable-engine-and-server) | `alpha.2` | 2 weeks | 3 / 16 | External Rust and JS consumers run from tagged source and packages. The installed host passes [runtime](#sdk-005-verify-the-installed-host-in-workerd) and [protocol interoperability](#protocol-interoperability-gate) checks. |
+| [M2 Embeddable engine and server](#m2-embeddable-engine-and-server) | `alpha.2` | 2 weeks | 4 / 16 | External Rust and JS consumers run from tagged source and packages. The installed host passes [runtime](#sdk-005-verify-the-installed-host-in-workerd) and [protocol interoperability](#protocol-interoperability-gate) checks. |
 | [M3 Connected gameplay](#m3-connected-gameplay) | `alpha.3` | 2 weeks | 2 / 11 | Solo, controller and observer use the same game HUD. Two tabs can operate, observe and recover the same company. |
 | [M4 3D verification](#m4-3d-verification) | `beta.1` | 3 weeks | 0 / 7 | The [platform matrix](#platform-matrix), HUD comparisons and performance checks pass. |
 | [M5 Maintenance and CI](#m5-maintenance-and-ci) | `rc.1` | 1 week | 0 / 5 | Contributors and CI can reproduce the release checks, including shared HUD regressions. |
 | [M6 Release and distribution](#m6-release-and-distribution) | `v2.0.0` | 1 week | 1 / 5 | The verified artifacts are published and the live smoke test passes. |
 
-Eight of 49 tasks have passed every check. All six milestones remain open. The count includes 48 required tasks and one recommended task, [SDK-006](#sdk-006-publish-deterministic-integration-scenarios). The original ten-week estimate assumed one developer and predates the protocol and shared HUD gates. [Deferred work](#deferred-work) stays outside the counts and gates.
+Nine of 49 tasks have passed every check. All six milestones remain open. The count includes 48 required tasks and one recommended task, [SDK-006](#sdk-006-publish-deterministic-integration-scenarios). The original ten-week estimate assumed one developer and predates the protocol and shared HUD gates. [Deferred work](#deferred-work) stays outside the counts and gates.
 
 ## Release assessment
 
@@ -19,12 +19,14 @@ Eight of 49 tasks have passed every check. All six milestones remain open. The c
 
 | Next decision | Evidence and action |
 | --- | --- |
-| Can we close M1? | The [root guide](../README.md) covers players and integrators. Finish the production dependency audit, reproducible setup and licensing review before signing off a clean checkout. |
-| Can another application run the game? | Two tabs passed handoff and mid-charge restore in the [test harness](#net-003-verify-two-tab-control-and-recovery). [Extract Company](#arch-002-extract-the-headless-company) and prove the external Rust and installed JS examples. [Reproduce the replay failure](#srv-003-fix-the-multi-site-replay-comparison) separately from the load test. |
+| Can we close M1? | The [root guide](../README.md) covers players and integrators. Finish the reproducible setup and licensing review before signing off a clean checkout. |
+| Can another application run the game? | Two tabs passed handoff and mid-charge restore in the [test harness](#net-003-verify-two-tab-control-and-recovery). [Extract Company](#arch-002-extract-the-headless-company) and prove the external Rust and installed JS examples. [Replay](#srv-003-fix-the-multi-site-replay-comparison) passes with 1, 2 and 10 sites. |
 | Can an external system operate the network? | [SDK-001](#sdk-001-check-the-existing-wasm-host-archive) passed with simulated peers. The [interoperability gate](#protocol-interoperability-gate) remains open for both OCPP versions and OCPI 2.3.0. |
 | Is the shared HUD ready? | Both connected roles opened all six Manage entries. [Compare solo and connected play](#hud-001-verify-the-shared-game-hud), verify the effects of each setting and test feedback during recovery. The [visual comparison](#3d-002-verify-rendering-and-interaction) remains open. |
 | Which connected controls still need work? | Of 142 writes, 62 are routed, 34 partial and 46 missing. [Classify release scope](#hud-004-account-for-every-control) before the [packaged host audit](#net-007-audit-connected-controls-and-verify-the-packaged-host). Some of the remainder belongs to NET-008. |
-| Can we ship the 3D build? | The [solo checks](#qa-001-play-a-solo-company-through-multiple-days) cover all eight properties. Fix the [service-shift recovery test](#qa-002-verify-repairs-and-persistence), then verify the native default, frame budgets, two-hour soak and [platform matrix](#platform-matrix). |
+| Can we ship the 3D build? | The [solo checks](#qa-001-play-a-solo-company-through-multiple-days) cover all eight properties. The [service-shift recovery test](#qa-002-verify-repairs-and-persistence) now passes. Verify the native default, frame budgets, two-hour soak and [platform matrix](#platform-matrix). |
+
+The [Bevy 0.20.1 architecture review](ARCHITECTURE_REVIEW.md) maps the five crates, records the replay and autosave fixes, and gives test cases for host retries, atomic construction and Company extraction.
 
 Results below refer to `5186dca` unless a task says otherwise. Keep the platform matrix open until the actual beta and candidate builds have been tested.
 
@@ -52,7 +54,7 @@ Copy these lines under a task as needed. Keep large logs and captures in linked 
   - Handoff — <agent, branch, UTC date> · <last revision> · <limitation or blocker> · <next step>
 ```
 
-**Parallel work.** Four agents can independently [check build reproducibility](#repo-003-make-development-builds-reproducible), [run an external station](#eng-001-run-a-single-station-outside-the-workspace), [reproduce the replay mismatch](#srv-003-fix-the-multi-site-replay-comparison) and [profile startup](#perf-001-resolve-startup-latency-and-meet-frame-budgets). Coordinate changes to Cargo features, Company types, browser bindings and shared CI workflows. Use a separate save directory or browser profile for each run.
+**Parallel work.** Four agents can independently [check build reproducibility](#repo-003-make-development-builds-reproducible), [run an external station](#eng-001-run-a-single-station-outside-the-workspace), [verify connected charging](#net-004-complete-connected-charging-operations) and [profile startup](#perf-001-resolve-startup-latency-and-meet-frame-budgets). Coordinate changes to Cargo features, Company types, browser bindings and shared CI workflows. Use a separate save directory or browser profile for each run.
 
 ## Release decisions
 
@@ -95,7 +97,9 @@ For each result, record the revision, host archive digest, peer implementation a
 - [ ] **Open** · Unassigned
   - [ ] Pin moving build dependencies and document the Bevy stack, toolchain versions and lockfiles. Check fresh dependency resolution.
   - [ ] Reconcile [Cargo aliases](../.cargo/config.toml), [web packaging](../Makefile) and [npm scripts](../v2/package.json). Document one supported command per build, run, test and package operation.
-  - Handoff — Bevy 0.20.1, Tiled and Northstar now come from crates.io. Verify fresh resolution separately from the locked build. Check tool versions and game packaging under REPO-003.
+  - Evidence — `1ad734a` and `ba4ddce` · Bevy 0.20.1, Tiled and Northstar now come from crates.io without local forks or Git patches. The locked game and renderer-free Wasm host both built. The four-layout network, mixed traffic with 22 restores, and installed host archive tests passed.
+  - Evidence — `58b0f95` · Fresh `cargo generate-lockfile` in an isolated source copy resolved Bevy 0.20.1, bevy_ecs_tiled 0.16.2, tilemap 0.20.0 and Northstar 0.8.0 from the registry. Both dependency trees stayed free of graphics and transport dependencies. Keep the committed lockfile for builds.
+  - Handoff — Check tool versions and game packaging under REPO-003.
 
 ### REPO-004 Resolve first-party licensing
 
@@ -152,10 +156,10 @@ For each result, record the revision, host archive digest, peer implementation a
 
 ### SRV-003 Fix the multi-site replay comparison
 
-- [ ] **Open** · Unassigned
-  - [ ] Reproduce with `cargo run --locked -p kwt-server -- replay 2 120 0`. Compare the first differing fields in the two [observations](../crates/kwt-server/src/observe.rs). Each charger ID includes its site's location and the [benchmark](../crates/kwt-server/src/bench.rs) compares the entire observation.
-  - [ ] Check identity within each site. Compare equivalent visits, ordered events, metering and billing across sites. Keep a regression test that detects a real divergence. Rerun with 1, 2 and 10 sites and include it in CI-003.
-  - Evidence — `5186dca` · One site passed. Two and ten both stopped at `bench.rs:96` with `different trace at site 2`. The separate `scale 10 120 --unpaced` run completed 3,600 ticks with 80 chargers and zero missed steps. It does not check trace equality.
+- [x] **Done** · Codex · `v2` · 2026-12-19
+  - [x] Reproduced the mismatch with `cargo run --locked -p kwt-server -- replay 2 120 0` on `ba4ddce`. The [outlet](../crates/kwt-server/src/observe.rs) and its trace events have a site-specific charger location.
+  - [x] Check actual identities within each site. Compare equivalent visits, ordered events, metering and billing across sites. Run 1, 2 and 10 sites in [CI](../.github/workflows/ci.yml) and retain these cases in [CI-003](#ci-003-schedule-long-regression-checks).
+  - Evidence — `780c858` · `kwt-server replay N 120 0` for N = 1, 2 and 10 drained after 5,896 ticks. Each site completed eight visits, settled 2.8 kWh and recorded a $6.46 utility bill. The [regression test](../crates/kwt-server/src/bench.rs) also rejects wrong identities, missing outlets, different ticks, changed energy and altered receipts.
 
 ### SDK-001 Check the existing Wasm host archive
 
@@ -361,14 +365,16 @@ Use the [architecture test guide](ARCHITECTURE.md#small-verification-loops), [na
 
 ### QA-002 Verify repairs and persistence
 
-- [ ] **Blocked** · Unassigned
+- [ ] **Open** · Unassigned
   - [x] Resume Ant's authorized Marina repair before opening, pay once and leave a verified bay from the closed panel without a purchase in the [browser flows](../tests/e2e/specs/gameplay-flow.spec.ts).
   - [ ] Direct the hero, trigger faults, dispatch a technician and complete a Garage repair. Test tools, component replacement, cancellation and recovery with correct parts and cost.
   - [x] Load [older company fixtures](../src/save/tests/compat.rs), recover a damaged head from backup and preserve incompatible saves. Confirm an older company can rent Canal Street without an automatic purchase.
   - [x] On a full browser store, preserve both saves through a failed write, retry and a practice run.
   - [ ] Exercise manual save, morning checkpoint, mid-shift restart and next-day Continue using disposable saves. Verify the recovery prompts protect the original data.
   - Evidence — `cargo v2-check` passed 474 library and 422 game tests, with three ignored by default. [Save tests](../src/save/tests.rs) include the full portfolio, backup recovery and [repairs in progress](../src/save/tests/shifts.rs).
-  - Blocker — `5186dca` · Chromium with `iphone-14-landscape` at 844 × 390. In [the cold-start service test](../tests/e2e/specs/gameplay-flow.spec.ts#L640), reopen the Bay 04 job and choose **Repair as Doc**. The [90-second wait](../tests/e2e/specs/gameplay-flow.spec.ts#L675) expects **Stop bookings** while the game offers **Bring cart to bay 04**. Follow the [parts cart step](../v2/live/garage/controls.rs#L510) when offered, then rerun through reload. The failure occurs before the save assertion.
+  - Evidence — `58b0f95` · All 43 save tests passed, including changing only the peak-shaving threshold with the station closed and recovering it with Continue.
+  - [x] Verify the [cold-start service shift](../tests/e2e/specs/gameplay-flow.spec.ts#L640) through cart delivery, isolation, reload and the hired crew invoice.
+  - Evidence — `a4dab5d` · Chromium with `iphone-14-landscape` against the merged Bevy 0.20.1 build. The test now brings the parts cart to Bay 04 when offered. It passed through the breaker and filter checks, a morning reload, a contractor dispatch and payment without buying the site twice.
 
 ### PERF-001 Resolve startup latency and meet frame budgets
 
@@ -433,7 +439,7 @@ The [workspace run on `5186dca`](https://github.com/kwtycoon/kilowatt-tycoon/act
   - [ ] Run extended traffic, cable and weekly scenarios, seeded simulation replay, checkpoint recovery and visual comparisons nightly. Include the [desktop and compact HUD baselines](#3d-002-verify-rendering-and-interaction) for all three modes. Record seeds, layouts, build and capture settings.
   - [ ] Track SDK-005 runtime and checkpoint growth under a fixed workload. Retain timing, memory and recovery results alongside the tested host digest.
   - [ ] Track performance trends on comparable hardware. Surface regressions with reproduction steps and distinguish hardware results from software rendering.
-  - Handoff — Include the two-site case from [SRV-003](#srv-003-fix-the-multi-site-replay-comparison) alongside the 224-week run from [QA-001](#qa-001-play-a-solo-company-through-multiple-days). Keep load and replay results separate.
+  - Handoff — Reuse the 1, 2 and 10 site replay loop from [SRV-003](#srv-003-fix-the-multi-site-replay-comparison) alongside the 224-week run from [QA-001](#qa-001-play-a-solo-company-through-multiple-days). Keep load and replay results separate.
 
 ### CI-004 Provide one local release check
 
