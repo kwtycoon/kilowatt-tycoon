@@ -38,6 +38,8 @@ Kilowatt Tycoon is written in Rust with [Bevy](https://bevyengine.org/). The gam
 
 ### Other ways to use the simulation
 
+The [embedding API](spec/EMBEDDING.md) includes runnable Rust and Node examples, the player connection methods and links to the OCPP and OCPI adapters.
+
 | Goal | Try it |
 | --- | --- |
 | **Explore a site from a charging station management system (CSMS)** | Add [Play in Kilowatt Tycoon](spec/CSMS_INTEGRATION.md) to a location. A snapshot opens a temporary game with that site's equipment, vehicles and limits. Changes stay in the game. After [web setup](#wasm), run `npm --prefix v2 run viewer:mock` in a second terminal and [pick a site](http://127.0.0.1:8794/). |
