@@ -5,13 +5,13 @@ Use this file to claim work, hand it off and decide whether to ship `v2.0.0`. Th
 | Milestone | Target | Original estimate | Tasks done | Exit gate |
 | --- | --- | --- | --- | --- |
 | [M1 Repository cleanup](#m1-repository-cleanup) | `alpha.1` | 1 week | 3 / 5 | A new contributor can build, test and launch from a clean checkout. |
-| [M2 Embeddable engine and server](#m2-embeddable-engine-and-server) | `alpha.2` | 2 weeks | 15 / 17 | External Rust and JS consumers run from tagged source and packages. The installed host passes [runtime](#sdk-005-verify-the-installed-host-in-workerd) and [protocol interoperability](#protocol-interoperability-gate) checks. |
+| [M2 Embeddable engine and server](#m2-embeddable-engine-and-server) | `alpha.2` | 2 weeks | 16 / 17 | External Rust and JS consumers run from tagged source and packages. The installed host passes [runtime](#sdk-005-verify-the-installed-host-in-workerd) and [protocol interoperability](#protocol-interoperability-gate) checks. |
 | [M3 Connected gameplay](#m3-connected-gameplay) | `alpha.3` | 2 weeks | 6 / 11 | Solo, controller and observer use the same game HUD. Two tabs can operate, observe and recover the same company. |
 | [M4 3D verification](#m4-3d-verification) | `beta.1` | 3 weeks | 1 / 7 | The [platform matrix](#platform-matrix), HUD comparisons and performance checks pass. |
 | [M5 Maintenance and CI](#m5-maintenance-and-ci) | `rc.1` | 1 week | 1 / 5 | Contributors and CI can reproduce the release checks, including shared HUD regressions. |
 | [M6 Release and distribution](#m6-release-and-distribution) | `v2.0.0` | 1 week | 1 / 5 | The verified artifacts are published and the live smoke test passes. |
 
-Twenty-seven of 50 tasks have passed every check. All six milestones remain open. The count includes 49 required tasks and one recommended task, [SDK-006](#sdk-006-publish-deterministic-integration-scenarios). The original ten-week estimate assumed one developer and predates the protocol and shared HUD gates. [Deferred work](#deferred-work) stays outside the counts and gates.
+Twenty-eight of 50 tasks have passed every check. All six milestones remain open. The count includes 49 required tasks and one recommended task, [SDK-006](#sdk-006-publish-deterministic-integration-scenarios). The original ten-week estimate assumed one developer and predates the protocol and shared HUD gates. [Deferred work](#deferred-work) stays outside the counts and gates.
 
 ## Release assessment
 
@@ -213,10 +213,11 @@ For each result, record the revision, host archive digest, peer implementation a
 
 ### SDK-007 Publish named values and typed embedding contracts
 
-- [ ] **In progress** · Codex · `v2` · 2026-12-19 · Needs SDK-003
-  - [ ] Derive a machine-readable embedding contract from the public Rust messages. Check for drift in CI. Keep dynamic IDs and endpoint URLs as data.
-  - [ ] Generate named JavaScript values and TypeScript types for stable choices. Accept structured company, command and protocol options without making callers format JSON. Keep the native and Wasm wire representations aligned.
-  - [ ] Exercise the installed package in Node and worker consumers. Test invalid options, misspelled values and both OCPP versions. Update the [embedding API](EMBEDDING.md) with verified examples.
+- [x] **Done** · Codex · `v2` · 2026-12-19 · Needs SDK-003
+  - [x] Derive a machine-readable embedding contract from the public Rust messages. Check for drift in CI. Keep dynamic IDs and endpoint URLs as data.
+  - [x] Generate named JavaScript values and TypeScript types for stable choices. Accept structured company, command and protocol options without making callers format JSON. Keep the native and Wasm wire representations aligned.
+  - [x] Exercise the installed package in Node and worker consumers. Test invalid options, misspelled values and both OCPP versions. Update the [embedding API](EMBEDDING.md) with verified examples.
+  - Evidence — `1fafc55`, `94202bf`, `369b56c`, `10e219c` and `57a68b3` · [Generated contract](embedding.schema.json) checked against Rust inputs and replies. The [installed package](../tools/network/test-package.sh) compiled strict Node and worker clients, rejected invalid examples, ran the TypeScript guide and passed the page-only check and 35 Node scenarios. Limits work before tick 1 on all layouts. Mutating a copy of a queued command or result cannot alter recovery. Worker replacement matched 49,288 events and 11 CDRs per OCPP version with OCPI 2.3.0. The [Node and Rust starts](EMBEDDING.md) ran from the archive and a separate Git application.
 
 ### PROTO-001 Publish the protocol support matrix
 
@@ -494,11 +495,11 @@ The [workspace run on `5186dca`](https://github.com/kwtycoon/kilowatt-tycoon/act
 
 ### CI-004 Provide one local release check
 
-- [ ] **Open** · Unassigned · Needs CI-001, CI-002, CI-003
+- [ ] **In progress** · Codex · `v2` · 2026-12-19 · Needs CI-001, CI-002, CI-003
   - [ ] Add `make verify-release` using the same commands as CI. Fail on errors and identify checks requiring another OS, real hardware or a manual run.
   - [ ] Report the [independent peer results](#protocol-interoperability-gate) separately. Flag missing evidence or a host digest mismatch even when all local fixtures pass.
   - [ ] Demonstrate a clean run from a fresh clone and a failing run for a broken fixture. Confirm the command leaves tracked files unchanged.
-  - Handoff — The [Makefile](../Makefile) currently supplies `web`, `web-game` and `web-host`. Use the verified commands above to build the local check.
+  - Handoff — Add one local verification command for the existing archives, report independent peer evidence against their digests and check failure cases in isolation. Retain separate platform and manual gates.
 
 ### DOC-002 Maintain contributor and release guides
 
