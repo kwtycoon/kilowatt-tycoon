@@ -216,10 +216,11 @@ For each result, record the revision, host archive digest, peer implementation a
 
 ### PROTO-002 Verify independent peers
 
-- [ ] **Open** · Unassigned · Needs PROTO-001, SDK-001
+- [ ] **In progress** · Codex · `v2` · 2026-12-19 · Needs PROTO-001, SDK-001
   - [ ] Run the [two-site test](NETWORK_SIMULATOR.md#two-site-integration-test) through the installed package with an independent CSMS for each OCPP version. Exercise registration, heartbeat, accepted and denied admission, metering, profile changes, remote stop and reconnect. Match the CSMS-issued 1.6J transaction number or station-issued 2.0.1 ID and sequence to the physical session.
   - [ ] Connect the same Company to an independent OCPI 2.3.0 eMSP. Verify discovery, host-mediated credentials, paged inventory, tariffs, tokens, active sessions, charging profiles, asynchronous command callbacks and final charge detail records (CDRs).
   - [ ] Correlate each peer's messages with the same network, cabinet, connector, attempt and session. Confirm another site's traffic remains independent. Complete the M2 column of the [interoperability table](#protocol-interoperability-gate) for all three rows.
+  - Handoff — Testing the installed archive with EVerest ocpp-csms and ocpi-kit on loopback. Keep the candidate column open until the release build is identified and independently rerun.
 
 ### PROTO-003 Recover interrupted protocol operations
 
