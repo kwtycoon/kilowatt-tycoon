@@ -18,6 +18,11 @@ import module from '@kwt/host/module.wasm'
 initSync({ module })
 export function start(configs: string) {
   const company = GameCompany.live('trial', Date.now(), configs)
+  // The optional session policy also runs without Node or DOM APIs.
+  company.join_player('consumer', Date.now())
+  const opening: string = company.poll_player('consumer', Date.now(), '{}')
+  const players: string = company.player_state()
+  company.leave_player('consumer')
   const clock: string = company.clock()
   const due: bigint = company.ticks_due(Date.now())
   company.set_utc_offset(1, 0)
@@ -27,7 +32,7 @@ export function start(configs: string) {
   const first: string = company.snapshot_since(0n)
   const report: string = company.business_report()
   const manifest: string = release_manifest()
-  return { company, station, cpo, clock, due, first, report, manifest }
+  return { company, station, cpo, clock, due, first, report, manifest, opening, players }
 }
 TS
 "$compiler" --target es2022 --lib ES2022,WebWorker --module nodenext --strict --noEmit consumer.ts

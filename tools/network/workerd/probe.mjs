@@ -123,7 +123,34 @@ function wake(ms) {
   }
 }
 
+// A tab requests the grant during a live charge. Give the original
+// controller a lost handoff reply and an invalidated command in one batch.
+function handoff() {
+  const { tick, utc } = parse(company.clock())
+  return parse(company.poll_player('first', Date.parse(utc), encode({
+    tick, cursor: log.after, batch: { revision: 2, requests: [
+      { id: 1, intent: { control: 'handoff' } },
+      { id: 2, intent: { command: {
+        network_id: 'probe', site: 1, installation: 0,
+        action: { kind: 'strategy', control: 'EnergyPrice', decrease: false },
+      } } },
+    ] },
+  })))
+}
+
 function save() {
+  const now = Date.parse(parse(company.clock()).utc)
+  company.join_player('first', now)
+  company.join_player('second', now)
+  const waiting = parse(company.poll_player('second', now, encode({
+    batch: { revision: 1, requests: [{ id: 1, intent: { control: 'request' } }] },
+  })))
+  check(waiting.control.waiting && waiting.control.revision === 2, 'missing request for control')
+  const reply = handoff()
+  check(!reply.control.yours && reply.control.revision === 3, 'handoff failed')
+  check(reply.replies.length === 1 && reply.replies[0].outcome.status === 'rejected', 'stale write')
+  log.handoff = reply
+
   // An operation for the host is pending at the same boundary as the charge.
   station.receive(encode([2, 'hold', 'DataTransfer', { vendorId: 'Probe' }]))
   const calls = station.take_host_requests()
@@ -131,17 +158,21 @@ function save() {
   log.pending = calls[0]
   return {
     company: company.checkpoint(), ocpp: station.checkpoint(company),
-    ocpi: cpo.checkpoint(company), log,
+    ocpi: cpo.checkpoint(company), players: company.player_state(), log,
   }
 }
 
 function resume(saved) {
   if (saved) {
     company = GameCompany.restore(saved.company)
+    company.restore_players(saved.players)
     station = OcppStation.restore(company, saved.ocpp)
     cpo = OcpiCpo.restore(company, saved.ocpi)
     log = saved.log
   }
+  check(encode(handoff()) === encode(log.handoff), 'lost or duplicated player outcome')
+  const owner = parse(company.poll_player('second', Date.parse(parse(company.clock()).utc), '{}'))
+  check(owner.control.yours && owner.replies.length === 0, 'wrong player or leaked reply')
   const [, id, action] = parse(log.pending)
   check(parse(station.pending_host_requests())[id] === action, 'wrong outstanding request')
   station.host_reply(id, '{"status":"UnknownVendorId"}')

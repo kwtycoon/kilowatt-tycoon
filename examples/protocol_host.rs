@@ -2,7 +2,7 @@
 //! below are local fixtures. Production hosts authenticate the WebSocket and
 //! HTTP peer, check the command's scope and persist outcomes before replying.
 use kwt_company::Company;
-use kwt_company::player::{Batch, Intent};
+use kwt_company::player::{PlayerSessions, PollRequest};
 use kwt_company::server::{CommandStatus, Config, HZ, Layout, NetworkId};
 use kwt_ocpi::{Cpo, Request};
 use kwt_ocpp::{CommandSource, Frame, Station, Version};
@@ -92,32 +92,48 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     assert!(active.kwh > 0.0 && transaction.is_some());
     let session = active.id.clone();
 
-    // Save the entire group at one boundary. There are no outstanding
-    // commands in this example. An asynchronous host must retain those too.
+    // Give each authenticated connection a unique opaque ID. The host
+    // checks the game's networkCompatibility() against Company::compatibility()
+    // before joining. Both connections here can see the entire company.
+    let now = company.network().epoch().timestamp_millis() + 35_000;
+    let mut players = PlayerSessions::new(&company);
+    players.join("controller", now)?;
+    players.join("observer", now)?;
+    let opening = players.poll(&mut company, "controller", now, PollRequest::default())?;
+    assert!(opening.control.yours && opening.resync == Some(true));
+    let observer = players.poll(&mut company, "observer", now, PollRequest::default())?;
+    assert!(!observer.control.yours);
+    // The page reports its last cursor alongside networkTakeIntents().
+    let poll: PollRequest = serde_json::from_value(json!({
+        "tick":company.tick(), "cursor":company.network().event_cursor(),
+        "batch":{"revision":opening.control.revision,"requests":[{"id":1,"intent":{"command":{
+            "network_id":"example", "site":1, "installation":0, "charger_id":charger,
+            "action":{"kind":"operate","input":{"kind":"limit","outlet":0,"kw":17.25}}
+        }}}]}
+    }))?;
+    let refused = players.poll(&mut company, "observer", now, poll.clone())?;
+    assert_eq!(refused.replies[0].outcome.status, CommandStatus::Rejected);
+    let applied = players.poll(&mut company, "controller", now, poll.clone())?;
+    assert_eq!(applied.replies[0].outcome.status, CommandStatus::Applied);
+
+    // Commit all four private records together before acknowledging the
+    // command. The controller loses its reply and retries after restart.
+    // An asynchronous host must also persist outstanding peer requests.
+    station.sync(company.network())?;
+    cpo.sync(company.network())?;
     station.disconnected();
     let device = station.checkpoint(company.network())?;
     let roaming = cpo.checkpoint(company.network())?;
+    let connections = players.checkpoint(&company)?;
     company = Company::restore(&company.checkpoint()?)?;
     station = Station::restore(company.network(), &device)?;
     cpo = Cpo::restore(company.network(), &roaming)?;
+    players = PlayerSessions::restore(&company, &connections)?;
     station.connected();
-
-    // This fixture has one authenticated controller, grant revision 7,
-    // and one request. Decode the same batch networkTakeIntents sends.
-    let input = json!({"revision":7,"requests":[{"id":1,"intent":{"command":{
-        "network_id":"example", "site":1, "installation":0, "charger_id":charger,
-        "action":{"kind":"operate","input":{"kind":"limit","outlet":0,"kw":17.25}}
-    }}}]});
-    let batch: Batch = serde_json::from_str(&input.to_string())?;
-    assert_eq!(batch.revision, 7);
-    for request in batch.requests {
-        let Intent::Command(command) = request.intent else {
-            return Err("control transfers belong to the host".into());
-        };
-        let outcome = company.execute_game(&command);
-        assert_eq!(outcome.status, CommandStatus::Applied);
-        // Return (request.id, outcome) only to this controller.
-    }
+    let retry = players.poll(&mut company, "controller", now, poll)?;
+    assert_eq!(retry.replies, applied.replies);
+    assert_eq!(retry.control, opening.control);
+    assert_eq!(company.tick(), 35 * HZ);
     company.step();
     exchange(&mut company, &mut station, &mut transaction)?;
     cpo.sync(company.network())?;

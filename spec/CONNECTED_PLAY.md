@@ -20,7 +20,7 @@ node node_modules/@kwt/host/examples/serve.mjs ./game
 3. Request control in the second tab. Open its menu and grant the request from the first tab. Close the menu and release control. The host clock keeps running throughout.
 4. Close the tabs and stop Node with Ctrl+C. The demo keeps the company in memory. Restarting the process creates a new company.
 
-The [server](../examples/connected/serve.mjs) binds to loopback and admits local users as new players. It assigns an opaque token per connection, checks the origin and serves the public build plus one [page script](../examples/connected/connect.js). The [host](../examples/connected/wasm-host.mjs) checks the grant revision, connection and network scope at application time. It accepts game commands and ownership requests. Users of this demo can see all four sites. Keep the host archive, credentials and checkpoints outside the served directory. A deployed application must supply authentication, permissions and durable storage.
+The [server](../examples/connected/serve.mjs) binds to loopback and admits local users as new players. It assigns an opaque token per connection, checks the origin and serves the public build plus one [page script](../examples/connected/connect.js). The [Node host](../examples/connected/wasm-host.mjs) uses the shared [player sessions](../crates/kwt-company/src/player/sessions.rs) to check the grant revision, connection and network scope at application time. It accepts game commands and ownership requests. Users of this demo can see all four sites. Keep the host archive, credentials and checkpoints outside the served directory. A deployed application must supply authentication, permissions and durable storage.
 
 The page polls in order, retries a lost command response once with the same request numbers, and rejoins with a new connection after a disconnect. The host retains 64 results per tab. It refuses expired or conflicting request IDs and expires inactive tabs after two minutes. A repeated request returns the saved result. A new request can repeat the same action. To demonstrate restart, the [offline tests](../tools/network/test-connected.mjs) checkpoint the company, grants and reply history together after the first scheduled step, replace the host, then retry the request. Persist this complete private record atomically before acknowledging durable writes. A host that also uses adapters must include their state and outstanding peer requests as described in [protocol integration](PROTOCOL_INTEGRATION.md).
 
@@ -110,13 +110,36 @@ Keep the browser payload scoped to what the recipient may see. `snapshot_for` fi
 
 ### Handle a batch in Rust
 
-A browser-connected Rust server can depend on `kwt-company` with its default features. The game and the host use the same [player messages](../crates/kwt-company/src/player.rs). Serialize `kwt_company::player::Control` separately for each connection. Decode the string from `networkTakeIntents()` with `serde_json::from_str::<kwt_company::player::Batch>`. The decoder checks the complete envelope, up to 32 requests and strictly increasing positive request numbers.
+Use `kwt-company` with its default features. The [protocol example](../examples/protocol_host.rs) runs the same single-controller policy as the installed [Node host](../examples/connected/wasm-host.mjs). It refuses an observer write, restores an active visit with both protocol adapters, retries a lost player outcome and stops the visit through OCPI.
+
+```rust
+use kwt_company::{Company, player::{PlayerSessions, PollRequest}};
+
+// Authenticate the caller before resolving its private connection token.
+// Create one session table per company and keep it between requests.
+fn poll(
+    company: &mut Company,
+    players: &mut PlayerSessions,
+    token: &str,
+    now_ms: i64,
+    body: &str,
+) -> Result<String, Box<dyn std::error::Error>> {
+    let request: PollRequest = serde_json::from_str(body)?;
+    let response = players.poll(company, token, now_ms, request)?;
+    Ok(serde_json::to_string(&response)?)
+}
+```
+
+1. Construct `PlayerSessions::new(&company)` once. Compare the game’s `networkCompatibility()` JSON with `Company::compatibility()?`, then call `players.join(token, now_ms)?` for each authenticated connection. The host supplies a fresh opaque token and integer Unix milliseconds. Only admit users allowed to see and operate the entire company. The first tab controls it. Other tabs can request control.
+2. Poll with `{}` for the opening frame. On later polls send `{"tick":42,"cursor":8,"batch":null}` using the last delivered tick and event cursor. Replace `null` with the decoded `networkTakeIntents()` object when present. Send only the response to that connection. The [page](../examples/connected/connect.js) applies the optional snapshot, current grant and replies in order. At the same tick a valid cursor allows a response without a snapshot. An expired cursor or future tick triggers a full resync and refuses new writes from that view.
+3. Keep the simulation on one scheduler. Call `players.leave(token)` on disconnect. Use `players.expire(now_ms)` during idle periods. Poll and join also expire connections inactive for more than two minutes. The policy limits each company to 16 connections and each tab to 64 remembered submissions.
+4. Persist `players.checkpoint(&company)?` in the same private transaction as the company, adapters and outstanding work. A company checkpoint alone omits connection tokens and retry records. Use `PlayerSessions::restore(&company, &saved)?` before the first retry. The policy checks the network ID, start epoch, tick, event cursor and grant consistency. Keep saved records from separate forks together with their own company even if those coordinates match.
+
+For restricted site access or a different ownership policy, implement your own handler. The game and the host use the same [player messages](../crates/kwt-company/src/player.rs). Serialize `kwt_company::player::Control` separately for each connection. Decode the string from `networkTakeIntents()` with `serde_json::from_str::<kwt_company::player::Batch>`. The decoder checks the complete envelope, up to 32 requests and strictly increasing positive request numbers.
 
 1. Authenticate the connection and check its network and site permissions. Bind a request number to that connection, grant revision and intent. A matching retry gets the recorded outcome. Reject reuse with different content.
 2. Before applying each new request, recheck the control revision. A transfer earlier in the same batch can invalidate later input. Handle `Intent::Control` in your ownership policy.
 3. For an authorized `Intent::Command`, pass its `GameCommand` to `Company::execute_game`. Send the originating tab the request number and the serialized `kwt_company::server::CommandOutcome`. Record results with the company checkpoint before acknowledging durable writes.
-
-The [native protocol host](../examples/protocol_host.rs) decodes a fractional player limit, applies it to a restored visit and stops the session through OCPI. It uses one fixed authenticated controller for the example. The [Node implementation](../examples/connected/wasm-host.mjs) also demonstrates per-tab grants, bounded retries and handoff.
 
 ### One controller across all sites
 

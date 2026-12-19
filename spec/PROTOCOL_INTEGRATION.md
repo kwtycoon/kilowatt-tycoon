@@ -29,7 +29,7 @@ The public integration API covers the [standalone Rust entry points](../tools/ne
 | `interface` | Game commands, outcomes and snapshots evolve together. Revision 5 includes the delivered energy rate and the physical contact tick. It binds each request number to one intent and requires company and property data on every game snapshot. Reboot requires the cabinet’s current `fault_revision` because remote faults can lack a technician ticket. A full Company must declare the current revision. Increment this number on incompatible changes, including changed units or command semantics. Use a standalone Network for station simulations and a Company for the game. |
 | `tick_hz`, `layout_revisions` | Compare the client's clock rate and embedded map bytes to the host. A revision names one layout. The installation counter identifies purchases and sales inside a running site. |
 | `protocols` | Negotiate the [wire version](PROTOCOL_SUPPORT.md) with each peer independently. A wire version does not identify the adapter's saved state. |
-| `checkpoints` | Current writers emit Company 2, network 7, station 3, OCPP 1 and OCPI 3. Read each format only through its matching restore API. |
+| `checkpoints` | Current writers emit Company 2, player sessions 1, network 7, station 3, OCPP 1 and OCPI 3. Read each format only through its matching restore API. |
 | `packages`, `browser`, `bindings` | Compare each archive and entry point against the sizes and SHA-256 digests in the trusted release manifest. Keep the original artifacts for deterministic replay. |
 
 Before joining, compare `JSON.parse(game.networkCompatibility())` from the loaded browser with `JSON.parse(release_manifest())` from the loaded host. The example checks `game`, `interface`, `tick_hz` and all four `layout_revisions`. A mismatch returns HTTP 409 with the incompatible field before allocating a player or granting control. A compatible client still needs authorization on each write.
@@ -62,6 +62,26 @@ Open the URL twice. Both tabs should show site 23, and only the current controll
 **Use one scheduler.** If your application already advances the company, pass it to `new Host(company)` and leave out the interval above. Supplying `{ host }` means `serve` borrows the company. It neither steps nor frees it. Joining, polling and selecting a different site never advance time. With no host argument, `serve('./game')` owns a separate four-site demo and its timer.
 
 When attaching to a [protocol group](#save-and-resume), use `new Host(group.company)`. Keep your adapter synchronization and message delivery loop running. For exact per-tick control, step the company directly and service all adapters at each boundary. Store `group.checkpoint(host.playerState())` atomically. After `ProtocolGroup.restore(record)`, pass the restored company and player string to `new Host(resumed.group.company, resumed.privateState)`. This keeps controller ownership and command retries with the matching company. Free the group once on shutdown. For a company without protocols, use `host.checkpoint()` and `Host.restore(record)`.
+
+### Player sessions without Node
+
+The same optional [single-controller policy](CONNECTED_PLAY.md#handle-a-batch-in-rust) works in Rust, Node and worker runtimes. A `GameCompany` owns one set of grants. Constructing a second Node wrapper shares that set. Use this policy when **every admitted connection can see every site and is eligible for control**. For restricted audiences, implement the [page callbacks](CONNECTED_PLAY.md#page-integration) with your own filtered observations and permission checks.
+
+After [initializing Wasm](#start-a-company), authenticate each connection, check compatibility and issue a unique opaque token on the server. The caller supplies the clock and handles HTTP or WebSocket delivery.
+
+```js
+company.join_player(token, Date.now())
+const opening = JSON.parse(company.poll_player(token, Date.now(), '{}'))
+// Forward opening to this tab. Poll again with the last delivered tick,
+// event cursor and the decoded batch returned by networkTakeIntents().
+const frame = JSON.parse(opening.snapshot)
+const body = { tick: frame.tick, cursor: frame.event_cursor, batch: null }
+const next = JSON.parse(company.poll_player(token, Date.now(), JSON.stringify(body)))
+```
+
+Send `snapshot`, if supplied, to `networkSnapshot` with `resync`. Apply `control` to that tab, then forward each `{request, outcome}` from `replies`. Calls never advance the clock. Reuse the same request IDs, grant and intents on retry. Each connection remembers 64 submissions. Duplicate requests return the saved outcome. A stale journal forces a full snapshot and rejects new commands. A handoff invalidates any later write under the previous revision, even in the same batch.
+
+Call `company.leave_player(token)` on disconnect. Use `company.expire_players(Date.now())` when idle. Limit the service to 16 tabs per company and allow two minutes of inactivity. Persist `company.player_state()` privately alongside `company.checkpoint()` and all adapter state in one transaction. Restore the Company and then call `company.restore_players(savedPlayers)` before accepting connections. This rejects mixed networks, epochs, ticks, cursors and inconsistent grants. Keep authentication and private records on the server.
 
 ## Start a company
 
@@ -125,7 +145,7 @@ export WORKERD="$PWD/target/worker-tools/node_modules/@cloudflare/workerd-linux-
 python3 tools/network/workerd/test.py
 ```
 
-The [runner](../tools/network/workerd/test.py) installs the archive offline and reports its digest. Use `--archive FILE` to check a different build. The [test isolate](../tools/network/workerd/probe.mjs) loads only the ES module and compiled Wasm. Outbound networking is disabled. The local peers answer OCPP and OCPI requests for four layouts over 180 simulated seconds. A replacement process restores the company, both adapters and a pending host request while a charge is in progress. The runner compares each batch and the final receipts and CDRs with continuous operation, including late and backward wakes and a charge crossing midnight.
+The [runner](../tools/network/workerd/test.py) installs the archive offline and reports its digest. Use `--archive FILE` to check a different build. The [test isolate](../tools/network/workerd/probe.mjs) loads only the ES module and compiled Wasm. Outbound networking is disabled. The local peers answer OCPP and OCPI requests for four layouts over 180 simulated seconds. A replacement process restores the company, both adapters, a pending host request and two player sessions while a charge is in progress. A handoff retry must preserve the new controller, keep the stale write rejected and return the original outcome only to its sender. The runner compares each batch and the final receipts and CDRs with continuous operation, including late and backward wakes and a charge crossing midnight.
 
 [SDK-005](V2_RELEASE_PLAN.md#sdk-005-verify-the-installed-host-in-workerd) defines the local budgets. CPU time and peak resident memory cover the Linux process including the runtime. Batch latency includes loopback transport. These results measure local regression risk. Deployment capacity and independent protocol interoperability require separate tests.
 

@@ -2,7 +2,7 @@
 //! owns the compiled module, cadence, grants, storage and all connections.
 #![cfg(target_arch = "wasm32")]
 
-use kwt_company::Company;
+use kwt_company::{Company, player::PlayerSessions};
 use kwt_server::{Command, Config, HZ, NetworkId};
 use wasm_bindgen::prelude::*;
 
@@ -11,7 +11,14 @@ use wasm_bindgen::prelude::*;
 mod protocols;
 
 #[wasm_bindgen]
-pub struct GameCompany(Company);
+pub struct GameCompany(Company, PlayerSessions);
+
+impl GameCompany {
+    fn from_company(company: Company) -> Self {
+        let players = PlayerSessions::new(&company);
+        Self(company, players)
+    }
+}
 
 #[wasm_bindgen]
 impl GameCompany {
@@ -22,21 +29,69 @@ impl GameCompany {
 
     pub fn with_id(network_id: &str, configs: &str) -> Result<Self, String> {
         let sites: Vec<Config> = serde_json::from_str(configs).map_err(|e| e.to_string())?;
-        Company::with_id(NetworkId::new(network_id)?, sites).map(Self)
+        Company::with_id(NetworkId::new(network_id)?, sites).map(Self::from_company)
     }
 
     /// Start on a supplied UTC second, with per-site local offsets.
     pub fn with_epoch(network_id: &str, epoch: &str, configs: &str) -> Result<Self, String> {
         let epoch = epoch.parse().map_err(|_| "invalid UTC epoch")?;
         let sites: Vec<Config> = serde_json::from_str(configs).map_err(|e| e.to_string())?;
-        Company::with_epoch(NetworkId::new(network_id)?, epoch, sites).map(Self)
+        Company::with_epoch(NetworkId::new(network_id)?, epoch, sites).map(Self::from_company)
     }
 
     /// Pass Date.now() from the host. Round tick zero down to the whole
     /// second and use ticks_due to service the initial fractional second.
     pub fn live(network_id: &str, now_ms: f64, configs: &str) -> Result<Self, String> {
         let sites: Vec<Config> = serde_json::from_str(configs).map_err(|e| e.to_string())?;
-        Company::live(NetworkId::new(network_id)?, unix_ms(now_ms)?, sites).map(Self)
+        Company::live(NetworkId::new(network_id)?, unix_ms(now_ms)?, sites).map(Self::from_company)
+    }
+
+    pub fn network_id(&self) -> String {
+        self.0.network().id().as_str().to_owned()
+    }
+
+    /// Optional all-site player policy. Issue the opaque token in the host
+    /// after authenticating the connection. The guest owns no timer or I/O.
+    pub fn join_player(&mut self, token: &str, now_ms: f64) -> Result<(), String> {
+        self.1.join(token, unix_ms(now_ms)?).map_err(str::to_owned)
+    }
+
+    pub fn leave_player(&mut self, token: &str) {
+        self.1.leave(token);
+    }
+
+    pub fn expire_players(&mut self, now_ms: f64) -> Result<(), String> {
+        self.1.expire(unix_ms(now_ms)?);
+        Ok(())
+    }
+
+    /// Send the response only to this authenticated tab. The caller still
+    /// advances the simulation separately and must store the whole group.
+    pub fn poll_player(
+        &mut self,
+        token: &str,
+        now_ms: f64,
+        request: &str,
+    ) -> Result<String, String> {
+        let input =
+            serde_json::from_str(request).map_err(|e| format!("Invalid request or batch: {e}"))?;
+        let reply = self.1.poll(&mut self.0, token, unix_ms(now_ms)?, input)?;
+        serde_json::to_string(&reply).map_err(|e| e.to_string())
+    }
+
+    /// Private. Contains connection tokens. Save alongside checkpoint().
+    pub fn player_state(&self) -> Result<String, String> {
+        self.1.checkpoint(&self.0)
+    }
+
+    /// Use once on the restored company before accepting connections.
+    pub fn restore_players(&mut self, saved: &str) -> Result<(), String> {
+        let sessions = PlayerSessions::restore(&self.0, saved)?;
+        if !self.1.is_new() {
+            return Err("Cannot replace active player state".into());
+        }
+        self.1 = sessions;
+        Ok(())
     }
 
     /// Read the network clock without advancing or serializing the sites.
@@ -138,7 +193,7 @@ impl GameCompany {
     }
 
     pub fn restore(checkpoint: &str) -> Result<Self, String> {
-        Company::restore(checkpoint).map(Self)
+        Company::restore(checkpoint).map(Self::from_company)
     }
 }
 

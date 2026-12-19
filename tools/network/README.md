@@ -22,7 +22,7 @@ python3 tools/network/test_rust_consumers.py
 
 The last command creates fresh Cargo projects outside the workspace, builds each with its own public dependencies and runs the binaries from a separate directory. Pass `--rev HEAD` to test the current commit or `--tag <local-release-tag>` to test a local release tag with Git dependencies. Both read the examples and all Kilowatt libraries from the same revision. It leaves the workspace lockfile alone.
 
-For a Rust server connected to the regular browser game, [handle the player batch](../../spec/CONNECTED_PLAY.md#handle-a-batch-in-rust) using the same Rust types as the client.
+For a Rust server connected to the regular browser game, [use `kwt_company::player::PlayerSessions`](../../spec/CONNECTED_PLAY.md#handle-a-batch-in-rust) to supply grants, incremental frames, handoff, retry and restart. The protocol example checks the same request from two connections and restores the controller’s lost reply. The API takes a host-issued connection ID and time and needs no transport or runtime dependency.
 
 For a new application, copy the example into `src/main.rs` and add the matching dependency. Substitute a tested Git tag for `<tag>` when a release is available.
 

@@ -227,6 +227,7 @@ pub fn release_manifest() -> Result<String, String> {
     info["protocols"] = json!({"ocpp": [Version::V16, Version::V201], "ocpi": kwt_ocpi::VERSION});
     info["checkpoints"] = json!({
         "company": Company::CHECKPOINT_VERSION,
+        "players": kwt_company::player::PlayerSessions::CHECKPOINT_VERSION,
         "network": kwt_server::Network::CHECKPOINT_VERSION,
         "station": StationCheckpoint::VERSION,
         "ocpp": Station::CHECKPOINT_VERSION,

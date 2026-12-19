@@ -279,6 +279,12 @@ impl Network {
         self.journal.cursor
     }
 
+    /// Earliest subscriber cursor the journal can still replay.
+    /// Check this before accepting input from a lagging connection.
+    pub fn oldest_cursor(&self) -> u64 {
+        self.event_cursor() - self.journal.entries.len() as u64
+    }
+
     pub fn events_since(&self, after: u64) -> Result<EventBatch, CursorError> {
         self.events_for(after, |_| true)
     }
@@ -289,7 +295,7 @@ impl Network {
         include: impl Fn(u32) -> bool,
     ) -> Result<EventBatch, CursorError> {
         let through = self.event_cursor();
-        let oldest_available = through - self.journal.entries.len() as u64;
+        let oldest_available = self.oldest_cursor();
         if after < oldest_available || after > through {
             return Err(CursorError {
                 requested: after,

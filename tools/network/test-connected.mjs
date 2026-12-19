@@ -77,13 +77,14 @@ test('a lost reply survives restore without replaying a price change or misrouti
   assert.equal(JSON.parse(send(2, price).snapshot).sites[3].price, 0.55)
   for (const [i, command] of [
     { ...price, network_id: 'elsewhere' }, { ...price, site: 999 },
-    { ...price, installation: 5 }, { network_id: 'demo', site: 1, operation: { kind: 'stop' } },
+    { ...price, installation: 5 },
   ].entries()) {
     assert.equal(send(3 + i, command).replies[0].outcome.status, 'rejected')
   }
   const firstEntry = { id: 7, intent: { command: price } }
   for (const malformed of [
     firstEntry, null, { id: 8 }, { id: 9, intent: { control: 'unknown' } },
+    { id: 8, intent: { command: { network_id: 'demo', site: 1, operation: { kind: 'stop' } } } },
     { id: 10, intent: { control: 'release', command: price } },
   ]) {
     assert.throws(() => host.poll(a, start, {
@@ -92,7 +93,7 @@ test('a lost reply survives restore without replaying a price change or misrouti
   }
   assert.throws(() => host.poll(a, start, {
     batch: { revision: 1, requests: [7], intents: [{ command: price }] },
-  }), /Invalid batch/)
+  }), /Invalid request or batch/)
   // A malformed second request must leave the first unapplied.
   assert.equal(JSON.parse(host.poll(a, start, {}).snapshot).sites[3].price, 0.55)
   for (let i = 7; i < 70; i++) send(i, { ...price, network_id: 'elsewhere' })
@@ -232,9 +233,18 @@ test('an existing company shares the game endpoint, scheduler and recovery with 
   const seen = await post('/poll', observer.token, submit(command, 1))
   assert.equal(seen.replies[0].outcome.status, 'rejected')
   const early = host.playerState()
-  const stale = { ...JSON.parse(early), cursor: -1 }
+  const players = JSON.parse(early)
+  assert.equal(players.version, JSON.parse(release_manifest()).checkpoints.players)
+  const incompatible = { ...players, version: players.version + 1 }
+  assert.throws(() => new Host(company, JSON.stringify(incompatible)), /Incompatible player checkpoint/)
+  const stale = { ...players, cursor: 99999999 }
   assert.throws(() => new Host(company, JSON.stringify(stale)), /stale journal/)
   assert.throws(() => Host.restore('{}'), /Missing player state/)
+  assert.throws(() => new Host(company, early), /Cannot replace active player state/)
+  // Another wrapper must share the grant and retry window with its company.
+  const wrapper = new Host(company)
+  assert.deepEqual(wrapper.poll(owner.token, Date.now(), request).replies, result.replies)
+  assert.equal(wrapper.poll(observer.token, Date.now(), {}).control.yours, false)
   company.step(30)
   group.sync()
   const next = await post('/poll', observer.token, { tick: 0, cursor: first.event_cursor })
@@ -262,4 +272,60 @@ test('an existing company shares the game endpoint, scheduler and recovery with 
   } finally {
     restored.group.free()
   }
+})
+
+test('a stale journal refuses new input before resync and preserves original results', t => {
+  const host = Host.demo(start)
+  t.after(() => host.company.free())
+  const tab = host.join(start)
+  const submit = (id, view) => host.poll(tab, start, { ...view, batch: batch(1, id, { command: price }) })
+  const good = submit(1, {})
+  assert.equal(good.replies[0].outcome.status, 'applied')
+  const sameTick = { tick: 0, cursor: 99999999 }
+  assert.deepEqual(submit(1, sameTick).replies, good.replies)
+  for (const [index, view] of [sameTick, { tick: 9, cursor: 0 }, { cursor: 0 }, { tick: 0 }].entries()) {
+    const denial = submit(index + 2, view)
+    assert.equal(denial.replies[0].outcome.reason, 'Station view expired')
+    assert.equal(denial.resync, true)
+    assert.equal(JSON.parse(denial.snapshot).sites[3].price, 0.5)
+    assert.deepEqual(submit(index + 2, {}).replies, denial.replies)
+  }
+  assert.equal(JSON.parse(submit(6, {}).snapshot).sites[3].price, 0.55)
+})
+
+test('a transfer invalidates later commands in the same batch, also after restore', t => {
+  let host = Host.demo(start)
+  t.after(() => host.company.free())
+  host.wake(start + 50)
+  const a = host.join(start)
+  const b = host.join(start)
+  const pending = host.poll(b, start, { batch: batch(1, 1, { control: 'request' }) })
+  assert.ok(pending.control.waiting)
+  const requests = [
+    { id: 1, intent: { control: 'handoff' } },
+    { id: 2, intent: { command: price } },
+  ]
+  const submit = () => host.poll(a, start, { batch: { revision: pending.control.revision, requests } })
+  const first = submit()
+  assert.equal(first.control.yours, false)
+  assert.equal(first.replies.length, 1)
+  assert.equal(first.replies[0].request, 2)
+  assert.equal(first.replies[0].outcome.reason, 'Network control changed')
+  const checkpoint = host.checkpoint()
+  const tamper = edit => {
+    const data = JSON.parse(checkpoint)
+    const sessions = JSON.parse(data.players)
+    edit(sessions.grants)
+    return JSON.stringify({ ...data, players: JSON.stringify(sessions) })
+  }
+  assert.throws(() => Host.restore(tamper(g => { g.owner = 'unknown' })), /Invalid player grant/)
+  assert.throws(() => Host.restore(tamper(g => { g.pending = b })), /Invalid player grant/)
+  assert.throws(() => Host.restore(tamper(g => { g.tabs[a].history[1].id = 1 })), /Invalid player retry/)
+  host.company.free()
+  host = Host.restore(checkpoint)
+  const second = submit()
+  assert.deepEqual(second.replies, first.replies)
+  assert.equal(second.control.revision, first.control.revision)
+  assert.equal(host.poll(b, start, {}).control.yours, true)
+  assert.equal(JSON.parse(second.snapshot).sites[3].price, 0.45)
 })
