@@ -63,20 +63,38 @@ test('campaign locations advertise only layouts the host can start', () => {
   assert.deepEqual(LOCATION_INFO[CampaignLocation.FirstStreetStation].layouts, [Layout.FirstStreet, Layout.EightBay])
   assert.deepEqual(LOCATION_INFO[CampaignLocation.CanalStreet].layouts, [])
   const sites = []
+  const names = new Map()
   for (const id of Object.values(CampaignLocation)) {
     const info = LOCATION_INFO[id]
     assert.ok(Object.isFrozen(info) && Object.isFrozen(info.layouts))
     assert.equal(typeof info.name, 'string')
-    for (const layout of info.layouts) sites.push({ site: sites.length + 23, layout })
+    for (const layout of info.layouts) {
+      const site = 23 + 7 * sites.length
+      sites.push({ site, layout })
+      names.set(site, info.name)
+    }
     check('SiteConfig', { site: 23, layout: id }, false)
     assert.throws(() => createCompany({ ...options, sites: [{ site: 23, layout: id }] }))
   }
   assert.deepEqual(sites.map(s => s.layout).sort(), Object.values(Layout).sort())
   const company = createCompany({ ...options, sites })
+  let cpo
   try {
-    const ids = new Set(readEquipment(company).map(charger => charger.id.location))
-    assert.deepEqual(ids, new Set(sites.map(s => s.site)))
+    const equipment = readEquipment(company)
+    const ids = new Set(equipment.map(charger => charger.id.location))
+    assert.deepEqual(ids, new Set(names.keys()))
+    // Two layouts at one property share its name but have separate live IDs.
+    cpo = createCpo(company, { network_code: 'DEP' })
+    const { body } = handleOcpi(cpo, { method: OcpiMethod.Get, path: OcpiModule.Locations })
+    assert.equal(body.status_code, OcpiStatus.Success)
+    assert.equal(body.data.length, sites.length)
+    for (const [site, name] of names) {
+      const live = body.data.find(location => location.id === 'DEP-LOC-site-' + site)
+      assert.equal(live?.name, name)
+      assert.equal(live.evses.length, equipment.filter(charger => charger.id.location === site).length)
+    }
   } finally {
+    cpo?.free()
     company.free()
   }
 })
