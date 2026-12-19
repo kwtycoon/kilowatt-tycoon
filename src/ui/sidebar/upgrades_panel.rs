@@ -135,6 +135,7 @@ pub(super) fn spawn_upgrades_panel(parent: &mut ChildSpawnerCommands, art: &Imag
 }
 
 pub fn handle_upgrade_purchases(
+    #[cfg(feature = "v2")] mut station_input: crate::ui::StationInput,
     mut game_state: ResMut<GameState>,
     mut multi_site: ResMut<MultiSiteManager>,
     upgrade_buttons: Query<
@@ -154,6 +155,11 @@ pub fn handle_upgrade_purchases(
             return;
         };
         let id = upgrade_btn.upgrade_id;
+        #[cfg(feature = "v2")]
+        if station_input.shared() {
+            let _ = station_input.act(site_id, crate::network::Action::Upgrade { id });
+            continue;
+        }
         let upgrades = &mut site_state.site_upgrades;
         let previous_tier = upgrades.oem_tier;
         let Ok(cost) = upgrades.try_purchase(id, &mut game_state) else {

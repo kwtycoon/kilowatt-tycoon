@@ -40,6 +40,7 @@ mod mipmaps;
 #[cfg(not(target_arch = "wasm32"))]
 mod native_profile;
 mod navigation;
+pub mod network;
 mod observe;
 mod operators;
 mod people;
@@ -134,9 +135,22 @@ impl Plugin for LivePlugin {
             web_assets::defer_sprites.after(kilowatt_tycoon::states::start_asset_loading),
         );
         scene(app);
+        let connected = app
+            .world()
+            .contains_resource::<kilowatt_tycoon::network::Session>();
+        if connected {
+            network::install(app);
+        }
         interface(app);
         field_work(app);
         actors(app);
+        menu::install(app);
+        if connected {
+            return;
+        }
+        welcome::install(app);
+        restart::install(app);
+        summary::install(app);
         preview::install(app);
         #[cfg(not(target_arch = "wasm32"))]
         if std::env::args().any(|s| matches!(s.as_str(), "--catalog-assets" | "--catalog-addons")) {
@@ -208,13 +222,14 @@ fn scene(app: &mut App) {
     );
     photo::install(app);
     observe::install(app);
-}
-
-fn interface(app: &mut App) {
+    management::install(app);
     app.add_systems(Startup, toolbar).add_systems(
         PostUpdate,
         lens_controls.before(observe::track).before(sync_camera),
     );
+}
+
+fn interface(app: &mut App) {
     input::install(app);
     hud::install(app);
     deck::install(app);
@@ -222,12 +237,8 @@ fn interface(app: &mut App) {
     upgrades::install(app);
     dashboard::install(app);
     contracts::install(app);
-    welcome::install(app);
-    menu::install(app);
     records::install(app);
-    restart::install(app);
     regulars::install(app);
-    summary::install(app);
     locations::install(app);
 }
 
@@ -235,7 +246,6 @@ fn field_work(app: &mut App) {
     operators::install(app);
     host::install(app);
     cart::install(app);
-    management::install(app);
     inspect::install(app);
     workshop::install(app);
     garage::install(app);
@@ -247,8 +257,13 @@ fn actors(app: &mut App) {
     people::install(app);
     traffic::install(app);
     handling::install(app);
-    effects::install(app);
-    response::install(app);
+    if !app
+        .world()
+        .contains_resource::<kilowatt_tycoon::network::Session>()
+    {
+        effects::install(app);
+        response::install(app);
+    }
     app.init_resource::<equipment::lead::Leads>().add_systems(
         PostUpdate,
         equipment::leads
@@ -529,6 +544,8 @@ fn sync_camera(
 
 #[derive(Resource, Default)]
 struct ViewMode {
+    connected: bool,
+    local_menu: bool,
     opening_row: bool,
     flat: bool,
     compact: bool,

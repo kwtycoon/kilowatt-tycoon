@@ -71,6 +71,7 @@ struct Selection {
 #[derive(PartialEq)]
 struct Page {
     site: SiteId,
+    restriction: Option<&'static str>,
     group: Option<Group>,
     focus: Option<UpgradeId>,
     status: [Status; ALL.len()],
@@ -212,6 +213,7 @@ fn choose(
 
 #[allow(clippy::too_many_arguments)]
 fn menu(
+    session: Option<Res<kilowatt_tycoon::network::Session>>,
     mut commands: Commands,
     mode: Res<ViewMode>,
     nav: Res<ui::NavigationState>,
@@ -237,6 +239,7 @@ fn menu(
         }
         Page {
             site: site.id,
+            restriction: ui::station_restriction(session.as_deref()),
             group: selection.group,
             focus: selection.focus,
             status: ALL.map(|id| Status::at(up, id, game.cash)),

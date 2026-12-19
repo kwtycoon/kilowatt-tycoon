@@ -1,6 +1,8 @@
 //! Resolve one build action at the point of use. A preview is never permission
 //! to charge later, since another action can change the balance or the grid.
-use super::{BuildState, BuildTool, GameState, Kit, Query, SiteGrid, Transformer};
+#[cfg(feature = "graphics")]
+use super::{BuildState, Query, Transformer};
+use super::{BuildTool, GameState, Kit, SiteGrid};
 use crate::{
     resources::{Equipment, SiteState},
     systems::garage::Purchase,
@@ -127,6 +129,7 @@ pub fn validate_placement_with_kit(
 }
 
 /// Apply exactly one click. Only a successful action consumes a drag tile.
+#[cfg(feature = "graphics")]
 pub(crate) fn try_place_tile(
     build_state: &mut BuildState,
     game_state: &mut GameState,
@@ -136,39 +139,61 @@ pub(crate) fn try_place_tile(
     x: i32,
     y: i32,
 ) {
-    let tool = build_state.selected_tool;
+    let id = site.id;
+    if transact(
+        build_state.selected_tool,
+        game_state,
+        site,
+        kit,
+        (x, y),
+        |entity| {
+            transformers
+                .get(entity)
+                .ok()
+                .filter(|t| t.site_id == id)
+                .map_or((false, false), |t| (t.on_fire || t.destroyed, t.destroyed))
+        },
+    ) {
+        build_state.last_placed_tile = Some((x, y));
+    }
+}
+
+/// The same atomic build or resale, with equipment condition read from
+/// the world that owns the lot. No UI resources are required by the host.
+pub(crate) fn transact(
+    tool: BuildTool,
+    game_state: &mut GameState,
+    site: &mut SiteState,
+    kit: Kit,
+    (x, y): (i32, i32),
+    damage: impl Fn(bevy::prelude::Entity) -> (bool, bool),
+) -> bool {
     if tool == BuildTool::Sell {
         // Handle a sale before the first power update of a restored site.
         if let Some(item) = site.grid.sale_target(x, y)
             && let Some(entity) = item.transformer
-            && transformers
-                .get(entity)
-                .is_ok_and(|t| t.site_id == site.id && (t.on_fire || t.destroyed))
+            && damage(entity).0
         {
             site.grid.record_transformer_failure(item.anchor);
         }
         let Ok(item) = site.grid.remove_equipment(x, y) else {
-            return;
+            return false;
         };
         if matches!(item.equipment, Equipment::Charger(_)) {
             site.pending_video_ad_chargers.remove(&item.anchor);
             site.pending_charger_kits.retain(|p| p.pad != item.anchor);
         }
-        let basis = crate::resources::site_grid::cost_basis(item, |entity| {
-            transformers
-                .get(entity)
-                .is_ok_and(|t| t.site_id == site.id && t.destroyed)
-        });
+        let basis = crate::resources::site_grid::cost_basis(item, |entity| damage(entity).1);
         if basis > 0 {
             game_state.refund_build(basis);
         }
     } else {
         let Some(offer) = Placement::quote(tool, kit, &site.grid, x, y) else {
-            return;
+            return false;
         };
         if !game_state.try_build(offer.price, || offer.install(site).is_ok()) {
-            return;
+            return false;
         }
     }
-    build_state.last_placed_tile = Some((x, y));
+    true
 }

@@ -3,7 +3,7 @@
 use super::{Phase, PhaseLoads, Transformer, VoltageState};
 use crate::{
     charger::{Charger, ChargerType},
-    dispatch::Service,
+    dispatch::{Service, position},
     site::{BelongsToSite, SiteId},
 };
 use bevy::prelude::*;
@@ -54,23 +54,25 @@ impl ThermalStep<'_> {
         }
         let mut dc_load_kva = 0.;
 
-        // Sum up apparent power (kVA) from all chargers at this site
-        // kVA = kW_output / (efficiency * power_factor)
-        for (charger, belongs) in chargers.iter() {
-            if belongs.site_id == self.site {
-                // Calculate apparent power drawn from grid for this charger's output
-                // Use the same interval as the utility. A final partial
-                // session may have closed its meter by this point.
-                let apparent_power_kva = if charger.flow.settled {
-                    charger.flow.input_kva
-                } else {
-                    charger.input_kva(charger.current_power_kw)
-                };
-                if charger.charger_type == ChargerType::DcFast {
-                    dc_load_kva += apparent_power_kva;
-                } else {
-                    phase_loads.add_load(charger.phase, apparent_power_kva);
-                }
+        // Match dispatch's physical order so phase loads and temperature
+        // are reproducible even if the restored ECS iterates differently.
+        let mut loads: Vec<_> = chargers
+            .iter()
+            .filter(|(_, owner)| owner.site_id == self.site)
+            .map(|(c, _)| (position(&c.id, c.grid_position), c))
+            .collect();
+        loads.sort_by_key(|(key, _)| *key);
+        for (_, charger) in loads {
+            // A final partial session may have closed its meter by this point.
+            let apparent_power_kva = if charger.flow.settled {
+                charger.flow.input_kva
+            } else {
+                charger.input_kva(charger.current_power_kw)
+            };
+            if charger.charger_type == ChargerType::DcFast {
+                dc_load_kva += apparent_power_kva;
+            } else {
+                phase_loads.add_load(charger.phase, apparent_power_kva);
             }
         }
         for phase in [Phase::A, Phase::B, Phase::C] {

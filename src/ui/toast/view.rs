@@ -36,6 +36,7 @@ pub struct Control {
 
 struct Face<'a> {
     owner: Entity,
+    solo: bool,
     font: Handle<Font>,
     server: &'a AssetServer,
     classic: Option<&'a ImageAssets>,
@@ -81,6 +82,9 @@ impl Face<'_> {
     fn action(&self, p: &mut ChildSpawnerCommands, action: NoticeAction) {
         let quiet = matches!(action, NoticeAction::MuteTips);
         let label = match action {
+            NoticeAction::Limit(_) | NoticeAction::Sell(_) if !self.solo => {
+                "Review power controls".into()
+            }
             NoticeAction::Limit(fraction) => {
                 format!("Set charging power to {:.0}%", fraction * 100.)
             }
@@ -217,6 +221,7 @@ pub(in crate::ui) fn hover_controls(
 #[allow(clippy::too_many_arguments)]
 pub(in crate::ui) fn mount_notices(
     mut commands: Commands,
+    #[cfg(feature = "v2")] session: Option<Res<crate::network::Session>>,
     clock: Res<GameClock>,
     sites: Res<MultiSiteManager>,
     server: Res<AssetServer>,
@@ -229,6 +234,10 @@ pub(in crate::ui) fn mount_notices(
     if messages.is_empty() {
         return;
     }
+    let solo = crate::states::solo_play(
+        #[cfg(feature = "v2")]
+        session,
+    );
     let (history, children) = &mut *container;
     let reading = modal.is_open && modal.page == RecordsPage::Notifications;
     // Children retain producer order, even if two unlocks share a frame.
@@ -245,6 +254,7 @@ pub(in crate::ui) fn mount_notices(
         let badge = msg.kind.badge();
         let face = Face {
             owner: entity,
+            solo,
             server: &server,
             font: if custom.is_some() {
                 server.load("kw://v2/art/Lato-Bold.ttf")

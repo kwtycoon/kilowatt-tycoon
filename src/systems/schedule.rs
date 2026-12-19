@@ -72,6 +72,18 @@ fn sites(app: &mut App) {
     );
 }
 
+#[cfg(feature = "v2")]
+pub(crate) fn connected_controls(app: &mut App) {
+    configure(app);
+    app.add_systems(
+        Update,
+        click_to_select_charger
+            .run_if(world_input_enabled)
+            .in_set(GameSystemSet::Input),
+    );
+    build_controls(app);
+}
+
 fn controls(app: &mut App) {
     use GameSystemSet::*;
     app.add_systems(
@@ -87,6 +99,11 @@ fn controls(app: &mut App) {
         )
             .in_set(Input),
     );
+    build_controls(app);
+}
+
+fn build_controls(app: &mut App) {
+    use GameSystemSet::*;
     app.add_systems(
         Update,
         (

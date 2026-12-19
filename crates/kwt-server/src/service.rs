@@ -65,7 +65,7 @@ impl Station {
             .then_some(request)
     }
 
-    pub(super) fn incident(&self, outlet: usize) -> Option<u64> {
+    pub fn incident(&self, outlet: usize) -> Option<u64> {
         Some(self.active_request(self.entity(outlet).ok()?)?.id.0)
     }
 
@@ -98,5 +98,47 @@ impl Station {
             .iter(w)
             .next()
             .map(|t| t.translation.truncate().to_array())
+    }
+}
+
+impl Network {
+    /// Book a field visit with the one network technician. Both a game
+    /// player and an authorized host use these same calendar operations.
+    pub fn dispatch_repair(
+        &mut self,
+        charger: ChargerId,
+        incident: u64,
+        priority: u8,
+    ) -> Result<CommandStatus, &'static str> {
+        let site = charger.location.0;
+        let outlet = self
+            .sites
+            .get(&site)
+            .ok_or("unknown site")?
+            .outlet_index(charger)?;
+        let id = format!("repair-{site}-{incident}");
+        self.apply(&Command::Order {
+            id: id.clone(),
+            site,
+            outlet,
+            incident,
+            priority,
+        })?;
+        let order = &self.calendar.orders[&id];
+        if !matches!(
+            order.status,
+            operations::Status::Requested
+                | operations::Status::NeedsRetry
+                | operations::Status::Reschedule
+        ) {
+            return Err("incident already assigned");
+        }
+        let revision = order.revision;
+        self.apply(&Command::Dispatch {
+            id,
+            revision,
+            window: Some((self.tick, self.tick.saturating_add(DAY))),
+        })?;
+        Ok(CommandStatus::Pending)
     }
 }

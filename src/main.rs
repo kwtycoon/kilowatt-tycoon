@@ -6,6 +6,7 @@
 //! ## Command-line Options
 //!
 //! - `--3d` with the v2 feature enables the perspective renderer (F6 toggles).
+//! - `--network-demo` with v2 connects the game to an in-process network.
 //! - `--verify-3d` exercises placement and charging on the original game.
 //! - `--mute` runs without a native audio device. Automatic for tests and captures.
 //! - `--screenshot`: Capture screenshots of all levels to `spec/levels/`
@@ -65,15 +66,14 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     let screenshot_mode = args.iter().any(|arg| arg == "--screenshot");
 
-    if screenshot_mode {
-        println!("Screenshot mode enabled - will capture all levels");
-    }
+    #[cfg(feature = "v2")]
+    let connected = live::network::requested();
 
     let mut app = App::new();
     #[cfg(all(feature = "v2", not(target_arch = "wasm32")))]
-    let live = args.iter().any(|a| a == "--3d" || a == "--verify-3d");
+    let live = connected || args.iter().any(|a| a == "--3d" || a == "--verify-3d");
     #[cfg(all(feature = "v2", target_arch = "wasm32"))]
-    let live = start_in_3d();
+    let live = connected || start_in_3d();
     #[cfg(not(feature = "v2"))]
     let live = false;
     #[cfg(feature = "v2")]
@@ -117,6 +117,11 @@ fn main() {
             std::env::var_os("KW_CONNECTOR_AUDIO").is_some(),
         ));
     }
+    #[cfg(feature = "v2")]
+    if connected && let Err(error) = live::network::connect(&mut app, screenshot_mode) {
+        eprintln!("Unable to join network: {error}");
+        return;
+    }
     app.add_plugins(ChargeOpsPlugin);
     if !live {
         kilowatt_tycoon::ui::build_catalog::install_classic(&mut app);
@@ -145,6 +150,7 @@ fn main() {
 
     // Enable screenshot mode if requested
     if screenshot_mode {
+        println!("Screenshot mode enabled");
         app.insert_resource(ScreenshotMode {
             enabled: true,
             ..default()

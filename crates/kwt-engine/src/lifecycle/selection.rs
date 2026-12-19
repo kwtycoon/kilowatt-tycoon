@@ -86,9 +86,12 @@ pub(super) fn find_best_alternative_charger(
 /// from query mutability.
 pub(super) fn collect_charger_candidates<O: Send + Sync + 'static>(
     chargers: &Query<(Entity, &mut Charger<O>, &BelongsToSite)>,
+    holds: Option<&crate::control::VisitHolds>,
 ) -> Vec<ChargerCandidate> {
     chargers
         .iter()
+        // A held bay is not free for an opportunistic reroute.
+        .filter(|(entity, ..)| holds.is_none_or(|h| !h.0.contains_key(entity)))
         .map(|(e, c, b)| ChargerCandidate {
             entity: e,
             site_id: b.site_id,

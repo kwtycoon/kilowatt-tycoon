@@ -6,19 +6,23 @@
 use crate::{
     components::{Charger, FaultType, LeadWear},
     resources::{
-        BuildTool, ChargerPadType, GameState, RepairRequestId, SiteState, Spare,
-        TECHNICIAN_HOURLY_RATE, WarrantyTier,
+        BuildTool, ChargerPadType, RepairRequestId, SiteState, Spare, TECHNICIAN_HOURLY_RATE,
+        WarrantyTier,
     },
 };
 use serde::{Deserialize, Serialize};
 
+#[cfg(feature = "graphics")]
+use crate::resources::GameState;
 mod modules;
 pub mod voltage;
 pub use crate::components::{ServiceHold, ServiceTask};
 pub use modules::RackJob;
+#[cfg(feature = "graphics")]
 mod settlement;
+#[cfg(feature = "graphics")]
 pub use settlement::*;
-#[cfg(test)]
+#[cfg(all(test, feature = "graphics"))]
 mod tests;
 
 pub const GUIDE_PRICE: f32 = 85.;
@@ -106,7 +110,7 @@ impl Kit {
             }
     }
 
-    pub(crate) fn install(self, c: &mut Charger) {
+    pub(crate) fn install<O>(self, c: &mut kwt_engine::charger::Charger<O>) {
         c.connectors.finish = if self.finish <= 2 { self.finish } else { 0 };
         let count = c.lead_count();
         c.connectors.reinforced_guide = std::array::from_fn(|i| self.swivel && i < count);

@@ -2,6 +2,34 @@
 
 Run two simulated charging sites in real time. The owner process keeps both sites running when everyone signs out. Each browser can follow a different vehicle or change sites independently.
 
+## Integrate the game company
+
+For a new integration run `make web-host` at the repository root. The [Company guide](../../spec/PROTOCOL_INTEGRATION.md) covers the private Wasm package, OCPP 1.6J and 2.0.1, OCPI 2.3.0 and recovery of in-flight commands. The Python pilot below remains a local demonstration with its own transport.
+
+## Run the network without a filesystem
+
+The [Wasm example](../../crates/kwt-server/examples/wasm_network.rs) is a small library consumer of `kwt-server`. Build and run it from the checkout root with Node 24 and Rust. Install the CLI version matching the workspace lockfile.
+
+```sh
+rustup target add wasm32-unknown-unknown
+version=$(cargo tree --locked --target wasm32-unknown-unknown -p wasm-bindgen --depth 0 | awk 'NR == 1 {sub(/^v/, "", $2); print $2}')
+cargo install --locked wasm-bindgen-cli --version "=$version"
+sh tools/network/test-wasm.sh
+sh tools/network/test-company.sh
+```
+
+The [company runner](company.mjs) exercises the game's purchase, Hero, tariff and power controls. It also compares two four-site companies through midnight, repeatedly restoring one while the other runs continuously. The checks cover pending approvals, unequal charger loads, expired limits, event replay and a single settlement per session.
+
+Both consumers use the [network command and event interface](../../spec/NETWORK_INTERFACE.md). The examples take a JavaScript `BigInt` cursor in `events_since`. The company guest accepts player commands through `apply` and `execute`. Keep `operate` private to the trusted host.
+
+The [runner](wasm.mjs) reads the linked module and its generated bindings. The guest has no filesystem, DOM, fetch or timers. It runs all four layouts, issues one supervised admission, caps Express at 60 kW and checks delivered Wh against the meter each tick. The test discards the world and restores the serialized checkpoint in fresh Wasm instances during charging and after settlement. Pass `wasm-dev` to the script for a faster development build.
+
+Provision a persistent network with `Network::with_id`. For the full game use `Company::with_id`, which owns its network. Execute authorized commands at tick boundaries and advance the owner with `step()` at 30 ticks per simulated second. Use `snapshot_for` at join and `snapshot_since` with each subscriber's last delivered event cursor for updates. Save `checkpoint()` after a completed tick and restore it with the same owner type. Version 2 checkpoints include the identities and event history. Version 1 is incompatible. The host owns scheduling, durable storage, transport, credentials and session routing. The standalone network example and no-modules company bindings are test fixtures. Use the ES module from `make web-host` in an integration. With the v2 development dependencies installed, run `sh tools/network/test-package.sh` to verify the archive, exports, checksums and TypeScript declarations in a clean consumer.
+
+[The engine](../../crates/kwt-engine/src/headless/layout.rs) embeds the two source TMX maps and their shared TSX directly on Wasm. Native builds still read the filesystem and honor `KWT_MAPS`. The example constructs every member of `Layout::ALL`, generated alongside the enum. When adding a layout, include each new source by its logical path and extend the expected layout and outlet counts in the runner. A missing source fails the Wasm build. Invalid dependencies and incompatible revisions return errors.
+
+For the normal 3D game, see [connected play](../../spec/CONNECTED_PLAY.md) for the page bindings, game bundle and two-tab test.
+
 ## Start locally
 
 Use a source checkout with the native game build prerequisites, Python 3.11+ and a POSIX shell on macOS or Linux. To see all three protocols immediately, run
@@ -137,9 +165,9 @@ A one-off `fleet` command takes `id`, eligible site IDs in `eligible`, `due` tic
 
 On restart the owner verifies the digest against the scenario and backend binding, restores the network and checks its state fingerprint. It replays only subsequent accepted inputs with adapters detached, then verifies the last committed tick before reconnecting. Normal operation leaves at most 899 ticks to replay. Older journals replay from the beginning once and acquire a checkpoint on the next commit. The journal retains command IDs and results so retries still work across checkpoints.
 
-A corrupt or incompatible checkpoint stops startup and leaves the database in place. Changing mode, endpoint binding or host schema requires a fresh state directory. External deadlines keep running during outages. Simulation time pauses during downtime. Event history and completed records currently need retention policies. A blocked process can stall both sites.
+Station checkpoint v2 records a revision derived from the loaded map, its dependencies and installed equipment. Relocating unchanged files is safe. A changed revision or a v1 station checkpoint without a revision requires the original compatible build or a fresh run. A corrupt or incompatible checkpoint stops startup and leaves the database in place. Changing mode, endpoint binding or host schema requires a fresh state directory. External deadlines keep running during outages. Simulation time pauses during downtime. Event history and completed records currently need retention policies. A blocked process can stall both sites.
 
-The game and [native host](../../crates/kwt-server/src) use the [same engine](../../spec/SIMULATION_ENGINE.md#crate-boundaries) for metering, dispatch, charging, connector transitions, traffic and technician visits. Each site uses a windowless engine station with fixed passenger walking times. The native server owns company accounts, bookings, external controls and the worker calendar. Set `KWT_MAPS` to the directory containing the TMX maps and tilesets when running the binary outside its source checkout. The console draws a separate interpolated map. The [browser handoff](../../spec/BROWSER_VIEWER.md) starts a temporary game seeded from the selected site. This is a single-network, local pilot. Hosted tenancy, production authentication, independent partner qualification and synchronization of exact vehicle poses remain [separate gates](../../spec/NETWORK_SIMULATOR.md#delivery-gates).
+The game and [native host](../../crates/kwt-server/src) use the [same engine](../../spec/SIMULATION_ENGINE.md#crate-boundaries) for metering, dispatch, charging, connector transitions, traffic and technician visits. Each site uses a windowless engine station with fixed passenger walking times. The native server owns company accounts, bookings, external controls and the worker calendar. Set `KWT_MAPS` to the directory containing the TMX maps and tilesets when running the binary outside its source checkout. The console draws a separate interpolated map. The [browser handoff](../../spec/BROWSER_VIEWER.md) starts a temporary game seeded from the selected site. This is a single-network, local pilot. Hosted tenancy, production authentication, independent partner qualification and synchronization over a deployed connection remain [separate gates](../../spec/NETWORK_SIMULATOR.md#delivery-gates).
 
 ## Verify
 

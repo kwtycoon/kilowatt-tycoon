@@ -1,0 +1,247 @@
+//! Observe the engine at its transition points, independently of the
+//! presentation cadence. Walk pads in installation order, not ECS order.
+use super::*;
+use kwt_engine::control::OutletControl;
+
+pub(super) fn install(app: &mut App) {
+    app.init_resource::<PendingEvents>().add_systems(
+        Update,
+        starts
+            .after(GameSystemSet::Arrival)
+            .before(GameSystemSet::ChargerUpdate),
+    );
+}
+
+// A very short charge can both start and settle in this update. Record the
+// opening before dispatch/delivery, including when the first offer is zero.
+fn starts(
+    mut obs: ResMut<Observations>,
+    mut pending: ResMut<PendingEvents>,
+    index: Res<ChargerIndex>,
+    units: Query<&Charger>,
+) {
+    for o in &mut obs.outlets {
+        if o.charging || o.contact.is_none() {
+            continue;
+        }
+        let (x, y) = o.pad;
+        if let Some(e) = index.get_by_position(o.charger_id.location, x, y)
+            && units.get(e).is_ok_and(|c| c.is_charging)
+        {
+            o.start(&mut pending.0);
+        }
+    }
+}
+
+impl Outlet {
+    fn start(&mut self, events: &mut Vec<Transition>) {
+        let Some(contact) = self.contact.as_mut() else {
+            return;
+        };
+        if contact.session.is_some() {
+            return;
+        }
+        self.session_serial += 1;
+        let session = SessionId {
+            charger: self.charger_id,
+            serial: self.session_serial,
+        };
+        contact.session = Some(session);
+        self.charging = true;
+        self.awaiting_admission = false;
+        events.push(Transition::ChargingStarted {
+            session,
+            attempt: contact.attempt,
+            visit: contact.visit.clone(),
+            opening_wh: self.wh,
+        });
+    }
+
+    pub(super) fn connect(
+        &mut self,
+        visit: &str,
+        vehicle_id: Option<&str>,
+        lead: usize,
+        supervised: bool,
+        events: &mut Vec<Transition>,
+    ) {
+        let attempt = AttemptId {
+            connector: self.connector_id(lead).expect("installed lead"),
+            number: self.attempt,
+        };
+        self.contact = Some(Contact {
+            attempt,
+            visit: visit.into(),
+            session: None,
+        });
+        self.awaiting_admission = supervised;
+        events.push(Transition::VehicleConnected {
+            vehicle_id: vehicle_id.map(str::to_owned),
+            attempt,
+            visit: visit.into(),
+        });
+        if self.reservation.as_ref().is_some_and(|r| r.visit == visit) {
+            self.end_reservation(ReservationEnd::Used, events);
+        }
+        if supervised {
+            events.push(Transition::AuthorizationRequested {
+                attempt,
+                visit: visit.into(),
+            });
+        }
+    }
+
+    pub(super) fn end_reservation(&mut self, reason: ReservationEnd, events: &mut Vec<Transition>) {
+        if let Some(r) = self.reservation.take() {
+            events.push(Transition::ReservationEnded {
+                charger: self.charger_id,
+                id: r.id,
+                reason,
+            });
+        }
+    }
+
+    /// Applied controls are visible between steps. kW and Wh change only
+    /// in the physical delivery system.
+    pub(super) fn hardware(
+        &mut self,
+        c: &Charger,
+        binding: &Binding,
+        control: &OutletControl,
+        events: &mut Vec<Transition>,
+    ) {
+        let charger = self.charger_id;
+        if self.active_fault != c.current_fault {
+            if let Some(fault) = self.active_fault {
+                events.push(Transition::FaultCleared {
+                    charger,
+                    fault,
+                    reported: self.fault_reported,
+                });
+                self.fault_reported = false;
+            }
+            if let Some(fault) = c.current_fault {
+                events.push(Transition::FaultRaised { charger, fault });
+            }
+            self.active_fault = c.current_fault;
+            self.fault = c.current_fault.map(|f| format!("{f:?}"));
+        }
+        if let Some(fault) = c.current_fault
+            && c.fault_is_detected
+            && !self.fault_reported
+        {
+            self.fault_reported = true;
+            events.push(Transition::FaultDetected { charger, fault });
+        }
+        if (self.limit, self.limit_until) != (control.ceiling_kw, binding.expires) {
+            self.limit = control.ceiling_kw;
+            self.limit_until = binding.expires;
+            events.push(Transition::LimitChanged {
+                charger,
+                kw: self.limit,
+                until: self.limit_until,
+            });
+        }
+        if self.withdrawing != control.withdraw {
+            events.push(Transition::AvailabilityChanged {
+                charger,
+                enabled: !control.withdraw,
+            });
+        }
+        self.disabled = c.is_disabled;
+        self.withdrawing = control.withdraw;
+        self.jammed = c.connectors.jammed;
+        self.finish = c.connectors.finish;
+        let status = self.hardware_status(c);
+        if self.status != status {
+            self.status = status;
+            events.push(Transition::ChargerStatusChanged { charger, status });
+        }
+    }
+
+    pub(super) fn hardware_status(&self, c: &Charger) -> ChargerStatus {
+        if c.current_fault.is_some() || c.rack_offline() {
+            ChargerStatus::Faulted
+        } else if self.disabled || c.isolated {
+            ChargerStatus::Unavailable
+        } else if self.charging {
+            if self.kw > 0. {
+                ChargerStatus::Charging
+            } else {
+                ChargerStatus::Suspended
+            }
+        } else if self.contact.is_some() {
+            ChargerStatus::Connected
+        } else if self.reservation.is_some() {
+            ChargerStatus::Reserved
+        } else if self.withdrawing || c.reserved_for_service() {
+            ChargerStatus::Unavailable
+        } else {
+            ChargerStatus::Available
+        }
+    }
+
+    pub(super) fn read_meter(&mut self, c: &Charger, events: &mut Vec<Transition>) {
+        if c.is_charging && !self.charging {
+            // A driver may also start via promotion after delivery.
+            self.start(events);
+        }
+        let previous_wh = self.wh;
+        self.wh = self.register.wh;
+        self.kw = c.flow.output_kw;
+        self.requested_kw = c.requested_power_kw;
+        self.revenue = c.total_revenue;
+        let receipt = c.receipt.as_ref().filter(|r| r.serial != self.receipts);
+        self.sale = receipt.map(|r| r.revenue);
+        self.receipts = c.receipt.as_ref().map_or(0, |r| r.serial);
+        if self.charging
+            && let Some(Contact {
+                attempt,
+                session: Some(session),
+                ..
+            }) = &self.contact
+        {
+            let session = *session;
+            let reading = MeterReading {
+                session,
+                attempt: *attempt,
+                power_kw: self.kw,
+                meter_wh: self.wh,
+                energy_wh: self.wh - self.opening_wh,
+            };
+            if c.is_charging {
+                match (self.status, self.kw > 0.) {
+                    (ChargerStatus::Suspended, true) => {
+                        events.push(Transition::ChargingResumed { session })
+                    }
+                    (s, false) if s != ChargerStatus::Suspended => {
+                        events.push(Transition::ChargingSuspended { session })
+                    }
+                    _ => {}
+                }
+            }
+            if self.wh != previous_wh {
+                events.push(Transition::MeterUpdated(reading));
+            }
+            if !c.is_charging {
+                events.push(Transition::ChargingStopped {
+                    reading: MeterReading {
+                        power_kw: 0.,
+                        ..reading
+                    },
+                    interrupted: receipt.is_none_or(|r| r.interrupted),
+                    remote: std::mem::take(&mut self.remote_stop),
+                    revenue: self.sale,
+                });
+            }
+        }
+        self.charging = c.is_charging;
+        self.engaged = c.connectors.engaged;
+        if self.engaged.is_none()
+            && let Some(contact) = self.contact.take()
+        {
+            self.awaiting_admission = false;
+            events.push(Transition::VehicleDisconnected(contact));
+        }
+    }
+}

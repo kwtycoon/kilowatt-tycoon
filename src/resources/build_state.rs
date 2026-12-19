@@ -8,7 +8,9 @@ use bevy::prelude::*;
 use kwt_engine::grid::Equipment;
 
 /// Tool types available in build mode
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize,
+)]
 pub enum BuildTool {
     #[default]
     Select,

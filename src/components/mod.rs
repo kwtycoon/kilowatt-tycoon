@@ -28,8 +28,7 @@ pub use traffic::*;
 pub struct ComponentsPlugin;
 
 impl Plugin for ComponentsPlugin {
-    fn build(&self, _app: &mut App) {
-        // Components are registered automatically when used
-        // This plugin exists for organizational purposes
+    fn build(&self, app: &mut App) {
+        app.register_required_components::<Technician, Visibility>();
     }
 }

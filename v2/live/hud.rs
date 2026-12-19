@@ -5,7 +5,7 @@ use bevy::{
     ui::{UiGlobalTransform, UiSystems},
 };
 use kilowatt_tycoon::{
-    resources::{BuildTool, ImageAssets},
+    resources::{BuildTool, ImageAssets, StrategyControl},
     ui,
 };
 
@@ -664,6 +664,7 @@ fn palette(
 
 #[allow(clippy::type_complexity)]
 pub(super) fn controls(
+    session: Option<Res<kilowatt_tycoon::network::Session>>,
     mut buttons: Query<
         (
             &Interaction,
@@ -676,6 +677,7 @@ pub(super) fn controls(
             Has<ui::SpeedButton>,
             Has<ui::AchievementBadgeButton>,
             Has<ui::BuildToolButton>,
+            Has<StrategyControl>,
             Option<&ui::SiteTab>,
             Option<&ui::StartDayPulseTimer>,
         ),
@@ -686,6 +688,7 @@ pub(super) fn controls(
     sites: Res<kilowatt_tycoon::resources::MultiSiteManager>,
     build: Res<kilowatt_tycoon::resources::BuildState>,
 ) {
+    let restricted = ui::station_restriction(session.as_deref()).is_some();
     for (
         interaction,
         children,
@@ -697,6 +700,7 @@ pub(super) fn controls(
         speed,
         badge,
         tool,
+        adjustment,
         site,
         start,
     ) in &mut buttons
@@ -747,11 +751,17 @@ pub(super) fn controls(
                 stroke = GOLD;
                 tint = INK;
             }
+        } else if adjustment {
+            // Keep the reading and its help text at full contrast.
+            if restricted {
+                muted = true;
+                tint = MUTED;
+            }
         } else if nav || badge {
             fill = PANEL;
             tint = DIM;
         } else {
-            // Keep game-specific colors on upgrade, info and slider controls.
+            // Keep game-specific colors on upgrade and info controls.
             if original == Color::srgb(0.25, 0.35, 0.25) || original == BUTTON || original == HOVER
             {
                 bg.set_if_neq(BackgroundColor(if *interaction == Interaction::None {

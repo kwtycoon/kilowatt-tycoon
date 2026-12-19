@@ -31,13 +31,20 @@ pub mod radial_menu;
 pub mod sidebar;
 pub mod site_tabs;
 pub mod speech_bubbles;
+#[cfg(feature = "v2")]
+mod station_input;
+#[cfg(feature = "v2")]
+pub use station_input::{StationInput, station_restriction};
 pub mod toast;
 pub mod top_nav;
 pub mod tutorial;
 
 use bevy::prelude::*;
 
-use crate::states::{AppState, is_game_visible};
+use crate::{
+    states::{AppState, is_game_visible},
+    systems::{GameSystemSet, update_ui_scale},
+};
 
 pub use achievement_modal::*;
 pub use hud::*;
@@ -59,8 +66,19 @@ pub struct UiPlugin;
 
 impl Plugin for UiPlugin {
     fn build(&self, app: &mut App) {
+        #[cfg(feature = "v2")]
+        station_input::install(app);
+        // Scale the HUD before input in both modes. Connected play skips
+        // the solo camera layout and simulation systems.
+        app.add_systems(
+            Update,
+            update_ui_scale
+                .after(GameSystemSet::SiteUpdate)
+                .before(GameSystemSet::Input),
+        );
         // Initialize persistent UI resources
-        app.init_resource::<ActivePanel>()
+        app.add_message::<ReviewPower>()
+            .init_resource::<ActivePanel>()
             .init_resource::<PowerPanelState>()
             .init_resource::<RentCarouselState>()
             .init_resource::<TutorialFaultInjected>()
@@ -91,7 +109,7 @@ impl Plugin for UiPlugin {
                 setup_power_panel,
                 setup_tutorial,
                 toast::setup_toast_container,
-                crate::states::setup_character_selection,
+                crate::states::setup_character_selection.run_if(crate::states::solo_play),
             )
                 .chain()
                 .in_set(crate::states::PlayingEntry::View),
@@ -106,7 +124,7 @@ impl Plugin for UiPlugin {
                 sync_player_name_label,
                 sync_player_avatar_image,
                 update_overlay,
-                handle_speed_buttons,
+                handle_speed_buttons.run_if(crate::states::solo_play),
                 sync_speed_button_colors,
                 (
                     update_effective_price_badge,
@@ -115,7 +133,7 @@ impl Plugin for UiPlugin {
                     animate_grid_event_badge_marquee,
                 )
                     .chain(),
-                handle_overlay_buttons,
+                handle_overlay_buttons.run_if(crate::states::solo_play),
                 // Tutorial systems
                 update_tutorial_visibility,
                 position_tutorial_pointer,
@@ -123,11 +141,11 @@ impl Plugin for UiPlugin {
                 handle_tutorial_buttons,
                 update_tutorial_button_colors,
                 check_tutorial_progress,
-                inject_tutorial_fault,
+                inject_tutorial_fault.run_if(crate::states::solo_play),
                 update_tutorial_highlights,
                 manage_tutorial_highlights,
             )
-                .in_set(crate::systems::GameSystemSet::UiUpdate)
+                .in_set(GameSystemSet::UiUpdate)
                 .run_if(is_game_visible),
         );
 
@@ -169,7 +187,7 @@ impl Plugin for UiPlugin {
                 update_action_pulse,
                 update_radial_menu_data,
             )
-                .in_set(crate::systems::GameSystemSet::UiUpdate)
+                .in_set(GameSystemSet::UiUpdate)
                 .run_if(is_game_visible),
         );
 
@@ -181,7 +199,7 @@ impl Plugin for UiPlugin {
             );
         app.add_systems(
             Update,
-            top_nav::sound_controls.before(crate::systems::GameSystemSet::UiUpdate),
+            top_nav::sound_controls.before(GameSystemSet::UiUpdate),
         );
 
         // Unit toggle + GIF animation systems
@@ -192,7 +210,7 @@ impl Plugin for UiPlugin {
                 load_gif_frames,
                 update_gif_animations,
             )
-                .in_set(crate::systems::GameSystemSet::UiUpdate)
+                .in_set(GameSystemSet::UiUpdate)
                 .run_if(is_game_visible),
         );
 
@@ -205,7 +223,8 @@ impl Plugin for UiPlugin {
                     spawn_repair_failed_toasts,
                     toast::spawn_achievement_toasts,
                     toast::spawn_fleet_terminated_toasts,
-                    crate::systems::gameplay_tips::check_gameplay_tips,
+                    crate::systems::gameplay_tips::check_gameplay_tips
+                        .run_if(crate::states::solo_play),
                     demand_toasts::spawn_demand_burden_toast,
                     (
                         fire_toasts::spawn_overload_warning_toast,
@@ -219,7 +238,7 @@ impl Plugin for UiPlugin {
                     // Site tabs systems
                     (
                         handle_site_tab_clicks,
-                        handle_sell_site_clicks,
+                        handle_sell_site_clicks.run_if(crate::states::solo_play),
                         update_site_tabs,
                         site_tabs::refresh_site_tabs,
                     )
@@ -227,11 +246,12 @@ impl Plugin for UiPlugin {
                     // Rent panel systems
                     handle_carousel_navigation.before(update_rent_panel),
                     handle_rent_button
+                        .run_if(crate::states::solo_play)
                         .before(update_rent_panel)
                         .run_if(crate::states::is_playing),
                 ),
             )
-                .in_set(crate::systems::GameSystemSet::UiUpdate)
+                .in_set(GameSystemSet::UiUpdate)
                 .run_if(is_game_visible),
         );
 
@@ -239,16 +259,17 @@ impl Plugin for UiPlugin {
             Update,
             (
                 // Leaderboard systems
-                leaderboard_systems::fetch_leaderboard_on_modal_open,
-                leaderboard_systems::poll_leaderboard_fetch_tasks,
-                leaderboard_systems::poll_score_submit_tasks,
+                leaderboard_systems::fetch_leaderboard_on_modal_open
+                    .run_if(crate::states::solo_play),
+                leaderboard_systems::poll_leaderboard_fetch_tasks.run_if(crate::states::solo_play),
+                leaderboard_systems::poll_score_submit_tasks.run_if(crate::states::solo_play),
                 // Leaderboard modal systems
                 leaderboard_modal::spawn_leaderboard_modal,
                 leaderboard_modal::despawn_leaderboard_modal,
                 leaderboard_modal::handle_leaderboard_close_button,
                 leaderboard_modal::update_leaderboard_modal_content,
             )
-                .in_set(crate::systems::GameSystemSet::UiUpdate)
+                .in_set(GameSystemSet::UiUpdate)
                 .run_if(is_game_visible),
         );
 
@@ -271,7 +292,7 @@ impl Plugin for UiPlugin {
                 achievement_modal::update_achievement_modal_content,
             )
                 .chain()
-                .in_set(crate::systems::GameSystemSet::UiUpdate)
+                .in_set(GameSystemSet::UiUpdate)
                 .run_if(is_game_visible),
         );
 
@@ -283,6 +304,7 @@ impl Plugin for UiPlugin {
                     ledger_modal::handle_ledger_close_button,
                     ledger_modal::handle_ledger_tab_buttons,
                     ledger_modal::handle_ledger_keyboard
+                        .run_if(not(any_match_filter::<With<crate::states::PauseMenuUI>>))
                         .run_if(crate::states::gameplay_shortcuts_enabled),
                 ),
                 (
@@ -295,7 +317,7 @@ impl Plugin for UiPlugin {
                 ),
             )
                 .chain()
-                .in_set(crate::systems::GameSystemSet::UiUpdate)
+                .in_set(GameSystemSet::UiUpdate)
                 .run_if(is_game_visible),
         );
 

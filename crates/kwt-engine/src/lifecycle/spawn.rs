@@ -78,6 +78,7 @@ pub struct Entrance<'w, 's, O: Send + Sync + 'static> {
     blocking: Res<'w, BlockingMap>,
     traffic: RoadTraffic<'w, 's>,
     index: Res<'w, ChargerIndex>,
+    holds: Option<Res<'w, crate::control::VisitHolds>>,
 }
 
 pub struct Lot<'a> {
@@ -207,10 +208,17 @@ impl<O: Send + Sync + 'static> Entrance<'_, '_, O> {
         if access_blocked(lot.parking, &self.blocking, &self.traffic, entry) {
             return Admission::Blocked;
         }
-        let requested = data
-            .target_charger
-            .as_deref()
-            .and_then(|id| self.index.get_by_id(lot.parking.id, id));
+        let held = self.holds.as_ref().and_then(|holds| {
+            holds
+                .0
+                .iter()
+                .find_map(|(&unit, owner)| (owner == &data.id).then_some(unit))
+        });
+        let requested = held.or_else(|| {
+            data.target_charger
+                .as_deref()
+                .and_then(|id| self.index.get_by_id(lot.parking.id, id))
+        });
         // Rank only on advertised power. Preserve the order and number of
         // seeded draws, even when a later pad is the requested charger.
         let mut best = None;
@@ -219,6 +227,14 @@ impl<O: Send + Sync + 'static> Entrance<'_, '_, O> {
                 continue;
             }
             let unit = self.unit(lot.parking, bay);
+            if let Some((entity, _)) = unit
+                && self
+                    .holds
+                    .as_ref()
+                    .is_some_and(|h| !h.allows(entity, &data.id))
+            {
+                continue;
+            }
             if let Some((e, c)) = unit
                 && requested == Some(e)
             {
@@ -322,6 +338,12 @@ impl<O: Send + Sync + 'static> Entrance<'_, '_, O> {
         let candidates = bays
             .iter()
             .filter(|bay| !lot.occupied.contains(bay))
+            .filter(|&&bay| {
+                self.holds.as_ref().is_none_or(|holds| {
+                    self.unit(lot.parking, bay)
+                        .is_none_or(|(id, _)| holds.allows(id, &driver.id))
+                })
+            })
             .map(|&bay| {
                 let kw = self
                     .unit(lot.parking, bay)

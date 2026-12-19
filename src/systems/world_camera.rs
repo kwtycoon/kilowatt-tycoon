@@ -20,8 +20,8 @@ pub(super) fn install(app: &mut App) {
     // without inheriting its gameplay-only run condition.
     app.add_systems(
         Update,
-        (update_ui_scale, update_world_camera_layout)
-            .chain()
+        update_world_camera_layout
+            .after(update_ui_scale)
             .after(GameSystemSet::SiteUpdate)
             .before(GameSystemSet::Input),
     );
@@ -73,7 +73,7 @@ pub fn compute_ui_scale(window_width: f32, window_height: f32) -> f32 {
 /// Keeps `UiScale` in sync with the window size so all Bevy UI shrinks proportionally
 /// on screens smaller than the 1600x900 design resolution (e.g. tablets).
 /// Never upscales beyond 1.0 so desktop users see no change.
-fn update_ui_scale(
+pub(crate) fn update_ui_scale(
     windows: Query<&Window, With<PrimaryWindow>>,
     mut ui_scale: ResMut<UiScale>,
     garage: Query<(), With<garage::OnSite>>,

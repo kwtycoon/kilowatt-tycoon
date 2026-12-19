@@ -36,15 +36,11 @@ mod orders;
 mod sightline;
 mod status;
 pub(super) mod walk;
+pub(super) use kilowatt_tycoon::helpers::footpaths::WALK_SPEED;
 pub(super) use orders::{MapCache, Order, Orders, Patrol, Stride, UnitOrder, advance, call_sign};
-pub(super) const WALK_SPEED: f32 = 1.86;
 pub(super) const STEP_SPEED: f32 = 1.45;
 
-/// Keep the active holster, the customer's route and the camera on the
-/// same side of the cabinet. The operator watches from the other corner.
-pub(super) fn guard_post(lead: f32) -> Vec3 {
-    vec3(-1.04 * lead, 0., 0.635)
-}
+pub(super) use kilowatt_tycoon::helpers::footpaths::guard_post;
 
 #[derive(Component)]
 pub(super) struct Host {
@@ -138,9 +134,9 @@ pub(super) fn install(app: &mut App) {
     }
 }
 
-const PAVEMENT: f32 = 0.13;
 /// Metres along the west sidewalk from the cross street centre.
-pub(super) const MEETING_POINT: f32 = 11.1;
+pub(super) use kilowatt_tycoon::helpers::footpaths::MEETING_POINT;
+use kilowatt_tycoon::helpers::footpaths::PAVEMENT;
 const HOST_YAW: f32 = -0.81;
 const LENS_YAW: f32 = -1.04;
 const FOCUS_OFFSET: f32 = 2.21;

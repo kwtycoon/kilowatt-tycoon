@@ -13,6 +13,18 @@ pub(crate) use company::rent_starter_site;
 use crate::resources::BuildState;
 use crate::states::AppState;
 
+/// Only a local company may update its own clock, saves and campaign rules.
+pub fn solo_play(#[cfg(feature = "v2")] session: Option<Res<crate::network::Session>>) -> bool {
+    #[cfg(feature = "v2")]
+    {
+        session.is_none()
+    }
+    #[cfg(not(feature = "v2"))]
+    {
+        true
+    }
+}
+
 /// Run condition: returns true if the game is in the Playing state
 pub fn is_playing(state: Res<State<AppState>>) -> bool {
     *state.get() == AppState::Playing

@@ -8,21 +8,19 @@ mod scale;
 fn main() {}
 #[cfg(not(target_arch = "wasm32"))]
 fn main() {
+    if let Err(error) = run() {
+        eprintln!("{error}");
+        std::process::exit(2);
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
     let mode = args.next().unwrap_or_default();
-    let result = match mode.as_str() {
-        "pump" | "scale" => {
-            let result = if mode == "pump" {
-                pump::run()
-            } else {
-                scale::run(args).map_err(Into::into)
-            };
-            if let Err(e) = result {
-                eprintln!("{e}");
-                std::process::exit(2);
-            }
-            return;
-        }
+    match mode.as_str() {
+        "pump" => pump::run(),
+        "scale" => Ok(scale::run(args)?),
         "bench" | "replay" => {
             let count = args
                 .next()
@@ -35,7 +33,9 @@ fn main() {
                 .parse()
                 .expect("seconds");
             let warm = args.next().unwrap_or("60".into()).parse().expect("warmup");
-            bench::run(count, warm, seconds, mode == "bench")
+            let result = bench::run(count, warm, seconds, mode == "bench")?;
+            println!("{result}");
+            Ok(())
         }
         _ => {
             eprintln!(
@@ -43,6 +43,5 @@ fn main() {
             );
             std::process::exit(2)
         }
-    };
-    println!("{result}");
+    }
 }

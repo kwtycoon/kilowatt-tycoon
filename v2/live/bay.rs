@@ -2,16 +2,7 @@
 //! looks down +Z from the origin. All dimensions and clearances are metres.
 use bevy::prelude::*;
 
-pub(super) const PITCH: f32 = kilowatt_tycoon::helpers::SiteProjection::TILE_METERS;
-pub(super) use kilowatt_tycoon::helpers::parking::HALF_WIDTH;
-pub(super) const DECK: f32 = 0.055;
-pub(super) const SLAB: Vec2 = vec2(1.6225, 0.879);
-pub(super) const POST: Vec2 = vec2(1.24, -0.076);
-/// Outboard PV columns, measured from the cabinet in the same frame as the bollards.
-pub(super) const PV_POST: Vec2 = vec2(1.657, -0.14);
-pub(super) const PV_FOOT: f32 = 0.225;
-pub(super) const STOP: f32 = 1.448;
-pub(super) const HALF_SPAN: f32 = 1.148;
+pub(super) use kilowatt_tycoon::helpers::footpaths::bay::*;
 /// Outside half-depth and height at each break in the rubber extrusion.
 /// The inset reflectors are flush. Anchors sit below the top tread.
 pub(super) const RUBBER: [(f32, f32); 6] = [

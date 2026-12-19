@@ -1,0 +1,806 @@
+//! Public network contracts, exercised independently of a renderer or host.
+use super::*;
+use CommandStatus::*;
+use std::collections::BTreeSet;
+
+fn network(supervised: bool) -> Network {
+    let mut n = Network::with_id(
+        NetworkId::new("trial").unwrap(),
+        vec![Config {
+            arrivals_until: 1,
+            supervised,
+            ..Config::new(1, Layout::Express)
+        }],
+    )
+    .unwrap();
+    n.step();
+    n
+}
+
+fn issue(n: &mut Network, operation: Operation) -> CommandOutcome {
+    let c = Command::Operate {
+        network_id: n.id().clone(),
+        operation,
+    };
+    // The same decimal-safe decode path used by the host.
+    let c = serde_json::from_value(serde_json::to_value(c).unwrap()).unwrap();
+    n.execute(&c)
+}
+
+fn step_until(n: &mut Network, condition: impl Fn(&Network) -> bool) {
+    let end = n.tick + HZ * 160;
+    while !condition(n) && n.tick < end {
+        n.step();
+    }
+    assert!(condition(n), "condition unmet by tick {}", n.tick);
+}
+
+fn waiting(n: &mut Network) -> Contact {
+    step_until(n, |n| first(n).awaiting_admission);
+    first(n).contact.clone().unwrap()
+}
+
+fn first(n: &Network) -> &Outlet {
+    &n.sites[&1].observations().outlets[0]
+}
+
+#[test]
+fn seeded_wear_targets_the_same_physical_chargers_after_restore() {
+    use bevy::ecs::system::RunSystemOnce;
+    use kwt_engine::{faults::StationFaults, headless::FaultRolls};
+    let mut live = Network::new(vec![Config {
+        random_faults: true,
+        arrivals_until: 0,
+        ..Config::new(4, Layout::EightBay)
+    }])
+    .unwrap();
+    live.step();
+    let mut restored = Network::restore(&live.checkpoint().unwrap()).unwrap();
+    // Accelerate just the wear pass to trigger a seeded incident without
+    // simulating days of traffic in this regression.
+    let faults = |world: &mut Network| {
+        let station = world.sites.get_mut(&4).unwrap();
+        station
+            .world_mut()
+            .run_system_once(
+                |mut units: StationFaults<()>, mut rolls: ResMut<FaultRolls>| {
+                    units.wear(
+                        60. * 3600.,
+                        1.,
+                        Some(rolls.0.as_mut().unwrap()),
+                        |_| None,
+                        |_, _, _| {},
+                    );
+                },
+            )
+            .unwrap();
+        let cursor = world.event_cursor();
+        world.step();
+        world.events_since(cursor).unwrap()
+    };
+    let expected = faults(&mut live);
+    assert!(
+        expected
+            .events
+            .iter()
+            .any(|e| matches!(e.event, Transition::FaultRaised { .. }))
+    );
+    assert_eq!(expected, faults(&mut restored));
+}
+
+#[test]
+fn mixed_cabinet_limits_reproduce_exact_grid_and_phase_totals_after_restore() {
+    let mut live = Network::new(vec![Config::new(4, Layout::EightBay)]).unwrap();
+    live.step();
+    let chargers: Vec<_> = live.equipment().map(|unit| unit.id).collect();
+    // Unequal loads expose changes in the order of floating-point additions
+    // when the restored world attaches controls in a different ECS order.
+    let limits = [22.1, 23.2, 25.7, 41.3, 10.3, 21.1, 18.7, 25.2];
+    assert_eq!(chargers.len(), limits.len());
+    for (charger, kw) in chargers.into_iter().zip(limits) {
+        let limit = Operation::Limit {
+            charger,
+            kw: Some(kw),
+            until: None,
+        };
+        assert_eq!(issue(&mut live, limit).status, Applied);
+    }
+    let mut restored = Network::restore(&live.checkpoint().unwrap()).unwrap();
+    let mut peak = 0;
+    for _ in 0..50 * HZ {
+        live.step();
+        restored.step();
+        let loads = |network: &Network| {
+            let site = network.sites[&4].site();
+            (
+                site.meter.energy,
+                site.grid_import.current_kw,
+                site.grid_import.current_kva,
+                site.phases.phase_a_kva,
+                site.phases.phase_b_kva,
+                site.phases.phase_c_kva,
+                site.voltage.current_voltage_pct,
+            )
+        };
+        assert_eq!(loads(&live), loads(&restored), "tick {}", live.tick);
+        let outlets = &live.sites[&4].observations().outlets;
+        peak = peak.max(outlets.iter().filter(|o| o.kw > 0.).count());
+    }
+    assert!(peak >= 5);
+    assert_eq!(live.snapshot(), restored.snapshot());
+}
+
+#[test]
+fn stable_identity_survives_compaction_but_not_reinstallation() {
+    let mut n = Network::new(vec![Config {
+        arrivals_until: 0,
+        ..Config::new(1, Layout::Express)
+    }])
+    .unwrap();
+    n.step();
+    let initial = n.equipment().collect::<Vec<_>>();
+    let [a, b] = initial.as_slice() else { panic!() };
+    let old = n.events_since(0).unwrap();
+    let mut grid = n.sites[&1].site().grid.clone();
+    grid.remove_equipment(a.pad.0, a.pad.1).unwrap();
+    n.refit(1, grid).unwrap();
+    let mut n = Network::restore(&n.checkpoint().unwrap()).unwrap();
+    let mut grid = n.sites[&1].site().grid.clone();
+    grid.install_at_pad(a.pad, kwt_engine::grid::ChargerPadType::DCFC50)
+        .unwrap();
+    n.refit(1, grid).unwrap();
+    assert_eq!(n.equipment().next().as_ref(), Some(b));
+    let replacement = n.equipment().nth(1).unwrap();
+    assert_ne!(a.id, replacement.id);
+    assert_ne!(a.evse, replacement.evse);
+    assert_ne!(a.connectors[0].0, replacement.connectors[0].0);
+    assert!(n.outlet(a.id).is_none());
+    let limit = |charger| Operation::Limit {
+        charger,
+        kw: Some(22.5),
+        until: None,
+    };
+    let cursor = n.event_cursor();
+    assert_eq!(issue(&mut n, limit(a.id)).status, Rejected);
+    assert_eq!(
+        n.execute(&Command::Operate {
+            network_id: NetworkId::new("another").unwrap(),
+            operation: limit(b.id)
+        })
+        .status,
+        Rejected
+    );
+    assert_eq!(n.event_cursor(), cursor);
+    assert_eq!(issue(&mut n, limit(b.id)).status, Applied);
+    assert_eq!(n.outlet(b.id).unwrap().limit, Some(22.5));
+    assert_eq!(n.outlet(replacement.id).unwrap().limit, None);
+    let events = n.events_since(0).unwrap().events;
+    assert!(events.starts_with(&old.events));
+    assert_eq!(
+        events[2].event,
+        Transition::ChargerRemoved { charger: a.id }
+    );
+    assert_eq!(events[3].event, Transition::ChargerInstalled(replacement));
+    assert!(
+        events
+            .windows(2)
+            .all(|pair| pair[1].sequence == pair[0].sequence + 1)
+    );
+}
+
+#[test]
+fn one_contact_one_session_across_pause_resume_stop_and_checkpoint() {
+    let mut n = network(true);
+    let contact = waiting(&mut n);
+    let attempt = contact.attempt;
+    assert!(contact.session.is_none());
+    let mut wrong = attempt;
+    wrong.connector.number += 1;
+    let start = |attempt| Operation::Start {
+        attempt,
+        visit: contact.visit.clone(),
+    };
+    assert_eq!(issue(&mut n, start(wrong)).status, Rejected);
+    assert_eq!(issue(&mut n, start(attempt)).status, Pending);
+    assert_eq!(issue(&mut n, start(attempt)).status, Rejected);
+    let before = n.events_since(0).unwrap();
+    let mut restored = Network::restore(&n.checkpoint().unwrap()).unwrap();
+    assert_eq!(restored.id(), n.id());
+    assert_eq!(restored.events_since(0).unwrap(), before);
+    for world in [&mut n, &mut restored] {
+        world.step();
+        assert!(first(world).kw > 60.);
+        let limit = |kw| Operation::Limit {
+            charger: attempt.charger(),
+            kw,
+            until: None,
+        };
+        assert_eq!(issue(world, limit(Some(0.))).status, Applied);
+        let wh = first(world).wh;
+        world.step();
+        assert_eq!(first(world).status, ChargerStatus::Suspended);
+        assert_eq!(first(world).wh, wh);
+        assert_eq!(issue(world, limit(Some(60.))).status, Applied);
+    }
+    restored = Network::restore(&restored.checkpoint().unwrap()).unwrap();
+    for world in [&mut n, &mut restored] {
+        let session = first(world).contact.as_ref().unwrap().session.unwrap();
+        let wh = first(world).wh;
+        world.step();
+        let o = first(world);
+        assert_eq!(o.contact.as_ref().unwrap().session, Some(session));
+        assert_eq!(o.kw, 60.);
+        assert!(o.wh > wh);
+        assert_eq!(issue(world, Operation::Unlock { attempt }).status, Rejected);
+        assert_eq!(issue(world, Operation::Stop { session }).status, Pending);
+        assert_eq!(issue(world, Operation::Stop { session }).status, Rejected);
+    }
+    restored = Network::restore(&restored.checkpoint().unwrap()).unwrap();
+    for world in [&mut n, &mut restored] {
+        step_until(world, |w| first(w).contact.is_none());
+        assert_eq!(first(world).receipts, 1);
+        assert_eq!(world.accounts.postings.len(), 1);
+        assert_eq!(world.sites[&1].observations().arrivals, 1);
+    }
+    assert_eq!(n.snapshot(), restored.snapshot());
+    let batch = n.events_since(0).unwrap();
+    assert_eq!(batch, restored.events_since(0).unwrap());
+    assert_eq!(batch, n.events_since(0).unwrap());
+    assert_eq!(
+        serde_json::from_str::<EventBatch>(&serde_json::to_string(&batch).unwrap()).unwrap(),
+        batch
+    );
+    let mut labels = Vec::new();
+    for e in batch.events {
+        use Transition::*;
+        labels.push(match e.event {
+            VehicleConnected { .. } => "connected",
+            AuthorizationRequested { .. } => "requested",
+            AuthorizationDecided { allow: true, .. } => "allowed",
+            ChargingStarted { .. } => "started",
+            ChargingSuspended { .. } => "suspended",
+            ChargingResumed { .. } => "resumed",
+            MeterUpdated(m) => {
+                assert!(m.energy_wh > 0.);
+                "meter"
+            }
+            ChargingStopped {
+                reading,
+                interrupted: true,
+                ..
+            } => {
+                assert_eq!(reading.meter_wh, first(&n).wh);
+                "stopped"
+            }
+            VehicleDisconnected(_) => "disconnected",
+            _ => continue,
+        });
+    }
+    assert_eq!(
+        labels,
+        [
+            "connected",
+            "requested",
+            "allowed",
+            "started",
+            "meter",
+            "suspended",
+            "resumed",
+            "meter",
+            "stopped",
+            "disconnected"
+        ]
+    );
+}
+
+#[test]
+fn refusal_or_unlock_releases_the_attempt_without_a_sale() {
+    for deny in [true, false] {
+        let mut n = network(true);
+        let Contact { visit, attempt, .. } = waiting(&mut n);
+        let action = if deny {
+            Operation::Authorize {
+                attempt,
+                visit,
+                allow: false,
+            }
+        } else {
+            Operation::Unlock { attempt }
+        };
+        assert_eq!(issue(&mut n, action).status, Pending);
+        let mut n = Network::restore(&n.checkpoint().unwrap()).unwrap();
+        step_until(&mut n, |n| first(n).contact.is_none());
+        assert_eq!(first(&n).wh, 0.);
+        assert!(
+            !n.events_since(0)
+                .unwrap()
+                .events
+                .iter()
+                .any(|e| matches!(e.event, Transition::ChargingStarted { .. }))
+        );
+        assert!(n.accounts.postings.is_empty());
+    }
+}
+
+#[test]
+fn reservation_changes_real_bay_selection_and_survives_restore() {
+    for (visit, expected) in [("fleet-booking", 0), ("someone-else", 1)] {
+        let mut n = Network::new(vec![Config {
+            arrivals_until: 0,
+            ..Config::new(1, Layout::Express)
+        }])
+        .unwrap();
+        n.step();
+        let charger = first(&n).charger_id;
+        let reservation = Reservation {
+            id: "book".into(),
+            visit: visit.into(),
+            until: 100 * HZ,
+        };
+        assert_eq!(
+            issue(
+                &mut n,
+                Operation::Reserve {
+                    charger,
+                    reservation: reservation.clone()
+                }
+            )
+            .status,
+            Applied
+        );
+        assert_eq!(first(&n).status, ChargerStatus::Reserved);
+        assert_eq!(
+            issue(
+                &mut n,
+                Operation::CancelReservation {
+                    charger,
+                    id: "other".into()
+                }
+            )
+            .status,
+            Rejected
+        );
+        let mut n = Network::restore(&n.checkpoint().unwrap()).unwrap();
+        n.apply(&Command::Fleet {
+            id: "booking".into(),
+            eligible: vec![1],
+            due: n.tick,
+            kwh: 0.35,
+            price: 0.45,
+        })
+        .unwrap();
+        step_until(&mut n, |n| {
+            n.sites[&1]
+                .observations()
+                .outlets
+                .iter()
+                .any(|o| o.charging)
+        });
+        let outlets = &n.sites[&1].observations().outlets;
+        assert!(
+            outlets[expected].charging,
+            "{visit}: {:?}",
+            outlets.iter().map(|o| &o.contact).collect::<Vec<_>>()
+        );
+        if expected == 1 {
+            assert_eq!(
+                issue(
+                    &mut n,
+                    Operation::CancelReservation {
+                        charger,
+                        id: "book".into()
+                    }
+                )
+                .status,
+                Applied
+            );
+        }
+        assert!(first(&n).reservation.is_none());
+    }
+}
+
+#[test]
+fn journal_is_ordered_filtered_and_bounded_across_restore() {
+    let mut n = Network::new(
+        Layout::ALL
+            .iter()
+            .enumerate()
+            .map(|(i, &layout)| Config::new(i as u32 + 1, layout))
+            .collect(),
+    )
+    .unwrap();
+    let mut ids = BTreeSet::new();
+    let observed: Vec<_> = n
+        .locations()
+        .flat_map(|location| {
+            assert!(
+                location
+                    .outlets
+                    .iter()
+                    .all(|o| o.charger_id.location == location.id)
+            );
+            location.outlets.iter().map(Outlet::equipment)
+        })
+        .collect();
+    assert_eq!(observed, n.equipment().collect::<Vec<_>>());
+    for unit in n.equipment() {
+        assert!(ids.insert(unit.id));
+        assert!(unit.connectors.iter().all(|(id, _)| id.evse == unit.evse));
+    }
+    let installed = n.events_for(0, |id| id == 1).unwrap();
+    assert_eq!(installed.events.len(), 2);
+    assert_eq!(installed.through, n.event_cursor());
+    n.step();
+    let charger = first(&n).charger_id;
+    let cursor = n.event_cursor();
+    for i in 0..=EVENT_HISTORY {
+        let cap = Operation::Limit {
+            charger,
+            kw: Some((i % 2 + 1) as f32),
+            until: None,
+        };
+        assert_eq!(issue(&mut n, cap).status, Applied);
+    }
+    let error = n.events_since(cursor).unwrap_err();
+    assert_eq!(error.oldest_available, cursor + 1);
+    assert!(n.events_since(error.current + 1).is_err());
+    let n = Network::restore(&n.checkpoint().unwrap()).unwrap();
+    let batch = n.events_since(error.oldest_available).unwrap();
+    assert_eq!(batch.events.len(), EVENT_HISTORY);
+    assert!(batch.events.iter().all(|e| e.tick == 1));
+    assert!(n.events_since(batch.through).unwrap().events.is_empty());
+}
+
+#[test]
+fn a_reset_recovers_a_remote_fault_once_and_obeys_the_physical_cooldown() {
+    let mut n = network(false);
+    let charger = first(&n).charger_id;
+    let cursor = n.event_cursor();
+    let station = n.sites.get_mut(&1).unwrap();
+    let id = station.entity(0).unwrap();
+    let fault = FaultType::CommunicationError;
+    station
+        .world_mut()
+        .get_mut::<Charger>(id)
+        .unwrap()
+        .inject_fault(fault, 0.);
+    n.step();
+    assert_eq!(first(&n).status, ChargerStatus::Faulted);
+    let mut n = Network::restore(&n.checkpoint().unwrap()).unwrap();
+    assert_eq!(issue(&mut n, Operation::Reset { charger }).status, Applied);
+    assert_eq!(first(&n).status, ChargerStatus::Available);
+    let mut n = Network::restore(&n.checkpoint().unwrap()).unwrap();
+    assert_eq!(issue(&mut n, Operation::Reset { charger }).status, Rejected);
+    let events = n.events_since(cursor).unwrap().events;
+    assert_eq!(
+        events.iter().map(|e| e.event.clone()).collect::<Vec<_>>(),
+        vec![
+            Transition::FaultRaised { charger, fault },
+            Transition::ChargerStatusChanged {
+                charger,
+                status: ChargerStatus::Faulted
+            },
+            Transition::ChargerReset { charger },
+            Transition::FaultCleared {
+                charger,
+                fault,
+                reported: false
+            },
+            Transition::ChargerStatusChanged {
+                charger,
+                status: ChargerStatus::Available
+            },
+        ]
+    );
+    n.apply(&Command::Site {
+        site: 1,
+        input: Input::Fault { outlet: 0 },
+    })
+    .unwrap();
+    assert_eq!(
+        issue(&mut n, Operation::Reset { charger })
+            .reason
+            .as_deref(),
+        Some("technician required")
+    );
+}
+
+#[test]
+fn availability_waits_for_departure_and_limits_expire_without_a_client() {
+    let mut n = network(false);
+    step_until(&mut n, |n| first(n).kw > 60.);
+    let charger = first(&n).charger_id;
+    let cursor = n.event_cursor();
+    let availability = |enabled| Operation::Availability { charger, enabled };
+    assert_eq!(issue(&mut n, availability(false)).status, Pending);
+    assert!(first(&n).withdrawing && !first(&n).disabled);
+    let until = n.tick + 2;
+    let cap = |kw, until| Operation::Limit { charger, kw, until };
+    assert_eq!(issue(&mut n, cap(Some(42.), Some(until))).status, Applied);
+    n.step();
+    assert_eq!(first(&n).kw, 42.);
+    let mut n = Network::restore(&n.checkpoint().unwrap()).unwrap();
+    n.step();
+    assert_eq!(first(&n).kw, 42.);
+    n.step();
+    assert!(first(&n).kw > 60.);
+    assert_eq!(first(&n).limit, None);
+    assert_eq!(issue(&mut n, cap(Some(15.), None)).status, Applied);
+    assert_eq!(issue(&mut n, cap(None, None)).status, Applied);
+    step_until(&mut n, |n| first(n).disabled);
+    assert_eq!(first(&n).status, ChargerStatus::Unavailable);
+    assert_eq!(first(&n).receipts, 1);
+    assert!(first(&n).contact.is_none());
+    assert_eq!(issue(&mut n, availability(true)).status, Applied);
+    assert_eq!(first(&n).status, ChargerStatus::Available);
+    let events = n.events_since(cursor).unwrap().events;
+    assert_eq!(
+        events
+            .iter()
+            .filter(|e| matches!(e.event, Transition::LimitChanged { kw: None, .. }))
+            .count(),
+        2
+    );
+    assert_eq!(
+        events
+            .iter()
+            .filter(|e| matches!(e.event, Transition::AvailabilityChanged { .. }))
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn tariffs_are_validated_before_commit_and_survive_restore() {
+    let mut n = network(false);
+    let cursor = n.event_cursor();
+    let mut tariff = n.sites[&1].site().pricing.clone();
+    let price = |tariff| Operation::SetTariff {
+        location: LocationId(1),
+        tariff,
+    };
+    for (floor, ceiling) in [(0.90, 0.40), (0., 1.), (0.30, 5.)] {
+        let mut invalid = tariff.clone();
+        invalid.cost_plus.floor = floor;
+        invalid.cost_plus.ceiling = ceiling;
+        assert_eq!(issue(&mut n, price(invalid)).status, Rejected);
+    }
+    let mut invalid = tariff.clone();
+    invalid.hacker_price_override = Some(0.4);
+    assert_eq!(issue(&mut n, price(invalid)).status, Rejected);
+    assert_eq!(n.event_cursor(), cursor);
+    assert_eq!(n.sites[&1].site().pricing, tariff);
+    tariff.flat.price_kwh = 0.65;
+    for _ in 0..2 {
+        assert_eq!(issue(&mut n, price(tariff.clone())).status, Applied);
+    }
+    let mut n = Network::restore(&n.checkpoint().unwrap()).unwrap();
+    let events = n.events_since(cursor).unwrap().events;
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].event, Transition::TariffChanged(tariff.clone()));
+    assert_eq!(n.sites[&1].site().pricing, tariff);
+    step_until(&mut n, |n| first(n).receipts == 1);
+    assert!((first(&n).revenue - 0.65 * 0.35).abs() < 0.0001);
+}
+
+#[test]
+fn reservation_expiry_and_retries_have_one_effect() {
+    let mut n = Network::new(vec![Config {
+        arrivals_until: 0,
+        ..Config::new(1, Layout::Express)
+    }])
+    .unwrap();
+    n.step();
+    let cursor = n.event_cursor();
+    let charger = first(&n).charger_id;
+    let reservation = Reservation {
+        id: "hold".into(),
+        visit: "future".into(),
+        until: n.tick + 2,
+    };
+    let reserve = |charger| Operation::Reserve {
+        charger,
+        reservation: reservation.clone(),
+    };
+    let other = n.equipment().nth(1).unwrap().id;
+    for _ in 0..2 {
+        assert_eq!(issue(&mut n, reserve(charger)).status, Applied);
+    }
+    assert_eq!(issue(&mut n, reserve(other)).status, Rejected);
+    assert_eq!(
+        issue(
+            &mut n,
+            Operation::Availability {
+                charger,
+                enabled: false
+            }
+        )
+        .status,
+        Rejected
+    );
+    let mut grid = n.sites[&1].site().grid.clone();
+    let (x, y) = first(&n).pad;
+    grid.remove_equipment(x, y).unwrap();
+    assert!(n.refit(1, grid).is_err());
+    let mut n = Network::restore(&n.checkpoint().unwrap()).unwrap();
+    for _ in 0..3 {
+        n.step();
+    }
+    assert_eq!(first(&n).status, ChargerStatus::Available);
+    assert_eq!(issue(&mut n, reserve(charger)).status, Rejected);
+    let events = n.events_since(cursor).unwrap().events;
+    assert_eq!(
+        events
+            .iter()
+            .filter(|e| matches!(e.event, Transition::ReservationCreated { .. }))
+            .count(),
+        1
+    );
+    assert_eq!(
+        events
+            .iter()
+            .filter(|e| matches!(
+                e.event,
+                Transition::ReservationEnded {
+                    reason: ReservationEnd::Expired,
+                    ..
+                }
+            ))
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn automatic_repair_in_one_tick_preserves_both_edges_without_an_operator_alarm() {
+    let mut n = network(false);
+    let charger = first(&n).charger_id;
+    let cursor = n.event_cursor();
+    let station = n.sites.get_mut(&1).unwrap();
+    let id = station.entity(0).unwrap();
+    let monitoring = &mut station.engine.site_mut().monitoring;
+    monitoring.delay_secs = Some(0.);
+    monitoring.remote_recovery = Some(1.);
+    let fault = FaultType::CommunicationError;
+    station
+        .world_mut()
+        .get_mut::<Charger>(id)
+        .unwrap()
+        .inject_fault(fault, 0.);
+    n.step();
+    assert_eq!(first(&n).status, ChargerStatus::Available);
+    assert_eq!(first(&n).active_fault, None);
+    let mut n = Network::restore(&n.checkpoint().unwrap()).unwrap();
+    n.step();
+    let events = n.events_since(cursor).unwrap().events;
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[0].event, Transition::FaultRaised { charger, fault });
+    assert_eq!(
+        events[1].event,
+        Transition::FaultCleared {
+            charger,
+            fault,
+            reported: false
+        }
+    );
+    assert_eq!(events[0].tick, events[1].tick);
+}
+
+#[test]
+fn a_sub_tick_energy_request_has_one_start_reading_and_stop() {
+    let mut n = network(true);
+    let Contact { visit, attempt, .. } = waiting(&mut n);
+    // A 0.5 Wh top-up fits inside one physical interval at 60 kW.
+    let w = n.sites.get_mut(&1).unwrap().world_mut();
+    w.query::<&mut Driver>()
+        .iter_mut(w)
+        .find(|d| d.id == visit)
+        .unwrap()
+        .charge_needed_kwh = 0.0005;
+    assert_eq!(
+        issue(&mut n, Operation::Start { attempt, visit }).status,
+        Pending
+    );
+    let after = n.event_cursor();
+    n.step();
+    let mut restored = Network::restore(&n.checkpoint().unwrap()).unwrap();
+    let batch = restored.events_since(after).unwrap();
+    let events: Vec<_> = batch
+        .events
+        .iter()
+        .filter(|e| {
+            matches!(
+                e.event,
+                Transition::ChargingStarted { .. }
+                    | Transition::MeterUpdated(_)
+                    | Transition::ChargingStopped { .. }
+            )
+        })
+        .collect();
+    assert_eq!(events.len(), 3, "{:?}", batch.events);
+    assert!(events.iter().all(|e| e.tick == n.tick));
+    let Transition::ChargingStarted { session, .. } = events[0].event else {
+        panic!("missing session opening")
+    };
+    let Transition::MeterUpdated(reading) = events[1].event else {
+        panic!("missing meter update")
+    };
+    let Transition::ChargingStopped {
+        reading: end,
+        interrupted,
+        ..
+    } = events[2].event
+    else {
+        panic!("missing session close")
+    };
+    assert_eq!(session, reading.session);
+    assert_eq!(session, end.session);
+    assert_eq!(attempt, reading.attempt);
+    assert_eq!(reading.energy_wh, end.energy_wh);
+    assert!((reading.energy_wh - 0.5).abs() < 0.0001);
+    assert!(!interrupted);
+    assert!(!first(&restored).charging);
+    step_until(&mut restored, |n| first(n).contact.is_none());
+    assert_eq!(first(&restored).receipts, 1);
+    assert_eq!(restored.accounts.postings.len(), 1);
+}
+
+#[test]
+fn releasing_one_source_cannot_raise_the_other_sources_power_limit() {
+    let mut n = network(false);
+    let charger = first(&n).charger_id;
+    let policy = |source: &str, kw, until| Operation::Constraint {
+        charger,
+        source: source.into(),
+        kw,
+        until,
+    };
+    let limit = |kw| Operation::Limit {
+        charger,
+        kw,
+        until: None,
+    };
+    for op in [
+        limit(Some(80.)),
+        policy("station", Some(30.), None),
+        policy("roaming", Some(55.), Some(3)),
+    ] {
+        assert_eq!(issue(&mut n, op).status, Applied);
+    }
+    assert_eq!(first(&n).limit, Some(30.));
+    let mut n = Network::restore(&n.checkpoint().unwrap()).unwrap();
+    assert_eq!(issue(&mut n, policy("station", None, None)).status, Applied);
+    assert_eq!(first(&n).limit, Some(55.));
+    for _ in 0..3 {
+        n.step();
+    }
+    assert_eq!(first(&n).limit, Some(80.));
+    assert_eq!(issue(&mut n, limit(None)).status, Applied);
+    assert_eq!(first(&n).limit, None);
+}
+
+#[test]
+fn an_expired_secondary_cap_disappears_while_the_primary_remains_active() {
+    let mut n = network(false);
+    let charger = first(&n).charger_id;
+    for (source, kw, until) in [("ocpp", 40., None), ("ocpi", 55., Some(2))] {
+        assert_eq!(
+            issue(
+                &mut n,
+                Operation::Constraint {
+                    charger,
+                    source: source.into(),
+                    kw: Some(kw),
+                    until
+                }
+            )
+            .status,
+            Applied
+        );
+    }
+    n.step();
+    n.step();
+    let n = Network::restore(&n.checkpoint().unwrap()).unwrap();
+    assert_eq!(first(&n).limit, Some(40.));
+    assert!(!first(&n).constraints.contains_key("ocpi"));
+}

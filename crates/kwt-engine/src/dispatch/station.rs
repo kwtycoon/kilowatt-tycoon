@@ -165,7 +165,7 @@ impl<O: Send + Sync + 'static> StationDispatch<'_, '_, O> {
             transformer_kva,
             settings: &settings,
         };
-        for (index, (_, entity, _)) in directory.into_iter().enumerate() {
+        for (index, &(_, entity, _)) in directory.iter().enumerate() {
             let Ok((_, mut charger, _)) = chargers.get_mut(entity) else {
                 continue;
             };
@@ -224,10 +224,12 @@ impl<O: Send + Sync + 'static> StationDispatch<'_, '_, O> {
             bess_kw: bess_contribution_kw,
             ..default()
         };
-        for (_, mut charger, belongs) in chargers.iter_mut() {
-            if belongs.site_id != site_id {
+        // Reuse board order for the floating-point sums. Reattaching
+        // controls after a checkpoint can reorder the ECS query.
+        for (_, entity, _) in directory {
+            let Ok((_, mut charger, _)) = chargers.get_mut(entity) else {
                 continue;
-            }
+            };
             if !charger.is_charging {
                 charger.requested_power_kw = 0.;
             }

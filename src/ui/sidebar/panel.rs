@@ -77,28 +77,7 @@ pub fn spawn_labeled_row<M: Component>(
         });
 }
 
-/// Component linking a control to what it adjusts
-#[derive(Component, Clone, Copy, PartialEq, Eq)]
-pub enum StrategyControl {
-    EnergyPrice,
-    IdleFee,
-    VideoAdPrice,
-    PowerDensity,
-    Maintenance,
-    SolarExportPolicy,
-    PricingMode,
-    TouOffPeakPrice,
-    TouOnPeakPrice,
-    CostPlusMarkup,
-    CostPlusFloor,
-    CostPlusCeiling,
-    SurgeBasePrice,
-    SurgeMultiplier,
-    SurgeThreshold,
-    WarrantyTier,
-    BessMode,
-    PeakShaveThreshold,
-}
+pub use crate::resources::StrategyControl;
 
 /// Marker for minus buttons
 #[derive(Component)]
@@ -132,6 +111,39 @@ pub struct InfoButton(pub StrategyControl);
 /// Marker for the collapsible help text below a slider control.
 #[derive(Component, Clone, Copy)]
 pub struct InfoHelpText(pub StrategyControl);
+
+// Rasterizing the sign at the current font size keeps its stroke visible
+// on phones. A scaled image can lose the entire stroke between samples.
+fn adjustment_button(
+    row: &mut ChildSpawnerCommands,
+    control: StrategyControl,
+    marker: impl Component,
+    action: &str,
+    sign: &'static str,
+) {
+    row.spawn((
+        Button,
+        Node {
+            width: px(32.),
+            height: percent(100),
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
+            ..default()
+        },
+        BackgroundColor(colors::BUTTON_NORMAL),
+        control,
+        marker,
+        Name::new(format!("{action} {control:?}")),
+    ))
+    .with_child((
+        Text::new(sign),
+        TextFont {
+            font_size: 19.,
+            ..default()
+        },
+        Pickable::IGNORE,
+    ));
+}
 
 /// Spawn a slider control with +/- buttons and a visual bar.
 ///
@@ -229,28 +241,7 @@ pub fn spawn_slider_control<M: Component>(
                     ..default()
                 })
                 .with_children(|row| {
-                    // Minus button
-                    row.spawn((
-                        Button,
-                        Node {
-                            width: Val::Px(32.0),
-                            height: Val::Percent(100.0),
-                            justify_content: JustifyContent::Center,
-                            align_items: AlignItems::Center,
-                            ..default()
-                        },
-                        BackgroundColor(colors::BUTTON_NORMAL),
-                        control,
-                        MinusButton,
-                    ))
-                    .with_child((
-                        ImageNode::new(image_assets.icon_minus.clone()),
-                        Node {
-                            width: Val::Px(16.0),
-                            height: Val::Px(16.0),
-                            ..default()
-                        },
-                    ));
+                    adjustment_button(row, control, MinusButton, "Decrease", "−");
 
                     // Visual bar (non-interactive indicator)
                     row.spawn((
@@ -272,28 +263,7 @@ pub fn spawn_slider_control<M: Component>(
                         SliderFill(control),
                     ));
 
-                    // Plus button
-                    row.spawn((
-                        Button,
-                        Node {
-                            width: Val::Px(32.0),
-                            height: Val::Percent(100.0),
-                            justify_content: JustifyContent::Center,
-                            align_items: AlignItems::Center,
-                            ..default()
-                        },
-                        BackgroundColor(colors::BUTTON_NORMAL),
-                        control,
-                        PlusButton,
-                    ))
-                    .with_child((
-                        ImageNode::new(image_assets.icon_plus.clone()),
-                        Node {
-                            width: Val::Px(16.0),
-                            height: Val::Px(16.0),
-                            ..default()
-                        },
-                    ));
+                    adjustment_button(row, control, PlusButton, "Increase", "+");
                 });
 
             // Collapsible help text (hidden by default)

@@ -14,6 +14,7 @@ use kilowatt_tycoon::{
     ui::{self, SecondaryNav as Tab},
 };
 
+pub(super) mod network;
 mod speaker;
 pub(super) use speaker::speaker;
 
@@ -108,20 +109,36 @@ fn panel(node: Node) -> impl Bundle {
 #[derive(Component)]
 pub(super) struct SiteControl;
 
-fn spawn(mut commands: Commands, assets: Res<AssetServer>) {
+fn label(font: &Handle<Font>, s: &str, size: f32, color: Color) -> impl Bundle + use<> {
+    (
+        Text::new(s),
+        TextFont {
+            font: font.clone(),
+            font_size: size,
+            ..default()
+        },
+        TextColor(color),
+        Pickable::IGNORE,
+    )
+}
+fn button<T: Component>(action: T) -> impl Bundle {
+    (
+        Button,
+        action,
+        Node {
+            height: px(40),
+            column_gap: px(9),
+            align_items: AlignItems::Center,
+            justify_content: JustifyContent::Center,
+            padding: UiRect::horizontal(px(13)),
+            ..default()
+        },
+        BorderRadius::all(px(9)),
+    )
+}
+fn spawn(mut commands: Commands, assets: Res<AssetServer>, mode: Res<ViewMode>) {
     let font = assets.load("kw://v2/art/Lato-Bold.ttf");
-    let text = |s: &str, size, color| {
-        (
-            Text::new(s),
-            TextFont {
-                font: font.clone(),
-                font_size: size,
-                ..default()
-            },
-            TextColor(color),
-            Pickable::IGNORE,
-        )
-    };
+    let text = |s: &str, size, color| label(&font, s, size, color);
     let icon = |name: &str, color| {
         (
             ImageNode::new(assets.load(format!("kw://v2/art/icons/{name}.png"))).with_color(color),
@@ -131,21 +148,6 @@ fn spawn(mut commands: Commands, assets: Res<AssetServer>) {
                 ..default()
             },
             Pickable::IGNORE,
-        )
-    };
-    let button = |action| {
-        (
-            Button,
-            action,
-            Node {
-                height: px(40),
-                column_gap: px(9),
-                align_items: AlignItems::Center,
-                justify_content: JustifyContent::Center,
-                padding: UiRect::horizontal(px(13)),
-                ..default()
-            },
-            BorderRadius::all(px(9)),
         )
     };
     commands
@@ -217,6 +219,10 @@ fn spawn(mut commands: Commands, assets: Res<AssetServer>) {
                     ..default()
                 },
             ));
+            if mode.connected {
+                network::ownership(row, &font);
+                return;
+            }
             row.spawn((button(Action::Start), ui::StartDayButton))
                 .with_child((text("", 16., PAPER), Label::Start));
             for speed in [GameSpeed::RealTime, GameSpeed::Normal, GameSpeed::Fast] {
@@ -397,10 +403,18 @@ fn spawn(mut commands: Commands, assets: Res<AssetServer>) {
                             },
                         ));
                         for (choice, title, detail, glyph) in entries {
+                            let garage = choice == Action::Garage;
+                            let unavailable = garage && mode.connected;
+                            let (detail, tint) = if unavailable {
+                                (
+                                    "Hands-on service is available in solo play",
+                                    Color::srgb_u8(150, 164, 184),
+                                )
+                            } else {
+                                (detail, tint)
+                            };
                             let mut item = menu.spawn((
                                 Name::new(title),
-                                Button,
-                                choice,
                                 Node {
                                     width: percent(100),
                                     height: px(63),
@@ -411,8 +425,11 @@ fn spawn(mut commands: Commands, assets: Res<AssetServer>) {
                                 },
                                 BorderRadius::all(px(9)),
                             ));
-                            if choice == Action::Garage {
-                                item.insert(super::garage::Open);
+                            if !unavailable {
+                                item.insert((Button, choice));
+                                if garage {
+                                    item.insert(super::garage::Open);
+                                }
                             }
                             item.with_children(|entry| {
                                 entry.spawn(icon(glyph, tint));
@@ -435,7 +452,7 @@ fn spawn(mut commands: Commands, assets: Res<AssetServer>) {
                                             })
                                             .with_children(|line| {
                                                 line.spawn(text(title, 17.5, PAPER));
-                                                if choice == Action::Garage {
+                                                if garage && !unavailable {
                                                     line.spawn((
                                                         text("J", 13., tint),
                                                         Node {
@@ -454,7 +471,9 @@ fn spawn(mut commands: Commands, assets: Res<AssetServer>) {
                                             Color::srgb_u8(179, 199, 218),
                                         ));
                                     });
-                                entry.spawn(icon("next", PAPER));
+                                if !unavailable {
+                                    entry.spawn(icon("next", PAPER));
+                                }
                             });
                         }
                     }
@@ -495,11 +514,15 @@ pub(super) fn cancel_tool(build: &mut BuildState) {
 
 #[allow(clippy::type_complexity)]
 fn navigate(
-    mut mode: ResMut<ViewMode>,
-    mut nav: ResMut<ui::NavigationState>,
+    mut station_input: ui::StationInput,
+    mut review: MessageReader<ui::ReviewPower>,
+    (mut mode, mut nav, mut energy): (
+        ResMut<ViewMode>,
+        ResMut<ui::NavigationState>,
+        ResMut<super::management::EnergyView>,
+    ),
     mut sites: ResMut<MultiSiteManager>,
     mut build: ResMut<BuildState>,
-    mut energy: ResMut<super::management::EnergyView>,
     mut selected: ResMut<SelectedChargerEntity>,
     actions: Query<
         (
@@ -511,23 +534,28 @@ fn navigate(
         Changed<Interaction>,
     >,
 ) {
-    if !mode.compact || mode.photo.is_some() {
+    // Consume the whole batch. A second notice must not reopen a closed
+    // drawer or acquire a different target after a site change.
+    let mut review_power = false;
+    for request in review.read() {
+        review_power |= Some(request.0) == sites.viewed_site_id;
+    }
+    if !mode.compact || mode.photo.is_some() || mode.local_menu {
         return;
     }
-    for (interaction, action, power, tab) in &actions {
-        if *interaction != Interaction::Pressed {
-            continue;
-        }
-        if power || action.is_some() || tab.is_some() {
-            mode.view_controls = false;
-            if action != Some(&Action::Manage) {
-                mode.manage = false;
-            }
+    let pressed = actions.iter().filter_map(|(state, action, power, tab)| {
+        (*state == Interaction::Pressed && (power || action.is_some() || tab.is_some()))
+            .then_some((action.copied(), power))
+    });
+    for (action, power) in pressed.chain(review_power.then_some((None, true))) {
+        mode.view_controls = false;
+        if action != Some(Action::Manage) {
+            mode.manage = false;
         }
 
         // There is nothing to inspect on a new lot. The empty status
         // opens the charger catalog just like the first-build prompt.
-        let action = match action.copied() {
+        let action = match action {
             _ if power => Some(Action::Open(Tab::StrategyPower)),
             Some(Action::Activity)
                 if sites
@@ -567,7 +595,7 @@ fn navigate(
             }
             Some(Action::Open(tab)) => {
                 mode.locations = false;
-                mode.drawer = !(mode.drawer && active(tab, &nav));
+                mode.drawer = power || !(mode.drawer && active(tab, &nav));
                 cancel_tool(&mut build);
                 if mode.drawer {
                     nav.set_secondary(tab);
@@ -585,7 +613,12 @@ fn navigate(
             }
             Some(Action::Traffic) => {
                 if let Some(site) = sites.active_site_mut() {
-                    site.demand_state.traffic = site.demand_state.traffic.next();
+                    if station_input.shared() {
+                        let _ =
+                            station_input.act(site.id, kilowatt_tycoon::network::Action::Traffic);
+                    } else {
+                        site.demand_state.traffic = site.demand_state.traffic.next();
+                    }
                 }
             }
             Some(Action::Guide | Action::Start) => {
@@ -821,6 +854,7 @@ impl Bays {
 
 #[allow(clippy::too_many_arguments)]
 fn readings(
+    session: Option<Res<kilowatt_tycoon::network::Session>>,
     mode: Res<ViewMode>,
     clock: Res<GameClock>,
     tutorial: Res<TutorialState>,
@@ -836,6 +870,7 @@ fn readings(
     mut fields: Query<(&mut Text, &mut TextColor, &Label)>,
     mut buttons: Query<(&Action, &Interaction, &mut BackgroundColor)>,
 ) {
+    let restricted = ui::station_restriction(session.as_deref()).is_some();
     let opening = sites
         .active_site()
         .filter(|_| mode.compact && !build.is_open)
@@ -859,8 +894,15 @@ fn readings(
     let (summary, tint) = Bays::at(site.id, &chargers, &leads).status();
     for (mut text, mut color, label) in &mut fields {
         let value = match label {
-            Label::Site => site.name.clone(),
-            Label::Traffic => format!("Traffic · {:?}", site.demand_state.traffic),
+            Label::Site => super::locations::station_label(&sites, site),
+            Label::Traffic => {
+                color.set_if_neq(TextColor(if restricted {
+                    Color::srgb_u8(169, 183, 202)
+                } else {
+                    PAPER
+                }));
+                format!("Traffic · {:?}", site.demand_state.traffic)
+            }
             Label::Cash => money(game.cash),
             Label::Load => format!("{:.0} kVA", site.phase_loads.total_load()),
             Label::Rating => format!("{}/100", game.reputation),
@@ -940,7 +982,9 @@ fn readings(
             Action::Activity => mode.drawer && nav.secondary == Tab::StatsOperations,
             Action::Garage | Action::Traffic => false,
         };
-        let color = if *action == Action::Start && on {
+        let color = if *action == Action::Traffic && restricted {
+            Color::NONE
+        } else if *action == Action::Start && on {
             match (opening.is_some(), *interaction == Interaction::None) {
                 (true, true) => GOLD,
                 (false, true) => MINT,
@@ -979,6 +1023,66 @@ mod tests {
     use super::*;
 
     #[test]
+    fn power_notices_open_the_current_site_once_without_a_game_command() {
+        let mut app = App::new();
+        app.insert_resource(ViewMode {
+            compact: true,
+            connected: true,
+            ..default()
+        })
+        .init_resource::<kilowatt_tycoon::network::Session>()
+        .init_resource::<ui::NavigationState>()
+        .init_resource::<super::super::management::EnergyView>()
+        .init_resource::<SelectedChargerEntity>()
+        .init_resource::<MultiSiteManager>()
+        .insert_resource(BuildState {
+            selected_tool: BuildTool::Sell,
+            is_dragging: true,
+            ..default()
+        })
+        .add_message::<ui::ReviewPower>()
+        .add_systems(Update, navigate);
+        let here = SiteId(1);
+        let other = SiteId(2);
+        app.world_mut()
+            .resource_mut::<MultiSiteManager>()
+            .viewed_site_id = Some(here);
+        app.world_mut().write_message(ui::ReviewPower(other));
+        app.update();
+        assert!(!app.world().resource::<ViewMode>().drawer);
+        assert!(app.world().resource::<BuildState>().is_dragging);
+
+        for _ in 0..2 {
+            for site in [here, here, other] {
+                app.world_mut().write_message(ui::ReviewPower(site));
+            }
+            app.update();
+            assert!(app.world().resource::<ViewMode>().drawer);
+            assert_eq!(
+                app.world().resource::<ui::NavigationState>().secondary,
+                Tab::StrategyPower
+            );
+            assert_eq!(
+                app.world().resource::<BuildState>().selected_tool,
+                BuildTool::Select
+            );
+            assert!(!app.world().resource::<BuildState>().is_dragging);
+        }
+        app.world_mut().resource_mut::<ViewMode>().drawer = false;
+        app.world_mut()
+            .resource_mut::<MultiSiteManager>()
+            .viewed_site_id = Some(other);
+        app.update();
+        assert!(!app.world().resource::<ViewMode>().drawer);
+        assert!(
+            app.world_mut()
+                .resource_mut::<kilowatt_tycoon::network::Session>()
+                .take_intents()
+                .is_none()
+        );
+    }
+
+    #[test]
     fn leaving_a_build_tab_cancels_placement_and_drag_but_retapping_keeps_the_tool() {
         let mut app = App::new();
         app.insert_resource(ViewMode {
@@ -990,6 +1094,7 @@ mod tests {
         .init_resource::<super::super::management::EnergyView>()
         .init_resource::<SelectedChargerEntity>()
         .init_resource::<MultiSiteManager>()
+        .add_message::<ui::ReviewPower>()
         .add_systems(Update, (navigate, ui::handle_secondary_tab_clicks).chain());
         let tab = |app: &mut App, tab| {
             let button = app
@@ -1056,6 +1161,7 @@ mod tests {
         .init_resource::<GameClock>()
         .init_resource::<GameState>()
         .init_resource::<NextState<AppState>>()
+        .add_message::<ui::ReviewPower>()
         .add_systems(Update, (navigate, ui::handle_start_day_button).chain());
         let id = SiteId(12);
         let mut site = SiteState::new(

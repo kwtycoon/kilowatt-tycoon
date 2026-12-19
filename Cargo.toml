@@ -1,7 +1,7 @@
 [workspace]
-members = ["crates/kwt-engine", "crates/kwt-server"]
+members = ["crates/kwt-engine", "crates/kwt-server", "crates/kwt-ocpp", "crates/kwt-ocpi"]
 default-members = ["."]
-exclude = ["v2/sim"]
+exclude = ["v2/sim", "vendor/bevy_northstar"]
 resolver = "3"
 
 [package]
@@ -11,80 +11,73 @@ edition = "2024"
 description = "A charging network tycoon game with 2D and 3D views on desktop and WebAssembly"
 license = "MIT"
 
+[[bin]]
+name = "kilowatt_tycoon"
+path = "src/main.rs"
+required-features = ["graphics"]
+
 [features]
+graphics = [
+    "bevy/bevy_color", "bevy/bevy_asset", "bevy/bevy_state", "bevy/bevy_image",
+    "bevy/bevy_camera", "bevy/bevy_sprite", "bevy/bevy_sprite_render",
+    "bevy/bevy_text", "bevy/bevy_ui", "bevy/bevy_ui_render",
+    "bevy/bevy_render", "bevy/bevy_core_pipeline", "bevy/bevy_window",
+    "bevy/bevy_winit", "bevy/bevy_picking", "bevy/bevy_audio",
+    "bevy/wav", "bevy/png", "bevy/gif",
+    "bevy/default_font", "bevy/webgl2", "bevy/vorbis",
+    "dep:bevy_northstar", "dep:bevy_ecs_tiled", "dep:bevy_ecs_tilemap",
+    "dep:image", "dep:tokio", "dep:reqwest",
+    "dep:wasm-bindgen-futures", "dep:console_error_panic_hook", "dep:js-sys",
+    "dep:web-sys", "dep:flate2", "dep:crc32fast",
+    "dep:base64", "chrono/clock",
+]
+company = ["dep:kwt-server"]
 v2 = [
+    "graphics",
+    "company",
     "bevy/bevy_pbr", "bevy/bevy_light", "bevy/tonemapping_luts", "bevy/zstd_rust",
     "bevy/bevy_gltf", "bevy/jpeg", "bevy/bevy_post_process", "bevy/bevy_anti_alias",
 ]
-default = ["ocpp", "openadr", "ocpi"]
+# Bind the in-process company and protocol libraries without solo transports.
+host-protocols = ["company", "dep:kwt-ocpp", "dep:kwt-ocpi"]
+default = ["graphics", "ocpp", "openadr", "ocpi"]
 headless = ["ocpp", "openadr", "ocpi"]
 # Use dynamic linking for faster native compilation (not supported for WASM)
-native = ["bevy/dynamic_linking"]
+native = ["graphics", "bevy/dynamic_linking"]
 # OCPP 1.6J WebSocket streaming (disabled by default)
-ocpp = ["dep:rust-ocpp", "dep:tokio-tungstenite", "dep:futures-util"]
+ocpp = ["graphics", "dep:kwt-ocpp", "dep:tokio-tungstenite", "dep:futures-util"]
 # OpenADR 3.0 DER message feed
-openadr = ["dep:openleadr-wire"]
-# OCPI 2.3.0 roaming message feed (types are hand-rolled, no external dep)
-ocpi = []
+openadr = ["graphics", "dep:openleadr-wire"]
+# OCPI 2.3.0 roaming feed in solo mode
+ocpi = ["graphics", "dep:kwt-ocpi"]
 
 [dependencies]
 kwt-engine = { path = "crates/kwt-engine", features = ["northstar"] }
-bevy = { version = "0.17", default-features = false, features = [
-    # Core
-    "std",
-    "bevy_asset",
-    "bevy_state",
-    "bevy_color",
-    "bevy_image",
-    "bevy_log",
-    "bevy_camera",
-    # Rendering (2D only)
-    "bevy_sprite",
-    "bevy_sprite_render",
-    "bevy_text",
-    "bevy_ui",
-    "bevy_ui_render",
-    "bevy_render",
-    "bevy_core_pipeline",
-    # Windowing & Input
-    "bevy_window",
-    "bevy_winit",
-    # Picking (for UI interaction)
-    "bevy_picking",
-    # Audio
-    "bevy_audio",
-    "wav",
-    # Image formats
-    "png",
-    "gif",
-    # Text
-    "default_font",
-    # WASM support
-    "webgl2",
-]}
-bevy_northstar = { version = "0.5.0", default-features = false }
-bevy_ecs_tiled = { git = "https://github.com/j-white/bevy_ecs_tiled", branch = "v0.10.0-patched" }
-bevy_ecs_tilemap = "0.17"
+kwt-server = { path = "crates/kwt-server", optional = true }
+bevy = { version = "0.17", default-features = false, features = ["std", "bevy_log"] }
+bevy_northstar = { version = "0.5.0", default-features = false, features = ["debug-draw"], optional = true }
+bevy_ecs_tiled = { git = "https://github.com/j-white/bevy_ecs_tiled", branch = "v0.10.0-patched", optional = true }
+bevy_ecs_tilemap = { version = "0.17", optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-base64 = "0.22"
-flate2 = "1"
-crc32fast = "1"
+base64 = { version = "0.22", optional = true }
+flate2 = { version = "1", optional = true }
+crc32fast = { version = "1", optional = true }
 rand = "0.9"
-image = { version = "0.25", default-features = false, features = ["gif"] }
+image = { version = "0.25", default-features = false, features = ["gif"], optional = true }
 thiserror = "2"
-chrono = { version = "0.4", features = ["serde"] }
+chrono = { version = "0.4", default-features = false, features = ["std", "serde"] }
 rustledger-core = { version = "0.9", default-features = false }
 rust_decimal = { version = "1.40", features = ["serde"] }
 rust_decimal_macros = "1.40"
-rust-ocpp = { version = "2.0.1", default-features = false, features = ["v1_6"], optional = true }
+kwt-ocpp = { path = "crates/kwt-ocpp", optional = true }
+kwt-ocpi = { path = "crates/kwt-ocpi", optional = true }
 openleadr-wire = { version = "0.1", default-features = false, optional = true }
 
 # Native-only dependencies
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-bevy = { version = "0.17", default-features = false, features = ["bevy_audio", "vorbis"] }
-tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
-reqwest = { version = "0.12", features = ["json", "rustls-tls"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros"], optional = true }
+reqwest = { version = "0.12", features = ["json", "rustls-tls"], optional = true }
 tokio-tungstenite = { version = "0.28", features = ["rustls-tls-webpki-roots"], optional = true }
 futures-util = { version = "0.3", optional = true }
 
@@ -103,6 +96,8 @@ required-features = ["v2"]
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 wiremock = "0.6"
+# Read the existing UI action enums in the native inventory test.
+syn = { version = "2", features = ["full", "visit"] }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test = "0.3"
@@ -113,11 +108,11 @@ bevy = { version = "0.17", default-features = false, features = ["x11", "wayland
 # WASM-only dependencies
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = "0.2"
-wasm-bindgen-futures = "0.4"
-console_error_panic_hook = "0.1"
-reqwest = { version = "0.12", default-features = false, features = ["json"] }
-js-sys = "0.3"
-web-sys = { version = "0.3", features = ["HtmlAudioElement", "HtmlMediaElement", "Document", "Window", "Location", "WebSocket", "BinaryType", "MessageEvent", "Storage"] }
+wasm-bindgen-futures = { version = "0.4", optional = true }
+console_error_panic_hook = { version = "0.1", optional = true }
+reqwest = { version = "0.12", default-features = false, features = ["json"], optional = true }
+js-sys = { version = "0.3", optional = true }
+web-sys = { version = "0.3", features = ["HtmlAudioElement", "HtmlMediaElement", "Document", "Window", "Location", "WebSocket", "BinaryType", "MessageEvent", "Storage"], optional = true }
 
 # Enable optimization in dev for faster runtime
 [profile.dev]
@@ -148,5 +143,11 @@ strip = true
 
 # Use forked Bevy with UI picking fix (UiScale coordinate mismatch)
 [patch.crates-io]
+bevy_northstar = { path = "vendor/bevy_northstar" }
 bevy = { git = "https://github.com/j-white/bevy", rev = "bece35a17cad07f90745299229f77f4a8050d209" }
 bevy_ui = { git = "https://github.com/j-white/bevy", rev = "bece35a17cad07f90745299229f77f4a8050d209" }
+
+[[example]]
+name = "wasm_company"
+crate-type = ["cdylib"]
+required-features = ["company"]

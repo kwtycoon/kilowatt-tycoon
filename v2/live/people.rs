@@ -11,6 +11,7 @@ use handling::grinder;
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) use handling::work_order;
 pub(crate) use handling::{Action as ServiceAction, Signal, door_open};
+mod network;
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) mod portraits;
 mod rig;
@@ -80,8 +81,15 @@ pub(super) const PALETTE_SIZE: usize = rig::N;
 pub(super) struct SkinStage;
 
 pub(super) fn install(app: &mut App) {
-    sidewalk::install(app);
-    crew::install(app);
+    if app
+        .world()
+        .contains_resource::<kilowatt_tycoon::network::Session>()
+    {
+        network::install(app);
+    } else {
+        sidewalk::install(app);
+        crew::install(app);
+    }
     app.init_resource::<rig::Shade>()
         .init_resource::<Actors>()
         .init_resource::<TechnicianApproach>()
@@ -331,6 +339,7 @@ fn sync(
             Option<&Driver>,
             Option<&AmbientVehicle>,
             Option<&VehicleMovement>,
+            Option<&kilowatt_tycoon::network::NetworkVehicle>,
         ),
         Or<(
             With<Technician>,
@@ -369,15 +378,28 @@ fn sync(
     approach.0 = None;
     let locate = |gt: &GlobalTransform| scene.map(gt.translation().truncate());
     let charger = |entity| transforms.get(entity).ok().map(|(gt, _)| locate(gt));
-    for (entity, site, gt, tech, manual, robber, hacker, attack, driver, ambient, movement) in
-        &people
+    for (
+        entity,
+        site,
+        gt,
+        tech,
+        manual,
+        robber,
+        hacker,
+        attack,
+        driver,
+        ambient,
+        movement,
+        network,
+    ) in &people
     {
         let seconds = if manual {
             garage.active.as_ref().map_or(0., |s| s.work().elapsed)
         } else {
             clock.total_real_time
         };
-        let time = seconds + (entity.index() % 53) as f32 * 0.423;
+        let identity = network.map_or_else(|| entity.index(), |n| n.appearance);
+        let time = seconds + (identity % 53) as f32 * 0.423;
         let mut fixed = None;
         let mut service = None;
         let mut cabin = None;
@@ -465,7 +487,10 @@ fn sync(
                 .get(&entity)
                 .and_then(|a| a.role.look())
                 .unwrap_or_else(|| {
-                    let seed = (entity.index().wrapping_mul(2654435761) >> 24) as u8;
+                    if network.is_some() {
+                        return (identity % u32::from(cast::DRIVERS)) as u8;
+                    }
+                    let seed = (identity.wrapping_mul(2654435761) >> 24) as u8;
                     let active = actors.values().map(|a| a.role);
                     if kind == VehicleType::Firetruck {
                         cast::FIRE

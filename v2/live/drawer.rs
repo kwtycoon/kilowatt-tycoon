@@ -18,6 +18,8 @@ struct Header;
 #[derive(Component)]
 struct Heading;
 #[derive(Component)]
+struct Access;
+#[derive(Component)]
 struct ManageBack;
 
 pub(super) fn install(app: &mut App) {
@@ -200,6 +202,17 @@ fn mount(
                             TextColor(Color::srgb_u8(243, 248, 251)),
                             Pickable::IGNORE,
                         ));
+                        title.spawn((
+                            Access,
+                            Text::default(),
+                            TextFont {
+                                font: assets.load("kw://v2/art/Lato-Bold.ttf"),
+                                font_size: 15.,
+                                ..default()
+                            },
+                            TextColor(Color::srgb_u8(255, 202, 79)),
+                            Pickable::IGNORE,
+                        ));
                         title
                             .spawn((
                                 Button,
@@ -272,6 +285,7 @@ fn mount(
 
 #[allow(clippy::too_many_arguments)]
 fn pin(
+    session: Option<Res<kilowatt_tycoon::network::Session>>,
     mut commands: Commands,
     mode: Res<ViewMode>,
     nav: Res<ui::NavigationState>,
@@ -283,6 +297,7 @@ fn pin(
     tabs: Single<(Entity, &ChildOf), With<ui::SecondaryTabRow>>,
     mut nodes: Query<(&mut Node, &mut BorderRadius, Option<&mut ScrollPosition>)>,
     mut heading: Single<&mut Text, With<Heading>>,
+    mut access: Single<&mut Text, (With<Access>, Without<Heading>)>,
 ) {
     let (row, parent) = *tabs;
     let visible = mode.compact && mode.drawer && nav.secondary != Tab::Upgrades;
@@ -347,6 +362,14 @@ fn pin(
     nodes.get_mut(*back).unwrap().0.display = if build { Display::None } else { Display::Flex };
     if heading.0 != title {
         heading.0 = title.into();
+    }
+    let hint = if build || nav.primary == ui::PrimaryNav::Strategy {
+        ui::station_restriction(session.as_deref()).unwrap_or_default()
+    } else {
+        ""
+    };
+    if access.0 != hint {
+        access.0 = hint.into();
     }
 }
 

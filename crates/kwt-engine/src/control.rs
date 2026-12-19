@@ -1,6 +1,17 @@
 //! Site decisions. No sockets or backend transaction identifiers here.
 use bevy::prelude::*;
 
+/// Optional per-visit holds for the physical bay selection and queue.
+/// Hosts supply these before arrivals. Entity keys are local to this world.
+#[derive(Resource, Default)]
+pub struct VisitHolds(pub std::collections::BTreeMap<Entity, String>);
+
+impl VisitHolds {
+    pub fn allows(&self, charger: Entity, visit: &str) -> bool {
+        self.0.get(&charger).is_none_or(|owner| owner == visit)
+    }
+}
+
 #[derive(Component, Default, Debug, Clone)]
 pub struct OutletControl {
     /// A confirmed start applies only to this installation and occupant.

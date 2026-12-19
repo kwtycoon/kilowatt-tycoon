@@ -385,13 +385,19 @@ function earlySetup() {
   return setup;
 }
 
+function isNetworkGame() {
+  return new URLSearchParams(location.search).has("network");
+}
+
 async function launchGame(loadGame, siteOpening = false) {
   const launch = document.getElementById("game-launch");
   const status = document.getElementById("launch-status");
   const percent = document.getElementById("launch-percent");
   const meter = document.getElementById("launch-meter");
   const params = new URLSearchParams(location.search);
-  const classic = params.get("view") === "2d";
+  const network = isNetworkGame();
+  const classic = !network && params.get("view") === "2d";
+  if (network) launch.querySelector(".alternate-view").hidden = true;
   const engine = Number(launch.dataset.engineBytes);
   const retry = document.getElementById("launch-retry");
   retry.onclick = () => location.reload();
@@ -453,7 +459,7 @@ async function launchGame(loadGame, siteOpening = false) {
     window.kwSiteOpening = JSON.stringify(seed);
     showModels();
   }
-  const direct = siteOpening || params.get("garage") === "1" ||
+  const direct = network || siteOpening || params.get("garage") === "1" ||
     params.has("dirtworks") || params.has("verify-dirtworks") || params.has("verify-dirtworks-film") ||
     params.has("frostpeak") || params.has("verify-frostpeak") || params.has("verify-frostpeak-film") ||
     params.has("verify-frostpeak-takeoff");

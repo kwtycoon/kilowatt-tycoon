@@ -17,10 +17,17 @@ pub struct PhysicalConnections;
 pub struct Connections<'w, 's> {
     control: Query<'w, 's, &'static crate::control::OutletControl>,
     physical: Option<Res<'w, PhysicalConnections>>,
+    holds: Option<Res<'w, crate::control::VisitHolds>>,
     active: Query<'w, 's, &'static ConnectorOperation>,
 }
 
 impl Connections<'_, '_> {
+    fn allows(&self, charger: Entity, visit: &str) -> bool {
+        self.holds
+            .as_ref()
+            .is_none_or(|holds| holds.allows(charger, visit))
+    }
+
     fn ready<O>(
         &self,
         commands: &mut Commands,
@@ -61,6 +68,9 @@ impl Connections<'_, '_> {
         maintenance: f32,
         time: f32,
     ) -> bool {
+        if !self.allows(charger, &driver.id) {
+            return false;
+        }
         if !self.ready(
             commands,
             occupant,
@@ -286,7 +296,7 @@ impl<O: Send + Sync + 'static> Visits<'_, '_, O> {
                     });
                 }
             } else if !connections.attached(id) {
-                let candidates = collect_charger_candidates(chargers);
+                let candidates = collect_charger_candidates(chargers, connections.holds.as_deref());
                 if let Some((alt, bay)) = find_best_alternative_charger(
                     &candidates,
                     owner.site_id,
@@ -353,6 +363,7 @@ impl<O: Send + Sync + 'static> Visits<'_, '_, O> {
                 drivers.get(e).is_ok_and(|(_, d, _, owner)| {
                     owner.site_id == site.parking.id
                         && d.state == DriverState::Queued
+                        && connections.allows(charger_entity, &d.id)
                         && charger.head_for(d.port()).is_some()
                         && content.accepts_vehicle(d.vehicle_type)
                         && (d.waiting_tile.is_some() || d.assigned_bay == Some(bay))
@@ -416,7 +427,7 @@ impl<O: Send + Sync + 'static> Visits<'_, '_, O> {
             chargers,
             tech_state,
         } = self;
-        let candidates = collect_charger_candidates(chargers);
+        let candidates = collect_charger_candidates(chargers, connections.holds.as_deref());
         for (id, mut driver, mut movement, owner) in drivers.iter_mut() {
             let frustrated = driver.state == DriverState::Frustrated;
             if (!frustrated && driver.state != DriverState::WaitingForCharger)

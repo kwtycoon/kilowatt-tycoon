@@ -36,6 +36,7 @@ impl AchievementTier {
         }
     }
 
+    #[cfg(feature = "graphics")]
     pub fn color(&self) -> Color {
         match self {
             AchievementTier::Bronze => Color::srgb(0.8, 0.5, 0.2),

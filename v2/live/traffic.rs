@@ -200,14 +200,8 @@ pub(super) const CAR_SCALE: f32 = 0.83;
 /// Picking envelope in metres, after the grid scale is applied, before yaw.
 /// For passenger variants use the union of the authored GLB bounds.
 pub(super) fn bounds(kind: VehicleType) -> (f32, f32, f32) {
-    use VehicleType::*;
-    match kind {
-        Compact => (-1.77, 1.75, 1.75),
-        Sedan => (-1.84, 1.95, 1.71),
-        Suv => (-1.86, 1.93, 1.79),
-        Crossover => (-1.82, 1.93, 1.71),
-        _ => special::bounds(kind),
-    }
+    kilowatt_tycoon::helpers::footpaths::passenger_bounds(kind)
+        .unwrap_or_else(|| special::bounds(kind))
 }
 
 /// Contact points shared by the coachwork and character rigs. Local metres,
@@ -292,7 +286,11 @@ pub(super) fn fit(kind: VehicleType, variant: Option<u32>) -> bay::Fit {
 }
 
 pub(super) fn passenger(kind: VehicleType, id: Entity) -> Option<u32> {
-    let paint = (id.index().count_ones() % 2) as usize;
+    paint(kind, id.index())
+}
+
+pub(super) fn paint(kind: VehicleType, identity: u32) -> Option<u32> {
+    let paint = (identity.count_ones() % 2) as usize;
     Some(match kind {
         VehicleType::Compact => 0,
         VehicleType::Sedan => [1, 4][paint],
@@ -487,6 +485,7 @@ fn project(
             Option<&AmbientVehicle>,
             Has<EmergencyFiretruck>,
             Option<&FleetVehicle>,
+            Option<&kilowatt_tycoon::network::NetworkVehicle>,
         ),
         Source,
     >,
@@ -516,7 +515,7 @@ fn project(
         let map = |cell: UVec3| {
             scene.map(site.world_offset() + SiteGrid::grid_to_world(cell.x as i32, cell.y as i32))
         };
-        for (id, world, visible, owner, driver, ambient, emergency, contract) in &sources {
+        for (id, world, visible, owner, driver, ambient, emergency, contract, network) in &sources {
             if scene.site != Some(owner.site_id) || !visible.get() {
                 continue;
             }
@@ -531,7 +530,7 @@ fn project(
             let yaw = world.rotation().to_euler(EulerRot::ZYX).0;
             // Emergency routes encode +X headings clockwise, opposite to Northstar.
             let yaw = if emergency { -yaw } else { yaw };
-            let variant = passenger(kind, id);
+            let variant = paint(kind, network.map_or_else(|| id.index(), |n| n.appearance));
             // Keep the same physical inlet from approach through release.
             let inlet = driver.map(|d| d.port().inlet).unwrap_or_else(|| {
                 kilowatt_tycoon::components::VehiclePort::variant(kind, id.index()).inlet
@@ -653,7 +652,11 @@ fn project(
                     fit: fit(kind, variant),
                 })
             });
-            let nose = *car.pose.forward();
+            let nose = if network.is_some() {
+                Quat::from_rotation_y(yaw) * Vec3::NEG_Z
+            } else {
+                *car.pose.forward()
+            };
             if let Some(bay) = stall {
                 let delta = (bay.center - position).abs();
                 let distance = delta.x + delta.z;
@@ -674,7 +677,12 @@ fn project(
                 let heading = parked_nose(kind, nose, bay.out);
                 Some((bay.stop(heading), heading))
             } else {
-                car.guide.sample(position, nose, leg, stall, kind)
+                // A remote pose already passed through the host's interpolation window.
+                if network.is_some() {
+                    None
+                } else {
+                    car.guide.sample(position, nose, leg, stall, kind)
+                }
             };
             let (body, angle) =
                 sample.map_or((position, yaw), |(pos, dir)| (pos, (-dir.x).atan2(-dir.z)));
@@ -682,7 +690,7 @@ fn project(
             let old_steering = car.steering;
             let dt = time.delta_secs() * clock.speed.visual_multiplier();
             car.follow(body, angle, wheelbase, dt);
-            if parked.is_some() {
+            if parked.is_some() || network.is_some() {
                 car.pose.translation = body;
                 car.steering = steer_towards(old_steering, 0., dt);
                 car.moving = true;
@@ -706,7 +714,9 @@ fn project(
             ports.0.insert(id, car.pose.transform_point(inlet));
 
             let mut chassis = car.pose;
-            if (variant.is_some() || matches!(kind, VehicleType::Pickup | VehicleType::CamperVan))
+            if network.is_none()
+                && (variant.is_some()
+                    || matches!(kind, VehicleType::Pickup | VehicleType::CamperVan))
                 && let Some(old) = old
             {
                 car.ride.update(&old, &car.pose, dt);

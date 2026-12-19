@@ -18,6 +18,7 @@ use kilowatt_tycoon::{
 };
 
 use super::host::{Orders, Patrol, UnitOrder};
+mod network;
 
 pub(super) const INK: Color = Color::srgb_u8(13, 22, 34);
 pub(super) const PANEL: Color = Color::srgb_u8(19, 31, 47);
@@ -74,6 +75,12 @@ enum Gauge {
 }
 
 pub(super) fn install(app: &mut App) {
+    if app
+        .world()
+        .contains_resource::<kilowatt_tycoon::network::Session>()
+    {
+        network::install(app);
+    }
     app.add_systems(
         PostUpdate,
         (mount, visibility, refresh, style_buttons)
@@ -201,6 +208,7 @@ fn button(grow: bool, height: f32) -> impl Bundle {
 fn mount(
     mut commands: Commands,
     roots: Query<Entity, Added<DockedInspector>>,
+    session: Option<Res<kilowatt_tycoon::network::Session>>,
     assets: Res<AssetServer>,
 ) {
     for root in &roots {
@@ -296,6 +304,9 @@ fn mount(
                         r.spawn(field(font, Field::Power, 18.));
                     });
                     track(power, Gauge::Power, GOLD);
+                    if session.is_some() {
+                        network::controls(power, font);
+                    }
                     power.spawn(row()).with_children(|r| {
                         r.spawn(field(font, Field::Health, 14.));
                         r.spawn(field(font, Field::Reliability, 14.));
@@ -328,38 +339,40 @@ fn mount(
                         ))
                         .with_child(field(font, Field::Connector, 14.));
                 });
-                panel
-                    .spawn((
-                        Button,
-                        super::garage::Open,
-                        Name::new("Garage · work on site"),
-                        Node {
-                            width: percent(100.),
-                            height: px(42.),
-                            flex_shrink: 0.,
-                            align_items: AlignItems::Center,
-                            justify_content: JustifyContent::Center,
-                            column_gap: px(8.),
-                            ..default()
-                        },
-                        BackgroundColor(Color::srgb_u8(23, 71, 69)),
-                        BorderRadius::all(px(8.)),
-                    ))
-                    .with_children(|r| {
-                        r.spawn((
-                            ImageNode {
-                                color: MINT,
-                                ..ImageNode::new(assets.load("kw://v2/art/icons/wrench.png"))
-                            },
+                if session.is_none() {
+                    panel
+                        .spawn((
+                            Button,
+                            super::garage::Open,
+                            Name::new("Garage · work on site"),
                             Node {
-                                width: px(19.),
-                                height: px(19.),
+                                width: percent(100.),
+                                height: px(42.),
+                                flex_shrink: 0.,
+                                align_items: AlignItems::Center,
+                                justify_content: JustifyContent::Center,
+                                column_gap: px(8.),
                                 ..default()
                             },
-                            Pickable::IGNORE,
-                        ));
-                        r.spawn(field(font, Field::Garage, 15.));
-                    });
+                            BackgroundColor(Color::srgb_u8(23, 71, 69)),
+                            BorderRadius::all(px(8.)),
+                        ))
+                        .with_children(|r| {
+                            r.spawn((
+                                ImageNode {
+                                    color: MINT,
+                                    ..ImageNode::new(assets.load("kw://v2/art/icons/wrench.png"))
+                                },
+                                Node {
+                                    width: px(19.),
+                                    height: px(19.),
+                                    ..default()
+                                },
+                                Pickable::IGNORE,
+                            ));
+                            r.spawn(field(font, Field::Garage, 15.));
+                        });
+                }
                 panel.spawn(column(9.)).with_children(|session| {
                     session.spawn(row()).with_children(|r| {
                         r.spawn(field(font, Field::SessionTitle, 13.));
@@ -494,7 +507,13 @@ fn session(driver: &Driver) -> String {
     format!("{vehicle}  ·  {state}")
 }
 
-fn guidance(c: &Charger, queued: bool, can_guard: bool, rate: TechnicianRate) -> (String, Color) {
+fn guidance(
+    c: &Charger,
+    queued: bool,
+    can_guard: bool,
+    rate: TechnicianRate,
+    garage: bool,
+) -> (String, Color) {
     let hourly = rate.hourly();
     if c.connectors.callout.is_some() {
         return (
@@ -508,7 +527,9 @@ fn guidance(c: &Charger, queued: bool, can_guard: bool, rate: TechnicianRate) ->
         return if task == ServiceTask::Filter {
             let current = 100. * c.rack.airflow();
             let free = 100. * c.rack.airflow_after_sweep();
-            let message = if c.rack.filter.dirtiest().is_none() && c.rack.filter.embedded > 0. {
+            let message = if !garage {
+                format!("{current:.0}% airflow. Filter service requires the solo Garage.")
+            } else if c.rack.filter.dirtiest().is_none() && c.rack.filter.embedded > 0. {
                 format!("{current:.0}% airflow. A new filter clears the embedded dirt.")
             } else if free.round() > current.round() {
                 format!("{current:.0}% airflow. A free sweep restores {free:.0}%.")
@@ -519,7 +540,15 @@ fn guidance(c: &Charger, queued: bool, can_guard: bool, rate: TechnicianRate) ->
         } else if task == ServiceTask::Cable && c.connectors.heads[head].wear() >= LeadWear::URGENT
         {
             (
-                format!("Cable {} is worn. Replace it in Garage.", ["A", "B"][head]),
+                format!(
+                    "Cable {} is worn. {}",
+                    ["A", "B"][head],
+                    if garage {
+                        "Replace it in Garage."
+                    } else {
+                        "Replacement requires the solo Garage."
+                    }
+                ),
                 GOLD,
             )
         } else if c.rack_degraded() {
@@ -535,11 +564,16 @@ fn guidance(c: &Charger, queued: bool, can_guard: bool, rate: TechnicianRate) ->
                 .0;
             (
                 format!(
-                    "P{} · {}. Rack output {:.1} of {:.1} kW. Open Garage to inspect.",
+                    "P{} · {}. Rack output {:.1} of {:.1} kW.{}",
                     i + 1,
                     c.rack.modules[i].condition(),
                     c.conversion().capacity_kw,
-                    spec.nominal_kw()
+                    spec.nominal_kw(),
+                    if garage {
+                        " Open Garage to inspect."
+                    } else {
+                        ""
+                    }
                 ),
                 GOLD,
             )
@@ -574,7 +608,7 @@ fn guidance(c: &Charger, queued: bool, can_guard: bool, rate: TechnicianRate) ->
             )
         };
     }
-    if !queued && kilowatt_tycoon::systems::garage::eligible(c) {
+    if garage && !queued && kilowatt_tycoon::systems::garage::eligible(c) {
         return (
             format!(
                 "{}. Open Garage to do it yourself or hire a technician.",
@@ -601,12 +635,17 @@ fn guidance(c: &Charger, queued: bool, can_guard: bool, rate: TechnicianRate) ->
 
 #[allow(clippy::too_many_arguments)]
 fn refresh(
+    displayed: Option<Res<kilowatt_tycoon::network::Displayed>>,
     orders: Orders,
     patrol: Res<Patrol>,
     profile: Res<PlayerProfile>,
     repairs: super::equipment::Repairs,
     menu: Query<&RadialMenu, With<DockedInspector>>,
-    chargers: Query<(&Charger, &BelongsToSite)>,
+    chargers: Query<(
+        &Charger,
+        &BelongsToSite,
+        Option<&kilowatt_tycoon::network::Cabinet>,
+    )>,
     controls: Query<&kwt_engine::control::OutletControl>,
     drivers: Query<&Driver>,
     sites: Res<MultiSiteManager>,
@@ -618,9 +657,14 @@ fn refresh(
 ) {
     let Ok(menu) = menu.single() else { return };
     let entity = menu.charger_entity;
-    let Ok((c, belongs)) = chargers.get(entity) else {
+    let Ok((c, belongs, cabinet)) = chargers.get(entity) else {
         return;
     };
+    let station_status = displayed
+        .as_ref()
+        .filter(|s| s.0.id == belongs.site_id.0)
+        .and_then(|s| s.0.outlets.get(cabinet?.0))
+        .and_then(network::status);
     let driver = drivers
         .iter()
         .filter(|d| d.assigned_charger == Some(entity))
@@ -709,6 +753,7 @@ fn refresh(
             }
             Field::Status if repair.is_some() => ("Repair in progress".into(), GOLD),
             Field::Status if c.connectors.jammed => ("Plug locked".into(), GOLD),
+            Field::Status if let Some((label, color)) = station_status => (label.into(), color),
             Field::Status if c.reserved_for_service() && c.can_accept_driver() => {
                 ("Held for service".into(), GOLD)
             }
@@ -928,7 +973,9 @@ fn refresh(
             Field::Guidance if queued && !build.is_open && !matches!(booking, Some((_, true))) => {
                 ("Start day to send the technician.".into(), GOLD)
             }
-            Field::Guidance if booking.is_some() => guidance(c, queued, false, rate),
+            Field::Guidance if booking.is_some() => {
+                guidance(c, queued, false, rate, !mode.connected)
+            }
             Field::Guidance if hero.guards(belongs.site_id, entity) => match hero.activity {
                 HeroActivity::Preparing => ("Connecting the tester to the panel".into(), GOLD),
                 HeroActivity::Repairing if hero.releasing_connector() => (
@@ -954,9 +1001,15 @@ fn refresh(
                     "Your hero stops theft and hacking here and frees stuck plugs.".into(),
                     MINT,
                 ),
-                _ => guidance(c, queued, false, rate),
+                _ => guidance(c, queued, false, rate, !mode.connected),
             },
-            Field::Guidance => guidance(c, queued, profile.character.is_some(), rate),
+            Field::Guidance => guidance(
+                c,
+                queued,
+                profile.character.is_some(),
+                rate,
+                !mode.connected,
+            ),
         };
         text.set_if_neq(Text::new(value));
         color.set_if_neq(TextColor(tint));
@@ -975,14 +1028,16 @@ fn refresh(
     }
 }
 
-fn action_text(action: Action, c: &Charger, queued: bool, open: bool) -> String {
+fn action_text(action: Action, c: &Charger, queued: bool, open: bool, garage: bool) -> String {
     match action {
         Action::Reboot if c.current_fault == Some(FaultType::FirmwareFault) => "Hard reboot".into(),
         Action::Reboot => "Soft reboot".into(),
         Action::Dispatch if queued && !open => "Booked".into(),
         Action::Dispatch if queued => "Dispatched".into(),
         Action::Dispatch
-            if c.current_fault.is_some() && kilowatt_tycoon::systems::garage::eligible(c) =>
+            if garage
+                && c.current_fault.is_some()
+                && kilowatt_tycoon::systems::garage::eligible(c) =>
         {
             "Tech quote".into()
         }
@@ -1001,7 +1056,10 @@ fn action_text(action: Action, c: &Charger, queued: bool, open: bool) -> String 
 
 #[allow(clippy::type_complexity)]
 fn style_buttons(
-    sites: Res<MultiSiteManager>,
+    (sites, session): (
+        Res<MultiSiteManager>,
+        Option<Res<kilowatt_tycoon::network::Session>>,
+    ),
     (orders, patrol, profile): (Orders, Res<Patrol>, Res<PlayerProfile>),
     menu: Query<&RadialMenu, With<DockedInspector>>,
     chargers: Query<&Charger>,
@@ -1026,6 +1084,7 @@ fn style_buttons(
     let entity = menu.charger_entity;
     let Ok(c) = chargers.get(entity) else { return };
     let tech = &orders.tech;
+    let restricted = ui::station_restriction(session.as_deref()).is_some();
     let offer = sites
         .active_site()
         .zip(profile.character)
@@ -1074,7 +1133,11 @@ fn style_buttons(
                 tint = MINT;
             }
         }
-        if flash.is_some() {
+        if restricted && (action.is_some() || order) {
+            fill = INK;
+            tint = MUTED;
+            stroke = TILE;
+        } else if flash.is_some() {
             stroke = WARNING;
         } else if enabled && *interaction != Interaction::None {
             fill = fill.mix(
@@ -1102,6 +1165,7 @@ fn style_buttons(
                         c,
                         tech.is_charger_queued(entity),
                         build.is_open,
+                        !mode.connected,
                     );
                     text.set_if_neq(Text::new(title));
                 } else if let Some(cmd @ (Command::Meter | Command::Cable)) = command {

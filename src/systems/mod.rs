@@ -30,6 +30,8 @@ pub mod robber;
 pub mod scenario_events;
 pub mod scene;
 mod schedule;
+#[cfg(feature = "v2")]
+pub(crate) use schedule::connected_controls;
 pub mod screenshot;
 pub mod site_roots;
 pub mod site_switching;
@@ -94,6 +96,7 @@ pub struct ConnectorInspection;
 /// Full-screen dialogs that exist only while shown. Their non-button areas
 /// don't carry Interaction but still cover the world underneath.
 pub type BlockingModal = Or<(
+    With<crate::states::PauseMenuUI>,
     With<ConnectorInspection>,
     With<garage::OnSite>,
     With<crate::ui::LedgerModalUI>,
@@ -281,9 +284,6 @@ impl Plugin for SystemsPlugin {
         // Publish one consistent browser snapshot after PostUpdate finishes
         // camera projection, UI layout and transform propagation.
         #[cfg(target_arch = "wasm32")]
-        {
-            app.init_resource::<test_bridge::TestBridgeState>();
-            app.add_systems(Last, test_bridge::update_test_bridge);
-        }
+        test_bridge::install(app);
     }
 }

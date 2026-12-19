@@ -1,8 +1,8 @@
 //! Arrival-only assignment of the operator at a particular cabinet.
 //! Walking, selection and visual presentation belong to the client.
 use super::{RepairRequestId, SiteId, SiteState};
-use crate::components::{Charger, FaultType};
 use bevy::prelude::*;
+use kwt_engine::charger::{Charger, FaultType};
 
 #[derive(Default, Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum HeroActivity {
@@ -86,14 +86,14 @@ impl HeroAssignment {
     }
 
     /// The same hardware parts prices used by the service team.
-    pub fn repair_cost(charger: &Charger) -> Option<f32> {
+    pub fn repair_cost<O>(charger: &Charger<O>) -> Option<f32> {
         let fault = charger
             .current_fault
             .filter(FaultType::requires_technician)?;
         Some(fault.parts_price(charger))
     }
 
-    pub fn quote(site: &SiteState, charger: &Charger) -> Option<f32> {
+    pub fn quote<O>(site: &SiteState, charger: &Charger<O>) -> Option<f32> {
         Some(
             Self::repair_cost(charger)?
                 * site

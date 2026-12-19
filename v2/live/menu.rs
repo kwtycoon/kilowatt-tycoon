@@ -1,5 +1,5 @@
 //! One place to resume, learn the controls, set preferences or start again.
-//! Navigating inside this surface never leaves AppState::Paused.
+//! Solo pauses. A connected tab opens the same sheet over the live game.
 use super::operators::{FullLength, Portrait};
 use bevy::{
     ecs::hierarchy::ChildSpawnerCommands,
@@ -51,9 +51,34 @@ pub(super) enum Choice {
 }
 
 pub(super) fn install(app: &mut App) {
+    app.init_resource::<Page>().add_systems(
+        PostUpdate,
+        style
+            .before(UiSystems::Prepare)
+            .run_if(any_match_filter::<With<PauseMenuUI>>),
+    );
+    if app
+        .world()
+        .contains_resource::<kilowatt_tycoon::network::Session>()
+    {
+        // Keep receiving snapshots. Never register a local save handler or
+        // restart the Playing state when closing this tab's preferences.
+        app.add_systems(
+            Update,
+            (
+                local_navigation.run_if(any_match_filter::<With<PauseMenuUI>>),
+                spawn
+                    .run_if(|mode: Res<super::ViewMode>| mode.local_menu)
+                    .run_if(not(any_match_filter::<With<PauseMenuUI>>)),
+            )
+                .chain()
+                .after(super::management::escape)
+                .run_if(in_state(AppState::Playing)),
+        );
+        return;
+    }
     checkpoint::install(app);
     app.insert_resource(states::CustomPauseUi)
-        .init_resource::<Page>()
         .add_systems(OnEnter(AppState::Paused), spawn)
         .add_systems(
             Update,
@@ -61,13 +86,37 @@ pub(super) fn install(app: &mut App) {
                 .before(states::toggle_pause)
                 .before(states::pause_menu_system)
                 .run_if(in_state(AppState::Paused)),
-        )
-        .add_systems(
-            PostUpdate,
-            style
-                .before(UiSystems::Prepare)
-                .run_if(in_state(AppState::Paused)),
         );
+}
+
+fn local_navigation(
+    mut commands: Commands,
+    root: Single<Entity, With<PauseMenuUI>>,
+    mut mode: ResMut<super::ViewMode>,
+    mut page: ResMut<Page>,
+    mut keys: ResMut<ButtonInput<KeyCode>>,
+    choices: Query<(&Interaction, &Choice), Changed<Interaction>>,
+) {
+    let choice = if keys.clear_just_pressed(KeyCode::Escape) {
+        Some(if *page == Page::Main {
+            Choice::Resume
+        } else {
+            Choice::Back
+        })
+    } else {
+        choices
+            .iter()
+            .find_map(|(state, choice)| (*state == Interaction::Pressed).then_some(*choice))
+    };
+    match choice {
+        Some(Choice::Controls) => *page = Page::Controls,
+        Some(Choice::Back) => *page = Page::Main,
+        Some(Choice::Resume) => {
+            mode.local_menu = false;
+            commands.entity(*root).despawn();
+        }
+        _ => {} // Audio, music and units use the normal game handlers.
+    }
 }
 
 struct Skin<'a> {
@@ -228,6 +277,7 @@ fn spread() -> Node {
 fn spawn(
     mut commands: Commands,
     mut page: ResMut<Page>,
+    session: Option<Res<kilowatt_tycoon::network::Session>>,
     profile: Res<PlayerProfile>,
     sound: Res<SoundEnabled>,
     music: Res<MusicVolume>,
@@ -240,6 +290,7 @@ fn spawn(
     assets: Res<AssetServer>,
 ) {
     *page = Page::Main;
+    let connected = session.is_some();
     let skin = Skin {
         font: assets.load("kw://v2/art/Lato-Bold.ttf"),
         assets: &assets,
@@ -247,8 +298,8 @@ fn spawn(
     let kind = profile.character.unwrap_or(CharacterKind::Raccoon);
     let site = sites
         .active_site()
-        .map(|s| s.name.as_str())
-        .unwrap_or("Station");
+        .map(|s| super::locations::station_label(&sites, s))
+        .unwrap_or_else(|| "Station".to_owned());
     commands.spawn((
         PauseMenuUI,Interaction::None, FocusPolicy::Block, GlobalZIndex(1500),
         Node {position_type:PositionType::Absolute,width:percent(100),height:percent(100),
@@ -290,21 +341,30 @@ fn spawn(
                     });
                 });
             for page in [Page::Main,Page::Controls,Page::Restart,Page::Leave] {
+                if connected && matches!(page, Page::Restart | Page::Leave) {
+                    continue;
+                }
                 sheet.spawn((
                     page,Node{display:if page==Page::Main{Display::Flex}else{Display::None},
                     width:px(440),justify_content:JustifyContent::SpaceBetween,..column(12.)}
                 )).with_children(|panel|match page {
                     Page::Main=>{
                         panel.spawn(column(8.)).with_children(|top|{
-                            top.spawn(skin.label(format!("DAY {}    /    {}",clock.day,clock.time_of_day_12h()),15.,GOLD));
-                            top.spawn(skin.label("Game paused",34.,PAPER));
-                            top.spawn(spread()).with_children(|r|{
-                                r.spawn(skin.label(site,17.,BODY));
-                                r.spawn(skin.label(super::deck::money(game.cash),17.,MINT));
-                            });
+                            if connected {
+                                top.spawn(skin.label("SHARED NETWORK",15.,GOLD));
+                                top.spawn(skin.label("Game menu",34.,PAPER));
+                                top.spawn(skin.label(site.clone(),17.,BODY));
+                            } else {
+                                top.spawn(skin.label(format!("DAY {}    /    {}",clock.day,clock.time_of_day_12h()),15.,GOLD));
+                                top.spawn(skin.label("Game paused",34.,PAPER));
+                                top.spawn(spread()).with_children(|r|{
+                                    r.spawn(skin.label(site.clone(),17.,BODY));
+                                    r.spawn(skin.label(super::deck::money(game.cash),17.,MINT));
+                                });
+                            }
                         });
                         panel.spawn(column(9.)).with_children(|buttons|{
-                            skin.button(buttons,Choice::Resume,"Resume","play","Esc");
+                            skin.button(buttons,Choice::Resume,if connected {"Back to station"} else {"Resume"},"play","Esc");
                             buttons.spawn(spread()).with_children(|row|{
                                 row.spawn(Node{width:px(215),..default()}).with_children(|p|{
                                     skin.button(p,Choice::Controls,"Controls","help","›");
@@ -324,7 +384,9 @@ fn spawn(
                                 }
                             });
                         });
-                        if weekly.active() {
+                        if connected {
+                            panel.spawn(skin.label("The network keeps running while this menu is open.",17.,BODY));
+                        } else if weekly.active() {
                             panel.spawn(skin.label(weekly.progress(),18.,GOLD));
                             skin.button(panel,Choice::Menu,"Leave challenge","prev","›");
                         } else {
@@ -344,8 +406,8 @@ fn spawn(
                                 ("Charging row  /  neighborhood","V  /  C"),
                                 ("Follow  /  next visitor","F  /  N"),("Hero order  /  hero view","H  /  O"),("Walk  /  run in hero view","WASD  /  hold right-click"),("Focus selected charger","Z"),
                                 ("Previous  /  next charger","[  /  ]"),("Inspect connector  /  cable  /  meter","I  /  K  /  M"),("Energy  /  station upgrades","P  /  U"),
-                                ("Pause or resume time","Space"),("Photo mode  /  mute sound","F8  /  F9"),
-                                ("Switch 2D and 3D","F6"),("Cancel tool  /  back","Esc"),
+                                if connected { ("Network time","Real time") } else { ("Pause or resume time","Space") },("Photo mode  /  mute sound","F8  /  F9"),
+                                if connected { ("Network control","Top right") } else { ("Switch 2D and 3D","F6") },("Cancel tool  /  back","Esc"),
                             ]{
                                 list.spawn(spread()).with_children(|line|{
                                     line.spawn(skin.label(command,16.,BODY));
@@ -464,7 +526,7 @@ fn style(
     mut pages: Query<(&Page, &mut Node)>,
     mut choices: Query<(&Choice, &Interaction, &mut BackgroundColor)>,
     mut leave: Query<&mut Text, With<LeaveNote>>,
-    saves: Res<CompanySaves>,
+    saves: Option<Res<CompanySaves>>,
 ) {
     for (p, mut node) in &mut pages {
         node.display = if *p == *page {
@@ -478,7 +540,9 @@ fn style(
             colors(*action, *interaction != Interaction::None).0,
         ));
     }
-    if *page == Page::Leave {
+    if *page == Page::Leave
+        && let Some(saves) = saves
+    {
         for mut text in &mut leave {
             let message = match &saves.summary {
                 Some(save) => format!(

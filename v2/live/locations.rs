@@ -20,6 +20,23 @@ use std::collections::HashMap;
 
 mod panel;
 
+/// Two saved stations may have been built from the same starter template.
+/// Distinguish them without renaming either property or changing its identity.
+pub(super) fn station_label(
+    sites: &MultiSiteManager,
+    site: &kilowatt_tycoon::resources::SiteState,
+) -> String {
+    if sites
+        .owned_sites
+        .values()
+        .any(|other| other.id != site.id && other.name == site.name)
+    {
+        format!("{} · #{}", site.name, site.id.0)
+    } else {
+        site.name.clone()
+    }
+}
+
 #[derive(Component)]
 struct Picker;
 
@@ -140,6 +157,30 @@ fn menu(
         return;
     }
     let next = showing.then(|| {
+        if mode.connected {
+            // Different properties can share the same template. The saved
+            // lot and its id identify the network station in this picker.
+            let mut entries = sites
+                .owned_sites
+                .values()
+                .map(|s| Listing {
+                    kind: s.archetype,
+                    name: station_label(&sites, s),
+                    site: Some(s.id),
+                    capacity: s.grid_capacity_kva,
+                    bays: Some(s.grid.get_parking_bays().len()),
+                    rent: 0.,
+                    affordable: true,
+                })
+                .collect::<Vec<_>>();
+            entries.sort_by_key(|s| s.site.map(|id| id.0));
+            return Choices {
+                entries,
+                current: sites.viewed_site_id,
+                running: false,
+                confirm: None,
+            };
+        }
         let entries = sites
             .available_sites_list()
             .iter()

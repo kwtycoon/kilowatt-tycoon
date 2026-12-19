@@ -10,7 +10,7 @@ use rand::{Rng, SeedableRng, rngs::StdRng};
 mod canopy;
 pub(super) use canopy::{CanopyDeck, build as catalog_canopy};
 mod forecourt;
-pub(super) use forecourt::{LAWN_TOP, fleet_gate, lawn_span};
+pub(super) use forecourt::{LAWN_TOP, lawn_span};
 mod frostpeak;
 pub(super) use frostpeak::{cornice, racer, shelters, snowbanks, snowpack};
 mod surface;

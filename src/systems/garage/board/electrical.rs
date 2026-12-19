@@ -1,6 +1,7 @@
 //! Map campaign archetypes to the shared electrical service.
 use crate::resources::{SiteArchetype, SiteState};
 pub use kwt_engine::dispatch::{Branch, Breaker, Electrical, Feeder, Poles, STANDARD_AMPS, Zone};
+#[cfg(feature = "graphics")]
 pub(crate) use kwt_engine::dispatch::{CabinetSupply, Position, position};
 use kwt_engine::dispatch::{Service, ServiceKind};
 

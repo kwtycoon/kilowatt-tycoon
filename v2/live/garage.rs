@@ -451,8 +451,13 @@ impl Session {
 }
 
 pub(super) fn install(app: &mut App) {
-    practice::install(app);
-    shift::install(app);
+    if !app
+        .world()
+        .contains_resource::<kilowatt_tycoon::network::Session>()
+    {
+        practice::install(app);
+        shift::install(app);
+    }
     cabinet::install(app);
     panel::install(app);
     app.init_resource::<Garage>()
@@ -463,6 +468,7 @@ pub(super) fn install(app: &mut App) {
         .add_systems(
             Update,
             control
+                .run_if(kilowatt_tycoon::states::solo_play)
                 .after(super::workshop::control)
                 .before(GameSystemSet::TimeUpdate)
                 .before(GameSystemSet::BuildInput)

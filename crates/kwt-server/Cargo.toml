@@ -6,6 +6,7 @@ license = "MIT"
 publish = false
 
 [dependencies]
+chrono = { version = "0.4", default-features = false, features = ["serde"] }
 kwt-engine = { path = "../kwt-engine", features = ["northstar"] }
 bevy = { version = "0.17", default-features = false, features = ["std"] }
 serde = { version = "1", features = ["derive"] }
@@ -17,3 +18,10 @@ miniz_oxide = "0.8"
 
 [dev-dependencies]
 rand = "0.9"
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen = "0.2"
+
+[[example]]
+name = "wasm_network"
+crate-type = ["cdylib"]

@@ -111,10 +111,18 @@ pub(in crate::live) fn install(app: &mut App) {
         PostUpdate,
         view.after(crate::live::garage::ServiceCamera)
             .after(crate::live::sync_camera)
-            .after(crate::live::lighting::update)
             .before(crate::live::terrain::draw)
             .before(bevy::camera::CameraUpdateSystems)
             .before(TransformSystems::Propagate)
+            .run_if(resource_exists::<Take>),
+    );
+    // Terrain needs the rehearsal camera to decide which roofs to hide.
+    // Lighting runs after terrain and sets the default focus from the orbit.
+    #[cfg(not(target_arch = "wasm32"))]
+    app.add_systems(
+        PostUpdate,
+        focus
+            .after(crate::live::lighting::update)
             .run_if(resource_exists::<Take>),
     );
     #[cfg(not(target_arch = "wasm32"))]
@@ -440,16 +448,9 @@ fn compose(size: UVec2, fov: f32) -> (Option<bevy::camera::Viewport>, f32) {
     (viewport, fov)
 }
 
-#[allow(clippy::type_complexity)]
 fn view(
     take: Res<Take>,
-    mut lens_cam: Single<(
-        &mut Transform,
-        &mut Camera,
-        Option<&mut bevy::post_process::dof::DepthOfField>,
-        &mut Projection,
-        &mut Orbit,
-    )>,
+    mut lens_cam: Single<(&mut Transform, &mut Camera, &mut Projection, &mut Orbit)>,
     mut ui: Single<&mut Camera, (With<IsDefaultUiCamera>, Without<Orbit>)>,
 ) {
     if !take.ready() {
@@ -464,15 +465,21 @@ fn view(
         .map_or((None, fov), |size| compose(size, fov));
     lens_cam.1.viewport = frame;
     *lens_cam.0 = Transform::from_translation(eye).looking_at(aim, Vec3::Y);
-    lens_cam.4.pitch = 0.11;
-    lens_cam.4.focus = aim;
-    lens_cam.4.distance = eye.distance(aim);
-    if let Projection::Perspective(ref mut p) = *lens_cam.3 {
+    lens_cam.3.pitch = 0.11;
+    lens_cam.3.focus = aim;
+    lens_cam.3.distance = eye.distance(aim);
+    if let Projection::Perspective(ref mut p) = *lens_cam.2 {
         p.fov = fov;
     }
-    if let Some(focus) = lens_cam.2.as_mut() {
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn focus(
+    take: Res<Take>,
+    mut focus: Single<&mut bevy::post_process::dof::DepthOfField, With<Orbit>>,
+) {
+    if take.ready() {
         focus.aperture_f_stops = 5.6;
-        focus.focal_distance = eye.distance(aim);
     }
 }
 

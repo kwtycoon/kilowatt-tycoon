@@ -24,7 +24,7 @@ pub fn interval(ticks: u64) -> Duration {
 
 /// Pace whole intervals on absolute deadlines. Never discard the backlog or
 /// let a single long frame turn into a large movement or metering step.
-pub fn run(count: u32, warm: u64, seconds: u64, paced: bool) -> Value {
+pub fn run(count: u32, warm: u64, seconds: u64, paced: bool) -> Result<Value, String> {
     assert!((1..=u32::from(u16::MAX)).contains(&count) && seconds > 0);
     let start = Instant::now();
     let steps = seconds * HZ;
@@ -34,7 +34,7 @@ pub fn run(count: u32, warm: u64, seconds: u64, paced: bool) -> Value {
             config.arrivals_until = HZ * (warm + seconds);
             Station::new(config)
         })
-        .collect();
+        .collect::<Result<_, _>>()?;
     let startup = start.elapsed();
     let mut samples = Vec::with_capacity(steps as usize);
     let mut late = 0;
@@ -109,11 +109,13 @@ pub fn run(count: u32, warm: u64, seconds: u64, paced: bool) -> Value {
     }
     samples.sort_by(f64::total_cmp);
     let quantile = |pct: usize| samples[(samples.len() * pct).div_ceil(100) - 1];
-    json!({"worlds":count,"paced":paced,"warmup_s":warm,"seconds":seconds,"scheduled":steps,"steps_at_mark":mark,
+    Ok(
+        json!({"worlds":count,"paced":paced,"warmup_s":warm,"seconds":seconds,"scheduled":steps,"steps_at_mark":mark,
         "startup_ms":startup.as_secs_f64()*1000., "elapsed_s":wall.as_secs_f64(),"drain_steps":drain_steps,"unpaced_drain_ms":drain_ms,
         "p50_ms":quantile(50),"p95_ms":quantile(95),"p99_ms":quantile(99),"max_ms":quantile(100),
         "missed":late,"catch_up":catch_up,"max_lag_ms":max_lag.as_secs_f64()*1000.,"final_lag_ms":final_lag.as_secs_f64()*1000.,
-        "per_site_start":opening,"per_site_end":measured,"per_site_drained":summary(&sites[0], revenue),"workers":bevy::tasks::ComputeTaskPool::try_get().map_or(0, |pool|pool.thread_num())})
+        "per_site_start":opening,"per_site_end":measured,"per_site_drained":summary(&sites[0], revenue),"workers":bevy::tasks::ComputeTaskPool::try_get().map_or(0, |pool|pool.thread_num())}),
+    )
 }
 
 fn step(sites: &mut [Station], revenue: &mut f32) {

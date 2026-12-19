@@ -20,6 +20,7 @@ pub struct RepairPolicy {
     pub warranty: WarrantyTier,
     pub operator_time: f32,
     pub equipment_time: f32,
+    pub fixed_duration_secs: Option<f32>,
     pub failure_chance: f32,
     pub recovery: f32,
     pub auto_dispatch: bool,
@@ -30,6 +31,7 @@ impl Default for RepairPolicy {
             warranty: default(),
             operator_time: 1.,
             equipment_time: 1.,
+            fixed_duration_secs: None,
             failure_chance: 0.20,
             recovery: 1.,
             auto_dispatch: false,
@@ -38,7 +40,8 @@ impl Default for RepairPolicy {
 }
 impl RepairPolicy {
     pub fn duration(self, seconds: f32) -> f32 {
-        seconds * self.operator_time * self.equipment_time
+        self.fixed_duration_secs
+            .unwrap_or(seconds * self.operator_time * self.equipment_time)
     }
 }
 

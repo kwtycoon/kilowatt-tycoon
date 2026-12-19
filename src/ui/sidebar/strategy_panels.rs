@@ -815,6 +815,7 @@ pub fn update_dynamic_pricing_labels(
 }
 
 pub fn handle_strategy_panel_buttons(
+    #[cfg(feature = "v2")] mut station_input: crate::ui::StationInput,
     mut multi_site: ResMut<MultiSiteManager>,
     mut interaction_query: Query<
         (&Interaction, &StrategyControl, Option<&MinusButton>),
@@ -826,165 +827,23 @@ pub fn handle_strategy_panel_buttons(
         return;
     };
 
-    // Cache upgrade status for gating
-    let has_power_management = site_state.site_upgrades.has_power_management();
-
-    let price_hacked = site_state
-        .service_strategy
-        .pricing
-        .hacker_price_override
-        .is_some();
-    let power_hacked = site_state.hacker_overload_remaining_secs > 0.0;
-
     for (interaction, control, is_minus) in &mut interaction_query {
         if *interaction != Interaction::Pressed {
             continue;
         }
 
-        let delta = if is_minus.is_some() { -0.05 } else { 0.05 };
-
-        match control {
-            StrategyControl::EnergyPrice => {
-                if price_hacked {
-                    continue;
-                }
-                site_state.service_strategy.pricing.flat.price_kwh =
-                    (site_state.service_strategy.pricing.flat.price_kwh + delta).clamp(0.10, 2.00);
-            }
-            StrategyControl::IdleFee => {
-                site_state.service_strategy.idle_fee_min =
-                    (site_state.service_strategy.idle_fee_min + delta).clamp(0.0, 2.0);
-            }
-            StrategyControl::VideoAdPrice => {
-                // Delta is 0.05 by default, but we want $0.50 increments for ad price
-                let ad_delta = if is_minus.is_some() { -0.50 } else { 0.50 };
-                site_state.service_strategy.ad_space_price_per_hour =
-                    (site_state.service_strategy.ad_space_price_per_hour + ad_delta)
-                        .clamp(0.50, 10.0);
-            }
-            StrategyControl::PowerDensity => {
-                if !has_power_management || power_hacked {
-                    continue;
-                }
-                site_state.service_strategy.target_power_density =
-                    (site_state.service_strategy.target_power_density + delta).clamp(0.5, 2.0);
-            }
-            StrategyControl::Maintenance => {
-                let maint_delta = if is_minus.is_some() { -5.0 } else { 5.0 };
-                site_state.service_strategy.maintenance_investment =
-                    (site_state.service_strategy.maintenance_investment + maint_delta)
-                        .clamp(0.0, 50.0);
-            }
-            StrategyControl::WarrantyTier => {
-                site_state.service_strategy.warranty_tier = if is_minus.is_some() {
-                    site_state.service_strategy.warranty_tier.prev()
-                } else {
-                    site_state.service_strategy.warranty_tier.next()
-                };
-            }
-            StrategyControl::BessMode => {
-                if !has_power_management || power_hacked {
-                    continue;
-                }
-                site_state.bess_state.mode = if is_minus.is_some() {
-                    site_state.bess_state.mode.prev()
-                } else {
-                    site_state.bess_state.mode.next()
-                };
-            }
-            StrategyControl::PeakShaveThreshold => {
-                if !has_power_management || power_hacked {
-                    continue;
-                }
-                site_state.bess_state.peak_shave_threshold =
-                    (site_state.bess_state.peak_shave_threshold + delta).clamp(0.40, 0.90);
-            }
-            StrategyControl::SolarExportPolicy => {
-                if !has_power_management || power_hacked {
-                    continue;
-                }
-                site_state.service_strategy.solar_export_policy = if is_minus.is_some() {
-                    site_state.service_strategy.solar_export_policy.prev()
-                } else {
-                    site_state.service_strategy.solar_export_policy.next()
-                };
-            }
-            StrategyControl::PricingMode => {
-                if !site_state.site_upgrades.has_dynamic_pricing() || price_hacked {
-                    continue;
-                }
-                site_state.service_strategy.pricing.mode = if is_minus.is_some() {
-                    site_state.service_strategy.pricing.mode.prev()
-                } else {
-                    site_state.service_strategy.pricing.mode.next()
-                };
-            }
-            StrategyControl::TouOffPeakPrice => {
-                if !site_state.site_upgrades.has_dynamic_pricing() || price_hacked {
-                    continue;
-                }
-                site_state.service_strategy.pricing.tou.off_peak_price =
-                    (site_state.service_strategy.pricing.tou.off_peak_price + delta)
-                        .clamp(0.10, 2.00);
-            }
-            StrategyControl::TouOnPeakPrice => {
-                if !site_state.site_upgrades.has_dynamic_pricing() || price_hacked {
-                    continue;
-                }
-                site_state.service_strategy.pricing.tou.on_peak_price =
-                    (site_state.service_strategy.pricing.tou.on_peak_price + delta)
-                        .clamp(0.10, 2.00);
-            }
-            StrategyControl::CostPlusMarkup => {
-                if !site_state.site_upgrades.has_dynamic_pricing() || price_hacked {
-                    continue;
-                }
-                let markup_delta = if is_minus.is_some() { -25.0 } else { 25.0 };
-                site_state.service_strategy.pricing.cost_plus.markup_pct =
-                    (site_state.service_strategy.pricing.cost_plus.markup_pct + markup_delta)
-                        .clamp(50.0, 2000.0);
-            }
-            StrategyControl::CostPlusFloor => {
-                if !site_state.site_upgrades.has_dynamic_pricing() || price_hacked {
-                    continue;
-                }
-                site_state.service_strategy.pricing.cost_plus.floor =
-                    (site_state.service_strategy.pricing.cost_plus.floor + delta).clamp(0.10, 1.00);
-            }
-            StrategyControl::CostPlusCeiling => {
-                if !site_state.site_upgrades.has_dynamic_pricing() || price_hacked {
-                    continue;
-                }
-                let ceil_delta = if is_minus.is_some() { -0.10 } else { 0.10 };
-                site_state.service_strategy.pricing.cost_plus.ceiling =
-                    (site_state.service_strategy.pricing.cost_plus.ceiling + ceil_delta)
-                        .clamp(0.30, 3.00);
-            }
-            StrategyControl::SurgeBasePrice => {
-                if !site_state.site_upgrades.has_dynamic_pricing() || price_hacked {
-                    continue;
-                }
-                site_state.service_strategy.pricing.surge.base_price =
-                    (site_state.service_strategy.pricing.surge.base_price + delta)
-                        .clamp(0.10, 1.50);
-            }
-            StrategyControl::SurgeMultiplier => {
-                if !site_state.site_upgrades.has_dynamic_pricing() || price_hacked {
-                    continue;
-                }
-                let mult_delta = if is_minus.is_some() { -0.1 } else { 0.1 };
-                site_state.service_strategy.pricing.surge.multiplier =
-                    (site_state.service_strategy.pricing.surge.multiplier + mult_delta)
-                        .clamp(1.0, 3.0);
-            }
-            StrategyControl::SurgeThreshold => {
-                if !site_state.site_upgrades.has_dynamic_pricing() || price_hacked {
-                    continue;
-                }
-                site_state.service_strategy.pricing.surge.threshold =
-                    (site_state.service_strategy.pricing.surge.threshold + delta).clamp(0.50, 0.90);
-            }
+        #[cfg(feature = "v2")]
+        if station_input.shared() {
+            let _ = station_input.act(
+                site_state.id,
+                crate::network::Action::Strategy {
+                    control: *control,
+                    decrease: is_minus.is_some(),
+                },
+            );
+            continue;
         }
+        let _ = control.adjust(site_state, is_minus.is_some());
     }
 }
 

@@ -2,6 +2,8 @@
 
 **A location is a starting position for the game.** The host supplies one snapshot. Kilowatt Tycoon opens the full 3D game on Day 1. The player can watch, walk, edit, speed up time or shut down a row. The CSMS or network simulator continues independently.
 
+For an ongoing shared network, open [connected play](CONNECTED_PLAY.md) with `?network`. The host keeps the simulation running and sends updates to the same 3D game. The one-time import below stays available through `#site` and `#embed`.
+
 Start with the [browser plugin spec](BROWSER_PLUGIN.md), [CSMS recipe](CSMS_INTEGRATION.md), [local trial](VIEWER_LOCAL.md) or [code map](../v2/site-import/README.md).
 
 ## Ownership

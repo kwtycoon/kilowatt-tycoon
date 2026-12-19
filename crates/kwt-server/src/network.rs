@@ -8,6 +8,10 @@ use std::collections::BTreeMap;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
+    Operate {
+        network_id: NetworkId,
+        operation: Operation,
+    },
     Site {
         site: u32,
         input: Input,
@@ -39,6 +43,8 @@ pub enum Command {
 }
 
 pub struct Network {
+    pub(super) id: NetworkId,
+    pub(super) journal: events::Journal,
     pub tick: u64,
     pub sites: BTreeMap<u32, Station>,
     pub accounts: Accounts,
@@ -47,26 +53,45 @@ pub struct Network {
     pub draining: bool,
     pub(super) agreements: contracts::Agreements,
     pub(super) reporting_start: u64,
+    pub(super) scenario: Option<Scenario>,
 }
 
-fn cents(amount: f32) -> i64 {
+pub(super) fn cents(amount: f32) -> i64 {
     (amount * 100.).round() as i64
 }
 
 impl Network {
-    pub fn new(configs: Vec<Config>) -> Result<Self, &'static str> {
+    pub fn new(configs: Vec<Config>) -> Result<Self, String> {
+        Self::with_id(NetworkId::default(), configs)
+    }
+
+    pub fn with_id(id: NetworkId, configs: Vec<Config>) -> Result<Self, String> {
         let mut sites = BTreeMap::new();
         let utc_start = configs.first().ok_or("empty network")?.utc_start;
         for config in configs {
             if config.utc_start != utc_start || utc_start >= 86400 {
-                return Err("inconsistent UTC anchor");
+                return Err("inconsistent UTC anchor".into());
             }
             if config.site == 0 || config.start >= 86400 || sites.contains_key(&config.site) {
-                return Err("invalid or duplicate site");
+                return Err("invalid or duplicate site".into());
             }
-            sites.insert(config.site, Station::new(config));
+            let id = config.site;
+            let station = Station::new(config).map_err(|e| format!("site {id}: {e}"))?;
+            sites.insert(id, station);
+        }
+        let mut journal = events::Journal::default();
+        for s in sites.values() {
+            for outlet in &s.observations().outlets {
+                journal.push(
+                    0,
+                    s.site().id,
+                    Transition::ChargerInstalled(outlet.equipment()),
+                );
+            }
         }
         Ok(Self {
+            id,
+            journal,
             tick: 0,
             sites,
             accounts: Accounts::new(100_000_000),
@@ -75,15 +100,33 @@ impl Network {
             draining: false,
             agreements: default(),
             reporting_start: u64::from(utc_start) * HZ,
+            scenario: None,
         })
     }
-    pub fn apply(&mut self, command: &Command) -> Result<(), &'static str> {
+    /// All command entry points (including the game) commit through here.
+    pub fn apply_checked(&mut self, command: &Command) -> Result<CommandStatus, &'static str> {
         match *command {
-            Command::Site { site, ref input } => self
-                .sites
-                .get_mut(&site)
-                .ok_or("unknown site")?
-                .apply(input),
+            Command::Operate {
+                ref network_id,
+                ref operation,
+            } => {
+                if network_id != &self.id {
+                    return Err("wrong network");
+                }
+                let station = self
+                    .sites
+                    .get_mut(&operation.location().0)
+                    .ok_or("unknown site")?;
+                let status = station.operate(operation)?;
+                self.journal.collect(station);
+                return Ok(status);
+            }
+            Command::Site { site, ref input } => {
+                let station = self.sites.get_mut(&site).ok_or("unknown site")?;
+                let status = station.apply_control(input)?;
+                self.journal.collect(station);
+                return Ok(status);
+            }
             Command::Order {
                 ref id,
                 site,
@@ -114,7 +157,11 @@ impl Network {
                     latest: 0,
                     eta: None,
                     attempt: 0,
-                    work: HZ * fault.repair_duration_secs() as u64,
+                    work: s
+                        .site()
+                        .fixed_repair_ticks
+                        .map(u64::from)
+                        .unwrap_or_else(|| HZ * fault.repair_duration_secs() as u64),
                 })
             }
             Command::Dispatch {
@@ -149,7 +196,7 @@ impl Network {
                     .ok_or("no eligible site")?;
                 if let Some(b) = self.fleet.get(id) {
                     return if (b.site, b.due, b.price, b.kwh) == (site, due, price, kwh) {
-                        Ok(())
+                        Ok(CommandStatus::Applied)
                     } else {
                         Err("conflicting booking")
                     };
@@ -177,6 +224,7 @@ impl Network {
                 Ok(())
             }
         }
+        .map(|()| CommandStatus::Applied)
     }
 
     fn commitments(&mut self) {
@@ -192,34 +240,69 @@ impl Network {
             }
         }
         let sites = &self.sites;
-        let travel = |origin: Option<u32>, to: u32| match origin {
-            None => BASE_TRAVEL_TIME as u64 * HZ,
-            Some(from) if from == to => 0,
-            Some(from)
-                if sites[&from].config.layout.parking_lot()
-                    == sites[&to].config.layout.parking_lot() =>
-            {
-                5 * 60 * HZ
+        let plan = self.scenario.as_ref().and_then(|s| s.technician.as_ref());
+        let travel = |origin: Option<u32>, to: u32| {
+            if let Some(plan) = plan {
+                return if origin == Some(to) {
+                    0
+                } else {
+                    plan.travel_ticks
+                };
             }
-            Some(_) => 10 * 60 * HZ,
+            match origin {
+                None => BASE_TRAVEL_TIME as u64 * HZ,
+                Some(from) if from == to => 0,
+                Some(from)
+                    if sites[&from].config.layout.parking_lot()
+                        == sites[&to].config.layout.parking_lot() =>
+                {
+                    5 * 60 * HZ
+                }
+                Some(_) => 10 * 60 * HZ,
+            }
         };
         let valid = |o: &Order| sites[&o.site].incident(o.outlet) == Some(o.incident);
         let shift_end = ((self.tick + self.reporting_start) / DAY + 1) * DAY - self.reporting_start;
-        if let Some(order) = self.calendar.advance(self.tick, shift_end, travel, valid)
-            && self
-                .sites
-                .get_mut(&order.site)
-                .unwrap()
-                .send_worker(order.outlet, order.incident)
-                .is_err()
-        {
-            self.calendar
-                .release(&order.id, order.attempt, Status::Cancelled);
+        let shift_end = if let Some(plan) = plan {
+            if self.calendar.active.is_none()
+                && !(plan.available_from..plan.available_until).contains(&self.tick)
+            {
+                return;
+            }
+            plan.available_until
+        } else {
+            shift_end
+        };
+        let from = self.calendar.location;
+        if let Some(order) = self.calendar.advance(self.tick, shift_end, travel, valid) {
+            let transfer = plan.map_or(0, |t| {
+                if from == Some(order.site) {
+                    0
+                } else {
+                    t.travel_ticks
+                }
+            });
+            let station = self.sites.get_mut(&order.site).unwrap();
+            if station.send_worker(order.outlet, order.incident).is_err() {
+                self.calendar
+                    .release(&order.id, order.attempt, Status::Cancelled);
+            } else {
+                station.engine.site_mut().repair_travel_ticks = transfer;
+            }
         }
     }
 
     pub fn step(&mut self) {
+        self.accounts.recent.clear();
         self.commitments();
+        self.schedule_inputs();
+        if let Some(active) = &self.calendar.active {
+            match self.calendar.orders[active].status {
+                Status::Travelling => self.journal.totals.worker.travel_ticks += 1,
+                Status::OnSite => self.journal.totals.worker.on_site_ticks += 1,
+                _ => {}
+            }
+        }
         for (&site, s) in &mut self.sites {
             let periods = s.engine.periods.len();
             s.engine
@@ -228,12 +311,16 @@ impl Network {
                 .trace
                 .clear();
             s.step();
+            self.journal.collect(s);
             assert_eq!(
                 s.observations().tick,
                 self.tick + 1,
                 "incomplete interval at site {site}"
             );
             for e in &s.observations().trace {
+                if e.state.stage == "exit" {
+                    self.journal.totals.exit(site, &e.visit);
+                }
                 if e.state.stage == "exit"
                     && let Some(id) = e.visit.strip_prefix("fleet-")
                     && let Some(b) = self.fleet.get_mut(id)
@@ -256,7 +343,11 @@ impl Network {
                 let id = s.entity(index).unwrap();
                 let c = s.engine.world().get::<Charger>(id).unwrap();
                 if let Some(r) = &c.receipt {
-                    let key = format!("{site}/sale/{index}/{}", outlet.receipts);
+                    let key = if let Some(id) = &outlet.ledger_key {
+                        format!("{site}/sale/{id}/{}", outlet.receipts)
+                    } else {
+                        format!("{site}/sale/{index}/{}", outlet.receipts)
+                    };
                     if self.accounts.post(key, cents(r.revenue)).unwrap()
                         && let Some(booking) =
                             r.contract.as_deref().and_then(|k| k.strip_prefix("fleet-"))
@@ -286,7 +377,11 @@ impl Network {
                     .world()
                     .get::<Charger>(s.entity(o.outlet).unwrap())
                     .unwrap();
-                let prefix = format!("{}/repair/{}/", o.site, o.outlet);
+                let key = s.observations().outlets[o.outlet]
+                    .ledger_key
+                    .clone()
+                    .unwrap_or_else(|| o.outlet.to_string());
+                let prefix = format!("{}/repair/{key}/", o.site);
                 let posted: i64 = self
                     .accounts
                     .postings
@@ -294,16 +389,33 @@ impl Network {
                     .filter(|(k, _)| k.starts_with(&prefix))
                     .map(|(_, v)| *v)
                     .sum();
-                self.accounts
-                    .post(
-                        format!("{prefix}{}/{}", o.incident, o.attempt),
-                        -cents(c.total_repair_opex) - posted,
-                    )
-                    .unwrap();
+                let charge = cents(c.total_repair_opex) + posted;
+                if self
+                    .accounts
+                    .post(format!("{prefix}{}/{}", o.incident, o.attempt), -charge)
+                    .unwrap()
+                {
+                    self.journal
+                        .totals
+                        .repair(s.observations().outlets[o.outlet].charger_id, charge);
+                }
                 self.calendar.release(&id.clone(), o.attempt, result);
             }
         }
         self.tick += 1;
+    }
+
+    /// Build a single consistent view with the transitions since this
+    /// subscriber's last confirmed cursor, filtered to those same sites.
+    pub fn snapshot_since(
+        &mut self,
+        after: u64,
+        include: impl Fn(u32) -> bool,
+    ) -> Result<Value, CursorError> {
+        let batch = self.events_for(after, &include)?;
+        let mut snapshot = self.snapshot_for(include);
+        snapshot["transitions"] = json!(batch);
+        Ok(snapshot)
     }
 
     pub fn snapshot(&mut self) -> Value {
@@ -329,14 +441,18 @@ impl Network {
             let incidents: Vec<_> = (0..o.outlets.len()).map(|i| s.incident(i)).collect();
             let state = s.site();
             sites.push(json!({"id":id,"name":state.name,"tick":s.tick(),"outlets":o.outlets,"incidents":incidents,
+                "installation":state.installation,"layout":s.config.layout,"layout_revision":s.engine.layout_revision(),"local_seconds":s.engine.world().resource::<kwt_engine::clock::GameClock>().game_time,
                 "visits":o.active,"driver_tokens":tokens,"events":o.trace,"arrivals":o.arrivals,"exits":o.exits,"sessions":state.sessions,
-                "price":state.pricing.flat.price_kwh,
+                "price":state.pricing.flat.price_kwh,"tariff":state.pricing,
                 "import_limit_kw":s.engine.world().get_resource::<kwt_engine::control::ImportLimit>().and_then(|l|l.kw),
-                "grid":state.grid_import,"limit":state.capacity,"energy":state.meter.energy,
+                "grid":state.grid_import,"phases":state.phases,"voltage":state.voltage,"limit":state.capacity,"energy":state.meter.energy,
                 "period":s.engine.periods.len(),"utility":state.meter.net_bill(),
                 "technician":{"position":worker,"state":format!("{:?}",s.technician().status()),"remaining":s.technician().repair_remaining()}}));
+            if state.installation > 0 {
+                sites.last_mut().unwrap()["lot"] = json!(state.grid);
+            }
         }
-        json!({"tick":self.tick,"sites":sites,"cash_cents":self.accounts.cash_cents,"postings":self.accounts.postings.len(),
+        json!({"network_id":self.id,"event_cursor":self.event_cursor(),"tick":self.tick,"sites":sites,"cash_cents":self.accounts.cash_cents,"postings":self.accounts.postings.len(),
             "fleet":self.fleet,"contracts":self.agreements.active,"calendar":self.calendar,"draining":self.draining})
     }
 }

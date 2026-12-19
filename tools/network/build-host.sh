@@ -1,0 +1,51 @@
+#!/bin/sh
+# Build the authority as a self-contained ES module + binary. No graphical
+# assets, host credentials, runtime-specific APIs or network bridge.
+set -eu
+cd "$(dirname "$0")/../.."
+target=wasm32-unknown-unknown
+profile=${1:-wasm-release}
+out=${CARGO_TARGET_DIR:-target}
+mkdir -p "$out"
+stage=$(mktemp -d "$out/kwt-host.XXXXXX")
+trap 'rm -rf "$stage"' EXIT
+cargo tree --locked --no-default-features --features host-protocols --target "$target" \
+    --prefix none -e normal > "$stage/dependencies"
+if grep -E '^(bevy_(render|gizmos|winit|camera|sprite|ui|audio)|wgpu|reqwest) ' "$stage/dependencies"; then
+    echo "Unexpected graphics, audio or transport in the host dependency graph" >&2
+    exit 1
+fi
+cargo build --locked --no-default-features --features host-protocols \
+    --example wasm_company --target "$target" --profile "$profile"
+package="$stage/kwt-host"
+sh tools/network/wasm-bindgen.sh --target web --omit-default-module-path \
+    --out-name kwt_host --out-dir "$package" \
+    "$out/$target/$profile/examples/wasm_company.wasm"
+# wasm-bindgen emits Symbol.dispose even for ES2022 consumers.
+{ printf '/// <reference lib="esnext.disposable" />\n'; cat "$package/kwt_host.d.ts"; } > "$stage/host-types"
+mv "$stage/host-types" "$package/kwt_host.d.ts"
+cat > "$package/package.json" <<'JSON'
+{
+  "name": "@kwt/host",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "main": "./kwt_host.js",
+  "types": "./kwt_host.d.ts",
+  "exports": {
+    ".": { "types": "./kwt_host.d.ts", "default": "./kwt_host.js" },
+    "./module.wasm": { "types": "./module.d.ts", "default": "./kwt_host_bg.wasm" },
+    "./manifest.json": "./manifest.json"
+  }
+}
+JSON
+printf 'declare const module: WebAssembly.Module;\nexport default module;\n' > "$package/module.d.ts"
+cp spec/PROTOCOL_INTEGRATION.md "$package/README.md"
+node tools/network/release.mjs host "$package"
+cp tools/network/host.mjs "$package/smoke.mjs"
+node "$package/smoke.mjs"
+COPYFILE_DISABLE=1 tar -czf "$stage/kwt-host.tar.gz" -C "$stage" kwt-host
+if [ -e "$out/kwt-host" ]; then mv "$out/kwt-host" "$stage/previous"; fi
+mv "$package" "$out/kwt-host"
+mv "$stage/kwt-host.tar.gz" "$out/kwt-host.tar.gz"
+printf 'Host bindings and Wasm written to %s and %s\n' "$out/kwt-host" "$out/kwt-host.tar.gz"

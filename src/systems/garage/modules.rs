@@ -91,11 +91,13 @@ impl RackJob {
 
     // Heat and dust change with use. A newer physical assembly, however,
     // invalidates the ticket before the next gesture can be accepted.
+    #[cfg(feature = "graphics")]
     pub(super) fn same_hardware(&self, c: &Charger) -> bool {
         self.rack.filter.revision == c.rack.filter.revision
             && self.rack.modules.map(|m| m.revision) == c.rack.modules.map(|m| m.revision)
     }
 
+    #[cfg(feature = "graphics")]
     pub(super) fn valid(self, c: &Charger) -> bool {
         // Legacy held jobs predate the rack and carry no drawer charges.
         if self == Self::default() {

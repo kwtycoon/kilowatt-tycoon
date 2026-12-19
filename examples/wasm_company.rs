@@ -1,0 +1,113 @@
+//! Portable bindings for the full game authority. An embedding host
+//! owns the compiled module, cadence, grants, storage and all connections.
+#![cfg(target_arch = "wasm32")]
+
+use kilowatt_tycoon::network::Company;
+use kwt_server::{Command, Config, HZ, NetworkId};
+use wasm_bindgen::prelude::*;
+
+#[cfg(feature = "host-protocols")]
+#[path = "wasm_company/protocols.rs"]
+mod protocols;
+
+#[wasm_bindgen]
+pub struct GameCompany(Company);
+
+#[wasm_bindgen]
+impl GameCompany {
+    #[wasm_bindgen(constructor)]
+    pub fn new(configs: &str) -> Result<Self, String> {
+        Self::with_id(NetworkId::default().as_str(), configs)
+    }
+
+    pub fn with_id(network_id: &str, configs: &str) -> Result<Self, String> {
+        let sites: Vec<Config> = serde_json::from_str(configs).map_err(|e| e.to_string())?;
+        Company::with_id(NetworkId::new(network_id)?, sites).map(Self)
+    }
+
+    pub fn execute(&mut self, command: &str) -> Result<String, String> {
+        serde_json::to_string(&self.0.execute_json(command)?).map_err(|e| e.to_string())
+    }
+
+    /// Only for a trusted host. Never forward arbitrary player input here.
+    pub fn operate(&mut self, command: &str) -> Result<String, String> {
+        let command = Command::from_json(command).map_err(|e| e.to_string())?;
+        if !matches!(command, Command::Operate { .. }) {
+            return Err("expected a network operation".into());
+        }
+        serde_json::to_string(&self.0.execute(&command)).map_err(|e| e.to_string())
+    }
+
+    /// Replace fixture traffic and schedule deterministic inputs before stepping.
+    pub fn configure_scenario(&mut self, plan: &str) -> Result<(), String> {
+        self.0
+            .configure_scenario(serde_json::from_str(plan).map_err(|e| e.to_string())?)
+    }
+
+    /// Trusted host operation. A larger priority wins among eligible repairs.
+    pub fn dispatch_repair(
+        &mut self,
+        charger: &str,
+        incident: u64,
+        priority: u8,
+    ) -> Result<String, String> {
+        let charger = serde_json::from_str(charger).map_err(|e| e.to_string())?;
+        serde_json::to_string(&self.0.dispatch_repair(charger, incident, priority))
+            .map_err(|e| e.to_string())
+    }
+
+    /// Cumulative physical outcomes and accrued game operating profit.
+    pub fn business_report(&self) -> Result<String, String> {
+        serde_json::to_string(&self.0.business_report()).map_err(|e| e.to_string())
+    }
+
+    pub fn events_since(&self, after: u64) -> Result<String, String> {
+        let batch = self
+            .0
+            .network()
+            .events_since(after)
+            .map_err(|e| e.to_string())?;
+        serde_json::to_string(&batch).map_err(|e| e.to_string())
+    }
+
+    pub fn apply(&mut self, command: &str) -> Result<(), String> {
+        self.0.apply_json(command)
+    }
+
+    /// Return charger identities and physical connectors, without advancing.
+    pub fn equipment(&self) -> Result<String, String> {
+        serde_json::to_string(&self.0.network().equipment().collect::<Vec<_>>())
+            .map_err(|e| e.to_string())
+    }
+
+    pub fn snapshot_since(&mut self, after: u64) -> Result<String, String> {
+        self.0
+            .snapshot_since(after, |_| true)
+            .map(|v| v.to_string())
+            .map_err(|e| e.to_string())
+    }
+
+    /// Steps without building a graphical snapshot. Supply a bounded count.
+    pub fn step(&mut self, ticks: u32) -> Result<(), String> {
+        if u64::from(ticks) > HZ {
+            return Err("at most one simulated second per batch".into());
+        }
+        for _ in 0..ticks {
+            self.0.step();
+        }
+        Ok(())
+    }
+
+    pub fn advance(&mut self, ticks: u32) -> Result<String, String> {
+        self.step(ticks)?;
+        Ok(self.0.snapshot_for(|_| true).to_string())
+    }
+
+    pub fn checkpoint(&mut self) -> Result<String, String> {
+        self.0.checkpoint()
+    }
+
+    pub fn restore(checkpoint: &str) -> Result<Self, String> {
+        Company::restore(checkpoint).map(Self)
+    }
+}

@@ -216,6 +216,8 @@ fn change_power(
 
 pub(in crate::ui) fn handle_toast_clicks(
     mut commands: Commands,
+    #[cfg(feature = "v2")] session: Option<Res<crate::network::Session>>,
+    mut review: MessageWriter<ReviewPower>,
     mut sites: ResMut<MultiSiteManager>,
     mut tips: ResMut<crate::systems::gameplay_tips::GameplayTipsState>,
     mut modal: ResMut<AchievementModalState>,
@@ -224,6 +226,10 @@ pub(in crate::ui) fn handle_toast_clicks(
     cards: Query<(&Card, &ToastNotification, &Node)>,
     mut root: Single<(Entity, &mut NoticeHistory)>,
 ) {
+    let solo = crate::states::solo_play(
+        #[cfg(feature = "v2")]
+        session,
+    );
     for (state, control) in &hit {
         if *state != Interaction::Pressed {
             continue;
@@ -240,7 +246,11 @@ pub(in crate::ui) fn handle_toast_clicks(
             Intent::Do(NoticeAction::MuteTips) => tips.dismissed_all = true,
             Intent::Do(NoticeAction::Inspect(_)) => {} // Same checked FaultRow input as Operations.
             Intent::Do(action) if card.day == clock.day => {
-                if let Some(title) = change_power(msg, action, &mut sites) {
+                if !solo {
+                    if let Some(site) = msg.site.filter(|id| Some(*id) == sites.viewed_site_id) {
+                        review.write(ReviewPower(site));
+                    }
+                } else if let Some(title) = change_power(msg, action, &mut sites) {
                     ToastNotification::new(NoticeKind::Confirmed, title, "")
                         .post(&mut commands, root.0);
                 }
@@ -255,6 +265,111 @@ pub(in crate::ui) fn handle_toast_clicks(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "v2")]
+    #[test]
+    fn power_shortcuts_can_only_edit_a_solo_site() {
+        use crate::resources::{SiteArchetype, SiteState};
+        use crate::systems::gameplay_tips::GameplayTipsState;
+        let mut app = App::new();
+        app.init_resource::<crate::network::Session>()
+            .init_resource::<MultiSiteManager>()
+            .init_resource::<GameplayTipsState>()
+            .init_resource::<AchievementModalState>()
+            .init_resource::<GameClock>()
+            .add_message::<ReviewPower>()
+            .add_systems(Update, handle_toast_clicks);
+        app.world_mut().spawn(NoticeHistory::default());
+        let id = SiteId(1);
+        let mut site = SiteState::new(
+            id,
+            SiteArchetype::GasStation,
+            "Test".into(),
+            500.,
+            1.,
+            1,
+            (10, 10),
+        );
+        let event = GridEventType::RecordDemand;
+        site.site_upgrades.has_advanced_power_management = true;
+        site.service_strategy.target_power_density = 1.;
+        site.grid_events.active_event = Some(event);
+        let initial_mode = site.bess_state.mode;
+        let initial_export = site.service_strategy.solar_export_policy;
+        let mut sites = app.world_mut().resource_mut::<MultiSiteManager>();
+        sites.viewed_site_id = Some(id);
+        sites.owned_sites.insert(id, site);
+
+        let today = app.world().resource::<GameClock>().day;
+        let click = |app: &mut App, station, day, action| {
+            let owner = app
+                .world_mut()
+                .spawn((
+                    ToastNotification::new(NoticeKind::Demand, "Power", "")
+                        .at(station)
+                        .with(action),
+                    Card {
+                        id: 1,
+                        day,
+                        elapsed: 0.,
+                        duration: 8.,
+                        rail: Entity::PLACEHOLDER,
+                    },
+                    Node::default(),
+                ))
+                .id();
+            app.world_mut().spawn((
+                Interaction::Pressed,
+                Control {
+                    owner,
+                    intent: Intent::Do(action),
+                },
+                ChildOf(owner),
+            ));
+            app.update();
+            app.world_mut()
+                .resource_mut::<Messages<ReviewPower>>()
+                .drain()
+                .map(|request| request.0)
+                .collect::<Vec<_>>()
+        };
+        let limit = NoticeAction::Limit(0.5);
+        let sell = NoticeAction::Sell(event);
+        assert_eq!(click(&mut app, id, today, limit), [id]);
+        assert_eq!(click(&mut app, id, today, sell), [id]);
+        assert!(click(&mut app, SiteId(2), today, limit).is_empty());
+        assert!(click(&mut app, id, today + 1, sell).is_empty());
+        let site = app
+            .world()
+            .resource::<MultiSiteManager>()
+            .active_site()
+            .unwrap();
+        assert_eq!(site.service_strategy.target_power_density, 1.);
+        assert_eq!(site.bess_state.mode, initial_mode);
+        assert_eq!(site.service_strategy.solar_export_policy, initial_export);
+        assert_eq!(
+            app.world_mut()
+                .query::<&ToastNotification>()
+                .iter(app.world())
+                .count(),
+            0
+        );
+
+        app.world_mut().remove_resource::<crate::network::Session>();
+        assert!(click(&mut app, id, today, limit).is_empty());
+        assert!(click(&mut app, id, today, sell).is_empty());
+        let site = app
+            .world()
+            .resource::<MultiSiteManager>()
+            .active_site()
+            .unwrap();
+        assert_eq!(site.service_strategy.target_power_density, 0.5);
+        assert_eq!(site.bess_state.mode, BessMode::GridExport);
+        assert_eq!(
+            site.service_strategy.solar_export_policy,
+            SolarExportPolicy::MaxExport
+        );
+    }
 
     #[test]
     fn two_unlocks_never_collide_or_evict_an_urgent_action() {

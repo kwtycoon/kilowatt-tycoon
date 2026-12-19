@@ -1,0 +1,438 @@
+use kwt_ocpi::{
+    CommandSource, Cpo, Method, Query, Request, evse_uid,
+    types::{SessionStatus, Token, TokenType},
+};
+use kwt_server::{Command, Config, HZ, Input, Layout, Network};
+use serde_json::{Value, json};
+
+const EPOCH: &str = "2026-01-01T00:00:00Z";
+const CALLBACK: &str = "https://partner.invalid/result";
+fn token() -> Value {
+    json!({"country_code":"US","party_id":"ABC","uid":"TAG","type":"RFID","contract_id":"US-ABC-01",
+        "issuer":"Example","valid":true,"whitelist":"ALLOWED","last_updated":EPOCH})
+}
+
+struct Test {
+    n: Network,
+    c: Cpo,
+}
+impl Test {
+    fn new(traffic: bool) -> Self {
+        let mut n = Network::new(vec![
+            Config {
+                supervised: true,
+                arrivals_until: u64::from(traffic),
+                ..Config::new(1, Layout::Express)
+            },
+            Config {
+                arrivals_until: 0,
+                ..Config::new(2, Layout::FirstStreet)
+            },
+        ])
+        .unwrap();
+        n.step();
+        let c = Cpo::new(&n, Default::default(), EPOCH.parse().unwrap()).unwrap();
+        Self { n, c }
+    }
+    fn restore(&mut self) {
+        let saved = self.c.checkpoint(&self.n).unwrap();
+        self.n = Network::restore(&self.n.checkpoint().unwrap()).unwrap();
+        self.c = Cpo::restore(&self.n, &saved).unwrap();
+        assert_eq!(self.c.checkpoint(&self.n).unwrap(), saved);
+    }
+    fn drain(&mut self) -> Vec<kwt_ocpi::Outbound> {
+        let messages = self.c.take_outbound();
+        for m in &messages {
+            self.c
+                .receive_response(m.id, &json!({"status_code":1000}))
+                .unwrap();
+        }
+        messages
+    }
+    fn sync(&mut self) {
+        self.c.sync(&self.n).unwrap();
+        self.c.dispatch(|request| self.n.execute(request)).unwrap();
+        self.c.sync(&self.n).unwrap();
+    }
+    fn until(&mut self, f: impl Fn(&Self) -> bool) {
+        for _ in 0..HZ * 90 {
+            if f(self) {
+                return;
+            }
+            self.n.step();
+            self.sync();
+        }
+        panic!("condition not met")
+    }
+    fn data(&mut self, path: &str) -> Value {
+        let r = self.c.handle_request(&Request::get(path));
+        assert_eq!(r.body["status_code"], 1000, "{r:?}");
+        r.body["data"].clone()
+    }
+    fn command(&mut self, id: &str, action: &str, body: Value) -> Value {
+        let req = Request::post(&format!("commands/{action}"), id, body);
+        let r = self.c.handle_request(&req);
+        assert_eq!(r.body["status_code"], 1000, "{r:?}");
+        r.body["data"]["result"].clone()
+    }
+    fn outlet(&self) -> &kwt_server::Outlet {
+        &self.n.sites[&1].observations().outlets[0]
+    }
+    fn start(&mut self) {
+        self.until(|s| s.outlet().awaiting_admission);
+        let b = json!({"response_url":CALLBACK,"token":token(),"location_id":"LOC-site-1",
+            "evse_uid":evse_uid(self.outlet().charger_id),"authorization_reference":"external"});
+        assert_eq!(self.command("one", "START_SESSION", b.clone()), "ACCEPTED");
+        assert_eq!(self.command("one", "START_SESSION", b), "ACCEPTED");
+        self.sync();
+        self.until(|s| s.outlet().wh > 0.);
+        let session = self.c.sessions().next().unwrap();
+        assert_eq!(session.cdr_token.uid, "TAG");
+        assert_eq!(session.authorization_reference.as_deref(), Some("external"));
+        let callbacks: Vec<_> = self
+            .drain()
+            .into_iter()
+            .filter(|m| m.path == CALLBACK)
+            .collect();
+        assert_eq!(callbacks.len(), 1);
+        assert_eq!(callbacks[0].body["result"], "ACCEPTED");
+    }
+}
+
+#[test]
+fn discovery_credentials_pagination_filters_and_untrusted_paths() {
+    let mut t = Test::new(false);
+    assert_eq!(t.data("versions")[0]["version"], "2.3.0");
+    assert_eq!(t.data("2.3.0")["endpoints"].as_array().unwrap().len(), 8);
+    let mut page = Request::get("/2.3.0/locations");
+    page.query = Query {
+        limit: Some(1),
+        date_from: Some(EPOCH.parse().unwrap()),
+        ..Query::default()
+    };
+    let response = t.c.handle_request(&page);
+    assert_eq!(response.headers["X-Total-Count"], "2");
+    assert!(response.headers["Link"].contains("offset=1&limit=1&date_from="));
+    let a = &response.body["data"][0];
+    assert_eq!(a["publish"], false);
+    let head = &a["evses"][0]["connectors"][0];
+    let path = format!(
+        "locations/{}/{}/1",
+        a["id"].as_str().unwrap(),
+        a["evses"][0]["uid"].as_str().unwrap()
+    );
+    assert_eq!(&t.data(&path), head);
+    assert_eq!(
+        t.data(&format!(
+            "tariffs/{}",
+            head["tariff_ids"][0].as_str().unwrap()
+        ))["tax_included"],
+        "NO"
+    );
+    page.query.date_to = Some(a["last_updated"].as_str().unwrap().parse().unwrap());
+    assert_eq!(t.c.handle_request(&page).headers["X-Total-Count"], "0");
+    assert_eq!(
+        t.c.handle_request(&Request::get("locations/nope")).body["status_code"],
+        2003
+    );
+    let registration = Request::post(
+        "credentials",
+        "1",
+        json!({"token":"peer-secret","url":"https://peer.invalid/versions",
+        "roles":[{"country_code":"US","party_id":"TST","role":"EMSP","business_details":{"name":"Test"}}]}),
+    );
+    assert_eq!(
+        t.c.credentials(&registration, false, "local-secret").body["data"]["token"],
+        "local-secret"
+    );
+    assert_eq!(
+        t.c.credentials(&registration, true, "local-secret").status,
+        405
+    );
+    let saved = t.c.checkpoint(&t.n).unwrap();
+    assert!(!saved.contains("secret"));
+    assert_eq!(
+        t.c.handle_request(&Request::post(
+            "commands/STOP_SESSION",
+            "bad",
+            json!({"response_url":"file:///tmp/nope"})
+        ))
+        .status,
+        400
+    );
+}
+
+#[test]
+fn sync_tracks_faults_tariffs_and_delivery_acknowledgments() {
+    let mut t = Test::new(false);
+    t.drain();
+    let mut station = kwt_ocpp::Station::new(
+        &t.n,
+        t.outlet().charger_id,
+        kwt_ocpp::Version::V16,
+        EPOCH.parse().unwrap(),
+    )
+    .unwrap();
+    station.connected();
+    let boot = station.take_outbound().pop().unwrap();
+    station
+        .receive(
+            &json!([3,boot.id(),{"interval":60,"currentTime":EPOCH,"status":"Accepted"}])
+                .to_string(),
+        )
+        .unwrap();
+    t.n.apply(&Command::Site {
+        site: 1,
+        input: Input::Fault { outlet: 0 },
+    })
+    .unwrap();
+    t.n.apply(&Command::Site {
+        site: 1,
+        input: Input::Price { price: 0.65 },
+    })
+    .unwrap();
+    t.sync();
+    station.sync(&t.n).unwrap();
+    let mut fault = false;
+    while let Some(frame) = station.take_outbound().pop() {
+        if let kwt_ocpp::Frame::Call {
+            ref action,
+            ref payload,
+            ..
+        } = frame
+            && action == "StatusNotification"
+            && payload["status"] == "Faulted"
+        {
+            assert_eq!(payload["errorCode"], "GroundFailure");
+            fault = true;
+        }
+        station
+            .receive(&json!([3, frame.id(), {}]).to_string())
+            .unwrap();
+    }
+    assert!(fault);
+    assert_eq!(
+        t.data("locations/loc-site-1")["evses"][0]["status"],
+        "OUTOFORDER"
+    );
+    assert_eq!(
+        t.data("tariffs/KWT-flat-1")["elements"][0]["price_components"][0]["price"],
+        0.65
+    );
+    let deliveries = t.c.take_outbound();
+    assert!(
+        deliveries
+            .iter()
+            .any(|m| m.method == Method::Patch && m.body["status"] == "OUTOFORDER")
+    );
+    t.restore();
+    assert!(t.c.take_outbound().is_empty());
+    let id = deliveries[0].id;
+    assert!(
+        t.c.receive_response(id, &json!({"status_code":3000}))
+            .is_err()
+    );
+    t.c.retry(id).unwrap();
+    assert_eq!(t.drain()[0].id, id);
+    assert!(
+        t.c.receive_response(id, &json!({"status_code":1000}))
+            .is_err()
+    );
+}
+
+#[test]
+fn commands_settle_once_after_an_in_flight_restart() {
+    let mut t = Test::new(true);
+    t.start();
+    let id = t.c.sessions().next().unwrap().id.clone();
+    assert_eq!(t.c.meter(&id).unwrap().meter_wh, t.outlet().wh);
+    let stop = json!({"session_id":id,"response_url":CALLBACK});
+    assert_eq!(t.command("halt", "STOP_SESSION", stop.clone()), "ACCEPTED");
+    let request = t.c.take_commands().pop().unwrap();
+    t.restore();
+    assert!(t.c.take_commands().is_empty());
+    assert!(t.drain().is_empty());
+    t.c.command_result(request.id, t.n.execute(&request.command))
+        .unwrap();
+    t.sync();
+    t.restore();
+    t.until(|t| t.c.cdrs().count() == 1);
+    let session = t.c.session(&id).unwrap();
+    assert_eq!(session.status, SessionStatus::Completed);
+    let cdr = t.c.cdr(&id).unwrap();
+    assert_eq!(session.kwh, cdr.total_energy);
+    assert_eq!(cdr.cdr_token.uid, "TAG");
+    assert_eq!(cdr.cdr_location.connector_id, session.connector_id);
+    let deliveries = t.drain();
+    assert_eq!(deliveries.iter().filter(|d| d.path == CALLBACK).count(), 1);
+    assert_eq!(deliveries.iter().filter(|d| d.path == "cdrs").count(), 1);
+    t.restore();
+    t.sync();
+    assert_eq!(t.command("halt", "STOP_SESSION", stop.clone()), "ACCEPTED");
+    assert_eq!(t.command("new", "STOP_SESSION", stop), "UNKNOWN_SESSION");
+    assert!(t.c.take_commands().is_empty());
+    assert!(t.drain().is_empty());
+    assert_eq!(t.c.cdrs().count(), 1);
+}
+
+#[test]
+fn tokens_update_reserve_and_real_time_authorization() {
+    let mut t = Test::new(false);
+    let path = "tokens/US/ABC/tag";
+    let mut req = Request {
+        method: Method::Put,
+        body: token(),
+        ..Request::get(path)
+    };
+    assert_eq!(t.c.handle_request(&req).body["status_code"], 1000);
+    assert_eq!(t.data(path), token());
+    req.method = Method::Patch;
+    req.body = json!({"valid":false});
+    assert_eq!(t.c.handle_request(&req).body["status_code"], 2001);
+    req.body["last_updated"] = json!(EPOCH);
+    assert_eq!(t.c.handle_request(&req).body["status_code"], 1000);
+    assert_eq!(t.data(path)["valid"], false);
+    let tag: Token = serde_json::from_value(token()).unwrap();
+    t.c.bind_token(&tag, "customer").unwrap();
+    let reserve = json!({"token":token(),"location_id":"LOC-site-1","reservation_id":"one","expiry_date":"2026-01-01T01:00:00Z","response_url":CALLBACK});
+    assert_eq!(
+        t.command("reserve", "RESERVE_NOW", reserve.clone()),
+        "REJECTED"
+    );
+    req.body["valid"] = json!(true);
+    t.c.handle_request(&req);
+    assert_eq!(t.command("retry", "RESERVE_NOW", reserve), "ACCEPTED");
+    t.sync();
+    t.restore();
+    assert_eq!(
+        t.data("locations/loc-site-1")["evses"][0]["status"],
+        "RESERVED"
+    );
+    assert_eq!(
+        t.command(
+            "cancel",
+            "CANCEL_RESERVATION",
+            json!({"reservation_id":"one","response_url":CALLBACK})
+        ),
+        "ACCEPTED"
+    );
+    t.sync();
+    assert!(t.outlet().reservation.is_none());
+    let mut t = Test::new(true);
+    t.until(|s| s.outlet().awaiting_admission);
+    t.drain();
+    let attempt = t.outlet().contact.as_ref().unwrap().attempt;
+    assert_eq!(tag.token_type, TokenType::Rfid);
+    t.c.authorize(attempt, tag).unwrap();
+    let message = t.c.take_outbound().pop().unwrap();
+    assert!(message.path.ends_with("/authorize?type=RFID"));
+    t.restore();
+    t.c.receive_response(
+        message.id,
+        &json!({"status_code":1000,"data":{"allowed":"ALLOWED","token":token()}}),
+    )
+    .unwrap();
+    t.sync();
+    t.until(|t| t.outlet().charging);
+    assert_eq!(t.c.sessions().next().unwrap().cdr_token.uid, "TAG");
+}
+
+#[test]
+fn profile_updates_delivery_and_expires_without_clearing_an_operator_limit() {
+    let mut t = Test::new(true);
+    t.start();
+    let id = t.c.sessions().next().unwrap().id.clone();
+    t.n.apply(&Command::Site {
+        site: 1,
+        input: Input::Limit {
+            outlet: 0,
+            kw: Some(45.),
+            until: None,
+        },
+    })
+    .unwrap();
+    t.sync();
+    let mut req = Request::post(
+        &format!("chargingprofiles/{id}"),
+        "cap",
+        json!({"response_url":CALLBACK,"charging_profile":{
+        "charging_rate_unit":"W","duration":4,"charging_profile_period":[{"start_period":0,"limit":30000},{"start_period":2,"limit":20000}]}}),
+    );
+    req.method = Method::Put;
+    assert_eq!(t.c.handle_request(&req).body["data"]["result"], "ACCEPTED");
+    t.sync();
+    t.until(|t| t.outlet().kw == 30.);
+    t.restore();
+    let mut get = Request::get(&req.path);
+    get.request_id = "query".into();
+    get.query.response_url = Some(CALLBACK.into());
+    get.query.duration = Some(10);
+    assert_eq!(t.c.handle_request(&get).body["data"]["result"], "ACCEPTED");
+    let report = t
+        .drain()
+        .into_iter()
+        .find(|m| m.body.get("profile").is_some())
+        .unwrap();
+    assert_eq!(
+        report.body["profile"]["charging_profile"]["charging_profile_period"][2]["limit"],
+        45000.
+    );
+    t.until(|t| t.outlet().kw == 20.);
+    t.until(|t| t.outlet().kw == 45.);
+    get.request_id = "clear".into();
+    get.method = Method::Delete;
+    assert_eq!(t.c.handle_request(&get).body["data"]["result"], "ACCEPTED");
+    t.sync();
+    assert_eq!(t.outlet().limit, Some(45.));
+}
+
+#[test]
+fn unexecuted_commands_timeout_once_even_if_the_host_took_them() {
+    for issued in [false, true] {
+        let mut t = Test::new(true);
+        t.start();
+        let id = t.c.sessions().next().unwrap().id.clone();
+        let stop = json!({"session_id":id,"response_url":CALLBACK});
+        assert_eq!(t.command("stop", "STOP_SESSION", stop.clone()), "ACCEPTED");
+        let request = issued.then(|| t.c.take_commands().pop().unwrap());
+        t.restore();
+        for _ in 0..60 * HZ {
+            t.n.step();
+        }
+        t.c.sync(&t.n).unwrap();
+        let replies: Vec<_> = t
+            .drain()
+            .into_iter()
+            .filter(|m| m.path == CALLBACK)
+            .collect();
+        assert_eq!(replies.len(), 1);
+        assert_eq!(replies[0].body["result"], "TIMEOUT");
+        if let Some(request) = request {
+            assert!(
+                t.c.command_result(request.id, t.n.outcome(Err("late")))
+                    .is_err()
+            );
+        }
+        t.restore();
+        assert_eq!(t.command("stop", "STOP_SESSION", stop), "ACCEPTED");
+        assert!(t.c.take_commands().is_empty());
+        assert!(t.drain().is_empty());
+    }
+}
+
+#[test]
+fn authorization_encodes_token_ids_as_one_logical_segment() {
+    let mut t = Test::new(true);
+    t.until(|s| s.outlet().awaiting_admission);
+    t.drain();
+    let mut tag = token();
+    tag["uid"] = json!("TAG?type=OTHER#1");
+    let attempt = t.outlet().contact.as_ref().unwrap().attempt;
+    t.c.authorize(attempt, serde_json::from_value(tag).unwrap())
+        .unwrap();
+    let delivery = t.c.take_outbound().pop().unwrap();
+    assert_eq!(
+        delivery.path,
+        "tokens/TAG%3Ftype%3DOTHER%231/authorize?type=RFID"
+    );
+}

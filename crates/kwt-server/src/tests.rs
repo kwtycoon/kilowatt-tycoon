@@ -11,10 +11,15 @@ fn advance(station: &mut Station, seconds: u64) {
 
 #[test]
 fn physical_visit_queues_drives_and_walks_before_power() {
-    let mut s = Station::new(Config::new(1, Layout::Express));
+    let mut s = Station::new(Config::new(1, Layout::Express)).unwrap();
     advance(&mut s, 120);
     let world = s.engine.world_mut();
-    assert!(!world.contains_resource::<Assets<Image>>());
+    // Do not link rendering just to check for accidental asset resources.
+    assert!(
+        !world
+            .iter_resources()
+            .any(|(r, _)| r.name().contains("bevy_asset::"))
+    );
     let o = s.observations();
     assert_eq!((o.arrivals, o.exits, o.peak_queue), (4, 4, 2));
     let mut path = o.trace.iter().filter(|e| e.visit == "visit-00002");
@@ -54,13 +59,13 @@ fn physical_visit_queues_drives_and_walks_before_power() {
 fn one_clock_two_grids_and_both_update_orders() {
     let edison = Config::new(1, Layout::Edison);
     let street = Config::new(2, Layout::FirstStreet);
-    let mut a = Station::new(edison.clone());
-    let mut b = Station::new(street.clone());
+    let mut a = Station::new(edison.clone()).unwrap();
+    let mut b = Station::new(street.clone()).unwrap();
     advance(&mut a, 100);
     advance(&mut b, 100);
     for reverse in [false, true] {
-        let mut x = Station::new(edison.clone());
-        let mut y = Station::new(street.clone());
+        let mut x = Station::new(edison.clone()).unwrap();
+        let mut y = Station::new(street.clone()).unwrap();
         for _ in 0..100 * HZ {
             if reverse {
                 y.step();
@@ -132,7 +137,7 @@ fn one_clock_two_grids_and_both_update_orders() {
 fn pending_approval_holds_contact_and_denial_releases_without_payment() {
     let mut cfg = Config::new(1, Layout::Edison);
     cfg.supervised = true;
-    let mut s = Station::new(cfg);
+    let mut s = Station::new(cfg).unwrap();
     advance(&mut s, 50);
     assert_eq!(s.site().meter.energy.vehicle, 0.);
     assert!(
@@ -172,7 +177,7 @@ fn pending_approval_holds_contact_and_denial_releases_without_payment() {
 fn jam_keeps_the_driver_and_bay_after_settlement() {
     let mut cfg = Config::new(1, Layout::Express);
     cfg.arrivals_until = 1;
-    let mut s = Station::new(cfg);
+    let mut s = Station::new(cfg).unwrap();
     advance(&mut s, 24);
     s.apply(&Jam { outlet: 0 }).unwrap();
     advance(&mut s, 70);
@@ -185,11 +190,12 @@ fn jam_keeps_the_driver_and_bay_after_settlement() {
 fn midnight_splits_a_receipt_and_keeps_the_oldest_vehicle_first() {
     let mut config = Config::new(1, Layout::Edison);
     config.start = 86400 - 24;
-    let mut s = Station::new(config);
+    let mut s = Station::new(config).unwrap();
     let mut west = Station::new(Config {
         start: 86400 - 24 - 3 * 3600,
         ..Config::new(2, Layout::FirstStreet)
-    });
+    })
+    .unwrap();
     s.set_price(0.30);
     advance(&mut s, 24);
     let early = s.observations().outlets[0].wh / 1000.;
@@ -214,7 +220,7 @@ fn midnight_splits_a_receipt_and_keeps_the_oldest_vehicle_first() {
 fn unavailable_during_approach_cannot_energize() {
     let mut cfg = Config::new(1, Layout::Express);
     cfg.arrivals_until = 1;
-    let mut s = Station::new(cfg);
+    let mut s = Station::new(cfg).unwrap();
     advance(&mut s, 5);
     s.apply(&Availability {
         outlet: 0,
@@ -238,7 +244,7 @@ fn unavailable_during_approach_cannot_energize() {
 fn technician_must_walk_before_releasing_a_stuck_visit() {
     let mut cfg = Config::new(1, Layout::Express);
     cfg.arrivals_until = 1;
-    let mut s = Station::new(cfg);
+    let mut s = Station::new(cfg).unwrap();
     advance(&mut s, 24);
     s.apply(&Jam { outlet: 0 }).unwrap();
     advance(&mut s, 20);
@@ -318,7 +324,7 @@ fn four_visits_and_seven_leads_share_one_company() {
 
 #[test]
 fn utility_import_limit_and_station_profile_are_distinct() {
-    let mut s = Station::new(Config::new(1, Layout::Edison));
+    let mut s = Station::new(Config::new(1, Layout::Edison)).unwrap();
     advance(&mut s, 60);
     s.apply(&Limit {
         outlet: 0,
@@ -345,7 +351,7 @@ fn clock_changes_preserve_real_duration_and_priority() {
     for seconds in [-3600, 3600] {
         let mut config = Config::new(1, Layout::Edison);
         config.start = 7200 - 24;
-        let mut s = Station::new(config);
+        let mut s = Station::new(config).unwrap();
         advance(&mut s, 24);
         s.apply(&Input::ZoneChange { seconds }).unwrap();
         advance(&mut s, 30);
@@ -366,7 +372,8 @@ fn next_arrival_after_midnight_cannot_jump_the_queue() {
         start: 86400 - 24,
         arrivals_until: 1,
         ..Config::new(1, Layout::Edison)
-    });
+    })
+    .unwrap();
     advance(&mut s, 25);
     s.fleet("fleet-later".into(), 0.25, 5.);
     // Only the second pad has space. Use its compatible inlet.
@@ -437,7 +444,8 @@ fn consumed_manifests_do_not_accumulate_or_evict_pending_arrivals() {
     let mut s = Station::new(Config {
         arrivals_until: 0,
         ..Config::new(1, Layout::EightBay)
-    });
+    })
+    .unwrap();
     {
         let site = &mut *s.engine.site_mut();
         for n in 0..=64 {
@@ -497,7 +505,8 @@ fn scripted_fault_uses_site_monitoring_and_real_elapsed_time_across_midnight() {
         start: 86400 - 5,
         arrivals_until: 0,
         ..Config::new(1, Layout::Express)
-    });
+    })
+    .unwrap();
     station.step();
     {
         let site = &mut *station.engine.site_mut();
@@ -532,15 +541,15 @@ fn seeded_faults_replay_without_changing_scripted_station_defaults() {
         arrivals_until: 0,
         ..Config::new(1, Layout::Express)
     };
-    let mut scripted = Station::new(cfg.clone());
+    let mut scripted = Station::new(cfg.clone()).unwrap();
     scripted.step();
     assert_eq!(unit_at(&scripted, 0).connector_jam_chance, 0.);
     let cfg = Config {
         random_faults: true,
         ..cfg
     };
-    let mut a = Station::new(cfg.clone());
-    let mut b = Station::new(cfg);
+    let mut a = Station::new(cfg.clone()).unwrap();
+    let mut b = Station::new(cfg).unwrap();
     for s in [&mut a, &mut b] {
         advance(s, 2);
         assert!(unit_at(s, 0).connector_jam_chance > 0.);
@@ -575,7 +584,7 @@ fn standalone_station_matches_network_outlets_each_tick() {
         let id = SiteId(cfg.site);
         let mut local =
             kwt_engine::headless::Station::new(maps(), id, layout, cfg.start, cfg.seed).unwrap();
-        let mut network = Station::new(cfg.clone());
+        let mut network = Station::new(cfg.clone()).unwrap();
         for t in 0..120 * HZ {
             if t < cfg.arrivals_until {
                 local.script();
@@ -635,6 +644,7 @@ fn repeated_restores_match_continuous_network_during_mixed_traffic() {
     .collect();
     let mut a = Network::new(configs.clone()).unwrap();
     let mut b = Network::new(configs).unwrap();
+    let mut cursor = 0;
     for tick in 1..=380 * HZ {
         for n in [&mut a, &mut b] {
             match tick {
@@ -699,6 +709,13 @@ fn repeated_restores_match_continuous_network_during_mixed_traffic() {
             );
         }
         if tick % HZ == 0 {
+            let expected = a.events_since(cursor).unwrap();
+            assert_eq!(
+                expected,
+                b.events_since(cursor).unwrap(),
+                "transitions at tick {tick}"
+            );
+            cursor = expected.through;
             assert_eq!(a.snapshot(), b.snapshot(), "tick {tick}");
             assert_eq!(a.accounts.postings, b.accounts.postings);
         }
@@ -814,5 +831,96 @@ fn checkpoint_keeps_worker_and_stuck_driver_in_sync() {
         operations::Status::Resolved
     );
     assert_eq!(resumed.sites[&1].observations().exits, 1);
+    let batch = resumed.events_since(0).unwrap();
+    assert_eq!(batch, live.events_since(0).unwrap());
+    let faults: Vec<_> = batch
+        .events
+        .iter()
+        .filter_map(|e| match e.event {
+            Transition::FaultRaised { charger, fault } => Some((charger, fault, true)),
+            Transition::FaultCleared { charger, fault, .. } => Some((charger, fault, false)),
+            _ => None,
+        })
+        .collect();
+    let charger = resumed.sites[&1].observations().outlets[0].charger_id;
+    assert_eq!(
+        faults,
+        vec![
+            (charger, FaultType::StuckConnector, true),
+            (charger, FaultType::StuckConnector, false)
+        ]
+    );
     assert_eq!(live.accounts.postings, resumed.accounts.postings);
+}
+
+#[test]
+fn refit_preserves_the_running_sale_and_resumes_the_edited_lot() {
+    let mut n = Network::new(vec![Config::new(1, Layout::Express)]).unwrap();
+    for _ in 0..720 {
+        n.step();
+    }
+    let index = n.sites[&1]
+        .observations()
+        .outlets
+        .iter()
+        .position(|o| o.charging && o.wh > 0.)
+        .unwrap();
+    let entity = n.sites[&1].entity(index).unwrap();
+    let before = n.sites[&1].observations().outlets[index].clone();
+    let mut sale = n.sites[&1].site().grid.clone();
+    sale.remove_equipment(before.pad.0, before.pad.1).unwrap();
+    assert!(n.refit(1, sale).is_err());
+    let mut grid = n.sites[&1].site().grid.clone();
+    let width = grid.width;
+    let pad = (0..grid.height)
+        .flat_map(|y| (0..width).map(move |x| (x, y)))
+        .find(|&(x, y)| {
+            grid.install(x, y, kwt_engine::grid::Equipment::Booster)
+                .is_ok()
+        })
+        .unwrap();
+    n.refit(1, grid).unwrap();
+    assert_eq!(n.sites[&1].entity(index).unwrap(), entity);
+    assert_eq!(n.sites[&1].observations().outlets[index], before);
+    assert_eq!(
+        n.sites[&1].site().grid.get_content(pad.0, pad.1),
+        kwt_engine::grid::TileContent::BoosterPad
+    );
+    let mut resumed = Network::restore(&n.checkpoint().unwrap()).unwrap();
+    for _ in 0..90 {
+        n.step();
+        resumed.step();
+        assert_eq!(n.sites[&1].observations(), resumed.sites[&1].observations());
+    }
+    assert!(n.sites[&1].observations().outlets[index].wh > before.wh);
+    assert_eq!(n.accounts.postings, resumed.accounts.postings);
+    assert_eq!(n.snapshot_for(|_| true), resumed.snapshot_for(|_| true));
+}
+
+#[test]
+fn selling_an_earlier_pad_preserves_the_other_cabinet_identity() {
+    let mut n = Network::new(vec![Config {
+        arrivals_until: 0,
+        ..Config::new(1, Layout::Express)
+    }])
+    .unwrap();
+    n.step();
+    let name = unit_at(&n.sites[&1], 1).id.clone();
+    let mut grid = n.sites[&1].site().grid.clone();
+    grid.remove_equipment(2, 1).unwrap();
+    n.refit(1, grid).unwrap();
+    assert_eq!(n.sites[&1].observations().outlets.len(), 1);
+    let mut resumed = Network::restore(&n.checkpoint().unwrap()).unwrap();
+    assert_eq!(unit_at(&resumed.sites[&1], 0).id, name);
+    for network in [&mut n, &mut resumed] {
+        let mut grid = network.sites[&1].site().grid.clone();
+        grid.install_at_pad((2, 1), kwt_engine::grid::ChargerPadType::DCFC50)
+            .unwrap();
+        network.refit(1, grid).unwrap();
+        assert_eq!(network.sites[&1].observations().outlets[1].rating, 50.);
+    }
+    resumed = Network::restore(&resumed.checkpoint().unwrap()).unwrap();
+    resumed.step();
+    n.step();
+    assert_eq!(n.snapshot_for(|_| true), resumed.snapshot_for(|_| true));
 }

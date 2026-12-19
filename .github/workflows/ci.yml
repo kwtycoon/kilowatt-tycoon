@@ -129,12 +129,19 @@ jobs:
           cargo build --locked -p kwt-server
           python -m unittest discover -s tools/network
 
+      - name: Check both OCPP action catalogues against independent schemas
+        run: |
+          export KWT_OCPP_FIXTURES="$RUNNER_TEMP/fixtures.jsonl" KWT_OCPP_SAMPLES="$RUNNER_TEMP/samples.jsonl"
+          python tools/network/protocol_schemas.py prepare "$KWT_OCPP_FIXTURES"
+          cargo test --locked -p kwt-ocpp --test roundtrip
+          python tools/network/protocol_schemas.py verify "$KWT_OCPP_SAMPLES"
+
       - name: Test v2 geometry, traffic and native actions
         run: cargo test --locked --all-features --example v2
 
 
   wasm-check:
-    name: WASM Compilation Check
+    name: Wasm builds and network runtime
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -153,6 +160,30 @@ jobs:
       
       - name: Check the shared simulation
         run: cargo check --locked -p kwt-engine --target wasm32-unknown-unknown
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Install the matching wasm-bindgen CLI
+        run: |
+          version=$(cargo tree --locked --target wasm32-unknown-unknown -p wasm-bindgen --depth 0 | awk 'NR == 1 {sub(/^v/, "", $2); print $2}')
+          cargo install --locked wasm-bindgen-cli --version "=$version"
+
+      - name: Run all network layouts and checkpoint recovery without a browser
+        run: sh tools/network/test-wasm.sh
+
+      - name: Run game commands and resume the company in a fresh Wasm guest
+        run: sh tools/network/test-company.sh
+
+      - name: Build the renderer-free company package and exercise OCPP and OCPI
+        run: make web-host
+
+      - name: Check installed host types, manifest and offline imports
+        run: |
+          version=$(node -p "require('./v2/package.json').devDependencies.typescript")
+          npm install --prefix "$RUNNER_TEMP/compiler" --ignore-scripts --no-fund --no-audit "typescript@$version"
+          TSC="$RUNNER_TEMP/compiler/node_modules/.bin/tsc" sh tools/network/test-package.sh
 
       - name: Check the full browser game
         run: cargo check --locked --target wasm32-unknown-unknown --features v2 --bin kilowatt_tycoon

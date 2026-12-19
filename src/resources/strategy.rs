@@ -391,3 +391,200 @@ impl EnvironmentState {
         self.last_news_change = 0.0;
     }
 }
+/// A single increment or decrement in station management.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum StrategyControl {
+    EnergyPrice,
+    IdleFee,
+    VideoAdPrice,
+    PowerDensity,
+    Maintenance,
+    SolarExportPolicy,
+    PricingMode,
+    TouOffPeakPrice,
+    TouOnPeakPrice,
+    CostPlusMarkup,
+    CostPlusFloor,
+    CostPlusCeiling,
+    SurgeBasePrice,
+    SurgeMultiplier,
+    SurgeThreshold,
+    WarrantyTier,
+    BessMode,
+    PeakShaveThreshold,
+}
+
+impl StrategyControl {
+    pub fn adjust(
+        self,
+        site_state: &mut super::SiteState,
+        decrease: bool,
+    ) -> Result<(), &'static str> {
+        let control = self;
+        // Cache upgrade status for gating
+        let has_power_management = site_state.site_upgrades.has_power_management();
+
+        let price_hacked = site_state
+            .service_strategy
+            .pricing
+            .hacker_price_override
+            .is_some();
+        let power_hacked = site_state.hacker_overload_remaining_secs > 0.0;
+
+        let delta = if decrease { -0.05 } else { 0.05 };
+
+        match control {
+            StrategyControl::EnergyPrice => {
+                if price_hacked {
+                    return Err("setting unavailable");
+                }
+                site_state.service_strategy.pricing.flat.price_kwh =
+                    (site_state.service_strategy.pricing.flat.price_kwh + delta).clamp(0.10, 2.00);
+            }
+            StrategyControl::IdleFee => {
+                site_state.service_strategy.idle_fee_min =
+                    (site_state.service_strategy.idle_fee_min + delta).clamp(0.0, 2.0);
+            }
+            StrategyControl::VideoAdPrice => {
+                // Delta is 0.05 by default, but we want $0.50 increments for ad price
+                let ad_delta = if decrease { -0.50 } else { 0.50 };
+                site_state.service_strategy.ad_space_price_per_hour =
+                    (site_state.service_strategy.ad_space_price_per_hour + ad_delta)
+                        .clamp(0.50, 10.0);
+            }
+            StrategyControl::PowerDensity => {
+                if !has_power_management || power_hacked {
+                    return Err("setting unavailable");
+                }
+                site_state.service_strategy.target_power_density =
+                    (site_state.service_strategy.target_power_density + delta).clamp(0.5, 2.0);
+            }
+            StrategyControl::Maintenance => {
+                let maint_delta = if decrease { -5.0 } else { 5.0 };
+                site_state.service_strategy.maintenance_investment =
+                    (site_state.service_strategy.maintenance_investment + maint_delta)
+                        .clamp(0.0, 50.0);
+            }
+            StrategyControl::WarrantyTier => {
+                site_state.service_strategy.warranty_tier = if decrease {
+                    site_state.service_strategy.warranty_tier.prev()
+                } else {
+                    site_state.service_strategy.warranty_tier.next()
+                };
+            }
+            StrategyControl::BessMode => {
+                if !has_power_management || power_hacked {
+                    return Err("setting unavailable");
+                }
+                site_state.bess_state.mode = if decrease {
+                    site_state.bess_state.mode.prev()
+                } else {
+                    site_state.bess_state.mode.next()
+                };
+            }
+            StrategyControl::PeakShaveThreshold => {
+                if !has_power_management || power_hacked {
+                    return Err("setting unavailable");
+                }
+                site_state.bess_state.peak_shave_threshold =
+                    (site_state.bess_state.peak_shave_threshold + delta).clamp(0.40, 0.90);
+            }
+            StrategyControl::SolarExportPolicy => {
+                if !has_power_management || power_hacked {
+                    return Err("setting unavailable");
+                }
+                site_state.service_strategy.solar_export_policy = if decrease {
+                    site_state.service_strategy.solar_export_policy.prev()
+                } else {
+                    site_state.service_strategy.solar_export_policy.next()
+                };
+            }
+            StrategyControl::PricingMode => {
+                if !site_state.site_upgrades.has_dynamic_pricing() || price_hacked {
+                    return Err("setting unavailable");
+                }
+                site_state.service_strategy.pricing.mode = if decrease {
+                    site_state.service_strategy.pricing.mode.prev()
+                } else {
+                    site_state.service_strategy.pricing.mode.next()
+                };
+            }
+            StrategyControl::TouOffPeakPrice => {
+                if !site_state.site_upgrades.has_dynamic_pricing() || price_hacked {
+                    return Err("setting unavailable");
+                }
+                site_state.service_strategy.pricing.tou.off_peak_price =
+                    (site_state.service_strategy.pricing.tou.off_peak_price + delta)
+                        .clamp(0.10, 2.00);
+            }
+            StrategyControl::TouOnPeakPrice => {
+                if !site_state.site_upgrades.has_dynamic_pricing() || price_hacked {
+                    return Err("setting unavailable");
+                }
+                site_state.service_strategy.pricing.tou.on_peak_price =
+                    (site_state.service_strategy.pricing.tou.on_peak_price + delta)
+                        .clamp(0.10, 2.00);
+            }
+            StrategyControl::CostPlusMarkup => {
+                if !site_state.site_upgrades.has_dynamic_pricing() || price_hacked {
+                    return Err("setting unavailable");
+                }
+                let markup_delta = if decrease { -25.0 } else { 25.0 };
+                site_state.service_strategy.pricing.cost_plus.markup_pct =
+                    (site_state.service_strategy.pricing.cost_plus.markup_pct + markup_delta)
+                        .clamp(50.0, 2000.0);
+            }
+            StrategyControl::CostPlusFloor => {
+                if !site_state.site_upgrades.has_dynamic_pricing() || price_hacked {
+                    return Err("setting unavailable");
+                }
+                let bounds = &mut site_state.service_strategy.pricing.cost_plus;
+                // Compare in cents. Repeated $0.05 and $0.10 steps must meet
+                // exactly, and the price calculation requires floor <= ceiling.
+                let next = ((bounds.floor + delta).clamp(0.10, 1.00) * 100.0).round() / 100.0;
+                if next > bounds.ceiling {
+                    return Err("minimum price exceeds maximum");
+                }
+                bounds.floor = next;
+            }
+            StrategyControl::CostPlusCeiling => {
+                if !site_state.site_upgrades.has_dynamic_pricing() || price_hacked {
+                    return Err("setting unavailable");
+                }
+                let ceil_delta = if decrease { -0.10 } else { 0.10 };
+                let bounds = &mut site_state.service_strategy.pricing.cost_plus;
+                let next =
+                    ((bounds.ceiling + ceil_delta).clamp(0.30, 3.00) * 100.0).round() / 100.0;
+                if next < bounds.floor {
+                    return Err("maximum price below minimum");
+                }
+                bounds.ceiling = next;
+            }
+            StrategyControl::SurgeBasePrice => {
+                if !site_state.site_upgrades.has_dynamic_pricing() || price_hacked {
+                    return Err("setting unavailable");
+                }
+                site_state.service_strategy.pricing.surge.base_price =
+                    (site_state.service_strategy.pricing.surge.base_price + delta)
+                        .clamp(0.10, 1.50);
+            }
+            StrategyControl::SurgeMultiplier => {
+                if !site_state.site_upgrades.has_dynamic_pricing() || price_hacked {
+                    return Err("setting unavailable");
+                }
+                let mult_delta = if decrease { -0.1 } else { 0.1 };
+                site_state.service_strategy.pricing.surge.multiplier =
+                    (site_state.service_strategy.pricing.surge.multiplier + mult_delta)
+                        .clamp(1.0, 3.0);
+            }
+            StrategyControl::SurgeThreshold => {
+                if !site_state.site_upgrades.has_dynamic_pricing() || price_hacked {
+                    return Err("setting unavailable");
+                }
+                site_state.service_strategy.pricing.surge.threshold =
+                    (site_state.service_strategy.pricing.surge.threshold + delta).clamp(0.50, 0.90);
+            }
+        }
+        Ok(())
+    }
+}

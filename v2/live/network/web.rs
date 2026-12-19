@@ -1,0 +1,90 @@
+//! Synchronous bindings for the embedding page. No URL, credentials,
+//! connection management or wire protocol belong to the game.
+use bevy::prelude::*;
+use kilowatt_tycoon::network::Session;
+use std::cell::RefCell;
+use wasm_bindgen::prelude::*;
+
+#[wasm_bindgen]
+extern "C" {
+    #[wasm_bindgen(js_name = isNetworkGame)]
+    pub(super) fn requested() -> bool;
+}
+
+thread_local! {
+    // The browser runs callbacks between frames. Move the session into the
+    // ECS for one frame instead of copying every vehicle into an inbox.
+    static BRIDGE: RefCell<Option<Session>> = const { RefCell::new(None) };
+}
+
+pub(super) fn install(app: &mut App) {
+    BRIDGE.with_borrow_mut(|slot| *slot = Some(Session::default()));
+    app.add_systems(PreUpdate, |mut session: ResMut<Session>| {
+        BRIDGE.with_borrow_mut(|slot| {
+            if let Some(incoming) = slot.take() {
+                *session = incoming;
+            }
+        });
+    })
+    .add_systems(Last, |mut session: ResMut<Session>| {
+        BRIDGE.with_borrow_mut(|slot| *slot = Some(std::mem::take(&mut *session)));
+    });
+}
+
+fn with_session<T>(f: impl FnOnce(&mut Session) -> Result<T, String>) -> Result<T, JsError> {
+    BRIDGE.with_borrow_mut(|slot| {
+        let session = slot
+            .as_mut()
+            .ok_or_else(|| JsError::new("start the game in network mode"))?;
+        f(session).map_err(|err| JsError::new(&err))
+    })
+}
+
+#[wasm_bindgen(js_name = networkSnapshot)]
+pub fn snapshot(json: &str, resync: bool) -> Result<(), JsError> {
+    with_session(|session| {
+        let frame = serde_json::from_str(json).map_err(|e| e.to_string())?;
+        if resync {
+            session.resync(frame)
+        } else {
+            session.push(frame)
+        }
+    })
+}
+
+#[wasm_bindgen(js_name = networkControl)]
+pub fn control(json: &str) -> Result<(), JsError> {
+    with_session(|session| {
+        let grant = serde_json::from_str(json).map_err(|e| e.to_string())?;
+        session.set_control(grant).map_err(String::from)
+    })
+}
+
+#[wasm_bindgen(js_name = networkPresent)]
+pub fn present(tick: f64) -> Result<(), JsError> {
+    with_session(|session| {
+        session.present(tick);
+        Ok(())
+    })
+}
+
+#[wasm_bindgen(js_name = networkDisconnect)]
+pub fn disconnect() -> Result<(), JsError> {
+    with_session(|session| {
+        session.disconnect();
+        Ok(())
+    })
+}
+
+#[wasm_bindgen(js_name = networkTakeIntents)]
+pub fn take_intents() -> Result<Option<String>, JsError> {
+    with_session(|session| {
+        session
+            .take_intents()
+            .map(|(revision, intents)| {
+                serde_json::to_string(&serde_json::json!({"revision": revision,"intents": intents}))
+                    .map_err(|e| e.to_string())
+            })
+            .transpose()
+    })
+}

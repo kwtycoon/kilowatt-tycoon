@@ -83,6 +83,30 @@ impl AppState {
     }
 }
 
+pub(crate) fn install_loading(app: &mut App) {
+    app.init_state::<AppState>()
+        .init_resource::<TouchScrollState>()
+        .add_systems(Update, (ui_scroll_system, ui_touch_scroll_system))
+        // Loading systems
+        .add_systems(
+            OnEnter(AppState::Loading),
+            (setup_loading_screen, start_asset_loading),
+        )
+        .add_systems(OnExit(AppState::Loading), cleanup_loading_screen)
+        .add_systems(
+            Update,
+            (
+                update_loading_progress,
+                populate_template_cache,
+                populate_available_sites,
+                populate_game_data_from_assets,
+                check_loading_complete,
+                update_minimal_loading_indicator,
+            )
+                .run_if(in_state(AppState::Loading)),
+        );
+}
+
 /// Plugin that sets up the state machine and state-related systems
 pub struct StatesPlugin;
 
@@ -95,25 +119,8 @@ impl Plugin for StatesPlugin {
         );
         playing::install_entry(app);
         character_setup::install_controls(app);
-        app.init_state::<AppState>()
-            // Loading systems
-            .add_systems(
-                OnEnter(AppState::Loading),
-                (setup_loading_screen, start_asset_loading),
-            )
-            .add_systems(OnExit(AppState::Loading), cleanup_loading_screen)
-            .add_systems(
-                Update,
-                (
-                    update_loading_progress,
-                    populate_template_cache,
-                    populate_available_sites,
-                    populate_game_data_from_assets,
-                    check_loading_complete,
-                    update_minimal_loading_indicator,
-                )
-                    .run_if(in_state(AppState::Loading)),
-            )
+        install_loading(app);
+        app
             // Paused state
             .add_systems(OnExit(AppState::Paused), on_exit_paused)
             .add_systems(Update, pause_menu_system.run_if(in_state(AppState::Paused)))
@@ -140,9 +147,6 @@ impl Plugin for StatesPlugin {
                 Update,
                 (day_end_system, kpi_toggle_system).run_if(in_state(AppState::DayEnd)),
             )
-            // Global UI scroll
-            .init_resource::<TouchScrollState>()
-            .add_systems(Update, (ui_scroll_system, ui_touch_scroll_system))
             // GameOver state
             .add_systems(OnEnter(AppState::GameOver), setup_game_over)
             .add_systems(OnExit(AppState::GameOver), cleanup_game_over)

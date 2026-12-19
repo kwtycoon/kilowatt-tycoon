@@ -108,17 +108,8 @@ pub fn release_connector(charger: &mut Charger, game_time: f32) {
     charger.release_connector(game_time);
 }
 
-/// Both inspectors use the same equipment account and resale rule.
-pub(crate) fn toggle_cable_protection(charger: &mut Charger, game: &mut GameState) -> bool {
-    let price = charger.anti_theft_cable_price();
-    if charger.anti_theft_cable {
-        game.refund_build(price);
-    } else if !game.try_spend_build(price) {
-        return false;
-    }
-    charger.anti_theft_cable = !charger.anti_theft_cable;
-    true
-}
+mod protection;
+pub(crate) use protection::toggle_cable_protection;
 
 /// Quote and payment use identical conditions. A service request or customer
 /// still handling a lead blocks preventive work on that dispenser.

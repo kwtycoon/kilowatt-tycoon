@@ -253,6 +253,8 @@ A `TechnicianDispatchEvent` represents a request to book work. Look up the actua
 
 ## UI (`src/ui/`)
 
+Use the [control inventory](controls/README.md) for the shared game panels, v2 HUD, shortcuts and browser inputs. [Object rules](controls/objects.md) distinguish inspecting a site from changing it. [Parity checks](HUD_PARITY.md) cover opening the same surface in solo and connected play, including a handoff while it is open. Update the inventory when adding an input or changing who can act.
+
 Read pending input before replacing its control. Bevy stores `Interaction` on the button entity. Deleting a pressed button and creating an identical one can lose that click. The [rental panel](../src/ui/sidebar/rent_panel.rs) compares what the player can see, so an unrelated payment leaves its buttons intact. Both views send the property type and quoted price for validation. The [site tabs](../src/ui/site_tabs.rs) only rebuild when properties are added or removed. Income and selection update in place. The [regressions](../src/ui/sidebar/rent_panel/tests.rs) include a payment on the click frame.
 
 UI modules organized by feature:
@@ -374,6 +376,10 @@ Transformer logic also belongs to the site root. A placement keeps its live enti
 - `leaderboard.rs`: Fetch and submit scores
 
 ### Protocols
+
+For connected play, the [private host package](PROTOCOL_INTEGRATION.md) compiles the same Company rules with no graphical dependencies. It binds [kwt-ocpp](../crates/kwt-ocpp/src/lib.rs) for OCPP 1.6J and 2.0.1 and [kwt-ocpi](../crates/kwt-ocpi/src/lib.rs) for OCPI 2.3.0. Each adapter consumes ordered transitions and proposes [network commands](NETWORK_INTERFACE.md). A host authenticates the sender and applies approved commands to the single Company. All connected tabs observe the resulting equipment, charging, financial and service changes. The engine remains independent of the protocols and the view.
+
+### Solo protocol feeds
 
 [OCPP](../src/ocpp/), [OCPI](../src/ocpi/) and [OpenADR](../src/openadr/) are feature gated. The [browser feed tests](../tests/e2e/specs/protocol-feed.spec.ts) check identity across properties and transactions. The OCPP module includes the following features.
 

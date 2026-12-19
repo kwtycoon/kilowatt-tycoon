@@ -17,6 +17,7 @@ use std::collections::HashMap;
 mod greeting;
 mod latch;
 mod lens;
+mod network;
 mod path;
 mod plan;
 mod rescue;
@@ -28,6 +29,19 @@ pub(super) use plan::Plan;
 pub(super) struct Stage;
 
 pub(super) fn install(app: &mut App) {
+    if app
+        .world()
+        .contains_resource::<kilowatt_tycoon::network::Session>()
+    {
+        app.init_resource::<Handling>().add_systems(
+            PostUpdate,
+            network::sample
+                .in_set(Stage)
+                .after(traffic::Track)
+                .before(VisibilitySystems::CheckVisibility),
+        );
+        return;
+    }
     sound::install(app);
     app.insert_resource(PhysicalConnections)
         .init_resource::<Handling>()

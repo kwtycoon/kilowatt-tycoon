@@ -24,7 +24,14 @@ impl ServiceSites for StationSite {
     }
     fn policy(&self, _: SiteId) -> RepairPolicy {
         RepairPolicy {
-            failure_chance: repair_failure_chance(self.maintenance),
+            fixed_duration_secs: self
+                .fixed_repair_ticks
+                .map(|n| n as f32 / crate::period::HZ as f32),
+            failure_chance: if self.fixed_repair_ticks.is_some() {
+                0.
+            } else {
+                repair_failure_chance(self.maintenance)
+            },
             ..default()
         }
     }
@@ -85,6 +92,20 @@ fn work(
     service.dispatch(&*site, &mut UnitAccounting, tick.now);
     if let Some(dest) = service.travel(&*site, &mut UnitAccounting, &access, tick) {
         dest.spawn(&mut commands, access.on_foot());
+    }
+    // Keep scripted work on the fixed-step grid. Repeated f32 subtraction
+    // over a multi-hour visit would otherwise accumulate several seconds.
+    let mut tick = tick;
+    if let (Some(work), Some(left)) = (site.fixed_repair_ticks, service.tech.repair_remaining()) {
+        let hz = crate::period::HZ as f32;
+        let remaining = (left * hz).round();
+        let next = (remaining - 1.).max(0.) / hz;
+        // Bill the actual transfer once. Recompute from integral ticks so
+        // long jobs never drift by cents through accumulated f32 time.
+        service.tech.job_time_elapsed =
+            (site.repair_travel_ticks as f32 + work as f32 - remaining) / hz;
+        tick.seconds = (left - next).max(0.);
+        tick.hands_on_seconds = tick.seconds;
     }
     if let Some((outcome, next)) = service.repair(
         &*site,

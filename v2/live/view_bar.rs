@@ -42,7 +42,7 @@ pub(super) enum Toolbar {
 const PAPER: Color = Color::srgb_u8(236, 242, 251);
 const GOLD: Color = Color::srgb_u8(255, 202, 79);
 
-pub(super) fn toolbar(mut commands: Commands, assets: Res<AssetServer>) {
+pub(super) fn toolbar(mut commands: Commands, assets: Res<AssetServer>, mode: Res<ViewMode>) {
     let font = assets.load("kw://v2/art/Lato-Bold.ttf");
     let text = |value: &str, size, color| {
         (
@@ -62,6 +62,9 @@ pub(super) fn toolbar(mut commands: Commands, assets: Res<AssetServer>) {
                    glyph: &str,
                    shortcut: &str,
                    width: Val| {
+        if mode.connected && matches!(lens, Lens::Toggle | Lens::Return) {
+            return;
+        }
         let mut button = row.spawn((
             Button,
             lens,
@@ -274,7 +277,7 @@ pub(super) fn lens_controls(
         && *state.get() == AppState::Playing
         && mode.photo.is_none()
         && world_input_enabled(setup, Some(tutorial), modals);
-    if show && keyboard.just_pressed(KeyCode::F6) {
+    if show && !mode.connected && keyboard.just_pressed(KeyCode::F6) {
         mode.flat = !mode.flat;
         mode.view_controls = false;
     }
@@ -345,7 +348,11 @@ pub(super) fn lens_controls(
                 }
                 Lens::Menu => {
                     mode.view_controls = false;
-                    kilowatt_tycoon::states::request_pause(&mut next);
+                    if mode.connected {
+                        mode.local_menu = true;
+                    } else {
+                        kilowatt_tycoon::states::request_pause(&mut next);
+                    }
                 }
                 Lens::Camera => mode.view_controls = !mode.view_controls,
                 Lens::Toggle | Lens::Return => {

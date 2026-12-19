@@ -11,7 +11,7 @@ use kilowatt_tycoon::{
     },
     resources::{
         HeroActivity, HeroAssignment, MultiSiteManager, PlayerProfile, SelectedChargerEntity,
-        SiteGrid, SiteState, SiteSupply, TechStatus, TechnicianApproach, TechnicianState,
+        SiteState, SiteSupply, TechStatus, TechnicianApproach, TechnicianState,
     },
     systems::AdScreenPanel,
 };
@@ -227,16 +227,14 @@ pub(super) fn meter_view(
 }
 
 /// The cabinet, retractor and cable holsters share this foundation and yaw.
-pub(super) fn mounting(scene: &Scene, site: &SiteState, (x, y): (i32, i32)) -> Transform {
-    let base =
-        scene.map(site.world_offset() + SiteGrid::grid_to_world(x, y)) + Vec3::Y * super::bay::DECK;
-    let rotation = site
-        .grid
-        .get_tile(x, y)
-        .and_then(|t| t.linked_parking_bay)
-        .or_else(|| site.grid.charger_bay_for_pad(x, y))
-        .map_or(0., |(i, j)| ((i - x) as f32).atan2((y - j) as f32));
-    Transform::from_translation(base).with_rotation(Quat::from_rotation_y(rotation))
+pub(super) fn mounting(scene: &Scene, site: &SiteState, pad: (i32, i32)) -> Transform {
+    kilowatt_tycoon::helpers::footpaths::mounting(
+        &super::input::SiteProjection {
+            center: scene.center - site.world_offset(),
+        },
+        &site.grid,
+        pad,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]

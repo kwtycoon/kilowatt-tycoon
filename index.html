@@ -2,13 +2,18 @@
 <html lang="en">
 <head>
     <!-- Trunk build directives -->
-    <link data-trunk rel="rust" data-cargo-features="v2" data-cargo-profile-dev="wasm-dev" data-wasm-opt="1"/>
+    <link data-trunk rel="rust" data-typescript data-cargo-features="v2" data-cargo-profile-dev="wasm-dev" data-wasm-opt="1"/>
     <link data-trunk rel="copy-dir" href="assets" data-target-path="assets"/>
     <link data-trunk rel="tailwind-css" href="splash.css"/>
     <link rel="stylesheet" href="assets/css/launch.css">
-    <script type="module" src="assets/js/kwwhat_analyze.js"></script>
     <link rel="stylesheet" href="assets/css/protocol_feed.css">
-    <script type="module" src="assets/js/protocol_feed.js"></script>
+    <script type="module">
+        // Only local games produce browser protocol feeds.
+        if (!networkOpening) {
+            import("./assets/js/kwwhat_analyze.js");
+            import("./assets/js/protocol_feed.js");
+        }
+    </script>
     
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -65,14 +70,15 @@
 
     <!-- The launcher needs the route even on previews with analytics removed. -->
     <script>
-    const siteOpening = /^#(embed|site)=/.test(location.hash);
+    const networkOpening = new URLSearchParams(location.search).has("network");
+    const siteOpening = !networkOpening && /^#(embed|site)=/.test(location.hash);
     </script>
 
     <!-- Google tag (gtag.js) — production only -->
     <script>
     window.dataLayer = window.dataLayer || [];
     function gtag(){dataLayer.push(arguments);}
-    if (!siteOpening && location.hostname.endsWith('tycoon.com')) {
+    if (!networkOpening && !siteOpening && location.hostname.endsWith('tycoon.com')) {
       var s = document.createElement('script');
       s.async = true;
       s.src = 'https://www.googletagmanager.com/gtag/js?id=G-7HZ49YK3E6';
@@ -169,17 +175,17 @@
             <legend>Choose your operator</legend>
             <div class="launch-cards">
                 <label>
-                    <input type="radio" name="operator" value="Ant">
+                    <input id="launch-ant" type="radio" name="operator" value="Ant">
                     <img data-portrait="ant" alt="">
                     <span>Antonia Watts<small>30% less downtime</small></span>
                 </label>
                 <label>
-                    <input type="radio" name="operator" value="Mallard">
+                    <input id="launch-mallard" type="radio" name="operator" value="Mallard">
                     <img data-portrait="mallard" alt="">
                     <span>Mallard McCharge<small>20% more walk-in customers</small></span>
                 </label>
                 <label>
-                    <input type="radio" name="operator" value="Doc" checked>
+                    <input id="launch-doc" type="radio" name="operator" value="Doc" checked>
                     <img data-portrait="doc" alt="">
                     <span>Doc Volt Raccoon<small>15% lower demand charges</small></span>
                 </label>
@@ -223,7 +229,7 @@
 
 <aside id="model-retry" role="status" hidden>
     <span>Some 3D models couldn’t load.</span>
-    <button type="button">Retry models</button>
+    <button id="retry-models" type="button">Retry models</button>
     <a class="alternate-view" href="?view=2d#play">Play in 2D</a>
 </aside>
 
@@ -231,7 +237,7 @@
 <script src="assets/js/audio.js"></script>
 <script src="assets/js/launch.js"></script>
 <script>
-    if (siteOpening) {
+    if (siteOpening || networkOpening) {
         showGame();
     } else if (location.hash === '#play') {
         history.replaceState({ view: 'splash' }, '', location.pathname + location.search);
@@ -276,7 +282,7 @@
                 <h1 id="station-title">Electricity is your <em>business now.</em></h1>
                 <p class="hero-desc">Start with one charger. Set prices, fix breakdowns, and grow your own EV charging network.</p>
                 <div class="hero-cta">
-                    <button class="start" onclick="startGame()">
+                    <button id="start-street" class="start" onclick="startGame()">
                         <span id="play-label">PLAY NOW</span> <span id="play-mode">3D</span>
                     </button>
                     <a class="alternate-view" href="?view=2d#play">Play in 2D</a>
@@ -289,7 +295,7 @@
                 <p class="kicker">Breakwater Marina</p>
                 <h2 id="marina-title">Boats plug <em>in, too.</em></h2>
                 <p class="hero-desc">Six docks, six RV bays, one power bill. Set your rates for the weekend rush and keep a technician ready for stuck plugs.</p>
-                <button class="start" onclick="startGame()">Start playing</button>
+                <button id="start-marina" class="start" onclick="startGame()">Start playing</button>
             </div>
         </section>
         <section class="stop" id="about" aria-labelledby="depot-title">
@@ -298,7 +304,7 @@
                 <p class="kicker">Dirtworks Depot</p>
                 <h2 id="depot-title">One truck. <em>One MW.</em></h2>
                 <p class="hero-desc">A haul truck can draw a megawatt on its own. Share power across the fleet or upgrade the transformer before the next shift.</p>
-                <button class="start" onclick="startGame()">Start playing</button>
+                <button id="start-depot" class="start" onclick="startGame()">Start playing</button>
             </div>
         </section>
     </main>
@@ -313,9 +319,9 @@
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.6"/></svg>
                 <span aria-live="polite">First Street</span>
             </div>
-            <button aria-label="First Street" aria-controls="hero" aria-current="true"></button>
-            <button aria-label="Breakwater Marina" aria-controls="features"></button>
-            <button aria-label="Dirtworks Depot" aria-controls="about"></button>
+            <button id="tour-street" aria-label="First Street" aria-controls="hero" aria-current="true"></button>
+            <button id="tour-marina" aria-label="Breakwater Marina" aria-controls="features"></button>
+            <button id="tour-depot" aria-label="Dirtworks Depot" aria-controls="about"></button>
         </nav>
     </footer>
 </div>

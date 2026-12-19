@@ -1,0 +1,87 @@
+# Locations, Build, add-ons and Upgrades
+
+[Inventory](README.md) · [Object rules](objects.md) · [Code references](sources.md)
+
+The game’s [catalog](../../src/ui/sidebar/mod.rs) has six charger models and 13 placeable add-ons. The [transaction](../../src/systems/build_input/transaction.rs) sets the real quote from the tool, kit, cells and canopy span. Prices here are base prices. The new mode should reuse that calculation for previews and purchases. A preview never reserves money or a tile.
+
+## Locations
+
+| Control | Object | Access | Today | Context and expected outcome | Source |
+| --- | --- | --- | --- | --- | --- |
+| Choose station or close | View | Local | View | The picker lists each saved site. The four fixtures currently reuse two names. Keep a unique visible identifier and the stable site ID when two lots share a template. | Deck.Sites, Drawer.Rent, Tab.RentLocations, Sites.Close, Panel.Rent, [Fn.choose](../../v2/live/locations.rs) |
+| Switch station | Sites | Local | View | Load the selected lot, hero and equipment. Other tabs retain their selections. In solo, site switching can be restricted during a shift. | Sites.Visit, [Fn.handle_site_tab_clicks](../../src/ui/site_tabs.rs), Quote.Station |
+| Review another lot | Sites | Read | Gap | Compare rent, available cash, bays, capacity, equipment estimate, remainder or shortfall. Connected picker currently lists owned sites only. | Sites.Review, Lease.Previous, Lease.Next, Quote.Cash, Quote.Rent, Quote.Equipment, Quote.Remaining, Quote.Shortfall, [Fn.handle_carousel_navigation](../../src/ui/sidebar/rent_panel.rs) |
+| Back from a rental offer | View | Local | Gap | Dismiss the quote without committing it. Preserve the existing company. | Sites.Back |
+| Confirm rent | Sites | Write | Gap | Require a valid unowned listing, allowed time and available funds. Charge once, initialize the lot and hero, and refresh available sites for every tab. | Sites.Confirm, [Ui.RentSiteButton](../../src/ui/sidebar/rent_panel.rs), [Fn.handle_rent_button](../../src/ui/sidebar/rent_panel.rs) |
+| Sell a whole site | Internal | Internal | Internal | A handler and tests exist. No ordinary spawn of this button was found. Selling equipment is a separate live tool. | [Ui.SellSiteButton](../../src/ui/site_tabs.rs), [Fn.handle_sell_site_clicks](../../src/ui/site_tabs.rs) |
+| QuickCharge Express | Sites | Read | Partial | Express and Edison use this map. The Explore card expands to eight cabinets. The two-cabinet test fixture has different state and framing. | Map.GasStation |
+| First Street Station | Sites | Read | Partial | First Street and Eight Bay use this map. Explore also supports generated Canal Street. Preserve the saved lot geometry and installed equipment. | Map.ParkingLot |
+| Central Fleet Plaza | Sites | Read | Gap | Depot layout, fleet demand, bus access and obligations are outside the current four network fixtures. | Map.FleetDepot |
+| Scooter Alley | Sites | Read | Gap | Retain the scooter layout, compatible charging, vehicle scale and traffic. | Map.ScooterHub |
+| Breakwater Marina | Sites | Read | Gap | Retain dock positions, water access, boats and moorings. | Map.Marina |
+| Dirtworks Depot | Sites | Read | Gap | Retain quarry activity, heavy vehicle routing, MCS positions and site-specific supply. | Map.Dirtworks |
+| Frostpeak Resort | Sites | Read | Gap | Retain resort layout, snow, weather, arrival types and scene-specific activity. | Map.Frostpeak |
+
+## Build and placement
+
+| Control | Object | Access | Today | Context and expected outcome | Source |
+| --- | --- | --- | --- | --- | --- |
+| Build or follow a setup hint | View | Local | Partial | Open the appropriate catalog and placement guidance. Connected stations open in operation and skip the initial guided setup. | Drawer.Build, Deck.Guide |
+| Compare charger models | Lot | Local | View | Choose a model to inspect size, compatibility, rating, price, kit and valid locations. A tap on a model is a draft. | Tab.BuildChargers, [Ui.BuildToolButton](../../src/ui/sidebar/build_panels.rs), Panel.BuildChargers, [Fn.handle_build_tool_buttons](../../src/ui/sidebar/build_panels.rs) |
+| Preview placement and resale | Lot | Local | View | Highlight valid anchors and the item under the pointer. Clear stale highlights when site, installation, selected kit or modal changes. | [Ui.PlacementGuide](../../src/ui/sidebar/build_panels/placement.rs), [Fn.update_placement_cursor](../../src/systems/build_input.rs), [Fn.update_sell_cursor](../../src/systems/build_input.rs) |
+| Cancel or select | Lot | Local | View | Escape clears the current tool before closing a drawer. Number keys choose tools. Selection and drag progress stay local. | Tool.Select, [Fn.build_keyboard_shortcuts](../../src/systems/build_input.rs), [Fn.build_key](../../v2/live/drawer.rs) |
+| Place or drag across cells | Lot | Write | Partial | Click or tap a valid anchor. Revalidate each distinct placement, isolated equipment, stock and cash. Avoid dropping later cells in a drag when an earlier placement advances the installation revision. | [Fn.build_placement_system](../../src/systems/build_input.rs), Game.Build |
+| Sell equipment | Lot | Write | Routed | Minus, X or Backspace selects Sell. Remove the linked equipment and refund eligible basis once. Preserve the road, occupied bays, unresolved incidents, active work and unrelated visits. | Tool.Sell |
+| Draw roads or bays | Internal | Internal | Internal | These enum values are absent from the ordinary tool lists. A saved design may include roads and bays. Do not treat the enum as a freeform map editor. | Tool.Road, Tool.ParkingBay |
+| Level 2, 11.5 kW | Lot | Write | Routed | 1 selects AC for $3,000. Fit the site’s AC-compatible pad. Original J1772 or optional NACS. | Tool.ChargerL2 |
+| DC 50 kW | Lot | Write | Routed | 2 selects the $40,000 CCS1 unit. Check DC supply and compatible pad. | Tool.ChargerDCFC50 |
+| DC 100 kW with ads | Lot | Write | Partial | $60,000, CCS1 or NACS. Carry the built-in ad capability through installation and ad revenue. That income is missing in connected play. | Tool.ChargerDCFC100 |
+| DC 150 kW | Lot | Write | Routed | 3 selects the $80,000 model. Choose CCS1, mixed or NACS. | Tool.ChargerDCFC150 |
+| DC 350 kW | Lot | Write | Routed | 4 selects the $150,000 model. Choose CCS1, mixed or NACS. | Tool.ChargerDCFC350 |
+| MCS 1 MW | Lot | Write | Partial | $300,000. Requires a compatible heavy-duty bay and power. Confirm on an actual MCS property when supported. | Tool.ChargerMCS1000 |
+| Select factory wiring | Lot | Local | View | 3D exposes compatible choices on the card. Classic cycles through them. Reset unsupported wiring on a model change. | Kit.Wiring, [Ui.SelectWiring](../../src/ui/sidebar/build_panels.rs), [Fn.choose](../../v2/live/hud/kit.rs) |
+| Original lead | Lot | Local | View | Use the model’s J1772, CCS1 or MCS fit. Include the resulting configuration in the quote and installation. | Lead.Original, Connector.J1772, Connector.Ccs1, Connector.Mcs |
+| NACS kit | Lot | Local | View | Offered for L2, 100, 150 and 350 kW models. Add $125 per AC lead or $750 per DC lead. | Lead.Nacs, Connector.Nacs |
+| CCS1 and NACS kit | Lot | Local | View | Offered at 150 and 350 kW. Two heads share one cabinet and meter. Do not simulate simultaneous independent sessions. | Lead.Mixed |
+| Choose a finish | Lot | Local | View | Select one of three finishes. Commit it on this purchase only and preserve it on restore. | Kit.Finish |
+| Reinforced lead guides | Lot | Local | View | Toggle the optional kit. Add $85 per applicable lead to the installed quote. Carry the guide on the cabinet. | Kit.Swivel |
+
+## Add-ons
+
+| Control | Object | Access | Today | Context and expected outcome | Source |
+| --- | --- | --- | --- | --- | --- |
+| Infrastructure catalog | View | Local | View | Compare footprint, utility capacity, power requirements, placement rules and cost. | Tab.BuildInfra, Panel.BuildInfra |
+| 100 kVA transformer | Lot | Write | Routed | $25,000. Require a legal foundation. Actual power is subject to the site service limit. | Tool.Transformer100kVA |
+| 500 kVA transformer | Lot | Write | Routed | 5 selects this $50,000 transformer. Recompute the transformer bank and DC capacity. | Tool.Transformer500kVA |
+| 1,000 kVA transformer | Lot | Write | Routed | 6 selects this $80,000 transformer. Preserve other units’ temperatures and damage. | Tool.Transformer1000kVA |
+| 2,500 kVA transformer | Lot | Write | Routed | 7 selects this $175,000 transformer. Confirm capacity, footprint and service constraints. | Tool.Transformer2500kVA |
+| Ground solar | Lot | Write | Partial | 8 selects 25 kW for $24,000. Account for time, weather, self-consumption and export. Connected sunlight is simplified. | Tool.SolarCanopy |
+| PV canopy over chargers | Lot | Write | Partial | 9 selects a canopy. Price the actual span from the preview. Generate energy and apply fault protection to covered chargers only. | Tool.PhotovoltaicCanopy |
+| Battery | Lot | Write | Partial | 0 selects 200 kWh and 100 kW charge or discharge for $50,000. Verify capacity changes, retained charge, use and bill after a refit. | Tool.BatteryStorage |
+| Amenities and help | View | Local | View | Compare footprint, demand effects, running costs and placement. Information icons must never purchase an item. | Tab.BuildAmenities, [Ui.AmenityInfoButton](../../src/ui/sidebar/build_panels.rs), Panel.BuildAmenities, [Fn.handle_amenity_info_clicks](../../src/ui/sidebar/build_panels.rs) |
+| Wi-Fi and restrooms | Lot | Write | Partial | $15,000. Update the grid, recurring cost and customer effects. The scripted arrival stream does not model the full demand response. | Tool.AmenityWifiRestrooms |
+| Driver rest | Lot | Write | Partial | $25,000. Apply driver service benefits and recurring costs, and reverse the applicable effects on sale. | Tool.AmenityDriverRestLounge |
+| Lounge and snacks | Lot | Write | Partial | $50,000. Preserve service counts and customer demand effects alongside the visible structure. | Tool.AmenityLoungeSnacks |
+| Restaurant | Lot | Write | Partial | $150,000. Check the full footprint and apply service benefits and recurring costs. | Tool.AmenityRestaurant |
+| Security and radio catalog | View | Local | View | Compare installation requirements and benefits. Physical security and digital protection are separate. | Tab.BuildSecurity, Panel.BuildSecurity |
+| Site security system | Lot | Write | Partial | $80,000. Deters cable theft station-wide. A placed model alone does not supply robber events. | Tool.SecuritySystem |
+| RF booster | Lot | Write | Partial | $25,000. Validate the booster position, recalculate the radio map, coverage and communication fault risk. Connected RF projection is incomplete. | Tool.RfBooster |
+
+## Upgrades
+
+| Control | Object | Access | Today | Context and expected outcome | Source |
+| --- | --- | --- | --- | --- | --- |
+| Open upgrades and expand a group | Upgrades | Local | View | U opens the gallery. Groups retain the focused offer for the current site. Compare Available, Unaffordable, Locked, Owned and Active. | Drawer.Upgrades, Tab.Upgrades, Gallery.Expand, Group.Demand, Group.Power, Group.Maintenance, Group.Security, Panel.Upgrades, [Fn.choose](../../v2/live/upgrades.rs), [Fn.shortcuts](../../src/ui/sidebar/build_catalog.rs) |
+| Preview an offer | Upgrades | Read | View | Show cost, prerequisite, benefit, term, available cash and countdown. A viewer can compare prices. Only the controller sees an active purchase button. Refresh on handoff. | Gallery.Preview, Availability.Available, Availability.Unaffordable, Availability.Locked, Availability.Owned, Availability.Active, OfferInfo.Balance, OfferInfo.Shortfall, OfferInfo.Remaining, [Fn.advice_visibility](../../v2/live/upgrades/panel.rs) |
+| Close or return to list | View | Local | View | Back and Escape leave the preview or close the gallery without a charge. | Gallery.Close, Gallery.Back, [Fn.back](../../v2/live/upgrades.rs) |
+| Open the affected setting | View | Local | View | Navigate to the corresponding panel for the owned upgrade. Apply the same destination to a lock hint or deep link. | Gallery.Page |
+| Confirm purchase | Upgrades | Write | Routed | Recheck prerequisites, cash, site, active timers and ownership. Change the ledger and unlock the related controls on both clients. | Gallery.Install, [Ui.UpgradeButton](../../src/ui/sidebar/upgrades_panel.rs), Game.Upgrade, [Fn.handle_upgrade_purchases](../../src/ui/sidebar/upgrades_panel.rs) |
+| Demand Blitz | Upgrades | Write | Partial | $500. Double demand for four game hours, then allow a repeat. The connected countdown exists but the script ignores the demand multiplier. | Upgrade.DemandBoost |
+| Marketing Campaign | Upgrades | Write | Partial | $3,000 for a 10% demand boost. Needs the regular demand generator to affect new visits. | Upgrade.Marketing |
+| Dynamic Pricing Engine | Upgrades | Write | Routed | $15,000. Unlock three additional pricing modes and expose their controls in the existing panel. | Upgrade.DynamicPricing |
+| Smart Load Shedding | Upgrades | Write | Routed | $8,000. Allow automatic throttling as transformer temperature rises. Verify the same thermal response in both modes. | Upgrade.SmartLoadShedding |
+| Advanced Power Management | Upgrades | Write | Partial | $25,000. Unlock charging density, battery mode, peak threshold and solar exports. Density still needs dispatch parity. | Upgrade.AdvancedPowerManagement |
+| O&M Detect | Upgrades | Write | Routed | $5,000. Enable faster fault detection and automatic software recovery attempts. Show fault and recovery notices. | Upgrade.OemDetect |
+| O&M Optimize | Upgrades | Write | Partial | $20,000 after Detect. Auto-dispatch, faster repairs and recovery need the same order calendar and billing. | Upgrade.OemOptimize |
+| Cyber Firewall | Upgrades | Write | Partial | $12,000. Blocks 50% of attempted hacks in the regular game. No corresponding connected attack lifecycle yet. | Upgrade.CyberFirewall |
+| Agentic SOC | Upgrades | Write | Partial | $35,000 after Firewall. Block 98% of hacks and end breaches after five minutes. Requires host-driven incidents. | Upgrade.AgenticSoc |

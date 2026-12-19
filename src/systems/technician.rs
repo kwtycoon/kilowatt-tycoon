@@ -6,8 +6,8 @@
 use bevy::prelude::*;
 pub use kwt_engine::technician::TechnicianWalk;
 use kwt_engine::technician::{
-    Arrivals, Attempt, Crew, Expense, FieldService, NextStop, RepairLedger, RepairPolicy,
-    ServiceAccess, ServiceSite, ServiceSites, ServiceTick, WalkToJob,
+    Arrivals, Attempt, Crew, FieldService, NextStop, RepairPolicy, ServiceAccess, ServiceSite,
+    ServiceSites, ServiceTick, WalkToJob,
 };
 
 use crate::components::charger::Charger;
@@ -20,14 +20,14 @@ use crate::events::{
 };
 use crate::resources::{
     CharacterKind, GameClock, GameState, MultiSiteManager, PlayerProfile, RepairRequestId,
-    RepairRequestRegistry, RepairRequestSource, RepairResolution, SelectedChargerEntity, SiteId,
-    TechnicianRate, TechnicianState, calculate_travel_time,
+    RepairRequestRegistry, RepairResolution, SelectedChargerEntity, SiteId, TechnicianRate,
+    TechnicianState, calculate_travel_time,
 };
 use rand::Rng;
 
 mod cleanup;
 mod dispatch;
-mod hero;
+pub(crate) mod hero;
 
 pub use cleanup::{
     cleanup_exited_technicians, cleanup_sold_charger_references,
@@ -56,21 +56,10 @@ fn get_failure_message() -> String {
 
 type Service<'w, 's> = FieldService<'w, 's, CharacterKind, TechnicianRate>;
 
-impl RepairLedger for GameState {
-    fn dispatched(&mut self) {
-        self.record_dispatch();
-    }
-    fn expense(&mut self, kind: Expense, gross: f32, recovery: f32) {
-        match kind {
-            Expense::Parts => self.add_repair_parts(gross),
-            Expense::Labour => self.add_repair_labor(gross),
-            Expense::Theft => self.add_cable_theft_cost(gross),
-        }
-        if recovery > 0. {
-            self.add_warranty_recovery(recovery);
-        }
-    }
-}
+mod service;
+use service::policy;
+pub use service::repair_duration;
+pub(crate) use service::work_duration;
 
 fn service_site(site: &crate::resources::SiteState) -> ServiceSite<'_> {
     ServiceSite {
@@ -95,30 +84,6 @@ impl ServiceSites for Sites<'_> {
         between(origin, destination, self.0)
     }
 }
-
-fn policy(site: Option<&crate::resources::SiteState>, profile: &PlayerProfile) -> RepairPolicy {
-    let operator_time = match profile.active_perk() {
-        Some(crate::resources::CharacterPerk::EfficiencyFreak {
-            downtime_multiplier,
-        }) => downtime_multiplier,
-        _ => 1.,
-    };
-    match site {
-        Some(s) => RepairPolicy {
-            operator_time,
-            equipment_time: s.site_upgrades.repair_time_multiplier(),
-            warranty: s.service_strategy.warranty_tier,
-            recovery: s.site_upgrades.oem_tier.reliability_recovery_multiplier(),
-            auto_dispatch: s.site_upgrades.oem_tier.has_auto_dispatch(),
-            failure_chance: s.service_strategy.repair_failure_chance(),
-        },
-        None => RepairPolicy {
-            operator_time,
-            ..default()
-        },
-    }
-}
-
 fn service_tick(clock: &GameClock, time: &Time) -> ServiceTick {
     let rate = clock.speed.multiplier();
     ServiceTick {
@@ -127,23 +92,6 @@ fn service_tick(clock: &GameClock, time: &Time) -> ServiceTick {
         hands_on_seconds: time.delta_secs() * rate.min(240. * clock.speed.drama_multiplier()),
     }
 }
-/// Total seconds of work used by both dispatch and the station's repair display.
-pub fn repair_duration(
-    fault_type: crate::components::FaultType,
-    site: Option<&crate::resources::SiteState>,
-    profile: &crate::resources::PlayerProfile,
-) -> f32 {
-    work_duration(fault_type.repair_duration_secs(), site, profile)
-}
-
-pub(crate) fn work_duration(
-    base_repair: f32,
-    site: Option<&crate::resources::SiteState>,
-    profile: &crate::resources::PlayerProfile,
-) -> f32 {
-    policy(site, profile).duration(base_repair)
-}
-
 pub(crate) fn travel_seconds(
     origin: Option<SiteId>,
     destination: SiteId,

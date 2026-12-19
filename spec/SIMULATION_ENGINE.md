@@ -2,7 +2,9 @@
 
 **Design and local pilot · v2 design baseline `a265a27` · [run the pilot](../tools/network/README.md)**
 
-The game and [native server](../crates/kwt-server/src/lib.rs) depend directly on [`kwt-engine`](../crates/kwt-engine/src/lib.rs). Each host supplies its own policies and inputs. A station simulates drivers, queues, charging and repairs even with no viewers.
+The game and [network library](../crates/kwt-server/src/lib.rs) depend directly on [`kwt-engine`](../crates/kwt-engine/src/lib.rs). Each host supplies its own policies and inputs. A station simulates drivers, queues, charging and repairs even with no viewers.
+
+In [connected play](CONNECTED_PLAY.md), the game consumes network observations and submits commands through the embedding page. Only the host advances station worlds. The ordinary game scene, vehicle rigs, camera, selection and controls stay in the game crate.
 
 The [Dirtworks day](../src/systems/utility_billing/dirtworks_day.rs) is the financial regression check. The [measurements](NETWORK_BENCHMARK.md) separate one-site physical timing, ten-site capacity and the two-site connected scenario.
 
@@ -58,6 +60,8 @@ The [game](../src/main.rs) installs [`ChargeOpsPlugin`](../src/lib.rs). [`LivePl
 The game's `headless` feature enables the [Dirtworks example](../examples/dirtworks.rs), an accelerated campaign day with instant handling and synthetic feeds. The [campaign parity test](../src/systems/station/parity.rs) compares driver movement and outlet states with an independently clocked engine station every tick. The server builds without game features.
 
 ### Run a standalone station
+
+The [filesystem-free network test](../tools/network/README.md#run-the-network-without-a-filesystem) executes the same engine on `wasm32-unknown-unknown`. The engine uses logical paths rooted at `maps` and `tilesets` on Wasm. Native hosts supply the maps directory. Both readers hash the actual resources as Tiled loads them. The station checkpoint records the resulting layout revision, including the transformer, capacity and ordered charger installation. Restore rejects unversioned layouts or changed sources before binding a visit to a new world.
 
 The [station example](../crates/kwt-engine/examples/station.rs) runs two simulated minutes without the game crate. Enable the `northstar` feature. Construct [`headless::Station`](../crates/kwt-engine/src/headless/station.rs) with the maps directory, site ID, [layout](../crates/kwt-engine/src/headless/layout.rs), local start in seconds and seed. Each `step()` advances one 30 Hz interval. Call `script()` once before each step while accepting the fixture's arrival waves, or supply a driver schedule directly. Stop supplying arrivals and keep stepping to drain the station.
 

@@ -7,6 +7,7 @@
     "node": ">=22.12"
   },
   "scripts": {
+    "game:bundle": "sh ../tools/package_game.sh",
     "wasm": "node tools/wasm.mjs",
     "viewer": "node site-import/host/serve.mjs",
     "viewer:mock": "node site-import/host/serve.mjs",
@@ -18,6 +19,7 @@
     "capture": "node tools/capture.mjs",
     "test": "cargo test --manifest-path sim/Cargo.toml --locked && npm run build && node --test tests/*.test.mjs site-import/tests/*.test.mjs",
     "art": "node tools/art.mjs",
+    "test:network": "node --test tests/network-3d.mjs",
     "test:viewer": "node --test site-import/tests/game-3d.mjs",
     "contract": "node site-import/contract/generate.mjs",
     "test:contract": "npm run contract -- --check && node --test site-import/tests/*.test.mjs",

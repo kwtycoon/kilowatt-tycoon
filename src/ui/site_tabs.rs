@@ -178,15 +178,21 @@ fn get_archetype_color(archetype: SiteArchetype) -> Color {
 
 /// Handle site tab clicks (disabled while the day is running)
 pub fn handle_site_tab_clicks(
+    #[cfg(feature = "v2")] mut connected: Option<ResMut<crate::network::Session>>,
     build_state: Res<crate::resources::BuildState>,
     interaction_query: Query<(&Interaction, &SiteTab), (Changed<Interaction>, With<Button>)>,
     mut switch_events: MessageWriter<crate::events::SiteSwitchEvent>,
 ) {
-    if build_state.is_open {
-        return;
-    }
     for (interaction, tab) in &interaction_query {
         if *interaction == Interaction::Pressed {
+            #[cfg(feature = "v2")]
+            if let Some(session) = connected.as_mut() {
+                let _ = session.select(tab.site_id.0);
+                continue;
+            }
+            if build_state.is_open {
+                continue;
+            }
             info!("Switching to site {:?}", tab.site_id);
             switch_events.write(crate::events::SiteSwitchEvent {
                 target_site_id: tab.site_id,

@@ -1,8 +1,11 @@
 """Run against the release host with KWT_SCALE_SITES=250 for a full wave."""
 
+import base64
 import json
 import os
 import subprocess
+import tempfile
+import zlib
 from pathlib import Path
 from unittest import TestCase
 
@@ -22,6 +25,67 @@ class NativeNetwork(TestCase):
         replies = run.stdout.splitlines()
         self.assertLess(max(map(len, replies)), 1024 * 1024)
         return map(json.loads, replies)
+
+    def test_map_loading_and_revision_use_the_same_native_sources(self):
+        config = [dict(site=1, layout="Express", seed=42, supervised=False,
+                       start=0, arrivals_until=1)]
+        step = {"from": 0, "to": 720, "commands": [], "checkpoint": True}
+        _, reply = self.pump([config, step])
+        restore = {"restore": reply["checkpoint"]}
+        assets = Path(__file__).resolve().parents[2] / "assets"
+        with tempfile.TemporaryDirectory() as root:
+            maps = Path(root) / "maps"
+            tilesets = Path(root) / "tilesets"
+            maps.mkdir()
+            tilesets.mkdir()
+            tmx = maps / "02_quick_charge_express.tmx"
+            tsx = tilesets / "kilowatt_tiles.tsx"
+
+            def start(request, error=None):
+                result = subprocess.run(
+                    [BINARY, "pump"], input=json.dumps(request) + "\n",
+                    env={**os.environ, "KWT_MAPS": str(maps)}, text=True,
+                    capture_output=True, timeout=30,
+                )
+                if error:
+                    self.assertEqual(result.returncode, 2, result.stderr)
+                    self.assertIn(error, result.stderr)
+                    self.assertIn("site 1", result.stderr)
+                else:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    return json.loads(result.stdout)
+
+            start(config, tmx.name)
+            tmx.write_text("<broken>")
+            start(config, tmx.name)
+            original = (assets / "maps" / tmx.name).read_bytes()
+            tmx.write_bytes(original)
+            start(config, tsx.name)
+            tsx.write_text("<broken>")
+            start(config, tsx.name)
+            start(restore, tsx.name)
+            tiles = (assets / "tilesets" / tsx.name).read_bytes()
+            tsx.write_bytes(tiles)
+            tmx.write_bytes(original.replace(b"94,94,", b"", 1))
+            start(config, "wrong CSV tile count")
+            tmx.write_bytes(original)
+            self.assertEqual(start(restore)["restored"], reply["state"])
+
+            # A station saved before layout revisions cannot establish that
+            # its source files match, even if the current grid has the same size.
+            old = json.loads(zlib.decompress(base64.b64decode(restore["restore"])))
+            station = old["sites"][0]["station"]
+            del station["layout_revision"]
+            station["version"] = 1
+            encoded = base64.b64encode(zlib.compress(json.dumps(old).encode())).decode()
+            start({"restore": encoded}, "incompatible station checkpoint")
+
+            # Even changes invisible to the old grid shape comparison matter.
+            tsx.write_bytes(tiles + b"\n<!-- changed tileset -->")
+            start(restore, "incompatible layout revision")
+            tsx.write_bytes(tiles)
+            tmx.write_bytes(original + b"\n<!-- changed map -->")
+            start(restore, "incompatible layout revision")
 
     def test_explicit_mixed_sites_with_sparse_ids(self):
         defaults = dict(seed=42, supervised=False, start=0, arrivals_until=0)

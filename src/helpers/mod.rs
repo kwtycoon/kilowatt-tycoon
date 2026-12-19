@@ -15,6 +15,8 @@ pub mod amenity;
 pub mod camera_controller;
 pub mod canopy_layout;
 pub mod debug_overlay;
+#[cfg(feature = "company")]
+pub mod footpaths;
 pub mod parking;
 pub mod pointer;
 pub mod projection;

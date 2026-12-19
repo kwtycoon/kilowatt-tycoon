@@ -40,6 +40,9 @@ struct BridgeSnapshot {
     app_state: String,
     perspective: bool,
     hud_hidden: bool,
+    sound: bool,
+    music: &'static str,
+    units: &'static str,
     tutorial_step: Option<String>,
     day_number: u32,
     cash: f32,
@@ -229,11 +232,22 @@ pub struct UiElementQueries<'w, 's> {
     >,
 }
 
+pub(crate) fn install(app: &mut App) {
+    app.init_resource::<TestBridgeState>()
+        .init_resource::<RentCarouselState>()
+        .add_systems(Last, update_test_bridge);
+}
+
 /// Bevy system that collects game state and element positions each frame,
 /// then writes the result to `window.__kwtycoon_bridge` as a JS object.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn update_test_bridge(
     app_state: Res<State<AppState>>,
+    (sound, music, units): (
+        Res<crate::audio::SoundEnabled>,
+        Res<crate::audio::MusicVolume>,
+        Res<crate::resources::UnitSystem>,
+    ),
     tutorial: Res<TutorialState>,
     game_clock: Res<GameClock>,
     game_state: Res<GameState>,
@@ -262,6 +276,9 @@ pub fn update_test_bridge(
         perspective: view.as_ref().is_some_and(|view| view.site.is_some()),
         // The browser's protocol tab must leave the service controls clear.
         hud_hidden: game_clock.in_service() || hud.iter().any(|camera| !camera.is_active),
+        sound: sound.0,
+        music: music.label(),
+        units: units.label(),
         tutorial_step: tutorial.current_step.map(|s| format!("{s:?}")),
         day_number: game_clock.day,
         cash: game_state.cash,
@@ -421,10 +438,17 @@ pub fn update_test_bridge(
     {
         let mut tabs: Vec<_> = ui.site_tabs.iter().collect();
         tabs.sort_by_key(|(_, _, tab)| tab.site_id);
-        for (i, (ugt, cn, _)) in tabs.iter().enumerate() {
+        for (i, (ugt, cn, tab)) in tabs.iter().enumerate() {
             snapshot
                 .elements
                 .insert(format!("SiteTab_{i}"), to_rect(ugt, cn, dpr));
+            // Multiple sites can use the same template and display name.
+            if !cn.is_empty() {
+                snapshot.elements.insert(
+                    format!("VisitSite_{}", tab.site_id.0),
+                    to_rect(ugt, cn, dpr),
+                );
+            }
         }
     }
 
@@ -461,9 +485,9 @@ fn add_placement_hints(
     camera: &crate::helpers::WorldView,
 ) {
     let offset = site.world_offset();
-    let mut project = |name: String, x: i32, y: i32| {
+    let mut project = |name: String, x: i32, y: i32, height: f32| {
         let world = SiteGrid::grid_to_world(x, y) + offset;
-        if let Some(css) = camera.screen(world.extend(0.), 0.) {
+        if let Some(css) = camera.screen(world.extend(0.), height) {
             elements.insert(
                 name,
                 ElementRect {
@@ -476,22 +500,26 @@ fn add_placement_hints(
         }
     };
     let grid = &site.grid;
-    let pads = grid
-        .iter_tiles()
-        .filter(|(_, tile)| tile.content.is_parking())
-        .filter_map(|((x, y), _)| grid.free_charger_pad(x, y).ok());
-    for (i, (x, y)) in pads.enumerate() {
-        project(format!("PlacementHint_Charger_{i}"), x, y);
+    let mut i = 0;
+    for ((x, y), tile) in grid.iter_tiles() {
+        if tile.charger_type.is_some() {
+            project(format!("Cabinet_{x}_{y}"), x, y, 1.);
+        } else if tile.content.is_parking()
+            && let Ok((x, y)) = grid.free_charger_pad(x, y)
+        {
+            project(format!("PlacementHint_Charger_{i}"), x, y, 0.);
+            i += 1;
+        }
     }
     if tool.is_transformer() {
         for (i, &(x, y)) in guide.anchors(site, tool).iter().enumerate() {
-            project(format!("PlacementHint_Transformer_{i}"), x, y);
+            project(format!("PlacementHint_Transformer_{i}"), x, y, 0.);
         }
     } else if tool == BuildTool::Sell {
         for (i, unit) in grid.transformers.iter().enumerate() {
             let (x, y) = unit.pos;
             if grid.sale_target(x, y).is_some() {
-                project(format!("SaleHint_Transformer_{i}"), x, y);
+                project(format!("SaleHint_Transformer_{i}"), x, y, 0.);
             }
         }
     }

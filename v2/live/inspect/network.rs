@@ -1,0 +1,313 @@
+//! Additional meter readings and operations in the normal charger inspector.
+//! Bind to the occupant, installation and grant seen when painting the button.
+use super::*;
+use kilowatt_tycoon::network::{Action as GameAction, Cabinet, Displayed, Session};
+use kwt_server::{ChargerStatus, Command as NetworkCommand, Contact, Input, Outlet};
+
+pub(super) fn status(outlet: &Outlet) -> Option<(&'static str, Color)> {
+    Some(match outlet.status {
+        ChargerStatus::Connected if outlet.awaiting_admission => ("Awaiting admission", GOLD),
+        ChargerStatus::Connected => ("Connected", MINT),
+        ChargerStatus::Reserved => ("Reserved", GOLD),
+        ChargerStatus::Suspended => ("Suspended", GOLD),
+        ChargerStatus::Unavailable => ("Unavailable", MUTED),
+        // The regular inspector already covers these, including repair detail.
+        ChargerStatus::Available | ChargerStatus::Charging | ChargerStatus::Faulted => return None,
+    })
+}
+
+fn occupant(o: &Outlet) -> Option<&Contact> {
+    o.contact.as_ref().filter(|c| {
+        c.attempt.charger() == o.charger_id
+            && c.attempt.number == o.attempt
+            && c.session.is_none_or(|s| s.charger == o.charger_id)
+    })
+}
+
+#[derive(Component, Clone, Copy)]
+enum Operation {
+    Less,
+    More,
+    Limit,
+    Clear,
+    Enable,
+    Stop,
+    Allow,
+    Deny,
+}
+
+fn operator_cap(outlet: &Outlet) -> Option<f32> {
+    if outlet.constraints.is_empty() {
+        // Snapshots from before independent ceilings had a single operator limit.
+        outlet.limit
+    } else {
+        outlet.constraints.get("operator").map(|limit| limit.kw)
+    }
+}
+
+fn meter_reading(outlet: &Outlet) -> String {
+    let cap = match (outlet.limit, operator_cap(outlet)) {
+        (Some(active), Some(own)) if active != own => {
+            return format!(
+                "Effective cap {active} kW  ·  Operator {own} kW\nMeter {:.1} Wh",
+                outlet.wh
+            );
+        }
+        (Some(active), None) => format!("External cap {active} kW"),
+        (Some(active), _) => format!("Cap {active} kW"),
+        (None, _) => "Uncapped".into(),
+    };
+    format!("{cap}  ·  Meter {:.1} Wh", outlet.wh)
+}
+
+// The operator can only edit their own ceiling. An independently imposed
+// ceiling still applies when this setting is raised or removed.
+fn cap_change(op: Operation, outlet: &Outlet) -> Option<(&'static str, Option<f32>)> {
+    let own = operator_cap(outlet);
+    let kw = own.unwrap_or_else(|| outlet.limit.unwrap_or(outlet.rating).min(outlet.rating));
+    match op {
+        Operation::Less if kw > 0. => Some(("−10 kW", Some((kw - 10.).max(0.)))),
+        Operation::More if own.is_some() && kw < outlet.rating => {
+            Some(("+10 kW", Some((kw + 10.).min(outlet.rating))))
+        }
+        Operation::Limit if outlet.rating > 60. && own != Some(60.) => Some(("60 kW", Some(60.))),
+        Operation::Clear if own.is_some() => Some(("Clear", None)),
+        _ => None,
+    }
+}
+
+#[derive(Component, Default)]
+struct Binding {
+    generation: u64,
+    revision: Option<u32>,
+    entity: Option<Entity>,
+    installation: u64,
+    site: u32,
+    // An operator can change a power cap across visits. Admission and
+    // stopping must still refer to the exact contact that was displayed.
+    contact: Option<(usize, Contact)>,
+    input: Option<Input>,
+}
+
+#[derive(Component)]
+struct Reading;
+
+pub(super) fn install(app: &mut App) {
+    app.add_systems(Update, press).add_systems(
+        PostUpdate,
+        paint.after(style_buttons).before(UiSystems::Prepare),
+    );
+}
+
+pub(super) fn controls(parent: &mut ChildSpawnerCommands, font: &Handle<Font>) {
+    use Operation::*;
+    parent.spawn((Reading, label(font, "", 13., DIM)));
+    for group in [
+        [
+            (Less, "Lower cap"),
+            (More, "Raise cap"),
+            (Limit, "Limit to 60 kW"),
+            (Clear, "Clear cap"),
+        ],
+        [
+            (Enable, "Toggle availability"),
+            (Stop, "Stop charging"),
+            (Allow, "Admit visit"),
+            (Deny, "Decline visit"),
+        ],
+    ] {
+        parent.spawn(row()).with_children(|buttons| {
+            for (key, name) in group {
+                buttons
+                    .spawn((button(true, 30.), key, Name::new(name), Binding::default()))
+                    .with_child(label(font, "", 13., PAPER));
+            }
+        });
+    }
+}
+
+fn press(
+    mut session: ResMut<Session>,
+    shown: Option<Res<Displayed>>,
+    menus: Query<&RadialMenu, With<DockedInspector>>,
+    buttons: Query<(&Interaction, &Operation, &Binding), Changed<Interaction>>,
+) {
+    let (Some(shown), Ok(menu)) = (shown, menus.single()) else {
+        return;
+    };
+    for (interaction, op, b) in &buttons {
+        if *interaction != Interaction::Pressed
+            || b.generation != session.generation()
+            || b.revision != session.control().map(|c| c.revision)
+            || Some(menu.charger_entity) != b.entity
+            || (shown.0.id, shown.0.installation) != (b.site, b.installation)
+            || b.contact.as_ref().is_some_and(|(index, expected)| {
+                shown.0.outlets.get(*index).and_then(occupant) != Some(expected)
+            })
+        {
+            continue;
+        }
+        let Some(input) = b.input.clone() else {
+            continue;
+        };
+        if let Input::Limit { outlet, kw, .. } = &input
+            && shown
+                .0
+                .outlets
+                .get(*outlet)
+                .and_then(|o| cap_change(*op, o))
+                .map(|(_, limit)| limit)
+                != Some(*kw)
+        {
+            continue;
+        }
+        if shown.0.property.is_some() {
+            let _ = session.act(b.site, GameAction::Operate { input });
+        } else {
+            let _ = session.submit(NetworkCommand::Site {
+                site: b.site,
+                input,
+            });
+        }
+    }
+}
+
+#[allow(clippy::type_complexity)]
+fn paint(
+    session: Res<Session>,
+    shown: Option<Res<Displayed>>,
+    menus: Query<&RadialMenu, With<DockedInspector>>,
+    cabinets: Query<&Cabinet>,
+    mut buttons: Query<(&Operation, &mut Binding, &mut Node, &Children)>,
+    mut labels: Query<(&mut Text, &mut TextColor, Has<Reading>)>,
+) {
+    use Operation::*;
+    let (Some(shown), Ok(menu)) = (shown, menus.single()) else {
+        return;
+    };
+    let site = &shown.0;
+    let Ok(&Cabinet(outlet)) = cabinets.get(menu.charger_entity) else {
+        return;
+    };
+    let Some(o) = site.outlets.get(outlet) else {
+        return;
+    };
+    let reading = meter_reading(o);
+    for (mut text, _, is_reading) in &mut labels {
+        if is_reading && text.0 != reading {
+            text.0.clone_from(&reading);
+        }
+    }
+    let off = o.disabled || o.withdrawing;
+    let contact = occupant(o);
+    for (op, mut b, mut node, children) in &mut buttons {
+        b.input = None;
+        node.display = Display::None;
+        if !session.can_operate() {
+            continue;
+        }
+        let (name, color, input) = match op {
+            Less | More | Limit | Clear => {
+                let Some((label, kw)) = cap_change(*op, o) else {
+                    continue;
+                };
+                (
+                    label,
+                    PAPER,
+                    Input::Limit {
+                        outlet,
+                        kw,
+                        until: None,
+                    },
+                )
+            }
+            Enable => (
+                if off { "Enable" } else { "Disable" },
+                PAPER,
+                Input::Availability {
+                    outlet,
+                    enabled: off,
+                },
+            ),
+            Stop if o.charging && contact.is_some_and(|c| c.session.is_some()) => (
+                "Stop charge",
+                WARNING,
+                Input::Stop {
+                    outlet,
+                    attempt: o.attempt,
+                },
+            ),
+            Allow | Deny if o.awaiting_admission => {
+                let Some(fitted) = contact.filter(|c| c.session.is_none()) else {
+                    continue;
+                };
+                let allow = matches!(op, Allow);
+                if allow && off {
+                    continue;
+                }
+                (
+                    if allow { "Admit" } else { "Decline" },
+                    if allow { MINT } else { WARNING },
+                    Input::Admission {
+                        outlet,
+                        visit: fitted.visit.clone(),
+                        attempt: fitted.attempt.number,
+                        allow,
+                    },
+                )
+            }
+            _ => continue,
+        };
+        *b = Binding {
+            generation: session.generation(),
+            revision: session.control().map(|c| c.revision),
+            entity: Some(menu.charger_entity),
+            installation: site.installation,
+            site: site.id,
+            contact: match op {
+                Allow | Deny | Stop => contact.cloned().map(|c| (outlet, c)),
+                _ => None,
+            },
+            input: Some(input),
+        };
+        node.display = Display::Flex;
+        if let Ok((mut text, mut tint, _)) = labels.get_mut(children[0]) {
+            if text.0 != name {
+                text.0 = name.into();
+            }
+            tint.set_if_neq(TextColor(color));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cap_controls_edit_only_the_operator_setting() {
+        use Operation::*;
+        let mut o = Outlet::default();
+        o.rating = 150.;
+        o.limit = Some(60.);
+        // Older snapshots have no map of named constraints.
+        assert_eq!(cap_change(Less, &o), Some(("−10 kW", Some(50.))));
+        assert_eq!(cap_change(Clear, &o), Some(("Clear", None)));
+
+        let cap = |kw| kwt_server::PowerConstraint { kw, until: None };
+        o.constraints.insert("external".into(), cap(40.));
+        o.limit = Some(40.);
+        assert!(meter_reading(&o).contains("External cap 40 kW"));
+        assert_eq!(cap_change(Less, &o), Some(("−10 kW", Some(30.))));
+        assert_eq!(cap_change(More, &o), None);
+        assert_eq!(cap_change(Clear, &o), None);
+
+        o.constraints.insert("operator".into(), cap(60.));
+        let text = meter_reading(&o);
+        assert!(text.contains("Effective cap 40 kW") && text.contains("Operator 60 kW"));
+        assert_eq!(cap_change(Less, &o), Some(("−10 kW", Some(50.))));
+        assert_eq!(cap_change(More, &o), Some(("+10 kW", Some(70.))));
+        assert_eq!(cap_change(Limit, &o), None);
+        assert_eq!(cap_change(Clear, &o), Some(("Clear", None)));
+    }
+}

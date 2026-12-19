@@ -571,6 +571,7 @@ impl Plugin for SidebarPlugin {
                 update_rent_panel,
                 // Start Day
                 handle_start_day_button
+                    .run_if(crate::states::solo_play)
                     .run_if(crate::states::is_playing)
                     .run_if(not(resource_exists::<crate::states::SetupStep>)),
                 update_start_day_button,

@@ -2,6 +2,7 @@
 //! after the visible model has reached the chosen charger. A redirect removes
 //! the old guard immediately and never authorizes a repair at a new price.
 use super::{motion::Action, walk::Floor, *};
+mod connected;
 use crate::live::{
     cart::{Haul, Stop},
     equipment, traffic,
@@ -128,6 +129,7 @@ pub(in crate::live) struct Orders<'w> {
     pub(in crate::live) hero: Res<'w, HeroAssignment>,
     pub(in crate::live) game: Res<'w, GameState>,
     requests: Res<'w, RepairRequestRegistry>,
+    session: Option<Res<'w, kilowatt_tycoon::network::Session>>,
 }
 
 #[derive(Clone, Copy)]
@@ -195,6 +197,7 @@ pub(in crate::live) struct Patrol {
     pub(in crate::live) transfer: Option<crate::live::cart::Transfer>,
     pub(super) redirect: bool,
     next: Option<Target>,
+    stop: bool,
     trip: Option<Trip>,
     sidestep: Vec<Vec2>,
     recheck: f32,
@@ -357,7 +360,10 @@ impl Patrol {
                 UnitOrder::Release
             };
         }
-        if c.current_fault.is_some() && kilowatt_tycoon::systems::garage::eligible(c) {
+        if orders.session.is_none()
+            && c.current_fault.is_some()
+            && kilowatt_tycoon::systems::garage::eligible(c)
+        {
             return UnitOrder::Garage;
         }
         if let Some(quote) = RepairQuote::current(site, entity, c, &orders.requests) {
@@ -394,6 +400,15 @@ pub(in crate::live) fn call_sign(kind: CharacterKind) -> &'static str {
 }
 
 pub(super) fn install(app: &mut App) {
+    if app
+        .world()
+        .contains_resource::<kilowatt_tycoon::network::Session>()
+    {
+        app.add_systems(
+            PostUpdate,
+            connected::project.after(super::place).before(advance),
+        );
+    }
     app.init_resource::<Patrol>()
         .init_resource::<MapCache>()
         .add_systems(
@@ -410,6 +425,7 @@ pub(super) fn install(app: &mut App) {
         .add_systems(
             PostUpdate,
             advance
+                .run_if(states::solo_play)
                 .after(super::place)
                 .before(TransformSystems::Propagate)
                 .before(UiSystems::Prepare),
@@ -680,6 +696,7 @@ fn order(
         // If the operator arrived while the button was down, leave the
         // new post intact. Stopping a walk must never become a recall.
         if patrol.trip.take().is_some() {
+            patrol.stop = mode.connected;
             patrol.notice = None;
         }
         return;

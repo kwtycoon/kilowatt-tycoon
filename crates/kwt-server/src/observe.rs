@@ -7,13 +7,24 @@ use std::collections::{BTreeMap, BTreeSet};
 pub struct Visit {
     pub position: [f32; 2],
     pub heading: f32,
+    #[serde(default)]
+    pub vehicle: VehicleType,
+    #[serde(default)]
+    pub target_kwh: f32,
+    #[serde(default)]
+    pub inlet: Option<ConnectorStandard>,
     pub speed: f32,
     pub movement: String,
     pub stage: String,
     pub bay: Option<(i32, i32)>,
     pub outlet: Option<usize>,
+    pub charger_id: Option<ChargerId>,
     pub kwh: f32,
     pub cursor: f32,
+    /// Fraction along the engine's current connector stroke. Consumers can
+    /// map it to walks of different lengths without running the latch.
+    #[serde(default)]
+    pub stage_progress: f32,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -24,27 +35,58 @@ pub struct Event {
     pub state: Visit,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct PowerConstraint {
+    pub kw: f32,
+    pub until: Option<u64>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Outlet {
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub constraints: BTreeMap<String, PowerConstraint>,
+    pub charger_id: ChargerId,
+    pub contact: Option<Contact>,
+    pub status: ChargerStatus,
+    pub reservation: Option<Reservation>,
+    pub limit_until: Option<u64>,
+    pub(super) session_serial: u64,
+    pub active_fault: Option<FaultType>,
+    pub fault_reported: bool,
     #[serde(skip)]
     pub(super) register: kwt_engine::control::Register,
     #[serde(skip)]
     pub(super) metered_attempt: Option<u64>,
+    /// The ledger tracks a physical installation even if an earlier
+    /// outlet is removed. Initial sites keep their original sale keys.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) ledger_key: Option<String>,
     pub opening_wh: f64,
     pub sale: Option<f32>,
     pub pad: (i32, i32),
     pub leads: Vec<ConnectorStandard>,
     pub rating: f32,
     pub kw: f32,
+    #[serde(default)]
+    pub requested_kw: f32,
     pub wh: f64,
     pub revenue: f32,
     pub receipts: u64,
     pub attempt: u64,
     pub charging: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) remote_stop: bool,
+    /// Legacy display value. Use active_fault for typed fault handling.
     pub fault: Option<String>,
     pub limit: Option<f32>,
     pub engaged: Option<usize>,
     pub disabled: bool,
+    #[serde(default)]
+    pub withdrawing: bool,
+    #[serde(default)]
+    pub finish: u8,
+    #[serde(default)]
+    pub awaiting_admission: bool,
     pub jammed: bool,
 }
 
@@ -59,10 +101,42 @@ pub struct Observations {
     pub trace: Vec<Event>,
 }
 
+impl Outlet {
+    pub(super) fn installed(
+        charger_id: ChargerId,
+        grid: &kwt_engine::grid::SiteGrid,
+        pad: (i32, i32),
+    ) -> Self {
+        let mut outlet = Self {
+            charger_id,
+            pad,
+            ..default()
+        };
+        if let Some(model) = grid.get_tile(pad.0, pad.1).and_then(|t| t.charger_type) {
+            let leads = model.lead_set();
+            outlet.rating = model.power_kw();
+            outlet.leads = (0..leads.count()).map(|i| leads.standard(i)).collect();
+        }
+        outlet
+    }
+}
+
 pub(super) fn install(app: &mut App, units: Vec<(i32, i32)>) {
+    // A client may join at tick zero before the first observation system runs.
+    let site = app.world().resource::<StationSite>();
     let outlets = units
         .into_iter()
-        .map(|pad| Outlet { pad, ..default() })
+        .enumerate()
+        .map(|(i, pad)| {
+            Outlet::installed(
+                ChargerId {
+                    location: site.id,
+                    serial: i as u64 + 1,
+                },
+                &site.grid,
+                pad,
+            )
+        })
         .collect();
     app.insert_resource(Observations {
         outlets,
@@ -109,6 +183,9 @@ fn observe(
     mut obs: ResMut<Observations>,
     drivers: Query<ObservedDriver>,
     chargers: Query<(&Charger, &Binding, &kwt_engine::control::OutletControl)>,
+    index: Res<ChargerIndex>,
+    mut pending: ResMut<PendingEvents>,
+    mut reports: MessageReader<kwt_engine::lifecycle::ChargerFaultEvent>,
 ) {
     obs.tick += 1;
     let tick = obs.tick;
@@ -145,13 +222,31 @@ fn observe(
         let state = Visit {
             position: pos.translation.truncate().to_array(),
             heading: motion.target_rotation,
+            vehicle: d.vehicle_type,
+            target_kwh: d.charge_needed_kwh,
+            inlet: d.inlet,
             speed: motion.rolling_speed,
             stage: stage.to_owned(),
             movement: format!("{:?}", motion.phase),
             bay: d.assigned_bay,
             outlet,
+            charger_id: outlet.map(|i| obs.outlets[i].charger_id),
             kwh: d.charge_received_kwh,
             cursor: handoff.map_or(0., |h| h.cursor),
+            stage_progress: handoff.map_or(0., |h| {
+                let t = h.timing;
+                let (from, to) = match stage {
+                    "parked" | "board" => (0., t.exit),
+                    "approach" | "walk_back" => (t.exit, t.lift),
+                    "lift" | "dock" => (t.lift, t.take),
+                    "carry" => (t.take, t.cover),
+                    "open_cover" => (t.cover, t.align),
+                    "return_lead" => (t.take, t.align),
+                    "insert" | "extract" => (t.align, t.seat),
+                    _ => (t.seat, t.end),
+                };
+                ((h.cursor - from) / (to - from).max(f32::EPSILON)).clamp(0., 1.)
+            }),
         };
         let old = obs.active.insert(d.id.clone(), state.clone());
         if old.is_none() {
@@ -172,7 +267,6 @@ fn observe(
                 meter.metered_attempt = Some(meter.attempt);
             }
             meter.register.read(state.kwh);
-            meter.wh = meter.register.wh;
         }
         if old.as_ref().is_none_or(|s| {
             s.stage != stage
@@ -193,36 +287,50 @@ fn observe(
     obs.trace[first_event..].sort_unstable_by(|a, b| {
         (a.state.cursor == 0., &a.visit).cmp(&(b.state.cursor == 0., &b.visit))
     });
+    // An instant repair in the engine's wear/detection pass can leave no
+    // fault on the unit by Last. The actual message preserves both edges.
+    let auto_repairs: BTreeMap<_, _> = reports
+        .read()
+        .filter(|report| report.auto_remediated)
+        .map(|report| (report.charger_entity, report.fault_type))
+        .collect();
     obs.peak_queue = obs.peak_queue.max(waiting);
-    for (c, binding, control) in &chargers {
-        let outlet = obs
-            .outlets
-            .iter_mut()
-            .find(|o| Some(o.pad) == c.grid_position)
-            .unwrap();
-        if outlet.leads.is_empty() {
-            outlet.rating = c.rated_power_kw;
-            outlet.leads = (0..c.lead_count())
-                .map(|i| c.lead_set().standard(i))
-                .collect();
-        }
+    for outlet in &mut obs.outlets {
+        let (x, y) = outlet.pad;
+        let id = index
+            .get_by_position(outlet.charger_id.location, x, y)
+            .expect("installed pad");
+        let (c, binding, control) = chargers.get(id).expect("configured cabinet");
         if outlet.attempt != binding.attempt {
             outlet.opening_wh = outlet.wh;
             outlet.attempt = binding.attempt;
         }
-        outlet.charging = c.is_charging;
-        outlet.fault = c.current_fault.map(|f| format!("{f:?}"));
-        outlet.limit = control.ceiling_kw;
-        outlet.kw = c.flow.output_kw;
-        outlet.engaged = c.connectors.engaged;
-        outlet.disabled = c.is_disabled;
-        outlet.jammed = c.connectors.jammed;
-        outlet.revenue = c.total_revenue;
-        outlet.sale = c
-            .receipt
-            .as_ref()
-            .filter(|r| r.serial != outlet.receipts)
-            .map(|r| r.revenue);
-        outlet.receipts = c.receipt.as_ref().map_or(0, |r| r.serial);
+        if let Some(head) = c.connectors.engaged
+            && outlet.contact.is_none()
+            && let Some((driver, ..)) = drivers.iter().find(|(_, _, _, op, _)| {
+                op.is_some_and(|op| op.charger == id && op.phase == PlugPhase::Seated)
+            })
+        {
+            outlet.connect(
+                &driver.id,
+                (!driver.evcc_id.is_empty()).then_some(driver.evcc_id.as_str()),
+                head,
+                control.supervised,
+                &mut pending.0,
+            );
+        }
+        outlet.read_meter(c, &mut pending.0);
+        if let Some(&fault) = auto_repairs.get(&id)
+            && outlet.active_fault != Some(fault)
+        {
+            let charger = outlet.charger_id;
+            pending.0.push(Transition::FaultRaised { charger, fault });
+            pending.0.push(Transition::FaultCleared {
+                charger,
+                fault,
+                reported: false,
+            });
+        }
+        outlet.hardware(c, binding, control, &mut pending.0);
     }
 }

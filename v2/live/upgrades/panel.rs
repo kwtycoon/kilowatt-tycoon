@@ -224,7 +224,14 @@ pub(super) fn spawn(commands: &mut Commands, art: &Art, page: &Page, site: &Site
                 });
             if let Some(id) = page.focus {
                 let index = ALL.iter().position(|&n| n == id).unwrap();
-                detail(drawer, art, &Offer::for_id(id), page.status[index], site);
+                detail(
+                    drawer,
+                    art,
+                    &Offer::for_id(id),
+                    page.status[index],
+                    site,
+                    page.restriction,
+                );
                 return;
             }
             for group in Group::ALL {
@@ -390,6 +397,7 @@ fn detail(
     offer: &Offer,
     status: Status,
     site: &SiteState,
+    restriction: Option<&str>,
 ) {
     let id = offer.id;
     parent.spawn((
@@ -457,7 +465,7 @@ fn detail(
                 _ => {}
             }
         });
-    action(parent, art, id, status, site.id);
+    action(parent, art, id, status, site.id, restriction);
 }
 
 fn action(
@@ -466,23 +474,29 @@ fn action(
     id: UpgradeId,
     status: Status,
     site: SiteId,
+    restriction: Option<&str>,
 ) {
     use UpgradeId::*;
+    let verb = if id == DemandBoost {
+        "Activate"
+    } else {
+        "Install"
+    };
     let cost = SiteUpgrades::get_cost(id);
-    let primary = matches!(status, Status::Available | Status::Locked(_));
+    let primary =
+        matches!(status, Status::Locked(_)) || status == Status::Available && restriction.is_none();
     // A prerequisite opens its own comparison. No button buys a bundle.
     let (label, control, caption) = match status {
         Status::Available => {
-            let verb = if id == DemandBoost {
-                "Activate"
+            if let Some(reason) = restriction {
+                (format!("{reason}   ·   {}", money(cost)), None, "")
             } else {
-                "Install"
-            };
-            (
-                format!("{verb}   ·   {}", money(cost)),
-                Some(Control::Install(id)),
-                "",
-            )
+                (
+                    format!("{verb}   ·   {}", money(cost)),
+                    Some(Control::Install(id)),
+                    "",
+                )
+            }
         }
         Status::Locked(required) => (
             format!("View {}", required.display_name()),
@@ -533,7 +547,11 @@ fn action(
                 },
             ));
             if let Control::Install(upgrade_id) = action {
-                b.insert((ui::UpgradeButton { upgrade_id }, ui::UpgradeStation(site)));
+                b.insert((
+                    ui::UpgradeButton { upgrade_id },
+                    ui::UpgradeStation(site),
+                    Name::new(format!("{verb} {}", id.display_name())),
+                ));
             }
         }
         b.with_child(art.label(

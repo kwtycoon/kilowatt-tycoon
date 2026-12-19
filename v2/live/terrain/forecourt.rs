@@ -13,14 +13,12 @@ const STRIPE: u32 = 0xe9e6d8;
 const OCHRE: u32 = 0xf5ac25;
 // The front corner of a turning pickup swings to 4.12 m before it
 // reverses into the curbside row. Leave pavement under the entire arc.
-const RECESS: f32 = 2.28;
-pub(in crate::live) const LAWN_TOP: f32 = 0.049;
+pub(in crate::live) use kilowatt_tycoon::helpers::footpaths::LAWN_TOP;
+use kilowatt_tycoon::helpers::footpaths::{RECESS, setback};
 
 /// The opening in the west fence is opposite the operator's starting point.
 /// The street centre is half a tile north of the entry lane.
-pub(in crate::live) fn fleet_gate(grid: &SiteGrid) -> i32 {
-    grid.entry_pos.1 - (crate::live::host::MEETING_POINT / bay::PITCH - 0.5).round() as i32
-}
+pub(in crate::live) use kilowatt_tycoon::helpers::footpaths::fleet_gate;
 #[cfg(test)]
 use kilowatt_tycoon::helpers::parking::{HEAD, MOUTH};
 
@@ -361,32 +359,7 @@ fn foundation(b: &mut Block, grid: &SiteGrid, i: i32, j: i32, p: Vec3, sign: f32
 
 // Keep the bumper clear of a grass verge. Include the intervening drive
 // tiles so a bank of stalls has a single, continuous curb.
-fn setback(grid: &SiteGrid, i: i32, j: i32, dy: i32) -> f32 {
-    let facing = if dy > 0 {
-        ParkingBaySouth
-    } else {
-        ParkingBayNorth
-    };
-    let next = grid.get_content(i, j + dy);
-    if next == facing
-        || (next == Lot
-            && [-1, 1]
-                .iter()
-                .any(|dx| grid.get_content(i + dx, j + dy) == facing))
-    {
-        RECESS
-    } else {
-        0.
-    }
-}
-
-/// Offset in scene Z and depth of the turf. The ends recessed behind a
-/// parking bay are asphalt at road height, even on a buildable tile.
-pub(in crate::live) fn lawn_span(grid: &SiteGrid, i: i32, j: i32) -> (f32, f32) {
-    let north = setback(grid, i, j, 1);
-    let south = setback(grid, i, j, -1);
-    ((north - south) * 0.5, bay::PITCH - north - south)
-}
+pub(in crate::live) use kilowatt_tycoon::helpers::footpaths::lawn_span;
 
 pub(super) fn verge(
     b: &mut Block,

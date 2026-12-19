@@ -108,6 +108,8 @@ pub(super) fn escape(
             );
             mode.drawer = false;
             super::deck::cancel_tool(&mut build);
+        } else if mode.connected {
+            mode.local_menu = true;
         } else {
             return;
         }

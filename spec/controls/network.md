@@ -1,0 +1,66 @@
+# Network control and host operations
+
+[Inventory](README.md) · [Object rules](objects.md) · [Code references](sources.md)
+
+This catalog covers the game boundary. Host equipment and protocol work belongs to the [network interface](../NETWORK_INTERFACE.md). The game runs in every tab. One shared company advances independently of the camera. [Session](../../src/network.rs) holds each tab’s view and pending input. The [deck](../../v2/live/deck/network.rs) shows ownership where solo speed controls normally sit. The [private host](../CONNECTED_PLAY.md) decides who can see or operate the network. A request to take control is available to an eligible observer and does not grant control by itself.
+
+## One controller across every site
+
+| Control | Object | Access | Today | Context and expected outcome | Source |
+| --- | --- | --- | --- | --- | --- |
+| Check the displayed station before submitting | Sites | Local | View | Bind to the last displayed subscription, authority revision, site and installation. Drop a late click after handoff, reconnect or replacement, but keep clicks across routine meter changes. This check never grants permission. | [Ui.StationInput](../../src/ui/station_input.rs), [Fn.remember](../../src/ui/station_input.rs), [Fn.StationInput.act](../../src/ui/station_input.rs) |
+| See the controller | Session | Read | View | Show Connecting, Disconnected, Unclaimed, In control or the current owner's display name. Two tabs belonging to one user are different connections. Only one can have yours set. | [Ui.Session](../../src/network.rs), [Ui.Control](../../src/network.rs), [Fn.readings](../../v2/live/deck/network.rs), Grant.Owner |
+| See why a change is unavailable | Session | Read | View | The drawer and purchase preview show View only, Offline or Station only when appropriate. Management settings, prices and quotes remain visible without authority. | [Fn.station_restriction](../../src/ui/station_input.rs) |
+| Take control or request it | Session | Host | Host | For an eligible non-owner without a pending request, submit against the displayed revision. Show Requested until the host replies. Simultaneous claims must produce one owner. | Control.Request, Grant.Control |
+| Give control to the requester | Session | Host | Host | Only the owner may approve the requester shown at that revision. Invalidate the old grant everywhere. Continue the same visits, work and simulation. | Control.Handoff |
+| Release control | Session | Host | Host | Only the owner may give it up. The host chooses the next state. Keep the company running even when no one is in control. | Control.Release, Grant.Release |
+| Check grant changes | Session | Host | Host | Bind the request to the state painted on the button. The host checks sender, revision and requester. A different request, handoff or disconnection invalidates outstanding input. | Intent.Control, [Ui.Binding](../../v2/live/deck/network.rs), [Fn.press](../../v2/live/deck/network.rs) |
+| Join, resync or accept a tick | Session | Read | Routed | Use a full snapshot on entry, subscription change or restore. Reset interpolation and grants, retain a still-visible site, and require strictly increasing ticks for subsequent pushes. | [Fn.snapshot](../../v2/live/network/web.rs) |
+| Receive ownership | Session | Host | Host | Install a fresh per-connection grant after a full snapshot. Reject a stale revision or ownership with no owner. A changed revision clears queued actions. | [Fn.control](../../v2/live/network/web.rs) |
+| Interpolate | Session | Local | View | Use the last two snapshots for display. No local tick, extra settlement or additional passenger admission follows from a redraw. | [Fn.present](../../v2/live/network/web.rs) |
+| Disconnect | Session | Local | View | Show the last confirmed frame and disable writes. Discard pending input. Rejoin with a full frame and grant before enabling any new writes. | [Fn.disconnect](../../v2/live/network/web.rs) |
+| Send player changes | Session | Host | Host | Drain the bounded queue with its grant revision. Each command binds the displayed site and installation. Host validates identity, grant, scope, ordering and retries before applying the action once. Client holds at most 32 pending intents. | [Fn.take_intents](../../v2/live/network/web.rs), Intent.Game |
+| Raw Rust command path | Integration | Internal | Internal | Legacy Session submission can serialize a different command under the same outer key. The full game consumer decodes GameCommand only. Never turn a parse failure into a raw-command fallback. | Intent.Command |
+
+## Other entry points into the same simulation
+
+| Control | Object | Access | Today | Context and expected outcome | Source |
+| --- | --- | --- | --- | --- | --- |
+| Apply a station input | Integration | Host | Host | The trusted Network API routes to one site. Player operations go through the narrower Game.Operate allowlist and their individual object rules. | Network.Site |
+| Change local time offset | Integration | Host | Host | Use the engine's validated offset and preserve tick continuity. A client timezone change has no effect on station time. | Input.ZoneChange |
+| Set a direct flat price | Integration | Host | Host | This trusted input accepts $0.10–2.00 and updates the campaign's flat value when applied through Company. The regular Pricing controls have their own rule set. | Input.Price |
+| Inject a fault | Integration | Internal | Internal | Scenario setup requires a healthy idle cabinet. The game exposes fault response separately. | Input.Fault |
+| Inject a jam | Integration | Internal | Internal | Scenario setup can jam an active connector. The player can only respond through supported service actions. | Input.Jam |
+| Create work order | Integration | Host | Host | Use the network order ID, site, outlet, incident and priority. The player entry point is the dispatch action in Operations. | Network.Order |
+| Schedule an existing order | Integration | Host | Host | Check order ID, revision and optional window against the shared schedule before booking. A second tab cannot dispatch the same work again. | Network.Dispatch |
+| Register a fleet contract | Integration | Host | Host | Define a contract with its energy commitment. The in-game fleet offer, acceptance and reporting flow is tracked separately. | Network.Contract |
+| Book fleet work | Integration | Host | Host | Check booking ID, eligible sites, deadline, energy and terms. Do not confuse creating a booking with the player accepting an offer. | Network.Fleet |
+| Drain the network | Integration | Host | Host | Trusted lifecycle operation to wind down new traffic. Leaving a tab, failing a login or opening an ordinary menu must never initiate it. | Network.Drain |
+| Address equipment from a host | Integration | Host | Host | The server’s [typed operations](../../crates/kwt-server/src/command.rs) apply to a named network and a stable target. The HUD must only expose the actions that the game supports for that target. A host method never grants a player permission. | Network.Operate |
+
+## Trusted operations and in-game equivalents
+
+These are the server's stable operations. The embedding page forwards player commands through the game's checked path. A matching verb here never authorizes a browser to issue a trusted operation directly.
+
+| Control | Object | Access | Today | Context and expected outcome | Source |
+| --- | --- | --- | --- | --- | --- |
+| Authorize a contact | Integration | Host | Host | Match the visit and connector attempt. The regular inspector offers Admit and Decline for supervised contact. | Operation.Authorize |
+| Start a connected visit | Integration | Host | Host | The named visit must be physically connected. Admission remains part of the simulation. Do not spawn another visit. | Operation.Start |
+| Stop a session | Integration | Host | Host | Target the specific open session. An old Stop cannot affect the next vehicle. | Operation.Stop |
+| Set or clear an outlet ceiling | Integration | Host | Host | Address a stable charger with optional kW and expiry. The regular inspector supports limited presets and adjustments. | Operation.Limit |
+| Set or clear an external ceiling | Integration | Host | Host | Bind the stable charger and a named source. Reserve operator for the game. Changing or clearing a source leaves the other ceilings in place. The lowest active limit applies. | Operation.Constraint |
+| Set availability | Integration | Host | Host | Target the equipment, preserving any in-progress withdrawal until complete. | Operation.Availability |
+| Reset the charger | Integration | Host | Host | Match installed equipment. The regular inspector also validates fault context and current incident. | Operation.Reset |
+| Unlock a connector | Integration | Host | Host | Name the actual attempt. Confirm physical release. A successful request alone does not prove the lead is free. | Operation.Unlock |
+| Hold a charger | Integration | Host | Host | Bind a reservation ID, eligible visit and expiry tick to a physical charger. Fleet scheduling has its own business rules. | Operation.Reserve |
+| Cancel the hold | Integration | Host | Host | Check charger and reservation ID. A replacement reservation must survive an older cancellation. | Operation.CancelReservation |
+| Set or clear a site import limit | Integration | Host | Host | Apply an optional ceiling and expiry to the location. Keep this separate from a player’s power density setting. | Operation.Import |
+| Replace a tariff | Integration | Host | Host | Change the named site's tariff. In the game use the current mode, field and direction through Pricing. | Operation.SetTariff |
+
+## Request outcomes
+
+| Control | Object | Access | Today | Context and expected outcome | Source |
+| --- | --- | --- | --- | --- | --- |
+| Applied | Session | Read | Partial | The authoritative state has changed. Repaint from confirmation. The game bridge has no general per-request confirmation surface yet. | Outcome.Applied |
+| Pending | Session | Read | Partial | Accepted work still needs a physical result. Wait for an event or observation, keeping the object and attempt bound. A common pending indicator is still missing. | Outcome.Pending |
+| Rejected | Session | Read | Partial | Preserve current state. Use the reason to refresh or explain the stale offer. The host can read the reason today. A shared HUD error path is still needed. | Outcome.Rejected |

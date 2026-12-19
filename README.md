@@ -57,6 +57,9 @@ cargo v2-check
 # Try local changes in a muted 3D session using the same build settings
 cargo v2-dev
 
+# Open the same game on an in-process network of all built-in stations
+cargo v2-dev --network-demo
+
 # Updated/generate assets
 python3 tools/build_assets.py
 ```
@@ -68,6 +71,16 @@ Run `cargo v2 --mute`, choose an operator and select **Service shift** on the we
 Use `cargo v2 --mute` or `KW_MUTE=1 cargo run` to launch without speaker output. Native verification, captures and Codex runs are silent by default.
 
 ### WASM
+
+Build the browser and private host releases together with `make web` from the repository root after the setup below. Use `make web-game` or `make web-host` to rebuild only one.
+
+| Artifact | Use |
+| --- | --- |
+| `target/kwt-game-web.tar.gz` | Serve the regular game, including art and UI. Use `?network` for a host-supplied company. |
+| `target/kwt-web-release.json` | Check the paired game, Company, OCPP, OCPI, checkpoint and map versions and verify both archive hashes. |
+| `target/kwt-host.tar.gz` | Import the private host package with its JavaScript bindings, TypeScript declarations and Wasm binary. Keep this package separate from the public web root. |
+
+Both archives have unpacked siblings in `target/`. Run `node target/kwt-host/smoke.mjs` to try OCPP 1.6J and 2.0.1 with OCPI 2.3.0. The [integration guide](spec/PROTOCOL_INTEGRATION.md) shows how to load the bindings, run the company, forward protocol messages and restore a network.
 
 Run these commands from the repository root. The first three are one-time setup. Use Node.js 22.12+ for web asset processing.
 
@@ -85,6 +98,8 @@ The web build bundles startup assets and generates lower-detail models in Trunkâ
 For a silent browser session, open [`?mute=1#play`](http://127.0.0.1:8080/?mute=1#play). WebDriver sessions open silently by default.
 
 Direct links work with [`#play`](http://127.0.0.1:8080/#play) for 3D and [`?view=2d#play`](http://127.0.0.1:8080/?view=2d#play) for classic mode. For deployment, run `trunk build --release` and serve the entire `dist/` directory over HTTP, including `assets/` and `v2/`.
+
+For a portable archive of that release, run `npm --prefix v2 run game:bundle`. Extract `target/kwt-game-web.tar.gz` at the web root. The same game supports [connected play](spec/CONNECTED_PLAY.md) with `?network`. The embedding page supplies live observations and handles commands. The [game control inventory](spec/controls/README.md) maps the menus, actions, notifications and remaining differences between solo and connected play.
 
 The landing page waits for **Play** to start the engine. The 3D picker shows portraits while the station loads. **Rotate models** requests all three full models. Going straight into a company loads only your chosen operator. Keep both the original binaries and their `.gz` siblings from [the staging script](tools/stage_web_assets.sh) when deploying. The loader streams the compressed engine and falls back to the original if needed.
 

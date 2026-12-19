@@ -763,6 +763,8 @@ pub fn is_action_recommended(action: RadialMenuAction, charger: &Charger) -> boo
 // ============ Menu Interactions ============
 
 pub fn handle_radial_menu_buttons(
+    #[cfg(feature = "v2")] mut station_input: crate::ui::StationInput,
+    #[cfg(feature = "v2")] connected: Option<Res<crate::network::Displayed>>,
     mut commands: Commands,
     mut interaction_query: Query<
         (
@@ -825,6 +827,43 @@ pub fn handle_radial_menu_buttons(
                 *bg_color = BackgroundColor(BUTTON_BG_DISABLED);
             }
             Interaction::Pressed => {
+                #[cfg(feature = "v2")]
+                if station_input.shared() {
+                    use crate::network::Action;
+                    if !enabled {
+                        continue;
+                    }
+                    let Some(display) = connected.as_ref() else {
+                        continue;
+                    };
+                    let s = &display.0;
+                    let Some(outlet) = s
+                        .outlets
+                        .iter()
+                        .position(|o| Some(o.pad) == charger.grid_position)
+                    else {
+                        continue;
+                    };
+                    let incident = s.incidents[outlet];
+                    let action = match button.action {
+                        RadialMenuAction::Reboot => Action::Reboot { outlet, incident },
+                        RadialMenuAction::Dispatch => {
+                            let Some(incident) = incident else { continue };
+                            Action::Dispatch { outlet, incident }
+                        }
+                        RadialMenuAction::UpgradeAntiTheft => Action::CableProtection {
+                            outlet,
+                            enabled: !charger.anti_theft_cable,
+                        },
+                    };
+                    if station_input
+                        .act(crate::resources::SiteId(s.id), action)
+                        .is_ok()
+                    {
+                        *bg_color = BackgroundColor(BUTTON_BG_PRESSED);
+                    }
+                    continue;
+                }
                 // Track that the player attempted a radial menu action (for tip gating)
                 if enabled {
                     match button.action {

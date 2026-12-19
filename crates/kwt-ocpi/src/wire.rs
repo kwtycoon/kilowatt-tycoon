@@ -1,0 +1,451 @@
+//! OCPI 2.3.0 module envelopes. Here paths are logical paths relative
+//! to the advertised base. The caller supplies authenticated context.
+use super::*;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "UPPERCASE")]
+pub enum Method {
+    #[default]
+    Get,
+    Put,
+    Patch,
+    Post,
+    Delete,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Query {
+    pub offset: usize,
+    pub limit: Option<usize>,
+    pub date_from: Option<DateTime<Utc>>,
+    pub date_to: Option<DateTime<Utc>>,
+    #[serde(rename = "type")]
+    pub token_type: Option<TokenType>,
+    pub duration: Option<u32>,
+    pub response_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Request {
+    pub method: Method,
+    pub path: String,
+    #[serde(default)]
+    pub request_id: String,
+    #[serde(default)]
+    pub query: Query,
+    #[serde(default)]
+    pub body: Value,
+}
+impl Request {
+    pub fn get(path: &str) -> Self {
+        Self {
+            path: path.into(),
+            ..Self::default()
+        }
+    }
+    pub fn post(path: &str, id: &str, body: Value) -> Self {
+        Self {
+            path: path.into(),
+            request_id: id.into(),
+            method: Method::Post,
+            body,
+            ..Self::default()
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Response {
+    pub status: u16,
+    pub headers: BTreeMap<String, String>,
+    pub body: Value,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Outbound {
+    pub id: u64,
+    pub method: Method,
+    /// Logical module path or the peer's opaque response_url. Hosts
+    /// must resolve and allow-list callback destinations before sending.
+    pub path: String,
+    pub body: Value,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(super) struct Delivery {
+    pub msg: Outbound,
+    pub issued: bool,
+    pub authorization: Option<Authorization>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(super) struct Cached {
+    pub req: Request,
+    pub response: Response,
+}
+
+const PAGE: usize = 100;
+const ENDPOINTS: &[(&str, &str)] = &[
+    ("credentials", "RECEIVER"),
+    ("locations", "SENDER"),
+    ("tariffs", "SENDER"),
+    ("sessions", "SENDER"),
+    ("cdrs", "SENDER"),
+    ("tokens", "RECEIVER"),
+    ("commands", "RECEIVER"),
+    ("chargingprofiles", "RECEIVER"),
+];
+
+impl Cpo {
+    pub(super) fn response(&self, status: u16, code: u16, message: &str, data: Value) -> Response {
+        let mut body = json!({"status_code":code,"status_message":message,"timestamp":self.time()});
+        if !data.is_null() {
+            body["data"] = data;
+        }
+        Response {
+            status,
+            body,
+            headers: BTreeMap::new(),
+        }
+    }
+    pub(super) fn ok(&self, data: Value) -> Response {
+        self.response(200, 1000, "Success", data)
+    }
+    pub(super) fn invalid(&self) -> Response {
+        self.response(400, 2001, "Invalid or missing parameters", Value::Null)
+    }
+    pub(super) fn missing(&self) -> Response {
+        self.response(404, 2000, "Object not found", Value::Null)
+    }
+    pub(super) fn unsupported(&self) -> Response {
+        self.response(405, 2000, "Method not supported", Value::Null)
+    }
+    fn details(&self) -> Value {
+        let endpoints:Vec<_>=ENDPOINTS.iter().map(|(name,role)|json!({
+            "identifier":name,"role":role,"url":format!("{}/{VERSION}/{name}",self.config.base_url)
+        })).collect();
+        json!({"version":VERSION,"endpoints":endpoints})
+    }
+
+    /// The host owns the registration record and exchange of secrets.
+    /// Return only the current local credential. Nothing is cached here.
+    pub fn credentials(&self, request: &Request, registered: bool, local_token: &str) -> Response {
+        use Method::*;
+        if !matches!(
+            request.path.trim_matches('/'),
+            "credentials" | "2.3.0/credentials"
+        ) {
+            return self.missing();
+        }
+        match request.method {
+            Post if registered => {
+                return self.response(405, 2000, "Already registered", Value::Null);
+            }
+            Get | Put | Delete if !registered => {
+                return self.response(405, 2000, "Not registered", Value::Null);
+            }
+            Delete => return self.ok(Value::Null),
+            Patch => return self.unsupported(),
+            Post | Put => {
+                let b = &request.body;
+                if !b["token"].as_str().is_some_and(valid_credential)
+                    || !b["url"].as_str().is_some_and(valid_url)
+                    || !b["roles"]
+                        .as_array()
+                        .is_some_and(|roles| !roles.is_empty() && roles.iter().all(valid_role))
+                {
+                    return self.invalid();
+                }
+            }
+            Get => {}
+        }
+        if !valid_credential(local_token) {
+            return self.response(500, 3000, "Local credential unavailable", Value::Null);
+        }
+        self.ok(json!({"token":local_token,"url":format!("{}/versions",self.config.base_url),
+            "roles":[{"role":"CPO","country_code":self.config.country_code,"party_id":self.config.party_id,
+                "business_details":{"name":self.config.name}}]}))
+    }
+
+    pub fn handle_request(&mut self, req: &Request) -> Response {
+        let path = req.path.trim_matches('/');
+        if req.method == Method::Get {
+            if path == "versions" {
+                return self.ok(
+                    json!([{"version":VERSION,"url":format!("{}/{VERSION}",self.config.base_url)}]),
+                );
+            }
+            if path == VERSION {
+                return self.ok(self.details());
+            }
+        }
+        let path = path.strip_prefix("2.3.0/").unwrap_or(path);
+        let parts: Vec<_> = path.split('/').collect();
+        match parts.as_slice() {
+            ["credentials"] => self.response(
+                400,
+                2001,
+                "Use host-mediated credential exchange",
+                Value::Null,
+            ),
+            ["tokens", country, party, uid] => self.token_request(req, country, party, uid),
+            ["commands", action] if req.method == Method::Post => {
+                self.once(req, |state| state.command(req, action))
+            }
+            ["chargingprofiles", session] => {
+                self.once(req, |state| state.profile_request(req, session))
+            }
+            ["sessions", session, "charging_preferences"] if req.method == Method::Put => {
+                if !self.sessions.contains_key(&session.to_ascii_uppercase()) {
+                    self.missing()
+                } else {
+                    self.ok(json!("PROFILE_TYPE_NOT_SUPPORTED"))
+                }
+            }
+            ["locations" | "sessions" | "tariffs" | "cdrs", ..] if req.method != Method::Get => {
+                self.unsupported()
+            }
+            [module @ ("locations" | "sessions" | "tariffs" | "cdrs")] => {
+                self.page(module, &req.query)
+            }
+            ["locations", location, rest @ ..] => self.get_location(location, rest),
+            ["tariffs", id] => self.get(self.tariffs.get(&id.to_ascii_uppercase())),
+            ["sessions", id] => self.get(self.session(id)),
+            ["cdrs", id] => self.get(self.cdr(id)),
+            ["commands", ..] => self.unsupported(),
+            _ => self.missing(),
+        }
+    }
+
+    fn get<T: Serialize>(&self, object: Option<&T>) -> Response {
+        object.map_or_else(|| self.missing(), |v| self.ok(json!(v)))
+    }
+    fn get_location(&self, id: &str, rest: &[&str]) -> Response {
+        let Some(location) = self
+            .locations
+            .values()
+            .find(|l| l.id.eq_ignore_ascii_case(id))
+        else {
+            return self.response(404, 2003, "Unknown location", Value::Null);
+        };
+        let Some((uid, tail)) = rest.split_first() else {
+            return self.ok(json!(location));
+        };
+        let Some(evse) = location
+            .evses
+            .iter()
+            .find(|e| e.uid.eq_ignore_ascii_case(uid))
+        else {
+            return self.missing();
+        };
+        match tail {
+            [] => self.ok(json!(evse)),
+            [id] => self.get(
+                evse.connectors
+                    .iter()
+                    .find(|c| c.id.eq_ignore_ascii_case(id)),
+            ),
+            _ => self.missing(),
+        }
+    }
+    fn page(&self, module: &str, q: &Query) -> Response {
+        if q.limit == Some(0) || q.date_from.zip(q.date_to).is_some_and(|(a, b)| a > b) {
+            return self.invalid();
+        }
+        let limit = q.limit.unwrap_or(PAGE).min(PAGE);
+        let mut count = 0;
+        let mut page = Vec::new();
+        let mut add = |updated: &str, value: &dyn Fn() -> Value| {
+            let Ok(time) = updated.parse::<DateTime<Utc>>() else {
+                return;
+            };
+            if q.date_from.is_some_and(|t| time < t) || q.date_to.is_some_and(|t| time >= t) {
+                return;
+            }
+            if count >= q.offset && page.len() < limit {
+                page.push(value());
+            }
+            count += 1;
+        };
+        match module {
+            "locations" => {
+                for v in self.locations.values() {
+                    add(&v.last_updated, &|| json!(v));
+                }
+            }
+            "tariffs" => {
+                for v in self.tariffs.values() {
+                    add(&v.last_updated, &|| json!(v));
+                }
+            }
+            "sessions" => {
+                for s in self.sessions.values() {
+                    add(&s.value.last_updated, &|| json!(s.value));
+                }
+            }
+            "cdrs" => {
+                for v in self.cdrs.values() {
+                    add(&v.last_updated, &|| json!(v));
+                }
+            }
+            _ => unreachable!(),
+        }
+        let mut result = self.ok(Value::Array(page));
+        result
+            .headers
+            .insert("X-Total-Count".into(), count.to_string());
+        result.headers.insert("X-Limit".into(), limit.to_string());
+        let next = q.offset.saturating_add(limit);
+        if next < count {
+            let mut link = format!(
+                "{}/{VERSION}/{module}?offset={next}&limit={limit}",
+                self.config.base_url
+            );
+            for (key, date) in [("date_from", q.date_from), ("date_to", q.date_to)] {
+                if let Some(d) = date {
+                    link.push_str(&format!(
+                        "&{key}={}",
+                        d.to_rfc3339_opts(SecondsFormat::AutoSi, true)
+                    ));
+                }
+            }
+            result
+                .headers
+                .insert("Link".into(), format!("<{link}>; rel=\"next\""));
+        }
+        result
+    }
+
+    fn once(&mut self, req: &Request, apply: impl FnOnce(&mut Self) -> Response) -> Response {
+        if req.request_id.trim().is_empty() || req.request_id.len() > 128 {
+            return self.invalid();
+        }
+        if let Some(c) = self
+            .recent
+            .iter()
+            .find(|c| c.req.request_id == req.request_id)
+        {
+            return if &c.req == req {
+                c.response.clone()
+            } else {
+                self.response(409, 2001, "Request ID reused", Value::Null)
+            };
+        }
+        let response = apply(self);
+        if self.recent.len() >= 512 {
+            self.recent.pop_front();
+        }
+        self.recent.push_back(Cached {
+            req: req.clone(),
+            response: response.clone(),
+        });
+        response
+    }
+
+    pub(super) fn queue(
+        &mut self,
+        method: Method,
+        path: String,
+        body: Value,
+        authorization: Option<Authorization>,
+    ) -> u64 {
+        self.next += 1;
+        let id = self.next;
+        self.outbox.insert(
+            id,
+            Delivery {
+                msg: Outbound {
+                    id,
+                    method,
+                    path,
+                    body,
+                },
+                issued: false,
+                authorization,
+            },
+        );
+        id
+    }
+    pub(super) fn push(&mut self, method: Method, module: &str, suffix: &str, body: Value) {
+        if !self.config.push {
+            return;
+        }
+        let path = if method == Method::Post {
+            module.into()
+        } else {
+            format!(
+                "{module}/{}/{}/{suffix}",
+                self.config.country_code, self.config.party_id
+            )
+        };
+        self.queue(method, path, body, None);
+    }
+    pub fn take_outbound(&mut self) -> Vec<Outbound> {
+        self.outbox
+            .values_mut()
+            .filter(|item| !item.issued)
+            .map(|item| {
+                item.issued = true;
+                item.msg.clone()
+            })
+            .collect()
+    }
+    pub fn in_flight(&self) -> impl Iterator<Item = &Outbound> {
+        self.outbox
+            .values()
+            .filter_map(|d| d.issued.then_some(&d.msg))
+    }
+    /// Explicit re-delivery keeps the same correlation ID. The host must
+    /// reconcile ambiguous POST outcomes before deciding to retry.
+    pub fn retry(&mut self, id: u64) -> Result<(), String> {
+        let d = self
+            .outbox
+            .get_mut(&id)
+            .filter(|d| d.issued)
+            .ok_or("unknown delivery")?;
+        d.issued = false;
+        Ok(())
+    }
+    pub fn receive_response(&mut self, id: u64, response: &Value) -> Result<(), String> {
+        let d = self
+            .outbox
+            .get(&id)
+            .filter(|d| d.issued)
+            .ok_or("unknown delivery")?;
+        if response["status_code"].as_u64() != Some(1000) {
+            return Err("peer did not acknowledge delivery".into());
+        }
+        if let Some(auth) = d.authorization.clone() {
+            self.authorization_result(auth, &response["data"])?;
+        }
+        self.outbox.remove(&id);
+        Ok(())
+    }
+}
+
+fn valid_role(role: &Value) -> bool {
+    role["role"].as_str().is_some_and(|s| !s.is_empty())
+        && role["country_code"]
+            .as_str()
+            .is_some_and(|s| s.len() == 2 && s.bytes().all(|b| b.is_ascii_alphabetic()))
+        && role["party_id"]
+            .as_str()
+            .is_some_and(|s| s.len() == 3 && s.bytes().all(|b| b.is_ascii_alphanumeric()))
+        && role["business_details"]["name"]
+            .as_str()
+            .is_some_and(|s| !s.is_empty() && s.len() <= 100)
+}
+fn valid_credential(value: &str) -> bool {
+    !value.is_empty() && value.len() <= 64 && !value.chars().any(char::is_control)
+}
+pub(super) fn valid_url(s: &str) -> bool {
+    s.strip_prefix("https://").is_some_and(|tail| {
+        tail.split(['/', '?'])
+            .next()
+            .is_some_and(|host| !host.is_empty() && !host.contains('@'))
+    }) && !s.contains(['#', '\\'])
+        && s.len() <= 255
+        && !s.chars().any(|c| c.is_control() || c.is_whitespace())
+}

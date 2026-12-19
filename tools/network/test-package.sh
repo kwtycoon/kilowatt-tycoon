@@ -1,0 +1,48 @@
+#!/bin/sh
+# Install the actual archive as an offline consumer. No project imports,
+# development symlinks or browser DOM types may mask a packaging error.
+set -eu
+cd "$(dirname "$0")/../.."
+out=${CARGO_TARGET_DIR:-target}
+archive=$(cd "$out" && pwd)/kwt-host.tar.gz
+compiler=${TSC:-"$PWD/v2/node_modules/.bin/tsc"}
+check=$(mktemp -d "${TMPDIR:-/tmp}/kwt-package.XXXXXX")
+trap 'rm -rf "$check"' EXIT
+cd "$check"
+printf '{"name":"kwt-integration-check","private":true,"type":"module"}\n' > package.json
+npm install --offline --ignore-scripts --no-audit --no-fund --no-save "$archive"
+cat > consumer.ts <<'TS'
+import { initSync, GameCompany, OcppStation, OcpiCpo, release_manifest } from '@kwt/host'
+import module from '@kwt/host/module.wasm'
+initSync({ module })
+export function start(configs: string) {
+  const epoch = '2026-01-01T00:00:00Z'
+  const company = GameCompany.with_id('trial', configs)
+  const charger = JSON.parse(company.equipment())[0].id
+  const station = new OcppStation(company, JSON.stringify(charger), 'ocpp2.0.1', epoch)
+  const cpo = new OcpiCpo(company, '{}', epoch)
+  const first: string = company.snapshot_since(0n)
+  const report: string = company.business_report()
+  const manifest: string = release_manifest()
+  return { company, station, cpo, first, report, manifest }
+}
+TS
+"$compiler" --target es2022 --lib ES2022,WebWorker --module nodenext --strict --noEmit consumer.ts
+node --input-type=module <<'JS'
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { initSync, release_manifest } from '@kwt/host'
+const manifestUrl = new URL(import.meta.resolve('@kwt/host/manifest.json'))
+const { bindings, ...compatibility } = JSON.parse(readFileSync(manifestUrl))
+for (const { file, sha256, bytes } of bindings) {
+  const body = readFileSync(new URL(file, manifestUrl))
+  assert.equal(body.byteLength, bytes)
+  assert.equal(createHash('sha256').update(body).digest('hex'), sha256)
+}
+const module = new WebAssembly.Module(readFileSync(new URL(import.meta.resolve('@kwt/host/module.wasm'))))
+initSync({ module })
+assert.deepEqual(JSON.parse(release_manifest()), compatibility)
+console.log('Verified all host bindings, digests and compatibility metadata')
+JS
+node node_modules/@kwt/host/smoke.mjs

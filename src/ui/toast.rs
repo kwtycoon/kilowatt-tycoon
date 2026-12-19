@@ -19,6 +19,11 @@ pub(super) use view::{hover_controls, mount_notices};
 #[require(NoticeHistory)]
 pub struct ToastContainer;
 
+/// A suggestion on a shared site opens the regular controls for inspection.
+/// Only an explicit choice there can request a change from the company.
+#[derive(Message)]
+pub struct ReviewPower(pub SiteId);
+
 /// A direct link into the station's upgrades, never an automatic purchase.
 #[derive(Component)]
 pub struct UpgradeHint {

@@ -15,6 +15,7 @@ pub const REPUTATION_GREEN_THRESHOLD: i32 = 80;
 pub const REPUTATION_RED_THRESHOLD: i32 = 40;
 
 /// Map an absolute reputation score to a UI color tier.
+#[cfg(feature = "graphics")]
 pub fn reputation_color(rep: i32) -> Color {
     if rep >= REPUTATION_GREEN_THRESHOLD {
         Color::srgb(0.4, 0.9, 0.4)
@@ -547,58 +548,62 @@ impl GameState {
     /// Called once at day-end before `verify_cash` and `daily_totals`.
     pub fn flush_site_costs(&mut self, sites: &mut HashMap<SiteId, SiteState>) {
         for site in sites.values_mut() {
-            let meter = &site.utility_meter;
-            if meter.total_energy_cost > 0.0 {
-                self.ledger.record_expense(
-                    meter.total_energy_cost,
-                    Account::Energy,
-                    "Grid electricity",
-                );
-            }
-            if meter.closing_demand_charge() > 0.0 {
-                self.ledger.record_expense(
-                    meter.closing_demand_charge(),
-                    Account::DemandCharge,
-                    "Peak demand charge",
-                );
-            }
-            // Round the combined credit once, then allocate its cents.
-            let total = ledger::posted_amount(meter.total_export_revenue) as f32;
-            let battery = (ledger::posted_amount(meter.battery_export_revenue) as f32).min(total);
-            if total > battery {
-                self.add_solar_export_revenue(total - battery);
-            }
-            if battery > 0. {
-                self.daily_history.current_day.battery_export_revenue += battery;
-                self.ledger
-                    .record_revenue(battery, Account::BatteryExport, "Battery grid export");
-            }
-            if site.pending_maintenance > 0.0 {
-                self.ledger.record_expense(
-                    site.pending_maintenance,
-                    Account::Maintenance,
-                    "Site maintenance",
-                );
-                site.pending_maintenance = 0.0;
-            }
-            if site.pending_amenity > 0.0 {
-                self.ledger.record_expense(
-                    site.pending_amenity,
-                    Account::Amenity,
-                    "Amenity operating costs",
-                );
-                site.pending_amenity = 0.0;
-            }
-            if site.pending_warranty > 0.0 {
-                self.ledger.record_expense(
-                    site.pending_warranty,
-                    Account::Warranty,
-                    "Warranty premium",
-                );
-                site.pending_warranty = 0.0;
-            }
-            site.utility_meter.reset();
+            self.flush_site(site);
         }
+    }
+
+    pub(crate) fn flush_site(&mut self, site: &mut SiteState) {
+        let meter = &site.utility_meter;
+        if meter.total_energy_cost > 0.0 {
+            self.ledger.record_expense(
+                meter.total_energy_cost,
+                Account::Energy,
+                "Grid electricity",
+            );
+        }
+        if meter.closing_demand_charge() > 0.0 {
+            self.ledger.record_expense(
+                meter.closing_demand_charge(),
+                Account::DemandCharge,
+                "Peak demand charge",
+            );
+        }
+        // Round the combined credit once, then allocate its cents.
+        let total = ledger::posted_amount(meter.total_export_revenue) as f32;
+        let battery = (ledger::posted_amount(meter.battery_export_revenue) as f32).min(total);
+        if total > battery {
+            self.add_solar_export_revenue(total - battery);
+        }
+        if battery > 0. {
+            self.daily_history.current_day.battery_export_revenue += battery;
+            self.ledger
+                .record_revenue(battery, Account::BatteryExport, "Battery grid export");
+        }
+        if site.pending_maintenance > 0.0 {
+            self.ledger.record_expense(
+                site.pending_maintenance,
+                Account::Maintenance,
+                "Site maintenance",
+            );
+            site.pending_maintenance = 0.0;
+        }
+        if site.pending_amenity > 0.0 {
+            self.ledger.record_expense(
+                site.pending_amenity,
+                Account::Amenity,
+                "Amenity operating costs",
+            );
+            site.pending_amenity = 0.0;
+        }
+        if site.pending_warranty > 0.0 {
+            self.ledger.record_expense(
+                site.pending_warranty,
+                Account::Warranty,
+                "Warranty premium",
+            );
+            site.pending_warranty = 0.0;
+        }
+        site.utility_meter.reset();
         self.cash = self.ledger.cash_balance_f32();
     }
 

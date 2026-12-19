@@ -13,7 +13,7 @@ use crate::systems::garage::Kit;
 use bevy::prelude::*;
 use bevy::sprite::Anchor;
 
-mod transaction;
+pub(crate) mod transaction;
 pub(crate) use transaction::try_place_tile;
 pub use transaction::{buy_opening, validate_placement, validate_placement_with_kit};
 
@@ -123,6 +123,7 @@ pub fn build_target(
 
 /// System to handle mouse clicks for tile placement
 pub fn build_placement_system(
+    #[cfg(feature = "v2")] mut station_input: crate::ui::StationInput,
     mut build_state: ResMut<BuildState>,
     mut game_state: ResMut<GameState>,
     mut multi_site: ResMut<MultiSiteManager>,
@@ -141,6 +142,11 @@ pub fn build_placement_system(
     if pointer.just_released && !pointer.just_pressed {
         build_state.is_dragging = false;
         build_state.last_placed_tile = None;
+        return;
+    }
+    // Selection belongs to the inspector, even on a buildable tile.
+    // It must never start a placement drag or send a company command.
+    if build_state.selected_tool == BuildTool::Select {
         return;
     }
     // Block placement when pointer is over any UI element (buttons, panels, etc.)
@@ -210,6 +216,19 @@ pub fn build_placement_system(
         return;
     }
 
+    #[cfg(feature = "v2")]
+    if station_input.shared() {
+        let tile = (grid_x, grid_y);
+        let action = crate::network::Action::Build {
+            tool: build_state.selected_tool,
+            tile,
+            kit,
+        };
+        if station_input.act(site.id, action).is_ok() {
+            build_state.last_placed_tile = Some(tile);
+        }
+        return;
+    }
     try_place_tile(
         &mut build_state,
         &mut game_state,

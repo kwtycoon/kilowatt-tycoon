@@ -61,20 +61,20 @@ impl PricingMode {
 // === Dynamic Pricing sub-structs ===
 
 /// Flat pricing: a single fixed $/kWh.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct FlatPricing {
     pub price_kwh: f32,
 }
 
 /// TOU-linked pricing: separate prices that switch with the utility schedule.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct TouPricing {
     pub off_peak_price: f32,
     pub on_peak_price: f32,
 }
 
 /// Cost-plus pricing: automatic markup over the utility buy rate with floor/ceiling.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct CostPlusPricing {
     /// Markup percentage over utility buy rate (e.g. 200.0 = 200%)
     pub markup_pct: f32,
@@ -83,7 +83,7 @@ pub struct CostPlusPricing {
 }
 
 /// Demand-responsive (surge) pricing based on charger utilization.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SurgePricing {
     pub base_price: f32,
     pub multiplier: f32,
@@ -96,7 +96,7 @@ pub struct SurgePricing {
 /// Lives on `ServiceStrategy` as `.pricing`. Separated so future buy-side
 /// TOU dynamics (grid import/export rates, event-driven tariffs) can live
 /// on `SiteEnergyConfig` without polluting this struct.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct DynamicPricingConfig {
     pub mode: PricingMode,
     pub flat: FlatPricing,

@@ -1,10 +1,10 @@
 //! Host-side application of validated inputs between completed intervals.
 use super::*;
 
-use kwt_engine::control::OutletControl;
+use kwt_engine::control::{OutletControl, VisitHolds};
 
-/// Wire IDs are bound to a physical attempt by the adapter. An attempt
-/// number is local to a site and changes on every new fitting.
+/// Legacy local controls use the current outlet index. Attempt numbers
+/// are local to a physical charger. Use Operation across refits and hosts.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Input {
@@ -62,13 +62,22 @@ pub(super) fn configure(
 pub(super) struct Mode(pub bool);
 
 pub(super) fn refresh(
-    obs: Res<Observations>,
+    mut obs: ResMut<Observations>,
     mut units: Query<(&mut Charger, &mut Binding, &mut OutletControl)>,
 ) {
+    let now = obs.tick;
     for (mut c, mut binding, mut control) in &mut units {
-        if binding.expires.is_some_and(|end| obs.tick >= end) {
-            control.ceiling_kw = None;
-            binding.expires = None;
+        if let Some(outlet) = obs
+            .outlets
+            .iter_mut()
+            .find(|o| Some(o.pad) == c.grid_position)
+            && outlet
+                .constraints
+                .values()
+                .any(|limit| limit.until.is_some_and(|end| now >= end))
+        {
+            outlet.expire_constraints(now);
+            (control.ceiling_kw, binding.expires) = outlet.effective_limit();
         }
         if c.connectors.engaged.is_none() {
             control.permit = None;
@@ -79,8 +88,54 @@ pub(super) fn refresh(
     }
 }
 
+impl Outlet {
+    pub(super) fn effective_limit(&self) -> (Option<f32>, Option<u64>) {
+        self.constraints
+            .values()
+            .min_by(|a, b| a.kw.total_cmp(&b.kw))
+            .map_or((None, None), |c| (Some(c.kw), c.until))
+    }
+    fn expire_constraints(&mut self, now: u64) {
+        self.constraints
+            .retain(|_, c| c.until.is_none_or(|until| until > now));
+    }
+}
+
 impl Station {
-    pub(super) fn entity(&self, outlet: usize) -> Result<Entity, &'static str> {
+    pub(super) fn set_ceiling(
+        &mut self,
+        outlet: usize,
+        source: &str,
+        kw: Option<f32>,
+        until: Option<u64>,
+    ) -> Result<(), &'static str> {
+        let id = self.entity(outlet)?;
+        let tick = self.tick();
+        if kw.is_some_and(|k| !k.is_finite() || k < 0.) || until.is_some_and(|end| end <= tick) {
+            return Err("invalid or expired limit");
+        }
+        let w = self.world_mut();
+        let (effective, expires) = {
+            let mut obs = w.resource_mut::<Observations>();
+            let o = &mut obs.outlets[outlet];
+            o.expire_constraints(tick);
+            if let Some(kw) = kw {
+                if o.constraints.len() >= 32 && !o.constraints.contains_key(source) {
+                    return Err("too many independent constraints");
+                }
+                o.constraints
+                    .insert(source.to_string(), PowerConstraint { kw, until });
+            } else {
+                o.constraints.remove(source);
+            }
+            o.effective_limit()
+        };
+        w.get_mut::<OutletControl>(id).unwrap().ceiling_kw = effective;
+        w.get_mut::<Binding>(id).unwrap().expires = expires;
+        self.sync_outlet(outlet, id);
+        Ok(())
+    }
+    pub fn entity(&self, outlet: usize) -> Result<Entity, &'static str> {
         let (x, y) = self
             .observations()
             .outlets
@@ -95,19 +150,27 @@ impl Station {
     }
 
     pub fn apply(&mut self, input: &Input) -> Result<(), &'static str> {
+        self.apply_control(input).map(|_| ())
+    }
+
+    pub(super) fn apply_control(&mut self, input: &Input) -> Result<CommandStatus, &'static str> {
+        use CommandStatus::{Applied, Pending};
         use Input::*;
+        let mut outcome = Applied;
         let tick = self.tick();
         let outlet = match *input {
             ZoneChange { seconds } => {
                 self.config.start = self.engine.change_offset(seconds)?;
-                return Ok(());
+                return Ok(Applied);
             }
             Price { price } => {
                 if !(0.1..=2.).contains(&price) {
                     return Err("invalid price");
                 }
-                self.set_price(price);
-                return Ok(());
+                let mut tariff = self.site().pricing.clone();
+                tariff.flat.price_kwh = price;
+                self.set_tariff(&tariff)?;
+                return Ok(Applied);
             }
             Import { kw, until } => {
                 if kw.is_some_and(|v| !v.is_finite() || v < 0.)
@@ -115,13 +178,25 @@ impl Station {
                 {
                     return Err("invalid import constraint");
                 }
-                self.engine
-                    .world_mut()
-                    .insert_resource(kwt_engine::control::ImportLimit { kw, until });
-                return Ok(());
+                let until = kw.and(until);
+                if self
+                    .world()
+                    .get_resource::<kwt_engine::control::ImportLimit>()
+                    .map_or((None, None), |v| (v.kw, v.until))
+                    != (kw, until)
+                {
+                    self.engine
+                        .world_mut()
+                        .insert_resource(kwt_engine::control::ImportLimit { kw, until });
+                    self.emit(Transition::ImportLimitChanged { kw, until });
+                }
+                return Ok(Applied);
             }
-            Limit { outlet, .. }
-            | Availability { outlet, .. }
+            Limit { outlet, kw, until } => {
+                self.set_ceiling(outlet, "operator", kw, until)?;
+                return Ok(Applied);
+            }
+            Availability { outlet, .. }
             | Admission { outlet, .. }
             | Stop { outlet, .. }
             | Fault { outlet }
@@ -129,20 +204,24 @@ impl Station {
         };
         let id = self.entity(outlet)?;
         let w = self.engine.world_mut();
-        let c = w.get::<Charger>(id).unwrap();
+        let c = w.get::<Charger>(id).ok_or("installation missing")?;
         match *input {
-            ZoneChange { .. } | Price { .. } | Import { .. } => unreachable!(),
-            Limit { kw, until, .. } => {
-                if kw.is_some_and(|k| !k.is_finite() || k < 0.)
-                    || until.is_some_and(|end| end <= tick)
-                {
-                    return Err("invalid or expired limit");
-                }
-                w.get_mut::<OutletControl>(id).unwrap().ceiling_kw = kw;
-                w.get_mut::<Binding>(id).unwrap().expires = until;
-            }
+            ZoneChange { .. } | Price { .. } | Import { .. } | Limit { .. } => unreachable!(),
             Availability { enabled, .. } => {
+                if enabled && (c.isolated || c.connectors.service) {
+                    return Err("service hold");
+                }
+                if !enabled
+                    && w.resource::<Observations>().outlets[outlet]
+                        .reservation
+                        .is_some()
+                {
+                    return Err("cabinet reserved");
+                }
                 let idle = !c.is_charging && c.connectors.engaged.is_none();
+                if !enabled && !idle {
+                    outcome = Pending;
+                }
                 w.get_mut::<OutletControl>(id).unwrap().withdraw = !enabled;
                 if enabled || idle {
                     w.get_mut::<Charger>(id).unwrap().is_disabled = !enabled;
@@ -156,7 +235,10 @@ impl Station {
             } => {
                 let head = c.connectors.engaged.ok_or("no contact")?;
                 let control = w.get::<OutletControl>(id).unwrap();
+                let observed = &w.resource::<Observations>().outlets[outlet];
+                let physical = observed.contact.as_ref().ok_or("no contact")?.attempt;
                 if !control.supervised
+                    || !observed.awaiting_admission
                     || control.permit.is_some()
                     || c.is_charging
                     || w.get::<Binding>(id).unwrap().attempt != attempt
@@ -181,6 +263,7 @@ impl Station {
                     })
                     .map(|(e, _, _)| e)
                     .ok_or("stale occupant")?;
+                let attempt = physical;
                 if allow {
                     w.get_mut::<OutletControl>(id).unwrap().permit = Some((entity, head));
                 } else {
@@ -189,12 +272,22 @@ impl Station {
                         w.get_mut::<Driver>(entity).unwrap().dismiss(entity, queue);
                     });
                 }
+                w.resource_mut::<Observations>().outlets[outlet].awaiting_admission = false;
+                w.resource_mut::<PendingEvents>()
+                    .0
+                    .push(Transition::AuthorizationDecided { attempt, allow });
+                outcome = Pending;
             }
             Stop { attempt, .. } => {
-                if !c.is_charging || w.get::<Binding>(id).unwrap().attempt != attempt {
+                if !c.is_charging
+                    || c.connectors.interrupted
+                    || w.get::<Binding>(id).unwrap().attempt != attempt
+                {
                     return Err("stale stop");
                 }
                 w.get_mut::<Charger>(id).unwrap().connectors.interrupted = true;
+                w.resource_mut::<Observations>().outlets[outlet].remote_stop = true;
+                outcome = Pending;
             }
             Jam { .. } => {
                 if !c.is_charging {
@@ -211,6 +304,30 @@ impl Station {
                     .inject_fault(FaultType::GroundFault, tick as f32 / HZ as f32);
             }
         }
-        Ok(())
+        self.sync_outlet(outlet, id);
+        Ok(outcome)
+    }
+}
+
+/// Rebuild world-local entity references at the start of every step. The
+/// checkpoint stores durable reservations on the outlet, never ECS handles.
+pub(super) fn reservations(
+    mut holds: ResMut<VisitHolds>,
+    mut obs: ResMut<Observations>,
+    mut pending: ResMut<PendingEvents>,
+    index: Res<ChargerIndex>,
+) {
+    holds.0.clear();
+    let now = obs.tick;
+    for outlet in &mut obs.outlets {
+        if let Some(reservation) = &outlet.reservation {
+            if now >= reservation.until {
+                outlet.end_reservation(ReservationEnd::Expired, &mut pending.0);
+            } else if let Some(id) =
+                index.get_by_position(outlet.charger_id.location, outlet.pad.0, outlet.pad.1)
+            {
+                holds.0.insert(id, reservation.visit.clone());
+            }
+        }
     }
 }

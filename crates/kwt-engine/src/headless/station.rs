@@ -1,9 +1,10 @@
 //! A single continuously operating passenger station. The caller supplies
 //! demand and elapsed ticks. Network and campaign policy are optional hosts.
 mod checkpoint;
+mod installation;
 pub use checkpoint::StationCheckpoint;
 mod service;
-use super::{Binding, Layout, Passengers, app, prepare};
+use super::{Binding, Layout, Passengers, app};
 use crate::{
     charger::Charger,
     charging::{DeliverySite, DeliveryTick, StationCharging},
@@ -48,6 +49,7 @@ impl FaultRolls {
 
 pub struct Station {
     app: App,
+    layout_revision: [u8; 32],
     pub tick: u64,
     pub periods: Periods,
     start: u32,
@@ -57,6 +59,10 @@ pub struct Station {
 pub struct StationSite {
     pub id: SiteId,
     pub name: String,
+    #[serde(default)]
+    pub popularity: f32,
+    #[serde(default)]
+    pub challenge_level: u8,
     pub pads: Vec<(i32, i32)>,
     /// Weather and transformer settings supplied by the station host.
     pub temperature_f: f32,
@@ -77,14 +83,25 @@ pub struct StationSite {
     pub solar: SolarState,
     pub battery: BessState,
     pub maintenance: f32,
+    /// A scripted field service visit uses a fixed amount of hands-on work.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fixed_repair_ticks: Option<u32>,
+    /// Travel already advanced by the coordinator for this field visit.
+    #[serde(default)]
+    pub repair_travel_ticks: u64,
     pub sessions: u64,
     pub revenue: f64,
     layout: Layout,
     #[serde(skip)]
     root: Option<Entity>,
     throttle: f32,
-    phases: PhaseLoads,
-    voltage: VoltageState,
+    pub phases: PhaseLoads,
+    pub voltage: VoltageState,
+    /// Increases only when the host commits a change to installed equipment.
+    #[serde(default)]
+    pub installation: u64,
+    #[serde(default)]
+    pub solar_policy: SolarExportPolicy,
 }
 
 impl LocalSite for StationSite {
@@ -136,13 +153,16 @@ impl Station {
         start: u32,
         seed: u64,
     ) -> Result<Self, String> {
-        let mut plan = layout.load(maps)?;
-        prepare(&mut plan.grid, &plan.units)?;
+        let plan = layout
+            .installed(maps)
+            .map_err(|e| format!("{layout:?}: {e}"))?;
         let mut app = app::<(), ()>(GameSpeed::Service);
         app.insert_resource(StationSite {
             id,
             layout,
             name: plan.template.name,
+            popularity: plan.template.popularity,
+            challenge_level: plan.template.challenge_level,
             pads: plan.units.iter().map(|(pad, _)| *pad).collect(),
             temperature_f: 77.,
             ambient_c: 25.,
@@ -161,9 +181,13 @@ impl Station {
             solar: default(),
             battery: default(),
             maintenance: 10.,
+            fixed_repair_ticks: None,
+            repair_travel_ticks: 0,
             sessions: 0,
             revenue: 0.,
             throttle: 1.,
+            installation: 0,
+            solar_policy: SolarExportPolicy::Never,
             phases: default(),
             voltage: default(),
         })
@@ -202,11 +226,18 @@ impl Station {
         schedule::energy(&mut app, dispatch, charge, promote, bill);
         Ok(Self {
             app,
+            layout_revision: plan.revision,
             start,
             tick: 0,
             periods: default(),
         })
     }
+
+    /// Identity of the installed map, dependencies and equipment.
+    pub fn layout_revision(&self) -> [u8; 32] {
+        self.layout_revision
+    }
+
     /// Install host resources and observers before the first tick.
     pub fn app_mut(&mut self) -> &mut App {
         &mut self.app
@@ -246,7 +277,12 @@ impl Station {
     }
 }
 
-fn install(rolls: Res<FaultRolls>, mut commands: Commands, mut site: ResMut<StationSite>) {
+fn install(
+    rolls: Res<FaultRolls>,
+    mut commands: Commands,
+    mut site: ResMut<StationSite>,
+    ids: Option<Res<installation::UnitIds>>,
+) {
     let installation = SiteInstallation::spawn(&mut commands, site.id, Vec2::ZERO);
     site.root = Some(installation.root);
     commands
@@ -258,10 +294,16 @@ fn install(rolls: Res<FaultRolls>, mut commands: Commands, mut site: ResMut<Stat
         if rolls.0.is_none() {
             c.connector_jam_chance = 0.;
         }
+        if let Some(saved) = ids.as_ref().and_then(|ids| ids.0.get(&c.grid_position?)) {
+            c.id.clone_from(saved);
+        }
         let id = installation.spawn_charger(&mut commands, model, c);
         commands.entity(id).insert(Binding::default());
     }
     installation.reconcile_transformers(&mut commands, &mut site.grid, []);
+    if ids.is_some() {
+        commands.remove_resource::<installation::UnitIds>();
+    }
 }
 
 fn spawn(
@@ -440,7 +482,7 @@ fn dispatch(
             bypass_throttle: false,
             sunlight: 1.,
             demand_multiplier: 1.,
-            solar_policy: SolarExportPolicy::Never,
+            solar_policy: s.solar_policy,
             import_multiplier: 1.,
             export_multiplier: 1.,
         },

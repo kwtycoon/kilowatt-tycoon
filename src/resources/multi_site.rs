@@ -473,6 +473,7 @@ impl SiteState {
         )
     }
 
+    #[cfg(feature = "graphics")]
     pub(crate) fn interval_price(&self, end: f32, seconds: f32) -> f32 {
         self.service_strategy.pricing.interval_price(
             &self.site_energy_config,
@@ -582,6 +583,7 @@ impl Default for MultiSiteManager {
 }
 
 impl MultiSiteManager {
+    #[cfg(feature = "graphics")]
     pub(crate) fn valid_site_ids(&self) -> bool {
         self.next_site_id > 0
             && self.next_site_id < u32::MAX
@@ -594,6 +596,7 @@ impl MultiSiteManager {
     /// Populate available sites from the loaded template cache
     ///
     /// This should be called after SiteTemplateCache is fully loaded.
+    #[cfg(feature = "graphics")]
     pub fn populate_from_cache(&mut self, cache: &super::SiteTemplateCache) {
         if !cache.loaded {
             warn!("populate_from_cache called before cache is fully loaded");
@@ -632,6 +635,7 @@ impl MultiSiteManager {
     /// The `tiled_assets` provides direct TMX data for building the grid (preferred).
     /// The `template_cache` provides fallback layout data if TMX is not available.
     /// The `game_data` provides handles to Tiled maps.
+    #[cfg(feature = "graphics")]
     pub fn rent_site(
         &mut self,
         listing: &SiteListingInfo,

@@ -1,9 +1,20 @@
-//! Native network coordinator. Every property uses an independent engine station.
+//! Network coordinator. Every property uses an independent engine station.
 use bevy::prelude::*;
+pub use command::*;
 pub use control::Input;
+pub use events::*;
+pub use identity::*;
+pub mod adapter;
+mod business;
+mod command;
+pub use business::{BusinessReport, ChargerReport, LocationReport, TechnicianTime};
+mod equipment;
+mod events;
+mod identity;
+mod transitions;
 use kwt_engine::{
-    charger::{Charger, ConnectorStandard, FaultType},
-    driver::{Driver, DriverState, PatienceLevel, VehicleType},
+    charger::Charger,
+    driver::{Driver, DriverState},
     handling::{ConnectorOperation, Handoff, PlugPhase},
     headless::{Binding, Station as EngineStation, StationSite},
     lifecycle::{ChargerIndex, DriverData},
@@ -15,17 +26,28 @@ use kwt_engine::{
         TechnicianState,
     },
 };
-pub use kwt_engine::{headless::Layout, period::HZ};
+pub use kwt_engine::{
+    charger::{ChargerType, ConnectorStandard, FaultType},
+    driver::{PatienceLevel, VehicleType},
+    headless::Layout,
+    period::HZ,
+    pricing::{DynamicPricingConfig, PricingMode},
+};
 pub use network::{Command, Network};
 pub use observe::*;
 use serde::{Deserialize, Serialize};
 mod checkpoint;
 mod contracts;
 mod control;
+mod installation;
+#[cfg(test)]
+mod interface_tests;
 mod network;
 mod observe;
 pub mod operations;
+mod scenario;
 mod service;
+pub use scenario::{Arrival, Scenario, ScheduledFault, TechnicianPlan};
 #[cfg(test)]
 mod tests;
 
@@ -71,8 +93,15 @@ impl Config {
 pub struct Station {
     engine: EngineStation,
     pub config: Config,
+    next_charger: u64,
 }
 
+#[cfg(target_arch = "wasm32")]
+fn maps() -> &'static std::path::Path {
+    std::path::Path::new("maps")
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn maps() -> std::path::PathBuf {
     std::env::var_os("KWT_MAPS")
         .map(std::path::PathBuf::from)
@@ -82,15 +111,14 @@ fn maps() -> std::path::PathBuf {
 }
 
 impl Station {
-    pub fn new(config: Config) -> Self {
+    pub fn new(config: Config) -> Result<Self, String> {
         let mut engine = EngineStation::new(
             maps(),
             SiteId(config.site),
             config.layout,
             config.start,
             config.seed,
-        )
-        .expect("invalid station layout");
+        )?;
         // Match the original station fixtures' weather and base equipment.
         let offset_f = if config.layout.parking_lot() {
             5.
@@ -108,33 +136,74 @@ impl Station {
                 .app_mut()
                 .insert_resource(kwt_engine::headless::FaultRolls::seeded(config.seed));
         }
-        Self::attach(engine, config)
+        Ok(Self::attach(engine, config))
     }
 
     fn attach(mut engine: EngineStation, config: Config) -> Self {
         let pads = engine.site().pads.clone();
         let app = engine.app_mut();
         app.insert_resource(control::Mode(config.supervised))
-            .add_systems(PreUpdate, (control::configure, control::refresh).chain());
+            .init_resource::<kwt_engine::control::VisitHolds>()
+            .init_resource::<scenario::DueFaults>()
+            .add_systems(
+                PreUpdate,
+                (
+                    control::configure,
+                    scenario::inject,
+                    control::refresh,
+                    control::reservations,
+                )
+                    .chain(),
+            );
 
         service::install(app);
+        let next_charger = pads.len() as u64 + 1;
         observe::install(app, pads);
-        Self { engine, config }
+        transitions::install(app);
+        Self {
+            engine,
+            config,
+            next_charger,
+        }
     }
 
     pub fn tick(&self) -> u64 {
         self.engine.tick
     }
+    /// Extension point for game rules acting on this live station.
+    pub fn world(&self) -> &World {
+        self.engine.world()
+    }
+    pub fn world_mut(&mut self) -> &mut World {
+        self.engine.world_mut()
+    }
     pub fn site(&self) -> &StationSite {
         self.engine.site()
+    }
+    pub fn closed_periods(&self) -> &[kwt_engine::metering::UtilityMeter] {
+        &self.engine.periods
     }
     pub fn observations(&self) -> &Observations {
         self.engine.world().resource::<Observations>()
     }
+    /// Standalone fixture helper. Network hosts use the validated tariff command.
     pub fn set_price(&mut self, price: f32) {
         self.engine.site_mut().pricing.flat.price_kwh = price;
     }
+
     pub fn step(&mut self) {
+        self.world_mut().resource_mut::<PendingEvents>().0.clear();
+        if self
+            .world()
+            .get_resource::<kwt_engine::control::ImportLimit>()
+            .and_then(|l| l.until)
+            .is_some_and(|end| self.tick() >= end)
+        {
+            self.emit(Transition::ImportLimitChanged {
+                kw: None,
+                until: None,
+            });
+        }
         if self.tick() < self.config.arrivals_until {
             self.engine.script();
         }

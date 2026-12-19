@@ -1,5 +1,5 @@
 //! Checkpoint the company and every site at the same committed tick.
-//! Protocol adapters and their transactional outbox remain in SQLite.
+//! Hosts coordinate their own protocol state using the saved event cursor.
 use super::*;
 use crate::{
     contracts::Agreements,
@@ -10,12 +10,18 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use kwt_engine::{control::Register, headless::StationCheckpoint};
 use std::collections::BTreeMap;
 
-const VERSION: u32 = 1;
+// Version 1 lacked physical installation identities and the event cursor.
+// Guessing them for an old, possibly refitted lot could target a successor.
+const VERSION: u32 = 2;
 const MAX_BYTES: usize = 128 * 1024 * 1024;
 
 #[derive(Serialize, Deserialize)]
 struct Company {
     version: u32,
+    network_id: NetworkId,
+    journal: events::Journal,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    scenario: Option<Scenario>,
     tick: u64,
     reporting_start: u64,
     draining: bool,
@@ -24,11 +30,14 @@ struct Company {
     fleet: BTreeMap<String, Booking>,
     agreements: Agreements,
     sites: Vec<Property>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    extension: Option<serde_json::Value>,
 }
 
 #[derive(Serialize, Deserialize)]
 struct Property {
     config: Config,
+    next_charger: u64,
     station: StationCheckpoint,
     arrivals: usize,
     exits: usize,
@@ -40,9 +49,19 @@ struct Property {
 }
 
 impl Network {
+    pub const CHECKPOINT_VERSION: u32 = VERSION;
     /// A single opaque zlib frame with an integrity check. The adapter
     /// never parses or rewrites the simulation's floating-point values.
     pub fn checkpoint(&mut self) -> Result<String, String> {
+        self.checkpoint_with(None)
+    }
+
+    /// Save optional game state at exactly the same commit boundary. A
+    /// caller unaware of the extension cannot silently discard it on load.
+    pub fn checkpoint_with(
+        &mut self,
+        extension: Option<serde_json::Value>,
+    ) -> Result<String, String> {
         let mut sites = Vec::with_capacity(self.sites.len());
         for s in self.sites.values_mut() {
             if s.tick() != self.tick || s.observations().tick != self.tick {
@@ -52,6 +71,7 @@ impl Network {
             let obs = s.observations();
             sites.push(Property {
                 config: s.config.clone(),
+                next_charger: s.next_charger,
                 station,
                 arrivals: obs.arrivals,
                 exits: obs.exits,
@@ -72,6 +92,9 @@ impl Network {
         }
         let data = Company {
             version: VERSION,
+            network_id: self.id.clone(),
+            journal: self.journal.clone(),
+            scenario: self.scenario.clone(),
             tick: self.tick,
             reporting_start: self.reporting_start,
             draining: self.draining,
@@ -79,13 +102,22 @@ impl Network {
             calendar: self.calendar.clone(),
             fleet: self.fleet.clone(),
             agreements: self.agreements.clone(),
+            extension,
             sites,
         };
         data.encode()
     }
 
     pub fn restore(encoded: &str) -> Result<Self, String> {
-        let data = Company::decode(encoded)?;
+        let (network, extra) = Self::restore_with(encoded)?;
+        if extra.is_some() {
+            return Err("checkpoint requires its game host".into());
+        }
+        Ok(network)
+    }
+
+    pub fn restore_with(encoded: &str) -> Result<(Self, Option<serde_json::Value>), String> {
+        let mut data = Company::decode(encoded)?;
         if data.version != VERSION || data.sites.is_empty() || data.reporting_start >= DAY {
             return Err("incompatible network checkpoint".into());
         }
@@ -93,6 +125,7 @@ impl Network {
         for property in data.sites {
             let Property {
                 config,
+                next_charger,
                 station,
                 arrivals,
                 exits,
@@ -113,7 +146,8 @@ impl Network {
             {
                 return Err("inconsistent site checkpoint".into());
             }
-            let mut engine = EngineStation::restore(maps(), station)?;
+            let mut engine =
+                EngineStation::restore(maps(), station).map_err(|e| format!("site {id}: {e}"))?;
             if !outlets
                 .iter()
                 .map(|(o, _, _)| o.pad)
@@ -134,6 +168,17 @@ impl Network {
                 outlets: outlets
                     .into_iter()
                     .map(|(mut o, register, attempt)| {
+                        if o.constraints.is_empty()
+                            && let Some(kw) = o.limit
+                        {
+                            o.constraints.insert(
+                                "operator".into(),
+                                PowerConstraint {
+                                    kw,
+                                    until: o.limit_until,
+                                },
+                            );
+                        }
                         o.register = register;
                         o.metered_attempt = attempt;
                         o
@@ -142,20 +187,153 @@ impl Network {
             };
             engine.world_mut().insert_resource(pending);
             let mut s = Station::attach(engine, config);
+            s.next_charger = next_charger;
             s.engine.world_mut().insert_resource(observations);
+            validate_identities(&mut s)?;
             sites.insert(id, s);
         }
-        Ok(Self {
-            sites,
-            tick: data.tick,
-            reporting_start: data.reporting_start,
-            draining: data.draining,
-            accounts: data.accounts,
-            calendar: data.calendar,
-            fleet: data.fleet,
-            agreements: data.agreements,
-        })
+        data.journal.validate(data.tick, &sites)?;
+        data.journal.totals.validate(data.tick, &sites)?;
+        if let Some(plan) = &data.scenario {
+            plan.validate(&sites, data.tick)?;
+        }
+        let work = data
+            .scenario
+            .as_ref()
+            .and_then(|s| s.technician.as_ref())
+            .map(|p| p.repair_ticks);
+        let travel = data
+            .scenario
+            .as_ref()
+            .and_then(|s| s.technician.as_ref())
+            .map_or(0, |t| t.travel_ticks);
+        if sites.values().any(|s| {
+            s.site().fixed_repair_ticks != work
+                || ![0, travel].contains(&s.site().repair_travel_ticks)
+        }) {
+            return Err("inconsistent technician plan".into());
+        }
+        Ok((
+            Self {
+                id: data.network_id,
+                journal: data.journal,
+                scenario: data.scenario,
+                sites,
+                tick: data.tick,
+                reporting_start: data.reporting_start,
+                draining: data.draining,
+                accounts: data.accounts,
+                calendar: data.calendar,
+                fleet: data.fleet,
+                agreements: data.agreements,
+            },
+            data.extension,
+        ))
     }
+}
+
+fn validate_identities(s: &mut Station) -> Result<(), String> {
+    use std::collections::BTreeSet;
+    let occupants = {
+        let world = s.world_mut();
+        world
+            .query::<(&Driver, &ConnectorOperation)>()
+            .iter(world)
+            .map(|(driver, op)| (op.charger, driver.id.clone()))
+            .collect::<BTreeMap<_, _>>()
+    };
+    let obs = s.observations();
+    let mut ids = BTreeSet::new();
+    let mut reservations = BTreeSet::new();
+    let mut visits = BTreeSet::new();
+    let mut active = BTreeSet::new();
+    if s.next_charger == 0 || s.next_charger >= u64::MAX - u64::from(u32::MAX) {
+        return Err("invalid charger identity counter".into());
+    }
+    for (i, o) in obs.outlets.iter().enumerate() {
+        let charger = o.charger_id;
+        let id = s.entity(i)?;
+        let c = s.world().get::<Charger>(id).ok_or("missing charger")?;
+        let binding = s.world().get::<Binding>(id).ok_or("missing binding")?;
+        let control = s
+            .world()
+            .get::<kwt_engine::control::OutletControl>(id)
+            .ok_or("missing charger control")?;
+        let lead = c.connectors.engaged;
+        if o.active_fault != c.current_fault
+            || o.fault != c.current_fault.map(|f| format!("{f:?}"))
+            || o.fault_reported != (c.current_fault.is_some() && c.fault_is_detected)
+            || o.status != o.hardware_status(c)
+            || o.charging != c.is_charging
+            || o.remote_stop && (!o.charging || !c.connectors.interrupted)
+            || o.jammed != c.connectors.jammed
+            || o.effective_limit() != (o.limit, o.limit_until)
+            || o.constraints.len() > 32
+            || o.constraints.iter().any(|(name, c)| {
+                name.is_empty() || name.len() > 64 || c.kw < 0. || !c.kw.is_finite()
+            })
+            || o.limit != control.ceiling_kw
+            || o.limit_until != binding.expires
+            || o.withdrawing != control.withdraw
+            || o.disabled != c.is_disabled
+            || o.wh != o.register.wh
+            || o.opening_wh > o.wh
+            || o.awaiting_admission
+                && (!control.supervised || control.permit.is_some() || o.charging || lead.is_none())
+        {
+            return Err("inconsistent charger state".into());
+        }
+        if charger.location != s.site().id
+            || charger.serial == 0
+            || charger.serial >= s.next_charger
+            || !ids.insert(charger)
+            || o.attempt != binding.attempt
+            || o.session_serial > o.attempt
+            || o.engaged != lead
+            || o.leads.len() != c.lead_set().count()
+            || o.leads
+                .iter()
+                .enumerate()
+                .any(|(i, &standard)| c.lead_set().standard(i) != standard)
+            || o.contact.is_some() != lead.is_some()
+            || (o.charging && o.contact.is_none())
+        {
+            return Err("inconsistent charger identity".into());
+        }
+        if let Some(contact) = &o.contact
+            && (contact.attempt.number != o.attempt
+                || o.attempt == 0
+                || lead.and_then(|h| o.connector_id(h)) != Some(contact.attempt.connector)
+                || !active.insert(&contact.visit)
+                || !obs.active.contains_key(&contact.visit)
+                || occupants.get(&id) != Some(&contact.visit)
+                || (o.charging && contact.session.is_none())
+                || contact.session.is_some_and(|session| {
+                    session.charger != charger
+                        || session.serial == 0
+                        || session.serial != o.session_serial
+                }))
+        {
+            return Err("inconsistent charging identity".into());
+        }
+        if let Some(r) = &o.reservation
+            && (r.until < s.tick()
+                || r.id.is_empty()
+                || r.visit.is_empty()
+                || !reservations.insert(&r.id)
+                || !visits.insert(&r.visit))
+        {
+            return Err("invalid reservation".into());
+        }
+    }
+    for visit in obs.active.values() {
+        if visit.outlet.is_some_and(|i| i >= obs.outlets.len())
+            || visit.outlet.map(|i| obs.outlets[i].charger_id) != visit.charger_id
+        {
+            return Err("inconsistent vehicle assignment".into());
+        }
+    }
+    Ok(())
 }
 
 impl Company {
@@ -173,7 +351,22 @@ impl Company {
             .map_err(|_| "invalid checkpoint encoding")?;
         let raw = miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(&compressed, MAX_BYTES)
             .map_err(|_| "damaged or oversized checkpoint")?;
-        serde_json::from_slice(&raw).map_err(|e| format!("invalid checkpoint: {e}"))
+        serde_json::from_slice(&raw).map_err(|error| {
+            // Older versions lack fields required even to decode the payload.
+            #[derive(Deserialize)]
+            struct Header {
+                version: u32,
+            }
+            if let Ok(header) = serde_json::from_slice::<Header>(&raw)
+                && header.version != VERSION
+            {
+                return format!(
+                    "incompatible network checkpoint version {} (expected {VERSION})",
+                    header.version
+                );
+            }
+            format!("invalid checkpoint: {error}")
+        })
     }
 }
 
@@ -193,4 +386,60 @@ fn damaged_or_incompatible_checkpoint_leaves_running_world_intact() {
     assert!(Network::restore(&company.encode().unwrap()).is_err());
     assert_eq!(live.snapshot(), state);
     assert_eq!(Network::restore(&blob).unwrap().snapshot(), state);
+}
+
+#[test]
+fn identities_cannot_be_reassigned_by_a_damaged_checkpoint() {
+    let mut n = Network::new(vec![Config {
+        arrivals_until: 1,
+        ..Config::new(1, Layout::Express)
+    }])
+    .unwrap();
+    for _ in 0..720 {
+        n.step();
+    }
+    let blob = n.checkpoint().unwrap();
+    let reject = |tamper: fn(&mut Property)| {
+        let mut data = Company::decode(&blob).unwrap();
+        tamper(&mut data.sites[0]);
+        assert!(Network::restore(&data.encode().unwrap()).is_err());
+    };
+    reject(|s| s.next_charger = 1);
+    reject(|s| s.outlets[1].0.charger_id = s.outlets[0].0.charger_id);
+    reject(|s| s.outlets[0].0.charger_id.location = LocationId(5));
+    reject(|s| {
+        s.outlets[0]
+            .0
+            .contact
+            .as_mut()
+            .unwrap()
+            .attempt
+            .connector
+            .number = 0
+    });
+    reject(|s| {
+        s.outlets[0]
+            .0
+            .contact
+            .as_mut()
+            .unwrap()
+            .session
+            .as_mut()
+            .unwrap()
+            .serial += 1
+    });
+    reject(|s| s.outlets[0].0.contact.as_mut().unwrap().visit = "missing".into());
+    reject(|s| s.outlets[0].0.limit = Some(5.));
+    reject(|s| s.outlets[0].0.wh = 0.);
+    let old = STANDARD.encode(miniz_oxide::deflate::compress_to_vec_zlib(
+        br#"{"version":1}"#,
+        1,
+    ));
+    assert!(
+        Network::restore(&old)
+            .err()
+            .unwrap()
+            .contains("incompatible network checkpoint version 1")
+    );
+    assert_eq!(Network::restore(&blob).unwrap().snapshot(), n.snapshot());
 }

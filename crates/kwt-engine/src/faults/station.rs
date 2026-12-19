@@ -3,6 +3,7 @@
 use super::{FaultConditions, Inspection, Monitoring};
 use crate::{
     charger::{Charger, FaultType},
+    dispatch::position,
     driver::Driver,
     lifecycle::{ChargerFaultEvent, DriverLeftEvent},
     site::{BelongsToSite, SiteId},
@@ -37,14 +38,28 @@ impl<O: Send + Sync + 'static> StationFaults<'_, '_, O> {
         &mut self,
         seconds: f32,
         now: f32,
-        mut rng: Option<&mut dyn rand::RngCore>,
+        rng: Option<&mut dyn rand::RngCore>,
         conditions: impl Fn(SiteId) -> Option<FaultConditions<'a>>,
         mut on_fault: impl FnMut(SiteId, &Charger<O>, FaultType),
     ) {
         let hours = seconds / 3600.;
-        for (_, mut unit, owner) in &mut self.units {
-            let source = rng.as_mut().map(|r| &mut **r as &mut dyn rand::RngCore);
-            if let Some(fault) = unit.advance_wear(hours, now, conditions(owner.site_id), source) {
+        let Some(rng) = rng else {
+            for (_, mut unit, owner) in &mut self.units {
+                unit.advance_wear(hours, now, conditions(owner.site_id), None);
+            }
+            return;
+        };
+        // Assign successive draws to the same physical units across a
+        // checkpoint. The ECS can visit restored cabinets in a new order.
+        let ordered = self
+            .units
+            .iter_mut()
+            .sort_by_key::<(&Charger<O>, &BelongsToSite), _>(|(unit, owner)| {
+                (owner.site_id, position(&unit.id, unit.grid_position))
+            });
+        for (_, mut unit, owner) in ordered {
+            if let Some(fault) = unit.advance_wear(hours, now, conditions(owner.site_id), Some(rng))
+            {
                 on_fault(owner.site_id, &unit, fault);
             }
         }

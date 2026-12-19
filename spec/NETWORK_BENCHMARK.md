@@ -83,6 +83,33 @@ An additional 70-second local check used a Python client on the private `pump` p
 
 [Reproduce the runs](../tools/network/README.md#hundreds-of-native-sites) with `scale 250 90` and `scale 500 210`. Both used a working tree based on `7fbc6f1`. The first binary’s SHA-256 was `fc514fc3856fe865a53da2b9f26e2790c2c6597bfb6290277987f7582175f3ea` and the repeat’s was `aaf0eb40a96afca459b681d00e951330082a33e6d2643397b91a2cf0fd421424`. Use these figures for the native workload only. Longer runs need separate measurements of retained postings, utility periods, calendar history and the connected adapters.
 
+## Linked network Wasm
+
+The [library consumer](../crates/kwt-server/examples/wasm_network.rs) uses the workspace `wasm-release` profile on `wasm32-unknown-unknown`. With Rust 1.100.0 and wasm-bindgen 0.2.114, the linked module contained the two source maps and tileset (42,961 bytes). The game art and browser renderer ship separately in the [game bundle](CONNECTED_PLAY.md#artifacts).
+
+With [network identities, commands and event replay](NETWORK_INTERFACE.md), both test consumers ran in the filesystem-free guest. These measurements include the bindings for command results and event reads. The company guest also runs purchases, Hero orders and the game ledger.
+
+| Test consumer | Wasm before binding | Wasm after wasm-bindgen | Wasm with gzip -n -9 | JavaScript |
+| --- | ---: | ---: | ---: | ---: |
+| [Network](../crates/kwt-server/examples/wasm_network.rs) | 3,281,608 B | 2,675,923 B | 929,732 B | 16,188 B |
+| [Game company](../examples/wasm_company.rs) | 3,867,677 B | 3,215,059 B | 1,123,176 B | 25,593 B |
+| [Company with OCPP and OCPI](PROTOCOL_INTEGRATION.md) | 5,199,947 B | 4,435,657 B | 1,487,122 B | 58,237 B |
+
+The release package contains the independent host bindings, tests, declarations and manifest. The release manifest records the exact archive size and digest. The game ships separately. The previous Company test linked 9,915,529 bytes after binding. The current build gates graphical game dependencies and makes [Northstar debug drawing](../vendor/bevy_northstar/KWT.md) optional. The build script checks the headless dependency tree on every host build. Both OCPP versions, a remote OCPI stop, checkpoint recovery and a cabinet replacement ran against the compiled module in a disposable local workerd test.
+
+The earlier navigation comparison below used the smaller asset-only test API in both builds.
+
+| Local build | Wasm after wasm-bindgen | Wasm with gzip -n -9 |
+| --- | ---: | ---: |
+| Workspace dependencies | 6,162,300 B | 1,604,920 B |
+| Local experiment omitting Northstar debug rendering | 5,886,401 B | 1,553,462 B |
+
+The earlier workspace build produced 7,465,819 bytes before binding generation. Both builds also emitted 15,422 bytes of JavaScript. The experiment omitted the gizmo and render dependencies while keeping pathfinding unchanged. Both passed the same [four-layout test](../tools/network/wasm.mjs), including the 60 kW limit, repeated mid-charge restores and a single 350 Wh Express sale. This isolated comparison measured a 3.2% compressed saving. The release also removes graphical dependencies from the rest of the company package. These sizes describe the test consumer only. Measure a host's actual linked program separately.
+
+For the combined package, run `make web-host` and measure `target/kwt-host/kwt_host_bg.wasm`. The two Company builds write the same pre-binding example filename, so record that size before rebuilding the other variant.
+
+Run [the Wasm check](../tools/network/README.md#run-the-network-without-a-filesystem), then measure `target/wasm-network/wasm_network_bg.wasm` with `wc -c` and `gzip -n -9c`. The experimental dependency changes are outside the workspace.
+
 ## Connected checks
 
 The [combined 1× run](../tools/network/combined.py) used the mixed two-site release host with five loopback OCPP 2.0.1 connections, the SQLite journal, OpenADR events and OCPI reads. During a 50 kW utility cap on Edison, DC-01 honored 20 kW and Santa Clarita stayed at 23 kW. Four terminal OCPP registers matched four OCPI CDRs at 5,000 Wh, 5,000 Wh, 500 Wh and 500 Wh. The tests also matched driver tokens across protocols. A signed-in viewer exported OCPP traffic with the test vehicle ID, followed that ID to the $2.25 CDR and checked the 5 kWh meter difference and 50 kW utility report in F2.

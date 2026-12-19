@@ -23,6 +23,25 @@ pub struct EnergyBalance {
     pub seconds: f64,
 }
 
+impl std::ops::AddAssign for EnergyBalance {
+    fn add_assign(&mut self, other: Self) {
+        self.imported += other.imported;
+        self.solar += other.solar;
+        self.opening_storage += other.opening_storage;
+        self.closing_storage += other.closing_storage;
+        self.vehicle += other.vehicle;
+        self.settled += other.settled;
+        self.open += other.open;
+        self.service += other.service;
+        self.cabinet_loss += other.cabinet_loss;
+        self.storage_loss += other.storage_loss;
+        self.curtailed += other.curtailed;
+        self.solar_export += other.solar_export;
+        self.battery_export += other.battery_export;
+        self.seconds += other.seconds;
+    }
+}
+
 impl EnergyBalance {
     /// Pending delivery while open, waived or abandoned delivery at close.
     pub fn unsettled_kwh(&self) -> f64 {

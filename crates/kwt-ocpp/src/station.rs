@@ -1,0 +1,625 @@
+//! One registered endpoint per installation, even if its EVSE has multiple
+//! leads. Nothing here opens a connection or invents a peer response.
+use super::*;
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub enum Registration {
+    #[default]
+    Unregistered,
+    Pending,
+    Accepted,
+    Rejected,
+}
+
+/// Choose one admission authority per supervised charger. With External,
+/// OCPI or the game may admit a driver. Both modes report the real session.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub enum Admission {
+    #[default]
+    Central,
+    External,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(super) enum Effect {
+    Revoked,
+    Admission {
+        attempt: AttemptId,
+        allow: bool,
+    },
+    Control {
+        id: String,
+    },
+    Unlock {
+        id: String,
+        attempt: AttemptId,
+    },
+    Stop {
+        id: String,
+        attempt: AttemptId,
+    },
+    Profile {
+        kw: Option<f32>,
+        change: Option<(String, Profiles)>,
+    },
+}
+
+/// Correlation survives extraction and checkpoints. Handed-off messages
+/// belong to the host until a response or explicit failure is supplied.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(super) enum Origin {
+    Boot,
+    Heartbeat,
+    Authorize(u64),
+    Start(u64),
+    End(u64),
+    Notify,
+    Host,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(super) struct Call {
+    pub frame: Frame,
+    pub origin: Origin,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+pub(super) struct Link {
+    pub online: bool,
+    pub registration: Registration,
+    pub due: u64,
+    pub sequence: u64,
+    pub waiting: Option<Call>,
+    pub queue: VecDeque<Call>,
+    pub replies: Vec<Frame>,
+    pub inbound: BTreeMap<String, String>,
+    pub answered: VecDeque<Frame>,
+    pub host_requests: Vec<Frame>,
+    pub pending_host: BTreeMap<String, String>,
+    pub host_results: Vec<Frame>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Station {
+    pub(super) version: Version,
+    pub(super) clock: Timeline,
+    pub(super) equipment: InstalledCharger,
+    pub(super) retired: bool,
+    pub(super) status: ChargerStatus,
+    pub(super) fault: Option<FaultType>,
+    pub(super) meter_wh: f64,
+    pub(super) power_kw: f32,
+    pub(super) link: Link,
+    pub(super) config: Configuration,
+    pub(super) admission: Admission,
+    pub(super) plug: Option<Plug>,
+    pub(super) transactions: BTreeMap<u64, Transaction>,
+    pub(super) profiles: Profiles,
+    pub(super) applied: Option<f32>,
+    pub(super) commands: Commands<Effect>,
+    pub(super) unlocks: BTreeMap<String, AttemptId>,
+    pub(super) bindings: BTreeMap<String, String>,
+    pub(super) reservation: Option<Reservation>,
+}
+
+impl Station {
+    /// Provision before the first vehicle arrives. For an existing
+    /// transaction use restore so its original CSMS mapping is preserved.
+    pub fn new(
+        network: &Network,
+        charger: ChargerId,
+        version: Version,
+        epoch: DateTime<Utc>,
+    ) -> Result<Self, String> {
+        let outlet = network.outlet(charger).ok_or("unknown charger")?;
+        if outlet.contact.is_some() || outlet.constraints.contains_key("ocpp") {
+            return Err("existing OCPP state or contact requires a matching checkpoint".into());
+        }
+        Ok(Self {
+            version,
+            clock: Timeline::new(network, epoch),
+            equipment: outlet.equipment(),
+            retired: false,
+            status: outlet.status,
+            fault: outlet.active_fault,
+            meter_wh: outlet.wh,
+            power_kw: outlet.kw,
+            link: Link::default(),
+            config: Configuration::default(),
+            admission: Admission::Central,
+            plug: None,
+            transactions: BTreeMap::new(),
+            profiles: Profiles::default(),
+            applied: None,
+            commands: Commands::default(),
+            unlocks: BTreeMap::new(),
+            bindings: BTreeMap::new(),
+            reservation: outlet.reservation.clone(),
+        })
+    }
+    pub fn charger(&self) -> ChargerId {
+        self.equipment.id
+    }
+    pub fn version(&self) -> Version {
+        self.version
+    }
+    pub fn registration(&self) -> Registration {
+        self.link.registration
+    }
+    pub fn cursor(&self) -> u64 {
+        self.clock.cursor
+    }
+    pub fn is_retired(&self) -> bool {
+        self.retired
+    }
+    pub fn set_admission(&mut self, mode: Admission) {
+        self.admission = mode;
+    }
+    /// Map an external identifier to a known simulation visit for reservations.
+    pub fn bind_token(&mut self, token: &str, visit: &str) -> Result<(), String> {
+        if !self.valid_tag(token) || visit.trim().is_empty() {
+            return Err("invalid token or visit".into());
+        }
+        self.bindings.insert(token.into(), visit.into());
+        Ok(())
+    }
+    pub fn unbind_token(&mut self, token: &str) {
+        self.bindings.remove(token);
+    }
+    pub(super) fn valid_scope(&self, n: u32) -> bool {
+        match self.version {
+            Version::V16 => n as usize <= self.equipment.connectors.len(),
+            Version::V201 => n <= 1,
+        }
+    }
+    fn time_at(&self, tick: u64) -> String {
+        self.clock
+            .at(tick)
+            .to_rfc3339_opts(SecondsFormat::Millis, true)
+    }
+    pub(super) fn time(&self) -> String {
+        self.time_at(self.clock.tick)
+    }
+    pub(super) fn voltage(&self) -> f32 {
+        self.equipment.nominal_voltage() as f32
+    }
+    pub fn connected(&mut self) {
+        if self.link.online || self.retired {
+            return;
+        }
+        self.link.online = true;
+        if self.link.registration == Registration::Accepted {
+            self.statuses(None)
+        }
+        self.advance();
+    }
+    pub fn disconnected(&mut self) {
+        // No new registration on a simple socket reconnect. An ambiguous
+        // in-flight CALL can still be completed by its original message ID.
+        self.link.online = false;
+    }
+    pub fn sync(&mut self, network: &Network) -> Result<(), String> {
+        let batch = self.clock.read(network)?;
+        self.observe(&batch, network.tick)
+    }
+    /// Only full, contiguous batches are accepted. Each call is timestamped
+    /// at its simulation event, regardless of the host's polling interval.
+    pub fn observe(&mut self, batch: &EventBatch, tick: u64) -> Result<(), String> {
+        if !self.clock.accept(batch, tick)? {
+            return Ok(());
+        }
+        for record in &batch.events {
+            if record.event.charger() != Some(self.charger()) {
+                continue;
+            }
+            self.clock.tick = record.tick;
+            use Transition::*;
+            match &record.event {
+                ChargerRemoved { .. } => {
+                    self.retired = true;
+                    self.status = ChargerStatus::Unavailable;
+                    self.statuses(None);
+                }
+                ChargerInstalled(equipment) => self.equipment = equipment.clone(),
+                ChargerStatusChanged { status, .. } => {
+                    self.status = *status;
+                    self.statuses(None);
+                }
+                FaultRaised { fault, .. } => self.fault = Some(*fault),
+                FaultCleared { .. } => self.fault = None,
+                ReservationCreated { reservation, .. } => {
+                    self.reservation = Some(reservation.clone())
+                }
+                ReservationEnded { id, reason, .. } => self.end_reservation(id, *reason),
+                ChargerReset { .. } => self.reboot(),
+                _ => self.transaction_event(&record.event),
+            }
+        }
+        self.clock.tick = tick;
+        self.advance();
+        Ok(())
+    }
+    fn advance(&mut self) {
+        self.refresh_limit();
+        if self.retired || !self.link.online || self.clock.tick < self.link.due {
+            return;
+        }
+        if self.link.registration != Registration::Accepted {
+            if !self.pending("BootNotification") {
+                self.boot(false, false);
+            }
+        } else if !self.pending("Heartbeat") {
+            self.enqueue("Heartbeat", json!({}), Origin::Heartbeat);
+        }
+    }
+    pub(super) fn pending(&self, action: &str) -> bool {
+        self.link
+            .waiting
+            .iter()
+            .chain(self.link.queue.iter())
+            .any(|call| matches!(&call.frame, Frame::Call{action:a,..} if a==action))
+    }
+    pub(super) fn reboot(&mut self) {
+        self.link.registration = Registration::Unregistered;
+        self.link.due = self.clock.tick;
+        if !self.pending("BootNotification") {
+            self.boot(false, true);
+        }
+    }
+    pub(super) fn boot(&mut self, trigger: bool, reset: bool) {
+        let serial = format!("{}-{}", self.charger().location.0, self.charger().serial);
+        let boot = match self.version {
+            Version::V16 => {
+                json!({"chargePointVendor":"Kilowatt Tycoon","chargePointModel":"KWT","chargePointSerialNumber":serial})
+            }
+            Version::V201 => {
+                json!({"reason":if trigger {"Triggered"}else if reset {"RemoteReset"}else{"PowerUp"},
+                "chargingStation":{"model":"KWT","vendorName":"Kilowatt Tycoon","serialNumber":serial}})
+            }
+        };
+        self.enqueue("BootNotification", boot, Origin::Boot);
+    }
+    fn schedule_heartbeat(&mut self) {
+        self.link.due = self
+            .clock
+            .tick
+            .saturating_add(u64::from(self.config.heartbeat) * HZ);
+    }
+    fn boot_result(&mut self, payload: Option<&Value>) {
+        let reply = payload.unwrap_or(&Value::Null);
+        self.config.heartbeat = reply["interval"]
+            .as_u64()
+            .and_then(|n| u32::try_from(n).ok())
+            .filter(|&n| n != 0)
+            .unwrap_or(60);
+        self.schedule_heartbeat();
+        self.link.registration = match reply["status"].as_str() {
+            Some("Accepted") => Registration::Accepted,
+            Some("Pending") => Registration::Pending,
+            _ => Registration::Rejected,
+        };
+        if self.link.registration == Registration::Accepted {
+            self.statuses(None);
+        }
+    }
+    pub(super) fn enqueue(&mut self, action: &str, payload: Value, origin: Origin) -> String {
+        self.link.sequence += 1;
+        let id = self.link.sequence.to_string();
+        let call = Call {
+            frame: Frame::Call {
+                id: id.clone(),
+                action: action.to_string(),
+                payload,
+            },
+            origin,
+        };
+        if matches!(call.origin, Origin::Boot) {
+            self.link.queue.push_front(call)
+        } else {
+            self.link.queue.push_back(call)
+        }
+        id
+    }
+    pub(super) fn notify(&mut self, action: &str, payload: Value) {
+        self.enqueue(action, payload, Origin::Notify);
+    }
+    /// Host-owned instrumentation and facilities, e.g. signed certificates,
+    /// status changes and vendor messages. The adapter owns the lifecycle.
+    pub fn send(&mut self, action: &str, payload: Value) -> Result<String, String> {
+        if !matches!(
+            self.version.direction(action),
+            Some(Direction::Station | Direction::Both)
+        ) || matches!(
+            action,
+            "BootNotification"
+                | "Authorize"
+                | "StartTransaction"
+                | "StopTransaction"
+                | "TransactionEvent"
+                | "Heartbeat"
+                | "MeterValues"
+                | "StatusNotification"
+        ) {
+            return Err("invalid host-originated action".into());
+        }
+        self.version.validate(action, &payload, false)?;
+        self.config.track_status(action, &payload);
+        Ok(self.enqueue(action, payload, Origin::Host))
+    }
+    /// Results can pass an outstanding station CALL. Exactly one station
+    /// CALL may be waiting for its response at a time.
+    pub fn take_outbound(&mut self) -> Vec<Frame> {
+        if !self.link.online {
+            return vec![];
+        }
+        let mut frames = std::mem::take(&mut self.link.replies);
+        if self.link.waiting.is_none()
+            && self.link.queue.front().is_some_and(|call| {
+                self.link.registration == Registration::Accepted
+                    || matches!(call.origin, Origin::Boot)
+            })
+        {
+            let call = self.link.queue.pop_front().unwrap();
+            frames.push(call.frame.clone());
+            self.link.waiting = Some(call);
+        }
+        frames
+    }
+    pub fn in_flight(&self) -> Option<&Frame> {
+        self.link.waiting.as_ref().map(|c| &c.frame)
+    }
+    pub fn pending_commands(&self) -> impl Iterator<Item = u64> + '_ {
+        self.commands.in_flight()
+    }
+    pub fn receive(&mut self, raw: &str) -> Result<(), String> {
+        self.receive_frame(Frame::parse(raw)?)
+    }
+    pub fn receive_frame(&mut self, frame: Frame) -> Result<(), String> {
+        if !self.link.online {
+            return Err("station offline".into());
+        }
+        if frame.id().is_empty() || frame.id().chars().count() > 36 {
+            return Err("invalid message id".into());
+        }
+        if let Frame::Call {
+            id,
+            action,
+            payload,
+        } = frame
+        {
+            return self.request(&id, &action, payload);
+        }
+        let Some(Call {
+            frame: Frame::Call { id, action, .. },
+            ..
+        }) = &self.link.waiting
+        else {
+            return Err("unsolicited response".into());
+        };
+        if id != frame.id() {
+            return Err("mismatched message id".into());
+        }
+        let result = if let Frame::Result { payload, .. } = &frame {
+            self.version.validate(action, payload, true)?;
+            Some(payload)
+        } else {
+            None
+        };
+        let call = self.link.waiting.take().unwrap();
+        match call.origin {
+            Origin::Boot => self.boot_result(result),
+            Origin::Heartbeat => self.schedule_heartbeat(),
+            Origin::Authorize(n) => self.authorized(n, result),
+            Origin::Start(n) => self.started(n, result),
+            Origin::End(n) => {
+                self.transactions.remove(&n);
+            }
+            Origin::Host => self.link.host_results.push(frame),
+            Origin::Notify => {}
+        }
+        Ok(())
+    }
+
+    fn request(&mut self, id: &str, action: &str, payload: Value) -> Result<(), String> {
+        if let Some(answer) = self.link.answered.iter().find(|f| f.id() == id) {
+            self.link.replies.push(answer.clone());
+            return Ok(());
+        }
+        if self.link.inbound.contains_key(id) {
+            return Ok(());
+        }
+        self.link.inbound.insert(id.into(), action.into());
+        match self.version.direction(action) {
+            None => self.error(id, "NotImplemented", "Unknown action"),
+            Some(Direction::Station) => self.error(id, "NotSupported", "Wrong direction"),
+            _ if self.retired => self.error(id, "GenericError", "Retired charger"),
+            _ if self.version.validate(action, &payload, false).is_err() => {
+                let code = if self.version == Version::V16 {
+                    "FormationViolation"
+                } else {
+                    "FormatViolation"
+                };
+                self.error(id, code, "Invalid request payload");
+            }
+            // Optional negative selectors cannot become an omitted selector
+            // and accidentally authorize a cabinet-wide change.
+            _ if [
+                &payload,
+                &payload["chargingProfileCriteria"],
+                &payload["chargingProfile"],
+            ]
+            .iter()
+            .any(|item| {
+                ["connectorId", "evseId", "stackLevel"].iter().any(|key| {
+                    item.get(*key)
+                        .is_some_and(|v| v.as_u64().and_then(|n| u32::try_from(n).ok()).is_none())
+                })
+            }) =>
+            {
+                self.error(
+                    id,
+                    "PropertyConstraintViolation",
+                    "Invalid equipment scope or stack level",
+                )
+            }
+            _ if self.link.registration != Registration::Accepted
+                && !(self.link.registration == Registration::Pending
+                    && matches!(
+                        action,
+                        "GetConfiguration"
+                            | "ChangeConfiguration"
+                            | "GetVariables"
+                            | "SetVariables"
+                            | "TriggerMessage"
+                            | "GetBaseReport"
+                    )) =>
+            {
+                self.error(id, "SecurityError", "Registration required");
+            }
+            _ => self.handle(id, action, &payload),
+        }
+        Ok(())
+    }
+
+    pub(super) fn incoming_action(&self, id: &str) -> &str {
+        self.link
+            .inbound
+            .get(id)
+            .map(String::as_str)
+            .unwrap_or_default()
+    }
+    pub(super) fn reply_status(&mut self, id: &str, status: &str) {
+        self.reply(id, json!({"status":status}));
+    }
+    pub(super) fn reply(&mut self, id: &str, payload: Value) {
+        self.respond(Frame::Result {
+            id: id.into(),
+            payload,
+        });
+    }
+    fn error(&mut self, id: &str, code: &str, description: &str) {
+        self.respond(Frame::Error {
+            id: id.into(),
+            code: code.into(),
+            description: description.into(),
+            details: json!({}),
+        });
+    }
+    fn respond(&mut self, frame: Frame) {
+        if self.link.inbound.remove(frame.id()).is_none() {
+            return;
+        }
+        if self.link.answered.len() >= 128 {
+            self.link.answered.pop_front();
+        }
+        self.link.answered.push_back(frame.clone());
+        self.link.replies.push(frame);
+    }
+    pub(super) fn delegate(&mut self, id: &str, action: &str, payload: &Value) {
+        self.link.pending_host.insert(id.into(), action.into());
+        self.link.host_requests.push(Frame::Call {
+            id: id.into(),
+            action: action.into(),
+            payload: payload.clone(),
+        });
+    }
+    pub fn take_host_requests(&mut self) -> Vec<Frame> {
+        std::mem::take(&mut self.link.host_requests)
+    }
+    pub fn take_host_results(&mut self) -> Vec<Frame> {
+        std::mem::take(&mut self.link.host_results)
+    }
+    pub fn pending_host_requests(&self) -> &BTreeMap<String, String> {
+        &self.link.pending_host
+    }
+    pub fn host_reply(&mut self, id: &str, payload: Value) -> Result<(), String> {
+        let action = self
+            .link
+            .pending_host
+            .get(id)
+            .ok_or("unknown device request")?;
+        self.version.validate(action, &payload, true)?;
+        self.link.pending_host.remove(id);
+        self.reply(id, payload);
+        Ok(())
+    }
+    pub fn host_unavailable(&mut self, id: &str) -> Result<(), String> {
+        self.link
+            .pending_host
+            .remove(id)
+            .ok_or("unknown device request")?;
+        self.error(id, "NotSupported", "Device facility unavailable");
+        Ok(())
+    }
+    pub(super) fn submit(&mut self, op: Operation, effect: Effect) {
+        self.commands.submit(op, effect);
+    }
+}
+
+impl CommandSource for Station {
+    fn take_commands(&mut self) -> Vec<CommandRequest> {
+        self.commands.take(&self.clock.network_id)
+    }
+    fn command_result(&mut self, id: u64, result: CommandOutcome) -> Result<(), String> {
+        let ok = result.status != CommandStatus::Rejected;
+        let ack = if ok { "Accepted" } else { "Rejected" };
+        match self.commands.complete(id)? {
+            Effect::Revoked => {}
+            Effect::Admission { attempt, allow } => {
+                if !ok
+                    && allow
+                    && self
+                        .plug
+                        .as_ref()
+                        .is_some_and(|p| p.attempt == attempt && p.awaiting)
+                {
+                    self.finish(attempt.number, "DeAuthorized");
+                }
+            }
+            Effect::Control { id } => {
+                let status = if ok
+                    && result.status == CommandStatus::Pending
+                    && self.incoming_action(&id) == "ChangeAvailability"
+                {
+                    "Scheduled"
+                } else {
+                    ack
+                };
+                self.reply_status(&id, status);
+            }
+            Effect::Stop { id, attempt } => {
+                if ok && let Some(tx) = self.transactions.get_mut(&attempt.number) {
+                    tx.remote_stop = true;
+                }
+                self.reply_status(&id, ack);
+            }
+            Effect::Unlock { id, attempt } => {
+                if ok {
+                    if self.plug.as_ref().is_some_and(|p| p.attempt == attempt) {
+                        self.unlocks.insert(id, attempt);
+                    } else {
+                        self.reply_status(&id, "Unlocked");
+                    }
+                } else {
+                    self.reply_status(&id, "UnlockFailed");
+                }
+            }
+            Effect::Profile { kw, change } => {
+                if ok {
+                    self.applied = kw;
+                }
+                if let Some((id, next)) = change {
+                    if ok {
+                        self.profiles = next;
+                    }
+                    let status = if !ok && self.incoming_action(&id) == "ClearChargingProfile" {
+                        "Unknown"
+                    } else {
+                        ack
+                    };
+                    self.reply_status(&id, status);
+                }
+            }
+        }
+        Ok(())
+    }
+}

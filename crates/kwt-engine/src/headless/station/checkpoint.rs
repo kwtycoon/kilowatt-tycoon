@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 
 /// The stream cursor counts 32-bit words, including a partially used block.
 #[derive(Serialize, Deserialize)]
@@ -164,6 +164,8 @@ struct Worker {
 #[derive(Serialize, Deserialize)]
 pub struct StationCheckpoint {
     version: u32,
+    #[serde(default)] // Let pre-revision checkpoints reach the explicit version check.
+    layout_revision: [u8; 32],
     tick: u64,
     start: u32,
     elapsed: Duration,
@@ -196,6 +198,7 @@ struct ServiceState {
     manual: Option<String>,
 }
 impl StationCheckpoint {
+    pub const VERSION: u32 = VERSION;
     pub fn tick(&self) -> u64 {
         self.tick
     }
@@ -216,6 +219,7 @@ impl Station {
         if self.tick == 0 {
             return Err("checkpoint requires a completed step".into());
         }
+        let layout_revision = self.layout_revision;
         let periods = self.periods.clone();
         let (tick, start) = (self.tick, self.start);
         let w = self.world_mut();
@@ -319,6 +323,7 @@ impl Station {
         requests.sort_by_key(|r| r.id.0);
         Ok(StationCheckpoint {
             version: VERSION,
+            layout_revision,
             tick,
             start,
             elapsed: w.resource::<Time>().elapsed(),
@@ -381,17 +386,51 @@ impl Station {
         }
         let id = saved.site.id;
         let mut station = Self::new(maps, id, saved.site.layout, saved.start, 0)?;
+        if saved.layout_revision != station.layout_revision {
+            return Err(format!(
+                "{}: incompatible layout revision for {:?}",
+                saved.site.layout.source().0,
+                saved.site.layout
+            ));
+        }
         let installed = station.site();
         let a = &installed.grid;
         let b = &saved.site.grid;
-        if installed.pads != saved.site.pads
-            || saved.units.len() != installed.pads.len()
-            || (a.width, a.height, a.entry_pos, a.exit_pos)
-                != (b.width, b.height, b.entry_pos, b.exit_pos)
-            || (0..a.height)
-                .any(|y| (0..a.width).any(|x| a.get_content(x, y) != b.get_content(x, y)))
-        {
+        if !installation::same_lot(a, b) || saved.units.len() != saved.site.pads.len() {
             return Err("checkpoint does not match station layout".into());
+        }
+        if saved.site.installation == 0 {
+            if installed.pads != saved.site.pads
+                || (0..a.height)
+                    .any(|y| (0..a.width).any(|x| a.get_content(x, y) != b.get_content(x, y)))
+            {
+                return Err("checkpoint does not match station layout".into());
+            }
+        } else {
+            // The revision identifies the starter assets, not a frozen
+            // equipment directory. Rebuild the saved lot before reconnecting
+            // the first driver's attempt or any technician work orders.
+            let pads = installation::pads(b);
+            let ids: BTreeMap<_, _> = saved
+                .site
+                .pads
+                .iter()
+                .copied()
+                .zip(saved.units.iter().map(|unit| unit.charger.id.clone()))
+                .collect();
+            if ids.len() != saved.units.len()
+                || !ids.keys().copied().eq(pads)
+                || ids
+                    .values()
+                    .collect::<std::collections::BTreeSet<_>>()
+                    .len()
+                    != ids.len()
+            {
+                return Err("invalid equipment directory".into());
+            }
+            station.site_mut().grid = b.clone();
+            station.site_mut().pads.clone_from(&saved.site.pads);
+            station.app.insert_resource(installation::UnitIds(ids));
         }
 
         // Initialize plugins, grid and component hooks with no customers and

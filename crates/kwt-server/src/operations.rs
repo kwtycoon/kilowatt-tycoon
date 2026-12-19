@@ -7,6 +7,9 @@ use std::collections::{BTreeMap, btree_map::Entry};
 pub struct Accounts {
     pub cash_cents: i64,
     pub postings: BTreeMap<String, i64>,
+    /// Posted in this interval only, for hosts with a detailed company ledger.
+    #[serde(skip)]
+    pub(crate) recent: Vec<(String, i64)>,
 }
 
 impl Accounts {
@@ -14,7 +17,11 @@ impl Accounts {
         Self {
             cash_cents,
             postings: BTreeMap::new(),
+            recent: Vec::new(),
         }
+    }
+    pub fn recent(&self) -> &[(String, i64)] {
+        &self.recent
     }
     pub fn post(&mut self, key: String, cents: i64) -> Result<bool, &'static str> {
         match self.postings.entry(key) {
@@ -25,6 +32,7 @@ impl Accounts {
                     .cash_cents
                     .checked_add(cents)
                     .ok_or("balance overflow")?;
+                self.recent.push((entry.key().clone(), cents));
                 entry.insert(cents);
                 Ok(true)
             }
@@ -193,8 +201,13 @@ impl Calendar {
             if self.active.is_none() && free_at == now && eta == now.saturating_add(trip) {
                 order.attempt += 1;
                 order.revision += 1;
-                order.status = Travelling;
                 self.active = Some(order.id.clone());
+                if trip == 0 {
+                    self.location = Some(order.site);
+                    order.status = OnSite;
+                    return Some(order.clone());
+                }
+                order.status = Travelling;
             }
             // Reserve both the transfer and estimated work in priority order.
             free_at = eta.saturating_add(order.work);

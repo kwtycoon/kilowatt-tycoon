@@ -51,30 +51,6 @@ fn advertised_connector_uses_the_installed_standard() {
     }
 }
 
-fn connector_type_for(standard: crate::components::ConnectorStandard) -> ConnectorType {
-    use crate::components::ConnectorStandard::*;
-    match standard {
-        Ccs1 => ConnectorType::Iec62196T1Combo,
-        J1772 => ConnectorType::Iec62196T1,
-        Nacs => ConnectorType::SaeJ3400,
-        Mcs => ConnectorType::Mcs,
-    }
-}
-
-fn power_type_for(ct: ChargerType) -> PowerType {
-    match ct {
-        ChargerType::DcFast => PowerType::Dc,
-        ChargerType::AcLevel2 => PowerType::Ac1Phase,
-    }
-}
-
-fn max_voltage_for(ct: ChargerType) -> i32 {
-    match ct {
-        ChargerType::DcFast => 500,
-        ChargerType::AcLevel2 => 240,
-    }
-}
-
 fn make_evse_id(country_code: &str, charger_id: &str) -> String {
     // Keep the station and charger numbers. A three-digit hash can collide
     // even within this game's fleet (e.g. s2-chg_19 and s3-chg_01).
@@ -89,20 +65,7 @@ fn site_archetype(multi_site: &MultiSiteManager, site_id: SiteId) -> SiteArchety
         .unwrap_or(SiteArchetype::ParkingLot)
 }
 
-fn make_location_id(site_id: SiteId) -> String {
-    format!("LOC-site-{}", site_id.0)
-}
-
-fn make_tariff_id(site_id: SiteId, mode: crate::resources::PricingMode) -> String {
-    use crate::resources::PricingMode;
-    let prefix = match mode {
-        PricingMode::Flat => "KWT-FLAT",
-        PricingMode::TouLinked => "KWT-TOU",
-        PricingMode::CostPlus => "KWT-COSTPLUS",
-        PricingMode::DemandResponsive => "KWT-SURGE",
-    };
-    format!("{prefix}-{}", site_id.0)
-}
+use kwt_ocpi::types::{location_id as make_location_id, tariff_id as make_tariff_id};
 
 fn make_cdr_token(evcc_id: &str, is_roaming: bool, is_fleet: bool) -> CdrToken {
     if is_roaming {
@@ -203,7 +166,8 @@ pub fn ocpi_location_system(
             .get_site(site_id)
             .map(|s| s.name.as_str())
             .unwrap_or("Unknown Site");
-        let geo = site_archetype(&multi_site, site_id).geo();
+        let kind = site_archetype(&multi_site, site_id);
+        let geo = kind.geo();
         let location_id = make_location_id(site_id);
 
         let leads = charger.lead_set();
@@ -216,6 +180,15 @@ pub fn ocpi_location_system(
         let max_a = if max_v > 0 { max_w / max_v } else { 0 };
 
         let loc = Location {
+            publish: false,
+            time_zone: match kind {
+                SiteArchetype::GasStation => "America/New_York",
+                SiteArchetype::FleetDepot => "America/Phoenix",
+                SiteArchetype::Frostpeak | SiteArchetype::Marina => "America/Toronto",
+                SiteArchetype::ScooterHub => "Asia/Ho_Chi_Minh",
+                SiteArchetype::ParkingLot | SiteArchetype::Dirtworks => "America/Los_Angeles",
+            }
+            .into(),
             country_code: CPO_COUNTRY_CODE.to_string(),
             party_id: CPO_PARTY_ID.to_string(),
             id: location_id.clone(),
@@ -241,6 +214,11 @@ pub fn ocpi_location_system(
                         max_voltage: max_v,
                         max_amperage: max_a,
                         max_electric_power: max_w,
+                        tariff_ids: multi_site
+                            .get_site(site_id)
+                            .map(|s| make_tariff_id(site_id, s.service_strategy.pricing.mode))
+                            .into_iter()
+                            .collect(),
                         last_updated: ts_iso.clone(),
                     })
                     .collect(),
@@ -941,6 +919,7 @@ pub fn ocpi_tariff_system(
         }
 
         let tariff = Tariff {
+            tax_included: TaxIncluded::No,
             country_code: CPO_COUNTRY_CODE.to_string(),
             party_id: CPO_PARTY_ID.to_string(),
             id: tariff_id,
@@ -989,6 +968,7 @@ pub fn ocpi_tariff_system(
             .to_rfc3339();
 
         let fleet_tariff = Tariff {
+            tax_included: TaxIncluded::No,
             country_code: CPO_COUNTRY_CODE.to_string(),
             party_id: CPO_PARTY_ID.to_string(),
             id: fleet_tariff_id,

@@ -19,8 +19,8 @@ pub struct ActionExecutionResult {
 ///
 /// This is a fallible helper function that can be used for testing
 /// or for more granular error handling.
-pub fn try_execute_action(
-    charger: &mut Charger,
+pub fn try_execute_action<O>(
+    charger: &mut kwt_engine::charger::Charger<O>,
     action: RemoteAction,
     success_roll: f32,
 ) -> ChargeOpsResult<ActionExecutionResult> {

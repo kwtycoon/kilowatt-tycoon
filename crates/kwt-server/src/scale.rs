@@ -45,7 +45,7 @@ pub fn totals(network: &Network) -> Value {
         "arrivals":arrivals,"exits":exits,"receipts":sales,"kw":kw,"kwh":wh/1000.})
 }
 
-pub fn run(mut args: impl Iterator<Item = String>) -> Result<(), &'static str> {
+pub fn run(mut args: impl Iterator<Item = String>) -> Result<(), String> {
     let count = args
         .next()
         .as_deref()
@@ -61,11 +61,11 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<(), &'static str> {
     let paced = match args.next().as_deref() {
         None => true,
         Some("--unpaced") if args.next().is_none() => false,
-        _ => return Err("usage: network scale [sites [seconds [--unpaced]]]"),
+        _ => return Err("usage: network scale [sites [seconds [--unpaced]]]".into()),
     };
 
     if !paced && seconds == 0 {
-        return Err("an unpaced run requires a duration");
+        return Err("an unpaced run requires a duration".into());
     }
     let start = Instant::now();
     let mut network = Network::new(sites(count)?)?;
