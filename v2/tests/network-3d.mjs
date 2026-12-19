@@ -5,7 +5,7 @@ import { existsSync } from 'node:fs'
 import { resolve, sep } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { chromium } from 'playwright'
+import { launch, mesa, state, paint, button, tap, shown, click, key, feedback } from './game-page.mjs'
 import sharp from 'sharp'
 import { loadGuest } from '../../tools/network/guest.mjs'
 
@@ -13,57 +13,9 @@ const root = fileURLToPath(new URL('../../', import.meta.url))
 const assets = resolve(root, process.env.KWT_GAME_DIST ?? 'dist')
 const guest = resolve(root, process.env.KWT_COMPANY_DIST ?? resolve(process.env.CARGO_TARGET_DIR ?? root + 'target', 'wasm-company'))
 const url = 'http://game.test'
-const state = page => page.evaluate(() => window.__kwtycoon_bridge)
 const take = page => page.evaluate(() => JSON.parse(wasmBindings.networkTakeIntents() ?? 'null'))
 const grant = (page, revision, owner, yours, requested_by = null, waiting = false) =>
   page.evaluate(c => wasmBindings.networkControl(JSON.stringify(c)), { revision, owner, yours, requested_by, waiting })
-const paint = page => page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))))
-const button = (page, name) => click(page, 'Button_' + name)
-const tap = (page, name) => click(page, 'Button_' + name, true)
-const shown = (page, name, show = true) => page.waitForFunction(({ name, show }) => {
-  const box = window.__kwtycoon_bridge?.elements['Button_' + name]
-  return (box?.width > 0) === show
-}, { name, show })
-
-async function click(page, key, touch = false) {
-  await page.bringToFront()
-  try {
-    await page.waitForFunction(k => window.__kwtycoon_bridge?.elements[k]?.width > 0, key)
-  } catch (error) {
-    const buttons = Object.entries((await state(page)).elements).filter(([, e]) => e.width > 0)
-    throw new Error('Missing ' + key + ', visible ' + buttons.map(([k]) => k).join(', '), { cause: error })
-  }
-  await paint(page)
-  const box = (await state(page)).elements[key]
-  if (key.startsWith('Button_')) {
-    const { width, height } = page.viewportSize()
-    assert.ok(box.x >= 0 && box.x + box.width <= width && box.y >= 0 && box.y + box.height <= height,
-      key + ' is clipped at ' + width + ' × ' + height + ' ' + JSON.stringify(box))
-  }
-  const x = box.x + box.width / 2
-  const y = box.y + box.height / 2
-  if (touch) {
-    await page.touchscreen.tap(x, y)
-    await paint(page)
-    return
-  }
-  await page.mouse.move(x, y)
-  await paint(page)
-  await page.mouse.down()
-  // Keep the press through a frame even on software WebGL.
-  await paint(page)
-  await page.mouse.up()
-  await paint(page)
-}
-
-async function key(page, code) {
-  await page.bringToFront()
-  await page.keyboard.down(code)
-  await paint(page)
-  await page.keyboard.up(code)
-  await paint(page)
-}
-
 // A button can receive a tap even when downsampling erases the entire
 // plus or minus. Check for a visible stroke away from the rounded corners.
 async function checkPriceSigns(page) {
@@ -99,9 +51,6 @@ async function reply(page, id, outcome, expected = true) {
   await paint(page)
 }
 
-const feedback = (page, text) => page.waitForFunction(text =>
-  window.__kwtycoon_bridge?.feedback?.includes(text), text)
-
 async function observe(page, snapshot, index = 0) {
   const site = snapshot.sites[index]
   await page.waitForFunction(({ id, kw, energy, day, seconds }) => {
@@ -122,7 +71,7 @@ async function send(page, snapshot, resync = false, tick = snapshot.tick) {
   }, { json: JSON.stringify(snapshot), resync, tick })
 }
 
-test('two game tabs share one network through handoff and mid-charge restore', { timeout: 480_000 }, async t => {
+test('two game tabs share one network through handoff and mid-charge restore', { timeout: mesa ? 1_800_000 : 480_000 }, async t => {
   const { freshGuest } = loadGuest(guest, 'wasm_company', 'GameCompany')
   const Trial = freshGuest()
   // Cross UTC New Year without crossing a local midnight at any site.
@@ -144,12 +93,7 @@ test('two game tabs share one network through handoff and mid-charge restore', {
   while (!contact.sites[0].outlets[0].awaiting_admission && contact.tick < 1500) contact = step()
   assert.equal(contact.sites[0].visits['visit-00000'].stage, 'seated')
 
-  const browser = await chromium.launch({
-    args: ['--enable-webgl', '--mute-audio', '--disable-background-timer-throttling',
-      '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows',
-      ...(process.platform === 'darwin' ? ['--use-gl=angle', '--use-angle=metal', '--enable-gpu']
-        : ['--enable-unsafe-swiftshader'])],
-  })
+  const browser = await launch()
   const ctx = await browser.newContext({ viewport: { width: 1600, height: 900 }, hasTouch: true, reducedMotion: 'reduce' })
   await ctx.route('**/*', route => {
     const request = new URL(route.request().url())
@@ -176,9 +120,9 @@ test('two game tabs share one network through handoff and mid-charge restore', {
   })
   async function open(yours) {
     const p = await ctx.newPage()
-    p.setDefaultTimeout(45_000)
+    p.setDefaultTimeout(mesa ? 150_000 : 45_000)
     p.on('pageerror', e => errors.push(e.message))
-    p.on('console', m => { if (/panicked|unreachable/.test(m.text())) errors.push(m.text()) })
+    p.on('console', m => { if (/panicked|unreachable|Tried inserting the resource/.test(m.text())) errors.push(m.text()) })
     await p.goto(url + '/?network&mute=1', { waitUntil: 'domcontentloaded' })
     await p.waitForFunction(() => !!window.wasmBindings?.networkSnapshot)
     await send(p, opening, true)

@@ -4,6 +4,26 @@ Open the regular game with `?network` to let an embedding page supply the compan
 
 See the [control inventory](controls/README.md) for each interaction and its current coverage. The [HUD checks](HUD_PARITY.md) explain how to compare modes and which game features still need work.
 
+## Try the installed host
+
+Build the pair with `make web` after [web setup](../README.md#wasm). From the checkout root launch the packaged demo with `node target/kwt-host/examples/serve.mjs`. To use the same two archives in a new directory, copy them there and run
+
+```sh
+mkdir game
+tar -xzf kwt-game-web.tar.gz -C game
+npm install --offline --ignore-scripts --no-audit --no-fund ./kwt-host.tar.gz
+node node_modules/@kwt/host/examples/serve.mjs ./game
+```
+
+1. Open the printed `?network` link twice. The first tab controls Express, Edison, First Street and Eight Bay. The other can observe any site.
+2. Open **Manage → Pricing**. Raise the energy price in the first tab. Check the confirmed change in both tabs. Try the same action in the second tab and look for **View only**.
+3. Request control in the second tab. Open its menu and grant the request from the first tab. Close the menu and release control. The host clock keeps running throughout.
+4. Close the tabs and stop Node with Ctrl+C. The demo keeps the company in memory. Restarting the process creates a new company.
+
+The [server](../examples/connected/serve.mjs) binds to loopback and admits local users as new players. It assigns an opaque token per connection, checks the origin and serves the public build plus one [page script](../examples/connected/connect.js). The [host](../examples/connected/wasm-host.mjs) checks the grant revision, connection and network scope at application time. It accepts game commands and ownership requests. Users of this demo can see all four sites. Keep the host archive, credentials and checkpoints outside the served directory. A deployed application must supply authentication, permissions and durable storage.
+
+The page polls in order, retries a lost command response once with the same request numbers, and rejoins with a new connection after a disconnect. The host retains 64 results per tab. It refuses expired or conflicting request IDs and expires inactive tabs after two minutes. A repeated request returns the saved result. A new request can repeat the same action. To demonstrate restart, the [offline tests](../tools/network/test-connected.mjs) checkpoint the company, grants and reply history together after the first scheduled step, replace the host, then retry the request. Persist this complete private record atomically before acknowledging durable writes. A host that also uses adapters must include their state and outstanding peer requests as described in [protocol integration](PROTOCOL_INTEGRATION.md).
+
 ## One game and one simulation per network
 
 ```mermaid
@@ -32,9 +52,10 @@ flowchart TD
 
 | Artifact | Contents | Consumer |
 | --- | --- | --- |
-| `kwt-engine` | Shared simulation and installation rules. Wasm includes the two TMX files and their shared TSX directly from the source tree. Native uses the filesystem. | Game and network library |
+| `kwt-engine` | Shared simulation and installation rules. Native and Wasm can use the same [bundled layouts](SIMULATION_ENGINE.md#network-and-site-ownership). Set `KWT_MAPS` on a native server to select an external directory. | Game and network library |
 | `kwt-server` | Rust library with `Network`, commands and observations. The native CLI remains available. | Host links the library into its own build. The game reuses the command and observation types. |
 | `target/kwt-game-web.tar.gz` | Normal Trunk release with HTML, JS, game Wasm, both art qualities when available, audio and startup packs | Static web root for solo and connected games |
+| `target/kwt-host.tar.gz` | Private company and adapter bindings, declarations, manifest and runnable examples | Install under Node or load the Wasm in a private host |
 | `target/wasm-company/` | [GameCompany test consumer](../examples/wasm_company.rs) with generated bindings | Filesystem-free company and two-tab game tests |
 | `target/wasm-network/` | Station network test consumer with generated bindings | Standalone network acceptance test |
 
@@ -138,4 +159,12 @@ npm --prefix v2 exec -- playwright install chromium
 KWT_GAME_DIST=target/kwt-game-web npm --prefix v2 run test:network
 ```
 
+On Linux without a GPU, start Chromium under Xvfb and explicitly select Mesa software rendering. This gives the CPU more time to finish each interaction at the same resolution. Use this run for functionality and keep frame-budget measurements on hardware.
+
+```sh
+xvfb-run -a env LIBGL_ALWAYS_SOFTWARE=1 KWT_GAME_DIST=target/kwt-game-web npm --prefix v2 run test:network
+```
+
 The two scripts build different test guests. The [browser test](../v2/tests/network-3d.mjs) also accepts the default `dist/` produced by `trunk build`. It loads two tabs from staged files, drives real game controls, changes sites independently, transfers authority, restores the network in a fresh Wasm instance and compares the resulting meter and session state. No hosted service is required.
+
+After `make web`, run `sh tools/network/test-package.sh` for offline installation and `npm --prefix v2 run test:embedded` for the [real loopback page](../v2/tests/embedded-3d.mjs). On Linux software rendering, prefix the browser command with `xvfb-run -a env LIBGL_ALWAYS_SOFTWARE=1`. Set `KWT_HOST_ARCHIVE` and `KWT_GAME_DIST` to test another archive and unpacked game together.

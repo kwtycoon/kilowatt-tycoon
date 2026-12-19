@@ -95,6 +95,8 @@ Run `make web` to build a matching pair of releases. Use `make web-game` or `mak
 | `target/kwt-host.tar.gz` | Private host. Includes Wasm, JavaScript bindings and TypeScript declarations. Run `node target/kwt-host/smoke.mjs` to try the adapters locally. |
 | `target/kwt-web-release.json` | Release manifest with archive hashes, interface versions, checkpoint formats and layout revisions. |
 
+After `make web`, run `node target/kwt-host/examples/serve.mjs` and open the printed link in two tabs. The [local embedding example](spec/CONNECTED_PLAY.md#try-the-installed-host) gives both tabs the regular 3D game, a shared company clock and separate controls. Run `node target/kwt-host/examples/protocol-host.mjs` for an offline adapter restart.
+
 ## Work on the game
 
 **Working on v2?** Use the [v2 release tracker](spec/V2_RELEASE_PLAN.md) to claim a task, check dependencies and record test results. The [architecture review](spec/ARCHITECTURE_REVIEW.md) explains the current priorities.

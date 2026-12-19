@@ -6,6 +6,7 @@ cd "$(dirname "$0")/../.."
 out=${CARGO_TARGET_DIR:-target}
 archive=$(cd "$out" && pwd)/kwt-host.tar.gz
 compiler=${TSC:-"$PWD/v2/node_modules/.bin/tsc"}
+integration="$PWD/tools/network/test-connected.mjs"
 check=$(mktemp -d "${TMPDIR:-/tmp}/kwt-package.XXXXXX")
 trap 'rm -rf "$check"' EXIT
 cd "$check"
@@ -48,3 +49,8 @@ assert.deepEqual(JSON.parse(release_manifest()), compatibility)
 console.log('Verified all host bindings, digests and compatibility metadata')
 JS
 node node_modules/@kwt/host/smoke.mjs
+# Run from outside node_modules as a new application using only the public package.
+cp -R node_modules/@kwt/host/examples .
+cp "$integration" .
+node examples/protocol-host.mjs
+node --test test-connected.mjs

@@ -41,6 +41,10 @@ cat > "$package/package.json" <<'JSON'
 JSON
 printf 'declare const module: WebAssembly.Module;\nexport default module;\n' > "$package/module.d.ts"
 cp spec/PROTOCOL_INTEGRATION.md "$package/README.md"
+mkdir "$package/examples"
+cp examples/connected/runtime.mjs examples/connected/wasm-host.mjs \
+    examples/connected/protocol-host.mjs examples/connected/serve.mjs \
+    examples/connected/connect.js "$package/examples/"
 node tools/network/release.mjs host "$package"
 cp tools/network/host.mjs "$package/smoke.mjs"
 node "$package/smoke.mjs"
