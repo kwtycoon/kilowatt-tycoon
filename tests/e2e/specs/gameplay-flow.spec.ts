@@ -672,13 +672,21 @@ test.describe("Full gameplay flow", () => {
     expect(tech).toBeTruthy();
     expect(dispatch.elements[operator!].x).toBeLessThan(dispatch.elements[tech!].x);
     await snap(page, "service-options");
+    const cart = "Button_Bring cart to bay 04";
+    const isolation = "Button_Stop bookings";
     await tapElementUntil(page, operator!, "Choose hands-on operator repair", b =>
-      !!b?.elements["Button_Stop bookings"]?.width, 90_000);
+      !!b?.elements[cart]?.width || !!b?.elements[isolation]?.width, 90_000);
+    // A cart already parked at this bay goes straight to isolation.
+    if ((await bridge(page))?.elements[cart]?.width) {
+      await tapElementUntil(page, cart, "Bring parts cart to bay 04", b =>
+        !!b?.hud_hidden && !b.elements[cart]?.width);
+    }
+    await waitForElement(page, isolation, 180_000);
     await page.keyboard.press("p");
     await waitForElement(page, "Button_Resume job");
     const paused = (await bridge(page))!.game_time;
     await tapElementUntil(page, "Button_Resume job", "Resume service", b =>
-      !!b?.elements["Button_Stop bookings"]?.width && b.game_time > paused);
+      !!b?.elements[isolation]?.width && b.game_time > paused);
 
     // Use the actual narrow-screen controls through a full isolation check.
     // A selection is reversible, and only the charger can report a result.
