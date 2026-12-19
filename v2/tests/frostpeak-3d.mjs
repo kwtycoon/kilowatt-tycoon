@@ -2,7 +2,7 @@
 // uses and read the existing HUD bridge. No game state is injected.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { chromium } from 'playwright'
+import { gameContext, mesa } from './game-page.mjs'
 
 const base = new URL(process.env.FROSTPEAK_URL || 'http://127.0.0.1:8080/')
 const cases = [
@@ -14,26 +14,17 @@ const cases = [
 for (const { mode, width, height, touch } of cases) {
   test(
     `Frostpeak ${mode}, ${touch ? 'touch' : 'mouse'} ${width} × ${height}`,
-    { timeout: 200_000 },
+    { timeout: mesa ? 480_000 : 200_000 },
     async (t) => {
       const dpr = touch ? 2 : 1
       // The browser's device-pixel-content-box must match the emulated DPR
       // or Winit gets CSS coordinates on a half-sized drawing buffer.
-      const browser = await chromium.launch({
-        channel: 'chromium',
-        args: [
-          '--mute-audio',
-          '--enable-gpu',
-          '--enable-unsafe-swiftshader',
-          '--force-device-scale-factor=' + dpr,
-        ],
-      })
-      t.after(() => browser.close())
-      const page = await browser.newPage({
+      const context = await gameContext(t, {
         viewport: { width, height },
         deviceScaleFactor: dpr,
         hasTouch: !!touch,
       })
+      const page = await context.newPage()
       const url = new URL(base)
       url.searchParams.set('mute', '1')
       url.searchParams.set('frostpeak', mode)
@@ -56,9 +47,7 @@ for (const { mode, width, height, touch } of cases) {
         }
       })
       if (url.protocol === 'http:') {
-        const cdp = await page.context().newCDPSession(page)
-        await cdp.send('Network.enable')
-        await cdp.send('Network.setBlockedURLs', { urls: ['https://*'] })
+        await page.route('https://**/*', route => route.abort())
       }
       const tap = (x, y) => (touch ? page.touchscreen.tap(x, y) : page.mouse.click(x, y))
       const state = () => page.evaluate(() => window.__kwtycoon_bridge)
@@ -92,7 +81,9 @@ for (const { mode, width, height, touch } of cases) {
           )
         },
         mode !== '1',
-        { timeout: 100_000 }
+        // The rehearsal waits for all six models and the moving doors.
+        // Software WebGL uploads them across several rendered frames each.
+        { timeout: mesa ? 300_000 : 100_000 }
       )
       assert.deepEqual(
         await page.evaluate(() => {

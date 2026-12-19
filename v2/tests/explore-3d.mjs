@@ -2,7 +2,7 @@
 // All navigation goes through ordinary player input or a public fixture URL.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { chromium } from 'playwright'
+import { gameContext, button } from './game-page.mjs'
 import sharp from 'sharp'
 import { layouts } from '../../assets/js/site/projection.js'
 
@@ -10,14 +10,8 @@ const base = new URL(process.env.KWT_GAME_URL ?? 'http://127.0.0.1:8080/')
 base.searchParams.set('mute', '1')
 
 async function game(t, fragment, viewport = { width: 1600, height: 900 }) {
-  const browser = await chromium.launch({
-    args: ['--enable-webgl', '--mute-audio', ...(process.platform === 'darwin'
-      ? ['--use-gl=angle', '--use-angle=metal', '--enable-gpu']
-      : ['--enable-unsafe-swiftshader'])],
-  })
-  t.after(() => browser.close())
-  const page = await browser.newPage({ viewport })
-  page.setDefaultTimeout(60_000)
+  const context = await gameContext(t, { viewport })
+  const page = await context.newPage()
   const errors = []
   page.on('pageerror', e => errors.push(e.message))
   page.on('response', r => {
@@ -33,22 +27,18 @@ async function game(t, fragment, viewport = { width: 1600, height: 900 }) {
   return page
 }
 
-async function press(page, name) {
-  const key = 'Button_' + name
-  await page.waitForFunction(k => window.__kwtycoon_bridge?.elements[k]?.width > 0, key)
-  await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))))
-  const box = await page.evaluate(k => window.__kwtycoon_bridge.elements[k], key)
-  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2, { delay: 110 })
-}
-
 async function checkShift(page, count) {
-  await page.waitForFunction(n => {
+  // Site load can appear a frame before a customer starts charging. Read
+  // the view, load and session from the same published frame.
+  const frame = await page.waitForFunction(n => {
     const b = window.__kwtycoon_bridge
-    return b?.station_open && b.site_kw > 0 && b.elements.SpeedButton_RealTime?.width > 0 &&
+    return b?.station_open && b.perspective && b.active_sessions > 0 && b.site_kw > 0 &&
+      b.elements.SpeedButton_RealTime?.width > 0 &&
       b.elements['Button_Change traffic']?.width > 0 && document.querySelector('#game-launch').hidden &&
-      new Set(window.__kwtycoon_ocpp_ports?.map(p => p.charge_point_id)).size === n
+      new Set(window.__kwtycoon_ocpp_ports?.map(p => p.charge_point_id)).size === n && b
   }, count)
-  const b = await page.evaluate(() => window.__kwtycoon_bridge)
+  const b = await frame.jsonValue()
+  await frame.dispose()
   assert.equal(b.speed, 'RealTime')
   assert.equal(b.num_owned_sites, 1)
   assert.ok(b.perspective && b.active_sessions > 0)
@@ -64,7 +54,7 @@ test('each card starts a playable shift and returns to the same company menu', a
     .filter(([key]) => /kwtycoon\.(company|weekly)/.test(key)).sort())
   const initial = await saves()
   for (const site of layouts) {
-    await press(page, 'Explore sites')
+    await button(page, 'Explore sites')
     const cards = ['Back', ...layouts.map(l => l.name)]
     await page.waitForFunction(names => names.every(name => {
       const r = window.__kwtycoon_bridge.elements['Button_' + name]
@@ -74,13 +64,13 @@ test('each card starts a playable shift and returns to the same company menu', a
       await page.waitForTimeout(1100)
       await page.screenshot({ path: process.env.KWT_EXPLORE_SCREEN })
     }
-    await press(page, site.name)
+    await button(page, site.name)
     const b = await checkShift(page, site.sample)
     t.diagnostic(site.name + ' · ' + site.sample + ' chargers · ' + b.active_sessions + ' charging')
     await page.locator('canvas').first().focus()
     await page.keyboard.press('Escape')
-    await press(page, 'Company menu')
-    await press(page, 'Leave shift')
+    await button(page, 'Company menu')
+    await button(page, 'Leave shift')
     await page.waitForFunction(() => window.__kwtycoon_bridge.elements['Button_Explore sites']?.width > 0)
     assert.deepEqual(await saves(), initial)
   }
@@ -124,7 +114,7 @@ test('a powered charger has a readable LCD, card reader and idle video pedestal'
   await page.waitForTimeout(1800)
   await checkInk('Idle kiosk', 173, 465, 21, 23)
   await page.mouse.click(238, 483, { delay: 140 })
-  await press(page, 'Meter view')
+  await button(page, 'Meter view')
   await page.waitForTimeout(1100)
   await checkInk('Ready', 360, 484, 232, 166)
   await checkInk('Card reader', 683, 481, 58, 67)

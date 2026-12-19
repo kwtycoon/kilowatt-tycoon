@@ -1,0 +1,86 @@
+"""Run the production game and installed host together on loopback."""
+
+import argparse
+import os
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+import subprocess
+import sys
+from threading import Thread
+
+
+ROOT = Path(__file__).resolve().parents[2]
+BROWSERS = ("chromium", "firefox")
+
+
+class GameFiles(SimpleHTTPRequestHandler):
+    def log_request(self, code="-", size="-"):
+        if int(code) >= 400:
+            super().log_request(code, size)
+
+
+def run_suite(browser, cases, target, url):
+    artifacts = target / "browser-tests"
+    output = artifacts / browser
+    output.mkdir(parents=True, exist_ok=True)
+    env = dict(
+        os.environ,
+        KWT_GAME_URL=url,
+        FROSTPEAK_URL=url,
+        KWT_GAME_DIST=str(target / "kwt-game-web"),
+        KWT_HOST_ARCHIVE=str(target / "kwt-host.tar.gz"),
+        KWT_BROWSER_ARTIFACTS=str(artifacts),
+        KWT_HUD_CAPTURES=str(output / "hud"),
+        KWT_BROWSER=browser,
+    )
+    command = ["node", "--test", "--test-concurrency=1"]
+    command += [f"v2/tests/{case}-3d.mjs" for case in cases]
+    if sys.platform.startswith("linux") and not env.get("DISPLAY"):
+        env.setdefault("LIBGL_ALWAYS_SOFTWARE", "1")
+        env.setdefault("LP_NUM_THREADS", "3")
+        command = ["xvfb-run", "-a", *command]
+    print(f"Running {browser} at {url} with {target}", flush=True)
+    with (output / "browser.log").open("w", encoding="utf-8") as log:
+        with subprocess.Popen(
+            command, cwd=ROOT, env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT
+        ) as proc:
+            for line in proc.stdout:
+                print(line, end="", flush=True)
+                log.write(line)
+                log.flush()
+    return proc.returncode
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--browser", choices=(*BROWSERS, "both"), default="both")
+    parser.add_argument("--smoke", action="store_true", help="only solo and installed two-tab Manage")
+    args = parser.parse_args()
+    target = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
+    if not (target / "kwt-web-release.json").is_file():
+        parser.error(f"missing game and host under {target}. Build both with make web")
+    subprocess.run(["node", "tools/network/release.mjs", "verify", target], cwd=ROOT, check=True)
+    cases = ["solo", "embedded"]
+    if not args.smoke:
+        cases.extend(["explore", "frostpeak", "network"])
+    browsers = BROWSERS if args.browser == "both" else (args.browser,)
+    handler = partial(GameFiles, directory=target / "kwt-game-web")
+    failed = []
+    with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            url = f"http://127.0.0.1:{server.server_port}/"
+            for browser in browsers:
+                if run_suite(browser, cases, target, url):
+                    failed.append(browser)
+        finally:
+            server.shutdown()
+            thread.join()
+    if failed:
+        sys.exit(f"Failed {', '.join(failed)}. See {target / 'browser-tests'}")
+
+
+if __name__ == "__main__":
+    main()

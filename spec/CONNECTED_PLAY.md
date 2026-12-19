@@ -147,25 +147,30 @@ A host with additional sidewalk pedestrians may include an optional `people` obj
 
 ## Verification
 
-Run these from the checkout root. Install the matching [Wasm tools](../tools/network/README.md#run-the-network-without-a-filesystem) first.
+Build a matching pair from the checkout root with the [web prerequisites](../README.md#wasm). The [production runner](../tools/network/check_game.py) checks the entry point, binding and archive digests, then serves the game on loopback. It installs the private host offline. Set `CARGO_TARGET_DIR` to use a different build directory.
+
+```sh
+npm ci --prefix v2
+npm --prefix v2 exec -- playwright install chromium firefox
+make web
+sh tools/network/test-package.sh
+python3 tools/network/check_game.py --browser chromium --smoke
+# Run the full suite in both browsers
+python3 tools/network/check_game.py
+```
+
+The smoke run opens Manage in [solo](../v2/tests/solo-3d.mjs) and in [two tabs on the example page](../v2/tests/embedded-3d.mjs). It applies a price, refuses an observer edit, drops a reply, verifies one result on retry and hands off control. The full run adds [Explore](../v2/tests/explore-3d.mjs), [Frostpeak](../v2/tests/frostpeak-3d.mjs) and a [two-tab scenario](../v2/tests/network-3d.mjs) with explicit stepping and mid-charge recovery. The latter loads the installed host in the test process so it can compare meters, fees and receipts against exact ticks. The example page runs its own clock.
+
+Use `--browser firefox` to repeat one browser. On Linux without a display the runner starts Xvfb and uses Mesa. Install `xvfb`, `xauth` and `libgl1-mesa-dri` on Ubuntu. Use software rendering for functionality and measure frame budgets on hardware. The runner saves logs and HUD captures under `target/browser-tests/<browser>/` and retains traces and tab screenshots on failure. Use a fresh output directory for each evidence run.
+
+For shorter development checks, the [Wasm scripts](../tools/network/README.md#run-the-network-without-a-filesystem) build separate test guests. The network fixture below uses the Company guest and the default `dist/` from Trunk. Set `KWT_GAME_DIST` and `KWT_HOST_ARCHIVE` to test a staged game and an installed archive directly.
 
 ```sh
 cargo test --locked -p kwt-server --lib
 cargo v2-check network::tests
 cargo v2-check live::schedule_test
 sh tools/network/test-wasm.sh
-tools/network/test-company.sh
-npm --prefix v2 run game:bundle
-npm --prefix v2 exec -- playwright install chromium
-KWT_GAME_DIST=target/kwt-game-web npm --prefix v2 run test:network
+sh tools/network/test-company.sh
+trunk build --locked
+npm --prefix v2 run test:network
 ```
-
-On Linux without a GPU, start Chromium under Xvfb and explicitly select Mesa software rendering. This gives the CPU more time to finish each interaction at the same resolution. Use this run for functionality and keep frame-budget measurements on hardware.
-
-```sh
-xvfb-run -a env LIBGL_ALWAYS_SOFTWARE=1 KWT_GAME_DIST=target/kwt-game-web npm --prefix v2 run test:network
-```
-
-The two scripts build different test guests. The [browser test](../v2/tests/network-3d.mjs) also accepts the default `dist/` produced by `trunk build`. It loads two tabs from staged files, drives real game controls, changes sites independently, transfers authority, restores the network in a fresh Wasm instance and compares the resulting meter and session state. No hosted service is required.
-
-After `make web`, run `sh tools/network/test-package.sh` for offline installation and `npm --prefix v2 run test:embedded` for the [real loopback page](../v2/tests/embedded-3d.mjs). On Linux software rendering, prefix the browser command with `xvfb-run -a env LIBGL_ALWAYS_SOFTWARE=1`. Set `KWT_HOST_ARCHIVE` and `KWT_GAME_DIST` to test another archive and unpacked game together.

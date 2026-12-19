@@ -1,20 +1,69 @@
 // Real game controls used by the in-process fixture and the installed host.
 import assert from 'node:assert/strict'
-import { chromium } from 'playwright'
+import { mkdirSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { chromium, firefox } from 'playwright'
 
 // Under Xvfb, Mesa can run both full-resolution WebGL views on the CPU.
 // Keep the viewports and all interaction and pixel checks identical.
 const mesa = process.platform === 'linux' && !!process.env.DISPLAY && process.env.LIBGL_ALWAYS_SOFTWARE === '1'
 const state = page => page.evaluate(() => window.__kwtycoon_bridge)
 
-async function launch() {
+const engine = process.env.KWT_BROWSER ?? 'chromium'
+
+async function launch(dpr) {
+  if (engine === 'firefox') {
+    return firefox.launch({
+      firefoxUserPrefs: {
+        'media.volume_scale': '0.0',
+        // Match ResizeObserver's physical box as well as devicePixelRatio.
+        ...(dpr ? { 'layout.css.devPixelsPerPx': dpr.toFixed(1) } : {}),
+        ...(mesa ? { 'webgl.force-enabled': true } : {}),
+      },
+    })
+  }
+  assert.equal(engine, 'chromium', 'KWT_BROWSER must be chromium or firefox')
   return chromium.launch({
+    ...(dpr ? { channel: 'chromium' } : {}),
     args: ['--enable-webgl', '--mute-audio', '--disable-background-timer-throttling',
       '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows',
+      ...(dpr ? ['--force-device-scale-factor=' + dpr, '--enable-gpu'] : []),
       ...(process.platform === 'darwin' ? ['--use-gl=angle', '--use-angle=metal', '--enable-gpu']
         : mesa ? ['--use-gl=angle', '--use-angle=gl', '--ignore-gpu-blocklist', '--enable-gpu']
         : ['--enable-unsafe-swiftshader'])],
   })
+}
+
+// Use one browser per test. Keep an optional trace and the final frame of
+// each tab on failure. Never include the private host's checkpoint in them.
+async function gameContext(t, options, onFailure) {
+  const browser = await launch(options.deviceScaleFactor)
+  const output = process.env.KWT_BROWSER_ARTIFACTS
+  const dir = output && resolve(output, engine, t.name.replace(/[^a-zA-Z0-9-]+/g, '-'))
+  let ctx
+  t.after(async () => {
+    try {
+      if (!ctx) return
+      if (!t.passed && onFailure) await onFailure(ctx)
+      if (dir) {
+        if (!t.passed) {
+          mkdirSync(dir, { recursive: true })
+          for (const [i, page] of ctx.pages().entries()) {
+            await page.screenshot({ path: resolve(dir, 'tab-' + i + '.png'), timeout: 8000 })
+              .catch(error => t.diagnostic(error.message))
+          }
+        }
+        await ctx.tracing.stop(t.passed ? {} : { path: resolve(dir, 'trace.zip') })
+      }
+    } finally {
+      await browser.close()
+    }
+  })
+  t.diagnostic(engine + ' ' + browser.version() + (mesa ? ' (Mesa software)' : ''))
+  ctx = await browser.newContext(options)
+  ctx.setDefaultTimeout(mesa ? 150_000 : 60_000)
+  if (dir) await ctx.tracing.start({ screenshots: true, sources: true })
+  return ctx
 }
 
 const paint = page => page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))))
@@ -67,4 +116,4 @@ async function key(page, code) {
 const feedback = (page, text) => page.waitForFunction(text =>
   window.__kwtycoon_bridge?.feedback?.includes(text), text)
 
-export { launch, mesa, state, paint, button, tap, shown, click, key, feedback }
+export { gameContext, mesa, state, paint, button, tap, shown, click, key, feedback }

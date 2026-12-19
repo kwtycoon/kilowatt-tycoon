@@ -5,8 +5,9 @@ import { existsSync } from 'node:fs'
 import { resolve, sep } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { launch, mesa, state, paint, button, tap, shown, click, key, feedback } from './game-page.mjs'
+import { gameContext, mesa, state, paint, button, tap, shown, click, key, feedback } from './game-page.mjs'
 import sharp from 'sharp'
+import { installedCompany } from './installed-host.mjs'
 import { loadGuest } from '../../tools/network/guest.mjs'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
@@ -72,8 +73,10 @@ async function send(page, snapshot, resync = false, tick = snapshot.tick) {
 }
 
 test('two game tabs share one network through handoff and mid-charge restore', { timeout: mesa ? 1_800_000 : 480_000 }, async t => {
-  const { freshGuest } = loadGuest(guest, 'wasm_company', 'GameCompany')
-  const Trial = freshGuest()
+  const freshGuest = process.env.KWT_HOST_ARCHIVE
+    ? installedCompany(t, root)
+    : loadGuest(guest, 'wasm_company', 'GameCompany').freshGuest
+  const Trial = await freshGuest()
   // Cross UTC New Year without crossing a local midnight at any site.
   const origin = Date.parse('2027-12-31T23:59:40Z')
   const offsets = [-43200, -28800, 19800, 36000]
@@ -93,30 +96,27 @@ test('two game tabs share one network through handoff and mid-charge restore', {
   while (!contact.sites[0].outlets[0].awaiting_admission && contact.tick < 1500) contact = step()
   assert.equal(contact.sites[0].visits['visit-00000'].stage, 'seated')
 
-  const browser = await launch()
-  const ctx = await browser.newContext({ viewport: { width: 1600, height: 900 }, hasTouch: true, reducedMotion: 'reduce' })
+  const errors = []
+  const ctx = await gameContext(t, {
+    viewport: { width: 1600, height: 900 }, hasTouch: true, reducedMotion: 'reduce',
+  }, async ctx => {
+    for (const error of errors) t.diagnostic(error)
+    for (const [i, page] of ctx.pages().entries()) {
+      const last = await state(page).catch(() => null)
+      if (last) t.diagnostic(JSON.stringify({ tab: i, state: last.app_state, feedback: last.feedback,
+        notices: last.notices, buttons: Object.entries(last.elements ?? {})
+          .filter(([key, box]) => key.startsWith('Button_') && box.width > 0).map(([key]) => key) }))
+      if (process.env.KWT_HUD_CAPTURES) {
+        await page.screenshot({ path: resolve(process.env.KWT_HUD_CAPTURES, 'failure-' + i + '.png'), timeout: 4000 }).catch(() => {})
+      }
+    }
+  })
   await ctx.route('**/*', route => {
     const request = new URL(route.request().url())
     if (request.origin !== url) return route.abort()
     const file = resolve(assets, request.pathname === '/' ? 'index.html' : '.' + decodeURIComponent(request.pathname))
     if (!file.startsWith(assets + sep) || !existsSync(file)) return route.fulfill({ status: 404 })
     return route.fulfill({ path: file })
-  })
-  const errors = []
-  t.after(async () => {
-    if (!t.passed) {
-      for (const error of errors) t.diagnostic(error)
-      for (const [i, page] of ctx.pages().entries()) {
-        const last = await state(page).catch(() => null)
-        if (last) t.diagnostic(JSON.stringify({ tab: i, state: last.app_state, feedback: last.feedback,
-          notices: last.notices, buttons: Object.entries(last.elements ?? {})
-            .filter(([key, box]) => key.startsWith('Button_') && box.width > 0).map(([key]) => key) }))
-        if (process.env.KWT_HUD_CAPTURES) {
-          await page.screenshot({ path: resolve(process.env.KWT_HUD_CAPTURES, 'failure-' + i + '.png'), timeout: 4000 }).catch(() => {})
-        }
-      }
-    }
-    await browser.close()
   })
   async function open(yours) {
     const p = await ctx.newPage()
@@ -379,7 +379,7 @@ test('two game tabs share one network through handoff and mid-charge restore', {
   assert.equal(limit.input.kw, 50)
   const checkpoint = network.checkpoint()
   network.free()
-  network = freshGuest().restore(checkpoint)
+  network = (await freshGuest()).restore(checkpoint)
   const resumed = step()
   assert.equal(opening.clock.utc_day, 1)
   assert.equal(resumed.clock.utc_day, 2)
@@ -454,7 +454,7 @@ test('two game tabs share one network through handoff and mid-charge restore', {
   assert.equal(idle.end, null, 'the completed visit still occupies the plug')
   // Save again after the meter has closed. There must be one fee on
   // unplug, even if no tab controls the network during the handoff.
-  const twin = freshGuest().restore(network.checkpoint())
+  const twin = (await freshGuest()).restore(network.checkpoint())
   let leftSite = complete
   while (leftSite.sites[0].property.cabinets[0].idle.end == null && leftSite.tick < complete.tick + 600) {
     leftSite = step(30)
@@ -478,7 +478,7 @@ test('two game tabs share one network through handoff and mid-charge restore', {
 
   // A separate saved network has the same template at two sites. There is
   // no first-site fault and no customer visit to hide an operator action.
-  network = freshGuest().live('service', origin, JSON.stringify(sites.slice(0, 2)))
+  network = (await freshGuest()).live('service', origin, JSON.stringify(sites.slice(0, 2)))
   const charger = JSON.parse(network.equipment()).find(c => c.id.location === 2).id
   network.configure_scenario(JSON.stringify({
     faults: [{ tick: 1, charger, fault: 'ground_fault' }],

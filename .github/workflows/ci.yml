@@ -237,7 +237,7 @@ jobs:
 
 
   e2e-mobile:
-    name: Playwright Mobile E2E
+    name: Production game and mobile Playwright
     # The Chromium build in tests/e2e supports Ubuntu 24.04.
     runs-on: ubuntu-24.04
     steps:
@@ -287,17 +287,33 @@ jobs:
         with:
           version: 'v0.21.14'
 
-      - name: Build WASM
-        run: trunk build --locked
+      - name: Build and install the matching game and host
+        run: |
+          make web
+          sh tools/network/test-package.sh
 
-      - name: Install Playwright dependencies
+      - name: Install desktop browsers and software WebGL
+        working-directory: v2
+        run: |
+          npx playwright install --with-deps chromium firefox
+          sudo apt-get install -y xvfb xauth libgl1-mesa-dri
+
+      - name: Check solo and both connected roles on pull requests
+        if: github.event_name == 'pull_request'
+        run: python3 tools/network/check_game.py --browser chromium --smoke
+
+      - name: Exercise all production 3D scenarios in Chromium and Firefox
+        if: github.event_name == 'push'
+        run: python3 tools/network/check_game.py
+
+      - name: Install mobile Playwright dependencies
         working-directory: tests/e2e
         run: npx playwright install --with-deps chromium
 
-      - name: Serve dist and run Playwright tests
+      - name: Run mobile tests on the same game
         working-directory: tests/e2e
         run: |
-          npx serve ../../dist -l 8080 &
+          npx serve ../../target/kwt-game-web -l 8080 &
           npx playwright test
         env:
           BASE_URL: http://127.0.0.1:8080
@@ -307,5 +323,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: playwright-test-results
-          path: tests/e2e/test-results/
+          path: |
+            tests/e2e/test-results/
+            target/browser-tests/
           retention-days: 14

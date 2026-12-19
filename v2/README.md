@@ -342,6 +342,8 @@ The utility view compares apparent grid import against the site's dispatch limit
 
 ## Verification and footage
 
+The [production browser checks](../spec/CONNECTED_PLAY.md#verification) run the release game with an offline install of the host. Use `python3 tools/network/check_game.py --browser chromium --smoke` for solo, controller and observer pricing after `make web`.
+
 [Frostpeak Resort](FROSTPEAK.md) includes an equipped preview and controls for [Mallard’s 30-second short](FROSTPEAK-SCRIPT.md). Use `cargo v2-dev --frostpeak=takeoff` to start at the duck call. Press Esc to play.
 
 [Dirtworks Depot](DIRTWORKS.md) covers the playable quarry, the MCS charging shot and how to record and review the English and Québec French trailers.
@@ -401,7 +403,7 @@ KW_VERIFY_DIR="$PWD/target/preflight" v2/tools/verify-live.sh --quick --logs-onl
 | garage-canopy, garage-canopy-ac, garage-canopy-tech | Select covered bays by their roof panels, check close-up access, and complete AC, DC and hired service under installed canopies. |
 | garage-fit, garage-rework, garage-live, garage-fatal | Incomplete fit, over-tightening, reversible movement, loose guides, rework, exposure and incident recovery |
 | wear, service | 42 inspection views, three cable and inlet pairings, projected contact selection, clearance wells, unmated pins, mating order, spring motion, sample wear, lead replacement, the last paid session, interrupted release, technician repair and journal reconciliation |
-| jam, jam-tech, jam-guard, jam-close, jam-overview | Worn insertion, latch check, stuck lock, calls to a walking hero or technician, posted guard, closing response, overhead progress, one payment, stowing and departure |
+| jam, jam-tech, jam-guard, jam-close, jam-overview | Worn insertion, latch check, stuck lock, calls to a walking hero or technician, posted guard, closing response, overhead progress, one energy receipt, one idle fee on release, stowing and departure |
 | connectors | Follow visits through all 16 regular stages on eight sites, checking the physical connection, bay reservation, metered kWh and wear on the correct lead |
 | marina | In-water charging, a camper visit, cable alignment, paused inspection, wave wear and payment |
 | marina-rescue | Release a stuck plug on a moving speedboat and then on a camper, checking alignment, contact, wear, departure and payment |

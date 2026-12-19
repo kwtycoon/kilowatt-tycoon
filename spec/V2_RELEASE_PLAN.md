@@ -8,10 +8,10 @@ Use this file to claim work, hand it off and decide whether to ship `v2.0.0`. Th
 | [M2 Embeddable engine and server](#m2-embeddable-engine-and-server) | `alpha.2` | 2 weeks | 12 / 16 | External Rust and JS consumers run from tagged source and packages. The installed host passes [runtime](#sdk-005-verify-the-installed-host-in-workerd) and [protocol interoperability](#protocol-interoperability-gate) checks. |
 | [M3 Connected gameplay](#m3-connected-gameplay) | `alpha.3` | 2 weeks | 3 / 11 | Solo, controller and observer use the same game HUD. Two tabs can operate, observe and recover the same company. |
 | [M4 3D verification](#m4-3d-verification) | `beta.1` | 3 weeks | 0 / 7 | The [platform matrix](#platform-matrix), HUD comparisons and performance checks pass. |
-| [M5 Maintenance and CI](#m5-maintenance-and-ci) | `rc.1` | 1 week | 0 / 5 | Contributors and CI can reproduce the release checks, including shared HUD regressions. |
+| [M5 Maintenance and CI](#m5-maintenance-and-ci) | `rc.1` | 1 week | 1 / 5 | Contributors and CI can reproduce the release checks, including shared HUD regressions. |
 | [M6 Release and distribution](#m6-release-and-distribution) | `v2.0.0` | 1 week | 1 / 5 | The verified artifacts are published and the live smoke test passes. |
 
-Nineteen of 49 tasks have passed every check. All six milestones remain open. The count includes 48 required tasks and one recommended task, [SDK-006](#sdk-006-publish-deterministic-integration-scenarios). The original ten-week estimate assumed one developer and predates the protocol and shared HUD gates. [Deferred work](#deferred-work) stays outside the counts and gates.
+Twenty of 49 tasks have passed every check. All six milestones remain open. The count includes 48 required tasks and one recommended task, [SDK-006](#sdk-006-publish-deterministic-integration-scenarios). The original ten-week estimate assumed one developer and predates the protocol and shared HUD gates. [Deferred work](#deferred-work) stays outside the counts and gates.
 
 ## Release assessment
 
@@ -340,6 +340,7 @@ Use the [connected play guide](CONNECTED_PLAY.md) for the host boundary, the [co
   - [x] Run the existing two-tab scenario with the installed package in place of the test guest.
   - [ ] Automate the installed package run through the NET-002 embedding page. Repeat NET-004 through NET-006 and the connected HUD scenarios. Check the results against the [required controls](#hud-004-account-for-every-control).
   - Evidence — A second local run of [the same browser assertions](../v2/tests/network-3d.mjs) passed against the offline-installed archive from [REL-001](#rel-001-check-the-existing-web-package-manifest). Only the fixture loader changed in memory. Each guest used a fresh `initSync` instance of the installed Wasm and its `GameCompany` export. Keep this distinction when adding the repeatable packaged test and the embedding page.
+  - Evidence — [Offline package loading](../v2/tests/installed-host.mjs) is now part of the [browser runner](CONNECTED_PLAY.md#verification). Chromium completed the full host-driven test with 12 Manage captures. The example page also runs a smaller clock-driven test in both browsers.
 
 ## M4 3D verification
 
@@ -354,6 +355,7 @@ Use the [architecture test guide](ARCHITECTURE.md#small-verification-loops), [na
   - [ ] Test explicit classic desktop launch and F6 in both directions. Preserve the company, camera usability, active visits and work orders without extra simulation steps.
   - Evidence — Linux x86_64 with Vulkan software rendering · `d66e4c4` · `--verify-3d --verify-logs-only` passed placement, picking, F6 in both directions, storage, billing and journal settlement. The first 1.5 kWh sale earned $0.72. After a slow GPU caused day end on map six, `02880e9` captured all eight maps at 1600 × 900 via `--2d --screenshot`. [Captures now go to the build directory](levels/HOWTO.md#screenshot-mode).
   - Evidence — The [native alias](../.cargo/config.toml) supplies `--features v2` and `--3d`. The [browser station picker](../tests/e2e/specs/gameplay-flow.spec.ts) asserts 3D after starting, renting, reloading and visiting properties.
+  - Handoff — The jam-tech route reached payment and exit after the 3D to 2D round trip, then compared energy alone to site revenue. The [updated verification](../v2/live/rescue_test.rs) checks one energy receipt and one separately prorated idle fee. Require a complete fresh run including this assertion.
 
 ### 3D-002 Verify rendering and interaction
 
@@ -433,22 +435,25 @@ The [workspace run on `5186dca`](https://github.com/kwtycoon/kilowatt-tycoon/act
 
 ### CI-001 Require fast checks on pull requests
 
-- [ ] **Open** · Unassigned
+- [x] **Done** · Codex · `v2` · 2026-12-19
   - [x] Include the [control inventory test](../tests/control_inventory.rs) in the [workspace CI](../.github/workflows/ci.yml) test job on pull requests.
   - [x] Retain formatting, Clippy, unit tests, asset and protocol checks. Extend dependency and consumer checks to the extracted Company.
   - [x] Compare PROTO-001 with the [OCPP schema checks](../tools/network/protocol_schemas.py) and [OCPI discovery tests](../crates/kwt-ocpi/tests/integration.rs). Fail when the advertised surface and documented coverage diverge.
-  - [ ] Require the inventory and a production HUD browser check for changes to the game, UI, Company or engine. Open Manage in solo and both connected roles, apply one change, refuse an observer write and verify feedback. Prove that changes confined to `src`, `crates`, `v2/live` or HUD assets trigger the checks.
-  - Evidence — The workspace job runs `cargo test --locked --workspace --all-features`, which includes the inventory test. The [prototype run](https://github.com/kwtycoon/kilowatt-tycoon/actions/runs/50503078381) passed on `5186dca`. The cleanup retired that workflow. The model and import checks now run in workspace CI. Production browser coverage remains open here.
+  - [x] Require the inventory and a production HUD browser check for changes to the game, UI, Company or engine. Open Manage in solo and both connected roles, apply one change, refuse an observer write and verify feedback. Prove that changes confined to `src`, `crates`, `v2/live` or HUD assets trigger the checks.
+  - Evidence — The workspace job runs `cargo test --locked --workspace --all-features`, which includes the inventory test. The [prototype run](https://github.com/kwtycoon/kilowatt-tycoon/actions/runs/50503078381) passed on `5186dca`. The cleanup retired that workflow. The model and import checks now run in workspace CI. The production smoke result follows below.
   - Evidence — `d66e4c4` · The all-feature Linux workspace passed 1,437 tests, with three long checks and ten documentation snippets ignored. Strict Clippy, 21 Python network tests, ten OCPP round-trip tests and schema checks on 732 wire messages passed. These were local runs with reduced build optimization. Keep independent peer results separate.
+  - Evidence — The [production job](../.github/workflows/ci.yml) and Rust inventory have no pull-request path filters. The [short browser run](CONNECTED_PLAY.md#verification) passed both Chromium cases on the `5346c86` game and installed host. All three roles opened Manage. Solo and controller pricing succeeded, a lost reply kept one result, and the observer saw the refusal. A deliberately mismatched package digest stopped the runner before browser launch. The workflow conditions were checked locally, including changes under `src/`, `crates/`, `v2/live/` and assets.
 
 ### CI-002 Run production regression tests on merge
 
-- [ ] **Open** · Unassigned · Needs SRV-002, SDK-002
-  - [ ] Run `cargo test --locked --workspace --all-features`, the shared simulation and recovery suites, web packaging, offline package installation and the external consumer examples.
+- [ ] **Review** · Unassigned · Needs SRV-002, SDK-002
+  - [x] Run `cargo test --locked --workspace --all-features`, the shared simulation and recovery suites, web packaging, offline package installation and the external consumer examples.
   - [ ] Run the SDK-005 cold-start and recovery checks and local fixtures for PROTO-003 through PROTO-005 with the installed archive. Keep independent peer verification in [PROTO-002](#proto-002-verify-independent-peers) separate from these repeatable CI runs.
   - [ ] Explicitly run [Explore](../v2/tests/explore-3d.mjs), [Frostpeak](../v2/tests/frostpeak-3d.mjs) and [two-tab play](../v2/tests/network-3d.mjs) against the regular game. Build the Company guest first. Extend the Chromium-only runners for desktop Firefox. Retain traces, logs and screenshots on failure.
   - [ ] Run HUD-001 through HUD-003 and the [installed host audit](#net-007-audit-connected-controls-and-verify-the-packaged-host) in the production browser suites. Fail on missing required control coverage, stale actions, duplicate settlement or unreviewed HUD differences. Save expected, actual and difference images by mode and viewport.
-  - Evidence — Served the fresh game bundle locally and pointed `KWT_GAME_URL` and `FROSTPEAK_URL` at it. `node --test --test-concurrency=1 v2/tests/explore-3d.mjs v2/tests/frostpeak-3d.mjs` passed six Chromium cases, including all eight Explore cards, a nine-post street import, readable charger screens and Frostpeak’s touch takeoff. Wiring these into CI and adding Firefox remain open.
+  - Evidence — Served the fresh game bundle locally and pointed `KWT_GAME_URL` and `FROSTPEAK_URL` at it. `node --test --test-concurrency=1 v2/tests/explore-3d.mjs v2/tests/frostpeak-3d.mjs` passed six Chromium cases, including all eight Explore cards, a nine-post street import, readable charger screens and Frostpeak’s touch takeoff. The initial run used Chromium alone.
+  - Evidence — The [production runner](../tools/network/check_game.py) now runs Explore, Frostpeak, the solo HUD and both two-tab routes on pushes. Chromium and Firefox passed all six Explore and Frostpeak checks locally. Chromium passed the full in-process scenario with the installed host. Firefox exposed an overlapping Playwright route during a poll. The [loopback page](../v2/tests/embedded-3d.mjs) passed after moving the lost-response fixture to one router. Failures leave screenshots, traces and the browser log under `target/browser-tests/`.
+  - Handoff — Confirm the long Firefox handoff and all three control audits on the same production pair. Keep CI reproduction separate from platform and independent peer sign-off.
 
 ### CI-003 Schedule long regression checks
 
