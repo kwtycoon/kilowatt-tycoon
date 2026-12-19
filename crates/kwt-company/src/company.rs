@@ -188,6 +188,26 @@ impl Company {
     /// The browser and host must use compatible snapshots and game commands.
     pub const INTERFACE_VERSION: u32 = 2;
 
+    /// The shared command and snapshot contract. Layout revisions identify the
+    /// bundled plans, independently of the campaign and protocol save formats.
+    pub fn compatibility() -> Result<Value, String> {
+        use kwt_engine::headless::{Layout, Maps};
+
+        let mut layouts = BTreeMap::new();
+        for layout in Layout::ALL {
+            layouts.insert(
+                format!("{layout:?}"),
+                layout.installed(Maps::Bundled)?.revision,
+            );
+        }
+        Ok(json!({
+            "game": env!("CARGO_PKG_VERSION"),
+            "interface": Self::INTERFACE_VERSION,
+            "tick_hz": HZ,
+            "layout_revisions": layouts,
+        }))
+    }
+
     pub fn new(configs: Vec<Config>) -> Result<Self, String> {
         Self::with_id(NetworkId::default(), configs)
     }
@@ -657,8 +677,14 @@ impl Company {
         let mut campaign: Campaign = serde_json::from_value(data.ok_or("missing game company")?)
             .map_err(|e| format!("invalid company: {e}"))?;
         let legacy = campaign.version == 1;
-        if (campaign.version != Self::CHECKPOINT_VERSION && !legacy)
-            || campaign.sites.owned_sites.len() != network.sites.len()
+        if campaign.version != Self::CHECKPOINT_VERSION && !legacy {
+            return Err(format!(
+                "incompatible company checkpoint version {} (expected {} or legacy 1)",
+                campaign.version,
+                Self::CHECKPOINT_VERSION
+            ));
+        }
+        if campaign.sites.owned_sites.len() != network.sites.len()
             || !campaign.heroes.keys().eq(network.sites.keys())
             || accounts::balance(&campaign.game) != network.accounts.cash_cents
             || !campaign.activity.valid(&network)

@@ -40,6 +40,14 @@ fn with_session<T>(f: impl FnOnce(&mut Session) -> Result<T, String>) -> Result<
     })
 }
 
+/// The page can check the actual game before acquiring a control grant.
+#[wasm_bindgen(js_name = networkCompatibility)]
+pub fn compatibility() -> Result<String, JsError> {
+    kilowatt_tycoon::network::Company::compatibility()
+        .map(|value| value.to_string())
+        .map_err(|e| JsError::new(&e))
+}
+
 #[wasm_bindgen(js_name = networkSnapshot)]
 pub fn snapshot(json: &str, resync: bool) -> Result<(), JsError> {
     with_session(|session| {

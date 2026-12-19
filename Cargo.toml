@@ -4,6 +4,7 @@ default-members = ["."]
 resolver = "3"
 
 [workspace.package]
+version = "2.0.0-alpha.0"
 rust-version = "1.97.1"
 
 [workspace.dependencies]
@@ -13,7 +14,7 @@ bevy_northstar = { version = "0.8.0", default-features = false }
 
 [package]
 name = "kilowatt_tycoon"
-version = "0.1.0"
+version.workspace = true
 edition = "2024"
 rust-version.workspace = true
 description = "A charging network tycoon game with 2D and 3D views on desktop and WebAssembly"

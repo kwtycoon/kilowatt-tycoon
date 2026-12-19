@@ -132,6 +132,11 @@ impl Network {
                 }
                 clock::default_epoch((start / HZ) as u32)
             }
+            (version, ..) if version != VERSION && version != 2 => {
+                return Err(format!(
+                    "incompatible network checkpoint version {version} (expected {VERSION} or legacy 2)"
+                ));
+            }
             _ => return Err("incompatible network checkpoint".into()),
         };
         if data.sites.is_empty() || data.tick > u64::MAX - DAY {
@@ -399,7 +404,10 @@ fn damaged_or_incompatible_checkpoint_leaves_running_world_intact() {
     assert!(Network::restore(&blob[..blob.len() - 4]).is_err());
     let mut company = Company::decode(&blob).unwrap();
     company.version += 1;
-    assert!(Network::restore(&company.encode().unwrap()).is_err());
+    let error = Network::restore(&company.encode().unwrap())
+        .err()
+        .expect("future format");
+    assert!(error.contains(&format!("expected {VERSION}")));
     company.version = VERSION;
     company.tick += 1;
     assert!(Network::restore(&company.encode().unwrap()).is_err());

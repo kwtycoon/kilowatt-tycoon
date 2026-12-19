@@ -4,6 +4,7 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { serve } from './examples/serve.mjs'
 import { Host } from './examples/wasm-host.mjs'
+import { release_manifest } from './examples/runtime.mjs'
 
 const start = Date.parse('2027-12-31T23:59:59Z')
 const batch = (revision, request, intent) => ({ revision, requests: [request], intents: [intent] })
@@ -96,9 +97,11 @@ test('the example serves only game files and accepts writes from a joined same-o
   const server = await serve('game')
   t.after(() => server.close())
   const origin = 'http://127.0.0.1:' + server.address().port
-  const post = (path, token = '', from = origin) => fetch(origin + path, {
+  const { game, interface: revision, tick_hz, layout_revisions } = JSON.parse(release_manifest())
+  const client = { game, interface: revision, tick_hz, layout_revisions }
+  const post = (path, token = '', from = origin, body = path === '/join' ? client : {}) => fetch(origin + path, {
     method: 'POST', headers: { origin: from, 'X-Tab': token, 'Content-Type': 'application/json' },
-    body: '{}',
+    body: JSON.stringify(body),
   })
   assert.match(await (await fetch(origin + '/?network')).text(), /connect\.js/)
   assert.match(await (await fetch(origin + '/connect.js')).text(), /networkTakeIntents/)
@@ -107,7 +110,16 @@ test('the example serves only game files and accepts writes from a joined same-o
   }
   assert.equal((await post('/join', '', 'https://other.invalid')).status, 403)
   assert.equal((await post('/poll', 'unknown')).status, 400)
+  for (const [key, bad] of Object.entries({
+    game: '0.1.0', interface: revision + 1, tick_hz: tick_hz + 1,
+    layout_revisions: { ...layout_revisions, Express: [0] },
+  })) {
+    const response = await post('/join', '', origin, { ...client, [key]: bad })
+    assert.equal(response.status, 409)
+    assert.match(await response.text(), new RegExp('Incompatible ' + key))
+  }
   const { token, control, resync } = await (await post('/join')).json()
+  assert.equal(control.owner, 'Player 1', 'failed joins must not acquire a grant')
   assert.ok(resync && control.yours)
   assert.equal((await post('/poll', token)).status, 200)
   assert.equal((await post('/leave', token)).status, 204)

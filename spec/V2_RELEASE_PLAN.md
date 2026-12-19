@@ -5,13 +5,13 @@ Use this file to claim work, hand it off and decide whether to ship `v2.0.0`. Th
 | Milestone | Target | Original estimate | Tasks done | Exit gate |
 | --- | --- | --- | --- | --- |
 | [M1 Repository cleanup](#m1-repository-cleanup) | `alpha.1` | 1 week | 3 / 5 | A new contributor can build, test and launch from a clean checkout. |
-| [M2 Embeddable engine and server](#m2-embeddable-engine-and-server) | `alpha.2` | 2 weeks | 10 / 16 | External Rust and JS consumers run from tagged source and packages. The installed host passes [runtime](#sdk-005-verify-the-installed-host-in-workerd) and [protocol interoperability](#protocol-interoperability-gate) checks. |
+| [M2 Embeddable engine and server](#m2-embeddable-engine-and-server) | `alpha.2` | 2 weeks | 11 / 16 | External Rust and JS consumers run from tagged source and packages. The installed host passes [runtime](#sdk-005-verify-the-installed-host-in-workerd) and [protocol interoperability](#protocol-interoperability-gate) checks. |
 | [M3 Connected gameplay](#m3-connected-gameplay) | `alpha.3` | 2 weeks | 3 / 11 | Solo, controller and observer use the same game HUD. Two tabs can operate, observe and recover the same company. |
 | [M4 3D verification](#m4-3d-verification) | `beta.1` | 3 weeks | 0 / 7 | The [platform matrix](#platform-matrix), HUD comparisons and performance checks pass. |
 | [M5 Maintenance and CI](#m5-maintenance-and-ci) | `rc.1` | 1 week | 0 / 5 | Contributors and CI can reproduce the release checks, including shared HUD regressions. |
 | [M6 Release and distribution](#m6-release-and-distribution) | `v2.0.0` | 1 week | 1 / 5 | The verified artifacts are published and the live smoke test passes. |
 
-Seventeen of 49 tasks have passed every check. All six milestones remain open. The count includes 48 required tasks and one recommended task, [SDK-006](#sdk-006-publish-deterministic-integration-scenarios). The original ten-week estimate assumed one developer and predates the protocol and shared HUD gates. [Deferred work](#deferred-work) stays outside the counts and gates.
+Eighteen of 49 tasks have passed every check. All six milestones remain open. The count includes 48 required tasks and one recommended task, [SDK-006](#sdk-006-publish-deterministic-integration-scenarios). The original ten-week estimate assumed one developer and predates the protocol and shared HUD gates. [Deferred work](#deferred-work) stays outside the counts and gates.
 
 ## Release assessment
 
@@ -181,10 +181,10 @@ For each result, record the revision, host archive digest, peer implementation a
 
 ### SDK-003 Define the compatibility contract
 
-- [ ] **In progress** · Codex · `v2` · 2026-12-19 · Needs ARCH-002
-  - [ ] Apply semantic versioning to supported public APIs. Document how command, snapshot, checkpoint, protocol and layout revisions relate to the game and host [release manifest](../tools/network/release.mjs).
-  - [ ] Test matching and mismatched versions and layouts. Reject incompatible input with an actionable error, preserve the last valid state and document which checkpoints require the original binary.
-  - Handoff — The current host reports interface 2 and checkpoint revisions Company 2, network 3, station 2, OCPP 1 and OCPI 1. The earlier local pair used interface 1, Company 1 and network 2. Both report package version `0.1.0`. Select pairs using the [manifest and binding hashes](../tools/network/release.mjs). Test migration and rejection explicitly.
+- [x] **Done** · Codex · `v2` · 2026-12-19 · Needs ARCH-002
+  - [x] Apply semantic versioning to supported public APIs. Document how command, snapshot, checkpoint, protocol and layout revisions relate to the game and host [release manifest](../tools/network/release.mjs).
+  - [x] Test matching and mismatched versions and layouts. Reject incompatible input with an actionable error, preserve the last valid state and document which checkpoints require the original binary.
+  - Evidence — The [compatibility guide](PROTOCOL_INTEGRATION.md#compatibility-and-upgrades) covers all six Rust packages, the web pair and the pre-alpha development version `2.0.0-alpha.0`. [Company](../crates/kwt-company/src/company.rs) supplies the shared interface, tick rate and four map revisions. The [installed example](../tools/network/test-connected.mjs) rejected four mismatches with HTTP 409 before assigning Player 1. [Client tests](../src/network/tests.rs) retained the last valid view after incompatible input. Both OCPP versions and OCPI passed the [offline package checks](../tools/network/test-package.sh), including wrong checkpoint versions and epochs, successful restores and a 20 kWh session across midnight.
 
 ### SDK-005 Verify the installed host in workerd
 

@@ -16,6 +16,28 @@ Run `make web` at the repository root after the [web prerequisites](../README.md
 
 The browser and the authority can run on different machines. The private host owns all connections, credentials, grants, routing, persistence and scheduling. Run `node node_modules/@kwt/host/examples/protocol-host.mjs` in a consumer project after installing the archive. For a local game, run `node node_modules/@kwt/host/examples/serve.mjs ./game` with the extracted game in `./game`. The demo lets any local user join. Use your own authentication, site permissions and storage before deploying.
 
+## Compatibility and upgrades
+
+The game, five Rust libraries and private Wasm package share the [workspace version](../Cargo.toml). `2.0.0-alpha.0` identifies development work before the first alpha gate. It does not indicate a published release. Pin the same Git tag in each Rust consumer and keep the two web archives and their `kwt-web-release.json` together.
+
+The public integration API covers the [standalone Rust entry points](../tools/network/README.md#embed-the-simulation-in-rust), exported host bindings and declarations, [browser callbacks](CONNECTED_PLAY.md#page-integration), and documented command, outcome and snapshot fields. We apply semantic versioning to that surface. A breaking change needs a major release, a backward-compatible addition a minor release, and a compatible fix a patch release. A prerelease can change between builds. Treat the exact pair and checksums as authoritative during development. Rendering internals, raw ECS entities, test bridges and private save encodings are implementation details.
+
+| Signal | What a host should check |
+| --- | --- |
+| `format` | Release manifest schema, currently 1. Reject unknown formats before interpreting the fields. |
+| `game`, `company` | Software versions. The installed example pairs them exactly before issuing a grant. Two older builds both reported `0.1.0` with different interfaces. Check the remaining fields too. |
+| `interface` | Game commands, outcomes and snapshots evolve together. Revision 2 is required for a full Company. Increment this number on incompatible changes, including changed units or command semantics. Bare network observations are read-only inputs to low-level fixtures and cannot replace a Company. |
+| `tick_hz`, `layout_revisions` | Compare the client's clock rate and embedded map bytes to the host. A revision names one layout. The installation counter identifies purchases and sales inside a running site. |
+| `protocols` | Negotiate the [wire version](PROTOCOL_SUPPORT.md) with each peer independently. A wire version does not identify the adapter's saved state. |
+| `checkpoints` | Current writers emit Company 2, network 3, station 2, OCPP 1 and OCPI 1. Read each format only through its matching restore API. |
+| `packages`, `browser`, `bindings` | Compare each archive and entry point against the sizes and SHA-256 digests in the trusted release manifest. Keep the original artifacts for deterministic replay. |
+
+Before joining, compare `JSON.parse(game.networkCompatibility())` from the loaded browser with `JSON.parse(release_manifest())` from the loaded host. The example checks `game`, `interface`, `tick_hz` and all four `layout_revisions`. A mismatch returns HTTP 409 with the incompatible field before allocating a player or granting control. A compatible client still needs authorization on each write.
+
+To upgrade a persisted company, keep the original saved group and binaries. Restore a copy into a fresh host, check all adapters against its clock, equipment and journal, then compare energy, balances, IDs and pending operations before switching. A rejected restore leaves the original running world available. Never edit a version field to force a restore. For unrecognized formats, different map revisions or unmatched timelines, resume with the original build and compatible saved group. Do the same if an older mixed-zone report must retain exact historical totals.
+
+Network v2 imports preserve accelerated waves and use the original deterministic 2026 UTC origin. Company v1 can import known first-day or UTC-aligned energy. A partially observed day in an older mixed-zone save may lack pre-upgrade energy. After verifying an import, checkpoint the complete group in the current format. An adapter using a separate historical epoch cannot resume on a different timeline.
+
 ## Start a company
 
 Import the Wasm binary as a compiled `WebAssembly.Module` using your host's module loader. Initialize once per isolate and allocate one company per network. Use a unique, durable network ID and a fixed UTC timestamp for tick zero. Trial coordinates and names can be replaced in the host configuration.
@@ -192,7 +214,3 @@ const active = request(cpo, 'sessions').body.data.filter(s => s.status === 'ACTI
 * Operator, local device and protocol limits compose by minimum. Charging profiles change with simulation time. Synchronize the owning adapter every tick for exact boundaries, including while disconnected. No host should silently drop a batch or jump an adapter over a journal gap. Recover the matching saved group and replay the outstanding inputs.
 
 The host can register adapters before the first tick. Hardware controls require installation on the first step. `equipment()` returns a cabinet ID, pad, rating, EVSE and `[connectorId, standard]` pairs. Key durable mappings by network and installation. Upgrades retain those IDs. A replacement gets a new serial, even at the same tile. A retired station reports `is_retired()` and the OCPI location keeps the removed EVSE. Close its connection and create a new station for the new ID.
-
-Game interface 2 uses network checkpoint 3 and Company checkpoint 2. Network v2 saves retain their original accelerated waves and deterministic 2026 UTC origin. Company v1 saves can import known first-day or UTC-aligned energy. For older mixed-zone runs, a partially observed day may lack pre-upgrade energy. An adapter using a separate historical epoch cannot be resumed on a different timeline.
-
-Persist the release manifest with each saved group. Matching version numbers identify supported formats, while artifact hashes identify the exact build. Retain the original build for deterministic replay. Test a restored copy before switching releases. Layout mismatches and incompatible checkpoints return errors. The browser rejects an incompatible declared game interface. There is no deployment, connection or storage service in either artifact.

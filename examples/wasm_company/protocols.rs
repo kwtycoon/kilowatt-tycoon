@@ -197,27 +197,18 @@ impl OcpiCpo {
 /// Metadata from this specific linked guest, including every embedded plan.
 #[wasm_bindgen]
 pub fn release_manifest() -> Result<String, String> {
-    use kwt_engine::headless::{Layout, StationCheckpoint};
+    use kwt_engine::headless::StationCheckpoint;
     use serde_json::json;
-    let mut layouts = std::collections::BTreeMap::new();
-    for layout in Layout::ALL {
-        let plan = layout.installed("maps")?;
-        layouts.insert(format!("{layout:?}"), plan.revision);
-    }
-    encode(&json!({
-        "format":1,
-        "game":env!("CARGO_PKG_VERSION"),
-        "company":env!("CARGO_PKG_VERSION"),
-        "interface":Company::INTERFACE_VERSION,
-        "tick_hz":HZ,
-        "protocols":{"ocpp":[Version::V16,Version::V201],"ocpi":kwt_ocpi::VERSION},
-        "checkpoints":{
-            "company":Company::CHECKPOINT_VERSION,
-            "network":kwt_server::Network::CHECKPOINT_VERSION,
-            "station":StationCheckpoint::VERSION,
-            "ocpp":Station::CHECKPOINT_VERSION,
-            "ocpi":kwt_ocpi::CHECKPOINT_VERSION
-        },
-        "layout_revisions":layouts
-    }))
+    let mut info = Company::compatibility()?;
+    info["format"] = json!(1);
+    info["company"] = json!(env!("CARGO_PKG_VERSION"));
+    info["protocols"] = json!({"ocpp": [Version::V16, Version::V201], "ocpi": kwt_ocpi::VERSION});
+    info["checkpoints"] = json!({
+        "company": Company::CHECKPOINT_VERSION,
+        "network": kwt_server::Network::CHECKPOINT_VERSION,
+        "station": StationCheckpoint::VERSION,
+        "ocpp": Station::CHECKPOINT_VERSION,
+        "ocpi": kwt_ocpi::CHECKPOINT_VERSION
+    });
+    encode(&info)
 }

@@ -4,4 +4,4 @@ import { initSync } from '@kwt/host'
 
 const binary = readFileSync(new URL(import.meta.resolve('@kwt/host/module.wasm')))
 initSync({ module: new WebAssembly.Module(binary) })
-export { GameCompany, OcppStation, OcpiCpo } from '@kwt/host'
+export { GameCompany, OcppStation, OcpiCpo, release_manifest } from '@kwt/host'

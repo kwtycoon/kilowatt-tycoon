@@ -359,10 +359,50 @@ fn the_game_rejects_incompatible_company_interfaces_before_projection() {
     let mut n = fixture();
     n.step();
     let mut snapshot = frame(&mut n);
-    snapshot.interface_version = Some(Company::INTERFACE_VERSION + 1);
+    let info = Company::compatibility().unwrap();
+    assert_eq!(info["game"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(info["interface"], Company::INTERFACE_VERSION);
+    for site in &snapshot.sites {
+        let name = format!("{:?}", site.layout);
+        assert_eq!(
+            info["layout_revisions"][name],
+            serde_json::json!(site.layout_revision)
+        );
+    }
     let mut client = Session::default();
-    assert!(client.resync(snapshot).is_err());
+    snapshot.interface_version = Some(Company::INTERFACE_VERSION + 1);
+    let error = client.resync(snapshot.clone()).unwrap_err();
+    assert!(error.contains(&format!("expected {}", Company::INTERFACE_VERSION)));
     assert!(client.latest().is_none());
+    snapshot.interface_version = Some(Company::INTERFACE_VERSION);
+    client.resync(snapshot).unwrap();
+    let before = client.latest().unwrap().tick;
+    n.step();
+    let mut update = frame(&mut n);
+    update.interface_version = Some(Company::INTERFACE_VERSION + 1);
+    assert!(client.push(update.clone()).is_err());
+    assert_eq!(client.latest().unwrap().tick, before);
+    update.interface_version = Some(Company::INTERFACE_VERSION);
+    client.push(update).unwrap();
+}
+
+#[test]
+fn a_company_cannot_bypass_compatibility_by_omitting_the_version() {
+    let mut company = Company::new(vec![Config::new(1, Layout::Express)]).unwrap();
+    company.step();
+    let initial: Snapshot = serde_json::from_value(company.snapshot_for(|_| true)).unwrap();
+    let mut client = Session::default();
+    client.resync(initial).unwrap();
+    company.step();
+    let mut next: Snapshot = serde_json::from_value(company.snapshot_for(|_| true)).unwrap();
+    next.interface_version = None;
+    assert!(
+        client
+            .resync(next)
+            .unwrap_err()
+            .contains("missing company interface version")
+    );
+    assert_eq!(client.latest().unwrap().tick, 1);
 }
 
 #[test]

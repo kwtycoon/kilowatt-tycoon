@@ -61,7 +61,11 @@ impl Station {
         let load: Load =
             serde_json::from_str(saved).map_err(|e| format!("OCPP checkpoint: {e}"))?;
         if load.format != Self::CHECKPOINT_VERSION {
-            return Err("unsupported OCPP checkpoint".into());
+            return Err(format!(
+                "unsupported OCPP checkpoint version {} (expected {})",
+                load.format,
+                Self::CHECKPOINT_VERSION
+            ));
         }
         load.station.check(network)?;
         Ok(load.station)

@@ -5,7 +5,9 @@ import { realpath, stat } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { extname, join, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { isDeepStrictEqual } from 'node:util'
 import { Host } from './wasm-host.mjs'
+import { release_manifest } from './runtime.mjs'
 
 const types = {
   '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm',
@@ -32,6 +34,7 @@ export async function serve(directory, port = 0) {
   }
   const html = page.replace('<head>', '<head><script src="/connect.js" defer></script>')
   const script = readFileSync(new URL('./connect.js', import.meta.url))
+  const expected = JSON.parse(release_manifest())
   const host = new Host(Date.now())
   const server = createServer(async (req, res) => {
     const address = '127.0.0.1:' + server.address().port
@@ -50,6 +53,14 @@ export async function serve(directory, port = 0) {
         const token = req.headers['x-tab']
         let result
         if (pathname === '/join') {
+          // Compare the game that actually loaded, before allocating a tab.
+          // This local demo uses exact pairs, including prerelease versions.
+          for (const key of ['game', 'interface', 'tick_hz', 'layout_revisions']) {
+            if (!isDeepStrictEqual(data?.[key], expected[key])) {
+              return res.writeHead(409, { 'Content-Type': 'text/plain' }).end(
+                'Incompatible ' + key + '. Load the game and host together from release ' + expected.game + '.')
+            }
+          }
           const id = host.join(now)
           result = { token: id, ...host.poll(id, now, {}) }
         } else if (pathname === '/poll') {

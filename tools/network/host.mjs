@@ -183,6 +183,13 @@ function transaction(version, mode) {
   sync()
   function restore() {
     const saved = { company: company.checkpoint(), station: station.checkpoint(company), cpo: cpo.checkpoint(company) }
+    const before = company.advance(0)
+    for (const [adapter, raw] of [[OcppStation, saved.station], [OcpiCpo, saved.cpo]]) {
+      const future = JSON.parse(raw)
+      future.format++
+      assert.throws(() => adapter.restore(company, JSON.stringify(future)), /checkpoint version .*expected/)
+      assert.equal(company.advance(0), before)
+    }
     station.free()
     cpo.free()
     company.free()

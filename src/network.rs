@@ -390,11 +390,21 @@ impl Session {
     }
 
     fn validate(&mut self, frame: &Snapshot) -> Result<(), String> {
-        if frame
-            .interface_version
-            .is_some_and(|v| v != Company::INTERFACE_VERSION)
+        // Standalone Network observations predate the command interface.
+        // A full Company must declare the contract before it can drive a game.
+        if frame.company.is_some() && frame.interface_version.is_none() {
+            return Err(format!(
+                "missing company interface version (expected {})",
+                Company::INTERFACE_VERSION
+            ));
+        }
+        if let Some(version) = frame.interface_version
+            && version != Company::INTERFACE_VERSION
         {
-            return Err("incompatible game and company interface".into());
+            return Err(format!(
+                "incompatible game and company interface {version} (expected {})",
+                Company::INTERFACE_VERSION
+            ));
         }
         if frame.sites.is_empty() {
             return Err("no sites in snapshot".into());

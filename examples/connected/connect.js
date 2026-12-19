@@ -15,6 +15,17 @@ function connectGame() {
     const response = await fetch(path, {
       method: 'POST', headers, body, keepalive: path === '/leave', signal: AbortSignal.timeout(30_000),
     })
+    if (path === '/join' && response.status === 409) {
+      // Retrying the same incompatible build cannot fix it. Surface the
+      // mismatch even when the game is waiting for its first snapshot.
+      closed = true
+      const error = document.createElement('div')
+      error.setAttribute('role', 'alert')
+      error.style.cssText = 'position:fixed;inset:0;z-index:2147483647;padding:3rem;background:#172332;color:white'
+      error.textContent = await response.text()
+      document.body.append(error)
+      throw new Error(error.textContent)
+    }
     if (!response.ok) throw new Error('Connection refused')
     if (response.status !== 204) return response.json()
   }
@@ -31,7 +42,7 @@ function connectGame() {
       // is lost. After disconnect, start with a fresh tab and no old input.
       let message
       if (!token) {
-        message = await send('/join', '{}')
+        message = await send('/join', game.networkCompatibility?.() ?? '{}')
         token = message.token
       } else {
         const intents = game.networkTakeIntents()

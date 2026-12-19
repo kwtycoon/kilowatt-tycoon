@@ -253,8 +253,13 @@ impl Cpo {
     fn check(&self, network: &Network) -> Result<(), String> {
         self.clock.check(network)?;
         self.config.validate()?;
-        if self.format != CHECKPOINT_VERSION
-            || network.equipment().count() != self.ports.len()
+        if self.format != CHECKPOINT_VERSION {
+            return Err(format!(
+                "incompatible OCPI checkpoint version {} (expected {CHECKPOINT_VERSION})",
+                self.format
+            ));
+        }
+        if network.equipment().count() != self.ports.len()
             || !self.locations.keys().eq(network.sites.keys())
         {
             return Err("incompatible OCPI checkpoint".into());

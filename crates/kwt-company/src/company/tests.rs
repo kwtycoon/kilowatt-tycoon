@@ -739,6 +739,11 @@ fn company_migrates_the_legacy_utc_day_and_rejects_a_skewed_report() {
     let mut host = quiet();
     let (mut network, extra) = Network::restore_with(&host.checkpoint().unwrap()).unwrap();
     let mut data = extra.unwrap();
+    let mut future = data.clone();
+    future["version"] = json!(Company::CHECKPOINT_VERSION + 1);
+    let saved = network.checkpoint_with(Some(future)).unwrap();
+    let error = Company::restore(&saved).err().expect("future format");
+    assert!(error.contains(&format!("expected {}", Company::CHECKPOINT_VERSION)));
     let mut skewed = data.clone();
     skewed["day"] = json!(9);
     assert!(Company::restore(&network.checkpoint_with(Some(skewed)).unwrap()).is_err());

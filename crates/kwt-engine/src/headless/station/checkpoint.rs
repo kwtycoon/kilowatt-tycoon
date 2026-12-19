@@ -370,8 +370,13 @@ impl Station {
 impl Station {
     /// Restore into a fresh world. Never mutate a running station on failure.
     pub fn restore(maps: impl Into<Maps>, mut saved: StationCheckpoint) -> Result<Self, String> {
-        if saved.version != VERSION
-            || saved.tick == 0
+        if saved.version != VERSION {
+            return Err(format!(
+                "incompatible station checkpoint version {} (expected {VERSION})",
+                saved.version
+            ));
+        }
+        if saved.tick == 0
             || saved.start >= 86400
             || saved.closed.len() != saved.periods.len()
             || !saved.periods.valid_carry()

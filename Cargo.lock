@@ -4098,7 +4098,7 @@ checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
 
 [[package]]
 name = "kilowatt_tycoon"
-version = "0.1.0"
+version = "2.0.0-alpha.0"
 dependencies = [
  "base64 0.22.1",
  "bevy",
@@ -4145,7 +4145,7 @@ dependencies = [
 
 [[package]]
 name = "kwt-company"
-version = "0.1.0"
+version = "2.0.0-alpha.0"
 dependencies = [
  "bevy",
  "chrono",
@@ -4161,7 +4161,7 @@ dependencies = [
 
 [[package]]
 name = "kwt-engine"
-version = "0.1.0"
+version = "2.0.0-alpha.0"
 dependencies = [
  "bevy",
  "bevy_northstar",
@@ -4180,7 +4180,7 @@ dependencies = [
 
 [[package]]
 name = "kwt-ocpi"
-version = "0.1.0"
+version = "2.0.0-alpha.0"
 dependencies = [
  "chrono",
  "kwt-ocpp",
@@ -4191,7 +4191,7 @@ dependencies = [
 
 [[package]]
 name = "kwt-ocpp"
-version = "0.1.0"
+version = "2.0.0-alpha.0"
 dependencies = [
  "chrono",
  "kwt-server",
@@ -4203,7 +4203,7 @@ dependencies = [
 
 [[package]]
 name = "kwt-server"
-version = "0.1.0"
+version = "2.0.0-alpha.0"
 dependencies = [
  "base64 0.22.1",
  "bevy",

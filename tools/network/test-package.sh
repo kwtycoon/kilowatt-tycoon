@@ -38,6 +38,8 @@ import { readFileSync } from 'node:fs'
 import { initSync, release_manifest } from '@kwt/host'
 const manifestUrl = new URL(import.meta.resolve('@kwt/host/manifest.json'))
 const { bindings, ...compatibility } = JSON.parse(readFileSync(manifestUrl))
+assert.equal(JSON.parse(readFileSync(new URL('package.json', manifestUrl))).version, compatibility.company)
+assert.equal(compatibility.game, compatibility.company)
 for (const { file, sha256, bytes } of bindings) {
   const body = readFileSync(new URL(file, manifestUrl))
   assert.equal(body.byteLength, bytes)

@@ -67,6 +67,7 @@ Start the game with `?network`. Attach the page integration before launch or use
 
 | Call | Behavior |
 | --- | --- |
+| `networkCompatibility()` | Return JSON for the game version, command and snapshot interface, clock frequency and layout revisions. [Check compatibility](PROTOCOL_INTEGRATION.md#compatibility-and-upgrades) before granting a tab control. |
 | `networkSnapshot(json, true)` | Join, recover after a gap, replace a subscription or restore. Supply a complete nonempty `Company::snapshot_for` result for gameplay. This clears queued input, interpolation history and any previous grant. |
 | `networkControl(json)` | Supply the current connection's network-wide control state. Send after every join or resync. |
 | `networkSnapshot(json, false)` | Supply a later tick for the same network and ordered site list. Prefer `Company::snapshot_since` for events between updates. Invalid layouts, mismatched site ticks and stale updates leave the prior picture intact. |

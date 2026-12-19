@@ -303,7 +303,11 @@ fn spawn_menu_ui(commands: &mut Commands, image_assets: &ImageAssets) {
 
             // Version text
             parent.spawn((
-                Text::new("v0.1.0 - Open Source EV CPO Simulator"),
+                Text::new(concat!(
+                    "v",
+                    env!("CARGO_PKG_VERSION"),
+                    " - Open Source EV CPO Simulator"
+                )),
                 TextFont {
                     font_size: FontSize::Px(14.0),
                     ..default()
