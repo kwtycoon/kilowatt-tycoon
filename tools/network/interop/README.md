@@ -36,16 +36,17 @@ Keep the [full CI jobs](../../../.github/workflows/ci.yml), [platform and hardwa
 
 ## M2 trace
 
-Tested 2026-12-19 UTC with Linux, Node 22.24.0, Python 3.12, ocpp 2.0.0 and websockets 13.1. The EVerest revision above pins Josev at `6aaaacf690008217bd094447d91c2a723c6261ee`. Both protocol runs used the same installed host.
+Tested 2026-12-19 UTC with Linux, Node 22.24.0, Python 3.12, ocpp 2.0.0 and websockets 13.1. The EVerest revision above pins Josev at `6aaaacf690008217bd094447d91c2a723c6261ee`. Chromium 149 and Firefox 151 used Mesa on Linux. Both browsers ran a controller and an observer against the same installed host for each OCPP version. The two `kwt-interop.json` reports matched on every cabinet, reading and receipt.
 
-* Source [`e2330b2`](https://github.com/kwtycoon/kilowatt-tycoon/commit/e2330b2271c07f037ee7cc218a84988bc904e34b)
-* Host SHA-256 `d25ad479dab76429e66b242c3645dea276f36a787bfc5cee40cabc5111f37302`
-* Game SHA-256 `12ee77f3b25dd2b5e5fdc7e70c9a841eb61bb7746575b6b061bae5b04a9324e3`
+* Source [`158efa0`](https://github.com/kwtycoon/kilowatt-tycoon/commit/158efa000eae60e45c633b1d5fa6a6f16872756f)
+* Host SHA-256 `73fdfd149242c9ce493cee75ebc28744ea607bf612142155809d2c004a408f8f`
+* Game SHA-256 `35680bb89f1593af6f2b60f85020e965ee95945142993b2957ca59decb3be38c`
 
 | Operation | Expected | Observed in each run |
 | --- | --- | --- |
 | Boot, heartbeat and admission | 5 registered cabinets, 4 allowed visits, 1 denied | All five booted and sent heartbeats. The second attempt on DC-01 was refused before energy or payment. |
 | At 95 s, cap DC-01 at 20 kW and withdraw AC-03 | DC-02 takes the released capacity. AC-01 and AC-02 stay at 11.5 kW | DC loads went from 138 and 19.32 to 20 and 137.32 kW. The other site held at 23 kW. |
+| Apply a 60 kW setting in the game and a 20 kW profile at the CSMS | The inspector distinguishes the operator setting from the effective cap | DC-01 delivered 20 kW. The controller saw both limits and cleared the 60 kW setting. Delivery returned to 138 kW after both limits cleared. |
 | Reconnect DC-01 during the cap, restore AC-03, clear cap, remotely stop DC-01 | Same transaction, no duplicated start, continuous billing | DC loads returned to 138 and 19.32 kW, then 0 and 138 kW. One receipt on DC-01. |
 | Discover OCPI 2.3.0, exchange credentials, page by one, round-trip an RFID token | 8 interfaces, 2 locations, 5 EVSEs, 7 connectors, 2 tariffs | All present. AC-03 changed to INOPERATIVE while the four other EVSEs stayed CHARGING. |
 | Read 4 active sessions. Set, query and clear a profile on AC-01, stop AC-02 | 4 immediate replies followed by 4 distinct callbacks | All accepted. Readback 3,500 W. AC-01 returned to 11.5 kW, AC-02 went to zero. |
