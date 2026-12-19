@@ -5,13 +5,13 @@ Use this file to claim work, hand it off and decide whether to ship `v2.0.0`. Th
 | Milestone | Target | Original estimate | Tasks done | Exit gate |
 | --- | --- | --- | --- | --- |
 | [M1 Repository cleanup](#m1-repository-cleanup) | `alpha.1` | 1 week | 3 / 5 | A new contributor can build, test and launch from a clean checkout. |
-| [M2 Embeddable engine and server](#m2-embeddable-engine-and-server) | `alpha.2` | 2 weeks | 15 / 16 | External Rust and JS consumers run from tagged source and packages. The installed host passes [runtime](#sdk-005-verify-the-installed-host-in-workerd) and [protocol interoperability](#protocol-interoperability-gate) checks. |
+| [M2 Embeddable engine and server](#m2-embeddable-engine-and-server) | `alpha.2` | 2 weeks | 15 / 17 | External Rust and JS consumers run from tagged source and packages. The installed host passes [runtime](#sdk-005-verify-the-installed-host-in-workerd) and [protocol interoperability](#protocol-interoperability-gate) checks. |
 | [M3 Connected gameplay](#m3-connected-gameplay) | `alpha.3` | 2 weeks | 6 / 11 | Solo, controller and observer use the same game HUD. Two tabs can operate, observe and recover the same company. |
 | [M4 3D verification](#m4-3d-verification) | `beta.1` | 3 weeks | 1 / 7 | The [platform matrix](#platform-matrix), HUD comparisons and performance checks pass. |
 | [M5 Maintenance and CI](#m5-maintenance-and-ci) | `rc.1` | 1 week | 1 / 5 | Contributors and CI can reproduce the release checks, including shared HUD regressions. |
 | [M6 Release and distribution](#m6-release-and-distribution) | `v2.0.0` | 1 week | 1 / 5 | The verified artifacts are published and the live smoke test passes. |
 
-Twenty-seven of 49 tasks have passed every check. All six milestones remain open. The count includes 48 required tasks and one recommended task, [SDK-006](#sdk-006-publish-deterministic-integration-scenarios). The original ten-week estimate assumed one developer and predates the protocol and shared HUD gates. [Deferred work](#deferred-work) stays outside the counts and gates.
+Twenty-seven of 50 tasks have passed every check. All six milestones remain open. The count includes 49 required tasks and one recommended task, [SDK-006](#sdk-006-publish-deterministic-integration-scenarios). The original ten-week estimate assumed one developer and predates the protocol and shared HUD gates. [Deferred work](#deferred-work) stays outside the counts and gates.
 
 ## Release assessment
 
@@ -154,14 +154,15 @@ For each result, record the revision, host archive digest, peer implementation a
 
 ### SRV-002 Exercise external Rust consumers
 
-- [ ] **In progress** · Codex · `v2` · 2026-12-19 · Needs ARCH-002, ENG-001, SRV-001
+- [ ] **Review** · Unassigned · Needs ARCH-002, ENG-001, SRV-001
   - [x] Provide `multi-site` and `company-host` examples covering commands, site switching, saving and restoration. Publish the supported Rust entry points and feature flags.
   - [ ] Run the station, network, company and protocol examples from separate Cargo projects pinned to the candidate Git tag. Verify no hidden workspace patches, game dependencies or source edits are required.
   - Evidence — `d3c5d2c` · `python3 tools/network/test_rust_consumers.py` built a [multi-site host](../crates/kwt-server/examples/multi_site.rs) in a separate Cargo project. After a checkpoint and one simulated second, the two sites reached tick 644 and the active session went from 0.6 Wh to 17.2 Wh. Both existing consumers also passed with `--tag` in a disposable clone. All three [standalone examples](../tools/network/README.md#embed-the-simulation-in-rust) now pass as independent path dependencies.
   - Evidence — `ece6958` · `python3 tools/network/test_rust_consumers.py --tag private-integration-test` resolved and ran all three independent consumers from a temporary tag in a disposable clone. No release tag was created on the shared branch. Repeat against the actual candidate tag.
   - Evidence — The [protocol host](../examples/protocol_host.rs) combines the public company and adapter crates. Restoring a live visit, accepting a player limit of 17.25 kW and stopping through OCPI produced one 0.559 kWh sale at $0.25. [Shared player messages](../crates/kwt-company/src/player.rs) and [the connected game test](../src/network/tests.rs) cover decoding a fractional power limit from the browser. The [consumer check](../tools/network/test_rust_consumers.py) also supports an exact development revision with `--rev HEAD`.
   - Evidence — `b8c4afc` · `python3 tools/network/test_rust_consumers.py --rev HEAD` built and ran all four examples as standalone applications from Git. The candidate tag check remains open.
-  - Handoff — Share the installed host’s grant, retry and restoration behavior with Rust applications. Verify the same controls from the browser and the standalone native consumer.
+  - Evidence — `652d5d3` · All five applications passed from Git, both by exact revision and through a temporary tag in an isolated clone with no remote. The [native Rust host](CONNECTED_PLAY.md#connect-to-a-native-rust-company) served sites 23 and 41 to two ordinary tabs. Chromium and Firefox passed the dropped reply, independent navigation, observer refusal, control handoff and release checks. Both [API examples](EMBEDDING.md) ran independently. Cargo fetched the documented Rust dependency directly from GitHub.
+  - Handoff — No candidate tag exists yet. Run `python3 tools/network/test_rust_consumers.py --tag <candidate>` on the actual candidate and record its commit.
 
 ### SRV-003 Fix the multi-site replay comparison
 
@@ -200,6 +201,7 @@ For each result, record the revision, host archive digest, peer implementation a
   - [x] Run sustained traffic across UTC midnight. Record the runtime version, workload, duration, cold start, CPU per batch, peak memory, checkpoint sizes and restore latency. Set and publish the test budgets before the run. Investigate missed deadlines, unbounded growth and budget overruns.
   - Evidence — `1b4f933` · [Linux workerd test](../tools/network/workerd/test.py) · 2026-12-17 runtime, V8 16.0.141.12 · archive SHA-256 `99d16c38b4ab368aafbec5cd8559de9cc52a668e532620f2e6d40eac8cde8cda`. Four runs (continuous and replacement for 1.6J and 2.0.1 with OCPI 2.3.0), 180 simulated seconds each. At tick 630 the company, active transaction and outstanding request moved to a fresh process. At UTC midnight the meter read 489 Wh and was still advancing. Each pair matched through tick 5,400, 49,288 events and 11 receipts and CDRs. Worst cold start 478 ms, restore 410 ms, p95 batch 65 ms, mean CPU 51 ms per batch, peak RSS 195 MiB, checkpoint 0.081 MiB. [Reproduce locally](PROTOCOL_INTEGRATION.md#verify-the-installed-host-in-workerd) or run the Wasm CI job. All peers were simulated.
   - Evidence — Clean checkout `3b3bca7` · installed archive SHA-256 `f066f9718382b908961e7be39ce0934e430fe81bdfb0d855e7f273ae822b948a`. The four Linux runs repeated all 49,288 events and 11 receipts. Cold start ranged from 278 to 3,511 ms on a machine also compiling and running browser tests. The worst restore took 507 ms. Maxima across runs were 98 ms at p95, 65 ms mean CPU per batch, 191 MiB peak RSS and 0.081 MiB per checkpoint. All are within the local budgets. Use an idle runner for performance comparisons.
+  - Evidence — `652d5d3` · [Installed workerd probe](../tools/network/workerd/probe.mjs) · host `7c96b4c0c99fc2112ccc5371e55fd5983b6c64fa0ca0ed04f3327ce5c601c6aa`. All four runs matched 49,288 events and 11 receipts. The fresh process also restored two players, a completed handoff and the private rejection of a write from the previous controller. Worst cold start 272 ms, restore 275 ms, p95 batch 44 ms, mean CPU 38 ms, peak RSS 191 MiB, saved group 0.083 MiB.
 
 ### SDK-006 Publish deterministic integration scenarios
 
@@ -208,6 +210,13 @@ For each result, record the revision, host archive digest, peer implementation a
   - [x] Fork a checkpoint. Verify that identical inputs and decisions reproduce the same events and totals. Let the host change decisions on one fork while preserving external conditions. Keep the decision policy in the host.
   - [x] Export [machine-readable outcomes](../crates/kwt-server/src/business.rs) with stable IDs and units. Cover served, retried and abandoned drivers, successful and failed attempts, Wh, charging revenue, downtime, availability, repair costs, technician time and operating profit.
   - Evidence — `611f92c` plus the [installed scenario](../examples/connected/scenario.mjs) · Linux, Node 22.24.0, `wasm-dev` · [offline package test](../tools/network/test-package.sh). Replaying from tick 150 reproduced 2,391 ordered events, three decisions and the business totals at tick 7,200. Two served, one retry, one abandonment, two successful and two failed attempts. Moving the second site's dispatch from 5 to 110 seconds increased downtime on its first charger from 1,220 to 4,070 ticks. The alternate cabinet served the later driver. Both runs charged 134 cents, spent 55,126 cents on repairs and ended with a 55,814-cent operating loss. [Reproduce and export JSON](PROTOCOL_INTEGRATION.md#compare-repair-decisions).
+
+### SDK-007 Publish named values and typed embedding contracts
+
+- [ ] **In progress** · Codex · `v2` · 2026-12-19 · Needs SDK-003
+  - [ ] Derive a machine-readable embedding contract from the public Rust messages. Check for drift in CI. Keep dynamic IDs and endpoint URLs as data.
+  - [ ] Generate named JavaScript values and TypeScript types for stable choices. Accept structured company, command and protocol options without making callers format JSON. Keep the native and Wasm wire representations aligned.
+  - [ ] Exercise the installed package in Node and worker consumers. Test invalid options, misspelled values and both OCPP versions. Update the [embedding API](EMBEDDING.md) with verified examples.
 
 ### PROTO-001 Publish the protocol support matrix
 
@@ -466,13 +475,14 @@ The [workspace run on `5186dca`](https://github.com/kwtycoon/kilowatt-tycoon/act
 
 - [ ] **Review** · Unassigned · Needs SRV-002, SDK-002
   - [x] Run `cargo test --locked --workspace --all-features`, the shared simulation and recovery suites, web packaging, offline package installation and the external consumer examples.
-  - [ ] Run the SDK-005 cold-start and recovery checks and local fixtures for PROTO-003 through PROTO-005 with the installed archive. Keep independent peer verification in [PROTO-002](#proto-002-verify-independent-peers) separate from these repeatable CI runs.
-  - [ ] Explicitly run [Explore](../v2/tests/explore-3d.mjs), [Frostpeak](../v2/tests/frostpeak-3d.mjs) and [two-tab play](../v2/tests/network-3d.mjs) against the regular game. Build the Company guest first. Extend the Chromium-only runners for desktop Firefox. Retain traces, logs and screenshots on failure.
+  - [x] Run the SDK-005 cold-start and recovery checks and local fixtures for PROTO-003 through PROTO-005 with the installed archive. Keep independent peer verification in [PROTO-002](#proto-002-verify-independent-peers) separate from these repeatable CI runs.
+  - [x] Explicitly run [Explore](../v2/tests/explore-3d.mjs), [Frostpeak](../v2/tests/frostpeak-3d.mjs) and [two-tab play](../v2/tests/network-3d.mjs) against the regular game. Build the Company guest first. Extend the Chromium-only runners for desktop Firefox. Retain traces, logs and screenshots on failure.
   - [ ] Run HUD-001 through HUD-003 and the [installed host audit](#net-007-audit-connected-controls-and-verify-the-packaged-host) in the production browser suites. Fail on missing required control coverage, stale actions, duplicate settlement or unreviewed HUD differences. Save expected, actual and difference images by mode and viewport.
   - Evidence — Served the fresh game bundle locally and pointed `KWT_GAME_URL` and `FROSTPEAK_URL` at it. `node --test --test-concurrency=1 v2/tests/explore-3d.mjs v2/tests/frostpeak-3d.mjs` passed six Chromium cases, including all eight Explore cards, a nine-post street import, readable charger screens and Frostpeak’s touch takeoff. The initial run used Chromium alone.
   - Evidence — The [production runner](../tools/network/check_game.py) now runs Explore, Frostpeak, the solo HUD and both two-tab routes on pushes. Chromium and Firefox passed all six Explore and Frostpeak checks locally. Chromium passed the full in-process scenario with the installed host. Firefox exposed an overlapping Playwright route during a poll. The [loopback page](../v2/tests/embedded-3d.mjs) passed after moving the lost-response fixture to one router. Failures leave screenshots, traces and the browser log under `target/browser-tests/`.
-  - Handoff — Confirm the long Firefox handoff and all three control audits on the same production pair. Keep CI reproduction separate from platform and independent peer sign-off.
   - Evidence — Firefox 151 (Mesa on Linux) passed all nine cases in the production suite on `3b3bca7`, including the installed example with a lost reply and the two-tab network handoff. The expanded suite also runs pricing, charging and repair paths.
+  - Evidence — The installed interface 5 pair from `e2330b2` passed all twelve production cases in both Chromium and Firefox on Linux with Mesa. The [runner](../tools/network/check_game.py) now adds a native Rust backend on pushes. The [offline host suite](../tools/network/test-package.sh) passed all 29 package regressions and its separate asynchronous server test.
+  - Handoff — Finish the installed control audit and HUD comparisons. Recheck both browsers against the current release pair.
 
 ### CI-003 Schedule long regression checks
 
