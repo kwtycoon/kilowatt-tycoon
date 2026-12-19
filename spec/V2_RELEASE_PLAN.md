@@ -6,12 +6,12 @@ Use this file to claim work, hand it off and decide whether to ship `v2.0.0`. Th
 | --- | --- | --- | --- | --- |
 | [M1 Repository cleanup](#m1-repository-cleanup) | `alpha.1` | 1 week | 1 / 5 | A new contributor can build, test and launch from a clean checkout. |
 | [M2 Embeddable engine and server](#m2-embeddable-engine-and-server) | `alpha.2` | 2 weeks | 3 / 16 | External Rust and JS consumers run from tagged source and packages. The installed host passes [runtime](#sdk-005-verify-the-installed-host-in-workerd) and [protocol interoperability](#protocol-interoperability-gate) checks. |
-| [M3 Connected gameplay](#m3-connected-gameplay) | `alpha.3` | 2 weeks | 2 / 7 | Two tabs can operate, observe and recover the same company. |
-| [M4 3D verification](#m4-3d-verification) | `beta.1` | 3 weeks | 0 / 7 | The [platform matrix](#platform-matrix) and performance checks pass. |
-| [M5 Maintenance and CI](#m5-maintenance-and-ci) | `rc.1` | 1 week | 0 / 5 | Contributors and CI can reproduce the release checks. |
+| [M3 Connected gameplay](#m3-connected-gameplay) | `alpha.3` | 2 weeks | 2 / 11 | Solo, controller and observer use the same game HUD. Two tabs can operate, observe and recover the same company. |
+| [M4 3D verification](#m4-3d-verification) | `beta.1` | 3 weeks | 0 / 7 | The [platform matrix](#platform-matrix), HUD comparisons and performance checks pass. |
+| [M5 Maintenance and CI](#m5-maintenance-and-ci) | `rc.1` | 1 week | 0 / 5 | Contributors and CI can reproduce the release checks, including shared HUD regressions. |
 | [M6 Release and distribution](#m6-release-and-distribution) | `v2.0.0` | 1 week | 1 / 5 | The verified artifacts are published and the live smoke test passes. |
 
-Seven of 45 tasks have passed every check. All six milestones remain open. The count includes 44 required tasks and one recommended task, [SDK-006](#sdk-006-publish-deterministic-integration-scenarios). The original ten-week estimate assumed one developer and predates the protocol gates. [Deferred work](#deferred-work) stays outside the counts and gates.
+Seven of 49 tasks have passed every check. All six milestones remain open. The count includes 48 required tasks and one recommended task, [SDK-006](#sdk-006-publish-deterministic-integration-scenarios). The original ten-week estimate assumed one developer and predates the protocol and shared HUD gates. [Deferred work](#deferred-work) stays outside the counts and gates.
 
 ## Release assessment
 
@@ -22,7 +22,8 @@ Seven of 45 tasks have passed every check. All six milestones remain open. The c
 | Can we close M1? | The [root guide](../README.md) covers players and integrators. Finish the production dependency audit, reproducible setup and licensing review before signing off a clean checkout. |
 | Can another application run the game? | Two tabs passed handoff and mid-charge restore in the [test harness](#net-003-verify-two-tab-control-and-recovery). [Extract Company](#arch-002-extract-the-headless-company) and prove the external Rust and installed JS examples. [Reproduce the replay failure](#srv-003-fix-the-multi-site-replay-comparison) separately from the load test. |
 | Can an external system operate the network? | [SDK-001](#sdk-001-check-the-existing-wasm-host-archive) passed with simulated peers. The [interoperability gate](#protocol-interoperability-gate) remains open for both OCPP versions and OCPI 2.3.0. |
-| Which connected controls still need work? | Of 142 writes, 62 are routed, 34 partial and 46 missing. [Audit core operations](#net-007-audit-connected-controls-and-verify-the-packaged-host) first. Some of the remainder belongs to NET-008. |
+| Is the shared HUD ready? | Both connected roles opened all six Manage entries. [Compare solo and connected play](#hud-001-verify-the-shared-game-hud), verify the effects of each setting and test feedback during recovery. The [visual comparison](#3d-002-verify-rendering-and-interaction) remains open. |
+| Which connected controls still need work? | Of 142 writes, 62 are routed, 34 partial and 46 missing. [Classify release scope](#hud-004-account-for-every-control) before the [packaged host audit](#net-007-audit-connected-controls-and-verify-the-packaged-host). Some of the remainder belongs to NET-008. |
 | Can we ship the 3D build? | The [solo checks](#qa-001-play-a-solo-company-through-multiple-days) cover all eight properties. Fix the [service-shift recovery test](#qa-002-verify-repairs-and-persistence), then verify the native default, frame budgets, two-hour soak and [platform matrix](#platform-matrix). |
 
 Results below refer to `5186dca` unless a task says otherwise. Keep the platform matrix open until the actual beta and candidate builds have been tested.
@@ -55,7 +56,7 @@ Copy these lines under a task as needed. Keep large logs and captures in linked 
 
 ## Release decisions
 
-- **Game.** The root Bevy game and [live 3D view](../v2/live/mod.rs) are the production path. Launch in 3D by default. Retain explicit 2D launch and F6 switching in the same company.
+- **Game.** The root Bevy game and [live 3D view](../v2/live/mod.rs) are the production path. Reuse the regular HUD for solo, controller and observer play. Launch in 3D by default. Retain explicit 2D launch and F6 switching in the same company.
 - **Rust.** `kwt-engine` owns station rules. `kwt-server` coordinates stations. Extract the [current Company](../src/network/company.rs) into `kwt-company` for finances, progression, player commands and gameplay snapshots. Station observations alone cannot populate the game. Keep rendering and input in the game.
 - **Embedding.** Ship Rust dependencies by Git tag and a downloadable private `@kwt/host` package. Keep `kwt-ocpp` and `kwt-ocpi` independent. The host owns credentials, transport, authorization, scheduling and persistence. One Company clock advances the network. Each `?network` tab renders confirmed state and sends player intents through the embedding page.
 - **Support.** Require core operations in connected play. Test the full solo game on desktop and web. Keep the existing native in-process demo. Use `GPL-3.0-only` for first-party code once provenance is verified.
@@ -229,7 +230,7 @@ For each result, record the revision, host archive digest, peer implementation a
 
 ## M3 Connected gameplay
 
-Use the [connected play guide](CONNECTED_PLAY.md), [network controls](controls/network.md) and [HUD acceptance scenarios](HUD_PARITY.md). For each write, verify acceptance, refusal as an observer, a stale action after handoff or target replacement, and the confirmed result after restore.
+Use the [connected play guide](CONNECTED_PLAY.md) for the host boundary, the [control inventory](controls/README.md) for coverage and the [HUD acceptance scenarios](HUD_PARITY.md#acceptance-scenarios) for expected behavior. For each supported company change, verify acceptance, refusal as an observer, a stale action after handoff or target replacement, and the confirmed result after restore. Record evidence once and link it from related tasks.
 
 ### NET-001 Check the browser callback surface
 
@@ -241,6 +242,7 @@ Use the [connected play guide](CONNECTED_PLAY.md), [network controls](controls/n
 
 - [ ] **Open** · Unassigned · Needs NET-001, SDK-002
   - [ ] Connect the regular `?network` game to a private host using the packaged `GameCompany`. Show initial snapshot, grant, incremental updates, optional interpolation, intent forwarding and disconnect.
+  - [ ] Return command outcomes to the originating tab with `networkOutcome` and the matching request number. Keep [ownership requests](controls/network.md) separate. Verify [feedback and notifications](#hud-003-verify-command-feedback-and-notifications) through the page.
   - [ ] Validate sender, scope and grant revision in the host. Reject raw trusted operations from the player. Demonstrate that opening another tab or a menu never adds ticks or pauses the company clock.
   - Handoff — The two-tab fixture below loads the test guest directly. Port that flow to an embedding page with the installed `@kwt/host` package. Keep the transport and grant checks on the private side.
 
@@ -278,14 +280,47 @@ Use the [connected play guide](CONNECTED_PLAY.md), [network controls](controls/n
   - [ ] Rejoin during repair. Both tabs must show the same job, progress, cost and recovered state with one charge.
   - Evidence — The [reset test](../crates/kwt-server/src/interface_tests.rs) and [dispatch, coverage and invoice tests](../src/network/company/tests.rs) passed. Verify the player experience while a job is in flight.
 
+### HUD-001 Verify the shared game HUD
+
+- [ ] **Review** · Unassigned
+  - [x] Use the regular game in both connected tabs. Switch stations independently, inspect equipment and hand off control with a menu open. Check that navigation sends no station command and shared time keeps running.
+  - [ ] Repeat the same route in solo, as controller and as observer on [equivalent lots](HUD_PARITY.md#compare-the-same-saved-station). Compare the hero, dock, inspector, menus, bell and back navigation using keyboard, pointer and touch.
+  - [ ] Verify the intended differences. Solo owns pause, speed and saves. Connected tabs show one network controller, keep their own selection and explain unavailable actions. Check a handoff while a control is pressed.
+  - Evidence — [NET-003](#net-003-verify-two-tab-control-and-recovery) exercised both roles in Chromium. The [station input test](../src/ui/station_input.rs) rejects stale clicks after a grant or equipment change. The matched solo walkthrough is outstanding.
+
+### HUD-002 Verify Manage station
+
+- [ ] **Review** · Unassigned
+  - [x] Open Garage, Operations, Reports, Power controls, Running costs and Pricing in both tabs. Follow a Garage unit into the usual inspector and a fault in Operations to the correct station.
+  - [x] Test shared bounds and cycling for all 18 [strategy controls](../src/resources/strategy/controls.rs).
+  - [x] Verify both modes lock the idle fee at charge completion, bill only the remaining plugged-in time and post once on unplug.
+  - [ ] Exercise each setting through the HUD in solo and connected play, including locked, mode-specific and out-of-range choices. Check that observers can inspect without changing the company and that another station stays unchanged.
+  - [ ] Reconcile [prices, power and running costs](controls/station.md) with actual delivery, storage, exports, ad income, maintenance and warranty. Match Reports and the ledger after restore. Reuse NET-004 through NET-006 for visits, limits and technician work.
+  - Evidence — The [two-tab test](../v2/tests/network-3d.mjs) covered all six entries, a price change, an upgrade, the idle fee and one cross-site dispatch. The [solo billing test](../src/systems/driver.rs) charged $1.13 for 90 seconds at $0.75/min. [Company tests](../src/network/company/tests.rs) cover idle fees, ads and repair invoices across restore.
+
+### HUD-003 Verify command feedback and notifications
+
+- [ ] **Review** · Unassigned
+  - [x] Show applied, pending and rejected results in the requesting tab. Keep a rejection private, ignore a duplicate reply and wait for the actual charging or repair event before announcing completion.
+  - [x] Test late replies, handoff and resync in Rust. Count detected incidents once between frames, keep unread state per tab and fill a late joiner's history without replaying cards.
+  - [ ] In two browser tabs, deliver replies before and after observations. Disconnect or hand off during a pending command. Ensure an old reply cannot confirm work on a new visit, repair or grant.
+  - [ ] Dismiss a card in one tab, resync both tabs and verify independent read state and site visibility. Follow [notification shortcuts](controls/notifications.md) after a site change, refit or expired power offer. Prevent stale writes and duplicate cards.
+  - Evidence — [Client tests](../src/network/tests.rs) and [Company tests](../src/network/company/tests.rs) cover correlation, late admission, activity recovery and expired offers. [NET-003](#net-003-verify-two-tab-control-and-recovery) checked independent unread counts, a private price refusal and pending admission and dispatch. Follow the [feedback contract](CONNECTED_PLAY.md#feedback-and-activity) for the embedding page.
+
+### HUD-004 Account for every control
+
+- [ ] **Open** · Unassigned
+  - [x] Check that the inventory accounts for all registered controls and bindings.
+  - [ ] Mark each [inventory](controls/README.md) entry required for v2.0, intentionally solo-only or deferred with a task ID. Keep scope separate from access and implementation status. Preserve host and internal boundaries.
+  - [ ] Link each required behavior to a passing test or recorded walkthrough for the applicable roles. Include readings, automatic outcomes, shortcuts and aliases. Review every Partial, Gap and Local risk entry and close gaps in required behavior.
+  - [ ] Hide unsupported actions or disable them with a reason across buttons, keys, touch and notices. Verify that none can mutate a local copy or show false success. Keep Garage access, inspection and technician dispatch in scope.
+  - Evidence — `cargo test --locked --test control_inventory --features v2 --config .cargo/v2-fast.toml -- --nocapture` passed. The [inventory check](../tests/control_inventory.rs) counts 574 controls and outcomes, 1,177 bindings, 128 enum families and 26 object policies. “Routed” records a command path. The scenarios above verify its effects.
+
 ### NET-007 Audit connected controls and verify the packaged host
 
-- [ ] **Open** · Unassigned · Needs NET-002, NET-003, NET-004, NET-005, NET-006
-  - [ ] Review every Partial, Gap and Local risk entry in the [inventory](controls/README.md). Close core gaps. Hide unsupported actions or disable them with a reason, including aliases and notifications. Prevent false local confirmations.
-  - [x] Check that the inventory accounts for all registered controls and bindings.
+- [ ] **Open** · Unassigned · Needs NET-002, NET-003, NET-004, NET-005, NET-006, HUD-001, HUD-002, HUD-003, HUD-004
   - [x] Run the existing two-tab scenario with the installed package in place of the test guest.
-  - [ ] Automate the installed package run. Include the remaining cases from NET-004 through NET-006 and repeat through the NET-002 embedding page.
-  - Evidence — `cargo test --locked --test control_inventory --features v2 --config .cargo/v2-fast.toml -- --nocapture` passed. The [inventory](controls/README.md) counts 574 controls and outcomes, 1,177 bindings, 128 enum families and 26 object policies. “Routed” records a command path. The scenarios above verify its effects.
+  - [ ] Automate the installed package run through the NET-002 embedding page. Repeat NET-004 through NET-006 and the connected HUD scenarios. Check the results against the [required controls](#hud-004-account-for-every-control).
   - Evidence — A second local run of [the same browser assertions](../v2/tests/network-3d.mjs) passed against the offline-installed archive from [REL-001](#rel-001-check-the-existing-web-package-manifest). Only the fixture loader changed in memory. Each guest used a fresh `initSync` instance of the installed Wasm and its `GameCompany` export. Keep this distinction when adding the repeatable packaged test and the embedding page.
 
 ## M4 3D verification
@@ -305,9 +340,13 @@ Use the [architecture test guide](ARCHITECTURE.md#small-verification-loops), [na
 
 - [ ] **Review** · Unassigned
   - [x] Check walking and service access on every campaign map, including the two Canal Street crossings. Verify the branch, row and main breakers.
+  - [x] Check that the Pricing plus and minus signs remain visible at desktop and compact widths in the connected game.
+  - [ ] Capture the [shared HUD](#hud-001-verify-the-shared-game-hud) in solo, controller and observer views at both desktop and compact sizes. Match the lot, equipment, hero, time, camera, scale and graphics settings. Include the dock, inspector, six Manage panels, notification history and command feedback.
+  - [ ] Compare each capture with its approved baseline and review the three modes side by side. Record expected differences in ownership, time controls and action availability. Flag missing controls, clipping, overlap and unreadable values. Attach the build, inputs, images and diffs to the review.
   - [ ] Exercise every production map, operator and equipment family. Check models, materials, lighting, character motion, cable contact, camera movement, occlusion, clipping and picking. Save comparable captures.
   - [ ] Exercise keyboard, mouse and touch, resize, display scaling, focus, long labels, overlays and hidden HUD. Confirm one action per input and no click through a menu. Start with `v2/tools/verify-live.sh --list`.
   - Evidence — The [walking tests](../v2/live/host/orders.rs) reached all 102 pad positions. The [native panel tour](../v2/live/sites_test/panels.rs) operated 130 breakers across eight properties, applied and released 130 locks and tags and rejected eight wrong feeds. The visual and input review remains open.
+  - Evidence — The [Chromium test](../v2/tests/network-3d.mjs) checked price signs at 1600 × 900, 844 × 450 and 844 × 390. Set `KWT_HUD_CAPTURES="$PWD/target/hud"` on the NET-003 browser command to save the six panels per tab. These captures pair a desktop controller with a compact observer. Matched captures for all three modes remain open.
 
 ### QA-001 Play a solo company through multiple days
 
@@ -347,7 +386,7 @@ Use the [architecture test guide](ARCHITECTURE.md#small-verification-loops), [na
 ### QA-003 Complete the platform matrix
 
 - [ ] **Open** · Unassigned · Needs 3D-001, 3D-002, QA-001, QA-002, PERF-001, PERF-002, NET-007
-  - [ ] Fill the matrix for the beta build using the scenarios above. Include real desktop hardware and physical phones. Attach control coverage and failure reports.
+  - [ ] Fill the matrix for the beta build using the scenarios above. Include real desktop hardware and physical phones. Attach control coverage, failure reports and the [HUD comparisons](#3d-002-verify-rendering-and-interaction) for Chromium and Firefox. Label emulated viewports separately from physical devices.
   - [ ] Resolve failures and rerun affected scenarios. Copy the completed beta table to the beta release notes before resetting it for the release candidate.
 
 ### Platform matrix
@@ -373,10 +412,11 @@ The [workspace run on `5186dca`](https://github.com/kwtycoon/kilowatt-tycoon/act
 ### CI-001 Require fast checks on pull requests
 
 - [ ] **Open** · Unassigned
-  - [ ] Retain formatting, Clippy, unit tests, control inventory, asset and protocol checks in [workspace CI](../.github/workflows/ci.yml). Extend dependency and consumer checks to the extracted Company and add a production 3D browser smoke test.
+  - [x] Include the [control inventory test](../tests/control_inventory.rs) in the [workspace CI](../.github/workflows/ci.yml) test job on pull requests.
+  - [ ] Retain formatting, Clippy, unit tests, asset and protocol checks. Extend dependency and consumer checks to the extracted Company.
   - [ ] Compare PROTO-001 with the [OCPP schema checks](../tools/network/protocol_schemas.py) and [OCPI discovery tests](../crates/kwt-ocpi/tests/integration.rs). Fail when the advertised surface and documented coverage diverge.
-  - [ ] Prove that changes in `src` and `crates` trigger affected 3D checks. The [prototype workflow](../.github/workflows/v2.yml) filters paths and its `npm test` glob misses the production `*-3d.mjs` suites.
-  - Evidence — On `5186dca` the [prototype workflow](https://github.com/kwtycoon/kilowatt-tycoon/actions/runs/50503078381) passed. Its trigger covers `v2/**`, the touch icon and its own workflow file. A change confined to `src` or `crates` still needs a production 3D check.
+  - [ ] Require the inventory and a production HUD browser check for changes to the game, UI, Company or engine. Open Manage in solo and both connected roles, apply one change, refuse an observer write and verify feedback. Prove that changes confined to `src`, `crates`, `v2/live` or HUD assets trigger the checks.
+  - Evidence — The workspace job runs `cargo test --locked --workspace --all-features`, which includes the inventory test. The [prototype run](https://github.com/kwtycoon/kilowatt-tycoon/actions/runs/50503078381) passed on `5186dca`. Its [workflow](../.github/workflows/v2.yml) watches `v2/**`, the touch icon and its own file. Its `npm test` glob misses the production `*-3d.mjs` suites.
 
 ### CI-002 Run production regression tests on merge
 
@@ -384,12 +424,13 @@ The [workspace run on `5186dca`](https://github.com/kwtycoon/kilowatt-tycoon/act
   - [ ] Run `cargo test --locked --workspace --all-features`, the shared simulation and recovery suites, web packaging, offline package installation and the external consumer examples.
   - [ ] Run the SDK-005 cold-start and recovery checks and local fixtures for PROTO-003 through PROTO-005 with the installed archive. Keep independent peer verification in [PROTO-002](#proto-002-verify-independent-peers) separate from these repeatable CI runs.
   - [ ] Explicitly run [Explore](../v2/tests/explore-3d.mjs), [Frostpeak](../v2/tests/frostpeak-3d.mjs) and [two-tab play](../v2/tests/network-3d.mjs) against the regular game. Build the Company guest first. Extend the Chromium-only runners for desktop Firefox. Retain traces, logs and screenshots on failure.
+  - [ ] Run HUD-001 through HUD-003 and the [installed host audit](#net-007-audit-connected-controls-and-verify-the-packaged-host) in the production browser suites. Fail on missing required control coverage, stale actions, duplicate settlement or unreviewed HUD differences. Save expected, actual and difference images by mode and viewport.
   - Evidence — Served the fresh game bundle locally and pointed `KWT_GAME_URL` and `FROSTPEAK_URL` at it. `node --test --test-concurrency=1 v2/tests/explore-3d.mjs v2/tests/frostpeak-3d.mjs` passed six Chromium cases, including all eight Explore cards, a nine-post street import, readable charger screens and Frostpeak’s touch takeoff. Wiring these into CI and adding Firefox remain open.
 
 ### CI-003 Schedule long regression checks
 
 - [ ] **Open** · Unassigned
-  - [ ] Run extended traffic, cable and weekly scenarios, seeded simulation replay, checkpoint recovery and visual comparisons nightly. Record seeds, layouts, build and capture settings.
+  - [ ] Run extended traffic, cable and weekly scenarios, seeded simulation replay, checkpoint recovery and visual comparisons nightly. Include the [desktop and compact HUD baselines](#3d-002-verify-rendering-and-interaction) for all three modes. Record seeds, layouts, build and capture settings.
   - [ ] Track SDK-005 runtime and checkpoint growth under a fixed workload. Retain timing, memory and recovery results alongside the tested host digest.
   - [ ] Track performance trends on comparable hardware. Surface regressions with reproduction steps and distinguish hardware results from software rendering.
   - Handoff — Include the two-site case from [SRV-003](#srv-003-fix-the-multi-site-replay-comparison) alongside the 224-week run from [QA-001](#qa-001-play-a-solo-company-through-multiple-days). Keep load and replay results separate.
@@ -455,7 +496,7 @@ The [workspace run on `5186dca`](https://github.com/kwtycoon/kilowatt-tycoon/act
 
 These are candidates for v2.1 or later. Keep their IDs when promoting them into a future milestone.
 
-- [ ] **NET-008** · ⚪ Deferred · Full connected construction, upgrades, Garage, campaign and progression parity.
+- [ ] **NET-008** · ⚪ Deferred · Full connected construction, upgrades, hands-on Garage workshop, campaign and progression parity. [Manage station](#hud-002-verify-manage-station), including Garage access, inspection and technician dispatch, remains required for v2.0.
 - [ ] **NET-009** · ⚪ Deferred · Direct remote connections from desktop and hosted multiplayer infrastructure.
 - [ ] **SDK-004** · ⚪ Deferred · Public crates.io and npm releases.
 - [ ] **PROTO-006** · ⚪ Deferred · OCPP 2.1 adapter support and independent interoperability verification.
