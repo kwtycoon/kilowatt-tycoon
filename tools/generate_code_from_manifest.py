@@ -1,22 +1,9 @@
 #!/usr/bin/env python3
-"""Generate code and mappings from asset_manifest.json.
-
-This script is the single source of code generation. It reads the unified
-asset manifest and generates:
-- Rust enum definitions
-- Rust parsing functions (string → enum)
-- Rust serialization functions (enum → string)  
-- Python ID mappings for tools
-- Tiled TSX tileset file
-
-Usage:
-    python tools/generate_code_from_manifest.py
-"""
+"""Generate the Tiled TSX tileset from tools/asset_manifest.json."""
 
 import json
 import sys
 from pathlib import Path
-from typing import Any
 
 
 class CodeGenerator:
@@ -29,57 +16,6 @@ class CodeGenerator:
         
         with open(manifest_path) as f:
             self.manifest = json.load(f)
-    
-    def generate_all(self):
-        """Generate all code and mappings."""
-        print("=" * 70)
-        print("CODE GENERATION FROM MANIFEST")
-        print("=" * 70)
-        print(f"Manifest: {self.manifest_path}")
-        print(f"Version: {self.manifest.get('version', 'unknown')}")
-        print()
-        
-        # Generate each output
-        self.generate_tile_id_mapping_python()
-        self.generate_tileset_tsx()
-        
-        print()
-        print("=" * 70)
-        print("GENERATION COMPLETE")
-        print("=" * 70)
-        print()
-        print("Generated files:")
-        print("  - tools/generated_tile_mapping.py")
-        print("  - assets/tilesets/kilowatt_tiles.tsx")
-        print()
-        print("Note: Rust code generation will be added in future updates.")
-        print("For now, manual Rust files remain authoritative.")
-    
-    def generate_tile_id_mapping_python(self):
-        """Generate Python tile ID mapping for site_to_tmx.py."""
-        tiles = self.manifest["tiles"]["entries"]
-        
-        # Build mapping
-        lines = [
-            "# AUTO-GENERATED from asset_manifest.json",
-            "# Do not edit manually! Run: python tools/generate_code_from_manifest.py",
-            "",
-            "\"\"\"Tile content name to tile ID mapping.\"\"\"",
-            "",
-            "CONTENT_TO_TILE_ID = {",
-        ]
-        
-        for tile in tiles:
-            name = tile["name"]
-            tile_id = tile["id"]
-            lines.append(f'    "{name}": {tile_id},')
-        
-        lines.append("}")
-        lines.append("")
-        
-        output_path = self.workspace_root / "tools" / "generated_tile_mapping.py"
-        output_path.write_text("\n".join(lines))
-        print(f"✓ Generated: {output_path.relative_to(self.workspace_root)}")
     
     def generate_tileset_tsx(self):
         """Generate Tiled TSX tileset file."""
@@ -157,7 +93,7 @@ def main():
     
     try:
         generator = CodeGenerator(manifest_path, workspace_root)
-        generator.generate_all()
+        generator.generate_tileset_tsx()
     except Exception as e:
         print(f"Error during code generation: {e}")
         import traceback

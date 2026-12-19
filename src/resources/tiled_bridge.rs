@@ -1,31 +1,6 @@
-//! Tiled map integration bridge
-//!
-//! This module provides a bridge between bevy_ecs_tiled visual rendering
-//! and the game's existing SiteGrid-based game logic.
-//!
-//! ## Architecture
-//!
-//! The game uses a **hybrid approach**:
-//! - **bevy_ecs_tiled** renders the tilemap visuals (from .tmx files)
-//! - **SiteGrid** maintains gameplay state (from .site.json files)
-//!
-//! This separation allows:
-//! - Visual level design in Tiled editor
-//! - Existing game logic to work unchanged
-//! - Player-placed objects (chargers, transformers) to overlay the base tilemap
-//!
-//! ## Usage
-//!
-//! When a site is rented, the system:
-//! 1. Loads the JSON template into SiteGrid (existing flow)
-//! 2. Spawns the corresponding Tiled map for visuals
-//! 3. Positions the Tiled map at the site's world offset
-//!
-//! The SiteGrid remains the source of truth for:
-//! - Building placement validation
-//! - Charger positions
-//! - Pathfinding/navigation
-//! - Equipment tracking
+//! The rented site's TMX map supplies both the rendered terrain and the
+//! initial SiteGrid. The registry tracks the visual map at each site's world
+//! offset. SiteGrid owns placement, navigation and installed equipment.
 
 use bevy::prelude::*;
 use bevy_ecs_tiled::prelude::*;

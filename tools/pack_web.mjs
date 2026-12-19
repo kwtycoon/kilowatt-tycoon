@@ -19,7 +19,6 @@ for (const dir of station ? ["assets"] : ["assets", "v2/art", "v2/live/locations
   const root = join(stage, dir);
   for (const name of (await readdir(root, { recursive: true })).sort()) {
     const path = name.replaceAll("\\", "/");
-    if (path.startsWith("maps/spec/")) continue;
     const key = dir === "assets" ? path : dir + "/" + path;
     if (!images.test(key) &&
         !/^v2\/art\/(operators\/.*-portrait\.jpg|Lato-Bold\.ttf|charger\/unit-\d+\.png)$/.test(key) &&

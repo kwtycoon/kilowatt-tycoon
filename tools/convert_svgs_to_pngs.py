@@ -9,7 +9,7 @@ Usage:
 This script:
 - Recursively finds all *.svg files under assets/
 - Parses each SVG's intrinsic width/height (or viewBox)
-- Exports to PNG at 4× the intrinsic size for crisp rendering
+- Exports to PNG at the intrinsic size
 - Skips regeneration if PNG exists and SVG hash matches stored hash
 - Exits non-zero with helpful message if Inkscape is not installed
 - With --skip-existing: skips conversion if PNG exists (for CI)
@@ -227,9 +227,7 @@ def main():
     print("=" * 60)
     print()
     
-    # Check for Inkscape
-    inkscape_path = check_inkscape()
-    print(f"Using Inkscape: {inkscape_path}")
+    inkscape_path = None
     print(f"Assets directory: {ASSETS_DIR}")
     print(f"Scale factor: {SCALE_FACTOR}×")
     if args.skip_existing:
@@ -279,7 +277,11 @@ def main():
                 errors += 1
                 continue
         
-        # Compute output size at 4× scale
+        # A checkout with all PNGs can be validated without Inkscape.
+        if inkscape_path is None:
+            inkscape_path = check_inkscape()
+            print(f"Using Inkscape: {inkscape_path}")
+
         out_width = int(width * SCALE_FACTOR)
         out_height = int(height * SCALE_FACTOR)
         

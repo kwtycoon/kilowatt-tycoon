@@ -39,11 +39,3 @@ pub fn environment_system(mut environment: ResMut<EnvironmentState>, game_clock:
         }
     }
 }
-
-/// System to log environment changes (debug/info)
-/// This system is intentionally removed to avoid log spam.
-/// Weather/news changes are logged directly in environment_system when they occur.
-#[allow(dead_code)]
-pub fn log_environment_changes(_environment: Res<EnvironmentState>) {
-    // Intentionally empty - logging is done in environment_system
-}

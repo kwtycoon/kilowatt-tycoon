@@ -1083,19 +1083,6 @@ pub fn clear_grid_refresh_flag(mut multi_site: ResMut<crate::resources::MultiSit
     }
 }
 
-/// Legacy function - charger entity management is now handled by sync_chargers_with_grid.
-/// Kept as no-op for backwards compatibility with system registration.
-#[allow(dead_code)]
-pub fn spawn_chargers_from_grid(
-    _commands: Commands,
-    _build_state: Res<crate::resources::BuildState>,
-    _multi_site: Res<crate::resources::MultiSiteManager>,
-    _existing_chargers: Query<(&Charger, &crate::components::BelongsToSite)>,
-) {
-    // No-op: charger entities are now managed by sync_chargers_with_grid
-    // which runs during Playing state regardless of is_open
-}
-
 /// Apply campaign purchases to the shared installation plan once per grid revision.
 pub fn sync_chargers_with_grid(
     mut commands: Commands,

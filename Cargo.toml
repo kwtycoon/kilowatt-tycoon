@@ -27,7 +27,7 @@ graphics = [
     "bevy/default_font", "bevy/webgl2", "bevy/vorbis",
     "dep:bevy_northstar", "dep:bevy_ecs_tiled", "dep:bevy_ecs_tilemap",
     "dep:image", "dep:tokio", "dep:reqwest",
-    "dep:wasm-bindgen-futures", "dep:console_error_panic_hook", "dep:js-sys",
+    "dep:console_error_panic_hook", "dep:js-sys",
     "dep:web-sys", "dep:flate2", "dep:crc32fast",
     "dep:base64", "chrono/clock",
 ]
@@ -69,7 +69,6 @@ thiserror = "2"
 chrono = { version = "0.4", default-features = false, features = ["std", "serde"] }
 rustledger-core = { version = "0.9", default-features = false }
 rust_decimal = { version = "1.40", features = ["serde"] }
-rust_decimal_macros = "1.40"
 kwt-ocpp = { path = "crates/kwt-ocpp", optional = true }
 kwt-ocpi = { path = "crates/kwt-ocpi", optional = true }
 openleadr-wire = { version = "0.1", default-features = false, optional = true }
@@ -108,7 +107,6 @@ bevy = { version = "0.17", default-features = false, features = ["x11", "wayland
 # WASM-only dependencies
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = "0.2"
-wasm-bindgen-futures = { version = "0.4", optional = true }
 console_error_panic_hook = { version = "0.1", optional = true }
 reqwest = { version = "0.12", default-features = false, features = ["json"], optional = true }
 js-sys = { version = "0.3", optional = true }

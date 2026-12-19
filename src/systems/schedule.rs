@@ -180,12 +180,7 @@ fn charging(app: &mut App) {
         Update,
         (time_system, tick_demand_boosts).chain().in_set(TimeUpdate),
     );
-    app.add_systems(
-        Update,
-        (environment_system, log_environment_changes)
-            .chain()
-            .in_set(Environment),
-    );
+    app.add_systems(Update, environment_system.in_set(Environment));
     app.add_systems(
         Update,
         (

@@ -325,15 +325,6 @@ fn get_int_property(properties: &tiled::Properties, name: &str) -> Option<i32> {
     })
 }
 
-/// Get a bool property from tiled properties
-#[allow(dead_code)]
-fn get_bool_property(properties: &tiled::Properties, name: &str) -> Option<bool> {
-    properties.get(name).and_then(|v| match v {
-        tiled::PropertyValue::BoolValue(b) => Some(*b),
-        _ => None,
-    })
-}
-
 /// Extract SiteTemplateData from a TiledMapAsset's raw map
 ///
 /// Reads map properties to populate gameplay config. Returns None if required

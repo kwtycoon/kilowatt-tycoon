@@ -305,15 +305,9 @@ pub(crate) mod colors {
     pub const TEXT_PRIMARY: Color = Color::srgb(0.95, 0.95, 0.95);
     pub const TEXT_SECONDARY: Color = Color::srgb(0.7, 0.85, 0.7);
     pub const TEXT_DISABLED: Color = Color::srgb(0.4, 0.4, 0.4);
-    #[allow(dead_code)]
-    pub const TEXT_ERROR: Color = Color::srgb(0.9, 0.4, 0.4);
     pub const SLIDER_TRACK: Color = Color::srgb(0.2, 0.25, 0.2);
     pub const SLIDER_FILL: Color = Color::srgb(0.4, 0.8, 0.4);
     pub const START_DAY_BRIGHT: Color = Color::srgb(0.15, 0.85, 0.25); // Vivid green
-    #[allow(dead_code)]
-    pub const START_DAY_HOVER: Color = Color::srgb(0.2, 0.95, 0.3); // Even brighter on hover
-    #[allow(dead_code)]
-    pub const START_DAY_DISABLED: Color = Color::srgb(0.25, 0.3, 0.25);
     pub const START_DAY_ERROR: Color = Color::srgb(0.85, 0.35, 0.2); // Red-orange for errors
     pub const START_DAY_BORDER: Color = Color::srgba(0.1, 0.95, 0.2, 0.6); // Bright green border
 }

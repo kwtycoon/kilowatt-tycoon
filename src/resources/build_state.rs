@@ -261,12 +261,6 @@ impl BuildState {
         self.is_open = true;
     }
 
-    /// Legacy alias for start_day (deprecated, use start_day instead)
-    #[allow(dead_code)]
-    pub fn open_station(&mut self) {
-        self.start_day();
-    }
-
     /// Check if a tool is currently selected
     pub fn is_tool_selected(&self, tool: BuildTool) -> bool {
         self.selected_tool == tool

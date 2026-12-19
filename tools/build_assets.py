@@ -11,8 +11,7 @@ This script:
     2. Checks that SVG source files exist
     3. Converts SVGs to PNGs (via Inkscape)
     4. Generates Tiled TSX tileset
-    5. Generates Python tile mapping
-    6. Generates HTML preview
+    5. Generates HTML preview
 
 All asset definitions come from asset_manifest.json.
 
@@ -282,10 +281,6 @@ class AssetBuilder:
         if not self.generate_tsx():
             success = False
         
-        # Generate Python tile mapping
-        if not self.generate_python_mapping():
-            success = False
-        
         # Generate HTML preview
         if not self.generate_html_preview():
             success = False
@@ -317,18 +312,12 @@ class AssetBuilder:
                 return False
             
             print("  ✓ Generated Tiled TSX tileset")
-            print("  ✓ Generated Python tile mapping")
             return True
         
         except Exception as e:
             print(f"  ✗ TSX generation failed: {e}")
             self.stats["errors"] += 1
             return False
-    
-    def generate_python_mapping(self) -> bool:
-        """Generate Python tile ID mapping (done by TSX generator)."""
-        # This is handled by generate_code_from_manifest.py
-        return True
     
     def generate_html_preview(self) -> bool:
         """Generate HTML asset preview."""

@@ -6,7 +6,7 @@ For detailed Tiled editor instructions, see [TILED_WORKFLOW.md](TILED_WORKFLOW.m
 
 ## Architecture
 
-**TMX files are the single source of truth** for level data. The legacy `.site.json` format has been removed.
+**TMX files are the single source of truth** for level data.
 
 Each level is defined by:
 - **TMX map** (`assets/maps/NN_level_name.tmx`) - Tile layout, zone objects, and map properties

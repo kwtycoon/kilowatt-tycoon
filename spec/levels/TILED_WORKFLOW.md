@@ -31,7 +31,7 @@ This approach enables:
 ### Open Existing Level
 
 1. Launch Tiled
-2. Open an existing level: `assets/maps/03_westfield_garage.tmx`
+2. Open an existing level such as [Central Fleet Plaza](../../assets/maps/03_central_fleet_plaza.tmx)
 3. The tileset should load automatically from `assets/tilesets/kilowatt_tiles.tsx`
 
 ## File Structure
@@ -44,14 +44,9 @@ assets/
 │   └── ...
 ├── tilesets/
 │   └── kilowatt_tiles.tsx   # Tileset definition with tile properties
-├── data/sites/              # JSON templates (legacy fallback)
-│   ├── 01_first_street.site.json  # No longer required
-│   └── ...
 └── world/tiles/             # PNG tile images
     └── tile_*.png
 ```
-
-**Note**: `.site.json` files are kept for backward compatibility but are no longer the primary data source. All gameplay config should be in the TMX files.
 
 ## Editing a Level
 
@@ -109,14 +104,7 @@ Each tile type in the tileset has custom properties:
 
 ## Coordinate System
 
-**Important**: Tiled uses a top-left origin, while the game uses bottom-left.
-
-The conversion script (`tools/site_to_tmx.py`) handles this automatically:
-- Y coordinates are flipped: `game_y = map_height - 1 - tiled_y`
-
-When editing manually, remember:
-- Row 0 in Tiled = Top of the map = Bottom of the game grid
-- Row 11 in Tiled (for 12-row map) = Bottom of the map = Top of the game grid
+Tiled counts rows from the top. The [map loader](../../crates/kwt-engine/src/grid/map.rs) converts each tile with `game_y = map_height - 1 - tiled_y`. On a 12-row map, Tiled row 0 is game row 11 and Tiled row 11 is game row 0.
 
 ## Testing Changes
 
@@ -140,20 +128,6 @@ The game reads all data directly from TMX files:
 2. Save your changes (Ctrl+S / Cmd+S)
 3. Run the game to test: `cargo run`
 4. Changes to tiles, zones, and properties are all reflected immediately
-
-## Converting Between Formats (Optional)
-
-The `tools/site_to_tmx.py` script can generate TMX from JSON (for migration):
-
-```bash
-# Convert a single level (JSON → TMX)
-python tools/site_to_tmx.py assets/data/sites/03_westfield_garage.site.json assets/maps/03_westfield_garage.tmx
-
-# Convert all levels
-python tools/site_to_tmx.py --all
-```
-
-**Note**: With TMX as the primary source, you typically edit TMX directly in Tiled rather than generating from JSON.
 
 ## Tile Reference
 
