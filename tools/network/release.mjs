@@ -52,6 +52,7 @@ async function packageGuides() {
     })
     await writeFile(join(root, to), installed)
   }
+  return ref
 }
 
 // Share the exact generated classes with the initialized Node entry.
@@ -71,7 +72,7 @@ async function splitTypes() {
 
 if (mode === 'host') {
   await splitTypes()
-  await packageGuides()
+  const revision = await packageGuides()
   const { initSync, release_manifest } = await import(pathToFileURL(join(root, 'kwt_host.js')))
   const module = await WebAssembly.compile(await readFile(join(root, 'kwt_host_bg.wasm')))
   initSync({ module })
@@ -81,10 +82,11 @@ if (mode === 'host') {
   const path = join(root, 'package.json')
   const pkg = JSON.parse(await readFile(path))
   pkg.version = info.company
+  if (/^[0-9a-f]{40}$/.test(revision)) pkg.gitHead = revision
   await write(path, pkg)
   info.bindings = await Promise.all(bindings.map(file => fingerprint(root, file)))
   await write(join(root, 'manifest.json'), info)
-} else if (mode === 'pair' || mode === 'verify') {
+} else if (['pair', 'verify', 'record-peers', 'verify-peers'].includes(mode)) {
   const host = join(root, 'kwt-host')
   const info = JSON.parse(await readFile(join(host, 'manifest.json')))
   assert.deepEqual(await Promise.all(bindings.map(file => fingerprint(host, file))), info.bindings)
@@ -106,7 +108,35 @@ if (mode === 'host') {
   } else {
     assert.deepEqual(info, JSON.parse(await readFile(manifest)))
     console.log('Verified game and host bindings, entry point and archives in ' + manifest)
+    if (mode === 'record-peers' || mode === 'verify-peers') await peers(info, host)
   }
 } else {
-  throw new Error('Expected host, pair or verify and output directory')
+  throw new Error('Expected host, pair, verify, record-peers or verify-peers and output directory')
+}
+
+async function peers(manifest, host) {
+  const { checkEvidence, evidence } = await import('./interop/evidence.mjs')
+  const file = join(root, 'kwt-interop.json')
+  const { gitHead } = JSON.parse(await readFile(join(host, 'package.json')))
+  let report
+  if (mode === 'record-peers') {
+    const [work, kit, browser] = process.argv.slice(4)
+    const original = JSON.parse(await readFile(join(work, 'input.json')))
+    assert.deepEqual(manifest, original, 'Release changed during independent peer testing')
+    const runs = JSON.parse(await readFile(join(work, 'runs.json')))
+    report = evidence(manifest, { source: gitHead, browser, kit, runs })
+  } else {
+    try {
+      report = JSON.parse(await readFile(file))
+    } catch (error) {
+      throw new Error('Missing or unreadable independent peer results. Run sh tools/network/interop/run.sh for this pair.', { cause: error })
+    }
+  }
+  checkEvidence(manifest, report, gitHead)
+  if (mode === 'record-peers') await write(file, report)
+  for (const run of report.runs) {
+    console.log('Passed', run.version, report.csms, run.csms, 'with', run.rows.length, 'receipts')
+  }
+  console.log('Passed OCPI', report.emsp.protocol, report.emsp.name, report.emsp.version)
+  console.log('Peer evidence', report.tested_at, 'for host', report.host_sha256)
 }

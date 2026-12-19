@@ -7,6 +7,7 @@ out=${CARGO_TARGET_DIR:-target}
 archive=$(cd "$out" && pwd)/kwt-host.tar.gz
 compiler=${TSC:-"$PWD/v2/node_modules/.bin/tsc"}
 checks="$PWD/tools/network"
+node --test "$checks/test-evidence.mjs"
 export KWT_BUILD_TOOLS="$PWD/v2/package.json"
 check=$(mktemp -d "${TMPDIR:-/tmp}/kwt-package.XXXXXX")
 trap 'rm -rf "$check"' EXIT

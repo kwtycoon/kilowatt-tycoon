@@ -116,6 +116,7 @@ For your own Node application, [attach the game to an existing company](spec/PRO
 | Install the separate Playwright tools | `npm ci --prefix tests/e2e` |
 | Package the matching game and private host | `make web` |
 | Test offline installation of the host archive | `sh tools/network/test-package.sh` |
+| Verify a [release pair and peer report](tools/network/interop/README.md#verify-a-release-pair) | `make verify-release` |
 
 The [Cargo shortcuts](.cargo/config.toml) cover local iteration. `npm run game:bundle --prefix v2` uses the same packaging script as `make web-game`. The host packaging script checks its dependency tree and uses the wasm-bindgen CLI version recorded in Cargo.lock.
 

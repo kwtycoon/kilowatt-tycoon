@@ -1,17 +1,20 @@
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
+import { writeFile } from 'node:fs/promises'
 import { test } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import {
   createCompany, handleOcpi, Host, Layout, OcppVersion, ProtocolGroup, ProtocolRoutes,
   serve, TICK_HZ, TrafficProfile,
 } from '@kwt/host/node'
+import { INITIAL_KW, LIMITED_KW } from './evidence.mjs'
 import { Peer } from './peer.mjs'
 import { Link } from './link.mjs'
 import { inventory, power, reconcile } from './reconcile.mjs'
 import { Roaming } from './roaming.mjs'
 
 const [python, checkout, executable, game, browser] = process.argv.slice(2)
+const runs = []
 const csms = new Peer(python, '-u', 'csms.py', checkout)
 const server = await csms.read()
 csms.port = server.port
@@ -66,10 +69,9 @@ async function run(t, version) {
     for (const wire of links) await wire.open()
 
     await step(35)
-    const baseline = [138, 19.32, 11.5, 11.5]
-    power(frame(), baseline)
+    power(frame(), INITIAL_KW)
     await step(60)
-    const initial = power(frame(), baseline)
+    const initial = power(frame(), INITIAL_KW)
     if (browser) {
       const { watch } = await import(pathToFileURL(browser))
       http = await serve(game, { host })
@@ -92,7 +94,7 @@ async function run(t, version) {
     await dc.close()
     await step(1)
     await dc.open()
-    const limited = power(frame(), [20, 137.32, 11.5, 11.5], true)
+    const limited = power(frame(), LIMITED_KW, true)
     await gameTabs?.inspect(frame())
     const statuses = inventory(await roaming.call('locations'))
     assert.deepEqual(statuses, ['CHARGING', 'CHARGING', 'CHARGING', 'CHARGING', 'INOPERATIVE'])
@@ -103,7 +105,7 @@ async function run(t, version) {
     await idle.available(true)
     await dc.limit(null)
     await step(4)
-    power(frame(), baseline)
+    power(frame(), INITIAL_KW)
     assert.equal(frame().sites[0].outlets[0].constraints?.operator, undefined)
     await gameTabs?.inspect(frame())
     await dc.stop()
@@ -144,8 +146,10 @@ async function run(t, version) {
     } finally {
       replay.free()
     }
-    t.diagnostic(JSON.stringify({ version, csms: server.revision, library: server.ocpp,
-      initial, limited, callbacks: 4, denied: 1, rows }))
+    const result = { version, csms: server.revision, library: server.ocpp,
+      initial, limited, callbacks: 4, denied: 1, rows }
+    t.diagnostic(JSON.stringify(result))
+    runs.push(result)
   } finally {
     if (http) {
       const closed = once(http, 'close')
@@ -165,3 +169,7 @@ try {
 } finally {
   await csms.close()
 }
+
+// The runner publishes this file only after a zero exit and a second check
+// of both release digests. The working directory is an isolated temporary app.
+await writeFile('runs.json', JSON.stringify(runs))

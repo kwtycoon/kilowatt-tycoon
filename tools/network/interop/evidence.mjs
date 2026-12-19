@@ -1,0 +1,71 @@
+// A local fixture cannot satisfy this check. Only the independent-peer
+// runner writes the redacted trace after both live protocol tests exit 0.
+import assert from 'node:assert/strict'
+
+export const INITIAL_KW = Object.freeze([138, 19.32, 11.5, 11.5])
+export const LIMITED_KW = Object.freeze([20, 137.32, 11.5, 11.5])
+
+// Captured in the M2 trace. Keep the cabinet identity in the key because
+// transaction numbers are scoped to one station.
+const receipts = new Map([
+  ['E01-1-1', [3034.444, 137]], ['E01-1-2', [5000, 225]],
+  ['E01-2-1', [500, 22]], ['E01-2-2', [297.083, 13]],
+])
+
+const revision = /^[0-9a-f]{40}$/
+
+function digest(manifest, name) {
+  const value = manifest.packages.find(entry => entry.file === name)?.sha256
+  assert.match(value, /^[0-9a-f]{64}$/)
+  return value
+}
+
+export function evidence(manifest, { source, browser, kit, runs }) {
+  return {
+    format: 1, tested_at: new Date().toISOString(), source,
+    host_sha256: digest(manifest, 'kwt-host.tar.gz'),
+    game_sha256: digest(manifest, 'kwt-game-web.tar.gz'),
+    browser: browser ?? null,
+    csms: 'EVerest ocpp-csms',
+    emsp: { name: 'ocpi-kit', version: kit, protocol: manifest.protocols.ocpi },
+    runs,
+  }
+}
+
+export function checkEvidence(manifest, report, source) {
+  assert.equal(report.format, 1, 'Unknown peer evidence format')
+  assert.equal(report.host_sha256, digest(manifest, 'kwt-host.tar.gz'), 'Independent peers tested a different host archive')
+  assert.equal(report.game_sha256, digest(manifest, 'kwt-game-web.tar.gz'), 'Independent peers tested a different game archive')
+  assert.match(report.source, revision, 'Missing source revision')
+  assert.equal(report.source, source, 'Peer evidence names a different source revision')
+  assert.equal(new Date(report.tested_at).toISOString(), report.tested_at, 'Missing UTC test date')
+  assert.ok([null, 'chromium', 'firefox'].includes(report.browser), 'Unknown peer test environment')
+  assert.equal(report.csms, 'EVerest ocpp-csms')
+  assert.equal(report.emsp.name, 'ocpi-kit')
+  assert.match(report.emsp.version, /^\d+\.\d+\.\d+$/)
+  assert.equal(report.emsp.protocol, manifest.protocols.ocpi, 'Missing matching OCPI evidence')
+  assert.deepEqual(report.runs.map(run => run.version).sort(), [...manifest.protocols.ocpp].sort(),
+    'Expected one independent result per OCPP version')
+
+  // Match the independent two-site scenario. Keep only synthetic readings,
+  // receipts and peer versions. Raw traffic and credentials stay private.
+  for (const run of report.runs) {
+    assert.match(run.csms, revision, 'Missing CSMS revision')
+    assert.match(run.library, /^\d+\.\d+\.\d+$/)
+    assert.equal(run.callbacks, 4, 'Missing remote callbacks')
+    assert.equal(run.denied, 1, 'Missing denial')
+    assert.deepEqual(run.initial, [...INITIAL_KW, 0])
+    assert.deepEqual(run.limited, [...LIMITED_KW, 0])
+    assert.equal(run.csms, report.runs[0].csms, 'Mixed peer revisions')
+    assert.equal(run.library, report.runs[0].library, 'Mixed OCPP libraries')
+    assert.equal(run.rows.length, receipts.size, 'Missing receipts')
+    assert.equal(new Set(run.rows.map(row => row.uid)).size, receipts.size, 'Duplicate cabinet')
+    for (const row of run.rows) {
+      assert.deepEqual([row.connector, row.attempt, row.session], [1, 1, 1])
+      assert.ok(row.transaction && Number.isSafeInteger(row.registers) && row.registers > 0,
+        'Missing metered transaction')
+      assert.deepEqual([row.wh, row.cents], receipts.get(row.uid), 'Unexpected sale on ' + row.uid)
+    }
+  }
+  return report
+}

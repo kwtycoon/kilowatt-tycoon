@@ -12,6 +12,10 @@ node tools/network/release.mjs verify "$out"
 archive="$out/kwt-host.tar.gz"
 work=$(mktemp -d "${TMPDIR:-/tmp}/kwt-interop.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
+# A failed rerun must not leave an earlier success as the current result.
+rm -f "$out/kwt-interop.json"
+cp "$out/kwt-web-release.json" "$work/input.json"
+browser=${2:-}
 # Carry a directory-specific Rust toolchain to the isolated test project.
 if command -v rustup >/dev/null; then
   RUSTUP_TOOLCHAIN=$(rustup show active-toolchain | cut -d' ' -f1)
@@ -49,7 +53,9 @@ openssl x509 -req -in server.csr -CA ca.pem -CAkey ca.key -CAcreateserial \
 
 date -u '+%F UTC'
 openssl dgst -sha256 "$archive"
-cargo tree --locked --depth 1 -p kwt-interop-emsp | grep 'ocpi-kit '
+kit=$(cargo tree --locked --prefix none --depth 1 -p kwt-interop-emsp | awk '$1 == "ocpi-kit" {sub(/^v/, "", $2); print $2}')
+test -n "$kit"
+echo "ocpi-kit $kit"
 if [ "$#" -eq 0 ]; then
   node test.mjs ev/bin/python everest "$out/interop/debug/emsp"
 else
@@ -63,3 +69,4 @@ else
   "$@"
 fi
 git -C everest diff --quiet HEAD --ignore-submodules=untracked
+node "$checks/../release.mjs" record-peers "$out" "$work" "$kit" ${browser:+"$browser"}

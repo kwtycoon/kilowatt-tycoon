@@ -1,0 +1,62 @@
+#!/bin/sh
+# Verify a fixed pair. Rebuilding here would invalidate the peer evidence.
+set -eu
+cd "$(dirname "$0")/../.."
+out=${CARGO_TARGET_DIR:-target}
+if [ ! -f "$out/kwt-web-release.json" ]; then
+  echo "Missing game and host in $out. Run make web first." >&2
+  exit 1
+fi
+out=$(cd "$out" && pwd)
+export CARGO_TARGET_DIR="$out"
+work=$(mktemp -d "${TMPDIR:-/tmp}/kwt-release.XXXXXXXX")
+trap 'rm -rf "$work"' EXIT
+cp "$out/kwt-web-release.json" "$work/pair.json"
+
+echo 'Independent protocol evidence'
+node tools/network/release.mjs verify-peers "$out"
+
+echo 'Installed SDK, contract and runtime'
+sh tools/network/test-package.sh
+if [ "$(uname)" = Linux ]; then
+  python3 tools/network/workerd/test.py
+else
+  echo 'Outstanding on Linux: workerd cold start and checkpoint recovery.'
+fi
+
+echo 'Assets, source and headless integrations'
+python3 tools/validate_manifest.py
+npm test --prefix v2
+native=${KWT_NATIVE_TARGET_DIR:-$out}
+(
+  export CARGO_TARGET_DIR="$native"
+  # Use the same unoptimized dependencies as the CI game_host build.
+  run_locked_cargo() {
+    command_name=$1
+    shift
+    cargo "$command_name" --locked --config 'profile.dev.package."*".opt-level=0' "$@"
+  }
+  cargo fmt --all -- --check
+  run_locked_cargo clippy \
+    --workspace --all-features --all-targets --no-deps -- -D warnings
+  run_locked_cargo test --workspace --all-features
+  run_locked_cargo build -p kwt-company --example game_host
+  run_locked_cargo build -p kwt-server
+  for sites in 1 2 10; do
+    "$native/debug/kwt-server" replay "$sites" 120 0
+  done
+  python3 tools/network/test_rust_consumers.py
+  KWT_BINARY="$native/debug/kwt-server" python3 -m unittest discover -s tools/network
+  export KWT_OCPP_FIXTURES="$work/fixtures.jsonl" KWT_OCPP_SAMPLES="$work/samples.jsonl"
+  python3 tools/network/protocol_schemas.py prepare "$KWT_OCPP_FIXTURES"
+  run_locked_cargo test -p kwt-ocpp --test roundtrip
+  python3 tools/network/protocol_schemas.py verify "$KWT_OCPP_SAMPLES"
+)
+
+echo 'Production game with installed Wasm and native Rust hosts'
+python3 tools/network/check_game.py --native-host "$native/debug/examples/game_host"
+cmp "$work/pair.json" "$out/kwt-web-release.json"
+node tools/network/release.mjs verify-peers "$out"
+echo 'Local release checks passed for this pair.'
+echo 'Separate checks: remaining CI jobs, native OS matrix, real GPUs and mobile devices,'
+echo 'manual HUD review, extended trials and release candidate sign-off.'
