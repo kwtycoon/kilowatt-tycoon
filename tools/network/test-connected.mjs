@@ -91,6 +91,61 @@ test('a lost reply survives restore without replaying a price change or misrouti
   assert.equal(JSON.parse(host.poll(a, start, {}).snapshot).sites[3].price, 0.55)
 })
 
+test('a pending Stop keeps its original attempt, outcome and one receipt through two restarts', t => {
+  let host = new Host(start)
+  t.after(() => host.company.free())
+  const token = host.join(start)
+  const awake = seconds => host.wake(start + seconds * 1000)
+  const recover = () => {
+    const saved = host.checkpoint()
+    host.company.free()
+    host = new Host(start, JSON.parse(saved))
+  }
+  let seconds = 0
+  let frame
+  let index = -1
+  while (++seconds <= 90) {
+    awake(seconds)
+    frame = JSON.parse(host.poll(token, start + seconds * 1000, {}).snapshot)
+    index = frame.sites[0].outlets.findIndex(o => o.charging && o.wh > 0)
+    if (index >= 0) break
+  }
+  assert.notEqual(index, -1, 'missing active customer')
+  const outlet = frame.sites[0].outlets[index]
+  const { session, attempt } = outlet.contact
+  const request = batch(1, 1, { command: {
+    network_id: 'demo', site: 1, installation: frame.sites[0].installation,
+    charger_id: outlet.charger_id,
+    action: { kind: 'operate', input: { kind: 'stop', outlet: index, attempt: attempt.number } },
+  } })
+  const resend = () => host.poll(token, start + seconds * 1000, {
+    tick: frame.tick, cursor: frame.event_cursor, batch: request,
+  })
+  const original = resend()
+  assert.equal(original.snapshot, undefined)
+  assert.equal(original.replies[0].outcome.status, 'pending')
+  recover()
+  assert.deepEqual(resend(), original)
+  awake(++seconds)
+  const settled = resend()
+  assert.deepEqual(settled.replies, original.replies)
+  const snapshot = JSON.parse(settled.snapshot)
+  const sales = snapshot.transitions.events
+    .map(e => e.event.charging_stopped)
+    .filter(sale => sale && sale.reading.session.charger.location === 1 &&
+      sale.reading.session.charger.serial === outlet.charger_id.serial)
+  assert.equal(sales.length, 1)
+  assert.deepEqual(sales[0].reading.attempt, attempt)
+  assert.deepEqual(sales[0].reading.session, session)
+  assert.equal(sales[0].remote, true)
+  assert.equal(snapshot.sites[0].outlets[index].receipts, outlet.receipts + 1)
+  recover()
+  assert.deepEqual(resend().replies, original.replies)
+  awake(++seconds)
+  const after = JSON.parse(resend().snapshot)
+  assert.equal(after.sites[0].outlets[index].receipts, outlet.receipts + 1)
+})
+
 test('the example serves only game files and accepts writes from a joined same-origin tab', async t => {
   mkdirSync('game', { recursive: true })
   writeFileSync('game/index.html', '<head></head>kilowatt_tycoon-fixture TrunkApplicationStarted')

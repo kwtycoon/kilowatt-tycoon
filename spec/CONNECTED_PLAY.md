@@ -165,9 +165,15 @@ python3 tools/network/check_game.py
 
 The smoke run opens Manage in [solo](../v2/tests/solo-3d.mjs) and in [two tabs on the example page](../v2/tests/embedded-3d.mjs). It applies a price, refuses an observer edit, drops a reply, verifies one result on retry and hands off control. The full run adds [Explore](../v2/tests/explore-3d.mjs), [Frostpeak](../v2/tests/frostpeak-3d.mjs) and a [two-tab scenario](../v2/tests/network-3d.mjs) with explicit stepping and mid-charge recovery. The [charging test](../v2/tests/charging-3d.mjs) follows a decline and a different driver's admission, pause, restart, resume and stop. It checks the meter on both tabs and replays the old Stop after the next car arrives.
 
+The [pricing test](../v2/tests/pricing-3d.mjs) crosses 09:00 with a car charging. Both tabs reconcile energy, sale and cash while the operator, host and site import limits change. The [service test](../v2/tests/service-3d.mjs) checks soft and hard reboots, cooldowns, stale requests and an observer returning during on-site work.
+
 The [two-tab harness](../v2/tests/company-page.mjs) loads the installed host in the test process to compare meters, fees and receipts against exact ticks. The example page runs its own clock. A controller can pause a single charging session in the inspector. A paused session retains its contact and its previous limits, including any zero limit. Resume clears only the pause. Stop closes the sale, even while paused. An observer can inspect the same visit and meter.
 
 Use `--browser firefox` to repeat one browser. On Linux without a display the runner starts Xvfb and uses Mesa. Install `xvfb`, `xauth` and `libgl1-mesa-dri` on Ubuntu. Use software rendering for functionality and measure frame budgets on hardware. The runner saves logs and HUD captures under `target/browser-tests/<browser>/` and retains traces and tab screenshots on failure. Use a fresh output directory for each evidence run.
+
+The [extended trial](../v2/tests/soak-3d.mjs) runs only when explicitly selected. For one two-hour run on a release pair, use `python3 tools/network/check_game.py --browser chromium --soak`. Add `5` after `--soak` for a five-minute dry run. Every five minutes it switches between two stations, dispatches one technician, reconciles four sales and restores the host. The full run expects 96 receipts, 192 kWh, $88.32 gross including connector release fees and 24 invoices of $201.04.
+
+The runner writes `browser-tests/chromium/soak.jsonl` under the build directory. It records the host digest, browser, frame intervals, Node memory, Linux browser memory when available, and the size of each checkpoint. Keep this file alongside the manifest and record the GPU and driver. A software renderer can verify the transactions but cannot establish a hardware frame budget.
 
 For shorter development checks, the [Wasm scripts](../tools/network/README.md#run-the-network-without-a-filesystem) build separate test guests. The network fixture below uses the Company guest and the default `dist/` from Trunk. Set `KWT_GAME_DIST` and `KWT_HOST_ARCHIVE` to test a staged game and an installed archive directly.
 

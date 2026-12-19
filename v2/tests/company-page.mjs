@@ -63,7 +63,7 @@ function companyLoader(t) {
     : loadGuest(guest, 'wasm_company', 'GameCompany').freshGuest
 }
 
-async function gameTabs(t, opening) {
+async function gameTabs(t, opening, { observer = true } = {}) {
   const errors = []
   const ctx = await gameContext(t, {
     viewport: { width: 1600, height: 900 }, hasTouch: true, reducedMotion: 'reduce',
@@ -101,8 +101,8 @@ async function gameTabs(t, opening) {
     return p
   }
   const a = await open(true)
-  const b = await open(false)
-  return { a, b, tabs: [a, b], errors, open }
+  const b = observer ? await open(false) : null
+  return { a, b, tabs: b ? [a, b] : [a], errors, open }
 }
 
 async function inspectCabinet(page, pad) {

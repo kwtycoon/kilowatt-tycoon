@@ -6,12 +6,12 @@ Use this file to claim work, hand it off and decide whether to ship `v2.0.0`. Th
 | --- | --- | --- | --- | --- |
 | [M1 Repository cleanup](#m1-repository-cleanup) | `alpha.1` | 1 week | 3 / 5 | A new contributor can build, test and launch from a clean checkout. |
 | [M2 Embeddable engine and server](#m2-embeddable-engine-and-server) | `alpha.2` | 2 weeks | 12 / 16 | External Rust and JS consumers run from tagged source and packages. The installed host passes [runtime](#sdk-005-verify-the-installed-host-in-workerd) and [protocol interoperability](#protocol-interoperability-gate) checks. |
-| [M3 Connected gameplay](#m3-connected-gameplay) | `alpha.3` | 2 weeks | 4 / 11 | Solo, controller and observer use the same game HUD. Two tabs can operate, observe and recover the same company. |
+| [M3 Connected gameplay](#m3-connected-gameplay) | `alpha.3` | 2 weeks | 6 / 11 | Solo, controller and observer use the same game HUD. Two tabs can operate, observe and recover the same company. |
 | [M4 3D verification](#m4-3d-verification) | `beta.1` | 3 weeks | 0 / 7 | The [platform matrix](#platform-matrix), HUD comparisons and performance checks pass. |
 | [M5 Maintenance and CI](#m5-maintenance-and-ci) | `rc.1` | 1 week | 1 / 5 | Contributors and CI can reproduce the release checks, including shared HUD regressions. |
 | [M6 Release and distribution](#m6-release-and-distribution) | `v2.0.0` | 1 week | 1 / 5 | The verified artifacts are published and the live smoke test passes. |
 
-Twenty-one of 49 tasks have passed every check. All six milestones remain open. The count includes 48 required tasks and one recommended task, [SDK-006](#sdk-006-publish-deterministic-integration-scenarios). The original ten-week estimate assumed one developer and predates the protocol and shared HUD gates. [Deferred work](#deferred-work) stays outside the counts and gates.
+Twenty-three of 49 tasks have passed every check. All six milestones remain open. The count includes 48 required tasks and one recommended task, [SDK-006](#sdk-006-publish-deterministic-integration-scenarios). The original ten-week estimate assumed one developer and predates the protocol and shared HUD gates. [Deferred work](#deferred-work) stays outside the counts and gates.
 
 ## Release assessment
 
@@ -23,7 +23,7 @@ Twenty-one of 49 tasks have passed every check. All six milestones remain open. 
 | Can another application run the game? | [All three Rust examples](../tools/network/README.md#embed-the-simulation-in-rust) run independently. [The installed example](CONNECTED_PLAY.md#try-the-installed-host) served the regular game to two tabs. The [handoff and recovery checks](#net-003-verify-two-tab-control-and-recovery) passed. The [local workerd test](#sdk-005-verify-the-installed-host-in-workerd) restored both adapters mid-charge. Repeat against the candidate tag. |
 | Can an external system operate the network? | [SDK-001](#sdk-001-check-the-existing-wasm-host-archive) passed with simulated peers. The [interoperability gate](#protocol-interoperability-gate) remains open for both OCPP versions and OCPI 2.3.0. |
 | Is the shared HUD ready? | Both connected roles opened all six Manage entries. [Compare solo and connected play](#hud-001-verify-the-shared-game-hud), verify the effects of each setting and test feedback during recovery. The [visual comparison](#3d-002-verify-rendering-and-interaction) remains open. |
-| Which connected controls still need work? | Of 144 writes, 64 are routed, 34 partial and 46 missing. [Classify release scope](#hud-004-account-for-every-control) before the [packaged host audit](#net-007-audit-connected-controls-and-verify-the-packaged-host). Some of the remainder belongs to NET-008. |
+| Which connected controls still need work? | Of 144 writes, 68 are routed, 30 partial and 46 missing. [Classify release scope](#hud-004-account-for-every-control) before the [packaged host audit](#net-007-audit-connected-controls-and-verify-the-packaged-host). Some of the remainder belongs to NET-008. |
 | Can we ship the 3D build? | The [solo checks](#qa-001-play-a-solo-company-through-multiple-days) cover all eight properties. The [service-shift recovery test](#qa-002-verify-repairs-and-persistence) now passes. Verify mid-shift view switching, frame budgets, two-hour soak and [platform matrix](#platform-matrix). |
 
 The [Bevy 0.20.1 architecture review](ARCHITECTURE_REVIEW.md) covers the original five crates and the new company library, records the replay and autosave fixes, and gives test cases for host retries, atomic construction and Company extraction.
@@ -58,6 +58,7 @@ Copy these lines under a task as needed. Keep large logs and captures in linked 
 
 ## Release decisions
 
+- **Pre-release compatibility.** Support the current tree only. Remove obsolete aliases, migration code and earlier save readers. Update all in-tree callers and examples together. Keep rejection checks for mismatched clients, corrupt files and mixed checkpoint groups. Preserve current-format restart and backup recovery. Classic 2D, OCPP 1.6J and OCPP 2.0.1 remain active release targets.
 - **Game.** The root Bevy game and [live 3D view](../v2/live/mod.rs) are the production path. Reuse the regular HUD for solo, controller and observer play. Launch in 3D by default. Retain explicit 2D launch and F6 switching in the same company.
 - **Rust.** `kwt-engine` owns station rules. `kwt-server` coordinates stations. [`kwt-company`](../crates/kwt-company/src/company.rs) owns finances, progression, player commands and gameplay snapshots. Station observations alone cannot populate the game. Keep rendering and input in the game.
 - **Embedding.** Ship Rust dependencies by Git tag and a downloadable private `@kwt/host` package. Keep `kwt-ocpp` and `kwt-ocpi` independent. The host owns credentials, transport, authorization, scheduling and persistence. One Company clock advances the network. Each `?network` tab renders confirmed state and sends player intents through the embedding page.
@@ -98,6 +99,7 @@ For each result, record the revision, host archive digest, peer implementation a
   - [x] Pin moving build dependencies and document the Bevy stack, toolchain versions and lockfiles. Check fresh dependency resolution.
   - [x] Reconcile [Cargo aliases](../.cargo/config.toml), [web packaging](../Makefile) and [npm scripts](../v2/package.json). Document one supported command per build, run, test and package operation.
   - Evidence — `1ad734a` and `ba4ddce` · Bevy 0.20.1, Tiled and Northstar now come from crates.io without local forks or Git patches. The locked game and renderer-free Wasm host both built. The four-layout network, mixed traffic with 22 restores, and installed host archive tests passed.
+  - Evidence — 108 save and Garage tests passed on Linux. All 18 closed-station strategy settings trigger an independent save and Continue. The current writer recovered a partially completed repair and rejected previous company formats without automatic replacement. The Company and server suites passed 64 and 48 tests with the migration paths removed.
   - Evidence — `58b0f95` · Fresh `cargo generate-lockfile` in an isolated source copy resolved Bevy 0.20.1, bevy_ecs_tiled 0.16.2, tilemap 0.20.0 and Northstar 0.8.0 from the registry. Both dependency trees stayed free of graphics and transport dependencies. Keep the committed lockfile for builds.
   - Evidence — The [build and launch guide](../README.md) at `d66e4c4` lists the minimum Rust and Node versions, the locked Trunk install and the supported desktop, web, test and release commands. With `d359923`, all four browser integration tests passed on Chrome using the locked wasm-bindgen runner.
 
@@ -131,7 +133,7 @@ For each result, record the revision, host archive digest, peer implementation a
 ### ARCH-002 Extract the headless company
 
 - [x] **Done** · Codex · `v2` · 2026-12-19 · Needs ARCH-001
-  - [x] Move Company, gameplay commands, observations and checkpoint ownership into `kwt-company`. Preserve old import paths with compatibility re-exports and move existing behavior tests with the code.
+  - [x] Move Company, gameplay commands, observations and checkpoint ownership into `kwt-company`. Update game and host imports and move the behavior tests with the code.
   - [x] Switch the game and Wasm host to that library. Confirm one 30 Hz clock, matching financial and station outcomes, and a renderer-free dependency graph.
   - Evidence — With the same [two-site price and repair fixture](../crates/kwt-company/examples/company_host.rs) on `1fa685c` and after extraction, both runs reached tick 2700 and cursor 292, delivered 350 Wh, settled one visit and invoiced 20,025 cents for one repair. The [host tests](../crates/kwt-company/src/company/tests.rs) own billing and restore. The [client tests](../src/network/company_tests.rs) own projection and local control.
   - Evidence — `ece6958` and `1b4f933` · 60 tests passed with `cargo test --locked -p kwt-company` and 17 with the client network filter. Normal and build dependency graphs for Linux x86_64 and Wasm exclude the game, renderer, windowing, audio and HTTP transport. The [Wasm guest](../examples/wasm_company.rs) passed all four layouts, 9,015 ticks of mixed traffic, 22 restores and 20 completed sessions. The [host](../tools/network/test-connected.mjs) advances the shared 30 Hz clock independently of tab count.
@@ -285,21 +287,24 @@ Use the [connected play guide](CONNECTED_PLAY.md) for the host boundary, the [co
 
 ### NET-005 Verify prices and power against actual delivery
 
-- [ ] **In progress** · Codex · `v2` · 2026-12-19
-  - [ ] Exercise [pricing modes](controls/station.md) and a tariff boundary. Reconcile displayed rates, metered intervals, receipt and ledger on both tabs. Check another site stays unchanged.
+- [x] **Done** · Codex · `v2` · 2026-12-19
+  - [x] Exercise [pricing modes](controls/station.md) and a tariff boundary. Reconcile displayed rates, metered intervals, receipt and ledger on both tabs. Check another site stays unchanged.
   - [x] Apply and change the operator limit. Confirm a 60 kW operator cap and 40 kW host cap deliver 40 kW. Clear the operator cap, retain 40 kW, then remove the host cap and see output rise above 60 kW.
-  - [ ] Reconcile Wh across those exact intervals, reverse the clearing order and test site import limits separately.
-  - Evidence — [NET-003](#net-003-verify-two-tab-control-and-recovery) checked the cap sequence, a rejected price command, a site-specific idle rate and the resulting single fee after restore. It leaves the tariff-boundary reconciliation open.
+  - [x] Reconcile Wh across those exact intervals, reverse the clearing order and test site import limits separately.
+  - Evidence — [NET-003](#net-003-verify-two-tab-control-and-recovery) checked the cap sequence, a rejected price command, a site-specific idle rate and the resulting single fee after restore.
+  - Evidence — [Pricing](../v2/tests/pricing-3d.mjs) passed in two Chromium tabs. Flat, time-of-use, cost-plus and surge pricing, the 09:00 split, host-first clearing, and a separate site import limit produced 4,589.722 Wh and a $2.32 receipt. Cash, inspector and business report agreed.
+  - Evidence — The [handoff test](../v2/tests/network-3d.mjs) passed on Chromium with operator-first clearing. For each interval the meter agreed with confirmed kW × elapsed ticks / (3.6 × Hz) within 0.001 Wh. The second site stayed independent.
 
 ### NET-006 Complete fault response
 
-- [ ] **In progress** · Codex · `v2` · 2026-12-19
+- [x] **Done** · Codex · `v2` · 2026-12-19
   - [x] Test a remote reset with cooldown in the server and a single repair invoice across a Company restore.
   - [x] Inspect a fault on site two from both tabs. Verify that observer dispatch sends no command and controller dispatch creates one job that travels, resolves and clears the fault.
-  - [ ] Exercise both reboot paths in the UI. Verify pending, rejection, cooldown and resumed charging. Test a second dispatch against an already booked job.
-  - [ ] Rejoin during repair. Both tabs must show the same job, progress, cost and recovered state with one charge.
-  - Evidence — The [reset test](../crates/kwt-server/src/interface_tests.rs) and [dispatch, coverage and invoice tests](../crates/kwt-company/src/company/tests.rs) passed. Verify the player experience while a job is in flight.
-  - Evidence — [Company tests](../crates/kwt-company/src/company/tests.rs) passed for two successive communication faults without a technician ticket, a saved cooldown, a late reboot after firmware failure and a restored $200.25 invoice. Verify the inspector labels, second dispatch and a fresh observer during repair.
+  - [x] Exercise both reboot paths in the UI. Verify pending, rejection, cooldown and resumed charging. Test a second dispatch against an already booked job.
+  - [x] Rejoin during repair. Both tabs must show the same job, progress, cost and recovered state with one charge.
+  - Evidence — The [reset test](../crates/kwt-server/src/interface_tests.rs) and [dispatch, coverage and invoice tests](../crates/kwt-company/src/company/tests.rs) passed.
+  - Evidence — [Company tests](../crates/kwt-company/src/company/tests.rs) passed for two successive communication faults without a technician ticket, a saved cooldown, a late reboot after firmware failure and a restored $200.25 invoice.
+  - Evidence — [Service and recovery](../v2/tests/service-3d.mjs) passed in two Chromium tabs. Both reboots recovered, an old revision and duplicate dispatch were rejected, and a new observer watched the remaining work after restore. One $201.04 invoice reached both inspectors and the ledger. Charging resumed.
 
 ### HUD-001 Verify the shared game HUD
 
@@ -354,7 +359,7 @@ Use the [architecture test guide](ARCHITECTURE.md#small-verification-loops), [na
 - [ ] **Review** · Unassigned
   - [x] Confirm `cargo v2` selects the live 3D renderer and the browser’s default Play route enters a 3D company.
   - [x] Launch the [default desktop build](../Cargo.toml) in 3D with `cargo run --locked`. Use [classic mode](../README.md) with `cargo run --locked -- --2d`. The [argument tests](../src/main.rs) in `d66e4c4` also cover screenshot mode and connected play.
-  - [x] Start with `?view=2d#play` and load a legacy company. In a separate new company, build a charger, use the camera menu to switch to 2D and back, check the balance and open for charging.
+  - [x] Start with `?view=2d#play` and load a current company. In a separate new company, build a charger, use the camera menu to switch to 2D and back, check the balance and open for charging.
   - [ ] Test explicit classic desktop launch and F6 in both directions. Preserve the company, camera usability, active visits and work orders without extra simulation steps.
   - Evidence — Linux x86_64 with Vulkan software rendering · `d66e4c4` · `--verify-3d --verify-logs-only` passed placement, picking, F6 in both directions, storage, billing and journal settlement. The first 1.5 kWh sale earned $0.72. After a slow GPU caused day end on map six, `02880e9` captured all eight maps at 1600 × 900 via `--2d --screenshot`. [Captures now go to the build directory](levels/HOWTO.md#screenshot-mode).
   - Evidence — The [native alias](../.cargo/config.toml) supplies `--features v2` and `--3d`. The [browser station picker](../tests/e2e/specs/gameplay-flow.spec.ts) asserts 3D after starting, renting, reloading and visiting properties.
@@ -389,10 +394,11 @@ Use the [architecture test guide](ARCHITECTURE.md#small-verification-loops), [na
 - [ ] **Open** · Unassigned
   - [x] Resume Ant's authorized Marina repair before opening, pay once and leave a verified bay from the closed panel without a purchase in the [browser flows](../tests/e2e/specs/gameplay-flow.spec.ts).
   - [ ] Direct the hero, trigger faults, dispatch a technician and complete a Garage repair. Test tools, component replacement, cancellation and recovery with correct parts and cost.
-  - [x] Load [older company fixtures](../src/save/tests/compat.rs), recover a damaged head from backup and preserve incompatible saves. Confirm an older company can rent Canal Street without an automatic purchase.
+  - [x] Load [current company fixtures](../src/save/tests/recovery.rs), recover a damaged head from backup and reject unsupported formats. Confirm a restored company can rent Canal Street without an automatic purchase.
   - [x] On a full browser store, preserve both saves through a failed write, retry and a practice run.
   - [ ] Exercise manual save, morning checkpoint, mid-shift restart and next-day Continue using disposable saves. Verify the recovery prompts protect the original data.
   - Evidence — `cargo v2-check` passed 474 library and 422 game tests, with three ignored by default. [Save tests](../src/save/tests.rs) include the full portfolio, backup recovery and [repairs in progress](../src/save/tests/shifts.rs).
+  - Evidence — 108 save and Garage tests passed on Linux. All 18 closed-station strategy settings trigger an independent save and Continue. The current writer recovered a partially completed repair and rejected previous company formats without automatic replacement. The Company and server suites passed 64 and 48 tests with the migration paths removed.
   - Evidence — `58b0f95` · All 43 save tests passed, including changing only the peak-shaving threshold with the station closed and recovering it with Continue.
   - [x] Verify the [cold-start service shift](../tests/e2e/specs/gameplay-flow.spec.ts#L640) through cart delivery, isolation, reload and the hired crew invoice.
   - Evidence — `a4dab5d` · Chromium with `iphone-14-landscape` against the merged Bevy 0.20.1 build. The test now brings the parts cart to Bay 04 when offered. It passed through the breaker and filter checks, a morning reload, a contractor dispatch and payment without buying the site twice.
@@ -409,6 +415,8 @@ Use the [architecture test guide](ARCHITECTURE.md#small-verification-loops), [na
 - [ ] **Open** · Unassigned
   - [ ] Exercise repeated arrivals, site changes, operations and repairs for two hours on a release build. Record memory over time, frame times and simulation totals.
   - [ ] Investigate any crash, unbounded growth, lost or duplicated transaction, inconsistent meter or corrupt state. Attach a passing run and reproduction steps for any fixes.
+  - Evidence — The opt-in [runner](CONNECTED_PLAY.md#verification) passed a five-minute Chromium trial. A fast installed-host replay found a one-cent repair discrepancy on the fifth dispatch. After switching to itemized rounding, six repairs, six restores and 24 sales reconciled to the cent. The two-hour run is deferred until the overnight session.
+  - Handoff — Run `python3 tools/network/check_game.py --browser chromium --soak` against a verified release pair. Attach the JSONL report, machine details and manifest. The short checks do not complete this gate.
 
 ### QA-003 Complete the platform matrix
 
@@ -505,7 +513,7 @@ The [workspace run on `5186dca`](https://github.com/kwtycoon/kilowatt-tycoon/act
 ### REL-003 Rehearse upgrade and rollback
 
 - [ ] **Open** · Unassigned · Needs REL-002
-  - [ ] Test migration using copies of supported saves and host checkpoints. Verify rejected versions leave originals intact. Document any checkpoint that needs the matching older runtime.
+  - [ ] Rehearse restart using copies of current saves and host checkpoints. Verify rejected formats leave originals intact. Roll back with the original binaries and their own save group.
   - [ ] Rehearse rollback with a live transaction, a handed-off command and an unacknowledged delivery. Verify the restored Company, adapters and host records agree on IDs, outcomes, UTC, energy and money before reconnecting.
   - [ ] Retain the previous working game, host, manifest and compatible backups. Rehearse restoring the pair and rejoining a company. Verify the [deployment workflow](../.github/workflows/deploy.yml) serves only public game files.
 

@@ -20,7 +20,7 @@ class GameFiles(SimpleHTTPRequestHandler):
             super().log_request(code, size)
 
 
-def run_suite(browser, cases, target, url):
+def run_suite(browser, cases, target, url, soak_minutes=None):
     artifacts = target / "browser-tests"
     output = artifacts / browser
     output.mkdir(parents=True, exist_ok=True)
@@ -34,6 +34,13 @@ def run_suite(browser, cases, target, url):
         KWT_HUD_CAPTURES=str(output / "hud"),
         KWT_BROWSER=browser,
     )
+    if soak_minutes:
+        # Screenshots for every frame of a two-hour trace would swamp the
+        # memory measurement. Retain failure PNGs and a minute-by-minute log.
+        env.pop("KWT_BROWSER_ARTIFACTS")
+        env["KWT_SOAK_MINUTES"] = str(soak_minutes)
+        env["KWT_SOAK_REPORT"] = str(output / "soak.jsonl")
+        env["KWT_HUD_CAPTURES"] = str(output)
     command = ["node", "--test", "--test-concurrency=1"]
     command += [f"v2/tests/{case}-3d.mjs" for case in cases]
     if sys.platform.startswith("linux") and not env.get("DISPLAY"):
@@ -41,7 +48,7 @@ def run_suite(browser, cases, target, url):
         env.setdefault("LP_NUM_THREADS", "3")
         command = ["xvfb-run", "-a", *command]
     print(f"Running {browser} at {url} with {target}", flush=True)
-    with (output / "browser.log").open("w", encoding="utf-8") as log:
+    with (output / ("soak.log" if soak_minutes else "browser.log")).open("w", encoding="utf-8") as log:
         with subprocess.Popen(
             command, cwd=ROOT, env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT
         ) as proc:
@@ -55,15 +62,22 @@ def run_suite(browser, cases, target, url):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--browser", choices=(*BROWSERS, "both"), default="both")
-    parser.add_argument("--smoke", action="store_true", help="only solo and installed two-tab Manage")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--smoke", action="store_true", help="only solo and installed two-tab Manage")
+    mode.add_argument(
+        "--soak", type=int, nargs="?", const=120, metavar="MINUTES", choices=range(5, 121, 5),
+        help="sustain repairs and charging for 5 to 120 minutes per browser, default 120",
+    )
     args = parser.parse_args()
     target = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
     if not (target / "kwt-web-release.json").is_file():
         parser.error(f"missing game and host under {target}. Build both with make web")
     subprocess.run(["node", "tools/network/release.mjs", "verify", target], cwd=ROOT, check=True)
     cases = ["solo", "embedded"]
-    if not args.smoke:
-        cases.extend(["charging", "explore", "frostpeak", "network"])
+    if args.soak:
+        cases = ["soak"]
+    elif not args.smoke:
+        cases.extend(["charging", "explore", "frostpeak", "network", "pricing", "service"])
     browsers = BROWSERS if args.browser == "both" else (args.browser,)
     handler = partial(GameFiles, directory=target / "kwt-game-web")
     failed = []
@@ -73,7 +87,7 @@ def main():
         try:
             url = f"http://127.0.0.1:{server.server_port}/"
             for browser in browsers:
-                if run_suite(browser, cases, target, url):
+                if run_suite(browser, cases, target, url, args.soak):
                     failed.append(browser)
         finally:
             server.shutdown()

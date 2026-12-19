@@ -334,6 +334,16 @@ test('two game tabs share one network through handoff and mid-charge restore', {
   const uncapped = updates(cleared, step(3))
   assert.ok(uncapped.sites[0].outlets[0].kw > 60)
   assert.deepEqual(uncapped.sites[0].outlets[0].contact, outlet.contact)
+  // Check every new meter reading while dropping the operator cap first.
+  // The pricing test drops the external cap first at the same 30 Hz.
+  let prior = resumed
+  for (const current of [constrained, raised, cleared, uncapped]) {
+    const meter = current.sites[0].outlets[0]
+    const expected = meter.kw * (current.tick - prior.tick) / (3.6 * current.clock.hz)
+    const delta = meter.wh - prior.sites[0].outlets[0].wh
+    assert.ok(Math.abs(delta - expected) < 0.001, 'meter at tick ' + current.tick)
+    prior = current
+  }
   await sendBoth(uncapped)
   assert.deepEqual(await intent(b, 'Release control', 4), { control: 'release' })
   for (const p of tabs) {
