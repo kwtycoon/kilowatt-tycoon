@@ -38,7 +38,7 @@ Kilowatt Tycoon is written in Rust with [Bevy](https://bevyengine.org/). The gam
 
 ### Other ways to use the simulation
 
-The [embedding API](spec/EMBEDDING.md) includes runnable Rust, Node and TypeScript examples. Use [named values](spec/EMBEDDING.md#named-values-and-message-contracts) for layouts, commands and protocol versions. The [JSON Schema](spec/embedding.schema.json) ships with the host.
+The [embedding API](spec/EMBEDDING.md) includes runnable Rust, Node and TypeScript examples. Use [named values](spec/EMBEDDING.md#named-values-and-message-contracts) for layouts, commands and protocol versions. The [location catalog](spec/EMBEDDING.md#campaign-locations-and-installed-layouts) shows which properties support embedded play. The [JSON Schema](spec/embedding.schema.json) ships with the host.
 
 | Goal | Try it |
 | --- | --- |
@@ -103,7 +103,7 @@ For your own Node application, [attach the game to an existing company](spec/PRO
 
 ## Work on the game
 
-**Working on v2?** Use the [v2 release tracker](spec/V2_RELEASE_PLAN.md) to claim a task, check dependencies and record test results. The [architecture review](spec/ARCHITECTURE_REVIEW.md) explains the current priorities.
+**Working on v2?** Use the [v2 release tracker](spec/V2_RELEASE_PLAN.md) to claim a task, check dependencies and record test results. The [architecture review](spec/ARCHITECTURE_REVIEW.md) explains the current priorities. Follow the [contract workflow](tools/network/README.md#changing-the-embedding-contract) for API changes and the [release checklist](spec/V2_RELEASE_PLAN.md#m6-release-and-distribution) for packaging and sign-off.
 
 | From the repository root | Command |
 | --- | --- |

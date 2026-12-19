@@ -6,7 +6,17 @@ Everyone is welcome! This is a fun project, so no pressure—just enjoy building
 
 For v2 work, start with the [v2 release tracker](spec/V2_RELEASE_PLAN.md). Contributors and agents share the same checklist. Claim a task before editing, include its ID in your pull request and [record the evidence or handoff](spec/V2_RELEASE_PLAN.md#how-to-collaborate) before you stop.
 
-Check the [README](README.md) for setup instructions. Browse open issues to find something interesting, or just start hacking on whatever you want.
+Follow the [setup guide](README.md#quick-start) and choose a [short test loop](spec/ARCHITECTURE.md#small-verification-loops). The [architecture guide](spec/ARCHITECTURE.md) maps the simulation, company, UI and renderer to their owners. For an integration, start with the [embedding examples](spec/EMBEDDING.md).
+
+## Changing a public API
+
+Add a test for the behavior you change and update the guide that callers use. Use a Rust enum for a closed set of choices and a tagged variant for a choice with a payload. Give callers named values such as `Layout.Express` and `OcppVersion.V201`. Keep site IDs, URLs and messages as data.
+
+Follow the [contract workflow](tools/network/README.md#changing-the-embedding-contract) to regenerate and review the schema. Include a working call and an invalid one in the installed SDK checks. For protocol changes, update the [support matrix](spec/PROTOCOL_SUPPORT.md) and keep literal wire examples that catch serialization mistakes.
+
+## Verifying a release
+
+Use the [release checklist](spec/V2_RELEASE_PLAN.md#m6-release-and-distribution) for packaging and sign-off. Build the game and host together and run the [independent peers and local checks](tools/network/interop/README.md#verify-a-release-pair). Record the revision, commands and archive hashes in your handoff. Keep credentials, private checkpoints and unredacted traffic out of the repository.
 
 ## Workflow
 

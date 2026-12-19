@@ -1,6 +1,8 @@
 #!/bin/sh
 # Verify a fixed pair. Rebuilding here would invalidate the peer evidence.
 set -eu
+# Verification must never regenerate the tracked contract or accept a stale SDK.
+unset KWT_WRITE_SCHEMA
 cd "$(dirname "$0")/../.."
 out=${CARGO_TARGET_DIR:-target}
 if [ ! -f "$out/kwt-web-release.json" ]; then
@@ -17,6 +19,10 @@ echo 'Independent protocol evidence'
 node tools/network/release.mjs verify-peers "$out"
 
 echo 'Installed SDK, contract and runtime'
+cmp spec/embedding.schema.json "$out/kwt-host/embedding.schema.json" || {
+  echo 'The source and packaged SDK describe different contracts. Use the matching checkout.' >&2
+  exit 1
+}
 sh tools/network/test-package.sh
 if [ "$(uname)" = Linux ]; then
   python3 tools/network/workerd/test.py
