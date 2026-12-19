@@ -21,10 +21,17 @@ from stations import Station, ceiling
 import openadr
 
 BINARY = Path(os.environ.get("KWT_BINARY", "target/debug/kwt-server")).resolve()
+SHIFT_NOON = int(datetime(2026, 1, 1, 12, tzinfo=UTC).timestamp())
 
 
 def action(kind, site=1, **params):
     return {"type": "site", "site": site, "input": dict(kind=kind, **params)}
+
+
+def drive_from_current_tick(r):
+    """Pace the next tick from the replay boundary, regardless of wall-clock UTC."""
+    base_ms = r.clock["next_tick_ms"] - time.monotonic_ns() // 1_000_000
+    return r.drive(now_ms=lambda: base_ms + time.monotonic_ns() // 1_000_000)
 
 
 class Network(IsolatedAsyncioTestCase):
@@ -171,7 +178,7 @@ class Network(IsolatedAsyncioTestCase):
         self.assertEqual((await self.boot()).tick, committed["tick"])
 
     async def test_observers_permissions_and_dispatch(self):
-        r = await self.boot(initial=configs("local", 0, "accelerated"))
+        r = await self.boot(epoch=SHIFT_NOON)
         await r.step()
         keys = credentials(self.path)
         app = application(r, keys, {})
@@ -191,7 +198,7 @@ class Network(IsolatedAsyncioTestCase):
                 self.assertEqual(
                     (await client.post(url, headers=auth(role), json=body)).status, 403
                 )
-            task = asyncio.create_task(r.drive())
+            task = asyncio.create_task(drive_from_current_tick(r))
 
             async def send(payload, role="dispatcher"):
                 response = await client.post(url, headers=auth(role), json=payload)
@@ -250,12 +257,9 @@ class Network(IsolatedAsyncioTestCase):
         app.router.add_get("/{name}", peer.handle)
         async with TestServer(app) as backend, ClientSession() as client:
             url = str(backend.make_url("/").with_scheme("ws"))
-            # The test has already replayed 40 seconds. Pace new steps
-            # from the replay boundary without waiting 40 wall seconds.
-            base_ms = r.clock["next_tick_ms"] - time.monotonic_ns() // 1_000_000
             tasks = [
                 asyncio.create_task(s.connect(client, url)),
-                asyncio.create_task(r.drive(now_ms=lambda: base_ms + time.monotonic_ns() // 1_000_000)),
+                asyncio.create_task(drive_from_current_tick(r)),
             ]
             try:
                 await until(
@@ -374,12 +378,12 @@ class Network(IsolatedAsyncioTestCase):
         self.assertEqual(s.unit["wh"], 0)
         self.assertEqual(s.unit["receipts"], 0)
 
-    async def test_technician_travel_repair_and_release_replay(self):
-        config = configs("local", 0, "accelerated")
+    async def dispatch_repair(self, epoch):
+        config = configs("local", epoch, "accelerated")
         for c in config:
             c["arrivals_until"] = 0
             c["utc_offset_seconds"] = 0
-        r = await self.boot(initial=config)
+        r = await self.boot(initial=config, epoch=epoch)
         r.listeners.append(work.project)
         await r.step()
         r.submit("operator", "fault", action("fault", 2, outlet=2))
@@ -408,6 +412,29 @@ class Network(IsolatedAsyncioTestCase):
         await r.step()
         initial = await result
         self.assertIsNone(initial["reason"])
+        return r, dispatch, initial
+
+    async def test_dispatch_at_shift_end_requires_a_new_window(self):
+        # One second before UTC midnight, the ETA fits the requested window
+        # but travel and repair cannot finish within the current shift.
+        r, dispatch, _ = await self.dispatch_repair(SHIFT_NOON + 12 * 3600 - 1)
+        job = r.state["calendar"]["orders"]["shop"]
+        self.assertLessEqual(job["eta"], job["latest"])
+        self.assertEqual(work.changes(r, 0)[-1]["phase"], "Reschedule")
+        self.assertIsNone(r.state["calendar"]["active"])
+        self.assertEqual(job["attempt"], 0)
+        await r.replay(HZ, [])
+        await r.step()
+        self.assertIsNone(r.state["calendar"]["active"])
+        retry = dict(dispatch, revision=job["revision"], window=[r.tick, r.tick + 3000 * HZ])
+        result = r.submit("dispatcher", "next-shift", retry)
+        await r.step()
+        self.assertIsNone((await result)["reason"])
+        self.assertEqual(work.changes(r, 0)[-1]["phase"], "Travelling")
+        self.assertEqual(r.state["calendar"]["orders"]["shop"]["attempt"], 1)
+
+    async def test_technician_travel_repair_and_release_replay(self):
+        r, dispatch, initial = await self.dispatch_repair(SHIFT_NOON)
         for seconds, phase in [
             (900, "Travelling"),
             (1900, "Repairing"),
