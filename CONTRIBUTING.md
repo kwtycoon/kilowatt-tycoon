@@ -4,6 +4,8 @@ Everyone is welcome! This is a fun project, so no pressure—just enjoy building
 
 ## Getting Started
 
+For v2 work, start with the [v2 release tracker](spec/V2_RELEASE_PLAN.md). Contributors and agents share the same checklist. Claim a task before editing, include its ID in your pull request and [record the evidence or handoff](spec/V2_RELEASE_PLAN.md#how-to-collaborate) before you stop.
+
 Check the [README](README.md) for setup instructions. Browse open issues to find something interesting, or just start hacking on whatever you want.
 
 ## Workflow

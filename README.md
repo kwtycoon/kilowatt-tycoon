@@ -6,6 +6,8 @@ A tycoon game and full-stack EV charging network simulator. Place chargers, bala
 
 Built with [Bevy](https://bevyengine.org/) 0.17+ in Rust. Runs native (macOS, Windows, Linux) and in the browser via WASM.
 
+**Working on v2?** Use the [v2 release tracker](spec/V2_RELEASE_PLAN.md) to claim a task, check dependencies and record test results.
+
 **Play in 3D** with `cargo v2` on desktop or [`trunk serve` in the browser](#wasm). Pick an [operator](v2/art/operators/README.md), place your first charger and open First Street Station. Use the station menu to rent new locations. Press **O** to meet your operator, **C** to tour the neighborhood, **F** to follow a customer, **P** to trace power and **F8** to hide the interface. **F6** switches to the overhead view in the same run. Both views share Bevy’s simulation, routing, power dispatch and ledger. The [v2 guide](v2/README.md) covers menus, controls, playtests and recordings. Regular `cargo run` starts in 2D.
 
 **Inspect a connector** with **I** while following a charging visit or after selecting a dispenser. In **Pinout**, select a contact to match the cable socket with the vehicle pin. Scrub through the [cutaway](v2/README.md#connectors-and-wear) or try **Wear test** on a sample. Each installed lead ages separately. Operations flags worn leads for preventive replacement before they jam or need a technician.
