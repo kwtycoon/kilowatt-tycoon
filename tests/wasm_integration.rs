@@ -1,6 +1,7 @@
 //! WASM-specific integration tests.
 //!
-//! Run with: `wasm-pack test --headless --chrome`
+//! Run with the wasm-bindgen-test-runner version in Cargo.lock and a local
+//! WebDriver, as in the WASM Browser Tests job in .github/workflows/ci.yml.
 //!
 //! These tests execute inside a real browser via `wasm-bindgen-test` and
 //! verify DOM interactions and WASM-specific code paths.
@@ -20,10 +21,8 @@ fn console_error_panic_hook_installs_without_panic() {
 fn web_sys_window_is_available() {
     let window = web_sys::window().expect("should have a global Window");
     let document = window.document().expect("Window should have a Document");
-    assert!(
-        !document.title().is_empty() || document.title().is_empty(),
-        "document.title() should be callable"
-    );
+    let root = document.document_element().expect("missing document root");
+    assert_eq!(root.tag_name(), "HTML");
 }
 
 #[wasm_bindgen_test]

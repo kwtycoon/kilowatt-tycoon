@@ -53,7 +53,7 @@ jobs:
         run: npm ci --prefix v2
 
       - name: Build WASM
-        run: trunk build --release
+        run: trunk build --locked --release
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
