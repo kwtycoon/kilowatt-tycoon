@@ -233,7 +233,7 @@ pub(in super::super) fn sweep_wipers(
         }
         // A little motor variation per vehicle avoids synchronized convoys.
         let speed = if driving {
-            hz * (0.94 + (source.0.index() % 13) as f32 * 0.01)
+            hz * (0.94 + (source.0.index_u32() % 13) as f32 * 0.01)
         } else {
             0.
         };

@@ -3,6 +3,7 @@
 
 use super::*;
 use bevy::ecs::system::SystemParam;
+use kilowatt_tycoon::ui::input::Button;
 
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Action {
@@ -127,20 +128,20 @@ fn menu(commands: &mut Commands, camera: Entity, assets: &AssetServer, ui_scale:
                         Action::Play => "FrostpeakPlay",
                     }),
                     Node {
+                        border_radius: BorderRadius::all(px(size(10.))),
                         padding: UiRect::horizontal(px(size(11.))),
                         height: px(size(46.)),
                         align_items: AlignItems::Center,
                         justify_content: JustifyContent::Center,
                         ..default()
                     },
-                    BorderRadius::all(px(size(10.))),
                     BackgroundColor(if launch { amber } else { ink }),
                 ))
                 .with_child((
                     Text::new(name),
                     TextFont {
-                        font: font.clone(),
-                        font_size: size(15.),
+                        font: font.clone().into(),
+                        font_size: FontSize::Px(size(15.)),
                         ..default()
                     },
                     TextColor(if launch { ink } else { paper }),

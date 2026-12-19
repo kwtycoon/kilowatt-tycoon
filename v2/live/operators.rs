@@ -13,6 +13,7 @@ use bevy::{
     render::render_resource::TextureFormat,
     ui::UiSystems,
 };
+use kilowatt_tycoon::ui::input::Interaction;
 use kilowatt_tycoon::{
     resources::{CharacterKind, PlayerProfile},
     states::{CharacterCard, SetupStep},
@@ -84,7 +85,8 @@ impl FromWorld for Art {
             textures.add(Image::new_target_texture(
                 PORTRAIT_SIZE.x,
                 PORTRAIT_SIZE.y,
-                TextureFormat::bevy_default(),
+                TextureFormat::Rgba8UnormSrgb,
+                None,
             ))
         });
         let floor = world.resource_mut::<Assets<Mesh>>().add(studio_wall());
@@ -196,6 +198,7 @@ pub(super) struct Antenna {
 pub(super) struct Models<'w> {
     art: Res<'w, Art>,
     assets: Res<'w, AssetServer>,
+    surfaces: Res<'w, crate::live::models::Surfaces>,
     files: Res<'w, Assets<Gltf>>,
     nodes: Res<'w, Assets<GltfNode>>,
     meshes: Res<'w, Assets<GltfMesh>>,
@@ -260,7 +263,7 @@ impl Models<'_> {
                         } else {
                             prim.mesh.clone()
                         }),
-                        MeshMaterial3d(prim.material.clone().unwrap()),
+                        MeshMaterial3d(self.surfaces.get(prim.material.as_ref().unwrap()).clone()),
                         Pickable::IGNORE,
                     ));
                 }
@@ -275,12 +278,16 @@ impl Models<'_> {
                 .is_loaded_with_dependencies(self.art.files[index(kind)].id())
     }
     #[cfg(not(target_arch = "wasm32"))]
-    pub(super) fn surfaces(&self, kind: CharacterKind) -> &[Handle<StandardMaterial>] {
-        &self
-            .files
+    pub(super) fn surfaces(
+        &self,
+        kind: CharacterKind,
+    ) -> impl Iterator<Item = Handle<StandardMaterial>> {
+        self.files
             .get(&self.art.files[index(kind)])
             .expect("operator")
             .materials
+            .iter()
+            .map(|m| self.surfaces.get(m).clone())
     }
     pub(super) fn pose(
         &self,
@@ -360,7 +367,7 @@ impl Models<'_> {
                     {
                         surface.insert(MeshMaterial3d(handle.clone()));
                     } else {
-                        surface.insert(MeshMaterial3d(material.clone()));
+                        surface.insert(MeshMaterial3d(self.surfaces.get(material).clone()));
                     }
                     if kind == Mallard
                         && node.name == "Head"
@@ -375,10 +382,17 @@ impl Models<'_> {
                     if node.name == "Lids" {
                         surface.insert((
                             Eyelids { kind, elapsed: 0. },
-                            MeshMorphWeights::new(vec![0.; 2]).unwrap(),
+                            MeshMorphWeights::Value {
+                                weights: vec![0.; 2],
+                            },
                         ));
                     } else if node.name == "Jaw" {
-                        surface.insert((AntMouth, MeshMorphWeights::new(vec![0.; 2]).unwrap()));
+                        surface.insert((
+                            AntMouth,
+                            MeshMorphWeights::Value {
+                                weights: vec![0.; 2],
+                            },
+                        ));
                     } else if node.name == "Plumes" {
                         // A 5 mm vane is under a pixel from the station
                         // camera. Keep the continuous coat and its shader
@@ -520,9 +534,9 @@ fn studio(
         .with_children(|stage| {
             stage.spawn((
                 Camera3d::default(),
+                bevy::camera::RenderTarget::from(art.images[i].clone()),
                 Camera {
                     order: -10 + i as isize,
-                    target: art.images[i].clone().into(),
                     ..default()
                 },
                 Projection::Perspective(PerspectiveProjection {
@@ -584,7 +598,7 @@ fn studio(
                         radius,
                         inner_angle: 0.30,
                         outer_angle: 0.72,
-                        shadows_enabled: j == 0,
+                        shadow_maps_enabled: j == 0,
                         shadow_depth_bias: 0.004,
                         shadow_normal_bias: 0.6,
                         ..default()
@@ -866,7 +880,7 @@ fn lid_pose(x: f32) -> [f32; 2] {
 }
 
 fn blink(time: Res<Time<Real>>, mut lids: Query<(&mut Eyelids, &mut MeshMorphWeights)>) {
-    for (mut clock, mut weights) in &mut lids {
+    for (mut clock, weights) in &mut lids {
         let drake = clock.kind == Mallard;
         clock.elapsed =
             (clock.elapsed + time.delta_secs().min(0.08)) % if drake { 19.3 } else { 21.6 };
@@ -875,9 +889,7 @@ fn blink(time: Res<Time<Real>>, mut lids: Query<(&mut Eyelids, &mut MeshMorphWei
         } else {
             blink_weights(clock.elapsed)
         };
-        if weights.weights() != target {
-            weights.weights_mut().copy_from_slice(&target);
-        }
+        crate::live::models::set_weights(weights, &target);
     }
 }
 
@@ -949,7 +961,7 @@ pub(super) fn install(app: &mut App) {
         Update,
         request_figures.run_if(
             in_state(kilowatt_tycoon::states::AppState::Playing)
-                .or(in_state(kilowatt_tycoon::states::AppState::Paused)),
+                .or_else(in_state(kilowatt_tycoon::states::AppState::Paused)),
         ),
     );
     app.add_plugins(MaterialPlugin::<finishes::Vane>::default())

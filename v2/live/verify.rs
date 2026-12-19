@@ -7,6 +7,7 @@ use bevy::{
     render::view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk},
     time::TimeUpdateStrategy,
 };
+use kilowatt_tycoon::ui::input::Interaction;
 use kilowatt_tycoon::{
     components::{BelongsToSite, Charger, Driver, MovementPhase, VehicleMovement, VehicleType},
     helpers::{GamePointer, WorldProjection},
@@ -759,4 +760,17 @@ fn light_study(
         }
         _ => {}
     }
+}
+
+// Bevy stores each ancestor clip in its own local space. Check all four
+// corners so a transformed clip cannot hide one side of a control.
+fn fully_visible(bounds: Rect, screen: Rect, clip: Option<&bevy::ui::CalculatedClip>) -> bool {
+    [
+        bounds.min,
+        bounds.max,
+        vec2(bounds.min.x, bounds.max.y),
+        vec2(bounds.max.x, bounds.min.y),
+    ]
+    .into_iter()
+    .all(|point| screen.contains(point) && clip.is_none_or(|clip| clip.contains_point(point)))
 }

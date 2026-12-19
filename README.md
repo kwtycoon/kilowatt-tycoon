@@ -65,6 +65,10 @@ In a solo browser game, press **F2** or open **Nerds**. Pick an OCPI receipt, co
 
 ## Quick start
 
+Use Rust 1.97.1 or newer (2024 edition). Keep [Cargo.lock](Cargo.lock) and the npm lockfiles in sync with the source. Use `--locked` for reproducible Cargo builds.
+
+The game, engine and server share [Bevy 0.20.1](https://github.com/bevyengine/bevy/releases/tag/v0.20.1) and [workspace dependencies](Cargo.toml) from crates.io. Only the game enables Northstar rendering. For browser builds, the engine enables the JavaScript backend for randomness, and Tiled reads external tilesets asynchronously. Our maps use no Zstandard compression, so the Tiled defaults stay off. See [mobile input](spec/MOBILE.md#3-ui-scale-and-pointer-coordinates) for UI compatibility details.
+
 ### Native
 
 From the repository root with [stable Rust](https://rustup.rs/) installed, run `cargo v2` for 3D or `cargo run` for the classic overhead game. Use `cargo v2-dev` for a muted development build. To practice a repair in isolation, run `cargo v2 --garage --mute`.

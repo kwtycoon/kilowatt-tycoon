@@ -5,6 +5,7 @@ use bevy::{
     prelude::*,
     ui::{FocusPolicy, UiSystems},
 };
+use kilowatt_tycoon::ui::input::{Button, Interaction};
 use kilowatt_tycoon::{
     resources::{
         CharacterKind, CharacterPerk, MultiSiteManager, PlayerProfile, TutorialState, TutorialStep,
@@ -104,8 +105,8 @@ fn label(face: &Face, content: impl Into<String>, size: f32, color: Color) -> im
     (
         Text::new(content),
         TextFont {
-            font: face.0.clone(),
-            font_size: size,
+            font: face.0.clone().into(),
+            font_size: FontSize::Px(size),
             ..default()
         },
         TextColor(color),
@@ -143,12 +144,8 @@ fn benefit(kind: CharacterKind) -> (&'static str, String) {
         } => ("wrench", format!("{:.0}% less downtime", 100. * (1. - m))),
     }
 }
-fn surface(color: Color, radius: f32) -> impl Bundle {
-    (
-        BackgroundColor(color),
-        BorderRadius::all(px(radius)),
-        BorderColor::all(LINE),
-    )
+fn surface(color: Color) -> impl Bundle {
+    (BackgroundColor(color), BorderColor::all(LINE))
 }
 fn overlay() -> impl Bundle {
     (
@@ -169,13 +166,14 @@ fn overlay() -> impl Bundle {
 fn panel(width: f32) -> impl Bundle {
     (
         Node {
+            border_radius: BorderRadius::all(px(20.)),
             width: px(width),
             max_width: percent(96),
             padding: UiRect::all(px(32)),
             border: UiRect::all(px(1)),
             ..column(24.)
         },
-        surface(NAVY, 20.),
+        surface(NAVY),
         BoxShadow::new(Color::BLACK.with_alpha(0.39), px(0), px(16), px(0), px(54)),
     )
 }
@@ -198,12 +196,12 @@ fn heading(
                     for n in 1..=3 {
                         steps.spawn((
                             Node {
+                                border_radius: BorderRadius::MAX,
                                 width: px(26),
                                 height: px(5),
                                 ..default()
                             },
                             BackgroundColor(if n <= stage { MINT } else { LINE }),
-                            BorderRadius::MAX,
                         ));
                     }
                 });
@@ -232,13 +230,14 @@ fn action(
             tag,
             control,
             Node {
+                border_radius: BorderRadius::all(px(11.)),
                 height: px(55),
                 padding: UiRect::horizontal(px(21)),
                 border: UiRect::all(px(1)),
                 justify_content: JustifyContent::Center,
                 ..row(18.)
             },
-            surface(bg, 11.),
+            surface(bg),
         ))
         .with_children(|button| {
             button.spawn(label(face, title, 19., fg));
@@ -246,12 +245,12 @@ fn action(
                 button
                     .spawn((
                         Node {
+                            border_radius: BorderRadius::all(px(5)),
                             padding: UiRect::axes(px(7), px(3)),
                             border: UiRect::all(px(1)),
                             ..default()
                         },
                         BorderColor::all(fg.with_alpha(0.34)),
-                        BorderRadius::all(px(5)),
                         Pickable::IGNORE,
                     ))
                     .with_child(label(face, key, 14., fg));
@@ -289,22 +288,22 @@ fn launch(
                 screen
                     .spawn((
                         Node {
+                            border_radius: BorderRadius::MAX,
                             width: px(454),
                             height: px(6),
                             ..default()
                         },
                         BackgroundColor(RAISED),
-                        BorderRadius::MAX,
                     ))
                     .with_child((
                         states::LoadingProgressBar,
                         Node {
+                            border_radius: BorderRadius::MAX,
                             width: px(0),
                             height: percent(100),
                             ..default()
                         },
                         BackgroundColor(MINT),
-                        BorderRadius::MAX,
                     ));
                 screen.spawn(label(&face, "Preparing your station", 18., BODY));
             });
@@ -340,11 +339,12 @@ fn card(
             states::CharacterCard { kind },
             Control::Card(selected),
             Node {
+                border_radius: BorderRadius::all(px(13.)),
                 width: px(310),
                 border: UiRect::all(px(1)),
                 ..column(0.)
             },
-            surface(RAISED, 13.),
+            surface(RAISED),
         ))
         .with_children(|card| {
             card.spawn((
@@ -352,12 +352,12 @@ fn card(
                 super::operators::Portrait(kind),
                 bevy::ui::RelativeCursorPosition::default(),
                 Node {
+                    border_radius: BorderRadius::top(px(12)),
                     width: percent(100),
                     height: px(284),
                     flex_shrink: 0.,
                     ..default()
                 },
-                BorderRadius::top(px(12)),
                 Pickable::IGNORE,
             ))
             .with_children(|picture| {
@@ -365,6 +365,7 @@ fn card(
                     picture
                         .spawn((
                             Node {
+                                border_radius: BorderRadius::all(px(7)),
                                 position_type: PositionType::Absolute,
                                 top: px(12),
                                 right: px(12),
@@ -372,7 +373,6 @@ fn card(
                                 ..default()
                             },
                             BackgroundColor(MINT),
-                            BorderRadius::all(px(7)),
                             Pickable::IGNORE,
                         ))
                         .with_child(label(face, "Selected", 15., INK));
@@ -445,13 +445,14 @@ fn choose(
                         Turn(key),
                         Control::Secondary,
                         Node {
+                            border_radius: BorderRadius::all(px(6.)),
                             width: px(42),
                             height: px(39),
                             border: UiRect::all(px(1)),
                             justify_content: JustifyContent::Center,
                             ..row(0.)
                         },
-                        surface(RAISED, 6.),
+                        surface(RAISED),
                     ))
                     .with_child(label(face, glyph, 20., PAPER));
                 }
@@ -467,13 +468,14 @@ fn choose(
                     super::operators::Rotate,
                     Control::Secondary,
                     Node {
+                        border_radius: BorderRadius::all(px(9.)),
                         height: px(43),
                         width: px(188),
                         border: UiRect::all(px(1)),
                         justify_content: JustifyContent::Center,
                         ..row(9.)
                     },
-                    surface(RAISED, 9.),
+                    surface(RAISED),
                 ))
                 .with_children(|b| {
                     b.spawn(icon(assets, "right", 18., MINT));
@@ -511,11 +513,11 @@ fn name(
                 ImageNode::default(),
                 super::operators::Portrait(kind),
                 Node {
+                    border_radius: BorderRadius::all(px(11)),
                     width: px(86),
                     height: px(86),
                     ..default()
                 },
-                BorderRadius::all(px(11)),
             ));
             row.spawn(column(6.)).with_children(|title| {
                 title.spawn(label(face, kind.display_name(), 23., PAPER));
@@ -535,6 +537,7 @@ fn name(
             entry
                 .spawn((
                     Node {
+                        border_radius: BorderRadius::all(px(11)),
                         width: percent(100),
                         height: px(62),
                         border: UiRect::all(px(1)),
@@ -543,7 +546,6 @@ fn name(
                     },
                     BackgroundColor(RAISED),
                     BorderColor::all(MINT),
-                    BorderRadius::all(px(11)),
                 ))
                 .add_children(&field);
             entry.spawn((NameLabel::Tip, label(face, "", 16., BODY)));
@@ -583,6 +585,7 @@ fn setup(
         #[cfg(target_arch = "wasm32")]
         commands.entity(root).insert(
             ImageNode::new(assets.load("kw://v2/live/locations/first-street.jpg"))
+                .with_mode(NodeImageMode::Stretch)
                 .with_color(Color::srgb(0.37, 0.43, 0.50)),
         );
         commands
@@ -712,12 +715,12 @@ fn welcome(
         if let Some(site) = sites.active_site() {
             panel
                 .spawn((
-                    Node {
+                    Node {border_radius: BorderRadius::all(px(12.)),
                         padding: UiRect::all(px(18)),
                         border: UiRect::all(px(1)),
                         ..row(14.)
                     },
-                    surface(RAISED, 12.),
+                    surface(RAISED),
                 ))
                 .with_children(|summary| {
                     summary.spawn(icon(assets, "pin", 32., AMBER));
@@ -737,11 +740,11 @@ fn welcome(
         }
         use super::garage::shift;
         if sites.active_site().is_some_and(shift::available) {
-            panel.spawn((Node {
+            panel.spawn((Node {border_radius: BorderRadius::all(px(12.)),
                 padding: UiRect::all(px(16)),
                 border: UiRect::all(px(1)),
                 ..row(14.)
-            }, surface(INK, 12.))).with_children(|choice| {
+            }, surface(INK))).with_children(|choice| {
                 choice.spawn(Node { flex_grow: 1., flex_basis: px(0), ..column(5.) }).with_children(|copy| {
                     copy.spawn(label(face, "Take over a working station", 19., MINT));
                     copy.spawn(label(face, format!(
@@ -826,12 +829,13 @@ fn guide(parent: &mut ChildSpawnerCommands, face: &Face, assets: &AssetServer, s
     parent
         .spawn((
             Node {
+                border_radius: BorderRadius::all(px(14.)),
                 width: px(436),
                 border: UiRect::all(px(1)),
                 padding: UiRect::axes(px(20), px(17)),
                 ..column(10.)
             },
-            surface(NAVY.with_alpha(0.97), 14.),
+            surface(NAVY.with_alpha(0.97)),
             Interaction::None,
             FocusPolicy::Block,
             BoxShadow::new(Color::BLACK.with_alpha(0.22), px(0), px(6), px(0), px(22)),
@@ -852,11 +856,12 @@ fn guide(parent: &mut ChildSpawnerCommands, face: &Face, assets: &AssetServer, s
                     Control::Secondary,
                     ui::TutorialSkipButton,
                     Node {
+                        border_radius: BorderRadius::all(px(7.)),
                         padding: UiRect::axes(px(11), px(6)),
                         border: UiRect::all(px(1)),
                         ..default()
                     },
-                    surface(RAISED, 7.),
+                    surface(RAISED),
                 ))
                 .with_child(label(face, "Skip tutorial", 14., BODY));
             });
@@ -1001,9 +1006,9 @@ fn refresh(
             _ => PAPER,
         };
         color.set_if_neq(TextColor(tint));
-        if font.font != face.0 {
-            font.font = face.0.clone();
-            font.font_size = 23.;
+        if font.font != FontSource::from(&face.0) {
+            font.font = face.0.clone().into();
+            font.font_size = FontSize::Px(23.);
         }
     }
     for (field, mut text) in &mut labels {

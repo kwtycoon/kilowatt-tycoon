@@ -50,7 +50,7 @@ impl Library {
             };
             handle.0 = meshes.add(source.clone());
         }
-        if let Some(mesh) = meshes.get_mut(&handle.0)
+        if let Some(mut mesh) = meshes.get_mut(&handle.0)
             && let Some(VertexAttributeValues::Float32x3(v)) =
                 mesh.attribute_mut(Mesh::ATTRIBUTE_POSITION)
         {

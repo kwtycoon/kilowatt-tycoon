@@ -3,6 +3,7 @@
 use super::*;
 use crate::live::preview::site::catalog;
 use crate::live::{deck::money, operators::Portrait};
+use kilowatt_tycoon::ui::input::{Button, Interaction};
 use kilowatt_tycoon::{
     resources::SiteArchetype,
     save::{CompanySaves, SaveAction, SaveStatus, SaveSummary},
@@ -183,12 +184,13 @@ fn explore(p: &mut ChildSpawnerCommands, face: &Face, assets: &AssetServer) {
                                 Control::Card(false),
                                 Name::new(site.name.clone()),
                                 Node {
+                                    border_radius: BorderRadius::all(px(14.)),
                                     width: px(276),
                                     height: px(248),
                                     border: UiRect::all(px(2)),
                                     ..column(0.)
                                 },
-                                surface(RAISED, 14.),
+                                surface(RAISED),
                             ))
                             .with_children(|card| {
                                 card.spawn((
@@ -198,13 +200,13 @@ fn explore(p: &mut ChildSpawnerCommands, face: &Face, assets: &AssetServer) {
                                     ))),
                                     crate::live::hud::PhotoCrop::new(272. / 133., 0.5),
                                     Node {
+                                        border_radius: BorderRadius::top(px(12)),
                                         width: px(272),
                                         height: px(133),
                                         min_height: px(0),
                                         flex_shrink: 0.,
                                         ..default()
                                     },
-                                    BorderRadius::top(px(12)),
                                     Pickable::IGNORE,
                                 ));
                                 card.spawn((
@@ -264,21 +266,22 @@ fn station(
         .photo;
     p.spawn((
         Node {
+            border_radius: BorderRadius::all(px(14.)),
             width: px(348),
             flex_shrink: 0.,
             ..column(0.)
         },
-        surface(RAISED, 14.),
+        surface(RAISED),
     ))
     .with_children(|card| {
         card.spawn((
             ImageNode::new(assets.load(format!("kw://v2/live/locations/{file}.jpg"))),
             Node {
+                border_radius: BorderRadius::top(px(14)),
                 width: px(348),
                 height: px(174),
                 ..default()
             },
-            BorderRadius::top(px(14)),
             Pickable::IGNORE,
         ));
         card.spawn(Node {
@@ -304,11 +307,11 @@ fn station(
                     ImageNode::default(),
                     Portrait(operator),
                     Node {
+                        border_radius: BorderRadius::all(px(12)),
                         width: px(68),
                         height: px(68),
                         ..default()
                     },
-                    BorderRadius::all(px(12)),
                 ));
                 line.spawn(column(5.)).with_children(|name| {
                     name.spawn(label(face, operator.display_name(), 19., PAPER));
@@ -322,6 +325,7 @@ fn station(
 fn split() -> impl Bundle {
     (
         Node {
+            border_radius: BorderRadius::all(px(20.)),
             width: px(960),
             padding: UiRect::all(px(30)),
             border: UiRect::all(px(1)),
@@ -329,7 +333,7 @@ fn split() -> impl Bundle {
             align_items: AlignItems::Stretch,
             ..default()
         },
-        surface(NAVY, 20.),
+        surface(NAVY),
         BoxShadow::new(Color::BLACK.with_alpha(0.39), px(0), px(16), px(0), px(54)),
     )
 }

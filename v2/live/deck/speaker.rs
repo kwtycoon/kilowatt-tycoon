@@ -1,6 +1,7 @@
 //! The same switch on the station bar and the repair toolbar.
 use super::{MINT, PAPER};
 use bevy::{ecs::hierarchy::ChildSpawnerCommands, prelude::*};
+use kilowatt_tycoon::ui::input::{Button, Interaction};
 use kilowatt_tycoon::{
     audio::{MusicVolume, SoundEnabled},
     resources::{GameClock, GameSpeed, MultiSiteManager, SiteArchetype},
@@ -26,13 +27,13 @@ pub(in crate::live) fn speaker(parent: &mut ChildSpawnerCommands, assets: &Asset
             ui::SoundToggleButton,
             Name::new("Toggle sound"),
             Node {
+                border_radius: BorderRadius::all(px(9)),
                 width: px(40),
                 height: px(40),
                 align_items: AlignItems::Center,
                 justify_content: JustifyContent::Center,
                 ..default()
             },
-            BorderRadius::all(px(9)),
             BackgroundColor::default(),
         ))
         .with_children(|button| {
@@ -52,6 +53,7 @@ pub(in crate::live) fn speaker(parent: &mut ChildSpawnerCommands, assets: &Asset
                     Caption,
                     Pickable::IGNORE,
                     Node {
+                        border_radius: BorderRadius::all(px(10)),
                         display: Display::None,
                         position_type: PositionType::Absolute,
                         top: px(55),
@@ -60,19 +62,18 @@ pub(in crate::live) fn speaker(parent: &mut ChildSpawnerCommands, assets: &Asset
                         ..default()
                     },
                     GlobalZIndex(12500),
-                    BorderRadius::all(px(10)),
                     BackgroundColor(Color::srgba(0.03, 0.06, 0.1, 0.98)),
                 ))
                 .with_child((
                     Pickable::IGNORE,
                     Text::default(),
                     TextFont {
-                        font: assets.load("kw://v2/art/Lato-Bold.ttf"),
-                        font_size: 16.,
+                        font: assets.load("kw://v2/art/Lato-Bold.ttf").into(),
+                        font_size: FontSize::Px(16.),
                         ..default()
                     },
                     TextColor(PAPER),
-                    TextLayout::new_with_no_wrap(),
+                    TextLayout::default().with_no_wrap(),
                 ));
         });
 }

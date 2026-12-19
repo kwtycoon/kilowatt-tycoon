@@ -1,5 +1,6 @@
 //! Win/lose overlay
 
+use crate::ui::input::{Button, Interaction};
 use bevy::prelude::*;
 
 use crate::resources::{GameClock, GameResult, GameState};
@@ -69,7 +70,7 @@ pub fn setup_overlay(
                     panel.spawn((
                         Text::new("YOU WIN!"),
                         TextFont {
-                            font_size: 36.0,
+                            font_size: FontSize::Px(36.0),
                             ..default()
                         },
                         TextColor(Color::srgb(0.2, 0.8, 0.2)),
@@ -80,7 +81,7 @@ pub fn setup_overlay(
                     panel.spawn((
                         Text::new("Revenue: $100\nSessions: 8"),
                         TextFont {
-                            font_size: 18.0,
+                            font_size: FontSize::Px(18.0),
                             ..default()
                         },
                         TextColor(Color::WHITE),
@@ -108,7 +109,7 @@ pub fn setup_overlay(
                             .with_child((
                                 Text::new("Try Again"),
                                 TextFont {
-                                    font_size: 18.0,
+                                    font_size: FontSize::Px(18.0),
                                     ..default()
                                 },
                             ));
@@ -126,7 +127,7 @@ pub fn setup_overlay(
                             .with_child((
                                 Text::new("Continue"),
                                 TextFont {
-                                    font_size: 18.0,
+                                    font_size: FontSize::Px(18.0),
                                     ..default()
                                 },
                             ));

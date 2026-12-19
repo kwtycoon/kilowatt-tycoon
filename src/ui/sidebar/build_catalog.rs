@@ -107,8 +107,10 @@ fn labels(
     let face = face.get_or_insert_with(|| assets.load("ui/fonts/Unbounded-VariableFont_wght.ttf"));
     for (entity, mut font) in &mut labels {
         if parents.iter_ancestors(entity).any(|p| sidebar.contains(p)) {
-            font.font = face.clone();
-            font.font_size = (font.font_size * 0.91).max(11.);
+            font.font = face.clone().into();
+            if let FontSize::Px(size) = font.font_size {
+                font.font_size = FontSize::Px((size * 0.91).max(11.));
+            }
         }
     }
 }

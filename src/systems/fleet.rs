@@ -1,6 +1,7 @@
 //! Fleet contract systems -- spawning fleet vehicles, tracking SLA breaches,
 //! and applying fleet visual markers.
 
+use crate::ui::input::{Button, Interaction};
 use bevy::prelude::*;
 #[cfg(test)]
 use bevy_northstar::prelude::{AgentPos, BlockingMap};
@@ -518,7 +519,7 @@ fn spawn_vehicle_overlay<T: Component + Default>(
         parent.spawn((
             Text2d::new(label),
             TextFont {
-                font_size: metrics.font_size,
+                font_size: FontSize::Px(metrics.font_size),
                 ..default()
             },
             TextColor(shadow_color),
@@ -529,7 +530,7 @@ fn spawn_vehicle_overlay<T: Component + Default>(
         parent.spawn((
             Text2d::new(label),
             TextFont {
-                font_size: metrics.font_size,
+                font_size: FontSize::Px(metrics.font_size),
                 ..default()
             },
             TextColor(text_color),
@@ -801,6 +802,7 @@ pub fn spawn_fleet_offer_banner(
             overlay
                 .spawn((
                     Node {
+                        border_radius: BorderRadius::all(Val::Px(12.0)),
                         width: Val::Px(520.0),
                         flex_direction: FlexDirection::Column,
                         padding: UiRect::all(Val::Px(28.0)),
@@ -810,14 +812,13 @@ pub fn spawn_fleet_offer_banner(
                     },
                     BackgroundColor(Color::srgb(0.12, 0.14, 0.18)),
                     BorderColor::all(colors::MODAL_BORDER_GLOW),
-                    BorderRadius::all(Val::Px(12.0)),
                 ))
                 .with_children(|modal| {
                     // Title
                     modal.spawn((
                         Text::new("FLEET CONTRACT OFFER"),
                         TextFont {
-                            font_size: 22.0,
+                            font_size: FontSize::Px(22.0),
                             ..default()
                         },
                         TextColor(Color::srgb(0.4, 0.8, 1.0)),
@@ -827,7 +828,7 @@ pub fn spawn_fleet_offer_banner(
                     modal.spawn((
                         Text::new(company_name.clone()),
                         TextFont {
-                            font_size: 18.0,
+                            font_size: FontSize::Px(18.0),
                             ..default()
                         },
                         TextColor(Color::WHITE),
@@ -868,7 +869,7 @@ pub fn spawn_fleet_offer_banner(
                             col.spawn((
                                 Text::new("Schedule"),
                                 TextFont {
-                                    font_size: 15.0,
+                                    font_size: FontSize::Px(15.0),
                                     ..default()
                                 },
                                 TextColor(Color::srgb(0.6, 0.6, 0.6)),
@@ -876,7 +877,7 @@ pub fn spawn_fleet_offer_banner(
                             col.spawn((
                                 Text::new(window_summary.clone()),
                                 TextFont {
-                                    font_size: 15.0,
+                                    font_size: FontSize::Px(15.0),
                                     ..default()
                                 },
                                 TextColor(Color::srgb(0.7, 0.7, 0.7)),
@@ -922,6 +923,7 @@ pub fn spawn_fleet_offer_banner(
                             row.spawn((
                                 Button,
                                 Node {
+                                    border_radius: BorderRadius::all(Val::Px(6.0)),
                                     padding: UiRect::new(
                                         Val::Px(32.0),
                                         Val::Px(32.0),
@@ -935,7 +937,6 @@ pub fn spawn_fleet_offer_banner(
                                 },
                                 BackgroundColor(Color::srgb(0.2, 0.6, 0.3)),
                                 BorderColor::all(Color::srgb(0.25, 0.7, 0.35)),
-                                BorderRadius::all(Val::Px(6.0)),
                                 crate::resources::fleet::FleetOfferAcceptButton {
                                     contract_id: contract_id.clone(),
                                 },
@@ -943,7 +944,7 @@ pub fn spawn_fleet_offer_banner(
                             .with_child((
                                 Text::new("Accept Contract"),
                                 TextFont {
-                                    font_size: 16.0,
+                                    font_size: FontSize::Px(16.0),
                                     ..default()
                                 },
                                 TextColor(Color::WHITE),
@@ -952,6 +953,7 @@ pub fn spawn_fleet_offer_banner(
                             row.spawn((
                                 Button,
                                 Node {
+                                    border_radius: BorderRadius::all(Val::Px(6.0)),
                                     padding: UiRect::new(
                                         Val::Px(32.0),
                                         Val::Px(32.0),
@@ -965,13 +967,12 @@ pub fn spawn_fleet_offer_banner(
                                 },
                                 BackgroundColor(Color::srgb(0.25, 0.25, 0.3)),
                                 BorderColor::all(Color::srgb(0.4, 0.4, 0.45)),
-                                BorderRadius::all(Val::Px(6.0)),
                                 crate::resources::fleet::FleetOfferDeclineButton,
                             ))
                             .with_child((
                                 Text::new("Decline"),
                                 TextFont {
-                                    font_size: 16.0,
+                                    font_size: FontSize::Px(16.0),
                                     ..default()
                                 },
                                 TextColor(Color::srgb(0.7, 0.7, 0.7)),
@@ -997,7 +998,7 @@ fn spawn_offer_row(
             row.spawn((
                 Text::new(label),
                 TextFont {
-                    font_size: 15.0,
+                    font_size: FontSize::Px(15.0),
                     ..default()
                 },
                 TextColor(Color::srgb(0.6, 0.6, 0.6)),
@@ -1005,7 +1006,7 @@ fn spawn_offer_row(
             row.spawn((
                 Text::new(value),
                 TextFont {
-                    font_size: 15.0,
+                    font_size: FontSize::Px(15.0),
                     ..default()
                 },
                 TextColor(value_color),

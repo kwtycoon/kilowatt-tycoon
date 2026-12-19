@@ -1,5 +1,6 @@
 use super::*;
 use bevy::input::touch::{TouchInput, TouchPhase, touch_screen_input_system};
+use kilowatt_tycoon::ui::input::Interaction;
 
 fn surface() -> Rect {
     // Simulate an open drawer on a viewport with unequal insets.

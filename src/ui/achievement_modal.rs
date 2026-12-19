@@ -1,5 +1,6 @@
 //! Achievement modal - displays all achievements and their unlock status
 
+use crate::ui::input::{Button, Interaction};
 use bevy::prelude::*;
 
 use crate::resources::achievements::{AchievementKind, AchievementState};
@@ -107,6 +108,7 @@ pub fn spawn_achievement_modal(
             overlay
                 .spawn((
                     Node {
+                        border_radius: BorderRadius::all(Val::Px(12.0)),
                         width: Val::Px(750.0),
                         max_height: Val::Percent(85.0),
                         flex_direction: FlexDirection::Column,
@@ -115,7 +117,6 @@ pub fn spawn_achievement_modal(
                         ..default()
                     },
                     BackgroundColor(Color::srgb(0.12, 0.14, 0.18)),
-                    BorderRadius::all(Val::Px(12.0)),
                 ))
                 .with_children(|modal| {
                     // ---- Header (pinned) ----
@@ -132,7 +133,7 @@ pub fn spawn_achievement_modal(
                             header.spawn((
                                 Text::new("ACHIEVEMENTS"),
                                 TextFont {
-                                    font_size: 24.0,
+                                    font_size: FontSize::Px(24.0),
                                     ..default()
                                 },
                                 TextColor(Color::srgb(1.0, 0.84, 0.0)),
@@ -143,6 +144,7 @@ pub fn spawn_achievement_modal(
                                 .spawn((
                                     Button,
                                     Node {
+                                        border_radius: BorderRadius::all(Val::Px(4.0)),
                                         width: Val::Px(32.0),
                                         height: Val::Px(32.0),
                                         justify_content: JustifyContent::Center,
@@ -150,13 +152,12 @@ pub fn spawn_achievement_modal(
                                         ..default()
                                     },
                                     BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.1)),
-                                    BorderRadius::all(Val::Px(4.0)),
                                     AchievementCloseButton,
                                 ))
                                 .with_child((
                                     Text::new("X"),
                                     TextFont {
-                                        font_size: 18.0,
+                                        font_size: FontSize::Px(18.0),
                                         ..default()
                                     },
                                     TextColor(Color::srgb(0.7, 0.7, 0.7)),
@@ -229,7 +230,7 @@ fn spawn_achievement_entries(
                         header.spawn((
                             Text::new(tier.label()),
                             TextFont {
-                                font_size: 14.0,
+                                font_size: FontSize::Px(14.0),
                                 ..default()
                             },
                             TextColor(tier.color()),
@@ -283,6 +284,7 @@ fn spawn_achievement_card(
     parent
         .spawn((
             Node {
+                border_radius: BorderRadius::all(Val::Px(6.0)),
                 width: Val::Percent(48.5),
                 flex_direction: FlexDirection::Row,
                 align_items: AlignItems::Center,
@@ -291,7 +293,6 @@ fn spawn_achievement_card(
                 ..default()
             },
             BackgroundColor(row_bg),
-            BorderRadius::all(Val::Px(6.0)),
         ))
         .with_children(|row| {
             // Icon placeholder (colored square based on tier)
@@ -303,6 +304,7 @@ fn spawn_achievement_card(
 
             row.spawn((
                 Node {
+                    border_radius: BorderRadius::all(Val::Px(6.0)),
                     width: Val::Px(44.0),
                     height: Val::Px(44.0),
                     justify_content: JustifyContent::Center,
@@ -311,12 +313,11 @@ fn spawn_achievement_card(
                     ..default()
                 },
                 BackgroundColor(icon_color),
-                BorderRadius::all(Val::Px(6.0)),
             ))
             .with_child((
                 Text::new(kind.icon_emoji()),
                 TextFont {
-                    font_size: 22.0,
+                    font_size: FontSize::Px(22.0),
                     ..default()
                 },
                 TextColor(Color::WHITE),
@@ -334,7 +335,7 @@ fn spawn_achievement_card(
                 text_col.spawn((
                     Text::new(kind.name()),
                     TextFont {
-                        font_size: 15.0,
+                        font_size: FontSize::Px(15.0),
                         ..default()
                     },
                     TextColor(Color::srgba(0.95, 0.95, 0.95, row_opacity)),
@@ -344,7 +345,7 @@ fn spawn_achievement_card(
                 text_col.spawn((
                     Text::new(kind.description()),
                     TextFont {
-                        font_size: 12.0,
+                        font_size: FontSize::Px(12.0),
                         ..default()
                     },
                     TextColor(Color::srgba(0.7, 0.7, 0.7, row_opacity)),
@@ -354,7 +355,7 @@ fn spawn_achievement_card(
                 text_col.spawn((
                     Text::new(kind.quote()),
                     TextFont {
-                        font_size: 11.0,
+                        font_size: FontSize::Px(11.0),
                         ..default()
                     },
                     TextColor(Color::srgba(0.5, 0.6, 0.5, row_opacity)),
@@ -378,7 +379,7 @@ fn spawn_achievement_card(
                 },
                 Text::new(status_text),
                 TextFont {
-                    font_size: 14.0,
+                    font_size: FontSize::Px(14.0),
                     ..default()
                 },
                 TextColor(status_color),
@@ -396,7 +397,7 @@ fn spawn_progress_bar(parent: &mut ChildSpawnerCommands, achievement_state: &Ach
     parent.spawn((
         Text::new(format!("{unlocked}/{total} Achievements Unlocked")),
         TextFont {
-            font_size: 13.0,
+            font_size: FontSize::Px(13.0),
             ..default()
         },
         TextColor(Color::srgb(0.7, 0.7, 0.7)),
@@ -411,23 +412,23 @@ fn spawn_progress_bar(parent: &mut ChildSpawnerCommands, achievement_state: &Ach
     parent
         .spawn((
             Node {
+                border_radius: BorderRadius::all(Val::Px(4.0)),
                 width: Val::Percent(100.0),
                 height: Val::Px(8.0),
                 ..default()
             },
             BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.4)),
-            BorderRadius::all(Val::Px(4.0)),
         ))
         .with_children(|bar_bg| {
             // Progress bar fill
             bar_bg.spawn((
                 Node {
+                    border_radius: BorderRadius::all(Val::Px(4.0)),
                     width: Val::Percent(progress_pct),
                     height: Val::Percent(100.0),
                     ..default()
                 },
                 BackgroundColor(Color::srgb(0.2, 0.8, 0.5)),
-                BorderRadius::all(Val::Px(4.0)),
                 AchievementProgressFill,
             ));
         });

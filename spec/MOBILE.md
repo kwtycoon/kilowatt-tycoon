@@ -1,7 +1,7 @@
 # Mobile Interaction Spec
 
 How touch input on iPad Safari flows through the engine to become button
-presses, why we maintain a Bevy fork, and how Playwright E2E tests exercise
+presses, how the UI scales, and how Playwright E2E tests exercise
 the full pipeline.
 
 ---
@@ -75,8 +75,8 @@ identically to mouse clicks and finger taps.
 
 `bevy_picking::input::touch_pick_events` creates `PointerInput` events that
 feed into `bevy_ui/src/picking_backend.rs` (`ui_picking`). This system
-projects each pointer position into physical pixels (accounting for camera
-scaling and `UiScale`), hit-tests the `UiStack`, and writes `PointerHits`.
+projects each pointer position into physical pixels using the camera target
+scale, hit-tests the `UiStack`, and writes `PointerHits`.
 Downstream, `generate_hovermap` and `update_interactions` turn hits into
 `PickingInteraction`. The game currently relies on `Interaction` (from
 `ui_focus_system`), not `PickingInteraction`, but both paths are active.
@@ -152,54 +152,21 @@ This works because `ui_focus_system` unifies mouse and touch before setting
 
 ---
 
-## 3. Why We Need the Bevy Fork
+## 3. UI scale and pointer coordinates
 
-The project patches `bevy` and `bevy_ui` via `[patch.crates-io]` in
-`Cargo.toml`, pointing at `https://github.com/j-white/bevy` (branch
-`v0.17.3-patched`, commit `bece35a17`).
+The game uses upstream Bevy 0.20.1. `ComputedNode` dimensions and
+`UiGlobalTransform` translations are in physical pixels. `UiScale` already
+affects the computed layout. To compare a logical pointer position with
+that layout, multiply by the camera target scale factor and subtract the
+viewport origin. Applying `UiScale` a second time offsets the hit test.
 
-### The bug
-
-When `UiScale` is not `1.0`, the `ui_picking` function in
-`bevy_ui/src/picking_backend.rs` computed pointer position as:
-
-```rust
-let mut pointer_pos =
-    pointer_location.position * camera_data.target_scaling_factor().unwrap_or(1.);
-```
-
-This omits the `UiScale` multiplier. On tablets where we set `UiScale` to
-adapt the UI to the viewport, the picking backend's coordinate space
-diverges from where `bevy_ui` actually renders nodes. The result: taps land
-in the wrong place and buttons become unresponsive or require tapping an
-offset position.
-
-### The fix
-
-The fork multiplies by `ui_scale.0`:
-
-```rust
-let mut pointer_pos = pointer_location.position
-    * camera_data.target_scaling_factor().unwrap_or(1.)
-    * ui_scale.0;
-```
-
-The function also reads `Res<crate::UiScale>` as a new parameter.
-
-### Scope
-
-The fork contains exactly one commit on top of Bevy `release-0.17.3`:
-
-| File | Change |
-|------|--------|
-| `crates/bevy_ui/src/picking_backend.rs` | Multiply pointer position by `ui_scale.0` |
-| `.cursorrules` | Cursor rules file (development convenience, no runtime effect) |
-
-### Upstream status
-
-This fix should be submitted as an upstream Bevy PR. Once merged into a
-Bevy release, the `[patch.crates-io]` entries in `Cargo.toml` can be
-removed.
+The [shared game button](../src/ui/input.rs) requires a UI node, blocking
+focus and Bevy's press/hover state. Both views react to press, including
+short taps. Bevy 0.20 deprecates `Interaction`. One alias isolates that
+dependency while the controls still use the focus system. Before replacing
+it, verify taps that start and end in one frame, labels over buttons,
+scrolling panels, disabled controls and clicks over the map. Test both
+views at DPR 1 and 2.
 
 ---
 
@@ -299,12 +266,9 @@ SwiftShader (software GPU) frames already exceed 1 s at DPR 1.
 The `ipad-air-landscape-retina` project sets the Playwright device scale and
 Chromium's rendering scale to 2. Winit reads the physical pixel box from
 `ResizeObserver`, so the canvas must actually be 2360 × 1640 while its CSS
-size stays 1180 × 820. This is slower but exercises the physical-to-logical
-coordinate conversion in the picking pipeline -- the exact class of bug the
-Bevy fork fixes. At DPR 1, `target_scaling_factor()` returns `1.0` and
-incorrect scaling code is invisible. At DPR 2 the full multiplication chain
-is exercised and a regression would cause button taps to miss their targets,
-failing the gameplay flow test.
+size stays 1180 × 820. This exercises the conversion between physical
+pixels and CSS pixels. A regression can make the test bridge miss the
+same buttons a player sees.
 
 The portrait project uses the device default DPR to test the CSS media query
 that shows the "Rotate Your Device" prompt.

@@ -2,6 +2,7 @@
 //! one running cannot accidentally make the second one pass.
 use super::*;
 use crate::audio::SoundEnabled;
+use crate::ui::input::Interaction;
 use crate::{
     components::{Charger, FaultType, Transformer},
     events::{ChargerFaultResolvedEvent, RepairCompleteEvent},
@@ -181,7 +182,7 @@ fn open_work_order(world: &mut World) -> Order {
     world.init_resource::<Messages<ChargerFaultResolvedEvent>>();
     let id = charger(world, SiteId(1));
     let mut state = SystemState::<Desk>::new(world);
-    let mut desk = state.get_mut(world);
+    let mut desk = state.get_mut(world).unwrap();
     let mut order = desk.start(id, 0, false).unwrap();
     let pad = desk.units.get(id).unwrap().1.grid_position.unwrap();
     desk.sites.active_site_mut().unwrap().parts_cart.stop = CartStop::Bay(pad);
@@ -247,7 +248,7 @@ fn check_rebuild(
         ResMut<MultiSiteManager>,
         Query<&Transformer>,
     )>::new(w);
-    let (mut game, mut manager, transformers) = placement.get_mut(w);
+    let (mut game, mut manager, transformers) = placement.get_mut(w).unwrap();
     let site = manager.active_site_mut().unwrap();
     let mut build = BuildState {
         selected_tool: BuildTool::Sell,
@@ -325,7 +326,7 @@ fn check_rebuild(
         verify(w);
         assert!(w.get::<Charger>(old).is_none());
     }
-    let (mut game, mut manager, transformers) = placement.get_mut(w);
+    let (mut game, mut manager, transformers) = placement.get_mut(w).unwrap();
     let site = manager.active_site_mut().unwrap();
     build.selected_tool = BuildTool::Sell;
     try_place_tile(
@@ -346,7 +347,7 @@ fn check_rebuild(
 fn perform(world: &mut World, order: &mut Order, steps: &[Action], roll: f32) {
     let mut system = SystemState::<(Desk, Commands)>::new(world);
     for &action in steps {
-        let (mut desk, mut commands) = system.get_mut(world);
+        let (mut desk, mut commands) = system.get_mut(world).unwrap();
         desk.act(order, action, &mut commands, || roll).unwrap();
         order.work.tick(order.work.remaining);
         if let Some(to) = order.work.walking {

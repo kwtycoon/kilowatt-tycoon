@@ -161,7 +161,7 @@ impl FromWorld for Library {
 
 impl Library {
     pub(in crate::live) fn spawn(&self, p: &mut ChildSpawnerCommands, id: Entity) {
-        let livery = id.index().count_ones() as usize % self.paint.len();
+        let livery = id.index_u32().count_ones() as usize % self.paint.len();
         for (i, mesh) in self.mesh.iter().enumerate() {
             let material = if i == HULL.0 {
                 &self.paint[livery]

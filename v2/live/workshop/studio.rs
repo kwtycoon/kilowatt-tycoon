@@ -212,7 +212,7 @@ pub(in crate::live) fn pointer_for(w: &Workshop, pin: usize) -> Vec2 {
         inlet.transform_point(vec3(x, y, charger::pin_tip_z(pin)))
     };
     let aspect = panel::WIDTH as f32 / panel::HEIGHT as f32;
-    let projection = Mat4::perspective_rh(FOV, aspect, 0.001, 5.);
+    let projection = bevy::math::proj::perspective(FOV, aspect, 0.001, 5.);
     (projection * w.eye.to_matrix().inverse())
         .project_point3(point)
         .truncate()
@@ -291,9 +291,9 @@ pub(super) fn sync(
                 // The bench is tiny. Direct draws keep the static inlet visible
                 // on Metal when the camera cuts to the two front faces.
                 (Camera3d::default(), bevy::render::view::NoIndirectDrawing),
+                bevy::camera::RenderTarget::from(w.image.clone()),
                 Camera {
                     order: -12,
-                    target: w.image.clone().into(),
                     clear_color: ClearColorConfig::Custom(Color::srgb_u8(38, 57, 78)),
                     ..default()
                 },
@@ -372,7 +372,7 @@ pub(super) fn sync(
                         radius,
                         inner_angle: 0.42,
                         outer_angle: 0.88,
-                        shadows_enabled: j == 0,
+                        shadow_maps_enabled: j == 0,
                         shadow_map_near_z: 0.02,
                         shadow_depth_bias: 0.001,
                         shadow_normal_bias: 0.45,
@@ -457,7 +457,6 @@ pub(super) fn sections(
     active: Query<&Workshop>,
     inlets: Res<access::Inlets>,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut images: ResMut<Assets<Image>>,
 ) {
     let (Ok(w), Ok((studio, stage))) = (active.single(), stage.single()) else {
         return;
@@ -490,7 +489,7 @@ pub(super) fn sections(
                         for (i, (mut mesh, mat)) in
                             section.into_iter().zip(&stage.bodies).enumerate()
                         {
-                            let rig = (i == 2).then(|| springs::rig(&mut mesh, &mut images, index));
+                            let rig = (i == 2).then(|| springs::rig(&mut mesh, index));
                             let mut child = socket.spawn((
                                 Mesh3d(meshes.add(mesh)),
                                 MeshMaterial3d(mat.clone()),

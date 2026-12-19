@@ -1,6 +1,7 @@
 //! Keep every choice within reach of the work. The status sheet holds
 //! readings and the quote, while tools and dispatch share one control area.
 use super::*;
+use kilowatt_tycoon::ui::input::{Button, Interaction};
 
 pub(super) const BASE: f32 = 172.;
 
@@ -79,8 +80,10 @@ fn breaker_keys(p: &mut ChildSpawnerCommands, ui: &Style, s: &Session) {
                         Name::new(name),
                         Ink(color),
                         BackgroundColor(color),
-                        BorderRadius::all(px(6.)),
-                        node.clone(),
+                        Node {
+                            border_radius: BorderRadius::all(px(6.)),
+                            ..node.clone()
+                        },
                     ))
                     .with_children(|key| {
                         key.spawn(ui.label(label, 16., text));
@@ -96,6 +99,7 @@ fn breaker_keys(p: &mut ChildSpawnerCommands, ui: &Style, s: &Session) {
                             };
                             key.spawn((
                                 Node {
+                                    border_radius: BorderRadius::MAX,
                                     position_type: PositionType::Absolute,
                                     bottom: px(2.),
                                     width: percent(47.),
@@ -103,7 +107,6 @@ fn breaker_keys(p: &mut ChildSpawnerCommands, ui: &Style, s: &Session) {
                                     ..default()
                                 },
                                 BackgroundColor(tint),
-                                BorderRadius::MAX,
                                 Pickable::IGNORE,
                             ));
                         }
@@ -241,6 +244,7 @@ pub(super) fn dock(root: &mut ChildSpawnerCommands, ui: &Style, s: &Session, are
         r.spawn((
             Name::new("Service actions"),
             Node {
+                border_radius: BorderRadius::all(px(12.)),
                 width: px(width),
                 padding: UiRect::axes(px(14.), px(10.)),
                 border: UiRect::all(px(1.)),
@@ -332,16 +336,17 @@ pub(super) fn dock(root: &mut ChildSpawnerCommands, ui: &Style, s: &Session, are
                 panel
                     .spawn((
                         Node {
+                            border_radius: BorderRadius::MAX,
                             width: percent(100.),
                             height: px(5.),
                             ..default()
                         },
                         BackgroundColor(TILE),
-                        BorderRadius::MAX,
                     ))
                     .with_child((
                         Progress,
                         Node {
+                            border_radius: BorderRadius::MAX,
                             height: percent(100.),
                             ..default()
                         },
@@ -350,7 +355,6 @@ pub(super) fn dock(root: &mut ChildSpawnerCommands, ui: &Style, s: &Session, are
                         } else {
                             MINT
                         }),
-                        BorderRadius::MAX,
                     ));
                 return;
             }

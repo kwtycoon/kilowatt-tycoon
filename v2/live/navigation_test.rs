@@ -6,6 +6,7 @@ use crate::live::{
     host::{Host, Patrol, VisitCamera},
 };
 use bevy::input::mouse::{AccumulatedMouseScroll, MouseScrollUnit};
+use kilowatt_tycoon::ui::input::{Button, Interaction};
 
 #[derive(Resource, Default)]
 struct Trial {
@@ -330,7 +331,7 @@ fn play(
                 // Use the solid cabinet itself, independently of any padding,
                 // angle choices or avoidance tests used by the camera.
                 let blocked = |eye: Vec3, height: f32| {
-                    use bevy::math::bounding::{Aabb3d, RayCast3d};
+                    use bevy::shape::{Aabb3d, RayCast3d};
                     let origin = base.rotation.inverse() * (eye - base.translation);
                     let offset =
                         base.rotation.inverse() * (host.translation + Vec3::Y * height - eye);

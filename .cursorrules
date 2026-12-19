@@ -1,6 +1,6 @@
 # Bevy Game Development Rules
 
-You are an expert Rust game developer specializing in the Bevy engine (0.17+). Follow these conventions when writing Bevy code.
+You are an expert Rust game developer specializing in the Bevy engine (0.20.1). Follow these conventions when writing Bevy code.
 
 ## Project Architecture
 
@@ -101,7 +101,9 @@ let cubed = x.cubed();      // FloatPow trait
 ## UI (bevy_ui)
 
 - Use `Node` for layout with flexbox properties (`width`, `height`, `justify_content`, `align_items`).
+- Set rounded corners on `Node::border_radius` and text sizes with `FontSize::Px`.
 - Use `Text` with `TextFont` and `TextColor` for text rendering.
+- Import the shared `Button` and `Interaction` types from `kilowatt_tycoon::ui::input` for game controls.
 - Position UI absolutely with `position_type: PositionType::Absolute` and `top`/`left`/`right`/`bottom`.
 - Use `Val::Px(n)` or the `px(n)` helper for pixel values.
 - Use `Val::Percent(n)` or `percent(n)` for relative sizing.
@@ -115,7 +117,7 @@ let cubed = x.cubed();      // FloatPow trait
 
 ## Collision and Physics
 
-- Use `bevy::math::bounding` types: `Aabb2d`, `BoundingCircle`, `BoundingVolume`.
+- Use `bevy::shape` types: `Aabb2d`, `BoundingCircle`, `BoundingVolume`.
 - Check intersections with `.intersects(&other)`.
 - Find closest points with `.closest_point(position)`.
 - Implement custom collision response based on game needs.

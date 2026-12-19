@@ -2,6 +2,7 @@
 
 mod amenities;
 mod placement;
+use crate::ui::input::{Button, Interaction};
 pub use amenities::amenity_benefit;
 pub(crate) use amenities::update_amenity_estimate;
 pub use placement::PlacementGuide;
@@ -107,7 +108,7 @@ pub fn spawn_build_panels(parent: &mut ChildSpawnerCommands, images: &ImageAsset
                     header.spawn((
                         Text::new(tab.display_name().to_uppercase()),
                         TextFont {
-                            font_size: 16.,
+                            font_size: FontSize::Px(16.),
                             ..default()
                         },
                         TextColor(colors::TEXT_PRIMARY),
@@ -119,6 +120,7 @@ pub fn spawn_build_panels(parent: &mut ChildSpawnerCommands, images: &ImageAsset
                         Button,
                         SelectWiring,
                         Node {
+                            border_radius: BorderRadius::all(px(5)),
                             width: percent(100),
                             height: px(30),
                             justify_content: JustifyContent::Center,
@@ -126,13 +128,12 @@ pub fn spawn_build_panels(parent: &mut ChildSpawnerCommands, images: &ImageAsset
                             ..default()
                         },
                         BackgroundColor(colors::BUTTON_NORMAL),
-                        BorderRadius::all(px(5)),
                     ))
                     .with_child((
                         WiringLabel,
                         Text::default(),
                         TextFont {
-                            font_size: 13.,
+                            font_size: FontSize::Px(13.),
                             ..default()
                         },
                         TextColor(colors::TEXT_PRIMARY),
@@ -143,7 +144,7 @@ pub fn spawn_build_panels(parent: &mut ChildSpawnerCommands, images: &ImageAsset
                     UtilityMaxLabel,
                     Text::default(),
                     TextFont {
-                        font_size: 13.,
+                        font_size: FontSize::Px(13.),
                         ..default()
                     },
                     TextColor(colors::TEXT_PRIMARY),
@@ -152,7 +153,7 @@ pub fn spawn_build_panels(parent: &mut ChildSpawnerCommands, images: &ImageAsset
                     NoTransformerWarning,
                     Text::new("Add a transformer to run DC chargers."),
                     TextFont {
-                        font_size: 12.,
+                        font_size: FontSize::Px(12.),
                         ..default()
                     },
                     TextColor(Color::srgb(1., 0.7, 0.3)),
@@ -214,7 +215,7 @@ fn spawn_build_tool_button(parent: &mut ChildSpawnerCommands, tool: BuildTool) {
             btn.spawn((
                 Text::new(cost_text),
                 TextFont {
-                    font_size: 12.0,
+                    font_size: FontSize::Px(12.0),
                     ..default()
                 },
                 TextColor(colors::TEXT_PRIMARY),
@@ -266,7 +267,7 @@ fn spawn_amenity_tool_button(
                     btn.spawn((
                         Text::new(cost_text),
                         TextFont {
-                            font_size: 12.0,
+                            font_size: FontSize::Px(12.0),
                             ..default()
                         },
                         TextColor(colors::TEXT_PRIMARY),
@@ -300,7 +301,7 @@ fn spawn_amenity_tool_button(
                 wrapper.spawn((
                     Text::new(text),
                     TextFont {
-                        font_size: 10.0,
+                        font_size: FontSize::Px(10.0),
                         ..default()
                     },
                     TextColor(colors::TEXT_SECONDARY),

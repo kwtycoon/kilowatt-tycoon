@@ -40,7 +40,7 @@ const CLOSE: &[Action] = &[
 
 fn park(w: &mut World, order: &mut Order) {
     let mut state = SystemState::<Desk>::new(w);
-    let mut desk = state.get_mut(w);
+    let mut desk = state.get_mut(w).unwrap();
     assert!(desk.can_suspend(order));
     assert!(desk.suspend(order).is_err(), "requires an explicit pause");
     desk.clock.pause();
@@ -52,7 +52,7 @@ fn park(w: &mut World, order: &mut Order) {
 
 fn resume(w: &mut World) -> Order {
     let mut state = SystemState::<Desk>::new(w);
-    let mut desk = state.get_mut(w);
+    let mut desk = state.get_mut(w).unwrap();
     let target = desk.pending().unwrap();
     let mut order = desk.resume().unwrap();
     assert_eq!(order.unit, target);
@@ -89,10 +89,10 @@ fn a_hold_requires_motion_to_finish_and_an_eligible_company() {
     watch_build(w);
     let mut job = open_work_order(w);
     let mut desk = SystemState::<Desk>::new(w);
-    assert!(!desk.get_mut(w).can_suspend(&job));
+    assert!(!desk.get_mut(w).unwrap().can_suspend(&job));
     perform(w, &mut job, OPEN, 0.);
     perform(w, &mut job, &[Switch, Lock, Tag], 0.);
-    assert!(!desk.get_mut(w).can_suspend(&job));
+    assert!(!desk.get_mut(w).unwrap().can_suspend(&job));
     perform(
         w,
         &mut job,
@@ -100,7 +100,7 @@ fn a_hold_requires_motion_to_finish_and_an_eligible_company() {
         0.,
     );
     let mut system = SystemState::<(Desk, Commands)>::new(w);
-    let (mut station, mut commands) = system.get_mut(w);
+    let (mut station, mut commands) = system.get_mut(w).unwrap();
     station
         .act(&mut job, Remove, &mut commands, || panic!("isolated"))
         .unwrap();
@@ -108,10 +108,10 @@ fn a_hold_requires_motion_to_finish_and_an_eligible_company() {
     job.work.tick(job.work.remaining);
     assert!(station.can_suspend(&job));
     w.resource_mut::<CompanySaves>().status = SaveStatus::Disabled;
-    assert!(!desk.get_mut(w).can_suspend(&job));
+    assert!(!desk.get_mut(w).unwrap().can_suspend(&job));
     w.resource_mut::<CompanySaves>().status = SaveStatus::Saved;
     crate::weekly::fixture(w, Weekly::preview(WeeklyChoice::Current), None);
-    assert!(!desk.get_mut(w).can_suspend(&job));
+    assert!(!desk.get_mut(w).unwrap().can_suspend(&job));
 }
 
 #[test]
@@ -171,7 +171,7 @@ fn main_lock_and_empty_slot_resume_with_their_technician_and_one_invoice() {
     watch_build(w);
     w.resource_mut::<BuildState>().is_open = true;
     let mut state = SystemState::<Desk>::new(w);
-    let mut desk = state.get_mut(w);
+    let mut desk = state.get_mut(w).unwrap();
     desk.clock.set_speed(GameSpeed::Service);
     desk.clock.game_time = 86_339.;
     let mut job = desk.start(unit, 0, true).unwrap();
@@ -183,7 +183,10 @@ fn main_lock_and_empty_slot_resume_with_their_technician_and_one_invoice() {
     assert_eq!(job.work.slots[0].assembly, Assembly::Empty);
     let paid = w.resource::<GameState>().cash;
     let elapsed = job.work.elapsed;
-    assert!(!state.get_mut(w).can_suspend(&job), "no mid-day checkpoint");
+    assert!(
+        !state.get_mut(w).unwrap().can_suspend(&job),
+        "no mid-day checkpoint"
+    );
     let mut clock = w.resource_mut::<GameClock>();
     clock.game_time = 86_340.;
     clock.day_ending = true;
@@ -679,7 +682,7 @@ fn hired_maintenance_keeps_the_price_and_the_bay_after_closing_and_a_cold_start(
     order.work.power.task = ServiceTask::Filter;
     let profile = w.resource::<PlayerProfile>().clone();
     let mut state = SystemState::<Desk>::new(w);
-    let mut desk = state.get_mut(w);
+    let mut desk = state.get_mut(w).unwrap();
     let quote = desk.estimate(&order, &profile).unwrap();
     assert_eq!(
         quote.rate,

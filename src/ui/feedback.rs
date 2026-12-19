@@ -125,18 +125,18 @@ fn setup(mut commands: Commands, existing: Query<(), With<FeedbackLine>>) {
             FeedbackLine,
             Text::new(""),
             TextFont {
-                font_size: 16.,
+                font_size: FontSize::Px(16.),
                 ..default()
             },
-            TextLayout::new_with_justify(Justify::Center),
+            TextLayout::default().with_justify(Justify::Center),
             BackgroundColor(Color::srgba(0.04, 0.08, 0.14, 0.96)),
             Node {
+                border_radius: BorderRadius::all(px(8)),
                 display: Display::None,
                 max_width: percent(50.),
                 padding: UiRect::axes(px(16), px(8)),
                 ..default()
             },
-            BorderRadius::all(px(8)),
             Pickable::IGNORE,
         ));
 }

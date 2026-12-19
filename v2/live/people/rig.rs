@@ -26,17 +26,17 @@ impl Wardrobe {
             // Other actors can release their vertex data after upload.
             let speaking = index == super::cast::Model::Foreman as usize
                 && crate::live::dirtworks::film::enabled();
-            server.load_with_settings(
-                format!("kw://v2/art/people/{}.glb", FILES[index]),
-                move |settings: &mut GltfLoaderSettings| {
+            server
+                .load_builder()
+                .with_settings(move |settings: &mut GltfLoaderSettings| {
                     settings.load_meshes = if speaking {
                         RenderAssetUsages::all()
                     } else {
                         RenderAssetUsages::RENDER_WORLD
                     };
                     settings.load_materials = RenderAssetUsages::RENDER_WORLD;
-                },
-            )
+                })
+                .load(format!("kw://v2/art/people/{}.glb", FILES[index]))
         })
     }
 }
@@ -58,6 +58,7 @@ pub(super) struct Library<'w> {
     wardrobe: Res<'w, Wardrobe>,
     sites: Option<Res<'w, MultiSiteManager>>,
     server: Res<'w, AssetServer>,
+    surfaces: Res<'w, crate::live::models::Surfaces>,
     files: Res<'w, Assets<Gltf>>,
     skins: Res<'w, Assets<GltfSkin>>,
     nodes: Res<'w, Assets<GltfNode>>,
@@ -129,7 +130,7 @@ impl Library<'_> {
         let body = commands
             .spawn((
                 Mesh3d(mesh.mesh.clone()),
-                MeshMaterial3d(file.materials[dye].clone()),
+                MeshMaterial3d(self.surfaces.get(&file.materials[dye]).clone()),
                 rig(),
                 NoFrustumCulling,
                 Pickable::IGNORE,

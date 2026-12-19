@@ -100,7 +100,7 @@ fn clock(b: &mut Block) -> Clock {
         (11.66, 0.041, RED),
     ] {
         let (lo, lr) = last;
-        let roof = bevy::math::primitives::ConicalFrustum {
+        let roof = bevy::shape::ConicalFrustum {
             radius_bottom: lr,
             radius_top: r,
             height: h - lo,

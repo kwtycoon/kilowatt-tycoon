@@ -165,6 +165,7 @@ pub(super) fn install(app: &mut App) {
             size.x,
             size.y,
             bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb,
+            None,
         ));
     Recording::install_at(app, "KW_TOUR_FRAMES", size, Some(target.clone()));
     app.insert_resource(Capture {
@@ -186,7 +187,7 @@ pub(super) fn install(app: &mut App) {
 
 #[allow(clippy::too_many_arguments)]
 fn record(
-    mut lens: Single<&mut Camera, With<Orbit>>,
+    mut lens: Single<&mut bevy::camera::RenderTarget, With<Orbit>>,
     mut commands: Commands,
     take: Res<Take>,
     mut capture: ResMut<Capture>,
@@ -201,21 +202,26 @@ fn record(
     if capture.complete {
         return;
     }
-    if !capture.animated && jaws.iter().any(|v| v.weights().iter().sum::<f32>() > 0.18) {
+    if !capture.animated
+        && jaws
+            .iter()
+            .any(|v| crate::live::models::weights(v).iter().sum::<f32>() > 0.18)
+    {
         capture.animated = true;
     }
     if replies
         .iter()
-        .any(|v| v.weights().iter().sum::<f32>() > 0.1)
+        .any(|v| crate::live::models::weights(v).iter().sum::<f32>() > 0.1)
     {
         capture.answered = true;
         assert!(
-            jaws.iter().all(|v| v.weights() == [0., 0.]),
+            jaws.iter()
+                .all(|v| crate::live::models::weights(v) == [0., 0.]),
             "Ant is mouthing Pat's reply"
         );
     }
     if capture.ticks == 0 {
-        lens.target = capture.target.clone().into();
+        **lens = capture.target.clone().into();
     }
     capture.ticks += 1;
     assert!(

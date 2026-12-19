@@ -5,6 +5,7 @@ use super::{
     management::{BlockingModal, EnergyView},
 };
 use bevy::{prelude::*, ui::UiSystems};
+use kilowatt_tycoon::ui::input::Interaction;
 use kilowatt_tycoon::{
     resources::*,
     states::AppState,

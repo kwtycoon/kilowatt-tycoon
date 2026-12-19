@@ -24,6 +24,7 @@ pub(crate) mod feedback;
 pub use feedback::ControlFeedback;
 pub mod fire_toasts;
 pub mod hud;
+pub mod input;
 pub mod leaderboard_modal;
 pub mod leaderboard_systems;
 pub mod ledger_modal;

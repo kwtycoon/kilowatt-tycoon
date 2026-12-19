@@ -17,12 +17,12 @@ pub(super) fn pins(p: &mut ChildSpawnerCommands, ui: &Style, s: &Session) {
             Pickable::IGNORE,
             Visibility::Hidden,
             Node {
+                border_radius: BorderRadius::MAX,
                 position_type: PositionType::Absolute,
                 width: px(7.),
                 height: px(7.),
                 ..default()
             },
-            BorderRadius::MAX,
             BackgroundColor(GOLD),
             shadow(),
         ));
@@ -36,6 +36,7 @@ pub(super) fn pins(p: &mut ChildSpawnerCommands, ui: &Style, s: &Session) {
             Pickable::IGNORE,
             Visibility::Hidden,
             Node {
+                border_radius: BorderRadius::all(px(9.)),
                 position_type: PositionType::Absolute,
                 width: px(102.),
                 height: px(35.),
@@ -44,7 +45,6 @@ pub(super) fn pins(p: &mut ChildSpawnerCommands, ui: &Style, s: &Session) {
                 border: UiRect::all(px(2.)),
                 ..default()
             },
-            BorderRadius::all(px(9.)),
             BackgroundColor(fill),
             BorderColor::all(color),
             shadow(),
@@ -142,13 +142,13 @@ pub(super) fn manifest(p: &mut ChildSpawnerCommands, ui: &Style, s: &Session) {
                 let color = if ready { MINT } else { GOLD };
                 r.spawn((
                     Node {
+                        border_radius: BorderRadius::all(px(6.)),
                         flex_grow: 1.,
                         flex_basis: px(0.),
                         padding: UiRect::all(px(8.)),
                         ..spaced()
                     },
                     BackgroundColor(TILE),
-                    BorderRadius::all(px(6.)),
                 ))
                 .with_children(|bin| {
                     bin.spawn(ui.label(part.name(), 14., PAPER));

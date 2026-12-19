@@ -472,7 +472,7 @@ fn render(
         }
         return;
     }
-    if let Some(existing) = meshes.get_mut(&*mesh) {
+    if let Some(mut existing) = meshes.get_mut(&*mesh) {
         *existing = sprites.mesh(view);
     } else {
         *mesh = meshes.add(sprites.mesh(view));

@@ -60,12 +60,25 @@ function rgb9e5(r,g,b) {
 }
 function ktx(size, levels) {
   const dfd=80+levels.length*24
-  const header=Buffer.alloc(dfd+12)
+  // VK_FORMAT_E5B9G9R9_UFLOAT_PACK32 uses three 9-bit mantissas.
+  // Each channel references the same 5-bit exponent. Write the complete
+  // Khronos basic data format descriptor so strict readers can validate it.
+  const descriptorSize=28+6*16
+  const header=Buffer.alloc(dfd+descriptorSize)
   header.set([0xab,75,84,88,32,50,48,0xbb,13,10,26,10])
-  ;[123,1,size,size,0,0,6,levels.length,0,dfd,12].forEach((n,i)=>header.writeUInt32LE(n,12+4*i))
-  header.writeUInt32LE(12,dfd)
+  ;[123,4,size,size,0,0,6,levels.length,0,dfd,descriptorSize].forEach((n,i)=>header.writeUInt32LE(n,12+4*i))
+  header.writeUInt32LE(descriptorSize,dfd)
   header.writeUInt16LE(2,dfd+8)
-  header.writeUInt16LE(8,dfd+10)
+  header.writeUInt16LE(descriptorSize-4,dfd+10)
+  header.set([1,1,1,0,0,0,0,0,4],dfd+12)
+  for(let channel=0;channel<3;channel++) {
+    const start=dfd+28+channel*32
+    header.set([channel*9,0,8,channel],start)
+    header.writeUInt32LE(8448,start+12)
+    header.set([27,0,4,channel|0x20],start+16)
+    header.writeUInt32LE(15,start+24)
+    header.writeUInt32LE(31,start+28)
+  }
   let offset=header.length
   for(let i=levels.length-1;i>=0;i--) {
     const bytes=levels[i].length

@@ -492,7 +492,8 @@ pub fn ambient_to_customer_system(
             continue;
         }
         commands.entity(entity).try_remove::<InterestedVehicle>();
-        let port = crate::components::VehiclePort::variant(ambient.vehicle_type, entity.index());
+        let port =
+            crate::components::VehiclePort::variant(ambient.vehicle_type, entity.index_u32());
         let bay = online
             .then(|| diversion_bay(&site.grid, &charger_bays, &occupied_bays, port, &mut rng))
             .flatten();
@@ -521,7 +522,7 @@ pub fn ambient_to_customer_system(
             &mut movement,
             (bay_x, bay_y),
             Driver {
-                id: format!("ambient_{}", entity.index()),
+                id: format!("ambient_{}", entity.index_u32()),
                 evcc_id,
                 vehicle_name: format!("{:?}", ambient.vehicle_type),
                 vehicle_type: ambient.vehicle_type,

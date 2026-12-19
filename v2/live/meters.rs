@@ -6,6 +6,7 @@ use super::{
     power_map::{IDLE, Readouts},
 };
 use bevy::{prelude::*, ui::FocusPolicy};
+use kilowatt_tycoon::ui::input::Interaction;
 use kilowatt_tycoon::{
     components::{BelongsToSite, Charger, Transformer},
     helpers::WorldProjection,
@@ -145,10 +146,10 @@ pub(super) fn labels(
                     .spawn((
                         MeterText,
                         Text::new(text),
-                        TextLayout::new_with_justify(Justify::Center),
+                        TextLayout::default().with_justify(Justify::Center),
                         TextFont {
-                            font: assets.load("kw://v2/art/Lato-Bold.ttf"),
-                            font_size: 13.,
+                            font: assets.load("kw://v2/art/Lato-Bold.ttf").into(),
+                            font_size: FontSize::Px(13.),
                             ..default()
                         },
                         TextColor(tint),
@@ -159,10 +160,12 @@ pub(super) fn labels(
                 let frame = commands
                     .spawn((
                         Meter(value),
-                        node,
+                        Node {
+                            border_radius: BorderRadius::all(px(5)),
+                            ..node
+                        },
                         BorderColor::all(border),
                         BackgroundColor(background),
-                        BorderRadius::all(px(5)),
                         FocusPolicy::Pass,
                         Pickable::IGNORE,
                     ))

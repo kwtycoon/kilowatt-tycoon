@@ -146,7 +146,7 @@ fn expression(
         (dt * 16.2).sin() * (-3.45 * dt).exp()
     };
     for id in children.iter_descendants(rig.head) {
-        if let Ok((mut weights, jaw, lashes)) = morphs.get_mut(id) {
+        if let Ok((weights, jaw, lashes)) = morphs.get_mut(id) {
             let target = if jaw {
                 mouth
             } else if lashes {
@@ -154,9 +154,7 @@ fn expression(
             } else {
                 continue;
             };
-            if weights.weights() != target {
-                weights.weights_mut().copy_from_slice(&target);
-            }
+            crate::live::models::set_weights(weights, &target);
         }
         if let Ok((antenna, mut local)) = antennae.get_mut(id) {
             let s = antenna.side;
@@ -178,7 +176,7 @@ fn expression(
 }
 
 fn clear_expression(mut jaws: Query<&mut MeshMorphWeights, With<AntMouth>>) {
-    for mut jaw in &mut jaws {
-        jaw.weights_mut().fill(0.);
+    for jaw in &mut jaws {
+        crate::live::models::set_weights(jaw, &[0.; 2]);
     }
 }

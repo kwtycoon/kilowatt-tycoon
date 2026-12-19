@@ -116,17 +116,17 @@ pub(super) const NAVY: u32 = 0x294f79;
 
 pub(super) fn masonry(server: &AssetServer, name: &str) -> StandardMaterial {
     let load = |suffix: &str, is_srgb: bool| {
-        server.load_with_settings::<Image, ImageLoaderSettings>(
-            format!("kw://v2/art/neighborhood/{name}{suffix}.png"),
-            move |settings| {
+        server
+            .load_builder()
+            .with_settings::<ImageLoaderSettings>(move |settings| {
                 settings.is_srgb = is_srgb;
                 settings.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
                     address_mode_u: ImageAddressMode::Repeat,
                     address_mode_v: ImageAddressMode::Repeat,
                     ..ImageSamplerDescriptor::linear()
                 });
-            },
-        )
+            })
+            .load(format!("kw://v2/art/neighborhood/{name}{suffix}.png"))
     };
     StandardMaterial {
         base_color_texture: Some(load("", true)),
@@ -138,9 +138,9 @@ pub(super) fn masonry(server: &AssetServer, name: &str) -> StandardMaterial {
 
 pub(super) fn plant_surface(server: &AssetServer, name: &str) -> StandardMaterial {
     let map = |suffix: &str, is_srgb: bool| {
-        server.load_with_settings::<Image, ImageLoaderSettings>(
-            format!("kw://v2/art/botany/{name}{suffix}.jpg"),
-            move |settings| {
+        server
+            .load_builder()
+            .with_settings::<ImageLoaderSettings>(move |settings| {
                 settings.is_srgb = is_srgb;
                 settings.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
                     address_mode_u: ImageAddressMode::Repeat,
@@ -148,8 +148,8 @@ pub(super) fn plant_surface(server: &AssetServer, name: &str) -> StandardMateria
                     anisotropy_clamp: 4,
                     ..ImageSamplerDescriptor::linear()
                 });
-            },
-        )
+            })
+            .load(format!("kw://v2/art/botany/{name}{suffix}.jpg"))
     };
     StandardMaterial {
         base_color_texture: Some(map("", true)),

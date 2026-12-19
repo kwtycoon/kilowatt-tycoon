@@ -6,6 +6,7 @@ use bevy::{
     prelude::*,
     render::view::screenshot::{Screenshot, ScreenshotCaptured},
 };
+use kilowatt_tycoon::ui::input::Interaction;
 use kilowatt_tycoon::{
     components::{
         Charger, ConnectorOperation, DriverState, FaultType, LeadWear, PatienceLevel, VehicleType,

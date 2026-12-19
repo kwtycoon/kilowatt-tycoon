@@ -188,7 +188,7 @@ pub(in crate::live) fn animate(
         if wash && dt > 0. {
             let mesh = ride.trail.mesh(flat, body, ride.speed, clock.lake.now);
             if handle.0 != Handle::default()
-                && let Some(active) = meshes.get_mut(&handle.0)
+                && let Some(mut active) = meshes.get_mut(&handle.0)
             {
                 *active = mesh;
             } else {

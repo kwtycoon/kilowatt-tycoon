@@ -45,7 +45,7 @@ fn production_update_orders_shared_writers() {
             let count = schedule
                 .systems()
                 .unwrap()
-                .filter(|(_, system)| system.as_ref().type_id() == ty)
+                .filter(|(_, system)| system.system_type() == ty)
                 .count();
             assert_eq!(count, 1, "expected a single {name}");
         }
@@ -53,7 +53,7 @@ fn production_update_orders_shared_writers() {
             .systems()
             .unwrap()
             .enumerate()
-            .map(|(i, (key, system))| (system.as_ref().type_id(), (key, i)))
+            .map(|(i, (key, system))| (system.system_type(), (key, i)))
             .collect();
         let check = |path: &[(TypeId, &str)]| {
             let mut previous = None;
@@ -67,7 +67,7 @@ fn production_update_orders_shared_writers() {
                 previous = Some((name, index));
             }
             // A lucky topological sort isn't an ordering guarantee.
-            for (a, b, _) in schedule.graph().conflicting_systems() {
+            for (a, b, _) in schedule.graph().conflicting_systems().iter() {
                 if let (Some(first), Some(second)) = (names.get(a), names.get(b)) {
                     panic!("unordered access to shared state by {first} and {second}");
                 }

@@ -687,7 +687,7 @@ pub(crate) fn animate(
             Surface::Dust(last) => {
                 if let Some(next) = cooling::Puff::from_pose(pose)
                     && Some(next) != *last
-                    && let Some(dust) = meshes.get_mut(&mesh.0)
+                    && let Some(mut dust) = meshes.get_mut(&mesh.0)
                 {
                     *dust = retained(next.particles(layout));
                     segment.surface = Surface::Dust(Some(next));
@@ -697,7 +697,7 @@ pub(crate) fn animate(
             Surface::Media(last) => {
                 let next = cooling::Loading::from_pose(pose);
                 if next != *last
-                    && let Some(media) = meshes.get_mut(&mesh.0)
+                    && let Some(mut media) = meshes.get_mut(&mesh.0)
                 {
                     *media = retained(next.fold(layout));
                     segment.surface = Surface::Media(next);
@@ -707,7 +707,7 @@ pub(crate) fn animate(
             Surface::Meter(i, last) => {
                 let next = power::Meter::from_pose(pose, *i);
                 if next != *last
-                    && let Some(gauge) = meshes.get_mut(&mesh.0)
+                    && let Some(mut gauge) = meshes.get_mut(&mesh.0)
                 {
                     *gauge = retained(next.pixels(layout));
                     segment.surface = Surface::Meter(*i, next);
@@ -717,7 +717,7 @@ pub(crate) fn animate(
             Surface::Markings(i, last) => {
                 let next = power::Markings::from_pose(pose, *i);
                 if next != *last
-                    && let Some(labels) = meshes.get_mut(&mesh.0)
+                    && let Some(mut labels) = meshes.get_mut(&mesh.0)
                 {
                     *labels = retained(if matches!(joint, Joint::Core(_)) {
                         next.core_label(layout, *i)
@@ -731,7 +731,7 @@ pub(crate) fn animate(
             Surface::Lcd(last, kw) => {
                 let next = display::Page::from(pose.diagnostic);
                 if *last != next
-                    && let Some(screen) = meshes.get_mut(&mesh.0)
+                    && let Some(mut screen) = meshes.get_mut(&mesh.0)
                 {
                     *screen = next.mesh(segment.model, *kw);
                     segment.surface = Surface::Lcd(next, *kw);
@@ -741,7 +741,7 @@ pub(crate) fn animate(
             Surface::Harness(last) => {
                 let opening = (pose.door.clamp(0., 1.) * 1000.).round() as u16;
                 if opening != *last
-                    && let Some(line) = meshes.get_mut(&mesh.0)
+                    && let Some(mut line) = meshes.get_mut(&mesh.0)
                 {
                     *line = body::harness(layout, pose.door);
                     segment.surface = Surface::Harness(opening);

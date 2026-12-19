@@ -356,7 +356,7 @@ impl FromWorld for Parts {
                 ..default()
             })
         });
-        if let Some(glass) = mats.get_mut(&finishes[GLASS.0]) {
+        if let Some(mut glass) = mats.get_mut(&finishes[GLASS.0]) {
             glass.base_color = Color::srgba(0.67, 0.79, 0.83, 0.665);
             glass.reflectance = 0.74;
             glass.alpha_mode = AlphaMode::Blend;

@@ -6,6 +6,7 @@ use crate::live::{
     garage::flow::{Choice, Notice, ServiceFlow},
     management::EnergyView,
 };
+use kilowatt_tycoon::ui::input::{Button, Interaction};
 use kilowatt_tycoon::{
     resources::{BuildState, GameClock, SelectedChargerEntity, SiteId},
     returns::{ReturnVisits, VisitCard},
@@ -239,6 +240,7 @@ fn draw(
             FocusPolicy::Block,
             GlobalZIndex(25),
             Node {
+                border_radius: BorderRadius::all(px(14. * zoom)),
                 position_type: PositionType::Absolute,
                 top: px(if view.flat { 151 } else { 84 }),
                 left: px(if view.flat {
@@ -259,7 +261,7 @@ fn draw(
                 border: UiRect::all(px(zoom)),
                 ..column(0.)
             },
-            surface(NAVY.with_alpha(0.97), 14. * zoom),
+            surface(NAVY.with_alpha(0.97)),
         ))
         .with_children(|p| {
             if let Some(call) = &view.call {
@@ -275,6 +277,7 @@ fn draw(
                 return;
             }
             let mut head = p.spawn(Node {
+                border_radius: BorderRadius::all(px(9.)),
                 padding: UiRect::axes(px(12), px(10)),
                 ..row(9.)
             });
@@ -288,7 +291,7 @@ fn draw(
                         "Review job"
                     }),
                     Control::Secondary,
-                    surface(RAISED, 9.),
+                    surface(RAISED),
                 ));
             }
             head.with_children(|p| {
@@ -443,6 +446,7 @@ fn service_row(
                         Control::Secondary
                     },
                     Node {
+                        border_radius: BorderRadius::all(px(9. * zoom)),
                         height: px(if narrow { 44. } else { 40. } * zoom),
                         flex_grow: if stack && !dismiss { 1. } else { 0. },
                         padding: UiRect::horizontal(px(if dismiss { 11. } else { 14. } * zoom)),
@@ -450,7 +454,7 @@ fn service_row(
                         justify_content: JustifyContent::Center,
                         ..row(0.)
                     },
-                    surface(if main { MINT } else { RAISED }, 9. * zoom),
+                    surface(if main { MINT } else { RAISED }),
                 ))
                 .with_children(|b| {
                     if dismiss {

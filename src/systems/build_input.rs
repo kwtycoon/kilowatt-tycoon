@@ -10,6 +10,7 @@ use crate::resources::{
     TileContent,
 };
 use crate::systems::garage::Kit;
+use crate::ui::input::Interaction;
 use bevy::prelude::*;
 use bevy::sprite::Anchor;
 
@@ -590,7 +591,7 @@ mod tests {
     use crate::data::tiled_loader::{build_site_grid_from_map, extract_template_from_map};
     use crate::resources::{SiteArchetype, SiteId, create_northstar_grid};
     use bevy::ecs::system::SystemState;
-    use bevy_ecs_tiled::prelude::tiled;
+    use bevy_ecs_tiled::tiled;
 
     #[test]
     fn installed_price_and_cash_gate_match_the_actual_number_of_leads() {
@@ -614,7 +615,7 @@ mod tests {
         ] {
             let mut world = World::new();
             let mut state = SystemState::<Query<&Transformer>>::new(&mut world);
-            let transformers = state.get(&world);
+            let transformers = state.get(&world).unwrap();
             let mut site = load_site(SiteArchetype::ParkingLot);
             let (x, y) = site
                 .grid
@@ -676,7 +677,7 @@ mod tests {
     fn charger_sales_keep_all_authored_islands_intact_and_out_of_traffic() {
         let mut world = World::new();
         let mut state = SystemState::<Query<&Transformer>>::new(&mut world);
-        let transformers = state.get(&world);
+        let transformers = state.get(&world).unwrap();
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/maps");
         for (file, count) in [
             ("01_first_street.tmx", 8),

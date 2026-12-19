@@ -6,6 +6,7 @@ use crate::events::SiteSwitchEvent;
 use crate::resources::{
     BuildState, EnvironmentState, ImageAssets, MultiSiteManager, UnitSystem, WeatherType,
 };
+use crate::ui::input::{Button, Interaction};
 use crate::ui::sidebar::{NavigationState, PrimaryNav};
 use bevy::ecs::hierarchy::ChildSpawnerCommands;
 use bevy::prelude::*;
@@ -205,7 +206,7 @@ pub fn spawn_top_nav_content(parent: &mut ChildSpawnerCommands, image_assets: &I
                         btn.spawn((
                             Text::new(label),
                             TextFont {
-                                font_size: 13.0,
+                                font_size: FontSize::Px(13.0),
                                 ..default()
                             },
                             TextColor(colors::TEXT_PRIMARY),
@@ -251,7 +252,7 @@ pub fn spawn_top_nav_content(parent: &mut ChildSpawnerCommands, image_assets: &I
                     btn.spawn((
                         Text::new("Leaderboard"),
                         TextFont {
-                            font_size: 13.0,
+                            font_size: FontSize::Px(13.0),
                             ..default()
                         },
                         TextColor(colors::TEXT_PRIMARY),
@@ -294,7 +295,7 @@ pub fn spawn_top_nav_content(parent: &mut ChildSpawnerCommands, image_assets: &I
                     btn.spawn((
                         Text::new("Ledger"),
                         TextFont {
-                            font_size: 13.0,
+                            font_size: FontSize::Px(13.0),
                             ..default()
                         },
                         TextColor(colors::TEXT_PRIMARY),
@@ -337,7 +338,7 @@ pub fn spawn_top_nav_content(parent: &mut ChildSpawnerCommands, image_assets: &I
                     btn.spawn((
                         Text::new("Imperial"),
                         TextFont {
-                            font_size: 13.0,
+                            font_size: FontSize::Px(13.0),
                             ..default()
                         },
                         TextColor(colors::TEXT_PRIMARY),
@@ -385,7 +386,7 @@ pub fn spawn_top_nav_content(parent: &mut ChildSpawnerCommands, image_assets: &I
                     btn.spawn((
                         Text::new("Sound On"),
                         TextFont {
-                            font_size: 13.0,
+                            font_size: FontSize::Px(13.0),
                             ..default()
                         },
                         TextColor(colors::TEXT_PRIMARY),
@@ -431,7 +432,7 @@ pub fn spawn_top_nav_content(parent: &mut ChildSpawnerCommands, image_assets: &I
                             weather.spawn((
                                 Text::new("75 F -"),
                                 TextFont {
-                                    font_size: 16.0,
+                                    font_size: FontSize::Px(16.0),
                                     ..default()
                                 },
                                 TextColor(Color::WHITE),
@@ -452,7 +453,7 @@ pub fn spawn_top_nav_content(parent: &mut ChildSpawnerCommands, image_assets: &I
                                 Visibility::Hidden,
                                 Text::new("Charging power: 100%"),
                                 TextFont {
-                                    font_size: 13.0,
+                                    font_size: FontSize::Px(13.0),
                                     ..default()
                                 },
                                 TextColor(Color::WHITE),
@@ -465,7 +466,7 @@ pub fn spawn_top_nav_content(parent: &mut ChildSpawnerCommands, image_assets: &I
                     right.spawn((
                         Text::new("All systems operational."),
                         TextFont {
-                            font_size: 16.0,
+                            font_size: FontSize::Px(16.0),
                             ..default()
                         },
                         TextColor(Color::WHITE),
@@ -592,6 +593,7 @@ pub fn spawn_intro_sound(mut commands: Commands) {
             Name::new("Setup sound"),
             GlobalZIndex(1900),
             Node {
+                border_radius: BorderRadius::all(px(11)),
                 display: Display::None,
                 position_type: PositionType::Absolute,
                 top: px(16),
@@ -603,7 +605,6 @@ pub fn spawn_intro_sound(mut commands: Commands) {
                 border: UiRect::all(px(1)),
                 ..default()
             },
-            BorderRadius::all(px(11)),
             BorderColor::all(Color::srgba(0.7, 0.84, 0.96, 0.32)),
             BackgroundColor(Color::srgb_u8(13, 27, 42)),
         ))

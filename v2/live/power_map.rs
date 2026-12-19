@@ -318,7 +318,7 @@ fn draw(
     if lines.positions.is_empty() {
         overlay.clear(&mut commands);
     } else if overlay.entity.is_some()
-        && let Some(target) = meshes.get_mut(&overlay.mesh)
+        && let Some(mut target) = meshes.get_mut(&overlay.mesh)
     {
         *target = lines.finish();
     } else {
@@ -329,7 +329,7 @@ fn draw(
                     Mesh3d(overlay.mesh.clone()),
                     MeshMaterial3d(materials.add(StandardMaterial {
                         unlit: true,
-                        opaque_render_method: bevy::pbr::OpaqueRendererMethod::Forward,
+                        opaque_render_method: bevy::material::OpaqueRendererMethod::Forward,
                         cull_mode: None,
                         ..default()
                     })),

@@ -570,7 +570,7 @@ impl Vehicle {
         w: &mut World,
         root: Entity,
         id: SiteId,
-        before: bevy::ecs::component::Tick,
+        before: bevy::ecs::change_detection::Tick,
         cabinet: impl Fn(&str) -> Result<Entity, &'static str> + Copy,
     ) -> Result<(String, Entity), String> {
         let name = self.driver.id.clone();

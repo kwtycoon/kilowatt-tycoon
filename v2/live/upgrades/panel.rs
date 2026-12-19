@@ -2,6 +2,7 @@ use super::super::hud::PhotoCrop;
 use super::*;
 use bevy::ui::FocusPolicy;
 use deck::money;
+use kilowatt_tycoon::ui::input::{Button, Interaction};
 use std::collections::HashMap;
 
 const NIGHT: Color = Color::srgb_u8(10, 21, 35);
@@ -49,8 +50,8 @@ impl Art {
         (
             Text::new(text),
             TextFont {
-                font: self.font.clone(),
-                font_size: size,
+                font: self.font.clone().into(),
+                font_size: FontSize::Px(size),
                 ..default()
             },
             TextColor(color),
@@ -146,6 +147,7 @@ pub(super) fn spawn(commands: &mut Commands, art: &Art, page: &Page, site: &Site
             Name::new("Station upgrades"),
             GlobalZIndex(405),
             Node {
+                border_radius: BorderRadius::all(px(15)),
                 position_type: PositionType::Absolute,
                 top: px(84),
                 left: px(16),
@@ -158,7 +160,6 @@ pub(super) fn spawn(commands: &mut Commands, art: &Art, page: &Page, site: &Site
             Interaction::None,
             BackgroundColor(NIGHT),
             BorderColor::all(LINE),
-            BorderRadius::all(px(15)),
             BoxShadow::new(Color::BLACK.with_alpha(0.35), px(0), px(5), px(2), px(14)),
         ))
         .with_children(|drawer| {
@@ -175,10 +176,10 @@ pub(super) fn spawn(commands: &mut Commands, art: &Art, page: &Page, site: &Site
                             Control::Back,
                             Style::Quiet,
                             Node {
+                                border_radius: BorderRadius::all(px(8)),
                                 padding: UiRect::horizontal(px(7)),
                                 ..row(36., 6.)
                             },
-                            BorderRadius::all(px(8)),
                         ))
                         .with_children(|button| {
                             button.spawn(art.icon("prev", 17., DIM));
@@ -214,11 +215,11 @@ pub(super) fn spawn(commands: &mut Commands, art: &Art, page: &Page, site: &Site
                         Control::Close,
                         Style::Normal,
                         Node {
+                            border_radius: BorderRadius::all(px(9)),
                             width: px(34),
                             justify_content: JustifyContent::Center,
                             ..row(34., 0.)
                         },
-                        BorderRadius::all(px(9)),
                     ))
                     .with_child(art.icon("close", 21., PAPER));
                 });
@@ -243,11 +244,11 @@ pub(super) fn spawn(commands: &mut Commands, art: &Art, page: &Page, site: &Site
                         Control::Expand(group),
                         Style::Quiet,
                         Node {
+                            border_radius: BorderRadius::all(px(9)),
                             width: percent(100),
                             padding: UiRect::horizontal(px(7)),
                             ..row(if expanded { 48. } else { 62. }, 12.)
                         },
-                        BorderRadius::all(px(9)),
                     ))
                     .with_children(|b| {
                         b.spawn(art.icon(icon, 24., GOLD));
@@ -299,24 +300,24 @@ fn listing(parent: &mut ChildSpawnerCommands, art: &Art, offer: &Offer, status: 
             Control::Preview(id),
             Style::Normal,
             Node {
+                border_radius: BorderRadius::all(px(11)),
                 width: percent(100),
                 padding: UiRect::horizontal(px(8)),
                 border: UiRect::all(px(1)),
                 ..row(94., 12.)
             },
-            BorderRadius::all(px(11)),
         ))
         .with_children(|card| {
             card.spawn((
                 art.photo(offer),
                 thumbnail(id),
                 Node {
+                    border_radius: BorderRadius::all(px(7)),
                     width: px(84),
                     height: px(76),
                     flex_shrink: 0.,
                     ..default()
                 },
-                BorderRadius::all(px(7)),
                 Pickable::IGNORE,
             ));
             card.spawn((
@@ -352,11 +353,11 @@ fn offer_status(line: &mut ChildSpawnerCommands, art: &Art, id: UpgradeId, statu
     };
     line.spawn((
         Node {
+            border_radius: BorderRadius::all(px(6)),
             padding: UiRect::horizontal(px(7)),
             ..row(22., 4.)
         },
         BackgroundColor(tint.with_alpha(0.13)),
-        BorderRadius::all(px(6)),
         Pickable::IGNORE,
     ))
     .with_children(|badge| {
@@ -403,13 +404,13 @@ fn detail(
     parent.spawn((
         art.photo(offer),
         Node {
+            border_radius: BorderRadius::all(px(9)),
             width: percent(100),
             height: px(141),
             flex_shrink: 0.,
             margin: UiRect::top(px(6)),
             ..default()
         },
-        BorderRadius::all(px(9)),
         Pickable::IGNORE,
     ));
     parent
@@ -423,12 +424,12 @@ fn detail(
             body.spawn((art.label(offer.detail, 16., PAPER), fill()));
             body.spawn((
                 Node {
+                    border_radius: BorderRadius::all(px(8)),
                     padding: UiRect::axes(px(12), px(10)),
                     width: percent(100),
                     ..column(8.)
                 },
                 BackgroundColor(TILE),
-                BorderRadius::all(px(8)),
             ))
             .with_children(|facts| {
                 for (key, value) in offer.facts(site) {
@@ -528,13 +529,13 @@ fn action(
     if status != Status::Active {
         let mut b = parent.spawn((
             Node {
+                border_radius: BorderRadius::all(px(9)),
                 width: percent(100),
                 padding: UiRect::horizontal(px(10)),
                 justify_content: JustifyContent::Center,
                 ..row(46., 5.)
             },
             BackgroundColor(TILE),
-            BorderRadius::all(px(9)),
         ));
         if let Some(action) = control {
             b.insert((
@@ -613,7 +614,7 @@ pub(super) fn refresh(
 #[derive(Component)]
 pub(super) struct Original {
     label: String,
-    font: f32,
+    font: FontSize,
     color: Color,
     background: Color,
     corners: BorderRadius,
@@ -629,11 +630,11 @@ pub(super) fn links(
         &ui::UpgradeLock,
         Option<&Original>,
         &mut BackgroundColor,
-        &mut BorderRadius,
+        &mut Node,
     )>,
     mut labels: Query<(&mut Text, &mut TextFont, &mut TextColor)>,
 ) {
-    for (e, children, lock, saved, mut bg, mut corners) in &mut overlays {
+    for (e, children, lock, saved, mut bg, mut node) in &mut overlays {
         if mode.compact == saved.is_some() {
             continue;
         }
@@ -648,7 +649,7 @@ pub(super) fn links(
             font.font_size = original.font;
             color.0 = original.color;
             bg.0 = original.background;
-            *corners = original.corners;
+            node.border_radius = original.corners;
             commands
                 .entity(e)
                 .remove::<(Original, Button, Interaction, Control, Style)>();
@@ -659,20 +660,20 @@ pub(super) fn links(
                     font: font.font_size,
                     color: color.0,
                     background: bg.0,
-                    corners: *corners,
+                    corners: node.border_radius,
                 },
                 Button,
                 Control::Preview(lock.offer.id),
                 Style::Link,
             ));
-            *corners = BorderRadius::all(px(8));
+            node.border_radius = BorderRadius::all(px(8));
             **text = format!(
                 "{}  ·  {}\nView {}  ›",
                 lock.action,
                 money(lock.offer.cost),
                 lock.offer.name
             );
-            font.font_size = 14.5;
+            font.font_size = FontSize::Px(14.5);
             color.0 = GOLD;
         }
     }
@@ -705,11 +706,11 @@ pub(super) fn add_advice(
                     Control::Preview(upgrade),
                     Style::Link,
                     Node {
+                        border_radius: BorderRadius::all(px(8)),
                         width: percent(100),
                         justify_content: JustifyContent::Center,
                         ..row(37., 6.)
                     },
-                    BorderRadius::all(px(8)),
                 ))
                 .with_children(|link| {
                     link.spawn(art.icon("upgrade", 19., GOLD));

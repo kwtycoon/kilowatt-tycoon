@@ -4,6 +4,7 @@ use super::*;
 use Action::*;
 use ButtonAction::*;
 use Location::*;
+use kilowatt_tycoon::ui::input::Interaction;
 
 // One reversible action per gesture, even when the operator needs to
 // put the original assemblies back with no money left for the new kit.

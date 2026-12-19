@@ -3,6 +3,7 @@
 //! …" cannot grant a different person control.
 use super::*;
 use kilowatt_tycoon::network::{ControlRequest, Session};
+use kilowatt_tycoon::ui::input::Interaction;
 
 #[derive(Component, Clone, Copy)]
 enum Field {

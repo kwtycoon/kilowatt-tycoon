@@ -2,6 +2,7 @@
 //! page selection and Escape. The core retains its button handlers, live
 //! accounts, achievements, leaderboard retrieval and close lifecycle.
 use bevy::{ecs::hierarchy::ChildSpawnerCommands, prelude::*, ui::FocusPolicy};
+use kilowatt_tycoon::ui::input::{Button, Interaction};
 use kilowatt_tycoon::{
     api::SupabaseConfig,
     resources::{
@@ -151,8 +152,8 @@ impl Face {
         (
             Text::new(label),
             TextFont {
-                font: self.0.clone(),
-                font_size: size,
+                font: self.0.clone().into(),
+                font_size: FontSize::Px(size),
                 ..default()
             },
             TextColor(color),
@@ -174,6 +175,7 @@ impl Face {
             kind,
             marker,
             Node {
+                border_radius: BorderRadius::all(px(9)),
                 height: px(38),
                 min_width: px(40),
                 padding: UiRect::horizontal(px(if close { 10 } else { 18 })),
@@ -183,7 +185,6 @@ impl Face {
                 ..default()
             },
             BackgroundColor(if active { MINT } else { RAISED }),
-            BorderRadius::all(px(9)),
             BorderColor::all(if active { MINT } else { LINE }),
         ))
         .with_child(self.text(
@@ -196,34 +197,34 @@ impl Face {
     fn bar(&self, p: &mut ChildSpawnerCommands, progress: f32, color: Color, binding: impl Bundle) {
         p.spawn((
             Node {
+                border_radius: BorderRadius::MAX,
                 width: percent(100),
                 height: px(6),
                 ..default()
             },
             BackgroundColor(LINE),
-            BorderRadius::MAX,
         ))
         .with_child((
             binding,
             Node {
+                border_radius: BorderRadius::MAX,
                 width: percent(progress * 100.),
                 height: percent(100),
                 ..default()
             },
             BackgroundColor(color),
-            BorderRadius::MAX,
         ));
     }
 
     fn heading(&self, p: &mut ChildSpawnerCommands, label: &str, stat: &str, tone: Color) {
         p.spawn((
             Node {
+                border_radius: BorderRadius::all(px(10)),
                 padding: UiRect::axes(px(17), px(12)),
                 justify_content: JustifyContent::SpaceBetween,
                 ..row(8.)
             },
             BackgroundColor(RAISED),
-            BorderRadius::all(px(10)),
         ))
         .with_children(|p| {
             p.spawn(self.text(label, 17., BODY));
@@ -292,6 +293,7 @@ impl Sheet {
         overlay.with_children(|p| {
             p.spawn((
                 Node {
+                    border_radius: BorderRadius::all(px(18)),
                     width: px(width),
                     max_width: percent(94),
                     max_height: percent(91),
@@ -299,7 +301,6 @@ impl Sheet {
                     border: UiRect::all(px(1)),
                     ..col(18.)
                 },
-                BorderRadius::all(px(18)),
                 BorderColor::all(LINE),
                 BackgroundColor(INK),
                 BoxShadow::new(Color::BLACK.with_alpha(0.42), px(0), px(12), px(0), px(42)),
@@ -541,7 +542,7 @@ fn transaction(
             p.spawn((
                 ui.text(label, if header { 14. } else { 16. }, color),
                 cell,
-                TextLayout::new_with_justify(align),
+                TextLayout::default().with_justify(align),
             ));
         }
     });
@@ -641,12 +642,12 @@ fn balances(p: &mut ChildSpawnerCommands, ui: &Face, ledger: &Ledger) {
                 };
                 p.spawn((
                     Node {
+                        border_radius: BorderRadius::all(px(6)),
                         justify_content: JustifyContent::SpaceBetween,
                         padding: UiRect::axes(px(14), px(7)),
                         ..row(10.)
                     },
                     BackgroundColor(RAISED),
-                    BorderRadius::all(px(6)),
                 ))
                 .with_children(|p| {
                     p.spawn(ui.text(account.display_label(), 16., BODY));
@@ -721,11 +722,11 @@ fn ranking(
             let progress = ui::leaderboard_progress_fraction(entry.score, leader.score, min);
             p.spawn((
                 Node {
+                    border_radius: BorderRadius::all(px(8)),
                     padding: UiRect::axes(px(15), px(10)),
                     ..row(16.)
                 },
                 BackgroundColor(RAISED),
-                BorderRadius::all(px(8)),
             ))
             .with_children(|p| {
                 p.spawn((
@@ -751,7 +752,7 @@ fn ranking(
                         width: px(160),
                         ..default()
                     },
-                    TextLayout::new_with_justify(Justify::Right),
+                    TextLayout::default().with_justify(Justify::Right),
                 ));
             });
         }

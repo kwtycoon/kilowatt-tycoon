@@ -3,6 +3,7 @@
 use super::*;
 use crate::states::{DayEndContinueButton, day_end::CustomSummaryUi};
 use crate::ui::hud::format_with_commas;
+use crate::ui::input::{Button, Interaction};
 use bevy::{
     ecs::hierarchy::ChildSpawnerCommands,
     ui::{FocusPolicy, UiSystems},
@@ -205,7 +206,7 @@ fn label(p: &mut ChildSpawnerCommands, s: impl AsRef<str>, size: f32, color: Col
     p.spawn((
         Text::new(plain(s.as_ref())),
         TextFont {
-            font_size: size,
+            font_size: FontSize::Px(size),
             ..default()
         },
         TextColor(color),
@@ -220,6 +221,7 @@ fn button(p: &mut ChildSpawnerCommands, title: &str, action: Action, main: bool)
         action,
         Style(main),
         Node {
+            border_radius: BorderRadius::all(px(7)),
             min_height: px(46),
             padding: UiRect::horizontal(px(15)),
             align_items: AlignItems::Center,
@@ -227,7 +229,6 @@ fn button(p: &mut ChildSpawnerCommands, title: &str, action: Action, main: bool)
             flex_shrink: 0.,
             ..default()
         },
-        BorderRadius::all(px(7)),
         BackgroundColor(tone(main, false)),
     ))
     .with_children(|p| label(p, title, 17., if main { DARK } else { TEXT }));
@@ -601,6 +602,7 @@ fn draw(
             }
             p.spawn((
                 Node {
+                    border_radius: BorderRadius::all(px(12)),
                     width: match c.place {
                         Place::Modal => px(698),
                         Place::Lot => px(398),
@@ -612,7 +614,6 @@ fn draw(
                     padding: UiRect::all(px(if modal { 32 } else { 16 })),
                     ..default()
                 },
-                BorderRadius::all(px(12)),
                 BackgroundColor(if c.place == Place::Top { DARK } else { PANEL }),
             ))
             .with_children(|p| {
@@ -631,12 +632,12 @@ fn draw(
                         p.spawn((
                             ImageNode::new(avatar.clone()),
                             Node {
+                                border_radius: BorderRadius::all(px(10)),
                                 width: px(96),
                                 height: px(96),
                                 flex_shrink: 0.,
                                 ..default()
                             },
-                            BorderRadius::all(px(10)),
                         ));
                         p.spawn(Node {
                             flex_direction: FlexDirection::Column,
@@ -785,13 +786,13 @@ fn report_bar(
                         DayEndContinueButton,
                         Name::new(title),
                         Node {
+                            border_radius: BorderRadius::all(px(7)),
                             height: px(40),
                             align_items: AlignItems::Center,
                             padding: UiRect::horizontal(px(20)),
                             ..default()
                         },
                         BackgroundColor(MINT),
-                        BorderRadius::all(px(7)),
                     ))
                     .with_children(|p| label(p, title, 16., DARK));
                 });

@@ -21,6 +21,7 @@ use bevy::{
     ui::UiGlobalTransform,
     window::PrimaryWindow,
 };
+use kilowatt_tycoon::ui::input::Button;
 use kilowatt_tycoon::{
     components::{
         BelongsToSite, Charger, Driver, DriverState, MovementPhase, VehicleMovement, VehicleType,
@@ -209,6 +210,7 @@ fn drive(
                     .bypass_change_detection()
                     .set_cursor_position(Some(center));
                 wheel.write(MouseWheel {
+                    phase: bevy::input::touch::TouchPhase::Moved,
                     unit: MouseScrollUnit::Line,
                     x: 0.,
                     y: -40.,

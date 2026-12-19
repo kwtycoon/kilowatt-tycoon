@@ -1,5 +1,6 @@
 //! Character selection and name input state systems and UI
 
+use crate::ui::input::{Button, Interaction};
 use bevy::ecs::hierarchy::ChildSpawnerCommands;
 use bevy::input::keyboard::KeyboardInput;
 use bevy::prelude::*;
@@ -32,7 +33,7 @@ pub(super) fn install_controls(app: &mut App) {
             handle_start_button,
         )
             .chain()
-            .run_if(super::is_playing.and(resource_exists::<SetupStep>)),
+            .run_if(super::is_playing.and_then(resource_exists::<SetupStep>)),
     );
 }
 
@@ -200,6 +201,7 @@ fn spawn_character_selection_ui_with_profile(
             parent
                 .spawn((
                     Node {
+                        border_radius: BorderRadius::all(Val::Px(12.0)),
                         flex_direction: FlexDirection::Column,
                         padding: UiRect::all(Val::Px(20.0)),
                         row_gap: Val::Px(20.0),
@@ -208,7 +210,6 @@ fn spawn_character_selection_ui_with_profile(
                     },
                     BackgroundColor(colors::PANEL_BG),
                     BorderColor::all(Color::srgba(0.0, 0.7, 0.5, 0.6)),
-                    BorderRadius::all(Val::Px(12.0)),
                 ))
                 .with_children(|modal| {
                     // Character cards container
@@ -262,6 +263,7 @@ fn spawn_character_card(
         parent
             .spawn((
                 Node {
+                    border_radius: BorderRadius::all(Val::Px(12.0)),
                     width: Val::Px(320.0),
                     height: Val::Px(620.0),
                     flex_direction: FlexDirection::Column,
@@ -271,7 +273,6 @@ fn spawn_character_card(
                     ..default()
                 },
                 BackgroundColor(colors::PANEL_BG),
-                BorderRadius::all(Val::Px(12.0)),
                 Outline {
                     width: Val::Px(4.0),
                     offset: Val::Px(0.0),
@@ -290,7 +291,7 @@ fn spawn_character_card(
                     title_section.spawn((
                         Text::new("SELECT YOUR OPERATOR"),
                         TextFont {
-                            font_size: 18.0,
+                            font_size: FontSize::Px(18.0),
                             ..default()
                         },
                         TextColor(colors::TEXT_PRIMARY),
@@ -332,7 +333,7 @@ fn spawn_character_card(
                     content.spawn((
                         Text::new(character.display_name()),
                         TextFont {
-                            font_size: 26.0,
+                            font_size: FontSize::Px(26.0),
                             ..default()
                         },
                         TextColor(colors::TEXT_PRIMARY),
@@ -342,7 +343,7 @@ fn spawn_character_card(
                     content.spawn((
                         Text::new(character.role()),
                         TextFont {
-                            font_size: 16.0,
+                            font_size: FontSize::Px(16.0),
                             ..default()
                         },
                         TextColor(Color::srgb(0.2, 0.7, 0.2)), // Green accent
@@ -352,11 +353,11 @@ fn spawn_character_card(
                     content.spawn((
                         Text::new(character.bio()),
                         TextFont {
-                            font_size: 14.0,
+                            font_size: FontSize::Px(14.0),
                             ..default()
                         },
                         TextColor(colors::TEXT_SECONDARY),
-                        TextLayout::new_with_linebreak(bevy::text::LineBreak::WordBoundary),
+                        TextLayout::default().with_linebreak(bevy::text::LineBreak::WordBoundary),
                     ));
                 });
 
@@ -373,7 +374,7 @@ fn spawn_character_card(
                     perk_section.spawn((
                         Text::new(format!("PERK: {}", perk.name().to_uppercase())),
                         TextFont {
-                            font_size: 18.0,
+                            font_size: FontSize::Px(18.0),
                             ..default()
                         },
                         TextColor(colors::MODAL_BORDER_GLOW), // Bright neon green so perk stands out
@@ -392,6 +393,7 @@ fn spawn_character_card(
                         .spawn((
                             Button,
                             Node {
+                                border_radius: BorderRadius::all(Val::Px(6.0)),
                                 width: Val::Percent(100.0),
                                 height: Val::Px(50.0),
                                 justify_content: JustifyContent::Center,
@@ -399,14 +401,13 @@ fn spawn_character_card(
                                 ..default()
                             },
                             BackgroundColor(colors::BUTTON_GOLD),
-                            BorderRadius::all(Val::Px(6.0)),
                             NextButton,
                         ))
                         .with_children(|btn| {
                             btn.spawn((
                                 Text::new("Next"),
                                 TextFont {
-                                    font_size: 20.0,
+                                    font_size: FontSize::Px(20.0),
                                     ..default()
                                 },
                                 TextColor(colors::TEXT_PRIMARY),
@@ -420,6 +421,7 @@ fn spawn_character_card(
             .spawn((
                 Button,
                 Node {
+                    border_radius: BorderRadius::all(Val::Px(12.0)),
                     width: Val::Px(200.0),
                     height: Val::Px(280.0),
                     flex_direction: FlexDirection::Column,
@@ -429,7 +431,6 @@ fn spawn_character_card(
                     ..default()
                 },
                 BackgroundColor(Color::srgba(0.08, 0.1, 0.13, 0.8)), // Dimmed
-                BorderRadius::all(Val::Px(12.0)),
                 Outline {
                     width: Val::Px(0.0),
                     offset: Val::Px(0.0),
@@ -459,7 +460,7 @@ fn spawn_character_card(
                     name_section.spawn((
                         Text::new(character.display_name()),
                         TextFont {
-                            font_size: 18.0,
+                            font_size: FontSize::Px(18.0),
                             ..default()
                         },
                         TextColor(colors::TEXT_SECONDARY),
@@ -581,6 +582,7 @@ fn spawn_name_input_ui(
             parent
                 .spawn((
                     Node {
+                        border_radius: BorderRadius::all(Val::Px(12.0)),
                         width: Val::Px(540.0),
                         flex_direction: FlexDirection::Column,
                         padding: UiRect::all(Val::Px(30.0)),
@@ -591,7 +593,6 @@ fn spawn_name_input_ui(
                     },
                     BackgroundColor(colors::PANEL_BG),
                     BorderColor::all(colors::MODAL_BORDER_GLOW),
-                    BorderRadius::all(Val::Px(12.0)),
                     Outline {
                         width: Val::Px(4.0),
                         offset: Val::Px(2.0),
@@ -603,7 +604,7 @@ fn spawn_name_input_ui(
                     modal.spawn((
                         Text::new("NAME YOUR OPERATOR"),
                         TextFont {
-                            font_size: 48.0,
+                            font_size: FontSize::Px(48.0),
                             ..default()
                         },
                         TextColor(colors::TITLE_GOLD),
@@ -615,11 +616,11 @@ fn spawn_name_input_ui(
                             "Your goal is to build and operate a profitable EV charging network.",
                         ),
                         TextFont {
-                            font_size: 22.0,
+                            font_size: FontSize::Px(22.0),
                             ..default()
                         },
                         TextColor(colors::TEXT_PRIMARY),
-                        TextLayout::new_with_linebreak(bevy::text::LineBreak::WordBoundary),
+                        TextLayout::default().with_linebreak(bevy::text::LineBreak::WordBoundary),
                     ));
 
                     // Avatar + Input row (side by side)
@@ -647,13 +648,13 @@ fn spawn_name_input_ui(
                                 row.spawn((
                                     ImageNode::new(image_handle),
                                     Node {
+                                        border_radius: BorderRadius::all(Val::Percent(50.0)),
                                         width: Val::Px(100.0),
                                         height: Val::Px(100.0),
                                         border: UiRect::all(Val::Px(3.0)),
                                         ..default()
                                     },
                                     BorderColor::all(Color::srgb(0.5, 0.2, 0.7)),
-                                    BorderRadius::all(Val::Percent(50.0)),
                                     CharacterPreview,
                                 ));
                             }
@@ -661,6 +662,7 @@ fn spawn_name_input_ui(
                             // Text input field (white background, dark text)
                             row.spawn((
                                 Node {
+                                    border_radius: BorderRadius::all(Val::Px(6.0)),
                                     flex_grow: 1.0,
                                     height: Val::Px(55.0),
                                     justify_content: JustifyContent::FlexStart,
@@ -670,7 +672,6 @@ fn spawn_name_input_ui(
                                     ..default()
                                 },
                                 BackgroundColor(Color::srgb(0.92, 0.92, 0.92)),
-                                BorderRadius::all(Val::Px(6.0)),
                             ))
                             .with_children(|field| {
                                 let is_default_name = profile.name == "Player";
@@ -693,7 +694,7 @@ fn spawn_name_input_ui(
                                 field.spawn((
                                     Text::new(display_text),
                                     TextFont {
-                                        font_size: 24.0,
+                                        font_size: FontSize::Px(24.0),
                                         ..default()
                                     },
                                     TextColor(text_color),
@@ -709,7 +710,7 @@ fn spawn_name_input_ui(
                                 field.spawn((
                                     Text::new("|"),
                                     TextFont {
-                                        font_size: 24.0,
+                                        font_size: FontSize::Px(24.0),
                                         ..default()
                                     },
                                     TextColor(text_color),
@@ -723,6 +724,7 @@ fn spawn_name_input_ui(
                         .spawn((
                             Button,
                             Node {
+                                border_radius: BorderRadius::all(Val::Px(6.0)),
                                 width: Val::Px(200.0),
                                 height: Val::Px(50.0),
                                 justify_content: JustifyContent::Center,
@@ -734,14 +736,13 @@ fn spawn_name_input_ui(
                             } else {
                                 colors::BUTTON_GOLD
                             }),
-                            BorderRadius::all(Val::Px(6.0)),
                             StartButton,
                         ))
                         .with_children(|btn| {
                             btn.spawn((
                                 Text::new("START MISSION"),
                                 TextFont {
-                                    font_size: 18.0,
+                                    font_size: FontSize::Px(18.0),
                                     ..default()
                                 },
                                 TextColor(if profile.name.is_empty() {

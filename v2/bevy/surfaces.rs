@@ -19,14 +19,17 @@ pub(super) fn color(rgb: u32) -> Color {
 // normals are linear texture data, not display colors.
 pub(super) fn wet_asphalt(server: &AssetServer) -> StandardMaterial {
     let load = |path: &'static str, srgb: bool| {
-        server.load_with_settings(path, move |s: &mut ImageLoaderSettings| {
-            s.is_srgb = srgb;
-            s.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
-                address_mode_u: ImageAddressMode::Repeat,
-                address_mode_v: ImageAddressMode::Repeat,
-                ..ImageSamplerDescriptor::linear()
-            });
-        })
+        server
+            .load_builder()
+            .with_settings(move |s: &mut ImageLoaderSettings| {
+                s.is_srgb = srgb;
+                s.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+                    address_mode_u: ImageAddressMode::Repeat,
+                    address_mode_v: ImageAddressMode::Repeat,
+                    ..ImageSamplerDescriptor::linear()
+                });
+            })
+            .load(path)
     };
     StandardMaterial {
         base_color_texture: Some(load("kw://v2/art/lighting/albedo.jpg", true)),
@@ -42,7 +45,7 @@ pub(super) fn wet_asphalt(server: &AssetServer) -> StandardMaterial {
 pub(super) fn prepare(mut commands: Commands) {
     commands.spawn((
         DirectionalLight {
-            shadows_enabled: !cfg!(target_arch = "wasm32"),
+            shadow_maps_enabled: !cfg!(target_arch = "wasm32"),
             illuminance: 22000.,
             color: color(0xffd7a6),
             ..default()

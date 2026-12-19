@@ -37,6 +37,7 @@ mod management;
 mod menu;
 mod meters;
 mod mipmaps;
+mod models;
 #[cfg(not(target_arch = "wasm32"))]
 mod native_profile;
 mod navigation;
@@ -89,7 +90,7 @@ pub fn register_assets(app: &mut App) {
         // A 3D game can switch to the overhead view at any time. Keep the
         // same handles for that view without delaying the operator picker.
         let web = |root: String| {
-            AssetSourceBuilder::default().with_reader(move || {
+            AssetSourceBuilder::new(move || {
                 Box::new(web_assets::WebAssets {
                     http: bevy::asset::io::wasm::HttpWasmAssetReader::new(&root),
                     root: root.clone(),
@@ -162,6 +163,7 @@ impl Plugin for LivePlugin {
 }
 
 fn scene(app: &mut App) {
+    models::install(app);
     // WebGL2 uses Bevy's default forward renderer.
     #[cfg(not(target_arch = "wasm32"))]
     app.insert_resource(bevy::pbr::DefaultOpaqueRendererMethod::deferred());
@@ -281,7 +283,7 @@ fn match_sub_view(
     for (camera, eye, lens, mut frustum) in &mut views {
         if camera.sub_camera_view.is_some() && camera.logical_viewport_size().is_some() {
             let clip = camera.clip_from_view() * eye.affine().inverse();
-            *frustum = Frustum::from_clip_from_world_custom_far(
+            frustum.0 = bevy::shape::ViewFrustum::from_clip_from_world_custom_far(
                 &clip,
                 &eye.translation(),
                 &eye.back(),

@@ -160,7 +160,7 @@ impl Plugin for StatesPlugin {
                 toggle_pause
                     .after(crate::systems::GameSystemSet::BuildInput)
                     .before(crate::systems::GameSystemSet::UiUpdate)
-                    .run_if(in_state(AppState::Playing).or(in_state(AppState::Paused)))
+                    .run_if(in_state(AppState::Playing).or_else(in_state(AppState::Paused)))
                     .run_if(not(resource_exists::<SetupStep>)),
             );
     }

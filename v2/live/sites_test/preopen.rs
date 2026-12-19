@@ -5,6 +5,7 @@ use crate::live::{
     garage,
     host::{Order, Patrol},
 };
+use kilowatt_tycoon::ui::input::{Button, Interaction};
 use kilowatt_tycoon::{
     components::FaultType,
     ui::{RadialMenuAction, RadialMenuButton},

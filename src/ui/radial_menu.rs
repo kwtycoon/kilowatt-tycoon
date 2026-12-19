@@ -7,6 +7,7 @@
 //! - Left: Circular Reboot button with icon
 //! - Right: Circular Dispatch button with icon
 
+use crate::ui::input::{Button, Interaction};
 use bevy::ecs::hierarchy::ChildSpawnerCommands;
 use bevy::prelude::*;
 
@@ -265,6 +266,7 @@ pub fn spawn_radial_menu(
             // Use PickingBehavior::IGNORE so clicks pass through to the buttons
             parent.spawn((
                 Node {
+                    border_radius: BorderRadius::all(Val::Px(BACKDROP_DIAMETER / 2.0)),
                     width: Val::Px(BACKDROP_DIAMETER),
                     height: Val::Px(BACKDROP_DIAMETER),
                     position_type: PositionType::Absolute,
@@ -273,7 +275,6 @@ pub fn spawn_radial_menu(
                     ..default()
                 },
                 BackgroundColor(BACKDROP_BG),
-                BorderRadius::all(Val::Px(BACKDROP_DIAMETER / 2.0)),
                 Pickable::IGNORE,
             ));
 
@@ -354,6 +355,7 @@ fn spawn_center_ring(parent: &mut ChildSpawnerCommands, charger: &Charger, image
     parent
         .spawn((
             Node {
+                border_radius: BorderRadius::all(Val::Px(CENTER_RING_SIZE / 2.0)),
                 width: Val::Px(CENTER_RING_SIZE),
                 height: Val::Px(CENTER_RING_SIZE),
                 position_type: PositionType::Absolute,
@@ -367,7 +369,6 @@ fn spawn_center_ring(parent: &mut ChildSpawnerCommands, charger: &Charger, image
             },
             BackgroundColor(CARD_BG),
             BorderColor::all(CENTER_RING_BORDER),
-            BorderRadius::all(Val::Px(CENTER_RING_SIZE / 2.0)),
         ))
         .with_children(|ring| {
             // Charger icon - preserve aspect ratio (288x560 original, ~1:2 ratio)
@@ -386,7 +387,7 @@ fn spawn_center_ring(parent: &mut ChildSpawnerCommands, charger: &Charger, image
             ring.spawn((
                 Text::new(charger.id.to_uppercase()),
                 TextFont {
-                    font_size: 11.0,
+                    font_size: FontSize::Px(11.0),
                     ..default()
                 },
                 TextColor(Color::srgb(0.7, 0.85, 1.0)),
@@ -402,6 +403,7 @@ fn spawn_status_card(parent: &mut ChildSpawnerCommands, charger: &Charger) {
     parent
         .spawn((
             Node {
+                border_radius: BorderRadius::all(Val::Px(8.0)),
                 width: Val::Px(CARD_WIDTH),
                 height: Val::Px(card_height),
                 position_type: PositionType::Absolute,
@@ -415,7 +417,6 @@ fn spawn_status_card(parent: &mut ChildSpawnerCommands, charger: &Charger) {
                 ..default()
             },
             BackgroundColor(CARD_BG),
-            BorderRadius::all(Val::Px(8.0)),
         ))
         .with_children(|card| {
             // Status text
@@ -423,7 +424,7 @@ fn spawn_status_card(parent: &mut ChildSpawnerCommands, charger: &Charger) {
             card.spawn((
                 Text::new(format!("Status: {}", charger.state().display_name())),
                 TextFont {
-                    font_size: 12.0,
+                    font_size: FontSize::Px(12.0),
                     ..default()
                 },
                 TextColor(status_color),
@@ -442,22 +443,22 @@ fn spawn_status_card(parent: &mut ChildSpawnerCommands, charger: &Charger) {
                 .with_children(|row| {
                     row.spawn((
                         Node {
+                            border_radius: BorderRadius::all(Val::Px(3.0)),
                             width: Val::Percent(70.0),
                             height: Val::Px(6.0),
                             ..default()
                         },
                         BackgroundColor(BAR_TRACK),
-                        BorderRadius::all(Val::Px(3.0)),
                     ))
                     .with_children(|track| {
                         track.spawn((
                             Node {
+                                border_radius: BorderRadius::all(Val::Px(3.0)),
                                 width: Val::Percent(charger.health * 100.0),
                                 height: Val::Percent(100.0),
                                 ..default()
                             },
                             BackgroundColor(HEALTH_BAR_GREEN),
-                            BorderRadius::all(Val::Px(3.0)),
                             RadialHealthBar,
                         ));
                     });
@@ -465,7 +466,7 @@ fn spawn_status_card(parent: &mut ChildSpawnerCommands, charger: &Charger) {
                     row.spawn((
                         Text::new(format!("{:.0}%", charger.health * 100.0)),
                         TextFont {
-                            font_size: 10.0,
+                            font_size: FontSize::Px(10.0),
                             ..default()
                         },
                         TextColor(Color::srgb(0.7, 0.7, 0.7)),
@@ -479,7 +480,7 @@ fn spawn_status_card(parent: &mut ChildSpawnerCommands, charger: &Charger) {
                     charger.energy_delivered_kwh_today
                 )),
                 TextFont {
-                    font_size: 10.0,
+                    font_size: FontSize::Px(10.0),
                     ..default()
                 },
                 TextColor(Color::srgb(0.7, 0.85, 1.0)),
@@ -492,7 +493,7 @@ fn spawn_status_card(parent: &mut ChildSpawnerCommands, charger: &Charger) {
                     charger.total_energy_delivered_kwh
                 )),
                 TextFont {
-                    font_size: 10.0,
+                    font_size: FontSize::Px(10.0),
                     ..default()
                 },
                 TextColor(Color::srgb(0.7, 0.85, 1.0)),
@@ -507,6 +508,7 @@ fn spawn_power_card(parent: &mut ChildSpawnerCommands, charger: &Charger) {
     parent
         .spawn((
             Node {
+                border_radius: BorderRadius::all(Val::Px(8.0)),
                 width: Val::Px(CARD_WIDTH),
                 height: Val::Px(CARD_HEIGHT),
                 position_type: PositionType::Absolute,
@@ -520,14 +522,13 @@ fn spawn_power_card(parent: &mut ChildSpawnerCommands, charger: &Charger) {
                 ..default()
             },
             BackgroundColor(CARD_BG),
-            BorderRadius::all(Val::Px(8.0)),
         ))
         .with_children(|card| {
             // Power label
             card.spawn((
                 Text::new("Power"),
                 TextFont {
-                    font_size: 11.0,
+                    font_size: FontSize::Px(11.0),
                     ..default()
                 },
                 TextColor(Color::srgb(0.6, 0.6, 0.6)),
@@ -553,23 +554,23 @@ fn spawn_power_card(parent: &mut ChildSpawnerCommands, charger: &Charger) {
 
                     row.spawn((
                         Node {
+                            border_radius: BorderRadius::all(Val::Px(3.0)),
                             width: Val::Percent(50.0),
                             height: Val::Px(6.0),
                             ..default()
                         },
                         BackgroundColor(BAR_TRACK),
-                        BorderRadius::all(Val::Px(3.0)),
                     ))
                     .with_children(|track| {
                         // Power bar fill
                         track.spawn((
                             Node {
+                                border_radius: BorderRadius::all(Val::Px(3.0)),
                                 width: Val::Percent(power_pct),
                                 height: Val::Percent(100.0),
                                 ..default()
                             },
                             BackgroundColor(POWER_BAR_ORANGE),
-                            BorderRadius::all(Val::Px(3.0)),
                             RadialPowerBar,
                         ));
                     });
@@ -581,7 +582,7 @@ fn spawn_power_card(parent: &mut ChildSpawnerCommands, charger: &Charger) {
                             charger.current_power_kw, charger.rated_power_kw
                         )),
                         TextFont {
-                            font_size: 10.0,
+                            font_size: FontSize::Px(10.0),
                             ..default()
                         },
                         TextColor(Color::srgb(0.7, 0.7, 0.7)),
@@ -632,6 +633,7 @@ fn spawn_action_button(
             let mut button = container.spawn((
                 Button,
                 Node {
+                    border_radius: BorderRadius::all(Val::Px(BUTTON_SIZE / 2.0)),
                     width: Val::Px(BUTTON_SIZE),
                     height: Val::Px(BUTTON_SIZE),
                     justify_content: JustifyContent::Center,
@@ -641,7 +643,6 @@ fn spawn_action_button(
                 },
                 BackgroundColor(bg_color),
                 BorderColor::all(border_color),
-                BorderRadius::all(Val::Px(BUTTON_SIZE / 2.0)),
                 RadialMenuButton { action },
             ));
 
@@ -673,6 +674,7 @@ fn spawn_action_button(
             container
                 .spawn((
                     Node {
+                        border_radius: BorderRadius::all(Val::Px(8.0)),
                         padding: UiRect::new(
                             Val::Px(8.0),
                             Val::Px(8.0),
@@ -682,12 +684,11 @@ fn spawn_action_button(
                         ..default()
                     },
                     BackgroundColor(LABEL_BG),
-                    BorderRadius::all(Val::Px(8.0)),
                 ))
                 .with_child((
                     Text::new(label),
                     TextFont {
-                        font_size: 11.0,
+                        font_size: FontSize::Px(11.0),
                         ..default()
                     },
                     TextColor(Color::srgba(0.8, 0.8, 0.8, text_alpha)),

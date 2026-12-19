@@ -560,7 +560,7 @@ impl Stock {
             && mats
                 .get(ad)
                 .is_some_and(|mat| mat.base_color_texture.as_ref() != frame)
-            && let Some(mat) = mats.get_mut(ad)
+            && let Some(mut mat) = mats.get_mut(ad)
         {
             switched = mat.base_color_texture.is_some() != frame.is_some();
             mat.base_color = if frame.is_some() {
@@ -590,7 +590,7 @@ impl Stock {
                 .entity(unit.lamp)
                 .insert(self.lens(state.status, mats));
         }
-        if let Some(display) = meshes.get_mut(&unit.display) {
+        if let Some(mut display) = meshes.get_mut(&unit.display) {
             *display = state.panel(unit.model, frame.is_some());
         }
         unit.state = state;

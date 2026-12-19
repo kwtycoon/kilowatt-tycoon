@@ -2,6 +2,7 @@
 //! after the visible model has reached the chosen charger. A redirect removes
 //! the old guard immediately and never authorizes a repair at a new price.
 use super::{motion::Action, walk::Floor, *};
+use kilowatt_tycoon::ui::input::Interaction;
 mod connected;
 use crate::live::{
     cart::{Haul, Stop},
@@ -1472,7 +1473,7 @@ fn move_body(pose: &mut Transform, current: Vec2, p: Vec2, h: f32, dt: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bevy_ecs_tiled::prelude::tiled;
+    use bevy_ecs_tiled::tiled;
     use kilowatt_tycoon::{
         data::tiled_loader::{
             build_site_grid_from_map, extract_template_from_map, parse_archetype,

@@ -153,7 +153,11 @@ fn two_transformers_on_one_site_get_independent_readings() {
     let mut gauges = w.query_filtered::<&Sprite, With<TransformerLoadBar>>();
     let mut count = 0;
     for (visual, children) in w.query::<(&TransformerVisual, &Children)>().iter(w) {
-        let bar = gauges.iter_many(w, children.iter()).next().unwrap();
+        let bar = gauges
+            .iter_many(w, children.iter())
+            .flatten()
+            .next()
+            .unwrap();
         let width = bar.custom_size.unwrap().x;
         match visual.pad {
             (1, 1) => {

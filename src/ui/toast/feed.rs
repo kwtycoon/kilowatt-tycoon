@@ -1,3 +1,4 @@
+use crate::ui::input::Interaction;
 use std::collections::VecDeque;
 
 use super::{

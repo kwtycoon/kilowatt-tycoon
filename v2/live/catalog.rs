@@ -3,17 +3,14 @@
 use super::charger;
 use ::image::{Rgba, RgbaImage, imageops};
 use bevy::{
-    camera::{Exposure, visibility::RenderLayers},
+    camera::{Exposure, Hdr, visibility::RenderLayers},
     core_pipeline::{prepass::DeferredPrepass, tonemapping::Tonemapping},
     light::EnvironmentMapLight,
     pbr::ScreenSpaceAmbientOcclusion,
     prelude::*,
     render::{
         render_resource::TextureFormat,
-        view::{
-            Hdr,
-            screenshot::{Screenshot, ScreenshotCaptured},
-        },
+        view::screenshot::{Screenshot, ScreenshotCaptured},
     },
 };
 use std::path::Path;
@@ -63,14 +60,15 @@ fn studio(
     let target = images.add(Image::new_target_texture(
         width,
         height,
-        TextureFormat::bevy_default(),
+        TextureFormat::Rgba8UnormSrgb,
+        None,
     ));
     let aim = Vec3::Y;
     commands.spawn((
         Camera3d::default(),
+        bevy::camera::RenderTarget::from(target.clone()),
         Camera {
             order: -18,
-            target: target.clone().into(),
             clear_color: ClearColorConfig::Custom(Color::NONE),
             ..default()
         },
@@ -115,7 +113,7 @@ fn studio(
                 range: 8.,
                 inner_angle: 0.35,
                 outer_angle: 0.74,
-                shadows_enabled: key,
+                shadow_maps_enabled: key,
                 shadow_depth_bias: 0.004,
                 shadow_normal_bias: 0.6,
                 ..default()

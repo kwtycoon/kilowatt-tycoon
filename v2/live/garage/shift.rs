@@ -2,6 +2,7 @@
 //! morning checkpoint, demand, and day clock. Nothing survives a reload
 //! except the purchased site and its real equipment condition.
 use super::*;
+use kilowatt_tycoon::ui::input::Interaction;
 use kilowatt_tycoon::{
     components::{BelongsToSite, FaultType, SeveredCable, VehicleType},
     resources::{

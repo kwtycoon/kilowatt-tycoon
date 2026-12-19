@@ -1,6 +1,7 @@
 //! Read-only presentation of the core's settled company report. The shared
 //! state machine still owns settlement, transitions and cleanup.
 use bevy::{ecs::hierarchy::ChildSpawnerCommands, prelude::*, ui::FocusPolicy};
+use kilowatt_tycoon::ui::input::{Button, Interaction};
 use kilowatt_tycoon::{
     resources::{
         Account, AchievementSnapshot, AchievementState, CharacterKind, DailyFinancials,
@@ -42,7 +43,7 @@ pub(super) fn install(app: &mut App) {
         .add_systems(
             Update,
             (controls, scrollbar)
-                .run_if(in_state(AppState::DayEnd).or(in_state(AppState::GameOver))),
+                .run_if(in_state(AppState::DayEnd).or_else(in_state(AppState::GameOver))),
         );
 }
 
@@ -165,8 +166,8 @@ impl<'a> Style<'a> {
         p.spawn((
             Text::new(label),
             TextFont {
-                font: self.font.clone(),
-                font_size: size,
+                font: self.font.clone().into(),
+                font_size: FontSize::Px(size),
                 ..default()
             },
             TextColor(color),
@@ -237,6 +238,7 @@ impl<'a> Style<'a> {
         .with_children(|p| {
             p.spawn((
                 Node {
+                    border_radius: BorderRadius::all(px(13)),
                     width: px(50),
                     height: px(50),
                     align_items: AlignItems::Center,
@@ -244,7 +246,6 @@ impl<'a> Style<'a> {
                     ..default()
                 },
                 BackgroundColor(color.with_alpha(0.10)),
-                BorderRadius::all(px(13)),
             ))
             .with_children(|p| self.icon(p, icon, 27., color));
             p.spawn(Node {
@@ -288,25 +289,25 @@ impl<'a> Style<'a> {
             Name::new(label.to_owned()),
             Control::Continue,
             Node {
+                border_radius: BorderRadius::all(px(9)),
                 height: px(46),
                 padding: UiRect::horizontal(px(18)),
                 column_gap: px(14),
                 align_items: AlignItems::Center,
                 ..default()
             },
-            BorderRadius::all(px(9)),
             BackgroundColor(MINT),
         ))
         .with_children(|p| {
             self.text(p, label, 18., INK);
             p.spawn((
                 Node {
+                    border_radius: BorderRadius::all(px(5)),
                     padding: UiRect::axes(px(7), px(3)),
                     border: UiRect::all(px(1)),
                     ..default()
                 },
                 BorderColor::all(INK.with_alpha(0.33)),
-                BorderRadius::all(px(5)),
                 Pickable::IGNORE,
             ))
             .with_children(|p| self.text(p, key, 13., INK));
@@ -339,6 +340,7 @@ fn shell(
         .with_children(|p| {
             p.spawn((
                 Node {
+                    border_radius: BorderRadius::all(px(18)),
                     width: px(width),
                     max_width: percent(94),
                     max_height: percent(92),
@@ -346,7 +348,6 @@ fn shell(
                     overflow: Overflow::clip(),
                     ..column(0.)
                 },
-                BorderRadius::all(px(18)),
                 BackgroundColor(INK),
                 BorderColor::all(LINE),
                 BoxShadow::new(Color::BLACK.with_alpha(0.45), px(0), px(12), px(1), px(36)),
@@ -521,13 +522,13 @@ fn day(
             p.spawn((
                 Thumb,
                 Node {
+                    border_radius: BorderRadius::all(px(2)),
                     position_type: PositionType::Absolute,
                     right: px(6),
                     width: px(4),
                     ..default()
                 },
                 BackgroundColor(BODY.with_alpha(0.48)),
-                BorderRadius::all(px(2)),
                 Pickable::IGNORE,
             ));
         });
@@ -574,11 +575,11 @@ pub(super) fn highlights(
 ) {
     p.spawn((
         Node {
+            border_radius: BorderRadius::all(px(12)),
             padding: UiRect::axes(px(20), px(17)),
             ..row(17.)
         },
         BackgroundColor(SLATE),
-        BorderRadius::all(px(12)),
     ))
     .with_children(|p| {
         for (i, (icon, label, value, color)) in metrics.into_iter().enumerate() {
@@ -713,13 +714,13 @@ fn overview(
     if let Some((badge, _)) = &r.top_badge_data {
         p.spawn((
             Node {
+                border_radius: BorderRadius::all(px(11)),
                 padding: UiRect::axes(px(16), px(12)),
                 border: UiRect::all(px(1)),
                 ..row(14.)
             },
             BackgroundColor(GOLD.with_alpha(0.055)),
             BorderColor::all(GOLD.with_alpha(0.25)),
-            BorderRadius::all(px(11)),
         ))
         .with_children(|p| {
             p.spawn((
@@ -776,12 +777,12 @@ fn overview(
                 ImageNode::default(),
                 super::operators::Portrait(kind),
                 Node {
+                    border_radius: BorderRadius::all(px(10)),
                     width: px(64),
                     height: px(64),
                     flex_shrink: 0.,
                     ..default()
                 },
-                BorderRadius::all(px(10)),
             ));
             format!(
                 "{}    ·    {}",

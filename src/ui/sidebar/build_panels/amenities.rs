@@ -11,6 +11,7 @@ pub(super) fn spawn(panel: &mut ChildSpawnerCommands) {
     panel
         .spawn((
             Node {
+                border_radius: BorderRadius::all(px(7)),
                 flex_direction: FlexDirection::Column,
                 padding: UiRect::axes(px(10), px(8)),
                 row_gap: px(4),
@@ -18,7 +19,6 @@ pub(super) fn spawn(panel: &mut ChildSpawnerCommands) {
                 ..default()
             },
             BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.24)),
-            BorderRadius::all(px(7)),
             Pickable::IGNORE,
         ))
         .with_children(|container| {
@@ -38,7 +38,7 @@ pub(super) fn spawn(panel: &mut ChildSpawnerCommands) {
                     ))
                     .with_children(|line| {
                         let font = TextFont {
-                            font_size: 12.,
+                            font_size: FontSize::Px(12.),
                             ..default()
                         };
                         line.spawn((

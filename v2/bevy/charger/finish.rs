@@ -7,14 +7,17 @@ use bevy::{
 
 pub(crate) fn coated(server: &AssetServer, base: StandardMaterial) -> StandardMaterial {
     let map = |path: &'static str, srgb| {
-        server.load_with_settings(path, move |s: &mut ImageLoaderSettings| {
-            s.is_srgb = srgb;
-            s.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
-                address_mode_u: ImageAddressMode::Repeat,
-                address_mode_v: ImageAddressMode::Repeat,
-                ..ImageSamplerDescriptor::linear()
-            });
-        })
+        server
+            .load_builder()
+            .with_settings(move |s: &mut ImageLoaderSettings| {
+                s.is_srgb = srgb;
+                s.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+                    address_mode_u: ImageAddressMode::Repeat,
+                    address_mode_v: ImageAddressMode::Repeat,
+                    ..ImageSamplerDescriptor::linear()
+                });
+            })
+            .load(path)
     };
 
     StandardMaterial {

@@ -5,6 +5,7 @@ use bevy::{
     prelude::*,
     ui::{FocusPolicy, UiSystems},
 };
+use kilowatt_tycoon::ui::input::{Button, Interaction};
 pub(super) use kilowatt_tycoon::ui::whole_dollars as money;
 use kilowatt_tycoon::{
     components::{BelongsToSite, Charger, ChargerState, ConnectorOperation},
@@ -91,6 +92,7 @@ fn panel(node: Node) -> impl Bundle {
         FocusPolicy::Block,
         Interaction::None,
         Node {
+            border_radius: BorderRadius::all(px(15)),
             display: Display::None,
             position_type: PositionType::Absolute,
             align_items: AlignItems::Center,
@@ -101,7 +103,6 @@ fn panel(node: Node) -> impl Bundle {
         },
         BackgroundColor(Color::srgba(0.032, 0.065, 0.103, 0.945)),
         BorderColor::all(Color::srgba(0.72, 0.82, 0.93, 0.24)),
-        BorderRadius::all(px(15)),
     )
 }
 
@@ -113,8 +114,8 @@ fn label(font: &Handle<Font>, s: &str, size: f32, color: Color) -> impl Bundle +
     (
         Text::new(s),
         TextFont {
-            font: font.clone(),
-            font_size: size,
+            font: font.clone().into(),
+            font_size: FontSize::Px(size),
             ..default()
         },
         TextColor(color),
@@ -126,6 +127,7 @@ fn button<T: Component>(action: T) -> impl Bundle {
         Button,
         action,
         Node {
+            border_radius: BorderRadius::all(px(9)),
             height: px(40),
             column_gap: px(9),
             align_items: AlignItems::Center,
@@ -133,7 +135,6 @@ fn button<T: Component>(action: T) -> impl Bundle {
             padding: UiRect::horizontal(px(13)),
             ..default()
         },
-        BorderRadius::all(px(9)),
     )
 }
 fn spawn(mut commands: Commands, assets: Res<AssetServer>, mode: Res<ViewMode>) {
@@ -172,13 +173,13 @@ fn spawn(mut commands: Commands, assets: Res<AssetServer>, mode: Res<ViewMode>) 
                     Button,
                     action,
                     Node {
+                        border_radius: BorderRadius::all(px(9)),
                         height: px(40),
                         align_items: AlignItems::Center,
                         column_gap: px(6),
                         padding: UiRect::horizontal(px(9)),
                         ..default()
                     },
-                    BorderRadius::all(px(9)),
                     BackgroundColor(Color::NONE),
                 ));
                 match action {
@@ -250,6 +251,7 @@ fn spawn(mut commands: Commands, assets: Res<AssetServer>, mode: Res<ViewMode>) 
                     if tab == Tab::Upgrades {
                         b.spawn((
                             Node {
+                                border_radius: BorderRadius::all(px(5)),
                                 width: px(21),
                                 height: px(21),
                                 align_items: AlignItems::Center,
@@ -258,7 +260,6 @@ fn spawn(mut commands: Commands, assets: Res<AssetServer>, mode: Res<ViewMode>) 
                                 ..default()
                             },
                             BorderColor::all(GOLD.with_alpha(0.6)),
-                            BorderRadius::all(px(5)),
                             Pickable::IGNORE,
                         ))
                         .with_child(text("U", 13., GOLD));
@@ -308,6 +309,7 @@ fn spawn(mut commands: Commands, assets: Res<AssetServer>, mode: Res<ViewMode>) 
                     FocusPolicy::Block,
                     Interaction::None,
                     Node {
+                        border_radius: BorderRadius::all(px(15)),
                         width: px(380),
                         padding: UiRect::all(px(14)),
                         border: UiRect::all(px(1)),
@@ -317,7 +319,6 @@ fn spawn(mut commands: Commands, assets: Res<AssetServer>, mode: Res<ViewMode>) 
                     },
                     BackgroundColor(Color::srgb_u8(10, 22, 36)),
                     BorderColor::all(Color::srgb_u8(47, 68, 88)),
-                    BorderRadius::all(px(15)),
                     BoxShadow::new(Color::BLACK.with_alpha(0.35), px(0), px(5), px(2), px(14)),
                 ))
                 .with_children(|menu| {
@@ -335,13 +336,13 @@ fn spawn(mut commands: Commands, assets: Res<AssetServer>, mode: Res<ViewMode>) 
                             Action::DismissManage,
                             Name::new("Close Manage"),
                             Node {
+                                border_radius: BorderRadius::all(px(9)),
                                 width: px(34),
                                 height: px(34),
                                 align_items: AlignItems::Center,
                                 justify_content: JustifyContent::Center,
                                 ..default()
                             },
-                            BorderRadius::all(px(9)),
                         ))
                         .with_child(icon("close", PAPER));
                     });
@@ -415,6 +416,7 @@ fn spawn(mut commands: Commands, assets: Res<AssetServer>, mode: Res<ViewMode>) 
                             let mut item = menu.spawn((
                                 Name::new(title),
                                 Node {
+                                    border_radius: BorderRadius::all(px(9)),
                                     width: percent(100),
                                     height: px(63),
                                     align_items: AlignItems::Center,
@@ -422,7 +424,6 @@ fn spawn(mut commands: Commands, assets: Res<AssetServer>, mode: Res<ViewMode>) 
                                     padding: UiRect::horizontal(px(12)),
                                     ..default()
                                 },
-                                BorderRadius::all(px(9)),
                             ));
                             item.insert((Button, choice));
                             if garage && !mode.connected {
@@ -453,12 +454,12 @@ fn spawn(mut commands: Commands, assets: Res<AssetServer>, mode: Res<ViewMode>) 
                                                     line.spawn((
                                                         text("J", 13., tint),
                                                         Node {
+                                                            border_radius: BorderRadius::all(px(4)),
                                                             padding: UiRect::horizontal(px(5)),
                                                             border: UiRect::all(px(1)),
                                                             ..default()
                                                         },
                                                         BorderColor::all(tint.with_alpha(0.5)),
-                                                        BorderRadius::all(px(4)),
                                                     ));
                                                 }
                                             });

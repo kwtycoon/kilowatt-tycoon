@@ -1,5 +1,6 @@
 //! Operations keeps active faults, the repair queue and equipment health together.
 
+use crate::ui::input::{Button, Interaction};
 use bevy::ecs::hierarchy::ChildSpawnerCommands;
 use bevy::prelude::*;
 
@@ -222,6 +223,7 @@ fn spawn_technician_section(
     parent
         .spawn((
             Node {
+                border_radius: BorderRadius::all(Val::Px(6.0)),
                 width: Val::Percent(100.0),
                 padding: UiRect::all(Val::Px(10.0)),
                 flex_direction: FlexDirection::Column,
@@ -229,7 +231,6 @@ fn spawn_technician_section(
                 ..default()
             },
             BackgroundColor(Color::srgb(0.1, 0.15, 0.2)),
-            BorderRadius::all(Val::Px(6.0)),
         ))
         .with_children(|section| {
             section
@@ -252,7 +253,7 @@ fn spawn_technician_section(
                     header.spawn((
                         Text::new("Technician"),
                         TextFont {
-                            font_size: 14.0,
+                            font_size: FontSize::Px(14.0),
                             ..default()
                         },
                         TextColor(colors::TEXT_PRIMARY),
@@ -311,6 +312,7 @@ fn spawn_equipment_section(
     parent
         .spawn((
             Node {
+                border_radius: BorderRadius::all(Val::Px(6.0)),
                 width: Val::Percent(100.0),
                 padding: UiRect::all(Val::Px(10.0)),
                 flex_direction: FlexDirection::Column,
@@ -318,7 +320,6 @@ fn spawn_equipment_section(
                 ..default()
             },
             BackgroundColor(Color::srgb(0.12, 0.12, 0.15)),
-            BorderRadius::all(Val::Px(6.0)),
         ))
         .with_children(|section| {
             section
@@ -341,7 +342,7 @@ fn spawn_equipment_section(
                     header.spawn((
                         Text::new("Station equipment"),
                         TextFont {
-                            font_size: 14.0,
+                            font_size: FontSize::Px(14.0),
                             ..default()
                         },
                         TextColor(colors::TEXT_PRIMARY),
@@ -421,6 +422,7 @@ fn spawn_faults_section(
     parent
         .spawn((
             Node {
+                border_radius: BorderRadius::all(Val::Px(6.0)),
                 width: Val::Percent(100.0),
                 padding: UiRect::all(Val::Px(10.0)),
                 flex_direction: FlexDirection::Column,
@@ -432,14 +434,13 @@ fn spawn_faults_section(
             } else {
                 Color::srgb(0.20, 0.12, 0.13)
             }),
-            BorderRadius::all(Val::Px(6.0)),
         ))
         .with_children(|section| {
             if faulted.is_empty() {
                 section.spawn((
                     Text::new("No active faults"),
                     TextFont {
-                        font_size: 14.,
+                        font_size: FontSize::Px(14.),
                         ..default()
                     },
                     TextColor(colors::TYCOON_GREEN),
@@ -466,7 +467,7 @@ fn spawn_faults_section(
                     header.spawn((
                         Text::new(format!("Active faults  ·  {}", faulted.len())),
                         TextFont {
-                            font_size: 14.0,
+                            font_size: FontSize::Px(14.0),
                             ..default()
                         },
                         TextColor(colors::TEXT_PRIMARY),
@@ -506,6 +507,7 @@ fn spawn_rf_stats_section(
     parent
         .spawn((
             Node {
+                border_radius: BorderRadius::all(Val::Px(6.0)),
                 width: Val::Percent(100.0),
                 padding: UiRect::all(Val::Px(10.0)),
                 flex_direction: FlexDirection::Column,
@@ -513,7 +515,6 @@ fn spawn_rf_stats_section(
                 ..default()
             },
             BackgroundColor(Color::srgb(0.12, 0.12, 0.15)),
-            BorderRadius::all(Val::Px(6.0)),
         ))
         .with_children(|section| {
             section
@@ -528,7 +529,7 @@ fn spawn_rf_stats_section(
                     header.spawn((
                         Text::new(title),
                         TextFont {
-                            font_size: 14.0,
+                            font_size: FontSize::Px(14.0),
                             ..default()
                         },
                         TextColor(colors::TEXT_PRIMARY),
@@ -600,7 +601,7 @@ fn spawn_stat_row(parent: &mut ChildSpawnerCommands, label: &str, value: &str, v
             row.spawn((
                 Text::new(label),
                 TextFont {
-                    font_size: 12.0,
+                    font_size: FontSize::Px(12.0),
                     ..default()
                 },
                 TextColor(Color::srgb(0.6, 0.6, 0.6)),
@@ -608,7 +609,7 @@ fn spawn_stat_row(parent: &mut ChildSpawnerCommands, label: &str, value: &str, v
             row.spawn((
                 Text::new(value),
                 TextFont {
-                    font_size: 12.0,
+                    font_size: FontSize::Px(12.0),
                     ..default()
                 },
                 TextColor(value_color),
@@ -620,23 +621,23 @@ fn spawn_progress_bar(parent: &mut ChildSpawnerCommands, progress: f32, fill_col
     parent
         .spawn((
             Node {
+                border_radius: BorderRadius::all(Val::Px(3.0)),
                 width: Val::Percent(100.0),
                 height: Val::Px(6.0),
                 margin: UiRect::top(Val::Px(4.0)),
                 ..default()
             },
             BackgroundColor(Color::srgb(0.2, 0.2, 0.2)),
-            BorderRadius::all(Val::Px(3.0)),
         ))
         .with_children(|bar_bg| {
             bar_bg.spawn((
                 Node {
+                    border_radius: BorderRadius::all(Val::Px(3.0)),
                     width: Val::Percent(progress * 100.0),
                     height: Val::Percent(100.0),
                     ..default()
                 },
                 BackgroundColor(fill_color),
-                BorderRadius::all(Val::Px(3.0)),
             ));
         });
 }
@@ -655,7 +656,7 @@ fn spawn_service_list(
     parent.spawn((
         Text::new(prompt),
         TextFont {
-            font_size: 14.,
+            font_size: FontSize::Px(14.),
             ..default()
         },
         TextColor(colors::TEXT_PRIMARY),
@@ -710,6 +711,7 @@ fn spawn_cabinet_row(
 
     let mut button = parent.spawn((
         Node {
+            border_radius: BorderRadius::all(Val::Px(6.0)),
             width: Val::Percent(100.0),
             padding: UiRect::new(Val::Px(8.0), Val::Px(8.0), Val::Px(6.0), Val::Px(6.0)),
             flex_direction: FlexDirection::Row,
@@ -722,7 +724,6 @@ fn spawn_cabinet_row(
         } else {
             Color::srgb(0.18, 0.12, 0.12)
         }),
-        BorderRadius::all(Val::Px(6.0)),
     ));
     // Multiple subscriptions can share a layout and its default name.
     let station = other_site.map(|name| match target {
@@ -766,7 +767,7 @@ fn spawn_cabinet_row(
                 None => format!("{} · {reason}", charger.name),
             }),
             TextFont {
-                font_size: 12.0,
+                font_size: FontSize::Px(12.0),
                 ..default()
             },
             TextColor(status_color),
@@ -776,7 +777,7 @@ fn spawn_cabinet_row(
             row.spawn((
                 Text::new("Inspect"),
                 TextFont {
-                    font_size: 12.,
+                    font_size: FontSize::Px(12.),
                     ..default()
                 },
                 TextColor(colors::TEXT_PRIMARY),

@@ -8,7 +8,7 @@ publish = false
 [dependencies]
 chrono = { version = "0.4", default-features = false, features = ["serde"] }
 kwt-engine = { path = "../kwt-engine", features = ["northstar"] }
-bevy = { version = "0.17", default-features = false, features = ["std"] }
+bevy.workspace = true
 serde = { version = "1", features = ["derive"] }
 # Keep f32 tariff and meter values in their original decimal representation.
 serde_json = { version = "1", features = ["arbitrary_precision", "float_roundtrip"] }

@@ -15,6 +15,7 @@ use bevy::{
     time::TimeUpdateStrategy,
 };
 use bevy_northstar::prelude::AgentPos;
+use kilowatt_tycoon::ui::input::Interaction;
 use kilowatt_tycoon::{
     components::{
         Charger, Driver, DriverState, MovementPhase, PatienceLevel, VehicleMovement, VehicleType,

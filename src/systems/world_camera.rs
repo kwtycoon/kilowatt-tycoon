@@ -282,8 +282,12 @@ pub(crate) fn update_world_camera_layout(
 pub fn setup_camera(mut commands: Commands) {
     // World camera: renders ONLY into the non-UI viewport.
     // The viewport, position, and fit zoom are computed/updated by `update_world_camera_layout`.
+    // Both WebGL cameras share a single-sample target, just as in 3D.
+    // Avoid resolving two multisampled buffers on high-DPI displays.
     commands.spawn((
         Camera2d,
+        #[cfg(target_arch = "wasm32")]
+        Msaa::Off,
         Camera {
             order: 0,
             ..default()
@@ -303,6 +307,8 @@ pub fn setup_camera(mut commands: Commands) {
     // UI camera: renders UI across the full window, on top of the world.
     commands.spawn((
         Camera2d,
+        #[cfg(target_arch = "wasm32")]
+        Msaa::Off,
         Camera {
             order: 1,
             clear_color: ClearColorConfig::None,

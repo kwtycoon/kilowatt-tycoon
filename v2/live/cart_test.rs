@@ -3,6 +3,7 @@
 use super::*;
 use crate::live::host::{Order, Patrol};
 use kilowatt_tycoon::components::FaultType;
+use kilowatt_tycoon::ui::input::Interaction;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Stage {

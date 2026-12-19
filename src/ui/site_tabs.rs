@@ -1,5 +1,6 @@
 //! Site switcher tabs - UI for switching between owned sites
 
+use crate::ui::input::{Button, Interaction};
 use bevy::ecs::hierarchy::ChildSpawnerCommands;
 use bevy::prelude::*;
 
@@ -69,7 +70,7 @@ pub fn update_site_tabs(
                 ChildOf(strip),
                 Text::new("No sites owned. Visit Rent tab to get started."),
                 TextFont {
-                    font_size: 12.0,
+                    font_size: FontSize::Px(12.0),
                     ..default()
                 },
                 TextColor(Color::srgb(0.6, 0.6, 0.6)),
@@ -82,13 +83,13 @@ pub fn update_site_tabs(
                     Button,
                     SiteTab { site_id },
                     Node {
+                        border_radius: BorderRadius::all(Val::Px(6.0)),
                         padding: UiRect::all(Val::Px(8.0)),
                         column_gap: Val::Px(6.0),
                         align_items: AlignItems::Center,
                         ..default()
                     },
                     BackgroundColor::default(),
-                    BorderRadius::all(Val::Px(6.0)),
                 ))
                 .id();
             let name = commands
@@ -96,7 +97,7 @@ pub fn update_site_tabs(
                     ChildOf(button),
                     Text::default(),
                     TextFont {
-                        font_size: 13.0,
+                        font_size: FontSize::Px(13.0),
                         ..default()
                     },
                     TextColor(Color::WHITE),
@@ -107,7 +108,7 @@ pub fn update_site_tabs(
                     ChildOf(button),
                     Text::default(),
                     TextFont {
-                        font_size: 11.0,
+                        font_size: FontSize::Px(11.0),
                         ..default()
                     },
                     TextColor(Color::srgb(0.4, 0.9, 0.4)),

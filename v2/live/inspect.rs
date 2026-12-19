@@ -4,6 +4,7 @@ use bevy::{
     prelude::*,
     ui::{FocusPolicy, UiSystems},
 };
+use kilowatt_tycoon::ui::input::{Button, Interaction};
 use kilowatt_tycoon::{
     components::{
         BelongsToSite, Charger, ChargerEconomy, ChargerState, Driver, DriverState, FaultType,
@@ -128,11 +129,11 @@ fn column(gap: f32) -> Node {
 fn card() -> impl Bundle {
     (
         Node {
+            border_radius: BorderRadius::all(px(10.)),
             padding: UiRect::axes(px(14.), px(10.)),
             ..column(7.)
         },
         BackgroundColor(TILE),
-        BorderRadius::all(px(10.)),
     )
 }
 
@@ -140,8 +141,8 @@ fn label(font: &Handle<Font>, value: &str, size: f32, color: Color) -> impl Bund
     (
         Text::new(value),
         TextFont {
-            font: font.clone(),
-            font_size: size,
+            font: font.clone().into(),
+            font_size: FontSize::Px(size),
             ..default()
         },
         TextColor(color),
@@ -164,23 +165,23 @@ fn track(parent: &mut ChildSpawnerCommands, gauge: Gauge, color: Color) {
     parent
         .spawn((
             Node {
+                border_radius: BorderRadius::all(px(3.)),
                 width: percent(100.),
                 height: px(6.),
                 flex_shrink: 0.,
                 ..default()
             },
             BackgroundColor(INK),
-            BorderRadius::all(px(3.)),
         ))
         .with_child((
             gauge,
             Node {
+                border_radius: BorderRadius::all(px(3.)),
                 width: px(0.),
                 height: percent(100.),
                 ..default()
             },
             BackgroundColor(color),
-            BorderRadius::all(px(3.)),
         ));
 }
 
@@ -189,6 +190,7 @@ fn button(grow: bool, height: f32) -> impl Bundle {
         Button,
         InspectorButton,
         Node {
+            border_radius: BorderRadius::all(px(7.)),
             height: px(height),
             min_width: px(height),
             flex_shrink: 0.,
@@ -201,7 +203,6 @@ fn button(grow: bool, height: f32) -> impl Bundle {
         },
         BackgroundColor(BUTTON),
         BorderColor::all(LINE),
-        BorderRadius::all(px(7.)),
     )
 }
 
@@ -217,6 +218,7 @@ fn mount(
             .entity(root)
             .insert((
                 Node {
+                    border_radius: BorderRadius::all(px(16.)),
                     position_type: PositionType::Absolute,
                     right: px(16.),
                     top: px(112.),
@@ -233,7 +235,6 @@ fn mount(
                 Interaction::None,
                 FocusPolicy::Block,
                 BackgroundColor(PANEL.with_alpha(0.985)),
-                BorderRadius::all(px(16.)),
                 BorderColor::all(LINE),
                 BoxShadow::new(
                     Color::BLACK.with_alpha(0.28),
@@ -248,13 +249,13 @@ fn mount(
                     title
                         .spawn((
                             Node {
+                                border_radius: BorderRadius::all(px(11.)),
                                 width: px(44.),
                                 height: px(44.),
                                 padding: UiRect::all(px(7.)),
                                 ..default()
                             },
                             BackgroundColor(GOLD.with_alpha(0.11)),
-                            BorderRadius::all(px(11.)),
                         ))
                         .with_child((
                             ImageNode {
@@ -322,12 +323,12 @@ fn mount(
                         .spawn((
                             Button,
                             InspectorButton,
-                            BorderRadius::all(px(7.)),
                             BackgroundColor(BUTTON),
                             BorderColor::all(LINE),
                             super::workshop::Open,
                             Name::new("Inspect connector"),
                             Node {
+                                border_radius: BorderRadius::all(px(7.)),
                                 width: percent(100.),
                                 height: px(34.),
                                 flex_shrink: 0.,
@@ -346,6 +347,7 @@ fn mount(
                             super::garage::Open,
                             Name::new("Garage · work on site"),
                             Node {
+                                border_radius: BorderRadius::all(px(8.)),
                                 width: percent(100.),
                                 height: px(42.),
                                 flex_shrink: 0.,
@@ -355,7 +357,6 @@ fn mount(
                                 ..default()
                             },
                             BackgroundColor(Color::srgb_u8(23, 71, 69)),
-                            BorderRadius::all(px(8.)),
                         ))
                         .with_children(|r| {
                             r.spawn((

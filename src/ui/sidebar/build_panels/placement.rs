@@ -7,6 +7,7 @@ use crate::resources::{
     StructureSize,
 };
 use crate::systems::{build_input::validate_placement_with_kit, garage::Kit};
+use crate::ui::input::Interaction;
 use bevy::prelude::*;
 
 #[derive(Component)]
@@ -17,7 +18,7 @@ pub(super) fn spawn(panel: &mut ChildSpawnerCommands, section: ActivePanel) {
         PlacementHint(section),
         Text::default(),
         TextFont {
-            font_size: 12.,
+            font_size: FontSize::Px(12.),
             ..default()
         },
         TextColor(Color::WHITE),
@@ -373,7 +374,7 @@ mod tests {
         data::tiled_loader::{build_site_grid_from_map, extract_template_from_map},
         resources::ChargerPadType,
     };
-    use bevy_ecs_tiled::prelude::tiled;
+    use bevy_ecs_tiled::tiled;
 
     fn authored_site(file: &str, kind: SiteArchetype) -> SiteState {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/maps");

@@ -2,6 +2,7 @@
 //! check, including the reviewed station, prerequisites and timed promotions.
 use super::{ActivePanel, colors, panel::spawn_panel_container};
 use crate::resources::{GameState, ImageAssets, MultiSiteManager, SiteId, SiteUpgrades, UpgradeId};
+use crate::ui::input::{Button, Interaction};
 use bevy::prelude::*;
 
 #[derive(Component)]
@@ -31,7 +32,7 @@ pub(super) fn spawn_upgrades_panel(parent: &mut ChildSpawnerCommands, art: &Imag
             panel.spawn((
                 Text::new("Station upgrades"),
                 TextFont {
-                    font_size: 17.,
+                    font_size: FontSize::Px(17.),
                     ..default()
                 },
                 TextColor(colors::TEXT_PRIMARY),
@@ -39,7 +40,7 @@ pub(super) fn spawn_upgrades_panel(parent: &mut ChildSpawnerCommands, art: &Imag
             panel.spawn((
                 Text::new("Select an available upgrade to buy it for this station."),
                 TextFont {
-                    font_size: 12.,
+                    font_size: FontSize::Px(12.),
                     ..default()
                 },
                 TextColor(colors::TEXT_SECONDARY),
@@ -59,6 +60,7 @@ pub(super) fn spawn_upgrades_panel(parent: &mut ChildSpawnerCommands, art: &Imag
                             upgrade_id: offer.id,
                         },
                         Node {
+                            border_radius: BorderRadius::all(px(6)),
                             width: percent(100),
                             padding: UiRect::all(px(9)),
                             row_gap: px(5),
@@ -67,7 +69,6 @@ pub(super) fn spawn_upgrades_panel(parent: &mut ChildSpawnerCommands, art: &Imag
                             ..default()
                         },
                         BackgroundColor(colors::BUTTON_NORMAL),
-                        BorderRadius::all(px(6)),
                     ))
                     .with_children(|card| {
                         card.spawn((
@@ -93,7 +94,7 @@ pub(super) fn spawn_upgrades_panel(parent: &mut ChildSpawnerCommands, art: &Imag
                             line.spawn((
                                 Text::new(offer.name),
                                 TextFont {
-                                    font_size: 12.,
+                                    font_size: FontSize::Px(12.),
                                     ..default()
                                 },
                                 TextColor(colors::TEXT_PRIMARY),
@@ -106,7 +107,7 @@ pub(super) fn spawn_upgrades_panel(parent: &mut ChildSpawnerCommands, art: &Imag
                             line.spawn((
                                 Text::default(),
                                 TextFont {
-                                    font_size: 12.,
+                                    font_size: FontSize::Px(12.),
                                     ..default()
                                 },
                                 TextColor(colors::TYCOON_GREEN),
@@ -121,7 +122,7 @@ pub(super) fn spawn_upgrades_panel(parent: &mut ChildSpawnerCommands, art: &Imag
                         card.spawn((
                             Text::new(offer.description),
                             TextFont {
-                                font_size: 11.,
+                                font_size: FontSize::Px(11.),
                                 ..default()
                             },
                             TextColor(colors::TEXT_SECONDARY),

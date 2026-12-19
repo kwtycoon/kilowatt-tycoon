@@ -20,6 +20,7 @@ use bevy::{
     ui::UiGlobalTransform,
     window::PrimaryWindow,
 };
+use kilowatt_tycoon::ui::input::Button;
 use kilowatt_tycoon::{
     audio::SoundEnabled,
     components::{Charger, Driver, SiteRoot},
@@ -138,6 +139,7 @@ fn click(
             .bypass_change_detection()
             .set_cursor_position(Some(pos));
         wheel.write(MouseWheel {
+            phase: bevy::input::touch::TouchPhase::Moved,
             window: id,
             unit: MouseScrollUnit::Line,
             x: 0.,
@@ -151,6 +153,7 @@ fn click(
             .bypass_change_detection()
             .set_cursor_position(Some(center));
         wheel.write(MouseWheel {
+            phase: bevy::input::touch::TouchPhase::Moved,
             window: id,
             unit: MouseScrollUnit::Line,
             x: 0.,

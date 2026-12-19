@@ -30,6 +30,7 @@ pub(super) fn direct_doc(
     parts: Query<&Children>,
     cloth: Query<&MeshMaterial3d<StandardMaterial>>,
     files: Res<Assets<bevy::gltf::Gltf>>,
+    surfaces: Res<crate::live::models::Surfaces>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut mats: ResMut<Assets<StandardMaterial>>,
 ) {
@@ -60,8 +61,9 @@ pub(super) fn direct_doc(
         let mut glove = vec![];
         for (_, file) in files.iter() {
             for (name, id) in &file.named_materials {
+                let id = surfaces.get(id);
                 if name.as_ref() == "Doc / Field coat"
-                    && let Some(m) = mats.get_mut(id)
+                    && let Some(mut m) = mats.get_mut(id)
                 {
                     m.base_color = Color::srgb(0.78, 0.60, 0.39);
                 }

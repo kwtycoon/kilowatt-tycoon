@@ -15,6 +15,7 @@ use bevy::{
     time::TimeUpdateStrategy,
     ui::{CalculatedClip, UiGlobalTransform},
 };
+use kilowatt_tycoon::ui::input::Interaction;
 use kilowatt_tycoon::{
     components::{
         Charger, ChargerTier, FaultType, LeadWear, PatienceLevel, SeveredCable, VehicleType,
@@ -678,9 +679,11 @@ fn press(
             assert!(returns.next().is_none(), "duplicate return button");
             let rect = Rect::from_center_size(pose.translation, node.size());
             let screen = Rect::from_corners(Vec2::ZERO, window.physical_size().as_vec2());
-            let visible = clip.map_or(screen, |c| screen.intersect(c.clip));
             assert!(node.size().y / window.scale_factor() >= 44.);
-            assert_eq!(rect.intersect(visible), rect, "receipt clipped the exit");
+            assert!(
+                super::fully_visible(rect, screen, clip),
+                "receipt clipped the exit"
+            );
         }
         assert_eq!(w.test, Test::Loaded);
         assert_eq!(w.exposures > 0, t.live);

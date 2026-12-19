@@ -1,5 +1,6 @@
 //! Click-to-select interaction system
 
+use crate::ui::input::Interaction;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 

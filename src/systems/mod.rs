@@ -178,7 +178,7 @@ impl Plugin for SystemsPlugin {
             Update,
             update_ambient_sprite_positions
                 .in_set(GameSystemSet::SpriteUpdate)
-                .run_if(is_playing.and(is_station_open)),
+                .run_if(is_playing.and_then(is_station_open)),
         );
 
         // Sprite systems - run when game is visible (Playing, Paused, or GameOver)

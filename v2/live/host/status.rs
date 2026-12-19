@@ -3,6 +3,7 @@
 use super::*;
 use crate::live::inspect::{DIM, MINT, PANEL, PAPER, TILE};
 use kilowatt_tycoon::resources::{HeroAssignment, Spare};
+use kilowatt_tycoon::ui::input::{Button, Interaction};
 
 #[derive(Component)]
 struct Prompt(f32);
@@ -177,8 +178,8 @@ fn prompt(
         return;
     }
     let font = TextFont {
-        font: server.load("kw://v2/art/Lato-Bold.ttf"),
-        font_size: 16. * scale,
+        font: server.load("kw://v2/art/Lato-Bold.ttf").into(),
+        font_size: FontSize::Px(16. * scale),
         ..default()
     };
     commands
@@ -189,8 +190,8 @@ fn prompt(
             Interaction::None,
             BackgroundColor(PANEL.with_alpha(0.97)),
             BorderColor::all(MINT.with_alpha(0.33)),
-            BorderRadius::all(px(13)),
             Node {
+                border_radius: BorderRadius::all(px(13)),
                 position_type: PositionType::Absolute,
                 right: px(16),
                 bottom: px(84),
@@ -225,8 +226,8 @@ fn prompt(
                 Visit,
                 Button,
                 BackgroundColor(TILE),
-                BorderRadius::all(px(8)),
                 Node {
+                    border_radius: BorderRadius::all(px(8)),
                     display: watch,
                     padding: UiRect::axes(px(12. * scale), px(8. * scale)),
                     ..default()
@@ -248,8 +249,8 @@ fn prompt(
                 Name::new(button),
                 cmd,
                 BackgroundColor(TILE),
-                BorderRadius::all(px(8)),
                 Node {
+                    border_radius: BorderRadius::all(px(8)),
                     padding: UiRect::axes(px(12. * scale), px(8. * scale)),
                     ..default()
                 },

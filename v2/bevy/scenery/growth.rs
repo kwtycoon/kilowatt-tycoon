@@ -18,13 +18,16 @@ const SOLID: [f32; 2] = [0.0078125; 2];
 
 pub(in super::super) fn leaves(server: &AssetServer) -> StandardMaterial {
     let map = |path: &'static str, is_srgb: bool| {
-        server.load_with_settings::<Image, ImageLoaderSettings>(path, move |s| {
-            s.is_srgb = is_srgb;
-            s.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
-                anisotropy_clamp: 4,
-                ..ImageSamplerDescriptor::linear()
-            });
-        })
+        server
+            .load_builder()
+            .with_settings::<ImageLoaderSettings>(move |s| {
+                s.is_srgb = is_srgb;
+                s.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+                    anisotropy_clamp: 4,
+                    ..ImageSamplerDescriptor::linear()
+                });
+            })
+            .load(path)
     };
     StandardMaterial {
         base_color_texture: Some(map("kw://v2/art/botany/leaves.ktx2", true)),

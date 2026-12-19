@@ -436,7 +436,7 @@ impl Reel {
                 moving.last = target;
             }
             moving.cable.advance(target, dt);
-            if let Some(mesh) = meshes.get_mut(&moving.mesh) {
+            if let Some(mut mesh) = meshes.get_mut(&moving.mesh) {
                 *mesh = stock
                     .suspension
                     .wire(model, self.side, &moving.cable.points);

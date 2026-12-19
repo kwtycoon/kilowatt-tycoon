@@ -6,6 +6,7 @@
 //! - Solar stats (installed, current generation)
 //! - BESS stats (capacity, SOC, charge/discharge)
 
+use crate::ui::input::{Button, Interaction};
 use bevy::prelude::*;
 
 use crate::resources::GameClock;
@@ -91,7 +92,7 @@ pub fn setup_power_panel(mut commands: Commands, existing: Query<Entity, With<Po
                     header.spawn((
                         Text::new("POWER & UTILITY"),
                         TextFont {
-                            font_size: 16.0,
+                            font_size: FontSize::Px(16.0),
                             ..default()
                         },
                         TextColor(colors::TEXT_PRIMARY),
@@ -114,7 +115,7 @@ pub fn setup_power_panel(mut commands: Commands, existing: Query<Entity, With<Po
                         .with_child((
                             Text::new("X"),
                             TextFont {
-                                font_size: 14.0,
+                                font_size: FontSize::Px(14.0),
                                 ..default()
                             },
                             TextColor(colors::TEXT_PRIMARY),
@@ -136,7 +137,7 @@ pub fn setup_power_panel(mut commands: Commands, existing: Query<Entity, With<Po
             panel.spawn((
                 Text::new("TARIFF"),
                 TextFont {
-                    font_size: 14.0,
+                    font_size: FontSize::Px(14.0),
                     ..default()
                 },
                 TextColor(colors::SECTION_HEADER),
@@ -146,7 +147,7 @@ pub fn setup_power_panel(mut commands: Commands, existing: Query<Entity, With<Po
                     "Off-Peak: $0.12/kWh\nOn-Peak: $0.28/kWh\nDemand: $15/kW\nPeriod: Off-Peak",
                 ),
                 TextFont {
-                    font_size: 12.0,
+                    font_size: FontSize::Px(12.0),
                     ..default()
                 },
                 TextColor(colors::TEXT_VALUE),
@@ -167,7 +168,7 @@ pub fn setup_power_panel(mut commands: Commands, existing: Query<Entity, With<Po
             panel.spawn((
                 Text::new("METERING"),
                 TextFont {
-                    font_size: 14.0,
+                    font_size: FontSize::Px(14.0),
                     ..default()
                 },
                 TextColor(colors::SECTION_HEADER),
@@ -175,7 +176,7 @@ pub fn setup_power_panel(mut commands: Commands, existing: Query<Entity, With<Po
             panel.spawn((
                 Text::new("Grid: 0 kW\nImported: 0 kWh\n15-min Avg: 0 kW\nPeak: 0 kW"),
                 TextFont {
-                    font_size: 12.0,
+                    font_size: FontSize::Px(12.0),
                     ..default()
                 },
                 TextColor(colors::TEXT_VALUE),
@@ -196,7 +197,7 @@ pub fn setup_power_panel(mut commands: Commands, existing: Query<Entity, With<Po
             panel.spawn((
                 Text::new("SOLAR"),
                 TextFont {
-                    font_size: 14.0,
+                    font_size: FontSize::Px(14.0),
                     ..default()
                 },
                 TextColor(colors::SECTION_HEADER),
@@ -204,7 +205,7 @@ pub fn setup_power_panel(mut commands: Commands, existing: Query<Entity, With<Po
             panel.spawn((
                 Text::new("Installed: 0 kW\nGenerating: 0 kW\nTotal: 0 kWh"),
                 TextFont {
-                    font_size: 12.0,
+                    font_size: FontSize::Px(12.0),
                     ..default()
                 },
                 TextColor(colors::TEXT_VALUE),
@@ -225,7 +226,7 @@ pub fn setup_power_panel(mut commands: Commands, existing: Query<Entity, With<Po
             panel.spawn((
                 Text::new("BATTERY"),
                 TextFont {
-                    font_size: 14.0,
+                    font_size: FontSize::Px(14.0),
                     ..default()
                 },
                 TextColor(colors::SECTION_HEADER),
@@ -233,7 +234,7 @@ pub fn setup_power_panel(mut commands: Commands, existing: Query<Entity, With<Po
             panel.spawn((
                 Text::new("Capacity: 0 kWh / 0 kW\nSOC: 0 kWh (0%)\nPower: 0 kW"),
                 TextFont {
-                    font_size: 12.0,
+                    font_size: FontSize::Px(12.0),
                     ..default()
                 },
                 TextColor(colors::TEXT_VALUE),

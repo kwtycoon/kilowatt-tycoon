@@ -7,20 +7,24 @@ publish = false
 
 # The game opts into Northstar debug drawing separately.
 [features]
-northstar = ["dep:bevy_northstar", "dep:blake3", "dep:xml-rs", "rand/default", "dep:rand_chacha"]
+northstar = ["dep:bevy_northstar", "dep:blake3", "dep:xml-rs", "rand/default", "dep:rand_chacha", "dep:getrandom"]
 
 [dependencies]
 blake3 = { version = "1", default-features = false, optional = true }
 xml-rs = { version = "0.8", optional = true }
 chrono = { version = "0.4", default-features = false }
 log = "0.4"
-tiled = { version = "0.15", default-features = false }
+tiled = { version = "0.16", default-features = false }
 rand = { version = "0.9", default-features = false }
 rand_chacha = { version = "0.9", default-features = false, optional = true }
-bevy_northstar = { version = "0.5.0", default-features = false, optional = true }
-bevy = { version = "0.17", default-features = false, features = ["std"] }
+bevy_northstar = { workspace = true, optional = true }
+bevy.workspace = true
 serde = { version = "1", features = ["derive"] }
 rust_decimal = "1.40"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+# rand 0.9 needs the browser backend when the traffic simulator is enabled.
+getrandom = { version = "0.3", features = ["wasm_js"], optional = true }
 
 [dev-dependencies]
 serde_json = { version = "1", features = ["float_roundtrip"] }

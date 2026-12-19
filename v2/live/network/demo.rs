@@ -51,7 +51,7 @@ pub(super) fn install(app: &mut App, screenshot: bool) -> Result<(), String> {
     if screenshot {
         app.add_systems(Last, capture.run_if(in_state(AppState::Playing)));
     } else {
-        app.insert_non_send_resource(Demo {
+        app.insert_non_send(Demo {
             network,
             origin_ms: None,
         });

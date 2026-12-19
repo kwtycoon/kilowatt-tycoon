@@ -1,32 +1,31 @@
 // Store masked foliage in the same G-buffer and shadow map as the street.
 // The forward path applies the identical surface response on WebGL.
-#import bevy_pbr::{pbr_fragment::pbr_input_from_standard_material, pbr_functions::alpha_discard}
-#ifdef PREPASS_PIPELINE
-#import bevy_pbr::{pbr_deferred_functions::deferred_output, prepass_io::{VertexOutput, FragmentOutput}}
-#else
-#import bevy_pbr::{
-    forward_io::{VertexOutput, FragmentOutput},
-    pbr_functions::main_pass_post_lighting_processing,
-}
-#import kilowatt::forward::shade
-#endif
-#ifdef VISIBILITY_RANGE_DITHER
-#import bevy_pbr::pbr_functions::visibility_range_dither
-#endif
+import bevy_pbr::render::{pbr_fragment::pbr_input_from_standard_material, pbr_functions::alpha_discard};
+@if(PREPASS_PIPELINE)
+import bevy_pbr::{deferred::functions::deferred_output, prepass::io::{VertexOutput, FragmentOutput}};
+@if(!PREPASS_PIPELINE)
+import bevy_pbr::render::{
+        forward_io::{VertexOutput, FragmentOutput},
+        pbr_functions::main_pass_post_lighting_processing,
+    };
+@if(!PREPASS_PIPELINE)
+import kilowatt_tycoon::forward::shade;
+@if(VISIBILITY_RANGE_DITHER)
+import bevy_pbr::render::pbr_functions::visibility_range_dither;
 
 struct Conditions {
     climate: vec4<f32>,
     sun: vec4<f32>,
 }
-@group(#{MATERIAL_BIND_GROUP}) @binding(100) var<uniform> air: Conditions;
+@group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> air: Conditions;
 
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOutput {
-#ifdef VISIBILITY_RANGE_DITHER
-    visibility_range_dither(in.position, in.visibility_range_dither);
-#endif
+    @if(VISIBILITY_RANGE_DITHER) {
+        visibility_range_dither(in.position, in.visibility_range_dither);
+    }
     var pbr = pbr_input_from_standard_material(in,front);
-    let pigment = alpha_discard(pbr.material,pbr.material.base_color);
+    let pigment = alpha_discard(pbr.material.flags, pbr.material.alpha_cutoff, pbr.material.base_color);
     let rain = air.climate.z;
     var colour = pigment.rgb;
     if air.climate.x > 0.5 {
@@ -54,11 +53,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
         pbr.material.perceptual_roughness=0.93-0.21*rain;
     }
     pbr.material.base_color=vec4(colour,pigment.a);
-#ifdef PREPASS_PIPELINE
-    return deferred_output(in,pbr);
-#else
-    var out: FragmentOutput;
-    out.color=main_pass_post_lighting_processing(pbr,shade(pbr));
-    return out;
-#endif
+    @if(PREPASS_PIPELINE) {
+        return deferred_output(in,pbr);
+    }
+    @else {
+        var out: FragmentOutput;
+        out.color=main_pass_post_lighting_processing(pbr,shade(pbr));
+        return out;
+    }
 }

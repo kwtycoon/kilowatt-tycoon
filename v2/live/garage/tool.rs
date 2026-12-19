@@ -3,6 +3,7 @@
 use super::*;
 use Action::{Fit, FitProud, Retainer, Seat, Slip};
 use ButtonAction::{Apply, Do, PutDown, Shift};
+use kilowatt_tycoon::ui::input::Interaction;
 
 const FIT: f32 = 0.18;
 const MAX_ENTRY: f32 = 0.52;

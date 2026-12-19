@@ -127,8 +127,8 @@ fn every_screen_and_speed_has_its_own_stereo_vorbis_performance() {
             bytes: bytes.into(),
         };
         let decoder = audio.decoder();
-        assert_eq!(decoder.channels(), 2);
-        assert_eq!(decoder.sample_rate(), 44_100);
+        assert_eq!(decoder.channels().get(), 2);
+        assert_eq!(decoder.sample_rate().get(), 44_100);
         // A final padded block is audible every time the station loops.
         let end = audio.bytes.windows(4).rposition(|w| w == b"OggS").unwrap();
         let frames = u64::from_le_bytes(audio.bytes[end + 6..end + 14].try_into().unwrap());

@@ -67,17 +67,14 @@ pub(super) fn fit(
     energy: Res<EnergyView>,
     window: Single<&Window>,
     ui: Res<UiScale>,
-    mut root: Single<(Entity, &mut EnergyPanel, &mut Node, &mut BorderRadius)>,
+    mut root: Single<(Entity, &mut EnergyPanel, &mut Node)>,
     children: Query<&Children>,
-    mut parts: Query<
-        (&mut Node, Option<&mut TextFont>, Option<&mut BorderRadius>),
-        Without<EnergyPanel>,
-    >,
+    mut parts: Query<(&mut Node, Option<&mut TextFont>), Without<EnergyPanel>>,
 ) {
     if !energy.open {
         return;
     }
-    let (entity, panel, node, radius) = &mut *root;
+    let (entity, panel, node) = &mut *root;
     let Frame {
         density,
         top,
@@ -95,19 +92,19 @@ pub(super) fn fit(
     node.width = px(WIDTH * density);
     node.height = px(HEIGHT * density);
     node.border = UiRect::all(px(density));
-    **radius = BorderRadius::all(px(13. * density));
+    node.border_radius = BorderRadius::all(px(13. * density));
     for id in children.iter_descendants(*entity) {
-        let Ok((mut child, font, corners)) = parts.get_mut(id) else {
+        let Ok((mut child, font)) = parts.get_mut(id) else {
             continue;
         };
         resize(&mut child, ratio);
-        if let Some(mut font) = font {
-            font.font_size *= ratio;
-        }
-        if let Some(mut corners) = corners
-            && let Val::Px(r) = corners.top_left
+        if let Some(mut font) = font
+            && let FontSize::Px(size) = &mut font.font_size
         {
-            *corners = BorderRadius::all(px(r * ratio));
+            *size *= ratio;
+        }
+        if let Val::Px(r) = child.border_radius.top_left.x {
+            child.border_radius = BorderRadius::all(px(r * ratio));
         }
     }
 }

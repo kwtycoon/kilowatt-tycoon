@@ -4,6 +4,7 @@ use bevy::{
     prelude::*,
     ui::{UiGlobalTransform, UiSystems},
 };
+use kilowatt_tycoon::ui::input::{Button, Interaction};
 use kilowatt_tycoon::{
     resources::{BuildTool, ImageAssets, StrategyControl},
     ui,
@@ -291,6 +292,7 @@ fn captions(
 ) {
     for (entity, mut node, children, tech) in &mut bubbles {
         let accent = if tech { GOLD } else { DIM };
+        node.border_radius = BorderRadius::all(px(9.));
         node.padding = UiRect::axes(px(8.), px(6.));
         node.border = UiRect::all(px(1.));
         commands
@@ -298,7 +300,6 @@ fn captions(
             .insert((
                 BackgroundColor(INK.with_alpha(0.95)),
                 BorderColor::all(accent.with_alpha(0.75)),
-                BorderRadius::all(px(9.)),
             ))
             .with_child((
                 Node {
@@ -314,8 +315,8 @@ fn captions(
             ));
         for child in children.iter() {
             if let Ok((mut face, mut text, mut layout)) = labels.get_mut(child) {
-                face.font = font.0.clone();
-                face.font_size = 12.5;
+                face.font = font.0.clone().into();
+                face.font_size = FontSize::Px(12.5);
                 text.0 = if tech { GOLD } else { PAPER };
                 layout.justify = Justify::Center;
             }
@@ -350,7 +351,6 @@ fn prepare(
             &mut Node,
             &mut BackgroundColor,
             &mut BorderColor,
-            &mut BorderRadius,
             Option<&mut TextFont>,
             Option<&mut Text>,
             Option<&mut ImageNode>,
@@ -369,7 +369,6 @@ fn prepare(
         mut node,
         mut bg,
         mut edge,
-        mut radius,
         typeface,
         text,
         image,
@@ -414,10 +413,10 @@ fn prepare(
             node.right = px(4.);
             node.width = px(32.);
             node.height = px(32.);
-            *radius = BorderRadius::all(px(7.));
+            node.border_radius = BorderRadius::all(px(7.));
             bg.0 = BUTTON;
         } else if button && bg.0 != Color::NONE {
-            *radius = BorderRadius::all(px(7.));
+            node.border_radius = BorderRadius::all(px(7.));
             if let Ok(tool) = tools.get(e) {
                 build_row(&mut commands, &assets, &font.0, e, &mut node, tool.tool);
             } else if site {
@@ -436,7 +435,7 @@ fn prepare(
             continue;
         };
         if let Some(mut font_style) = typeface {
-            font_style.font = font.0.clone();
+            font_style.font = font.0.clone().into();
             if tool_text
                 && let Ok(row) = tools.get(parent)
                 && let Some(mut text) = text
@@ -446,27 +445,31 @@ fn prepare(
                 if tool.cost() > 0 {
                     node.margin.bottom = px(18);
                 }
-                font_style.font_size = if tool.is_charger() || tool.is_amenity() {
+                font_style.font_size = FontSize::Px(if tool.is_charger() || tool.is_amenity() {
                     16.5
                 } else {
                     15.
-                };
+                });
             } else if expanded_help {
                 node.margin = UiRect::axes(px(5.), px(7.));
-                font_style.font_size = 13.5;
+                font_style.font_size = FontSize::Px(13.5);
             } else if secondary.contains(parent) {
-                font_style.font_size = 13.;
+                font_style.font_size = FontSize::Px(13.);
             } else if parents
                 .iter_ancestors(e)
                 .any(|p| sidebar.contains(p) || sites.contains(p))
             {
-                font_style.font_size = match font_style.font_size {
-                    f if f <= 10. => 11.5,
-                    f if f <= 13. => f + 1.5,
-                    f => f,
-                };
-            } else if parents.iter_ancestors(e).any(|p| nav.contains(p)) {
-                font_style.font_size = font_style.font_size.max(14.);
+                if let FontSize::Px(size) = &mut font_style.font_size {
+                    *size = match *size {
+                        f if f <= 10. => 11.5,
+                        f if f <= 13. => f + 1.5,
+                        f => f,
+                    };
+                }
+            } else if parents.iter_ancestors(e).any(|p| nav.contains(p))
+                && let FontSize::Px(size) = &mut font_style.font_size
+            {
+                *size = size.max(14.);
             }
         }
         if let Some(mut image) = image {
@@ -547,11 +550,11 @@ fn build_row(
                 let mut line = row.spawn((
                     Detail,
                     Text::new(text),
-                    TextLayout::new_with_no_wrap(),
+                    TextLayout::default().with_no_wrap(),
                     TextColor(DIM),
                     TextFont {
-                        font: font.clone(),
-                        font_size: 13.5,
+                        font: font.clone().into(),
+                        font_size: FontSize::Px(13.5),
                         ..default()
                     },
                     Node {
@@ -575,10 +578,10 @@ fn build_row(
             .spawn((
                 Price,
                 Text::new(price),
-                TextLayout::new_with_no_wrap(),
+                TextLayout::default().with_no_wrap(),
                 TextFont {
-                    font: font.clone(),
-                    font_size: 15.,
+                    font: font.clone().into(),
+                    font_size: FontSize::Px(15.),
                     ..default()
                 },
                 Node {

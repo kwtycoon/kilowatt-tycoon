@@ -120,7 +120,7 @@ pub fn spawn_speech_bubbles(
                 bubble.spawn((
                     Text::new(display_text),
                     TextFont {
-                        font_size: 11.0,
+                        font_size: FontSize::Px(11.0),
                         ..default()
                     },
                     TextColor(colors::TEXT),
@@ -272,7 +272,7 @@ pub fn spawn_technician_speech_bubbles(
                 bubble.spawn((
                     Text::new(speech_text),
                     TextFont {
-                        font_size: 11.0,
+                        font_size: FontSize::Px(11.0),
                         ..default()
                     },
                     TextColor(tech_colors::TEXT),

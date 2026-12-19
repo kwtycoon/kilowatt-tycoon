@@ -4,6 +4,7 @@ use super::*;
 use crate::live::host::{self, Order, Patrol};
 use bevy::ecs::system::SystemParam;
 use bevy::ui::{AngularColorStop, BorderGradient, ConicGradient};
+use kilowatt_tycoon::ui::input::{Button, Interaction};
 use kilowatt_tycoon::{
     components::{BelongsToSite, Charger, ConnectorOperation, FaultType, PlugPhase},
     events::TechnicianDispatchEvent,
@@ -160,13 +161,14 @@ fn control(
                 Control::Secondary
             },
             Node {
+                border_radius: BorderRadius::all(px(8.)),
                 height: px(42),
                 padding: UiRect::horizontal(px(12)),
                 border: UiRect::all(px(1)),
                 justify_content: JustifyContent::Center,
                 ..row(6.)
             },
-            surface(if primary { MINT } else { RAISED }, 8.),
+            surface(if primary { MINT } else { RAISED }),
         ))
         .with_child(label(face, title, 15., if primary { INK } else { PAPER }));
 }
@@ -186,6 +188,7 @@ impl LotPin {
             self,
             GlobalZIndex(12),
             Node {
+                border_radius: BorderRadius::MAX,
                 display: Display::None,
                 position_type: PositionType::Absolute,
                 width: px(40. * zoom),
@@ -195,7 +198,6 @@ impl LotPin {
                 border: UiRect::all(px(3. * zoom)),
                 ..default()
             },
-            BorderRadius::MAX,
             BackgroundColor(NAVY),
             BorderColor::all(color),
         ));
@@ -204,13 +206,13 @@ impl LotPin {
             for (top, w, h) in [(37., 2., 24.), (57., 7., 7.)] {
                 p.spawn((
                     Node {
+                        border_radius: BorderRadius::MAX,
                         position_type: PositionType::Absolute,
                         top: px(top * zoom),
                         width: px(w * zoom),
                         height: px(h * zoom),
                         ..default()
                     },
-                    BorderRadius::MAX,
                     BackgroundColor(color),
                     Pickable::IGNORE,
                 ));
@@ -272,6 +274,7 @@ impl Call {
                 p.spawn((
                     ReleaseMeter(self.driver),
                     Node {
+                        border_radius: BorderRadius::MAX,
                         width: px(38),
                         height: px(38),
                         align_items: AlignItems::Center,
@@ -279,7 +282,6 @@ impl Call {
                         border: UiRect::all(px(3)),
                         ..default()
                     },
-                    BorderRadius::MAX,
                     BorderColor::all(if self.released { MINT } else { LINE }),
                     BorderGradient::default(),
                 ))

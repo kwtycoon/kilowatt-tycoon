@@ -229,9 +229,9 @@ impl Shower {
             commands.entity(self.light).insert(Visibility::Hidden);
             return;
         }
-        if let Some(mesh) = meshes.get_mut(&self.mesh) {
+        if let Some(mut mesh) = meshes.get_mut(&self.mesh) {
             animate(
-                mesh,
+                &mut mesh,
                 (anchor.translation.y - 0.06).max(0.1),
                 time,
                 &self.trail,

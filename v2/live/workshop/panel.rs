@@ -6,6 +6,7 @@ use bevy::{
     prelude::*,
     ui::{FocusPolicy, RelativeCursorPosition},
 };
+use kilowatt_tycoon::ui::input::{Button, Interaction};
 use kilowatt_tycoon::{
     components::{Charger, LeadWear},
     resources::GameState,
@@ -89,12 +90,12 @@ pub(super) fn text(font: &Handle<Font>, value: &str, size: f32, color: Color) ->
     (
         Text::new(value),
         TextFont {
-            font: font.clone(),
-            font_size: size,
+            font: font.clone().into(),
+            font_size: FontSize::Px(size),
             ..default()
         },
         TextColor(color),
-        TextLayout::new_with_no_wrap(),
+        TextLayout::default().with_no_wrap(),
         Pickable::IGNORE,
     )
 }
@@ -108,6 +109,7 @@ fn button(action: Action, width: f32, height: f32) -> impl Bundle {
         Button,
         action,
         Node {
+            border_radius: BorderRadius::all(px(8.)),
             width: if width > 0. { px(width) } else { auto() },
             height: px(height),
             flex_grow: f32::from(width <= 0.),
@@ -118,7 +120,6 @@ fn button(action: Action, width: f32, height: f32) -> impl Bundle {
             ..default()
         },
         BackgroundColor(TILE),
-        BorderRadius::all(px(8.)),
         BorderColor::all(LINE),
     )
 }
@@ -139,13 +140,13 @@ fn contact(list: &mut ChildSpawnerCommands, font: &Handle<Font>, i: usize, w: &W
         Button,
         Action::Pin(i),
         Node {
+            border_radius: BorderRadius::all(px(7.)),
             height: px(if w.cable() == Family::Mcs { 27. } else { 40. }),
             padding: UiRect::horizontal(px(12.)),
             border: UiRect::all(px(1.)),
             ..row(percent(100.), 5.)
         },
         BackgroundColor(TILE),
-        BorderRadius::all(px(7.)),
         BorderColor::all(TILE),
     ))
     .with_children(|r| {
@@ -172,23 +173,23 @@ fn contact(list: &mut ChildSpawnerCommands, font: &Handle<Font>, i: usize, w: &W
         ));
         r.spawn((
             Node {
+                border_radius: BorderRadius::all(px(4.)),
                 width: px(74.),
                 height: px(6.),
                 ..default()
             },
             BackgroundColor(INK),
-            BorderRadius::all(px(4.)),
             Pickable::IGNORE,
         ))
         .with_child((
             Bar(i),
             Node {
+                border_radius: BorderRadius::all(px(4.)),
                 width: px(0.),
                 height: percent(100.),
                 ..default()
             },
             BackgroundColor(MINT),
-            BorderRadius::all(px(4.)),
             Pickable::IGNORE,
         ));
         r.spawn((
@@ -220,28 +221,29 @@ fn slider(parent: &mut ChildSpawnerCommands, kind: impl Component, track: Timeli
         .with_children(|hit| {
             hit.spawn((
                 Node {
+                    border_radius: BorderRadius::all(px(2.)),
                     width: percent(100.),
                     height: px(4.),
                     ..default()
                 },
                 BackgroundColor(LINE),
-                BorderRadius::all(px(2.)),
                 Pickable::IGNORE,
             ))
             .with_children(|line| {
                 line.spawn((
                     track,
                     Node {
+                        border_radius: BorderRadius::all(px(2.)),
                         height: px(4.),
                         width: percent(0.),
                         ..default()
                     },
                     BackgroundColor(color),
-                    BorderRadius::all(px(2.)),
                     Pickable::IGNORE,
                 ))
                 .with_child((
                     Node {
+                        border_radius: BorderRadius::all(px(6.)),
                         position_type: PositionType::Absolute,
                         right: px(-6.),
                         top: px(-4.),
@@ -250,7 +252,6 @@ fn slider(parent: &mut ChildSpawnerCommands, kind: impl Component, track: Timeli
                         ..default()
                     },
                     BackgroundColor(PAPER),
-                    BorderRadius::all(px(6.)),
                     Pickable::IGNORE,
                 ));
             });
@@ -287,13 +288,13 @@ fn viewer(parent: &mut ChildSpawnerCommands, font: &Handle<Font>, w: &Workshop) 
             Interaction::None,
             FocusPolicy::Block,
             Node {
+                border_radius: BorderRadius::all(px(12.)),
                 width: px(width),
                 height: px(HEIGHT as f32),
                 flex_shrink: 0.,
                 overflow: Overflow::clip(),
                 ..default()
             },
-            BorderRadius::all(px(12.)),
         ))
         .with_children(|image| {
             for &inlet in w.inlets() {
@@ -303,6 +304,7 @@ fn viewer(parent: &mut ChildSpawnerCommands, font: &Handle<Font>, w: &Workshop) 
                 .spawn((
                     Timeline::Tag,
                     Node {
+                        border_radius: BorderRadius::all(px(6.)),
                         position_type: PositionType::Absolute,
                         left: px(14.),
                         top: px(14.),
@@ -310,7 +312,6 @@ fn viewer(parent: &mut ChildSpawnerCommands, font: &Handle<Font>, w: &Workshop) 
                         ..default()
                     },
                     BackgroundColor(INK.with_alpha(0.91)),
-                    BorderRadius::all(px(6.)),
                     Pickable::IGNORE,
                 ))
                 .with_child(field(font, Field::Detail, 14.));
@@ -318,6 +319,7 @@ fn viewer(parent: &mut ChildSpawnerCommands, font: &Handle<Font>, w: &Workshop) 
                 .spawn((
                     Timeline::Tray,
                     Node {
+                        border_radius: BorderRadius::all(px(8.)),
                         position_type: PositionType::Absolute,
                         left: px(14.),
                         right: px(14.),
@@ -327,7 +329,6 @@ fn viewer(parent: &mut ChildSpawnerCommands, font: &Handle<Font>, w: &Workshop) 
                         ..row(auto(), 18.)
                     },
                     BackgroundColor(INK.with_alpha(0.92)),
-                    BorderRadius::all(px(8.)),
                 ))
                 .with_children(|tray| {
                     slider(tray, Scrubber, Timeline::Track, MINT);
@@ -393,12 +394,12 @@ fn readings(parent: &mut ChildSpawnerCommands, font: &Handle<Font>, w: &Workshop
                 r.spawn((
                     Timeline::Sample,
                     Node {
+                        border_radius: BorderRadius::all(px(8.)),
                         height: px(43.),
                         padding: UiRect::axes(px(13.), px(0.)),
                         ..row(percent(100.), 16.)
                     },
                     BackgroundColor(INK),
-                    BorderRadius::all(px(8.)),
                 ))
                 .with_children(|test| {
                     test.spawn(text(font, "Test cycles", 15., GOLD));
@@ -446,6 +447,7 @@ pub(super) fn mount(commands: &mut Commands, assets: &AssetServer, c: &Charger, 
             root.spawn((
                 Frame,
                 Node {
+                    border_radius: BorderRadius::all(px(18.)),
                     height: px(DIALOG.y),
                     padding: UiRect::all(px(24.)),
                     border: UiRect::all(px(1.)),
@@ -453,7 +455,6 @@ pub(super) fn mount(commands: &mut Commands, assets: &AssetServer, c: &Charger, 
                 },
                 BackgroundColor(PANEL),
                 BorderColor::all(LINE),
-                BorderRadius::all(px(18.)),
                 BoxShadow::new(
                     Color::BLACK.with_alpha(0.33),
                     px(0.),

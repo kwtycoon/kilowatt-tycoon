@@ -51,7 +51,7 @@ pub(super) fn district(
 }
 
 fn frustum(base: f32, lip: f32, height: f32, sides: u32) -> Mesh {
-    bevy::math::primitives::ConicalFrustum {
+    bevy::shape::ConicalFrustum {
         radius_top: lip,
         radius_bottom: base,
         height,

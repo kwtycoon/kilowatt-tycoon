@@ -2,6 +2,7 @@
 //! same net-profit calculation as the full closing statement.
 use super::{ViewMode, deck, summary::amount};
 use bevy::{prelude::*, ui::UiSystems};
+use kilowatt_tycoon::ui::input::Button;
 use kilowatt_tycoon::{
     resources::*,
     ui::{self, SecondaryNav},
@@ -53,8 +54,8 @@ fn mount(
         (
             Text::new(value),
             TextFont {
-                font: font.clone(),
-                font_size: size,
+                font: font.clone().into(),
+                font_size: FontSize::Px(size),
                 ..default()
             },
             TextColor(color),
@@ -83,11 +84,11 @@ fn mount(
                 panel
                     .spawn((
                         Node {
+                            border_radius: BorderRadius::all(px(12)),
                             padding: UiRect::all(px(15)),
                             ..col()
                         },
                         BackgroundColor(SLATE),
-                        BorderRadius::all(px(12)),
                     ))
                     .with_children(|today| {
                         today.spawn(spread()).with_children(|heading| {
@@ -148,13 +149,13 @@ fn mount(
                                             slot.spawn((
                                                 Bar(i),
                                                 Node {
+                                                    border_radius: BorderRadius::all(px(4)),
                                                     position_type: PositionType::Absolute,
                                                     top: px(37),
                                                     width: px(25),
                                                     height: px(2),
                                                     ..default()
                                                 },
-                                                BorderRadius::all(px(4)),
                                                 BackgroundColor(SLATE),
                                             ));
                                             slot.spawn((
@@ -198,6 +199,7 @@ fn mount(
                                 Button,
                                 action,
                                 Node {
+                                    border_radius: BorderRadius::all(px(9)),
                                     width: percent(49),
                                     height: px(39),
                                     align_items: AlignItems::Center,
@@ -206,7 +208,6 @@ fn mount(
                                     border: UiRect::all(px(1)),
                                     ..default()
                                 },
-                                BorderRadius::all(px(9)),
                                 BorderColor::all(DIM.with_alpha(0.35)),
                                 BackgroundColor(SLATE),
                             ));

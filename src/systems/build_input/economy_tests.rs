@@ -1,6 +1,7 @@
 //! Exercise the player-facing build operation, including rejection and the ledger.
 use super::*;
 use crate::resources::{EquipmentResale, SiteArchetype, SiteId};
+use crate::ui::input::{Button, Interaction};
 use bevy::ecs::system::SystemState;
 
 fn empty_site() -> SiteState {
@@ -32,7 +33,7 @@ fn click(
         game,
         site,
         Kit::default(),
-        &state.get(world),
+        &state.get(world).unwrap(),
         pos.0,
         pos.1,
     );

@@ -1,6 +1,7 @@
 //! Review recent events or inspect a collectible without leaving the lot.
 //! A history row never carries a mutable station action.
 use super::*;
+use kilowatt_tycoon::ui::input::{Button, Interaction};
 
 #[derive(Component, Clone, Copy)]
 pub(in crate::live) struct Open(pub RecordsPage);
@@ -50,13 +51,13 @@ pub(in crate::live) fn bell(row: &mut ChildSpawnerCommands, server: &AssetServer
         Open(RecordsPage::Notifications),
         Tile(Color::NONE),
         Node {
+            border_radius: BorderRadius::all(px(9)),
             width: px(40),
             height: px(40),
             align_items: AlignItems::Center,
             justify_content: JustifyContent::Center,
             ..default()
         },
-        BorderRadius::all(px(9)),
         BackgroundColor(Color::NONE),
     ))
     .with_children(|p| {
@@ -65,6 +66,7 @@ pub(in crate::live) fn bell(row: &mut ChildSpawnerCommands, server: &AssetServer
             Unread,
             Pickable::IGNORE,
             Node {
+                border_radius: BorderRadius::MAX,
                 display: Display::None,
                 position_type: PositionType::Absolute,
                 top: px(4),
@@ -76,7 +78,6 @@ pub(in crate::live) fn bell(row: &mut ChildSpawnerCommands, server: &AssetServer
             },
             BackgroundColor(GOLD),
             BorderColor::all(INK),
-            BorderRadius::MAX,
         ));
     });
 }
@@ -98,6 +99,7 @@ pub(super) fn switch_page(
         Name::new(name),
         Tile(RAISED),
         Node {
+            border_radius: BorderRadius::all(px(9)),
             height: px(38),
             column_gap: px(7),
             align_items: AlignItems::Center,
@@ -105,7 +107,6 @@ pub(super) fn switch_page(
             ..default()
         },
         BackgroundColor(RAISED),
-        BorderRadius::all(px(9)),
     ))
     .with_children(|p| {
         p.spawn(icon(server, glyph, 20., colour));
@@ -247,6 +248,7 @@ fn feature(
     let accent = tint(kind);
     p.spawn((
         Node {
+            border_radius: BorderRadius::all(px(15)),
             padding: UiRect::axes(px(20), px(13)),
             border: UiRect::all(px(1)),
             ..row(21.)
@@ -255,7 +257,6 @@ fn feature(
             ColorStop::new(INK.mix(&accent, 0.22), percent(0)),
             ColorStop::new(RAISED, percent(61)),
         ])),
-        BorderRadius::all(px(15)),
         BorderColor::all(LINE.mix(&accent, 0.25)),
     ))
     .with_children(|p| {
@@ -359,13 +360,13 @@ pub(super) fn collection(
                         Name::new(kind.name()),
                         Tile(bg),
                         Node {
+                            border_radius: BorderRadius::all(px(13)),
                             height: px(158),
                             padding: UiRect::axes(px(4), px(9)),
                             border: UiRect::all(px(2)),
                             align_items: AlignItems::Center,
                             ..col_grow(4.)
                         },
-                        BorderRadius::all(px(13)),
                         BorderColor::all(if active { colour } else { Color::NONE }),
                         BackgroundColor(bg),
                     ))
@@ -377,7 +378,7 @@ pub(super) fn collection(
                                 15.5,
                                 if active || earned { PAPER } else { BODY },
                             ),
-                            TextLayout::new_with_justify(Justify::Center),
+                            TextLayout::default().with_justify(Justify::Center),
                         ));
                         let (mark, shade) = if earned {
                             ("check", MINT)
@@ -430,10 +431,10 @@ pub(super) fn notifications(
             let accent = notice.kind.accent();
             let mut line = p.spawn((
                 Node {
+                    border_radius: BorderRadius::all(px(11)),
                     padding: UiRect::axes(px(16), px(13)),
                     ..row(13.)
                 },
-                BorderRadius::all(px(11)),
                 BackgroundColor(RAISED),
             ));
             if let Some(award) = notice.kind.badge() {
@@ -450,6 +451,7 @@ pub(super) fn notifications(
                 } else {
                     line.spawn((
                         Node {
+                            border_radius: BorderRadius::all(px(12)),
                             width: px(50),
                             height: px(50),
                             align_items: AlignItems::Center,
@@ -457,7 +459,6 @@ pub(super) fn notifications(
                             flex_shrink: 0.,
                             ..default()
                         },
-                        BorderRadius::all(px(12)),
                         BackgroundColor(accent.with_alpha(0.08)),
                         Pickable::IGNORE,
                     ))

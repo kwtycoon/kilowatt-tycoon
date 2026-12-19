@@ -556,7 +556,7 @@ pub fn hacker_attack_system(
             commands.spawn((
                 Text2d::new(text),
                 TextFont {
-                    font_size: 18.0,
+                    font_size: FontSize::Px(18.0),
                     ..default()
                 },
                 TextColor(color),
@@ -587,7 +587,7 @@ pub fn hacker_attack_system(
             commands.spawn((
                 Text2d::new(text),
                 TextFont {
-                    font_size: 22.0,
+                    font_size: FontSize::Px(22.0),
                     ..default()
                 },
                 TextColor(Color::srgb(1.0, 0.1, 0.1)),

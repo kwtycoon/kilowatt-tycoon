@@ -5,6 +5,7 @@ use bevy::{
     prelude::*,
     ui::{FocusPolicy, UiGlobalTransform, UiSystems},
 };
+use kilowatt_tycoon::ui::input::{Button, Interaction};
 use kilowatt_tycoon::{
     resources::{BuildState, BuildTool, SelectedChargerEntity},
     systems::{
@@ -133,6 +134,7 @@ fn mount(
             row.spawn((
                 Header,
                 Node {
+                    border_radius: BorderRadius::top(px(15)),
                     display: Display::None,
                     position_type: PositionType::Absolute,
                     left: px(0),
@@ -148,7 +150,6 @@ fn mount(
                 FocusPolicy::Block,
                 Interaction::None,
                 BackgroundColor(Color::srgb_u8(10, 22, 36)),
-                BorderRadius::top(px(15)),
                 BorderColor::all(Color::srgb_u8(47, 68, 88)),
             ))
             .with_children(|header| {
@@ -168,6 +169,7 @@ fn mount(
                                 deck::Action::BackToManage,
                                 Name::new("Back to Manage"),
                                 Node {
+                                    border_radius: BorderRadius::all(px(9)),
                                     width: px(34),
                                     height: px(34),
                                     margin: UiRect::right(px(9)),
@@ -175,7 +177,6 @@ fn mount(
                                     align_items: AlignItems::Center,
                                     ..default()
                                 },
-                                BorderRadius::all(px(9)),
                                 BackgroundColor(Color::srgb_u8(30, 46, 63)),
                             ))
                             .with_child((
@@ -195,8 +196,8 @@ fn mount(
                             },
                             Text::default(),
                             TextFont {
-                                font: assets.load("kw://v2/art/Lato-Bold.ttf"),
-                                font_size: 23.,
+                                font: assets.load("kw://v2/art/Lato-Bold.ttf").into(),
+                                font_size: FontSize::Px(23.),
                                 ..default()
                             },
                             TextColor(Color::srgb_u8(243, 248, 251)),
@@ -206,8 +207,8 @@ fn mount(
                             Access,
                             Text::default(),
                             TextFont {
-                                font: assets.load("kw://v2/art/Lato-Bold.ttf"),
-                                font_size: 15.,
+                                font: assets.load("kw://v2/art/Lato-Bold.ttf").into(),
+                                font_size: FontSize::Px(15.),
                                 ..default()
                             },
                             TextColor(Color::srgb_u8(255, 202, 79)),
@@ -220,6 +221,7 @@ fn mount(
                                 deck::Action::Leaders,
                                 Name::new("Leaderboard"),
                                 Node {
+                                    border_radius: BorderRadius::all(px(9)),
                                     display: Display::None,
                                     height: px(34),
                                     align_items: AlignItems::Center,
@@ -228,7 +230,6 @@ fn mount(
                                     margin: UiRect::right(px(8)),
                                     ..default()
                                 },
-                                BorderRadius::all(px(9)),
                                 BackgroundColor(Color::NONE),
                             ))
                             .with_children(|b| {
@@ -245,8 +246,8 @@ fn mount(
                                 b.spawn((
                                     Text::new("Leaderboard"),
                                     TextFont {
-                                        font: assets.load("kw://v2/art/Lato-Bold.ttf"),
-                                        font_size: 14.,
+                                        font: assets.load("kw://v2/art/Lato-Bold.ttf").into(),
+                                        font_size: FontSize::Px(14.),
                                         ..default()
                                     },
                                     TextColor(Color::srgb_u8(229, 240, 249)),
@@ -258,13 +259,13 @@ fn mount(
                                 Button,
                                 deck::Action::Close,
                                 Node {
+                                    border_radius: BorderRadius::all(px(9)),
                                     width: px(34),
                                     height: px(34),
                                     justify_content: JustifyContent::Center,
                                     align_items: AlignItems::Center,
                                     ..default()
                                 },
-                                BorderRadius::all(px(9)),
                                 BackgroundColor(Color::srgb_u8(30, 46, 63)),
                                 Name::new("Close station panel"),
                             ))
@@ -295,7 +296,7 @@ fn pin(
     back: Single<Entity, With<ManageBack>>,
     side: Single<Entity, With<ui::SidebarRoot>>,
     tabs: Single<(Entity, &ChildOf), With<ui::SecondaryTabRow>>,
-    mut nodes: Query<(&mut Node, &mut BorderRadius, Option<&mut ScrollPosition>)>,
+    mut nodes: Query<(&mut Node, Option<&mut ScrollPosition>)>,
     mut heading: Single<&mut Text, With<Heading>>,
     mut access: Single<&mut Text, (With<Access>, Without<Heading>)>,
 ) {
@@ -320,21 +321,21 @@ fn pin(
         } else {
             Display::Flex
         };
-    let (mut body, mut corners, scroll) = nodes.get_mut(*side).unwrap();
+    let (mut body, scroll) = nodes.get_mut(*side).unwrap();
     if mode.compact {
         if parent.parent() != *header {
             commands.entity(*header).add_child(row);
         }
         body.width = px(380);
         body.margin.top = height;
-        *corners = BorderRadius::bottom(px(15));
+        body.border_radius = BorderRadius::bottom(px(15));
     } else {
         if parent.parent() != *side {
             commands.entity(*side).insert_children(0, &[row]);
         }
         body.width = px(340);
         body.margin.top = px(0);
-        *corners = BorderRadius::ZERO;
+        body.border_radius = BorderRadius::ZERO;
     }
     if !visible {
         *prev = None;
@@ -394,9 +395,9 @@ fn labels(
     for children in &tabs {
         for child in children.iter() {
             if let Ok(mut font) = fields.get_mut(child)
-                && font.font_size != size
+                && font.font_size != FontSize::Px(size)
             {
-                font.font_size = size;
+                font.font_size = FontSize::Px(size);
             }
         }
     }

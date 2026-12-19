@@ -286,7 +286,7 @@ pub(super) fn fit(kind: VehicleType, variant: Option<u32>) -> bay::Fit {
 }
 
 pub(super) fn passenger(kind: VehicleType, id: Entity) -> Option<u32> {
-    paint(kind, id.index())
+    paint(kind, id.index_u32())
 }
 
 pub(super) fn paint(kind: VehicleType, identity: u32) -> Option<u32> {
@@ -530,10 +530,13 @@ fn project(
             let yaw = world.rotation().to_euler(EulerRot::ZYX).0;
             // Emergency routes encode +X headings clockwise, opposite to Northstar.
             let yaw = if emergency { -yaw } else { yaw };
-            let variant = paint(kind, network.map_or_else(|| id.index(), |n| n.appearance));
+            let variant = paint(
+                kind,
+                network.map_or_else(|| id.index_u32(), |n| n.appearance),
+            );
             // Keep the same physical inlet from approach through release.
             let inlet = driver.map(|d| d.port().inlet).unwrap_or_else(|| {
-                kilowatt_tycoon::components::VehiclePort::variant(kind, id.index()).inlet
+                kilowatt_tycoon::components::VehiclePort::variant(kind, id.index_u32()).inlet
             });
             if let Some(old) = fleet.get(&id)
                 && (old.kind != kind || old.inlet != inlet || !nodes.contains(old.root))
@@ -579,7 +582,7 @@ fn project(
                             let livery = match driver.map(|d| d.vehicle_name.as_str()) {
                                 Some("Alpenglow E28") => 0,
                                 Some("Drift 137") => 1,
-                                _ => id.index() as usize % 3,
+                                _ => id.index_u32() as usize % 3,
                             };
                             snow.spawn(&mut meshes, &parts, parent, livery);
                         } else if kind == VehicleType::Speedboat {

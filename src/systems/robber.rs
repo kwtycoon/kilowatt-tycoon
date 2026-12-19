@@ -475,7 +475,7 @@ pub fn robber_stealing_system(
             commands.spawn((
                 Text2d::new("HAHA MY CABLE"),
                 TextFont {
-                    font_size: 18.0,
+                    font_size: FontSize::Px(18.0),
                     ..default()
                 },
                 TextColor(Color::srgb(0.1, 1.0, 0.1)),
@@ -491,7 +491,7 @@ pub fn robber_stealing_system(
             commands.spawn((
                 Text2d::new("DARN"),
                 TextFont {
-                    font_size: 22.0,
+                    font_size: FontSize::Px(22.0),
                     ..default()
                 },
                 TextColor(Color::srgb(1.0, 0.1, 0.1)),
@@ -517,7 +517,7 @@ pub fn robber_stealing_system(
                 commands.spawn((
                     Text2d::new("SECURITY ALERT"),
                     TextFont {
-                        font_size: 16.0,
+                        font_size: FontSize::Px(16.0),
                         ..default()
                     },
                     TextColor(Color::srgba(0.2, 1.0, 0.4, 1.0)),

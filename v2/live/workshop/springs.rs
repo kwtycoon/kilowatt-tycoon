@@ -4,8 +4,7 @@
 //! mating profile stays fixed and the bus and crimp never move.
 use super::charger::{PIN_BEVEL, PIN_RATIO, PINS, SPRING_ROWS};
 use bevy::{
-    asset::RenderAssetUsages,
-    mesh::morph::{MeshMorphWeights, MorphAttributes, MorphTargetImage},
+    mesh::morph::{MeshMorphWeights, MorphAttributes},
     prelude::*,
 };
 
@@ -75,11 +74,7 @@ fn vertex(p: Vec3, n: Vec3, radius: f32) -> MorphAttributes {
     MorphAttributes::new(offset, normal - n, Vec3::ZERO)
 }
 
-pub(super) fn rig(
-    mesh: &mut Mesh,
-    images: &mut Assets<Image>,
-    pin: usize,
-) -> (Sleeve, MeshMorphWeights) {
+pub(super) fn rig(mesh: &mut Mesh, pin: usize) -> (Sleeve, MeshMorphWeights) {
     let positions = mesh
         .attribute(Mesh::ATTRIBUTE_POSITION)
         .unwrap()
@@ -94,14 +89,8 @@ pub(super) fn rig(
         .iter()
         .zip(normals)
         .map(|(&p, &n)| vertex(Vec3::from(p), Vec3::from(n), PINS[pin].2));
-    let morph = MorphTargetImage::new(
-        std::iter::once(deltas),
-        positions.len(),
-        RenderAssetUsages::RENDER_WORLD,
-    )
-    .expect("single contact fits a morph texture");
-    mesh.set_morph_targets(images.add(morph.0));
-    (Sleeve, MeshMorphWeights::new(vec![1.]).unwrap())
+    mesh.set_morph_targets(deltas.collect());
+    (Sleeve, MeshMorphWeights::Value { weights: vec![1.] })
 }
 
 pub(super) fn deflection(depth: f32, wear: f32) -> f32 {
@@ -119,11 +108,9 @@ pub(super) fn update(
     wear: f32,
     sleeves: &mut Query<&mut MeshMorphWeights, With<Sleeve>>,
 ) {
-    for mut morph in sleeves {
+    for morph in sleeves {
         let free = weight(depth, wear);
-        if free != morph.weights()[0] {
-            morph.weights_mut()[0] = free;
-        }
+        crate::live::models::set_weights(morph, &[free]);
     }
 }
 

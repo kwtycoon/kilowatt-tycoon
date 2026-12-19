@@ -8,6 +8,7 @@ The [3D deck](../../v2/live/deck.rs) and [classic sidebar](../../src/ui/sidebar/
 
 | Control | Object | Access | Today | Context and expected outcome | Source |
 | --- | --- | --- | --- | --- | --- |
+| Press a game button | View | Local | View | Capture the press on the visible control so it cannot reach the map. The resulting action follows its own access rule. | [Ui.Button](../../src/ui/input.rs) |
 | Selected site | Sites | Read | Routed | Show the current site’s name. A different tab can watch another site at the same tick. | Gauge.Site |
 | Resize or rotate the view | View | Local | View | Scale the HUD to this window before interpreting input. Keep the dock, top bar, Manage and the menu accessible. Preserve the other tab’s layout, camera and selected site. | [Fn.update_ui_scale](../../src/systems/world_camera.rs), [Fn.compute_ui_scale](../../src/systems/world_camera.rs) |
 | Electrical load | Power | Read | Partial | Use actual phase load in kVA. Verify all phases and the effect of a limit on this site. The Energy panel opens locally. | Gauge.Load |

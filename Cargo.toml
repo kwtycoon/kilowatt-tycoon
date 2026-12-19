@@ -1,8 +1,12 @@
 [workspace]
 members = ["crates/kwt-engine", "crates/kwt-server", "crates/kwt-ocpp", "crates/kwt-ocpi"]
 default-members = ["."]
-exclude = ["vendor/bevy_northstar"]
 resolver = "3"
+
+[workspace.dependencies]
+# Keep the engine and host free of windowing and rendering dependencies.
+bevy = { version = "0.20.1", default-features = false, features = ["std"] }
+bevy_northstar = { version = "0.8.0", default-features = false }
 
 [package]
 name = "kilowatt_tycoon"
@@ -18,6 +22,8 @@ required-features = ["graphics"]
 
 [features]
 graphics = [
+    "bevy/async_executor", "bevy/ui_picking", "bevy/bevy_gizmos_render",
+    "bevy/x11", "bevy/wayland",
     "bevy/bevy_color", "bevy/bevy_asset", "bevy/bevy_state", "bevy/bevy_image",
     "bevy/bevy_camera", "bevy/bevy_sprite", "bevy/bevy_sprite_render",
     "bevy/bevy_text", "bevy/bevy_ui", "bevy/bevy_ui_render",
@@ -35,6 +41,8 @@ company = ["dep:kwt-server"]
 v2 = [
     "graphics",
     "company",
+    "dep:wasm-bindgen-futures",
+    "bevy/bevy_mikktspace", "bevy/ktx2", "bevy/morph",
     "bevy/bevy_pbr", "bevy/bevy_light", "bevy/tonemapping_luts", "bevy/zstd_rust",
     "bevy/bevy_gltf", "bevy/jpeg", "bevy/bevy_post_process", "bevy/bevy_anti_alias",
 ]
@@ -54,10 +62,10 @@ ocpi = ["graphics", "dep:kwt-ocpi"]
 [dependencies]
 kwt-engine = { path = "crates/kwt-engine", features = ["northstar"] }
 kwt-server = { path = "crates/kwt-server", optional = true }
-bevy = { version = "0.17", default-features = false, features = ["std", "bevy_log"] }
-bevy_northstar = { version = "0.5.0", default-features = false, features = ["debug-draw"], optional = true }
-bevy_ecs_tiled = { git = "https://github.com/j-white/bevy_ecs_tiled", branch = "v0.10.0-patched", optional = true }
-bevy_ecs_tilemap = { version = "0.17", optional = true }
+bevy = { workspace = true, features = ["bevy_log"] }
+bevy_northstar = { workspace = true, features = ["render"], optional = true }
+bevy_ecs_tiled = { version = "0.16.2", default-features = false, features = ["render", "png", "text"], optional = true }
+bevy_ecs_tilemap = { version = "0.20", optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 base64 = { version = "0.22", optional = true }
@@ -93,12 +101,11 @@ syn = { version = "2", features = ["full", "visit"] }
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test = "0.3"
 
-[target.'cfg(target_os = "linux")'.dependencies]
-bevy = { version = "0.17", default-features = false, features = ["x11", "wayland"] }
-
 # WASM-only dependencies
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = "0.2"
+# Required by the async imports generated in v2/live/web_assets.rs.
+wasm-bindgen-futures = { version = "0.4", optional = true }
 console_error_panic_hook = { version = "0.1", optional = true }
 reqwest = { version = "0.12", default-features = false, features = ["json"], optional = true }
 js-sys = { version = "0.3", optional = true }
@@ -130,12 +137,6 @@ opt-level = "z"
 lto = true
 codegen-units = 1
 strip = true
-
-# Use forked Bevy with UI picking fix (UiScale coordinate mismatch)
-[patch.crates-io]
-bevy_northstar = { path = "vendor/bevy_northstar" }
-bevy = { git = "https://github.com/j-white/bevy", rev = "bece35a17cad07f90745299229f77f4a8050d209" }
-bevy_ui = { git = "https://github.com/j-white/bevy", rev = "bece35a17cad07f90745299229f77f4a8050d209" }
 
 [[example]]
 name = "wasm_company"

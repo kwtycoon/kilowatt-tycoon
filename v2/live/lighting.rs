@@ -20,6 +20,13 @@ mod supply;
 pub(super) use supply::DarkFixture;
 pub(super) use supply::SiteLighting;
 
+// A stable WESL package path lets both embedded and kw:// shaders import
+// this module independently of the live view's Rust source directory.
+#[derive(Resource)]
+struct ForwardLighting {
+    _module: Handle<Shader>,
+}
+
 pub(super) fn install(app: &mut App) {
     sky::install(app);
     app.add_systems(
@@ -28,7 +35,14 @@ pub(super) fn install(app: &mut App) {
             .after(super::terrain::draw)
             .before(TransformSystems::Propagate),
     );
-    bevy::shader::load_shader_library!(app, "lighting/forward.wgsl");
+    let module = app
+        .world_mut()
+        .resource_mut::<Assets<Shader>>()
+        .add(Shader::from_wesl(
+            include_str!("lighting/forward.wesl"),
+            "embedded://kilowatt_tycoon/forward.wesl",
+        ));
+    app.insert_resource(ForwardLighting { _module: module });
     #[cfg(target_arch = "wasm32")]
     {
         use bevy::render::{RenderApp, mesh::allocator::MeshAllocatorSettings};
@@ -42,12 +56,10 @@ pub(super) fn install(app: &mut App) {
         // Bound shared WebGL index buffers so a small changing mesh cannot
         // invalidate the entire neighborhood's indices. Keep the allocator's
         // padding for small, odd-length u16 index lists from glTF.
-        app.sub_app_mut(RenderApp)
-            .insert_resource(MeshAllocatorSettings {
-                min_slab_size: 512 * 1024,
-                max_slab_size: 512 * 1024,
-                ..default()
-            });
+        let mut allocator = MeshAllocatorSettings::default();
+        allocator.min_slab_size = 512 * 1024;
+        allocator.max_slab_size = 512 * 1024;
+        app.sub_app_mut(RenderApp).insert_resource(allocator);
     }
 }
 
@@ -59,7 +71,7 @@ fn full_web_lighting(
     mut sun: Single<&mut DirectionalLight, Without<WorkLight>>,
     server: Res<AssetServer>,
 ) {
-    sun.shadows_enabled = true;
+    sun.shadow_maps_enabled = true;
     commands.entity(*camera).insert(EnvironmentMapLight {
         diffuse_map: server.load("kw://v2/art/lighting/street-diffuse.ktx2"),
         specular_map: server.load("kw://v2/art/lighting/street-specular.ktx2"),
@@ -74,12 +86,10 @@ fn full_web_lighting(
 fn warm_station(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut images: ResMut<Assets<Image>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut binds: ResMut<Assets<bevy::mesh::skinning::SkinnedMeshInverseBindposes>>,
 ) {
-    use bevy::asset::RenderAssetUsages;
-    use bevy::mesh::morph::{MeshMorphWeights, MorphAttributes, MorphTargetImage};
+    use bevy::mesh::morph::{MeshMorphWeights, MorphAttributes};
     use bevy::mesh::{VertexAttributeValues, skinning::SkinnedMesh};
     use kilowatt_tycoon::states::AppState;
     // Ant and Mallard have morphing eyelids. Linking that vertex program
@@ -88,8 +98,7 @@ fn warm_station(
     let count = lids.count_vertices();
     let poses = (0..2)
         .map(|_| (0..count).map(|_| MorphAttributes::new(Vec3::ZERO, Vec3::ZERO, Vec3::ZERO)));
-    let morph = MorphTargetImage::new(poses, count, RenderAssetUsages::RENDER_WORLD).unwrap();
-    lids.set_morph_targets(images.add(morph.0));
+    lids.set_morph_targets(poses.flatten().collect());
     commands.spawn((
         DespawnOnExit(AppState::Loading),
         Mesh3d(meshes.add(lids)),
@@ -98,7 +107,9 @@ fn warm_station(
             double_sided: true,
             ..default()
         })),
-        MeshMorphWeights::new(vec![0.; 2]).unwrap(),
+        MeshMorphWeights::Value {
+            weights: vec![0.; 2],
+        },
     ));
     // People use a different vertex program for the moving limbs.
     let joint = commands
@@ -194,8 +205,8 @@ fn web_standard_shader(
             && assets.get_path(id).as_ref() == Some(&path)
             && let Some(shader) = shaders.get_mut_untracked(id)
         {
-            *shader = Shader::from_wgsl(
-                include_str!("lighting/web_standard.wgsl"),
+            *shader = Shader::from_wesl(
+                include_str!("lighting/web_standard.wesl"),
                 shader.path.clone(),
             );
         }
@@ -208,7 +219,7 @@ pub(super) fn target() -> impl Bundle {
     (
         Msaa::Off,
         #[cfg(not(target_arch = "wasm32"))]
-        bevy::render::view::Hdr,
+        bevy::camera::Hdr,
     )
 }
 
@@ -247,7 +258,7 @@ pub(super) fn lens() -> impl Bundle {
     (
         antialiasing(),
         if cfg!(target_arch = "wasm32") {
-            Tonemapping::None
+            Tonemapping::Linear
         } else {
             Tonemapping::TonyMcMapface
         },
@@ -292,7 +303,7 @@ fn native_lens() -> impl Bundle {
             ..default()
         },
         bevy::pbr::ScreenSpaceReflections {
-            perceptual_roughness_threshold: 0.17,
+            max_perceptual_roughness: 0.15..0.17,
             linear_steps: 28,
             thickness: 0.36,
             ..default()
@@ -343,7 +354,7 @@ pub(super) fn update(
         ),
         Without<WorkLight>,
     >,
-    mut ambient: ResMut<AmbientLight>,
+    mut ambient: ResMut<GlobalAmbientLight>,
     sky: Single<&MeshMaterial3d<sky::Sky>>,
     mut skies: ResMut<Assets<sky::Sky>>,
     clock: Res<GameClock>,

@@ -1,3 +1,4 @@
+use crate::ui::input::{Button, Interaction};
 use bevy::prelude::*;
 
 use crate::states::AppState;
@@ -78,7 +79,7 @@ pub fn setup_game_over(
             parent.spawn((
                 Text::new(title),
                 TextFont {
-                    font_size: 64.0,
+                    font_size: FontSize::Px(64.0),
                     ..default()
                 },
                 TextColor(color),
@@ -101,7 +102,7 @@ pub fn setup_game_over(
                     game_state.sessions_completed
                 )),
                 TextFont {
-                    font_size: 24.0,
+                    font_size: FontSize::Px(24.0),
                     ..default()
                 },
                 TextColor(Color::WHITE),
@@ -114,7 +115,7 @@ pub fn setup_game_over(
                         total_cable_theft
                     )),
                     TextFont {
-                        font_size: 22.0,
+                        font_size: FontSize::Px(22.0),
                         ..default()
                     },
                     TextColor(Color::srgb(1.0, 0.2, 0.2)),
@@ -138,7 +139,7 @@ pub fn setup_game_over(
                     btn.spawn((
                         Text::new("Play Again (Space)"),
                         TextFont {
-                            font_size: 20.0,
+                            font_size: FontSize::Px(20.0),
                             ..default()
                         },
                         TextColor(Color::WHITE),
@@ -162,7 +163,7 @@ pub fn setup_game_over(
                     btn.spawn((
                         Text::new("Main Menu (Esc)"),
                         TextFont {
-                            font_size: 20.0,
+                            font_size: FontSize::Px(20.0),
                             ..default()
                         },
                         TextColor(Color::WHITE),

@@ -5,6 +5,7 @@ use bevy::{
     prelude::*,
     ui::{FocusPolicy, UiSystems},
 };
+use kilowatt_tycoon::ui::input::{Button, Interaction};
 use kilowatt_tycoon::{
     resources::{BuildState, GameClock, MultiSiteManager},
     states::AppState,
@@ -112,8 +113,8 @@ fn split_cell(show: bool) -> Node {
 fn mount(mut commands: Commands, server: Res<AssetServer>) {
     let font = server.load("kw://v2/art/Lato-Bold.ttf");
     let face = |size| TextFont {
-        font: font.clone(),
-        font_size: size,
+        font: font.clone().into(),
+        font_size: FontSize::Px(size),
         ..default()
     };
     // The core's UiScale uses a minimum 1600 x 900 design space.
@@ -123,6 +124,7 @@ fn mount(mut commands: Commands, server: Res<AssetServer>) {
             Name::new("Energy dashboard"),
             GlobalZIndex(400),
             Node {
+                border_radius: BorderRadius::all(px(13.)),
                 position_type: PositionType::Absolute,
                 top: px(layout::TOP),
                 right: px(layout::RIGHT),
@@ -134,7 +136,6 @@ fn mount(mut commands: Commands, server: Res<AssetServer>) {
             },
             BackgroundColor(PANEL),
             BorderColor::all(LINE),
-            BorderRadius::all(px(13.)),
             BoxShadow::new(
                 Color::BLACK.with_alpha(0.34),
                 px(0.),
@@ -148,9 +149,11 @@ fn mount(mut commands: Commands, server: Res<AssetServer>) {
         .with_children(|p| {
             let block = |p: &mut ChildSpawnerCommands, n: Node, color, radius| {
                 p.spawn((
-                    n,
+                    Node {
+                        border_radius: BorderRadius::all(px(radius)),
+                        ..n
+                    },
                     BackgroundColor(color),
-                    BorderRadius::all(px(radius)),
                     Pickable::IGNORE,
                 ));
             };
@@ -161,7 +164,7 @@ fn mount(mut commands: Commands, server: Res<AssetServer>) {
                     Text::new(text),
                     face(size),
                     TextColor(color),
-                    TextLayout::new_with_no_wrap(),
+                    TextLayout::default().with_no_wrap(),
                     Node {
                         position_type: PositionType::Absolute,
                         left: px(x),
@@ -178,7 +181,7 @@ fn mount(mut commands: Commands, server: Res<AssetServer>) {
                         Text::new(""),
                         face(size),
                         TextColor(color),
-                        TextLayout::new_with_no_wrap(),
+                        TextLayout::default().with_no_wrap(),
                         Node {
                             position_type: PositionType::Absolute,
                             right: px(364. - x),
@@ -199,12 +202,12 @@ fn mount(mut commands: Commands, server: Res<AssetServer>) {
                 Button,
                 PowerControls,
                 Node {
+                    border_radius: BorderRadius::all(px(7.)),
                     justify_content: JustifyContent::Center,
                     align_items: AlignItems::Center,
                     ..rect(138., 10., 86., 32.)
                 },
                 BackgroundColor(TILE),
-                BorderRadius::all(px(7.)),
             ))
             .with_child((
                 Text::new("Controls"),
@@ -218,12 +221,12 @@ fn mount(mut commands: Commands, server: Res<AssetServer>) {
                 EnergyButton,
                 Close,
                 Node {
+                    border_radius: BorderRadius::all(px(7.)),
                     justify_content: JustifyContent::Center,
                     align_items: AlignItems::Center,
                     ..rect(311., 10., 36., 32.)
                 },
                 BackgroundColor(TILE),
-                BorderRadius::all(px(7.)),
             ))
             .with_child((
                 Text::new("×"),
@@ -238,7 +241,7 @@ fn mount(mut commands: Commands, server: Res<AssetServer>) {
                 Text::new("Grid load"),
                 face(13.),
                 TextColor(PAPER),
-                TextLayout::new_with_no_wrap(),
+                TextLayout::default().with_no_wrap(),
                 Node {
                     position_type: PositionType::Absolute,
                     left: px(18.),
@@ -253,9 +256,11 @@ fn mount(mut commands: Commands, server: Res<AssetServer>) {
                 block(p, rect(18., y, 328., 6.), LINE, 3.);
                 p.spawn((
                     mark,
-                    rect(18., y, 0., 6.),
+                    Node {
+                        border_radius: BorderRadius::all(px(3.)),
+                        ..rect(18., y, 0., 6.)
+                    },
                     BackgroundColor(STORAGE),
-                    BorderRadius::all(px(3.)),
                     Pickable::IGNORE,
                 ));
             }
@@ -312,9 +317,11 @@ fn mount(mut commands: Commands, server: Res<AssetServer>) {
             // real diagnostic draw gets a third column. No double counting
             // against the utility meter or the vehicle session total.
             p.spawn((
-                rect(18., 221., 328., 49.),
+                Node {
+                    border_radius: BorderRadius::all(px(8.)),
+                    ..rect(18., 221., 328., 49.)
+                },
                 BackgroundColor(TILE),
-                BorderRadius::all(px(8.)),
                 Pickable::IGNORE,
             ))
             .with_children(|strip| {
@@ -339,7 +346,7 @@ fn mount(mut commands: Commands, server: Res<AssetServer>) {
                             Text::new(title),
                             face(13.),
                             TextColor(DIM),
-                            TextLayout::new_with_no_wrap(),
+                            TextLayout::default().with_no_wrap(),
                             Pickable::IGNORE,
                         ));
                         c.spawn((
@@ -347,7 +354,7 @@ fn mount(mut commands: Commands, server: Res<AssetServer>) {
                             Text::new(""),
                             face(16.),
                             TextColor(tint),
-                            TextLayout::new_with_no_wrap(),
+                            TextLayout::default().with_no_wrap(),
                             Pickable::IGNORE,
                         ));
                     });
@@ -371,14 +378,16 @@ fn mount(mut commands: Commands, server: Res<AssetServer>) {
             for i in 0..COLUMNS {
                 p.spawn((
                     Mark::Column(i),
-                    rect(26., BASELINE, 0., 0.),
+                    Node {
+                        border_radius: BorderRadius::all(px(1.5)),
+                        ..rect(26., BASELINE, 0., 0.)
+                    },
                     Pickable::IGNORE,
                     BackgroundGradient::from(LinearGradient::to_top(vec![
                         ColorStop::new(GRID.with_alpha(0.20), percent(0.)),
                         ColorStop::new(GRID.with_alpha(0.74), percent(96.)),
                         ColorStop::new(GRID, percent(100.)),
                     ])),
-                    BorderRadius::all(px(1.5)),
                 ));
             }
             value(p, Field::Empty, 264., BASELINE - 39., 13., DIM);

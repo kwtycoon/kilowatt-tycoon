@@ -1,8 +1,8 @@
 // Direction-space shading on the inside of the sky cube. Output scene-linear
 // values so the sky shares the world camera's exposure, bloom and tonemap.
-#import bevy_pbr::{forward_io::VertexOutput, mesh_view_bindings::{view, globals}}
-@group(#{MATERIAL_BIND_GROUP}) @binding(0) var<uniform> sun: vec4<f32>;
-@group(#{MATERIAL_BIND_GROUP}) @binding(1) var<uniform> air: vec4<f32>;
+import bevy_pbr::render::{forward_io::VertexOutput, mesh_view_bindings::{view, globals}};
+@group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> sun: vec4<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(1) var<uniform> air: vec4<f32>;
 
 fn cloud_seed(cell: vec2<f32>) -> f32 {
     let a = fract(cell.xyx*vec3(.1735,.1397,.1511));

@@ -482,7 +482,7 @@ impl Job {
             ))
             .id();
         let mut state = SystemState::<Desk>::new(&mut world);
-        let mut desk = state.get_mut(&mut world);
+        let mut desk = state.get_mut(&mut world).unwrap();
         let mut order = desk.start(unit, 1, tech).unwrap();
         assert_eq!(order.breakers().nth(1), Some((other, Circuit::Branch(1))));
         assert!(desk.start(unit, 0, false).is_err());
@@ -532,7 +532,7 @@ impl Job {
 
     fn try_action(&mut self, action: Action, roll: fn() -> f32) -> Result<(), &'static str> {
         let mut state = SystemState::<(Desk, Commands)>::new(&mut self.world);
-        let (mut desk, mut commands) = state.get_mut(&mut self.world);
+        let (mut desk, mut commands) = state.get_mut(&mut self.world).unwrap();
         let result = desk.act(&mut self.order, action, &mut commands, roll);
         if result.is_ok() {
             let work = &mut self.order.work;
@@ -701,6 +701,7 @@ fn preventive_work_charges_for_the_chosen_head_without_creating_a_fault_or_claim
     let mut state = SystemState::<Desk>::new(&mut job.world);
     job.order = state
         .get_mut(&mut job.world)
+        .unwrap()
         .start(job.other, 1, false)
         .unwrap();
     job.order.work.arrive(Bay);
@@ -944,7 +945,7 @@ fn superseded_shared_work_requires_the_original_owner_to_release_each_hold_once(
                 .revision[0] = 9;
         }
         let mut state = SystemState::<Desk>::new(&mut job.world);
-        let mut desk = state.get_mut(&mut job.world);
+        let mut desk = state.get_mut(&mut job.world).unwrap();
         assert!(!desk.cancel_if_stale(&mut job.order));
         assert!(!desk.cancel_if_stale(&mut job.order));
         assert!(!desk.tech.is_available());
@@ -957,7 +958,7 @@ fn superseded_shared_work_requires_the_original_owner_to_release_each_hold_once(
         assert!(job.world.get::<Charger>(job.other).unwrap().isolated);
         job.play(&[Switch, Directory, Go(Bay), Barriers, Cancel]);
         let expected = job.order.work.labour();
-        let mut desk = state.get_mut(&mut job.world);
+        let mut desk = state.get_mut(&mut job.world).unwrap();
         assert!(!desk.cancel_if_stale(&mut job.order));
         assert!(desk.tech.is_available());
         assert!(!desk.units.get(job.other).unwrap().1.isolated);
@@ -987,7 +988,11 @@ fn disabling_the_station_cannot_move_a_prepaid_invoice_to_a_later_fault() {
     unit.fault_occurred_at = Some(899.);
     unit.is_disabled = true;
     let mut state = SystemState::<Desk>::new(&mut job.world);
-    job.order = state.get_mut(&mut job.world).start(id, 0, false).unwrap();
+    job.order = state
+        .get_mut(&mut job.world)
+        .unwrap()
+        .start(id, 0, false)
+        .unwrap();
     job.order.work.arrive(Bay);
     assert_ne!(job.order.work.quote.request, Some(original));
     assert!(!job.order.work.quote.prepaid);
@@ -1144,6 +1149,7 @@ fn full_panel() -> (Job, Entity) {
     let mut state = SystemState::<Desk>::new(&mut job.world);
     job.order = state
         .get_mut(&mut job.world)
+        .unwrap()
         .start(job.order.unit, 0, false)
         .unwrap();
     job.order.work.arrive(Bay);
@@ -1332,6 +1338,7 @@ fn a_stale_row_only_releases_original_members() {
     assert!(
         !state
             .get_mut(&mut job.world)
+            .unwrap()
             .cancel_if_stale(&mut job.order)
     );
     assert!(job.order.work.recovery && job.order.work.off);
@@ -1443,7 +1450,7 @@ fn a_blocked_cable_job_can_send_away_only_its_own_driver_once() {
     let rep = job.game().reputation;
     let cash = job.game().cash;
     let mut state = SystemState::<(Desk, Commands)>::new(&mut job.world);
-    let (mut desk, mut commands) = state.get_mut(&mut job.world);
+    let (mut desk, mut commands) = state.get_mut(&mut job.world).unwrap();
     // Reservations exist before a charger entity is assigned.
     assert_eq!(
         desk.bay_status(unit),
@@ -1507,7 +1514,7 @@ fn holding_the_next_opening_preserves_the_guest_meter_and_the_requested_lead() {
         ))
         .id();
     let mut state = SystemState::<(Desk, Commands)>::new(&mut job.world);
-    let (mut desk, mut commands) = state.get_mut(&mut job.world);
+    let (mut desk, mut commands) = state.get_mut(&mut job.world).unwrap();
     let before = (desk.game.reputation, desk.game.cash);
     let mut order = desk.start(unit, 1, false).unwrap();
     order.work.walking = None;
@@ -1593,7 +1600,7 @@ fn opening_an_occupied_work_order_preserves_the_meter_until_explicit_dismissal()
     let rep = job.game().reputation;
     let cash = job.game().cash;
     let mut state = SystemState::<(Desk, Commands)>::new(&mut job.world);
-    let (mut desk, mut commands) = state.get_mut(&mut job.world);
+    let (mut desk, mut commands) = state.get_mut(&mut job.world).unwrap();
     assert!(desk.start(unit, 0, true).is_err());
     let mut order = desk.start(unit, 0, false).unwrap();
     assert_eq!(
@@ -1625,9 +1632,9 @@ fn opening_an_occupied_work_order_preserves_the_meter_until_explicit_dismissal()
     assert_eq!(c.total_revenue, 2.5);
     assert_eq!(c.session_count, 0);
     crate::systems::release_connector(&mut c, 10.);
-    assert!(state.get_mut(&mut job.world).0.busy(unit));
+    assert!(state.get_mut(&mut job.world).unwrap().0.busy(unit));
     job.world.entity_mut(car).remove::<ConnectorOperation>();
-    let (desk, _) = state.get_mut(&mut job.world);
+    let (desk, _) = state.get_mut(&mut job.world).unwrap();
     assert_eq!(desk.bay_status(unit), BayStatus::Free);
     assert!(!desk.units.get(unit).unwrap().1.can_book());
     desk.game.ledger.verify_cash(desk.game.cash).unwrap();

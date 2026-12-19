@@ -44,7 +44,7 @@ kwt-server      (native network runner)         ──▶ kwt-engine
 | `kwt-engine` | Own shared site rules, ECS components, scheduling, site construction, movement, billing, equipment and on-site repairs. |
 | `kwt-server` | Coordinate station worlds, network accounts, fleet bookings, the technician calendar, commands and observations. The [Python adapter](../tools/network/README.md) handles persistence, sockets and browser access. |
 
-Keep the root profiles, Bevy patches, [Cargo aliases](../.cargo/config.toml), feature defaults and launch target. Update the [root lockfile](../Cargo.lock) for the local package without unrelated upgrades. When moving ECS systems, match the game's pinned Bevy source and version and its [Northstar dependency](../Cargo.toml). Check for duplicate ECS packages. Build the engine independently so game features cannot hide missing dependencies. The headless host needs no window, GPU, renderer, audio device or connected browser.
+Keep the root profiles, workspace dependencies, [Cargo aliases](../.cargo/config.toml), feature defaults and launch target. Update the [root lockfile](../Cargo.lock) for the local package without unrelated upgrades. When moving ECS systems, inherit [Bevy and Northstar](../Cargo.toml) from the workspace. Check for duplicate ECS packages. Build the engine independently so game features cannot hide missing dependencies. The headless host needs no window, GPU, renderer, audio device or connected browser.
 
 ## Start with the running tests
 

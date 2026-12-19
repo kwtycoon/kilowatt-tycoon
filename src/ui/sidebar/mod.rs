@@ -11,6 +11,7 @@ pub mod start_day;
 pub mod strategy_panels;
 pub mod upgrades_panel;
 
+use crate::ui::input::{Button, Interaction};
 use crate::{
     resources::{BuildState, BuildTool},
     states::is_game_visible,
@@ -402,9 +403,9 @@ fn spawn_secondary_tab_button(parent: &mut ChildSpawnerCommands, tab: SecondaryN
         ))
         .with_child((
             Text::new(tab.display_name()),
-            TextLayout::new_with_justify(Justify::Center),
+            TextLayout::default().with_justify(Justify::Center),
             TextFont {
-                font_size: 12.0,
+                font_size: FontSize::Px(12.0),
                 ..default()
             },
             TextColor(colors::TEXT_PRIMARY),

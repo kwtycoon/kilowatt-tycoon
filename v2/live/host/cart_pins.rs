@@ -172,8 +172,8 @@ fn update(
             old.set_if_neq(node);
             if let Ok((mut label, mut font)) = labels.get_mut(children[0]) {
                 label.set_if_neq(Text::new(text));
-                if font.font_size != font_size {
-                    font.font_size = font_size;
+                if font.font_size != FontSize::Px(font_size) {
+                    font.font_size = FontSize::Px(font_size);
                 }
             }
         } else {
@@ -185,10 +185,12 @@ fn update(
             commands
                 .spawn((
                     kind,
-                    node,
+                    Node {
+                        border_radius: BorderRadius::all(px(10. * size)),
+                        ..node
+                    },
                     Pickable::IGNORE,
                     GlobalZIndex(z),
-                    BorderRadius::all(px(10. * size)),
                     BorderColor::all(ink),
                     BackgroundColor(fill),
                 ))
@@ -197,8 +199,8 @@ fn update(
                     TextColor(ink),
                     Pickable::IGNORE,
                     TextFont {
-                        font: server.load("kw://v2/art/Lato-Bold.ttf"),
-                        font_size,
+                        font: server.load("kw://v2/art/Lato-Bold.ttf").into(),
+                        font_size: FontSize::Px(font_size),
                         ..default()
                     },
                 ));

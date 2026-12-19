@@ -41,7 +41,7 @@ The orange suede pads share edges with the glove fingers. The cable hand follows
 
 ## Feather and bill surfaces
 
-[Drake](../../tools/operators/drake.py) generates two 1,024-pixel maps for each material channel. The sculpt assigns each feather to a vane in an eight-column, four-row sheet, using its own root, shaft and tip. Fine grooves in the colour, roughness and normal maps follow the direction of growth. The collar retains the vane detail with a neutral tint. [Plumage](plumage.wgsl) shifts only the pigmented head feathers between blue and green with the angle of view. The shader runs with the portrait lights and the station's outdoor lighting.
+[Drake](../../tools/operators/drake.py) generates two 1,024-pixel maps for each material channel. The sculpt assigns each feather to a vane in an eight-column, four-row sheet, using its own root, shaft and tip. Fine grooves in the colour, roughness and normal maps follow the direction of growth. The collar retains the vane detail with a neutral tint. [Plumage](plumage.wesl) shifts only the pigmented head feathers between blue and green with the angle of view. The shader runs with the portrait lights and the station's outdoor lighting.
 
 The two halves of the bill share a 280 mm square surface, with distance measured along each curved section. The dark nail crosses the edge of the bill in one piece. The openings at the base are part of the mesh. The [male mallard in profile](https://commons.wikimedia.org/wiki/File:Mallard_(Anas_platyrhynchos)_male_head.jpg) and [Cornell's portrait](https://cdn.download.ams.birds.cornell.edu/api/v1/asset/80406401/640) were visual references. All texture fields and geometry for Mallard are generated locally.
 

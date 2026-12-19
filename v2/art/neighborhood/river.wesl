@@ -1,18 +1,21 @@
 // River and lake write the same lighting, depth and reflection buffers as
 // the surrounding buildings. All distances are in world metres.
-#import bevy_pbr::{mesh_functions, view_transformations::position_world_to_clip, pbr_fragment::pbr_input_from_standard_material}
-#ifdef PREPASS_PIPELINE
-#import bevy_pbr::{pbr_deferred_functions::deferred_output, prepass_io::{Vertex, VertexOutput, FragmentOutput}}
-#import bevy_render::globals::Globals
-@group(0) @binding(1) var<uniform> globals: Globals;
-#else
-#import bevy_pbr::{
-    forward_io::{Vertex, VertexOutput, FragmentOutput},
-    mesh_view_bindings::globals,
-    pbr_functions::main_pass_post_lighting_processing,
-}
-#import kilowatt::forward::shade
-#endif
+import bevy_pbr::render::{mesh_functions, view_transformations::position_world_to_clip, pbr_fragment::pbr_input_from_standard_material};
+@if(PREPASS_PIPELINE)
+import bevy_pbr::{deferred::functions::deferred_output, prepass::io::{Vertex, decompress_vertex, VertexOutput, FragmentOutput}};
+@if(!PREPASS_PIPELINE)
+import bevy_pbr::render::{
+        forward_io::{Vertex, decompress_vertex, VertexOutput, FragmentOutput},
+        mesh_view_bindings::globals,
+        pbr_functions::main_pass_post_lighting_processing,
+    };
+@if(!PREPASS_PIPELINE)
+import kilowatt_tycoon::forward::shade;
+
+// Bevy binds Globals at 1 for shadow and deferred passes and at 11
+// in the forward view group.
+@if(PREPASS_PIPELINE)
+@group(0) @binding(1) var<uniform> globals: bevy_render::globals::Globals;
 
 struct Conditions {
     reach: vec4<f32>,
@@ -23,7 +26,7 @@ struct Conditions {
     rate: vec4<f32>,
     height: vec4<f32>,
 }
-@group(#{MATERIAL_BIND_GROUP}) @binding(100) var<uniform> water: Conditions;
+@group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> water: Conditions;
 
 // Height and exact horizontal derivatives of the same four travelling
 // waves that carry the wake in terrain::water::level. Reduce amplitude
@@ -40,8 +43,9 @@ fn wave(p: vec2<f32>, t: f32) -> vec3<f32> {
 }
 
 @vertex
-fn vertex(v: Vertex) -> VertexOutput {
-    let id = v.instance_index;
+fn vertex(input: Vertex) -> VertexOutput {
+    let id = input.instance_index;
+    let v = decompress_vertex(input, id);
     let model = mesh_functions::get_world_from_local(id);
     var out: VertexOutput;
     let lake = water.reach.w == 0.;
@@ -52,31 +56,29 @@ fn vertex(v: Vertex) -> VertexOutput {
     }
     out.world_position = p + vec4(0.,delta.x,0.,0.);
     out.position = position_world_to_clip(out.world_position.xyz);
-#ifdef UNCLIPPED_DEPTH_ORTHO_EMULATION
-    out.unclipped_depth = out.position.z;
-    out.position.z = min(out.position.z,1.);
-#endif
-#ifdef VERTEX_NORMALS
-    out.world_normal = normalize(vec3(-delta.y,1.,-delta.z));
-#ifdef VERTEX_TANGENTS
-    out.world_tangent = mesh_functions::mesh_tangent_local_to_world(model,v.tangent,id);
-#endif
-#endif
-#ifdef VERTEX_UVS_A
-    out.uv = v.uv;
-#endif
-#ifdef VERTEX_OUTPUT_INSTANCE_INDEX
-    out.instance_index = id;
-#endif
-#ifdef PREPASS_PIPELINE
-#ifdef MOTION_VECTOR_PREPASS
-    var prev = mesh_functions::get_previous_world_from_local(id)*vec4(v.position,1.);
-    if lake {
-        prev.y += wave(prev.xz,water.air.y).x;
+    @if(UNCLIPPED_DEPTH_ORTHO_EMULATION) {
+        out.unclipped_depth = out.position.z;
+        out.position.z = min(out.position.z,1.);
     }
-    out.previous_world_position = prev;
-#endif
-#endif
+    @if(VERTEX_NORMALS) {
+        out.world_normal = normalize(vec3(-delta.y,1.,-delta.z));
+    @if(VERTEX_TANGENTS) {
+            out.world_tangent = mesh_functions::mesh_tangent_local_to_world(model,v.tangent,id);
+    }
+    }
+    @if(VERTEX_UVS_A) {
+        out.uv = v.uv;
+    }
+    @if(VERTEX_OUTPUT_INSTANCE_INDEX) {
+        out.instance_index = id;
+    }
+    @if(PREPASS_PIPELINE && MOTION_VECTOR_PREPASS) {
+            var prev = mesh_functions::get_previous_world_from_local(id)*vec4(v.position,1.);
+            if lake {
+                prev.y += wave(prev.xz,water.air.y).x;
+            }
+            out.previous_world_position = prev;
+    }
     return out;
 }
 
@@ -255,11 +257,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
         surface.material.base_color = vec4((deep+glints)*(.59+.41*shade),1.);
         surface.material.perceptual_roughness = .113 + .043*curl + edge*.24;
     }
-#ifdef PREPASS_PIPELINE
-    return deferred_output(in, surface);
-#else
-    var out: FragmentOutput;
-    out.color = main_pass_post_lighting_processing(surface, shade(surface));
-    return out;
-#endif
+    @if(PREPASS_PIPELINE) {
+        return deferred_output(in, surface);
+    }
+    @else {
+        var out: FragmentOutput;
+        out.color = main_pass_post_lighting_processing(surface, shade(surface));
+        return out;
+    }
 }

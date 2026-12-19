@@ -1,7 +1,7 @@
 //! Headless coverage of the authored Breakwater Marina, including both
 //! disjoint traffic networks sharing power, charger queues and a ledger.
 use bevy::prelude::*;
-use bevy_ecs_tiled::prelude::tiled;
+use bevy_ecs_tiled::tiled;
 use bevy_northstar::prelude::{AgentPos, CardinalNeighborhood, NorthstarPlugin, PathingSet};
 use kilowatt_tycoon::components::{
     Charger, Driver, DriverState, MovementPhase, PatienceLevel, VehicleFootprint, VehicleMovement,
@@ -72,7 +72,7 @@ fn marina_template_and_tileset_agree_with_the_playable_grid() {
         let image = def.image.as_ref().unwrap();
         assert!(image.source.is_file(), "{:?}", image.source);
         assert_eq!((image.width, image.height), (64, 64));
-        let name = def.user_type.as_ref().unwrap();
+        let name = def.user_type.as_str();
         let content = tile_id_to_content(id);
         assert_eq!(parse_tile_content(name), content, "{name}");
         assert!(

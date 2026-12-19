@@ -518,7 +518,7 @@ pub fn animate_transformer_fire_vfx(
         }
 
         // Write pixel data into the Image (heat value IS the palette index)
-        let Some(image) = images.get_mut(&fire.image_handle) else {
+        let Some(mut image) = images.get_mut(&fire.image_handle) else {
             continue;
         };
         let Some(data) = image.data.as_mut() else {

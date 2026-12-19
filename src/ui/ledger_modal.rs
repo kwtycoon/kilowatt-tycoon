@@ -1,6 +1,7 @@
 //! Ledger modal -- displays the double-entry accounting journal and account
 //! balance summary in a scrollable popup.
 
+use crate::ui::input::{Button, Interaction};
 use bevy::ecs::hierarchy::ChildSpawnerCommands;
 use bevy::prelude::*;
 
@@ -111,6 +112,7 @@ pub fn spawn_ledger_modal(
             overlay
                 .spawn((
                     Node {
+                        border_radius: BorderRadius::all(Val::Px(12.0)),
                         width: Val::Px(700.0),
                         max_height: Val::Percent(85.0),
                         flex_direction: FlexDirection::Column,
@@ -120,7 +122,6 @@ pub fn spawn_ledger_modal(
                     },
                     BackgroundColor(PANEL_BG),
                     BorderColor::all(BORDER),
-                    BorderRadius::all(Val::Px(12.0)),
                 ))
                 .with_children(|modal| {
                     // Header
@@ -136,7 +137,7 @@ pub fn spawn_ledger_modal(
                             header.spawn((
                                 Text::new("GENERAL LEDGER"),
                                 TextFont {
-                                    font_size: 22.0,
+                                    font_size: FontSize::Px(22.0),
                                     ..default()
                                 },
                                 TextColor(GOLD),
@@ -145,6 +146,7 @@ pub fn spawn_ledger_modal(
                                 .spawn((
                                     Button,
                                     Node {
+                                        border_radius: BorderRadius::all(Val::Px(4.0)),
                                         width: Val::Px(32.0),
                                         height: Val::Px(32.0),
                                         justify_content: JustifyContent::Center,
@@ -152,13 +154,12 @@ pub fn spawn_ledger_modal(
                                         ..default()
                                     },
                                     BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.1)),
-                                    BorderRadius::all(Val::Px(4.0)),
                                     LedgerCloseButton,
                                 ))
                                 .with_child((
                                     Text::new("X"),
                                     TextFont {
-                                        font_size: 18.0,
+                                        font_size: FontSize::Px(18.0),
                                         ..default()
                                     },
                                     TextColor(DIM_TEXT),
@@ -192,6 +193,7 @@ pub fn spawn_ledger_modal(
                     modal
                         .spawn((
                             Node {
+                                border_radius: BorderRadius::all(Val::Px(6.0)),
                                 width: Val::Percent(100.0),
                                 height: Val::Px(500.0),
                                 flex_direction: FlexDirection::Column,
@@ -199,7 +201,6 @@ pub fn spawn_ledger_modal(
                                 ..default()
                             },
                             BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.3)),
-                            BorderRadius::all(Val::Px(6.0)),
                         ))
                         .with_child((
                             Node {
@@ -220,17 +221,17 @@ fn spawn_tab_btn(parent: &mut ChildSpawnerCommands, label: &str, tab: LedgerTab)
         .spawn((
             Button,
             Node {
+                border_radius: BorderRadius::all(Val::Px(4.0)),
                 padding: UiRect::axes(Val::Px(16.0), Val::Px(8.0)),
                 ..default()
             },
             BackgroundColor(TAB_INACTIVE),
-            BorderRadius::all(Val::Px(4.0)),
             LedgerTabButton { tab },
         ))
         .with_child((
             Text::new(label.to_string()),
             TextFont {
-                font_size: 13.0,
+                font_size: FontSize::Px(13.0),
                 ..default()
             },
             TextColor(DIM_TEXT),
@@ -370,7 +371,7 @@ fn build_journal_view(commands: &mut Commands, container: Entity, game_state: &G
                 row.spawn((
                     Text::new(label.to_string()),
                     TextFont {
-                        font_size: 11.0,
+                        font_size: FontSize::Px(11.0),
                         ..default()
                     },
                     TextColor(DIM_TEXT),
@@ -433,7 +434,7 @@ fn build_journal_view(commands: &mut Commands, container: Entity, game_state: &G
                 row.spawn((
                     Text::new(txn_row.date.clone()),
                     TextFont {
-                        font_size: 12.0,
+                        font_size: FontSize::Px(12.0),
                         ..default()
                     },
                     TextColor(DIM_TEXT),
@@ -446,7 +447,7 @@ fn build_journal_view(commands: &mut Commands, container: Entity, game_state: &G
                 row.spawn((
                     Text::new(txn_row.narration.clone()),
                     TextFont {
-                        font_size: 12.0,
+                        font_size: FontSize::Px(12.0),
                         ..default()
                     },
                     TextColor(BRIGHT_TEXT),
@@ -465,7 +466,7 @@ fn build_journal_view(commands: &mut Commands, container: Entity, game_state: &G
                 row.spawn((
                     Text::new(format!("{}${:.0}", sign, txn_row.cash_amount)),
                     TextFont {
-                        font_size: 12.0,
+                        font_size: FontSize::Px(12.0),
                         ..default()
                     },
                     TextColor(amount_color),
@@ -478,7 +479,7 @@ fn build_journal_view(commands: &mut Commands, container: Entity, game_state: &G
                 row.spawn((
                     Text::new(format!("${:.0}", txn_row.balance_after)),
                     TextFont {
-                        font_size: 12.0,
+                        font_size: FontSize::Px(12.0),
                         ..default()
                     },
                     TextColor(BRIGHT_TEXT),
@@ -561,7 +562,7 @@ fn build_balances_view(commands: &mut Commands, container: Entity, game_state: &
         .with_child((
             Text::new(verify_text.to_string()),
             TextFont {
-                font_size: 13.0,
+                font_size: FontSize::Px(13.0),
                 ..default()
             },
             TextColor(verify_color),
@@ -583,7 +584,7 @@ fn spawn_section_header(commands: &mut Commands, container: Entity, label: &str)
         .with_child((
             Text::new(label.to_string()),
             TextFont {
-                font_size: 12.0,
+                font_size: FontSize::Px(12.0),
                 ..default()
             },
             TextColor(GOLD),
@@ -613,7 +614,7 @@ fn spawn_balance_row(
             row.spawn((
                 Text::new(label.to_string()),
                 TextFont {
-                    font_size: 12.0,
+                    font_size: FontSize::Px(12.0),
                     ..default()
                 },
                 TextColor(BRIGHT_TEXT),
@@ -621,7 +622,7 @@ fn spawn_balance_row(
             row.spawn((
                 Text::new(format!("${:.2}", value)),
                 TextFont {
-                    font_size: 12.0,
+                    font_size: FontSize::Px(12.0),
                     ..default()
                 },
                 TextColor(color),

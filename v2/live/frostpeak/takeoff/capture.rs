@@ -146,6 +146,7 @@ pub(super) fn install(app: &mut App, start: f32, end: f32) {
             size.x,
             size.y,
             bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb,
+            None,
         ));
     Recording::install_at(app, "KW_FROSTPEAK_FRAMES", size, Some(target.clone()));
     app.insert_resource(Capture {
@@ -191,7 +192,7 @@ fn instrument(check: Res<Capture>, mut keys: ResMut<ButtonInput<KeyCode>>) {
 #[allow(clippy::too_many_arguments)]
 fn record(
     mut commands: Commands,
-    mut lens: Single<&mut Camera, With<Orbit>>,
+    mut lens: Single<&mut bevy::camera::RenderTarget, With<Orbit>>,
     take: Option<Res<Take>>,
     mut capture: ResMut<Capture>,
     mut film: ResMut<Recording>,
@@ -205,7 +206,7 @@ fn record(
     bills: Query<(&Transform, &ChildOf), With<crate::live::operators::LowerBill>>,
 ) {
     if capture.ticks == 0 {
-        lens.target = capture.target.clone().into();
+        **lens = capture.target.clone().into();
     }
     capture.ticks += 1;
     assert!(

@@ -180,10 +180,6 @@ const classicArt = new Promise(resolve => { showClassic = resolve; });
 function enableClassicArt() { showClassic(); stationLotBuilt(); }
 function whenClassicArtNeeded() { return classicArt; }
 
-function startupStage(stage) {
-  performance.mark("kw-start-" + stage);
-}
-
 // Schedule one decode at a time. Leave extra frames after a glTF for
 // Bevy to create its materials and upload the packed vertex buffers.
 function afterFrames(count, callback) {

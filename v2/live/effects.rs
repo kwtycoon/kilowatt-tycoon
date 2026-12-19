@@ -133,7 +133,7 @@ fn draw(
             let texture = image.cloned();
             if let Some(q) = quads.get_mut(count) {
                 if (q.texture != texture || q.color != color)
-                    && let Some(mat) = mats.get_mut(&q.material)
+                    && let Some(mut mat) = mats.get_mut(&q.material)
                 {
                     mat.base_color_texture = texture.clone();
                     mat.base_color = color;
@@ -454,7 +454,7 @@ fn labels(
                     .spawn((
                         Text::new(text.0.clone()),
                         TextFont {
-                            font_size: 13.,
+                            font_size: FontSize::Px(13.),
                             ..default()
                         },
                         TextShadow {

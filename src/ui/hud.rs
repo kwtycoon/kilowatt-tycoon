@@ -6,6 +6,7 @@
 //! - Middle area (strategy sidebar + game view + right toolbar)
 //! - Bottom bar (power/utility info)
 
+use crate::ui::input::{Button, Interaction};
 use bevy::prelude::*;
 
 use crate::resources::{
@@ -179,7 +180,7 @@ pub fn setup_hud(
                             col.spawn((
                                 Text::new(player_profile.name.clone()),
                                 TextFont {
-                                    font_size: 16.0,
+                                    font_size: FontSize::Px(16.0),
                                     ..default()
                                 },
                                 TextColor(Color::WHITE),
@@ -190,7 +191,7 @@ pub fn setup_hud(
                             col.spawn((
                                 Text::new("$0"),
                                 TextFont {
-                                    font_size: 14.0,
+                                    font_size: FontSize::Px(14.0),
                                     ..default()
                                 },
                                 TextColor(Color::srgb(1.0, 1.0, 0.4)),
@@ -228,7 +229,7 @@ pub fn setup_hud(
                             btn.spawn((
                                 Text::new("0"),
                                 TextFont {
-                                    font_size: 16.0,
+                                    font_size: FontSize::Px(16.0),
                                     ..default()
                                 },
                                 TextColor(Color::WHITE),
@@ -261,7 +262,7 @@ pub fn setup_hud(
                     group.spawn((
                         Text::new("0"),
                         TextFont {
-                            font_size: 18.0,
+                            font_size: FontSize::Px(18.0),
                             ..default()
                         },
                         TextColor(Color::srgb(1.0, 1.0, 0.4)),
@@ -291,7 +292,7 @@ pub fn setup_hud(
                     group.spawn((
                         Text::new("0"),
                         TextFont {
-                            font_size: 18.0,
+                            font_size: FontSize::Px(18.0),
                             ..default()
                         },
                         TextColor(Color::srgb(1.0, 1.0, 0.4)),
@@ -312,7 +313,7 @@ pub fn setup_hud(
                     group.spawn((
                         Text::new("$0.45/kWh"),
                         TextFont {
-                            font_size: 14.0,
+                            font_size: FontSize::Px(14.0),
                             ..default()
                         },
                         TextColor(Color::srgb(0.3, 0.9, 0.3)),
@@ -346,10 +347,10 @@ pub fn setup_hud(
                     group.spawn((
                         Text::new("SPOT $0.06"),
                         TextFont {
-                            font_size: 14.0,
+                            font_size: FontSize::Px(14.0),
                             ..default()
                         },
-                        TextLayout::new_with_linebreak(bevy::text::LineBreak::NoWrap),
+                        TextLayout::default().with_linebreak(bevy::text::LineBreak::NoWrap),
                         TextColor(Color::srgb(0.4, 0.8, 1.0)),
                         GridEventBadge,
                     ));
@@ -374,7 +375,7 @@ pub fn setup_hud(
                     group.spawn((
                         Text::new("50/100"),
                         TextFont {
-                            font_size: 18.0,
+                            font_size: FontSize::Px(18.0),
                             ..default()
                         },
                         TextColor(Color::srgb(1.0, 1.0, 0.4)),
@@ -401,7 +402,7 @@ pub fn setup_hud(
                     group.spawn((
                         Text::new("0/0"),
                         TextFont {
-                            font_size: 18.0,
+                            font_size: FontSize::Px(18.0),
                             ..default()
                         },
                         TextColor(Color::srgb(1.0, 1.0, 0.4)),
@@ -430,7 +431,7 @@ pub fn setup_hud(
                     right.spawn((
                         Text::new("Year 1 - Day 1 00:00"),
                         TextFont {
-                            font_size: 16.0,
+                            font_size: FontSize::Px(16.0),
                             ..default()
                         },
                         TextColor(Color::WHITE),
@@ -453,7 +454,7 @@ pub fn setup_hud(
                         .with_child((
                             Text::new(GameSpeed::Normal.display_name()),
                             TextFont {
-                                font_size: 14.0,
+                                font_size: FontSize::Px(14.0),
                                 ..default()
                             },
                             TextColor(Color::WHITE),
@@ -474,7 +475,7 @@ pub fn setup_hud(
                         .with_child((
                             Text::new(GameSpeed::Fast.display_name()),
                             TextFont {
-                                font_size: 14.0,
+                                font_size: FontSize::Px(14.0),
                                 ..default()
                             },
                             TextColor(Color::WHITE),
@@ -537,7 +538,7 @@ pub fn setup_hud(
                 list.spawn((
                     Text::new("TICKETS"),
                     TextFont {
-                        font_size: 16.0,
+                        font_size: FontSize::Px(16.0),
                         ..default()
                     },
                     TextColor(Color::srgb(0.7, 0.7, 0.7)),

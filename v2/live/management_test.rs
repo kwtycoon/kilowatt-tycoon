@@ -15,6 +15,7 @@ use bevy::{
     render::view::screenshot::{Screenshot, ScreenshotCaptured},
     time::TimeUpdateStrategy,
 };
+use kilowatt_tycoon::ui::input::Interaction;
 use kilowatt_tycoon::{
     components::{Charger, FaultType, RemoteAction},
     events::{RemoteActionRequestEvent, TechnicianDispatchEvent},

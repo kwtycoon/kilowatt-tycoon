@@ -2,6 +2,7 @@
 //! The core owns charger action eligibility, payment and repair dispatch.
 use super::{Orbit, Scene, ViewMode, equipment, inspect};
 use bevy::{prelude::*, ui::UiSystems};
+use kilowatt_tycoon::ui::input::Interaction;
 use kilowatt_tycoon::{
     components::{BelongsToSite, Charger},
     helpers::WorldView,

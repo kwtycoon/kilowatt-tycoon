@@ -291,12 +291,13 @@ pub(super) fn finish_body(
     index: usize,
     file: &Gltf,
     server: &AssetServer,
+    surfaces: &super::models::Surfaces,
     primitives: &Assets<GltfMesh>,
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<StandardMaterial>,
 ) {
     for (name, handle) in &file.named_materials {
-        let Some(m) = materials.get_mut(handle) else {
+        let Some(mut m) = materials.get_mut(surfaces.get(handle)) else {
             continue;
         };
         match name.as_ref() {
@@ -346,7 +347,7 @@ pub(super) fn finish_body(
     for group in &file.meshes {
         let group = primitives.get(group).expect("loaded chassis");
         for primitive in &group.primitives {
-            let mesh = meshes.get_mut(&primitive.mesh).expect("loaded primitive");
+            let mut mesh = meshes.get_mut(&primitive.mesh).expect("loaded primitive");
             let (ao, rest) = illumination.split_at(mesh.count_vertices());
             illumination = rest;
             let name = file
@@ -355,11 +356,11 @@ pub(super) fn finish_body(
                 .find(|(_, handle)| Some(*handle) == primitive.material.as_ref())
                 .map_or("", |(name, _)| name.as_ref());
             if name == "Plate" {
-                registration(mesh, index);
+                registration(&mut mesh, index);
             }
             let wheel = index < 4 && group.name.starts_with("Wheel_");
             if wheel {
-                wheel_details(mesh, index, name);
+                wheel_details(&mut mesh, index, name);
             }
             if let Some(VertexAttributeValues::Float32x3(points)) =
                 mesh.attribute_mut(Mesh::ATTRIBUTE_POSITION)
@@ -474,6 +475,7 @@ pub(super) fn prepare_doors(
     mut doors: ResMut<LiveDoors>,
     library: Res<Library>,
     server: Res<AssetServer>,
+    surfaces: Res<crate::live::models::Surfaces>,
     files: Res<Assets<Gltf>>,
     nodes: Res<Assets<GltfNode>>,
     primitives: Res<Assets<GltfMesh>>,
@@ -488,7 +490,15 @@ pub(super) fn prepare_doors(
     // on the browser thread so it can service the operator picker.
     for (car, handle) in library.cars.iter().enumerate().skip(doors.prepared) {
         let file = files.get(handle).expect("loaded vehicle");
-        finish_body(car, file, &server, &primitives, &mut meshes, &mut materials);
+        finish_body(
+            car,
+            file,
+            &server,
+            &surfaces,
+            &primitives,
+            &mut meshes,
+            &mut materials,
+        );
         let root = nodes
             .get(&file.named_nodes["Body"])
             .expect("vehicle body node");
@@ -557,6 +567,7 @@ pub(super) struct Models<'w> {
     library: Res<'w, Library>,
     doors: Res<'w, LiveDoors>,
     server: Res<'w, AssetServer>,
+    surfaces: Res<'w, crate::live::models::Surfaces>,
     files: Res<'w, Assets<Gltf>>,
     nodes: Res<'w, Assets<GltfNode>>,
     meshes: Res<'w, Assets<GltfMesh>>,
@@ -616,7 +627,7 @@ impl Models<'_> {
                         "LED" => &lib.lamp,
                         "LED_Red" => &lib.tail,
                         paint if paint.starts_with("Paint_") => &lib.paint[variant],
-                        _ => source,
+                        _ => self.surfaces.get(source),
                     };
                     let fixed = if let Some((fixed, door)) = cuts.get(&primitive.mesh.id()) {
                         moving.push((door.clone(), material.clone(), name));

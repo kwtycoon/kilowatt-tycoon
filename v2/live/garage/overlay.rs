@@ -3,6 +3,7 @@ use super::*;
 use crate::live::inspect::{DIM, GOLD, INK, LINE, MINT, PAPER, TILE, WARNING};
 use ButtonAction::*;
 use bevy::ui::FocusPolicy;
+use kilowatt_tycoon::ui::input::{Button, Interaction};
 mod actions;
 pub(super) mod cart;
 mod quote;
@@ -155,7 +156,6 @@ fn badge() -> impl Bundle {
     (
         BackgroundColor(INK.with_alpha(0.955)),
         BorderColor::all(LINE),
-        BorderRadius::all(px(12.)),
         shadow(),
     )
 }
@@ -168,8 +168,8 @@ impl Style<'_> {
         (
             Text::new(value),
             TextFont {
-                font: self.font.clone(),
-                font_size: size,
+                font: self.font.clone().into(),
+                font_size: FontSize::Px(size),
                 ..default()
             },
             TextColor(color),
@@ -246,12 +246,12 @@ impl Style<'_> {
             Ink(fill),
             Name::new(label.clone()),
             Node {
+                border_radius: BorderRadius::all(px(8.)),
                 height: px(height),
                 padding: UiRect::horizontal(px(12.)),
                 ..spaced()
             },
             BackgroundColor(fill),
-            BorderRadius::all(px(8.)),
         ))
         .with_children(|r| {
             let size = if !small {
@@ -293,6 +293,7 @@ impl Style<'_> {
             action,
             Ink(color),
             Node {
+                border_radius: BorderRadius::all(px(7.)),
                 height: px(32.),
                 flex_grow: 1.,
                 padding: UiRect::horizontal(px(8.)),
@@ -301,7 +302,6 @@ impl Style<'_> {
                 ..default()
             },
             BackgroundColor(color),
-            BorderRadius::all(px(7.)),
         ))
         .with_child(self.label(label, 13., if selected { INK } else { PAPER }));
     }
@@ -314,6 +314,7 @@ impl Style<'_> {
                 Leave,
                 Ink(fill),
                 Node {
+                    border_radius: BorderRadius::all(px(8.)),
                     height: px(38.),
                     padding: UiRect::horizontal(px(if compact { 6. } else { 11. })),
                     align_items: AlignItems::Center,
@@ -323,7 +324,6 @@ impl Style<'_> {
                 },
                 BackgroundColor(fill),
                 BorderColor::all(MINT.with_alpha(0.55)),
-                BorderRadius::all(px(8.)),
             ))
             .with_children(|r| {
                 r.spawn((
@@ -922,6 +922,7 @@ fn ticket(p: &mut ChildSpawnerCommands, ui: &Style, s: &Session, compact: bool) 
     let size = if compact { 12. } else { 14. };
     p.spawn((
         Node {
+            border_radius: BorderRadius::all(px(12.)),
             position_type: PositionType::Absolute,
             left: px(16.),
             top: px(68.),
@@ -998,6 +999,7 @@ fn part_tags(p: &mut ChildSpawnerCommands, ui: &Style, s: &Session, compact: boo
             FocusPolicy::Block,
             Visibility::Hidden,
             Node {
+                border_radius: BorderRadius::all(px(7.)),
                 position_type: PositionType::Absolute,
                 padding: UiRect::axes(px(10.), px(7.)),
                 border: UiRect::all(px(1.)),
@@ -1005,7 +1007,6 @@ fn part_tags(p: &mut ChildSpawnerCommands, ui: &Style, s: &Session, compact: boo
             },
             BackgroundColor(fill),
             BorderColor::all(GOLD.with_alpha(0.72)),
-            BorderRadius::all(px(7.)),
             shadow(),
         ))
         .with_children(|tag| {
@@ -1121,11 +1122,11 @@ fn exit_status(p: &mut ChildSpawnerCommands, ui: &Style) {
     ];
     p.spawn((
         Node {
+            border_radius: BorderRadius::all(px(7.)),
             padding: UiRect::axes(px(12.), px(8.)),
             ..spaced()
         },
         BackgroundColor(TILE),
-        BorderRadius::all(px(7.)),
     ))
     .with_children(|row| {
         for (part, field) in items {
@@ -1178,11 +1179,11 @@ fn sheet(p: &mut ChildSpawnerCommands, ui: &Style, s: &Session, small: bool, por
         };
         p.spawn((
             Node {
+                border_radius: BorderRadius::all(px(7.)),
                 padding: UiRect::axes(px(9.), px(8.)),
                 ..spaced()
             },
             BackgroundColor(TILE),
-            BorderRadius::all(px(7.)),
         ))
         .with_children(|r| {
             r.spawn(ui.label(
@@ -1449,13 +1450,13 @@ fn sheet(p: &mut ChildSpawnerCommands, ui: &Style, s: &Session, small: bool, por
                     let clean = f.loose(i) <= 0.;
                     let mut segment = r.spawn((
                         Node {
+                            border_radius: BorderRadius::all(px(6.)),
                             flex_basis: px(0.),
                             flex_grow: 1.,
                             min_width: px(0.),
                             padding: UiRect::all(px(7.)),
                             ..col(5.)
                         },
-                        BorderRadius::all(px(6.)),
                         BackgroundColor(if clean { INK } else { TILE }),
                     ));
                     if !clean && w.remaining <= 0. {
@@ -1556,22 +1557,22 @@ fn sheet(p: &mut ChildSpawnerCommands, ui: &Style, s: &Session, small: bool, por
             p.spawn(row(7.)).with_children(|r| {
                 r.spawn((
                     Node {
+                        border_radius: BorderRadius::MAX,
                         width: px(10.),
                         height: px(10.),
                         ..default()
                     },
-                    BorderRadius::MAX,
                     BackgroundColor(GOLD),
                 ));
                 r.spawn(ui.label("Supply on", 14., PAPER));
                 r.spawn((
                     Node {
+                        border_radius: BorderRadius::MAX,
                         width: px(16.),
                         height: px(5.),
                         margin: UiRect::left(px(12.)),
                         ..default()
                     },
-                    BorderRadius::MAX,
                     BackgroundColor(MINT),
                 ));
                 r.spawn(ui.label("Drawing power", 14., PAPER));
@@ -1635,16 +1636,17 @@ fn sheet(p: &mut ChildSpawnerCommands, ui: &Style, s: &Session, small: bool, por
     if portrait && (running || s.travelling() || s.leaving() && !s.paused) {
         p.spawn((
             Node {
+                border_radius: BorderRadius::all(px(3.)),
                 height: px(5.),
                 width: percent(100.),
                 ..default()
             },
             BackgroundColor(TILE),
-            BorderRadius::all(px(3.)),
         ))
         .with_child((
             Progress,
             Node {
+                border_radius: BorderRadius::all(px(3.)),
                 height: percent(100.),
                 width: percent(0.),
                 ..default()
@@ -1654,7 +1656,6 @@ fn sheet(p: &mut ChildSpawnerCommands, ui: &Style, s: &Session, small: bool, por
             } else {
                 MINT
             }),
-            BorderRadius::all(px(3.)),
         ));
     }
     if (portrait && w.status != Status::HandedBack) || actions::modal(s) {
@@ -1771,6 +1772,7 @@ fn toolbar(
     };
     root.spawn((
         Node {
+            border_radius: BorderRadius::all(px(12.)),
             position_type: PositionType::Absolute,
             left: px(if compact { 8. } else { 16. }),
             top: px(14.),
@@ -1819,6 +1821,7 @@ fn toolbar(
         if !s.leaving() && !s.travelling() && s.tool.is_none() && w.remaining <= 0. {
             root.spawn((
                 Node {
+                    border_radius: BorderRadius::all(px(12.)),
                     position_type: PositionType::Absolute,
                     top: px(if single_row { 14. } else { 67. }),
                     right: px(if single_row { 87. } else { 9. }),
@@ -1840,6 +1843,7 @@ fn toolbar(
         }
         root.spawn((
             Node {
+                border_radius: BorderRadius::all(px(12.)),
                 position_type: PositionType::Absolute,
                 top: px(12.),
                 right: px(9.),
@@ -1856,6 +1860,7 @@ fn toolbar(
         let over_door = w.door && !s.wide && view_width >= 850.;
         root.spawn((
             Node {
+                border_radius: BorderRadius::all(px(12.)),
                 position_type: PositionType::Absolute,
                 left: if over_door { auto() } else { px(16.) },
                 right: if over_door { px(16.) } else { auto() },
@@ -1896,6 +1901,7 @@ fn toolbar(
         if show && s.briefing && view_width > 1160. {
             root.spawn((
                 Node {
+                    border_radius: BorderRadius::all(px(7.)),
                     position_type: PositionType::Absolute,
                     left: px(16.),
                     top: px(68.),
@@ -1903,7 +1909,6 @@ fn toolbar(
                     ..default()
                 },
                 BackgroundColor(INK.with_alpha(0.78)),
-                BorderRadius::all(px(7.)),
             ))
             .with_child(ui.label(
                 "Click a part    ·    Drag to orbit    ·    Scroll to zoom    ·    F to reset",
@@ -1995,6 +2000,7 @@ fn work_card(
                 Readout,
                 ScrollPosition::default(),
                 Node {
+                    border_radius: BorderRadius::all(px(12.)),
                     width: if !compact && center {
                         px(395.)
                     } else {
@@ -2035,6 +2041,7 @@ fn targets(root: &mut ChildSpawnerCommands, ui: &Style, s: &Session, compact: bo
             Pickable::IGNORE,
             Visibility::Hidden,
             Node {
+                border_radius: BorderRadius::MAX,
                 position_type: PositionType::Absolute,
                 width: px(20.),
                 height: px(20.),
@@ -2043,7 +2050,6 @@ fn targets(root: &mut ChildSpawnerCommands, ui: &Style, s: &Session, compact: bo
             },
             BackgroundColor(INK.with_alpha(0.65)),
             BorderColor::all(PAPER),
-            BorderRadius::MAX,
             shadow(),
         ));
     }
@@ -2052,12 +2058,12 @@ fn targets(root: &mut ChildSpawnerCommands, ui: &Style, s: &Session, compact: bo
         Pickable::IGNORE,
         Visibility::Hidden,
         Node {
+            border_radius: BorderRadius::all(px(6.)),
             position_type: PositionType::Absolute,
             padding: UiRect::axes(px(10.), px(6.)),
             ..default()
         },
         BackgroundColor(INK.with_alpha(0.96)),
-        BorderRadius::all(px(6.)),
     ))
     .with_child(ui.label("", 14., GOLD));
 }
@@ -2443,11 +2449,11 @@ fn instrument(
     let (lo, hi) = t.band();
     p.spawn((
         Node {
+            border_radius: BorderRadius::all(px(8.)),
             padding: UiRect::all(px(13.)),
             ..col(9.)
         },
         BackgroundColor(TILE),
-        BorderRadius::all(px(8.)),
     ))
     .with_children(|panel| {
         panel.spawn(spaced()).with_children(|row| {
@@ -2457,13 +2463,13 @@ fn instrument(
         panel
             .spawn((
                 Node {
+                    border_radius: BorderRadius::all(px(4.)),
                     width: percent(100.),
                     height: px(25.),
                     margin: UiRect::vertical(px(4.)),
                     ..default()
                 },
                 BackgroundColor(INK),
-                BorderRadius::all(px(4.)),
             ))
             .with_children(|line| {
                 let band = |a: f32, b: f32| Node {
@@ -2477,9 +2483,11 @@ fn instrument(
                     line.spawn((band(hi, 1.), BackgroundColor(WARNING.with_alpha(0.38))));
                 }
                 line.spawn((
-                    band(lo, hi),
+                    Node {
+                        border_radius: BorderRadius::all(px(3.)),
+                        ..band(lo, hi)
+                    },
                     BackgroundColor(MINT.with_alpha(0.57)),
-                    BorderRadius::all(px(3.)),
                 ));
                 for i in 1..20 {
                     let n = if i % 5 == 0 { 14. } else { 6. };
@@ -2498,6 +2506,7 @@ fn instrument(
                 line.spawn((
                     Needle,
                     Node {
+                        border_radius: BorderRadius::all(px(3.)),
                         position_type: PositionType::Absolute,
                         left: percent(t.progress() * 98.),
                         top: px(-4.),
@@ -2506,7 +2515,6 @@ fn instrument(
                         ..default()
                     },
                     BackgroundColor(PAPER),
-                    BorderRadius::all(px(3.)),
                     shadow(),
                 ));
             });
@@ -2570,11 +2578,11 @@ fn rack_card(p: &mut ChildSpawnerCommands, ui: &Style, s: &Session, detail: bool
     }
     p.spawn((
         Node {
+            border_radius: BorderRadius::all(px(8.)),
             padding: UiRect::all(px(10.)),
             ..col(7.)
         },
         BackgroundColor(TILE),
-        BorderRadius::all(px(8.)),
     ))
     .with_children(|card| {
         ui.metric(card, "Rack capacity", summary, tint);
@@ -2598,31 +2606,31 @@ fn rack_card(p: &mut ChildSpawnerCommands, ui: &Style, s: &Session, detail: bool
                 ));
                 line.spawn((
                     Node {
+                        border_radius: BorderRadius::MAX,
                         width: px(6.),
                         height: px(6.),
                         ..default()
                     },
-                    BorderRadius::MAX,
                     BackgroundColor(color),
                 ));
                 line.spawn(ui.label(m.condition(), 13., color));
                 line.spawn((
                     Node {
+                        border_radius: BorderRadius::MAX,
                         flex_grow: 1.,
                         height: px(5.),
                         ..default()
                     },
                     BackgroundColor(INK),
-                    BorderRadius::MAX,
                 ))
                 .with_child((
                     Node {
+                        border_radius: BorderRadius::MAX,
                         width: percent(100. * m.factor()),
                         height: percent(100.),
                         ..default()
                     },
                     BackgroundColor(color),
-                    BorderRadius::MAX,
                 ));
                 line.spawn(ui.label(format!("{:.1} kW", r.spec.slot_kw(m)), 14., PAPER));
             });

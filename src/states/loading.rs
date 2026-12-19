@@ -104,7 +104,7 @@ pub fn setup_loading_screen(mut commands: Commands) {
                     top.spawn((
                         Text::new("Kilowatt Tycoon"),
                         TextFont {
-                            font_size: 80.0,
+                            font_size: FontSize::Px(80.0),
                             ..default()
                         },
                         TextColor(Color::srgb(0.2, 0.8, 0.4)),
@@ -112,7 +112,7 @@ pub fn setup_loading_screen(mut commands: Commands) {
                     top.spawn((
                         Text::new("Your Charging Empire Awaits..."),
                         TextFont {
-                            font_size: 22.0,
+                            font_size: FontSize::Px(22.0),
                             ..default()
                         },
                         TextColor(Color::srgb(0.5, 0.6, 0.7)),
@@ -138,7 +138,7 @@ pub fn setup_loading_screen(mut commands: Commands) {
                         MinimalLoadingIndicator,
                         Text::new("Loading..."),
                         TextFont {
-                            font_size: 16.0,
+                            font_size: FontSize::Px(16.0),
                             ..default()
                         },
                         TextColor(Color::srgb(0.6, 0.65, 0.7)),

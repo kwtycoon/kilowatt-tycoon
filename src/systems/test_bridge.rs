@@ -6,6 +6,7 @@
 //! **This module never mutates game state or injects input events.**
 //! All test interactions still go through real browser input (touch, mouse, keyboard).
 
+use crate::ui::input::Button;
 use std::collections::BTreeMap;
 
 use bevy::ecs::system::SystemParam;

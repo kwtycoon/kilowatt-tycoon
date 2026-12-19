@@ -1,13 +1,13 @@
 // Lake Ontario. One translucent, lit forward draw per moving boat.
 // UVs follow the path left in the water. The vertex channels encode air
 // content, relative crest height, prop turbulence and envelope opacity.
-#import bevy_pbr::{
+import bevy_pbr::render::{
     forward_io::{VertexOutput, FragmentOutput},
     pbr_fragment::pbr_input_from_standard_material,
     pbr_functions::main_pass_post_lighting_processing,
-}
-#import kilowatt::forward::shade
-@group(#{MATERIAL_BIND_GROUP}) @binding(100) var<uniform> foam: vec4<f32>;
+};
+import kilowatt_tycoon::forward::shade;
+@group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> foam: vec4<f32>;
 
 fn eddy_seed(p: vec2<f32>) -> f32 {
     let h = fract(p.xyx * vec3(.1537,.1131,.1171));
@@ -38,9 +38,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     let near = 1.-smoothstep(.01,.057,metres);
     let resolved = 1.-smoothstep(.05,.24,metres);
     var drift = p;
-#ifdef VERTEX_UVS_A
-    drift = in.uv;
-#endif
+    @if(VERTEX_UVS_A) {
+        drift = in.uv;
+    }
     let attr = pbr.material.base_color;
     let jet = attr.b;
     let crest = attr.g;

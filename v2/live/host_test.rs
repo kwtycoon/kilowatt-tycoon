@@ -8,6 +8,7 @@ use bevy::{
 use kilowatt_tycoon::resources::{
     EnvironmentState, GameClock, SiteArchetype, TutorialState, WeatherType,
 };
+use kilowatt_tycoon::ui::input::Interaction;
 use std::time::Duration;
 
 #[path = "mallard_test.rs"]

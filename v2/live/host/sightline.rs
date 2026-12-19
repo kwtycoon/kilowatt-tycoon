@@ -4,7 +4,7 @@ use super::*;
 use crate::live::{charger, equipment, observe};
 use bevy::{
     ecs::system::SystemParam,
-    math::bounding::{Aabb2d, RayCast2d},
+    shape::{Aabb2d, RayCast2d},
 };
 use kilowatt_tycoon::components::{BelongsToSite, Charger};
 

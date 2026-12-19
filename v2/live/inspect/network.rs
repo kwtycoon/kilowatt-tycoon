@@ -2,6 +2,7 @@
 //! Bind to the occupant, installation and grant seen when painting the button.
 use super::*;
 use kilowatt_tycoon::network::{Action as GameAction, Cabinet, Displayed, Session};
+use kilowatt_tycoon::ui::input::Interaction;
 use kwt_server::{ChargerStatus, Command as NetworkCommand, Contact, Input, Outlet};
 
 pub(super) fn status(outlet: &Outlet) -> Option<(&'static str, Color)> {

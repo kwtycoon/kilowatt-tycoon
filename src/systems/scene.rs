@@ -369,7 +369,7 @@ fn spawn_transformer(
                 sprite_parent.spawn((
                     Text2d::new(format!("{} kVA", kva as i32)),
                     TextFont {
-                        font_size: 20.0,
+                        font_size: FontSize::Px(20.0),
                         ..default()
                     },
                     TextColor(Color::srgba(0.0, 0.0, 0.0, 0.8)),
@@ -381,7 +381,7 @@ fn spawn_transformer(
                 sprite_parent.spawn((
                     Text2d::new(format!("{} kVA", kva as i32)),
                     TextFont {
-                        font_size: 20.0,
+                        font_size: FontSize::Px(20.0),
                         ..default()
                     },
                     TextColor(Color::WHITE),
@@ -508,7 +508,8 @@ pub fn update_transformer_gauges(
         };
         let width = TRANSFORMER_GAUGE_BAR_WIDTH * (unit.load_percentage() / 100.).min(1.);
         let mut gauges = load_bars.iter_many_mut(children.iter());
-        while let Some(mut bar) = gauges.fetch_next() {
+        while let Some(result) = gauges.fetch_next() {
+            let Ok(mut bar) = result else { continue };
             let current = bar.custom_size.map_or(0., |s| s.x);
             let fill = current + (width - current) * 0.15;
             bar.custom_size = Some(Vec2::new(fill, TRANSFORMER_GAUGE_BAR_HEIGHT));
@@ -668,7 +669,7 @@ fn spawn_solar_array(
                 sprite_parent.spawn((
                     Text2d::new("0 kW"),
                     TextFont {
-                        font_size: 18.0,
+                        font_size: FontSize::Px(18.0),
                         ..default()
                     },
                     TextColor(Color::srgba(0.0, 0.0, 0.0, 0.8)),
@@ -680,7 +681,7 @@ fn spawn_solar_array(
                 sprite_parent.spawn((
                     Text2d::new("0 kW"),
                     TextFont {
-                        font_size: 18.0,
+                        font_size: FontSize::Px(18.0),
                         ..default()
                     },
                     TextColor(Color::srgb(1.0, 0.9, 0.3)), // Yellow for solar
@@ -784,7 +785,7 @@ fn spawn_photovoltaic_canopy(
                 sprite_parent.spawn((
                     Text2d::new("0"),
                     TextFont {
-                        font_size: CANOPY_TEXT_FONT_SIZE,
+                        font_size: FontSize::Px(CANOPY_TEXT_FONT_SIZE),
                         ..default()
                     },
                     TextColor(Color::srgba(0.0, 0.0, 0.0, 0.95)),
@@ -800,7 +801,7 @@ fn spawn_photovoltaic_canopy(
                 sprite_parent.spawn((
                     Text2d::new("0"),
                     TextFont {
-                        font_size: CANOPY_TEXT_FONT_SIZE,
+                        font_size: FontSize::Px(CANOPY_TEXT_FONT_SIZE),
                         ..default()
                     },
                     TextColor(Color::srgb(1.0, 1.0, 0.92)),
@@ -891,7 +892,7 @@ fn spawn_battery_storage(
                 sprite_parent.spawn((
                     Text2d::new("0%"),
                     TextFont {
-                        font_size: 18.0,
+                        font_size: FontSize::Px(18.0),
                         ..default()
                     },
                     TextColor(Color::srgba(0.0, 0.0, 0.0, 0.8)),
@@ -903,7 +904,7 @@ fn spawn_battery_storage(
                 sprite_parent.spawn((
                     Text2d::new("0%"),
                     TextFont {
-                        font_size: 18.0,
+                        font_size: FontSize::Px(18.0),
                         ..default()
                     },
                     TextColor(Color::srgb(0.4, 0.8, 1.0)), // Cyan/blue for battery

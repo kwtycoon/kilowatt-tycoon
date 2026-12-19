@@ -15,6 +15,7 @@ impl Job {
         let mut state = SystemState::<Desk>::new(&mut self.world);
         state
             .get_mut(&mut self.world)
+            .unwrap()
             .estimate(&self.order, &profile)
             .unwrap()
     }
@@ -28,6 +29,7 @@ impl Job {
         let mut state = SystemState::<Desk>::new(&mut self.world);
         state
             .get_mut(&mut self.world)
+            .unwrap()
             .hire(&mut self.order, &profile, offer)
     }
 
@@ -51,6 +53,7 @@ impl Job {
         let mut state = SystemState::<Desk>::new(&mut job.world);
         job.order = state
             .get_mut(&mut job.world)
+            .unwrap()
             .start(job.other, 1, false)
             .unwrap();
         job.order.work.arrive(Bay);
@@ -61,7 +64,7 @@ impl Job {
     fn settle(&mut self, req: RepairRequestId, labour: f32) {
         let mut call = self.request(req).service.unwrap();
         let mut state = SystemState::<Desk>::new(&mut self.world);
-        let mut desk = state.get_mut(&mut self.world);
+        let mut desk = state.get_mut(&mut self.world).unwrap();
         let mut c = desk.units.get_mut(self.order.unit).unwrap().1;
         call.finish(&mut c, &mut *desk.game, labour, false);
     }
@@ -102,7 +105,7 @@ fn booking_rejects_stale_quotes_stale_faults_insufficient_funds_and_double_click
     assert_eq!(job.request(request).service, Some(new));
     assert!(!job.unit().can_book() && !job.unit().connectors.service);
     let mut state = SystemState::<Desk>::new(&mut job.world);
-    let mut desk = state.get_mut(&mut job.world);
+    let mut desk = state.get_mut(&mut job.world).unwrap();
     assert!(desk.start(job.order.unit, 0, false).is_err());
     let mut other = desk
         .start(job.other, 0, false)
@@ -442,7 +445,11 @@ fn only_hands_on_work_marks_the_charger_and_replaces_the_watch_rate() {
         );
         job.world.resource_mut::<HeroAssignment>().assign(SITE, id);
         let mut state = SystemState::<Desk>::new(&mut job.world);
-        job.order = state.get_mut(&mut job.world).start(id, 0, false).unwrap();
+        job.order = state
+            .get_mut(&mut job.world)
+            .unwrap()
+            .start(id, 0, false)
+            .unwrap();
         job.order.work.arrive(Bay);
         let offer = job.offer();
         assert_eq!(offer.rate, TechnicianRate::PriorWork(kind));

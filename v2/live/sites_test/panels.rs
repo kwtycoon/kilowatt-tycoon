@@ -10,6 +10,7 @@ use crate::live::{
 };
 use bevy::camera::visibility::{VisibilitySystems, VisibleEntities};
 use kilowatt_tycoon::systems::garage::{Action as Task, Circuit, Location};
+use kilowatt_tycoon::ui::input::Interaction;
 use std::collections::VecDeque;
 
 const CAPTURE_WAIT: usize = 12;
@@ -808,12 +809,10 @@ fn inspect(
                     continue;
                 }
                 let bounds = Rect::from_center_size(xf.translation, node.size());
-                let safe = clip
-                    .map_or(screen, |c| c.clip.intersect(screen))
-                    .inflate(1.);
+                let safe = bounds.inflate(-1.);
                 assert!(
-                    safe.contains(bounds.min) && safe.contains(bounds.max),
-                    "{a:?} clipped on {} at {name}, {bounds:?} outside {safe:?}",
+                    crate::live::verify::fully_visible(safe, screen, clip),
+                    "{a:?} clipped on {} at {name}, {bounds:?} outside viewport or ancestor clip",
                     site.name
                 );
                 if matches!(a, ButtonAction::Do(Task::SelectCircuit(_))) {
@@ -838,12 +837,10 @@ fn inspect(
                 .iter()
                 .find(|(a, _, n, v, ..)| **a == expected && v.get() && !n.is_empty())
                 .expect("missing exit control");
-            let safe = clip
-                .map_or(screen, |c| c.clip.intersect(screen))
-                .inflate(1.);
+
             let rect = Rect::from_center_size(xf.translation, node.size());
             assert!(
-                safe.contains(rect.min) && safe.contains(rect.max),
+                crate::live::verify::fully_visible(rect.inflate(-1.), screen, clip),
                 "clipped {expected:?}"
             );
         }

@@ -2,6 +2,7 @@
 //! to the placement preview, the purchase and its installed equipment.
 use super::*;
 use crate::live::ViewMode;
+use kilowatt_tycoon::ui::input::{Button, Interaction};
 use kilowatt_tycoon::{
     resources::{BuildState, GameState},
     states::AppState,
@@ -105,11 +106,11 @@ pub(super) fn mount(
             Text::new(text.to_owned()),
             TextColor(color),
             TextFont {
-                font: font.clone(),
-                font_size: size,
+                font: font.clone().into(),
+                font_size: FontSize::Px(size),
                 ..default()
             },
-            TextLayout::new_with_no_wrap(),
+            TextLayout::default().with_no_wrap(),
             Managed,
             Pickable::IGNORE,
         )
@@ -127,6 +128,7 @@ pub(super) fn mount(
         Managed,
         Name::new("Charger options"),
         Node {
+            border_radius: BorderRadius::all(px(7.)),
             position_type: PositionType::Absolute,
             display: Display::None,
             left: px(6.),
@@ -138,7 +140,6 @@ pub(super) fn mount(
             ..default()
         },
         BackgroundColor(INK),
-        BorderRadius::all(px(7.)),
     ))
     .with_children(|q| {
         q.spawn((
@@ -164,20 +165,22 @@ pub(super) fn mount(
                     Managed,
                     Pick::Finish(i as u8),
                     Name::new(name),
-                    item(30.),
+                    Node {
+                        border_radius: BorderRadius::MAX,
+                        ..item(30.)
+                    },
                     BackgroundColor(INK),
                     BorderColor::all(LINE),
-                    BorderRadius::MAX,
                 ))
                 .with_child((
                     Node {
+                        border_radius: BorderRadius::MAX,
                         width: px(18.),
                         height: px(18.),
                         ..default()
                     },
                     Managed,
                     BackgroundColor(tint),
-                    BorderRadius::MAX,
                     Pickable::IGNORE,
                 ));
             }
@@ -194,12 +197,12 @@ pub(super) fn mount(
                 Pick::Swivel,
                 Name::new("Fit swivel guides"),
                 Node {
+                    border_radius: BorderRadius::all(px(6.)),
                     flex_grow: 1.,
                     ..item(113.)
                 },
                 BackgroundColor(BUTTON),
                 BorderColor::all(LINE),
-                BorderRadius::all(px(6.)),
             ))
             .with_child(label(&format!("Swivel   +\u{24}{price}"), 13., PAPER));
         });
@@ -229,6 +232,7 @@ pub(super) fn mount(
                     Pick::Wiring(w),
                     Name::new(name),
                     Node {
+                        border_radius: BorderRadius::all(px(6.)),
                         flex_grow: 1.,
                         ..item(if w == Wiring::Mixed {
                             124.
@@ -240,7 +244,6 @@ pub(super) fn mount(
                     },
                     BackgroundColor(BUTTON),
                     BorderColor::all(LINE),
-                    BorderRadius::all(px(6.)),
                 ))
                 .with_child(label(&title, 12., PAPER));
             }

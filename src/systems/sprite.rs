@@ -736,7 +736,7 @@ pub fn spawn_floating_money(
             parent.spawn((
                 Text2d::new(format!("+${amount:.2}")),
                 TextFont {
-                    font_size: 24.0,
+                    font_size: FontSize::Px(24.0),
                     ..default()
                 },
                 TextColor(Color::srgb(1.0, 0.85, 0.2)),

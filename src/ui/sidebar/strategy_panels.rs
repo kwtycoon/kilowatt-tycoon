@@ -2,6 +2,7 @@
 
 use super::{ActivePanel, colors, panel::*};
 use crate::resources::{GameState, ImageAssets, MultiSiteManager, UpgradeId, UpgradeInfo};
+use crate::ui::input::{Button, Interaction};
 use bevy::ecs::hierarchy::ChildSpawnerCommands;
 use bevy::prelude::*;
 use bevy::ui::FocusPolicy;
@@ -165,7 +166,7 @@ fn spawn_summary_panel(parent: &mut ChildSpawnerCommands, image_assets: &ImageAs
                     header.spawn((
                         Text::new("OVERVIEW"),
                         TextFont {
-                            font_size: 16.0,
+                            font_size: FontSize::Px(16.0),
                             ..default()
                         },
                         TextColor(colors::TEXT_PRIMARY),
@@ -188,7 +189,7 @@ fn spawn_summary_panel(parent: &mut ChildSpawnerCommands, image_assets: &ImageAs
                     row.spawn((
                         Text::new("Sessions:"),
                         TextFont {
-                            font_size: 12.0,
+                            font_size: FontSize::Px(12.0),
                             ..default()
                         },
                         TextColor(colors::TEXT_SECONDARY),
@@ -212,7 +213,7 @@ fn spawn_summary_panel(parent: &mut ChildSpawnerCommands, image_assets: &ImageAs
             panel.spawn((
                 Text::new("Monitor your station's key performance indicators."),
                 TextFont {
-                    font_size: 11.0,
+                    font_size: FontSize::Px(11.0),
                     ..default()
                 },
                 TextColor(colors::TEXT_SECONDARY),
@@ -243,7 +244,7 @@ fn spawn_upgrade_lock(panel: &mut ChildSpawnerCommands, id: UpgradeId, action: &
         .with_child((
             Text::new(label),
             TextFont {
-                font_size: 11.0,
+                font_size: FontSize::Px(11.0),
                 ..default()
             },
             TextColor(Color::srgb(0.9, 0.7, 0.3)),
@@ -270,7 +271,7 @@ fn spawn_price_panel(parent: &mut ChildSpawnerCommands, image_assets: &ImageAsse
                 ));
                 header.spawn((
                     Text::new("PRICING"),
-                    TextFont { font_size: 16.0, ..default() },
+                    TextFont { font_size: FontSize::Px(16.0), ..default() },
                     TextColor(colors::TEXT_PRIMARY),
                 ));
             });
@@ -296,12 +297,12 @@ fn spawn_price_panel(parent: &mut ChildSpawnerCommands, image_assets: &ImageAsse
             )).with_children(|row| {
                 row.spawn((
                     Text::new("Current price"),
-                    TextFont { font_size: 12.0, ..default() },
+                    TextFont { font_size: FontSize::Px(12.0), ..default() },
                     TextColor(colors::TEXT_SECONDARY),
                 ));
                 row.spawn((
                     Text::new("$0.45/kWh"),
-                    TextFont { font_size: 12.0, ..default() },
+                    TextFont { font_size: FontSize::Px(12.0), ..default() },
                     TextColor(Color::srgb(0.3, 0.9, 0.3)),
                     EffectivePriceLabel,
                 ));
@@ -329,7 +330,7 @@ fn spawn_price_panel(parent: &mut ChildSpawnerCommands, image_assets: &ImageAsse
 
             panel.spawn((
                 Text::new("Idle fees run from charge completion to unplug, at the rate when charging finished. The ad percentage is the chance of finding an advertiser."),
-                TextFont { font_size: 11.0, ..default() },
+                TextFont { font_size: FontSize::Px(11.0), ..default() },
                 TextColor(colors::TEXT_SECONDARY),
             ));
 
@@ -355,12 +356,12 @@ fn spawn_price_panel(parent: &mut ChildSpawnerCommands, image_assets: &ImageAsse
             )).with_children(|overlay| {
                 overlay.spawn((
                     Text::new("HACKED"),
-                    TextFont { font_size: 22.0, ..default() },
+                    TextFont { font_size: FontSize::Px(22.0), ..default() },
                     TextColor(Color::srgb(0.1, 1.0, 0.1)),
                 ));
                 overlay.spawn((
                     Text::new("PRICE OVERRIDE ACTIVE"),
-                    TextFont { font_size: 13.0, ..default() },
+                    TextFont { font_size: FontSize::Px(13.0), ..default() },
                     TextColor(Color::srgb(0.7, 1.0, 0.7)),
                 ));
             });
@@ -388,7 +389,7 @@ fn spawn_power_strategy_panel(parent: &mut ChildSpawnerCommands, image_assets: &
                 ));
                 header.spawn((
                     Text::new("POWER CONTROLS"),
-                    TextFont { font_size: 16.0, ..default() },
+                    TextFont { font_size: FontSize::Px(16.0), ..default() },
                     TextColor(colors::TEXT_PRIMARY),
                 ));
             });
@@ -441,12 +442,12 @@ fn spawn_power_strategy_panel(parent: &mut ChildSpawnerCommands, image_assets: &
             )).with_children(|overlay| {
                 overlay.spawn((
                     Text::new("HACKED"),
-                    TextFont { font_size: 22.0, ..default() },
+                    TextFont { font_size: FontSize::Px(22.0), ..default() },
                     TextColor(Color::srgb(1.0, 0.6, 0.1)),
                 ));
                 overlay.spawn((
                     Text::new("OVERLOAD IN PROGRESS"),
-                    TextFont { font_size: 13.0, ..default() },
+                    TextFont { font_size: FontSize::Px(13.0), ..default() },
                     TextColor(Color::srgb(1.0, 0.85, 0.6)),
                 ));
             });
@@ -474,7 +475,7 @@ fn spawn_opex_panel(parent: &mut ChildSpawnerCommands, image_assets: &ImageAsset
                 ));
                 header.spawn((
                     Text::new("RUNNING COSTS"),
-                    TextFont { font_size: 16.0, ..default() },
+                    TextFont { font_size: FontSize::Px(16.0), ..default() },
                     TextColor(colors::TEXT_PRIMARY),
                 ));
             });
@@ -488,7 +489,7 @@ fn spawn_opex_panel(parent: &mut ChildSpawnerCommands, image_assets: &ImageAsset
             spawn_labeled_row(panel, "Warranty premium", "$0/mo", RunningCost::WarrantyPremium);
             panel.spawn((
                 Text::default(),
-                TextFont { font_size: 12.0, ..default() },
+                TextFont { font_size: FontSize::Px(12.0), ..default() },
                 TextColor(colors::TEXT_SECONDARY),
                 RunningCost::WarrantyCoverage,
             ));
@@ -496,14 +497,14 @@ fn spawn_opex_panel(parent: &mut ChildSpawnerCommands, image_assets: &ImageAsset
             spawn_labeled_row(panel, "Amenities", "$0/hr", RunningCost::Amenities);
             panel.spawn((
                 Text::default(),
-                TextFont { font_size: 12.0, ..default() },
+                TextFont { font_size: FontSize::Px(12.0), ..default() },
                 TextColor(colors::TEXT_SECONDARY),
                 RunningCost::Buildings,
             ));
             spawn_labeled_row(panel, "Station service costs", "$10/hr", RunningCost::HourlyTotal);
             panel.spawn((
                 Text::new("Includes maintenance, amenities and the hourly share of warranty premiums. See the ledger for energy, rent and other expenses."),
-                TextFont { font_size: 11.0, ..default() },
+                TextFont { font_size: FontSize::Px(11.0), ..default() },
                 TextColor(colors::TEXT_SECONDARY),
             ));
             spawn_separator(panel);
@@ -944,7 +945,7 @@ pub fn update_summary_panel_values(
             parent.spawn((
                 Text::new(format!("{completed}")),
                 TextFont {
-                    font_size: 12.0,
+                    font_size: FontSize::Px(12.0),
                     ..default()
                 },
                 TextColor(Color::srgb(0.3, 0.8, 0.3)),
@@ -954,7 +955,7 @@ pub fn update_summary_panel_values(
             parent.spawn((
                 Text::new(" / "),
                 TextFont {
-                    font_size: 12.0,
+                    font_size: FontSize::Px(12.0),
                     ..default()
                 },
                 TextColor(colors::TEXT_SECONDARY),
@@ -972,7 +973,7 @@ pub fn update_summary_panel_values(
             parent.spawn((
                 Text::new(format!("{failed}")),
                 TextFont {
-                    font_size: 12.0,
+                    font_size: FontSize::Px(12.0),
                     ..default()
                 },
                 TextColor(Color::srgb(1.0, 0.4, 0.4)),

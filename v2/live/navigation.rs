@@ -13,6 +13,7 @@ use bevy::{
     },
     prelude::*,
 };
+use kilowatt_tycoon::ui::input::Interaction;
 use kilowatt_tycoon::{
     helpers::GamePointer,
     resources::{BuildState, BuildTool, TutorialState},

@@ -88,14 +88,14 @@ For each result, record the revision, host archive digest, peer implementation a
   - [x] Removed obsolete level migration tools, stale map captures, unused dependencies, design exports and unused APIs. Kept the Unbounded font and license under `assets/ui/fonts`.
   - [x] Retired the browser prototype and its separate simulator. [Quick Charge Express](../v2/README.md#quick-charge-express-sample) now uses the live game, shared engine and built-in example layout. Kept the geometry imported by [LivePlugin](../v2/live/mod.rs).
   - [x] Moved model and site import checks into [workspace CI](../.github/workflows/ci.yml) and verified production code and assets.
-  - Evidence — `127a845`, `62d15b4` and the showcase change · `python3 tools/build_assets.py --skip-existing` checked 298 entries. Both staged packs matched the previous build byte for byte. `npm test --prefix v2` verified operators, vehicles and 27 site import tests. Workspace library, game, charger sync, layout and control inventory tests passed (1,025 passed, 3 ignored), including power delivery on the authored showcase map.
+  - Evidence — `ae953b1`, `cfc7d30` and `4b8cc84` · `python3 tools/build_assets.py --skip-existing` checked 298 entries. Both staged packs matched the previous build byte for byte. `npm test --prefix v2` verified operators, vehicles and 27 site import tests. Workspace library, game, charger sync, layout and control inventory tests passed (1,025 passed, 3 ignored), including power delivery on the authored showcase map.
 
 ### REPO-003 Make development builds reproducible
 
 - [ ] **Open** · Unassigned
-  - [ ] Pin moving build dependencies and document the Bevy UI and Northstar patches, toolchain versions and lockfiles. Check fresh dependency resolution.
+  - [ ] Pin moving build dependencies and document the Bevy stack, toolchain versions and lockfiles. Check fresh dependency resolution.
   - [ ] Reconcile [Cargo aliases](../.cargo/config.toml), [web packaging](../Makefile) and [npm scripts](../v2/package.json). Document one supported command per build, run, test and package operation.
-  - Handoff — The root manifest pins the Bevy and Bevy UI fork by revision. `bevy_ecs_tiled` still tracks `v0.10.0-patched` by branch. Check a fresh resolution separately from the locked build.
+  - Handoff — Bevy 0.20.1, Tiled and Northstar now come from crates.io. Verify fresh resolution separately from the locked build. Check tool versions and game packaging under REPO-003.
 
 ### REPO-004 Resolve first-party licensing
 
@@ -416,7 +416,7 @@ The [workspace run on `5186dca`](https://github.com/kwtycoon/kilowatt-tycoon/act
   - [ ] Retain formatting, Clippy, unit tests, asset and protocol checks. Extend dependency and consumer checks to the extracted Company.
   - [ ] Compare PROTO-001 with the [OCPP schema checks](../tools/network/protocol_schemas.py) and [OCPI discovery tests](../crates/kwt-ocpi/tests/integration.rs). Fail when the advertised surface and documented coverage diverge.
   - [ ] Require the inventory and a production HUD browser check for changes to the game, UI, Company or engine. Open Manage in solo and both connected roles, apply one change, refuse an observer write and verify feedback. Prove that changes confined to `src`, `crates`, `v2/live` or HUD assets trigger the checks.
-  - Evidence — The workspace job runs `cargo test --locked --workspace --all-features`, which includes the inventory test. The [prototype run](https://github.com/kwtycoon/kilowatt-tycoon/actions/runs/50503078381) passed on `5186dca`. Its [workflow](../.github/workflows/v2.yml) watches `v2/**`, the touch icon and its own file. Its `npm test` glob misses the production `*-3d.mjs` suites.
+  - Evidence — The workspace job runs `cargo test --locked --workspace --all-features`, which includes the inventory test. The [prototype run](https://github.com/kwtycoon/kilowatt-tycoon/actions/runs/50503078381) passed on `5186dca`. The cleanup retired that workflow. The model and import checks now run in workspace CI. Production browser coverage remains open here.
 
 ### CI-002 Run production regression tests on merge
 

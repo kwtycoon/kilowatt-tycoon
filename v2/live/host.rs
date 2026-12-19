@@ -10,11 +10,12 @@ use super::{
 use bevy::{
     camera::visibility::RenderLayers,
     light::NotShadowCaster,
-    math::bounding::{Aabb3d, RayCast3d},
     post_process::dof::DepthOfField,
     prelude::*,
+    shape::{Aabb3d, RayCast3d},
     ui::{FocusPolicy, UiSystems},
 };
+use kilowatt_tycoon::ui::input::{Button, Interaction};
 use kilowatt_tycoon::{
     helpers::{GamePointer, WorldProjection},
     resources::{
@@ -822,8 +823,8 @@ fn caption(
         (
             Text::new(s),
             TextFont {
-                font: font.clone(),
-                font_size: font_size * size,
+                font: font.clone().into(),
+                font_size: FontSize::Px(font_size * size),
                 ..default()
             },
             TextColor(color),
@@ -838,6 +839,7 @@ fn caption(
                 scale: size,
             },
             Node {
+                border_radius: BorderRadius::all(px(12)),
                 position_type: PositionType::Absolute,
                 right: px(16),
                 max_width: percent(96.),
@@ -853,7 +855,6 @@ fn caption(
             GlobalZIndex(26),
             FocusPolicy::Block,
             Interaction::None,
-            BorderRadius::all(px(12)),
             BorderColor::all(Color::srgb_u8(55, 77, 101)),
             BackgroundColor(Color::srgba(0.035, 0.075, 0.116, 0.965)),
         ))
@@ -895,6 +896,7 @@ fn caption(
                     HeroButton,
                     Name::new(name),
                     Node {
+                        border_radius: BorderRadius::all(px(8)),
                         border: UiRect::all(px(1)),
                         padding: UiRect::axes(
                             px(if compact { 9. * size } else { 12. }),
@@ -902,7 +904,6 @@ fn caption(
                         ),
                         ..default()
                     },
-                    BorderRadius::all(px(8)),
                     BorderColor::all(Color::srgb_u8(61, 95, 116)),
                     BackgroundColor(Color::srgb_u8(31, 55, 72)),
                 ));

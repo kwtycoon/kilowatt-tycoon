@@ -21,8 +21,12 @@ fn client() -> App {
     .init_asset::<StandardMaterial>()
     .init_asset::<Gltf>()
     .init_asset::<Font>()
-    .init_asset::<Scene>()
+    .init_asset::<bevy::gltf::GltfMaterial>()
     .init_asset::<Shader>();
+    // Material plugins resolve their shader paths from the render world.
+    let assets = app.world().resource::<AssetServer>().clone();
+    app.sub_app_mut(bevy::render::RenderApp)
+        .insert_resource(assets);
     app
 }
 

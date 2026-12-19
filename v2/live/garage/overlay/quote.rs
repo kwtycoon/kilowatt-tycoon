@@ -1,5 +1,6 @@
 //! Keep the selected job, parts estimate and booking decision together.
 use super::*;
+use kilowatt_tycoon::ui::input::Button;
 
 pub(super) fn sheet(p: &mut ChildSpawnerCommands, ui: &Style, s: &Session) {
     let w = s.work();
@@ -251,12 +252,12 @@ pub(super) fn role(
         Ink(fill),
         Name::new(label.clone()),
         Node {
+            border_radius: BorderRadius::all(px(8.)),
             height: px(if small { 47. } else { 59. }),
             padding: UiRect::horizontal(px(if small { 9. } else { 13. })),
             ..spaced()
         },
         BackgroundColor(fill),
-        BorderRadius::all(px(8.)),
     ))
     .with_children(|r| {
         if !small {

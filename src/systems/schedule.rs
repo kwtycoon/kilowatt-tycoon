@@ -15,7 +15,7 @@ pub(super) fn configure(app: &mut App) {
         app,
         is_game_visible,
         is_playing,
-        simulation_running.and(is_station_open),
+        simulation_running.and_then(is_station_open),
     );
 }
 

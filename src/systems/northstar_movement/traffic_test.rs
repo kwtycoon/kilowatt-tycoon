@@ -4,7 +4,7 @@ use super::*;
 use crate::components::VehicleType;
 use crate::data::tiled_loader::{build_site_grid_from_map, extract_template_from_map};
 use crate::resources::{SiteArchetype, SiteId, SiteState, create_northstar_grid};
-use bevy_ecs_tiled::prelude::tiled;
+use bevy_ecs_tiled::tiled;
 
 #[test]
 fn every_bay_clears_in_multiple_orders_at_both_clock_speeds() {

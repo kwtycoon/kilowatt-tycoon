@@ -86,7 +86,7 @@ impl Models<'_> {
                 intensity: 2950.,
                 radius: 0.21,
                 range: 3.7,
-                shadows_enabled: false,
+                shadow_maps_enabled: false,
                 ..default()
             },
             s.bay,

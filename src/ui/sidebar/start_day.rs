@@ -2,6 +2,7 @@
 
 use super::colors;
 use crate::resources::{BuildState, GameClock, GameState, ImageAssets, MultiSiteManager};
+use crate::ui::input::{Button, Interaction};
 use bevy::prelude::*;
 
 // ============ Components ============
@@ -63,7 +64,7 @@ pub fn spawn_start_day_button(
             btn.spawn((
                 Text::new("START DAY"),
                 TextFont {
-                    font_size: 16.0,
+                    font_size: FontSize::Px(16.0),
                     ..default()
                 },
                 TextColor(Color::WHITE),

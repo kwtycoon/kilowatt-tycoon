@@ -69,6 +69,7 @@ fn both_workers_test_every_disconnect_and_wrong_feed_on_all_properties() {
                     let mut state = SystemState::<Desk>::new(&mut job.world);
                     job.order = state
                         .get_mut(&mut job.world)
+                        .unwrap()
                         .start(ids[ticket], 0, tech)
                         .unwrap();
                     job.order.work.arrive(Bay);
@@ -132,6 +133,7 @@ fn changing_the_operator_or_technician_never_transfers_a_personal_lock() {
         let mut state = SystemState::<Desk>::new(&mut job.world);
         job.order = state
             .get_mut(&mut job.world)
+            .unwrap()
             .start(ids[0], 0, tech)
             .unwrap();
         job.order.work.arrive(Bay);
@@ -210,6 +212,7 @@ fn replacement_in_the_same_pad_is_never_automatically_energized() {
     assert!(
         !state
             .get_mut(&mut job.world)
+            .unwrap()
             .cancel_if_stale(&mut job.order)
     );
     assert!(!job.order.work.verified && job.order.work.tag);
@@ -349,7 +352,7 @@ fn an_interrupted_observation_never_turns_green_on_a_later_tick() {
         job.play(SECURE);
         job.play(&[Switch, Lock, Tag, Go(Bay)]);
         let mut state = SystemState::<(Desk, Commands)>::new(&mut job.world);
-        let (mut desk, mut commands) = state.get_mut(&mut job.world);
+        let (mut desk, mut commands) = state.get_mut(&mut job.world).unwrap();
         desk.act(&mut job.order, Check, &mut commands, no_risk)
             .unwrap();
         let remaining = job.order.work.remaining;
@@ -360,7 +363,7 @@ fn an_interrupted_observation_never_turns_green_on_a_later_tick() {
             .unwrap()
             .flow
             .output_kw = 0.1;
-        let (mut desk, _) = state.get_mut(&mut job.world);
+        let (mut desk, _) = state.get_mut(&mut job.world).unwrap();
         assert!(!desk.cancel_if_stale(&mut job.order));
         let w = &mut job.order.work;
         w.tick(remaining);

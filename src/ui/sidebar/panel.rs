@@ -2,6 +2,7 @@
 
 use super::{ActivePanel, colors};
 use crate::resources::ImageAssets;
+use crate::ui::input::{Button, Interaction};
 use bevy::ecs::hierarchy::ChildSpawnerCommands;
 use bevy::prelude::*;
 
@@ -60,7 +61,7 @@ pub fn spawn_labeled_row<M: Component>(
             row.spawn((
                 Text::new(label),
                 TextFont {
-                    font_size: 12.0,
+                    font_size: FontSize::Px(12.0),
                     ..default()
                 },
                 TextColor(colors::TEXT_SECONDARY),
@@ -68,7 +69,7 @@ pub fn spawn_labeled_row<M: Component>(
             row.spawn((
                 Text::new(initial_value),
                 TextFont {
-                    font_size: 12.0,
+                    font_size: FontSize::Px(12.0),
                     ..default()
                 },
                 TextColor(colors::TYCOON_GREEN),
@@ -138,7 +139,7 @@ fn adjustment_button(
     .with_child((
         Text::new(sign),
         TextFont {
-            font_size: 19.,
+            font_size: FontSize::Px(19.),
             ..default()
         },
         Pickable::IGNORE,
@@ -191,7 +192,7 @@ pub fn spawn_slider_control<M: Component>(
                         left.spawn((
                             Text::new(label),
                             TextFont {
-                                font_size: 12.0,
+                                font_size: FontSize::Px(12.0),
                                 ..default()
                             },
                             TextColor(colors::TEXT_SECONDARY),
@@ -223,7 +224,7 @@ pub fn spawn_slider_control<M: Component>(
                     row.spawn((
                         Text::new(initial_value),
                         TextFont {
-                            font_size: 12.0,
+                            font_size: FontSize::Px(12.0),
                             ..default()
                         },
                         TextColor(colors::TYCOON_GREEN),
@@ -271,7 +272,7 @@ pub fn spawn_slider_control<M: Component>(
                 container.spawn((
                     Text::new(text),
                     TextFont {
-                        font_size: 10.0,
+                        font_size: FontSize::Px(10.0),
                         ..default()
                     },
                     TextColor(colors::TEXT_SECONDARY),

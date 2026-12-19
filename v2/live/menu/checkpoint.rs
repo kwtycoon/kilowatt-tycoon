@@ -1,6 +1,7 @@
 //! Shared checkpoint line on the pause sheet and the settled report.
 //! Only a successful write can show a saved confirmation.
 use super::*;
+use kilowatt_tycoon::ui::input::{Button, Interaction};
 
 #[derive(Component, Default)]
 struct Strip {
@@ -209,6 +210,7 @@ fn small_button(p: &mut ChildSpawnerCommands, skin: &Skin, title: &'static str, 
         request,
         Name::new(title),
         Node {
+            border_radius: BorderRadius::all(px(9)),
             height: px(42),
             padding: UiRect::horizontal(px(14)),
             flex_shrink: 0.,
@@ -216,7 +218,6 @@ fn small_button(p: &mut ChildSpawnerCommands, skin: &Skin, title: &'static str, 
             ..default()
         },
         BackgroundColor(if danger { CORAL } else { RAISED }),
-        BorderRadius::all(px(9)),
     ))
     .with_child(skin.label(title, 16., if danger { INK } else { PAPER }));
 }

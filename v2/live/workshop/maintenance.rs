@@ -3,6 +3,7 @@
 use super::{ViewMode, panel};
 use crate::live::inspect::{DIM, GOLD, INK, LINE, PAPER, TILE, WARNING};
 use bevy::prelude::*;
+use kilowatt_tycoon::ui::input::{Button, Interaction};
 use kilowatt_tycoon::{
     components::{BelongsToSite, Charger, LeadWear},
     resources::{MultiSiteManager, SiteId},
@@ -71,6 +72,7 @@ pub(super) fn mount(mut commands: Commands, panels: Query<Entity, Added<Operatio
             .spawn((
                 List::default(),
                 Node {
+                    border_radius: BorderRadius::all(px(9.)),
                     display: Display::None,
                     width: percent(100.),
                     flex_direction: FlexDirection::Column,
@@ -80,7 +82,6 @@ pub(super) fn mount(mut commands: Commands, panels: Query<Entity, Added<Operatio
                     ..default()
                 },
                 BackgroundColor(INK),
-                BorderRadius::all(px(9.)),
             ))
             .id();
         commands.entity(panel).insert_children(0, &[slot]);
@@ -163,13 +164,13 @@ pub(super) fn refresh(
                         Button,
                         reading.target,
                         Node {
+                            border_radius: BorderRadius::all(px(7.)),
                             padding: UiRect::axes(px(10.), px(8.)),
                             justify_content: JustifyContent::SpaceBetween,
                             align_items: AlignItems::Center,
                             ..default()
                         },
                         BackgroundColor(TILE),
-                        BorderRadius::all(px(7.)),
                     ))
                     .with_children(|row| {
                         row.spawn(panel::text(

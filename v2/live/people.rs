@@ -398,7 +398,7 @@ fn sync(
         } else {
             clock.total_real_time
         };
-        let identity = network.map_or_else(|| entity.index(), |n| n.appearance);
+        let identity = network.map_or_else(|| entity.index_u32(), |n| n.appearance);
         let time = seconds + (identity % 53) as f32 * 0.423;
         let mut fixed = None;
         let mut service = None;

@@ -23,7 +23,7 @@ impl MaterialExtension for Seal {
     }
 
     fn fragment_shader() -> ShaderRef {
-        "kw://v2/art/lighting/asphalt.wgsl".into()
+        "kw://v2/art/lighting/asphalt.wesl".into()
     }
 }
 
@@ -151,7 +151,7 @@ fn update(
     if let Some(surface) = surfaces.get(&streets.asphalt) {
         let roughness = 0.92 - 0.65 * film.x;
         if surface.perceptual_roughness != roughness {
-            let asphalt = surfaces.get_mut(&streets.asphalt).unwrap();
+            let mut asphalt = surfaces.get_mut(&streets.asphalt).unwrap();
             asphalt.perceptual_roughness = roughness;
             let tint = lot::color(0xbac6d5).to_linear().to_vec3() * (1.3 - 0.5 * film.x);
             asphalt.base_color = Color::linear_rgb(tint.x, tint.y, tint.z);

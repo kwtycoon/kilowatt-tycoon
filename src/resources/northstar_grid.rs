@@ -10,7 +10,7 @@ mod tests {
     #[test]
     fn every_authored_bay_has_an_entry_and_exit_route_without_leaving_the_map() {
         use crate::data::tiled_loader::{build_site_grid_from_map, extract_template_from_map};
-        use bevy_ecs_tiled::prelude::tiled;
+        use bevy_ecs_tiled::tiled;
 
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/maps");
         let cell = |(x, y): (i32, i32)| UVec3::new(x as u32, y as u32, 0);

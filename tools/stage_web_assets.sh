@@ -19,7 +19,7 @@ for folder in v2/art/*/; do
     # Gait tracks, letter meshes and vehicle AO are embedded in the binary.
     for file in "$folder"*; do
         case "$file" in
-            *.glb|*.png|*.jpg|*.ktx2|*.wgsl|*/LICENSE|*/README.md)
+            *.glb|*.png|*.jpg|*.ktx2|*.wesl|*/LICENSE|*/README.md)
                 cp "$file" "$stage/$folder" ;;
         esac
     done

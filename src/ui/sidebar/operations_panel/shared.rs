@@ -1,6 +1,7 @@
 //! Other lots have no local charger entities. Carry physical identity until
 //! the selected lot is installed, then open exactly the same inspector.
 use super::{Fault, Target, UnitInspected};
+use crate::ui::input::Interaction;
 use crate::{
     network::{Cabinet, Displayed, Session, Site, Snapshot},
     resources::{SelectedChargerEntity, SiteId},

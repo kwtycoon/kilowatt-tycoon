@@ -28,7 +28,7 @@ pub fn elapsed(tick: u64) -> Duration {
 
 /// The host owns the site and decides how to report its daily counters.
 /// One elapsed time source drives all systems, including movement.
-pub trait LocalSite: Resource {
+pub trait LocalSite: Resource<Mutability = bevy::ecs::component::Mutable> {
     type Operator: Send + Sync + 'static;
     type Lake: Send + Sync + 'static;
     fn meter(&mut self) -> &mut UtilityMeter;

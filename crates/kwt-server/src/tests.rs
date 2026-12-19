@@ -18,7 +18,7 @@ fn physical_visit_queues_drives_and_walks_before_power() {
     assert!(
         !world
             .iter_resources()
-            .any(|(r, _)| r.name().contains("bevy_asset::"))
+            .any(|(_, r, _)| r.name().contains("bevy_asset::"))
     );
     let o = s.observations();
     assert_eq!((o.arrivals, o.exits, o.peak_queue), (4, 4, 2));

@@ -4,7 +4,7 @@ use super::*;
 use bevy::{
     asset::RenderAssetUsages,
     mesh::{
-        morph::{MeshMorphWeights, MorphAttributes, MorphTargetImage},
+        morph::{MeshMorphWeights, MorphAttributes},
         skinning::SkinnedMesh,
     },
 };
@@ -39,7 +39,7 @@ fn displacement(p: Vec3, round: bool) -> Vec3 {
     }
 }
 
-fn speaking_mesh(source: &Mesh, images: &mut Assets<Image>) -> Mesh {
+fn speaking_mesh(source: &Mesh) -> Mesh {
     let xyz = source
         .attribute(Mesh::ATTRIBUTE_POSITION)
         .and_then(|attr| attr.as_float3())
@@ -50,9 +50,10 @@ fn speaking_mesh(source: &Mesh, images: &mut Assets<Image>) -> Mesh {
             MorphAttributes::new(delta, Vec3::ZERO, Vec3::ZERO)
         })
     });
-    let shapes = MorphTargetImage::new(targets, xyz.len(), RenderAssetUsages::RENDER_WORLD)
-        .expect("foreman jaw and lips");
-    let mut mesh = source.clone().with_morph_targets(images.add(shapes.0));
+
+    let mut mesh = source
+        .clone()
+        .with_morph_targets(targets.flatten().collect());
     mesh.asset_usage = RenderAssetUsages::RENDER_WORLD;
     mesh
 }
@@ -63,7 +64,7 @@ pub(in crate::live::dirtworks::film) struct LipSeam;
 // The worker has a closed, textured smile. As the jaw drops, reveal a
 // thin, curved inner surface. Its two morphs share the jaw weights and
 // its parent follows the same head joint as the helmet.
-fn inner_lip(images: &mut Assets<Image>) -> Mesh {
+fn inner_lip() -> Mesh {
     use bevy::mesh::{Indices, PrimitiveTopology};
     const N: u32 = 24;
     let position = |index: u32, open: f32, round: f32| {
@@ -96,8 +97,7 @@ fn inner_lip(images: &mut Assets<Image>) -> Mesh {
             )
         })
     });
-    let shapes = MorphTargetImage::new(targets, neutral.len(), RenderAssetUsages::RENDER_WORLD)
-        .expect("inner lip shapes");
+
     mesh.insert_attribute(
         Mesh::ATTRIBUTE_NORMAL,
         vec![Vec3::Z.to_array(); neutral.len()],
@@ -110,7 +110,7 @@ fn inner_lip(images: &mut Assets<Image>) -> Mesh {
         })
         .collect();
     mesh.insert_indices(Indices::U32(indices));
-    mesh.with_morph_targets(images.add(shapes.0))
+    mesh.with_morph_targets(targets.flatten().collect())
 }
 
 type Face<'a> = (
@@ -125,7 +125,6 @@ pub(in crate::live::dirtworks::film) fn animate(
     take: Res<Take>,
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut images: ResMut<Assets<Image>>,
     mut finishes: ResMut<Assets<StandardMaterial>>,
     workers: Query<&staff::Mark>,
     mut bodies: Query<Face, SpeakingParts>,
@@ -138,30 +137,33 @@ pub(in crate::live::dirtworks::film) fn animate(
         if !matches!(workers.get(owner.parent()), Ok(staff::Mark::Waiting)) {
             continue;
         }
-        if let Some(mut weights) = weights {
-            if weights.weights() != pair {
-                weights.weights_mut().copy_from_slice(&pair);
-            }
+        if let Some(weights) = weights {
+            crate::live::models::set_weights(weights, &pair);
         } else if let Some(source) = meshes.get(&mesh.0) {
-            let private = speaking_mesh(source, &mut images);
+            let private = speaking_mesh(source);
             mesh.0 = meshes.add(private);
             commands.spawn((
                 LipSeam,
                 crate::live::people::Headgear,
                 ChildOf(owner.parent()),
-                Mesh3d(meshes.add(inner_lip(&mut images))),
+                Mesh3d(meshes.add(inner_lip())),
                 MeshMaterial3d(finishes.add(StandardMaterial {
                     base_color: Color::srgb_u8(50, 17, 14),
                     perceptual_roughness: 0.94,
                     reflectance: 0.09,
                     ..default()
                 })),
-                MeshMorphWeights::new(pair.to_vec()).unwrap(),
+                MeshMorphWeights::Value {
+                    weights: pair.to_vec(),
+                },
                 Pickable::IGNORE,
             ));
-            commands
-                .entity(id)
-                .insert((Jaw, MeshMorphWeights::new(pair.to_vec()).unwrap()));
+            commands.entity(id).insert((
+                Jaw,
+                MeshMorphWeights::Value {
+                    weights: pair.to_vec(),
+                },
+            ));
         }
     }
 }

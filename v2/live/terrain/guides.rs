@@ -96,7 +96,7 @@ fn anchor(marks: &mut Batch, p: Vec3, neighbor: impl Fn(i32, i32) -> bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bevy_ecs_tiled::prelude::tiled;
+    use bevy_ecs_tiled::tiled;
     use kilowatt_tycoon::data::build_site_grid_from_map;
 
     use kilowatt_tycoon::{resources::GameState, systems::build_input::validate_placement};

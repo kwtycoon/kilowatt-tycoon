@@ -41,6 +41,7 @@ pub(crate) fn spawn_day_end_ui(
                 .spawn((
                     DayEndModalContainer,
                     Node {
+                        border_radius: BorderRadius::all(Val::Px(12.0)),
                         width: Val::Px(480.0),
                         max_height: Val::Percent(85.0),
                         flex_direction: FlexDirection::Column,
@@ -48,7 +49,6 @@ pub(crate) fn spawn_day_end_ui(
                     },
                     BackgroundColor(Color::srgb(0.12, 0.14, 0.18)),
                     BorderColor::all(Color::srgb(0.3, 0.35, 0.4)),
-                    BorderRadius::all(Val::Px(12.0)),
                 ))
                 .with_children(|modal_outer| {
                     // Scrollable body
@@ -84,7 +84,7 @@ pub(crate) fn spawn_day_end_ui(
                                         modal.spawn((
                                             Text::new(crate::save::classic::plain(&line)),
                                             TextFont {
-                                                font_size: 16.,
+                                                font_size: FontSize::Px(16.),
                                                 ..default()
                                             },
                                             TextColor(Color::srgb_u8(116, 233, 176)),

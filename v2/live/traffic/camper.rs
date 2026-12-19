@@ -116,7 +116,7 @@ impl FromWorld for Library {
 
 impl Library {
     pub(in crate::live) fn spawn(&self, parent: &mut ChildSpawnerCommands, id: Entity) {
-        let paint = &self.paints[id.index() as usize % self.paints.len()];
+        let paint = &self.paints[id.index_u32() as usize % self.paints.len()];
         let draw = |p: &mut ChildSpawnerCommands, model: &Model| {
             for (mesh, slot) in model {
                 let material = match *slot {

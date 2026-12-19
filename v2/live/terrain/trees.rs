@@ -24,7 +24,7 @@ pub(super) struct Canopy {
 #[cfg(not(target_arch = "wasm32"))]
 impl MaterialExtension for Canopy {
     fn vertex_shader() -> ShaderRef {
-        "kw://v2/art/botany/wind.wgsl".into()
+        "kw://v2/art/botany/wind.wesl".into()
     }
 
     fn prepass_vertex_shader() -> ShaderRef {
@@ -36,7 +36,7 @@ impl MaterialExtension for Canopy {
     }
 
     fn fragment_shader() -> ShaderRef {
-        "kw://v2/art/neighborhood/trees.wgsl".into()
+        "kw://v2/art/neighborhood/trees.wesl".into()
     }
 
     fn deferred_fragment_shader() -> ShaderRef {
@@ -115,7 +115,7 @@ fn conditions(
         };
         let prev = &surface.extension;
         if prev.climate.y != wind || prev.sun.distance_squared(beam) > 0.00026 {
-            let surface = surfaces.get_mut(handle).unwrap();
+            let mut surface = surfaces.get_mut(handle).unwrap();
             surface.extension.climate.y = wind;
             surface.extension.climate.z = rain;
             surface.extension.sun = beam;

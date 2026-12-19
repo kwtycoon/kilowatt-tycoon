@@ -57,7 +57,7 @@ impl Current {
 
 impl MaterialExtension for Current {
     fn vertex_shader() -> ShaderRef {
-        "kw://v2/art/neighborhood/river.wgsl".into()
+        "kw://v2/art/neighborhood/river.wesl".into()
     }
 
     fn prepass_vertex_shader() -> ShaderRef {

@@ -21,7 +21,7 @@ impl MaterialExtension for Barbules {
         if cfg!(target_arch = "wasm32") {
             return StandardMaterial::fragment_shader();
         }
-        "kw://v2/art/operators/plumage.wgsl".into()
+        "kw://v2/art/operators/plumage.wesl".into()
     }
 
     fn deferred_fragment_shader() -> ShaderRef {
@@ -30,10 +30,11 @@ impl MaterialExtension for Barbules {
 }
 
 pub(in crate::live) type Vane = ExtendedMaterial<StandardMaterial, Barbules>;
-pub(super) type Plumage = HashMap<AssetId<StandardMaterial>, Handle<Vane>>;
+pub(super) type Plumage = HashMap<AssetId<bevy::gltf::GltfMaterial>, Handle<Vane>>;
 
 pub(super) fn prepare(
     mut art: ResMut<Art>,
+    surfaces: Res<crate::live::models::Surfaces>,
     mut events: MessageReader<AssetEvent<Gltf>>,
     files: Res<Assets<Gltf>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
@@ -50,8 +51,8 @@ pub(super) fn prepare(
         let Some(model) = files.get(id) else { continue };
         if art.files[index(Ant)].id() == id {
             for (name, handle) in &model.named_materials {
-                if let Some(material) = materials.get_mut(handle) {
-                    ant_finish(name.as_ref(), material);
+                if let Some(mut material) = materials.get_mut(surfaces.get(handle)) {
+                    ant_finish(name.as_ref(), &mut material);
                 }
             }
         }
@@ -60,10 +61,10 @@ pub(super) fn prepare(
             // shader can also follow the combed feather and fabric tangents.
             let mut plumage = Plumage::default();
             for (name, handle) in &model.named_materials {
-                let Some(surface) = materials.get_mut(handle) else {
+                let Some(mut surface) = materials.get_mut(surfaces.get(handle)) else {
                     continue;
                 };
-                drake_finish(name.as_ref(), surface);
+                drake_finish(name.as_ref(), &mut surface);
                 // A combed crown changes colour with the angle of view.
                 // Keep the white ring, chest and the horn out of the effect.
                 let response = match name.as_ref() {
@@ -84,7 +85,7 @@ pub(super) fn prepare(
             art.plumage = Some(plumage);
         }
         for m in &model.materials {
-            let Some(material) = materials.get(m) else {
+            let Some(material) = materials.get(surfaces.get(m)) else {
                 continue;
             };
             for (role, texture) in [
@@ -96,9 +97,9 @@ pub(super) fn prepare(
                     && images
                         .get(h)
                         .is_some_and(|im| im.texture_descriptor.mip_level_count == 1)
-                    && let Some(image) = images.get_mut(h)
+                    && let Some(mut image) = images.get_mut(h)
                 {
-                    pyramid(image, role);
+                    pyramid(&mut image, role);
                 }
             }
         }

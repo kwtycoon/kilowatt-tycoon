@@ -6,6 +6,7 @@ use bevy::{
     prelude::*,
     ui::{FocusPolicy, UiSystems},
 };
+use kilowatt_tycoon::ui::input::{Button, Interaction};
 use kilowatt_tycoon::{
     audio::{MusicVolume, SoundEnabled},
     resources::*,
@@ -26,7 +27,7 @@ const MINT: Color = Color::srgb_u8(116, 233, 176);
 const GOLD: Color = Color::srgb_u8(255, 202, 79);
 const CORAL: Color = Color::srgb_u8(255, 148, 130);
 
-#[derive(Resource, Component, Default, Clone, Copy, PartialEq, Eq)]
+#[derive(Resource, Default, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Page {
     #[default]
     Main,
@@ -129,8 +130,8 @@ impl Skin<'_> {
         (
             Text::new(value),
             TextFont {
-                font: self.font.clone(),
-                font_size: size,
+                font: self.font.clone().into(),
+                font_size: FontSize::Px(size),
                 ..default()
             },
             TextColor(color),
@@ -164,6 +165,7 @@ impl Skin<'_> {
             action,
             Name::new(title.to_owned()),
             Node {
+                border_radius: BorderRadius::all(px(10)),
                 width: percent(100),
                 height: px(49),
                 align_items: AlignItems::Center,
@@ -172,7 +174,6 @@ impl Skin<'_> {
                 ..default()
             },
             BackgroundColor(bg),
-            BorderRadius::all(px(10)),
         ));
         match action {
             Choice::Resume => {
@@ -307,22 +308,22 @@ fn spawn(
         BackgroundColor(Color::srgba(0.012,0.027,0.047,0.69))
     )).with_children(|root|{
         root.spawn((
-            Node {padding:UiRect::all(px(26)),column_gap:px(30),border:UiRect::all(px(1)),..default()},
-            BorderColor::all(LINE),BorderRadius::all(px(22)),BackgroundColor(INK)
+            Node {border_radius: BorderRadius::all(px(22)), padding:UiRect::all(px(26)),column_gap:px(30),border:UiRect::all(px(1)),..default()},
+            BorderColor::all(LINE),BackgroundColor(INK)
         )).with_children(|sheet|{
             // The profile view remains mounted as the right-hand pages change.
-            sheet.spawn((Node {width:px(410),..column(0.)},BorderRadius::all(px(15)),BackgroundColor(RAISED)))
+            sheet.spawn((Node {border_radius: BorderRadius::all(px(15)), width:px(410),..column(0.)},BackgroundColor(RAISED)))
                 .with_children(|card|{
                     card.spawn((
                         ImageNode::default(),Portrait(kind),FullLength,Interaction::None,
                         bevy::ui::RelativeCursorPosition::default(),
-                        Node{width:px(410),height:px(410),..default()}, BorderRadius::top(px(15)),
+                        Node{border_radius: BorderRadius::top(px(15)), width:px(410),height:px(410),..default()},
                     )).with_children(|stage|{
                         stage.spawn((
                             super::operators::Hint,
-                            Node{position_type:PositionType::Absolute,left:px(14),bottom:px(14),
+                            Node{border_radius: BorderRadius::all(px(8)), position_type:PositionType::Absolute,left:px(14),bottom:px(14),
                                 padding:UiRect::axes(px(10),px(6)),..column(2.)},
-                            BorderRadius::all(px(8)), BackgroundColor(INK.with_alpha(0.81)), Pickable::IGNORE,
+                             BackgroundColor(INK.with_alpha(0.81)), Pickable::IGNORE,
                         )).with_children(|hint|{
                             hint.spawn(skin.label("Drag to turn",14.,PAPER));
                             hint.spawn(skin.label("Scroll to zoom",14.,BODY));

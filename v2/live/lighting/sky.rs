@@ -15,18 +15,20 @@ pub(crate) struct Sky {
 }
 
 impl Material for Sky {
+    fn enable_prepass() -> bool {
+        false
+    }
+    fn enable_shadows() -> bool {
+        false
+    }
     fn fragment_shader() -> ShaderRef {
-        "kw://v2/art/lighting/sky.wgsl".into()
+        "kw://v2/art/lighting/sky.wesl".into()
     }
 }
 
 pub(crate) fn install(app: &mut App) {
-    app.add_plugins(MaterialPlugin::<Sky> {
-        prepass_enabled: false,
-        shadows_enabled: false,
-        ..default()
-    })
-    .add_systems(Startup, spawn);
+    app.add_plugins(MaterialPlugin::<Sky>::default())
+        .add_systems(Startup, spawn);
 }
 
 fn spawn(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut skies: ResMut<Assets<Sky>>) {

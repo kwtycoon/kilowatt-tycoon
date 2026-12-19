@@ -7,6 +7,7 @@ use crate::live::{
     navigation,
     welcome::assistance,
 };
+use kilowatt_tycoon::ui::input::{Button, Interaction};
 
 #[derive(Component)]
 struct Pin(CharacterKind, f32);
@@ -202,9 +203,9 @@ fn update(
             Name::new("Find hero"),
             GlobalZIndex(18),
             BackgroundColor(PANEL),
-            BorderRadius::MAX,
             BorderColor::all(MINT.with_alpha(0.68)),
             Node {
+                border_radius: BorderRadius::MAX,
                 position_type: PositionType::Absolute,
                 top: px(at.y),
                 left: px(at.x),
@@ -237,8 +238,8 @@ fn update(
                     Text::new(part),
                     TextColor(tint),
                     TextFont {
-                        font: font.clone(),
-                        font_size: font_size * size,
+                        font: font.clone().into(),
+                        font_size: FontSize::Px(font_size * size),
                         ..default()
                     },
                     Pickable::IGNORE,
@@ -246,10 +247,10 @@ fn update(
                 if part == "O" {
                     label.insert((
                         Node {
+                            border_radius: BorderRadius::all(px(4.)),
                             padding: UiRect::axes(px(4.), px(1.)),
                             ..default()
                         },
-                        BorderRadius::all(px(4.)),
                         BackgroundColor(MINT.with_alpha(0.13)),
                     ));
                 }

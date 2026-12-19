@@ -131,6 +131,7 @@ fn advance(
                 (pose.translation + positions[i].truncate() * node.size()) / win.scale_factor();
             win.bypass_change_detection().set_cursor_position(Some(pos));
             wheel.write(MouseWheel {
+                phase: bevy::input::touch::TouchPhase::Moved,
                 window: id,
                 unit: MouseScrollUnit::Line,
                 x: 0.,
@@ -191,7 +192,7 @@ fn inspect(
         for kind in CharacterKind::all() {
             let mut textured = 0;
             for handle in models.surfaces(kind) {
-                let mat = materials.get(handle).expect("missing 3D surface");
+                let mat = materials.get(&handle).expect("missing 3D surface");
                 if mat.base_color_texture.is_none() {
                     continue;
                 }
@@ -233,7 +234,11 @@ fn inspect(
     // weights even during a blink. Both feelers turn at their own socket.
     let (mouth, antennae) = &expression;
     assert!(mouth.iter().count() >= 3);
-    assert!(mouth.iter().all(|w| w.weights() == [0., 0.]));
+    assert!(
+        mouth
+            .iter()
+            .all(|w| crate::live::models::weights(w) == [0., 0.])
+    );
     assert_eq!(antennae.iter().count(), 2);
     for side in [-1., 1.] {
         let (_, pose) = antennae.iter().find(|(a, _)| a.side == side).unwrap();
@@ -244,7 +249,7 @@ fn inspect(
         let mut surfaces = lids
             .iter()
             .filter(|(l, _)| l.kind == kind)
-            .map(|(_, w)| w.weights());
+            .map(|(_, w)| crate::live::models::weights(w));
         let eyes = surfaces.next().expect("missing eyelid geometry");
         assert_eq!(eyes.len(), 2);
         assert_eq!(surfaces.next(), Some(eyes), "lash and lid motion diverged");

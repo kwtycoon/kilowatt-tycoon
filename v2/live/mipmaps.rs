@@ -117,8 +117,8 @@ pub(super) fn surface_maps(
         } else {
             Map::Pigment
         };
-        if let Some(image) = images.get_mut(id) {
-            pyramid(image, role);
+        if let Some(mut image) = images.get_mut(id) {
+            pyramid(&mut image, role);
         }
     }
 }

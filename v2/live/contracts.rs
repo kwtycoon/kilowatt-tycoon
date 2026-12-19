@@ -1,6 +1,7 @@
 //! Restyle the offer raised by the core. Keep its root, blocking and
 //! despawn semantics, and the two button types read by its interaction system.
 use bevy::{ecs::hierarchy::ChildSpawnerCommands, prelude::*, ui::FocusPolicy};
+use kilowatt_tycoon::ui::input::{Button, Interaction};
 use kilowatt_tycoon::{
     components::{ChargerType, VehicleType},
     resources::{
@@ -54,6 +55,7 @@ fn present(
             .with_children(|p| {
                 p.spawn((
                     Node {
+                        border_radius: BorderRadius::all(px(18)),
                         width: px(744),
                         max_width: percent(94),
                         max_height: percent(92),
@@ -62,7 +64,6 @@ fn present(
                     },
                     BackgroundColor(INK),
                     BorderColor::all(LINE),
-                    BorderRadius::all(px(18)),
                     BoxShadow::new(Color::BLACK.with_alpha(0.42), px(0), px(12), px(0), px(42)),
                 ))
                 .with_children(|p| {
@@ -214,11 +215,11 @@ fn equipment(p: &mut ChildSpawnerCommands, ui: &Style, types: &[VehicleType], gr
         .count();
     p.spawn((
         Node {
+            border_radius: BorderRadius::all(px(11)),
             padding: UiRect::axes(px(17), px(14)),
             ..row(15.)
         },
         BackgroundColor(SLATE),
-        BorderRadius::all(px(11)),
     ))
     .with_children(|p| {
         ui.icon(p, "hammer", 21., GOLD);
@@ -304,6 +305,7 @@ fn button(
         Choice(accept),
         marker,
         Node {
+            border_radius: BorderRadius::all(px(9)),
             height: px(45),
             align_items: AlignItems::Center,
             padding: UiRect::horizontal(px(19)),
@@ -312,7 +314,6 @@ fn button(
         },
         BackgroundColor(color),
         BorderColor::all(if accept { MINT } else { LINE }),
-        BorderRadius::all(px(9)),
     ))
     .with_children(|p| ui.text(p, label, 17., if accept { INK } else { IVORY }));
 }

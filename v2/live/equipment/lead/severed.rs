@@ -372,7 +372,7 @@ impl Reel {
         let groove = || charger::scored_wire(model, &grind.line(model), grind.kerf, self.pin);
         if let Some((last, handle)) = &mut self.scoring {
             if grind != *last
-                && let Some(mesh) = meshes.get_mut(&*handle)
+                && let Some(mut mesh) = meshes.get_mut(&*handle)
             {
                 *mesh = groove();
                 *last = grind;
@@ -465,7 +465,7 @@ impl Reel {
         let missing = damage == Damage::Stolen && take.is_none();
         let changed = missing != broken.missing;
         if (just_broken || moved || changed)
-            && let Some(mesh) = meshes.get_mut(&broken.mesh)
+            && let Some(mut mesh) = meshes.get_mut(&broken.mesh)
         {
             *mesh = broken.path.mesh(model, missing);
         }

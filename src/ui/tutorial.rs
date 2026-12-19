@@ -1,5 +1,6 @@
 //! Tutorial walkthrough overlay system
 
+use crate::ui::input::{Button, Interaction};
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 
@@ -128,7 +129,7 @@ pub fn setup_tutorial(
             // Tutorial Panel -- green neon border glow
             overlay
                 .spawn((
-                    Node {
+                    Node {border_radius: BorderRadius::all(Val::Px(12.0)),
                         width: Val::Px(540.0),
                         flex_direction: FlexDirection::Column,
                         align_items: AlignItems::Center,
@@ -139,7 +140,7 @@ pub fn setup_tutorial(
                     },
                     BackgroundColor(Color::srgb(0.12, 0.14, 0.17)),
                     BorderColor::all(colors::MODAL_BORDER_GLOW),
-                    BorderRadius::all(Val::Px(12.0)),
+
                     Outline {
                         width: Val::Px(4.0),
                         offset: Val::Px(2.0),
@@ -152,7 +153,7 @@ pub fn setup_tutorial(
                     panel.spawn((
                         Text::new(welcome_text),
                         TextFont {
-                            font_size: 36.0,
+                            font_size: FontSize::Px(36.0),
                             ..default()
                         },
                         TextColor(colors::TITLE_GOLD),
@@ -163,7 +164,7 @@ pub fn setup_tutorial(
                     panel.spawn((
                         Text::new("Your goal is to build and operate a profitable EV charging network. Let's get started!"),
                         TextFont {
-                            font_size: 20.0,
+                            font_size: FontSize::Px(20.0),
                             ..default()
                         },
                         TextColor(colors::TEXT_PRIMARY),
@@ -171,7 +172,7 @@ pub fn setup_tutorial(
                             max_width: Val::Px(460.0),
                             ..default()
                         },
-                        TextLayout::new_with_linebreak(bevy::text::LineBreak::WordBoundary),
+                        TextLayout::default().with_linebreak(bevy::text::LineBreak::WordBoundary),
                         TutorialDescription,
                     ));
 
@@ -179,14 +180,14 @@ pub fn setup_tutorial(
                     if let Some(handle) = avatar_handle {
                         panel.spawn((
                             ImageNode::new(handle),
-                            Node {
+                            Node {border_radius: BorderRadius::all(Val::Percent(50.0)),
                                 width: Val::Px(100.0),
                                 height: Val::Px(100.0),
                                 border: UiRect::all(Val::Px(3.0)),
                                 ..default()
                             },
                             BorderColor::all(Color::srgb(0.5, 0.2, 0.7)),
-                            BorderRadius::all(Val::Percent(50.0)),
+
                         ));
                     }
 
@@ -203,7 +204,7 @@ pub fn setup_tutorial(
                         .with_children(|dots| {
                             for _ in 0..TutorialStep::total_steps() {
                                 dots.spawn((
-                                    Node {
+                                    Node {border_radius: BorderRadius::all(Val::Px(4.0)),
                                         width: Val::Px(8.0),
                                         height: Val::Px(8.0),
                                         border: UiRect::all(Val::Px(1.0)),
@@ -211,7 +212,7 @@ pub fn setup_tutorial(
                                     },
                                     BackgroundColor(Color::srgba(0.4, 0.4, 0.4, 0.5)),
                                     BorderColor::all(Color::srgb(0.6, 0.6, 0.6)),
-                                    BorderRadius::all(Val::Px(4.0)),
+
                                 ));
                             }
                         });
@@ -227,20 +228,20 @@ pub fn setup_tutorial(
                             // Skip button
                             btns.spawn((
                                 Button,
-                                Node {
+                                Node {border_radius: BorderRadius::all(Val::Px(6.0)),
                                     padding: UiRect::axes(Val::Px(24.0), Val::Px(12.0)),
                                     border: UiRect::all(Val::Px(1.0)),
                                     ..default()
                                 },
                                 BackgroundColor(Color::srgba(0.3, 0.3, 0.35, 0.8)),
                                 BorderColor::all(Color::srgb(0.45, 0.47, 0.5)),
-                                BorderRadius::all(Val::Px(6.0)),
+
                                 TutorialSkipButton,
                             ))
                             .with_child((
                                 Text::new("SKIP TUTORIAL"),
                                 TextFont {
-                                    font_size: 16.0,
+                                    font_size: FontSize::Px(16.0),
                                     ..default()
                                 },
                                 TextColor(Color::srgb(0.9, 0.9, 0.9)),
@@ -249,18 +250,18 @@ pub fn setup_tutorial(
                             // Next button (gold)
                             btns.spawn((
                                 Button,
-                                Node {
+                                Node {border_radius: BorderRadius::all(Val::Px(6.0)),
                                     padding: UiRect::axes(Val::Px(32.0), Val::Px(12.0)),
                                     ..default()
                                 },
                                 BackgroundColor(colors::BUTTON_GOLD),
-                                BorderRadius::all(Val::Px(6.0)),
+
                                 TutorialNextButton,
                             ))
                             .with_child((
                                 Text::new("NEXT"),
                                 TextFont {
-                                    font_size: 16.0,
+                                    font_size: FontSize::Px(16.0),
                                     ..default()
                                 },
                                 TextColor(Color::WHITE),
@@ -269,19 +270,19 @@ pub fn setup_tutorial(
                             // Done button (gold, initially hidden)
                             btns.spawn((
                                 Button,
-                                Node {
+                                Node {border_radius: BorderRadius::all(Val::Px(6.0)),
                                     padding: UiRect::axes(Val::Px(32.0), Val::Px(12.0)),
                                     ..default()
                                 },
                                 BackgroundColor(colors::BUTTON_GOLD),
-                                BorderRadius::all(Val::Px(6.0)),
+
                                 Visibility::Hidden,
                                 TutorialDoneButton,
                             ))
                             .with_child((
                                 Text::new("GOT IT!"),
                                 TextFont {
-                                    font_size: 16.0,
+                                    font_size: FontSize::Px(16.0),
                                     ..default()
                                 },
                                 TextColor(Color::WHITE),
@@ -327,7 +328,7 @@ pub fn setup_tutorial(
                     text_box.spawn((
                         Text::new(""),
                         TextFont {
-                            font_size: 20.0, // Larger title
+                            font_size: FontSize::Px(20.0), // Larger title
                             ..default()
                         },
                         TextColor(colors::MODAL_BORDER_GLOW),
@@ -338,7 +339,7 @@ pub fn setup_tutorial(
                     text_box.spawn((
                         Text::new(""),
                         TextFont {
-                            font_size: 16.0,
+                            font_size: FontSize::Px(16.0),
                             ..default()
                         },
                         TextColor(Color::WHITE),
@@ -350,6 +351,7 @@ pub fn setup_tutorial(
                         .spawn((
                             Button,
                             Node {
+                                border_radius: BorderRadius::all(Val::Px(4.0)),
                                 position_type: PositionType::Absolute,
                                 top: Val::Px(4.0),
                                 right: Val::Px(4.0),
@@ -357,13 +359,12 @@ pub fn setup_tutorial(
                                 ..default()
                             },
                             BackgroundColor(Color::srgba(0.3, 0.3, 0.35, 0.8)),
-                            BorderRadius::all(Val::Px(4.0)),
                             TutorialSkipButton,
                         ))
                         .with_child((
                             Text::new("SKIP"),
                             TextFont {
-                                font_size: 11.0,
+                                font_size: FontSize::Px(11.0),
                                 ..default()
                             },
                             TextColor(Color::srgb(0.7, 0.7, 0.7)),

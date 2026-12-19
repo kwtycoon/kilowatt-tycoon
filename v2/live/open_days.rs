@@ -11,6 +11,7 @@ use super::super::{
     traffic::{Ports, Poses},
 };
 use bevy::{prelude::*, time::TimeUpdateStrategy};
+use kilowatt_tycoon::ui::input::Interaction;
 use kilowatt_tycoon::{
     components::{BelongsToSite, Charger, Driver, DriverState, MovementPhase, VehicleMovement},
     events::ChargingCompleteEvent,

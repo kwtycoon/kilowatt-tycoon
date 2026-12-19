@@ -9,6 +9,7 @@ use bevy::{
     ui::{FocusPolicy, UiSystems},
 };
 use bevy_ecs_tiled::prelude::TiledMapAsset;
+use kilowatt_tycoon::ui::input::Interaction;
 use kilowatt_tycoon::{
     components::{BelongsToSite, Charger, ConnectorOperation},
     data::tiled_loader::{build_site_grid_from_map, extract_template_from_map},

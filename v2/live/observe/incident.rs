@@ -3,6 +3,7 @@
 //! cabinet avoids tracking a full camera revolution as a thief turns.
 use super::*;
 use crate::live::{equipment, host::Order};
+use kilowatt_tycoon::ui::input::{Button, Interaction};
 
 #[derive(Clone, Copy)]
 pub(super) struct Threat {
@@ -110,8 +111,8 @@ impl Cue<'_, '_> {
                     Name::new("Send hero"),
                     FocusPolicy::Block,
                     BackgroundColor(MINT),
-                    BorderRadius::all(px(8)),
                     Node {
+                        border_radius: BorderRadius::all(px(8)),
                         height: px(44),
                         flex_shrink: 0.,
                         align_items: AlignItems::Center,
@@ -126,8 +127,8 @@ impl Cue<'_, '_> {
                             Pickable::IGNORE,
                             FocusPolicy::Pass,
                             BorderColor::all(INK.with_alpha(0.49)),
-                            BorderRadius::all(px(5)),
                             Node {
+                                border_radius: BorderRadius::all(px(5)),
                                 width: px(23),
                                 height: px(23),
                                 align_items: AlignItems::Center,
@@ -141,8 +142,8 @@ impl Cue<'_, '_> {
                             FocusPolicy::Pass,
                             Text::new("H"),
                             TextFont {
-                                font: font.clone(),
-                                font_size: 14.,
+                                font: font.clone().into(),
+                                font_size: FontSize::Px(14.),
                                 ..default()
                             },
                             TextColor(INK),
@@ -152,8 +153,8 @@ impl Cue<'_, '_> {
                         FocusPolicy::Pass,
                         Text::new("Send hero"),
                         TextFont {
-                            font,
-                            font_size: 16.,
+                            font: font.into(),
+                            font_size: FontSize::Px(16.),
                             ..default()
                         },
                         TextColor(INK),

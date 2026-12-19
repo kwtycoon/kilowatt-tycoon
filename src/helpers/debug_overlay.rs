@@ -78,6 +78,7 @@ fn setup_debug_overlay(mut commands: Commands) {
         .spawn((
             DebugOverlay,
             Node {
+                border_radius: BorderRadius::all(Val::Px(4.0)),
                 position_type: PositionType::Absolute,
                 left: Val::Px(10.0),
                 top: Val::Px(10.0),
@@ -87,7 +88,6 @@ fn setup_debug_overlay(mut commands: Commands) {
                 ..default()
             },
             BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.7)),
-            BorderRadius::all(Val::Px(4.0)),
             Visibility::Hidden,
             GlobalZIndex(2000),
         ))
@@ -96,7 +96,7 @@ fn setup_debug_overlay(mut commands: Commands) {
             parent.spawn((
                 Text::new("Debug Overlay (F3)"),
                 TextFont {
-                    font_size: 14.0,
+                    font_size: FontSize::Px(14.0),
                     ..default()
                 },
                 TextColor(Color::srgb(0.8, 0.8, 0.2)),
@@ -107,7 +107,7 @@ fn setup_debug_overlay(mut commands: Commands) {
                 DebugFpsText,
                 Text::new("FPS: --"),
                 TextFont {
-                    font_size: 12.0,
+                    font_size: FontSize::Px(12.0),
                     ..default()
                 },
                 TextColor(Color::WHITE),
@@ -118,7 +118,7 @@ fn setup_debug_overlay(mut commands: Commands) {
                 DebugGameStateText,
                 Text::new("State: --"),
                 TextFont {
-                    font_size: 12.0,
+                    font_size: FontSize::Px(12.0),
                     ..default()
                 },
                 TextColor(Color::WHITE),
@@ -129,7 +129,7 @@ fn setup_debug_overlay(mut commands: Commands) {
                 DebugEntityCountText,
                 Text::new("Entities: --"),
                 TextFont {
-                    font_size: 12.0,
+                    font_size: FontSize::Px(12.0),
                     ..default()
                 },
                 TextColor(Color::WHITE),

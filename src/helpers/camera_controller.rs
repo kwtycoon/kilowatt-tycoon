@@ -27,7 +27,7 @@ impl Plugin for CameraControllerPlugin {
             (camera_pan_system, touch_camera_system)
                 .chain()
                 .after(crate::systems::update_world_camera_layout)
-                .run_if(in_state(AppState::Playing).or(in_state(AppState::Paused))),
+                .run_if(in_state(AppState::Playing).or_else(in_state(AppState::Paused))),
         );
     }
 }

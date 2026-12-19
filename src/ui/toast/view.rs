@@ -2,6 +2,7 @@
 //! "View upgrades") can be attached to the same root by the host.
 use super::*;
 use crate::resources::{GameClock, ImageAssets, MultiSiteManager};
+use crate::ui::input::{Button, Interaction};
 use crate::ui::{AchievementModalState, CustomRecordsUi, FaultRow, RecordsPage};
 use bevy::{
     ecs::hierarchy::ChildSpawnerCommands,
@@ -49,8 +50,8 @@ impl Face<'_> {
         (
             Text::new(text),
             TextFont {
-                font: self.font.clone(),
-                font_size: size,
+                font: self.font.clone().into(),
+                font_size: FontSize::Px(size),
                 ..default()
             },
             TextColor(color),
@@ -110,6 +111,7 @@ impl Face<'_> {
                 intent: Intent::Do(action),
             },
             Node {
+                border_radius: BorderRadius::all(px(8)),
                 min_height: px(33),
                 align_self: AlignSelf::FlexStart,
                 margin: UiRect::top(px(4)),
@@ -122,7 +124,6 @@ impl Face<'_> {
             } else {
                 self.tone
             }),
-            BorderRadius::all(px(8)),
         ));
         if let NoticeAction::Inspect(charger) = action {
             button.insert(FaultRow(charger));
@@ -146,6 +147,7 @@ impl Face<'_> {
         };
         p.spawn((
             Node {
+                border_radius: BorderRadius::all(px(11)),
                 width: px(side),
                 height: px(side),
                 flex_shrink: 0.,
@@ -163,7 +165,6 @@ impl Face<'_> {
             } else {
                 self.tone.with_alpha(0.12)
             }),
-            BorderRadius::all(px(11)),
             Pickable::IGNORE,
         ))
         .with_child((
@@ -288,6 +289,7 @@ pub(in crate::ui) fn mount_notices(
             _ => 8.,
         };
         let mut body = commands.spawn(Node {
+            border_radius: BorderRadius::all(px(if badge.is_some() { 9 } else { 0 })),
             width: percent(100),
             align_items: AlignItems::Center,
             column_gap: px(if badge.is_some() { 8 } else { 12 }),
@@ -301,7 +303,6 @@ pub(in crate::ui) fn mount_notices(
                     owner: entity,
                     intent: Intent::Collection(kind),
                 },
-                BorderRadius::all(px(9)),
             ));
         }
         let content = body.with_children(|p| face.body(p, msg)).id();
@@ -310,6 +311,7 @@ pub(in crate::ui) fn mount_notices(
             .entity(entity)
             .insert((
                 Node {
+                    border_radius: BorderRadius::all(px(15)),
                     display: Display::None,
                     width: px(370),
                     flex_direction: FlexDirection::Column,
@@ -324,7 +326,6 @@ pub(in crate::ui) fn mount_notices(
                     ),
                     ..default()
                 },
-                BorderRadius::all(px(15)),
                 Interaction::None,
                 RelativeCursorPosition::default(),
                 FocusPolicy::Block,
@@ -348,6 +349,7 @@ pub(in crate::ui) fn mount_notices(
                         intent: Intent::Dismiss,
                     },
                     Node {
+                        border_radius: BorderRadius::MAX,
                         position_type: PositionType::Absolute,
                         right: px(4),
                         top: px(3),
@@ -357,11 +359,11 @@ pub(in crate::ui) fn mount_notices(
                         justify_content: JustifyContent::Center,
                         ..default()
                     },
-                    BorderRadius::MAX,
                 ))
                 .with_child(face.text("×", 20., DIM));
                 p.spawn((
                     Node {
+                        border_radius: BorderRadius::MAX,
                         position_type: PositionType::Absolute,
                         left: px(15),
                         right: px(15),
@@ -369,7 +371,6 @@ pub(in crate::ui) fn mount_notices(
                         bottom: px(4),
                         ..default()
                     },
-                    BorderRadius::MAX,
                     BackgroundColor(DIM.with_alpha(0.11)),
                     Pickable::IGNORE,
                 ))
@@ -377,11 +378,11 @@ pub(in crate::ui) fn mount_notices(
                     rail = p
                         .spawn((
                             Node {
+                                border_radius: BorderRadius::MAX,
                                 width: percent(100),
                                 height: percent(100),
                                 ..default()
                             },
-                            BorderRadius::MAX,
                             BackgroundColor(tone.with_alpha(0.8)),
                             Pickable::IGNORE,
                         ))

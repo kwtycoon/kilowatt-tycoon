@@ -338,7 +338,7 @@ fn imported_depot_main_interrupts_nineteen_visits_and_settles_each_once() {
     w.resource_mut::<PlayerProfile>().character = Some(CharacterKind::Mallard);
     w.resource_mut::<GameClock>().set_speed(GameSpeed::Service);
     let mut state = SystemState::<(Desk, Commands)>::new(w);
-    let (mut desk, mut commands) = state.get_mut(w);
+    let (mut desk, mut commands) = state.get_mut(w).unwrap();
     let mut order = desk.start(free, 0, false).unwrap();
     order.work.arrive(Location::Bay);
     for action in [
@@ -378,7 +378,7 @@ fn imported_depot_main_interrupts_nineteen_visits_and_settles_each_once() {
 }
 
 fn authored(kind: SiteArchetype) -> SiteState {
-    use bevy_ecs_tiled::prelude::tiled;
+    use bevy_ecs_tiled::tiled;
     use kilowatt_tycoon::data::{build_site_grid_from_map, extract_template_from_map};
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
     let map = tiled::Loader::new()

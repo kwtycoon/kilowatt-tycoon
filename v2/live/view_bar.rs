@@ -2,6 +2,7 @@
 //! while less frequent view commands live in a single keyboard-aware panel.
 use super::{Orbit, Scene, ViewMode, management, photo};
 use bevy::{ecs::hierarchy::ChildSpawnerCommands, prelude::*, ui::FocusPolicy};
+use kilowatt_tycoon::ui::input::{Button, Interaction};
 use kilowatt_tycoon::{
     components::{BelongsToSite, Charger},
     resources::*,
@@ -48,8 +49,8 @@ pub(super) fn toolbar(mut commands: Commands, assets: Res<AssetServer>, mode: Re
         (
             Text::new(value),
             TextFont {
-                font: font.clone(),
-                font_size: size,
+                font: font.clone().into(),
+                font_size: FontSize::Px(size),
                 ..default()
             },
             TextColor(color),
@@ -77,6 +78,7 @@ pub(super) fn toolbar(mut commands: Commands, assets: Res<AssetServer>, mode: Re
                 .to_owned(),
             ),
             Node {
+                border_radius: BorderRadius::all(px(9)),
                 height: px(40),
                 width,
                 column_gap: px(8),
@@ -89,7 +91,6 @@ pub(super) fn toolbar(mut commands: Commands, assets: Res<AssetServer>, mode: Re
                 align_items: AlignItems::Center,
                 ..default()
             },
-            BorderRadius::all(px(9)),
             BackgroundColor(Color::NONE),
         ));
         match lens {
@@ -149,6 +150,7 @@ pub(super) fn toolbar(mut commands: Commands, assets: Res<AssetServer>, mode: Re
                 Interaction::None,
                 FocusPolicy::Block,
                 Node {
+                    border_radius: BorderRadius::all(px(15)),
                     position_type: PositionType::Absolute,
                     right: px(16),
                     bottom: px(if expanded { 84 } else { 16 }),
@@ -167,7 +169,6 @@ pub(super) fn toolbar(mut commands: Commands, assets: Res<AssetServer>, mode: Re
                 },
                 BackgroundColor(Color::srgba(0.032, 0.065, 0.103, 0.965)),
                 BorderColor::all(Color::srgba(0.72, 0.82, 0.93, 0.24)),
-                BorderRadius::all(px(15)),
                 GlobalZIndex(27),
             ))
             .with_children(|panel| {

@@ -16,6 +16,7 @@ use bevy::{
     render::render_resource::TextureFormat,
     ui::{RelativeCursorPosition, UiSystems},
 };
+use kilowatt_tycoon::ui::input::Interaction;
 use kilowatt_tycoon::{
     components::{BelongsToSite, Charger, ConnectorOperation, Driver, LeadSet, LeadWear},
     helpers::GamePointer,
@@ -541,7 +542,8 @@ pub(super) fn control(
                             let image = images.add(Image::new_target_texture(
                                 panel::WIDTH * 2,
                                 panel::HEIGHT * 2,
-                                TextureFormat::bevy_default(),
+                                TextureFormat::Rgba8UnormSrgb,
+                                None,
                             ));
                             let mut next = Workshop::new(w.unit, i, w.model, w.prior, image);
                             next.installed = Some(charger.lead_set());
@@ -603,7 +605,8 @@ pub(super) fn control(
         let image = images.add(Image::new_target_texture(
             panel::WIDTH * 2,
             panel::HEIGHT * 2,
-            TextureFormat::bevy_default(),
+            TextureFormat::Rgba8UnormSrgb,
+            None,
         ));
         let head = row
             .map(|r| r.head)
@@ -659,13 +662,13 @@ mod tests {
                 world
                     .entity_mut(driver)
                     .insert(ConnectorOperation { charger: ac, phase });
-                let visit = service.get(&world);
+                let visit = service.get(&world).unwrap();
                 assert_eq!(visit.inlet_for(ac, Family::J1772), inlet);
                 assert_eq!(visit.inlet_for(other, Family::J1772), Family::J1772);
             }
             world.despawn(driver);
             assert_eq!(
-                service.get(&world).inlet_for(ac, Family::J1772),
+                service.get(&world).unwrap().inlet_for(ac, Family::J1772),
                 Family::J1772
             );
         }

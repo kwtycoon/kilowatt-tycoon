@@ -6,6 +6,7 @@ use bevy::{
     prelude::*,
     render::view::screenshot::{Screenshot, ScreenshotCaptured},
 };
+use kilowatt_tycoon::ui::input::Interaction;
 use kilowatt_tycoon::{
     components::{Charger, Driver, VehicleMovement},
     resources::{EnvironmentState, GameClock, WeatherType},

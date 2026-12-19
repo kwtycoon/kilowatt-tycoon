@@ -49,7 +49,7 @@ fn station(check: impl FnOnce(&mut Desk, &mut ServiceFlow, &mut ViewMode, Entity
             .id()
     });
     let mut state = SystemState::<Desk>::new(&mut world);
-    let mut desk = state.get_mut(&mut world);
+    let mut desk = state.get_mut(&mut world).unwrap();
     desk.clock.set_speed(GameSpeed::Normal);
     let mut flow = ServiceFlow::default();
     let mut mode = ViewMode::default();

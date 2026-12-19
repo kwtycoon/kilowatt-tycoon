@@ -19,7 +19,7 @@ pub(in crate::live) struct Spindrift {
 
 impl MaterialExtension for Spindrift {
     fn fragment_shader() -> ShaderRef {
-        "kw://v2/art/neighborhood/wake.wgsl".into()
+        "kw://v2/art/neighborhood/wake.wesl".into()
     }
 }
 

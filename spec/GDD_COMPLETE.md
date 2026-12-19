@@ -63,7 +63,7 @@ The player should feel like they're **spinning plates** — constantly triaging,
 - Linux
 
 ### 3.2 Engine
-- **Bevy 0.17+ (Rust)** — ECS-based game engine
+- **Bevy 0.20.1 (Rust)** — ECS-based game engine
 - Additional crates: `bevy_northstar` (pathfinding), JSON serialization
 
 ### 3.3 Input
@@ -664,6 +664,6 @@ The emotional connection to the BESS is cultivated through anthropomorphization 
 ---
 
 *Document version: 1.2 — February 2026*
-*Engine: Bevy 0.17+ (Rust)*
+*Engine: Bevy 0.20.1 (Rust)*
 *Last updated: Merged demand charge design rationale; cleaned up cross-references*
 

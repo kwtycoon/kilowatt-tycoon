@@ -2,6 +2,7 @@
 use super::super::hud::PhotoCrop;
 use super::*;
 use kilowatt_tycoon::resources::BuildTool;
+use kilowatt_tycoon::ui::input::{Button, Interaction};
 
 const PANEL: Color = Color::srgb_u8(10, 22, 36);
 const TILE: Color = Color::srgb_u8(24, 40, 58);
@@ -48,8 +49,8 @@ impl Art {
         (
             Text::new(value),
             TextFont {
-                font: self.font.clone(),
-                font_size: size,
+                font: self.font.clone().into(),
+                font_size: FontSize::Px(size),
                 ..default()
             },
             TextColor(color),
@@ -62,12 +63,12 @@ impl Art {
             ImageNode::new(self.photos[&kind].clone()),
             PhotoCrop::new(width / height, 0.5),
             Node {
+                border_radius: BorderRadius::all(px(if large { 11. } else { 7. })),
                 width: px(width),
                 height: px(height),
                 flex_shrink: 0.,
                 ..default()
             },
-            BorderRadius::all(px(if large { 11. } else { 7. })),
             Pickable::IGNORE,
         )
     }
@@ -139,6 +140,7 @@ pub(super) fn spawn(commands: &mut Commands, art: &Art, choices: &Choices) {
             Picker,
             Name::new("Stations"),
             Node {
+                border_radius: BorderRadius::all(px(16)),
                 position_type: PositionType::Absolute,
                 top: px(84),
                 left: px(16),
@@ -153,7 +155,6 @@ pub(super) fn spawn(commands: &mut Commands, art: &Art, choices: &Choices) {
             },
             BackgroundColor(PANEL),
             BorderColor::all(LINE),
-            BorderRadius::all(px(16)),
             BoxShadow::new(Color::BLACK.with_alpha(0.34), px(0), px(6), px(1), px(20)),
             GlobalZIndex(400),
             FocusPolicy::Block,
@@ -194,6 +195,7 @@ fn control(p: &mut ChildSpawnerCommands, art: &Art, kind: Control, name: &str, w
         Button,
         kind,
         Node {
+            border_radius: BorderRadius::all(px(8)),
             width: px(width),
             height: px(34),
             border: UiRect::all(px(1)),
@@ -203,7 +205,6 @@ fn control(p: &mut ChildSpawnerCommands, art: &Art, kind: Control, name: &str, w
         },
         BackgroundColor(TILE),
         BorderColor::all(LINE),
-        BorderRadius::all(px(8)),
     ))
     .with_child(art.label(
         name,
@@ -276,6 +277,7 @@ fn card(p: &mut ChildSpawnerCommands, art: &Art, e: &Listing, choices: &Choices)
     let current = e.site.is_some() && e.site == choices.current;
     let mut tile = p.spawn((
         Node {
+            border_radius: BorderRadius::all(px(11)),
             width: percent(100),
             height: px(64),
             flex_grow: 1.,
@@ -288,7 +290,6 @@ fn card(p: &mut ChildSpawnerCommands, art: &Art, e: &Listing, choices: &Choices)
         },
         BackgroundColor(if current { CURRENT } else { TILE }),
         BorderColor::all(if current { MINT.with_alpha(0.78) } else { LINE }),
-        BorderRadius::all(px(11)),
     ));
     if let Some(site_id) = e.site {
         if !current && !choices.running {
@@ -357,6 +358,7 @@ fn card(p: &mut ChildSpawnerCommands, art: &Art, e: &Listing, choices: &Choices)
                     let primary = e.site.is_none() && e.affordable;
                     f.spawn((
                         Node {
+                            border_radius: BorderRadius::all(px(7)),
                             height: px(25),
                             min_width: px(80),
                             align_items: AlignItems::Center,
@@ -370,7 +372,6 @@ fn card(p: &mut ChildSpawnerCommands, art: &Art, e: &Listing, choices: &Choices)
                         } else {
                             Color::NONE
                         }),
-                        BorderRadius::all(px(7)),
                         Pickable::IGNORE,
                     ))
                     .with_child(art.label(
@@ -460,11 +461,11 @@ fn quote(p: &mut ChildSpawnerCommands, art: &Art, e: &Listing, running: bool) {
         };
         q.spawn((
             Node {
+                border_radius: BorderRadius::all(px(9)),
                 padding: UiRect::all(px(12)),
                 ..column(5.)
             },
             BackgroundColor(Color::srgb_u8(20, 34, 49)),
-            BorderRadius::all(px(9)),
             Pickable::IGNORE,
         ))
         .with_children(|box_| {
@@ -494,6 +495,7 @@ fn quote(p: &mut ChildSpawnerCommands, art: &Art, e: &Listing, running: bool) {
         });
         q.spawn((
             Node {
+                border_radius: BorderRadius::all(px(11)),
                 width: percent(100),
                 padding: UiRect::all(px(15)),
                 border: UiRect::all(px(1)),
@@ -501,7 +503,6 @@ fn quote(p: &mut ChildSpawnerCommands, art: &Art, e: &Listing, running: bool) {
             },
             BackgroundColor(TILE),
             BorderColor::all(LINE),
-            BorderRadius::all(px(11)),
             Pickable::IGNORE,
         ))
         .with_children(|bill| {
@@ -540,6 +541,7 @@ fn quote(p: &mut ChildSpawnerCommands, art: &Art, e: &Listing, running: bool) {
                 footer.spawn(art.label(note, 14., SUB));
                 let mut button = footer.spawn((
                     Node {
+                        border_radius: BorderRadius::all(px(10)),
                         width: percent(100),
                         height: px(46),
                         align_items: AlignItems::Center,
@@ -549,7 +551,6 @@ fn quote(p: &mut ChildSpawnerCommands, art: &Art, e: &Listing, running: bool) {
                     },
                     BackgroundColor(if e.affordable { MINT } else { TILE }),
                     BorderColor::all(if e.affordable { MINT } else { LINE }),
-                    BorderRadius::all(px(10)),
                 ));
                 if e.affordable {
                     button

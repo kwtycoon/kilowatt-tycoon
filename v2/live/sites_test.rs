@@ -17,6 +17,7 @@ use bevy::{
     time::TimeUpdateStrategy,
 };
 use bevy_northstar::prelude::{CardinalGrid, PathfindArgs};
+use kilowatt_tycoon::ui::input::Interaction;
 use kilowatt_tycoon::{
     components::{
         BelongsToSite, Charger, Driver, DriverState, MovementPhase, PatienceLevel, VehicleMovement,

@@ -8,6 +8,7 @@ use crate::live::{
 };
 use kilowatt_tycoon::components::VehicleType::*;
 use kilowatt_tycoon::resources::SelectedChargerEntity;
+use kilowatt_tycoon::ui::input::Interaction;
 use std::collections::HashSet;
 
 #[derive(Resource, Default)]

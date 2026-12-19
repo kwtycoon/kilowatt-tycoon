@@ -3,6 +3,7 @@
 use super::{Scene, charger, equipment};
 use bevy::{light::NotShadowCaster, prelude::*};
 pub(super) use kilowatt_tycoon::helpers::SiteProjection;
+use kilowatt_tycoon::ui::input::Interaction;
 use kilowatt_tycoon::{
     helpers::{GamePointer, WorldProjection},
     resources::{

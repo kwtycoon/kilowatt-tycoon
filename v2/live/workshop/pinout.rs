@@ -128,9 +128,11 @@ pub(super) fn mount(
                 (View::Inlet, "Vehicle   /   Male pins", PAPER),
             ] {
                 map.spawn((
-                    place(vec2(center_x(end), 33.), vec2(241., 33.)),
+                    Node {
+                        border_radius: BorderRadius::all(px(6.)),
+                        ..place(vec2(center_x(end), 33.), vec2(241., 33.))
+                    },
                     BackgroundColor(INK.with_alpha(0.94)),
-                    BorderRadius::all(px(6.)),
                     Pickable::IGNORE,
                 ))
                 .with_child(panel::text(font, heading, 16., accent));
@@ -148,16 +150,20 @@ pub(super) fn mount(
                         Pickable::IGNORE,
                     ));
                     map.spawn((
-                        place(a, Vec2::splat(4.)),
-                        BorderRadius::all(px(2.)),
+                        Node {
+                            border_radius: BorderRadius::all(px(2.)),
+                            ..place(a, Vec2::splat(4.))
+                        },
                         BackgroundColor(accent),
                         Pickable::IGNORE,
                     ));
                     let empty = cable == Family::Ccs1 && end == View::Plug && i < 2;
                     map.spawn((
-                        place(t, vec2(66., 27.)),
+                        Node {
+                            border_radius: BorderRadius::all(px(6.)),
+                            ..place(t, vec2(66., 27.))
+                        },
                         BackgroundColor(INK.with_alpha(0.94)),
-                        BorderRadius::all(px(6.)),
                         Pickable::IGNORE,
                     ))
                     .with_child((Field::Callout(i, empty), panel::text(font, "", 15., GOLD)));
@@ -171,9 +177,11 @@ pub(super) fn mount(
                 (Family::J1772, _) => "J1772 on CCS1     ·     Both DC pins stay clear",
             };
             map.spawn((
-                place(vec2(SIZE.x / 2., SIZE.y - 26.), vec2(320., 30.)),
+                Node {
+                    border_radius: BorderRadius::all(px(6.)),
+                    ..place(vec2(SIZE.x / 2., SIZE.y - 26.), vec2(320., 30.))
+                },
                 BackgroundColor(INK.with_alpha(0.92)),
-                BorderRadius::all(px(6.)),
                 Pickable::IGNORE,
             ))
             .with_child(panel::text(font, note, 14., DIM));

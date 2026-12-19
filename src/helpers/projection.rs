@@ -5,8 +5,8 @@ use crate::resources::TILE_SIZE;
 use crate::systems::WorldCamera;
 use bevy::{
     ecs::system::SystemParam,
-    math::bounding::{Aabb3d, RayCast3d},
     prelude::*,
+    shape::{Aabb3d, RayCast3d},
 };
 
 pub use kwt_engine::grid::geometry::SiteProjection;
@@ -189,7 +189,8 @@ mod tests {
             physical_size: UVec2::new(2400, 1400),
             scale_factor: 2.,
         });
-        camera.computed.clip_from_view = Mat4::perspective_infinite_reverse_rh(0.63, 16. / 9., 0.1);
+        camera.computed.clip_from_view =
+            bevy::math::proj::perspective_infinite_reverse(0.63, 16. / 9., 0.1);
         let transform = GlobalTransform::from(
             Transform::from_xyz(-9., 18., 19.).looking_at(Vec3::ZERO, Vec3::Y),
         );
@@ -252,7 +253,7 @@ mod tests {
             scale_factor: 1.,
         });
         camera.computed.clip_from_view =
-            Mat4::orthographic_rh(-800., 800., -450., 450., 1000., -1000.);
+            bevy::math::proj::orthographic(-800., 800., -450., 450., 1000., -1000.);
         let transform = GlobalTransform::from_translation(vec3(2000., 500., 0.));
         let view = WorldView {
             camera: &camera,

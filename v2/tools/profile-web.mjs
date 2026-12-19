@@ -252,10 +252,7 @@ try {
     const gpu = debug ? gl.getParameter(debug.UNMASKED_RENDERER_WEBGL) : gl?.getParameter(gl.RENDERER);
     const resources = performance.getEntriesByType("resource").filter(r => r.name.startsWith(location.origin))
       .map(r => [r.name.slice(location.origin.length), r.startTime, r.responseEnd, r.encodedBodySize]);
-    const startup = performance.getEntriesByType("mark")
-      .filter(mark => mark.name.startsWith("kw-start-"))
-      .map(mark => [mark.name.slice("kw-start-".length), mark.startTime]);
-    return { ...window.sample, startup, resources, gpu };
+    return { ...window.sample, resources, gpu };
   });
   await browser.close();
   result.browser = browser.version();
@@ -270,11 +267,6 @@ try {
   const round = n => Math.round(n * 10) / 10;
   console.log(result.browser, result.gpu, marks, errors);
   const bytes = list => round(list.reduce((sum, r) => sum + r[3], 0) / 1e6);
-  if (result.startup.length) {
-    const stages = [...result.startup, ["ready", marks.engine ?? marks.ready]];
-    console.log("Startup stages including yields (ms)", Object.fromEntries(
-      result.startup.map(([name, start], i) => [name, round(stages[i + 1][1] - start)])));
-  }
   const firstChoice = early ? marks.choice : marks.ready;
   console.log("MB started before choice / total", bytes(resources.filter(r => r[1] < firstChoice)), bytes(resources));
   console.table(inputs.map(i => ({ target: i.target, time: round(i.time), dispatch: round(i.dispatch - i.time),

@@ -82,6 +82,7 @@ pub(super) fn exhaust_faces(
 pub(super) fn prepare(
     mut library: ResMut<Library>,
     server: Res<AssetServer>,
+    surfaces: Res<crate::live::models::Surfaces>,
     files: Res<Assets<Gltf>>,
     primitives: Res<Assets<GltfMesh>>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -97,6 +98,7 @@ pub(super) fn prepare(
             4 + index,
             file,
             &server,
+            &surfaces,
             &primitives,
             &mut meshes,
             &mut materials,
@@ -116,7 +118,7 @@ pub(super) fn prepare(
                         continue;
                     };
                     if let Some(range) = exhaust_faces(index == 1, &group.name, material.as_ref()) {
-                        let mesh = meshes.get_mut(&primitive.mesh).unwrap();
+                        let mut mesh = meshes.get_mut(&primitive.mesh).unwrap();
                         let mut retained: Vec<_> =
                             mesh.indices().unwrap().iter().map(|v| v as u32).collect();
                         retained.drain(3 * range.start..3 * range.end);
@@ -155,6 +157,7 @@ pub(super) fn prepare(
 
 #[derive(SystemParam)]
 pub(super) struct Models<'w> {
+    surfaces: Res<'w, crate::live::models::Surfaces>,
     library: Res<'w, Library>,
     files: Res<'w, Assets<Gltf>>,
     nodes: Res<'w, Assets<GltfNode>>,
@@ -208,6 +211,7 @@ impl Models<'_> {
                 {
                     continue;
                 }
+                let source = self.surfaces.get(source);
                 let material = match label {
                     "Paint_Mint" | "Paint_Orange" => paint.unwrap_or(source),
                     "Lamp_LED" | "Bulb" => &self.library.front,

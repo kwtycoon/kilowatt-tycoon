@@ -98,7 +98,7 @@ pub fn spawn_power_panel(parent: &mut ChildSpawnerCommands, image_assets: &Image
                 header.spawn((
                     Text::new("GRID & TARIFFS"),
                     TextFont {
-                        font_size: 16.0,
+                        font_size: FontSize::Px(16.0),
                         ..default()
                     },
                     TextColor(colors::TEXT_PRIMARY),
@@ -122,22 +122,22 @@ pub fn spawn_power_panel(parent: &mut ChildSpawnerCommands, image_assets: &Image
                 bar_container
                     .spawn((
                         Node {
+                            border_radius: BorderRadius::all(Val::Px(4.0)),
                             width: Val::Percent(100.0),
                             height: Val::Px(8.0),
                             ..default()
                         },
                         BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.1)),
-                        BorderRadius::all(Val::Px(4.0)),
                         PowerThresholdBar,
                     ))
                     .with_child((
                         Node {
+                            border_radius: BorderRadius::all(Val::Px(4.0)),
                             width: Val::Percent(0.0), // Will be updated dynamically
                             height: Val::Percent(100.0),
                             ..default()
                         },
                         BackgroundColor(Color::srgb(0.3, 0.9, 0.3)), // Green by default
-                        BorderRadius::all(Val::Px(4.0)),
                         PowerThresholdBarFill,
                     ));
 
@@ -146,7 +146,7 @@ pub fn spawn_power_panel(parent: &mut ChildSpawnerCommands, image_assets: &Image
                     Text::default(),
                     PowerThresholdReading,
                     TextFont {
-                        font_size: 10.0,
+                        font_size: FontSize::Px(10.0),
                         ..default()
                     },
                     TextColor(colors::TEXT_SECONDARY),
@@ -161,7 +161,7 @@ pub fn spawn_power_panel(parent: &mut ChildSpawnerCommands, image_assets: &Image
         panel.spawn((
             Text::new("Capacity"),
             TextFont {
-                font_size: 14.0,
+                font_size: FontSize::Px(14.0),
                 ..default()
             },
             TextColor(colors::TEXT_PRIMARY),
@@ -176,7 +176,7 @@ pub fn spawn_power_panel(parent: &mut ChildSpawnerCommands, image_assets: &Image
         panel.spawn((
             Text::new("Generation and storage"),
             TextFont {
-                font_size: 14.0,
+                font_size: FontSize::Px(14.0),
                 ..default()
             },
             TextColor(colors::TEXT_PRIMARY),
@@ -186,7 +186,7 @@ pub fn spawn_power_panel(parent: &mut ChildSpawnerCommands, image_assets: &Image
         panel.spawn((
             Text::new("Solar output"),
             TextFont {
-                font_size: 11.0,
+                font_size: FontSize::Px(11.0),
                 ..default()
             },
             TextColor(colors::TEXT_SECONDARY),
@@ -204,22 +204,22 @@ pub fn spawn_power_panel(parent: &mut ChildSpawnerCommands, image_assets: &Image
                 bar_container
                     .spawn((
                         Node {
+                            border_radius: BorderRadius::all(Val::Px(4.0)),
                             width: Val::Percent(100.0),
                             height: Val::Px(8.0),
                             ..default()
                         },
                         BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.1)),
-                        BorderRadius::all(Val::Px(4.0)),
                         SolarBar,
                     ))
                     .with_child((
                         Node {
+                            border_radius: BorderRadius::all(Val::Px(4.0)),
                             width: Val::Percent(0.0), // Will be updated dynamically
                             height: Val::Percent(100.0),
                             ..default()
                         },
                         BackgroundColor(Color::srgb(1.0, 0.8, 0.2)), // Yellow/orange for solar
-                        BorderRadius::all(Val::Px(4.0)),
                         SolarBarFill,
                     ));
 
@@ -227,7 +227,7 @@ pub fn spawn_power_panel(parent: &mut ChildSpawnerCommands, image_assets: &Image
                 bar_container.spawn((
                     Text::new("0/0 kW"),
                     TextFont {
-                        font_size: 10.0,
+                        font_size: FontSize::Px(10.0),
                         ..default()
                     },
                     TextColor(colors::TEXT_SECONDARY),
@@ -241,7 +241,7 @@ pub fn spawn_power_panel(parent: &mut ChildSpawnerCommands, image_assets: &Image
         panel.spawn((
             Text::new("Battery"),
             TextFont {
-                font_size: 11.0,
+                font_size: FontSize::Px(11.0),
                 ..default()
             },
             TextColor(colors::TEXT_SECONDARY),
@@ -259,22 +259,22 @@ pub fn spawn_power_panel(parent: &mut ChildSpawnerCommands, image_assets: &Image
                 bar_container
                     .spawn((
                         Node {
+                            border_radius: BorderRadius::all(Val::Px(4.0)),
                             width: Val::Percent(100.0),
                             height: Val::Px(8.0),
                             ..default()
                         },
                         BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.1)),
-                        BorderRadius::all(Val::Px(4.0)),
                         BatteryBar,
                     ))
                     .with_child((
                         Node {
+                            border_radius: BorderRadius::all(Val::Px(4.0)),
                             width: Val::Percent(50.0), // Start at 50% SOC
                             height: Val::Percent(100.0),
                             ..default()
                         },
                         BackgroundColor(Color::srgb(0.3, 0.7, 0.9)), // Blue for battery
-                        BorderRadius::all(Val::Px(4.0)),
                         BatteryBarFill,
                     ));
 
@@ -282,7 +282,7 @@ pub fn spawn_power_panel(parent: &mut ChildSpawnerCommands, image_assets: &Image
                 bar_container.spawn((
                     Text::new("0/0 kWh (0%) | idle"),
                     TextFont {
-                        font_size: 10.0,
+                        font_size: FontSize::Px(10.0),
                         ..default()
                     },
                     TextColor(colors::TEXT_SECONDARY),
@@ -296,7 +296,7 @@ pub fn spawn_power_panel(parent: &mut ChildSpawnerCommands, image_assets: &Image
         panel.spawn((
             Text::new("Utility rates"),
             TextFont {
-                font_size: 14.0,
+                font_size: FontSize::Px(14.0),
                 ..default()
             },
             TextColor(colors::TEXT_PRIMARY),

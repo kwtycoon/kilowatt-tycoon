@@ -8,10 +8,11 @@ use super::{
 };
 use bevy::{
     ecs::system::SystemParam,
-    math::bounding::{Aabb3d, RayCast3d},
     prelude::*,
+    shape::{Aabb3d, RayCast3d},
     ui::FocusPolicy,
 };
+use kilowatt_tycoon::ui::input::Interaction;
 use kilowatt_tycoon::{
     components::{
         BelongsToSite, Charger, Driver, DriverState, Hacker, HackerAttackType, HackerPhase,
@@ -137,8 +138,8 @@ fn caption(mut commands: Commands, server: Res<AssetServer>) {
         .spawn((
             Caption,
             BackgroundColor(Color::srgba(0.035, 0.075, 0.116, 0.96)),
-            BorderRadius::all(px(8)),
             Node {
+                border_radius: BorderRadius::all(px(8)),
                 position_type: PositionType::Absolute,
                 bottom: px(84),
                 right: px(16),
@@ -156,8 +157,8 @@ fn caption(mut commands: Commands, server: Res<AssetServer>) {
             Caption,
             Text::default(),
             TextFont {
-                font: server.load("kw://v2/art/Lato-Bold.ttf"),
-                font_size: 16.,
+                font: server.load("kw://v2/art/Lato-Bold.ttf").into(),
+                font_size: FontSize::Px(16.),
                 ..default()
             },
             TextColor(Color::srgb(0.94, 0.97, 1.)),
@@ -581,7 +582,7 @@ pub(super) fn track(
                             } else {
                                 3
                             },
-                            id.index(),
+                            id.index_u32(),
                         ),
                         id,
                     ))
@@ -598,7 +599,7 @@ pub(super) fn track(
                     (
                         selected.0 != Some(t.charger),
                         if t.working { 0 } else { 1 },
-                        id.index(),
+                        id.index_u32(),
                     ),
                     id,
                 ))

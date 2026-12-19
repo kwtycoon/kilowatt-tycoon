@@ -33,7 +33,7 @@ pub(crate) fn spawn_stat_row(
             row.spawn((
                 Text::new(label),
                 TextFont {
-                    font_size: 18.0,
+                    font_size: FontSize::Px(18.0),
                     ..default()
                 },
                 TextColor(Color::srgb(0.7, 0.7, 0.7)),
@@ -41,7 +41,7 @@ pub(crate) fn spawn_stat_row(
             row.spawn((
                 Text::new(value),
                 TextFont {
-                    font_size: 18.0,
+                    font_size: FontSize::Px(18.0),
                     ..default()
                 },
                 TextColor(value_color),
@@ -65,7 +65,7 @@ pub(crate) fn spawn_prominent_stat_row(
             row.spawn((
                 Text::new(label),
                 TextFont {
-                    font_size: 20.0,
+                    font_size: FontSize::Px(20.0),
                     ..default()
                 },
                 TextColor(Color::srgb(0.85, 0.85, 0.85)),
@@ -73,7 +73,7 @@ pub(crate) fn spawn_prominent_stat_row(
             row.spawn((
                 Text::new(value),
                 TextFont {
-                    font_size: 20.0,
+                    font_size: FontSize::Px(20.0),
                     ..default()
                 },
                 TextColor(value_color),
@@ -97,7 +97,7 @@ pub(crate) fn spawn_indented_row(
             row.spawn((
                 Text::new(label),
                 TextFont {
-                    font_size: 15.0,
+                    font_size: FontSize::Px(15.0),
                     ..default()
                 },
                 TextColor(Color::srgb(0.6, 0.6, 0.6)),
@@ -105,7 +105,7 @@ pub(crate) fn spawn_indented_row(
             row.spawn((
                 Text::new(value),
                 TextFont {
-                    font_size: 15.0,
+                    font_size: FontSize::Px(15.0),
                     ..default()
                 },
                 TextColor(value_color),
@@ -131,7 +131,7 @@ pub(crate) fn spawn_stat_row_with_hint(
             row.spawn((
                 Text::new(label),
                 TextFont {
-                    font_size: 18.0,
+                    font_size: FontSize::Px(18.0),
                     ..default()
                 },
                 TextColor(Color::srgb(0.7, 0.7, 0.7)),
@@ -147,7 +147,7 @@ pub(crate) fn spawn_stat_row_with_hint(
                 val_row.spawn((
                     Text::new(value),
                     TextFont {
-                        font_size: 18.0,
+                        font_size: FontSize::Px(18.0),
                         ..default()
                     },
                     TextColor(value_color),
@@ -156,7 +156,7 @@ pub(crate) fn spawn_stat_row_with_hint(
                     val_row.spawn((
                         Text::new(hint_text),
                         TextFont {
-                            font_size: 12.0,
+                            font_size: FontSize::Px(12.0),
                             ..default()
                         },
                         TextColor(Color::srgb(0.5, 0.5, 0.5)),
@@ -170,7 +170,7 @@ pub(crate) fn spawn_insight_row(parent: &mut ChildSpawnerCommands, text: &str) {
     parent.spawn((
         Text::new(text),
         TextFont {
-            font_size: 13.0,
+            font_size: FontSize::Px(13.0),
             ..default()
         },
         TextColor(Color::srgb(0.6, 0.7, 0.8)),
@@ -200,7 +200,7 @@ pub(crate) fn spawn_section_header(
             row.spawn((
                 Text::new(icon),
                 TextFont {
-                    font_size: 16.0,
+                    font_size: FontSize::Px(16.0),
                     ..default()
                 },
                 TextColor(color),
@@ -208,7 +208,7 @@ pub(crate) fn spawn_section_header(
             row.spawn((
                 Text::new(label),
                 TextFont {
-                    font_size: 16.0,
+                    font_size: FontSize::Px(16.0),
                     ..default()
                 },
                 TextColor(color),

@@ -1,17 +1,17 @@
 // The same low points darken on both sides of the curb when the rain
 // comes in. The source textures store the fully wet state in a 22 m tile.
-#import bevy_pbr::{pbr_fragment::pbr_input_from_standard_material, pbr_types::PbrInput}
-#ifdef PREPASS_PIPELINE
-#import bevy_pbr::{pbr_deferred_functions::deferred_output, prepass_io::{VertexOutput, FragmentOutput}}
-#else
-#import bevy_pbr::{
-    forward_io::{VertexOutput, FragmentOutput},
-    pbr_functions::main_pass_post_lighting_processing,
-}
-#import kilowatt::forward::shade
-#endif
+import bevy_pbr::render::{pbr_fragment::pbr_input_from_standard_material, pbr_types::PbrInput};
+@if(PREPASS_PIPELINE)
+import bevy_pbr::{deferred::functions::deferred_output, prepass::io::{VertexOutput, FragmentOutput}};
+@if(!PREPASS_PIPELINE)
+import bevy_pbr::render::{
+        forward_io::{VertexOutput, FragmentOutput},
+        pbr_functions::main_pass_post_lighting_processing,
+    };
+@if(!PREPASS_PIPELINE)
+import kilowatt_tycoon::forward::shade;
 
-@group(#{MATERIAL_BIND_GROUP}) @binding(100) var<uniform> film: vec4<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> film: vec4<f32>;
 
 fn hash(p: vec2<f32>) -> f32 {
     let a = fract(p.xyx * vec3<f32>(.13787, .16323, .17945));
@@ -32,13 +32,14 @@ fn noise(uv: vec2<f32>) -> f32 {
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOutput {
     let pbr = pave(in, front);
-#ifdef PREPASS_PIPELINE
-    return deferred_output(in, pbr);
-#else
-    var out: FragmentOutput;
-    out.color = main_pass_post_lighting_processing(pbr, shade(pbr));
-    return out;
-#endif
+    @if(PREPASS_PIPELINE) {
+        return deferred_output(in, pbr);
+    }
+    @else {
+        var out: FragmentOutput;
+        out.color = main_pass_post_lighting_processing(pbr, shade(pbr));
+        return out;
+    }
 }
 
 fn pave(in: VertexOutput, front: bool) -> PbrInput {
@@ -98,51 +99,51 @@ fn pave(in: VertexOutput, front: bool) -> PbrInput {
     pbr.material.base_color = vec4(tone * restore * variation,1.);
     let dry = .715 + .075*wear + .053*strata - .062*hollow;
     pbr.material.perceptual_roughness = mix(dry, max(.135,1.075*rough),saturate(wet));
-#ifdef VERTEX_UVS_B
-    // Only the charging stalls supply this second, metric projection. Local
-    // +y faces the cabinet even when the row is approached from the north.
-    let p = in.uv_b;
-    let span = abs(p.x);
-    let fleet = film.z == 2.;
-    let alley = film.z == 3.;
-    let abrasion = noise(3.76*xz);
-    let salt = noise(19.3*xz);
-    let ragged = (.55*salt + .45*abrasion - .5) * .075;
-    let aa = clamp(footprint,.002,.085);
+    @if(VERTEX_UVS_B) {
+        // Only the charging stalls supply this second, metric projection. Local
+        // +y faces the cabinet even when the row is approached from the north.
+        let p = in.uv_b;
+        let span = abs(p.x);
+        let fleet = film.z == 2.;
+        let alley = film.z == 3.;
+        let abrasion = noise(3.76*xz);
+        let salt = noise(19.3*xz);
+        let ragged = (.55*salt + .45*abrasion - .5) * .075;
+        let aa = clamp(footprint,.002,.085);
 
-    // Two sweeps of the steering wheel and a strip of rubber laid down on
-    // the straight. On the scooter apron the centre track gets most use.
-    let swerve = (.074 + .185*wear) * pow(saturate(-p.y * .47),2.);
-    let tread = abs(span - select(.731,1.013,fleet) + swerve + .034*ragged);
-    let cycle = 1. - smoothstep(.065,.283,abs(p.x + .16*strata - .092));
-    var tyres = .57 * (1.-smoothstep(.06,.225,tread)) + .43 * (1.-smoothstep(.08,.465,tread));
-    tyres = select(tyres, max(.49*tyres,.96*cycle),alley);
-    tyres *= smoothstep(.09,.58,film.w - p.y) * (.41 + .45*abrasion + .22*salt);
-    let polishing = tyres * (.24 + .76*smoothstep(-2.65,-.07,p.y));
+        // Two sweeps of the steering wheel and a strip of rubber laid down on
+        // the straight. On the scooter apron the centre track gets most use.
+        let swerve = (.074 + .185*wear) * pow(saturate(-p.y * .47),2.);
+        let tread = abs(span - select(.731,1.013,fleet) + swerve + .034*ragged);
+        let cycle = 1. - smoothstep(.065,.283,abs(p.x + .16*strata - .092));
+        var tyres = .57 * (1.-smoothstep(.06,.225,tread)) + .43 * (1.-smoothstep(.08,.465,tread));
+        tyres = select(tyres, max(.49*tyres,.96*cycle),alley);
+        tyres *= smoothstep(.09,.58,film.w - p.y) * (.41 + .45*abrasion + .22*salt);
+        let polishing = tyres * (.24 + .76*smoothstep(-2.65,-.07,p.y));
 
-    // Scuffed mineral seal coat, with a stronger line under the bumper.
-    // Different aggregate stays visible through the film in each district.
-    var pigment = vec3(.30,1.19,.99);
-    if film.z == 1. { pigment = vec3(.25,1.32,1.13); }
-    if fleet { pigment = vec3(1.65,1.07,.40); }
-    if alley { pigment = vec3(.20,1.41,1.42); }
-    let bar = smoothstep(-aa,aa, p.y - 1.004 + ragged) * .43;
-    let edge = smoothstep(1.486-aa,1.486+aa,span + ragged)
-        * smoothstep(-aa,aa, p.y - .141 + ragged);
-    let shield = 1.-smoothstep(.961-aa,.961+aa,length(p*vec2(1.084,1.)+vec2(0.,.351)) + ragged);
-    let coat = saturate(max(max(bar,edge),shield*.80) + select(.074,.02,fleet));
-    let wear_through = (.23 + .24*polishing + .09*wear)
-        * smoothstep(.37,.83, .45*salt + .55*abrasion + .67*grain);
-    let paint = coat * (1.-wear_through);
-    // Deposit in the joint and soft contact falloff under the sloping stop.
-    let gap = length(max(vec2(span-1.144,abs(p.y-film.w)-.117),vec2(0.)));
-    let contact = .36*exp(-gap*24.) + .27*exp(-gap*7.8);
-    let tint = mix(vec3(1.),pigment,paint);
-    let grime = 1. - contact - .26*polishing - .08*tyres;
-    let bed = pbr.material.base_color.rgb * tint * grime;
-    pbr.material.base_color = vec4(bed,1.);
-    let polish = .092*polishing + .068*paint;
-    pbr.material.perceptual_roughness = max(.128,pbr.material.perceptual_roughness - polish*(1.-wet));
-#endif
+        // Scuffed mineral seal coat, with a stronger line under the bumper.
+        // Different aggregate stays visible through the film in each district.
+        var pigment = vec3(.30,1.19,.99);
+        if film.z == 1. { pigment = vec3(.25,1.32,1.13); }
+        if fleet { pigment = vec3(1.65,1.07,.40); }
+        if alley { pigment = vec3(.20,1.41,1.42); }
+        let bar = smoothstep(-aa,aa, p.y - 1.004 + ragged) * .43;
+        let edge = smoothstep(1.486-aa,1.486+aa,span + ragged)
+            * smoothstep(-aa,aa, p.y - .141 + ragged);
+        let shield = 1.-smoothstep(.961-aa,.961+aa,length(p*vec2(1.084,1.)+vec2(0.,.351)) + ragged);
+        let coat = saturate(max(max(bar,edge),shield*.80) + select(.074,.02,fleet));
+        let wear_through = (.23 + .24*polishing + .09*wear)
+            * smoothstep(.37,.83, .45*salt + .55*abrasion + .67*grain);
+        let paint = coat * (1.-wear_through);
+        // Deposit in the joint and soft contact falloff under the sloping stop.
+        let gap = length(max(vec2(span-1.144,abs(p.y-film.w)-.117),vec2(0.)));
+        let contact = .36*exp(-gap*24.) + .27*exp(-gap*7.8);
+        let tint = mix(vec3(1.),pigment,paint);
+        let grime = 1. - contact - .26*polishing - .08*tyres;
+        let bed = pbr.material.base_color.rgb * tint * grime;
+        pbr.material.base_color = vec4(bed,1.);
+        let polish = .092*polishing + .068*paint;
+        pbr.material.perceptual_roughness = max(.128,pbr.material.perceptual_roughness - polish*(1.-wet));
+    }
     return pbr;
 }
