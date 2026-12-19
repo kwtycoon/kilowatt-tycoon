@@ -4,9 +4,9 @@ Use this file to claim work, hand it off and decide whether to ship `v2.0.0`. Th
 
 | Milestone | Target | Original estimate | Tasks done | Exit gate |
 | --- | --- | --- | --- | --- |
-| [M1 Repository cleanup](#m1-repository-cleanup) | `alpha.1` | 1 week | 2 / 5 | A new contributor can build, test and launch from a clean checkout. |
+| [M1 Repository cleanup](#m1-repository-cleanup) | `alpha.1` | 1 week | 3 / 5 | A new contributor can build, test and launch from a clean checkout. |
 | [M2 Embeddable engine and server](#m2-embeddable-engine-and-server) | `alpha.2` | 2 weeks | 5 / 16 | External Rust and JS consumers run from tagged source and packages. The installed host passes [runtime](#sdk-005-verify-the-installed-host-in-workerd) and [protocol interoperability](#protocol-interoperability-gate) checks. |
-| [M3 Connected gameplay](#m3-connected-gameplay) | `alpha.3` | 2 weeks | 2 / 11 | Solo, controller and observer use the same game HUD. Two tabs can operate, observe and recover the same company. |
+| [M3 Connected gameplay](#m3-connected-gameplay) | `alpha.3` | 2 weeks | 1 / 11 | Solo, controller and observer use the same game HUD. Two tabs can operate, observe and recover the same company. |
 | [M4 3D verification](#m4-3d-verification) | `beta.1` | 3 weeks | 0 / 7 | The [platform matrix](#platform-matrix), HUD comparisons and performance checks pass. |
 | [M5 Maintenance and CI](#m5-maintenance-and-ci) | `rc.1` | 1 week | 0 / 5 | Contributors and CI can reproduce the release checks, including shared HUD regressions. |
 | [M6 Release and distribution](#m6-release-and-distribution) | `v2.0.0` | 1 week | 1 / 5 | The verified artifacts are published and the live smoke test passes. |
@@ -19,8 +19,8 @@ Ten of 49 tasks have passed every check. All six milestones remain open. The cou
 
 | Next decision | Evidence and action |
 | --- | --- |
-| Can we close M1? | The [root guide](../README.md) covers players and integrators. Finish the reproducible setup and licensing review before signing off a clean checkout. |
-| Can another application run the game? | Two tabs passed handoff and mid-charge restore in the [test harness](#net-003-verify-two-tab-control-and-recovery). [Extract Company](#arch-002-extract-the-headless-company) and prove the external Rust and installed JS examples. [Replay](#srv-003-fix-the-multi-site-replay-comparison) passes with 1, 2 and 10 sites. |
+| Can we close M1? | The [root guide](../README.md) covers players and integrators. The Linux and macOS builds passed. Complete the contributor walkthrough and licensing review. |
+| Can another application run the game? | Two tabs passed handoff and mid-charge restore on the previous stack. Repeat the [test harness](#net-003-verify-two-tab-control-and-recovery) with the slow-frame fix. [Extract Company](#arch-002-extract-the-headless-company) and prove the external Rust and installed JS examples. [Replay](#srv-003-fix-the-multi-site-replay-comparison) passes with 1, 2 and 10 sites. |
 | Can an external system operate the network? | [SDK-001](#sdk-001-check-the-existing-wasm-host-archive) passed with simulated peers. The [interoperability gate](#protocol-interoperability-gate) remains open for both OCPP versions and OCPI 2.3.0. |
 | Is the shared HUD ready? | Both connected roles opened all six Manage entries. [Compare solo and connected play](#hud-001-verify-the-shared-game-hud), verify the effects of each setting and test feedback during recovery. The [visual comparison](#3d-002-verify-rendering-and-interaction) remains open. |
 | Which connected controls still need work? | Of 142 writes, 62 are routed, 34 partial and 46 missing. [Classify release scope](#hud-004-account-for-every-control) before the [packaged host audit](#net-007-audit-connected-controls-and-verify-the-packaged-host). Some of the remainder belongs to NET-008. |
@@ -94,9 +94,9 @@ For each result, record the revision, host archive digest, peer implementation a
 
 ### REPO-003 Make development builds reproducible
 
-- [ ] **Review** · Unassigned
+- [x] **Done** · Codex · `v2` · 2026-12-19
   - [x] Pin moving build dependencies and document the Bevy stack, toolchain versions and lockfiles. Check fresh dependency resolution.
-  - [ ] Reconcile [Cargo aliases](../.cargo/config.toml), [web packaging](../Makefile) and [npm scripts](../v2/package.json). Document one supported command per build, run, test and package operation.
+  - [x] Reconcile [Cargo aliases](../.cargo/config.toml), [web packaging](../Makefile) and [npm scripts](../v2/package.json). Document one supported command per build, run, test and package operation.
   - Evidence — `1ad734a` and `ba4ddce` · Bevy 0.20.1, Tiled and Northstar now come from crates.io without local forks or Git patches. The locked game and renderer-free Wasm host both built. The four-layout network, mixed traffic with 22 restores, and installed host archive tests passed.
   - Evidence — `58b0f95` · Fresh `cargo generate-lockfile` in an isolated source copy resolved Bevy 0.20.1, bevy_ecs_tiled 0.16.2, tilemap 0.20.0 and Northstar 0.8.0 from the registry. Both dependency trees stayed free of graphics and transport dependencies. Keep the committed lockfile for builds.
   - Evidence — The [build and launch guide](../README.md) at `d66e4c4` lists the minimum Rust and Node versions, the locked Trunk install and the supported desktop, web, test and release commands. With `d359923`, all four browser integration tests passed on Chrome using the locked wasm-bindgen runner.
@@ -116,6 +116,7 @@ For each result, record the revision, host archive digest, peer implementation a
   - [x] Use a fresh clone to install the web dependencies, build the pair with `make web`, launch the game and test the offline host package. Check that `git status --porcelain` stays empty.
   - [ ] Have a contributor follow only the setup guide on a clean machine, including native build, tests and launch. Record the commands and check the tree again.
   - Evidence — Verified the README’s local links and anchors. The [deployment diagram](../artwork/connected-play.svg) shows an example host. The repository provides the game and adapters. The integrator provides the Worker or other hosting environment.
+  - Evidence — Linux x86_64, `d66e4c4`, Rust 1.100.0, Trunk 0.21.14 and Node 22.24.0. A fresh clone ran `npm ci --prefix v2`, `npm test --prefix v2`, `make web` and `sh tools/network/test-package.sh` with an empty build directory and cached registry downloads. Both archives passed the [manifest check](#rel-001-check-the-existing-web-package-manifest). The clone remained clean.
   - Evidence — Fresh local clone, macOS arm64, Rust 1.100.0, Trunk 0.21.14, Node 24.16.0, cached Cargo dependencies. `npm ci --prefix v2`, `make web`, `sh tools/network/test-package.sh` and six browser cases passed. The clone remained clean. See [REL-001](#rel-001-check-the-existing-web-package-manifest).
 
 ## M2 Embeddable engine and server
@@ -129,7 +130,7 @@ For each result, record the revision, host archive digest, peer implementation a
 
 ### ARCH-002 Extract the headless company
 
-- [ ] **Open** · Unassigned · Needs ARCH-001
+- [ ] **In progress** · Codex · `v2` · 2026-12-19 · Needs ARCH-001
   - [ ] Move Company, gameplay commands, observations and checkpoint ownership into `kwt-company`. Preserve old import paths with compatibility re-exports and move existing behavior tests with the code.
   - [ ] Switch the game and Wasm host to that library. Confirm one 30 Hz clock, matching financial and station outcomes, and a renderer-free dependency graph.
   - Handoff — [Company](../src/network/company.rs) still lives in the root crate. Preserve the [shared clock](../crates/kwt-server/src/clock.rs), site-specific UTC offsets, idle charges and repair invoices covered by the [Company tests](../src/network/company/tests.rs).
@@ -254,11 +255,12 @@ Use the [connected play guide](CONNECTED_PLAY.md) for the host boundary, the [co
 
 ### NET-003 Verify two-tab control and recovery
 
-- [x] **Done** · Codex · `v2` · 2026-12-19
-  - [x] Run `cargo v2-check network::tests` and the [two-tab test](../v2/tests/network-3d.mjs) using the [verification steps](CONNECTED_PLAY.md#verification). Verify independent site selection, request, handoff, release and a read-only observer.
+- [ ] **In progress** · Codex · `v2` · 2026-12-19
+  - [ ] Run `cargo v2-check network::tests` and the [two-tab test](../v2/tests/network-3d.mjs) using the [verification steps](CONNECTED_PLAY.md#verification). Verify independent site selection, request, handoff, release and a read-only observer.
   - [x] Check malformed or stale frames, cursor gaps and disconnect mid-charge. Require a full resync and fresh grant, discard queued input and compare session identity, Wh and receipts after restore.
   - Evidence — `5186dca` · Ten `network::tests` and four `live::schedule_test` checks passed. [Client tests](../src/network/tests.rs) rejected malformed frames, gaps, stale grants and queued commands after disconnect. `sh tools/network/test-company.sh` also passed 22 mixed-traffic restores with 20 sessions.
   - Evidence — `KWT_GAME_DIST=target/kwt-game-web npm --prefix v2 run test:network` passed. Two Chromium tabs selected sites independently, requested, handed off and released control, restored the same charging attempt across UTC midnight, agreed on energy and closed with one receipt and one idle fee.
+  - Handoff — On Linux software WebGL at `d66e4c4`, both tabs opened all six Manage panels. Command feedback expired before the next check. The [slow-frame regression](../src/ui/feedback.rs) passes in `972d475`. Repeat both browser tests before closing this item.
 
 ### NET-004 Complete connected charging operations
 
@@ -340,6 +342,7 @@ Use the [architecture test guide](ARCHITECTURE.md#small-verification-loops), [na
   - [x] Launch the [default desktop build](../Cargo.toml) in 3D with `cargo run --locked`. Use [classic mode](../README.md) with `cargo run --locked -- --2d`. The [argument tests](../src/main.rs) in `d66e4c4` also cover screenshot mode and connected play.
   - [x] Start with `?view=2d#play` and load a legacy company. In a separate new company, build a charger, use the camera menu to switch to 2D and back, check the balance and open for charging.
   - [ ] Test explicit classic desktop launch and F6 in both directions. Preserve the company, camera usability, active visits and work orders without extra simulation steps.
+  - Evidence — Linux x86_64 with Vulkan software rendering · `d66e4c4` · `--verify-3d --verify-logs-only` passed placement, picking, F6 in both directions, storage, billing and journal settlement. The first 1.5 kWh sale earned $0.72. After a slow GPU caused day end on map six, `02880e9` captured all eight maps at 1600 × 900 via `--2d --screenshot`. [Captures now go to the build directory](levels/HOWTO.md#screenshot-mode).
   - Evidence — The [native alias](../.cargo/config.toml) supplies `--features v2` and `--3d`. The [browser station picker](../tests/e2e/specs/gameplay-flow.spec.ts) asserts 3D after starting, renting, reloading and visiting properties.
 
 ### 3D-002 Verify rendering and interaction
@@ -426,7 +429,6 @@ The [workspace run on `5186dca`](https://github.com/kwtycoon/kilowatt-tycoon/act
   - [ ] Compare PROTO-001 with the [OCPP schema checks](../tools/network/protocol_schemas.py) and [OCPI discovery tests](../crates/kwt-ocpi/tests/integration.rs). Fail when the advertised surface and documented coverage diverge.
   - [ ] Require the inventory and a production HUD browser check for changes to the game, UI, Company or engine. Open Manage in solo and both connected roles, apply one change, refuse an observer write and verify feedback. Prove that changes confined to `src`, `crates`, `v2/live` or HUD assets trigger the checks.
   - Evidence — The workspace job runs `cargo test --locked --workspace --all-features`, which includes the inventory test. The [prototype run](https://github.com/kwtycoon/kilowatt-tycoon/actions/runs/50503078381) passed on `5186dca`. The cleanup retired that workflow. The model and import checks now run in workspace CI. Production browser coverage remains open here.
-
   - Evidence — `d66e4c4` · The all-feature Linux workspace passed 1,437 tests, with three long checks and ten documentation snippets ignored. Strict Clippy, 21 Python network tests, ten OCPP round-trip tests and schema checks on 732 wire messages passed. These were local runs with reduced build optimization. Keep independent peer results separate.
 
 ### CI-002 Run production regression tests on merge
@@ -466,6 +468,7 @@ The [workspace run on `5186dca`](https://github.com/kwtycoon/kilowatt-tycoon/act
 
 - [x] **Done** · Codex · `v2` · 2026-12-19
   - [x] Recompute sizes and SHA-256 digests for the local pair and all listed browser and host bindings.
+  - Evidence — `d66e4c4` · A Linux clone rebuilt the pair with `make web` and verified all eleven entries independently. Its manifest digest was `2b0f9a02b01f8b7136ca52670eaedae8b4437412d01e1d3de0740f1e9d27ed61`. These archives predate the new embedding examples.
   - Evidence — `5186dca` · Rebuilt both archives together with `make web`. All eleven entries in `target/kwt-web-release.json` matched sizes and independent SHA-256 checks using Python `hashlib.file_digest` (two packages, four browser files, five host bindings). These fingerprints identify this local build. Generate new ones for the release candidate.
 
 | Local artifact | SHA-256 |
