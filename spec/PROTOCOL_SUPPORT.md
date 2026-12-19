@@ -120,6 +120,8 @@ List reads support offset, limit, date_from and date_to. Invalid parameters retu
 | chargingprofiles | RECEIVER | In PUT and DELETE | Simulated | Active session, W or A limits starting at zero, optional duration, set or remove OCPI ceiling | Up to 1024 increasing periods, reject malformed or overlapping requests | Profile |
 | chargingprofiles | RECEIVER | In GET, out POST result | Simulated | Active session and 1–86400 seconds, report composite W schedule | UNKNOWN_SESSION, TOO_OFTEN, or invalid duration or URL | Profile |
 
+See [charge reconciliation](PROTOCOL_INTEGRATION.md#reconcile-a-charge) for price changes, CDR tariff snapshots, receipt rounding, unpaid visits and separate local idle charges.
+
 All other OCPI modules and endpoint roles are unsupported. This covers one CPO network with synthetic locations, tokens and transactions. Reconcile the [projected records](../crates/kwt-ocpi/src/projection.rs) against the company's ledger before relying on tariff or tax totals. Test a real partner independently before asserting compatibility.
 
 ## Check for drift

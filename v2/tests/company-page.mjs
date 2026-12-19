@@ -5,7 +5,7 @@ import { existsSync } from 'node:fs'
 import { resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { gameContext, mesa, state, paint, button, click, shown } from './game-page.mjs'
-import { installedCompany } from './installed-host.mjs'
+import { installedBindings } from './installed-host.mjs'
 import { loadGuest } from '../../tools/network/guest.mjs'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
@@ -58,10 +58,15 @@ async function send(page, snapshot, resync = false, tick = snapshot.tick) {
   }, { json: JSON.stringify(snapshot), resync, tick })
 }
 
+function bindingsLoader(t) {
+  if (process.env.KWT_HOST_ARCHIVE) return installedBindings(t, root)
+  const { freshGuest } = loadGuest(guest, 'wasm_company', 'GameCompany')
+  return () => ({ GameCompany: freshGuest() })
+}
+
 function companyLoader(t) {
-  return process.env.KWT_HOST_ARCHIVE
-    ? installedCompany(t, root)
-    : loadGuest(guest, 'wasm_company', 'GameCompany').freshGuest
+  const fresh = bindingsLoader(t)
+  return async () => (await fresh()).GameCompany
 }
 
 async function gameTabs(t, opening, { observer = true } = {}) {
@@ -120,4 +125,4 @@ function withEvents(network, previous, frame) {
   return { ...frame, transitions }
 }
 
-export { companyLoader, gameTabs, grant, inspectCabinet, intent, observe, reply, request, send, take, withEvents }
+export { bindingsLoader, companyLoader, gameTabs, grant, inspectCabinet, intent, observe, reply, request, send, take, withEvents }

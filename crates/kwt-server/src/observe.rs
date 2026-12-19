@@ -185,11 +185,13 @@ type ObservedDriver<'a> = (
     &'a Transform,
     Option<&'a ConnectorOperation>,
     Option<&'a Handoff>,
+    Option<&'a kwt_engine::headless::AgreedRate>,
 );
 
 fn observe(
     mut obs: ResMut<Observations>,
     drivers: Query<ObservedDriver>,
+    site: Res<StationSite>,
     mut chargers: Query<(
         &Charger,
         &mut Binding,
@@ -204,7 +206,8 @@ fn observe(
     let first_event = obs.trace.len();
     let mut occupied = BTreeSet::new();
     let mut waiting = 0;
-    for (d, motion, pos, op, handoff) in &drivers {
+    let mut rates = BTreeMap::new();
+    for (d, motion, pos, op, handoff, contract) in &drivers {
         if d.reserves_bay(op.is_some())
             && let Some(bay) = d.assigned_bay
         {
@@ -274,7 +277,25 @@ fn observe(
                         .is_ok_and(|(c, _, _)| c.connectors.engaged.is_some())),
                 "delivery before contact at {tick} {op:?} {old:?}"
             );
-            let meter = &mut obs.outlets[outlet.expect("delivery without outlet")];
+            let index = outlet.expect("delivery without outlet");
+            let meter = &mut obs.outlets[index];
+            // Use the interval fixed by dispatch, even if this step crossed a
+            // tariff boundary. The advertised price now applies to the next step.
+            let rate = match contract {
+                Some(contract) => EnergyRate {
+                    mode: None,
+                    price_per_kwh: contract.price,
+                },
+                None => EnergyRate {
+                    mode: Some(site.pricing.mode),
+                    price_per_kwh: site
+                        .meter
+                        .interval
+                        .expect("delivery without dispatch")
+                        .retail_price,
+                },
+            };
+            rates.insert(index, rate);
             if meter.metered_attempt != Some(meter.attempt) {
                 meter.register.open(before);
                 meter.metered_attempt = Some(meter.attempt);
@@ -308,7 +329,7 @@ fn observe(
         .map(|report| (report.charger_entity, report.fault_type))
         .collect();
     obs.peak_queue = obs.peak_queue.max(waiting);
-    for outlet in &mut obs.outlets {
+    for (i, outlet) in obs.outlets.iter_mut().enumerate() {
         let (x, y) = outlet.pad;
         let id = index
             .get_by_position(outlet.charger_id.location, x, y)
@@ -320,7 +341,7 @@ fn observe(
         }
         if let Some(head) = c.connectors.engaged
             && outlet.contact.is_none()
-            && let Some((driver, ..)) = drivers.iter().find(|(_, _, _, op, _)| {
+            && let Some((driver, ..)) = drivers.iter().find(|(_, _, _, op, _, _)| {
                 op.is_some_and(|op| op.charger == id && op.phase == PlugPhase::Seated)
             })
         {
@@ -333,7 +354,7 @@ fn observe(
                 &mut pending.0,
             );
         }
-        outlet.read_meter(c, &mut pending.0);
+        outlet.read_meter(c, rates.get(&i).copied(), &mut pending.0);
         if let Some(&fault) = auto_repairs.get(&id)
             && outlet.active_fault != Some(fault)
         {

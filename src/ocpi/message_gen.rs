@@ -779,6 +779,7 @@ pub fn ocpi_cdr_system(
                 connector_power_type: power_type_for(c.charger_type),
             },
             currency: CURRENCY.to_string(),
+            tariffs: Vec::new(),
             charging_periods: vec![ChargingPeriod {
                 start_date_time: start_ts,
                 dimensions: vec![

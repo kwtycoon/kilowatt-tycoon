@@ -18,15 +18,15 @@ export function installHost(t, root) {
 
 // Sharing the compiled code is safe. Import a fresh instance of the
 // generated glue for each restart so Wasm memory cannot leak across runs.
-export function installedCompany(t, root) {
+export function installedBindings(t, root) {
   const dir = installHost(t, root)
   const url = pathToFileURL(join(dir, 'kwt_host.js'))
   const module = new WebAssembly.Module(readFileSync(join(dir, 'kwt_host_bg.wasm')))
   let instance = 0
   return async () => {
     url.searchParams.set('instance', String(++instance))
-    const { initSync, GameCompany } = await import(url.href)
-    initSync({ module })
-    return GameCompany
+    const bindings = await import(url.href)
+    bindings.initSync({ module })
+    return bindings
   }
 }

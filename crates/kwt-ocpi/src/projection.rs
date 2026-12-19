@@ -36,6 +36,7 @@ pub(super) struct Record {
     pub value: Session,
     pub location: CdrLocation,
     pub meter: MeterReading,
+    pub billing: billing::Billing,
 }
 
 impl Cpo {
@@ -139,33 +140,16 @@ impl Cpo {
         );
     }
     pub(super) fn price(&mut self, site: LocationId, mode: kwt_server::PricingMode, price: f32) {
-        let id = self.config.tariff_id(site, mode);
-        let price = (f64::from(price) * 1e6).round() / 1e6;
-        if self
-            .tariffs
-            .get(&id)
-            .is_some_and(|old| old.elements[0].price_components[0].price == price)
-        {
+        let rate = EnergyRate {
+            mode: Some(mode),
+            price_per_kwh: price,
+        };
+        let id = self.config.tariff_id(site, rate);
+        if self.rate_ids.get(&site.0) == Some(&id) {
             return;
         }
         let at = self.time();
-        let tariff = Tariff {
-            country_code: self.config.country_code.clone(),
-            party_id: self.config.party_id.clone(),
-            id: id.clone(),
-            currency: self.config.currency.clone(),
-            elements: vec![TariffElement {
-                price_components: vec![PriceComponent {
-                    component_type: TariffDimensionType::Energy,
-                    price,
-                    step_size: 1,
-                }],
-                restrictions: None,
-            }],
-            tax_included: TaxIncluded::No,
-            tariff_alt_text: None,
-            last_updated: at.clone(),
-        };
+        let tariff = self.config.tariff(site, rate, at.clone());
         self.push(Method::Put, "tariffs", &id, json!(tariff));
         self.tariffs.insert(id.clone(), tariff);
         if let Some(old) = self.rate_ids.insert(site.0, id.clone())
@@ -249,20 +233,10 @@ impl Cpo {
             evse_uid: uid,
             connector_id: frozen.connector_id.clone(),
             currency: self.config.currency.clone(),
-            charging_periods: vec![ChargingPeriod {
-                start_date_time: now.clone(),
-                dimensions: vec![
-                    CdrDimension {
-                        dimension_type: CdrDimensionType::Energy,
-                        volume: 0.,
-                    },
-                    CdrDimension {
-                        dimension_type: CdrDimensionType::Power,
-                        volume: 0.,
-                    },
-                ],
-                tariff_id: connector.tariff_ids.first().cloned(),
-            }],
+            charging_periods: vec![billing::period(
+                now.clone(),
+                connector.tariff_ids.first().cloned(),
+            )],
             total_cost: None,
             status: SessionStatus::Active,
             last_updated: now,
@@ -274,6 +248,7 @@ impl Cpo {
                 key: session,
                 attempt,
                 started: self.clock.tick,
+                billing: billing::Billing::new(self.clock.tick),
                 last_push: self.clock.tick,
                 value,
                 location: frozen,
@@ -281,6 +256,7 @@ impl Cpo {
                     session,
                     attempt,
                     meter_wh: opening,
+                    rate: None,
                     power_kw: 0.,
                     energy_wh: 0.,
                 },
@@ -298,29 +274,34 @@ impl Cpo {
         else {
             return;
         };
+        record.billing.record(
+            &self.config,
+            &self.clock,
+            &mut record.value,
+            meter,
+            record.meter.energy_wh,
+        );
         record.meter = meter;
         let session = &mut record.value;
         let duration = (self.clock.tick - record.started) as f64 / (HZ as f64 * 3600.);
         session.kwh = meter.energy_wh / 1000.;
         session.last_updated = now.clone();
-        let dimensions = &mut session.charging_periods[0].dimensions;
-        dimensions[0].volume = session.kwh;
-        // POWER in an OCPI charging period is an average. The instant
-        // cabinet reading is separately available via meter(session_id).
-        dimensions[1].volume = if duration > 0. {
-            session.kwh / duration
-        } else {
-            0.
-        };
         if let Some(sale) = close {
             let cost = Price {
-                before_taxes: (f64::from(sale.unwrap_or_default()) * 100.).round() / 100.,
+                before_taxes: kwt_server::posted_amount(sale.unwrap_or_default()),
                 taxes: None,
             };
             session.status = SessionStatus::Completed;
             session.end_date_time = Some(now.clone());
             session.total_cost = Some(cost.clone());
+            let tariffs = record.billing.close(
+                &self.config,
+                meter.session.charger.location,
+                session,
+                sale.is_some(),
+            );
             let cdr = Cdr {
+                tariffs,
                 country_code: session.country_code.clone(),
                 party_id: session.party_id.clone(),
                 id: id.clone(),
@@ -333,9 +314,9 @@ impl Cpo {
                 cdr_location: record.location.clone(),
                 currency: session.currency.clone(),
                 charging_periods: session.charging_periods.clone(),
-                total_cost: cost,
+                total_cost: cost.clone(),
                 total_energy: session.kwh,
-                total_energy_cost: None,
+                total_energy_cost: Some(cost),
                 total_time: duration,
                 total_time_cost: None,
                 last_updated: now,

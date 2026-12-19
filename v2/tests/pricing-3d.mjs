@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { button, mesa, shown, state } from './game-page.mjs'
 import {
-  companyLoader, gameTabs, inspectCabinet, observe, reply, request, send, take, withEvents,
+  bindingsLoader, gameTabs, inspectCabinet, observe, reply, request, send, take, withEvents,
 } from './company-page.mjs'
 
 const near = (actual, expected, tolerance) =>
@@ -13,13 +13,13 @@ const near = (actual, expected, tolerance) =>
 test('both inspectors agree with the power limits, time of use boundary and ledger', {
   timeout: mesa ? 1_500_000 : 480_000,
 }, async t => {
-  const freshGuest = companyLoader(t)
+  const { GameCompany, OcpiCpo } = await bindingsLoader(t)()
   const sites = [1, 2].map(site => ({
     site, layout: 'Express', seed: 42, supervised: true, random_faults: false,
     utc_offset_seconds: 0, arrivals_until: 0,
   }))
   const network = 'price'
-  const host = (await freshGuest()).live(network, Date.parse('2027-05-03T08:59:00Z'), JSON.stringify(sites))
+  const host = GameCompany.live(network, Date.parse('2027-05-03T08:59:00Z'), JSON.stringify(sites))
   t.after(() => host.free())
   host.configure_scenario(JSON.stringify({
     arrivals: [{
@@ -31,9 +31,17 @@ test('both inspectors agree with the power limits, time of use boundary and ledg
   assert.equal(execute({
     network_id: network, site: 1, installation: 0, action: { kind: 'upgrade', id: 'DynamicPricing' },
   }).status, 'applied')
+  // The installed release host also observes these exact visits from OCPI.
+  // The small no-modules development guest only exposes the company.
+  if (process.env.KWT_HOST_ARCHIVE) assert.ok(OcpiCpo)
+  const cpo = OcpiCpo && new OcpiCpo(host, '{}')
+  if (cpo) t.after(() => cpo.free())
   function advance(ticks) {
     let next
-    for (; ticks > 0; ticks -= 30) next = JSON.parse(host.advance(Math.min(30, ticks)))
+    for (; ticks > 0; ticks -= 30) {
+      next = JSON.parse(host.advance(Math.min(30, ticks)))
+      cpo?.sync(host)
+    }
     return next
   }
   let frame = advance(690)
@@ -155,6 +163,21 @@ test('both inspectors agree with the power limits, time of use boundary and ledg
   const audit = JSON.parse(host.business_report()).locations[0].chargers[1]
   near(audit.energy_wh, expectedWh, 0.001)
   assert.equal(audit.charging_revenue_cents, cents)
+  if (cpo) {
+    const read = path => JSON.parse(cpo.handle_request(JSON.stringify({ method: 'GET', path }))).body.data
+    const charges = read('cdrs')
+    assert.equal(charges.length, 1)
+    const [bill] = charges
+    near(bill.total_energy * 1000, expectedWh, 0.001)
+    assert.deepEqual(bill.total_cost, { before_taxes: cents / 100 })
+    const record = read('sessions/' + bill.session_id)
+    assert.deepEqual(bill.charging_periods, record.charging_periods)
+    const prices = new Map(bill.tariffs.map(t => [t.id, t.elements[0].price_components[0].price]))
+    assert.deepEqual(bill.charging_periods.map(p => prices.get(p.tariff_id)), [0.45, 0.30, 0.55, 0.84, 0.35, 0.45])
+    const dollars = bill.charging_periods.reduce((sum, p) =>
+      sum + p.dimensions.find(d => d.type === 'ENERGY').volume * prices.get(p.tariff_id), 0)
+    near(dollars, expectedDollars, 0.00001)
+  }
   assert.equal(outlet().receipts, 1)
   for (const p of tabs) {
     assert.equal((await state(p)).inspector.Revenue, '$2.32')

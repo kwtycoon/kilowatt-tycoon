@@ -42,8 +42,15 @@ impl Config {
         self.scope(types::location_id(site))
     }
 
-    pub fn tariff_id(&self, site: LocationId, mode: kwt_server::PricingMode) -> String {
-        self.scope(types::tariff_id(site, mode))
+    pub fn tariff_id(&self, site: LocationId, rate: EnergyRate) -> String {
+        let name = match rate.mode {
+            Some(mode) => types::tariff_id(site, mode),
+            None if rate.price_per_kwh == 0. => format!("KWT-FREE-{}", site.0),
+            None => format!("KWT-FLEET-{}", site.0),
+        };
+        // The widest mode and site plus an optional network code still fit
+        // in 36 characters. A price change gives the next period a new ID.
+        self.scope(format!("{name}-{:08X}", billing::micros(rate)))
     }
 
     pub fn evse_uid(&self, charger: ChargerId) -> String {
@@ -96,7 +103,13 @@ mod tests {
         assert!(config.location_id(site).len() <= 36);
         assert!(
             config
-                .tariff_id(site, kwt_server::PricingMode::DemandResponsive)
+                .tariff_id(
+                    site,
+                    EnergyRate {
+                        mode: Some(kwt_server::PricingMode::CostPlus),
+                        price_per_kwh: 0.95
+                    }
+                )
                 .len()
                 <= 36
         );

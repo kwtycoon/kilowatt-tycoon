@@ -58,7 +58,7 @@ pub struct Network {
 }
 
 pub(super) fn cents(amount: f32) -> i64 {
-    (amount * 100.).round() as i64
+    (posted_amount(amount) * 100.).round() as i64
 }
 
 impl Network {

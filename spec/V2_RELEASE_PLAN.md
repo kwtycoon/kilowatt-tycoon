@@ -233,10 +233,11 @@ For each result, record the revision, host archive digest, peer implementation a
 ### PROTO-004 Reconcile energy and money across interfaces
 
 - [ ] **In progress** · Codex · `v2` · 2026-12-19 · Needs SDK-001
-  - [ ] For both OCPP versions trace the same visit through the physical register, transaction samples, OCPI Session and CDR, receipt and Company ledger. Record units, rounding and permitted tolerances. Reconcile opening and closing Wh, tariff intervals and billed amounts.
-  - [ ] Cross a tariff change and midnight with concurrent operator, OCPP and OCPI limits. Clear them in different orders. Verify actual delivery follows the strictest active ceiling. Repeat with suspension, interruption and restore, including an unbilled departure with measured energy.
+  - [x] For both OCPP versions trace the same visit through the physical register, transaction samples, OCPI Session and CDR, receipt and Company ledger. Record units, rounding and permitted tolerances. Reconcile opening and closing Wh, tariff intervals and billed amounts.
+  - [x] Cross a tariff change and midnight with concurrent operator, OCPP and OCPI limits. Clear them in different orders. Verify actual delivery follows the strictest active ceiling. Repeat with suspension, interruption and restore, including an unbilled departure with measured energy.
   - [ ] Decide and document how roaming bills treat post-charge idle fees. Verify the agreed breakdown through unplug and replay, with each amount posted once. Reuse the same expected totals in [NET-005](#net-005-verify-prices-and-power-against-actual-delivery).
-  - Handoff — [OCPI](../crates/kwt-ocpi/src/projection.rs) closes the CDR at charging stop. [Company](../crates/kwt-company/src/company/accounts.rs) can post an idle fee later on release.
+  - Evidence — [Charge reconciliation](PROTOCOL_INTEGRATION.md#reconcile-a-charge) and [nine installed-package tests](../tools/network/test-billing.mjs) passed. Both OCPP versions produced $0.98 and $0.96 on 2 kWh visits across UTC midnight, depending on cap order. Replaying unplug from the same group added one $0.02 idle fee to the local ledger with no CDR change. A separate 220 Wh interruption posted $0.07, while a 220 Wh unpaid departure retained the energy and billed $0.00. The $0.125 test posted exactly 12 cents on every surface.
+  - Handoff — Run [the two-tab pricing check](../v2/tests/pricing-3d.mjs) with the rebuilt interface 5 game and host. Compare the six OCPI charging periods with the same receipt and ledger entries as NET-005.
 
 ### PROTO-005 Isolate networks sharing external systems
 

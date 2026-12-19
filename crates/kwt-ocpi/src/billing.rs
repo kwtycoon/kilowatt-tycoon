@@ -1,0 +1,185 @@
+//! Preserve the dispatch price for each delivered interval. A connector's
+//! advertised tariff may already have changed by the time a host polls it.
+use super::*;
+
+impl Config {
+    pub(super) fn tariff(&self, site: LocationId, rate: EnergyRate, at: String) -> Tariff {
+        let price = f64::from(micros(rate)) / 1_000_000.;
+        Tariff {
+            country_code: self.country_code.clone(),
+            party_id: self.party_id.clone(),
+            id: self.tariff_id(site, rate),
+            currency: self.currency.clone(),
+            elements: vec![TariffElement {
+                price_components: vec![PriceComponent {
+                    component_type: if price == 0. {
+                        TariffDimensionType::FlatRate
+                    } else {
+                        TariffDimensionType::Energy
+                    },
+                    price,
+                    step_size: 1,
+                }],
+                restrictions: None,
+            }],
+            tax_included: TaxIncluded::No,
+            tariff_alt_text: None,
+            last_updated: at,
+        }
+    }
+}
+
+// Match the precision advertised in the OCPI price component.
+pub(super) fn micros(rate: EnergyRate) -> u32 {
+    (f64::from(rate.price_per_kwh) * 1_000_000.).round() as u32
+}
+
+fn hours(ticks: u64) -> f64 {
+    ticks as f64 / (HZ as f64 * 3600.)
+}
+
+pub(super) fn period(start: String, tariff_id: Option<String>) -> ChargingPeriod {
+    ChargingPeriod {
+        start_date_time: start,
+        dimensions: vec![
+            CdrDimension {
+                dimension_type: CdrDimensionType::Energy,
+                volume: 0.,
+            },
+            CdrDimension {
+                dimension_type: CdrDimensionType::Power,
+                volume: 0.,
+            },
+        ],
+        tariff_id,
+    }
+}
+
+fn update(period: &mut ChargingPeriod, energy_wh: f64, ticks: u64) {
+    let kwh = energy_wh / 1000.;
+    period.dimensions[0].volume = kwh;
+    // OCPI POWER is the average, including periods of suspension. The live
+    // cabinet power remains separately available via meter(session_id).
+    period.dimensions[1].volume = if ticks > 0 { kwh / hours(ticks) } else { 0. };
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(super) struct Billing {
+    since: u64,
+    opening_wh: f64,
+    tariffs: Vec<Tariff>,
+}
+
+impl Billing {
+    pub(super) fn new(start: u64) -> Self {
+        Self {
+            since: start,
+            opening_wh: 0.,
+            tariffs: Vec::new(),
+        }
+    }
+
+    pub(super) fn record(
+        &mut self,
+        config: &Config,
+        clock: &Timeline,
+        session: &mut Session,
+        meter: MeterReading,
+        previous_wh: f64,
+    ) {
+        let list = &mut session.charging_periods;
+        let mut current = list.last_mut().expect("session has a charging period");
+        if meter.energy_wh > previous_wh
+            && let Some(rate) = meter.rate
+        {
+            let site = meter.session.charger.location;
+            let id = config.tariff_id(site, rate);
+            if previous_wh == 0. {
+                // A zero-power opening has no billable tariff until delivery.
+                current.tariff_id = Some(id.clone());
+            } else if current.tariff_id.as_ref() != Some(&id) {
+                // Samples arrive at the end of a tick. The new price applies
+                // to this tick's Wh, starting at the previous tick boundary.
+                let boundary = clock.tick.saturating_sub(1).max(self.since);
+                update(
+                    current,
+                    previous_wh - self.opening_wh,
+                    boundary - self.since,
+                );
+                self.opening_wh = previous_wh;
+                self.since = boundary;
+                let start = clock
+                    .at(boundary)
+                    .to_rfc3339_opts(SecondsFormat::Millis, true);
+                list.push(period(start, Some(id.clone())));
+                current = list.last_mut().unwrap();
+            }
+            if !self.tariffs.iter().any(|t| t.id == id) {
+                self.tariffs
+                    .push(config.tariff(site, rate, current.start_date_time.clone()));
+            }
+        }
+        update(
+            current,
+            meter.energy_wh - self.opening_wh,
+            clock.tick - self.since,
+        );
+    }
+
+    pub(super) fn close(
+        &mut self,
+        config: &Config,
+        site: LocationId,
+        session: &mut Session,
+        billed: bool,
+    ) -> Vec<Tariff> {
+        if !billed || self.tariffs.is_empty() {
+            // An unpaid departure still has a real register and energy. The
+            // settled record must not invite the peer to invoice that energy.
+            let free = config.tariff(
+                site,
+                EnergyRate {
+                    mode: None,
+                    price_per_kwh: 0.,
+                },
+                session.start_date_time.clone(),
+            );
+            for period in &mut session.charging_periods {
+                period.tariff_id = Some(free.id.clone());
+            }
+            self.tariffs = vec![free];
+        }
+        std::mem::take(&mut self.tariffs)
+    }
+
+    pub(super) fn valid(&self, session: &Session, tick: u64, cdr: Option<&Cdr>) -> bool {
+        let periods = &session.charging_periods;
+        let tariffs = if let Some(bill) = cdr {
+            if bill.id != session.id
+                || bill.session_id.as_ref() != Some(&session.id)
+                || bill.total_energy != session.kwh
+                || bill.currency != session.currency
+                || Some(&bill.total_cost) != session.total_cost.as_ref()
+                || bill.total_energy_cost.as_ref() != session.total_cost.as_ref()
+                || bill.charging_periods != *periods
+            {
+                return false;
+            }
+            &bill.tariffs
+        } else {
+            &self.tariffs
+        };
+        !periods.is_empty()
+            && self.since <= tick
+            && self.opening_wh >= 0.
+            && self.opening_wh <= session.kwh * 1000. + 1e-8
+            && periods.iter().all(|p| {
+                (session.kwh == 0. || tariffs.iter().any(|t| Some(&t.id) == p.tariff_id.as_ref()))
+                    && matches!(&p.dimensions[..], [e, w]
+                    if e.dimension_type == CdrDimensionType::Energy && e.volume >= 0.
+                    && w.dimension_type == CdrDimensionType::Power && w.volume >= 0.)
+            })
+            && (periods.iter().map(|p| p.dimensions[0].volume).sum::<f64>() - session.kwh).abs()
+                < 1e-8
+    }
+}

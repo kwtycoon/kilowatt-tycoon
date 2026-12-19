@@ -26,10 +26,10 @@ The public integration API covers the [standalone Rust entry points](../tools/ne
 | --- | --- |
 | `format` | Release manifest schema, currently 1. Reject unknown formats before interpreting the fields. |
 | `game`, `company` | Software versions. The installed example pairs them exactly before issuing a grant. Two older builds both reported `0.1.0` with different interfaces. Check the remaining fields too. |
-| `interface` | Game commands, outcomes and snapshots evolve together. Revision 4 binds each request number to one intent and requires company and property data on every game snapshot. Reboot requires the cabinet’s current `fault_revision` because remote faults can lack a technician ticket. A full Company must declare the current revision. Increment this number on incompatible changes, including changed units or command semantics. Use a standalone Network for station simulations and a Company for the game. |
+| `interface` | Game commands, outcomes and snapshots evolve together. Revision 5 includes the delivered energy rate and the physical contact tick. It binds each request number to one intent and requires company and property data on every game snapshot. Reboot requires the cabinet’s current `fault_revision` because remote faults can lack a technician ticket. A full Company must declare the current revision. Increment this number on incompatible changes, including changed units or command semantics. Use a standalone Network for station simulations and a Company for the game. |
 | `tick_hz`, `layout_revisions` | Compare the client's clock rate and embedded map bytes to the host. A revision names one layout. The installation counter identifies purchases and sales inside a running site. |
 | `protocols` | Negotiate the [wire version](PROTOCOL_SUPPORT.md) with each peer independently. A wire version does not identify the adapter's saved state. |
-| `checkpoints` | Current writers emit Company 2, network 6, station 3, OCPP 1 and OCPI 2. Read each format only through its matching restore API. |
+| `checkpoints` | Current writers emit Company 2, network 7, station 3, OCPP 1 and OCPI 3. Read each format only through its matching restore API. |
 | `packages`, `browser`, `bindings` | Compare each archive and entry point against the sizes and SHA-256 digests in the trusted release manifest. Keep the original artifacts for deterministic replay. |
 
 Before joining, compare `JSON.parse(game.networkCompatibility())` from the loaded browser with `JSON.parse(release_manifest())` from the loaded host. The example checks `game`, `interface`, `tick_hz` and all four `layout_revisions`. A mismatch returns HTTP 409 with the incompatible field before allocating a player or granting control. A compatible client still needs authorization on each write.
@@ -265,3 +265,20 @@ const active = request(cpo, 'sessions').body.data.filter(s => s.status === 'ACTI
 * Operator, local device and protocol limits compose by minimum. Charging profiles change with simulation time. Synchronize the owning adapter every tick for exact boundaries, including while disconnected. No host should silently drop a batch or jump an adapter over a journal gap. Recover the matching saved group and replay the outstanding inputs.
 
 The host can register adapters before the first tick. Hardware controls require installation on the first step. `equipment()` returns a cabinet ID, pad, rating, EVSE and `[connectorId, standard]` pairs. Key durable mappings by network and installation. Upgrades retain those IDs. A replacement gets a new serial, even at the same tile. A retired station reports `is_retired()` and the OCPI location keeps the removed EVSE. Close its connection and create a new station for the new ID.
+
+## Reconcile a charge
+
+Start with the same network, physical charger, connector, attempt and session. Use the transaction number from the CSMS for 1.6J and the transaction ID and sequence from the station for 2.0.1. Compare each OCPP timestamp to the physical reading at that tick. The [installed billing tests](../tools/network/test-billing.mjs) exercise both versions.
+
+| Reading | Unit and matching rule |
+| --- | --- |
+| Cabinet | Subtract the opening register in Wh from the closing register. `MeterReading.energy_wh` is the session delta. For a fixed 30 Hz interval, delivered Wh equals actual kW × ticks / 108. Tests allow 0.001 Wh for a short interval with a fixed setpoint. Use the meter for a partial final interval. |
+| OCPP | 1.6J start and stop use whole Wh, with at most 0.5 Wh rounding per endpoint. The 1.6J periodic register and 2.0.1 transaction samples use 0.001 Wh precision. Compare each within 0.00051 Wh. |
+| OCPI | The Session and final CDR use kWh. Each [charging period](https://github.com/ocpi/ocpi/blob/2.3.0/release/core/mod_cdrs.asciidoc) contains the energy delta and average kW. Sum the periods. The CDR freezes the applicable tariff objects so a changed connector price cannot reprice a past visit. |
+| Payment | Each positive delivery carries the rate fixed by physical dispatch. Multiply each interval's kWh by its rate, then round the receipt once. The ledger, report and CDR use the exact stored receipt value and nearest-cent ties to even. Require identical posted cents. A $0.125 receipt posts $0.12. |
+
+A price change creates a new tariff ID, even within the same pricing mode. Bind the ID to the [tariff](https://github.com/ocpi/ocpi/blob/2.3.0/release/core/mod_tariffs.asciidoc) returned by the peer. A contracted visit uses its agreed rate. An unpaid departure keeps the register and has a zero-cost CDR with a free tariff. It produces no sale. An interrupted visit with a receipt settles only the energy actually delivered.
+
+**Post-charge idle time is charged locally.** A Session and its CDR close at charging stop and include only the energy receipt. When normal completion leaves the connector occupied, the company freezes the per-minute fee and posts the prorated amount once on physical release. The CDR remains unchanged. Keep that separate fee out of roaming settlement. No idle fee is due on a refused or interrupted visit.
+
+One fixture places local 09:00 at UTC midnight. With 60 kW operator, 40 kW OCPP and 30 kW OCPI ceilings, clearing the operator first keeps the roaming limit active. Clearing roaming first permits 40 kW. The two 2 kWh runs produce energy receipts of $0.98 and $0.96 respectively, plus a local $0.02 fee in each case. Replaying release from a checkpoint must reproduce both amounts.

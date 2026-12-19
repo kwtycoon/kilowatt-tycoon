@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 
 // Pre-release snapshots are tied to one schema. Reject any other version
 // before attaching a station or allowing commands against its equipment.
-const VERSION: u32 = 6;
+const VERSION: u32 = 7;
 const MAX_BYTES: usize = 128 * 1024 * 1024;
 
 #[derive(Serialize, Deserialize)]

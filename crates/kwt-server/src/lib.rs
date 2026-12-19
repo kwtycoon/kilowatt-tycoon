@@ -29,6 +29,7 @@ pub use kwt_engine::{
     driver::{PatienceLevel, VehicleType},
     headless::{Layout, TrafficProfile, TrafficSettings},
     lifecycle::TrafficLevel,
+    metering::posted_amount,
     period::HZ,
     pricing::{DynamicPricingConfig, PricingMode},
 };

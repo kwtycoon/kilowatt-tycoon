@@ -80,13 +80,15 @@ The journal retains the latest 4,096 events including meter updates. A future or
 
 Transitions include equipment installation and removal, status, physical contact and disconnect, authorization, session start, suspension, resume and stop, meter changes, faults raised, detected and cleared, resets, limits, availability, reservations and tariffs. Meter readings carry both cumulative installation Wh and delivered session Wh. An automatic repair can raise and clear a fault in the same tick. The game shows alarms on detection and only announces a repair if the fault was reported. The legacy site-local `events` array is a vehicle trace for the last step only.
 
+Each `meter_updated` transition carries the applied interval `rate.price_per_kwh` and `rate.mode`. A contracted price has no retail mode. A standalone closing observation can have no new rate. [Charge reconciliation](PROTOCOL_INTEGRATION.md#reconcile-a-charge) covers unit conversions, precision, separate idle charges and the difference between a zero-price CDR and a paid receipt.
+
 ## Restore and verify
 
 Every full or filtered frame carries the same [UTC clock](PROTOCOL_INTEGRATION.md#follow-utc-or-replay-the-same-run). Use `Network::with_epoch` or `Company::with_epoch` for explicit origins. Derive the next wake from `clock().next_tick_ms` and service `ticks_due(unix_ms)` in bounded batches. Each site exposes `utc_offset_seconds` and `local_seconds`. Client frame validation rejects inconsistent local time, a mismatched UTC day or an epoch change without resync. New networks use [realistic demand](PROTOCOL_INTEGRATION.md#configure-demand). Use `Config::accelerated` for the short test waves.
 
 Checkpoint the owner between completed ticks. Restore with the matching `Network::restore` or `Company::restore`. Persist the checkpoint and the host's corresponding consumer state together. The network-level `delivered_wh` field always sums the lifetime meter readings of every installation, including retired equipment and sites outside the current view. The checkpoint includes the namespace, installation and session counters, active attempts and permits, meter registers, holds, ordered history and cursor. Restore validates the saved layout revision, equipment, occupants and history before returning the replacement world. It emits no synthetic installation, admission or sale.
 
-Only network checkpoint format **6** is supported. It preserves tick zero in UTC, each site's offset, traffic profile, demand settings, session pause and independent power limits. A work order names the exact installed charger. A game checkpoint also requires its company owner. Restore a complete group with its [matching runtime](PROTOCOL_INTEGRATION.md#compatibility-and-upgrades).
+Only network checkpoint format **7** is supported. It preserves tick zero in UTC, each site's offset, traffic profile, demand settings, session pause and independent power limits. A work order names the exact installed charger. A game checkpoint also requires its company owner. Restore a complete group with its [matching runtime](PROTOCOL_INTEGRATION.md#compatibility-and-upgrades).
 
 Run these from the workspace root with the [matching Wasm tools](../tools/network/README.md#run-the-network-without-a-filesystem).
 

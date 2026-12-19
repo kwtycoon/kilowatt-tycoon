@@ -186,7 +186,12 @@ impl Outlet {
         }
     }
 
-    pub(super) fn read_meter(&mut self, c: &Charger, events: &mut Vec<Transition>) {
+    pub(super) fn read_meter(
+        &mut self,
+        c: &Charger,
+        rate: Option<EnergyRate>,
+        events: &mut Vec<Transition>,
+    ) {
         if c.is_charging && !self.charging {
             // A driver may also start via promotion after delivery.
             self.start(events);
@@ -210,6 +215,7 @@ impl Outlet {
                 session,
                 attempt: *attempt,
                 power_kw: self.kw,
+                rate,
                 meter_wh: self.wh,
                 energy_wh: self.wh - self.opening_wh,
             };

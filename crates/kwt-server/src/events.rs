@@ -20,10 +20,20 @@ pub enum ChargerStatus {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct EnergyRate {
+    /// None denotes a contracted price independent of the site's retail mode.
+    pub mode: Option<PricingMode>,
+    pub price_per_kwh: f32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct MeterReading {
     pub session: SessionId,
     pub attempt: AttemptId,
     pub power_kw: f32,
+    /// Price actually applied to this interval's energy. None on a
+    /// standalone opening or closing sample without additional delivery.
+    pub rate: Option<EnergyRate>,
     /// Physical register, cumulative for this installation.
     pub meter_wh: f64,
     /// Delivered in this session alone.

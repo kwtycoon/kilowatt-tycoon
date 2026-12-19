@@ -1,6 +1,7 @@
 //! Transport-independent OCPI 2.3.0 CPO. A host routes and authenticates
 //! messages, grants authority and supplies UTC for tick zero. The CPO
 //! projects actual station events and requests changes via CommandSource.
+mod billing;
 mod commands;
 mod identity;
 mod profiles;
@@ -13,7 +14,7 @@ use commands::{Authorization, Callback, Effect, Grant};
 pub use identity::{evse_uid, session_id};
 pub use kwt_server::adapter::{CommandRequest, CommandSource};
 use kwt_server::{
-    AttemptId, ChargerId, ChargerStatus, CommandOutcome, CommandStatus, Contact, HZ,
+    AttemptId, ChargerId, ChargerStatus, CommandOutcome, CommandStatus, Contact, EnergyRate, HZ,
     InstalledCharger, LocationId, MeterReading, Network, Operation, Reservation, SessionId,
     Transition,
     adapter::{Commands, Timeline},
@@ -28,7 +29,7 @@ use wire::{Cached, Delivery, valid_url};
 pub use wire::{Method, Outbound, Query, Request, Response};
 
 pub const VERSION: &str = "2.3.0";
-pub const CHECKPOINT_VERSION: u32 = 2;
+pub const CHECKPOINT_VERSION: u32 = 3;
 
 /// Hosts can give each site its own advertised geography. The default is
 /// explicitly a private simulation fixture with no real-world address.
@@ -318,11 +319,17 @@ impl Cpo {
                 }
             }
         }
+        if self.cdrs.keys().any(|id| !self.sessions.contains_key(id)) {
+            return Err("orphaned OCPI CDR".into());
+        }
         for (id, record) in &self.sessions {
             if *id != self.config.session_id(record.key)
                 || record.value.id != *id
-                || record.value.charging_periods.is_empty()
-                || record.value.charging_periods[0].dimensions.len() < 2
+                || record.meter.session != record.key
+                || record.meter.energy_wh / 1000. != record.value.kwh
+                || !record
+                    .billing
+                    .valid(&record.value, self.clock.tick, self.cdrs.get(id))
                 || (record.value.status == SessionStatus::Completed) != self.cdrs.contains_key(id)
             {
                 return Err("invalid saved session or CDR".into());

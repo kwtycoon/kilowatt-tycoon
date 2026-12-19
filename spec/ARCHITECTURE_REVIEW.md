@@ -43,6 +43,8 @@ The [session tracker](../src/network/feedback.rs) correlates replies and discard
 
 ### 3. Make construction and settlement easier to audit
 
+- [x] **Meter and ledger.** [Interface 5](PROTOCOL_INTEGRATION.md#reconcile-a-charge) records the applied price on the meter. The [OCPI billing module](../crates/kwt-ocpi/src/billing.rs) freezes each applicable tariff, splits charging periods on rate changes and reconciles CDRs with completed Sessions during restore. The server and CPO use the ledger's posting rule. The [half-cent regression](../tools/network/test-billing.mjs) distinguishes $0.12 from $0.13 on a $0.125 sale.
+
 A rejected cabinet sale could still change the station. Injecting a pending kit into the campaign reproduced an equipment removal and a journal cursor advance from 5 to 6. Both the campaign balance and the returned status implied that nothing had happened.
 
 - [x] **ARCH-002 / NET-004.** [Company construction](../crates/kwt-company/src/company/construction.rs) stages the lot and ledger, rejects pending scene work and prepares the purchased kits. [Network installation](../crates/kwt-server/src/installation.rs) validates serial capacity and the [station](../crates/kwt-engine/src/headless/station/installation.rs) checks the entire order before applying it. New units have their cable, finish and admission mode before the first equipment event. Committing the staged ledger and operator target needs no further fallible lookup.

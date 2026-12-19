@@ -196,6 +196,8 @@ pub struct Cdr {
     pub authorization_reference: Option<String>,
     pub cdr_location: CdrLocation,
     pub currency: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tariffs: Vec<Tariff>,
     pub charging_periods: Vec<ChargingPeriod>,
     pub total_cost: Price,
     pub total_energy: f64,
@@ -261,7 +263,7 @@ pub enum AuthMethod {
 
 // ─── ChargingPeriod / CdrDimension ──────────────────
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ChargingPeriod {
     pub start_date_time: String,
     pub dimensions: Vec<CdrDimension>,
@@ -269,7 +271,7 @@ pub struct ChargingPeriod {
     pub tariff_id: Option<String>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CdrDimension {
     #[serde(rename = "type")]
     pub dimension_type: CdrDimensionType,
@@ -296,14 +298,14 @@ pub enum CdrDimensionType {
 
 // ─── Price (v2.3.0) ─────────────────────────────────
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Price {
     pub before_taxes: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub taxes: Option<Vec<Tax>>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Tax {
     pub name: String,
     pub amount: f64,

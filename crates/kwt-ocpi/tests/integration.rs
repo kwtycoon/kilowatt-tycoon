@@ -302,8 +302,10 @@ fn sync_tracks_faults_tariffs_and_delivery_acknowledgments() {
         t.data("locations/loc-site-1")["evses"][0]["status"],
         "OUTOFORDER"
     );
+    let head = &t.data("locations/loc-site-1")["evses"][0]["connectors"][0];
+    let tariff = head["tariff_ids"][0].as_str().unwrap().to_lowercase();
     assert_eq!(
-        t.data("tariffs/KWT-flat-1")["elements"][0]["price_components"][0]["price"],
+        t.data(&format!("tariffs/{tariff}"))["elements"][0]["price_components"][0]["price"],
         0.65
     );
     let deliveries = t.c.take_outbound();
