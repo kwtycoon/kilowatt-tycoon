@@ -218,6 +218,7 @@ For each result, record the revision, host archive digest, peer implementation a
   - [x] Generate named JavaScript values and TypeScript types for stable choices. Accept structured company, command and protocol options without making callers format JSON. Keep the native and Wasm wire representations aligned.
   - [x] Exercise the installed package in Node and worker consumers. Test invalid options, misspelled values and both OCPP versions. Update the [embedding API](EMBEDDING.md) with verified examples.
   - Evidence — `1fafc55`, `94202bf`, `369b56c`, `10e219c` and `57a68b3` · [Generated contract](embedding.schema.json) checked against Rust inputs and replies. The [installed package](../tools/network/test-package.sh) compiled strict Node and worker clients, rejected invalid examples, ran the TypeScript guide and passed the page-only check and 35 Node scenarios. Limits work before tick 1 on all layouts. Mutating a copy of a queued command or result cannot alter recovery. Worker replacement matched 49,288 events and 11 CDRs per OCPP version with OCPI 2.3.0. The [Node and Rust starts](EMBEDDING.md) ran from the archive and a separate Git application.
+  - Evidence — `c3c27d5` and `0a894e6` · The [location catalog](EMBEDDING.md#campaign-locations-and-installed-layouts) matched all eight Tiled properties. The engine installed all four advertised presets. TypeScript rejected using a campaign property as a site ID or layout. The installed SDK passed 36 Node scenarios. A separate Rust application fetched the revision from GitHub and used `Layout::Express.location()`. The [packager](../tools/network/release.mjs) at `5c867b1` pins the installed Rust example to the host revision. The package check rejected the earlier pin.
 
 ### PROTO-001 Publish the protocol support matrix
 
@@ -497,9 +498,10 @@ The [workspace run on `5186dca`](https://github.com/kwtycoon/kilowatt-tycoon/act
 
 - [ ] **In progress** · Codex · `v2` · 2026-12-19 · Needs CI-001, CI-002, CI-003
   - [ ] Add `make verify-release` using the same commands as CI. Fail on errors and identify checks requiring another OS, real hardware or a manual run.
-  - [ ] Report the [independent peer results](#protocol-interoperability-gate) separately. Flag missing evidence or a host digest mismatch even when all local fixtures pass.
+  - [x] Report the [independent peer results](#protocol-interoperability-gate) separately. Flag missing evidence or a host digest mismatch even when all local fixtures pass.
   - [ ] Demonstrate a clean run from a fresh clone and a failing run for a broken fixture. Confirm the command leaves tracked files unchanged.
-  - Handoff — Add one local verification command for the existing archives, report independent peer evidence against their digests and check failure cases in isolation. Retain separate platform and manual gates.
+  - Evidence — `bca1b02` · [Independent checks](../tools/network/interop/README.md#verify-a-release-pair) recorded both EVerest versions with ocpi-kit and four receipts per run in Chromium. Offline verification rejected missing results, a different host digest, a mismatched source and a changed charge. A disposable checkout with an invalid `Expres` layout failed the installed TypeScript test and retained exactly the same tracked diff.
+  - Handoff — Run `make verify-release` on the [latest contract](EMBEDDING.md) and fresh peer evidence. Check the full clean run, fixture failures and both browsers before closing. Keep the platform matrix, extended run and candidate decision separate.
 
 ### DOC-002 Maintain contributor and release guides
 
