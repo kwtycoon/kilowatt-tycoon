@@ -1,44 +1,12 @@
 import type { Server } from 'node:http'
+import type { PollRequest, PollResponse } from '../contract.mjs'
+export type { CommandOutcome, Grant, PollRequest, PollResponse } from '../contract.mjs'
 
 export interface Compatibility {
   game: string
   interface: number
   tick_hz: number
   layout_revisions: Record<string, unknown>
-}
-
-export interface Grant {
-  revision: number
-  owner: string | null
-  yours: boolean
-  requested_by: string | null
-  waiting: boolean
-}
-
-export interface PollRequest {
-  tick?: number
-  cursor?: number
-  batch?: {
-    revision: number
-    requests: Array<{
-      id: number
-      intent: { control: 'request' | 'handoff' | 'release' } | { command: object }
-    }>
-  } | null
-}
-
-export interface CommandOutcome {
-  tick: number
-  event_cursor: number
-  status: 'applied' | 'pending' | 'rejected'
-  reason: string | null
-}
-
-export interface PollResponse {
-  control: Grant
-  replies: Array<{ request: number, outcome: CommandOutcome }>
-  snapshot?: string
-  resync?: boolean
 }
 
 type Result<T> = T | Promise<T>

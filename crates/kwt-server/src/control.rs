@@ -3,14 +3,18 @@ use super::*;
 
 use kwt_engine::control::{OutletControl, VisitHolds};
 
-/// Legacy local controls use the current outlet index. Attempt numbers
-/// are local to a physical charger. Use Operation across refits and hosts.
+/// Player controls use the current outlet index. Attempt numbers are
+/// local to a physical charger. Use Operation across refits and hosts.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "PlayerInput"))]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Input {
+    #[cfg_attr(feature = "schema", schemars(skip))]
     ZoneChange {
         seconds: i32,
     },
+    #[cfg_attr(feature = "schema", schemars(skip))]
     Price {
         price: f32,
     },
@@ -42,9 +46,11 @@ pub enum Input {
         attempt: u64,
         suspended: bool,
     },
+    #[cfg_attr(feature = "schema", schemars(skip))]
     Fault {
         outlet: usize,
     },
+    #[cfg_attr(feature = "schema", schemars(skip))]
     Jam {
         outlet: usize,
     },

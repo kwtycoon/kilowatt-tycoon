@@ -8,9 +8,11 @@ publish = false
 
 # The game opts into Northstar debug drawing separately.
 [features]
+schema = ["dep:schemars"]
 northstar = ["dep:bevy_northstar", "dep:blake3", "dep:xml-rs", "rand/default", "dep:rand_chacha", "dep:getrandom"]
 
 [dependencies]
+schemars = { workspace = true, optional = true }
 blake3 = { version = "1", default-features = false, optional = true }
 xml-rs = { version = "0.8", optional = true }
 chrono = { version = "0.4", default-features = false }

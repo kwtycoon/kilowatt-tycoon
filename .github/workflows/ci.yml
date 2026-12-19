@@ -188,15 +188,14 @@ jobs:
       - name: Run game commands and resume the company in a fresh Wasm guest
         run: sh tools/network/test-company.sh
 
+      - name: Install the pinned schema and TypeScript tools
+        run: npm ci --prefix v2 --ignore-scripts --no-audit --no-fund
+
       - name: Build the renderer-free company package and exercise OCPP and OCPI
         run: make web-host
 
       - name: Check installed host types, manifest and offline imports
-        run: |
-          version=$(node -p "require('./v2/package.json').devDependencies.typescript")
-          node_types=$(node -p "require('./v2/package.json').devDependencies['@types/node']")
-          npm install --prefix "$RUNNER_TEMP/compiler" --ignore-scripts --no-fund --no-audit "typescript@$version" "@types/node@$node_types"
-          TSC="$RUNNER_TEMP/compiler/node_modules/.bin/tsc" sh tools/network/test-package.sh
+        run: sh tools/network/test-package.sh
 
       - name: Replace a workerd isolate mid-charge with the installed host
         run: |

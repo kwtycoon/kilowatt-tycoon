@@ -2,31 +2,34 @@
 // to dispatch repairs and which authorization requests to grant.
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { GameCompany } from './runtime.mjs'
+import {
+  CommandStatus, configureScenario, ConnectorStandard, createCompany, FaultType,
+  GameCompany, Layout, operate, OperationKind, PatienceLevel, readReport,
+  TICK_HZ as hz, VehicleType,
+} from './runtime.mjs'
 
 const network = 'two-stops'
 const epoch = '2027-12-31T23:59:20Z'
-const hz = 30
 const fork = 5 * hz
 const end = 240 * hz
 const sites = [1, 2].map(site => ({
-  site, layout: 'Express', seed: 2 + site, supervised: site === 1,
+  site, layout: Layout.Express, seed: 2 + site, supervised: site === 1,
   random_faults: false, utc_offset_seconds: 0,
 }))
 
 function arrival(location, tick, visit, energy_kwh, patience) {
-  return { location, tick, visit, energy_kwh, patience, vehicle: 'sedan', inlet: 'Ccs1' }
+  return { location, tick, visit, energy_kwh, patience, vehicle: VehicleType.Sedan, inlet: ConnectorStandard.Ccs1 }
 }
 
 const scenario = {
   arrivals: [
-    arrival(1, 2, 'early', 1.5, 'high'),
-    arrival(2, 3, 'waiting', 1, 'very_low'),
-    arrival(2, 120 * hz, 'later', 1.5, 'low'),
+    arrival(1, 2, 'early', 1.5, PatienceLevel.High),
+    arrival(2, 3, 'waiting', 1, PatienceLevel.VeryLow),
+    arrival(2, 120 * hz, 'later', 1.5, PatienceLevel.Low),
   ],
   faults: [
-    { tick: 1, charger: { location: 2, serial: 1 }, fault: 'cable_damage' },
-    { tick: 30 * hz, charger: { location: 1, serial: 1 }, fault: 'ground_fault' },
+    { tick: 1, charger: { location: 2, serial: 1 }, fault: FaultType.CableDamage },
+    { tick: 30 * hz, charger: { location: 1, serial: 1 }, fault: FaultType.GroundFault },
   ],
   technician: {
     available_from: 15 * hz, available_until: end,
@@ -34,8 +37,8 @@ const scenario = {
   },
 }
 
-const company = GameCompany.with_epoch(network, epoch, JSON.stringify(sites))
-company.configure_scenario(JSON.stringify(scenario))
+const company = createCompany({ networkId: network, epoch, sites })
+configureScenario(company, scenario)
 
 for (let tick = 0; tick < fork; tick += hz) company.step(hz)
 const checkpoint = company.checkpoint()
@@ -64,17 +67,16 @@ function run(host, dispatchTick) {
         // and vary only the second site's dispatch time across policies.
         if (incident != null && tick === (site.id === 1 ? 60 * hz : dispatchTick)) {
           const outcome = JSON.parse(host.dispatch_repair(charger, BigInt(incident), 1))
-          assert.equal(outcome.status, 'pending', outcome.reason)
+          assert.equal(outcome.status, CommandStatus.Pending, outcome.reason)
           decisions.push({ tick, kind: 'dispatch', charger: charger_id, incident })
         }
         // Hold approval at the first cabinet until it fails. The driver
         // unplugs and tries a second cabinet with a new physical attempt.
         if (awaiting_admission && site.id === 1 && charger_id.serial === 2) {
           const { attempt, visit } = contact
-          const operation = { kind: 'authorize', attempt, visit, allow: true }
-          const command = { type: 'operate', network_id: network, operation }
-          const outcome = JSON.parse(host.operate(JSON.stringify(command)))
-          assert.equal(outcome.status, 'pending', outcome.reason)
+          const operation = { kind: OperationKind.Authorize, attempt, visit, allow: true }
+          const outcome = operate(host, operation)
+          assert.equal(outcome.status, CommandStatus.Pending, outcome.reason)
           decisions.push({ tick, ...operation })
         }
       }
@@ -82,7 +84,7 @@ function run(host, dispatchTick) {
     host.step(hz)
     record()
   }
-  const report = JSON.parse(host.business_report())
+  const report = readReport(host)
   assert.equal(report.network_id, network)
   assert.equal(report.tick, end)
   assert.equal(report.locations[0].retried, 1)

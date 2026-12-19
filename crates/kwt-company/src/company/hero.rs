@@ -9,13 +9,16 @@ use bevy::prelude::*;
 use kwt_engine::{handling::ConnectorOperation, headless::StationRepairs};
 use std::sync::Arc;
 
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "order", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Order {
     Move {
+        #[cfg_attr(feature = "schema", schemars(with = "[f32; 2]"))]
         point: Vec2,
     },
     Stride {
+        #[cfg_attr(feature = "schema", schemars(with = "[f32; 2]"))]
         direction: Vec2,
         run: bool,
     },

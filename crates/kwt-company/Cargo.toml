@@ -7,6 +7,7 @@ license = "MIT"
 publish = false
 
 [features]
+schema = ["dep:schemars", "host", "kwt-server/schema"]
 default = ["host"]
 host = ["dep:kwt-server"]
 # The client can ask for achievement and reputation colors without enabling
@@ -14,6 +15,7 @@ host = ["dep:kwt-server"]
 client = ["bevy/bevy_color"]
 
 [dependencies]
+schemars = { workspace = true, optional = true }
 bevy = { workspace = true, features = ["bevy_log"] }
 kwt-engine = { path = "../kwt-engine", features = ["northstar"] }
 kwt-server = { path = "../kwt-server", optional = true }

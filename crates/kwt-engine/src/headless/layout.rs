@@ -250,6 +250,7 @@ pub struct Plan {
 // Keep the runtime smoke test and the list of possible layouts inseparable.
 macro_rules! layouts {
     ($($(#[$attr:meta])* $name:ident),+ $(,)?) => {
+        #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
         pub enum Layout { $($(#[$attr])* $name),+ }
 

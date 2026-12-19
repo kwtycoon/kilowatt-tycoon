@@ -65,11 +65,7 @@ impl OcppStation {
         version: &str,
         epoch: Option<String>,
     ) -> Result<Self, String> {
-        let version = match version {
-            "ocpp1.6" => Version::V16,
-            "ocpp2.0.1" => Version::V201,
-            _ => return Err("unsupported OCPP version".into()),
-        };
+        let version = Version::from_subprotocol(version).ok_or("unsupported OCPP version")?;
         Station::new(
             company.0.network(),
             decode(charger)?,
@@ -224,7 +220,7 @@ pub fn release_manifest() -> Result<String, String> {
     let mut info = Company::compatibility()?;
     info["format"] = json!(1);
     info["company"] = json!(env!("CARGO_PKG_VERSION"));
-    info["protocols"] = json!({"ocpp": [Version::V16, Version::V201], "ocpi": kwt_ocpi::VERSION});
+    info["protocols"] = json!({"ocpp": Version::ALL, "ocpi": kwt_ocpi::VERSION});
     info["checkpoints"] = json!({
         "company": Company::CHECKPOINT_VERSION,
         "players": kwt_company::player::PlayerSessions::CHECKPOINT_VERSION,

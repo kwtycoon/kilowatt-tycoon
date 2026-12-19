@@ -1,13 +1,22 @@
 import type { GameCompany, OcppStation, OcpiCpo } from '../api.mjs'
 export { GameCompany, OcppStation, OcpiCpo, release_manifest } from '../api.mjs'
 
-import type { Compatibility, PlayerHost, PollRequest, PollResponse } from './serve.mjs'
+import type {
+  OcpiConfig, OcpiOutbound, OcpiResponse, OcpiVersion, OcppVersion, Operation,
+  PollRequest, PollResponse,
+} from '../contract.mjs'
+import type { CompanyOptions } from '../sdk.mjs'
+export * from '../contract.mjs'
+export * from '../sdk.mjs'
+
+import type { Compatibility, PlayerHost } from './serve.mjs'
 export { serve } from './serve.mjs'
-export type { CommandOutcome, Compatibility, Grant, PlayerHost, PollRequest, PollResponse } from './serve.mjs'
+export type { Compatibility, PlayerHost } from './serve.mjs'
 
 /** A player session layer borrowing one company. Player state contains private tokens. */
 export class Host implements PlayerHost {
   constructor(company: GameCompany, playerState?: string)
+  static live(options: CompanyOptions): Host
   static demo(now: number): Host
   static restore(record: string): Host
   readonly company: GameCompany
@@ -26,13 +35,15 @@ type Adapter = OcppStation | OcpiCpo
 /** Owns the company and all its adapters. Free the group once when finished. */
 export class ProtocolGroup {
   constructor(company: GameCompany, stations: OcppStation[], cpo: OcpiCpo)
+  /** Attach to every currently installed cabinet. Ownership transfers only on success. */
+  static attach(company: GameCompany, options: { ocpp: OcppVersion, ocpi?: OcpiConfig }): ProtocolGroup
   static restore(saved: string): { group: ProtocolGroup, privateState?: unknown }
   readonly company: GameCompany
   readonly stations: readonly OcppStation[]
   readonly cpo: OcpiCpo
   readonly endpoints: readonly Adapter[]
   sync(): void
-  take(adapter: Adapter): Array<{ id: number, command: Record<string, unknown>, outcome?: string }>
+  take(adapter: Adapter): Array<{ id: number, command: { type: 'operate', network_id: string, operation: Operation }, outcome?: string }>
   execute(adapter: Adapter, id: number, allowed: boolean): string
   complete(adapter: Adapter, id: number): void
   checkpoint(privateState?: unknown): string
@@ -50,11 +61,11 @@ export interface Route {
   readonly network: string
   readonly peer: string
   readonly endpoint: string
-  readonly protocol: string
+  readonly protocol: OcppVersion | OcpiVersion
 }
 export interface Delivery {
   endpoint: string
-  message: { id: number, method: string, path: string, body: unknown }
+  message: OcpiOutbound
 }
 
 /** Bind trusted transport identities to adapters before accepting messages. */
@@ -63,7 +74,7 @@ export class ProtocolRoutes {
   open(network: string, peer: string, endpoint: string, adapter: Adapter): Route
   close(route: Route): void
   receive(route: Route, endpoint: string, message: unknown):
-    void | { status: number, headers: Record<string, string>, body: unknown }
+    void | OcpiResponse
   deliveries(route: Route): Delivery[]
   acknowledge(route: Route, delivery: Delivery, response: { status_code: number, data?: unknown }): void
 }

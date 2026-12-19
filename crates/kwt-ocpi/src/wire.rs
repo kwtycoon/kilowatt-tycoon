@@ -2,6 +2,8 @@
 //! to the advertised base. The caller supplies authenticated context.
 use super::*;
 
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "OcpiMethod"))]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "UPPERCASE")]
 pub enum Method {
@@ -13,6 +15,8 @@ pub enum Method {
     Delete,
 }
 
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "OcpiQuery"))]
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Query {
@@ -26,6 +30,8 @@ pub struct Query {
     pub response_url: Option<String>,
 }
 
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "OcpiRequest"))]
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Request {
@@ -56,6 +62,8 @@ impl Request {
     }
 }
 
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "OcpiResponse"))]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Response {
     pub status: u16,
@@ -63,6 +71,8 @@ pub struct Response {
     pub body: Value,
 }
 
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "OcpiOutbound"))]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Outbound {
     pub id: u64,
@@ -87,7 +97,8 @@ pub(super) struct Cached {
 }
 
 const PAGE: usize = 100;
-const ENDPOINTS: &[(&str, &str)] = &[
+/// Published OCPI module identifiers and their CPO roles.
+pub const ENDPOINTS: &[(&str, &str)] = &[
     ("credentials", "RECEIVER"),
     ("locations", "SENDER"),
     ("tariffs", "SENDER"),

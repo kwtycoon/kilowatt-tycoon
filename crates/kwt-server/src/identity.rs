@@ -5,6 +5,7 @@ pub use kwt_engine::site::SiteId as LocationId;
 
 /// The host supplies a distinct namespace per persistent network. The
 /// deterministic local default keeps single-network tools reproducible.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(try_from = "String")]
 pub struct NetworkId(String);
@@ -37,6 +38,7 @@ impl Default for NetworkId {
 }
 
 /// Serials increase on installation, even for the same model at the same pad.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ChargerId {
@@ -55,6 +57,7 @@ impl Default for ChargerId {
 
 /// The current equipment has one independently metered EVSE per cabinet.
 /// Multiple fitted heads share it. Numbers are one-based within the parent.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct EvseId {
@@ -62,6 +65,7 @@ pub struct EvseId {
     pub number: u8,
 }
 
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ConnectorId {
@@ -70,6 +74,7 @@ pub struct ConnectorId {
 }
 
 /// A fitting can be refused or abandoned without ever opening a session.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AttemptId {
@@ -85,6 +90,7 @@ impl AttemptId {
 
 /// Issued when the engine actually opens a session, retained through
 /// suspension and closing, independent of an adapter's transaction ID.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SessionId {
@@ -102,6 +108,7 @@ pub struct Contact {
     pub session: Option<SessionId>,
 }
 
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct InstalledCharger {
     pub id: ChargerId,

@@ -1,12 +1,13 @@
 // One company, one clock. Each local connection can see and operate the same
 // sites, but only the current controller may issue game commands.
 import { randomUUID } from 'node:crypto'
-import { GameCompany, release_manifest } from './runtime.mjs'
+import { encode } from '../encode.mjs'
+import { createCompany, GameCompany, Layout, release_manifest, TICK_HZ, TrafficProfile } from './runtime.mjs'
 
-const demoSites = ['Express', 'Edison', 'FirstStreet', 'EightBay'].map((layout, i) => ({
+const demoSites = [Layout.Express, Layout.Edison, Layout.FirstStreet, Layout.EightBay].map((layout, i) => ({
   layout, site: i + 1, seed: 42, random_faults: false,
   utc_offset_seconds: [-43200, -28800, 19800, 36000][i],
-  traffic_profile: 'accelerated', arrivals_until: 90,
+  traffic_profile: TrafficProfile.Accelerated, arrivals_until: 90,
 }))
 
 export class Host {
@@ -21,8 +22,12 @@ export class Host {
     return JSON.parse(release_manifest())
   }
 
+  static live(options) {
+    return new Host(createCompany(options))
+  }
+
   static demo(now) {
-    return new Host(GameCompany.live('demo', now, JSON.stringify(demoSites)))
+    return Host.live({ networkId: 'demo', nowMs: now, sites: demoSites })
   }
 
   // Keep connection tokens and retry records private. With attached
@@ -52,7 +57,7 @@ export class Host {
   wake(now) {
     this.company.expire_players(now)
     const due = this.company.ticks_due(now)
-    this.company.step(Number(due > 30n ? 30n : due))
+    this.company.step(Number(due > BigInt(TICK_HZ) ? TICK_HZ : due))
   }
 
   // The same PlayerSessions code handles grants, retries and journal
@@ -68,6 +73,6 @@ export class Host {
   }
 
   poll(token, now, request) {
-    return JSON.parse(this.company.poll_player(token, now, JSON.stringify(request)))
+    return JSON.parse(this.company.poll_player(token, now, encode(request)))
   }
 }

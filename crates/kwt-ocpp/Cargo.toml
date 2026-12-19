@@ -6,7 +6,11 @@ rust-version.workspace = true
 license = "MIT"
 publish = false
 
+[features]
+schema = ["dep:schemars"]
+
 [dependencies]
+schemars = { workspace = true, optional = true }
 kwt-server = { path = "../kwt-server" }
 chrono = { version = "0.4", default-features = false, features = ["alloc", "serde"] }
 serde = { version = "1", features = ["derive"] }

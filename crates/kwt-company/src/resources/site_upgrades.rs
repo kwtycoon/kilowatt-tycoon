@@ -360,6 +360,7 @@ impl UpgradeStatus {
 }
 
 /// Upgrade identifier
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum UpgradeId {
     SmartLoadShedding,

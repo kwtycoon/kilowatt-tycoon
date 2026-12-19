@@ -55,6 +55,8 @@ mod tests;
 
 pub type FleetContractDef = kwt_engine::fleet::FleetContractDef<String>;
 
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "SiteConfig"))]
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
@@ -84,7 +86,8 @@ pub struct Config {
     pub traffic_profile: TrafficProfile,
     #[serde(default)]
     pub traffic_level: TrafficLevel,
-    /// Exclusive tick cutoff for generated demand. Open visits still run.
+    /// Exclusive tick cutoff for generated demand. Omit for continuous traffic.
+    /// Open visits still run.
     #[serde(default = "continuous")]
     pub arrivals_until: u64,
 }

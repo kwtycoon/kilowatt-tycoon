@@ -8,6 +8,7 @@ use bevy::prelude::*;
 use kwt_engine::grid::Equipment;
 
 /// Tool types available in build mode
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize,
 )]

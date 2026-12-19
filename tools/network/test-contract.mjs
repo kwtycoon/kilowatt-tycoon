@@ -1,0 +1,146 @@
+// This runs in a clean offline installation. Use the pinned build validator
+// here only. Applications import the JSON Schema or use Rust's actual parser.
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { test } from 'node:test'
+import * as contract from '@kwt/host/contract'
+import {
+  ActionKind, CommandStatus, ControlRequest, createCompany, createStation, executeGame, handleOcpi,
+  Host, Layout, OcpiMethod, OcpiModule, OcpiVersion, OcppAction, OcppVersion,
+  operate, OperationKind, ProtocolGroup, readClock, readEquipment, readReport,
+  release_manifest, StrategyControl, TICK_HZ, TrafficProfile,
+} from '@kwt/host/node'
+
+const schema = JSON.parse(readFileSync(new URL(import.meta.resolve('@kwt/host/schema.json'))))
+const Ajv = createRequire(process.env.KWT_BUILD_TOOLS)('ajv')
+const validator = new Ajv({ strict: false, validateFormats: false })
+validator.addSchema(schema, 'contract')
+function check(name, value, expected = true) {
+  const validate = validator.getSchema(name === 'PollRequest' ? 'contract' : 'contract#/definitions/' + name)
+  assert.equal(validate(value), expected, name + ': ' + validator.errorsText(validate.errors))
+}
+
+const now = Date.parse('2028-01-01T00:00:00Z')
+const site = { site: 1, layout: Layout.Express, traffic_profile: TrafficProfile.Accelerated }
+const options = { networkId: 'depot', nowMs: now, sites: [site] }
+const command = {
+  network_id: 'depot', site: 1, installation: 0,
+  action: { kind: ActionKind.Strategy, control: StrategyControl.EnergyPrice, decrease: false },
+}
+const submit = (revision, id, intent) => ({ batch: { revision, requests: [{ id, intent }] } })
+
+test('contract constants are frozen and agree with the installed guest and schema', () => {
+  const manifest = JSON.parse(release_manifest())
+  assert.equal(contract.Layout, Layout)
+  assert.equal(contract.INTERFACE_VERSION, manifest.interface)
+  assert.equal(TICK_HZ, manifest.tick_hz)
+  assert.equal(contract.MAX_REQUESTS, schema.definitions.Batch.properties.requests.maxItems)
+  assert.deepEqual(Object.values(Layout).sort(), Object.keys(manifest.layout_revisions).sort())
+  assert.deepEqual(Object.values(OcppVersion), manifest.protocols.ocpp)
+  assert.equal(OcpiVersion.V230, manifest.protocols.ocpi)
+  assert.deepEqual(Object.values(OcpiModule), schema['x-kwt'].ocpi.endpoints.map(([module]) => module))
+  assert.deepEqual(Object.values(OcppAction), [...new Set(schema['x-kwt'].ocpp.flatMap(v => v.actions))].sort())
+  for (const [name, values] of Object.entries(contract)) {
+    if (typeof values !== 'object') continue
+    assert.ok(Object.isFrozen(values), name)
+    if (schema.definitions[name]) for (const value of Object.values(values)) check(name, value)
+  }
+  assert.throws(() => { Layout.Express = 'invalid' }, TypeError)
+  assert.equal(OcppVersion.V201, 'ocpp2.0.1')
+  assert.equal(OcpiMethod.Get, 'GET')
+  assert.equal(CommandStatus.Pending, 'pending')
+})
+
+test('structured company, game, operator, and player messages agree with their schemas', t => {
+  check('SiteConfig', site)
+  check('SiteConfig', { ...site, traffic_profile: { custom: { dc_kwh: [10, 20] } } })
+  const host = Host.live(options)
+  const { company } = host
+  t.after(() => company.free())
+  const charger = readEquipment(company)[0]
+  check('InstalledCharger', charger)
+  check('NetworkClock', readClock(company))
+  check('BusinessReport', readReport(company))
+  check('GameCommand', command)
+  const result = executeGame(company, command)
+  check('CommandOutcome', result)
+  assert.equal(result.status, CommandStatus.Applied)
+  const operation = { kind: OperationKind.Limit, charger: charger.id, kw: 17.25 }
+  check('Operation', operation)
+  const decision = operate(company, operation)
+  check('CommandOutcome', decision)
+  assert.equal(decision.status, CommandStatus.Applied)
+  const a = host.join(now)
+  const b = host.join(now)
+  const opening = host.poll(a, now, {})
+  check('PollResponse', opening)
+  const ask = submit(opening.control.revision, 1, { control: ControlRequest.Request })
+  check('PollRequest', ask)
+  const waiting = host.poll(b, now, ask)
+  assert.equal(waiting.control.waiting, true)
+  const pass = submit(waiting.control.revision, 1, { control: ControlRequest.Handoff })
+  assert.equal(host.poll(a, now, pass).control.yours, false)
+  const next = host.poll(b, now, {})
+  const request = submit(next.control.revision, 2, { command })
+  check('PollRequest', request)
+  const response = host.poll(b, now, request)
+  check('PollResponse', response)
+  assert.equal(response.replies[0].outcome.status, CommandStatus.Applied)
+  host.wake(now + 1000)
+  assert.equal(readClock(company).tick, TICK_HZ)
+})
+
+test('bad options, misspellings and lossy numbers never become decisions', t => {
+  for (const bad of [{ layout: 'express' }, { traffic_profile: 'acelerated' }, { siet: 1 }]) {
+    check('SiteConfig', { ...site, ...bad }, false)
+    assert.throws(() => createCompany({ ...options, sites: [{ ...site, ...bad }] }))
+  }
+  assert.throws(() => createCompany({ ...options, nowMs: 0.1 }), RangeError)
+  assert.throws(() => createCompany({ ...options, epoch: '2028-01-01T00:00:00Z' }), TypeError)
+  assert.throws(() => createCompany({ ...options, nowMS: 20 }), TypeError)
+  const host = Host.live(options)
+  const { company } = host
+  t.after(() => company.free())
+  const charger = readEquipment(company)[0].id
+  const token = host.join(now)
+  for (const kw of [NaN, Infinity, -Infinity, Number.MAX_SAFE_INTEGER + 1]) {
+    assert.throws(() => operate(company, { kind: OperationKind.Limit, charger, kw }), RangeError)
+  }
+  for (const malformed of [
+    submit(1, 1, { control: 'reqest' }), submit(1, 0, { command }),
+    submit(1, 1, { command: { ...command, action: { kind: ActionKind.Strategy } } }),
+    submit(1, 1, { command: { type: 'operate', network_id: 'depot', operation: { kind: 'reset', charger } } }),
+    { batch: { revision: 1, requests: Array.from({ length: contract.MAX_REQUESTS + 1 },
+      (_, i) => ({ id: i + 1, intent: { command } })) } },
+  ]) {
+    check('PollRequest', malformed, false)
+    assert.throws(() => host.poll(token, now, malformed))
+  }
+  assert.throws(() => createStation(company, charger, 'ocpp2'))
+  assert.throws(() => ProtocolGroup.attach(company, { ocpp: 'ocpp20' }))
+  assert.throws(() => ProtocolGroup.attach(company, { ocpp: OcppVersion.V16, ocpi: { network_cod: 'DEP' } }))
+  assert.equal(company.network_id(), 'depot', 'failed attachment leaves the caller in control')
+  assert.equal(readClock(company).tick, 0)
+})
+
+for (const ocpp of Object.values(OcppVersion)) {
+  test('attach ' + ocpp + ' to all cabinets and route OCPI with named values', t => {
+    const host = Host.live(options)
+    const group = ProtocolGroup.attach(host.company, { ocpp, ocpi: { network_code: 'DEP' } })
+    t.after(() => group.free())
+    assert.equal(group.stations.length, readEquipment(host.company).length)
+    assert.ok(group.stations.length > 0)
+    for (const station of group.stations) {
+      assert.equal(JSON.parse(station.identity()).protocol, ocpp)
+      station.connected()
+      assert.equal(JSON.parse(station.take_outbound()[0])[2], OcppAction.BootNotification)
+    }
+    const request = { method: OcpiMethod.Get, path: OcpiModule.Locations }
+    check('OcpiRequest', request)
+    const response = handleOcpi(group.cpo, request)
+    check('OcpiResponse', response)
+    assert.equal(response.body.status_code, 1000)
+    assert.equal(response.body.data.length, 1)
+  })
+}

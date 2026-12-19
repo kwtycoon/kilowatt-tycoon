@@ -3,6 +3,7 @@
 use super::*;
 use std::collections::BTreeMap;
 
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct BusinessReport {
     pub network_id: NetworkId,
@@ -14,6 +15,7 @@ pub struct BusinessReport {
     pub operating_profit_cents: i64,
 }
 
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct LocationReport {
     pub location: LocationId,
@@ -24,6 +26,7 @@ pub struct LocationReport {
     pub chargers: Vec<ChargerReport>,
 }
 
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct ChargerReport {
     pub charger: ChargerId,
@@ -39,6 +42,7 @@ pub struct ChargerReport {
     pub availability: Option<f64>,
 }
 
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TechnicianTime {
     pub travel_ticks: u64,

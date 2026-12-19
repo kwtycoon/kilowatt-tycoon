@@ -12,6 +12,8 @@ pub const MAX_REQUESTS: usize = 32;
 
 /// The host sends an individual view of network-wide control to each tab.
 /// A new revision invalidates pending input, including an old handoff.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "Grant"))]
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct Control {
     pub revision: u32,
@@ -22,6 +24,7 @@ pub struct Control {
     pub waiting: bool,
 }
 
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ControlRequest {
@@ -32,6 +35,7 @@ pub enum ControlRequest {
 
 /// Control changes belong to the host. The command variant accepts only
 /// game actions, keeping trusted protocol and scenario operations separate.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Intent {
@@ -41,20 +45,24 @@ pub enum Intent {
 
 /// Correlate replies and retries by connection and request ID. Check that
 /// the revision and intent are unchanged before returning a cached outcome.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Submission {
+    #[cfg_attr(feature = "schema", schemars(range(min = 1)))]
     pub id: u32,
     pub intent: Intent,
 }
 
 /// Deserialize the whole output of networkTakeIntents before applying
 /// anything. Recheck the grant before each action in case control changed.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Batch {
     pub revision: u32,
     #[serde(deserialize_with = "requests")]
+    #[cfg_attr(feature = "schema", schemars(length(max = MAX_REQUESTS)))]
     pub requests: Vec<Submission>,
 }
 

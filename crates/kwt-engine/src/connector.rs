@@ -47,6 +47,7 @@ pub const CONTACT_NAMES: [&str; 7] = [
     "DC positive",
 ];
 
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
 pub enum ConnectorStandard {
     J1772,

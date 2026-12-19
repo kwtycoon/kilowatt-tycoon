@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 pub const GUIDE_PRICE: f32 = 85.;
 
 /// Only these factory configurations are sold. Both leads share one meter.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Wiring {
     #[default]
@@ -53,6 +54,7 @@ impl Wiring {
 
 /// Selection for the next purchase. Each placement copies its own kit so
 /// changing the toolbar cannot recolour equipment awaiting entity creation.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(
     bevy::prelude::Resource, Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize,
 )]

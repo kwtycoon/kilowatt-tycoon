@@ -1,18 +1,22 @@
 // Test-only entry point. A local runner controls the clock and replaces the
 // process. All adapter messages use simulated peers. No production routes.
-import { initSync, GameCompany, OcppStation, OcpiCpo, release_manifest } from './host.js'
+import {
+  CommandStatus, createCompany, createCpo, createStation, GameCompany, handleOcpi,
+  initSync, Layout, OcpiCpo, OcpiMethod, OcpiModule, OcppAction, OcppStation, OcppVersion,
+  OperationKind, readClock, readEquipment, release_manifest, TICK_HZ, TrafficProfile,
+} from './index.mjs'
 import binary from './host.wasm'
 
 initSync({ module: binary })
 const parse = JSON.parse
 const encode = JSON.stringify
 const epoch = Date.parse('2027-12-31T23:59:20Z')
-const layouts = ['Express', 'Edison', 'FirstStreet', 'EightBay']
+const layouts = [Layout.Express, Layout.Edison, Layout.FirstStreet, Layout.EightBay]
 const config = layouts.map((layout, i) => ({
   site: 1 + i, layout, random_faults: false, utc_offset_seconds: [-18000, 0, 19800, 36000][i],
   seed: i ? 42 : 3, supervised: i === 0,
-  arrivals_until: i ? 180 * 30 : 1,
-  traffic_profile: i ? 'accelerated' : { custom: {
+  arrivals_until: i ? 180 * TICK_HZ : 1,
+  traffic_profile: i ? TrafficProfile.Accelerated : { custom: {
     arrivals_per_day: 86400, hourly_weights: Array(24).fill(1),
     dc_kwh: [1.5, 1.5], dc_minutes: [1, 1],
   } },
@@ -28,21 +32,21 @@ function start(version) {
   check(typeof window === 'undefined' && typeof document === 'undefined', 'requires an isolate')
   const manifest = parse(release_manifest())
   check(manifest.protocols.ocpp.includes(version), 'unsupported version')
-  company = GameCompany.live('probe', epoch, encode(config))
+  company = createCompany({ networkId: 'probe', nowMs: epoch, sites: config })
   company.step(1)
-  const cabinet = parse(company.equipment()).find(c => c.id.location === 1).id
-  station = new OcppStation(company, encode(cabinet), version)
+  const cabinet = readEquipment(company).find(c => c.id.location === 1).id
+  station = createStation(company, cabinet, version)
   station.connected()
-  cpo = new OcpiCpo(company, '{}')
+  cpo = createCpo(company)
   log = { version, after: 0, starts: 0, ends: 0, samples: 0, callbacks: 0, pending: null }
   service()
-  const locations = get('locations')
+  const locations = get(OcpiModule.Locations)
   check(locations.length === layouts.length, 'missing location')
   return { manifest, layouts: Object.fromEntries(parse(company.advance(0)).sites.map(s => [s.layout, s.layout_revision])) }
 }
 
 function get(path) {
-  const { body } = parse(cpo.handle_request(encode({ method: 'GET', path })))
+  const { body } = handleOcpi(cpo, { method: OcpiMethod.Get, path })
   check(body.status_code === 1000, 'OCPI ' + path)
   return body.data
 }
@@ -61,9 +65,9 @@ function service() {
       return
     }
     for (const { id, command } of commands) {
-      check(command.network_id === 'probe' && command.operation.kind === 'authorize', 'unexpected command')
+      check(command.network_id === 'probe' && command.operation.kind === OperationKind.Authorize, 'unexpected command')
       const outcome = company.operate(encode(command))
-      check(parse(outcome).status !== 'rejected', 'authorization failed')
+      check(parse(outcome).status !== CommandStatus.Rejected, 'authorization failed')
       station.command_result(BigInt(id), outcome)
     }
     for (const raw of messages) {
@@ -74,20 +78,20 @@ function service() {
       }
       check(kind === 2, 'unexpected reply ' + raw)
       const reply = {}
-      if (action === 'BootNotification' || action === 'Heartbeat') {
-        reply.currentTime = parse(company.clock()).utc
-        if (action === 'BootNotification') Object.assign(reply, { status: 'Accepted', interval: 30 })
+      if (action === OcppAction.BootNotification || action === OcppAction.Heartbeat) {
+        reply.currentTime = readClock(company).utc
+        if (action === OcppAction.BootNotification) Object.assign(reply, { status: 'Accepted', interval: 30 })
       }
-      if (action === 'Authorize') {
-        reply[log.version === 'ocpp1.6' ? 'idTagInfo' : 'idTokenInfo'] = { status: 'Accepted' }
+      if (action === OcppAction.Authorize) {
+        reply[log.version === OcppVersion.V16 ? 'idTagInfo' : 'idTokenInfo'] = { status: 'Accepted' }
       }
-      if (action === 'StartTransaction') Object.assign(reply, { transactionId: 73, idTagInfo: { status: 'Accepted' } })
-      if (action === 'StartTransaction' || body.eventType === 'Started') {
+      if (action === OcppAction.StartTransaction) Object.assign(reply, { transactionId: 73, idTagInfo: { status: 'Accepted' } })
+      if (action === OcppAction.StartTransaction || body.eventType === 'Started') {
         log.starts++
         log.transaction = body.transactionInfo?.transactionId ?? reply.transactionId
       }
-      if (action === 'MeterValues' || body.triggerReason === 'MeterValuePeriodic') log.samples++
-      if (action === 'StopTransaction' || body.eventType === 'Ended') {
+      if (action === OcppAction.MeterValues || body.triggerReason === 'MeterValuePeriodic') log.samples++
+      if (action === OcppAction.StopTransaction || body.eventType === 'Ended') {
         check((body.transactionInfo?.transactionId ?? body.transactionId) === log.transaction, 'transaction changed')
         log.ends++
       }
@@ -126,7 +130,7 @@ function wake(ms) {
 // A tab requests the grant during a live charge. Give the original
 // controller a lost handoff reply and an invalidated command in one batch.
 function handoff() {
-  const { tick, utc } = parse(company.clock())
+  const { tick, utc } = readClock(company)
   return parse(company.poll_player('first', Date.parse(utc), encode({
     tick, cursor: log.after, batch: { revision: 2, requests: [
       { id: 1, intent: { control: 'handoff' } },
@@ -139,7 +143,7 @@ function handoff() {
 }
 
 function save() {
-  const now = Date.parse(parse(company.clock()).utc)
+  const now = Date.parse(readClock(company).utc)
   company.join_player('first', now)
   company.join_player('second', now)
   const waiting = parse(company.poll_player('second', now, encode({
@@ -171,7 +175,7 @@ function resume(saved) {
     log = saved.log
   }
   check(encode(handoff()) === encode(log.handoff), 'lost or duplicated player outcome')
-  const owner = parse(company.poll_player('second', Date.parse(parse(company.clock()).utc), '{}'))
+  const owner = parse(company.poll_player('second', Date.parse(readClock(company).utc), '{}'))
   check(owner.control.yours && owner.replies.length === 0, 'wrong player or leaked reply')
   const [, id, action] = parse(log.pending)
   check(parse(station.pending_host_requests())[id] === action, 'wrong outstanding request')
@@ -179,7 +183,7 @@ function resume(saved) {
   log.pending = null
   service()
   check(log.callbacks === 1, 'missing or duplicate host reply')
-  return parse(company.clock())
+  return readClock(company)
 }
 
 function finish() {

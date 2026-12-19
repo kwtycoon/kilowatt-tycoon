@@ -21,6 +21,8 @@ async function write(path, data) {
   await rename(path + '.tmp', path)
 }
 const bindings = ['kwt_host.js', 'kwt_host_bg.wasm', 'kwt_host.d.ts', 'kwt_host_bg.wasm.d.ts', 'module.d.ts', 'api.d.mts',
+  'index.mjs', 'index.d.mts', 'contract.mjs', 'contract.d.mts', 'embedding.schema.json',
+  'sdk.mjs', 'sdk.d.mts', 'encode.mjs', 'examples/scenario.mjs', 'examples/protocol-host.mjs',
   'examples/node.mjs', 'examples/node.d.mts', 'examples/runtime.mjs', 'examples/wasm-host.mjs',
   'examples/protocol-group.mjs', 'examples/protocol-routes.mjs', 'examples/serve.mjs', 'examples/serve.d.mts',
   'examples/native.mjs', 'examples/connect.js']
@@ -69,6 +71,8 @@ if (mode === 'host') {
   const module = await WebAssembly.compile(await readFile(join(root, 'kwt_host_bg.wasm')))
   initSync({ module })
   const info = JSON.parse(release_manifest())
+  const { buildContract } = await import('./contract.mjs')
+  await buildContract(root, info)
   info.bindings = await Promise.all(bindings.map(file => fingerprint(root, file)))
   await write(join(root, 'manifest.json'), info)
   const path = join(root, 'package.json')

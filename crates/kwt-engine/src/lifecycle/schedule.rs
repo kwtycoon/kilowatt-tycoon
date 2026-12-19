@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 /// Frequency of unscheduled arrivals. Never changes driving speed, a
 /// visitor's charge rate or the timetable for an explicit booking.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum TrafficLevel {

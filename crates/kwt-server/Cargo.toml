@@ -6,7 +6,11 @@ rust-version.workspace = true
 license = "MIT"
 publish = false
 
+[features]
+schema = ["dep:schemars", "kwt-engine/schema"]
+
 [dependencies]
+schemars = { workspace = true, optional = true }
 chrono = { version = "0.4", default-features = false, features = ["serde"] }
 kwt-engine = { path = "../kwt-engine", features = ["northstar"] }
 bevy.workspace = true

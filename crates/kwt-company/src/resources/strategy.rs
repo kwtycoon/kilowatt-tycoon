@@ -409,6 +409,7 @@ impl EnvironmentState {
     }
 }
 /// A single increment or decrement in station management.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum StrategyControl {
     EnergyPrice,

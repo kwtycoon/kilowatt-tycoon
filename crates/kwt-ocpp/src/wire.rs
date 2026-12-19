@@ -3,6 +3,8 @@ use crate::{v16, v201};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "OcppVersion"))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Version {
     #[serde(rename = "ocpp1.6")]
@@ -19,6 +21,13 @@ pub enum Direction {
 }
 
 impl Version {
+    /// Supported WebSocket subprotocols, in release manifest order.
+    pub const ALL: [Self; 2] = [Self::V16, Self::V201];
+
+    pub fn from_subprotocol(value: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|v| v.subprotocol() == value)
+    }
+
     pub fn subprotocol(self) -> &'static str {
         match self {
             Self::V16 => "ocpp1.6",

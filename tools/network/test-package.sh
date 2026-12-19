@@ -7,11 +7,13 @@ out=${CARGO_TARGET_DIR:-target}
 archive=$(cd "$out" && pwd)/kwt-host.tar.gz
 compiler=${TSC:-"$PWD/v2/node_modules/.bin/tsc"}
 checks="$PWD/tools/network"
+export KWT_BUILD_TOOLS="$PWD/v2/package.json"
 check=$(mktemp -d "${TMPDIR:-/tmp}/kwt-package.XXXXXX")
 trap 'rm -rf "$check"' EXIT
 cd "$check"
 printf '{"name":"kwt-integration-check","private":true,"type":"module"}\n' > package.json
 npm install --offline --ignore-scripts --no-audit --no-fund --no-save "$archive"
+cp "$checks/test-contract.ts" "$checks/test-contract.mjs" .
 cat > consumer.ts <<'TS'
 import { initSync, GameCompany, OcppStation, OcpiCpo, release_manifest } from '@kwt/host'
 import module from '@kwt/host/module.wasm'
@@ -35,23 +37,23 @@ export function start(configs: string) {
   return { company, station, cpo, clock, due, first, report, manifest, opening, players }
 }
 TS
-"$compiler" --target es2022 --lib ES2022,WebWorker --module nodenext --strict --noEmit consumer.ts
+"$compiler" --target es2022 --lib ES2022,WebWorker --module nodenext --strict --noEmit consumer.ts test-contract.ts
 # Exercise the Node-only entry separately. A worker consumer requires no
 # filesystem, Node types or additional Wasm initialization to load its types.
 cat > node.ts <<'TS'
-import { GameCompany, Host, serve, OcppStation, OcpiCpo, ProtocolGroup, ProtocolRoutes } from '@kwt/host/node'
+import { Host, serve, ProtocolGroup, ProtocolRoutes, Layout, OcppVersion, type PollRequest } from '@kwt/host/node'
 import { serve as servePage, type PlayerHost } from '@kwt/host/serve'
 export function external(host: PlayerHost) { return servePage('./game', { host }) }
-export async function embed(configs: string, directory: string) {
-  const company = GameCompany.live('test', Date.now(), configs)
-  const host = new Host(company)
+export async function embed(directory: string) {
+  const host = Host.live({ networkId: 'test', sites: [{ site: 1, layout: Layout.Express }] })
   const link = await serve(directory, { host, port: 0 })
   const token = host.join(Date.now())
-  const grant: number = host.poll(token, Date.now(), {}).control.revision
-  const charger = JSON.parse(company.equipment())[0].id
-  const station = new OcppStation(company, JSON.stringify(charger), 'ocpp1.6')
-  const cpo = new OcpiCpo(company, '{"network_code":"E01"}')
-  const group = new ProtocolGroup(company, [station], cpo)
+  const first: PollRequest = {}
+  const grant: number = host.poll(token, Date.now(), first).control.revision
+  const group = ProtocolGroup.attach(host.company, { ocpp: OcppVersion.V16, ocpi: { network_code: 'E01' } })
+  const { cpo } = group
+  // @ts-expect-error incomplete player command must fail in the Node type surface too
+  host.poll(token, Date.now(), { batch: { revision: 1, requests: [{ id: 1, intent: { command: {} } }] } })
   const routes = new ProtocolRoutes([{ network: host.network, code: 'E01', csms: 'central', emsp: 'partner', callbacks: [] }])
   const route = routes.open(host.network, 'partner', 'OCPI-E01', cpo)
   const saved: string = group.checkpoint(host.playerState())
@@ -107,4 +109,4 @@ assert.equal(run.replay_matched, true)
 assert.notEqual(run.early.events_sha256, run.late.events_sha256)
 console.log('Restored two-site scenario matched all', run.early.event_count, 'events and totals')
 JS
-node --test test-connected.mjs test-routing.mjs test-recovery.mjs test-billing.mjs
+node --test test-contract.mjs test-connected.mjs test-routing.mjs test-recovery.mjs test-billing.mjs

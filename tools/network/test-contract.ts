@@ -1,0 +1,58 @@
+// Installed independently with only the worker libraries in scope.
+import {
+  ActionKind, CommandStatus, configureScenario, createCompany, createCpo, createStation,
+  executeGame, handleOcpi, Layout, OcpiMethod, OcpiModule, OcppVersion, operate, OperationKind,
+  PlayerInputKind, readClock, readEquipment, readReport, StrategyControl, TrafficProfile,
+  type CommandOutcome, type GameCommand, type Intent, type SiteConfig,
+} from '@kwt/host'
+import { ControlRequest, type PollRequest } from '@kwt/host/contract'
+
+const site: SiteConfig = { site: 1, layout: Layout.Express, traffic_profile: TrafficProfile.Accelerated }
+const custom: TrafficProfile = { custom: { arrivals_per_day: 325, dc_kwh: [5, 50] } }
+const company = createCompany({ networkId: 'west', sites: [site, { ...site, site: 2, traffic_profile: custom }] })
+configureScenario(company, { arrivals: [], faults: [] })
+const charger = readEquipment(company)[0].id
+const station = createStation(company, charger, OcppVersion.V201)
+const cpo = createCpo(company)
+const response = handleOcpi(cpo, { method: OcpiMethod.Get, path: OcpiModule.Locations })
+const command: GameCommand = {
+  network_id: 'west', site: 1, installation: 0,
+  action: { kind: ActionKind.Strategy, control: StrategyControl.EnergyPrice, decrease: true },
+}
+const reply: CommandOutcome = executeGame(company, command)
+const result: CommandStatus = reply.status
+const update: PollRequest = {
+  batch: { revision: 1, requests: [
+    { id: 1, intent: { command } }, { id: 2, intent: { control: ControlRequest.Release } },
+  ] },
+}
+const paused = operate(company, { kind: OperationKind.Limit, charger, kw: 0 })
+const tick: number = readClock(company).tick
+const profit: number = readReport(company).operating_profit_cents
+
+// Each directive must report a real type error. A permissive object or
+// string silently replacing the public union will fail the package check.
+// @ts-expect-error misspelled member
+const typo = Layout.Expres
+// @ts-expect-error wrong wire spelling
+const wrong: Layout = 'express'
+// @ts-expect-error site layout must be a known layout
+createCompany({ networkId: 'west', sites: [{ site: 1, layout: 'unknown' }] })
+// @ts-expect-error exactly one time origin
+createCompany({ networkId: 'west', sites: [site], nowMs: 0, epoch: '2028-01-01T00:00:00Z' })
+// @ts-expect-error custom traffic bounds are a pair
+const badRange: TrafficProfile = { custom: { dc_kwh: [42] } }
+// @ts-expect-error wrong version
+createStation(company, charger, 'ocpp2')
+// @ts-expect-error strategy needs a control and direction
+executeGame(company, { ...command, action: { kind: ActionKind.Strategy } })
+// @ts-expect-error physical operations cannot be submitted by a player
+const trusted: Intent = { command: { type: 'operate', network_id: 'west', operation: { kind: OperationKind.Reset, charger } } }
+// @ts-expect-error local fault injection is not a game action
+executeGame(company, { ...command, action: { kind: ActionKind.Operate, input: { kind: 'fault', outlet: 0 } } })
+// @ts-expect-error stable charger identity required for a trusted limit
+operate(company, { kind: PlayerInputKind.Limit, outlet: 0, kw: 1 })
+// @ts-expect-error method comes from the OCPI wire vocabulary
+handleOcpi(cpo, { method: 'get', path: OcpiModule.Locations })
+// @ts-expect-error named values are immutable
+OcppVersion.V16 = OcppVersion.V201

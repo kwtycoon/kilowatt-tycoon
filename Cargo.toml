@@ -8,6 +8,7 @@ version = "2.0.0-alpha.0"
 rust-version = "1.97.1"
 
 [workspace.dependencies]
+schemars = { version = "1.2.1", features = ["chrono04"] }
 # Keep the engine and host free of windowing and rendering dependencies.
 bevy = { version = "0.20.1", default-features = false, features = ["std"] }
 bevy_northstar = { version = "0.8.0", default-features = false }
@@ -54,6 +55,11 @@ v2 = [
 ]
 # Bind the in-process company and protocol libraries without solo transports.
 host-protocols = ["company", "dep:kwt-ocpp", "dep:kwt-ocpi"]
+# Only contract generation and verification need schema reflection.
+host-schema = [
+    "host-protocols", "dep:schemars", "kwt-company/schema",
+    "kwt-ocpp/schema", "kwt-ocpi/schema",
+]
 default = ["v2", "ocpp", "openadr", "ocpi"]
 headless = ["ocpp", "openadr", "ocpi"]
 # Use dynamic linking for faster native compilation (not supported for WASM)
@@ -66,6 +72,7 @@ openadr = ["graphics", "dep:openleadr-wire"]
 ocpi = ["graphics", "dep:kwt-ocpi"]
 
 [dependencies]
+schemars = { workspace = true, optional = true }
 kwt-company = { path = "crates/kwt-company", default-features = false }
 kwt-engine = { path = "crates/kwt-engine", features = ["northstar"] }
 kwt-server = { path = "crates/kwt-server", optional = true }

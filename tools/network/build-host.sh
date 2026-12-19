@@ -3,6 +3,10 @@
 # assets, host credentials, runtime-specific APIs or network bridge.
 set -eu
 cd "$(dirname "$0")/../.."
+if [ ! -d v2/node_modules/json-schema-to-typescript ]; then
+    echo "Install the pinned host build tools with npm ci --prefix v2" >&2
+    exit 1
+fi
 target=wasm32-unknown-unknown
 profile=${1:-wasm-release}
 out=${CARGO_TARGET_DIR:-target}
@@ -27,10 +31,12 @@ cat > "$package/package.json" <<'JSON'
   "private": true,
   "version": "0.0.0",
   "type": "module",
-  "main": "./kwt_host.js",
-  "types": "./kwt_host.d.ts",
+  "main": "./index.mjs",
+  "types": "./index.d.mts",
   "exports": {
-    ".": { "types": "./kwt_host.d.ts", "default": "./kwt_host.js" },
+    ".": { "types": "./index.d.mts", "default": "./index.mjs" },
+    "./contract": { "types": "./contract.d.mts", "default": "./contract.mjs" },
+    "./schema.json": "./embedding.schema.json",
     "./module.wasm": { "types": "./module.d.ts", "default": "./kwt_host_bg.wasm" },
     "./node": { "types": "./examples/node.d.mts", "node": "./examples/node.mjs" },
     "./serve": { "types": "./examples/serve.d.mts", "node": "./examples/serve.mjs" },
@@ -39,6 +45,8 @@ cat > "$package/package.json" <<'JSON'
 }
 JSON
 printf 'declare const module: WebAssembly.Module;\nexport default module;\n' > "$package/module.d.ts"
+cp tools/network/sdk/*.mjs tools/network/sdk/sdk.d.mts "$package/"
+cp "$package/index.mjs" "$package/index.d.mts"
 mkdir "$package/examples"
 cp examples/connected/node.mjs examples/connected/node.d.mts \
     examples/connected/runtime.mjs examples/connected/wasm-host.mjs \

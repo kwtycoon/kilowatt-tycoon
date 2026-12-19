@@ -14,6 +14,7 @@ const IDLE_MS: i64 = 120_000;
 
 /// A tab reports its last delivered frame, with optional new or retried input.
 /// Omit both coordinates to request a full observation.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PollRequest {
@@ -24,12 +25,14 @@ pub struct PollRequest {
 
 /// Return only to the originating tab. Control transfers update the grant
 /// directly. Each command reply uses the tab's original request number.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Reply {
     pub request: u32,
     pub outcome: CommandOutcome,
 }
 
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Serialize, Deserialize)]
 pub struct PollResponse {
     pub control: Control,

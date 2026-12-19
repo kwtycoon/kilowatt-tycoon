@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::connector::ChargerType;
 
 /// Driver patience level (affects wait tolerance)
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum PatienceLevel {
@@ -42,6 +43,7 @@ impl PatienceLevel {
 }
 
 /// Vehicle type for visual variety
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum VehicleType {

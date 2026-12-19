@@ -4,6 +4,7 @@ use super::{Command, Config, DAY, HZ, Input, Network, NetworkId};
 use chrono::{DateTime, TimeDelta, Timelike, Utc};
 use serde::{Deserialize, Serialize};
 
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NetworkClock {
     pub tick: u64,

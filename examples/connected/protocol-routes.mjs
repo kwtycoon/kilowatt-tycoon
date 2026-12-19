@@ -1,6 +1,9 @@
 // One CSMS and one eMSP can serve multiple networks. The caller supplies
 // identities from authenticated connections and trusted provisioning.
 // This example never accepts grants in a request body or sends HTTP itself.
+import { encode } from '../encode.mjs'
+import { handleOcpi } from '../sdk.mjs'
+
 export class ProtocolRoutes {
   #networks = new Map()
   #current = new Map()
@@ -55,11 +58,11 @@ export class ProtocolRoutes {
 
   receive(grant, endpoint, message) {
     const { station, adapter, allowed } = this.#resolve(grant, endpoint)
-    if (station) return adapter.receive(JSON.stringify(message))
+    if (station) return adapter.receive(encode(message))
     for (const url of [message.body?.response_url, message.query?.response_url]) {
       if (url !== undefined && !allowed.has(url)) throw new Error('Unapproved callback')
     }
-    return JSON.parse(adapter.handle_request(JSON.stringify(message)))
+    return handleOcpi(adapter, message)
   }
 
   // Persist the endpoint with each delivery. The counter alone can be
@@ -76,6 +79,6 @@ export class ProtocolRoutes {
   acknowledge(grant, { endpoint, message }, response) {
     const { station, adapter } = this.#resolve(grant, endpoint)
     if (station) throw new Error('Expected an OCPI endpoint')
-    adapter.receive_response(BigInt(message.id), JSON.stringify(response))
+    adapter.receive_response(BigInt(message.id), encode(response))
   }
 }

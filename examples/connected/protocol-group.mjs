@@ -1,7 +1,10 @@
 // Private Node host. Keep the company, its adapters and the requests delivered
 // to this host in one record. The application supplies storage and authority.
 import { createHash } from 'node:crypto'
-import { GameCompany, OcpiCpo, OcppStation, release_manifest } from './runtime.mjs'
+import {
+  CommandStatus, createCpo, createStation, GameCompany, OcpiCpo, OcppStation,
+  OcppVersion, readEquipment, release_manifest,
+} from './runtime.mjs'
 
 const checksum = text => createHash('sha256').update(text).digest('hex')
 
@@ -14,6 +17,24 @@ export class ProtocolGroup {
     // IDs are unique within an adapter only. An outstanding command and its
     // result stay together until the adapter accepts that result.
     this.handoffs = new Map(this.endpoints.map(endpoint => [endpoint, new Map()]))
+  }
+
+  // Build one station per current cabinet. Leave the caller's company
+  // untouched if provisioning fails partway through.
+  static attach(company, { ocpp, ocpi, ...unknown }) {
+    if (Object.keys(unknown).length) throw new TypeError('Unknown protocol option: ' + Object.keys(unknown)[0])
+    if (!Object.values(OcppVersion).includes(ocpp)) throw new TypeError('Unsupported OCPP version')
+    const stations = []
+    let cpo
+    try {
+      for (const { id } of readEquipment(company)) stations.push(createStation(company, id, ocpp))
+      cpo = createCpo(company, ocpi)
+      return new ProtocolGroup(company, stations, cpo)
+    } catch (error) {
+      cpo?.free()
+      for (const station of stations) station.free()
+      throw error
+    }
   }
 
   sync() {
@@ -44,7 +65,7 @@ export class ProtocolGroup {
         request.outcome = this.company.operate(JSON.stringify(request.command))
       } else {
         const { tick, event_cursor } = JSON.parse(this.company.advance(0))
-        request.outcome = JSON.stringify({ tick, event_cursor, status: 'rejected', reason: 'denied' })
+        request.outcome = JSON.stringify({ tick, event_cursor, status: CommandStatus.Rejected, reason: 'denied' })
       }
     }
     return request.outcome

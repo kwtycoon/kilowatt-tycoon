@@ -2,6 +2,7 @@
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 /// Unique identifier for a site instance
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct SiteId(pub u32);
 

@@ -6,6 +6,7 @@ use std::collections::VecDeque;
 
 pub const EVENT_HISTORY: usize = 4096;
 
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ChargerStatus {
