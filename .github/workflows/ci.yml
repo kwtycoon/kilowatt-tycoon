@@ -194,7 +194,8 @@ jobs:
       - name: Check installed host types, manifest and offline imports
         run: |
           version=$(node -p "require('./v2/package.json').devDependencies.typescript")
-          npm install --prefix "$RUNNER_TEMP/compiler" --ignore-scripts --no-fund --no-audit "typescript@$version"
+          node_types=$(node -p "require('./v2/package.json').devDependencies['@types/node']")
+          npm install --prefix "$RUNNER_TEMP/compiler" --ignore-scripts --no-fund --no-audit "typescript@$version" "@types/node@$node_types"
           TSC="$RUNNER_TEMP/compiler/node_modules/.bin/tsc" sh tools/network/test-package.sh
 
       - name: Replace a workerd isolate mid-charge with the installed host

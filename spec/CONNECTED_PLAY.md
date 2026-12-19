@@ -24,6 +24,8 @@ The [server](../examples/connected/serve.mjs) binds to loopback and admits local
 
 The page polls in order, retries a lost command response once with the same request numbers, and rejoins with a new connection after a disconnect. The host retains 64 results per tab. It refuses expired or conflicting request IDs and expires inactive tabs after two minutes. A repeated request returns the saved result. A new request can repeat the same action. To demonstrate restart, the [offline tests](../tools/network/test-connected.mjs) checkpoint the company, grants and reply history together after the first scheduled step, replace the host, then retry the request. Persist this complete private record atomically before acknowledging durable writes. A host that also uses adapters must include their state and outstanding peer requests as described in [protocol integration](PROTOCOL_INTEGRATION.md).
 
+To use your own company, [attach the Node server](PROTOCOL_INTEGRATION.md#attach-the-game-to-an-existing-company) with `serve(directory, { host: new Host(company) })`. Your scheduler retains control of time and your application owns shutdown. You can also use `Host.join`, `Host.poll` and `Host.leave` with your own private transport.
+
 ## One game and one simulation per network
 
 ```mermaid

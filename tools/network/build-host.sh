@@ -21,9 +21,6 @@ package="$stage/kwt-host"
 sh tools/network/wasm-bindgen.sh --target web --omit-default-module-path \
     --out-name kwt_host --out-dir "$package" \
     "$out/$target/$profile/examples/wasm_company.wasm"
-# wasm-bindgen emits Symbol.dispose even for ES2022 consumers.
-{ printf '/// <reference lib="esnext.disposable" />\n'; cat "$package/kwt_host.d.ts"; } > "$stage/host-types"
-mv "$stage/host-types" "$package/kwt_host.d.ts"
 cat > "$package/package.json" <<'JSON'
 {
   "name": "@kwt/host",
@@ -35,13 +32,15 @@ cat > "$package/package.json" <<'JSON'
   "exports": {
     ".": { "types": "./kwt_host.d.ts", "default": "./kwt_host.js" },
     "./module.wasm": { "types": "./module.d.ts", "default": "./kwt_host_bg.wasm" },
+    "./node": { "types": "./examples/node.d.mts", "node": "./examples/node.mjs" },
     "./manifest.json": "./manifest.json"
   }
 }
 JSON
 printf 'declare const module: WebAssembly.Module;\nexport default module;\n' > "$package/module.d.ts"
 mkdir "$package/examples"
-cp examples/connected/runtime.mjs examples/connected/wasm-host.mjs \
+cp examples/connected/node.mjs examples/connected/node.d.mts \
+    examples/connected/runtime.mjs examples/connected/wasm-host.mjs \
     examples/connected/protocol-routes.mjs examples/connected/protocol-group.mjs examples/connected/protocol-host.mjs examples/connected/serve.mjs \
     examples/connected/scenario.mjs examples/connected/connect.js "$package/examples/"
 node tools/network/release.mjs host "$package"

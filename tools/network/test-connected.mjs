@@ -2,9 +2,7 @@
 import assert from 'node:assert/strict'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { serve } from './examples/serve.mjs'
-import { Host } from './examples/wasm-host.mjs'
-import { release_manifest } from './examples/runtime.mjs'
+import { GameCompany, Host, OcpiCpo, OcppStation, ProtocolGroup, release_manifest, serve } from '@kwt/host/node'
 
 const start = Date.parse('2027-12-31T23:59:59Z')
 const batch = (revision, request, intent) => ({ revision, requests: [{ id: request, intent }] })
@@ -14,7 +12,7 @@ const price = {
 }
 
 test('one clock, individual grants, and incremental observations through UTC midnight', t => {
-  const host = new Host(start)
+  const host = Host.demo(start)
   t.after(() => host.company.free())
   const a = host.join(start)
   const b = host.join(start)
@@ -58,7 +56,7 @@ test('one clock, individual grants, and incremental observations through UTC mid
 })
 
 test('a lost reply survives restore without replaying a price change or misrouting feedback', t => {
-  let host = new Host(start)
+  let host = Host.demo(start)
   // Station checkpoints are available after the first scheduled tick.
   host.wake(start + 34)
   t.after(() => host.company.free())
@@ -69,7 +67,7 @@ test('a lost reply survives restore without replaying a price change or misrouti
   assert.equal(first[0].outcome.status, 'applied')
   const saved = host.checkpoint()
   host.company.free()
-  host = new Host(start, JSON.parse(saved))
+  host = Host.restore(saved)
   host.wake(start + 100)
   const retry = send(1, price)
   assert.deepEqual(retry.replies, first)
@@ -103,14 +101,14 @@ test('a lost reply survives restore without replaying a price change or misrouti
 })
 
 test('a pending Stop keeps its original attempt, outcome and one receipt through two restarts', t => {
-  let host = new Host(start)
+  let host = Host.demo(start)
   t.after(() => host.company.free())
   const token = host.join(start)
   const awake = seconds => host.wake(start + seconds * 1000)
   const recover = () => {
     const saved = host.checkpoint()
     host.company.free()
-    host = new Host(start, JSON.parse(saved))
+    host = Host.restore(saved)
   }
   let seconds = 0
   let frame
@@ -190,4 +188,78 @@ test('the example serves only game files and accepts writes from a joined same-o
   assert.equal((await post('/poll', token)).status, 200)
   assert.equal((await post('/leave', token)).status, 204)
   assert.equal((await post('/poll', token)).status, 400)
+})
+
+test('an existing company shares the game endpoint, scheduler and recovery with the protocols', async t => {
+  mkdirSync('embedded', { recursive: true })
+  writeFileSync('embedded/index.html', '<head></head>kilowatt_tycoon-fixture TrunkApplicationStarted')
+  const config = JSON.stringify([{ layout: 'Express', site: 23, seed: 37, arrivals_until: 0 }])
+  const company = GameCompany.live('private', Date.now() - 2000, config)
+  const stations = JSON.parse(company.equipment()).map(({ id }) =>
+    new OcppStation(company, JSON.stringify(id), 'ocpp2.0.1'))
+  const group = new ProtocolGroup(company, stations, new OcpiCpo(company, '{}'))
+  const host = new Host(company)
+  const server = await serve('embedded', { host })
+  t.after(() => {
+    if (server.listening) server.close()
+    group.free()
+  })
+  const origin = 'http://127.0.0.1:' + server.address().port
+  async function post(path, token = '', data = JSON.parse(release_manifest())) {
+    const reply = await fetch(origin + path, {
+      method: 'POST', headers: { origin, 'X-Tab': token, 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    })
+    assert.equal(reply.status, 200)
+    return reply.json()
+  }
+  const owner = await post('/join')
+  const observer = await post('/join')
+  const first = JSON.parse(owner.snapshot)
+  assert.equal(first.network_id, 'private')
+  assert.equal(first.tick, 0)
+  assert.deepEqual(first.sites.map(s => s.id), [23])
+  // Wait beyond the demo wake interval. The supplied clock must stay still.
+  await new Promise(resolve => setTimeout(resolve, 250))
+  assert.equal(JSON.parse((await post('/poll', observer.token, {})).snapshot).tick, 0)
+  const submit = (command, id) => ({ batch: batch(owner.control.revision, id, { command }) })
+  const command = { ...price, network_id: 'private', site: 23 }
+  const request = submit(command, 2)
+  const bad = await post('/poll', owner.token, submit(price, 1))
+  assert.equal(bad.replies[0].outcome.status, 'rejected')
+  const result = await post('/poll', owner.token, request)
+  assert.equal(result.replies[0].outcome.status, 'applied')
+  const seen = await post('/poll', observer.token, submit(command, 1))
+  assert.equal(seen.replies[0].outcome.status, 'rejected')
+  const early = host.playerState()
+  const stale = { ...JSON.parse(early), cursor: -1 }
+  assert.throws(() => new Host(company, JSON.stringify(stale)), /stale journal/)
+  assert.throws(() => Host.restore('{}'), /Missing player state/)
+  company.step(30)
+  group.sync()
+  const next = await post('/poll', observer.token, { tick: 0, cursor: first.event_cursor })
+  assert.equal(next.resync, false)
+  const frame = JSON.parse(next.snapshot)
+  assert.equal(frame.tick, 30)
+  assert.equal(frame.sites[0].price, 0.50)
+  await new Promise(resolve => server.close(resolve))
+  assert.throws(() => new Host(company, early), /different network or tick/)
+  const other = GameCompany.with_id('other', config)
+  try {
+    assert.throws(() => new Host(other, early), /different network or tick/)
+  } finally {
+    other.free()
+  }
+  const saved = group.checkpoint(host.playerState())
+  const restored = ProtocolGroup.restore(saved)
+  try {
+    const current = new Host(restored.group.company, restored.privateState)
+    const replay = current.poll(owner.token, Date.now(), request)
+    assert.deepEqual(replay.replies, result.replies)
+    assert.equal(JSON.parse(replay.snapshot).sites[0].price, 0.50)
+    assert.equal(current.poll(observer.token, Date.now(), {}).control.yours, false)
+    assert.throws(() => current.poll(owner.token, Date.now() + 121000, {}), /Join again/)
+  } finally {
+    restored.group.free()
+  }
 })

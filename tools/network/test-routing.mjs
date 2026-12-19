@@ -2,8 +2,7 @@
 // pair of simulated external peers. All local counters intentionally match.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { GameCompany, OcppStation, OcpiCpo } from './examples/runtime.mjs'
-import { ProtocolRoutes } from './examples/protocol-routes.mjs'
+import { GameCompany, OcppStation, OcpiCpo, ProtocolRoutes } from '@kwt/host/node'
 
 const assignments = ['E01', 'W01'].map(code => ({
   code, network: 'tenant ' + code, csms: 'central', emsp: 'roaming',

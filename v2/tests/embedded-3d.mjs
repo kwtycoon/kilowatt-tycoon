@@ -5,7 +5,7 @@ import { installHost } from './installed-host.mjs'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { button, feedback, gameContext, mesa, shown, state } from './game-page.mjs'
+import { button, embeddedTab, feedback, gameContext, mesa, shown, state } from './game-page.mjs'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
 const game = resolve(root, process.env.KWT_GAME_DIST ?? 'target/kwt-game-web')
@@ -41,21 +41,8 @@ test('installed host connects two game tabs and handles a lost response', {
     if (writes.length === 1) return route.abort('failed')
     await route.fulfill({ response })
   })
-  const open = async () => {
-    const p = await ctx.newPage()
-    p.on('pageerror', e => errors.push(e.message))
-    p.on('console', m => {
-      if (/panicked|unreachable|Tried inserting the resource|Rejoining local network/.test(m.text())) {
-        errors.push(m.text())
-      }
-    })
-    await p.goto(url + '/?network&mute=1', { waitUntil: 'domcontentloaded' })
-    await p.waitForFunction(() => window.__kwtycoon_bridge?.app_state === 'Playing' &&
-      window.__kwtycoon_bridge.perspective && document.getElementById('game-launch').hidden)
-    return p
-  }
-  const a = await open()
-  const b = await open()
+  const a = await embeddedTab(ctx, url, errors)
+  const b = await embeddedTab(ctx, url, errors)
   await shown(a, 'Release control')
   await shown(b, 'Release control', false)
   const price = async page => {

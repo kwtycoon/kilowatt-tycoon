@@ -116,4 +116,18 @@ async function key(page, code) {
 const feedback = (page, text) => page.waitForFunction(text =>
   window.__kwtycoon_bridge?.feedback?.includes(text), text)
 
-export { gameContext, mesa, state, paint, button, tap, shown, click, key, feedback }
+async function embeddedTab(ctx, url, errors) {
+  const p = await ctx.newPage()
+  p.on('pageerror', e => errors.push(e.message))
+  p.on('console', m => {
+    if (/panicked|unreachable|Tried inserting the resource|Rejoining local network/.test(m.text())) {
+      errors.push(m.text())
+    }
+  })
+  await p.goto(url + '/?network&mute=1', { waitUntil: 'domcontentloaded' })
+  await p.waitForFunction(() => window.__kwtycoon_bridge?.app_state === 'Playing' &&
+    window.__kwtycoon_bridge.perspective && document.getElementById('game-launch').hidden)
+  return p
+}
+
+export { gameContext, embeddedTab, mesa, state, paint, button, tap, shown, click, key, feedback }

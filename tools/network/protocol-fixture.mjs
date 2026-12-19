@@ -1,8 +1,7 @@
 // Integration tests use the package exactly as an embedding application does.
 // This local peer lets a test withhold a particular response at a tick boundary.
 import assert from 'node:assert/strict'
-import { GameCompany, OcpiCpo, OcppStation } from './examples/runtime.mjs'
-import { ProtocolGroup } from './examples/protocol-group.mjs'
+import { GameCompany, OcpiCpo, OcppStation, ProtocolGroup } from '@kwt/host/node'
 
 export const versions = ['ocpp1.6', 'ocpp2.0.1']
 export const callback = 'https://partner.invalid/command'

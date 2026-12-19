@@ -3,39 +3,76 @@
 import { randomUUID } from 'node:crypto'
 import { GameCompany } from './runtime.mjs'
 
-const network = 'demo'
-const sites = ['Express', 'Edison', 'FirstStreet', 'EightBay'].map((layout, i) => ({
+const demoSites = ['Express', 'Edison', 'FirstStreet', 'EightBay'].map((layout, i) => ({
   layout, site: i + 1, seed: 42, random_faults: false,
   utc_offset_seconds: [-43200, -28800, 19800, 36000][i],
   traffic_profile: 'accelerated', arrivals_until: 90,
 }))
 
 export class Host {
-  constructor(now, saved) {
-    this.company = saved
-      ? GameCompany.restore(saved.company)
-      : GameCompany.live(network, now, JSON.stringify(sites))
+  // A host borrows the application company. Only demo() chooses a network.
+  constructor(company, playerState) {
+    const { network_id, sites, tick, event_cursor } = JSON.parse(company.advance(0))
+    const saved = playerState === undefined ? undefined : JSON.parse(playerState)
+    if (playerState !== undefined) {
+      if (saved?.network !== network_id || saved.tick !== tick || saved.cursor !== event_cursor) {
+        throw new Error('Player state belongs to a different network or tick, or a stale journal')
+      }
+      if (!saved.control || !Array.isArray(saved.tabs)) throw new Error('Missing player state')
+    }
+    this.company = company
+    this.network = network_id
+    this.sites = new Set(sites.map(site => site.id))
     this.control = saved?.control ?? { revision: 0, next: 1, owner: null, pending: null }
     this.tabs = new Map(saved?.tabs)
   }
 
-  // Store this whole record atomically before acknowledging durable writes.
-  // It includes private connection tokens. Never serve it to the game.
-  checkpoint() {
-    return JSON.stringify({ company: this.company.checkpoint(), control: this.control, tabs: [...this.tabs] })
+  static demo(now) {
+    return new Host(GameCompany.live('demo', now, JSON.stringify(demoSites)))
   }
 
-  // Only the host timer calls this. A late wake costs at most one second
-  // per batch. Subsequent wakes catch up from the original UTC epoch.
-  wake(now) {
+  // Keep connection tokens and retry records private. With attached
+  // protocols, use group.checkpoint(host.playerState()) for one atomic save.
+  playerState() {
+    const { tick, event_cursor } = JSON.parse(this.company.advance(0))
+    return JSON.stringify({
+      network: this.network, tick, cursor: event_cursor,
+      control: this.control, tabs: [...this.tabs],
+    })
+  }
+
+  checkpoint() {
+    return JSON.stringify({ company: this.company.checkpoint(), players: this.playerState() })
+  }
+
+  static restore(record) {
+    const { company, players } = JSON.parse(record)
+    if (typeof players !== 'string') throw new Error('Missing player state')
+    const restored = GameCompany.restore(company)
+    try {
+      return new Host(restored, players)
+    } catch (error) {
+      restored.free()
+      throw error
+    }
+  }
+
+  expire(now) {
     for (const [token, tab] of this.tabs) {
       if (now - tab.seen > 120_000) this.leave(token)
     }
+  }
+
+  // Only the application scheduler calls this. A late wake costs at most
+  // one second per batch. Subsequent wakes catch up from the UTC epoch.
+  wake(now) {
+    this.expire(now)
     const due = this.company.ticks_due(now)
     this.company.step(Number(due > 30n ? 30n : due))
   }
 
   join(now) {
+    this.expire(now)
     if (this.tabs.size >= 16) throw new Error('Local demo is full')
     const token = randomUUID()
     const tab = { name: 'Player ' + this.control.next++, seen: now, replies: [] }
@@ -82,8 +119,8 @@ export class Host {
     }
     if (revision !== this.control.revision || token !== owner) return reject('Network control changed')
     const { command } = intent
-    if (command.network_id !== network || !sites.some(s => s.site === command.site)) {
-      return reject('Outside the demo network')
+    if (command.network_id !== this.network || !this.sites.has(command.site)) {
+      return reject('Outside this network')
     }
     // execute decodes only GameCommand. Never route browser data to the
     // trusted operate, configure_scenario or dispatch_repair methods.
@@ -126,6 +163,7 @@ export class Host {
   }
 
   poll(token, now, { tick, cursor, batch }) {
+    this.expire(now)
     const tab = this.tabs.get(token)
     if (!tab) throw new Error('Join again')
     tab.seen = now

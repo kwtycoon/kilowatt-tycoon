@@ -1,6 +1,10 @@
 #!/bin/sh
 # Optional live peer gate. Neither peer is a dependency of the SDK or game.
 set -eu
+case "$*" in
+  ""|"--browser chromium"|"--browser firefox") ;;
+  *) echo "usage: sh tools/network/interop/run.sh [--browser chromium|firefox]" >&2; exit 2 ;;
+esac
 cd "$(dirname "$0")/../../.."
 checks="$PWD/tools/network/interop"
 out=$(cd "${CARGO_TARGET_DIR:-target}" && pwd)
@@ -20,7 +24,6 @@ umask 077
 # installed package, with no checkout paths on the JS module search path.
 printf '%s\n' '{"private":true,"type":"module"}' > package.json
 npm install --offline --ignore-scripts --no-audit --no-fund --no-save "$archive"
-cp -R node_modules/@kwt/host/examples .
 cp "$checks"/*.mjs "$checks"/csms.py "$checks"/emsp.rs "$checks"/Cargo.toml .
 
 csms=3f3240c505df906867833ba63fd0fb28fba9ade8
@@ -47,5 +50,16 @@ openssl x509 -req -in server.csr -CA ca.pem -CAkey ca.key -CAcreateserial \
 date -u '+%F UTC'
 openssl dgst -sha256 "$archive"
 cargo tree --locked --depth 1 -p kwt-interop-emsp | grep 'ocpi-kit '
-node test.mjs ev/bin/python everest "$out/interop/debug/emsp"
+if [ "$#" -eq 0 ]; then
+  node test.mjs ev/bin/python everest "$out/interop/debug/emsp"
+else
+  export KWT_BROWSER="$2"
+  set -- node test.mjs ev/bin/python everest "$out/interop/debug/emsp" \
+    "$out/kwt-game-web" "$checks/../../../v2/tests/interop-3d.mjs"
+  if [ "$(uname)" = Linux ] && [ -z "${DISPLAY:-}" ]; then
+    export LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS="${LP_NUM_THREADS:-3}"
+    set -- xvfb-run -a "$@"
+  fi
+  "$@"
+fi
 git -C everest diff --quiet HEAD --ignore-submodules=untracked

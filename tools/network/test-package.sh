@@ -31,6 +31,30 @@ export function start(configs: string) {
 }
 TS
 "$compiler" --target es2022 --lib ES2022,WebWorker --module nodenext --strict --noEmit consumer.ts
+# Exercise the Node-only entry separately. A worker consumer requires no
+# filesystem, Node types or additional Wasm initialization to load its types.
+cat > node.ts <<'TS'
+import { GameCompany, Host, serve, OcppStation, OcpiCpo, ProtocolGroup, ProtocolRoutes } from '@kwt/host/node'
+export async function embed(configs: string, directory: string) {
+  const company = GameCompany.live('test', Date.now(), configs)
+  const host = new Host(company)
+  const link = await serve(directory, { host, port: 0 })
+  const token = host.join(Date.now())
+  const grant: number = host.poll(token, Date.now(), {}).control.revision
+  const charger = JSON.parse(company.equipment())[0].id
+  const station = new OcppStation(company, JSON.stringify(charger), 'ocpp1.6')
+  const cpo = new OcpiCpo(company, '{"network_code":"E01"}')
+  const group = new ProtocolGroup(company, [station], cpo)
+  const routes = new ProtocolRoutes([{ network: host.network, code: 'E01', csms: 'central', emsp: 'partner', callbacks: [] }])
+  const route = routes.open(host.network, 'partner', 'OCPI-E01', cpo)
+  const saved: string = group.checkpoint(host.playerState())
+  routes.close(route)
+  link.close()
+  return { group, grant, saved }
+}
+TS
+"$compiler" --target es2022 --lib ES2022 --module nodenext --strict --noEmit \
+  --typeRoots "$(dirname "$compiler")/../@types" --types node node.ts
 node --input-type=module <<'JS'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -60,11 +84,10 @@ console.log('Verified all host bindings, digests and compatibility metadata')
 JS
 node node_modules/@kwt/host/smoke.mjs
 # Run from outside node_modules as a new application using only the public package.
-cp -R node_modules/@kwt/host/examples .
 cp "$checks/test-connected.mjs" "$checks/test-routing.mjs" "$checks/protocol-fixture.mjs" \
     "$checks/test-recovery.mjs" "$checks/test-billing.mjs" .
-node examples/protocol-host.mjs
-node examples/scenario.mjs > scenario.json
+node node_modules/@kwt/host/examples/protocol-host.mjs
+node node_modules/@kwt/host/examples/scenario.mjs > scenario.json
 node --input-type=module <<'JS'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'

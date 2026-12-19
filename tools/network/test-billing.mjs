@@ -2,7 +2,7 @@
 // using a fresh offline install. These peers are deterministic local fixtures.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { OcpiCpo } from './examples/runtime.mjs'
+import { OcpiCpo } from '@kwt/host/node'
 import { Visit, callback, ends, longVisit, starts, versions } from './protocol-fixture.mjs'
 
 const near = (actual, expected, tolerance = 0.001) =>

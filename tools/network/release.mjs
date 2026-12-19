@@ -20,7 +20,9 @@ async function write(path, data) {
   await writeFile(path + '.tmp', JSON.stringify(data, null, 2) + '\n')
   await rename(path + '.tmp', path)
 }
-const bindings = ['kwt_host.js', 'kwt_host_bg.wasm', 'kwt_host.d.ts', 'kwt_host_bg.wasm.d.ts', 'module.d.ts']
+const bindings = ['kwt_host.js', 'kwt_host_bg.wasm', 'kwt_host.d.ts', 'kwt_host_bg.wasm.d.ts', 'module.d.ts', 'api.d.mts',
+  'examples/node.mjs', 'examples/node.d.mts', 'examples/runtime.mjs', 'examples/wasm-host.mjs',
+  'examples/protocol-group.mjs', 'examples/protocol-routes.mjs', 'examples/serve.mjs', 'examples/connect.js']
 
 // These two guides also live in the source tree. Keep the installed
 // guides and examples usable offline, and link source-only files back to
@@ -44,7 +46,23 @@ async function packageGuides() {
   }
 }
 
+// Share the exact generated classes with the initialized Node entry.
+// Its consumers need no browser or WebAssembly globals in tsconfig.
+async function splitTypes() {
+  const file = join(root, 'kwt_host.d.ts')
+  const source = await readFile(file, 'utf8')
+  const loader = source.indexOf('export type InitInput =')
+  assert.ok(loader > 0, 'Expected wasm-bindgen loader declarations')
+  const api = source.slice(0, loader)
+  for (const name of ['GameCompany', 'OcppStation', 'OcpiCpo', 'release_manifest']) {
+    assert.ok(api.includes(' ' + name), 'Missing generated declaration for ' + name)
+  }
+  await writeFile(join(root, 'api.d.mts'), '/// <reference lib="esnext.disposable" />\n' + api)
+  await writeFile(file, "export * from './api.mjs'\n" + source.slice(loader))
+}
+
 if (mode === 'host') {
+  await splitTypes()
   await packageGuides()
   const { initSync, release_manifest } = await import(pathToFileURL(join(root, 'kwt_host.js')))
   const module = await WebAssembly.compile(await readFile(join(root, 'kwt_host_bg.wasm')))

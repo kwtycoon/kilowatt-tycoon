@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict'
-import { GameCompany, OcppStation, OcpiCpo } from './examples/runtime.mjs'
-import { ProtocolGroup } from './examples/protocol-group.mjs'
-import { ProtocolRoutes } from './examples/protocol-routes.mjs'
+import { once } from 'node:events'
+import { test } from 'node:test'
+import { pathToFileURL } from 'node:url'
+import { GameCompany, Host, OcppStation, OcpiCpo, ProtocolGroup, ProtocolRoutes, serve } from '@kwt/host/node'
 import { Peer } from './peer.mjs'
 import { Link } from './link.mjs'
 import { inventory, power, reconcile } from './reconcile.mjs'
 import { Roaming } from './roaming.mjs'
 
-const [python, checkout, executable] = process.argv.slice(2)
+const [python, checkout, executable, game, browser] = process.argv.slice(2)
 const csms = new Peer(python, '-u', 'csms.py', checkout)
 const server = await csms.read()
 csms.port = server.port
@@ -28,11 +29,14 @@ function create(version, roaming) {
   return { group, routes, links: stations.map(station => new Link(group, station, routes, csms)) }
 }
 
-async function run(version) {
+async function run(t, version) {
   const roaming = new Roaming(executable)
   await roaming.start()
   const { group, routes, links } = create(version, roaming)
-  const { company, cpo } = group
+  const { company } = group
+  const host = new Host(company)
+  let http
+  let inspect
   const [dc, , , , idle] = links
   const frame = () => JSON.parse(company.advance(0))
   const events = []
@@ -63,6 +67,14 @@ async function run(version) {
     power(frame(), baseline)
     await step(60)
     const initial = power(frame(), baseline)
+    if (browser) {
+      const { watch } = await import(pathToFileURL(browser))
+      http = await serve(game, { host })
+      const origin = 'http://127.0.0.1:' + http.address().port
+      inspect = await watch(t, origin, frame())
+      await inspect(frame())
+      assert.equal(frame().tick, 95 * 30)
+    }
     const sessions = await roaming.call('sessions')
     assert.equal(sessions.length, 4)
     assert.ok(sessions.every(s => s.status === 'ACTIVE' && s.kwh > 0))
@@ -75,15 +87,18 @@ async function run(version) {
     await step(1)
     await dc.open()
     const limited = power(frame(), [20, 137.32, 11.5, 11.5], true)
+    await inspect?.(frame())
     const statuses = inventory(await roaming.call('locations'))
     assert.deepEqual(statuses, ['CHARGING', 'CHARGING', 'CHARGING', 'CHARGING', 'INOPERATIVE'])
     await idle.available(true)
     await dc.limit(null)
     await step(4)
     power(frame(), baseline)
+    await inspect?.(frame())
     await dc.stop()
     await step(1)
     power(frame(), [0, 138, 11.5, 11.5])
+    await inspect?.(frame())
     // EVerest accepts online. Test denial using an actual CSMS-issued
     // local authorization list, installed before the next arrival.
     await dc.block('visit-00002')
@@ -96,15 +111,19 @@ async function run(version) {
       assert.ok(!(await roaming.call('stored')).results.some(r => r.id === op))
       await step(3)
       power(frame(), [0, 138, ['set', 'read'].includes(op) ? 3.5 : 11.5, op === 'stop' ? 0 : 11.5])
+      await inspect?.(frame())
     }
     await step(208)
+    await inspect?.(frame())
     const rows = await reconcile({ group, links, roaming, events, epoch, frame: frame() })
 
     // Replay the host's stop after restoring the whole protocol group.
     // The original OCPI response should survive with no new command or income.
-    const snapshot = group.checkpoint()
-    const replay = ProtocolGroup.restore(snapshot).group
+    const snapshot = group.checkpoint(host.playerState())
+    const { group: replay, privateState } = ProtocolGroup.restore(snapshot)
     try {
+      const restored = new Host(replay.company, privateState)
+      assert.equal(restored.playerState(), privateState)
       const before = replay.company.business_report()
       const response = JSON.parse(replay.cpo.handle_request(JSON.stringify(roaming.stop.message)))
       assert.deepEqual(response, roaming.stop.response)
@@ -114,9 +133,14 @@ async function run(version) {
     } finally {
       replay.free()
     }
-    console.log(JSON.stringify({ version, csms: server.revision, library: server.ocpp,
+    t.diagnostic(JSON.stringify({ version, csms: server.revision, library: server.ocpp,
       initial, limited, callbacks: 4, denied: 1, rows }))
   } finally {
+    if (http) {
+      const closed = once(http, 'close')
+      http.close()
+      await closed
+    }
     await Promise.all(links.map(l => l.close()))
     group.free()
     await roaming.close()
@@ -124,7 +148,9 @@ async function run(version) {
 }
 
 try {
-  for (const version of ['ocpp1.6', 'ocpp2.0.1']) await run(version)
+  for (const version of ['ocpp1.6', 'ocpp2.0.1']) {
+    await test('independent peers ' + version + ' and OCPI 2.3.0', t => run(t, version))
+  }
 } finally {
   await csms.close()
 }

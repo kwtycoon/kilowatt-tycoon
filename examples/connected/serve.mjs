@@ -2,6 +2,7 @@
 // must replace this policy with its own sign-in and site permissions.
 import { createReadStream, readFileSync, realpathSync } from 'node:fs'
 import { realpath, stat } from 'node:fs/promises'
+import { once } from 'node:events'
 import { createServer } from 'node:http'
 import { extname, join, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -26,7 +27,8 @@ async function readBody(req) {
   return JSON.parse(Buffer.concat(chunks).toString())
 }
 
-export async function serve(directory, port = 0) {
+// Supplying a host leaves its clock, connections and lifetime with the caller.
+export async function serve(directory, { port = 0, host: attached } = {}) {
   const root = realpathSync(directory)
   const page = readFileSync(join(root, 'index.html'), 'utf8')
   if (!page.includes('kilowatt_tycoon-') || !page.includes('TrunkApplicationStarted')) {
@@ -35,7 +37,8 @@ export async function serve(directory, port = 0) {
   const html = page.replace('<head>', '<head><script src="/connect.js" defer></script>')
   const script = readFileSync(new URL('./connect.js', import.meta.url))
   const expected = JSON.parse(release_manifest())
-  const host = new Host(Date.now())
+  if (attached !== undefined && !(attached instanceof Host)) throw new TypeError('Expected a Host')
+  const host = attached ?? Host.demo(Date.now())
   const server = createServer(async (req, res) => {
     const address = '127.0.0.1:' + server.address().port
     const origin = 'http://' + address
@@ -88,16 +91,24 @@ export async function serve(directory, port = 0) {
       res.writeHead(req.method === 'POST' ? 400 : 404).end()
     }
   })
-  await new Promise((resolve, reject) => server.once('error', reject).listen(port, '127.0.0.1', resolve))
-  const timer = setInterval(() => host.wake(Date.now()), 100)
-  server.on('close', () => {
-    clearInterval(timer)
-    host.company.free()
-  })
+  try {
+    server.listen(port, '127.0.0.1')
+    await once(server, 'listening')
+  } catch (error) {
+    if (!attached) host.company.free()
+    throw error
+  }
+  if (!attached) {
+    const timer = setInterval(() => host.wake(Date.now()), 100)
+    server.on('close', () => {
+      clearInterval(timer)
+      host.company.free()
+    })
+  }
   return server
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const server = await serve(process.argv[2] ?? 'target/kwt-game-web', Number(process.argv[3] ?? 0))
+  const server = await serve(process.argv[2] ?? 'target/kwt-game-web', { port: Number(process.argv[3] ?? 0) })
   console.log('Open two tabs at http://127.0.0.1:' + server.address().port + '/?network')
 }

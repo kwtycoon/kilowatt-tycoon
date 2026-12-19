@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { OcpiCpo, OcppStation } from './examples/runtime.mjs'
-import { ProtocolGroup } from './examples/protocol-group.mjs'
+import { OcpiCpo, OcppStation, ProtocolGroup } from '@kwt/host/node'
 import { Visit, callback, starts, ends, longVisit, versions } from './protocol-fixture.mjs'
 
 function reconcile(r, frame) {
