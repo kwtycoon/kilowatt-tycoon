@@ -1079,7 +1079,10 @@ fn observe(
             assert!(t.reserved && c.can_book() && garage.active.is_none());
             assert_eq!(game.sessions_completed as usize, t.ledger + 1);
             assert!((c.total_energy_delivered_kwh - 30.).abs() < 0.001);
-            assert!((c.total_revenue - 14.40).abs() < 0.001);
+            let idle = c.idle.expect("booked visit reached meter close");
+            let fee = idle.amount(idle.end.expect("service requires physical disconnection"));
+            assert!((c.total_revenue - 14.40 - fee).abs() < 0.001);
+            assert_eq!(super::idle_revenue(&game), fee);
             game.ledger.verify_cash(game.cash).unwrap();
             println!(
                 "Verified hold at normal speed, full payment, physical departure, reopening from station and releasing the same bay."

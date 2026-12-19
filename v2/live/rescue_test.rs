@@ -577,7 +577,32 @@ fn check(
     );
     assert!(requests.active_for_charger(id).is_none());
     assert_eq!((game.sessions_completed, game.sessions_failed), (1, 0));
-    assert!((site.total_revenue - KWH * PRICE).abs() < 0.001);
+    // The receipt closes before service. A jam keeps the lead seated,
+    // so one distinct idle fee is due when the driver actually unplugs.
+    let idle = c.idle.expect("missing idle interval after a paid visit");
+    let end = idle
+        .end
+        .expect("the driver left with an open idle interval");
+    assert_eq!(idle.receipt, c.receipt.as_ref().unwrap().serial);
+    assert_eq!(idle.per_minute, site.service_strategy.idle_fee_min);
+    let rate_cents = (f64::from(idle.per_minute) * 100.).round();
+    let fee_cents = ((end - idle.start) * rate_cents / 60.).round() as i64;
+    assert!(fee_cents > 0);
+    let energy_cents = (KWH * PRICE * 100.).round() as i64;
+    let total = (energy_cents + fee_cents) as f32 / 100.;
+    for actual in [
+        c.total_revenue,
+        site.total_revenue,
+        game.daily_history.current_day.charging_revenue,
+    ] {
+        assert!(
+            (actual - total).abs() < 0.001,
+            "expected {energy_cents} cents energy and {fee_cents} cents idle, got {actual}"
+        );
+    }
+    let (energy, fees) = super::charging_postings(&game);
+    assert_eq!(energy, [rust_decimal::Decimal::new(energy_cents, 2)]);
+    assert_eq!(fees, [rust_decimal::Decimal::new(fee_cents, 2)]);
     assert_eq!(
         game.ledger.account_balance(Account::RepairParts),
         rust_decimal::Decimal::ZERO
@@ -585,7 +610,7 @@ fn check(
     assert!(game.ledger.is_balanced());
     game.ledger.verify_cash(game.cash).unwrap();
     println!(
-        "Verified {}. A worn lead re-seated before power, two pulls, held car and attached cable, on-site help, one payment and no parts charge. {} frames.",
+        "Verified {}. A worn lead re-seated before power, two pulls, held car and attached cable, on-site help, one energy receipt ({energy_cents} cents), one idle fee ({fee_cents} cents) and no parts charge. {} frames.",
         t.route, t.frames
     );
     t.verified = true;

@@ -561,19 +561,11 @@ fn settle(
     );
     assert_eq!(site.sessions_today as u32, plan.visits);
     assert!(kwh > 0.);
-    assert!((site.total_revenue - kwh * plan.price).abs() < 0.01);
+    assert!((site.total_revenue - kwh * plan.price - super::idle_revenue(game)).abs() < 0.01);
     // Rounding belongs to each finished session, including any partial
     // charge at midnight. Audit the actual postings, down to the cent.
     let mut expected: Vec<_> = test.receipts.values().copied().collect();
-    let mut posted: Vec<_> = game
-        .ledger
-        .journal
-        .iter()
-        .filter(|txn| txn.date == clock.ledger_date())
-        .flat_map(|txn| &txn.postings)
-        .filter(|p| Account::from_beancount_name(p.account.as_ref()) == Some(Account::Charging))
-        .map(|p| -p.amount().unwrap().number)
-        .collect();
+    let (mut posted, _) = super::charging_postings(game);
     expected.sort_unstable();
     posted.sort_unstable();
     assert_eq!(expected.len(), site.sessions_today as usize);

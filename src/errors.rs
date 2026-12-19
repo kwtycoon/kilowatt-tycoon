@@ -53,22 +53,20 @@ use std::fmt;
 
 /// Plugin that configures the global error handling strategy.
 ///
-/// By default, Bevy panics when a fallible system returns an error.
-/// This plugin sets the error handler to log warnings instead,
-/// which is more appropriate for a game where we want to continue
-/// running even if something fails.
+/// Keep recoverable command and validation errors visible. A system panic
+/// can leave a partially applied update, so it must unwind even in the game.
 pub struct ErrorsPlugin;
 
 impl Plugin for ErrorsPlugin {
     fn build(&self, app: &mut App) {
-        // Set the global error handler to warn instead of panic.
-        // This affects:
-        // - Fallible systems that return Result
-        // - Failed command operations (e.g., entity not found)
-        // - System parameter validation failures
-        app.set_error_handler(bevy::ecs::error::warn);
-
-        info!("ErrorsPlugin initialized with warn error handler");
+        app.set_error_handler(|mut error, context| {
+            // A returned Err can have the same severity as a captured panic.
+            // Only the latter carries an unwind payload.
+            if let Some(payload) = error.take_payload() {
+                std::panic::resume_unwind(payload);
+            }
+            bevy::ecs::error::warn(error, context);
+        });
     }
 }
 
@@ -398,6 +396,27 @@ impl WorldExt for World {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[should_panic(expected = "broken simulation invariant")]
+    fn a_panicking_system_cannot_run_again_on_the_next_frame() {
+        let mut app = App::new();
+        fn broken() {
+            panic!("broken simulation invariant");
+        }
+        app.add_plugins(ErrorsPlugin).add_systems(Update, broken);
+        app.update();
+    }
+
+    #[test]
+    fn a_recoverable_system_error_is_still_a_warning() {
+        let mut app = App::new();
+        app.add_plugins(ErrorsPlugin)
+            .add_systems(Update, || -> bevy::prelude::Result {
+                Err("skipped command".into())
+            });
+        app.update();
+    }
 
     #[test]
     fn test_error_display() {

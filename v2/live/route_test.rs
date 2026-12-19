@@ -386,7 +386,11 @@ fn verify(
         assert_eq!(site.driver_schedule.next_driver_index, 2);
         assert_eq!(site.sessions_today, 2);
         assert_eq!(game.sessions_completed, 2);
-        assert!((site.total_revenue - PRICE * site.energy_delivered_kwh_today).abs() < 0.01);
+        let (energy, fees) = super::charging_postings(&game);
+        assert_eq!(energy.len(), 2);
+        assert_eq!(fees.len(), 2);
+        let expected = PRICE * site.energy_delivered_kwh_today + super::idle_revenue(&game);
+        assert!((site.total_revenue - expected).abs() < 0.01);
         assert_eq!(site.energy_delivered_kwh_today, REQUEST * 2.);
         assert!(game.ledger.is_balanced());
         assert!(game.ledger.verify_cash(game.cash).is_ok());

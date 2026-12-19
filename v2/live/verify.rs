@@ -486,6 +486,39 @@ fn drive(
 
 const PRICE: f32 = 0.48;
 
+/// Energy and post-charge occupation both post to Income:Charging.
+/// Keep the individual receipts available for count and rounding checks.
+fn charging_postings(game: &GameState) -> (Vec<rust_decimal::Decimal>, Vec<rust_decimal::Decimal>) {
+    let mut energy = Vec::new();
+    let mut idle = Vec::new();
+    for tx in &game.ledger.journal {
+        if tx.date != game.ledger.current_date {
+            continue;
+        }
+        for p in &tx.postings {
+            if Account::from_beancount_name(p.account.as_ref()) == Some(Account::Charging) {
+                let amount = -p.amount().unwrap().number;
+                if tx.narration.as_ref() == "Post-charge idle fee" {
+                    idle.push(amount);
+                } else {
+                    energy.push(amount);
+                }
+            }
+        }
+    }
+    (energy, idle)
+}
+
+fn idle_revenue(game: &GameState) -> f32 {
+    use rust_decimal::prelude::ToPrimitive;
+    charging_postings(game)
+        .1
+        .iter()
+        .sum::<rust_decimal::Decimal>()
+        .to_f32()
+        .unwrap()
+}
+
 #[allow(clippy::too_many_arguments)]
 fn check(
     mut commands: Commands,
