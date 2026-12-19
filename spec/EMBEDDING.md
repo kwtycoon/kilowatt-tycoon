@@ -64,6 +64,31 @@ The [JSON Schema](embedding.schema.json) ships as `@kwt/host/schema.json`. Its r
 
 A site needs `site` and `layout`. Omit `arrivals_until` for continuous traffic. Use `TrafficProfile.Realistic` or `TrafficProfile.Accelerated` for presets, or a structured `{ custom: { arrivals_per_day: 120 } }` value. The object API rejects non-finite values and unsafe integers before converting to JSON. A deliberate `kw: null` clears a limit.
 
+## Campaign locations and installed layouts
+
+A **location** identifies the authored property. A **layout** selects installed equipment and power settings. The host assigns each instance a numeric `site` ID. Two sites can use the same layout. `OcpiModule.Locations` is the name of the OCPI endpoint that lists live locations.
+
+Import `CampaignLocation` and `LOCATION_INFO` from `@kwt/host/contract`, `@kwt/host` or `@kwt/host/node`. A picker can list every property without starting Wasm.
+
+```js
+import { CampaignLocation, LOCATION_INFO } from '@kwt/host/contract'
+
+const property = LOCATION_INFO[CampaignLocation.QuickChargeExpress]
+console.log(property.name, property.layouts) // QuickCharge Express, ['Express', 'Edison']
+
+const options = Object.values(CampaignLocation).map(id => ({
+  id, label: LOCATION_INFO[id].name, disabled: LOCATION_INFO[id].layouts.length === 0,
+}))
+```
+
+| `CampaignLocation` member | Available `Layout` presets |
+| --- | --- |
+| `FirstStreetStation` | `FirstStreet`, `EightBay` |
+| `QuickChargeExpress` | `Express`, `Edison` |
+| `CentralFleetPlaza`, `ScooterAlley`, `BreakwaterMarina`, `DirtworksDepot`, `FrostpeakResort`, `CanalStreet` | Campaign only. Each has an empty `layouts` list. |
+
+For example, `{ site: 23, layout: Layout.Edison }` and `{ site: 41, layout: Layout.Express }` run two instances of QuickCharge Express with different equipment. In Rust, use `kwt_server::{CampaignLocation, Layout}` or the same exports through `kwt_company::server`. Iterate `CampaignLocation::ALL`, use `location.name()` and `location.layouts()` to populate a picker, and call `Layout::Edison.location()` to look up its property.
+
 ## Attach charging protocols in Node
 
 This standalone TypeScript example configures the current cabinets, sets a ceiling before the first tick and reads the OCPI inventory. `ProtocolGroup.attach` creates one station per installed cabinet and one CPO. The embedding application connects peers and drives the [clock and protocol loop](PROTOCOL_INTEGRATION.md#follow-utc-or-replay-the-same-run).

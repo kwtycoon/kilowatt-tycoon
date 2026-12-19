@@ -1,6 +1,45 @@
 //! Shared site identity and local grid coordinates.
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
+
+macro_rules! campaign_locations {
+    ($($id:ident => ($label:literal, $file:literal)),+ $(,)?) => {
+        /// A campaign property. A host assigns a separate SiteId to each
+        /// instance of a supported Layout, including repeated locations.
+        #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+        pub enum CampaignLocation { $($id),+ }
+
+        impl CampaignLocation {
+            pub const ALL: &'static [Self] = &[$(Self::$id),+];
+
+            pub const fn name(self) -> &'static str {
+                match self { $(Self::$id => $label),+ }
+            }
+
+            #[cfg(feature = "northstar")]
+            pub(crate) const fn map_file(self) -> &'static str {
+                match self { $(Self::$id => $file),+ }
+            }
+
+            pub const fn map_path(self) -> &'static str {
+                match self { $(Self::$id => concat!("maps/", $file)),+ }
+            }
+        }
+    }
+}
+
+campaign_locations! {
+    FirstStreetStation => ("First Street Station", "01_first_street.tmx"),
+    QuickChargeExpress => ("QuickCharge Express", "02_quick_charge_express.tmx"),
+    CentralFleetPlaza => ("Central Fleet Plaza", "03_central_fleet_plaza.tmx"),
+    ScooterAlley => ("Scooter Alley", "04_scooter_alley.tmx"),
+    BreakwaterMarina => ("Breakwater Marina", "05_breakwater_marina.tmx"),
+    DirtworksDepot => ("Dirtworks Depot", "06_dirtworks_depot.tmx"),
+    FrostpeakResort => ("Frostpeak Resort", "07_frostpeak_resort.tmx"),
+    CanalStreet => ("Canal Street", "08_canal_street.tmx"),
+}
+
 /// Unique identifier for a site instance
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]

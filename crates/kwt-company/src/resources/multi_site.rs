@@ -12,7 +12,7 @@ use super::{
 };
 use crate::components::power::{PhaseLoads, VoltageState};
 
-pub use kwt_engine::site::SiteId;
+pub use kwt_engine::site::{CampaignLocation, SiteId};
 
 /// Spacing between sites in world coordinates (pixels)
 pub const SITE_SPACING: f32 = 2000.0;
@@ -44,18 +44,22 @@ pub enum SiteArchetype {
 }
 
 impl SiteArchetype {
+    pub const fn location(self) -> CampaignLocation {
+        match self {
+            Self::ParkingLot => CampaignLocation::FirstStreetStation,
+            Self::GasStation => CampaignLocation::QuickChargeExpress,
+            Self::FleetDepot => CampaignLocation::CentralFleetPlaza,
+            Self::ScooterHub => CampaignLocation::ScooterAlley,
+            Self::Marina => CampaignLocation::BreakwaterMarina,
+            Self::Dirtworks => CampaignLocation::DirtworksDepot,
+            Self::Frostpeak => CampaignLocation::FrostpeakResort,
+            Self::Curbside => CampaignLocation::CanalStreet,
+        }
+    }
+
     /// Path under assets/. The campaign loader and windowless fixtures use the same maps.
     pub const fn map_path(self) -> &'static str {
-        match self {
-            Self::ParkingLot => "maps/01_first_street.tmx",
-            Self::GasStation => "maps/02_quick_charge_express.tmx",
-            Self::FleetDepot => "maps/03_central_fleet_plaza.tmx",
-            Self::ScooterHub => "maps/04_scooter_alley.tmx",
-            Self::Marina => "maps/05_breakwater_marina.tmx",
-            Self::Dirtworks => "maps/06_dirtworks_depot.tmx",
-            Self::Frostpeak => "maps/07_frostpeak_resort.tmx",
-            Self::Curbside => "maps/08_canal_street.tmx",
-        }
+        self.location().map_path()
     }
 
     /// Get display name for this archetype
@@ -64,11 +68,7 @@ impl SiteArchetype {
             SiteArchetype::ParkingLot => "Parking Lot",
             SiteArchetype::GasStation => "Gas Station",
             SiteArchetype::FleetDepot => "Fleet Depot",
-            SiteArchetype::ScooterHub => "Scooter Alley",
-            SiteArchetype::Marina => "Breakwater Marina",
-            SiteArchetype::Dirtworks => "Dirtworks Depot",
-            SiteArchetype::Frostpeak => "Frostpeak Resort",
-            SiteArchetype::Curbside => "Canal Street",
+            _ => self.location().name(),
         }
     }
 

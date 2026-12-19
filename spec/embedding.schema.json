@@ -414,6 +414,20 @@
       ],
       "type": "object"
     },
+    "CampaignLocation": {
+      "description": "A campaign property. A host assigns a separate SiteId to each\ninstance of a supported Layout, including repeated locations.",
+      "enum": [
+        "FirstStreetStation",
+        "QuickChargeExpress",
+        "CentralFleetPlaza",
+        "ScooterAlley",
+        "BreakwaterMarina",
+        "DirtworksDepot",
+        "FrostpeakResort",
+        "CanalStreet"
+      ],
+      "type": "string"
+    },
     "ChargerId": {
       "additionalProperties": false,
       "description": "Serials increase on installation, even for the same model at the same pad.",
@@ -2627,6 +2641,54 @@
   "title": "PollRequest",
   "type": "object",
   "x-kwt": {
+    "campaign_locations": [
+      {
+        "id": "FirstStreetStation",
+        "layouts": [
+          "FirstStreet",
+          "EightBay"
+        ],
+        "name": "First Street Station"
+      },
+      {
+        "id": "QuickChargeExpress",
+        "layouts": [
+          "Express",
+          "Edison"
+        ],
+        "name": "QuickCharge Express"
+      },
+      {
+        "id": "CentralFleetPlaza",
+        "layouts": [],
+        "name": "Central Fleet Plaza"
+      },
+      {
+        "id": "ScooterAlley",
+        "layouts": [],
+        "name": "Scooter Alley"
+      },
+      {
+        "id": "BreakwaterMarina",
+        "layouts": [],
+        "name": "Breakwater Marina"
+      },
+      {
+        "id": "DirtworksDepot",
+        "layouts": [],
+        "name": "Dirtworks Depot"
+      },
+      {
+        "id": "FrostpeakResort",
+        "layouts": [],
+        "name": "Frostpeak Resort"
+      },
+      {
+        "id": "CanalStreet",
+        "layouts": [],
+        "name": "Canal Street"
+      }
+    ],
     "interface": 5,
     "max_requests": 32,
     "ocpi": {

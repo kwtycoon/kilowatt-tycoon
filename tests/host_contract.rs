@@ -6,7 +6,8 @@ use kwt_company::{Company, player};
 use kwt_ocpi::{CommandKind, status, types};
 use kwt_ocpp::{Version, message_type};
 use kwt_server::{
-    BusinessReport, ChargerStatus, Config, HZ, InstalledCharger, NetworkClock, Operation, Scenario,
+    BusinessReport, CampaignLocation, ChargerStatus, Config, HZ, InstalledCharger, NetworkClock,
+    Operation, Scenario,
 };
 use schemars::generate::SchemaSettings;
 use serde_json::{Value, json};
@@ -15,8 +16,15 @@ use std::{fs, path::Path};
 fn contract() -> Value {
     // The root describes a player poll. Other entry points are individually
     // addressable as JSON Schema references under #/definitions.
+    assert!(
+        kwt_company::resources::SiteArchetype::all_variants()
+            .iter()
+            .map(|kind| kind.location())
+            .eq(CampaignLocation::ALL.iter().copied())
+    );
     let mut generator = SchemaSettings::draft07().into_generator();
     generator.subschema_for::<Config>();
+    generator.subschema_for::<CampaignLocation>();
     generator.subschema_for::<Scenario>();
     generator.subschema_for::<Operation>();
     generator.subschema_for::<kwt_ocpi::Config>();
@@ -61,6 +69,11 @@ fn contract() -> Value {
         "interface": Company::INTERFACE_VERSION,
         "tick_hz": HZ,
         "max_requests": player::MAX_REQUESTS,
+        "campaign_locations": CampaignLocation::ALL.iter().map(|location| json!({
+            "id": location,
+            "name": location.name(),
+            "layouts": location.layouts().collect::<Vec<_>>(),
+        })).collect::<Vec<_>>(),
         "ocpp_message_type": {
             "CALL": message_type::CALL,
             "CALL_RESULT": message_type::CALL_RESULT,

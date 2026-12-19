@@ -6,8 +6,11 @@ import {
   PlayerInputKind, readClock, readEquipment, readReport, StrategyControl, TrafficProfile,
   type CommandOutcome, type GameCommand, type Intent, type SiteConfig,
 } from '@kwt/host'
-import { ControlRequest, type PollRequest } from '@kwt/host/contract'
+import { CampaignLocation, ControlRequest, LOCATION_INFO, type PollRequest } from '@kwt/host/contract'
 
+const location: CampaignLocation = CampaignLocation.QuickChargeExpress
+const presets: readonly Layout[] = LOCATION_INFO[location].layouts
+const label: string = LOCATION_INFO[CampaignLocation.CanalStreet].name
 const site: SiteConfig = { site: 1, layout: Layout.Express, traffic_profile: TrafficProfile.Accelerated }
 const custom: TrafficProfile = { custom: { arrivals_per_day: 325, dc_kwh: [5, 50] } }
 const company = createCompany({ networkId: 'west', sites: [site, { ...site, site: 2, traffic_profile: custom }] })
@@ -45,6 +48,12 @@ const profit: number = readReport(company).operating_profit_cents
 
 // Each directive must report a real type error. A permissive object or
 // string silently replacing the public union will fail the package check.
+// @ts-expect-error campaign properties are not installed presets
+createCompany({ networkId: 'west', sites: [{ site: 1, layout: CampaignLocation.QuickChargeExpress }] })
+// @ts-expect-error a location is not a host-assigned site ID
+createCompany({ networkId: 'west', sites: [{ site: location, layout: Layout.Express }] })
+// @ts-expect-error immutable list of installable layouts
+LOCATION_INFO[location].layouts.push(Layout.FirstStreet)
 // @ts-expect-error misspelled member
 const typo = Layout.Expres
 // @ts-expect-error wrong wire spelling

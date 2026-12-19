@@ -5,7 +5,7 @@ use crate::{
     grid::{ChargerPadType, SiteGrid, layout::SiteTemplateData, map::site_from_map},
     lifecycle::{DriverData, DriverSchedule},
     period::HZ,
-    site::SiteId,
+    site::{CampaignLocation, SiteId},
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -268,16 +268,31 @@ layouts! {
     EightBay,
 }
 
-impl Layout {
-    pub fn parking_lot(self) -> bool {
-        matches!(self, Self::FirstStreet | Self::EightBay)
+impl CampaignLocation {
+    /// Installed presets for this property. Campaign-only locations have none.
+    pub fn layouts(self) -> impl Iterator<Item = Layout> {
+        Layout::ALL
+            .iter()
+            .copied()
+            .filter(move |layout| layout.location() == self)
     }
-    pub(super) fn source(self) -> (&'static str, (i32, i32)) {
-        if self.parking_lot() {
-            ("01_first_street.tmx", (13, 1))
-        } else {
-            ("02_quick_charge_express.tmx", (14, 1))
+}
+
+impl Layout {
+    pub const fn location(self) -> CampaignLocation {
+        match self {
+            Self::FirstStreet | Self::EightBay => CampaignLocation::FirstStreetStation,
+            Self::Express | Self::Edison => CampaignLocation::QuickChargeExpress,
         }
+    }
+
+    pub fn parking_lot(self) -> bool {
+        self.location() == CampaignLocation::FirstStreetStation
+    }
+
+    pub(super) fn source(self) -> (&'static str, (i32, i32)) {
+        let file = self.location().map_file();
+        (file, if self.parking_lot() { (13, 1) } else { (14, 1) })
     }
 
     /// Load and validate all equipment on the station grid.
@@ -427,6 +442,21 @@ impl Layout {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn advertised_layouts_install_on_their_actual_campaign_maps() {
+        let mut layouts = Vec::new();
+        for &location in CampaignLocation::ALL {
+            for layout in location.layouts() {
+                let plan = layout.installed(Maps::Bundled).unwrap();
+                assert_eq!(plan.template.name, location.name());
+                assert_eq!(layout.location(), location);
+                layouts.push(layout);
+            }
+        }
+        assert_eq!(layouts.len(), Layout::ALL.len());
+        assert!(Layout::ALL.iter().all(|layout| layouts.contains(layout)));
+    }
 
     #[test]
     fn embedded_references_are_relative_to_the_asset_root() {

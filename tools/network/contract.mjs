@@ -85,6 +85,20 @@ export async function buildContract(root, manifest) {
       types.push('export type ' + name + ' = (typeof ' + name + ')[keyof typeof ' + name + ']')
     }
   }
+  const locations = data.campaign_locations
+  assert.deepEqual(locations.map(entry => entry.id), Object.values(tables.get('CampaignLocation')))
+  assert.deepEqual(locations.flatMap(entry => entry.layouts).sort(), Object.values(tables.get('Layout')).sort(),
+    'Every supported layout must belong to exactly one campaign location')
+  js.push('export const LOCATION_INFO = Object.freeze({')
+  for (const { id, name, layouts } of locations) {
+    js.push('  ' + JSON.stringify(id) + ': Object.freeze({ name: ' + JSON.stringify(name) +
+      ', layouts: Object.freeze(' + JSON.stringify(layouts) + ') }),')
+  }
+  js.push('})')
+  types.push('/** An empty layouts list denotes a campaign-only location. */',
+    'export declare const LOCATION_INFO: {',
+    '  readonly [location in CampaignLocation]: { readonly name: string, readonly layouts: readonly Layout[] }',
+    '}')
   const hostActions = [...new Set(data.ocpp.flatMap(v => {
     for (const action of v.host_actions) assert.ok(v.actions.includes(action))
     return v.host_actions

@@ -5,8 +5,29 @@ use kwt_engine::{
     equipment::{InstalledPad, SiteInstallation},
     grid::{ChargerPadType, Equipment, SiteGrid, map::site_from_map},
     power::Transformer,
-    site::{BelongsToSite, SiteId, SiteRoot},
+    site::{BelongsToSite, CampaignLocation, SiteId, SiteRoot},
 };
+
+#[test]
+fn campaign_location_catalogue_matches_the_authored_properties() {
+    let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+    let mut files = std::fs::read_dir(assets.join("maps"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|file| file.extension().is_some_and(|ext| ext == "tmx"))
+        .collect::<std::collections::HashSet<_>>();
+    for &location in CampaignLocation::ALL {
+        let path = assets.join(location.map_path());
+        assert!(
+            files.remove(&path),
+            "missing or duplicate property {path:?}"
+        );
+        let map = tiled::Loader::new().load_tmx_map(path).unwrap();
+        let (template, _) = site_from_map(&map).unwrap();
+        assert_eq!(location.name(), template.name);
+    }
+    assert!(files.is_empty(), "uncatalogued campaign maps {files:?}");
+}
 
 fn sync(world: &mut World, site: SiteInstallation) {
     world

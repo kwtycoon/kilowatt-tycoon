@@ -7,7 +7,7 @@ import { test } from 'node:test'
 import * as contract from '@kwt/host/contract'
 import {
   ActionKind, CommandStatus, ControlRequest, createCompany, createCpo, createStation, executeGame, handleOcpi,
-  Host, Layout, OcpiMethod, OcpiModule, OcpiVersion, OcppAction, OcppVersion,
+  CampaignLocation, Host, Layout, LOCATION_INFO, OcpiMethod, OcpiModule, OcpiVersion, OcppAction, OcppVersion,
   OcpiCommand, ocpiCommand, OcpiStatus, OcppMessageType, receiveOcpp, sendOcpp, takeOcpp,
   operate, OperationKind, ProtocolGroup, readClock, readEquipment, readReport,
   release_manifest, StrategyControl, TICK_HZ, TrafficProfile,
@@ -51,6 +51,34 @@ test('contract constants are frozen and agree with the installed guest and schem
   assert.equal(OcppVersion.V201, 'ocpp2.0.1')
   assert.equal(OcpiMethod.Get, 'GET')
   assert.equal(CommandStatus.Pending, 'pending')
+})
+
+test('campaign locations advertise only layouts the host can start', () => {
+  assert.equal(contract.CampaignLocation, CampaignLocation)
+  assert.equal(contract.LOCATION_INFO, LOCATION_INFO)
+  assert.equal(Object.keys(CampaignLocation).length, 8)
+  assert.deepEqual(LOCATION_INFO[CampaignLocation.QuickChargeExpress], {
+    name: 'QuickCharge Express', layouts: [Layout.Express, Layout.Edison],
+  })
+  assert.deepEqual(LOCATION_INFO[CampaignLocation.FirstStreetStation].layouts, [Layout.FirstStreet, Layout.EightBay])
+  assert.deepEqual(LOCATION_INFO[CampaignLocation.CanalStreet].layouts, [])
+  const sites = []
+  for (const id of Object.values(CampaignLocation)) {
+    const info = LOCATION_INFO[id]
+    assert.ok(Object.isFrozen(info) && Object.isFrozen(info.layouts))
+    assert.equal(typeof info.name, 'string')
+    for (const layout of info.layouts) sites.push({ site: sites.length + 23, layout })
+    check('SiteConfig', { site: 23, layout: id }, false)
+    assert.throws(() => createCompany({ ...options, sites: [{ site: 23, layout: id }] }))
+  }
+  assert.deepEqual(sites.map(s => s.layout).sort(), Object.values(Layout).sort())
+  const company = createCompany({ ...options, sites })
+  try {
+    const ids = new Set(readEquipment(company).map(charger => charger.id.location))
+    assert.deepEqual(ids, new Set(sites.map(s => s.site)))
+  } finally {
+    company.free()
+  }
 })
 
 test('structured company, game, operator, and player messages agree with their schemas', t => {

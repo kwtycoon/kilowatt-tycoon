@@ -32,6 +32,7 @@ pub use kwt_engine::{
     metering::posted_amount,
     period::HZ,
     pricing::{DynamicPricingConfig, PricingMode},
+    site::CampaignLocation,
 };
 pub use network::{Command, Network};
 pub use observe::{Event as VisitEvent, Observations, Outlet, PowerConstraint, Visit};
