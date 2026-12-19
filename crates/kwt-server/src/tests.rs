@@ -854,6 +854,88 @@ fn checkpoint_keeps_worker_and_stuck_driver_in_sync() {
 }
 
 #[test]
+fn refit_checks_the_entire_cabinet_order_before_publishing_anything() {
+    use kwt_engine::{control::OutletControl, grid::ChargerPadType};
+    let mut n = Network::new(vec![Config {
+        arrivals_until: 0,
+        supervised: true,
+        ..Config::accelerated(1, Layout::Express)
+    }])
+    .unwrap();
+    n.step();
+    let site = n.sites[&1].site();
+    let pad = site.pads[1];
+    let retained = site.pads[0];
+    let mut grid = site.grid.clone();
+    let model = grid.get_tile(pad.0, pad.1).unwrap().charger_type.unwrap();
+    grid.remove_equipment(pad.0, pad.1).unwrap();
+    n.refit(1, grid.clone()).unwrap();
+    grid.install_at_pad(pad, model).unwrap();
+    let setup = ChargerSetup {
+        pad,
+        model,
+        finish: 2,
+        swivel: true,
+        video_ad_enabled: false,
+    };
+    let wrong = if model == ChargerPadType::L2 {
+        ChargerPadType::DCFC150
+    } else {
+        ChargerPadType::L2
+    };
+    let cursor = n.event_cursor();
+    let before = n.snapshot_for(|_| true);
+    let serial = n.sites[&1].next_charger;
+    for invalid in [
+        setup,
+        ChargerSetup { finish: 3, ..setup },
+        ChargerSetup {
+            pad: retained,
+            ..setup
+        },
+        ChargerSetup {
+            pad: (-1, 0),
+            ..setup
+        },
+        ChargerSetup {
+            model: wrong,
+            ..setup
+        },
+    ] {
+        assert!(n.refit_with(1, grid.clone(), &[invalid, setup]).is_err());
+        assert_eq!(n.event_cursor(), cursor);
+        assert_eq!(n.sites[&1].next_charger, serial);
+        assert!(
+            n.snapshot_for(|_| true) == before,
+            "refusal changed the station"
+        );
+    }
+    n.refit_with(1, grid, &[setup]).unwrap();
+    let station = &n.sites[&1];
+    let (index, outlet) = station
+        .observations()
+        .outlets
+        .iter()
+        .enumerate()
+        .find(|(_, o)| o.pad == pad)
+        .unwrap();
+    assert_eq!(outlet.finish, 2);
+    assert_eq!(outlet.charger_id.serial, serial);
+    let entity = station.entity(index).unwrap();
+    let unit = station.world().get::<Charger>(entity).unwrap();
+    assert_eq!(unit.connectors.finish, outlet.finish);
+    assert!(unit.connectors.reinforced_guide[0]);
+    assert!(
+        station
+            .world()
+            .get::<OutletControl>(entity)
+            .unwrap()
+            .supervised
+    );
+    assert_eq!(n.events_since(cursor).unwrap().events.len(), 1);
+}
+
+#[test]
 fn refit_preserves_the_running_sale_and_resumes_the_edited_lot() {
     let mut n = Network::new(vec![Config::accelerated(1, Layout::Express)]).unwrap();
     for _ in 0..720 {

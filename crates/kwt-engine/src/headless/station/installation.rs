@@ -1,6 +1,7 @@
 //! Reconcile a host-approved equipment purchase or sale between two ticks.
 //! Cars, meters, requests and the station clock stay in the same world.
 use super::*;
+use crate::{control::OutletControl, equipment::ChargerSetup};
 use crate::{
     driver::Driver, equipment::InstalledPad, grid::TileContent, navigation::sync_grid_nav,
 };
@@ -38,7 +39,19 @@ impl Station {
     /// The caller owns build rules and pricing. Refuse removal of a unit
     /// referenced by any visit, job or unresolved repair. The caller can
     /// first withdraw it and allow the current customer to finish.
-    pub fn refit(&mut self, mut grid: SiteGrid) -> Result<(), &'static str> {
+    pub fn refit(&mut self, grid: SiteGrid) -> Result<(), &'static str> {
+        self.refit_with(grid, None, &[])
+    }
+
+    /// Commit a refit with preconfigured cabinets. A managed station supplies
+    /// its admission mode so the first command at this tick sees a live outlet.
+    /// Unmanaged stations omit the control component.
+    pub fn refit_with(
+        &mut self,
+        mut grid: SiteGrid,
+        supervised: Option<bool>,
+        cabinets: &[ChargerSetup],
+    ) -> Result<(), &'static str> {
         let site = self.site();
         if !installation::same_lot(&site.grid, &grid) {
             return Err("invalid lot geometry");
@@ -69,6 +82,19 @@ impl Station {
                     .get_by_position(site.id, x, y)
                     .ok_or("unknown cabinet")?;
                 removed.push(id);
+            }
+        }
+        // A kit may only target a new cabinet, once. Check this before
+        // reserving entities, changing navigation or removing old equipment.
+        let mut options = BTreeMap::new();
+        for setup in cabinets {
+            let (x, y) = setup.pad;
+            if !remaining.contains(&setup.pad)
+                || grid.get_tile(x, y).and_then(|tile| tile.charger_type) != Some(setup.model)
+                || setup.finish > 2
+                || options.insert(setup.pad, setup).is_some()
+            {
+                return Err("invalid cabinet setup");
             }
         }
         ordered.extend(remaining);
@@ -110,8 +136,18 @@ impl Station {
             if !failures {
                 c.connector_jam_chance = 0.;
             }
+            if let Some(setup) = c.grid_position.and_then(|pad| options.get(&pad)) {
+                c.fit_cable_kit(setup.finish, setup.swivel);
+                c.video_ad_enabled = setup.video_ad_enabled;
+            }
             let id = lot.spawn_charger(&mut commands, model, c);
             commands.entity(id).insert(Binding::default());
+            if let Some(supervised) = supervised {
+                commands.entity(id).insert(OutletControl {
+                    supervised,
+                    ..default()
+                });
+            }
         }
         lot.reconcile_transformers(&mut commands, &mut grid, banks.iter(w));
         let mut nav = w

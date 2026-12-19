@@ -87,9 +87,7 @@ impl Kit {
     }
 
     pub fn install<O>(self, c: &mut kwt_engine::charger::Charger<O>) {
-        c.connectors.finish = if self.finish <= 2 { self.finish } else { 0 };
-        let count = c.lead_count();
-        c.connectors.reinforced_guide = std::array::from_fn(|i| self.swivel && i < count);
+        c.fit_cable_kit(self.finish, self.swivel);
     }
 }
 

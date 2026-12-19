@@ -1131,3 +1131,108 @@ fn technician_rate_locks_at_booking_before_coverage_including_automatic_dispatch
         assert!(resumed.campaign.game.ledger.is_balanced());
     }
 }
+
+/// A host commits a whole purchase in one command. Pending scene work belongs
+/// only to a solo save. An invalid kit must never cost a cabinet or a payment.
+#[test]
+fn an_uncommitted_kit_cannot_partially_sell_a_cabinet_or_survive_restore() {
+    use crate::systems::garage::Purchase;
+
+    let mut host = quiet();
+    play(
+        &mut host,
+        1,
+        Action::Hero {
+            order: Order::Guard { outlet: 1 },
+        },
+    );
+    let station = &host.network.sites[&1];
+    let sale = GameCommand::bind(
+        host.network.id().clone(),
+        1,
+        station.site().installation,
+        &station.observations().outlets,
+        Action::Build {
+            tool: BuildTool::Sell,
+            tile: station.site().pads[1],
+            kit: Kit::default(),
+        },
+    )
+    .unwrap();
+    host.campaign
+        .sites
+        .get_site_mut(SiteId(1))
+        .unwrap()
+        .pending_charger_kits
+        .push(Purchase {
+            pad: (-1, -1),
+            model: ChargerPadType::L2,
+            kit: Kit::default(),
+        });
+    let invalid = host.checkpoint().unwrap();
+    let before = host.snapshot_for(|_| true);
+    let cursor = host.network.event_cursor();
+    let equipment = host.network.equipment().collect::<Vec<_>>();
+    assert_eq!(host.execute_game(&sale).status, CommandStatus::Rejected);
+    assert_eq!(host.network.event_cursor(), cursor);
+    assert_eq!(host.network.equipment().collect::<Vec<_>>(), equipment);
+    assert!(
+        host.snapshot_for(|_| true) == before,
+        "failed sale changed the company"
+    );
+    assert!(Company::restore(&invalid).is_err());
+}
+
+#[test]
+fn a_rejected_refit_keeps_the_meter_ledger_and_active_visit() {
+    let mut host = Company::new(vec![Config::accelerated(1, kwt_server::Layout::Express)]).unwrap();
+    for _ in 0..720 {
+        host.step();
+    }
+    let station = &host.network.sites[&1];
+    let outlet = station
+        .observations()
+        .outlets
+        .iter()
+        .find(|o| o.charging && o.wh > 0.)
+        .unwrap();
+    let pad = outlet.pad;
+    let session = outlet.contact.as_ref().unwrap().session;
+    let before = host.snapshot_for(|_| true);
+    for (tile, finish) in [((-1, -1), 0), (pad, 3), (pad, 0)] {
+        let station = &host.network.sites[&1];
+        let command = GameCommand::bind(
+            host.network.id().clone(),
+            1,
+            station.site().installation,
+            &station.observations().outlets,
+            Action::Build {
+                tool: BuildTool::Sell,
+                tile,
+                kit: Kit {
+                    finish,
+                    ..Kit::default()
+                },
+            },
+        )
+        .unwrap();
+        assert_eq!(host.execute_game(&command).status, CommandStatus::Rejected);
+        assert!(
+            host.snapshot_for(|_| true) == before,
+            "a rejected refit changed the live station"
+        );
+    }
+    let mut twin = Company::restore(&host.checkpoint().unwrap()).unwrap();
+    for _ in 0..HZ {
+        host.step();
+        twin.step();
+    }
+    let outlet = twin.network.sites[&1]
+        .observations()
+        .outlets
+        .iter()
+        .find(|o| o.pad == pad)
+        .unwrap();
+    assert_eq!(outlet.contact.as_ref().unwrap().session, session);
+    assert_eq!(host.business_report(), twin.business_report());
+}

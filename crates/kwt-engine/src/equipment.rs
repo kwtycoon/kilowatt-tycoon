@@ -149,7 +149,25 @@ impl SiteGrid {
     }
 }
 
+/// Physical options for one new cabinet, bound to the purchased pad and model.
+/// A refit never changes the options on retained equipment.
+#[derive(Clone, Copy, Debug)]
+pub struct ChargerSetup {
+    pub pad: (i32, i32),
+    pub model: ChargerPadType,
+    pub finish: u8,
+    pub swivel: bool,
+    pub video_ad_enabled: bool,
+}
+
 impl<O> Charger<O> {
+    /// Fit only the leads that exist on this model.
+    pub fn fit_cable_kit(&mut self, finish: u8, swivel: bool) {
+        self.connectors.finish = if finish <= 2 { finish } else { 0 };
+        let count = self.lead_count();
+        self.connectors.reinforced_guide = std::array::from_fn(|i| swivel && i < count);
+    }
+
     /// Factory configuration. The host may fit a purchased kit before spawning.
     pub fn from_pad(pad: (i32, i32), model: ChargerPadType, number: u64) -> Self {
         Self {

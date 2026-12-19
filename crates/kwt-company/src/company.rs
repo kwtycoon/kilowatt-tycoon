@@ -19,6 +19,7 @@ use std::collections::BTreeMap;
 
 mod accounts;
 mod activity;
+mod construction;
 pub use activity::{Activity, Fact, HISTORY};
 mod hero;
 mod service;
@@ -379,66 +380,15 @@ impl Company {
         let hero = state.heroes.get_mut(&id).ok_or("missing operator")?;
         match &command.action {
             Action::Build { tool, tile, kit } => {
-                if kit.finish > 2
-                    || (tool.charger_model().is_some()
-                        && !Wiring::choices(*tool).contains(&kit.wiring))
-                    || !site.grid.is_valid(tile.0, tile.1)
-                {
-                    return Err("invalid build selection");
-                }
-                // Stage both sides of the transaction. A customer can still
-                // be approaching a cabinet that looked idle on the client.
-                let mut lot = site.clone();
-                lot.grid = station.site().grid.clone();
-                let mut ledger = state.game.clone();
-                let damage = |e| {
-                    station
-                        .world()
-                        .get::<Transformer>(e)
-                        .map_or((false, false), |t| (t.on_fire || t.destroyed, t.destroyed))
-                };
-                if !transaction::transact(*tool, &mut ledger, &mut lot, *kit, *tile, damage) {
-                    return Err("unavailable placement or insufficient funds");
-                }
-                self.network.refit(id, lot.grid.clone())?;
-                let station = &self.network.sites[&id];
-                lot.grid = station.site().grid.clone();
-                hero.check_target(station);
-                lot.charger_count = station.site().pads.len();
-                for purchase in lot.pending_charger_kits.drain(..) {
-                    let station = self.network.sites.get_mut(&id).unwrap();
-                    let i = station
-                        .site()
-                        .pads
-                        .iter()
-                        .position(|p| *p == purchase.pad)
-                        .ok_or("missing purchased pad")?;
-                    let entity = station.entity(i)?;
-                    let advertising = lot.pending_video_ad_chargers.remove(&purchase.pad) && {
-                        use rand::{Rng, SeedableRng};
-                        // Each installation gets one reproducible fill decision.
-                        let seed = station.config.seed
-                            ^ (u64::from(id) << 32)
-                            ^ station.site().installation;
-                        rand::rngs::StdRng::seed_from_u64(seed).random::<f32>()
-                            < lot.service_strategy.advertiser_interest_probability()
-                    };
-                    let charger = station.observations().outlets[i].charger_id;
-                    {
-                        let mut unit = station
-                            .world_mut()
-                            .get_mut::<Charger>(entity)
-                            .ok_or("missing purchased charger")?;
-                        unit.video_ad_enabled = advertising;
-                        purchase.kit.install(&mut unit);
-                    }
-                    // A join or checkpoint may follow this command immediately.
-                    self.network.refresh_charger(charger)?;
-                }
-                lot.pending_video_ad_chargers.clear();
-                lot.service_strategy.sync_from_grid(&lot.grid);
-                *site = lot;
-                state.game = ledger;
+                construction::build(
+                    &mut self.network,
+                    site,
+                    hero,
+                    &mut state.game,
+                    *tool,
+                    *tile,
+                    *kit,
+                )?;
             }
             Action::Upgrade { id } => {
                 site.site_upgrades
@@ -723,6 +673,7 @@ impl Company {
                 .ok_or("missing station")?;
             if site.id.0 != id
                 || site.grid.revision != station.site().grid.revision
+                || !construction::settled(site)
                 || !site.power_history.valid()
                 || site.service_strategy.pricing != station.site().pricing
             {

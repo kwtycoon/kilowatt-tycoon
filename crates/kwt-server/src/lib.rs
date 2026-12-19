@@ -4,6 +4,7 @@ pub use command::*;
 pub use control::Input;
 pub use events::*;
 pub use identity::*;
+pub use kwt_engine::equipment::ChargerSetup;
 pub mod adapter;
 mod business;
 mod command;
