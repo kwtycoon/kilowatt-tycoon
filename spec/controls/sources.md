@@ -92,8 +92,8 @@ In [browser surfaces](browser.md), `Html` names an input or button ID in [index.
 | Pause | [PauseMenuButton](../../src/states/pause.rs) |
 | End | [GameOverButton](../../src/states/game_over.rs) |
 | Tour | [Action](../../v2/live/frostpeak/takeoff/controls.rs) |
-| Control | [ControlRequest](../../src/network.rs) |
-| Intent | [Intent](../../src/network.rs) |
+| Control | [ControlRequest](../../crates/kwt-company/src/player.rs) |
+| Intent | [Intent](../../crates/kwt-company/src/player.rs) |
 | Game | [Action](../../crates/kwt-company/src/company.rs) |
 | Order | [Order](../../crates/kwt-company/src/company/hero.rs) |
 | Network | [Command](../../crates/kwt-server/src/network.rs) |
