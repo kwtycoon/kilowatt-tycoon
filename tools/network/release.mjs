@@ -10,6 +10,7 @@ import { pathToFileURL } from 'node:url'
 
 const [, , mode, output] = process.argv
 const root = resolve(output)
+const commit = /^[0-9a-f]{40}$/
 async function fingerprint(directory, file) {
   const path = join(directory, file)
   const hash = createHash('sha256')
@@ -42,7 +43,12 @@ async function packageGuides() {
     ['EMBEDDING.md', 'EMBEDDING.md'],
   ])
   for (const [from, to] of guides) {
-    const text = await readFile(new URL('../../spec/' + from, import.meta.url), 'utf8')
+    let text = await readFile(new URL('../../spec/' + from, import.meta.url), 'utf8')
+    if (from === 'EMBEDDING.md' && commit.test(ref)) {
+      // The standalone guide pins a known example. An installed guide must
+      // use the same Rust checkout as this particular Wasm guest.
+      text = text.replace(/^(kwt-company = .*?rev = ")[0-9a-f]{40}"/m, (_, prefix) => prefix + ref + '"')
+    }
     const installed = text.replace(/\]\(([^)]+)\)/g, (_, link) => {
       const [name] = link.split('#')
       if (!name || name === 'embedding.schema.json') return '](' + link + ')'
@@ -82,7 +88,7 @@ if (mode === 'host') {
   const path = join(root, 'package.json')
   const pkg = JSON.parse(await readFile(path))
   pkg.version = info.company
-  if (/^[0-9a-f]{40}$/.test(revision)) pkg.gitHead = revision
+  if (commit.test(revision)) pkg.gitHead = revision
   await write(path, pkg)
   info.bindings = await Promise.all(bindings.map(file => fingerprint(root, file)))
   await write(join(root, 'manifest.json'), info)

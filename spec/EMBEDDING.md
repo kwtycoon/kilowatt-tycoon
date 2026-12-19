@@ -129,7 +129,7 @@ Use `kwt-company` with its default features. This development revision is availa
 
 ```toml
 [dependencies]
-kwt-company = { git = "https://github.com/kwtycoon/kilowatt-tycoon", rev = "369b56cb869563339ca6d43631eb09c2d453c7f7" }
+kwt-company = { git = "https://github.com/kwtycoon/kilowatt-tycoon", rev = "0a894e672249c1718f0c0cc51be2c1265442d714" }
 ```
 
 This deterministic example joins one authenticated connection and advances one second. A live server supplies Unix milliseconds and schedules the steps independently of requests.
@@ -138,12 +138,14 @@ This deterministic example joins one authenticated connection and advances one s
 use kwt_company::{
     Company,
     player::{PlayerSessions, PollRequest},
-    server::{Config, HZ, Layout, NetworkId},
+    server::{CampaignLocation, Config, HZ, Layout, NetworkId},
 };
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let start = 1_800_000_000_000;
-    let sites = vec![Config::accelerated(23, Layout::Express)];
+    let layout = Layout::Express;
+    assert_eq!(layout.location(), CampaignLocation::QuickChargeExpress);
+    let sites = vec![Config::accelerated(23, layout)];
     let mut company = Company::live(NetworkId::new("my-network")?, start, sites)?;
     let mut players = PlayerSessions::new(&company);
     let token = "test-connection"; // Issue a unique token for each authenticated tab.

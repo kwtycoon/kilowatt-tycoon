@@ -76,15 +76,19 @@ import { readFileSync } from 'node:fs'
 import { initSync, release_manifest } from '@kwt/host'
 const manifestUrl = new URL(import.meta.resolve('@kwt/host/manifest.json'))
 const { bindings, ...compatibility } = JSON.parse(readFileSync(manifestUrl))
+const pkg = JSON.parse(readFileSync(new URL('package.json', manifestUrl)))
 for (const guide of ['README.md', 'PROTOCOL_SUPPORT.md', 'EMBEDDING.md']) {
   const text = readFileSync(new URL(guide, manifestUrl), 'utf8')
+  if (guide === 'EMBEDDING.md' && pkg.gitHead) {
+    assert.ok(text.includes('rev = "' + pkg.gitHead + '"'), 'Rust example and installed Wasm use different revisions')
+  }
   for (const [, link] of text.matchAll(/\]\(([^)]+)\)/g)) {
     if (link.startsWith('https://')) continue
     assert.ok(!link.startsWith('../'), 'link leaves the installed package: ' + link)
     readFileSync(new URL(link, manifestUrl))
   }
 }
-assert.equal(JSON.parse(readFileSync(new URL('package.json', manifestUrl))).version, compatibility.company)
+assert.equal(pkg.version, compatibility.company)
 assert.equal(compatibility.game, compatibility.company)
 for (const { file, sha256, bytes } of bindings) {
   const body = readFileSync(new URL(file, manifestUrl))
