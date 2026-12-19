@@ -36,6 +36,11 @@ pub(super) enum Page {
     Leave,
 }
 
+// The selected Page is a unique Bevy resource. Each panel needs its own
+// component so several pages can stay mounted while navigation changes.
+#[derive(Component)]
+struct Panel(Page);
+
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Choice {
     Resume,
@@ -346,7 +351,7 @@ fn spawn(
                     continue;
                 }
                 sheet.spawn((
-                    page,Node{display:if page==Page::Main{Display::Flex}else{Display::None},
+                    Panel(page),Node{display:if page==Page::Main{Display::Flex}else{Display::None},
                     width:px(440),justify_content:JustifyContent::SpaceBetween,..column(12.)}
                 )).with_children(|panel|match page {
                     Page::Main=>{
@@ -524,12 +529,12 @@ fn navigate(
 
 fn style(
     page: Res<Page>,
-    mut pages: Query<(&Page, &mut Node)>,
+    mut pages: Query<(&Panel, &mut Node)>,
     mut choices: Query<(&Choice, &Interaction, &mut BackgroundColor)>,
     mut leave: Query<&mut Text, With<LeaveNote>>,
     saves: Option<Res<CompanySaves>>,
 ) {
-    for (p, mut node) in &mut pages {
+    for (Panel(p), mut node) in &mut pages {
         node.display = if *p == *page {
             Display::Flex
         } else {
@@ -562,6 +567,63 @@ fn style(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn connected_controls_and_back_switch_the_visible_panel() {
+        let mut app = App::new();
+        super::super::register_assets(&mut app);
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Image>()
+            .init_asset::<Font>()
+            .init_resource::<kilowatt_tycoon::network::Session>()
+            .init_resource::<super::super::ViewMode>()
+            .init_resource::<Page>()
+            .init_resource::<PlayerProfile>()
+            .init_resource::<SoundEnabled>()
+            .init_resource::<MusicVolume>()
+            .init_resource::<UnitSystem>()
+            .init_resource::<GameClock>()
+            .init_resource::<MultiSiteManager>()
+            .init_resource::<GameState>()
+            .init_resource::<Weekly>()
+            .init_resource::<BuildState>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .add_systems(Startup, spawn)
+            .add_systems(Update, local_navigation)
+            .add_systems(PostUpdate, style);
+        app.update();
+        let mut buttons = app.world_mut().query::<(Entity, &Choice)>();
+        let mut button = |choice| {
+            buttons
+                .iter(app.world())
+                .find(|(_, c)| **c == choice)
+                .unwrap()
+                .0
+        };
+        let controls = button(Choice::Controls);
+        let back = button(Choice::Back);
+        let visible = |world: &World, mut id: Entity| {
+            while let Some(parent) = world.get::<ChildOf>(id) {
+                id = parent.parent();
+                if world
+                    .get::<Node>(id)
+                    .is_some_and(|node| node.display == Display::None)
+                {
+                    return false;
+                }
+            }
+            true
+        };
+        for (from, to) in [(controls, back), (back, controls)] {
+            assert!(visible(app.world(), from));
+            assert!(!visible(app.world(), to));
+            *app.world_mut().get_mut::<Interaction>(from).unwrap() = Interaction::Pressed;
+            app.update();
+            assert!(!visible(app.world(), from));
+            assert!(visible(app.world(), to));
+        }
+    }
 
     #[test]
     fn returning_mid_shift_allows_cancellation_before_leaving() {
