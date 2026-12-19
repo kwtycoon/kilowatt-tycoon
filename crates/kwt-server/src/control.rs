@@ -37,6 +37,11 @@ pub enum Input {
         outlet: usize,
         attempt: u64,
     },
+    SetSuspended {
+        outlet: usize,
+        attempt: u64,
+        suspended: bool,
+    },
     Fault {
         outlet: usize,
     },
@@ -90,6 +95,9 @@ pub(super) fn refresh(
 
 impl Outlet {
     pub(super) fn effective_limit(&self) -> (Option<f32>, Option<u64>) {
+        if self.paused_session.is_some() {
+            return (Some(0.), None);
+        }
         self.constraints
             .values()
             .min_by(|a, b| a.kw.total_cmp(&b.kw))
@@ -216,6 +224,7 @@ impl Station {
             Availability { outlet, .. }
             | Admission { outlet, .. }
             | Stop { outlet, .. }
+            | SetSuspended { outlet, .. }
             | Fault { outlet }
             | Jam { outlet } => outlet,
         };
@@ -291,6 +300,31 @@ impl Station {
                 }
                 self.resolve_admission(outlet, attempt, allow);
                 outcome = Pending;
+            }
+            SetSuspended {
+                attempt, suspended, ..
+            } => {
+                if !c.is_charging || c.connectors.interrupted {
+                    return Err("no active charge");
+                }
+                let (effective, expires) = {
+                    let mut obs = w.resource_mut::<Observations>();
+                    let o = &mut obs.outlets[outlet];
+                    let session = o
+                        .contact
+                        .as_ref()
+                        .filter(|c| c.attempt.number == attempt)
+                        .and_then(|c| c.session)
+                        .ok_or("stale session")?;
+                    if o.paused_session.is_some() == suspended {
+                        return Err("session pause already in requested state");
+                    }
+                    o.paused_session = suspended.then_some(session);
+                    o.expire_constraints(tick);
+                    o.effective_limit()
+                };
+                w.get_mut::<OutletControl>(id).unwrap().ceiling_kw = effective;
+                w.get_mut::<Binding>(id).unwrap().expires = expires;
             }
             Stop { attempt, .. } => {
                 if !c.is_charging

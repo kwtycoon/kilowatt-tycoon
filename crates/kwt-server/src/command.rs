@@ -30,6 +30,12 @@ pub enum Operation {
     Stop {
         session: SessionId,
     },
+    /// Change only this session's operator pause. Resuming may still
+    /// leave the meter at zero if another ceiling is in force.
+    SetSuspended {
+        session: SessionId,
+        suspended: bool,
+    },
     Limit {
         charger: ChargerId,
         kw: Option<f32>,
@@ -119,6 +125,16 @@ impl Operation {
                     allow,
                 }
             }
+            Input::SetSuspended {
+                outlet,
+                attempt,
+                suspended,
+            } => Self::SetSuspended {
+                session: contact(outlet, attempt)?
+                    .session
+                    .ok_or("no active session")?,
+                suspended,
+            },
             Input::Stop { outlet, attempt } => Self::Stop {
                 session: contact(outlet, attempt)?
                     .session
@@ -142,7 +158,7 @@ impl Operation {
             Authorize { attempt, .. } | Start { attempt, .. } | Unlock { attempt } => {
                 attempt.charger().location
             }
-            Stop { session } => session.charger.location,
+            Stop { session } | SetSuspended { session, .. } => session.charger.location,
             Limit { charger, .. }
             | Constraint { charger, .. }
             | Availability { charger, .. }
@@ -240,16 +256,22 @@ impl Station {
                     allow: !matches!(operation, Authorize { allow: false, .. }),
                 }
             }
-            Stop { session } => {
+            Stop { session } | SetSuspended { session, .. } => {
                 let outlet = self.outlet_index(session.charger)?;
                 let contact = self.observations().outlets[outlet]
                     .contact
                     .as_ref()
                     .filter(|c| c.session == Some(session))
                     .ok_or("stale session")?;
-                Input::Stop {
-                    outlet,
-                    attempt: contact.attempt.number,
+                let attempt = contact.attempt.number;
+                if let SetSuspended { suspended, .. } = *operation {
+                    Input::SetSuspended {
+                        outlet,
+                        attempt,
+                        suspended,
+                    }
+                } else {
+                    Input::Stop { outlet, attempt }
                 }
             }
             Limit { charger, kw, until } => Input::Limit {

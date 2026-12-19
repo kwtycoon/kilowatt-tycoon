@@ -11,7 +11,7 @@ use crate::ui::input::{Button, Interaction};
 use bevy::ecs::hierarchy::ChildSpawnerCommands;
 use bevy::prelude::*;
 
-use crate::components::charger::{Charger, ChargerEconomy, ChargerState, FaultType, RemoteAction};
+use crate::components::charger::{Charger, ChargerEconomy, ChargerState};
 use crate::events::{RemoteActionRequestEvent, TechnicianDispatchEvent};
 use crate::helpers::WorldProjection;
 use crate::resources::{
@@ -722,11 +722,10 @@ pub fn is_action_enabled(
             matches!(
                 charger.state(),
                 ChargerState::Warning | ChargerState::Offline
-            ) && charger.current_fault.is_some()
-                && !charger
-                    .current_fault
-                    .map(|f| f.requires_technician())
-                    .unwrap_or(false)
+            ) && charger
+                .current_fault
+                .is_some_and(|f| !f.requires_technician())
+                && !charger.is_on_cooldown(charger.reboot_action())
         }
         RadialMenuAction::Dispatch => {
             // Button is enabled if charger needs a technician AND not already queued/being serviced
@@ -847,7 +846,10 @@ pub fn handle_radial_menu_buttons(
                     };
                     let incident = s.incidents[outlet];
                     let action = match button.action {
-                        RadialMenuAction::Reboot => Action::Reboot { outlet, incident },
+                        RadialMenuAction::Reboot => Action::Reboot {
+                            outlet,
+                            fault_revision: s.outlets[outlet].fault_revision,
+                        },
                         RadialMenuAction::Dispatch => {
                             let Some(incident) = incident else { continue };
                             Action::Dispatch { outlet, incident }
@@ -878,12 +880,7 @@ pub fn handle_radial_menu_buttons(
                 let action_success = if enabled {
                     match button.action {
                         RadialMenuAction::Reboot => {
-                            let action = if charger.current_fault == Some(FaultType::FirmwareFault)
-                            {
-                                RemoteAction::HardReboot
-                            } else {
-                                RemoteAction::SoftReboot
-                            };
+                            let action = charger.reboot_action();
 
                             info!(
                                 "Radial menu: Sending {:?} action to charger {}",

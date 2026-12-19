@@ -148,6 +148,12 @@ pub(crate) fn action_label(action: &Action) -> &'static str {
             Input::Admission { allow: true, .. } => "Admit visit",
             Input::Admission { allow: false, .. } => "Decline visit",
             Input::Stop { .. } => "Stop charging",
+            Input::SetSuspended {
+                suspended: true, ..
+            } => "Pause charging",
+            Input::SetSuspended {
+                suspended: false, ..
+            } => "Resume charging",
             Input::Limit { .. } => "Charger limit",
             Input::Import { .. } => "Grid import limit",
             Input::Availability { .. } => "Availability",

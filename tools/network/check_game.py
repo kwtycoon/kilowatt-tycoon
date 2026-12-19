@@ -63,7 +63,7 @@ def main():
     subprocess.run(["node", "tools/network/release.mjs", "verify", target], cwd=ROOT, check=True)
     cases = ["solo", "embedded"]
     if not args.smoke:
-        cases.extend(["explore", "frostpeak", "network"])
+        cases.extend(["charging", "explore", "frostpeak", "network"])
     browsers = BROWSERS if args.browser == "both" else (args.browser,)
     handler = partial(GameFiles, directory=target / "kwt-game-web")
     failed = []

@@ -172,6 +172,8 @@ impl Network {
                     id: id.clone(),
                     site,
                     outlet,
+                    charger_id: Some(s.observations().outlets[outlet].charger_id),
+                    invoice_cents: None,
                     incident,
                     priority,
                     trapped: c.connectors.jammed,
@@ -293,7 +295,12 @@ impl Network {
                 Some(_) => 10 * 60 * HZ,
             }
         };
-        let valid = |o: &Order| sites[&o.site].incident(o.outlet) == Some(o.incident);
+        let valid = |o: &Order| {
+            sites.get(&o.site).is_some_and(|s| {
+                s.incident(o.outlet) == Some(o.incident)
+                    && o.charger_id == Some(s.observations().outlets[o.outlet].charger_id)
+            })
+        };
         let shift_end = self.tick + (DAY - self.utc_ticks() % DAY);
         let shift_end = if let Some(plan) = plan {
             if self.calendar.active.is_none()
@@ -431,7 +438,8 @@ impl Network {
                         .totals
                         .repair(s.observations().outlets[o.outlet].charger_id, charge);
                 }
-                self.calendar.release(&id.clone(), o.attempt, result);
+                self.calendar
+                    .finish(&id.clone(), o.attempt, result, Some(charge));
             }
         }
         self.tick += 1;

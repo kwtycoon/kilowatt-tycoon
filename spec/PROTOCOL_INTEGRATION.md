@@ -26,17 +26,17 @@ The public integration API covers the [standalone Rust entry points](../tools/ne
 | --- | --- |
 | `format` | Release manifest schema, currently 1. Reject unknown formats before interpreting the fields. |
 | `game`, `company` | Software versions. The installed example pairs them exactly before issuing a grant. Two older builds both reported `0.1.0` with different interfaces. Check the remaining fields too. |
-| `interface` | Game commands, outcomes and snapshots evolve together. Revision 2 is required for a full Company. Increment this number on incompatible changes, including changed units or command semantics. Bare network observations are read-only inputs to low-level fixtures and cannot replace a Company. |
+| `interface` | Game commands, outcomes and snapshots evolve together. Revision 3 adds session-specific pause and resume. Reboot requires the cabinet’s current `fault_revision` because remote faults can lack a technician ticket. A full Company must declare the current revision. Increment this number on incompatible changes, including changed units or command semantics. Bare network observations are read-only inputs to low-level fixtures and cannot replace a Company. |
 | `tick_hz`, `layout_revisions` | Compare the client's clock rate and embedded map bytes to the host. A revision names one layout. The installation counter identifies purchases and sales inside a running site. |
 | `protocols` | Negotiate the [wire version](PROTOCOL_SUPPORT.md) with each peer independently. A wire version does not identify the adapter's saved state. |
-| `checkpoints` | Current writers emit Company 2, network 3, station 2, OCPP 1 and OCPI 1. Read each format only through its matching restore API. |
+| `checkpoints` | Current writers emit Company 2, network 4, station 2, OCPP 1 and OCPI 1. Read each format only through its matching restore API. |
 | `packages`, `browser`, `bindings` | Compare each archive and entry point against the sizes and SHA-256 digests in the trusted release manifest. Keep the original artifacts for deterministic replay. |
 
 Before joining, compare `JSON.parse(game.networkCompatibility())` from the loaded browser with `JSON.parse(release_manifest())` from the loaded host. The example checks `game`, `interface`, `tick_hz` and all four `layout_revisions`. A mismatch returns HTTP 409 with the incompatible field before allocating a player or granting control. A compatible client still needs authorization on each write.
 
 To upgrade a persisted company, keep the original saved group and binaries. Restore a copy into a fresh host, check all adapters against its clock, equipment and journal, then compare energy, balances, IDs and pending operations before switching. A rejected restore leaves the original running world available. Never edit a version field to force a restore. For unrecognized formats, different map revisions or unmatched timelines, resume with the original build and compatible saved group. Do the same if an older mixed-zone report must retain exact historical totals.
 
-Network v2 imports preserve accelerated waves and use the original deterministic 2026 UTC origin. Company v1 can import known first-day or UTC-aligned energy. A partially observed day in an older mixed-zone save may lack pre-upgrade energy. After verifying an import, checkpoint the complete group in the current format. An adapter using a separate historical epoch cannot resume on a different timeline.
+Network v2 imports preserve accelerated waves and use the original deterministic 2026 UTC origin. Network v3 imports retain their UTC epoch and power limits. Version 4 records a pause against the exact charging session, separately from persistent limits such as an operator cap of zero. Company v1 can import known first-day or UTC-aligned energy. A partially observed day in an older mixed-zone save may lack pre-upgrade energy. After verifying an import, checkpoint the complete group in the current format. An adapter using a separate historical epoch cannot resume on a different timeline.
 
 ## Start a company
 

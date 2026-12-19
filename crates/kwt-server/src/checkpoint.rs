@@ -14,7 +14,9 @@ use std::collections::BTreeMap;
 // Version 1 lacked physical installation identities and the event cursor.
 // Guessing them for an old, possibly refitted lot could target a successor.
 // Version 2 used fixed test waves and saved a time of day without a date.
-const VERSION: u32 = 3;
+// Version 3 added a UTC epoch. Version 4 keeps a per-session pause
+// separate from the permanent operator and protocol power ceilings.
+const VERSION: u32 = 4;
 const MAX_BYTES: usize = 128 * 1024 * 1024;
 
 #[derive(Serialize, Deserialize)]
@@ -125,16 +127,16 @@ impl Network {
     pub fn restore_with(encoded: &str) -> Result<(Self, Option<serde_json::Value>), String> {
         let mut data = Company::decode(encoded)?;
         let epoch = match (data.version, data.epoch, data.reporting_start) {
-            (VERSION, Some(epoch), None) if epoch.nanosecond() == 0 => epoch,
+            (VERSION | 3, Some(epoch), None) if epoch.nanosecond() == 0 => epoch,
             (2, None, Some(start)) if start < DAY && start.is_multiple_of(HZ) => {
                 for site in &mut data.sites {
                     site.config.traffic_profile = TrafficProfile::Accelerated;
                 }
                 clock::default_epoch((start / HZ) as u32)
             }
-            (version, ..) if version != VERSION && version != 2 => {
+            (version, ..) if !matches!(version, VERSION | 2 | 3) => {
                 return Err(format!(
-                    "incompatible network checkpoint version {version} (expected {VERSION} or legacy 2)"
+                    "incompatible network checkpoint version {version} (expected {VERSION} or legacy 2/3)"
                 ));
             }
             _ => return Err("incompatible network checkpoint".into()),
@@ -170,6 +172,10 @@ impl Network {
             {
                 return Err("inconsistent site checkpoint".into());
             }
+            if data.version < VERSION && outlets.iter().any(|(o, _, _)| o.paused_session.is_some())
+            {
+                return Err("session pause in a legacy checkpoint".into());
+            }
             let mut engine =
                 EngineStation::restore(maps(), station).map_err(|e| format!("site {id}: {e}"))?;
             if !outlets
@@ -192,7 +198,8 @@ impl Network {
                 outlets: outlets
                     .into_iter()
                     .map(|(mut o, register, attempt)| {
-                        if o.constraints.is_empty()
+                        if data.version < VERSION
+                            && o.constraints.is_empty()
                             && let Some(kw) = o.limit
                         {
                             o.constraints.insert(
@@ -218,6 +225,29 @@ impl Network {
         }
         data.journal.validate(data.tick, &sites)?;
         data.journal.totals.validate(data.tick, &sites)?;
+        // An older calendar only has the outlet index. Recover an installation
+        // for live work from its request, never guess for a historical invoice.
+        for order in data.calendar.orders.values_mut() {
+            use crate::operations::Status;
+            if matches!(order.status, Status::Resolved | Status::Cancelled) {
+                continue;
+            }
+            let station = sites.get(&order.site).ok_or("unknown work site")?;
+            let assigned = data.calendar.active.as_ref() == Some(&order.id);
+            if assigned || station.incident(order.outlet) == Some(order.incident) {
+                let outlet = station
+                    .observations()
+                    .outlets
+                    .get(order.outlet)
+                    .ok_or("missing work order outlet")?;
+                if order.charger_id.is_none() && data.version < VERSION {
+                    order.charger_id = Some(outlet.charger_id);
+                }
+                if order.charger_id != Some(outlet.charger_id) {
+                    return Err("work order equipment changed".into());
+                }
+            }
+        }
         if let Some(plan) = &data.scenario {
             plan.validate(&sites, data.tick)?;
         }
@@ -291,6 +321,9 @@ fn validate_identities(s: &mut Station) -> Result<(), String> {
             || o.charging != c.is_charging
             || o.remote_stop && (!o.charging || !c.connectors.interrupted)
             || o.jammed != c.connectors.jammed
+            || o.paused_session.is_some_and(|session| {
+                !o.charging || o.contact.as_ref().and_then(|c| c.session) != Some(session)
+            })
             || o.effective_limit() != (o.limit, o.limit_until)
             || o.constraints.len() > 32
             || o.constraints.iter().any(|(name, c)| {
@@ -482,6 +515,17 @@ fn old_wave_checkpoints_keep_their_profile_and_invalid_clock_data_is_rejected() 
     network.step();
     let saved = network.checkpoint().unwrap();
     let mut data = Company::decode(&saved).unwrap();
+    data.version = 3;
+    let mut previous = Network::restore(&data.encode().unwrap()).unwrap();
+    assert_eq!(previous.snapshot(), network.snapshot());
+    let outlet = &mut data.sites[0].outlets[0].0;
+    outlet.paused_session = Some(crate::SessionId {
+        charger: outlet.charger_id,
+        serial: 1,
+    });
+    let failure = Network::restore(&data.encode().unwrap()).err().unwrap();
+    assert!(failure.contains("session pause in a legacy checkpoint"));
+    data.sites[0].outlets[0].0.paused_session = None;
     data.version = 2;
     data.epoch = None;
     data.reporting_start = Some(86398 * HZ);

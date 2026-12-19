@@ -52,6 +52,8 @@ struct BridgeSnapshot {
     station_open: bool,
     traffic: Option<crate::resources::TrafficLevel>,
     feedback: Option<String>,
+    #[cfg(feature = "v2")]
+    inspector: BTreeMap<String, String>,
     unread: usize,
     notices: Vec<String>,
     drive_bys: usize,
@@ -113,6 +115,17 @@ fn to_rect(ugt: &UiGlobalTransform, cn: &ComputedNode, dpr: f32) -> ElementRect 
 /// Bundled UI element queries to keep the system under Bevy's 16-param limit.
 #[derive(SystemParam)]
 pub struct UiElementQueries<'w, 's> {
+    #[cfg(feature = "v2")]
+    inspector: Query<
+        'w,
+        's,
+        (
+            &'static Name,
+            &'static Text,
+            &'static InheritedVisibility,
+            &'static ComputedNode,
+        ),
+    >,
     named_buttons: Query<
         'w,
         's,
@@ -282,6 +295,17 @@ pub fn update_test_bridge(
     let history = history.single().ok();
     let mut snapshot = BridgeSnapshot {
         feedback: feedback.and_then(|f| f.text()),
+        #[cfg(feature = "v2")]
+        // Capture the fields the player can actually read. The simulation
+        // may already have a newer visit than a stale UI label.
+        inspector: ui
+            .inspector
+            .iter()
+            .filter(|(_, _, visible, node)| visible.get() && !node.is_empty())
+            .filter_map(|(name, text, _, _)| {
+                Some((name.strip_prefix("Inspector/")?.to_owned(), text.0.clone()))
+            })
+            .collect(),
         unread: history.map_or(0, |h| h.unread()),
         notices: history.map_or_else(Vec::new, |h| {
             h.recent().iter().take(8).map(|n| n.title.clone()).collect()

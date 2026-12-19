@@ -49,11 +49,19 @@ pub struct Outlet {
     pub constraints: BTreeMap<String, PowerConstraint>,
     pub charger_id: ChargerId,
     pub contact: Option<Contact>,
+    /// The player's pause belongs to one open sale. It leaves all other
+    /// power policies intact and expires when this session closes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paused_session: Option<SessionId>,
     pub status: ChargerStatus,
     pub reservation: Option<Reservation>,
     pub limit_until: Option<u64>,
     pub(super) session_serial: u64,
     pub active_fault: Option<FaultType>,
+    /// Advances when a new fault is visible on this installation, even for
+    /// remote faults that never have a technician work order.
+    #[serde(default)]
+    pub fault_revision: u64,
     pub fault_reported: bool,
     #[serde(skip)]
     pub(super) register: kwt_engine::control::Register,
@@ -184,7 +192,11 @@ type ObservedDriver<'a> = (
 fn observe(
     mut obs: ResMut<Observations>,
     drivers: Query<ObservedDriver>,
-    chargers: Query<(&Charger, &Binding, &kwt_engine::control::OutletControl)>,
+    mut chargers: Query<(
+        &Charger,
+        &mut Binding,
+        &mut kwt_engine::control::OutletControl,
+    )>,
     index: Res<ChargerIndex>,
     mut pending: ResMut<PendingEvents>,
     mut reports: MessageReader<kwt_engine::lifecycle::ChargerFaultEvent>,
@@ -303,7 +315,7 @@ fn observe(
         let id = index
             .get_by_position(outlet.charger_id.location, x, y)
             .expect("installed pad");
-        let (c, binding, control) = chargers.get(id).expect("configured cabinet");
+        let (c, mut binding, mut control) = chargers.get_mut(id).expect("configured cabinet");
         if outlet.attempt != binding.attempt {
             outlet.opening_wh = outlet.wh;
             outlet.attempt = binding.attempt;
@@ -334,6 +346,9 @@ fn observe(
                 reported: false,
             });
         }
-        outlet.hardware(c, binding, control, &mut pending.0);
+        if !outlet.charging && outlet.paused_session.take().is_some() {
+            (control.ceiling_kw, binding.expires) = outlet.effective_limit();
+        }
+        outlet.hardware(c, &binding, &control, &mut pending.0);
     }
 }

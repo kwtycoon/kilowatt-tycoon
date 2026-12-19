@@ -25,6 +25,9 @@ fn occupant(o: &Outlet) -> Option<&Contact> {
     })
 }
 
+#[derive(Component)]
+struct Reading;
+
 #[derive(Component, Clone, Copy)]
 enum Operation {
     Less,
@@ -33,12 +36,14 @@ enum Operation {
     Clear,
     Enable,
     Stop,
+    Pause,
+    Resume,
     Allow,
     Deny,
 }
 
 fn operator_cap(outlet: &Outlet) -> Option<f32> {
-    if outlet.constraints.is_empty() {
+    if outlet.constraints.is_empty() && outlet.paused_session.is_none() {
         // Snapshots from before independent ceilings had a single operator limit.
         outlet.limit
     } else {
@@ -47,10 +52,32 @@ fn operator_cap(outlet: &Outlet) -> Option<f32> {
 }
 
 fn meter_reading(outlet: &Outlet) -> String {
+    let unit = outlet.charger_id.serial;
+    let target = if let Some(contact) = occupant(outlet) {
+        let visit: String = contact
+            .visit
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(24)
+            .collect();
+        match contact.session {
+            Some(s) => format!("Cabinet {unit}  ·  {visit}  ·  Session {}", s.serial),
+            None => format!(
+                "Cabinet {unit}  ·  {visit}  ·  Attempt {}",
+                contact.attempt.number
+            ),
+        }
+    } else {
+        format!("Cabinet {unit}")
+    };
     let cap = match (outlet.limit, operator_cap(outlet)) {
+        (_, Some(own)) if outlet.paused_session.is_some() => {
+            format!("Paused  ·  Operator {own} kW")
+        }
+        (_, None) if outlet.paused_session.is_some() => "Paused".into(),
         (Some(active), Some(own)) if active != own => {
             return format!(
-                "Effective cap {active} kW  ·  Operator {own} kW\nMeter {:.1} Wh",
+                "{target}\nEffective cap {active} kW  ·  Operator {own} kW\nMeter {:.1} Wh",
                 outlet.wh
             );
         }
@@ -58,14 +85,62 @@ fn meter_reading(outlet: &Outlet) -> String {
         (Some(active), _) => format!("Cap {active} kW"),
         (None, _) => "Uncapped".into(),
     };
-    format!("{cap}  ·  Meter {:.1} Wh", outlet.wh)
+    format!("{target}\n{cap}  ·  Meter {:.1} Wh", outlet.wh)
+}
+
+// Use the same displayed tick as the cabinet. A pad can be reused after
+// a refit, so an outlet index alone must never select a historical invoice.
+fn service_reading(
+    calendar: &kwt_server::operations::Calendar,
+    tech: &kilowatt_tycoon::network::Technician,
+    outlet: &Outlet,
+) -> Option<String> {
+    use kwt_engine::technician::TechStatus;
+    use kwt_server::operations::Status;
+    let job = calendar
+        .orders
+        .values()
+        .filter(|job| job.charger_id == Some(outlet.charger_id))
+        .max_by_key(|job| (job.filed, job.incident))?;
+    let status = match job.status {
+        Status::Requested => "Requested".into(),
+        Status::Approved => "Booked".into(),
+        Status::Travelling => "En route".into(),
+        Status::OnSite => match tech.state {
+            TechStatus::Repairing => match tech.remaining {
+                Some(seconds) => format!("Repairing · {:.0} s left", seconds.ceil()),
+                None => "Repairing".into(),
+            },
+            TechStatus::LeavingSite => "Finishing".into(),
+            _ => "On site".into(),
+        },
+        Status::Resolved => "Complete".into(),
+        Status::NeedsRetry => "Retry needed".into(),
+        Status::Cancelled => "Cancelled".into(),
+        Status::Reschedule => "Reschedule".into(),
+    };
+    let mut line = format!("Job {} · {status}", job.incident);
+    if let Some(cents) = job.invoice_cents {
+        line.push_str(&format!(" · ${:.2}", cents as f64 / 100.));
+    }
+    Some(line)
 }
 
 // The operator can only edit their own ceiling. An independently imposed
 // ceiling still applies when this setting is raised or removed.
 fn cap_change(op: Operation, outlet: &Outlet) -> Option<(&'static str, Option<f32>)> {
     let own = operator_cap(outlet);
-    let kw = own.unwrap_or_else(|| outlet.limit.unwrap_or(outlet.rating).min(outlet.rating));
+    let kw = own.unwrap_or_else(|| {
+        if outlet.paused_session.is_some() {
+            outlet
+                .constraints
+                .values()
+                .map(|c| c.kw)
+                .fold(outlet.rating, f32::min)
+        } else {
+            outlet.limit.unwrap_or(outlet.rating).min(outlet.rating)
+        }
+    });
     match op {
         Operation::Less if kw > 0. => Some(("−10 kW", Some((kw - 10.).max(0.)))),
         Operation::More if own.is_some() && kw < outlet.rating => {
@@ -90,9 +165,6 @@ struct Binding {
     input: Option<Input>,
 }
 
-#[derive(Component)]
-struct Reading;
-
 pub(super) fn install(app: &mut App) {
     app.add_systems(Update, press).add_systems(
         PostUpdate,
@@ -102,23 +174,29 @@ pub(super) fn install(app: &mut App) {
 
 pub(super) fn controls(parent: &mut ChildSpawnerCommands, font: &Handle<Font>) {
     use Operation::*;
-    parent.spawn((Reading, label(font, "", 13., DIM)));
+    parent.spawn((
+        Reading,
+        Name::new("Inspector/Meter"),
+        label(font, "", 13., DIM),
+    ));
     for group in [
-        [
+        &[
             (Less, "Lower cap"),
             (More, "Raise cap"),
             (Limit, "Limit to 60 kW"),
             (Clear, "Clear cap"),
-        ],
-        [
+        ][..],
+        &[
             (Enable, "Toggle availability"),
+            (Pause, "Pause charging"),
+            (Resume, "Resume charging"),
             (Stop, "Stop charging"),
             (Allow, "Admit visit"),
             (Deny, "Decline visit"),
         ],
     ] {
         parent.spawn(row()).with_children(|buttons| {
-            for (key, name) in group {
+            for &(key, name) in group {
                 buttons
                     .spawn((button(true, 30.), key, Name::new(name), Binding::default()))
                     .with_child(label(font, "", 13., PAPER));
@@ -193,7 +271,13 @@ fn paint(
     let Some(o) = site.outlets.get(outlet) else {
         return;
     };
-    let reading = meter_reading(o);
+    let mut reading = meter_reading(o);
+    if let Some(frame) = session.displayed_frame()
+        && let Some(progress) = service_reading(&frame.calendar, &site.technician, o)
+    {
+        reading.push('\n');
+        reading.push_str(&progress);
+    }
     for (mut text, _, is_reading) in &mut labels {
         if is_reading && text.0 != reading {
             text.0.clone_from(&reading);
@@ -230,6 +314,21 @@ fn paint(
                     enabled: off,
                 },
             ),
+            Pause | Resume if o.charging && contact.is_some_and(|c| c.session.is_some()) => {
+                let suspended = matches!(op, Pause);
+                if o.paused_session.is_some() == suspended {
+                    continue;
+                }
+                (
+                    if suspended { "Pause" } else { "Resume" },
+                    if suspended { GOLD } else { MINT },
+                    Input::SetSuspended {
+                        outlet,
+                        attempt: o.attempt,
+                        suspended,
+                    },
+                )
+            }
             Stop if o.charging && contact.is_some_and(|c| c.session.is_some()) => (
                 "Stop charge",
                 WARNING,
@@ -266,7 +365,7 @@ fn paint(
             installation: site.installation,
             site: site.id,
             contact: match op {
-                Allow | Deny | Stop => contact.cloned().map(|c| (outlet, c)),
+                Allow | Deny | Stop | Pause | Resume => contact.cloned().map(|c| (outlet, c)),
                 _ => None,
             },
             input: Some(input),
@@ -310,5 +409,15 @@ mod tests {
         assert_eq!(cap_change(More, &o), Some(("+10 kW", Some(70.))));
         assert_eq!(cap_change(Limit, &o), None);
         assert_eq!(cap_change(Clear, &o), Some(("Clear", None)));
+
+        o.constraints.clear();
+        o.limit = Some(0.);
+        o.paused_session = Some(kwt_server::SessionId {
+            charger: o.charger_id,
+            serial: 1,
+        });
+        assert!(meter_reading(&o).contains("Paused"));
+        assert_eq!(cap_change(Clear, &o), None);
+        assert_eq!(cap_change(Less, &o), Some(("−10 kW", Some(140.))));
     }
 }

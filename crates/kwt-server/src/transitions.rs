@@ -121,6 +121,7 @@ impl Outlet {
                 self.fault_reported = false;
             }
             if let Some(fault) = c.current_fault {
+                self.fault_revision = self.fault_revision.wrapping_add(1);
                 events.push(Transition::FaultRaised { charger, fault });
             }
             self.active_fault = c.current_fault;

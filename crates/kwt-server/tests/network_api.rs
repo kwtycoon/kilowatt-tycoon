@@ -51,6 +51,10 @@ fn previous_session_commands_cannot_affect_a_later_customer_after_restore() {
                 Operation::Stop {
                     session: old_session,
                 },
+                Operation::SetSuspended {
+                    session: old_session,
+                    suspended: true,
+                },
                 Operation::Unlock {
                     attempt: old_attempt,
                 },

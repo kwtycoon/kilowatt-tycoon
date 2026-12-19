@@ -477,6 +477,16 @@ impl<O> Charger<O> {
         }
     }
 
+    /// Match the physical reset to the fault, for both local operators and
+    /// connected hosts. An idle reset without a fault is a soft reboot.
+    pub fn reboot_action(&self) -> RemoteAction {
+        if self.current_fault == Some(FaultType::FirmwareFault) {
+            RemoteAction::HardReboot
+        } else {
+            RemoteAction::SoftReboot
+        }
+    }
+
     pub fn is_on_cooldown(&self, action: RemoteAction) -> bool {
         self.cooldowns.get(&action).copied().unwrap_or(0.0) > 0.0
     }

@@ -6,12 +6,12 @@ Use this file to claim work, hand it off and decide whether to ship `v2.0.0`. Th
 | --- | --- | --- | --- | --- |
 | [M1 Repository cleanup](#m1-repository-cleanup) | `alpha.1` | 1 week | 3 / 5 | A new contributor can build, test and launch from a clean checkout. |
 | [M2 Embeddable engine and server](#m2-embeddable-engine-and-server) | `alpha.2` | 2 weeks | 12 / 16 | External Rust and JS consumers run from tagged source and packages. The installed host passes [runtime](#sdk-005-verify-the-installed-host-in-workerd) and [protocol interoperability](#protocol-interoperability-gate) checks. |
-| [M3 Connected gameplay](#m3-connected-gameplay) | `alpha.3` | 2 weeks | 3 / 11 | Solo, controller and observer use the same game HUD. Two tabs can operate, observe and recover the same company. |
+| [M3 Connected gameplay](#m3-connected-gameplay) | `alpha.3` | 2 weeks | 4 / 11 | Solo, controller and observer use the same game HUD. Two tabs can operate, observe and recover the same company. |
 | [M4 3D verification](#m4-3d-verification) | `beta.1` | 3 weeks | 0 / 7 | The [platform matrix](#platform-matrix), HUD comparisons and performance checks pass. |
 | [M5 Maintenance and CI](#m5-maintenance-and-ci) | `rc.1` | 1 week | 1 / 5 | Contributors and CI can reproduce the release checks, including shared HUD regressions. |
 | [M6 Release and distribution](#m6-release-and-distribution) | `v2.0.0` | 1 week | 1 / 5 | The verified artifacts are published and the live smoke test passes. |
 
-Twenty of 49 tasks have passed every check. All six milestones remain open. The count includes 48 required tasks and one recommended task, [SDK-006](#sdk-006-publish-deterministic-integration-scenarios). The original ten-week estimate assumed one developer and predates the protocol and shared HUD gates. [Deferred work](#deferred-work) stays outside the counts and gates.
+Twenty-one of 49 tasks have passed every check. All six milestones remain open. The count includes 48 required tasks and one recommended task, [SDK-006](#sdk-006-publish-deterministic-integration-scenarios). The original ten-week estimate assumed one developer and predates the protocol and shared HUD gates. [Deferred work](#deferred-work) stays outside the counts and gates.
 
 ## Release assessment
 
@@ -23,7 +23,7 @@ Twenty of 49 tasks have passed every check. All six milestones remain open. The 
 | Can another application run the game? | [All three Rust examples](../tools/network/README.md#embed-the-simulation-in-rust) run independently. [The installed example](CONNECTED_PLAY.md#try-the-installed-host) served the regular game to two tabs. The [handoff and recovery checks](#net-003-verify-two-tab-control-and-recovery) passed. The [local workerd test](#sdk-005-verify-the-installed-host-in-workerd) restored both adapters mid-charge. Repeat against the candidate tag. |
 | Can an external system operate the network? | [SDK-001](#sdk-001-check-the-existing-wasm-host-archive) passed with simulated peers. The [interoperability gate](#protocol-interoperability-gate) remains open for both OCPP versions and OCPI 2.3.0. |
 | Is the shared HUD ready? | Both connected roles opened all six Manage entries. [Compare solo and connected play](#hud-001-verify-the-shared-game-hud), verify the effects of each setting and test feedback during recovery. The [visual comparison](#3d-002-verify-rendering-and-interaction) remains open. |
-| Which connected controls still need work? | Of 142 writes, 62 are routed, 34 partial and 46 missing. [Classify release scope](#hud-004-account-for-every-control) before the [packaged host audit](#net-007-audit-connected-controls-and-verify-the-packaged-host). Some of the remainder belongs to NET-008. |
+| Which connected controls still need work? | Of 144 writes, 64 are routed, 34 partial and 46 missing. [Classify release scope](#hud-004-account-for-every-control) before the [packaged host audit](#net-007-audit-connected-controls-and-verify-the-packaged-host). Some of the remainder belongs to NET-008. |
 | Can we ship the 3D build? | The [solo checks](#qa-001-play-a-solo-company-through-multiple-days) cover all eight properties. The [service-shift recovery test](#qa-002-verify-repairs-and-persistence) now passes. Verify mid-shift view switching, frame budgets, two-hour soak and [platform matrix](#platform-matrix). |
 
 The [Bevy 0.20.1 architecture review](ARCHITECTURE_REVIEW.md) covers the original five crates and the new company library, records the replay and autosave fixes, and gives test cases for host retries, atomic construction and Company extraction.
@@ -194,6 +194,7 @@ For each result, record the revision, host archive digest, peer implementation a
   - [x] Replace the isolate mid-charge. Restore Company, adapters and outstanding host requests together. Exercise late wakes and a backward clock correction using [bounded catch-up](PROTOCOL_INTEGRATION.md#follow-utc-or-replay-the-same-run). Compare ticks, UTC, event sequence, transaction identity, Wh and settlement with an uninterrupted run.
   - [x] Run sustained traffic across UTC midnight. Record the runtime version, workload, duration, cold start, CPU per batch, peak memory, checkpoint sizes and restore latency. Set and publish the test budgets before the run. Investigate missed deadlines, unbounded growth and budget overruns.
   - Evidence — `1b4f933` · [Linux workerd test](../tools/network/workerd/test.py) · 2026-12-17 runtime, V8 16.0.141.12 · archive SHA-256 `99d16c38b4ab368aafbec5cd8559de9cc52a668e532620f2e6d40eac8cde8cda`. Four runs (continuous and replacement for 1.6J and 2.0.1 with OCPI 2.3.0), 180 simulated seconds each. At tick 630 the company, active transaction and outstanding request moved to a fresh process. At UTC midnight the meter read 489 Wh and was still advancing. Each pair matched through tick 5,400, 49,288 events and 11 receipts and CDRs. Worst cold start 478 ms, restore 410 ms, p95 batch 65 ms, mean CPU 51 ms per batch, peak RSS 195 MiB, checkpoint 0.081 MiB. [Reproduce locally](PROTOCOL_INTEGRATION.md#verify-the-installed-host-in-workerd) or run the Wasm CI job. All peers were simulated.
+  - Evidence — Clean checkout `3b3bca7` · installed archive SHA-256 `f066f9718382b908961e7be39ce0934e430fe81bdfb0d855e7f273ae822b948a`. The four Linux runs repeated all 49,288 events and 11 receipts. Cold start ranged from 278 to 3,511 ms on a machine also compiling and running browser tests. The worst restore took 507 ms. Maxima across runs were 98 ms at p95, 65 ms mean CPU per batch, 191 MiB peak RSS and 0.081 MiB per checkpoint. All are within the local budgets. Use an idle runner for performance comparisons.
 
 ### SDK-006 Publish deterministic integration scenarios
 
@@ -274,16 +275,17 @@ Use the [connected play guide](CONNECTED_PLAY.md) for the host boundary, the [co
 
 ### NET-004 Complete connected charging operations
 
-- [ ] **Open** · Unassigned
+- [x] **Done** · Codex · `v2` · 2026-12-19
   - [x] Verify the server can refuse a fitted attempt without a sale, pause and resume one session, and reject an old Stop after replacement or restore.
   - [x] Admit the fitted visit from the controller and verify the observer cannot issue Admit or set the initial cap in the [two-tab scenario](../v2/tests/network-3d.mjs).
-  - [ ] Inspect equipment, driver, visit, energy and session on each site. Exercise Decline, suspend and resume a single session, then stop it once as controller.
-  - [ ] Verify one receipt, no duplicate authorization and no stale Stop affecting the next driver. Use the [operations inventory](controls/operations.md) to cover shortcuts and inspector actions.
-  - Evidence — [Server sessions](../crates/kwt-server/src/interface_tests.rs) and the [next-customer regression](../crates/kwt-server/tests/network_api.rs) passed. Repeat the decisions from the controller's inspector and shortcuts, with the other tab observing.
+  - [x] Inspect equipment, driver, visit, energy and session on each site. Exercise Decline, suspend and resume a single session, then stop it once as controller.
+  - [x] Verify one receipt, no duplicate authorization and no stale Stop affecting the next driver. Use the [operations inventory](controls/operations.md) to cover shortcuts and inspector actions.
+  - Evidence — [Server sessions](../crates/kwt-server/src/interface_tests.rs) and the [next-customer regression](../crates/kwt-server/tests/network_api.rs) passed. Both verify identities across restore.
+  - Evidence — The [two-tab charging run](../v2/tests/charging-3d.mjs) passed on Chromium with Mesa. The controller declined a visit at the second site without a sale, admitted the first driver, paused, restored, resumed and stopped once. Both inspectors showed the driver, cabinet, attempt, session and meter. Brackets, Z, M and K sent no command. Retrying the old Stop left the next driver charging. A [server test](../crates/kwt-server/src/interface_tests.rs) also checks a pause across two other power limits and settlement while paused.
 
 ### NET-005 Verify prices and power against actual delivery
 
-- [ ] **Open** · Unassigned
+- [ ] **In progress** · Codex · `v2` · 2026-12-19
   - [ ] Exercise [pricing modes](controls/station.md) and a tariff boundary. Reconcile displayed rates, metered intervals, receipt and ledger on both tabs. Check another site stays unchanged.
   - [x] Apply and change the operator limit. Confirm a 60 kW operator cap and 40 kW host cap deliver 40 kW. Clear the operator cap, retain 40 kW, then remove the host cap and see output rise above 60 kW.
   - [ ] Reconcile Wh across those exact intervals, reverse the clearing order and test site import limits separately.
@@ -291,12 +293,13 @@ Use the [connected play guide](CONNECTED_PLAY.md) for the host boundary, the [co
 
 ### NET-006 Complete fault response
 
-- [ ] **Open** · Unassigned
+- [ ] **In progress** · Codex · `v2` · 2026-12-19
   - [x] Test a remote reset with cooldown in the server and a single repair invoice across a Company restore.
   - [x] Inspect a fault on site two from both tabs. Verify that observer dispatch sends no command and controller dispatch creates one job that travels, resolves and clears the fault.
   - [ ] Exercise both reboot paths in the UI. Verify pending, rejection, cooldown and resumed charging. Test a second dispatch against an already booked job.
   - [ ] Rejoin during repair. Both tabs must show the same job, progress, cost and recovered state with one charge.
   - Evidence — The [reset test](../crates/kwt-server/src/interface_tests.rs) and [dispatch, coverage and invoice tests](../crates/kwt-company/src/company/tests.rs) passed. Verify the player experience while a job is in flight.
+  - Evidence — [Company tests](../crates/kwt-company/src/company/tests.rs) passed for two successive communication faults without a technician ticket, a saved cooldown, a late reboot after firmware failure and a restored $200.25 invoice. Verify the inspector labels, second dispatch and a fresh observer during repair.
 
 ### HUD-001 Verify the shared game HUD
 
@@ -332,7 +335,7 @@ Use the [connected play guide](CONNECTED_PLAY.md) for the host boundary, the [co
   - [ ] Mark each [inventory](controls/README.md) entry required for v2.0, intentionally solo-only or deferred with a task ID. Keep scope separate from access and implementation status. Preserve host and internal boundaries.
   - [ ] Link each required behavior to a passing test or recorded walkthrough for the applicable roles. Include readings, automatic outcomes, shortcuts and aliases. Review every Partial, Gap and Local risk entry and close gaps in required behavior.
   - [ ] Hide unsupported actions or disable them with a reason across buttons, keys, touch and notices. Verify that none can mutate a local copy or show false success. Keep Garage access, inspection and technician dispatch in scope.
-  - Evidence — `cargo test --locked --test control_inventory --features v2 --config .cargo/v2-fast.toml -- --nocapture` passed. The [inventory check](../tests/control_inventory.rs) counts 574 controls and outcomes, 1,177 bindings, 128 enum families and 26 object policies. “Routed” records a command path. The scenarios above verify its effects.
+  - Evidence — `cargo test --locked --test control_inventory --features v2 --config .cargo/v2-fast.toml -- --nocapture` passed. The [inventory check](../tests/control_inventory.rs) counts 578 controls and outcomes, 1,182 bindings, 128 enum families and 26 object policies. “Routed” records a command path. The scenarios above verify its effects.
 
 ### NET-007 Audit connected controls and verify the packaged host
 

@@ -125,6 +125,10 @@ Sam receives the same revision and owner with `yours: false` and `waiting: true`
 
 For each authorized command at index `i`, return the result of `GameCompany.execute(JSON.stringify(batch.intents[i].command))` to that connection with `batch.requests[i]`. Use `networkOutcome(request, json)` on the page. Forward the outcome unchanged, including its tick and event cursor. Supply a display-safe reason for host refusals. Only forward game commands to this entry point. The host handles ownership requests itself and responds with a new grant. A request number only correlates feedback on one connection. It conveys no authority and cannot make a retried command idempotent. Existing integrations can keep forwarding the command objects without the optional replies, at the cost of missing per-command feedback.
 
+For a reboot, bind `fault_revision` to the selected outlet in the displayed frame. Two successive faults may both have no technician ticket. The host checks the current installation, charger and fault revision and chooses a soft reboot for communication or payment issues, or a hard reboot for firmware. The two cooldowns are independent.
+
+A dispatch names the technician incident instead. A pending request creates one work order. Follow `calendar.orders` by its site, `charger_id` and incident through travel, work and the technician’s departure. The current attempt’s net `invoice_cents` appears after settlement, including zero for a fully covered visit. Its absence during work means the bill is still open. Never attach a historical invoice to replacement equipment by pad or array position.
+
 Applied and rejected replies settle the request. A pending reply means the physical action still has to finish. For example, accepting a driver can precede both power delivery and the first meter sample. Either the reply or the new observation can arrive first. The HUD matches the exact visit, session or repair attempt and ignores discarded requests after a grant change. High-frequency hero movement uses the observed pose. A changed price, cash balance or charge reading always comes from a confirmed observation.
 
 The company keeps the latest 48 activity records, including changes between snapshots, in its checkpoint. Each snapshot contains only records for its visible sites plus company-wide milestones. A full join fills the regular notification history without replaying cards. Keep the activity sequence and the work calendar when forwarding frames. Each tab owns its unread flags, dismissed cards, navigation and tips. A power shortcut carries the original activity sequence. The company checks the originating lot, period, current event and unlocks before applying it.
@@ -159,7 +163,9 @@ python3 tools/network/check_game.py --browser chromium --smoke
 python3 tools/network/check_game.py
 ```
 
-The smoke run opens Manage in [solo](../v2/tests/solo-3d.mjs) and in [two tabs on the example page](../v2/tests/embedded-3d.mjs). It applies a price, refuses an observer edit, drops a reply, verifies one result on retry and hands off control. The full run adds [Explore](../v2/tests/explore-3d.mjs), [Frostpeak](../v2/tests/frostpeak-3d.mjs) and a [two-tab scenario](../v2/tests/network-3d.mjs) with explicit stepping and mid-charge recovery. The latter loads the installed host in the test process so it can compare meters, fees and receipts against exact ticks. The example page runs its own clock.
+The smoke run opens Manage in [solo](../v2/tests/solo-3d.mjs) and in [two tabs on the example page](../v2/tests/embedded-3d.mjs). It applies a price, refuses an observer edit, drops a reply, verifies one result on retry and hands off control. The full run adds [Explore](../v2/tests/explore-3d.mjs), [Frostpeak](../v2/tests/frostpeak-3d.mjs) and a [two-tab scenario](../v2/tests/network-3d.mjs) with explicit stepping and mid-charge recovery. The [charging test](../v2/tests/charging-3d.mjs) follows a decline and a different driver's admission, pause, restart, resume and stop. It checks the meter on both tabs and replays the old Stop after the next car arrives.
+
+The [two-tab harness](../v2/tests/company-page.mjs) loads the installed host in the test process to compare meters, fees and receipts against exact ticks. The example page runs its own clock. A controller can pause a single charging session in the inspector. A paused session retains its contact and its previous limits, including any zero limit. Resume clears only the pause. Stop closes the sale, even while paused. An observer can inspect the same visit and meter.
 
 Use `--browser firefox` to repeat one browser. On Linux without a display the runner starts Xvfb and uses Mesa. Install `xvfb`, `xauth` and `libgl1-mesa-dri` on Ubuntu. Use software rendering for functionality and measure frame budgets on hardware. The runner saves logs and HUD captures under `target/browser-tests/<browser>/` and retains traces and tab screenshots on failure. Use a fresh output directory for each evidence run.
 
@@ -173,4 +179,5 @@ sh tools/network/test-wasm.sh
 sh tools/network/test-company.sh
 trunk build --locked
 npm --prefix v2 run test:network
+npm --prefix v2 run test:charging
 ```

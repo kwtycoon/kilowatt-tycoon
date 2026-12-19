@@ -46,7 +46,7 @@ pub(super) enum Command {
 #[derive(Component)]
 struct InspectorButton;
 
-#[derive(Component, Clone, Copy)]
+#[derive(Component, Clone, Copy, Debug)]
 enum Field {
     Name,
     Spec,
@@ -151,7 +151,11 @@ fn label(font: &Handle<Font>, value: &str, size: f32, color: Color) -> impl Bund
 }
 
 fn field(font: &Handle<Font>, key: Field, size: f32) -> impl Bundle {
-    (key, label(font, "", size, PAPER))
+    (
+        key,
+        Name::new(format!("Inspector/{key:?}")),
+        label(font, "", size, PAPER),
+    )
 }
 
 fn reading(parent: &mut ChildSpawnerCommands, font: &Handle<Font>, name: &str, key: Field) {
@@ -517,6 +521,14 @@ fn session(driver: &Driver) -> String {
     format!("{vehicle}  ·  {state}")
 }
 
+fn reboot_name(c: &Charger) -> &'static str {
+    if c.reboot_action() == kilowatt_tycoon::components::charger::RemoteAction::HardReboot {
+        "Hard reboot"
+    } else {
+        "Soft reboot"
+    }
+}
+
 fn guidance(
     c: &Charger,
     queued: bool,
@@ -603,6 +615,17 @@ fn guidance(
             ("No faults detected. Standard cable fitted.".into(), DIM)
         };
     };
+    if !fault.requires_technician() {
+        let action = c.reboot_action();
+        let name = reboot_name(c);
+        let remaining = c.cooldowns.get(&action).copied().unwrap_or_default();
+        let instruction = if remaining > 0. {
+            format!("{name} available in {:.0} s.", remaining.ceil())
+        } else {
+            format!("{name} to restore service.")
+        };
+        return (format!("{}. {instruction}", fault.display_name()), GOLD);
+    }
     if fault == FaultType::StuckConnector {
         return if queued {
             (
@@ -1047,8 +1070,13 @@ fn refresh(
 
 fn action_text(action: Action, c: &Charger, queued: bool, open: bool, garage: bool) -> String {
     match action {
-        Action::Reboot if c.current_fault == Some(FaultType::FirmwareFault) => "Hard reboot".into(),
-        Action::Reboot => "Soft reboot".into(),
+        Action::Reboot
+            if c.current_fault.is_some_and(|f| !f.requires_technician())
+                && c.is_on_cooldown(c.reboot_action()) =>
+        {
+            "Cooling down".into()
+        }
+        Action::Reboot => reboot_name(c).into(),
         Action::Dispatch if queued && !open => "Booked".into(),
         Action::Dispatch if queued => "Dispatched".into(),
         Action::Dispatch

@@ -69,6 +69,13 @@ pub struct Order {
     pub id: String,
     pub site: u32,
     pub outlet: usize,
+    /// Older orders only identify a pad. Never show their invoices against
+    /// equipment subsequently installed at that pad.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub charger_id: Option<crate::ChargerId>,
+    /// Net invoice for this attempt, after coverage. None until settlement.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub invoice_cents: Option<i64>,
     pub incident: u64,
     pub priority: u8,
     pub trapped: bool,
@@ -95,10 +102,16 @@ impl Calendar {
             return if (
                 existing.site,
                 existing.outlet,
+                existing.charger_id,
                 existing.incident,
                 existing.priority,
-            ) == (order.site, order.outlet, order.incident, order.priority)
-            {
+            ) == (
+                order.site,
+                order.outlet,
+                order.charger_id,
+                order.incident,
+                order.priority,
+            ) {
                 Ok(())
             } else {
                 Err("conflicting order")
@@ -136,6 +149,7 @@ impl Calendar {
             order.earliest = from;
             order.latest = to;
             order.status = Status::Approved;
+            order.invoice_cents = None;
         } else {
             order.status = Status::Cancelled;
         }
@@ -200,6 +214,7 @@ impl Calendar {
             }
             if self.active.is_none() && free_at == now && eta == now.saturating_add(trip) {
                 order.attempt += 1;
+                order.invoice_cents = None;
                 order.revision += 1;
                 self.active = Some(order.id.clone());
                 if trip == 0 {
@@ -217,6 +232,16 @@ impl Calendar {
     }
 
     pub fn release(&mut self, id: &str, attempt: u32, result: Status) -> bool {
+        self.finish(id, attempt, result, None)
+    }
+
+    pub(super) fn finish(
+        &mut self,
+        id: &str,
+        attempt: u32,
+        result: Status,
+        invoice_cents: Option<i64>,
+    ) -> bool {
         if self.active.as_deref() != Some(id)
             || !matches!(
                 result,
@@ -230,6 +255,7 @@ impl Calendar {
             return false;
         }
         o.status = result;
+        o.invoice_cents = invoice_cents;
         o.revision += 1;
         self.active = None;
         true
@@ -255,6 +281,8 @@ mod tests {
                 id: i.to_string(),
                 site: i,
                 outlet: 0,
+                charger_id: None,
+                invoice_cents: None,
                 incident: 1,
                 priority: 0,
                 trapped: i == 1,

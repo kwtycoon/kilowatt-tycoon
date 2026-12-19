@@ -189,6 +189,62 @@ fn stable_identity_survives_compaction_but_not_reinstallation() {
 }
 
 #[test]
+fn session_pause_survives_restore_preserves_caps_and_expires_on_stop() {
+    let mut n = network(false);
+    step_until(&mut n, |n| first(n).kw > 60.);
+    let session = first(&n).contact.as_ref().unwrap().session.unwrap();
+    let charger = session.charger;
+    let pause = |suspended| Operation::SetSuspended { session, suspended };
+    let initial_wh = first(&n).wh;
+    assert_eq!(issue(&mut n, pause(true)).status, Applied);
+    assert_eq!(issue(&mut n, pause(true)).status, Rejected);
+    n.step();
+    assert_eq!(first(&n).status, ChargerStatus::Suspended);
+    // A bare pause must not migrate to an operator cap of zero.
+    n = Network::restore(&n.checkpoint().unwrap()).unwrap();
+    assert_eq!(first(&n).paused_session, Some(session));
+    assert!(first(&n).constraints.is_empty());
+    assert_eq!(first(&n).wh, initial_wh);
+    let cap = Operation::Limit {
+        charger,
+        kw: Some(60.),
+        until: None,
+    };
+    assert_eq!(issue(&mut n, cap).status, Applied);
+    let external = Operation::Constraint {
+        charger,
+        source: "ocpp".into(),
+        kw: Some(40.),
+        until: Some(n.tick + 4),
+    };
+    assert_eq!(issue(&mut n, external).status, Applied);
+    n.step();
+    assert_eq!(first(&n).limit, Some(0.));
+    assert_eq!(first(&n).wh, initial_wh);
+    n = Network::restore(&n.checkpoint().unwrap()).unwrap();
+    assert_eq!(issue(&mut n, pause(false)).status, Applied);
+    assert_eq!(issue(&mut n, pause(false)).status, Rejected);
+    n.step();
+    assert_eq!(first(&n).kw, 40.);
+    assert!(first(&n).wh > initial_wh);
+    assert_eq!(first(&n).contact.as_ref().unwrap().session, Some(session));
+    assert_eq!(issue(&mut n, pause(true)).status, Applied);
+    for _ in 0..4 {
+        n.step();
+    }
+    assert_eq!(first(&n).status, ChargerStatus::Suspended);
+    assert!(!first(&n).constraints.contains_key("ocpp"));
+    assert_eq!(issue(&mut n, Operation::Stop { session }).status, Pending);
+    assert_eq!(issue(&mut n, pause(false)).status, Rejected);
+    n.step();
+    assert_eq!(first(&n).paused_session, None);
+    assert_eq!(first(&n).limit, Some(60.));
+    assert_eq!(first(&n).receipts, 1);
+    assert_eq!(issue(&mut n, pause(true)).status, Rejected);
+    assert_eq!(issue(&mut n, Operation::Stop { session }).status, Rejected);
+}
+
+#[test]
 fn one_contact_one_session_across_pause_resume_stop_and_checkpoint() {
     let mut n = network(true);
     let contact = waiting(&mut n);

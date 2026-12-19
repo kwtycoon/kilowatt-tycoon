@@ -79,6 +79,9 @@ pub(super) fn validate(s: &Site, plan: &Plan) -> Result<(), &'static str> {
             || o.charger_id.serial == 0
             || !ids.insert(o.charger_id)
             || o.contact.is_some() != o.engaged.is_some()
+            || o.paused_session.is_some_and(|session| {
+                !o.charging || o.contact.as_ref().and_then(|c| c.session) != Some(session)
+            })
             || o.contact.as_ref().is_some_and(|c| {
                 Some(c.attempt.connector) != o.engaged.and_then(|i| o.connector_id(i))
                     || c.attempt.number != o.attempt

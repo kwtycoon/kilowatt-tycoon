@@ -1,7 +1,7 @@
 //! Apply equipment operations to the live station, using the same engine
 //! checks and handoff mechanics as the game.
 use super::*;
-use kwt_engine::{charger::RemoteAction, control::OutletControl, faults::RemoteResult};
+use kwt_engine::{control::OutletControl, faults::RemoteResult};
 
 impl Network {
     /// Commit hardware changes from game rules that run at this same tick,
@@ -139,11 +139,7 @@ impl Station {
         if unit.current_fault.is_some_and(|f| f.requires_technician()) {
             return Err("technician required");
         }
-        let action = if unit.current_fault == Some(FaultType::FirmwareFault) {
-            RemoteAction::HardReboot
-        } else {
-            RemoteAction::SoftReboot
-        };
+        let action = unit.reboot_action();
         // The engine's reboot actions are deterministic. Remote commands
         // must not perturb the traffic RNG.
         match unit.remote_action(action, 0.) {

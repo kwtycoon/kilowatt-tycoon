@@ -69,7 +69,7 @@ pub enum Action {
     },
     Reboot {
         outlet: usize,
-        incident: Option<u64>,
+        fault_revision: u64,
     },
     CableProtection {
         outlet: usize,
@@ -116,6 +116,7 @@ impl Action {
                     Input::Admission { outlet, .. }
                     | Input::Availability { outlet, .. }
                     | Input::Stop { outlet, .. }
+                    | Input::SetSuspended { outlet, .. }
                     | Input::Limit { outlet, .. },
             } => outlet,
             _ => return Ok(None),
@@ -186,7 +187,7 @@ pub struct Company {
 impl Company {
     pub const CHECKPOINT_VERSION: u32 = 2;
     /// The browser and host must use compatible snapshots and game commands.
-    pub const INTERFACE_VERSION: u32 = 2;
+    pub const INTERFACE_VERSION: u32 = 3;
 
     /// The shared command and snapshot contract. Layout revisions identify the
     /// bundled plans, independently of the campaign and protocol save formats.
@@ -479,9 +480,12 @@ impl Company {
                     return Err("insufficient funds");
                 }
             }
-            Action::Reboot { outlet, incident } => {
-                if station.incident(*outlet) != *incident {
-                    return Err("incident changed");
+            Action::Reboot {
+                outlet,
+                fault_revision,
+            } => {
+                if station.observations().outlets[*outlet].fault_revision != *fault_revision {
+                    return Err("fault changed");
                 }
                 let unit = station.entity(*outlet)?;
                 if !station

@@ -260,7 +260,7 @@ fn malformed_or_mismatched_frames_leave_the_last_valid_world_intact() {
     s.resync(frame(&mut network)).unwrap();
     network.step();
     let next = frame(&mut network);
-    for i in 0..6 {
+    for i in 0..7 {
         let mut bad = next.clone();
         match i {
             0 => bad.sites[0].layout_revision[6] ^= 1,
@@ -268,6 +268,13 @@ fn malformed_or_mismatched_frames_leave_the_last_valid_world_intact() {
             2 => bad.sites[1].outlets[0].leads.clear(),
             3 => bad.sites[0].tick += 1,
             4 => bad.sites[0].outlets[0].pad = (100, 99),
+            5 => {
+                let o = &mut bad.sites[0].outlets[0];
+                o.paused_session = Some(kwt_server::SessionId {
+                    charger: o.charger_id,
+                    serial: 1,
+                });
+            }
             _ => bad.sites[0].outlets.clear(),
         }
         assert!(s.push(bad).is_err());

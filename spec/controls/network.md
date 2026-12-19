@@ -46,6 +46,7 @@ These are the server's stable operations. The embedding page forwards player com
 | --- | --- | --- | --- | --- | --- |
 | Authorize a contact | Integration | Host | Host | Match the visit and connector attempt. The regular inspector offers Admit and Decline for supervised contact. | Operation.Authorize |
 | Start a connected visit | Integration | Host | Host | The named visit must be physically connected. Admission remains part of the simulation. Do not spawn another visit. | Operation.Start |
+| Pause or resume a session | Integration | Host | Host | Match the session before changing its power hold. Drop the hold on meter close. | Operation.SetSuspended |
 | Stop a session | Integration | Host | Host | Target the specific open session. An old Stop cannot affect the next vehicle. | Operation.Stop |
 | Set or clear an outlet ceiling | Integration | Host | Host | Address a stable charger with optional kW and expiry. The regular inspector supports limited presets and adjustments. | Operation.Limit |
 | Set or clear an external ceiling | Integration | Host | Host | Bind the stable charger and a named source. Reserve operator for the game. Changing or clearing a source leaves the other ceilings in place. The lowest active limit applies. | Operation.Constraint |

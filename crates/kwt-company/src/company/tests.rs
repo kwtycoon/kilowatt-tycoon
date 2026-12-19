@@ -326,6 +326,79 @@ fn a_rebuilt_cabinet_has_its_own_heads_and_never_inherits_a_hero_order() {
 }
 
 #[test]
+fn reboot_cannot_clear_a_later_fault_without_a_technician_ticket() {
+    use kwt_server::{FaultType, Scenario, ScheduledFault};
+    let mut host = Company::new(vec![station(1, kwt_server::Layout::Express)]).unwrap();
+    let charger = host.network.equipment().next().unwrap().id;
+    let fault = |tick, fault| ScheduledFault {
+        tick,
+        charger,
+        fault,
+    };
+    host.configure_scenario(Scenario {
+        faults: [
+            fault(1, FaultType::CommunicationError),
+            fault(3, FaultType::CommunicationError),
+            fault(32 * HZ, FaultType::FirmwareFault),
+        ]
+        .into(),
+        ..Default::default()
+    })
+    .unwrap();
+    let reboot = |host: &Company| {
+        let s = &host.network.sites[&1];
+        let outlets = &s.observations().outlets;
+        assert_eq!(s.incident(0), None);
+        GameCommand::bind(
+            host.network.id().clone(),
+            1,
+            s.site().installation,
+            outlets,
+            Action::Reboot {
+                outlet: 0,
+                fault_revision: outlets[0].fault_revision,
+            },
+        )
+        .unwrap()
+    };
+
+    host.step();
+    let first = reboot(&host);
+    assert_eq!(host.execute_game(&first).status, CommandStatus::Applied);
+    host.step();
+    host.step();
+    let second = reboot(&host);
+    let mut host = Company::restore(&host.checkpoint().unwrap()).unwrap();
+    assert_eq!(
+        host.execute_game(&second).reason.as_deref(),
+        Some("reset on cooldown")
+    );
+    for _ in 0..31 * HZ {
+        host.step();
+    }
+    assert_eq!(
+        host.execute_game(&first).reason.as_deref(),
+        Some("fault changed")
+    );
+    assert_eq!(host.execute_game(&second).status, CommandStatus::Applied);
+    for _ in 0..HZ {
+        host.step();
+    }
+    assert_eq!(
+        host.execute_game(&second).reason.as_deref(),
+        Some("fault changed")
+    );
+    let hard = reboot(&host);
+    assert_eq!(host.execute_game(&hard).status, CommandStatus::Applied);
+    let s = &host.network.sites[&1];
+    let c = s.world().get::<Charger>(s.entity(0).unwrap()).unwrap();
+    assert_eq!(c.current_fault, None);
+    use kwt_engine::charger::RemoteAction;
+    assert!(c.is_on_cooldown(RemoteAction::HardReboot));
+    assert!(c.is_on_cooldown(RemoteAction::SoftReboot));
+}
+
+#[test]
 fn game_and_host_dispatch_use_the_same_calendar_and_charge_one_repair() {
     use kwt_server::{FaultType, Scenario, ScheduledFault, TechnicianPlan, operations::Status};
     let mut game = Company::new(vec![station(1, kwt_server::Layout::Express)]).unwrap();
@@ -386,6 +459,12 @@ fn game_and_host_dispatch_use_the_same_calendar_and_charge_one_repair() {
     assert_eq!(game.campaign.game.daily_history.current_day.dispatches, 1);
     assert_eq!(metrics.technician.travel_ticks, 3 * HZ);
     assert_eq!(metrics.repair_cost_cents, 20025);
+    for company in [&mut game, &mut host] {
+        let restored = Company::restore(&company.checkpoint().unwrap()).unwrap();
+        let job = restored.network.calendar.orders.values().next().unwrap();
+        assert_eq!(job.charger_id, Some(charger));
+        assert_eq!(job.invoice_cents, Some(metrics.repair_cost_cents));
+    }
     let ledger = &game.campaign.game.ledger;
     let totals = ledger.daily_totals(ledger.current_date);
     assert_eq!(
