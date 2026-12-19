@@ -5,7 +5,7 @@ use bevy::ecs::hierarchy::ChildSpawnerCommands;
 use bevy::prelude::*;
 
 use super::panel::spawn_panel_container;
-use super::{ActivePanel, NavigationState, PrimaryNav};
+use super::{NavigationState, PrimaryNav, SecondaryNav};
 use crate::events::SiteSwitchEvent;
 use crate::resources::{GameState, ImageAssets, MultiSiteManager, SiteArchetype, SiteListingInfo};
 
@@ -49,7 +49,7 @@ pub struct RentSiteButton {
 pub fn spawn_rent_panel(parent: &mut ChildSpawnerCommands) {
     spawn_panel_container(
         parent,
-        ActivePanel::Rent,
+        SecondaryNav::RentLocations,
         RentPanel::default(),
         false, // Not visible by default
     )

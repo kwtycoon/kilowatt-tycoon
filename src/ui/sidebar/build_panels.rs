@@ -8,7 +8,7 @@ pub(crate) use amenities::update_amenity_estimate;
 pub use placement::PlacementGuide;
 pub(crate) use placement::update_placement_guide;
 
-use super::{ActivePanel, SecondaryNav as Tab, build_catalog, colors, panel::*};
+use super::{SecondaryNav as Tab, build_catalog, colors, panel::*};
 use crate::resources::{BuildState, BuildTool, GameState, ImageAssets, MultiSiteManager};
 use bevy::ecs::hierarchy::ChildSpawnerCommands;
 use bevy::prelude::*;
@@ -70,14 +70,11 @@ pub struct WiringLabel;
 
 pub fn spawn_build_panels(parent: &mut ChildSpawnerCommands, images: &ImageAssets) {
     for &tab in Tab::tabs_for_primary(super::PrimaryNav::Build) {
-        let section = ActivePanel::from_tab(tab);
         let mut container = match tab {
-            Tab::BuildChargers => spawn_panel_container(parent, section, BuildChargersPanel, false),
-            Tab::BuildInfra => spawn_panel_container(parent, section, BuildInfraPanel, false),
-            Tab::BuildAmenities => {
-                spawn_panel_container(parent, section, BuildAmenitiesPanel, false)
-            }
-            Tab::BuildSecurity => spawn_panel_container(parent, section, BuildSecurityPanel, false),
+            Tab::BuildChargers => spawn_panel_container(parent, tab, BuildChargersPanel, false),
+            Tab::BuildInfra => spawn_panel_container(parent, tab, BuildInfraPanel, false),
+            Tab::BuildAmenities => spawn_panel_container(parent, tab, BuildAmenitiesPanel, false),
+            Tab::BuildSecurity => spawn_panel_container(parent, tab, BuildSecurityPanel, false),
             _ => unreachable!("build tabs must have a placement panel"),
         };
         container.with_children(|panel| {
@@ -166,7 +163,7 @@ pub fn spawn_build_panels(parent: &mut ChildSpawnerCommands, images: &ImageAsset
             if tab == Tab::BuildAmenities {
                 amenities::spawn(panel);
             }
-            placement::spawn(panel, section);
+            placement::spawn(panel, tab);
             for &tool in tab.tools() {
                 if tool == BuildTool::Sell {
                     spawn_separator(panel);

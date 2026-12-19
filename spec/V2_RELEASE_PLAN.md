@@ -340,7 +340,7 @@ Use the [connected play guide](CONNECTED_PLAY.md) for the host boundary, the [co
   - [ ] Mark each [inventory](controls/README.md) entry required for v2.0, intentionally solo-only or deferred with a task ID. Keep scope separate from access and implementation status. Preserve host and internal boundaries.
   - [ ] Link each required behavior to a passing test or recorded walkthrough for the applicable roles. Include readings, automatic outcomes, shortcuts and aliases. Review every Partial, Gap and Local risk entry and close gaps in required behavior.
   - [ ] Hide unsupported actions or disable them with a reason across buttons, keys, touch and notices. Verify that none can mutate a local copy or show false success. Keep Garage access, inspection and technician dispatch in scope.
-  - Evidence — `cargo test --locked --test control_inventory --features v2 --config .cargo/v2-fast.toml -- --nocapture` passed. The [inventory check](../tests/control_inventory.rs) counts 578 controls and outcomes, 1,182 bindings, 128 enum families and 26 object policies. “Routed” records a command path. The scenarios above verify its effects.
+  - Evidence — `cargo test --locked --test control_inventory --features v2 --config .cargo/v2-fast.toml -- --nocapture` passed. The [inventory check](../tests/control_inventory.rs) counts 576 controls and outcomes, 1,166 bindings, 127 enum families and 26 object policies. “Routed” records a command path. The scenarios above verify its effects.
 
 ### NET-007 Audit connected controls and verify the packaged host
 
@@ -465,6 +465,7 @@ The [workspace run on `5186dca`](https://github.com/kwtycoon/kilowatt-tycoon/act
   - Evidence — Served the fresh game bundle locally and pointed `KWT_GAME_URL` and `FROSTPEAK_URL` at it. `node --test --test-concurrency=1 v2/tests/explore-3d.mjs v2/tests/frostpeak-3d.mjs` passed six Chromium cases, including all eight Explore cards, a nine-post street import, readable charger screens and Frostpeak’s touch takeoff. The initial run used Chromium alone.
   - Evidence — The [production runner](../tools/network/check_game.py) now runs Explore, Frostpeak, the solo HUD and both two-tab routes on pushes. Chromium and Firefox passed all six Explore and Frostpeak checks locally. Chromium passed the full in-process scenario with the installed host. Firefox exposed an overlapping Playwright route during a poll. The [loopback page](../v2/tests/embedded-3d.mjs) passed after moving the lost-response fixture to one router. Failures leave screenshots, traces and the browser log under `target/browser-tests/`.
   - Handoff — Confirm the long Firefox handoff and all three control audits on the same production pair. Keep CI reproduction separate from platform and independent peer sign-off.
+  - Evidence — Firefox 151 (Mesa on Linux) passed all nine cases in the production suite on `3b3bca7`, including the installed example with a lost reply and the two-tab network handoff. The expanded suite also runs pricing, charging and repair paths.
 
 ### CI-003 Schedule long regression checks
 

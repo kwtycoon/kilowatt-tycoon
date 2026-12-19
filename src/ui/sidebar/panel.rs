@@ -1,6 +1,6 @@
 //! Generic panel helpers and shared UI components
 
-use super::{ActivePanel, colors};
+use super::{SecondaryNav, colors};
 use crate::resources::ImageAssets;
 use crate::ui::input::{Button, Interaction};
 use bevy::ecs::hierarchy::ChildSpawnerCommands;
@@ -11,7 +11,7 @@ use bevy::prelude::*;
 /// Marker component that identifies which panel this content belongs to.
 /// Used for generic visibility toggling.
 #[derive(Component)]
-pub struct PanelContent(pub ActivePanel);
+pub struct PanelContent(pub SecondaryNav);
 
 /// The docked view already identifies the page in its fixed header.
 #[derive(Component)]
@@ -22,7 +22,7 @@ pub struct SidebarHeading;
 /// Spawn a panel container with the given marker and content
 pub fn spawn_panel_container<'a, M: Component>(
     parent: &'a mut ChildSpawnerCommands,
-    panel: ActivePanel,
+    panel: SecondaryNav,
     marker: M,
     default_visible: bool,
 ) -> bevy::ecs::system::EntityCommands<'a> {
@@ -297,27 +297,6 @@ pub fn spawn_separator(parent: &mut ChildSpawnerCommands) {
         },
         BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.2)),
     ));
-}
-
-// ============ Visibility System ============
-
-/// Generic panel visibility system - replaces the 9-query approach
-pub fn update_panel_visibility(
-    active: Res<ActivePanel>,
-    mut panels: Query<(&PanelContent, &mut Node)>,
-) {
-    // Only update if the active panel changed
-    if !active.is_changed() {
-        return;
-    }
-
-    for (content, mut node) in &mut panels {
-        node.display = if content.0 == *active {
-            Display::Flex
-        } else {
-            Display::None
-        };
-    }
 }
 
 /// Toggle help text visibility when an info button is clicked.

@@ -383,8 +383,6 @@ pub struct Tile {
     /// Surface temporarily covered by installed hardware. An authored pad
     /// remains a pad after sale. Locking and visual metadata stay on the tile.
     pub charger_surface: Option<TileContent>,
-    /// Whether this bay has a charger next to it (DEPRECATED - use linked_charger_pad)
-    pub has_adjacent_charger: bool,
     /// Whether this tile is locked (cannot be sold)
     pub is_locked: bool,
     /// For occupied tiles, points to the anchor tile position
@@ -403,7 +401,6 @@ impl Default for Tile {
             charger_entity: None,
             charger_type: None,
             charger_surface: None,
-            has_adjacent_charger: false,
             is_locked: false,
             anchor_pos: None,
             linked_charger_pad: None,
@@ -688,8 +685,6 @@ pub struct SiteGrid {
     /// Marked pull-offs for customers waiting for a charger. Older and
     /// generated maps without markings use the nearest available lot tile.
     pub waiting_spaces: Vec<(i32, i32)>,
-    /// Whether grid visuals need refresh (legacy, use revision instead)
-    pub needs_visual_refresh: bool,
     /// Monotonic revision counter - increments on any grid mutation.
     /// Systems track their last processed revision to detect changes.
     pub revision: u64,
@@ -757,7 +752,6 @@ impl SiteGrid {
             entry_pos: (0, drive_lane),
             exit_pos: (width - 1, drive_lane),
             waiting_spaces: Vec::new(),
-            needs_visual_refresh: true,
             revision: 1,
             solar_positions: Vec::new(),
             battery_positions: Vec::new(),
@@ -823,11 +817,6 @@ impl SiteGrid {
         crate::site::world_to_grid(world_pos)
     }
 
-    /// Check if grid coordinates are valid for the default grid size (static method for backward compat)
-    pub fn is_valid_coord(x: i32, y: i32) -> bool {
-        (0..GRID_WIDTH).contains(&x) && (0..GRID_HEIGHT).contains(&y)
-    }
-
     /// Check if grid coordinates are valid for this grid's dimensions
     pub fn is_valid(&self, x: i32, y: i32) -> bool {
         (0..self.width).contains(&x) && (0..self.height).contains(&y)
@@ -838,8 +827,6 @@ impl SiteGrid {
     /// and only run when revision changes, eliminating race conditions.
     pub fn mark_changed(&mut self) {
         self.revision = self.revision.wrapping_add(1);
-        // Keep legacy flag in sync for any remaining consumers
-        self.needs_visual_refresh = true;
     }
 
     /// Register each failure once, even when a fire burns for many ticks.
@@ -1232,7 +1219,7 @@ impl SiteGrid {
             .content
             .charger_offset()
             .ok_or("Charger must be placed on a parking bay")?;
-        if bay.linked_charger_pad.is_some() || bay.has_adjacent_charger {
+        if bay.linked_charger_pad.is_some() {
             return Err("This bay already has a charger");
         }
         let pos = (bay_x + dx, bay_y + dy);
@@ -1297,14 +1284,13 @@ impl SiteGrid {
             .get_tile_mut(bay_x, bay_y)
             .expect("validated parking bay");
         bay.linked_charger_pad = Some(pos);
-        bay.has_adjacent_charger = true;
         self.mark_changed();
         Ok(())
     }
 
     /// Resolve the installed equipment selected via its pad or bay. Empty
     /// service islands have no hardware to sell, even if they are unlocked.
-    pub(crate) fn charger_for_sale(&self, x: i32, y: i32) -> Option<((i32, i32), ChargerPadType)> {
+    pub(crate) fn installed_charger(&self, x: i32, y: i32) -> Option<((i32, i32), ChargerPadType)> {
         let tile = self.get_tile(x, y)?;
         if tile.content == TileContent::ChargerPad {
             return Some(((x, y), tile.charger_type?));
@@ -1312,16 +1298,12 @@ impl SiteGrid {
         if !tile.content.is_parking() {
             return None;
         }
-        if let Some(pos) = tile.linked_charger_pad {
-            let pad = self.tiles.get(&pos)?;
-            if pad.content == TileContent::ChargerPad && pad.linked_parking_bay == Some((x, y)) {
-                return Some((pos, pad.charger_type?));
-            }
-        } else if tile.has_adjacent_charger {
-            // Legacy layouts stored the hardware directly on the parking bay.
-            return Some(((x, y), tile.charger_type?));
+        let pos = tile.linked_charger_pad?;
+        let pad = self.tiles.get(&pos)?;
+        if pad.content != TileContent::ChargerPad || pad.linked_parking_bay != Some((x, y)) {
+            return None;
         }
-        None
+        Some((pos, pad.charger_type?))
     }
 
     /// Check whether a parking bay is already covered by a photovoltaic canopy.
@@ -1486,25 +1468,16 @@ impl SiteGrid {
 
     /// Get all parking bays with chargers
     pub fn get_charger_bays(&self) -> Vec<(i32, i32, ChargerPadType)> {
-        let mut bays = Vec::new();
-        for ((x, y), tile) in &self.tiles {
-            if tile.content.is_parking() {
-                // Check for linked ChargerPad (new way)
-                if let Some((pad_x, pad_y)) = tile.linked_charger_pad {
-                    if let Some(pad_tile) = self.get_tile(pad_x, pad_y)
-                        && let Some(charger_type) = pad_tile.charger_type
-                    {
-                        bays.push((*x, *y, charger_type));
-                    }
-                } else if tile.has_adjacent_charger {
-                    // Fallback for old style (backward compat during transition)
-                    if let Some(charger_type) = tile.charger_type {
-                        bays.push((*x, *y, charger_type));
-                    }
+        self.tiles
+            .iter()
+            .filter_map(|(&(x, y), tile)| {
+                if !tile.content.is_parking() {
+                    return None;
                 }
-            }
-        }
-        bays
+                let (_, model) = self.installed_charger(x, y)?;
+                Some((x, y, model))
+            })
+            .collect()
     }
 
     // Only the authored spine meeting each edge is a gate. A sled can
@@ -1777,7 +1750,6 @@ mod tests {
         // Verify bidirectional linking
         let bay_tile = grid.get_tile(5, 5).expect("Bay tile should exist");
         assert_eq!(bay_tile.linked_charger_pad, Some((5, 6)));
-        assert!(bay_tile.has_adjacent_charger);
 
         let pad_tile = grid.get_tile(5, 6).expect("Pad tile should exist");
         assert_eq!(pad_tile.linked_parking_bay, Some((5, 5)));
@@ -1842,11 +1814,9 @@ mod tests {
                 grid.lock_tile(5, 6);
             }
             let before = grid.revision;
-            grid.needs_visual_refresh = false;
             assert!(grid.sell(5, 6).is_err());
             assert!(grid.sell(5, 5).is_err());
             assert_eq!(grid.revision, before);
-            assert!(!grid.needs_visual_refresh);
             assert_eq!(grid.get_content(5, 6), TileContent::ChargerPad);
             assert_eq!(grid.is_tile_locked(5, 6), locked);
             assert_eq!(grid.charger_bay_for_pad(5, 6), Some((5, 5)));
@@ -1883,7 +1853,7 @@ mod tests {
                     assert_eq!(grid.revision, revision + 1);
                     let bay = grid.get_tile(5, 5).unwrap();
                     assert_eq!(bay.content, TileContent::ParkingBaySouth);
-                    assert!(bay.is_locked && !bay.has_adjacent_charger);
+                    assert!(bay.is_locked);
                     assert_eq!(bay.linked_charger_pad, None);
                     let pad = grid.get_tile(5, 6).unwrap();
                     assert_eq!(pad.content, surface);

@@ -29,7 +29,7 @@ pub struct SellCursor;
 /// Get the image handle for a build tool
 fn get_tool_image(tool: BuildTool, assets: &ImageAssets) -> Option<Handle<Image>> {
     match tool {
-        BuildTool::Select | BuildTool::Road | BuildTool::ParkingBay | BuildTool::Sell => None,
+        BuildTool::Select | BuildTool::Sell => None,
         BuildTool::ChargerL2 => Some(assets.charger_l2_available.clone()),
         BuildTool::ChargerDCFC50 => Some(assets.charger_dcfc50_available.clone()),
         BuildTool::ChargerDCFC100 => Some(assets.charger_dcfc100_available.clone()),
@@ -507,13 +507,7 @@ pub fn determine_sell_target(
     if let Some(item) = grid.sale_target(x, y) {
         let (ax, ay) = item.anchor;
         let (w, h) = item.dimensions;
-        let mut center = SiteGrid::footprint_center(ax, ay, w, h);
-        if matches!(item.equipment, crate::resources::Equipment::Charger(_))
-            && grid.get_content(ax, ay).is_parking()
-        {
-            // Legacy layouts placed hardware on the upper edge of the bay.
-            center.y += crate::resources::TILE_SIZE / 2. - 8.;
-        }
+        let center = SiteGrid::footprint_center(ax, ay, w, h);
         return (Some(true), (w, h), (center.x, center.y));
     }
     if matches!(

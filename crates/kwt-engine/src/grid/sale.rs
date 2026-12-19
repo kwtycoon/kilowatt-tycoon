@@ -120,7 +120,7 @@ impl SiteGrid {
         if let Some(canopy) = self.canopy_covering_tile(x, y) {
             return Some(SaleTarget::canopy(canopy));
         }
-        if let Some((pad, kind)) = self.charger_for_sale(x, y) {
+        if let Some((pad, kind)) = self.installed_charger(x, y) {
             return Some(SaleTarget::new(pad, Equipment::Charger(kind)));
         }
         if self.get_content(x, y) == TileContent::BoosterPad {
@@ -182,13 +182,11 @@ impl SiteGrid {
                 }
                 pad.charger_type = None;
                 pad.charger_entity = None;
-                pad.has_adjacent_charger = false;
                 if let Some(bay_pos) = pad.linked_parking_bay.take()
                     && let Some(bay) = self.tiles.get_mut(&bay_pos)
                     && bay.linked_charger_pad == Some(pos)
                 {
                     bay.linked_charger_pad = None;
-                    bay.has_adjacent_charger = false;
                 }
                 self.mark_changed();
             }

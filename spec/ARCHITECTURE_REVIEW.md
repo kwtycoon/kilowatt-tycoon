@@ -62,6 +62,9 @@ The old `src/portable.rs` file selected resource, helper, component and system m
 
 ### 5. Isolate input, simulation and rendering changes
 
+- [x] **Sidebar.** [NavigationState](../src/ui/sidebar/mod.rs) drives panel selection directly. Garage and Operations share a pane. A parallel panel resource and two unreachable map-edit tools were removed.
+- [x] **Installed equipment.** [Grid](../crates/kwt-engine/src/grid.rs) uses the bidirectional bay and pad link for both reporting and sales. A single revision counter signals changes. The sidebar, save and grid suites passed after removing the duplicate flags.
+
 - [x] **Panic handling.** Bevy 0.20 routes a system panic through the app error handler. During `--verify-jam-tech` the previous handler logged the failed assertion and repeated it every frame. [The handler and regression tests](../src/errors.rs) distinguish a captured panic from a returned error, even when their severity is identical. Native runs now propagate the original panic once.
 - [x] **Backend isolation.** The [installed routing example](../examples/connected/protocol-routes.mjs) and [tests](../tools/network/test-routing.mjs) keep identical local transaction numbers separate across networks, including after an equipment swap. The integration application supplies trusted connection identities.
 

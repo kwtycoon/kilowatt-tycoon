@@ -1,6 +1,6 @@
 //! Station purchases. The classic list and the 3D gallery share one purchase
 //! check, including the reviewed station, prerequisites and timed promotions.
-use super::{ActivePanel, colors, panel::spawn_panel_container};
+use super::{SecondaryNav, colors, panel::spawn_panel_container};
 use crate::resources::{GameState, ImageAssets, MultiSiteManager, SiteId, SiteUpgrades, UpgradeId};
 use crate::ui::input::{Button, Interaction};
 use bevy::prelude::*;
@@ -27,7 +27,7 @@ pub use crate::resources::UpgradeStatus;
 
 pub(super) fn spawn_upgrades_panel(parent: &mut ChildSpawnerCommands, art: &ImageAssets) {
     use UpgradeId::*;
-    spawn_panel_container(parent, ActivePanel::Upgrades, UpgradesPanel, false).with_children(
+    spawn_panel_container(parent, SecondaryNav::Upgrades, UpgradesPanel, false).with_children(
         |panel| {
             panel.spawn((
                 Text::new("Station upgrades"),

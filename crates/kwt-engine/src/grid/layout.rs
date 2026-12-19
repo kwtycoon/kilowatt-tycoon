@@ -115,7 +115,7 @@ pub fn apply_initial_layout(grid: &mut SiteGrid, layout: &InitialLayout) {
         apply_zone(grid, zone);
     }
 
-    // Mark grid as changed (updates revision counter + legacy flag)
+    // Advance the grid revision once after applying the layout.
     grid.mark_changed();
 
     // Count parking bays

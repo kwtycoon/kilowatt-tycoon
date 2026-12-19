@@ -1,6 +1,6 @@
 //! Strategy panels: Summary, Pricing, Power, OPEX
 
-use super::{ActivePanel, colors, panel::*};
+use super::{SecondaryNav, colors, panel::*};
 use crate::resources::{GameState, ImageAssets, MultiSiteManager, UpgradeId, UpgradeInfo};
 use crate::ui::input::{Button, Interaction};
 use bevy::ecs::hierarchy::ChildSpawnerCommands;
@@ -17,9 +17,6 @@ pub struct PowerStrategyPanel;
 
 #[derive(Component)]
 pub struct RecipePanel;
-
-#[derive(Component)]
-pub struct SuppliesPanel;
 
 #[derive(Component)]
 pub struct SummaryPanel;
@@ -144,7 +141,7 @@ pub fn spawn_strategy_panels(parent: &mut ChildSpawnerCommands, image_assets: &I
 }
 
 fn spawn_summary_panel(parent: &mut ChildSpawnerCommands, image_assets: &ImageAssets) {
-    spawn_panel_container(parent, ActivePanel::Summary, SummaryPanel, true).with_children(
+    spawn_panel_container(parent, SecondaryNav::StatsSummary, SummaryPanel, true).with_children(
         |panel| {
             // Header with icon
             panel
@@ -252,7 +249,7 @@ fn spawn_upgrade_lock(panel: &mut ChildSpawnerCommands, id: UpgradeId, action: &
 }
 
 fn spawn_price_panel(parent: &mut ChildSpawnerCommands, image_assets: &ImageAssets) {
-    spawn_panel_container(parent, ActivePanel::Pricing, PricePanel, false)
+    spawn_panel_container(parent, SecondaryNav::StrategyPricing, PricePanel, false)
         .with_children(|panel| {
             // Header with icon
             panel.spawn((SidebarHeading, Node {
@@ -370,7 +367,7 @@ fn spawn_price_panel(parent: &mut ChildSpawnerCommands, image_assets: &ImageAsse
 
 /// Power strategy panel - power density and battery controls
 fn spawn_power_strategy_panel(parent: &mut ChildSpawnerCommands, image_assets: &ImageAssets) {
-    spawn_panel_container(parent, ActivePanel::StrategyPower, PowerStrategyPanel, false)
+    spawn_panel_container(parent, SecondaryNav::StrategyPower, PowerStrategyPanel, false)
         .with_children(|panel| {
             // Header with icon
             panel.spawn((SidebarHeading, Node {
@@ -456,7 +453,7 @@ fn spawn_power_strategy_panel(parent: &mut ChildSpawnerCommands, image_assets: &
 
 /// OPEX panel - operations and maintenance controls
 fn spawn_opex_panel(parent: &mut ChildSpawnerCommands, image_assets: &ImageAssets) {
-    spawn_panel_container(parent, ActivePanel::Opex, RecipePanel, false)
+    spawn_panel_container(parent, SecondaryNav::StrategyOpex, RecipePanel, false)
         .with_children(|panel| {
             // Header with icon
             panel.spawn((SidebarHeading, Node {

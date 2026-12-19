@@ -10,7 +10,7 @@ use crate::resources::{
     ImageAssets, MultiSiteManager, PHOTOVOLTAIC_CANOPY_FAULT_MULTIPLIER, SelectedChargerEntity,
     TechStatus, TechnicianLocation, TechnicianState,
 };
-use crate::ui::sidebar::{ActivePanel, PanelContent, colors};
+use crate::ui::sidebar::{PanelContent, SecondaryNav, colors};
 
 // ============ Panel Components ============
 
@@ -77,7 +77,7 @@ pub fn spawn_operations_panel(parent: &mut ChildSpawnerCommands, _image_assets: 
                 display: Display::None, // Hidden by default
                 ..default()
             },
-            PanelContent(ActivePanel::Operations),
+            PanelContent(SecondaryNav::StatsOperations),
             OperationsPanel,
         ))
         .with_children(|panel| {

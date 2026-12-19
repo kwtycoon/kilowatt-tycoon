@@ -86,6 +86,15 @@ pub enum SecondaryNav {
 }
 
 impl SecondaryNav {
+    /// Garage and Operations share the same content pane. Navigation still
+    /// distinguishes them so the Garage shortcut can focus its controls.
+    fn panel(self) -> Self {
+        match self {
+            Self::Garage => Self::StatsOperations,
+            tab => tab,
+        }
+    }
+
     /// Get the primary nav that this secondary nav belongs to
     pub fn primary(&self) -> PrimaryNav {
         match self {
@@ -225,61 +234,6 @@ impl NavigationState {
     pub fn set_secondary(&mut self, secondary: SecondaryNav) {
         self.primary = secondary.primary();
         self.secondary = secondary;
-    }
-}
-
-// Legacy compatibility - kept for gradual migration
-/// Which panel is currently active in the sidebar (legacy enum)
-#[derive(Resource, Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum ActivePanel {
-    #[default]
-    Summary,
-    Power,
-    Pricing,
-    StrategyPower,
-    Opex,
-    Supplies,
-    Upgrades,
-    BuildChargers,
-    BuildInfra,
-    BuildAmenities,
-    BuildSecurity,
-    Rent,
-    Operations,
-}
-
-impl ActivePanel {
-    /// Returns true if this is one of the build panels
-    pub fn is_build_panel(&self) -> bool {
-        matches!(
-            self,
-            ActivePanel::BuildChargers
-                | ActivePanel::BuildInfra
-                | ActivePanel::BuildAmenities
-                | ActivePanel::BuildSecurity
-        )
-    }
-
-    /// Convert from NavigationState to legacy ActivePanel
-    pub fn from_nav(nav: &NavigationState) -> Self {
-        Self::from_tab(nav.secondary)
-    }
-
-    pub fn from_tab(tab: SecondaryNav) -> Self {
-        match tab {
-            SecondaryNav::BuildChargers => ActivePanel::BuildChargers,
-            SecondaryNav::BuildInfra => ActivePanel::BuildInfra,
-            SecondaryNav::BuildAmenities => ActivePanel::BuildAmenities,
-            SecondaryNav::BuildSecurity => ActivePanel::BuildSecurity,
-            SecondaryNav::Upgrades => ActivePanel::Upgrades,
-            SecondaryNav::StrategyPricing => ActivePanel::Pricing,
-            SecondaryNav::StrategyPower => ActivePanel::StrategyPower,
-            SecondaryNav::StrategyOpex => ActivePanel::Opex,
-            SecondaryNav::StatsSummary => ActivePanel::Summary,
-            SecondaryNav::StatsPower => ActivePanel::Power,
-            SecondaryNav::StatsOperations | SecondaryNav::Garage => ActivePanel::Operations,
-            SecondaryNav::RentLocations => ActivePanel::Rent,
-        }
     }
 }
 
@@ -493,7 +447,7 @@ pub fn update_panel_visibility_from_nav(
         return;
     }
 
-    let active = ActivePanel::from_nav(&nav_state);
+    let active = nav_state.secondary.panel();
 
     for (content, mut node) in &mut panels {
         node.display = if content.0 == active {
@@ -515,7 +469,6 @@ impl Plugin for SidebarPlugin {
         // Initialize resources
         app.init_resource::<NavigationState>();
         app.init_resource::<PlacementGuide>();
-        app.init_resource::<ActivePanel>(); // Legacy - will be removed
 
         // Update systems run when game is visible
         app.add_systems(
@@ -612,7 +565,7 @@ mod navigation_tests {
         let mut placed = std::collections::HashSet::new();
         for &tab in tabs {
             assert_eq!(tab.primary(), PrimaryNav::Build);
-            assert!(ActivePanel::from_tab(tab).is_build_panel());
+            assert_eq!(tab.panel(), tab);
             for &tool in tab.tools() {
                 assert!(placed.insert(tool), "{tool:?} listed twice");
                 assert_eq!(SecondaryNav::for_tool(tool), Some(tab));
@@ -634,7 +587,7 @@ mod navigation_tests {
         use SecondaryNav::*;
         assert_eq!(StatsOperations.nav_path(), "Manage > Operations");
         assert_eq!(Garage.nav_path(), "Manage > Garage");
-        assert_eq!(ActivePanel::from_tab(Garage), ActivePanel::Operations);
+        assert_eq!(Garage.panel(), StatsOperations);
         assert_eq!(
             SecondaryNav::tabs_for_primary(PrimaryNav::Stats),
             &[StatsSummary, StatsPower]

@@ -14,8 +14,6 @@ use kwt_engine::grid::Equipment;
 pub enum BuildTool {
     #[default]
     Select,
-    Road,
-    ParkingBay,
     ChargerL2,
     ChargerDCFC50,      // 50kW budget DCFC
     ChargerDCFC100,     // 100kW DCFC with built-in video ads
@@ -42,8 +40,6 @@ impl BuildTool {
     pub fn display_name(&self) -> &'static str {
         match self {
             BuildTool::Select => "Select",
-            BuildTool::Road => "Road",
-            BuildTool::ParkingBay => "Parking Bay",
             BuildTool::ChargerL2 => "L2 (11.5kW)",
             BuildTool::ChargerDCFC50 => "DC 50kW",
             BuildTool::ChargerDCFC100 => "DC 100kW +Ads",
@@ -67,14 +63,11 @@ impl BuildTool {
         }
     }
 
-    // Every real tool has one model and one base price. The two legacy
-    // construction tools still have costs, but cannot be placed by players.
+    // Map each placeable tool to one equipment model and base price.
     fn catalog_entry(&self) -> (Option<Equipment>, i32) {
         use Equipment::*;
         match self {
             Self::Select | Self::Sell => (None, 0),
-            Self::Road => (None, 50),
-            Self::ParkingBay => (None, 100),
             Self::ChargerL2 => (Some(Charger(ChargerPadType::L2)), 3_000),
             Self::ChargerDCFC50 => (Some(Charger(ChargerPadType::DCFC50)), 40_000),
             Self::ChargerDCFC100 => (Some(Charger(ChargerPadType::DCFC100)), 60_000),

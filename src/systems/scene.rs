@@ -1076,14 +1076,6 @@ fn spawn_amenity_building(
     });
 }
 
-/// Mark grid as not needing refresh after visuals update
-pub fn clear_grid_refresh_flag(mut multi_site: ResMut<crate::resources::MultiSiteManager>) {
-    // Clear refresh flag for active site
-    if let Some(site) = multi_site.active_site_mut() {
-        site.grid.needs_visual_refresh = false;
-    }
-}
-
 /// Apply campaign purchases to the shared installation plan once per grid revision.
 pub fn sync_chargers_with_grid(
     mut commands: Commands,

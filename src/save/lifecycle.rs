@@ -141,7 +141,6 @@ pub(super) fn reset(world: &mut World, mut started: Local<bool>) {
         ui::PowerPanelState,
         ui::TutorialFaultInjected,
         ui::NavigationState,
-        ui::ActivePanel,
         ui::RentCarouselState,
         ui::LedgerModalState,
         ui::AchievementModalState,

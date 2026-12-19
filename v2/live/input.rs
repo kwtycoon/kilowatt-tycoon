@@ -187,10 +187,7 @@ fn preview(
     if scene.active
         && *state.get() == AppState::Playing
         && world_input_enabled(setup, tutorial, dialogs)
-        && !matches!(
-            tool,
-            BuildTool::Select | BuildTool::Road | BuildTool::ParkingBay
-        )
+        && tool != BuildTool::Select
         && let Some(view) = projection.active()
         && let Some(map) = view.site
         && let Some(site) = sites.active_site()

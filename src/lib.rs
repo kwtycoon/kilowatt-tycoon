@@ -42,9 +42,6 @@
 #![allow(clippy::type_complexity)]
 #![allow(clippy::too_many_arguments)]
 
-#[cfg(not(feature = "graphics"))]
-pub use kwt_company::{components, helpers, resources, systems};
-
 #[cfg(feature = "graphics")]
 pub mod api;
 #[cfg(feature = "graphics")]
@@ -63,11 +60,6 @@ pub mod helpers;
 pub mod hooks;
 #[cfg(feature = "v2")]
 pub mod network;
-#[cfg(all(feature = "company", not(feature = "v2")))]
-pub mod network {
-    pub use kwt_company::company::*;
-    pub use kwt_company::observation::*;
-}
 #[cfg(feature = "graphics")]
 pub mod observers;
 #[cfg(feature = "ocpi")]

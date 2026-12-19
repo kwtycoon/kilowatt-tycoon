@@ -570,7 +570,7 @@ pub struct SiteListingInfo {
     pub rent_cost: f32,         // One-time setup cost
     pub grid_capacity_kva: f32, // HARD LIMIT from utility connection
     pub popularity: f32,        // 0-100, affects demand
-    pub challenge_level: u8,    // 1-5 stars (legacy, kept for compatibility)
+    pub challenge_level: u8,    // 1-5 stars, used by site events and security risk
     pub grid_size: (i32, i32),
 }
 

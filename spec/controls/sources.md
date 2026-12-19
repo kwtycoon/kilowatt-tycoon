@@ -98,7 +98,6 @@ In [browser surfaces](browser.md), `Html` names an input or button ID in [index.
 | Order | [Order](../../crates/kwt-company/src/company/hero.rs) |
 | Network | [Command](../../crates/kwt-server/src/network.rs) |
 | Input | [Input](../../crates/kwt-server/src/control.rs) |
-| Panel | [ActivePanel](../../src/ui/sidebar/mod.rs) |
 | Running | [RunningCost](../../src/ui/sidebar/strategy_panels.rs) |
 | Reputation | [ReputationSource](../../crates/kwt-company/src/resources/game_state.rs) |
 | Result | [GameResult](../../crates/kwt-company/src/resources/game_state.rs) |

@@ -88,7 +88,6 @@ impl Plugin for UiPlugin {
         );
         // Initialize persistent UI resources
         app.add_message::<ReviewPower>()
-            .init_resource::<ActivePanel>()
             .init_resource::<PowerPanelState>()
             .init_resource::<RentCarouselState>()
             .init_resource::<TutorialFaultInjected>()

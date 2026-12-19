@@ -8,7 +8,7 @@ The dock and the classic sidebar reach the same strategy handlers. All prices be
 
 | Control | Object | Access | Today | Context and expected outcome | Source |
 | --- | --- | --- | --- | --- | --- |
-| Open Pricing | View | Local | View | Show the current rate, available modes, idle fee and ad rate. A price attack masks controls in solo. | Tab.StrategyPricing, [Ui.PricePanel](../../src/ui/sidebar/strategy_panels.rs), Panel.Pricing |
+| Open Pricing | View | Local | View | Show the current rate, available modes, idle fee and ad rate. A price attack masks controls in solo. | Tab.StrategyPricing, [Ui.PricePanel](../../src/ui/sidebar/strategy_panels.rs) |
 | Decrease or increase | Sites | Write | Routed | Send the selected field and direction through the corresponding Pricing, Power or Costs rule. Connected controls currently send relative changes. Prevent duplicate application on retries. | [Ui.MinusButton](../../src/ui/sidebar/panel.rs), [Ui.PlusButton](../../src/ui/sidebar/panel.rs), Game.Strategy, [Fn.handle_strategy_panel_buttons](../../src/ui/sidebar/strategy_panels.rs) |
 | Change pricing mode | Pricing | Write | Routed | Unlock Dynamic Pricing Engine. Cycle Flat, TOU-Linked, Cost-Plus and Surge. Keep each mode’s values when switching. | Price.PricingMode |
 | Flat price per kWh | Pricing | Write | Routed | Always available in Flat mode, $0.10–2.00 in $0.05 steps. No active price override. | Mode.Flat, Price.EnergyPrice |
@@ -29,7 +29,7 @@ The dock and the classic sidebar reach the same strategy handlers. All prices be
 
 | Control | Object | Access | Today | Context and expected outcome | Source |
 | --- | --- | --- | --- | --- | --- |
-| Open Power controls | View | Local | View | Manage and Energy → Controls open the same panel. Advanced Power Management unlocks these four changes. An overload attack can block changes. | Tab.StrategyPower, [Ui.PowerStrategyPanel](../../src/ui/sidebar/strategy_panels.rs), [Ui.PowerControls](../../v2/live/management.rs), Panel.StrategyPower |
+| Open Power controls | View | Local | View | Manage and Energy → Controls open the same panel. Advanced Power Management unlocks these four changes. An overload attack can block changes. | Tab.StrategyPower, [Ui.PowerStrategyPanel](../../src/ui/sidebar/strategy_panels.rs), [Ui.PowerControls](../../v2/live/management.rs) |
 | Charging power target | Power | Write | Routed | Set 50–200% in five-point steps. Both dispatch paths use the target within physical and site limits. | Price.PowerDensity |
 | Battery mode | Power | Write | Routed | Cycle the five storage policies. Use installed power, usable capacity, state of charge and utility conditions for actual dispatch. | Price.BessMode |
 | Peak shaving threshold | Power | Write | Routed | In Peak Shaving, use 40–90% of site capacity in five-point steps. Discharge to limit spikes. | Storage.PeakShaving, Price.PeakShaveThreshold |
@@ -45,7 +45,7 @@ The dock and the classic sidebar reach the same strategy handlers. All prices be
 
 | Control | Object | Access | Today | Context and expected outcome | Source |
 | --- | --- | --- | --- | --- | --- |
-| Open Running costs | View | Local | View | Review maintenance, warranty, amenities, hourly total and company costs. Keep each site’s plan independent. | Tab.StrategyOpex, [Ui.RecipePanel](../../src/ui/sidebar/strategy_panels.rs), Panel.Opex |
+| Open Running costs | View | Local | View | Review maintenance, warranty, amenities, hourly total and company costs. Keep each site’s plan independent. | Tab.StrategyOpex, [Ui.RecipePanel](../../src/ui/sidebar/strategy_panels.rs) |
 | Maintenance per hour | Costs | Write | Routed | $0–50 in $5 steps. Affects service and wear. Accrue costs once per elapsed interval. | Price.Maintenance |
 | Choose warranty or none | Costs | Write | Routed | Cycle four plans. None has no premium or coverage. Use the same policy for estimating repairs, applying parts and labor charges and recording coverage. | Price.WarrantyTier, Cover.None |
 | Standard | Costs | Write | Routed | Covers ground fault and cable damage parts. Theft is excluded. | Cover.Standard |
@@ -64,5 +64,5 @@ The dock and the classic sidebar reach the same strategy handlers. All prices be
 | Demand history | Power | Read | Routed | Read the site’s last 48 draw samples, average, peak and time labels. Rejoining and restoring use the same history as an uninterrupted session. | Energy.Average, Energy.Peak, Energy.Axis, Energy.Time, Energy.Empty, Flow.Column, Flow.TestCell |
 | Tariff and live rates | Power | Read | Partial | Display the site’s actual period, import, export and demand rates. Include modifiers and event expiry. | Energy.Tariff, Energy.ImportRate, Energy.ExportRate, Energy.DemandRate |
 | Accrued utility bill | Power | Read | Partial | Read import cost, export credits, closing demand charge and net amount. Reconcile a day boundary and a reconnect. | Energy.EnergyCost, Energy.ExportCredit, Energy.DemandCost, Energy.Net |
-| Reports → Power | Reports | Read | Partial | Read grid draw, peak, service and installed capacity, transformer, threshold, solar, storage, tariffs and bill. Use the same utility measurements as Energy. | Tab.StatsPower, [Ui.PowerPanel](../../src/ui/sidebar/power_panel_inline.rs), Panel.Power |
+| Reports → Power | Reports | Read | Partial | Read grid draw, peak, service and installed capacity, transformer, threshold, solar, storage, tariffs and bill. Use the same utility measurements as Energy. | Tab.StatsPower, [Ui.PowerPanel](../../src/ui/sidebar/power_panel_inline.rs) |
 | Inspect setting help | View | Local | View | Open or dismiss contextual descriptions without changing any value. | [Ui.InfoButton](../../src/ui/sidebar/panel.rs), [Fn.handle_info_button_clicks](../../src/ui/sidebar/panel.rs) |

@@ -30,8 +30,7 @@ const STEAL_DURATION_MIN: f32 = 1800.0;
 /// Maximum stealing duration in game seconds (1 hour 15 minutes).
 const STEAL_DURATION_MAX: f32 = 4500.0;
 
-/// Legacy tracker — kept as a resource for compatibility but no longer drives
-/// guaranteed daily robberies. Robbery is now purely probabilistic.
+/// Track the first-day theft modifier across all stations in this company.
 #[derive(Resource, Default)]
 pub struct DailyRobberyTracker {
     pub robbery_triggered_today: bool,

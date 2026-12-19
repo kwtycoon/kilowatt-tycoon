@@ -1,6 +1,6 @@
 //! Grid usage, site capacity and tariffs in the station report.
 
-use super::{ActivePanel, colors, panel::*};
+use super::{SecondaryNav as Tab, colors, panel::*};
 use crate::components::charger::Charger;
 use crate::resources::ImageAssets;
 use bevy::ecs::hierarchy::ChildSpawnerCommands;
@@ -74,7 +74,7 @@ pub struct PowerDemandChargeLabel;
 
 /// Spawn the power stats panel
 pub fn spawn_power_panel(parent: &mut ChildSpawnerCommands, image_assets: &ImageAssets) {
-    spawn_panel_container(parent, ActivePanel::Power, PowerPanel, false).with_children(|panel| {
+    spawn_panel_container(parent, Tab::StatsPower, PowerPanel, false).with_children(|panel| {
         // Header with icon
         panel
             .spawn((

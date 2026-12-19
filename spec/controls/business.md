@@ -8,7 +8,7 @@ The live [reports](../../v2/live/dashboard.rs), [records](../../v2/live/records.
 
 | Control | Object | Access | Today | Context and expected outcome | Source |
 | --- | --- | --- | --- | --- | --- |
-| Open Reports → Overview | View | Local | View | Use Manage → Reports, then Overview or Grid & tariffs. Keep the selected report local. Opening it never advances the simulation. | Drawer.Stats, Tab.StatsSummary, Panel.Summary |
+| Open Reports → Overview | View | Local | View | Use Manage → Reports, then Overview or Grid & tariffs. Keep the selected report local. Opening it never advances the simulation. | Drawer.Stats, Tab.StatsSummary |
 | Today’s activity | Reports | Read | Partial | Read reporting day, income, completed and failed visits. Company counts some settlements. Reconcile missed and frustrated drivers, including non-viewed stations. | Stats.Day, Stats.Income, Stats.Visits, Stats.Missed |
 | Delivered energy and estimated uptime | Reports | Read | Partial | Read the selected station’s daily delivery and the upgrade-based uptime estimate. Keep an estimate distinct from measured availability. | Stats.Energy, Stats.Uptime |
 | Company totals | Reports | Read | Partial | Show station count, completed visits, net income and available cash across the same visible company. A filtered list is not a company total. | Stats.Stations, Stats.Completed, Stats.Revenue, Stats.Cash |

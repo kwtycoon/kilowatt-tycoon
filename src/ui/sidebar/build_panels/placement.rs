@@ -1,6 +1,6 @@
 //! Placement advice shared by the sidebar and the 3D ground preview.
 //! Leave the build buttons selectable even if a site has no legal footprint.
-use super::{ActivePanel, Tab};
+use super::Tab;
 use crate::helpers::{GamePointer, WorldProjection};
 use crate::resources::{
     BuildState, BuildTool, GameState, MultiSiteManager, SiteArchetype, SiteId, SiteState,
@@ -11,9 +11,9 @@ use crate::ui::input::Interaction;
 use bevy::prelude::*;
 
 #[derive(Component)]
-pub(crate) struct PlacementHint(ActivePanel);
+pub(crate) struct PlacementHint(Tab);
 
-pub(super) fn spawn(panel: &mut ChildSpawnerCommands, section: ActivePanel) {
+pub(super) fn spawn(panel: &mut ChildSpawnerCommands, section: Tab) {
     panel.spawn((
         PlacementHint(section),
         Text::default(),
@@ -80,15 +80,10 @@ fn count_up_to_two(site: &SiteState, size: StructureSize) -> usize {
         .count()
 }
 
-fn advice(
-    site: &SiteState,
-    panel: ActivePanel,
-    tool: BuildTool,
-    guide: &PlacementGuide,
-) -> (String, bool) {
+fn advice(site: &SiteState, panel: Tab, tool: BuildTool, guide: &PlacementGuide) -> (String, bool) {
     let grid = &site.grid;
     let has_power = grid.has_transformer();
-    let selected = Tab::for_tool(tool).map(ActivePanel::from_tab) == Some(panel);
+    let selected = Tab::for_tool(tool) == Some(panel);
     let tool = if selected { tool } else { BuildTool::Select };
     if tool == BuildTool::Sell && selected {
         return (
@@ -99,7 +94,7 @@ fn advice(
     if selected && guide.key.is_some_and(|(_, _, _, affordable)| !affordable) {
         return ("Insufficient funds for this tool.".into(), true);
     }
-    if panel == ActivePanel::BuildChargers {
+    if panel == Tab::BuildChargers {
         let resort = site.archetype == SiteArchetype::Frostpeak;
         let nacs = selected && guide.wiring == crate::systems::garage::Wiring::Nacs;
         let free = grid
@@ -190,7 +185,7 @@ fn advice(
         };
         return (format!("Free pads  {free}   ·   {help}"), false);
     }
-    if !selected && panel == ActivePanel::BuildSecurity {
+    if !selected && panel == Tab::BuildSecurity {
         let security = count_up_to_two(site, StructureSize::TwoByTwo) > 0;
         let radio = grid.count_content(crate::resources::TileContent::Lot) > 0;
         return match (security, radio) {
@@ -209,7 +204,7 @@ fn advice(
             (false, false) => ("No room for security or RF equipment here.".into(), true),
         };
     }
-    if !selected && panel == ActivePanel::BuildAmenities {
+    if !selected && panel == Tab::BuildAmenities {
         return if count_up_to_two(site, StructureSize::ThreeByThree) == 0 {
             (
                 "No room for amenities. The smallest needs a free 3 × 3 area.".into(),
@@ -258,7 +253,7 @@ fn advice(
         count_up_to_two(site, size)
     };
     match count {
-        0 if panel == ActivePanel::BuildInfra && size == StructureSize::TwoByTwo && !has_power => (
+        0 if panel == Tab::BuildInfra && size == StructureSize::TwoByTwo && !has_power => (
             "No 2 × 2 space. Free a spot for a transformer to enable DC.".into(),
             true,
         ),
@@ -270,7 +265,7 @@ fn advice(
             format!("No room here. This equipment needs a free {w} × {h} area."),
             true,
         ),
-        1 if panel == ActivePanel::BuildInfra
+        1 if panel == Tab::BuildInfra
             && size == StructureSize::TwoByTwo
             && !has_power
             && !tool.is_transformer() =>
@@ -350,7 +345,7 @@ pub(crate) fn update_placement_guide(
         None
     };
     for (hint, mut text, mut color) in &mut hints {
-        let radio = tool == BuildTool::RfBooster && hint.0 == ActivePanel::BuildSecurity;
+        let radio = tool == BuildTool::RfBooster && hint.0 == Tab::BuildSecurity;
         if !changed && !hint.is_added() && !radio {
             continue;
         }
@@ -428,17 +423,13 @@ mod tests {
             guide.refresh(&site, BuildTool::Transformer500kVA, &game, Kit::default());
             assert_eq!(guide.anchors.len(), transformer_sites, "{file}");
             for (tool, panel, possible) in [
-                (
-                    BuildTool::SolarCanopy,
-                    ActivePanel::BuildInfra,
-                    ground_solar,
-                ),
+                (BuildTool::SolarCanopy, Tab::BuildInfra, ground_solar),
                 (
                     BuildTool::AmenityWifiRestrooms,
-                    ActivePanel::BuildAmenities,
+                    Tab::BuildAmenities,
                     ground_solar,
                 ),
-                (BuildTool::RfBooster, ActivePanel::BuildSecurity, booster),
+                (BuildTool::RfBooster, Tab::BuildSecurity, booster),
             ] {
                 guide.refresh(&site, tool, &game, Kit::default());
                 assert_eq!(!guide.anchors.is_empty(), possible, "{file} {tool:?}");
@@ -501,14 +492,14 @@ mod tests {
                 },
             );
             assert_eq!(guide.anchors(&site, tool).len(), pads);
-            let (message, alert) = advice(&site, ActivePanel::BuildChargers, tool, &guide);
+            let (message, alert) = advice(&site, Tab::BuildChargers, tool, &guide);
             assert!(message.contains(hint), "{message}");
             assert_eq!(alert, warning);
         }
         site.grid.place_transformer(1, 7, 500.).unwrap();
         let tool = BuildTool::ChargerDCFC50;
         guide.refresh(&site, tool, &game, Kit::default());
-        let (message, warning) = advice(&site, ActivePanel::BuildChargers, tool, &guide);
+        let (message, warning) = advice(&site, Tab::BuildChargers, tool, &guide);
         assert!(!warning && message.contains("40 kW"), "{message}");
     }
 
@@ -535,7 +526,7 @@ mod tests {
         let hint = app
             .world_mut()
             .spawn((
-                PlacementHint(ActivePanel::BuildInfra),
+                PlacementHint(Tab::BuildInfra),
                 Text::default(),
                 TextColor::default(),
             ))
@@ -561,7 +552,7 @@ mod tests {
         assert!(guide.refresh(&site, tool, &game, swivel));
         assert!(guide.anchors(&site, tool).is_empty());
         assert!(
-            advice(&site, ActivePanel::BuildChargers, tool, &guide)
+            advice(&site, Tab::BuildChargers, tool, &guide)
                 .0
                 .contains("Insufficient funds")
         );
@@ -589,7 +580,7 @@ mod tests {
         guide.refresh(&site, tool, &game, Kit::default());
         assert_eq!(guide.anchors(&site, tool), &[(14, 1)]);
         assert!(
-            advice(&site, ActivePanel::BuildInfra, tool, &guide)
+            advice(&site, Tab::BuildInfra, tool, &guide)
                 .0
                 .contains("Reserve")
         );
@@ -602,7 +593,7 @@ mod tests {
         guide.refresh(&site, transformer, &game, Kit::default());
         assert!(guide.anchors.is_empty());
         assert!(
-            advice(&site, ActivePanel::BuildInfra, transformer, &guide)
+            advice(&site, Tab::BuildInfra, transformer, &guide)
                 .0
                 .contains("No 2 × 2")
         );

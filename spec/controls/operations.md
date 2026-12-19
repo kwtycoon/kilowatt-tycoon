@@ -8,7 +8,7 @@ The same charger can be reached from the scene, a fault row, a live notification
 
 | Control | Object | Access | Today | Context and expected outcome | Source |
 | --- | --- | --- | --- | --- | --- |
-| Open station activity | View | Local | View | Manage → Operations and the bay status open the same panel. On an empty site the status can lead to Build. | Deck.Activity, Gauge.Bays, Tab.StatsOperations, [Ui.OperationsPanel](../../src/ui/sidebar/operations_panel.rs), Panel.Operations |
+| Open station activity | View | Local | View | Manage → Operations and the bay status open the same panel. On an empty site the status can lead to Build. | Deck.Activity, Gauge.Bays, Tab.StatsOperations, [Ui.OperationsPanel](../../src/ui/sidebar/operations_panel.rs) |
 | Fault and degraded rack list | Incident | Read | Routed | Show reported faults and degraded racks on the current site first. Other subscribed stations use their cabinet readings and station identifiers, including when two lots share a name. | [Fn.update_operations_panel](../../src/ui/sidebar/operations_panel.rs) |
 | Inspect fault | Incident | Local | View | Open the same inspector after checking the site, equipment, incident and installation. Switching the viewed site is local to a tab. An open solo shift stays on its operating lot. | [Ui.FaultRow](../../src/ui/sidebar/operations_panel.rs), [Fn.handle_fault_row_clicks](../../src/ui/sidebar/operations_panel.rs), [Fn.follow](../../src/ui/sidebar/operations_panel/shared.rs) |
 | Technician status | Incident | Read | Routed | Read availability, assigned station, queue and travel or repair time. Mark the active charger only after resolving the correct site’s cabinet. | [Fn.spawn_technician_section](../../src/ui/sidebar/operations_panel.rs) |
