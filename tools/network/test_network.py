@@ -14,7 +14,7 @@ import work
 from aiohttp import ClientSession, web
 from aiohttp.test_utils import TestClient, TestServer
 from loopback import Peer, until
-from runtime import HZ, Runner, configs, stamp
+from runtime import CHECKPOINT_INTERVAL, HZ, Runner, configs, stamp
 from server import application, credentials
 from stations import Station, ceiling
 
@@ -152,30 +152,60 @@ class Network(IsolatedAsyncioTestCase):
         retry = await r.submit("operator", "before", action("price", price=0.49))
         self.assertEqual(retry["tick"], 1)
 
-    async def test_legacy_journal_upgrades_and_corruption_fails_closed(self):
-        r = await self.boot(initial=configs("local", 0, "accelerated"))
-        r.submit("operator", "one", action("price", price=0.58))
+    async def test_recovery_requires_a_complete_current_checkpoint(self):
+        r = await self.boot(epoch=SHIFT_NOON)
+        command = action("price", price=0.58)
+        pending = r.submit("operator", "one", command)
         await r.step()
-        expected = r.state
-        old = r.get("checkpoint")
-        old.pop("anchor")
-        with r.db:
-            r.put("checkpoint", old)
-            r.db.execute("DELETE FROM data WHERE key='native_checkpoint'")
-        r = await self.boot()
-        self.assertEqual(r.state, expected)
-        await r.step()
+        reply = await pending
         committed = r.get("checkpoint")
-        self.assertEqual(committed["anchor"]["tick"], r.tick)
         blob = r.get("native_checkpoint")
-        with r.db:
-            r.put("native_checkpoint", blob[:-8])
-        with self.assertRaisesRegex(RuntimeError, "invalid native checkpoint"):
-            await self.boot()
-        self.assertEqual(self.r.get("checkpoint"), committed)
+        old = dict(committed)
+        old.pop("anchor")
+        stale = dict(committed, tick=committed["tick"] + CHECKPOINT_INTERVAL)
+        incomplete = dict(committed, anchor=dict(committed["anchor"]))
+        incomplete["anchor"].pop("fingerprint")
+        for case, metadata, image, error in [
+            ("old journal", old, None, "invalid native checkpoint"),
+            ("no image", committed, None, "invalid native checkpoint"),
+            ("truncated", committed, blob[:-8], "invalid native checkpoint digest"),
+            ("stale", stale, blob, "invalid native checkpoint"),
+            ("missing fingerprint", incomplete, blob, "invalid native checkpoint"),
+            ("image only", None, blob, "missing network checkpoint"),
+            ("commands only", None, None, "missing network checkpoint"),
+        ]:
+            with self.subTest(case=case):
+                with self.r.db:
+                    self.r.db.execute("DELETE FROM data")
+                    if metadata is not None:
+                        self.r.put("checkpoint", metadata)
+                    if image is not None:
+                        self.r.put("native_checkpoint", image)
+                with self.assertRaisesRegex(RuntimeError, error):
+                    await self.boot()
+                self.assertIsNone(self.r.process)
+                self.assertEqual(self.r.get("checkpoint"), metadata)
+                self.assertEqual(self.r.get("native_checkpoint"), image)
         with self.r.db:
+            self.r.put("checkpoint", committed)
             self.r.put("native_checkpoint", blob)
-        self.assertEqual((await self.boot()).tick, committed["tick"])
+        resumed = await self.boot()
+        self.assertEqual(resumed.state, r.state)
+        self.assertEqual(await resumed.submit("operator", "one", command), reply)
+
+    async def test_longest_checkpoint_tail_restores_then_rotates(self):
+        r = await self.boot(epoch=SHIFT_NOON)
+        await r.step()
+        first = r.tick
+        await r.replay(first + CHECKPOINT_INTERVAL - 2, [])
+        r.submit("operator", "tail", action("price", price=0.58))
+        await r.step()
+        self.assertEqual(r.anchor["tick"], first)
+        resumed = await self.boot()
+        self.assertEqual(resumed.state, r.state)
+        await resumed.step()
+        self.assertEqual(resumed.anchor["tick"], first + CHECKPOINT_INTERVAL)
+        self.assertEqual((await self.boot()).state, resumed.state)
 
     async def test_observers_permissions_and_dispatch(self):
         r = await self.boot(epoch=SHIFT_NOON)

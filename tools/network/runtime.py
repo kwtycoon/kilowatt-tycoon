@@ -146,24 +146,46 @@ class Runner:
             return ((micros // 1000 + 1) * HZ - 1) // 1000
         return max(0, (micros * HZ + 999_999) // 1_000_000)
 
-    async def start(self, initial=None, *, traffic_profile="realistic", epoch=None):
+    def _load_checkpoint(self):
+        """Only an empty database may start a new simulation."""
         saved = self.get("checkpoint")
-        if saved and saved["identity"] != self.identity:
+        if saved is None:
+            # Old inputs and adapter records cannot belong to a new network.
+            if self.db.execute(
+                "SELECT 1 FROM data UNION ALL SELECT 1 FROM commands "
+                "UNION ALL SELECT 1 FROM work_log LIMIT 1"
+            ).fetchone():
+                raise RuntimeError("missing network checkpoint, database retained")
+            return None, None
+        if not isinstance(saved, dict) or saved.get("identity") != self.identity:
             raise RuntimeError("incompatible checkpoint or backend binding")
-        self.epoch = saved["epoch"] if saved else (int(time.time()) if epoch is None else epoch)
-        self.config = (
-            saved["config"] if saved else initial or configs(self.mode, self.epoch, traffic_profile)
-        )
-        start = {"sites": self.config, "epoch": self.timestamp(0)}
-        self.anchor = saved.get("anchor") if saved else None
-        if self.anchor is not None:
-            blob = self.get("native_checkpoint")
-            if (
-                not isinstance(blob, str)
-                or not 0 < self.anchor["tick"] <= saved["tick"]
-                or self.checksum(blob) != self.anchor["sha256"]
-            ):
-                raise RuntimeError("invalid native checkpoint, database retained")
+        anchor = saved.get("anchor")
+        blob = self.get("native_checkpoint")
+        if (
+            not isinstance(anchor, dict)
+            or type(anchor.get("tick")) is not int
+            or type(saved.get("tick")) is not int
+            or not 0 < anchor["tick"] <= saved["tick"]
+            or saved["tick"] - anchor["tick"] >= CHECKPOINT_INTERVAL
+            or not isinstance(blob, str)
+            or not isinstance(anchor.get("fingerprint"), str)
+            or not {"config", "epoch", "seq", "time", "fingerprint"} <= saved.keys()
+        ):
+            raise RuntimeError("invalid native checkpoint, database retained")
+        self.epoch = saved["epoch"]
+        self.config = saved["config"]
+        if self.checksum(blob) != anchor.get("sha256"):
+            raise RuntimeError("invalid native checkpoint digest, database retained")
+        self.anchor = anchor
+        return saved, blob
+
+    async def start(self, initial=None, *, traffic_profile="realistic", epoch=None):
+        saved, blob = self._load_checkpoint()
+        if saved is None:
+            self.epoch = int(time.time()) if epoch is None else epoch
+            self.config = initial or configs(self.mode, self.epoch, traffic_profile)
+            start = {"sites": self.config, "epoch": self.timestamp(0)}
+        else:
             start = {"restore": blob}
         self.process = await asyncio.create_subprocess_exec(
             str(self.binary),
@@ -177,17 +199,15 @@ class Runner:
             raise RuntimeError("incompatible simulation host")
         if datetime.fromisoformat(self.meta["clock"]["epoch"]).timestamp() != self.epoch:
             raise RuntimeError("inconsistent network epoch, database retained")
-        if saved:
-            if self.anchor is not None:
-                self.state = self.meta.pop("restored")
-                self.tick = self.state["tick"]
-                if (
-                    self.tick != self.anchor["tick"]
-                    or self.fingerprint() != self.anchor["fingerprint"]
-                ):
-                    raise RuntimeError("restored world diverged, database retained")
-            # Older journals have no native image. Replay those once from
-            # zero. Keep all command IDs for idempotent retries after restart.
+        if saved is not None:
+            self.state = self.meta.pop("restored")
+            self.tick = self.state["tick"]
+            if (
+                self.tick != self.anchor["tick"]
+                or self.fingerprint() != self.anchor["fingerprint"]
+            ):
+                raise RuntimeError("restored world diverged, database retained")
+            # Replay just the accepted tail. Retain earlier command IDs for retries.
             rows = self.db.execute(
                 "SELECT tick,body FROM commands WHERE reason IS NULL "
                 "AND tick > ? AND tick <= ? ORDER BY tick,rowid",
