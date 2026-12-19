@@ -32,7 +32,7 @@ pub use kwt_engine::{
     pricing::{DynamicPricingConfig, PricingMode},
 };
 pub use network::{Command, Network};
-pub use observe::*;
+pub use observe::{Event as VisitEvent, Observations, Outlet, PowerConstraint, Visit};
 use serde::{Deserialize, Serialize};
 mod checkpoint;
 mod clock;

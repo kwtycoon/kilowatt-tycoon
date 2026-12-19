@@ -116,6 +116,12 @@ jobs:
           fi
           cargo test --locked -p kwt-server
 
+      - name: Check deterministic multi-site replay
+        run: |
+          for sites in 1 2 10; do
+            cargo run --locked -p kwt-server -- replay "$sites" 120 0
+          done
+
       - name: Run game, engine and server tests with shared Northstar systems
         run: cargo test --locked --workspace --all-features
 

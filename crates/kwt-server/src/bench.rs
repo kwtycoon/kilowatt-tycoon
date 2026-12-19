@@ -93,11 +93,8 @@ pub fn run(count: u32, warm: u64, seconds: u64, paced: bool) -> Result<Value, St
     for s in &sites {
         assert_eq!(s.tick(), steps + warm * HZ + drain_steps);
         assert_eq!(s.tick(), s.observations().tick);
-        assert!(
-            s.observations() == obs,
-            "different trace at site {}",
-            s.config.site
-        );
+        compare_replay(obs, s.observations(), LocationId(s.config.site))?;
+        assert_eq!(s.site().sessions, sites[0].site().sessions);
         assert_eq!(s.site().meter.energy, sites[0].site().meter.energy);
         assert_eq!(s.site().meter.net_bill(), sites[0].site().meter.net_bill());
     }
@@ -116,6 +113,106 @@ pub fn run(count: u32, warm: u64, seconds: u64, paced: bool) -> Result<Value, St
         "missed":late,"catch_up":catch_up,"max_lag_ms":max_lag.as_secs_f64()*1000.,"final_lag_ms":final_lag.as_secs_f64()*1000.,
         "per_site_start":opening,"per_site_end":measured,"per_site_drained":summary(&sites[0], revenue),"workers":bevy::tasks::ComputeTaskPool::try_get().map_or(0, |pool|pool.thread_num())}),
     )
+}
+
+/// Each copy of the fixture has its own location. Project the expected
+/// identities into that location, leaving the observed IDs untouched.
+/// This also checks the reference station against its own configured ID.
+fn compare_replay(
+    reference: &Observations,
+    actual: &Observations,
+    location: LocationId,
+) -> Result<(), String> {
+    let site = location.0;
+    if reference.tick != actual.tick
+        || reference.arrivals != actual.arrivals
+        || reference.exits != actual.exits
+        || reference.peak_queue != actual.peak_queue
+        || !actual.active.is_empty()
+        || reference.outlets.len() != actual.outlets.len()
+        || reference.trace.len() != actual.trace.len()
+    {
+        return Err(format!(
+            "different replay totals or unfinished visits at site {site}"
+        ));
+    }
+    for (i, (expected, observed)) in reference.outlets.iter().zip(&actual.outlets).enumerate() {
+        let mut expected = expected.clone();
+        expected.charger_id.location = location;
+        if observed.contact.is_some() || *observed != expected {
+            return Err(format!("different drained outlet {i} at site {site}"));
+        }
+    }
+    for (i, (expected, observed)) in reference.trace.iter().zip(&actual.trace).enumerate() {
+        let mut expected = expected.clone();
+        if let Some(id) = &mut expected.state.charger_id {
+            id.location = location;
+        }
+        let assigned = match observed.state.outlet {
+            Some(index) => Some(
+                actual
+                    .outlets
+                    .get(index)
+                    .ok_or_else(|| format!("unknown outlet in event {i} at site {site}"))?
+                    .charger_id,
+            ),
+            None => None,
+        };
+        if observed.state.charger_id != assigned || *observed != expected {
+            return Err(format!(
+                "different event {i} at site {site}, tick {}",
+                observed.tick
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn replay_checks_site_identity_and_detects_real_divergence() {
+    let fixture = |location| {
+        let charger_id = ChargerId {
+            location: LocationId(location),
+            serial: 1,
+        };
+        let mut outlets = vec![Outlet::default()];
+        outlets[0].charger_id = charger_id;
+        Observations {
+            outlets,
+            trace: vec![VisitEvent {
+                tick: 1,
+                visit: "driver".into(),
+                state: Visit {
+                    outlet: Some(0),
+                    charger_id: Some(charger_id),
+                    ..Default::default()
+                },
+            }],
+            ..Default::default()
+        }
+    };
+    let reference = fixture(1);
+    let compare = |site: &Observations| compare_replay(&reference, site, LocationId(2));
+    compare(&fixture(2)).unwrap();
+    assert!(compare(&reference).is_err());
+    let mut wrong = fixture(2);
+    wrong.trace[0].state.charger_id = Some(reference.outlets[0].charger_id);
+    assert!(compare(&wrong).is_err());
+    let mut wrong = fixture(2);
+    wrong.trace[0].state.outlet = Some(1);
+    assert!(compare_replay(&wrong, &wrong, LocationId(2)).is_err());
+    let mut changed = fixture(2);
+    changed.trace[0].tick += 1;
+    assert!(compare(&changed).is_err());
+    let mut changed = fixture(2);
+    changed.trace[0].state.kwh = 0.1;
+    assert!(compare(&changed).is_err());
+    let mut changed = fixture(2);
+    changed.outlets[0].wh = 1.;
+    assert!(compare(&changed).is_err());
+    let mut changed = fixture(2);
+    changed.outlets[0].revenue = 1.;
+    assert!(compare(&changed).is_err());
 }
 
 fn step(sites: &mut [Station], revenue: &mut f32) {
