@@ -14,6 +14,15 @@ trap 'rm -rf "$check"' EXIT
 cd "$check"
 printf '{"name":"kwt-integration-check","private":true,"type":"module"}\n' > package.json
 npm install --offline --ignore-scripts --no-audit --no-fund --no-save "$archive"
+node --input-type=module <<'JS'
+import assert from 'node:assert/strict'
+// A location picker can use the contract before the simulation is loaded.
+globalThis.WebAssembly = undefined
+const { CampaignLocation, Layout, LOCATION_INFO } = await import('@kwt/host/contract')
+assert.deepEqual(LOCATION_INFO[CampaignLocation.QuickChargeExpress].layouts, [Layout.Express, Layout.Edison])
+assert.deepEqual(LOCATION_INFO[CampaignLocation.CanalStreet].layouts, [])
+console.log('Loaded campaign locations without WebAssembly')
+JS
 cp "$checks/test-contract.ts" "$checks/test-contract.mjs" .
 cat > consumer.ts <<'TS'
 import { initSync, GameCompany, OcppStation, OcpiCpo, release_manifest } from '@kwt/host'
