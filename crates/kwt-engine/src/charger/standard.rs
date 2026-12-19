@@ -3,46 +3,13 @@
 use super::Charger;
 #[cfg(test)]
 use super::ChargerType;
-use crate::driver::{VehiclePort, VehicleType};
-use serde::{Deserialize, Serialize};
-
 pub use crate::connector::{ConnectorStandard, LeadSet};
-
-/// KWT2 stored the literal "CCS" even on Level 2 chargers. Preserve the
-/// original value until the player actually buys a new set of leads.
-pub(super) mod saved_leads {
-    use super::*;
-    pub fn serialize<S: serde::Serializer>(
-        set: &Option<LeadSet>,
-        writer: S,
-    ) -> Result<S::Ok, S::Error> {
-        match set {
-            Some(leads) => leads.serialize(writer),
-            None => writer.serialize_str("CCS"),
-        }
-    }
-
-    pub fn deserialize<'de, D: serde::Deserializer<'de>>(
-        reader: D,
-    ) -> Result<Option<LeadSet>, D::Error> {
-        #[derive(Deserialize)]
-        #[serde(untagged)]
-        enum Saved {
-            Installed(LeadSet),
-            Legacy(String),
-        }
-        match Saved::deserialize(reader)? {
-            Saved::Installed(set) => Ok(Some(set)),
-            Saved::Legacy(text) if text == "CCS" => Ok(None),
-            _ => Err(serde::de::Error::custom("unknown connector set")),
-        }
-    }
-}
+use crate::driver::{VehiclePort, VehicleType};
 
 impl<O> Charger<O> {
     pub fn lead_set(&self) -> LeadSet {
         self.leads
-            .unwrap_or_else(|| LeadSet::legacy(self.charger_type, self.rated_power_kw))
+            .unwrap_or_else(|| LeadSet::factory(self.charger_type, self.rated_power_kw))
     }
 
     /// Prefer an already mated cable, otherwise let the physical controller
@@ -69,7 +36,7 @@ mod tests {
     type Charger = super::Charger<()>;
 
     #[test]
-    fn legacy_connector_string_keeps_the_original_head_count_and_wear() {
+    fn saved_leads_keep_the_installed_head_count_and_wear() {
         for pad in [
             ChargerPadType::L2,
             ChargerPadType::DCFC50,
@@ -77,15 +44,19 @@ mod tests {
             ChargerPadType::DCFC150,
             ChargerPadType::DCFC350,
         ] {
-            let mut old = Charger {
+            let mut unit = Charger {
+                leads: Some(pad.lead_set()),
                 charger_type: pad.to_charger_type(),
                 rated_power_kw: pad.power_kw(),
                 ..Default::default()
             };
             let head = pad.lead_set().count() - 1;
-            old.connectors.heads[head].cycles = 17;
-            let data = serde_json::to_value(&old).unwrap();
-            assert_eq!(data["connector_type"], "CCS");
+            unit.connectors.heads[head].cycles = 17;
+            let data = serde_json::to_value(&unit).unwrap();
+            assert_eq!(
+                data["connector_type"],
+                serde_json::to_value(pad.lead_set()).unwrap()
+            );
             assert!(data["connectors"]["heads"][head].get("cooling").is_none());
             let loaded: Charger = serde_json::from_value(data).unwrap();
             assert_eq!(loaded.lead_set(), pad.lead_set());
@@ -154,6 +125,6 @@ mod tests {
         for vehicle in [Sedan, Scooter, Bus, Speedboat, CamperVan] {
             assert!(!mcs.accepts_vehicle(vehicle));
         }
-        assert_eq!(LeadSet::legacy(DcFast, 1000.).a, Ccs1);
+        assert_eq!(LeadSet::factory(DcFast, 1000.).a, Ccs1);
     }
 }

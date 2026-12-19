@@ -29,7 +29,7 @@ async function snap(page: Page, name: string): Promise<void> {
 // Inspect the real save and use the same button as a returning player.
 async function reloadCompany(page: Page, expected: BridgeState, day: number): Promise<void> {
   await expect.poll(() => page.evaluate(() =>
-    ["a", "b"].some(slot => localStorage.getItem("kwtycoon.company." + slot)?.startsWith("KWT2:")),
+    ["a", "b"].some(slot => localStorage.getItem("kwtycoon.company." + slot)?.startsWith("KWT3:")),
   )).toBe(true);
   await page.reload({ waitUntil: "domcontentloaded" });
   await waitForElement(page, "Button_Continue company", 120_000);
@@ -85,24 +85,24 @@ async function pauseFromBuild(page: Page, tool: "ChargerL2" | "Sell") {
 test.describe("Full gameplay flow", () => {
   test.setTimeout(480_000);
 
-  test("an older browser company upgrades on a purchase and survives another reload", async ({ page }, info) => {
+  test("a purchase keeps the previous save and survives another reload", async ({ page }, info) => {
     test.skip(info.project.name !== "iphone-14-landscape");
-    const old = readFileSync(join(__dirname, "../../../src/save/tests/fixtures/pre-garage.kwt"), "utf8").trim();
+    const original = readFileSync(join(__dirname, "../../../src/save/tests/fixtures/first-street.kwt"), "utf8").trim();
     await page.goto("/?mute=1", { waitUntil: "domcontentloaded" });
-    await page.evaluate(record => localStorage.setItem("kwtycoon.company.a", record), old);
+    await page.evaluate(record => localStorage.setItem("kwtycoon.company.a", record), original);
     await page.goto("/?view=2d&mute=1#play", { waitUntil: "domcontentloaded" });
     await waitForElement(page, "Button_Continue company", 90_000);
     await tapElementUntil(page, "Button_Continue company", "Continue original company", b =>
       !!b && !b.elements["Button_Continue company"] && b.num_owned_sites === 1 && b.cash === 997_000);
-    expect(await companyCopies(page)).toEqual([old, null]);
+    expect(await companyCopies(page)).toEqual([original, null]);
     await page.keyboard.press("Digit1");
     await placeOnGrid(page, "ChargerL2");
     const built = (await bridge(page))!;
     expect(built.cash).toBe(994_000);
-    await expect.poll(() => companyCopies(page)).toEqual([old, expect.stringMatching(/^KWT2:4:/)]);
-    const upgraded = await companyCopies(page);
+    await expect.poll(() => companyCopies(page)).toEqual([original, expect.stringMatching(/^KWT3:4:/)]);
+    const afterPurchase = await companyCopies(page);
     await reloadCompany(page, built, 1);
-    expect(await companyCopies(page)).toEqual(upgraded);
+    expect(await companyCopies(page)).toEqual(afterPurchase);
   });
 
   test("3D transformer sale in overhead view preserves the correct refund on reload", async ({ page }, info) => {
@@ -136,7 +136,7 @@ test.describe("Full gameplay flow", () => {
 
   test("3D Ant resumes an authorized Marina repair before opening and pays for it once", async ({ page }, info) => {
     test.skip(info.project.name !== "iphone-14-landscape");
-    // A real browser checkpoint with $200 left and Ant 37% of the way through a $200 repair.
+    // A current company checkpoint with $200 left and Ant 37% of the way through a $200 repair.
     const job = readFileSync(join(__dirname, "../../../src/save/tests/fixtures/marina-ant.kwt"), "utf8").trim();
     await page.goto("/?mute=1", { waitUntil: "domcontentloaded" });
     await page.evaluate(record => localStorage.setItem("kwtycoon.company.a", record), job);
@@ -176,14 +176,14 @@ test.describe("Full gameplay flow", () => {
       const keys = ["kwtycoon.company.a", "kwtycoon.company.b"];
       const sequence = (key: string) => Number(localStorage.getItem(key)?.split(":")[1]);
       const head = sequence(keys[0]) > sequence(keys[1]) ? keys[0] : keys[1];
-      localStorage.setItem(head, "KWT1:truncated");
+      localStorage.setItem(head, "KWT3:truncated");
       return keys.map(key => localStorage.getItem(key));
     });
     await reloadCompany(page, initial, 1);
     expect(await companyCopies(page)).toEqual(damaged);
 
     await page.evaluate(() => {
-      for (const slot of ["a", "b"]) localStorage.setItem("kwtycoon.company." + slot, "KWT1:truncated");
+      for (const slot of ["a", "b"]) localStorage.setItem("kwtycoon.company." + slot, "KWT3:truncated");
     });
     await page.reload({ waitUntil: "domcontentloaded" });
     await startClassicCompany(page);
@@ -191,12 +191,12 @@ test.describe("Full gameplay flow", () => {
     await waitForElement(page, "Button_Replace save...");
     await chooseAction(page, "Replace save...", "Replace");
     await chooseAction(page, "Cancel", "Replace save...");
-    expect(await companyCopies(page)).toEqual(["KWT1:truncated", "KWT1:truncated"]);
+    expect(await companyCopies(page)).toEqual(["KWT3:truncated", "KWT3:truncated"]);
     await chooseAction(page, "Replace save...", "Replace");
     await chooseAction(page, "Replace", "Save now");
     const fresh = (await bridge(page))!;
     await reloadCompany(page, fresh, 1);
-    expect((await companyCopies(page)).every(s => s?.startsWith("KWT2:1:"))).toBe(true);
+    expect((await companyCopies(page)).every(s => s?.startsWith("KWT3:1:"))).toBe(true);
   });
 
   test("a full browser keeps both saves until retry and a practice run leaves them alone", async ({ page }, info) => {

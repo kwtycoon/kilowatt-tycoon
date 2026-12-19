@@ -332,77 +332,6 @@ fn grouped_cutoffs_survive_reload_with_per_bay_holds_and_reject_stale_members() 
 }
 
 #[test]
-fn old_two_bay_checkpoints_never_cut_power_to_a_new_row() {
-    for count in [2, 4] {
-        let folder = TestFolder::new();
-        let mut app = boot_in_view(&folder, Launch::New, true);
-        let w = app.world_mut();
-        add_sites(w, &[SiteArchetype::ParkingLot]);
-        let mut manager = w.resource_mut::<MultiSiteManager>();
-        let grid = &mut manager.active_site_mut().unwrap().grid;
-        for (x, y) in grid.get_parking_bays() {
-            if grid.get_charger_bays().len() == count {
-                break;
-            }
-            let _ = grid.place_charger(x, y, ChargerPadType::DCFC150);
-        }
-        w.run_system_once(systems::sync_chargers_with_grid).unwrap();
-        watch_build(w);
-        let mut order = open_work_order(w);
-        let units = order.breakers().map(|(id, _)| id).collect::<Vec<_>>();
-        assert_eq!(units.len(), count);
-        perform(w, &mut order, OPEN, 0.);
-        perform(w, &mut order, &[SelectCircuit(Circuit::Main)], 0.);
-        perform(w, &mut order, EMPTY, 0.);
-        park(w, &mut order);
-
-        // Translate the fixture to the pre-directory format, which could
-        // only hold the ticket and one adjacent charger.
-        let held = w.resource_mut::<MorningWork>().record.take().unwrap();
-        let mut old = serde_json::to_value(held).unwrap();
-        old["work"].as_object_mut().unwrap().remove("board");
-        old["work"]["circuit"] = "Both".into();
-        old["work"]["neighbour"] = true.into();
-        old["peer"] = old["outages"][0][0].take();
-        old.as_object_mut().unwrap().remove("outages");
-        old["disabled"] = serde_json::json!([false, false]);
-        for &id in &units[2..] {
-            w.get_mut::<Charger>(id).unwrap().is_disabled = false;
-        }
-        w.resource_mut::<MorningWork>().record = Some(serde_json::from_value(old).unwrap());
-        assert!(Company::capture(w, false).valid());
-        actions(w);
-        let mut cold = boot_in_view(&folder, Launch::Continue, true);
-        let world = cold.world_mut();
-        restore(world);
-        let mut resumed = resume(world);
-        assert_eq!(
-            resumed.work.circuit,
-            if count == 2 {
-                Circuit::Main
-            } else {
-                Circuit::Bay
-            }
-        );
-        assert!(resumed.work.lock && resumed.work.verified && resumed.work.tag);
-        let restored = resumed.breakers().map(|(id, _)| id).collect::<Vec<_>>();
-        assert_eq!(restored.len(), count);
-        for (i, &id) in restored.iter().enumerate() {
-            assert_eq!(
-                world.get::<Charger>(id).unwrap().is_disabled,
-                i == 0 || count == 2
-            );
-        }
-        perform(world, &mut resumed, CLOSE, 0.);
-        assert!(
-            restored
-                .iter()
-                .all(|&id| !world.get::<Charger>(id).unwrap().is_disabled)
-        );
-    }
-}
-
-#[test]
 fn morning_keeps_the_paid_short_fit_and_retainer_slip_until_corrected() {
     let folder = TestFolder::new();
     let mut app = boot_in_view(&folder, Launch::New, true);
@@ -465,15 +394,6 @@ fn a_build_hold_goes_home_only_after_a_valid_write_and_rejects_stale_generations
         perform(w, &mut order, EMPTY, 0.);
         park(w, &mut order);
         let mut sample = Company::capture(w, false);
-        assert!(sample.valid());
-        // A held job saved before alignment and tool slips had neither field.
-        let mut legacy = serde_json::to_value(sample.equipment.held.take().unwrap()).unwrap();
-        let work = legacy["work"].as_object_mut().unwrap();
-        work.remove("adjustments");
-        for slot in work["slots"].as_array_mut().unwrap() {
-            slot.as_object_mut().unwrap().remove("proud");
-        }
-        sample.equipment.held = Some(serde_json::from_value(legacy).unwrap());
         assert!(sample.valid());
         sample.equipment.chargers[0].1.connectors.revision[0] += 1;
         assert!(!sample.valid(), "a replacement cannot inherit a held job");

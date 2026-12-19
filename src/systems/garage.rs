@@ -48,7 +48,6 @@ pub struct Slot {
     pub free: bool,
     pub purchased: bool,
     /// A paid replacement stopped short of the end of its rails.
-    #[serde(default)]
     pub proud: bool,
 }
 
@@ -219,7 +218,6 @@ impl Quote {
 #[serde(deny_unknown_fields)]
 pub struct Work {
     pub quote: Quote,
-    #[serde(default)]
     pub power: RackJob,
     #[serde(skip)]
     pub pulse: Option<crate::components::LoadPulse>,
@@ -242,10 +240,7 @@ pub struct Work {
     pub suspended: bool,
     pub barriers: bool,
     pub directory: bool,
-    #[serde(default)]
     pub board: Board,
-    #[serde(default, rename = "neighbour", skip_serializing_if = "Option::is_none")]
-    legacy_neighbour: Option<bool>,
     pub circuit: Circuit,
     pub off: bool,
     pub lock: bool,
@@ -267,7 +262,6 @@ pub struct Work {
     pub fees: f32,
     pub interrupted: usize,
     pub trips: usize,
-    #[serde(default)]
     pub adjustments: u32,
     pub local_trip: bool,
     pub exposures: usize,
@@ -293,7 +287,6 @@ impl Work {
             pulse: None,
             tech,
             board,
-            legacy_neighbour: None,
             count: c.lead_count(),
             original: c.connectors.heads,
             revision: c.connectors.revision,

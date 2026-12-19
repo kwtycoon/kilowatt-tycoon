@@ -4,7 +4,7 @@ import { inflateSync } from "node:zlib";
 import { expect, type Page } from "@playwright/test";
 import { bridge, test, waitForElement } from "../game";
 
-const saved = readFileSync(join(__dirname, "../../../src/save/tests/fixtures/pre-garage.kwt"), "utf8").trim();
+const saved = readFileSync(join(__dirname, "../../../src/save/tests/fixtures/first-street.kwt"), "utf8").trim();
 
 test.beforeEach(async ({}, info) => {
   test.skip(info.project.name !== "iphone-14-landscape");
@@ -63,8 +63,16 @@ test("early Continue restores the checked save without a second press", async ({
   expect(await bridge(page)).toMatchObject({ perspective: true, cash: 997000, tutorial_step: null });
 });
 
+test("earlier formats are never offered as Continue during download", async ({ page }) => {
+  const older = saved.replace(/^KWT3:/, "KWT2:");
+  await holdEngine(page, async () => {
+    await expect(page.getByRole("button", { name: "Continue company" })).toHaveCount(0);
+  }, older);
+  expect(await page.evaluate(() => localStorage.getItem("kwtycoon.company.b"))).toBe(older);
+});
+
 test("early Continue leaves a damaged save for review", async ({ page }) => {
-  const damaged = "KWT1:3:486569819:eAHVXVuT27iV/isuPHO7dOl";
+  const damaged = saved.slice(0, 41);
   await holdEngine(page, async () => {
     await page.getByRole("button", { name: "Continue company" }).click();
   }, damaged);

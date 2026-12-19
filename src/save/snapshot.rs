@@ -2,9 +2,8 @@
 //! rendering, pointer state and Bevy entities never enter persistent storage.
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use super::{AudioBackend, SaveSummary};
+use super::SaveSummary;
 use crate::{
-    audio::SoundEnabled,
     components::{BelongsToSite, Charger, FaultType, SeveredCable, Ticket, Transformer},
     resources::*,
     returns::ReturnVisits,
@@ -30,7 +29,6 @@ pub(super) struct Company {
     pub carbon: CarbonCreditMarket,
     pub tutorial: TutorialState,
     pub units: UnitSystem,
-    pub audio: Option<bool>,
     pub equipment: Equipment,
 }
 
@@ -52,24 +50,6 @@ pub(crate) struct Equipment {
 }
 
 impl Company {
-    /// Upgrade a private copy before validating it. Keep the original
-    /// generation untouched until the player changes the business.
-    pub(super) fn prepare(version: u32, company: &mut Self) -> bool {
-        // In KWT1 an operator could reach a closed cabinet and stay there
-        // forever with an unpriced request. Enabling pre-opening work must
-        // not turn that stale order into a purchase on the player's return.
-        // Jobs already bound to a repair request retain their paid parts,
-        // accepted price and progress. New hardware uses its serde defaults.
-        if version == 1
-            && let Some((_, _, actor)) = &mut company.equipment.assignment
-            && actor.requested
-            && actor.request.is_none()
-        {
-            actor.guard_only();
-        }
-        company.valid()
-    }
-
     pub(super) fn capture(world: &mut World, closing: bool) -> Self {
         let mut company = Self {
             profile: world.resource::<PlayerProfile>().clone(),
@@ -83,12 +63,6 @@ impl Company {
             carbon: world.resource::<CarbonCreditMarket>().clone(),
             tutorial: world.resource::<TutorialState>().clone(),
             units: world.resource::<UnitSystem>().clone(),
-            // Older clients still read this field. Current clients use the
-            // device preference, so restoring yesterday cannot unmute today.
-            audio: world
-                .resource::<AudioBackend>()
-                .0
-                .then(|| world.resource::<SoundEnabled>().0),
             equipment: Equipment::capture(world),
         };
         if closing {
@@ -411,18 +385,6 @@ pub(crate) fn restore_equipment(
         let order = held.as_ref().filter(|h| h.owns(site_id, &charger));
         charger.connectors.service = order.is_some();
         charger.isolated = held.as_ref().is_some_and(|h| h.isolated(site_id, &charger));
-        // Older checkpoints predate the cart. An accepted job in progress
-        // already has its operator and tools on this particular slab.
-        let active = saved.assignment.as_ref().is_some_and(|(at, unit, hero)| {
-            *at == site_id && *unit == id && hero.requested && !charger.connectors.jammed
-        });
-        if (active || order.is_some_and(|job| !job.technician()))
-            && let Some(pad) = charger.grid_position
-            && let Some(site) = sites.get_site_mut(site_id)
-            && site.parts_cart.initial()
-        {
-            site.parts_cart.stop = CartStop::Bay(pad);
-        }
         let (x, y) = charger.grid_position.expect("validated charger position");
         let model = sites
             .get_site(site_id)
@@ -440,8 +402,7 @@ pub(crate) fn restore_equipment(
             manual = Some(e);
         }
         let key = (site_id, id);
-        // Older checkpoints kept the marker only on a suspended job.
-        if severed.contains(&key) || order.is_some_and(|job| job.cut) {
+        if severed.contains(&key) {
             commands.entity(e).insert(SeveredCable);
         }
         hardware.insert(key, e);

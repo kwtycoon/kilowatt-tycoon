@@ -16,17 +16,6 @@ pub use power_rack::{
 };
 pub use standard::{ConnectorStandard, LeadSet};
 
-/// Host-defined service history. Only the campaign needs its legacy save decoder.
-pub trait ServiceOperator: Sized {
-    fn read_service<'de, D: serde::Deserializer<'de>>(data: D) -> Result<Option<Self>, D::Error>;
-}
-
-impl ServiceOperator for () {
-    fn read_service<'de, D: serde::Deserializer<'de>>(data: D) -> Result<Option<Self>, D::Error> {
-        Option::deserialize(data)
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct RepairRequestId(pub u64);
 
@@ -271,7 +260,6 @@ pub use crate::session::OutletReceipt;
 
 /// Main charger component
 #[derive(Component, Debug, Clone, Serialize, Deserialize)]
-#[serde(bound(deserialize = "O: ServiceOperator"))]
 pub struct Charger<O = ()> {
     pub id: String,
     pub name: String,
@@ -316,9 +304,8 @@ pub struct Charger<O = ()> {
     pub profile_kw: Option<f32>,
     #[serde(skip)]
     pub pulse: LoadPulse,
-    /// Older saves only recorded a free-text "CCS" even for AC stations.
-    /// Reconstruct those installations from their original electrical model.
-    #[serde(default, rename = "connector_type", with = "standard::saved_leads")]
+    /// An explicitly installed kit overrides the factory configuration.
+    #[serde(rename = "connector_type")]
     pub leads: Option<LeadSet>,
     /// Grid position if placed from build mode
     pub grid_position: Option<(i32, i32)>,
@@ -360,12 +347,7 @@ pub struct Charger<O = ()> {
     /// Total repair OpEx costs for this charger ($)
     pub total_repair_opex: f32,
     /// Service history stays with this installation, not the pad or site.
-    #[serde(
-        default,
-        alias = "doc_worked_here",
-        deserialize_with = "O::read_service",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub last_hero_service: Option<O>,
 
     // === Video Advertisement ===

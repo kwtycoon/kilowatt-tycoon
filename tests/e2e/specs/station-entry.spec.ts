@@ -7,7 +7,7 @@ for (const resume of [false, true]) {
   test(`3D ${resume ? "Continue" : "new company"} can build before any model arrives`, async ({ page }, info) => {
     test.skip(info.project.name !== "iphone-14-landscape");
     if (resume) {
-      const save = readFileSync(join(__dirname, "../../../src/save/tests/fixtures/pre-garage.kwt"), "utf8").trim();
+      const save = readFileSync(join(__dirname, "../../../src/save/tests/fixtures/first-street.kwt"), "utf8").trim();
       await page.addInitScript(data => localStorage.setItem("kwtycoon.company.a", data), save);
     }
     // Even indefinitely slow models and station art must leave the cash,

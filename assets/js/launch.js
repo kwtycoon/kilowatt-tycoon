@@ -4,7 +4,7 @@ function hasCompanyOnDevice() {
   try {
     return ["a", "b"].some((slot) => {
       const value = localStorage.getItem("kwtycoon.company." + slot);
-      return value && /^KWT[12]:[1-9]\d*:\d+:[A-Za-z0-9+/]{16}/.test(value);
+      return value && /^KWT3:[1-9]\d*:\d+:[A-Za-z0-9+/]{16}/.test(value);
     });
   } catch {
     // A browser that disallows storage can still play a full session.

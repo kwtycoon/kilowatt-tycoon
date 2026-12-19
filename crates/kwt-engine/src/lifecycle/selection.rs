@@ -137,7 +137,7 @@ mod tests {
             entity: Entity::from_bits(entity_index as u64),
             site_id,
             charger_type,
-            leads: crate::charger::LeadSet::legacy(charger_type, power),
+            leads: crate::charger::LeadSet::factory(charger_type, power),
             can_accept,
             rated_power_kw: power,
             grid_position: Some(grid_pos),

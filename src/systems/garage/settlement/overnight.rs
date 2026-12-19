@@ -52,29 +52,11 @@ pub(crate) struct HeldWork {
     pub(crate) site: SiteId,
     operator: CharacterKind,
     cabinet: Cabinet,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    peer: Option<Cabinet>, // old two-bay checkpoints only
     installed: [u32; 2],
-    disabled: SavedSupply,
-    #[serde(default)]
+    disabled: bool,
     outages: Vec<(Cabinet, bool)>,
     pub(crate) cut: bool,
     work: Work,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(untagged)]
-enum SavedSupply {
-    Ticket(bool),
-    Legacy([bool; 2]),
-}
-
-struct ResumeSupply {
-    board: Board,
-    circuit: Circuit,
-    disabled: bool,
-    outages: Vec<(usize, bool)>,
-    release_legacy: bool,
 }
 
 impl Work {
@@ -103,10 +85,7 @@ impl HeldWork {
 
     pub(crate) fn isolated(&self, site: SiteId, c: &Charger) -> bool {
         self.site == site
-            && (self.cabinet.matches(c)
-                || self.outages.iter().any(|(unit, _)| unit.matches(c))
-                || self.work.circuit == Circuit::Main
-                    && self.peer.as_ref().is_some_and(|p| p.matches(c)))
+            && (self.cabinet.matches(c) || self.outages.iter().any(|(unit, _)| unit.matches(c)))
     }
 
     pub(crate) fn technician(&self) -> bool {
@@ -208,71 +187,27 @@ impl HeldWork {
 
     /// Validate every affected identity in the same order as the printed
     /// board. Entity IDs are deliberately absent from the checkpoint.
-    fn supply(&self, slots: usize, mut units: Vec<&Charger>) -> Option<ResumeSupply> {
+    fn restore_outages(
+        &self,
+        slots: usize,
+        mut units: Vec<&Charger>,
+    ) -> Option<Vec<(usize, bool)>> {
         units.sort_unstable_by_key(|c| Cabinet::new(c).key());
         let ticket = units.iter().position(|c| self.cabinet.matches(c))?;
         let board = Board::new(slots, units.len(), ticket);
-        let circuit = self.work.circuit;
-        let mut supply = ResumeSupply {
-            board,
-            circuit,
-            disabled: false,
-            outages: Vec::new(),
-            release_legacy: false,
-        };
-        match &self.disabled {
-            SavedSupply::Ticket(disabled) => {
-                if board != self.work.board
-                    || self.peer.is_some()
-                    || self.work.legacy_neighbour.is_some()
-                {
-                    return None;
-                }
-                let mut saved = self.outages.iter();
-                supply.disabled = *disabled;
-                for i in board.range(circuit)?.filter(|&i| i != ticket) {
-                    let (cabinet, previous) = saved.next()?;
-                    if !cabinet.matches(units[i]) || !units[i].is_disabled {
-                        return None;
-                    }
-                    supply.outages.push((i, *previous));
-                }
-                if saved.next().is_some() {
-                    return None;
-                }
-            }
-            SavedSupply::Legacy([ticket, other]) => {
-                if !self.outages.is_empty()
-                    || self.work.legacy_neighbour != Some(self.peer.is_some())
-                    || !matches!(circuit, Circuit::Bay | Circuit::Main)
-                {
-                    return None;
-                }
-                supply.disabled = *ticket;
-                if let Some(peer) = &self.peer {
-                    let i = units.iter().position(|c| peer.matches(c))?;
-                    if i == board.ticket {
-                        return None;
-                    }
-                    if circuit == Circuit::Main {
-                        if !units[i].is_disabled {
-                            return None;
-                        }
-                        supply.outages.push((i, *other));
-                        // On a larger lot, never convert an old paired
-                        // outage into a site outage. Keep the ticket locked
-                        // and release the redundant hold after validation.
-                        if board.count > 2 {
-                            supply.circuit = Circuit::Bay;
-                            supply.release_legacy = true;
-                        }
-                    }
-                } else if circuit == Circuit::Main {
-                    return None;
-                }
-            }
+        if board != self.work.board {
+            return None;
         }
-        Some(supply)
+        let mut saved = self.outages.iter();
+        let mut outages = Vec::new();
+        for i in board.range(self.work.circuit)?.filter(|&i| i != ticket) {
+            let (cabinet, previous) = saved.next()?;
+            if !cabinet.matches(units[i]) || !units[i].is_disabled {
+                return None;
+            }
+            outages.push((i, *previous));
+        }
+        saved.next().is_none().then_some(outages)
     }
 
     /// A mismatched generation is rejected by the ordinary two-copy save
@@ -298,7 +233,7 @@ impl HeldWork {
         };
         if !self.kit_matches(unit)
             || sites.get_site(self.site).is_none_or(|s| {
-                self.supply(
+                self.restore_outages(
                     s.grid.get_parking_bays().len(),
                     chargers
                         .iter()
@@ -366,9 +301,8 @@ impl Desk<'_, '_> {
             site: order.site,
             operator: self.morning.operator().ok_or("Operator unavailable.")?,
             cabinet: order.cabinet.clone(),
-            peer: None,
             installed: order.installed,
-            disabled: SavedSupply::Ticket(order.disabled),
+            disabled: order.disabled,
             outages: order
                 .outages
                 .iter()
@@ -416,8 +350,8 @@ impl Desk<'_, '_> {
             .and_then(|m| m.record.clone())
             .ok_or("No held order.")?;
         let site = self.sites.get_site(held.site).ok_or("Site unavailable.")?;
-        let supply = held
-            .supply(
+        let outages = held
+            .restore_outages(
                 site.grid.get_parking_bays().len(),
                 self.units
                     .iter()
@@ -433,16 +367,13 @@ impl Desk<'_, '_> {
         let mut order = Order {
             unit,
             worker: Worker::new(held.work.tech, Some(held.operator)),
-            outages: supply.outages,
+            outages,
             site: held.site,
             board: self.directory(held.site),
             cabinet: held.cabinet,
             installed: held.installed,
-            disabled: supply.disabled,
+            disabled: held.disabled,
             work: Work {
-                board: supply.board,
-                circuit: supply.circuit,
-                legacy_neighbour: None,
                 verified: false,
                 recheck: true,
                 ..held.work
@@ -450,17 +381,8 @@ impl Desk<'_, '_> {
             can_park: false,
             closed: false,
         };
-        if order.work.power.spec.rated_kw == 0. {
-            order.work.power = RackJob::new(c, order.work.quote.target);
-        }
-        if order.work.power.spec.count == 0 {
-            order.work.power.spec = c.rack_spec();
-        }
         if !self.current(&order) {
             return Err("The ticket changed. The bay remains closed.");
-        }
-        if supply.release_legacy {
-            self.restore_outages(&mut order);
         }
         order.work.facts = "Lock and tag retained. Verify isolation again before resuming.";
         if let Some(memory) = self.morning.held.as_deref_mut() {

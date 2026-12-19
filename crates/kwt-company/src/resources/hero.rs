@@ -8,7 +8,6 @@ use kwt_engine::charger::{Charger, FaultType};
 pub enum HeroActivity {
     #[default]
     Idle,
-    #[serde(alias = "Assisting")]
     Guarding,
     Waiting,
     Repairing,

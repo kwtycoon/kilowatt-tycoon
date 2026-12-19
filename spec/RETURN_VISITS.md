@@ -100,24 +100,16 @@ in-progress station. Neither practice nor a scored attempt changes the company.
 
 ## Game updates
 
-Continue opens an older company in memory. The installed version checks the
-calendar, ledger, sites and equipment before offering it. Opening the game or
-inspecting the company does not rewrite the save. The first change that triggers
-a checkpoint writes the updated company into the other slot. The previous
-generation remains available until the next successful rotation.
+Solo companies use `KWT3`. During development, only the current format is
+supported. Continue checks the calendar, ledger, sites, installed equipment
+and active jobs before opening a company. Opening or inspecting it keeps
+both copies untouched. After an edit, the next checkpoint writes the other
+slot. Sound preferences and weekly scores are independent of company saves.
 
-Company saves use `KWT2` for charger internals, repair authorizations and held
-Garage work. The game also reads `KWT1`. Hardware missing from early saves
-starts in its original condition. Existing wear, accepted jobs and purchases
-carry over. An operator who was stuck at a closed station without a repair
-quote stays on guard. Select **Repair** again to approve the parts. A booked
-technician keeps the quoted rate and starts when the station opens.
-
-An older build that recognizes only `KWT1` cannot overwrite a `KWT2` company,
-even when one older generation still exists. If an intact latest record
-doesn't match the expected schema or fails validation, the game protects both
-copies. Use a build that supports that company. Weekly scores still use `KWT1`
-and remain independent of the company.
+An earlier format does not enable Continue. Start a fresh company and confirm
+a manual save to replace unreadable copies. A newer format or an intact
+latest record that fails validation protects both slots against writes.
+Use a matching build to continue a different format.
 
 ## Storage and recovery
 
@@ -153,20 +145,15 @@ Keep both generations together when making a backup.
 
 ### When changing saved fields
 
-1. Keep persisted names stable. Add defaults or aliases for fields in old
-   records. Put semantic migrations in
-   [Company::prepare](../src/save/snapshot.rs) before validation.
-2. Increase the writer version in [storage.rs](../src/save/storage.rs) if
-   an earlier build could lose data by loading and saving again. This also
-   applies when serde would silently ignore an added field. Update the
-   landing page hint and check both directions of the upgrade.
-3. Keep the original [pre-Garage company](../src/save/tests/fixtures/pre-garage.kwt)
-   and [partially repaired Marina](../src/save/tests/fixtures/marina-ant.kwt).
-   The [compatibility tests](../src/save/tests/compat.rs) compare the current
-   writer's parsed JSON with the browser record, so a field silently dropped by
-   serde will fail the test. When the format changes, retain the old fixture as
-   a migration case and capture the new one with a disposable company. Verify
-   the first edit, a second cold start and attempted writes by the old build.
+1. Update [the writer](../src/save/storage.rs) and [the launch hint](../assets/js/launch.js)
+   together when the company format changes. Keep validation strict. Skip a
+   field only when a current writer can legitimately omit it.
+2. Refresh the [First Street](../src/save/tests/fixtures/first-street.kwt) and
+   [Marina](../src/save/tests/fixtures/marina-ant.kwt) fixtures with disposable
+   companies. Include a job in progress and a known parts charge.
+3. The [recovery tests](../src/save/tests/recovery.rs) compare parsed JSON
+   across a write and cold start. Check backup rotation, unsupported formats,
+   interrupted writes and an attempt to save from a stale tab.
 
 ## Verification
 

@@ -28,7 +28,7 @@ if (process.env.MBPS) {
 }
 if (resume) {
   // Use the small, checked-in First Street save in a disposable context.
-  const save = new URL("../../src/save/tests/fixtures/pre-garage.kwt", import.meta.url);
+  const save = new URL("../../src/save/tests/fixtures/first-street.kwt", import.meta.url);
   await page.addInitScript(data => localStorage.setItem("kwtycoon.company.a", data),
     (await readFile(save, "utf8")).trim());
 }

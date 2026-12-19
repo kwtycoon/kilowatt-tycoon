@@ -87,7 +87,6 @@ impl Default for OperatingPolicy {
 pub struct StationSite {
     #[serde(default)]
     pub policy: OperatingPolicy,
-    #[serde(default)]
     pub repair_bill: RepairBill,
     #[serde(default)]
     pub utilization: f32,

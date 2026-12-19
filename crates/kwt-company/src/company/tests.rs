@@ -462,7 +462,7 @@ fn game_and_host_dispatch_use_the_same_calendar_and_charge_one_repair() {
     for company in [&mut game, &mut host] {
         let restored = Company::restore(&company.checkpoint().unwrap()).unwrap();
         let job = restored.network.calendar.orders.values().next().unwrap();
-        assert_eq!(job.charger_id, Some(charger));
+        assert_eq!(job.charger_id, charger);
         assert_eq!(job.invoice_cents, Some(metrics.repair_cost_cents));
     }
     let ledger = &game.campaign.game.ledger;
@@ -482,6 +482,63 @@ fn game_and_host_dispatch_use_the_same_calendar_and_charge_one_repair() {
     let cash = game.network.accounts.cash_cents;
     assert_eq!(metrics, game.business_report());
     assert_eq!(cash, game.network.accounts.cash_cents);
+}
+
+#[test]
+fn each_visit_rounds_its_own_invoice_across_restarts() {
+    use kwt_server::{FaultType, Scenario, ScheduledFault, TechnicianPlan, operations::Status};
+    let mut host = Company::new(vec![station(1, kwt_server::Layout::Express)]).unwrap();
+    let charger = host.network.equipment().next().unwrap().id;
+    let interval = 80 * HZ;
+    host.configure_scenario(Scenario {
+        faults: (0..3)
+            .map(|index| ScheduledFault {
+                tick: 1 + index * interval,
+                charger,
+                fault: FaultType::GroundFault,
+            })
+            .collect(),
+        technician: Some(TechnicianPlan {
+            available_from: 1,
+            available_until: 4 * interval,
+            travel_ticks: 0,
+            repair_ticks: HZ as u32,
+        }),
+        ..Default::default()
+    })
+    .unwrap();
+    let opening = accounts::balance(&host.campaign.game);
+    for visit in 1..=3 {
+        host.step();
+        let incident = host.network.sites[&1].incident(0).unwrap();
+        play(
+            &mut host,
+            1,
+            Action::Dispatch {
+                outlet: 0,
+                incident,
+            },
+        );
+        for _ in 1..interval {
+            host.step();
+        }
+        let job = host
+            .network
+            .calendar
+            .orders
+            .values()
+            .find(|order| order.incident == incident)
+            .unwrap();
+        assert_eq!(job.status, Status::Resolved);
+        // Each second costs $150/3600. Three independent invoices are 12 cents,
+        // even though rounding their cumulative labour would give 13 cents.
+        assert_eq!(job.invoice_cents, Some(20_004), "visit {visit}");
+        let expected = visit * 20_004;
+        assert_eq!(host.business_report().repair_cost_cents, expected);
+        assert_eq!(accounts::balance(&host.campaign.game), opening - expected);
+        assert_eq!(host.network.accounts.cash_cents, opening - expected);
+        host = Company::restore(&host.checkpoint().unwrap()).unwrap();
+    }
 }
 
 #[test]
@@ -814,7 +871,7 @@ fn a_covered_repair_keeps_its_parts_credit_when_restored_during_service() {
 }
 
 #[test]
-fn company_migrates_the_legacy_utc_day_and_rejects_a_skewed_report() {
+fn company_rejects_foreign_versions_and_skewed_reporting() {
     let mut host = quiet();
     let (mut network, extra) = Network::restore_with(&host.checkpoint().unwrap()).unwrap();
     let mut data = extra.unwrap();
@@ -830,17 +887,19 @@ fn company_migrates_the_legacy_utc_day_and_rejects_a_skewed_report() {
     skewed["reporting"]["1"]["carry"] = json!({"visit": [[99, 1.0]]});
     assert!(Company::restore(&network.checkpoint_with(Some(skewed)).unwrap()).is_err());
 
-    data["version"] = json!(1);
-    data["utc_start"] = json!(0);
     data.as_object_mut().unwrap().remove("reporting");
-    data["game"]["ledger"]
-        .as_object_mut()
-        .unwrap()
-        .remove("utc_dates");
-    let mut migrated = Company::restore(&network.checkpoint_with(Some(data)).unwrap()).unwrap();
-    assert_eq!(migrated.clock(), host.clock());
-    assert_eq!(migrated.snapshot_for(|_| true), host.snapshot_for(|_| true));
-    assert_eq!(migrated.campaign.version, Company::CHECKPOINT_VERSION);
+    assert!(Company::restore(&network.checkpoint_with(Some(data.clone())).unwrap()).is_err());
+    data["version"] = json!(1);
+    let error = Company::restore(&network.checkpoint_with(Some(data)).unwrap())
+        .err()
+        .unwrap();
+    assert!(error.contains("incompatible company checkpoint version 1"));
+    assert_eq!(
+        Company::restore(&host.checkpoint().unwrap())
+            .unwrap()
+            .clock(),
+        host.clock()
+    );
 }
 
 fn alert_sequence(host: &mut Company, site: u32, fact: Fact) -> u64 {

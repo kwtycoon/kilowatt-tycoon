@@ -11,11 +11,8 @@ use chrono::{DateTime, Timelike, Utc};
 use kwt_engine::{control::Register, headless::StationCheckpoint};
 use std::collections::BTreeMap;
 
-// Version 1 lacked physical installation identities and the event cursor.
-// Guessing them for an old, possibly refitted lot could target a successor.
-// Version 2 used fixed test waves and saved a time of day without a date.
-// Version 3 added a UTC epoch. Version 4 keeps a per-session pause
-// separate from the permanent operator and protocol power ceilings.
+// Pre-release snapshots are tied to one schema. Reject any other version
+// before attaching a station or allowing commands against its equipment.
 const VERSION: u32 = 4;
 const MAX_BYTES: usize = 128 * 1024 * 1024;
 
@@ -27,10 +24,7 @@ struct Company {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     scenario: Option<Scenario>,
     tick: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    epoch: Option<DateTime<Utc>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    reporting_start: Option<u64>,
+    epoch: DateTime<Utc>,
     draining: bool,
     accounts: Accounts,
     calendar: Calendar,
@@ -103,8 +97,7 @@ impl Network {
             journal: self.journal.clone(),
             scenario: self.scenario.clone(),
             tick: self.tick,
-            epoch: Some(self.epoch),
-            reporting_start: None,
+            epoch: self.epoch,
             draining: self.draining,
             accounts: self.accounts.clone(),
             calendar: self.calendar.clone(),
@@ -125,22 +118,17 @@ impl Network {
     }
 
     pub fn restore_with(encoded: &str) -> Result<(Self, Option<serde_json::Value>), String> {
-        let mut data = Company::decode(encoded)?;
-        let epoch = match (data.version, data.epoch, data.reporting_start) {
-            (VERSION | 3, Some(epoch), None) if epoch.nanosecond() == 0 => epoch,
-            (2, None, Some(start)) if start < DAY && start.is_multiple_of(HZ) => {
-                for site in &mut data.sites {
-                    site.config.traffic_profile = TrafficProfile::Accelerated;
-                }
-                clock::default_epoch((start / HZ) as u32)
-            }
-            (version, ..) if !matches!(version, VERSION | 2 | 3) => {
-                return Err(format!(
-                    "incompatible network checkpoint version {version} (expected {VERSION} or legacy 2/3)"
-                ));
-            }
-            _ => return Err("incompatible network checkpoint".into()),
-        };
+        let data = Company::decode(encoded)?;
+        if data.version != VERSION {
+            return Err(format!(
+                "incompatible network checkpoint version {} (expected {VERSION})",
+                data.version
+            ));
+        }
+        let epoch = data.epoch;
+        if epoch.nanosecond() != 0 {
+            return Err("invalid network checkpoint epoch".into());
+        }
         if data.sites.is_empty() || data.tick > u64::MAX - DAY {
             return Err("invalid network checkpoint".into());
         }
@@ -172,10 +160,6 @@ impl Network {
             {
                 return Err("inconsistent site checkpoint".into());
             }
-            if data.version < VERSION && outlets.iter().any(|(o, _, _)| o.paused_session.is_some())
-            {
-                return Err("session pause in a legacy checkpoint".into());
-            }
             let mut engine =
                 EngineStation::restore(maps(), station).map_err(|e| format!("site {id}: {e}"))?;
             if !outlets
@@ -198,18 +182,6 @@ impl Network {
                 outlets: outlets
                     .into_iter()
                     .map(|(mut o, register, attempt)| {
-                        if data.version < VERSION
-                            && o.constraints.is_empty()
-                            && let Some(kw) = o.limit
-                        {
-                            o.constraints.insert(
-                                "operator".into(),
-                                PowerConstraint {
-                                    kw,
-                                    until: o.limit_until,
-                                },
-                            );
-                        }
                         o.register = register;
                         o.metered_attempt = attempt;
                         o
@@ -225,9 +197,9 @@ impl Network {
         }
         data.journal.validate(data.tick, &sites)?;
         data.journal.totals.validate(data.tick, &sites)?;
-        // An older calendar only has the outlet index. Recover an installation
-        // for live work from its request, never guess for a historical invoice.
-        for order in data.calendar.orders.values_mut() {
+        // Historical invoices can identify a retired installation. Active work
+        // must still be bound to the exact charger at this site and pad.
+        for order in data.calendar.orders.values() {
             use crate::operations::Status;
             if matches!(order.status, Status::Resolved | Status::Cancelled) {
                 continue;
@@ -240,10 +212,7 @@ impl Network {
                     .outlets
                     .get(order.outlet)
                     .ok_or("missing work order outlet")?;
-                if order.charger_id.is_none() && data.version < VERSION {
-                    order.charger_id = Some(outlet.charger_id);
-                }
-                if order.charger_id != Some(outlet.charger_id) {
+                if order.charger_id != outlet.charger_id {
                     return Err("work order equipment changed".into());
                 }
             }
@@ -505,7 +474,7 @@ fn identities_cannot_be_reassigned_by_a_damaged_checkpoint() {
 }
 
 #[test]
-fn old_wave_checkpoints_keep_their_profile_and_invalid_clock_data_is_rejected() {
+fn only_the_current_format_and_consistent_clocks_restore() {
     let mut network = Network::new(vec![Config {
         start: 86398,
         utc_start: 86398,
@@ -514,34 +483,16 @@ fn old_wave_checkpoints_keep_their_profile_and_invalid_clock_data_is_rejected() 
     .unwrap();
     network.step();
     let saved = network.checkpoint().unwrap();
-    let mut data = Company::decode(&saved).unwrap();
-    data.version = 3;
-    let mut previous = Network::restore(&data.encode().unwrap()).unwrap();
-    assert_eq!(previous.snapshot(), network.snapshot());
-    let outlet = &mut data.sites[0].outlets[0].0;
-    outlet.paused_session = Some(crate::SessionId {
-        charger: outlet.charger_id,
-        serial: 1,
-    });
-    let failure = Network::restore(&data.encode().unwrap()).err().unwrap();
-    assert!(failure.contains("session pause in a legacy checkpoint"));
-    data.sites[0].outlets[0].0.paused_session = None;
-    data.version = 2;
-    data.epoch = None;
-    data.reporting_start = Some(86398 * HZ);
-    data.sites[0].config.traffic_profile = TrafficProfile::default();
-    let mut restored = Network::restore(&data.encode().unwrap()).unwrap();
-    assert_eq!(
-        restored.sites[&1].config.traffic_profile,
-        TrafficProfile::Accelerated
-    );
-    for _ in 0..3 * HZ {
-        network.step();
-        restored.step();
-    }
-    assert_eq!(restored.snapshot(), network.snapshot());
     let mut bad = Company::decode(&saved).unwrap();
-    bad.epoch = None;
+    for version in 1..VERSION {
+        bad.version = version;
+        let reason = Network::restore(&bad.encode().unwrap()).err().unwrap();
+        assert!(reason.contains(&format!(
+            "incompatible network checkpoint version {version}"
+        )));
+    }
+    bad.version = VERSION;
+    bad.epoch = bad.epoch.with_nanosecond(1).unwrap();
     assert!(Network::restore(&bad.encode().unwrap()).is_err());
     let mut bad = Company::decode(&saved).unwrap();
     bad.sites[0].config.utc_offset_seconds = Some(3600);

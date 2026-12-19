@@ -160,7 +160,7 @@ pub(super) fn launch(world: &mut World) {
     let changed = reviewed != files.company.revision();
     let records = files
         .weekly
-        .read::<weekly::WeeklyRecords>(&files.device, |_, _| true)
+        .read::<weekly::WeeklyRecords>(&files.device, |_| true)
         .map_err(|e| warn!("Could not load weekly scores: {e}"))
         .unwrap_or_default()
         .unwrap_or_default();
@@ -169,7 +169,6 @@ pub(super) fn launch(world: &mut World) {
     let company = match result {
         Ok(Some(c)) => {
             saves.garage_only = c.equipment.held.is_some() && !garage;
-            files.last_audio = c.audio;
             files.last_player_id.clone_from(&c.profile.player_id);
             saves.summary = c.summary();
             saves.show_continue = saves.summary.is_some();

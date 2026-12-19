@@ -76,43 +76,36 @@ impl Company {
         let state = &mut self.campaign;
         let game = &mut state.game;
         // Utility costs are closed before this interval's first delivery.
-        for (key, cents) in self.network.accounts.recent() {
-            let mut parts = key.split('/');
-            let station = parts.next().unwrap_or_default();
-            let kind = parts.next().unwrap_or_default();
-            let amount = *cents as f32 / 100.;
-            if station == "contract" {
-                if amount > 0. {
-                    game.add_fleet_contract_revenue(amount, kind);
-                } else {
-                    game.add_fleet_penalty(-amount, kind);
-                }
-            } else if let Ok(id) = station.parse::<u32>()
-                && let Some(site) = state.sites.get_site_mut(SiteId(id))
-            {
-                match kind {
-                    "utility" => {
-                        if let Some(meter) = self.network.sites[&id].closed_periods().last() {
-                            site.utility_meter.clone_from(meter);
-                            game.flush_site(site);
-                            site.reset_for_new_day();
-                        }
+        use kwt_server::operations::PostingKind;
+        for posting in self.network.accounts.recent_postings() {
+            match posting.kind {
+                PostingKind::Contract { id } => {
+                    let amount = posting.cents as f32 / 100.;
+                    if amount > 0. {
+                        game.add_fleet_contract_revenue(amount, id);
+                    } else {
+                        game.add_fleet_penalty(-amount, id);
                     }
-                    "repair" => {
-                        use kwt_engine::technician::RepairLedger;
-                        let bill = &self.network.sites[&id].site().repair_bill;
-                        let mut billed = 0.;
-                        for &(kind, gross, recovery) in bill.expenses() {
-                            game.expense(kind, gross, recovery);
-                            billed += gross - recovery;
-                        }
-                        // Legacy checkpoints may predate itemized field visits.
-                        if -amount - billed >= 0.01 {
-                            game.add_repair_labor(-amount - billed);
-                        }
-                    }
-                    _ => {}
                 }
+                PostingKind::Utility { site: id } => {
+                    if let Some(site) = state.sites.get_site_mut(SiteId(id))
+                        && let Some(meter) = self.network.sites[&id].closed_periods().last()
+                    {
+                        site.utility_meter.clone_from(meter);
+                        game.flush_site(site);
+                        site.reset_for_new_day();
+                    }
+                }
+                PostingKind::Repair { site } => {
+                    use kwt_engine::technician::RepairLedger;
+                    let bill = &self.network.sites[&site].site().repair_bill;
+                    debug_assert_eq!(bill.net_cents(), -posting.cents);
+                    for &(kind, gross, recovery) in bill.expenses() {
+                        game.expense(kind, gross, recovery);
+                    }
+                }
+                // Sales need the itemized receipt collected below.
+                PostingKind::Sale { .. } | PostingKind::Company | PostingKind::Other => {}
             }
         }
         let mut payments = Vec::new();
@@ -201,32 +194,6 @@ impl Company {
         }
         self.account();
         self.unlock();
-    }
-
-    /// V1 closed the day one tick late and only saved local utility
-    /// periods. Only import readings whose UTC attribution is known.
-    pub(super) fn migrate_reporting(&mut self) {
-        let state = &mut self.campaign;
-        state.version = Self::CHECKPOINT_VERSION;
-        state.game.ledger.utc_dates = true;
-        state.game.total_energy_delivered_kwh = (self.network.delivered_wh() / 1000.) as f32;
-        for (&id, station) in &self.network.sites {
-            let meter = state.reporting.entry(id).or_default();
-            if state.day == 1 {
-                for closed in station.closed_periods() {
-                    meter.energy += closed.energy;
-                }
-                meter.energy += station.site().meter.energy;
-            } else if station.config.offset_seconds() == 0 {
-                meter.energy = station.site().meter.energy;
-            }
-        }
-        if self.tick() > 0
-            && self.network.utc_ticks().is_multiple_of(DAY)
-            && self.network.clock().utc_day == u64::from(self.campaign.day) + 1
-        {
-            self.close_reporting_day();
-        }
     }
 
     pub(super) fn validate_reporting(&self) -> Result<(), String> {

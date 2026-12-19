@@ -84,7 +84,7 @@ Every full or filtered frame carries the same [UTC clock](PROTOCOL_INTEGRATION.m
 
 Checkpoint the owner between completed ticks. Restore with the matching `Network::restore` or `Company::restore`. Persist the checkpoint and the host's corresponding consumer state together. The network-level `delivered_wh` field always sums the lifetime meter readings of every installation, including retired equipment and sites outside the current view. The checkpoint includes the namespace, installation and session counters, active attempts and permits, meter registers, holds, ordered history and cursor. Restore validates the saved layout revision, equipment, occupants and history before returning the replacement world. It emits no synthetic installation, admission or sale.
 
-Network checkpoint format **3** preserves tick zero in UTC, each site's offset, traffic profile and demand settings. Format 2 migrates to the deterministic 2026 origin and retains its accelerated waves. Version 1 is rejected. Earlier checkpoints cannot establish which retired equipment IDs or event sequences have already been used. Keep the original build to finish those runs. A game checkpoint also requires its company owner.
+Only network checkpoint format **4** is supported. It preserves tick zero in UTC, each site's offset, traffic profile, demand settings, session pause and independent power limits. A work order names the exact installed charger. A game checkpoint also requires its company owner. Restore a complete group with its [matching runtime](PROTOCOL_INTEGRATION.md#compatibility-and-upgrades).
 
 Run these from the workspace root with the [matching Wasm tools](../tools/network/README.md#run-the-network-without-a-filesystem).
 

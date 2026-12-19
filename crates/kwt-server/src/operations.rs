@@ -3,6 +3,49 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, btree_map::Entry};
 
+/// The settlement category of a persisted network posting. Keep the original
+/// key as the idempotency token, including installation and receipt numbers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PostingKind<'a> {
+    Sale { site: u32 },
+    Utility { site: u32 },
+    Repair { site: u32 },
+    Contract { id: &'a str },
+    Company,
+    Other,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Posting<'a> {
+    pub key: &'a str,
+    pub cents: i64,
+    pub kind: PostingKind<'a>,
+}
+
+impl<'a> Posting<'a> {
+    fn from_entry((key, cents): (&'a String, &i64)) -> Self {
+        use PostingKind::*;
+        let mut parts = key.split('/');
+        let source = parts.next().unwrap_or_default();
+        let category = parts.next().unwrap_or_default();
+        let kind = match source {
+            "company" => Company,
+            "contract" if !category.is_empty() => Contract { id: category },
+            _ => match (source.parse::<u32>(), category) {
+                (Ok(site), "sale") => Sale { site },
+                (Ok(site), "utility") => Utility { site },
+                (Ok(site), "repair") => Repair { site },
+                _ => Other,
+            },
+        };
+        Self {
+            key,
+            cents: *cents,
+            kind,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Accounts {
     pub cash_cents: i64,
@@ -23,6 +66,19 @@ impl Accounts {
     pub fn recent(&self) -> &[(String, i64)] {
         &self.recent
     }
+
+    /// Only the current interval. Restoring a checkpoint cannot repost it.
+    pub fn recent_postings(&self) -> impl Iterator<Item = Posting<'_>> {
+        self.recent()
+            .iter()
+            .map(|(key, cents)| Posting::from_entry((key, cents)))
+    }
+
+    /// All committed entries, ordered by their stable checkpoint keys.
+    pub fn entries(&self) -> impl Iterator<Item = Posting<'_>> {
+        self.postings.iter().map(Posting::from_entry)
+    }
+
     pub fn post(&mut self, key: String, cents: i64) -> Result<bool, &'static str> {
         match self.postings.entry(key) {
             Entry::Occupied(entry) if *entry.get() == cents => Ok(false),
@@ -69,10 +125,8 @@ pub struct Order {
     pub id: String,
     pub site: u32,
     pub outlet: usize,
-    /// Older orders only identify a pad. Never show their invoices against
-    /// equipment subsequently installed at that pad.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub charger_id: Option<crate::ChargerId>,
+    /// Installation identity survives replacement at the same pad.
+    pub charger_id: crate::ChargerId,
     /// Net invoice for this attempt, after coverage. None until settlement.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub invoice_cents: Option<i64>,
@@ -266,6 +320,42 @@ impl Calendar {
 mod tests {
     use super::*;
     #[test]
+    fn typed_postings_keep_checkpoint_keys_and_never_replay_a_settled_interval() {
+        use PostingKind::*;
+        let mut accounts = Accounts::new(0);
+        let entries = [
+            ("1/sale/0/7", Sale { site: 1 }),
+            ("1/sale/new-2-1/1", Sale { site: 1 }),
+            ("2/repair/new-4-1/8/2", Repair { site: 2 }),
+            ("3/utility/4", Utility { site: 3 }),
+            ("contract/local/1/penalty", Contract { id: "local" }),
+            ("company/15", Company),
+            ("custom/grant", Other),
+        ];
+        for (i, (key, _)) in entries.iter().enumerate() {
+            accounts.post((*key).into(), i as i64).unwrap();
+        }
+        assert_eq!(
+            accounts
+                .recent_postings()
+                .map(|p| (p.key, p.kind))
+                .collect::<Vec<_>>(),
+            entries
+        );
+        let mut restored: Accounts =
+            serde_json::from_str(&serde_json::to_string(&accounts).unwrap()).unwrap();
+        assert_eq!(
+            restored.entries().collect::<Vec<_>>(),
+            accounts.entries().collect::<Vec<_>>()
+        );
+        for posting in accounts.entries() {
+            assert!(!restored.post(posting.key.into(), posting.cents).unwrap());
+        }
+        assert_eq!(restored.recent_postings().count(), 0);
+        assert_eq!(restored.cash_cents, accounts.cash_cents);
+    }
+
+    #[test]
     fn replays_and_conflicts_never_move_cash_twice() {
         let mut a = Accounts::new(500);
         assert_eq!(a.post("1/sale/1".into(), 42), Ok(true));
@@ -281,7 +371,10 @@ mod tests {
                 id: i.to_string(),
                 site: i,
                 outlet: 0,
-                charger_id: None,
+                charger_id: crate::ChargerId {
+                    location: crate::LocationId(i),
+                    serial: 1,
+                },
                 invoice_cents: None,
                 incident: 1,
                 priority: 0,

@@ -201,32 +201,7 @@ impl Totals {
             .repairs += cents;
     }
 
-    pub fn validate(&mut self, tick: u64, sites: &BTreeMap<u32, Station>) -> Result<(), String> {
-        // Earlier v2 saves predate lifetime counts. Preserve installed meters
-        // and begin counting visit outcomes at this restoration boundary.
-        if self.locations.is_empty() {
-            self.since = tick;
-            for (&id, s) in sites {
-                let site = self.locations.entry(id).or_default();
-                for o in &s.observations().outlets {
-                    let connected = o.contact.as_ref().map(|c| c.visit.clone());
-                    if let Some(v) = &connected {
-                        site.visits.insert(v.clone(), Progress::default());
-                    }
-                    site.units.insert(
-                        o.charger_id.serial,
-                        Unit {
-                            installed: tick,
-                            state_since: tick,
-                            status: o.status,
-                            wh: o.wh,
-                            connected,
-                            ..default()
-                        },
-                    );
-                }
-            }
-        }
+    pub fn validate(&self, tick: u64, sites: &BTreeMap<u32, Station>) -> Result<(), String> {
         if self.since > tick
             || self.locations.len() != sites.len()
             || self
@@ -290,10 +265,9 @@ impl Network {
         let mut locations = Vec::new();
         let mut profit = self
             .accounts
-            .postings
-            .iter()
-            .filter(|(k, _)| !k.starts_with("company/"))
-            .map(|(_, v)| v)
+            .entries()
+            .filter(|p| p.kind != operations::PostingKind::Company)
+            .map(|p| p.cents)
             .sum::<i64>();
         for (&id, s) in &self.sites {
             let site = &totals.locations[&id];

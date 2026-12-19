@@ -9,9 +9,6 @@ pub enum Circuit {
     Bay,
     Branch(usize),
     Row(usize),
-    // Old held jobs used "Both". The save reader migrates the old
-    // two-unit outage separately and never extends it to the site.
-    #[serde(alias = "Both")]
     Main,
 }
 

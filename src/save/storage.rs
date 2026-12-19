@@ -12,13 +12,15 @@ pub(super) use audio::install_audio;
 // Bump the relevant writer whenever an older build could lose state on
 // re-save, including new fields for which serde supplies defaults on read.
 // Keep the two streams independent. Weekly scores have no cabinet state.
-const COMPANY_VERSION: u32 = 2;
+const COMPANY_VERSION: u32 = 3;
 const WEEKLY_VERSION: u32 = 1;
 const MAX_PLAIN: u64 = 128 * 1024 * 1024;
 const MAX_ENCODED: u64 = 48 * 1024 * 1024;
 const CONFLICT: &str = "Another game saved here. Reopen to load its changes.";
 const DAMAGED: &str = "Could not read the save. Save manually to replace it.";
 const INCOMPATIBLE: &str = "This version can't restore your save. Both copies are protected.";
+const OLDER: &str =
+    "This save is from an earlier build. Start a new company and save manually to replace it.";
 const NEWER: &str = "This save needs a newer version of Kilowatt Tycoon.";
 
 #[derive(Debug, Clone)]
@@ -169,9 +171,8 @@ impl Device {
 /// cannot cause a good backup to be overwritten.
 fn checksum(version: u32, sequence: u64, data: &[u8]) -> u32 {
     let mut h = crc32fast::Hasher::new();
-    // KWT1 only covered the sequence and data. Protect the version too
-    // from KWT2 onward without changing the checksum of existing saves.
-    if version >= 2 {
+    // Weekly results are a separate stream. Only company checksums include the version.
+    if version != WEEKLY_VERSION {
         h.update(&version.to_le_bytes());
     }
     h.update(&sequence.to_le_bytes());
@@ -200,7 +201,7 @@ fn encode(version: u32, sequence: u64, json: &[u8]) -> Result<String, String> {
 }
 
 /// A damaged envelope can be recovered from the other copy. Intact bytes
-/// with an unsupported schema need migration and must not be rotated out.
+/// with an unsupported schema must not be rotated out.
 fn decode<T: DeserializeOwned>(version: u32, raw: &str) -> Option<(u64, serde_json::Result<T>)> {
     if raw.len() as u64 > MAX_ENCODED {
         return None;
@@ -266,7 +267,7 @@ impl Slot {
     pub(super) fn read<T: DeserializeOwned>(
         &mut self,
         device: &Device,
-        prepare: impl Fn(u32, &mut T) -> bool,
+        validate: impl Fn(&T) -> bool,
     ) -> Result<Option<T>, String> {
         self.observed = None;
         self.newest = None;
@@ -281,6 +282,7 @@ impl Slot {
         self.observed = Some(fingerprints(&pair));
         let mut record = None;
         let mut unsupported: Option<u64> = None;
+        let mut older = false;
         for (i, raw) in pair.iter().enumerate() {
             let Some(raw) = raw else { continue };
             let (tag, payload) = raw.split_once(':').unwrap_or((raw, ""));
@@ -293,8 +295,14 @@ impl Slot {
                 self.recovered = false;
                 return Err(NEWER.into());
             }
-            let Some((seq, decoded)) =
-                decode::<T>(version, payload).filter(|(seq, _)| *seq > 0 && version > 0)
+            if version < self.version {
+                // A pre-release company may be replaced only by an explicit
+                // manual save. Never feed it to the current deserializer.
+                older = true;
+                self.recovered = true;
+                continue;
+            }
+            let Some((seq, decoded)) = decode::<T>(version, payload).filter(|(seq, _)| *seq > 0)
             else {
                 self.recovered = true;
                 continue;
@@ -302,8 +310,8 @@ impl Slot {
             let result = decoded.inspect_err(|e| {
                 bevy::log::warn!("Incompatible checkpoint {}: {e}", self.keys[i]);
             });
-            if let Ok(mut item) = result
-                && prepare(version, &mut item)
+            if let Ok(item) = result
+                && validate(&item)
             {
                 if self.newest.is_none_or(|(_, latest)| seq > latest) {
                     self.newest = Some((i, seq));
@@ -319,7 +327,7 @@ impl Slot {
             return Err(INCOMPATIBLE.into());
         }
         if self.recovered && record.is_none() {
-            return Err(DAMAGED.into());
+            return Err(if older { OLDER } else { DAMAGED }.into());
         }
         Ok(record)
     }

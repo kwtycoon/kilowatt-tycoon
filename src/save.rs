@@ -97,15 +97,11 @@ enum Launch {
 }
 
 #[derive(Resource)]
-struct AudioBackend(bool);
-
-#[derive(Resource)]
 struct Files {
     device: Device,
     company: Slot,
     weekly: Slot,
     week_cache: WeeklyRecords,
-    last_audio: Option<bool>,
     last_player_id: Option<String>,
 }
 
@@ -116,12 +112,11 @@ impl Files {
             company: Slot::company(),
             weekly: Slot::weekly(),
             week_cache: WeeklyRecords::default(),
-            last_audio: None,
             last_player_id: None,
         }
     }
     fn read(&mut self) -> Result<Option<Company>, String> {
-        self.company.read(&self.device, Company::prepare)
+        self.company.read(&self.device, Company::valid)
     }
 
     fn save_score(&mut self, attempt: &mut Weekly) -> Result<WeeklyRecords, String> {
@@ -130,7 +125,7 @@ impl Files {
         }
         let mut latest = self
             .weekly
-            .read(&self.device, |_, _| true)?
+            .read(&self.device, |_| true)?
             .unwrap_or_default();
         if attempt.merge_result(&mut latest) {
             self.weekly.write(&self.device, &latest, false)?;
@@ -162,13 +157,11 @@ pub struct SavePlugin;
 
 impl Plugin for SavePlugin {
     fn build(&self, app: &mut App) {
-        let backend = app.is_plugin_added::<bevy::audio::AudioPlugin>();
         let device = Device::local();
-        if backend {
+        if app.is_plugin_added::<bevy::audio::AudioPlugin>() {
             storage::install_audio(app, &device);
         }
-        app.insert_resource(AudioBackend(backend))
-            .insert_resource(Files::new(device))
+        app.insert_resource(Files::new(device))
             .init_resource::<CompanySaves>()
             .init_resource::<Launch>()
             .init_resource::<BuildWatch>()
@@ -249,10 +242,7 @@ fn checkpoint(world: &mut World, closing: bool, manual: bool) -> bool {
     if !world.resource::<Files>().device.enabled() {
         return false;
     }
-    let mut snapshot = Company::capture(world, closing);
-    if snapshot.audio.is_none() {
-        snapshot.audio = world.resource::<Files>().last_audio;
-    }
+    let snapshot = Company::capture(world, closing);
     let result = if snapshot.valid() {
         let mut files = world.resource_mut::<Files>();
         let Files {
@@ -265,7 +255,6 @@ fn checkpoint(world: &mut World, closing: bool, manual: bool) -> bool {
     if result.is_ok() {
         let mut files = world.resource_mut::<Files>();
         files.last_player_id.clone_from(&snapshot.profile.player_id);
-        files.last_audio = snapshot.audio;
     }
     let mut saves = world.resource_mut::<CompanySaves>();
     match result {

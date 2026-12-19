@@ -186,7 +186,7 @@ impl LeadSet {
             })
     }
 
-    pub fn legacy(mode: ChargerType, kw: f32) -> Self {
+    pub fn factory(mode: ChargerType, kw: f32) -> Self {
         use ConnectorStandard::*;
         match mode {
             ChargerType::AcLevel2 => Self::single(J1772),

@@ -34,9 +34,7 @@ The public integration API covers the [standalone Rust entry points](../tools/ne
 
 Before joining, compare `JSON.parse(game.networkCompatibility())` from the loaded browser with `JSON.parse(release_manifest())` from the loaded host. The example checks `game`, `interface`, `tick_hz` and all four `layout_revisions`. A mismatch returns HTTP 409 with the incompatible field before allocating a player or granting control. A compatible client still needs authorization on each write.
 
-To upgrade a persisted company, keep the original saved group and binaries. Restore a copy into a fresh host, check all adapters against its clock, equipment and journal, then compare energy, balances, IDs and pending operations before switching. A rejected restore leaves the original running world available. Never edit a version field to force a restore. For unrecognized formats, different map revisions or unmatched timelines, resume with the original build and compatible saved group. Do the same if an older mixed-zone report must retain exact historical totals.
-
-Network v2 imports preserve accelerated waves and use the original deterministic 2026 UTC origin. Network v3 imports retain their UTC epoch and power limits. Version 4 records a pause against the exact charging session, separately from persistent limits such as an operator cap of zero. Company v1 can import known first-day or UTC-aligned energy. A partially observed day in an older mixed-zone save may lack pre-upgrade energy. After verifying an import, checkpoint the complete group in the current format. An adapter using a separate historical epoch cannot resume on a different timeline.
+During development the host accepts only the current formats. Start a new company when changing formats. To rehearse a restart, keep the original saved group and binaries. Restore a copy into a fresh host, check all adapters against its clock, equipment and journal, then compare energy, balances, IDs and pending operations before switching. A rejected restore leaves the original running world available. Never edit a version field to force a restore.
 
 ## Start a company
 

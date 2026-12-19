@@ -34,7 +34,7 @@ pub struct Connectors {
     /// help. A generic cable fault or theft never sets this flag.
     pub jammed: bool,
     /// Physical identity stays with this head even when the opposite cable
-    /// was the last one used. Older companies get the factory kit.
+    /// was the last one used.
     #[serde(default)]
     pub revision: [u32; 2],
     #[serde(default)]

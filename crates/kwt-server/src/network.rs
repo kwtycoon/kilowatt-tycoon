@@ -172,7 +172,7 @@ impl Network {
                     id: id.clone(),
                     site,
                     outlet,
-                    charger_id: Some(s.observations().outlets[outlet].charger_id),
+                    charger_id: s.observations().outlets[outlet].charger_id,
                     invoice_cents: None,
                     incident,
                     priority,
@@ -298,7 +298,7 @@ impl Network {
         let valid = |o: &Order| {
             sites.get(&o.site).is_some_and(|s| {
                 s.incident(o.outlet) == Some(o.incident)
-                    && o.charger_id == Some(s.observations().outlets[o.outlet].charger_id)
+                    && o.charger_id == s.observations().outlets[o.outlet].charger_id
             })
         };
         let shift_end = self.tick + (DAY - self.utc_ticks() % DAY);
@@ -411,24 +411,12 @@ impl Network {
                     Some(RepairRequestStatus::NeedsRetry) => Status::NeedsRetry,
                     _ => Status::Cancelled,
                 };
-                let c = s
-                    .engine
-                    .world()
-                    .get::<Charger>(s.entity(o.outlet).unwrap())
-                    .unwrap();
+                let charge = s.site().repair_bill.net_cents();
                 let key = s.observations().outlets[o.outlet]
                     .ledger_key
                     .clone()
                     .unwrap_or_else(|| o.outlet.to_string());
                 let prefix = format!("{}/repair/{key}/", o.site);
-                let posted: i64 = self
-                    .accounts
-                    .postings
-                    .iter()
-                    .filter(|(k, _)| k.starts_with(&prefix))
-                    .map(|(_, v)| *v)
-                    .sum();
-                let charge = cents(c.total_repair_opex) + posted;
                 if self
                     .accounts
                     .post(format!("{prefix}{}/{}", o.incident, o.attempt), -charge)

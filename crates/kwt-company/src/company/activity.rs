@@ -159,28 +159,6 @@ impl ActivityLog {
         Ok(offer)
     }
 
-    /// A legacy save has no activity timeline. Never replay its physical
-    /// event ring as new notifications on the next step.
-    pub(super) fn baseline(&mut self, network: &Network) {
-        self.cursor = network.event_cursor();
-        self.hot = network
-            .sites
-            .iter()
-            .filter_map(|(&id, s)| overheating(s).then_some(id))
-            .collect();
-        self.ended = network
-            .fleet_contracts()
-            .filter(|(_, c)| c.terminated)
-            .map(|(_, c)| c.def.id.clone())
-            .collect();
-        self.jobs = network
-            .calendar
-            .orders
-            .iter()
-            .map(|(key, job)| (key.clone(), job.status))
-            .collect();
-    }
-
     pub(super) fn valid(&self, network: &Network) -> bool {
         let mut previous = 0;
         self.cursor <= network.event_cursor()

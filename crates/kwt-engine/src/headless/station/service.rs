@@ -77,6 +77,23 @@ impl RepairBill {
     pub fn expenses(&self) -> &[(Expense, f32, f32)] {
         &self.0
     }
+
+    /// Round each debit and each warranty credit exactly as the company
+    /// ledger posts it. Neither earlier visits nor unrounded cabinet totals
+    /// contribute to this invoice.
+    pub fn net_cents(&self) -> i64 {
+        use crate::metering::to_decimal;
+        use rust_decimal::{Decimal, prelude::ToPrimitive};
+
+        let net: Decimal = self
+            .expenses()
+            .iter()
+            .map(|&(_, gross, recovery)| to_decimal(gross) - to_decimal(recovery))
+            .sum();
+        (net * Decimal::from(100))
+            .to_i64()
+            .expect("repair invoice fits in cents")
+    }
 }
 
 pub(super) fn install(app: &mut App) {

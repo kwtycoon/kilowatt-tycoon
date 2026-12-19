@@ -536,48 +536,33 @@ fn a_free_filter_fix_by_any_hero_changes_the_next_rate() {
 }
 
 #[test]
-fn old_chargers_and_estimates_have_the_normal_technician_rate() {
+fn service_history_and_agreed_rates_round_trip_without_a_preview_format() {
     let mut job = Job::new(false, WarrantyTier::None);
-    let mut value = serde_json::to_value(job.unit()).unwrap();
-    value.as_object_mut().unwrap().remove("last_hero_service");
-    assert_eq!(
-        serde_json::from_value::<Charger>(value.clone())
-            .unwrap()
-            .last_hero_service,
-        None
-    );
-    for flag in [true, false] {
-        value["doc_worked_here"] = flag.into();
+    for hero in [None, Some(CharacterKind::Raccoon), Some(CharacterKind::Ant)] {
+        let mut unit = job.unit().clone();
+        unit.last_hero_service = hero;
+        let saved = serde_json::to_value(&unit).unwrap();
         assert_eq!(
-            serde_json::from_value::<Charger>(value.clone())
+            serde_json::from_value::<Charger>(saved)
                 .unwrap()
                 .last_hero_service,
-            flag.then_some(CharacterKind::Raccoon)
+            hero
         );
     }
-    for (name, rate) in [
-        (
-            "DocWatching",
-            TechnicianRate::Watching(CharacterKind::Raccoon),
-        ),
-        (
-            "AfterDoc",
-            TechnicianRate::PriorWork(CharacterKind::Raccoon),
-        ),
+    for rate in [
+        TechnicianRate::Standard,
+        TechnicianRate::Watching(CharacterKind::Raccoon),
+        TechnicianRate::PriorWork(CharacterKind::Ant),
     ] {
+        let value = serde_json::to_value(rate).unwrap();
         assert_eq!(
-            serde_json::from_value::<TechnicianRate>(name.into()).unwrap(),
+            serde_json::from_value::<TechnicianRate>(value).unwrap(),
             rate
         );
     }
-    assert_eq!(
-        serde_json::from_value::<crate::resources::HeroActivity>("Assisting".into()).unwrap(),
-        crate::resources::HeroActivity::Guarding
-    );
     let call = job.offer();
-    let mut old_call = serde_json::to_value(call).unwrap();
-    old_call.as_object_mut().unwrap().remove("rate");
-    let restored: ServiceCall = serde_json::from_value(old_call).unwrap();
+    let restored: ServiceCall =
+        serde_json::from_value(serde_json::to_value(call).unwrap()).unwrap();
     assert_eq!(restored.rate, TechnicianRate::Standard);
     assert_eq!(restored.total(), call.total());
 }

@@ -3,22 +3,6 @@
 use super::*;
 use crate::components::{MODULES, PowerModule, PowerRack, RackSpec};
 
-// Older morning handovers had a single power_only switch. Preserve the
-// original completion rules for these tickets when they are resumed.
-fn read_task<'de, D: serde::Deserializer<'de>>(d: D) -> Result<ServiceTask, D::Error> {
-    #[derive(Deserialize)]
-    #[serde(untagged)]
-    enum Saved {
-        Task(ServiceTask),
-        PowerOnly(bool),
-    }
-    Ok(match Saved::deserialize(d)? {
-        Saved::Task(task) => task,
-        Saved::PowerOnly(true) => ServiceTask::Power,
-        Saved::PowerOnly(false) => ServiceTask::Cable,
-    })
-}
-
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct RackJob {
     pub spec: RackSpec,
@@ -41,7 +25,6 @@ pub struct RackJob {
     pub guard_up: bool,
     pub inspected: [bool; MODULES],
     pub purchased: [bool; MODULES],
-    #[serde(default, alias = "power_only", deserialize_with = "read_task")]
     pub task: ServiceTask,
     /// Capture the actual condition before the first cleaning gesture.
     /// The opening quote may precede the last customer's departure.
@@ -99,17 +82,8 @@ impl RackJob {
 
     #[cfg(feature = "graphics")]
     pub(super) fn valid(self, c: &Charger) -> bool {
-        // Legacy held jobs predate the rack and carry no drawer charges.
-        if self == Self::default() {
-            return c.rack == PowerRack::default();
-        }
         let n = self.spec.count;
-        let mut original = self.spec;
-        // Old AC holds recorded the generic tier efficiency on a through path.
-        if n == 0 && original.efficiency == c.tier.efficiency() {
-            original.efficiency = 1.;
-        }
-        original == c.rack_spec()
+        self.spec == c.rack_spec()
             && self.rack == c.rack
             && (self.task == ServiceTask::Cable || n > 0 && c.current_fault.is_none())
             && self

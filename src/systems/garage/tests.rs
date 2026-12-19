@@ -1977,17 +1977,10 @@ fn free_cleaning_forecast_uses_embedded_dirt_and_preserves_the_actual_before_rea
 }
 
 #[test]
-fn legacy_power_only_jobs_keep_their_original_target_on_reload() {
-    for (old, expected) in [(true, ServiceTask::Power), (false, ServiceTask::Cable)] {
-        let mut json = serde_json::to_value(RackJob::default()).unwrap();
-        let job = json.as_object_mut().unwrap();
-        job.remove("task");
-        job.remove("initial_airflow");
-        job.insert("power_only".into(), old.into());
-        let loaded: RackJob = serde_json::from_value(json).unwrap();
-        assert_eq!(loaded.task, expected);
-        assert!(loaded.initial_airflow.is_none());
-    }
+fn saved_rack_requires_an_explicit_service_task() {
+    let mut json = serde_json::to_value(RackJob::default()).unwrap();
+    json.as_object_mut().unwrap().remove("task");
+    assert!(serde_json::from_value::<RackJob>(json).is_err());
 }
 
 mod callouts;

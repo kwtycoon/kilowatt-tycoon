@@ -9,7 +9,7 @@ pub use kwt_engine::technician::{
 
 /// The technician's rate card. A booking freezes one rate before coverage
 /// is applied. Parts are billed separately and never inherit a multiplier.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum TechnicianRate {
     #[default]
     Standard,
@@ -71,27 +71,6 @@ impl TechnicianRate {
 impl kwt_engine::technician::LabourRate for TechnicianRate {
     fn multiplier(self) -> f32 {
         self.multiplier()
-    }
-}
-
-// Preserve rates already agreed in saves from the Doc-only preview.
-impl<'de> serde::Deserialize<'de> for TechnicianRate {
-    fn deserialize<D: serde::Deserializer<'de>>(data: D) -> Result<Self, D::Error> {
-        #[derive(serde::Deserialize)]
-        enum Saved {
-            Standard,
-            Watching(CharacterKind),
-            PriorWork(CharacterKind),
-            DocWatching,
-            AfterDoc,
-        }
-        Ok(match Saved::deserialize(data)? {
-            Saved::Standard => Self::Standard,
-            Saved::Watching(hero) => Self::Watching(hero),
-            Saved::PriorWork(hero) => Self::PriorWork(hero),
-            Saved::DocWatching => Self::Watching(CharacterKind::Raccoon),
-            Saved::AfterDoc => Self::PriorWork(CharacterKind::Raccoon),
-        })
     }
 }
 

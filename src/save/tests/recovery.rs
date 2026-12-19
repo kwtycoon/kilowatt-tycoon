@@ -1,11 +1,9 @@
-//! Cross-version checkpoints and in-flight service orders. Chromium wrote
-//! these synthetic companies before Garage and during an authorized repair.
-//! Do not regenerate the fixtures using today's Rust types.
+//! Current company fixtures cover Continue, backup recovery and in-flight visits.
 use super::*;
 use crate::events::TechnicianDispatchEvent;
 use std::time::Duration;
 
-const PRE_GARAGE: &str = include_str!("fixtures/pre-garage.kwt");
+const FIRST_STREET: &str = include_str!("fixtures/first-street.kwt");
 const MARINA_ANT: &str = include_str!("fixtures/marina-ant.kwt");
 
 #[test]
@@ -17,12 +15,12 @@ fn current_writer_round_trips_a_browser_repair_without_silent_schema_changes() {
     // Compare parsed JSON, not just two Rust snapshots which would both
     // ignore a field removed by accident. Map ordering can vary by platform.
     let raw = |slot: &mut Slot| {
-        slot.read::<serde_json::Value>(&dev, |_, _| true)
+        slot.read::<serde_json::Value>(&dev, |_| true)
             .unwrap()
             .unwrap()
     };
     let original = raw(&mut slot);
-    let company = slot.read(&dev, Company::prepare).unwrap().unwrap();
+    let company = slot.read(&dev, Company::valid).unwrap().unwrap();
     let (_, unit, actor) = company.equipment.assignment.as_ref().unwrap();
     assert_eq!(unit, "chg_02");
     assert_eq!(actor.activity, HeroActivity::Repairing);
@@ -31,24 +29,24 @@ fn current_writer_round_trips_a_browser_repair_without_silent_schema_changes() {
     slot.write(&dev, &company, false).unwrap();
     assert!(
         raw(&mut slot) == original,
-        "KWT2 changed. Review the migration and writer version before shipping."
+        "KWT3 changed. Check the writer and fixture together."
     );
 }
 
 #[test]
-fn an_older_company_can_rent_canal_street_without_buying_it_on_load() {
+fn continuing_a_company_lists_canal_street_without_buying_it() {
     use crate::data::tiled_loader::parse_archetype;
     use bevy_ecs_tiled::tiled;
 
     let folder = TestFolder::new();
-    std::fs::write(folder.0.join("kwtycoon.company.a"), PRE_GARAGE.trim_end()).unwrap();
+    std::fs::write(folder.0.join("kwtycoon.company.a"), FIRST_STREET.trim_end()).unwrap();
     let company = Slot::company()
-        .read(&folder.device(), Company::prepare)
+        .read(&folder.device(), Company::valid)
         .unwrap()
         .unwrap();
 
     // The list of available properties comes from today's maps. The portfolio
-    // and its installed equipment come from the browser's older save.
+    // and its installed equipment come from the saved company.
     let mut cache = SiteTemplateCache::default();
     let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
     for &kind in SiteArchetype::all_variants() {
@@ -91,11 +89,11 @@ fn an_older_company_can_rent_canal_street_without_buying_it_on_load() {
 }
 
 #[test]
-fn legacy_browser_company_upgrades_on_first_change_and_keeps_its_backup() {
+fn continue_keeps_its_backup_and_records_the_first_change() {
     let folder = TestFolder::new();
     let a = folder.0.join("kwtycoon.company.a");
     let b = folder.0.join("kwtycoon.company.b");
-    std::fs::write(&a, PRE_GARAGE.trim_end()).unwrap();
+    std::fs::write(&a, FIRST_STREET.trim_end()).unwrap();
     let mut app = boot_in_view(&folder, Launch::Continue, true);
     let w = app.world_mut();
     restore(w);
@@ -116,8 +114,11 @@ fn legacy_browser_company_upgrades_on_first_change_and_keeps_its_backup() {
     c.connectors.heads[0].cycles = 53;
     w.resource_mut::<Time>().advance_by(Duration::from_secs(1));
     watch_build(w);
-    assert_eq!(std::fs::read_to_string(&a).unwrap(), PRE_GARAGE.trim_end());
-    assert!(std::fs::read_to_string(&b).unwrap().starts_with("KWT2:4:"));
+    assert_eq!(
+        std::fs::read_to_string(&a).unwrap(),
+        FIRST_STREET.trim_end()
+    );
+    assert!(std::fs::read_to_string(&b).unwrap().starts_with("KWT3:4:"));
     drop(app);
 
     let mut app = boot_in_view(&folder, Launch::Continue, true);
@@ -274,46 +275,44 @@ fn technician_booked_before_opening_keeps_the_rate_and_bills_parts_once() {
 }
 
 #[test]
-fn upgrading_a_stalled_legacy_order_restores_the_post_without_buying_parts() {
-    let folder = TestFolder::new();
-    let mut app = boot_in_view(&folder, Launch::New, true);
-    let w = app.world_mut();
-    let id = marina(w);
-    let cash = w.resource::<GameState>().cash;
-    w.resource_mut::<HeroAssignment>()
-        .assign_repair(SiteId(1), id);
-    let mut v1 = Slot::new("company", 1);
-    v1.write(&folder.device(), &Company::capture(w, false), false)
-        .unwrap();
-    drop(app);
-
-    let mut app = reopen(&folder);
-    let w = app.world_mut();
-    let id = charger(w, SiteId(1));
-    w.resource_mut::<Time>().advance_by(Duration::from_secs(60));
-    w.run_system_once(systems::hero_repair_system).unwrap();
-    let hero = w.resource::<HeroAssignment>();
-    assert!(hero.guards(SiteId(1), id));
-    assert!(!hero.requested);
-    assert_eq!(
-        w.get::<Charger>(id).unwrap().current_fault,
-        Some(FaultType::GroundFault)
-    );
-    assert_eq!(w.resource::<GameState>().cash, cash);
-    // An explicit command is still accepted in the same morning.
-    w.resource_mut::<HeroAssignment>()
-        .assign_repair(SiteId(1), id);
-    w.run_system_once(systems::hero_repair_system).unwrap();
-    assert_eq!(w.resource::<GameState>().cash, cash - 200.);
+fn earlier_company_formats_require_confirmation_to_replace() {
+    for version in [1, 2] {
+        let folder = TestFolder::new();
+        let mut app = boot(&folder, Launch::New);
+        let w = app.world_mut();
+        marina(w);
+        let sample = Company::capture(w, false);
+        // Even a payload that could be decoded today belongs to a different writer.
+        Slot::new("company", version)
+            .write(&folder.device(), &sample, false)
+            .unwrap();
+        let file = folder.0.join("kwtycoon.company.a");
+        let old = std::fs::read(&file).unwrap();
+        let mut next = boot(&folder, Launch::New);
+        let w = next.world_mut();
+        let saves = w.resource::<CompanySaves>();
+        assert!(!saves.show_continue && saves.needs_confirmation_save());
+        assert!(matches!(&saves.status, SaveStatus::Failed(s) if s.contains("earlier build")));
+        marina(w);
+        assert!(!checkpoint(w, false, false));
+        assert_eq!(std::fs::read(&file).unwrap(), old);
+        assert!(checkpoint(w, false, true));
+        assert!(std::fs::read_to_string(file).unwrap().starts_with("KWT3:"));
+        let mut reopened = reopen(&folder);
+        assert_eq!(
+            reopened.world_mut().resource::<GameState>().cash,
+            sample.game.cash
+        );
+    }
 }
 
 #[test]
-fn downgrade_refuses_a_mixed_pair_and_weekly_scores_stay_independent() {
+fn future_formats_are_protected_and_weekly_scores_stay_independent() {
     let folder = TestFolder::new();
     let dev = folder.device();
     let a = folder.0.join("kwtycoon.company.a");
     let b = folder.0.join("kwtycoon.company.b");
-    std::fs::write(&a, PRE_GARAGE.trim_end()).unwrap();
+    std::fs::write(&a, FIRST_STREET.trim_end()).unwrap();
     let mut app = reopen(&folder);
     let w = app.world_mut();
     w.resource_mut::<GameState>().add_ad_revenue(50.);
@@ -321,7 +320,7 @@ fn downgrade_refuses_a_mixed_pair_and_weekly_scores_stay_independent() {
     let current = std::fs::read(&b).unwrap();
     let mut old = Slot::new("company", 1);
     assert!(
-        old.read::<Company>(&dev, Company::prepare)
+        old.read::<Company>(&dev, Company::valid)
             .unwrap_err()
             .contains("newer")
     );
@@ -331,7 +330,7 @@ fn downgrade_refuses_a_mixed_pair_and_weekly_scores_stay_independent() {
         .unwrap();
     let weekly = std::fs::read_to_string(folder.0.join("kwtycoon.weekly.a")).unwrap();
     assert!(weekly.starts_with("KWT1:1:"));
-    assert_eq!(std::fs::read_to_string(a).unwrap(), PRE_GARAGE.trim_end());
+    assert_eq!(std::fs::read_to_string(a).unwrap(), FIRST_STREET.trim_end());
     assert_eq!(std::fs::read(b).unwrap(), current);
 }
 

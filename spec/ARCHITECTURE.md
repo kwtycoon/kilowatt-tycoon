@@ -45,7 +45,7 @@ Register each new scenario once in the runner's standard or variant list. Attach
 | Change | First check | Follow-up |
 | --- | --- | --- |
 | Plugin registration or update order | `cargo v2-check schedule` | `v2/tools/verify-live.sh smoke` |
-| Operator setup, pause, continue, old saves | `cargo v2-check -- states::playing setup_isolates save::` | `v2/tools/verify-live.sh return menus` |
+| Operator setup, pause, continue, backup recovery | `cargo v2-check -- states::playing setup_isolates save::` | `v2/tools/verify-live.sh return menus` |
 | Traffic and site switching | `cargo v2-check -- site_roots queue_test scene::tests` | `v2/tools/verify-live.sh sites open-days` |
 | Equipment, resale or upgrades | `cargo v2-check -- build_input placement_guide guide_tracks_ upgrade radial_menu::tests` | `v2/tools/verify-live.sh shift upgrades management` and the browser test matching `3D transformer sale` |
 | Property listings and purchases | `cargo v2-check -- rent_panel fleet_offers_follow` | [Browser gameplay](../tests/e2e/specs/gameplay-flow.spec.ts) buys a second lot in 2D and revisits all five after a 3D reload |
@@ -95,7 +95,7 @@ The durable position is a playable morning. The shared Start Day control and the
 
 Keep runtime entity IDs out of saved relationships. Resolve hardware by site and charger ID after the new roots exist. A repair also belongs to a particular fault and occurrence time. Queues and avatars can be rebuilt from approved requests. Repeated input must never buy parts twice, and a replacement fault must receive its own authorization.
 
-[Storage](../src/save/storage.rs) retains two generations and checks compatibility. When changing serialized state, exercise the [old company fixtures](../src/save/tests/compat.rs), including the interrupted marina repair. A successful round trip of a newly created save alone cannot detect lost fields in old companies.
+[Storage](../src/save/storage.rs) keeps two generations of the current format. The [recovery tests](../src/save/tests/recovery.rs) exercise an interrupted Marina repair, verify that a round trip preserves the serialized fields and check replacement and backup behavior. See [the writer checklist](RETURN_VISITS.md#when-changing-saved-fields) before editing persistent state.
 
 ## Architecture review and remaining work
 

@@ -100,7 +100,7 @@ fn service_reading(
     let job = calendar
         .orders
         .values()
-        .filter(|job| job.charger_id == Some(outlet.charger_id))
+        .filter(|job| job.charger_id == outlet.charger_id)
         .max_by_key(|job| (job.filed, job.incident))?;
     let status = match job.status {
         Status::Requested => "Requested".into(),

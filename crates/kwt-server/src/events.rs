@@ -197,7 +197,6 @@ impl std::error::Error for CursorError {}
 
 #[derive(Default, Serialize, Deserialize, Clone)]
 pub(super) struct Journal {
-    #[serde(default)]
     pub(super) totals: business::Totals,
     cursor: u64,
     entries: VecDeque<NetworkEvent>,

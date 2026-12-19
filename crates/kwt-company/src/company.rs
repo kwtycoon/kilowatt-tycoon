@@ -135,7 +135,6 @@ pub struct CompanyFrame {
 }
 
 #[derive(Clone, Serialize, Deserialize)]
-#[serde(bound(deserialize = "O: kwt_engine::charger::ServiceOperator"))]
 pub struct Property<O = CharacterKind> {
     pub cabinets: Vec<Charger<O>>,
     pub upgrades: SiteUpgrades,
@@ -166,7 +165,6 @@ pub struct Property<O = CharacterKind> {
 
 #[derive(Serialize, Deserialize)]
 struct Campaign {
-    #[serde(default)]
     activity: activity::ActivityLog,
     version: u32,
     game: GameState,
@@ -174,7 +172,6 @@ struct Campaign {
     sites: MultiSiteManager,
     heroes: BTreeMap<u32, Hero>,
     day: u32,
-    #[serde(default)]
     reporting: BTreeMap<u32, accounts::ReportingMeter>,
     journal: u64,
 }
@@ -678,16 +675,18 @@ impl Company {
 
     pub fn restore(checkpoint: &str) -> Result<Self, String> {
         let (network, data) = Network::restore_with(checkpoint)?;
-        let mut campaign: Campaign = serde_json::from_value(data.ok_or("missing game company")?)
-            .map_err(|e| format!("invalid company: {e}"))?;
-        let legacy = campaign.version == 1;
-        if campaign.version != Self::CHECKPOINT_VERSION && !legacy {
+        let data = data.ok_or("missing game company")?;
+        let version = data["version"]
+            .as_u64()
+            .ok_or("missing company checkpoint version")?;
+        if version != u64::from(Self::CHECKPOINT_VERSION) {
             return Err(format!(
-                "incompatible company checkpoint version {} (expected {} or legacy 1)",
-                campaign.version,
+                "incompatible company checkpoint version {version} (expected {})",
                 Self::CHECKPOINT_VERSION
             ));
         }
+        let mut campaign: Campaign =
+            serde_json::from_value(data).map_err(|e| format!("invalid company: {e}"))?;
         if campaign.sites.owned_sites.len() != network.sites.len()
             || !campaign.heroes.keys().eq(network.sites.keys())
             || accounts::balance(&campaign.game) != network.accounts.cash_cents
@@ -712,11 +711,7 @@ impl Company {
             site.grid = station.site().grid.clone();
             campaign.heroes.get_mut(&id).unwrap().restore(station)?;
         }
-        let mut company = Self { network, campaign };
-        if legacy {
-            company.migrate_reporting();
-            company.campaign.activity.baseline(&company.network);
-        }
+        let company = Self { network, campaign };
         company.validate_reporting()?;
         Ok(company)
     }

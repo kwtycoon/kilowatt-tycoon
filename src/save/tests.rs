@@ -15,7 +15,7 @@ use crate::{
 };
 use bevy::ecs::system::{RunSystemOnce, SystemState};
 use std::path::PathBuf;
-mod compat;
+mod recovery;
 mod shifts;
 
 struct TestFolder(PathBuf);
@@ -46,7 +46,6 @@ fn boot_in_view(folder: &TestFolder, launch: Launch, garage: bool) -> App {
     let mut app = App::new();
     app.add_plugins(HooksPlugin)
         .insert_resource(Files::new(folder.device()))
-        .insert_resource(AudioBackend(true))
         .insert_resource(SoundEnabled(false))
         .init_resource::<GameState>()
         .init_resource::<GameClock>()
@@ -924,37 +923,83 @@ fn continuing_after_scrapping_a_transformer_still_requires_a_replacement() {
 }
 
 #[test]
-fn changing_only_the_peak_shaving_threshold_saves_a_closed_station() {
-    let folder = TestFolder::new();
-    let mut app = boot(&folder, Launch::New);
-    let w = app.world_mut();
-    add_sites(w, &[SiteArchetype::ParkingLot]);
-    {
-        let mut sites = w.resource_mut::<MultiSiteManager>();
-        let site = sites.active_site_mut().unwrap();
-        site.site_upgrades.has_advanced_power_management = true;
-        site.bess_state.mode = BessMode::PeakShaving;
-        site.bess_state.peak_shave_threshold = 0.60;
-    }
-    watch_build(w);
-    let expected = {
-        let mut sites = w.resource_mut::<MultiSiteManager>();
-        let site = sites.active_site_mut().unwrap();
-        StrategyControl::PeakShaveThreshold
-            .adjust(site, false)
-            .unwrap();
-        assert!(site.bess_state.peak_shave_threshold > 0.60);
-        site.bess_state.peak_shave_threshold
+fn each_strategy_edit_survives_closed_station_autosave_and_continue() {
+    use StrategyControl as Edit;
+    // Keep each edit isolated. A coincidental cash, grid or mode change
+    // could otherwise trigger the save and hide a missing stamp input.
+    let settings = |site: &SiteState| {
+        serde_json::to_value((
+            &site.service_strategy,
+            site.bess_state.mode,
+            site.bess_state.peak_shave_threshold,
+        ))
+        .unwrap()
     };
-    w.resource_mut::<Time>()
-        .advance_by(std::time::Duration::from_secs(1));
-    watch_build(w);
-    let loaded = boot(&folder, Launch::Continue);
-    let sites = loaded.world().resource::<MultiSiteManager>();
-    assert_eq!(
-        sites.active_site().unwrap().bess_state.peak_shave_threshold,
-        expected
-    );
+    for control in [
+        Edit::EnergyPrice,
+        Edit::IdleFee,
+        Edit::VideoAdPrice,
+        Edit::PowerDensity,
+        Edit::Maintenance,
+        Edit::SolarExportPolicy,
+        Edit::PricingMode,
+        Edit::TouOffPeakPrice,
+        Edit::TouOnPeakPrice,
+        Edit::CostPlusMarkup,
+        Edit::CostPlusFloor,
+        Edit::CostPlusCeiling,
+        Edit::SurgeBasePrice,
+        Edit::SurgeMultiplier,
+        Edit::SurgeThreshold,
+        Edit::WarrantyTier,
+        Edit::BessMode,
+        Edit::PeakShaveThreshold,
+    ] {
+        let folder = TestFolder::new();
+        let mut app = boot(&folder, Launch::New);
+        let w = app.world_mut();
+        add_sites(w, &[SiteArchetype::ParkingLot]);
+        {
+            let mut sites = w.resource_mut::<MultiSiteManager>();
+            let site = sites.active_site_mut().unwrap();
+            site.site_upgrades.has_dynamic_pricing = true;
+            site.site_upgrades.has_advanced_power_management = true;
+            site.bess_state.mode = BessMode::PeakShaving;
+            site.bess_state.peak_shave_threshold = 0.60;
+            site.service_strategy.pricing.mode = match control {
+                Edit::TouOffPeakPrice | Edit::TouOnPeakPrice => PricingMode::TouLinked,
+                Edit::CostPlusMarkup | Edit::CostPlusFloor | Edit::CostPlusCeiling => {
+                    PricingMode::CostPlus
+                }
+                Edit::SurgeBasePrice | Edit::SurgeMultiplier | Edit::SurgeThreshold => {
+                    PricingMode::DemandResponsive
+                }
+                _ => PricingMode::Flat,
+            };
+        }
+        watch_build(w);
+        let expected = {
+            let mut sites = w.resource_mut::<MultiSiteManager>();
+            let site = sites.active_site_mut().unwrap();
+            let before = settings(site);
+            control
+                .adjust(site, false)
+                .unwrap_or_else(|reason| panic!("{control:?}: {reason}"));
+            let after = settings(site);
+            assert_ne!(before, after, "{control:?}");
+            after
+        };
+        w.resource_mut::<Time>()
+            .advance_by(std::time::Duration::from_secs(1));
+        watch_build(w);
+        let loaded = boot(&folder, Launch::Continue);
+        let sites = loaded.world().resource::<MultiSiteManager>();
+        assert_eq!(
+            settings(sites.active_site().unwrap()),
+            expected,
+            "{control:?}"
+        );
+    }
 }
 
 #[test]
@@ -1020,13 +1065,13 @@ fn corrupt_head_recovers_older_company_without_paying_or_overwriting_during_setu
     assert_eq!(std::fs::read(&backup).unwrap(), good);
     assert_eq!(std::fs::read(&head).unwrap(), [255, 0, 127]);
     // Both broken. Creating a station must not silently replace the player's only copies.
-    std::fs::write(&backup, b"KWT1:truncated").unwrap();
+    std::fs::write(&backup, b"KWT3:truncated").unwrap();
     let mut replacement = boot(&folder, Launch::New);
     let w = replacement.world_mut();
     assert!(w.resource::<CompanySaves>().needs_confirmation_save());
     add_sites(w, &[SiteArchetype::ScooterHub]);
     assert!(!checkpoint(w, false, false));
-    assert_eq!(std::fs::read(&backup).unwrap(), b"KWT1:truncated");
+    assert_eq!(std::fs::read(&backup).unwrap(), b"KWT3:truncated");
     assert!(checkpoint(w, false, true));
     let fresh = boot(&folder, Launch::Continue);
     assert_eq!(
@@ -1065,12 +1110,12 @@ fn concurrent_save_failed_write_and_newer_formats_preserve_disk_data() {
     assert!(!checkpoint(stale.world_mut(), false, true));
     let head = folder.0.join("kwtycoon.company.b");
     assert_eq!(std::fs::read(&backup).unwrap(), original);
-    std::fs::write(&head, b"KWT3:newer").unwrap();
+    std::fs::write(&head, b"KWT4:newer").unwrap();
     let mut old_version = boot(&folder, Launch::New);
     let w = old_version.world_mut();
     add_sites(w, &[SiteArchetype::Marina]);
     assert!(!checkpoint(w, false, true));
-    assert_eq!(std::fs::read(&head).unwrap(), b"KWT3:newer");
+    assert_eq!(std::fs::read(&head).unwrap(), b"KWT4:newer");
     assert_eq!(std::fs::read(&backup).unwrap(), original);
 }
 

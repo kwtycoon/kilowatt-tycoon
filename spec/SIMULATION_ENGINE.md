@@ -194,7 +194,7 @@ Defer a second worker until [equipment lock ownership](../src/systems/garage/set
 
 ## Regression checks
 
-Run the relevant gates before and after each extraction. Keep [electrical protection](../src/systems/power_dispatch/protection_tests.rs), [legacy saves](../src/save/tests/compat.rs), [site isolation](../tests/multi_site_test.rs), [ledger reconciliation](../tests/ledger_integration_test.rs) and [fleet resume](../src/systems/fleet.rs) covered. Check opening saves, paused and closed stations, interrupted Garage work, site switching and F6.
+Run the relevant gates before and after each extraction. Keep [electrical protection](../src/systems/power_dispatch/protection_tests.rs), [save recovery](../src/save/tests/recovery.rs), [site isolation](../tests/multi_site_test.rs), [ledger reconciliation](../tests/ledger_integration_test.rs) and [fleet resume](../src/systems/fleet.rs) covered. Check opening saves, paused and closed stations, interrupted Garage work, site switching and F6.
 
 CI tests the engine and server independently and checks the server dependency tree for either game package. The game remains the default workspace member.
 
