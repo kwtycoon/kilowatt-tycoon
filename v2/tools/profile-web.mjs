@@ -1,4 +1,4 @@
-// Run against the root Trunk release, not the old Vite prototype.
+// Run against the root Trunk release.
 import { chromium } from "playwright";
 import { readFile, writeFile } from "node:fs/promises";
 

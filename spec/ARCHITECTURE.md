@@ -28,7 +28,7 @@ Start with the code that owns the decision. A player can reach the same operatio
 | Change a fault, authorization, repair or price | [Requests](../src/resources/repair_requests.rs), [dispatch](../src/systems/technician/dispatch.rs), [technician](../src/systems/technician.rs), [hero](../src/systems/technician/hero.rs), [Garage settlement](../src/systems/garage/settlement.rs) | [Operator orders](../v2/live/host/orders.rs), [plug handling](../v2/live/handling.rs), [Garage](../v2/live/garage.rs) |
 | Change save data or repeat visits | [Snapshot](../src/save/snapshot.rs), [storage](../src/save/storage.rs), [regulars](../src/returns.rs), [weekly challenge](../src/weekly.rs) | [Welcome](../v2/live/welcome.rs), [regulars](../v2/live/regulars.rs) |
 
-The [showcase and earlier browser prototype](../v2/README.md#earlier-browser-prototype) are separate development tools. Some geometry is shared through explicit Rust module paths in LivePlugin. Inspect those imports before editing models.
+The [Quick Charge Express sample](../v2/README.md#quick-charge-express-sample) runs in the live game. Its [3D geometry](../v2/bevy/) is imported by [LivePlugin](../v2/live/mod.rs).
 
 ## Small verification loops
 
@@ -52,7 +52,7 @@ Register each new scenario once in the runner's standard or variant list. Attach
 | Broader regression check | `cargo v2-check --no-fail-fast` | `cargo v2-check -- --ignored` for long traffic, weekly and cable sweeps |
 | Browser compatibility | `cargo check --locked --target wasm32-unknown-unknown --features v2 --bin kilowatt_tycoon` | Build with Trunk and exercise the [browser tests](../tests/e2e/) |
 
-The quick command runs library and live binary tests. CI also builds integration tests and the isolated showcase. The [core schedule tests](../src/systems/schedule/tests.rs) check selected shared writers and the state gates. The [client test](../v2/live/schedule_test.rs) initializes the actual plugin schedules without a GPU. A valid schedule can still produce a bad visual result or charge the wrong price. Use the live checks for player actions. The return check owns a disposable company across two native processes.
+The quick command runs library and live binary tests. CI also builds integration tests. The [core schedule tests](../src/systems/schedule/tests.rs) check selected shared writers and the state gates. The [client test](../v2/live/schedule_test.rs) initializes the actual plugin schedules without a GPU. A valid schedule can still produce a bad visual result or charge the wrong price. Use the live checks for player actions. The return check owns a disposable company across two native processes.
 
 ### Browser checks
 

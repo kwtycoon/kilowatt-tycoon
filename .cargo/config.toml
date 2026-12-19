@@ -13,5 +13,5 @@ v2-check = [
     "test", "--locked", "--features", "v2", "--lib", "--bin", "kilowatt_tycoon",
     "--config", ".cargo/v2-fast.toml",
 ]
-# Isolated Quick Charge Express art and motion reference.
-v2-showcase = "run --locked --features v2 --example v2 --"
+# Quick Charge Express sample in a temporary company.
+v2-showcase = "run --locked --features v2 --bin kilowatt_tycoon -- --3d --quick-charge"

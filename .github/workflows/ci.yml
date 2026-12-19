@@ -110,8 +110,8 @@ jobs:
       - name: Check native server independence
         run: |
           cargo tree --locked -p kwt-server --prefix none -e normal,build | tee /tmp/kwt-server-deps
-          if grep -Eq '^(kilowatt_tycoon|kwtycoon_sim) ' /tmp/kwt-server-deps; then
-            echo "The server must run without either game package"
+          if grep -Eq '^kilowatt_tycoon ' /tmp/kwt-server-deps; then
+            echo "The server must run without the game package"
             exit 1
           fi
           cargo test --locked -p kwt-server
@@ -135,9 +135,6 @@ jobs:
           python tools/network/protocol_schemas.py prepare "$KWT_OCPP_FIXTURES"
           cargo test --locked -p kwt-ocpp --test roundtrip
           python tools/network/protocol_schemas.py verify "$KWT_OCPP_SAMPLES"
-
-      - name: Test v2 geometry, traffic and native actions
-        run: cargo test --locked --all-features --example v2
 
 
   wasm-check:
@@ -232,6 +229,9 @@ jobs:
 
       - name: Install web asset tools
         run: npm ci --prefix v2
+
+      - name: Check production models and the site import contract
+        run: npm test --prefix v2
 
       - name: Check browser tests before building WASM
         working-directory: tests/e2e

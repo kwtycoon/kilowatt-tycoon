@@ -43,13 +43,12 @@ kwt-server      (native network runner)         ──▶ kwt-engine
 | `kilowatt_tycoon` | Install the shared simulation in the existing Bevy app. Keep campaign rules, saves, progression, input, both views, audio and synthetic feeds. |
 | `kwt-engine` | Own shared site rules, ECS components, scheduling, site construction, movement, billing, equipment and on-site repairs. |
 | `kwt-server` | Coordinate station worlds, network accounts, fleet bookings, the technician calendar, commands and observations. The [Python adapter](../tools/network/README.md) handles persistence, sockets and browser access. |
-| [`kwtycoon_sim`](../v2/sim/Cargo.toml) | Preserve the independent showcase package and the game's development dependency. Exclude `v2/sim` from the new workspace so its [own lockfile](../v2/sim/Cargo.lock) and standalone tests keep working. |
 
 Keep the root profiles, Bevy patches, [Cargo aliases](../.cargo/config.toml), feature defaults and launch target. Update the [root lockfile](../Cargo.lock) for the local package without unrelated upgrades. When moving ECS systems, match the game's pinned Bevy source and version and its [Northstar dependency](../Cargo.toml). Check for duplicate ECS packages. Build the engine independently so game features cannot hide missing dependencies. The headless host needs no window, GPU, renderer, audio device or connected browser.
 
 ## Start with the running tests
 
-The [game](../src/main.rs) installs [`ChargeOpsPlugin`](../src/lib.rs). [`LivePlugin`](../v2/live/mod.rs) adds the 3D view to that same world. F6 keeps the company and clock. Use the production systems under `src/`. Leave [`v2/sim`](../v2/sim/src/lib.rs) and its [showcase](../v2/bevy/main.rs) independent.
+The [game](../src/main.rs) installs [`ChargeOpsPlugin`](../src/lib.rs). [`LivePlugin`](../v2/live/mod.rs) adds the 3D view to that same world. F6 keeps the company and clock. Use the production systems under `src/`. The [showcase](../v2/README.md#quick-charge-express-sample) exercises this same code.
 
 | Existing code | What it already proves | What to reuse |
 | --- | --- | --- |
@@ -81,7 +80,7 @@ cargo run --locked -p kwt-server -- replay 10 120 0
 | Step | Smallest change | Evidence before proceeding |
 | --- | --- | --- |
 | E0 · Capture v2 | Add [baseline checks](#first-change-to-review) before moving logic. | Existing amounts, schedule, pause, closing and save behavior are recorded. |
-| E1 · Create the crate | Add the workspace, library and path dependency. Keep all current callers in place. | The game launches as before. Engine, game, showcase and WASM checks pass separately. |
+| E1 · Create the crate | Add the workspace, library and path dependency. Keep all current callers in place. | The game launches as before. Engine, game and WASM checks pass separately. |
 | E2 · Move calculations | Start with [`session_demand`](#first-extraction). Move battery taper mathematics next in a separate change. | Game dispatch calls the engine. Engine unit tests and game-level energy traces agree with v2. |
 | E3 · Share data types | Move only the values needed by extracted rules. Keep old imports working with re-exports. | Existing callers compile, saved companies load and round trips preserve values. |
 | E4 · Share Bevy systems | Move one group at a time. Start with dispatch, charging and utility billing. Preserve site setup, traffic, queues and [physical handling](#headless-movement-and-handling) as they move. | Each writer runs once in its [original phase](#preserve-the-production-schedule). Compare independent runs before and after each move. |
@@ -209,12 +208,11 @@ cargo check --locked -p kwt-engine --target wasm32-unknown-unknown
 cargo tree --locked -p kwt-engine --edges normal
 ```
 
-Run the current game and showcase checks separately. As a test moves, confirm it runs under the engine package before removing its old filter. A run with zero matching tests provides no coverage.
+Run the game and engine checks separately. As a test moves, confirm it runs under the engine package before removing its old filter. A run with zero matching tests provides no coverage.
 
 ```sh
 cargo check --locked -p kilowatt_tycoon --bin kilowatt_tycoon
-cargo test --locked --features v2 --example v2
-cargo test --locked --manifest-path v2/sim/Cargo.toml
+cargo v2-check -- quick_charge_showcase
 cargo test --locked -p kwt-engine -- final_interval_draws_only_the_energy_the_car_can_take taper_crosses_the_knee_independently_of_tick_size
 cargo v2-check -- dirtworks_full_day quick_charge_express_clears first_street_clears
 cargo v2-check -- northstar_movement::tests:: parking_test::clearance::

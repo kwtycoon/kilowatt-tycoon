@@ -92,6 +92,21 @@ fn game_on(mut site: SiteState, snapshot: Seed) -> App {
     app
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn quick_charge_showcase_delivers_power_on_the_authored_map() {
+    let snapshot = quick_charge();
+    assert_eq!(snapshot.kind(), SiteArchetype::GasStation);
+    let app = game_on(authored(snapshot.kind()), snapshot);
+    let site = app
+        .world()
+        .resource::<MultiSiteManager>()
+        .active_site()
+        .unwrap();
+    assert_eq!(site.grid.get_charger_bays().len(), 8);
+    assert!(site.grid_import.vehicle_kw > 0.);
+}
+
 #[test]
 fn expanded_twenty_cabinet_plaza_has_a_working_main_and_powers_all_visits() {
     let rows: Vec<_> = (1..=20)

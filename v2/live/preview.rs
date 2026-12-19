@@ -63,6 +63,11 @@ pub(super) fn install(app: &mut App) {
         site::install(app, seed);
         return;
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    if option("quick-charge") {
+        site::install(app, site::quick_charge());
+        return;
+    }
     let opening = if frostpeak::preview() {
         if frostpeak::takeoff::enabled() {
             frostpeak::takeoff::install(app);

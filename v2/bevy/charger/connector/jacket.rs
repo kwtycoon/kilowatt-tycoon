@@ -159,7 +159,7 @@ pub(crate) struct Kerf {
 
 fn sweep(mesh: &mut Batch, model: usize, frames: &[Frame], cut: Option<Kerf>) {
     // Concentrate vertices at the narrow inlaid braid on each third of
-    // the profile. Vertex pigment keeps this visible in the CPU showroom.
+    // the profile. Vertex pigment keeps this visible in software rendering.
     const EDGE: [f32; 8] = [0., 0.039, 0.127, 0.155, 0.198, 0.462, 0.731, 1.];
     let tinting = [
         0x192027,

@@ -26,7 +26,7 @@ The [engine roadmap](SIMULATION_ENGINE.md#incremental-extraction) has separate c
 | E0–E4 · Game fixtures | Keep v2 tests in `kilowatt_tycoon`. As each calculation moves, the existing systems call `kwt-engine`. | The game and its fixtures use the same implementation. The engine builds in isolation. |
 | E5 · One site | Run `cargo run --locked -p kwt-server -- replay 1 120 0` and the [campaign parity check](../src/systems/station/parity.rs). | The [Dirtworks day](../src/systems/utility_billing/dirtworks_day.rs) still reconciles. Quick Charge Express completes physical visits with no renderer or viewer. |
 | E6 · Ten sites | Repeat the verified one-site workload in ten Bevy worlds in one native process. | The benchmark measures the cost of the same behavior at both scales. |
-| Independent server | Test `kwt-server` independently with `cargo test --locked -p kwt-server`. | Its dependency tree excludes `kilowatt_tycoon` and `kwtycoon_sim`. Repeat the same proof and benchmark on the new host. |
+| Independent server | Test `kwt-server` independently with `cargo test --locked -p kwt-server`. | Its dependency tree excludes `kilowatt_tycoon`. Repeat the same proof and benchmark on the new host. |
 
 Each [server station](../crates/kwt-server/src/lib.rs) wraps one [engine station](SIMULATION_ENGINE.md#run-a-standalone-station). The server supplies network inputs and observes completed intervals. The game keeps its own launch path, campaign state, saves and [Dirtworks example](../examples/dirtworks.rs).
 

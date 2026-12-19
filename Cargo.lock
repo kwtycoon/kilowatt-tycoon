@@ -3587,7 +3587,6 @@ dependencies = [
  "kwt-ocpi",
  "kwt-ocpp",
  "kwt-server",
- "kwtycoon_sim",
  "openleadr-wire",
  "rand 0.9.2",
  "reqwest",
@@ -3666,15 +3665,6 @@ dependencies = [
  "kwt-engine",
  "miniz_oxide",
  "rand 0.9.2",
- "serde",
- "serde_json",
- "wasm-bindgen",
-]
-
-[[package]]
-name = "kwtycoon_sim"
-version = "0.1.0"
-dependencies = [
  "serde",
  "serde_json",
  "wasm-bindgen",

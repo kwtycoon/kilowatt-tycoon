@@ -24,7 +24,15 @@ pub(super) fn from_browser() -> Option<Seed> {
     serde_json::from_str(&json).ok()
 }
 
-#[cfg(any(test, target_arch = "wasm32"))]
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn quick_charge() -> Seed {
+    let layout = catalog()
+        .iter()
+        .find(|layout| layout.id == "quick-charge")
+        .expect("Quick Charge Express sample in the built-in catalog");
+    layout.example(layout.sample)
+}
+
 pub(in crate::live) fn install(app: &mut App, seed: Seed) {
     super::start(app, seed.opening());
     app.init_resource::<crate::live::ViewMode>()

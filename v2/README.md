@@ -358,7 +358,7 @@ For a focused test use a filter such as `cargo v2-check hero_incidents`. Run `ca
 For visual iteration, run `cargo v2-dev` from the repository root. This launches the game muted with the same lightweight build settings. Use `v2/tools/verify-live.sh --quick smoke sites` to replay those scenarios. Use the standard commands below for performance checks and debug symbols.
 
 ```sh
-cargo test --locked --features v2 --tests --example v2
+cargo test --locked --features v2 --tests
 cargo clippy --locked --features v2 --all-targets --no-deps -- -D warnings
 cargo test --locked --features v2 --lib -- systems::northstar_movement::queue_test::every_single_bay_and_mixed_installation --ignored --nocapture --test-threads=1
 node v2/tools/operators/check.mjs
@@ -458,71 +458,15 @@ mkdir -p v2/captures/spec/levels
 
 ---
 
-The remaining sections describe development tools. The isolated `cargo v2-showcase` and browser prototypes use a small scenario simulator for staging art, independent of the main game and its ledger. Their scenario saves remain separate.
+## Quick Charge Express sample
 
-## Quick Charge Express art showcase
+Run `cargo v2-showcase` from the repository root to open the live 3D game with eight installed chargers and active sessions. This is the same [sample](../assets/js/site/layouts.json) available from Explore. The [opening](live/preview/site.rs) creates a temporary company and leaves campaign saves alone. The old standalone scenario files and capture flags are retired. Use the [live verification tools](#verification-and-footage) for recordings and checks.
 
-Day 18 opens with 32 sessions complete. Reboot charger 04 to get a waiting driver back online. Build a charger in bay 01, watch the load climb and use Power to manage the tradeoff between turnover and demand fees. The goal pays $2,500 at 40 sessions. Operations locates faults, including cable damage requiring a paid repair. Pricing changes affect new drivers. Reports tracks today's performance.
+## Model and interface assets
 
-| Input | Action |
-| --- | --- |
-| Left click | Inspect a charger, parked car or bay. Click the ground to dismiss. |
-| Right drag, Q or E | Orbit the station |
-| Wheel or trackpad scroll | Zoom |
-| Middle drag or WASD | Pan |
-| F / 0 | Focus on the selected bay / restore the site view |
-| Space / 1 / 2 | Pause or resume / normal speed / 4× |
-| Escape | Dismiss the current selection |
-| Site name | View the objective, camera help and restart option |
-| F5 | Reload [site.json](bevy/site.json) and reset camera and traffic positions |
+The [live view](live/mod.rs) uses the geometry in [bevy](bevy/). Run `npm ci --prefix v2` and `npm test --prefix v2` to verify the vehicle and operator models and the site import contract.
 
-The art showcase saves locally to `v2/saves/station.json` after actions and every five seconds. Reloading places assigned drivers at their bays. Use `cargo v2-showcase --sandbox` to play without loading or writing a save. Add `--paused` to start with the clock stopped.
-
-This showcase has one site and its own economy and fault simulation. Use `cargo v2` for the full game with the multi-site campaign, protocol integrations, pedestrian animation and technician travel.
-
-### Showcase captures
-
-Run from the repository root. Captures use an invisible window and fresh station state. The playtest feeds mouse events through Bevy and checks reboot, installation, power limit and 3D selection.
-
-```sh
-cargo v2-showcase --capture v2/captures/station.png
-cargo v2-showcase --capture v2/captures/charger-04.png --detail --overview --at 8
-cargo v2-showcase --capture v2/captures/lineup.png --lineup --overview
-cargo v2-showcase --capture v2/captures/evening.png --overview --at 48
-cargo v2-showcase --capture v2/captures/playtest.png --playtest
-v2/tools/record.sh --orbit
-
-cargo test --locked --features v2 --lib --example v2
-cargo clippy --locked --features v2 --example v2 --no-deps -- -D warnings
-cargo test --manifest-path v2/sim/Cargo.toml --locked
-```
-
-`--at` fast-forwards the simulation in seconds and places assigned drivers in their bays. `--overview` dismisses the initial card. `--detail` moves the camera to charger 04. To capture actual driving, pass `--frames 540 --capture v2/captures/frames` for a numbered sequence at 30 fps. The recording script encodes 18 seconds to `v2/captures/motion.mp4` with FFmpeg and removes its temporary frames. Omit `--orbit` for a fixed camera. Allow about 1.3 GB of temporary space.
-
-### How the showcase fits together
-
-- [plaza.rs](bevy/plaza.rs) reads dimensions in metres from [site.json](bevy/site.json). It positions each stop, cabinet, selection target and cable. Y points up. Positive Z is the near row. The camera parameters use radians.
-- [lot.rs](bevy/lot.rs) and [environment.rs](bevy/environment.rs) build the station, neighborhood, materials and lighting. [charger.rs](bevy/charger.rs) generates the four original cabinet models, including the consoles and molded leads. [vehicle.rs](bevy/vehicle.rs) instances GLB meshes at their wheel pivots and adds paint, lamp and glass materials and charging sockets.
 - The four car models are by [vinish.dev](https://vinish.dev/free-3d-models/realistic-cars) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Keep the [vehicle credits and adaptation notes](art/vehicles/README.md) with any distribution. The [HDR lighting and asphalt maps](art/lighting/README.md) derive from Poly Haven CC0 assets.
 - After `npm ci` in `v2`, run `node tools/vehicles.mjs` for an offline integrity check. The other asset scripts in `tools` are `charger.mjs` for the printed panels, `neighborhood.mjs` for masonry, `lighting.mjs` for the environment maps and wet surface, `decals.mjs` for the lettering and contact shadows, and `icons.mjs` for the HUD.
-- [traffic.rs](bevy/traffic.rs) moves the rear axle along a one-way lane, reserves crossing routes and derives steering from path curvature. It uses kinematic paths and approximate vehicle envelopes. The [station simulation](sim/src/lib.rs) checks driver IDs against the parked cars before delivering power. The station clock advances two game minutes per real second at 1×.
-- [hud.rs](bevy/hud.rs) draws screen-space UI. [playtest.rs](bevy/playtest.rs) projects the 3D bay positions to exercise the corresponding controls.
-
-## Earlier browser prototype
-
-The earlier prototype in this directory retains the original fixed-view art, has its own browser save and assigns drivers immediately. For the full browser game, run [Trunk at the repository root](../README.md#wasm).
-
-With Node 22.12+ and Rust installed, run these commands from `v2/`.
-
-```sh
-rustup target add wasm32-unknown-unknown
-cargo install wasm-bindgen-cli --version 0.2.108 --locked
-npm ci
-npx playwright install --only-shell chromium
-npm test
-npm run capture -- browser-day
-npm run capture -- repeat --compare browser-day --strict
-npm run dev
-```
-
-The development URL supports `?tune=1` to adjust sprite positions and `?capture=1&at=48` to freeze the station. The browser art layout lives in [layout.json](src/layout.json). [Art notes](art/prompts.md) include the concept prompts and font and icon licenses.
+- [Lato Bold](https://github.com/google/fonts/tree/main/ofl/lato) ships under the [SIL Open Font License](art/OFL.txt). The [Unbounded license](../assets/ui/fonts/OFL.txt) covers the wordmark font and its landing page subset.
+- From `v2`, run `node tools/icons.mjs` to regenerate [Lucide](https://lucide.dev/) icons and [their license](art/icons/LICENSE).

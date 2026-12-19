@@ -159,7 +159,7 @@ The native smoke, onboarding and lighting scenarios passed with the full rendere
 
 ## Reproduce
 
-From the repository root, use Node 22.12+ and the pinned Trunk version in the root README. Use an otherwise idle machine. The old Vite showcase runs a different game loop.
+From the repository root, use Node 22.12+ and the pinned Trunk version in the root README. Use an otherwise idle machine.
 
 ```sh
 npm ci --prefix v2

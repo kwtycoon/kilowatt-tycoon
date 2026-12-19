@@ -104,8 +104,7 @@ fn labels(
     sidebar: Query<(), With<crate::ui::SidebarRoot>>,
     mut labels: Query<(Entity, &mut TextFont), Added<TextFont>>,
 ) {
-    let face =
-        face.get_or_insert_with(|| assets.load("ui/fonts/Unbounded-VariableFont_wght.ttf"));
+    let face = face.get_or_insert_with(|| assets.load("ui/fonts/Unbounded-VariableFont_wght.ttf"));
     for (entity, mut font) in &mut labels {
         if parents.iter_ancestors(entity).any(|p| sidebar.contains(p)) {
             font.font = face.clone();

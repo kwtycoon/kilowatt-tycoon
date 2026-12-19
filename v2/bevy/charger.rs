@@ -5,10 +5,6 @@ use bevy::{
     render::render_resource::PrimitiveTopology,
 };
 #[derive(PartialEq, Eq, Hash, Debug, Clone, Copy)]
-#[allow(
-    dead_code,
-    reason = "The showroom uses a subset of live session states"
-)]
 pub(super) enum Status {
     Available,
     Reserved,
@@ -22,27 +18,16 @@ pub(super) enum Status {
 }
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, TAU};
 
-// The independent showroom uses the resting hardware only. The live
-// renderer drives the same parts through the charging-session animation.
 #[path = "charger/connector.rs"]
-#[allow(
-    dead_code,
-    reason = "The standalone showroom only uses the docked subset"
-)]
 mod connector;
 pub(super) use connector::*;
 #[path = "charger/finish.rs"]
 pub(super) mod finish;
 #[path = "charger/garage.rs"]
-#[allow(
-    dead_code,
-    reason = "The independent showroom keeps its service doors closed"
-)]
 pub(super) mod garage;
 #[path = "charger/industrial.rs"]
 mod industrial;
 #[path = "charger/instruments.rs"]
-#[allow(dead_code, reason = "Only the main game drives the session display")]
 pub(super) mod instruments;
 #[path = "charger/mcs.rs"]
 mod mcs;
@@ -769,40 +754,6 @@ fn geometry(model: usize, id: usize, status: Status) -> [Batch; 9] {
     parts.into_batches()
 }
 
-// Keep the deployed lead in one mesh with a molded strain relief.
-#[allow(
-    dead_code,
-    reason = "Only the standalone showroom uses a prescribed lead path"
-)]
-pub(super) fn lead(path: &[(Vec3, f32)]) -> Mesh {
-    let mut mesh = Batch::default();
-    mesh.tube(path, RUBBER);
-    // The last span is the connector barrel. Keep its seals and grip aligned
-    // to the inlet, independent of which row the driver pulled into.
-    if let Some(barrel) = path.last_chunk::<5>() {
-        let p = |t| barrel[0].0.lerp(barrel[4].0, t);
-        let mut sleeve = |start: f32, end: f32, radius: f32, color| {
-            mesh.tube(
-                &[
-                    (p(start - 0.015), radius - 0.007),
-                    (p(start), radius),
-                    (p(end), radius),
-                    (p(end + 0.015), radius - 0.007),
-                ],
-                color,
-            );
-        };
-        for i in 0..4 {
-            let t = 0.19 + i as f32 * 0.102;
-            sleeve(t, t + 0.036, 0.061, 0x131518);
-        }
-        sleeve(0.56, 0.65, 0.062, 0x4f5054);
-        sleeve(0.81, 0.87, 0.076, 0xb8b2a7);
-        sleeve(0.91, 0.97, 0.077, 0x17181c);
-    }
-    mesh.finish()
-}
-
 // The 100 kW variant has a separate display to the left of the dispenser.
 // Its stanchion leaves the loop and the protective post unobstructed.
 pub(super) const DISPLAY: Vec3 = vec3(-0.826, 1.244, 0.093);
@@ -835,7 +786,7 @@ fn monitor(batches: &mut [Batch; 9]) {
     }
 }
 
-// The native catalog and the showcase use the stock configuration.
+// The native catalog uses the stock configuration.
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(super) fn spawn(
     parent: &mut ChildSpawnerCommands,

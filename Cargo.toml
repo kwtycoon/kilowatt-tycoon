@@ -1,7 +1,7 @@
 [workspace]
 members = ["crates/kwt-engine", "crates/kwt-server", "crates/kwt-ocpp", "crates/kwt-ocpi"]
 default-members = ["."]
-exclude = ["v2/sim", "vendor/bevy_northstar"]
+exclude = ["vendor/bevy_northstar"]
 resolver = "3"
 
 [package]
@@ -80,18 +80,10 @@ reqwest = { version = "0.12", features = ["json", "rustls-tls"], optional = true
 tokio-tungstenite = { version = "0.28", features = ["rustls-tls-webpki-roots"], optional = true }
 futures-util = { version = "0.3", optional = true }
 
-[dev-dependencies]
-kwtycoon_sim = { path = "v2/sim" }
-
 [[example]]
 name = "dirtworks"
 path = "examples/dirtworks.rs"
 required-features = ["headless"]
-
-[[example]]
-name = "v2"
-path = "v2/bevy/main.rs"
-required-features = ["v2"]
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 wiremock = "0.6"

@@ -8,7 +8,7 @@ use bevy::{
     mesh::VertexAttributeValues,
     prelude::*,
 };
-use std::f32::consts::{FRAC_PI_2, PI};
+use std::f32::consts::PI;
 
 #[derive(Component)]
 pub(super) struct Wheel {
@@ -19,7 +19,6 @@ pub(super) struct Wheel {
 /// Original unsprung position in model space. The live traffic pass
 /// keeps these parts level while the body pitches and rolls above them.
 #[derive(Component)]
-#[allow(dead_code, reason = "The isolated showroom uses a rigid chassis")]
 pub(super) struct RoadMount(pub Vec3);
 
 #[derive(Component)]
@@ -27,7 +26,6 @@ pub(super) struct AutoLight;
 
 /// Shared by the imported lights and the coachbuilt vehicle assemblies.
 #[derive(Component, Clone, Copy)]
-#[allow(dead_code, reason = "Only live traffic controls the individual bulbs")]
 pub(super) enum Lens {
     Indicator(i8),
     Brake,
@@ -38,40 +36,30 @@ struct Body {
     file: &'static str,
     scale: f32,
     hubs: [Vec3; 2],
-    port: Vec3,
-    slope: f32,
 }
 
-// Right front and rear wheel pivots in car coordinates (-Z forward), socket
-// centre and slope on the left rear panel. Lengths are unscaled GLB metres.
+// Right front and rear wheel pivots in car coordinates (-Z forward).
+// Lengths are unscaled GLB metres.
 const BODIES: [Body; 4] = [
     Body {
         file: "electric-fastback",
         scale: 0.98,
         hubs: [vec3(0.80, 0.345, -1.46), vec3(0.805, 0.345, 1.46)],
-        port: vec3(-0.933, 0.85, 1.58),
-        slope: 0.42,
     },
     Body {
         file: "hot-hatchback",
         scale: 1.,
         hubs: [vec3(0.775, 0.325, -1.32), vec3(0.775, 0.325, 1.28)],
-        port: vec3(-0.901, 0.81, 1.40),
-        slope: 0.20,
     },
     Body {
         file: "luxury-suv",
         scale: 0.915,
         hubs: [vec3(0.845, 0.390, -1.47), vec3(0.85, 0.390, 1.50)],
-        port: vec3(-0.994, 0.94, 1.62),
-        slope: 0.05,
     },
     Body {
         file: "sport-sedan",
         scale: 0.945,
         hubs: [vec3(0.80, 0.345, -1.43), vec3(0.80, 0.345, 1.43)],
-        port: vec3(-0.919, 0.85, 1.55),
-        slope: 0.41,
     },
 ];
 
@@ -100,14 +88,8 @@ pub(super) fn hubs(vehicle: u32) -> [Vec3; 2] {
 }
 
 /// Source body number and scale for trim fitted to that body in GLB metres.
-#[allow(dead_code, reason = "Live traffic adds fleet-specific trim")]
 pub(super) fn assembly(vehicle: u32) -> (usize, f32) {
     (FLEET[vehicle as usize % FLEET.len()].0, body(vehicle).scale)
-}
-
-pub(super) fn inlet(vehicle: u32) -> Vec3 {
-    let b = body(vehicle);
-    b.port * b.scale - Vec3::X * 0.024
 }
 
 #[derive(Resource)]
@@ -118,19 +100,12 @@ pub(super) struct Library {
     tinted: Handle<StandardMaterial>,
     lamp: Handle<StandardMaterial>,
     tail: Handle<StandardMaterial>,
-    collar: Handle<StandardMaterial>,
-    socket: Handle<StandardMaterial>,
-    cylinder: Handle<Mesh>,
 }
 
 impl FromWorld for Library {
     fn from_world(world: &mut World) -> Self {
-        let live = world.contains_resource::<LiveDoors>();
         let server = world.resource::<AssetServer>();
         let cars = BODIES.map(|b| server.load(format!("kw://v2/art/vehicles/{}.glb", b.file)));
-        let cylinder = world
-            .resource_mut::<Assets<Mesh>>()
-            .add(Cylinder::new(1., 1.));
         let mut mats = world.resource_mut::<Assets<StandardMaterial>>();
         let paint = FLEET.map(|(_, [r, g, b])| {
             mats.add(StandardMaterial {
@@ -138,15 +113,10 @@ impl FromWorld for Library {
                 // In the live environment the road stripes reflect from
                 // waist height. Keep enough diffuse pigment in the panel
                 // that lane markings cannot turn it into a chrome mirror.
-                metallic: match (live, r > 220) {
-                    (true, true) => 0.17,
-                    (true, false) => 0.31,
-                    (false, true) => 0.29,
-                    (false, false) => 0.49,
-                },
-                perceptual_roughness: if live { 0.236 } else { 0.161 },
-                clearcoat: if live { 0.78 } else { 1. },
-                clearcoat_perceptual_roughness: if live { 0.169 } else { 0.105 },
+                metallic: if r > 220 { 0.17 } else { 0.31 },
+                perceptual_roughness: 0.236,
+                clearcoat: 0.78,
+                clearcoat_perceptual_roughness: 0.169,
                 ..default()
             })
         });
@@ -162,7 +132,6 @@ impl FromWorld for Library {
         Self {
             cars,
             paint,
-            cylinder,
             glass: mats.add(glass(0.69)),
             tinted: mats.add(glass(0.89)),
             lamp: mats.add(StandardMaterial {
@@ -174,13 +143,6 @@ impl FromWorld for Library {
                 emissive: LinearRgba::rgb(31., 0.15, 0.055),
                 ..default()
             }),
-            collar: mats.add(StandardMaterial {
-                base_color: Color::srgb_u8(160, 169, 178),
-                metallic: 0.72,
-                perceptual_roughness: 0.24,
-                ..default()
-            }),
-            socket: mats.add(Color::srgb_u8(24, 27, 32)),
         }
     }
 }
@@ -202,10 +164,6 @@ impl Library {
 /// A pivot on the chassis with its own mesh subtree. The GLB car is rotated
 /// to -Z forward below this pivot, exactly as it is below the wheel hubs.
 #[derive(Component)]
-#[allow(
-    dead_code,
-    reason = "The shared showcase has no live driver controller"
-)]
 pub(super) struct FrontDoor(pub u32);
 
 type SplitMeshes = std::collections::HashMap<AssetId<Mesh>, (Handle<Mesh>, Handle<Mesh>)>;
@@ -511,11 +469,7 @@ fn on_door(car: usize, material: &str, face: usize, p: Vec3) -> bool {
     }
 }
 
-#[allow(
-    dead_code,
-    clippy::too_many_arguments,
-    reason = "Only the live controller registers the door preparation system"
-)]
+#[allow(clippy::too_many_arguments)]
 pub(super) fn prepare_doors(
     mut doors: ResMut<LiveDoors>,
     library: Res<Library>,
@@ -601,7 +555,7 @@ pub(super) fn prepare_doors(
 #[derive(SystemParam)]
 pub(super) struct Models<'w> {
     library: Res<'w, Library>,
-    doors: Option<Res<'w, LiveDoors>>,
+    doors: Res<'w, LiveDoors>,
     server: Res<'w, AssetServer>,
     files: Res<'w, Assets<Gltf>>,
     nodes: Res<'w, Assets<GltfNode>>,
@@ -609,19 +563,13 @@ pub(super) struct Models<'w> {
 }
 
 impl Models<'_> {
-    #[allow(dead_code, reason = "The showcase uses the closed-body entry point")]
-    pub(super) fn spawn_live(&self, parent: &mut ChildSpawnerCommands, vehicle: u32) {
-        debug_assert!(self.doors.is_some());
-        self.spawn(parent, vehicle);
-    }
     pub(super) fn ready(&self) -> bool {
-        self.library.ready(&self.server) && self.doors.as_ref().is_none_or(|d| d.ready())
+        self.library.ready(&self.server) && self.doors.ready()
     }
 
     pub(super) fn spawn(&self, parent: &mut ChildSpawnerCommands, vehicle: u32) {
         let lib = &self.library;
-        let cuts = self.doors.as_ref().map(|doors| &doors.splits);
-        let live = cuts.is_some();
+        let cuts = &self.doors.splits;
         let mut moving = vec![];
         let variant = vehicle as usize % FLEET.len();
         let index = FLEET[variant].0;
@@ -643,9 +591,7 @@ impl Models<'_> {
                 Visibility::default(),
             ));
             if node.name.starts_with("Wheel_") {
-                if live {
-                    hub.insert(RoadMount(pivot));
-                }
+                hub.insert(RoadMount(pivot));
                 hub.insert(Wheel {
                     front: pivot.z < 0.,
                     radius: pivot.y,
@@ -661,7 +607,7 @@ impl Models<'_> {
                         .iter()
                         .find(|(_, handle)| *handle == source)
                         .map_or("", |(name, _)| name.as_ref());
-                    if live && name == "Exhaust" {
+                    if name == "Exhaust" {
                         continue;
                     }
                     let material = match name {
@@ -672,9 +618,7 @@ impl Models<'_> {
                         paint if paint.starts_with("Paint_") => &lib.paint[variant],
                         _ => source,
                     };
-                    let fixed = if let Some((fixed, door)) =
-                        cuts.and_then(|s| s.get(&primitive.mesh.id()))
-                    {
+                    let fixed = if let Some((fixed, door)) = cuts.get(&primitive.mesh.id()) {
                         moving.push((door.clone(), material.clone(), name));
                         fixed
                     } else {
@@ -688,37 +632,35 @@ impl Models<'_> {
                     if name.starts_with("Glass") || name.starts_with("Lens") {
                         part.insert(NotShadowCaster);
                     }
-                    if live && name == "LED_Red" {
+                    if name == "LED_Red" {
                         part.insert(Lens::Brake);
-                    } else if live && name == "Lamp_Amber" {
+                    } else if name == "Lamp_Amber" {
                         part.insert(Lens::Indicator(1));
                     }
                 }
             });
         }
 
-        if live {
-            parent
-                .spawn((
-                    FrontDoor(vehicle),
-                    Transform::IDENTITY,
-                    Visibility::Inherited,
-                ))
-                .with_children(|door| {
-                    for (mesh, material, name) in moving {
-                        let mut part = door.spawn((
-                            Mesh3d(mesh),
-                            MeshMaterial3d(material),
-                            Transform::from_rotation(flip).with_scale(Vec3::splat(b.scale)),
-                        ));
-                        if name.starts_with("Glass") {
-                            part.insert(NotShadowCaster);
-                        } else if name == "Lamp_Amber" {
-                            part.insert(Lens::Indicator(-1));
-                        }
+        parent
+            .spawn((
+                FrontDoor(vehicle),
+                Transform::IDENTITY,
+                Visibility::Inherited,
+            ))
+            .with_children(|door| {
+                for (mesh, material, name) in moving {
+                    let mut part = door.spawn((
+                        Mesh3d(mesh),
+                        MeshMaterial3d(material),
+                        Transform::from_rotation(flip).with_scale(Vec3::splat(b.scale)),
+                    ));
+                    if name.starts_with("Glass") {
+                        part.insert(NotShadowCaster);
+                    } else if name == "Lamp_Amber" {
+                        part.insert(Lens::Indicator(-1));
                     }
-                });
-        }
+                }
+            });
 
         // Small local pools keep the lights grounded on wet paving. The
         // lamps move with the car so their reflections follow it into a bay.
@@ -743,25 +685,6 @@ impl Models<'_> {
                         .looking_to(vec3(0., -0.95, z.signum()), Vec3::Y),
                 ));
             }
-        }
-
-        if live {
-            return;
-        }
-        let tilt = Quat::from_rotation_z(FRAC_PI_2 - b.slope);
-        for (radius, depth, inset, material) in [
-            (0.112, 0.055, 0.032, &lib.collar),
-            (0.101, 0.022, 0.009, &lib.socket),
-        ] {
-            parent.spawn((
-                Mesh3d(lib.cylinder.clone()),
-                MeshMaterial3d(material.clone()),
-                Transform {
-                    translation: inlet(vehicle) - tilt * Vec3::Y * inset,
-                    rotation: tilt,
-                    scale: vec3(radius, depth, radius),
-                },
-            ));
         }
     }
 }

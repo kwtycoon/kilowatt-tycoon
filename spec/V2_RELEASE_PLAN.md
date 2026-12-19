@@ -4,14 +4,14 @@ Use this file to claim work, hand it off and decide whether to ship `v2.0.0`. Th
 
 | Milestone | Target | Original estimate | Tasks done | Exit gate |
 | --- | --- | --- | --- | --- |
-| [M1 Repository cleanup](#m1-repository-cleanup) | `alpha.1` | 1 week | 1 / 5 | A new contributor can build, test and launch from a clean checkout. |
+| [M1 Repository cleanup](#m1-repository-cleanup) | `alpha.1` | 1 week | 2 / 5 | A new contributor can build, test and launch from a clean checkout. |
 | [M2 Embeddable engine and server](#m2-embeddable-engine-and-server) | `alpha.2` | 2 weeks | 3 / 16 | External Rust and JS consumers run from tagged source and packages. The installed host passes [runtime](#sdk-005-verify-the-installed-host-in-workerd) and [protocol interoperability](#protocol-interoperability-gate) checks. |
 | [M3 Connected gameplay](#m3-connected-gameplay) | `alpha.3` | 2 weeks | 2 / 11 | Solo, controller and observer use the same game HUD. Two tabs can operate, observe and recover the same company. |
 | [M4 3D verification](#m4-3d-verification) | `beta.1` | 3 weeks | 0 / 7 | The [platform matrix](#platform-matrix), HUD comparisons and performance checks pass. |
 | [M5 Maintenance and CI](#m5-maintenance-and-ci) | `rc.1` | 1 week | 0 / 5 | Contributors and CI can reproduce the release checks, including shared HUD regressions. |
 | [M6 Release and distribution](#m6-release-and-distribution) | `v2.0.0` | 1 week | 1 / 5 | The verified artifacts are published and the live smoke test passes. |
 
-Seven of 49 tasks have passed every check. All six milestones remain open. The count includes 48 required tasks and one recommended task, [SDK-006](#sdk-006-publish-deterministic-integration-scenarios). The original ten-week estimate assumed one developer and predates the protocol and shared HUD gates. [Deferred work](#deferred-work) stays outside the counts and gates.
+Eight of 49 tasks have passed every check. All six milestones remain open. The count includes 48 required tasks and one recommended task, [SDK-006](#sdk-006-publish-deterministic-integration-scenarios). The original ten-week estimate assumed one developer and predates the protocol and shared HUD gates. [Deferred work](#deferred-work) stays outside the counts and gates.
 
 ## Release assessment
 
@@ -52,7 +52,7 @@ Copy these lines under a task as needed. Keep large logs and captures in linked 
   - Handoff — <agent, branch, UTC date> · <last revision> · <limitation or blocker> · <next step>
 ```
 
-**Parallel work.** Four agents can independently [audit the prototype](#repo-002-separate-production-code-from-development-tools), [run an external station](#eng-001-run-a-single-station-outside-the-workspace), [reproduce the replay mismatch](#srv-003-fix-the-multi-site-replay-comparison) and [profile startup](#perf-001-resolve-startup-latency-and-meet-frame-budgets). Coordinate changes to Cargo features, Company types, browser bindings and shared CI workflows. Use a separate save directory or browser profile for each run.
+**Parallel work.** Four agents can independently [check build reproducibility](#repo-003-make-development-builds-reproducible), [run an external station](#eng-001-run-a-single-station-outside-the-workspace), [reproduce the replay mismatch](#srv-003-fix-the-multi-site-replay-comparison) and [profile startup](#perf-001-resolve-startup-latency-and-meet-frame-budgets). Coordinate changes to Cargo features, Company types, browser bindings and shared CI workflows. Use a separate save directory or browser profile for each run.
 
 ## Release decisions
 
@@ -84,11 +84,11 @@ For each result, record the revision, host archive digest, peer implementation a
 
 ### REPO-002 Separate production code from development tools
 
-- [ ] **Open** · Unassigned
-  - [ ] Trace tracked assets, unused dependencies, prototype code and duplicate simulation paths to their consumers. Record what stays and remove obsolete files and references together.
-  - [ ] Preserve the [showcase and prototype](../v2/README.md#earlier-browser-prototype) where still consumed. Check `v2/sim` in [Cargo](../Cargo.toml), the [Wasm builder](../v2/tools/wasm.mjs) and shared `v2/bevy` geometry in the live view before retiring anything.
-  - [ ] Rebuild art and run the affected authoring, site import, showcase and production checks. Confirm the release game uses the shared engine.
-  - Handoff — The root [v2 feature](../Cargo.toml) enables the game and Company. The [prototype workflow](../.github/workflows/v2.yml) still builds `v2/sim` and compares fixed-camera captures. Trace those consumers before deleting prototype assets.
+- [x] **Done** · Codex · `v2` · 2026-12-19
+  - [x] Removed obsolete level migration tools, stale map captures, unused dependencies, design exports and unused APIs. Kept the Unbounded font and license under `assets/ui/fonts`.
+  - [x] Retired the browser prototype and its separate simulator. [Quick Charge Express](../v2/README.md#quick-charge-express-sample) now uses the live game, shared engine and built-in example layout. Kept the geometry imported by [LivePlugin](../v2/live/mod.rs).
+  - [x] Moved model and site import checks into [workspace CI](../.github/workflows/ci.yml) and verified production code and assets.
+  - Evidence — `127a845`, `62d15b4` and the showcase change · `python3 tools/build_assets.py --skip-existing` checked 298 entries. Both staged packs matched the previous build byte for byte. `npm test --prefix v2` verified operators, vehicles and 27 site import tests. Workspace library, game, charger sync, layout and control inventory tests passed (1,025 passed, 3 ignored), including power delivery on the authored showcase map.
 
 ### REPO-003 Make development builds reproducible
 

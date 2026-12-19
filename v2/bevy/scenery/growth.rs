@@ -8,10 +8,6 @@ use std::f32::consts::TAU;
 pub(in super::super) enum Spray {
     Maple,
     Birch,
-    #[allow(
-        dead_code,
-        reason = "Only the live neighborhoods use this atlas row. The standalone showcase shares the atlas."
-    )]
     Fir,
     Shrub,
 }

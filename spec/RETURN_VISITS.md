@@ -2,7 +2,7 @@
 
 The main game keeps one local company and a separate set of weekly personal
 bests. Both the 3D and overhead views use the same [save system](../src/save.rs).
-The art showcase and early browser prototype have independent saves.
+The Quick Charge Express showcase uses a temporary company.
 
 ## Resume a company
 

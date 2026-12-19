@@ -230,7 +230,7 @@ impl Parts {
         }
     }
 
-    /// Fixed portions only. Both the live equipment and showroom use the
+    /// Fixed portions only. Use the
     /// matching plug and loop meshes below, including when stored.
     pub(super) fn dock(&mut self, model: usize, side: f32) {
         let ac = model == 1;

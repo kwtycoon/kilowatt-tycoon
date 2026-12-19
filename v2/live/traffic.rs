@@ -308,7 +308,7 @@ pub(super) fn coachwork(
     parts: &Parts,
     v: u32,
 ) {
-    models.spawn_live(parent, v);
+    models.spawn(parent, v);
     parts.fascia(parent, v);
     parts.shadow(parent, 3.22, 6.37, 0.);
     // Tighter occlusion at each tyre complements the
