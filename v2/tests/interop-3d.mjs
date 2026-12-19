@@ -1,5 +1,5 @@
-// Optional view of the live independent peers. Read only the ordinary game
-// UI and public frame fields. The browser never receives peer credentials.
+// Exercise the ordinary game UI alongside the independent protocol peers.
+// Only public frames and the originating tab's outcome enter the browser.
 import assert from 'node:assert/strict'
 import { observe } from './company-page.mjs'
 import { button, click, embeddedTab, gameContext, shown, state } from './game-page.mjs'
@@ -27,7 +27,7 @@ export async function watch(t, url, initial) {
     await click(tab, 'Cabinet_' + pad.join('_'))
     await shown(tab, 'Close inspector')
   }
-  return async frame => {
+  async function inspect(frame) {
     for (const [i, tab] of tabs.entries()) {
       await observe(tab, frame, i)
       const outlet = frame.sites[i].outlets[0]
@@ -39,4 +39,30 @@ export async function watch(t, url, initial) {
     }
     assert.deepEqual(errors, [])
   }
+
+  async function limit(kw) {
+    // Drive the installed page. Never inject the command or the outcome.
+    const name = kw === null ? 'Clear cap' : 'Limit to 60 kW'
+    if (kw === null) {
+      const meter = (await state(a)).inspector.Meter
+      assert.match(meter, /Effective cap 20 kW/)
+      assert.match(meter, /Operator 60 kW/)
+    }
+    const [response] = await Promise.all([
+      a.waitForResponse(reply => reply.url() === url + '/poll' && !!reply.request().postDataJSON()?.batch),
+      button(a, name),
+    ])
+    assert.equal(response.status(), 200)
+    const { batch } = response.request().postDataJSON()
+    const { replies } = await response.json()
+    assert.equal(batch.requests.length, 1)
+    const [{ id, intent: { command } }] = batch.requests
+    assert.equal(command.network_id, initial.network_id)
+    assert.equal(command.site, initial.sites[0].id)
+    assert.deepEqual(command.charger_id, initial.sites[0].outlets[0].charger_id)
+    assert.deepEqual(command.action, { kind: 'operate', input: { kind: 'limit', outlet: 0, kw, until: null } })
+    assert.deepEqual(replies.map(r => [r.request, r.outcome.status]), [[id, 'applied']])
+  }
+
+  return { inspect, limit }
 }

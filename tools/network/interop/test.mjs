@@ -36,7 +36,7 @@ async function run(t, version) {
   const { company } = group
   const host = new Host(company)
   let http
-  let inspect
+  let gameTabs
   const [dc, , , , idle] = links
   const frame = () => JSON.parse(company.advance(0))
   const events = []
@@ -71,8 +71,8 @@ async function run(t, version) {
       const { watch } = await import(pathToFileURL(browser))
       http = await serve(game, { host })
       const origin = 'http://127.0.0.1:' + http.address().port
-      inspect = await watch(t, origin, frame())
-      await inspect(frame())
+      gameTabs = await watch(t, origin, frame())
+      await gameTabs.inspect(frame())
       assert.equal(frame().tick, 95 * 30)
     }
     const sessions = await roaming.call('sessions')
@@ -80,6 +80,9 @@ async function run(t, version) {
     assert.ok(sessions.every(s => s.status === 'ACTIVE' && s.kwh > 0))
     assert.equal((await roaming.call('stored')).sessions.length, 4)
 
+    // A player sets a higher ceiling on the same cabinet. The live CSMS
+    // still controls the effective rate. Neither client sees the other's credentials.
+    await gameTabs?.limit(60)
     await dc.limit(20)
     await idle.available(false)
     await step(7)
@@ -87,18 +90,23 @@ async function run(t, version) {
     await step(1)
     await dc.open()
     const limited = power(frame(), [20, 137.32, 11.5, 11.5], true)
-    await inspect?.(frame())
+    await gameTabs?.inspect(frame())
     const statuses = inventory(await roaming.call('locations'))
     assert.deepEqual(statuses, ['CHARGING', 'CHARGING', 'CHARGING', 'CHARGING', 'INOPERATIVE'])
+    if (gameTabs) {
+      assert.equal(frame().sites[0].outlets[0].constraints.operator.kw, 60)
+      await gameTabs.limit(null)
+    }
     await idle.available(true)
     await dc.limit(null)
     await step(4)
     power(frame(), baseline)
-    await inspect?.(frame())
+    assert.equal(frame().sites[0].outlets[0].constraints?.operator, undefined)
+    await gameTabs?.inspect(frame())
     await dc.stop()
     await step(1)
     power(frame(), [0, 138, 11.5, 11.5])
-    await inspect?.(frame())
+    await gameTabs?.inspect(frame())
     // EVerest accepts online. Test denial using an actual CSMS-issued
     // local authorization list, installed before the next arrival.
     await dc.block('visit-00002')
@@ -111,10 +119,10 @@ async function run(t, version) {
       assert.ok(!(await roaming.call('stored')).results.some(r => r.id === op))
       await step(3)
       power(frame(), [0, 138, ['set', 'read'].includes(op) ? 3.5 : 11.5, op === 'stop' ? 0 : 11.5])
-      await inspect?.(frame())
+      await gameTabs?.inspect(frame())
     }
     await step(208)
-    await inspect?.(frame())
+    await gameTabs?.inspect(frame())
     const rows = await reconcile({ group, links, roaming, events, epoch, frame: frame() })
 
     // Replay the host's stop after restoring the whole protocol group.

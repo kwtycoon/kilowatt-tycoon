@@ -43,12 +43,7 @@ enum Operation {
 }
 
 fn operator_cap(outlet: &Outlet) -> Option<f32> {
-    if outlet.constraints.is_empty() && outlet.paused_session.is_none() {
-        // Snapshots from before independent ceilings had a single operator limit.
-        outlet.limit
-    } else {
-        outlet.constraints.get("operator").map(|limit| limit.kw)
-    }
+    outlet.constraints.get("operator").map(|limit| limit.kw)
 }
 
 fn meter_reading(outlet: &Outlet) -> String {
@@ -383,9 +378,10 @@ mod tests {
         let mut o = Outlet::default();
         o.rating = 150.;
         o.limit = Some(60.);
-        // Older snapshots have no map of named constraints.
+        // An effective reading alone never grants control of a ceiling.
+        assert!(meter_reading(&o).contains("External cap 60 kW"));
         assert_eq!(cap_change(Less, &o), Some(("−10 kW", Some(50.))));
-        assert_eq!(cap_change(Clear, &o), Some(("Clear", None)));
+        assert_eq!(cap_change(Clear, &o), None);
 
         let cap = |kw| kwt_server::PowerConstraint { kw, until: None };
         o.constraints.insert("external".into(), cap(40.));
