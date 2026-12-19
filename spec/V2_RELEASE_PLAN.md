@@ -1,17 +1,17 @@
 # Kilowatt Tycoon v2.0 release tracker
 
-Use this file to claim work, hand it off and decide whether to ship `v2.0.0`. The release goal is a tested 3D game, a clean checkout and reusable Rust and Wasm components that let another application run a company and connect the browser game to it.
+Use this file to claim work, hand it off and decide whether to ship `v2.0.0`. The release goal is a tested 3D game, a clean checkout and reusable Rust and Wasm components that let another application run a company and connect the browser game, charging management systems and roaming partners to it.
 
 | Milestone | Target | Original estimate | Tasks done | Exit gate |
 | --- | --- | --- | --- | --- |
 | [M1 Repository cleanup](#m1-repository-cleanup) | `alpha.1` | 1 week | 1 / 5 | A new contributor can build, test and launch from a clean checkout. |
-| [M2 Embeddable engine and server](#m2-embeddable-engine-and-server) | `alpha.2` | 2 weeks | 3 / 9 | Independent Rust and JS consumers run from tagged source and packages. |
+| [M2 Embeddable engine and server](#m2-embeddable-engine-and-server) | `alpha.2` | 2 weeks | 3 / 16 | External Rust and JS consumers run from tagged source and packages. The installed host passes [runtime](#sdk-005-verify-the-installed-host-in-workerd) and [protocol interoperability](#protocol-interoperability-gate) checks. |
 | [M3 Connected gameplay](#m3-connected-gameplay) | `alpha.3` | 2 weeks | 2 / 7 | Two tabs can operate, observe and recover the same company. |
 | [M4 3D verification](#m4-3d-verification) | `beta.1` | 3 weeks | 0 / 7 | The [platform matrix](#platform-matrix) and performance checks pass. |
 | [M5 Maintenance and CI](#m5-maintenance-and-ci) | `rc.1` | 1 week | 0 / 5 | Contributors and CI can reproduce the release checks. |
 | [M6 Release and distribution](#m6-release-and-distribution) | `v2.0.0` | 1 week | 1 / 5 | The verified artifacts are published and the live smoke test passes. |
 
-Seven of 38 tasks have passed every check. All six milestones remain open. The original ten-week estimate assumed one developer. Use the exit gates to decide when to advance. [Deferred work](#deferred-work) stays outside those gates.
+Seven of 45 tasks have passed every check. All six milestones remain open. The count includes 44 required tasks and one recommended task, [SDK-006](#sdk-006-publish-deterministic-integration-scenarios). The original ten-week estimate assumed one developer and predates the protocol gates. [Deferred work](#deferred-work) stays outside the counts and gates.
 
 ## Release assessment
 
@@ -21,6 +21,7 @@ Seven of 38 tasks have passed every check. All six milestones remain open. The o
 | --- | --- |
 | Can we close M1? | The [root guide](../README.md) covers players and integrators. Finish the production dependency audit, reproducible setup and licensing review before signing off a clean checkout. |
 | Can another application run the game? | Two tabs passed handoff and mid-charge restore in the [test harness](#net-003-verify-two-tab-control-and-recovery). [Extract Company](#arch-002-extract-the-headless-company) and prove the external Rust and installed JS examples. [Reproduce the replay failure](#srv-003-fix-the-multi-site-replay-comparison) separately from the load test. |
+| Can an external system operate the network? | [SDK-001](#sdk-001-check-the-existing-wasm-host-archive) passed with simulated peers. The [interoperability gate](#protocol-interoperability-gate) remains open for both OCPP versions and OCPI 2.3.0. |
 | Which connected controls still need work? | Of 142 writes, 62 are routed, 34 partial and 46 missing. [Audit core operations](#net-007-audit-connected-controls-and-verify-the-packaged-host) first. Some of the remainder belongs to NET-008. |
 | Can we ship the 3D build? | The [solo checks](#qa-001-play-a-solo-company-through-multiple-days) cover all eight properties. Fix the [service-shift recovery test](#qa-002-verify-repairs-and-persistence), then verify the native default, frame budgets, two-hour soak and [platform matrix](#platform-matrix). |
 
@@ -32,7 +33,7 @@ Results below refer to `5186dca` unless a task says otherwise. Keep the platform
 2. **Make the claim visible.** Change the first checkbox line to `- [ ] **In progress** · agent-name · branch · YYYY-MM-DD`, preserving dependencies. Share the claim in the branch or draft PR before editing shared code. Use the ID in the PR and keep unrelated changes separate.
 3. **Work through the indented checks.** Check each one when verified. Add a test for changed behavior and update the owning guide or [control inventory](controls/README.md). Keep task IDs stable, give new tasks the next unused ID in their workstream and preserve other agents' edits when merging.
 4. **Hand off explicitly.** Record the last working revision, what passed, what failed and the next step. Use Blocked for a concrete obstacle and name its resolution. Use Review for implemented work awaiting verification. Set the owner to Unassigned when releasing a claim.
-5. **Close with evidence.** Only mark `- [x] **Done**` when every acceptance check passes. Add the evidence below the task. Reopen it and uncheck affected checks if a regression appears. Update the dashboard when a milestone changes state. Close milestones in order once all their tasks and the exit gate pass.
+5. **Close with evidence.** Only mark `- [x] **Done**` when every acceptance check passes. Add the evidence below the task. Reopen it and uncheck affected checks if a regression appears. Update the dashboard when a milestone changes state. Close milestones in order once all required tasks and the exit gate pass.
 
 | Status | Meaning |
 | --- | --- |
@@ -58,6 +59,18 @@ Copy these lines under a task as needed. Keep large logs and captures in linked 
 - **Rust.** `kwt-engine` owns station rules. `kwt-server` coordinates stations. Extract the [current Company](../src/network/company.rs) into `kwt-company` for finances, progression, player commands and gameplay snapshots. Station observations alone cannot populate the game. Keep rendering and input in the game.
 - **Embedding.** Ship Rust dependencies by Git tag and a downloadable private `@kwt/host` package. Keep `kwt-ocpp` and `kwt-ocpi` independent. The host owns credentials, transport, authorization, scheduling and persistence. One Company clock advances the network. Each `?network` tab renders confirmed state and sends player intents through the embedding page.
 - **Support.** Require core operations in connected play. Test the full solo game on desktop and web. Keep the existing native in-process demo. Use `GPL-3.0-only` for first-party code once provenance is verified.
+
+## Protocol interoperability gate
+
+**Hold M2 until PROTO-001 through PROTO-005 are Done and every M2 row below passes.** Repeat the checks against the exact release candidate for [REL-004](#rel-004-decide-whether-to-ship). A missing, failed or stale result blocks sign-off. Schema checks, the Python pilot and [simulated replies](../tools/network/host.mjs) provide regression coverage. Only an independent peer exchanging messages with the installed `@kwt/host` adapters qualifies for the table.
+
+| Protocol | Independent peer | M2 evidence | Candidate evidence |
+| --- | --- | --- | --- |
+| OCPP 1.6J | Charging station management system (CSMS) | ⬜ Pending | ⬜ Pending |
+| OCPP 2.0.1 | CSMS | ⬜ Pending | ⬜ Pending |
+| OCPI 2.3.0 | E-mobility service provider (eMSP) | ⬜ Pending | ⬜ Pending |
+
+For each result, record the revision, host archive digest, peer implementation and version, date and tested operations. Link a redacted trace comparing expected and observed outcomes. Use synthetic identities. Keep credentials, private host code, deployment configuration and raw partner logs outside the repository. Rerun affected rows when the artifact or tested behavior changes.
 
 ## M1 Repository cleanup
 
@@ -162,6 +175,57 @@ Copy these lines under a task as needed. Keep large logs and captures in linked 
   - [ ] Apply semantic versioning to supported public APIs. Document how command, snapshot, checkpoint, protocol and layout revisions relate to the game and host [release manifest](../tools/network/release.mjs).
   - [ ] Test matching and mismatched versions and layouts. Reject incompatible input with an actionable error, preserve the last valid state and document which checkpoints require the original binary.
   - Handoff — The current host reports interface 2 and checkpoint revisions Company 2, network 3, station 2, OCPP 1 and OCPI 1. The earlier local pair used interface 1, Company 1 and network 2. Both report package version `0.1.0`. Select pairs using the [manifest and binding hashes](../tools/network/release.mjs). Test migration and rejection explicitly.
+
+### SDK-005 Verify the installed host in workerd
+
+- [ ] **Open** · Unassigned · Needs SDK-001
+  - [ ] Cold-start the installed `@kwt/host` in a local `workerd` test harness without a DOM, filesystem, rendering dependencies or runtime asset downloads. Exercise all four connected layouts, both OCPP versions and OCPI. Keep the private Worker and Durable Object implementation outside this project.
+  - [ ] Replace the isolate mid-charge. Restore Company, adapters and outstanding host requests together. Exercise late wakes and a backward clock correction using [bounded catch-up](PROTOCOL_INTEGRATION.md#follow-utc-or-replay-the-same-run). Compare ticks, UTC, event sequence, transaction identity, Wh and settlement with an uninterrupted run.
+  - [ ] Run sustained traffic across UTC midnight. Record the runtime version, workload, duration, cold start, CPU per batch, peak memory, checkpoint sizes and restore latency. Set and publish the test budgets before the run. Investigate missed deadlines, unbounded growth and budget overruns.
+
+### SDK-006 Publish deterministic integration scenarios
+
+- [ ] **Open** · Unassigned · **Recommended** for v2.0 · Needs SRV-001
+  - [ ] Provide a browser-free fixture using the existing [scenario inputs](../crates/kwt-server/src/scenario.rs). Pin the epoch, seeds, sites, arrival times, energy, patience, scheduled faults, technician availability, travel and repair times.
+  - [ ] Fork a checkpoint. Verify that identical inputs and decisions reproduce the same events and totals. Let the host change decisions on one fork while preserving external conditions. Keep the decision policy in the host.
+  - [ ] Export [machine-readable outcomes](../crates/kwt-server/src/business.rs) with stable IDs and units. Cover served, retried and abandoned drivers, successful and failed attempts, Wh, charging revenue, downtime, availability, repair costs, technician time and operating profit.
+
+### PROTO-001 Publish the protocol support matrix
+
+- [ ] **Open** · Unassigned
+  - [ ] Inventory all 28 [OCPP 1.6J](../crates/kwt-ocpp/src/v16.rs) and 64 [OCPP 2.0.1](../crates/kwt-ocpp/src/v201.rs) actions and the [OCPI 2.3.0 modules and roles](../crates/kwt-ocpi/src/wire.rs). Classify each operation as simulated, host-delegated or unsupported. Include direction, supported parameters, rejection behavior and a test reference.
+  - [ ] Document which operations change physical state, which require a host reply and when a queued command becomes final. Verify the matrix against both catalogues and OCPI discovery. Flag coverage drift in CI.
+  - [ ] Link the matrix from the [integration guide](PROTOCOL_INTEGRATION.md). Distinguish the connected adapters from the [solo feed](PROTOCOL_FEED.md) and [Python pilot](../tools/network/README.md). State the limits of the tested profiles.
+
+### PROTO-002 Verify independent peers
+
+- [ ] **Open** · Unassigned · Needs PROTO-001, SDK-001
+  - [ ] Run the [two-site test](NETWORK_SIMULATOR.md#two-site-integration-test) through the installed package with an independent CSMS for each OCPP version. Exercise registration, heartbeat, accepted and denied admission, metering, profile changes, remote stop and reconnect. Match the CSMS-issued 1.6J transaction number or station-issued 2.0.1 ID and sequence to the physical session.
+  - [ ] Connect the same Company to an independent OCPI 2.3.0 eMSP. Verify discovery, host-mediated credentials, paged inventory, tariffs, tokens, active sessions, charging profiles, asynchronous command callbacks and final charge detail records (CDRs).
+  - [ ] Correlate each peer's messages with the same network, cabinet, connector, attempt and session. Confirm another site's traffic remains independent. Complete the M2 column of the [interoperability table](#protocol-interoperability-gate) for all three rows.
+
+### PROTO-003 Recover interrupted protocol operations
+
+- [ ] **Open** · Unassigned · Needs SDK-001
+  - [ ] Exercise the [failure policy](CONTROL_AUTHORITIES.md#failure-policy) for both OCPP versions. Delay authorization past departure, lose a start reply, disconnect mid-charge, expire a profile offline and lose the stop acknowledgement after settlement. Reconcile uncertain calls by their original IDs before retrying.
+  - [ ] Interrupt OCPI after command handoff, after execution and before callback or CDR acknowledgement. Exercise duplicate, conflicting, expired and out-of-order requests and replies. Verify that immediate acceptance and the eventual physical result remain distinguishable.
+  - [ ] [Restore the saved group](PROTOCOL_INTEGRATION.md#save-and-resume) at each boundary. Reject mismatched checkpoints and recover journal gaps. Require ordered meter readings, no stale action on the next driver and one financial effect per billable transaction. Retain unresolved outcomes for host reconciliation.
+
+### PROTO-004 Reconcile energy and money across interfaces
+
+- [ ] **Open** · Unassigned · Needs SDK-001
+  - [ ] For both OCPP versions trace the same visit through the physical register, transaction samples, OCPI Session and CDR, receipt and Company ledger. Record units, rounding and permitted tolerances. Reconcile opening and closing Wh, tariff intervals and billed amounts.
+  - [ ] Cross a tariff change and midnight with concurrent operator, OCPP and OCPI limits. Clear them in different orders. Verify actual delivery follows the strictest active ceiling. Repeat with suspension, interruption and restore, including an unbilled departure with measured energy.
+  - [ ] Decide and document how roaming bills treat post-charge idle fees. Verify the agreed breakdown through unplug and replay, with each amount posted once. Reuse the same expected totals in [NET-005](#net-005-verify-prices-and-power-against-actual-delivery).
+  - Handoff — [OCPI](../crates/kwt-ocpi/src/projection.rs) closes the CDR at charging stop. [Company](../src/network/company/accounts.rs) can post an idle fee later on release.
+
+### PROTO-005 Isolate networks sharing external systems
+
+- [ ] **Open** · Unassigned · Needs SDK-001
+  - [ ] Run two Companies with distinct network IDs but identical local sites, installation serials and request counters against the same CSMS and roaming peer. Define [external identity mappings](NETWORK_SIMULATOR.md#configuration-and-identity) for station, connector, EVSE, transaction, Session and CDR IDs. Include a case where both networks share a charge point operator (CPO) identity.
+  - [ ] Route commands, replies and callbacks by authenticated network, peer and endpoint. Reject misrouted commands, stale grants, crossed adapter checkpoints and unapproved callback destinations. Verify the other Company's events, meters, balances and pending requests stay unchanged.
+  - [ ] Repeat after upgrade, replacement on the same pad and restore. Preserve retained IDs, retire replaced equipment permanently and prove that a delayed Stop cannot affect a replacement or another network.
+  - Handoff — The [OCPI identifiers](../crates/kwt-ocpi/src/projection.rs) use local installation and session counters. Check uniqueness at the partner boundary before sharing a CPO identity.
 
 ## M3 Connected gameplay
 
@@ -310,6 +374,7 @@ The [workspace run on `5186dca`](https://github.com/kwtycoon/kilowatt-tycoon/act
 
 - [ ] **Open** · Unassigned
   - [ ] Retain formatting, Clippy, unit tests, control inventory, asset and protocol checks in [workspace CI](../.github/workflows/ci.yml). Extend dependency and consumer checks to the extracted Company and add a production 3D browser smoke test.
+  - [ ] Compare PROTO-001 with the [OCPP schema checks](../tools/network/protocol_schemas.py) and [OCPI discovery tests](../crates/kwt-ocpi/tests/integration.rs). Fail when the advertised surface and documented coverage diverge.
   - [ ] Prove that changes in `src` and `crates` trigger affected 3D checks. The [prototype workflow](../.github/workflows/v2.yml) filters paths and its `npm test` glob misses the production `*-3d.mjs` suites.
   - Evidence — On `5186dca` the [prototype workflow](https://github.com/kwtycoon/kilowatt-tycoon/actions/runs/50503078381) passed. Its trigger covers `v2/**`, the touch icon and its own workflow file. A change confined to `src` or `crates` still needs a production 3D check.
 
@@ -317,6 +382,7 @@ The [workspace run on `5186dca`](https://github.com/kwtycoon/kilowatt-tycoon/act
 
 - [ ] **Open** · Unassigned · Needs SRV-002, SDK-002
   - [ ] Run `cargo test --locked --workspace --all-features`, the shared simulation and recovery suites, web packaging, offline package installation and the external consumer examples.
+  - [ ] Run the SDK-005 cold-start and recovery checks and local fixtures for PROTO-003 through PROTO-005 with the installed archive. Keep independent peer verification in [PROTO-002](#proto-002-verify-independent-peers) separate from these repeatable CI runs.
   - [ ] Explicitly run [Explore](../v2/tests/explore-3d.mjs), [Frostpeak](../v2/tests/frostpeak-3d.mjs) and [two-tab play](../v2/tests/network-3d.mjs) against the regular game. Build the Company guest first. Extend the Chromium-only runners for desktop Firefox. Retain traces, logs and screenshots on failure.
   - Evidence — Served the fresh game bundle locally and pointed `KWT_GAME_URL` and `FROSTPEAK_URL` at it. `node --test --test-concurrency=1 v2/tests/explore-3d.mjs v2/tests/frostpeak-3d.mjs` passed six Chromium cases, including all eight Explore cards, a nine-post street import, readable charger screens and Frostpeak’s touch takeoff. Wiring these into CI and adding Firefox remain open.
 
@@ -324,6 +390,7 @@ The [workspace run on `5186dca`](https://github.com/kwtycoon/kilowatt-tycoon/act
 
 - [ ] **Open** · Unassigned
   - [ ] Run extended traffic, cable and weekly scenarios, seeded simulation replay, checkpoint recovery and visual comparisons nightly. Record seeds, layouts, build and capture settings.
+  - [ ] Track SDK-005 runtime and checkpoint growth under a fixed workload. Retain timing, memory and recovery results alongside the tested host digest.
   - [ ] Track performance trends on comparable hardware. Surface regressions with reproduction steps and distinguish hardware results from software rendering.
   - Handoff — Include the two-site case from [SRV-003](#srv-003-fix-the-multi-site-replay-comparison) alongside the 224-week run from [QA-001](#qa-001-play-a-solo-company-through-multiple-days). Keep load and replay results separate.
 
@@ -331,6 +398,7 @@ The [workspace run on `5186dca`](https://github.com/kwtycoon/kilowatt-tycoon/act
 
 - [ ] **Open** · Unassigned · Needs CI-001, CI-002, CI-003
   - [ ] Add `make verify-release` using the same commands as CI. Fail on errors and identify checks requiring another OS, real hardware or a manual run.
+  - [ ] Report the [independent peer results](#protocol-interoperability-gate) separately. Flag missing evidence or a host digest mismatch even when all local fixtures pass.
   - [ ] Demonstrate a clean run from a fresh clone and a failing run for a broken fixture. Confirm the command leaves tracked files unchanged.
   - Handoff — The [Makefile](../Makefile) currently supplies `web`, `web-game` and `web-host`. Use the verified commands above to build the local check.
 
@@ -356,7 +424,7 @@ The [workspace run on `5186dca`](https://github.com/kwtycoon/kilowatt-tycoon/act
 
 ### REL-002 Build the release candidate
 
-- [ ] **Open** · Unassigned · Needs REPO-004, SRV-002, SDK-003, NET-007, QA-003, CI-004, DOC-002, REL-001
+- [ ] **Open** · Unassigned · Needs REPO-004, SRV-002, SDK-003, SDK-005, PROTO-001, PROTO-002, PROTO-003, PROTO-004, PROTO-005, NET-007, QA-003, CI-004, DOC-002, REL-001
   - [ ] Freeze the candidate revision and versions. Build Windows, macOS and Linux archives with required assets. Launch each from an extracted directory outside the checkout.
   - [ ] Run `make web`. Pair `kwt-game-web.tar.gz`, `kwt-host.tar.gz` and `kwt-web-release.json`. Package tagged Rust source, embedding examples, license and third-party notices. Publish checksums with the candidate for verification.
 
@@ -364,12 +432,14 @@ The [workspace run on `5186dca`](https://github.com/kwtycoon/kilowatt-tycoon/act
 
 - [ ] **Open** · Unassigned · Needs REL-002
   - [ ] Test migration using copies of supported saves and host checkpoints. Verify rejected versions leave originals intact. Document any checkpoint that needs the matching older runtime.
+  - [ ] Rehearse rollback with a live transaction, a handed-off command and an unacknowledged delivery. Verify the restored Company, adapters and host records agree on IDs, outcomes, UTC, energy and money before reconnecting.
   - [ ] Retain the previous working game, host, manifest and compatible backups. Rehearse restoring the pair and rejoining a company. Verify the [deployment workflow](../.github/workflows/deploy.yml) serves only public game files.
 
 ### REL-004 Decide whether to ship
 
 - [ ] **Open** · Unassigned · Needs REL-002, REL-003
   - [ ] M1–M5 are Done. The candidate builds from a clean clone and all required CI jobs pass on the candidate revision.
+  - [ ] Pass the [protocol interoperability gate](#protocol-interoperability-gate) on the candidate archive. Verify PROTO-001 through PROTO-005 and SDK-005 against its digest. Require all three independent peer results in the candidate column before shipping.
   - [ ] Repeat the [platform matrix](#platform-matrix), performance profiles and soak on the candidate. Attach results, including the 2D fallback and controller/observer recovery.
   - [ ] Verify archive checksums, `sh tools/network/test-package.sh`, the three external Rust examples, two installed host examples and embedded page against candidate artifacts.
   - [ ] No unresolved critical or high-severity defects, known save corruption, duplicate billing or unauthorized connected actions. Record the issue review and any lower-severity limitations.
@@ -388,3 +458,5 @@ These are candidates for v2.1 or later. Keep their IDs when promoting them into 
 - [ ] **NET-008** · ⚪ Deferred · Full connected construction, upgrades, Garage, campaign and progression parity.
 - [ ] **NET-009** · ⚪ Deferred · Direct remote connections from desktop and hosted multiplayer infrastructure.
 - [ ] **SDK-004** · ⚪ Deferred · Public crates.io and npm releases.
+- [ ] **PROTO-006** · ⚪ Deferred · OCPP 2.1 adapter support and independent interoperability verification.
+- [ ] **PROTO-007** · ⚪ Deferred · Production OpenADR adapter for the connected Company. Keep the existing solo feed and local pilot in their current scope.
