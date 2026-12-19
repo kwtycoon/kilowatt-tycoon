@@ -430,7 +430,8 @@ fn build_stamp(world: &mut World) -> u32 {
                 station.parts_cart,
                 &station.service_strategy,
                 &station.site_upgrades,
-                station.bess_state.mode
+                station.bess_state.mode,
+                station.bess_state.peak_shave_threshold
             ));
         }
     }

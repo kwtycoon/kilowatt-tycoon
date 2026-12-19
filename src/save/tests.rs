@@ -924,6 +924,40 @@ fn continuing_after_scrapping_a_transformer_still_requires_a_replacement() {
 }
 
 #[test]
+fn changing_only_the_peak_shaving_threshold_saves_a_closed_station() {
+    let folder = TestFolder::new();
+    let mut app = boot(&folder, Launch::New);
+    let w = app.world_mut();
+    add_sites(w, &[SiteArchetype::ParkingLot]);
+    {
+        let mut sites = w.resource_mut::<MultiSiteManager>();
+        let site = sites.active_site_mut().unwrap();
+        site.site_upgrades.has_advanced_power_management = true;
+        site.bess_state.mode = BessMode::PeakShaving;
+        site.bess_state.peak_shave_threshold = 0.60;
+    }
+    watch_build(w);
+    let expected = {
+        let mut sites = w.resource_mut::<MultiSiteManager>();
+        let site = sites.active_site_mut().unwrap();
+        StrategyControl::PeakShaveThreshold
+            .adjust(site, false)
+            .unwrap();
+        assert!(site.bess_state.peak_shave_threshold > 0.60);
+        site.bess_state.peak_shave_threshold
+    };
+    w.resource_mut::<Time>()
+        .advance_by(std::time::Duration::from_secs(1));
+    watch_build(w);
+    let loaded = boot(&folder, Launch::Continue);
+    let sites = loaded.world().resource::<MultiSiteManager>();
+    assert_eq!(
+        sites.active_site().unwrap().bess_state.peak_shave_threshold,
+        expected
+    );
+}
+
+#[test]
 fn last_closed_build_is_recoverable_while_time_and_sales_advance() {
     let folder = TestFolder::new();
     let mut app = boot(&folder, Launch::New);
