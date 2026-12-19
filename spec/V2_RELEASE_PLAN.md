@@ -5,13 +5,13 @@ Use this file to claim work, hand it off and decide whether to ship `v2.0.0`. Th
 | Milestone | Target | Original estimate | Tasks done | Exit gate |
 | --- | --- | --- | --- | --- |
 | [M1 Repository cleanup](#m1-repository-cleanup) | `alpha.1` | 1 week | 3 / 5 | A new contributor can build, test and launch from a clean checkout. |
-| [M2 Embeddable engine and server](#m2-embeddable-engine-and-server) | `alpha.2` | 2 weeks | 14 / 16 | External Rust and JS consumers run from tagged source and packages. The installed host passes [runtime](#sdk-005-verify-the-installed-host-in-workerd) and [protocol interoperability](#protocol-interoperability-gate) checks. |
+| [M2 Embeddable engine and server](#m2-embeddable-engine-and-server) | `alpha.2` | 2 weeks | 15 / 16 | External Rust and JS consumers run from tagged source and packages. The installed host passes [runtime](#sdk-005-verify-the-installed-host-in-workerd) and [protocol interoperability](#protocol-interoperability-gate) checks. |
 | [M3 Connected gameplay](#m3-connected-gameplay) | `alpha.3` | 2 weeks | 6 / 11 | Solo, controller and observer use the same game HUD. Two tabs can operate, observe and recover the same company. |
 | [M4 3D verification](#m4-3d-verification) | `beta.1` | 3 weeks | 1 / 7 | The [platform matrix](#platform-matrix), HUD comparisons and performance checks pass. |
 | [M5 Maintenance and CI](#m5-maintenance-and-ci) | `rc.1` | 1 week | 1 / 5 | Contributors and CI can reproduce the release checks, including shared HUD regressions. |
 | [M6 Release and distribution](#m6-release-and-distribution) | `v2.0.0` | 1 week | 1 / 5 | The verified artifacts are published and the live smoke test passes. |
 
-Twenty-six of 49 tasks have passed every check. All six milestones remain open. The count includes 48 required tasks and one recommended task, [SDK-006](#sdk-006-publish-deterministic-integration-scenarios). The original ten-week estimate assumed one developer and predates the protocol and shared HUD gates. [Deferred work](#deferred-work) stays outside the counts and gates.
+Twenty-seven of 49 tasks have passed every check. All six milestones remain open. The count includes 48 required tasks and one recommended task, [SDK-006](#sdk-006-publish-deterministic-integration-scenarios). The original ten-week estimate assumed one developer and predates the protocol and shared HUD gates. [Deferred work](#deferred-work) stays outside the counts and gates.
 
 ## Release assessment
 
@@ -154,12 +154,14 @@ For each result, record the revision, host archive digest, peer implementation a
 
 ### SRV-002 Exercise external Rust consumers
 
-- [ ] **Review** · Unassigned · Needs ARCH-002, ENG-001, SRV-001
+- [ ] **In progress** · Codex · `v2` · 2026-12-19 · Needs ARCH-002, ENG-001, SRV-001
   - [x] Provide `multi-site` and `company-host` examples covering commands, site switching, saving and restoration. Publish the supported Rust entry points and feature flags.
   - [ ] Run the station, network, company and protocol examples from separate Cargo projects pinned to the candidate Git tag. Verify no hidden workspace patches, game dependencies or source edits are required.
   - Evidence — `d3c5d2c` · `python3 tools/network/test_rust_consumers.py` built a [multi-site host](../crates/kwt-server/examples/multi_site.rs) in a separate Cargo project. After a checkpoint and one simulated second, the two sites reached tick 644 and the active session went from 0.6 Wh to 17.2 Wh. Both existing consumers also passed with `--tag` in a disposable clone. All three [standalone examples](../tools/network/README.md#embed-the-simulation-in-rust) now pass as independent path dependencies.
   - Evidence — `ece6958` · `python3 tools/network/test_rust_consumers.py --tag private-integration-test` resolved and ran all three independent consumers from a temporary tag in a disposable clone. No release tag was created on the shared branch. Repeat against the actual candidate tag.
   - Evidence — The [protocol host](../examples/protocol_host.rs) combines the public company and adapter crates. Restoring a live visit, accepting a player limit of 17.25 kW and stopping through OCPI produced one 0.559 kWh sale at $0.25. [Shared player messages](../crates/kwt-company/src/player.rs) and [the connected game test](../src/network/tests.rs) cover decoding a fractional power limit from the browser. The [consumer check](../tools/network/test_rust_consumers.py) also supports an exact development revision with `--rev HEAD`.
+  - Evidence — `b8c4afc` · `python3 tools/network/test_rust_consumers.py --rev HEAD` built and ran all four examples as standalone applications from Git. The candidate tag check remains open.
+  - Handoff — Share the installed host’s grant, retry and restoration behavior with Rust applications. Verify the same controls from the browser and the standalone native consumer.
 
 ### SRV-003 Fix the multi-site replay comparison
 
@@ -229,17 +231,17 @@ For each result, record the revision, host archive digest, peer implementation a
   - [x] Exercise the [failure policy](CONTROL_AUTHORITIES.md#failure-policy) for both OCPP versions. Delay authorization past departure, lose a start reply, disconnect mid-charge, expire a profile offline and lose the stop acknowledgement after settlement. Reconcile uncertain calls by their original IDs before retrying.
   - [x] Interrupt OCPI after command handoff, after execution and before callback or CDR acknowledgement. Exercise duplicate, conflicting, expired and out-of-order requests and replies. Verify that immediate acceptance and the eventual physical result remain distinguishable.
   - [x] [Restore the saved group](PROTOCOL_INTEGRATION.md#save-and-resume) at each boundary. Reject mismatched checkpoints and recover journal gaps. Require ordered meter readings, no stale action on the next driver and one financial effect per billable transaction. Retain unresolved outcomes for host reconciliation.
-  - Evidence — The [OCPI unlock regression](../crates/kwt-ocpi/tests/integration.rs) caught a missing server admission decision. An unlock now closes the outstanding authorization in the journal, so both adapters can observe the same connector through release. A restored retry produces one callback, zero Wh and no CDR. [Server tests](../crates/kwt-server/src/interface_tests.rs) also cover an unlock after approval in the same tick. Other interruption boundaries remain open.
+  - Evidence — The [OCPI unlock regression](../crates/kwt-ocpi/tests/integration.rs) caught a missing server admission decision. An unlock now closes the outstanding authorization in the journal, so both adapters can observe the same connector through release. A restored retry produces one callback, zero Wh and no CDR. [Server tests](../crates/kwt-server/src/interface_tests.rs) also cover an unlock after approval in the same tick. The additional interruption checks follow below.
   - Evidence — [Installed recovery checks](../tools/network/test-recovery.mjs) · 11 scenarios passed for the two OCPP versions and OCPI, alongside six host and routing tests. Both OCPP versions initially sent an unsent start and stop for a departed driver. [The fix](../crates/kwt-ocpp/src/transaction.rs) discards the unsent start on refusal and retains handed-off calls for reconciliation. A fresh contact, offline profile expiry, ordered samples and lost acknowledgments are covered. The [checkpoint group](../examples/connected/protocol-group.mjs) preserves command outcomes across restarts. OCPI accepted, denied and timed-out results were distinguished. Replaying 4,200 ticks after a journal gap matched the original frame and business report. These are local regressions. Independent peer verification remains in PROTO-002.
 
 ### PROTO-004 Reconcile energy and money across interfaces
 
-- [ ] **In progress** · Codex · `v2` · 2026-12-19 · Needs SDK-001
+- [x] **Done** · Codex · `v2` · 2026-12-19 · Needs SDK-001
   - [x] For both OCPP versions trace the same visit through the physical register, transaction samples, OCPI Session and CDR, receipt and Company ledger. Record units, rounding and permitted tolerances. Reconcile opening and closing Wh, tariff intervals and billed amounts.
   - [x] Cross a tariff change and midnight with concurrent operator, OCPP and OCPI limits. Clear them in different orders. Verify actual delivery follows the strictest active ceiling. Repeat with suspension, interruption and restore, including an unbilled departure with measured energy.
-  - [ ] Decide and document how roaming bills treat post-charge idle fees. Verify the agreed breakdown through unplug and replay, with each amount posted once. Reuse the same expected totals in [NET-005](#net-005-verify-prices-and-power-against-actual-delivery).
+  - [x] Decide and document how roaming bills treat post-charge idle fees. Verify the agreed breakdown through unplug and replay, with each amount posted once. Reuse the same expected totals in [NET-005](#net-005-verify-prices-and-power-against-actual-delivery).
   - Evidence — [Charge reconciliation](PROTOCOL_INTEGRATION.md#reconcile-a-charge) and [nine installed-package tests](../tools/network/test-billing.mjs) passed. Both OCPP versions produced $0.98 and $0.96 on 2 kWh visits across UTC midnight, depending on cap order. Replaying unplug from the same group added one $0.02 idle fee to the local ledger with no CDR change. A separate 220 Wh interruption posted $0.07, while a 220 Wh unpaid departure retained the energy and billed $0.00. The $0.125 test posted exactly 12 cents on every surface.
-  - Handoff — Run [the two-tab pricing check](../v2/tests/pricing-3d.mjs) with the rebuilt interface 5 game and host. Compare the six OCPI charging periods with the same receipt and ledger entries as NET-005.
+  - Evidence — `e2330b2` · [Two-tab pricing](../v2/tests/pricing-3d.mjs) passed with the installed interface 5 package and Chromium. Both inspectors, one physical receipt, the ledger, OCPI Session and CDR agreed on $2.32 for 4,589.722 Wh. The six periods ran at $0.45, $0.30, $0.55, $0.84, $0.35 and $0.45 per kWh. [Unplug and replay](../tools/network/test-billing.mjs) verified the local-only idle charge and unchanged CDR.
 
 ### PROTO-005 Isolate networks sharing external systems
 
@@ -247,11 +249,11 @@ For each result, record the revision, host archive digest, peer implementation a
   - [x] Run two Companies with distinct network IDs but identical local sites, installation serials and request counters against the same CSMS and roaming peer. Define [external identity mappings](NETWORK_SIMULATOR.md#configuration-and-identity) for station, connector, EVSE, transaction, Session and CDR IDs. Include a case where both networks share a charge point operator (CPO) identity.
   - [x] Route commands, replies and callbacks by authenticated network, peer and endpoint. Reject misrouted commands, stale grants, crossed adapter checkpoints and unapproved callback destinations. Verify the other Company's events, meters, balances and pending requests stay unchanged.
   - [x] Repeat after upgrade, replacement on the same pad and restore. Preserve retained IDs, retire replaced equipment permanently and prove that a delayed Stop cannot affect a replacement or another network.
+  - Evidence — The [host mapping](PROTOCOL_INTEGRATION.md#sharing-a-backend-across-companies), [OCPI tests](../crates/kwt-ocpi/tests/integration.rs) and [installed routing tests](../tools/network/test-routing.mjs) use two networks with the same CPO, cabinet serials, visit counters and transaction IDs. Both OCPP versions rejected crossed routes, expired grants, unapproved callbacks, wrong adapter saves and delayed Stops after refitting the same pad. The second company and its adapters stayed byte-identical. These are simulated authenticated connections. [Independent peers](#proto-002-verify-independent-peers) remain a separate gate.
 
 ## M3 Connected gameplay
 
 Use the [connected play guide](CONNECTED_PLAY.md) for the host boundary, the [control inventory](controls/README.md) for coverage and the [HUD acceptance scenarios](HUD_PARITY.md#acceptance-scenarios) for expected behavior. For each supported company change, verify acceptance, refusal as an observer, a stale action after handoff or target replacement, and the confirmed result after restore. Record evidence once and link it from related tasks.
-  - Evidence — The [host mapping](PROTOCOL_INTEGRATION.md#sharing-a-backend-across-companies), [OCPI tests](../crates/kwt-ocpi/tests/integration.rs) and [installed routing tests](../tools/network/test-routing.mjs) use two networks with the same CPO, cabinet serials, visit counters and transaction IDs. Both OCPP versions rejected crossed routes, expired grants, unapproved callbacks, wrong adapter saves and delayed Stops after refitting the same pad. The second company and its adapters stayed byte-identical. These are simulated authenticated connections. [Independent peers](#proto-002-verify-independent-peers) remain a separate gate.
 
 ### NET-001 Check the browser callback surface
 
@@ -269,6 +271,7 @@ Use the [connected play guide](CONNECTED_PLAY.md) for the host boundary, the [co
   - Evidence — `1fa685c` · The [installed host](../examples/connected/serve.mjs) ran two regular game tabs on Linux with software WebGL. [The browser test](../v2/tests/embedded-3d.mjs) dropped a POST reply, retried the same request, observed one price change and passed handoff and release. The loopback demo uses in-memory storage. Production deployments supply authentication and durable storage.
   - Evidence — `ece6958` · [Host tests](../tools/network/test-connected.mjs) passed. Joining, pressing a control, receiving a refusal and polling did not step the simulation. A three-second late wake advanced only the next 30 ticks. Crossed grants, raw station commands and expired retries were rejected.
   - Evidence — The [installed-page test](../v2/tests/embedded-3d.mjs) also passed against the extracted `ece6958` host. Only the observer received its refusal in local history. The dropped response and retry returned the same request number and outcome. Control transferred with a menu open, then the new controller released it.
+  - Evidence — `f0b0904` · [Node applications](CONNECTED_PLAY.md#try-the-installed-host) can attach their own Company to the loopback page, keep their scheduler and restore player retries alongside protocol adapters. [Two game tabs](../v2/tests/interop-3d.mjs) on Chromium and Firefox showed the DC and AC meters during both independent OCPP and OCPI exercises.
 
 ### NET-003 Verify two-tab control and recovery
 
