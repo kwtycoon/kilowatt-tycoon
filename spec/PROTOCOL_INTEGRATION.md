@@ -283,7 +283,7 @@ Advertised cabinets accept limits at tick zero. The first checkpoint is availabl
 
 Pause stepping and command execution while saving. Synchronize every adapter against the same company, drain device requests and persist the entire group atomically before acknowledging durable writes. Keep the host's authenticated peer assignments, device requests and connection records private. Use the same binary for restoration.
 
-For one OCPP version across the current inventory, use [`ProtocolGroup.attach`](EMBEDDING.md#attach-charging-protocols-in-node). The Node [checkpoint example](../examples/connected/protocol-group.mjs) handles commands already taken from the adapters. To use it, let the group own command handoff for the lifetime of the company. Call `group.take(endpoint)` instead of separately draining that endpoint. Run the code below at a simulation boundary and repeat until no work remains.
+For one OCPP version across the current inventory, use [`ProtocolGroup.attach`](EMBEDDING.md#attach-charging-protocols-in-node). The Node [checkpoint example](../examples/connected/protocol-group.mjs) handles commands already taken from the adapters. To use it, let the group own command handoff for the lifetime of the company. Call `group.take(endpoint)` instead of separately draining that endpoint. The returned commands and outcomes are copies. Changing them cannot alter a queued decision. `group.execute` returns a `CommandOutcome` object and remembers the original result until `group.complete`. Run the code below at a simulation boundary and repeat until no work remains.
 
 ```js
 import { ProtocolGroup } from '@kwt/host/node'

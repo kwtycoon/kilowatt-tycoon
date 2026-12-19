@@ -2,7 +2,7 @@ import type { GameCompany, OcppStation, OcpiCpo } from '../api.mjs'
 export { GameCompany, OcppStation, OcpiCpo, release_manifest } from '../api.mjs'
 
 import type {
-  OcpiConfig, OcpiOutbound, OcpiResponse, OcpiVersion, OcppVersion, Operation,
+  CommandOutcome, OcpiConfig, OcpiOutbound, OcpiResponse, OcpiVersion, OcppVersion, Operation,
   PollRequest, PollResponse,
 } from '../contract.mjs'
 import type { CompanyOptions } from '../sdk.mjs'
@@ -34,7 +34,7 @@ type Adapter = OcppStation | OcpiCpo
 
 /** Owns the company and all its adapters. Free the group once when finished. */
 export class ProtocolGroup {
-  constructor(company: GameCompany, stations: OcppStation[], cpo: OcpiCpo)
+  constructor(company: GameCompany, stations: readonly OcppStation[], cpo: OcpiCpo)
   /** Attach to every currently installed cabinet. Ownership transfers only on success. */
   static attach(company: GameCompany, options: { ocpp: OcppVersion, ocpi?: OcpiConfig }): ProtocolGroup
   static restore(saved: string): { group: ProtocolGroup, privateState?: unknown }
@@ -43,8 +43,13 @@ export class ProtocolGroup {
   readonly cpo: OcpiCpo
   readonly endpoints: readonly Adapter[]
   sync(): void
-  take(adapter: Adapter): Array<{ id: number, command: { type: 'operate', network_id: string, operation: Operation }, outcome?: string }>
-  execute(adapter: Adapter, id: number, allowed: boolean): string
+  /** Inspect private copies. Executing the ID uses the original, immutable decision input. */
+  take(adapter: Adapter): Array<{
+    id: number
+    command: { type: 'operate', network_id: string, operation: Operation }
+    outcome?: CommandOutcome
+  }>
+  execute(adapter: Adapter, id: number, allowed: boolean): CommandOutcome
   complete(adapter: Adapter, id: number): void
   checkpoint(privateState?: unknown): string
   free(): void

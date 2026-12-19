@@ -6,7 +6,7 @@ import { createRequire } from 'node:module'
 import { test } from 'node:test'
 import * as contract from '@kwt/host/contract'
 import {
-  ActionKind, CommandStatus, ControlRequest, createCompany, createStation, executeGame, handleOcpi,
+  ActionKind, CommandStatus, ControlRequest, createCompany, createCpo, createStation, executeGame, handleOcpi,
   Host, Layout, OcpiMethod, OcpiModule, OcpiVersion, OcppAction, OcppVersion,
   OcpiCommand, ocpiCommand, OcpiStatus, OcppMessageType, receiveOcpp, sendOcpp, takeOcpp,
   operate, OperationKind, ProtocolGroup, readClock, readEquipment, readReport,
@@ -125,6 +125,24 @@ test('bad options, misspellings and lossy numbers never become decisions', t => 
   assert.equal(readClock(company).tick, 0)
 })
 
+test('manual groups reject a duplicate cabinet or a foreign network before taking ownership', t => {
+  const local = createCompany(options)
+  const other = createCompany({ ...options, networkId: 'other' })
+  const [{ id }] = readEquipment(local)
+  const station = createStation(local, id, OcppVersion.V201)
+  const duplicate = createStation(local, id, OcppVersion.V16)
+  const cpo = createCpo(local)
+  const foreign = createCpo(other)
+  t.after(() => {
+    for (const resource of [station, duplicate, cpo, foreign, local, other]) resource.free()
+  })
+  assert.throws(() => new ProtocolGroup(local, [station, duplicate], cpo), /Duplicate/)
+  assert.throws(() => new ProtocolGroup(local, [station], foreign), /another network/)
+  assert.throws(() => new ProtocolGroup(other, [station], foreign), /another network/)
+  assert.throws(() => new ProtocolGroup(local, [], station), TypeError)
+  assert.equal(readClock(local).tick, 0)
+})
+
 for (const ocpp of Object.values(OcppVersion)) {
   test('attach ' + ocpp + ' to all cabinets and route OCPI with named values', t => {
     const host = Host.live(options)
@@ -132,6 +150,7 @@ for (const ocpp of Object.values(OcppVersion)) {
     t.after(() => group.free())
     assert.equal(group.stations.length, readEquipment(host.company).length)
     assert.ok(group.stations.length > 0)
+    assert.ok(Object.isFrozen(group.stations) && Object.isFrozen(group.endpoints))
     for (const station of group.stations) {
       assert.equal(JSON.parse(station.identity()).protocol, ocpp)
       station.connected()

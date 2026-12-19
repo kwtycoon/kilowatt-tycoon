@@ -41,7 +41,7 @@ TS
 # Exercise the Node-only entry separately. A worker consumer requires no
 # filesystem, Node types or additional Wasm initialization to load its types.
 cat > node.ts <<'TS'
-import { Host, serve, ProtocolGroup, ProtocolRoutes, Layout, OcppVersion, type PollRequest } from '@kwt/host/node'
+import { Host, serve, ProtocolGroup, ProtocolRoutes, Layout, OcppVersion, type CommandOutcome, type PollRequest } from '@kwt/host/node'
 import { serve as servePage, type PlayerHost } from '@kwt/host/serve'
 export function external(host: PlayerHost) { return servePage('./game', { host }) }
 export async function embed(directory: string) {
@@ -52,6 +52,10 @@ export async function embed(directory: string) {
   const grant: number = host.poll(token, Date.now(), first).control.revision
   const group = ProtocolGroup.attach(host.company, { ocpp: OcppVersion.V16, ocpi: { network_code: 'E01' } })
   const { cpo } = group
+  for (const { id, outcome } of group.take(cpo)) {
+    const result: CommandOutcome = outcome ?? group.execute(cpo, id, false)
+    group.complete(cpo, id)
+  }
   // @ts-expect-error incomplete player command must fail in the Node type surface too
   host.poll(token, Date.now(), { batch: { revision: 1, requests: [{ id: 1, intent: { command: {} } }] } })
   const routes = new ProtocolRoutes([{ network: host.network, code: 'E01', csms: 'central', emsp: 'partner', callbacks: [] }])

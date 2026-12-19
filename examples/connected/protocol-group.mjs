@@ -9,14 +9,30 @@ import {
 const checksum = text => createHash('sha256').update(text).digest('hex')
 
 export class ProtocolGroup {
+  #handoffs
+
   constructor(company, stations, cpo) {
+    if (!(cpo instanceof OcpiCpo) || !Array.isArray(stations) ||
+        !stations.every(station => station instanceof OcppStation)) {
+      throw new TypeError('Expected OCPP stations and one OCPI CPO')
+    }
+    const network = company.network_id()
+    const cabinets = new Set()
+    for (const endpoint of [...stations, cpo]) {
+      const { network_id, charger } = JSON.parse(endpoint.identity())
+      if (network_id !== network) throw new Error('Adapter belongs to another network')
+      if (!charger) continue
+      const key = charger.location + '/' + charger.serial
+      if (cabinets.has(key)) throw new Error('Duplicate OCPP station for cabinet ' + key)
+      cabinets.add(key)
+    }
     this.company = company
-    this.stations = stations
+    this.stations = Object.freeze([...stations])
     this.cpo = cpo
-    this.endpoints = [...stations, cpo]
+    this.endpoints = Object.freeze([...stations, cpo])
     // IDs are unique within an adapter only. An outstanding command and its
     // result stay together until the adapter accepts that result.
-    this.handoffs = new Map(this.endpoints.map(endpoint => [endpoint, new Map()]))
+    this.#handoffs = new Map(this.endpoints.map(endpoint => [endpoint, new Map()]))
   }
 
   // Build one station per current cabinet. Leave the caller's company
@@ -41,8 +57,8 @@ export class ProtocolGroup {
     for (const endpoint of this.endpoints) endpoint.sync(this.company)
   }
 
-  take(endpoint) {
-    const pending = this.handoffs.get(endpoint)
+  #pending(endpoint) {
+    const pending = this.#handoffs.get(endpoint)
     if (!pending) throw new Error('Unknown adapter')
     for (const { id, command } of JSON.parse(endpoint.take_commands())) {
       pending.set(id, { id, command })
@@ -51,14 +67,25 @@ export class ProtocolGroup {
       const live = new Set(JSON.parse(endpoint.pending_commands()))
       for (const id of pending.keys()) if (!live.has(id)) pending.delete(id)
     }
-    return [...pending.values()]
+    return pending
+  }
+
+  // Inspection must never change the command that will be authorized,
+  // checkpointed and executed. Keep the original and serialized reply private.
+  take(endpoint) {
+    return Array.from(this.#pending(endpoint).values(), ({ id, command, outcome }) => {
+      const copy = { id, command: structuredClone(command) }
+      if (outcome !== undefined) copy.outcome = JSON.parse(outcome)
+      return copy
+    })
   }
 
   // Call only after checking the authenticated peer, endpoint and scope.
   // A resumed host with a recorded outcome returns it without executing again.
   execute(endpoint, id, allowed) {
+    if (!this.#handoffs.has(endpoint)) throw new Error('Unknown adapter')
     endpoint.sync(this.company)
-    const request = this.take(endpoint).find(entry => entry.id === id)
+    const request = this.#pending(endpoint).get(id)
     if (!request) throw new Error('Unknown or expired command')
     if (request.outcome === undefined) {
       if (allowed === true) {
@@ -68,11 +95,11 @@ export class ProtocolGroup {
         request.outcome = JSON.stringify({ tick, event_cursor, status: CommandStatus.Rejected, reason: 'denied' })
       }
     }
-    return request.outcome
+    return JSON.parse(request.outcome)
   }
 
   complete(endpoint, id) {
-    const pending = this.handoffs.get(endpoint)
+    const pending = this.#handoffs.get(endpoint)
     const request = pending?.get(id)
     if (!request?.outcome) throw new Error('Missing command outcome')
     endpoint.command_result(BigInt(id), request.outcome)
@@ -84,7 +111,7 @@ export class ProtocolGroup {
   checkpoint(privateState) {
     this.sync()
     const adapters = this.endpoints.map(endpoint => {
-      const commands = this.take(endpoint)
+      const commands = [...this.#pending(endpoint).values()]
       if (commands.length !== JSON.parse(endpoint.pending_commands()).length) {
         throw new Error('A command was handed off outside this group')
       }
@@ -115,7 +142,7 @@ export class ProtocolGroup {
       }
       const group = new ProtocolGroup(company, endpoints.slice(0, -1), endpoints.at(-1))
       for (const [i, endpoint] of endpoints.entries()) {
-        const pending = group.handoffs.get(endpoint)
+        const pending = group.#handoffs.get(endpoint)
         for (const command of adapters[i].commands) pending.set(command.id, command)
       }
       return { group, privateState }

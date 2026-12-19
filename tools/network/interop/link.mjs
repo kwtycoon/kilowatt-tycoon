@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
+import { CommandStatus, OcppAction, OcppVersion } from '@kwt/host/contract'
 
 // Step only after each socket has finished its current turn. The peer runs
 // on wall time. Delivery, profile changes and heartbeats use company time.
@@ -53,8 +54,8 @@ export class Link {
       const pending = this.group.take(station)
       for (const { id, command } of pending) {
         assert.equal(command.network_id, 'interop')
-        const outcome = JSON.parse(this.group.execute(station, id, true))
-        assert.notEqual(outcome.status, 'rejected', JSON.stringify(outcome))
+        const outcome = this.group.execute(station, id, true)
+        assert.notEqual(outcome.status, CommandStatus.Rejected, JSON.stringify(outcome))
         this.group.complete(station, id)
       }
       for (const frame of station.take_outbound()) this.socket.send(frame)
@@ -77,20 +78,20 @@ export class Link {
     await this.settle()
   }
 
-  get modern() { return this.version === 'ocpp2.0.1' }
+  get modern() { return this.version === OcppVersion.V201 }
 
   async limit(kw) {
-    if (kw === null) return this.control('ClearChargingProfile', this.modern ? { chargingProfileId: 3 } : { id: 3 })
+    if (kw === null) return this.control(OcppAction.ClearChargingProfile, this.modern ? { chargingProfileId: 3 } : { id: 3 })
     const schedule = { chargingRateUnit: 'W', chargingSchedulePeriod: [{ startPeriod: 0, limit: kw * 1000 }] }
     const profile = { stackLevel: 1, chargingProfileKind: 'Relative', chargingProfilePurpose: 'TxDefaultProfile' }
-    return this.control('SetChargingProfile', this.modern
+    return this.control(OcppAction.SetChargingProfile, this.modern
       ? { evseId: 1, chargingProfile: { ...profile, id: 3, chargingSchedule: [{ ...schedule, id: 1 }] } }
       : { connectorId: 0, csChargingProfiles: { ...profile, chargingProfileId: 3, chargingSchedule: schedule } })
   }
 
   async available(online) {
     const status = online ? 'Operative' : 'Inoperative'
-    return this.control('ChangeAvailability', this.modern
+    return this.control(OcppAction.ChangeAvailability, this.modern
       ? { operationalStatus: status, evse: { id: 1 } }
       : { type: status, connectorId: 0 })
   }
@@ -99,12 +100,12 @@ export class Link {
     const token = 'blocked'
     this.station.bind_token(token, visit)
     if (this.modern) {
-      await this.control('SetVariables', { setVariableData: [{
+      await this.control(OcppAction.SetVariables, { setVariableData: [{
         attributeValue: 'true', component: { name: 'AuthCtrlr' }, variable: { name: 'LocalPreAuthorize' },
       }] })
-    } else await this.control('ChangeConfiguration', { key: 'LocalPreAuthorize', value: 'true' })
+    } else await this.control(OcppAction.ChangeConfiguration, { key: 'LocalPreAuthorize', value: 'true' })
     const info = { status: 'Blocked' }
-    await this.control('SendLocalList', {
+    await this.control(OcppAction.SendLocalList, {
       updateType: 'Full',
       ...(this.modern ? { versionNumber: 1 } : { listVersion: 1 }),
       localAuthorizationList: [this.modern
@@ -119,6 +120,6 @@ export class Link {
   }
 
   stop() {
-    return this.control(this.modern ? 'RequestStopTransaction' : 'RemoteStopTransaction', { transactionId: this.transaction })
+    return this.control(this.modern ? OcppAction.RequestStopTransaction : OcppAction.RemoteStopTransaction, { transactionId: this.transaction })
   }
 }

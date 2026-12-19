@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { TICK_HZ } from '@kwt/host/contract'
 
 const near = (actual, expected, tolerance = 0.001) =>
   assert.ok(Math.abs(actual - expected) <= tolerance, actual + ' vs ' + expected)
@@ -56,7 +57,7 @@ function transaction(link, attempt, opening, reading, samples, remote, epoch) {
     for (const { timestamp, sampledValue } of body.meterValue ?? []) {
       const register = sampledValue.find(s => s.measurand === 'Energy.Active.Import.Register')
       assert.equal(register.unitOfMeasure?.unit ?? register.unit, 'Wh')
-      const tick = Math.round((Date.parse(timestamp) - Date.parse(epoch)) * 30 / 1000)
+      const tick = Math.round((Date.parse(timestamp) - Date.parse(epoch)) * TICK_HZ / 1000)
       const expected = register.context === 'Transaction.Begin' ? opening
         : register.context === 'Transaction.End' ? reading.meter_wh : samples.get(tick)
       near(Number(register.value), expected, 0.00051)

@@ -150,14 +150,23 @@ test('OCPI resumes handoff, physical stop and separate callback and CDR deliveri
   assert.equal(r.request(path, { ...op, body: { ...op.body, session_id: 'other' } }).status, 409)
   assert.deepEqual(r.group.take(r.cpo), [pending])
 
+  // Application annotations must never become commands or stored decisions.
+  const [inspection] = r.group.take(r.cpo)
+  inspection.command.operation.kind = 'reset'
+  inspection.outcome = { status: 'rejected' }
+  assert.deepEqual(r.group.take(r.cpo), [pending])
   const result = r.group.execute(r.cpo, pending.id, true)
-  assert.equal(JSON.parse(result).status, 'pending')
+  assert.equal(result.status, 'pending')
+  const [reply] = r.group.take(r.cpo)
+  assert.deepEqual(reply.outcome, result)
+  reply.outcome.status = 'rejected'
+  assert.deepEqual(r.group.execute(r.cpo, pending.id, true), result)
   r.restore()
   const before = r.company.checkpoint()
-  assert.equal(r.group.execute(r.cpo, pending.id, true), result)
+  assert.deepEqual(r.group.execute(r.cpo, pending.id, true), result)
   assert.equal(r.company.checkpoint(), before)
   r.group.complete(r.cpo, pending.id)
-  assert.throws(() => r.cpo.command_result(BigInt(pending.id), result), /unknown/)
+  assert.throws(() => r.cpo.command_result(BigInt(pending.id), JSON.stringify(result)), /unknown/)
   r.restore()
   assert.ok(!JSON.parse(r.cpo.take_outbound()).some(m => m.path === callback || m.path === 'cdrs'))
   r.step(1)

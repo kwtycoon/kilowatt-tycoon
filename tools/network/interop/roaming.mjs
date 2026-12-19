@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { readFileSync } from 'node:fs'
 import { createServer, request } from 'node:https'
+import { CommandStatus, OcpiMethod } from '@kwt/host/contract'
 import { Peer } from './peer.mjs'
 
 const auth = token => 'Token ' + Buffer.from(token).toString('base64')
@@ -94,7 +95,7 @@ export class Roaming {
     const id = randomUUID()
     const correlation = randomUUID()
     const req = request(url, {
-      ca, method: delivery?.method ?? 'GET',
+      ca, method: delivery?.method ?? OcpiMethod.Get,
       headers: { Authorization: auth(this.outbound), 'X-Request-ID': id,
         'X-Correlation-ID': correlation, 'Content-Type': 'application/json', ...(delivery ? headers : {}) },
       signal: AbortSignal.timeout(10000),
@@ -113,8 +114,8 @@ export class Roaming {
     const { cpo, company } = this.group
     cpo.sync(company)
     for (const { id } of this.group.take(cpo)) {
-      const outcome = JSON.parse(this.group.execute(cpo, id, true))
-      assert.notEqual(outcome.status, 'rejected')
+      const outcome = this.group.execute(cpo, id, true)
+      assert.notEqual(outcome.status, CommandStatus.Rejected)
       this.group.complete(cpo, id)
     }
     for (const delivery of this.routes.deliveries(this.grant)) {

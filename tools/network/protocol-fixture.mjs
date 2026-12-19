@@ -61,7 +61,7 @@ export class Visit {
     const commands = this.group.take(endpoint)
     for (const { id, command } of commands) {
       assert.equal(command.network_id, 'trial')
-      const outcome = JSON.parse(this.group.execute(endpoint, id, true))
+      const outcome = this.group.execute(endpoint, id, true)
       assert.notEqual(outcome.status, 'rejected', JSON.stringify({ command, outcome }))
       this.group.complete(endpoint, id)
     }

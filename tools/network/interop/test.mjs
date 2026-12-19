@@ -2,7 +2,10 @@ import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { test } from 'node:test'
 import { pathToFileURL } from 'node:url'
-import { GameCompany, Host, OcppStation, OcpiCpo, ProtocolGroup, ProtocolRoutes, serve } from '@kwt/host/node'
+import {
+  createCompany, handleOcpi, Host, Layout, OcppVersion, ProtocolGroup, ProtocolRoutes,
+  serve, TICK_HZ, TrafficProfile,
+} from '@kwt/host/node'
 import { Peer } from './peer.mjs'
 import { Link } from './link.mjs'
 import { inventory, power, reconcile } from './reconcile.mjs'
@@ -17,16 +20,16 @@ const epoch = '2027-04-01T12:00:00Z'
 
 function create(version, roaming) {
   const routes = new ProtocolRoutes([{ network, code, csms: 'everest', emsp: 'kit', callbacks: roaming.callbacks }])
-  const sites = ['Edison', 'FirstStreet'].map((layout, i) => ({
-    site: i + 1, layout, supervised: true, seed: 42, traffic_profile: 'accelerated',
+  const sites = [Layout.Edison, Layout.FirstStreet].map((layout, i) => ({
+    site: i + 1, layout, supervised: true, seed: 42, traffic_profile: TrafficProfile.Accelerated,
     arrivals_until: i === 0 ? 9001 : 31, admission_timeout_ticks: 900,
   }))
-  const company = GameCompany.with_epoch(network, epoch, JSON.stringify(sites))
-  const equipment = JSON.parse(company.equipment())
-  const stations = equipment.map(({ id }) => new OcppStation(company, JSON.stringify(id), version))
-  const cpo = new OcpiCpo(company, JSON.stringify({ network_code: code, base_url: roaming.url, country_code: 'NL', party_id: 'TNM' }))
-  const group = new ProtocolGroup(company, stations, cpo)
-  return { group, routes, links: stations.map(station => new Link(group, station, routes, csms)) }
+  const company = createCompany({ networkId: network, epoch, sites })
+  const group = ProtocolGroup.attach(company, {
+    ocpp: version,
+    ocpi: { network_code: code, base_url: roaming.url, country_code: 'NL', party_id: 'TNM' },
+  })
+  return { group, routes, links: group.stations.map(station => new Link(group, station, routes, csms)) }
 }
 
 async function run(t, version) {
@@ -43,7 +46,7 @@ async function run(t, version) {
   let cursor = 0
   const step = async seconds => {
     for (let i = 0; i < seconds; i++) {
-      company.step(30)
+      company.step(TICK_HZ)
       await Promise.all(links.map(link => link.socket.readyState === WebSocket.OPEN && link.settle()))
       await roaming.flush()
       const batch = JSON.parse(company.events_since(BigInt(cursor)))
@@ -73,7 +76,7 @@ async function run(t, version) {
       const origin = 'http://127.0.0.1:' + http.address().port
       gameTabs = await watch(t, origin, frame())
       await gameTabs.inspect(frame())
-      assert.equal(frame().tick, 95 * 30)
+      assert.equal(frame().tick, 95 * TICK_HZ)
     }
     const sessions = await roaming.call('sessions')
     assert.equal(sessions.length, 4)
@@ -133,7 +136,7 @@ async function run(t, version) {
       const restored = new Host(replay.company, privateState)
       assert.equal(restored.playerState(), privateState)
       const before = replay.company.business_report()
-      const response = JSON.parse(replay.cpo.handle_request(JSON.stringify(roaming.stop.message)))
+      const response = handleOcpi(replay.cpo, roaming.stop.message)
       assert.deepEqual(response, roaming.stop.response)
       assert.deepEqual(replay.take(replay.cpo), [])
       assert.equal(replay.company.business_report(), before)
@@ -156,7 +159,7 @@ async function run(t, version) {
 }
 
 try {
-  for (const version of ['ocpp1.6', 'ocpp2.0.1']) {
+  for (const version of [OcppVersion.V16, OcppVersion.V201]) {
     await test('independent peers ' + version + ' and OCPI 2.3.0', t => run(t, version))
   }
 } finally {
