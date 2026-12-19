@@ -35,7 +35,15 @@ pub struct GameCommand {
     pub charger_id: Option<ChargerId>,
     pub site: u32,
     pub installation: u64,
+    #[serde(deserialize_with = "decode_action")]
     pub action: Action,
+}
+
+// With serde_json's arbitrary_precision feature a fractional number can
+// reach serde's internally tagged enum decoder as a map. Resolve the JSON
+// number before matching Action and Input, including in nested player batches.
+fn decode_action<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Action, D::Error> {
+    serde_json::from_value(Value::deserialize(input)?).map_err(serde::de::Error::custom)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -358,9 +366,7 @@ impl Company {
     /// Decode only a player's game actions. The host checks the connection
     /// grant first. The game must still verify targets and eligibility.
     pub fn execute_json(&mut self, json: &str) -> Result<CommandOutcome, String> {
-        let command = serde_json::from_str(json)
-            .and_then(serde_json::from_value)
-            .map_err(|e| e.to_string())?;
+        let command = serde_json::from_str(json).map_err(|e| e.to_string())?;
         Ok(self.execute_game(&command))
     }
 

@@ -145,6 +145,10 @@ codegen-units = 1
 strip = true
 
 [[example]]
+name = "protocol_host"
+required-features = ["host-protocols"]
+
+[[example]]
 name = "wasm_company"
 crate-type = ["cdylib"]
 required-features = ["company"]

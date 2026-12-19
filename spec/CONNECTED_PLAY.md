@@ -108,6 +108,16 @@ Use the last delivered `event_cursor` for that connection when building the next
 
 Keep the browser payload scoped to what the recipient may see. `snapshot_for` filters sites for presentation. It also includes company-wide fields. The game only consumes the [snapshot fields](../src/network.rs) it needs, so the host can omit tokens, traces and unrelated company data. Keep credentials and checkpoints outside the browser. Preserve integer identifiers when forwarding JSON.
 
+### Handle a batch in Rust
+
+A browser-connected Rust server can depend on `kwt-company` with its default features. The game and the host use the same [player messages](../crates/kwt-company/src/player.rs). Serialize `kwt_company::player::Control` separately for each connection. Decode the string from `networkTakeIntents()` with `serde_json::from_str::<kwt_company::player::Batch>`. The decoder checks the complete envelope, up to 32 requests and strictly increasing positive request numbers.
+
+1. Authenticate the connection and check its network and site permissions. Bind a request number to that connection, grant revision and intent. A matching retry gets the recorded outcome. Reject reuse with different content.
+2. Before applying each new request, recheck the control revision. A transfer earlier in the same batch can invalidate later input. Handle `Intent::Control` in your ownership policy.
+3. For an authorized `Intent::Command`, pass its `GameCommand` to `Company::execute_game`. Send the originating tab the request number and the serialized `kwt_company::server::CommandOutcome`. Record results with the company checkpoint before acknowledging durable writes.
+
+The [native protocol host](../examples/protocol_host.rs) decodes a fractional player limit, applies it to a restored visit and stops the session through OCPI. It uses one fixed authenticated controller for the example. The [Node implementation](../examples/connected/wasm-host.mjs) also demonstrates per-tab grants, bounded retries and handoff.
+
 ### One controller across all sites
 
 Control is assigned to an individual connection. The same person opening a second tab has a second connection. The host sends each tab an individualized view. For example, while a request is pending the current controller might receive

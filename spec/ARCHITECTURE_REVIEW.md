@@ -41,6 +41,8 @@ The [session tracker](../src/network/feedback.rs) correlates replies and discard
 - [x] **Acceptance.** The [host tests](../tools/network/test-connected.mjs) lose a reply, restore and resend. A second click carries a new number and applies once. A pending Stop retains the attempt and result across two restarts and produces one receipt. The [browser test](../v2/tests/embedded-3d.mjs) drops an actual HTTP response and checks handoff.
 - [x] **Clock.** The page receives the outcome separately, then includes the change in the next scheduled snapshot. [Session::push](../src/network.rs) requires a strictly newer tick. Joining or retrying does not advance the simulation.
 
+- [x] **Native embedders.** Grant and batch types now live with [the portable company](../crates/kwt-company/src/player.rs). The browser client uses those exact types. JSON decoding handles fractional limits in nested game commands. The [Rust protocol example](../examples/protocol_host.rs) restores an active company and both adapters before delivering a player limit and a roaming stop.
+
 ### 3. Make construction and settlement easier to audit
 
 - [x] **Meter and ledger.** [Interface 5](PROTOCOL_INTEGRATION.md#reconcile-a-charge) records the applied price on the meter. The [OCPI billing module](../crates/kwt-ocpi/src/billing.rs) freezes each applicable tariff, splits charging periods on rate changes and reconciles CDRs with completed Sessions during restore. The server and CPO use the ledger's posting rule. The [half-cent regression](../tools/network/test-billing.mjs) distinguishes $0.12 from $0.13 on a $0.125 sale.

@@ -10,13 +10,34 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 EXAMPLES = [
-    ("single-station", "kwt-engine", "station", ["northstar"]),
-    ("multi-site", "kwt-server", "multi_site", []),
-    ("company-host", "kwt-company", "company_host", []),
+    ("single-station", "crates/kwt-engine/examples/station.rs", ["kwt-engine"]),
+    ("multi-site", "crates/kwt-server/examples/multi_site.rs", ["kwt-server"]),
+    ("company-host", "crates/kwt-company/examples/company_host.rs", ["kwt-company"]),
+    ("protocol-host", "examples/protocol_host.rs", ["kwt-company", "kwt-ocpp", "kwt-ocpi", "serde_json"]),
 ]
 
 
-def check(directory, tag):
+def dependency(crate, tag, commit):
+    if crate == "serde_json":
+        return 'serde_json = "1"'
+    if commit:
+        reference = f"tag = {json.dumps(tag)}" if tag else f"rev = {json.dumps(commit)}"
+        source = f"git = {json.dumps(ROOT.as_uri())}, {reference}"
+    else:
+        source = f'path = {json.dumps(str(ROOT / "crates" / crate))}'
+    features = ', features = ["northstar"]' if crate == "kwt-engine" else ""
+    return f"{crate} = {{ {source}{features} }}"
+
+
+def check(directory, tag=None, revision=None):
+    commit = None
+    if tag or revision:
+        ref = f"refs/tags/{tag}" if tag else revision
+        commit = subprocess.check_output(
+            ["git", "rev-parse", "--verify", "--end-of-options", f"{ref}^{{commit}}"],
+            cwd=ROOT, text=True,
+        ).strip()
+        print(f"Testing Rust consumers at {commit}", flush=True)
     # Share compilation artifacts only. Cargo resolves each application on its own.
     target = Path(os.environ.get("CARGO_TARGET_DIR", directory / "target")).resolve()
     env = {**os.environ, "CARGO_TARGET_DIR": str(target)}
@@ -29,23 +50,19 @@ def check(directory, tag):
     env.pop("KWT_MAPS", None)
     run_dir = directory / "run"
     run_dir.mkdir()
-    for name, crate, source, features in EXAMPLES:
+    for name, source, crates in EXAMPLES:
         project = directory / name
         (project / "src").mkdir(parents=True)
-        package = ROOT / "crates" / crate
-        example = package / "examples" / f"{source}.rs"
         main = project / "src/main.rs"
-        if tag:
-            # Use the example and dependency from exactly the same local Git tag.
-            spec = f"refs/tags/{tag}:{example.relative_to(ROOT).as_posix()}"
-            main.write_bytes(subprocess.check_output(["git", "show", spec], cwd=ROOT))
-            origin = f"git = {json.dumps(ROOT.as_uri())}, tag = {json.dumps(tag)}"
+        if commit:
+            # The example must come from the same revision as the libraries.
+            main.write_bytes(subprocess.check_output(["git", "show", f"{commit}:{source}"], cwd=ROOT))
         else:
-            shutil.copyfile(example, main)
-            origin = f"path = {json.dumps(str(package))}"
+            shutil.copyfile(ROOT / source, main)
+        dependencies = "\n".join(dependency(crate, tag, commit) for crate in crates)
         (project / "Cargo.toml").write_text(
             f'[package]\nname = "{name}"\nversion = "0.1.0"\nedition = "2024"\n'
-            f'[workspace]\n[dependencies]\n{crate} = {{ {origin}, features = {json.dumps(features)} }}\n'
+            f'[workspace]\n[dependencies]\n{dependencies}\n'
         )
         subprocess.run(["cargo", "build"], cwd=project, env=env, check=True)
         exe = name + (".exe" if os.name == "nt" else "")
@@ -55,6 +72,9 @@ def check(directory, tag):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--tag", help="Check a local release tag instead of the working tree")
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--tag", help="Check a local release tag instead of the working tree")
+    source.add_argument("--rev", help="Resolve a local Git revision to a commit for a development trial")
+    args = parser.parse_args()
     with tempfile.TemporaryDirectory() as root:
-        check(Path(root), parser.parse_args().tag)
+        check(Path(root), args.tag, args.rev)

@@ -1,23 +1,10 @@
 //! Correlation for this game's input. IDs stay in the tab, outside the game
 //! commands and the company checkpoint. The host can reply in any order.
-use super::{Action, Intent, Operation, Order, Session, Snapshot, Transition};
+use super::{Action, Batch, Intent, Operation, Order, Session, Snapshot, Submission, Transition};
 use crate::resources::SiteId;
 use crate::ui::feedback::{Phase, Response};
 use kwt_server::{AttemptId, ChargerId, CommandOutcome, CommandStatus, Input, SessionId};
 use std::collections::{BTreeMap, VecDeque};
-
-/// A player action and its reply ID always travel together.
-#[derive(serde::Serialize)]
-pub struct Submission {
-    pub id: u32,
-    pub intent: Intent,
-}
-
-#[derive(serde::Serialize)]
-pub struct Batch {
-    pub revision: u32,
-    pub requests: Vec<Submission>,
-}
 
 #[derive(Clone, Copy, Debug)]
 enum Completion {

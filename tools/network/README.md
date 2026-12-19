@@ -10,16 +10,19 @@ For a repeatable experiment, run `node target/kwt-host/examples/scenario.mjs > o
 
 ## Embed the simulation in Rust
 
-Use Rust 1.97.1 or newer. Run the [single-station example](../../crates/kwt-engine/examples/station.rs) for fixed stepping and metering or the [two-site example](../../crates/kwt-server/examples/multi_site.rs) for a shared clock, charger commands, subscriptions and mid-charge recovery. The [company host](../../crates/kwt-company/examples/company_host.rs) adds a price change, a repair and an occupied visit across UTC midnight. It compares restored and uninterrupted runs.
+Use Rust 1.97.1 or newer. Run the [single-station example](../../crates/kwt-engine/examples/station.rs) for fixed stepping and metering or the [two-site example](../../crates/kwt-server/examples/multi_site.rs) for a shared clock, charger commands, subscriptions and mid-charge recovery. The [company host](../../crates/kwt-company/examples/company_host.rs) adds a price change, a repair and an occupied visit across UTC midnight. It compares restored and uninterrupted runs. The [protocol host](../../examples/protocol_host.rs) supervises admission through OCPP 2.0.1, restores an active visit, applies a 17.25 kW player limit and stops it through OCPI 2.3.0. It checks the callback, the OCPP end event, the physical receipt, the CDR and company revenue. The example supplies local replies. Use [the independent test](interop/README.md) for real WebSocket and HTTPS peers.
 
 ```sh
 cargo run --locked -p kwt-engine --features northstar --example station
 cargo run --locked -p kwt-server --example multi_site
 cargo run --locked -p kwt-company --example company_host
+cargo run --locked --no-default-features --features host-protocols --example protocol_host
 python3 tools/network/test_rust_consumers.py
 ```
 
-The last command creates fresh Cargo projects outside the workspace, builds each with only its public dependency and runs the binaries from a separate directory. Pass `--tag <local-release-tag>` to test a tagged checkout with Git dependencies. This check uses the tag's copy of each example. It leaves the workspace lockfile alone.
+The last command creates fresh Cargo projects outside the workspace, builds each with its own public dependencies and runs the binaries from a separate directory. Pass `--rev HEAD` to test the current commit or `--tag <local-release-tag>` to test a local release tag with Git dependencies. Both read the examples and all Kilowatt libraries from the same revision. It leaves the workspace lockfile alone.
+
+For a Rust server connected to the regular browser game, [handle the player batch](../../spec/CONNECTED_PLAY.md#handle-a-batch-in-rust) using the same Rust types as the client.
 
 For a new application, copy the example into `src/main.rs` and add the matching dependency. Substitute a tested Git tag for `<tag>` when a release is available.
 
@@ -30,6 +33,10 @@ kwt-engine = { git = "https://github.com/kwtycoon/kilowatt-tycoon", tag = "<tag>
 kwt-server = { git = "https://github.com/kwtycoon/kilowatt-tycoon", tag = "<tag>" }
 # The company host enables the server and re-exports it as kwt_company::server.
 kwt-company = { git = "https://github.com/kwtycoon/kilowatt-tycoon", tag = "<tag>" }
+# The protocol_host example uses kwt-company and the next three dependencies.
+kwt-ocpp = { git = "https://github.com/kwtycoon/kilowatt-tycoon", tag = "<tag>" }
+kwt-ocpi = { git = "https://github.com/kwtycoon/kilowatt-tycoon", tag = "<tag>" }
+serde_json = "1"
 ```
 
 `Maps::Bundled` uses the built-in assets. Pass the same map source to the engine when restoring. A server exposes the equipment directory at tick zero. The first scheduled step installs the hardware and enables physical commands and checkpointing. Switch the observed site by filtering `snapshot_for`. Only the host advances the shared clock. See the [network interface](../../spec/NETWORK_INTERFACE.md) for command outcomes and event cursors.

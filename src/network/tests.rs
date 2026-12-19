@@ -62,6 +62,8 @@ fn deliver(app: &mut App, network: &mut Company, expected: u32) {
         .resource_mut::<Session>()
         .take_batch()
         .unwrap();
+    // Deliver exactly the JSON a Rust embedding application receives.
+    let batch: Batch = serde_json::from_str(&serde_json::to_string(&batch).unwrap()).unwrap();
     assert_eq!(batch.revision, expected);
     let [
         Submission {

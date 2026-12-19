@@ -1,0 +1,164 @@
+//! A private Rust host for one supervised visit. The small CSMS and callback
+//! below are local fixtures. Production hosts authenticate the WebSocket and
+//! HTTP peer, check the command's scope and persist outcomes before replying.
+use kwt_company::Company;
+use kwt_company::player::{Batch, Intent};
+use kwt_company::server::{CommandStatus, Config, HZ, Layout, NetworkId};
+use kwt_ocpi::{Cpo, Request};
+use kwt_ocpp::{CommandSource, Frame, Station, Version};
+use serde_json::json;
+
+// Replace this exchange with a WebSocket negotiated as ocpp2.0.1.
+// The peer remembers its transaction while the station restarts.
+fn exchange(
+    company: &mut Company,
+    station: &mut Station,
+    transaction: &mut Option<String>,
+) -> Result<(), String> {
+    loop {
+        station.sync(company.network())?;
+        station.dispatch(|command| company.execute(command))?;
+        let frames = station.take_outbound();
+        if frames.is_empty() {
+            return Ok(());
+        }
+        for frame in frames {
+            let Frame::Call {
+                id,
+                action,
+                payload,
+            } = frame
+            else {
+                return Err("unexpected station response".into());
+            };
+            let payload = match action.as_str() {
+                "BootNotification" => json!({
+                    "status": "Accepted", "interval": 30, "currentTime": company.clock().utc
+                }),
+                "Heartbeat" => json!({"currentTime": company.clock().utc}),
+                "Authorize" => json!({"idTokenInfo": {"status": "Accepted"}}),
+                "StatusNotification" => json!({}),
+                "TransactionEvent" => {
+                    let id = payload["transactionInfo"]["transactionId"]
+                        .as_str()
+                        .ok_or("missing transaction")?;
+                    if payload["eventType"] == "Started" {
+                        assert!(transaction.replace(id.to_owned()).is_none());
+                    }
+                    assert_eq!(transaction.as_deref(), Some(id));
+                    if payload["eventType"] == "Ended" {
+                        assert_eq!(payload["triggerReason"], "RemoteStop");
+                        transaction.take();
+                    }
+                    json!({})
+                }
+                _ => return Err(format!("unexpected station call {action}")),
+            };
+            station.receive_frame(Frame::Result { id, payload })?;
+        }
+    }
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let site = Config {
+        supervised: true,
+        admission_timeout_ticks: Some((30 * HZ) as u32),
+        arrivals_until: 1,
+        ..Config::accelerated(1, Layout::Edison)
+    };
+    let mut company = Company::with_epoch(
+        NetworkId::new("example")?,
+        "2027-04-01T12:00:00Z".parse()?,
+        vec![site],
+    )?;
+    let network = company.network();
+    let charger = network.equipment().next().ok_or("missing cabinet")?.id;
+    let mut station = Station::new(network, charger, Version::V201, network.epoch())?;
+    let config = kwt_ocpi::Config {
+        push: false,
+        ..Default::default()
+    };
+    let mut cpo = Cpo::new(network, config, network.epoch())?;
+    let mut transaction = None;
+    station.connected();
+
+    // One clock. A poll or a protocol callback never adds simulation time.
+    for _ in 0..35 * HZ {
+        company.step();
+        exchange(&mut company, &mut station, &mut transaction)?;
+        cpo.sync(company.network())?;
+    }
+    let active = cpo.sessions().next().ok_or("no active session")?;
+    assert!(active.kwh > 0.0 && transaction.is_some());
+    let session = active.id.clone();
+
+    // Save the entire group at one boundary. There are no outstanding
+    // commands in this example. An asynchronous host must retain those too.
+    station.disconnected();
+    let device = station.checkpoint(company.network())?;
+    let roaming = cpo.checkpoint(company.network())?;
+    company = Company::restore(&company.checkpoint()?)?;
+    station = Station::restore(company.network(), &device)?;
+    cpo = Cpo::restore(company.network(), &roaming)?;
+    station.connected();
+
+    // This fixture has one authenticated controller, grant revision 7,
+    // and one request. Decode the same batch networkTakeIntents sends.
+    let input = json!({"revision":7,"requests":[{"id":1,"intent":{"command":{
+        "network_id":"example", "site":1, "installation":0, "charger_id":charger,
+        "action":{"kind":"operate","input":{"kind":"limit","outlet":0,"kw":17.25}}
+    }}}]});
+    let batch: Batch = serde_json::from_str(&input.to_string())?;
+    assert_eq!(batch.revision, 7);
+    for request in batch.requests {
+        let Intent::Command(command) = request.intent else {
+            return Err("control transfers belong to the host".into());
+        };
+        let outcome = company.execute_game(&command);
+        assert_eq!(outcome.status, CommandStatus::Applied);
+        // Return (request.id, outcome) only to this controller.
+    }
+    company.step();
+    exchange(&mut company, &mut station, &mut transaction)?;
+    cpo.sync(company.network())?;
+    assert_eq!(company.network().outlet(charger).unwrap().kw, 17.25);
+
+    // An accepted command still needs an authoritative decision and a
+    // physical stop. A real host resolves the URL against its partner list.
+    let callback = "https://example.invalid/stop";
+    let stop = Request::post(
+        "commands/STOP_SESSION",
+        "request-1",
+        json!({
+            "session_id": session, "response_url": callback
+        }),
+    );
+    assert_eq!(cpo.handle_request(&stop).body["data"]["result"], "ACCEPTED");
+    cpo.dispatch(|command| company.execute(command))?;
+    company.step();
+    exchange(&mut company, &mut station, &mut transaction)?;
+    cpo.sync(company.network())?;
+    let responses = cpo.take_outbound();
+    assert_eq!(responses.len(), 1);
+    assert_eq!(responses[0].path, callback);
+    assert_eq!(responses[0].body["result"], "ACCEPTED");
+    cpo.receive_response(responses[0].id, &json!({"status_code": 1000}))?;
+
+    let cdr = cpo.cdrs().next().ok_or("missing charge detail record")?;
+    let report = company.business_report();
+    let audit = &report.locations[0].chargers[0];
+    assert!(transaction.is_none());
+    assert_eq!(cdr.session_id.as_ref(), Some(&session));
+    assert_eq!(cdr.total_energy, audit.energy_wh / 1000.);
+    assert_eq!(
+        cdr.total_cost.before_taxes,
+        audit.charging_revenue_cents as f64 / 100.
+    );
+    let frame = company.snapshot_for(|_| true);
+    assert_eq!(frame["sites"][0]["outlets"][0]["receipts"], 1);
+    println!(
+        "One restarted visit, {:.3} kWh, {} cents",
+        cdr.total_energy, audit.charging_revenue_cents
+    );
+    Ok(())
+}

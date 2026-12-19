@@ -3,14 +3,13 @@
 use bevy::prelude::*;
 use kwt_engine::headless::{Maps, Plan};
 use kwt_server::{Layout, NetworkId, Operation, Transition};
-use serde::{Deserialize, Serialize};
 
 pub use company::{Action, Company, CompanyFrame, GameCommand, Hero, Order, Property};
 use kwt_company::company;
 mod feedback;
 mod notices;
 pub(crate) use feedback::action_label;
-pub use feedback::{Batch, Submission};
+pub use kwt_company::player::{Batch, Control, ControlRequest, Intent, Submission};
 mod projection;
 pub use projection::{Cabinet, Displayed, NetworkVehicle};
 #[cfg(test)]
@@ -19,35 +18,6 @@ mod tests;
 pub use kwt_company::observation::{Person, Site, Snapshot, Technician};
 #[cfg(test)]
 mod company_tests;
-
-/// Host-provided, per-connection view of network-wide control. A new
-/// revision invalidates all pending input, including an old handoff.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
-pub struct Control {
-    pub revision: u32,
-    pub owner: Option<String>,
-    pub yours: bool,
-    pub requested_by: Option<String>,
-    #[serde(default)]
-    pub waiting: bool,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ControlRequest {
-    Request,
-    Handoff,
-    Release,
-}
-
-/// The bridge returns the command unchanged along with the revision it
-/// was issued under. Only the host can authorize the sender.
-#[derive(Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Intent {
-    Command(GameCommand),
-    Control(ControlRequest),
-}
 
 #[derive(Resource, Default)]
 pub struct Session {
@@ -143,7 +113,7 @@ impl Session {
     }
 
     fn enqueue(&mut self, intent: Intent) -> Result<(), &'static str> {
-        if self.pending.len() >= 32 {
+        if self.pending.len() >= kwt_company::player::MAX_REQUESTS {
             return Err("waiting for host");
         }
         let request = feedback::Request::new(
