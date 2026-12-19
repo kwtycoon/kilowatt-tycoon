@@ -40,7 +40,7 @@ try {
         if (file.includes('/js/site/')) return true
         return ['launch.js', 'audio.js', 'protocol_feed.js', 'protocol_model.js', 'kwwhat_report.js'].includes(basename(file))
       }
-      return !['analytics', 'asset_preview.html', 'logokit', 'landing', 'landing.css'].includes(basename(file)) &&
+      return !['analytics', 'asset_preview.html', 'landing', 'landing.css'].includes(basename(file)) &&
         !/\.tiled-(project|session)$/.test(file)
     })
   }

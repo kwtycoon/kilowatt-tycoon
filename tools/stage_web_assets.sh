@@ -3,7 +3,7 @@
 # source tree, node_modules, prototype build, or playtest recordings.
 set -eu
 stage=${TRUNK_STAGING_DIR:?Run this hook through Trunk}
-find "$stage/assets" \( -name '*.tiled-session' -o -name '*.tiled-project' -o -name '*.svg' -o -name '*.hash' -o -name '.DS_Store' \) -delete
+find "$stage/assets" \( -name 'asset_preview.html' -o -name '*.tiled-session' -o -name '*.tiled-project' -o -name '*.svg' -o -name '*.hash' -o -name '.DS_Store' \) -delete
 
 # Both views use the launch screen. Keep it independent of the 3D asset path.
 mkdir -p "$stage/assets/ui/icons"

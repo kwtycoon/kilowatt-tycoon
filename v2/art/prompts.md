@@ -1,6 +1,6 @@
 # Quick Charge Express art sources
 
-Built-in ImageGen was used with [the approved concept](../../artwork/v2/quick-charge-express-classic.png) as a reference. Keep alpha for the three foreground sheets. After replacing a sheet, check the source rectangles and anchors in [layout.json](../src/layout.json) against a fresh capture.
+Built-in ImageGen was used with the approved concept as a reference. Keep alpha for the three foreground sheets. After replacing a sheet, check the source rectangles and anchors in [layout.json](../src/layout.json) against a fresh capture.
 
 ## site.png
 

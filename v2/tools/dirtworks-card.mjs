@@ -9,7 +9,7 @@ const asset = file => resolve(import.meta.dirname, '../../assets', file)
 
 export async function endCard (file, french, scale) {
   const mark = await sharp(asset('ui/logo_full.png')).trim().resize(1250).png().toBuffer()
-  const font = await readFile(asset('logokit/Fonts/Unbounded-VariableFont_wght.ttf'))
+  const font = await readFile(asset('ui/fonts/Unbounded-VariableFont_wght.ttf'))
   const browser = await chromium.launch({ headless: true, args: ['--mute-audio', '--disable-gpu'] })
   try {
     const page = await browser.newPage()

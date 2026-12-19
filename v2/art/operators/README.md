@@ -8,7 +8,7 @@ The character picker, pause menu and station use the same three articulated mode
 | Mallard McCharge | A broad-shouldered drake in a worn pinstripe suit with leather elbow patches, gloves, a coffee, a case and welted lace-ups. | [Sculpt](../../tools/operators/mallard.py) · [Original portrait](../../../assets/characters/Main/Mallard.png) | [mallard.glb](mallard.glb) |
 | Doc Volt Raccoon | A raccoon in a work coat, with a field meter, a thumb tucked in his pocket and treaded boots. | [Sculpt](../../tools/operators/doc.py) · [Original portrait](../../../assets/characters/Main/Raccoon.png) | [doc.glb](doc.glb) |
 
-The [operator studies](../../../artwork/v2/ant/index.html) compare the Pit Chief, Stationmaster and Power Lifter concepts with Antonia’s current in-game portrait. All three operators use locally generated Blender geometry and materials.
+All three operators use locally generated Blender geometry and materials.
 
 ## Inspect in the game
 

@@ -136,7 +136,7 @@ async function graphics(dir, lines, fr, scale, extended) {
       scale,
       extended,
       font: (await readFile(join(root, 'v2/art/Lato-Bold.ttf'))).toString('base64'),
-      brand: (await readFile(asset('logokit/Fonts/Unbounded-VariableFont_wght.ttf'))).toString('base64'),
+      brand: (await readFile(asset('ui/fonts/Unbounded-VariableFont_wght.ttf'))).toString('base64'),
       logo: (await sharp(asset('ui/logo_full.png')).trim().resize(890).png().toBuffer()).toString('base64'),
     })
     return await Promise.all(

@@ -1,4 +1,4 @@
-/* Uppercase display subset of the Unbounded wordmark font in assets/logokit. */
+/* Uppercase display subset of the Unbounded wordmark font in assets/ui/fonts. */
 @font-face {
   font-family: Unbounded;
   src: url("../ui/landing/unbounded.woff") format("woff");

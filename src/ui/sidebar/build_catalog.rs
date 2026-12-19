@@ -105,7 +105,7 @@ fn labels(
     mut labels: Query<(Entity, &mut TextFont), Added<TextFont>>,
 ) {
     let face =
-        face.get_or_insert_with(|| assets.load("logokit/Fonts/Unbounded-VariableFont_wght.ttf"));
+        face.get_or_insert_with(|| assets.load("ui/fonts/Unbounded-VariableFont_wght.ttf"));
     for (entity, mut font) in &mut labels {
         if parents.iter_ancestors(entity).any(|p| sidebar.contains(p)) {
             font.font = face.clone();
