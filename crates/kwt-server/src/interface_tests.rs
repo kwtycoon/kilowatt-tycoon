@@ -45,6 +45,40 @@ fn first(n: &Network) -> &Outlet {
 }
 
 #[test]
+fn advertised_cabinets_accept_limits_before_the_clock_starts() {
+    for &layout in Layout::ALL {
+        let mut n = Network::new(vec![Config::new(1, layout)]).unwrap();
+        let installed: Vec<_> = n.equipment().collect();
+        for unit in &installed {
+            let limit = Operation::Limit {
+                charger: unit.id,
+                kw: Some(17.25),
+                until: None,
+            };
+            let result = issue(&mut n, limit);
+            assert_eq!(result.status, Applied, "{layout:?} {result:?}");
+            assert_eq!(result.tick, 0);
+        }
+        assert_eq!(n.tick, 0);
+        n.step();
+        assert_eq!(n.equipment().collect::<Vec<_>>(), installed);
+        let mut restored = Network::restore(&n.checkpoint().unwrap()).unwrap();
+        for network in [&mut n, &mut restored] {
+            let station = network.sites.get_mut(&1).unwrap();
+            assert!(
+                station
+                    .observations()
+                    .outlets
+                    .iter()
+                    .all(|o| o.limit == Some(17.25))
+            );
+            let w = station.world_mut();
+            assert_eq!(w.query::<&Charger>().iter(w).count(), installed.len());
+        }
+    }
+}
+
+#[test]
 fn seeded_wear_targets_the_same_physical_chargers_after_restore() {
     use bevy::ecs::system::RunSystemOnce;
     use kwt_engine::{faults::StationFaults, headless::FaultRolls};

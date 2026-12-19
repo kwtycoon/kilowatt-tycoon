@@ -283,6 +283,15 @@ impl Station {
         })
     }
 
+    /// Make chargers addressable before the first simulation tick. Call
+    /// after setting fault policy. Otherwise startup installs them on step.
+    pub fn install_equipment(&mut self) -> Result<(), String> {
+        use bevy::ecs::system::RunSystemOnce;
+        self.world_mut()
+            .run_system_once(install)
+            .map_err(|e| e.to_string())
+    }
+
     /// Identity of the installed map, dependencies and equipment.
     pub fn layout_revision(&self) -> [u8; 32] {
         self.layout_revision
@@ -345,6 +354,9 @@ fn install(
     mut site: ResMut<StationSite>,
     ids: Option<Res<installation::UnitIds>>,
 ) {
+    if site.root.is_some() {
+        return;
+    }
     let installation = SiteInstallation::spawn(&mut commands, site.id, Vec2::ZERO);
     site.root = Some(installation.root);
     commands

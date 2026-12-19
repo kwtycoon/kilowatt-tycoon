@@ -183,7 +183,17 @@ impl Station {
                 .app_mut()
                 .insert_resource(kwt_engine::headless::FaultRolls::seeded(config.seed));
         }
-        Ok(Self::attach(engine, config))
+        // The public directory and protocol adapters are live at tick
+        // zero. Install and configure exactly that equipment before an
+        // operator can address it, without stepping the world or clock.
+        use bevy::ecs::system::RunSystemOnce;
+        engine.install_equipment()?;
+        let mut station = Self::attach(engine, config);
+        station
+            .world_mut()
+            .run_system_once(control::configure)
+            .map_err(|e| e.to_string())?;
+        Ok(station)
     }
 
     fn attach(mut engine: EngineStation, config: Config) -> Self {
