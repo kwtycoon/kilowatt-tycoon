@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { readFile, writeFile, stat, readdir, rename } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const [, , mode, output] = process.argv
 const root = resolve(output)
@@ -113,6 +113,10 @@ if (mode === 'host') {
     console.log('Game and host release manifest written to ' + manifest)
   } else {
     assert.deepEqual(info, JSON.parse(await readFile(manifest)))
+    // The browser serves the unpacked game. Its asset packs, compressed
+    // engine and protocol viewer must match the archive tested by the host.
+    const compare = fileURLToPath(new URL('./verify_archives.py', import.meta.url))
+    execFileSync('python3', [compare, root], { stdio: 'inherit' })
     console.log('Verified game and host bindings, entry point and archives in ' + manifest)
     if (mode === 'record-peers' || mode === 'verify-peers') await peers(info, host)
   }
