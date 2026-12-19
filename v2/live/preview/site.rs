@@ -218,7 +218,7 @@ impl Seed {
         // Start at each authored foundation. A large site may need a bank
         // of units. Additional foundations must pass normal placement rules.
         let (x, y) = match self.kind() {
-            ParkingLot => (13, 1),
+            ParkingLot | Curbside => (13, 1),
             GasStation => (14, 1),
             FleetDepot => (4, 6),
             Marina => (2, 9),

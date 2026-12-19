@@ -127,6 +127,7 @@ impl Network {
                 .get_mut(&a.location.0)
                 .expect("validated location");
             s.engine.site_mut().arrivals.drivers.push(DriverData {
+                max_charge_kw: None,
                 evcc_id: Some(format!(
                     "{:04X}{:08X}",
                     a.location.0 as u16,

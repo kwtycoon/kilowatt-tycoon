@@ -15,7 +15,7 @@ pub struct ServiceSite<'a> {
     pub root: Option<Entity>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub struct RepairPolicy {
     pub warranty: WarrantyTier,
     pub operator_time: f32,

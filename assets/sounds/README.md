@@ -1,6 +1,6 @@
 # Kilowatt Tycoon audio
 
-The original 15 instrumental recordings were made with Eleven Music v2 on the Starter plan on December 17, 2026. Frostpeak adds two locally synthesized performances. The stereo Vorbis edits in `score/` run for 16 minutes 58 seconds in total. Each station has a separate performance at 2×. Changing speed crossfades the two performances, keeping both playheads. Repairs bring in a quieter piece while the station pair waits.
+The original 15 instrumental recordings were made with Eleven Music v2 on the Starter plan on December 17, 2026. Frostpeak and Canal Street each add two locally synthesized performances. The 19 stereo Vorbis edits in `score/` run for 18 minutes 46 seconds in total. Each station has a separate performance at 2×. Changing speed crossfades the two performances, keeping both playheads. Repairs bring in a quieter piece while the station pair waits.
 
 | Station | 1× performance | 2× performance | Filename stem |
 | --- | --- | --- | --- |
@@ -11,6 +11,7 @@ The original 15 instrumental recordings were made with Eleven Music v2 on the St
 | Breakwater Marina | Kingston Blue · 90 BPM | Full Wake · 112 BPM | `marina` |
 | Dirtworks Depot | Bedrock · 98 BPM | Haul Road · 122 BPM | `dirtworks` |
 | Frostpeak Resort | First Chair · 96 BPM | Powder Run · 128 BPM | `frostpeak` |
+| Canal Street | Canal Café · 96 BPM | Bridge Rush · 120 BPM | `canal-street` |
 
 Each stem has a `.ogg` and a `-fast.ogg` file. The browser and native loading screen use **First Light** (`ignition.ogg`, 100 BPM). Company setup uses **Open for Business** (`dispatch.ogg`, 104 BPM). Service uses **On the Bench** (`bench.ogg`, 88 BPM).
 

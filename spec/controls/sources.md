@@ -19,7 +19,7 @@ In [browser surfaces](browser.md), `Html` names an input or button ID in [index.
 | Cover | [WarrantyTier](../../crates/kwt-engine/src/technician/billing.rs) |
 | Energy | [Field](../../v2/live/energy.rs) |
 | Stats | [Field](../../v2/live/dashboard.rs) |
-| Usage | [TrafficLevel](../../src/resources/demand.rs) |
+| Usage | [TrafficLevel](../../crates/kwt-engine/src/lifecycle/schedule.rs) |
 | Tool | [BuildTool](../../src/resources/build_state.rs) |
 | Kit | [Pick](../../v2/live/hud/kit.rs) |
 | Lead | [Wiring](../../src/systems/garage.rs) |

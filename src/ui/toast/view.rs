@@ -36,7 +36,8 @@ pub struct Control {
 
 struct Face<'a> {
     owner: Entity,
-    solo: bool,
+    #[cfg(feature = "v2")]
+    can_apply: bool,
     font: Handle<Font>,
     server: &'a AssetServer,
     classic: Option<&'a ImageAssets>,
@@ -81,10 +82,19 @@ impl Face<'_> {
 
     fn action(&self, p: &mut ChildSpawnerCommands, action: NoticeAction) {
         let quiet = matches!(action, NoticeAction::MuteTips);
+        #[cfg(feature = "v2")]
+        let action = if !self.can_apply
+            && matches!(action, NoticeAction::Limit(_) | NoticeAction::Sell(_))
+        {
+            NoticeAction::Review
+        } else {
+            action
+        };
         let label = match action {
-            NoticeAction::Limit(_) | NoticeAction::Sell(_) if !self.solo => {
-                "Review power controls".into()
-            }
+            #[cfg(feature = "v2")]
+            NoticeAction::Review => "Review power controls".into(),
+            #[cfg(feature = "v2")]
+            NoticeAction::Admission(..) => "Review visit".into(),
             NoticeAction::Limit(fraction) => {
                 format!("Set charging power to {:.0}%", fraction * 100.)
             }
@@ -116,6 +126,10 @@ impl Face<'_> {
         ));
         if let NoticeAction::Inspect(charger) = action {
             button.insert(FaultRow(charger));
+        }
+        #[cfg(feature = "v2")]
+        if let NoticeAction::Admission(charger, attempt) = action {
+            button.insert((FaultRow(charger), crate::ui::InspectContact(attempt)));
         }
         button.with_child(self.text(label, 14., if quiet { DIM } else { PANEL }));
     }
@@ -234,10 +248,6 @@ pub(in crate::ui) fn mount_notices(
     if messages.is_empty() {
         return;
     }
-    let solo = crate::states::solo_play(
-        #[cfg(feature = "v2")]
-        session,
-    );
     let (history, children) = &mut *container;
     let reading = modal.is_open && modal.page == RecordsPage::Notifications;
     // Children retain producer order, even if two unlocks share a frame.
@@ -249,12 +259,15 @@ pub(in crate::ui) fn mount_notices(
             .site
             .and_then(|site| sites.get_site(site))
             .map(|s| s.name.clone());
-        let id = history.record(msg, &clock, station, reading);
+        let id = msg
+            .recorded
+            .unwrap_or_else(|| history.record(msg, &clock, station, reading));
         let tone = msg.kind.accent();
         let badge = msg.kind.badge();
         let face = Face {
             owner: entity,
-            solo,
+            #[cfg(feature = "v2")]
+            can_apply: crate::ui::station_restriction(session.as_deref()).is_none(),
             server: &server,
             font: if custom.is_some() {
                 server.load("kw://v2/art/Lato-Bold.ttf")

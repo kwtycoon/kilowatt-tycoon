@@ -175,12 +175,9 @@ pub fn driver_spawn_system(
             };
 
             // Apply character perk multiplier if CustomerMagnet is active
-            let customer_perk_multiplier = match profile.active_perk() {
-                Some(crate::resources::CharacterPerk::CustomerMagnet { demand_multiplier }) => {
-                    demand_multiplier
-                }
-                _ => 1.0,
-            };
+            let customer_perk_multiplier = profile
+                .character
+                .map_or(1., crate::resources::CharacterKind::walk_in_multiplier);
             let capacity_multiplier =
                 crate::resources::demand::capacity_demand_multiplier(charger_count);
             let scenario_multiplier = site_state.scenario_effects.demand_multiplier();
@@ -249,6 +246,25 @@ pub fn queue_assignment_system(
         && let Some(site) = sites.visit_site(id)
     {
         visits.promote(site, clock.game_time);
+    }
+}
+
+/// Physical handoffs finish in PostUpdate. Read the release in Last, before
+/// another visit can use the same head. Connected play only projects it.
+pub(super) fn settle_idle_fees(
+    clock: Res<GameClock>,
+    mut sites: ResMut<MultiSiteManager>,
+    mut game: ResMut<GameState>,
+    mut units: Query<(&crate::components::BelongsToSite, &mut Charger)>,
+) {
+    for (owner, mut unit) in &mut units {
+        if unit.idle.is_some_and(|i| i.end.is_none())
+            && let Some(fee) = unit.collect_idle(f64::from(clock.total_game_time))
+            && let Some(site) = sites.get_site_mut(owner.site_id)
+        {
+            site.total_revenue += fee;
+            game.record_idle_fee(fee);
+        }
     }
 }
 
@@ -395,17 +411,11 @@ pub fn charging_system(
                 left_events.write(driver.departure(driver_entity, 0.));
                 return;
             }
-            // Accumulate video ad revenue if enabled (only while actively charging with power > 0).
-            // Revenue is flushed to the ledger at session completion, not per-frame.
-            if charger.video_ad_enabled && delivery.power_kw > 0.0 {
-                let ad_rate_per_second =
-                    site_state.service_strategy.ad_space_price_per_hour / 3600.;
-                let ad_revenue_this_frame = ad_rate_per_second * delta_game_seconds;
-                charger.total_ad_revenue += ad_revenue_this_frame;
-                charger.pending_ad_revenue += ad_revenue_this_frame;
-
-                site_state.total_revenue += ad_revenue_this_frame;
-            }
+            site_state.total_revenue += site_state.service_strategy.accrue_ads(
+                charger,
+                delta_game_seconds,
+                delivery.power_kw,
+            );
 
             if delivery.complete {
                 // Check for connector jam BEFORE completing the session
@@ -485,6 +495,11 @@ pub fn charging_system(
                     driver,
                     fleet,
                     game_clock.game_time,
+                );
+
+                charger.begin_idle(
+                    f64::from(game_clock.total_game_time),
+                    site_state.service_strategy.idle_fee_min,
                 );
 
                 if let (Some(art), Some(images)) = (&image_assets, &images)
@@ -578,5 +593,123 @@ pub fn frustrated_driver_system(
             &mut left,
             || record_failure(&mut game, -5),
         );
+    }
+}
+
+#[cfg(test)]
+mod idle_tests {
+    use super::*;
+    use crate::{
+        components::BelongsToSite,
+        resources::{GameSpeed, SiteArchetype},
+    };
+
+    #[test]
+    fn completed_physical_visit_bills_only_while_still_plugged_in() {
+        let id = SiteId(1);
+        let mut sites = MultiSiteManager::default();
+        sites.viewed_site_id = Some(id);
+        let mut lot = SiteState::new(
+            id,
+            SiteArchetype::ParkingLot,
+            "Test".into(),
+            500.,
+            1.,
+            1,
+            (16, 13),
+        );
+        lot.service_strategy.idle_fee_min = 0.75;
+        sites.owned_sites.insert(id, lot);
+        let mut time = Time::<()>::default();
+        time.advance_by(std::time::Duration::from_secs(1));
+        let mut clock = GameClock::default();
+        clock.set_speed(GameSpeed::RealTime);
+        clock.game_time = 100.;
+        clock.total_game_time = 100.;
+        let mut app = App::new();
+        app.insert_resource(sites)
+            .insert_resource(clock)
+            .insert_resource(time)
+            .init_resource::<GameState>()
+            .init_resource::<TechnicianState>()
+            .add_message::<ChargingCompleteEvent>()
+            .add_message::<DriverLeftEvent>()
+            .add_message::<ChargerFaultEvent>()
+            .add_systems(Update, charging_system)
+            .add_systems(Last, settle_idle_fees);
+        let mut unit = Charger {
+            connector_jam_chance: 0.,
+            is_charging: true,
+            allocated_power_kw: 20.,
+            ..default()
+        };
+        unit.mate_connector(0, 10.);
+        let cabinet = app.world_mut().spawn((unit, BelongsToSite::new(id))).id();
+        app.world_mut().spawn((
+            Driver {
+                id: "physical".into(),
+                assigned_charger: Some(cabinet),
+                state: DriverState::Charging,
+                charge_needed_kwh: 0.001,
+                ..default()
+            },
+            BelongsToSite::new(id),
+        ));
+        app.update();
+        let read = |app: &App| {
+            let game = app.world().resource::<GameState>();
+            let lot = app
+                .world()
+                .resource::<MultiSiteManager>()
+                .active_site()
+                .unwrap();
+            let unit = app.world().get::<Charger>(cabinet).unwrap();
+            assert_eq!(
+                (
+                    game.sessions_completed,
+                    game.daily_history.current_day.sessions,
+                    lot.total_sessions
+                ),
+                (1, 1, 1)
+            );
+            assert_eq!(
+                game.total_energy_delivered_kwh,
+                unit.total_energy_delivered_kwh
+            );
+            assert_eq!(unit.receipt.as_ref().unwrap().serial, 1);
+            assert_eq!(unit.idle.unwrap().start, 100.);
+            assert!(game.ledger.is_balanced());
+            (
+                game.ledger.cash_balance(),
+                lot.total_revenue,
+                unit.total_revenue,
+                game.total_energy_delivered_kwh,
+            )
+        };
+        let before = read(&app);
+        app.world_mut()
+            .resource_mut::<MultiSiteManager>()
+            .active_site_mut()
+            .unwrap()
+            .service_strategy
+            .idle_fee_min = 2.;
+        app.world_mut().resource_mut::<GameClock>().total_game_time = 190.;
+        app.update();
+        assert_eq!(read(&app), before);
+        app.world_mut()
+            .get_mut::<Charger>(cabinet)
+            .unwrap()
+            .release_connector(190.);
+        app.update();
+        let after = read(&app);
+        // 90 seconds at the original $0.75 per minute rounds once to $1.13.
+        assert_eq!(after.0 - before.0, rust_decimal::Decimal::new(113, 2));
+        assert_eq!(
+            (after.1, after.2, after.3),
+            (before.1 + 1.13, before.2 + 1.13, before.3)
+        );
+        app.world_mut().resource_mut::<GameClock>().total_game_time = 300.;
+        app.update();
+        assert_eq!(read(&app), after);
     }
 }

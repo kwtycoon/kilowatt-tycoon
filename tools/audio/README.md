@@ -4,7 +4,7 @@ The game reads the [finished score](../../assets/sounds/README.md) and synthesiz
 
 ## Generating new takes
 
-For the two original Frostpeak loops, run `python3 tools/audio/frostpeak.py` with the Python requirements installed. It writes both files to `assets/sounds/score/` locally. The arrangement and synthesis are in [frostpeak.py](frostpeak.py).
+With the [Python requirements](requirements.txt) installed, run `python3 tools/audio/frostpeak.py` for Frostpeak Resort or `python3 tools/audio/canal.py` for Canal Street. Each script synthesizes both station loops locally in `assets/sounds/score/`. [Canal Street](canal.py) uses the instruments in [Frostpeak](frostpeak.py).
 
 Run the following from the repository root with the [ElevenLabs CLI](https://elevenlabs.io/docs/eleven-agents/operate/cli) installed. The CLI uses its own login or an exported `ELEVENLABS_API_KEY`. Keep credentials out of the repository and the browser build.
 

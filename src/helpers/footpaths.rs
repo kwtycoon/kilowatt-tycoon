@@ -16,6 +16,21 @@ pub const PAVEMENT: f32 = 0.13;
 pub const RECESS: f32 = 2.28;
 pub const LAWN_TOP: f32 = 0.049;
 
+/// Offsets from a sidewalk tile's centre, shared by the street mesh and
+/// pedestrian routes on both the campaign map and imported street blocks.
+pub mod curb {
+    use bevy::prelude::*;
+
+    pub const TOP: f32 = 0.1185;
+    pub const PLANTER_X: f32 = 0.37;
+    pub const LAMP: Vec2 = vec2(1.26, -1.45);
+    pub const POST: Vec2 = vec2(1.36, 1.61);
+
+    pub fn road_side(column: i32) -> f32 {
+        if column % 8 == 5 { 1. } else { -1. }
+    }
+}
+
 pub mod bay {
     use bevy::prelude::*;
     pub const PITCH: f32 = crate::helpers::SiteProjection::TILE_METERS;
@@ -134,6 +149,7 @@ pub fn step(current: Vec2, route: &mut Vec<Vec2>, mut budget: f32) -> Vec2 {
 enum Surface {
     Level,
     Lawn,
+    Paving,
     Blocked,
 }
 
@@ -242,6 +258,35 @@ impl Footpaths {
                     floor.pads.push(pose);
                     continue;
                 }
+                Sidewalk | LightPole | StreetTree if site.archetype == SiteArchetype::Curbside => {
+                    // Leave a path on the road side of the café tables.
+                    // Both zebra crossings run between pairs of short posts.
+                    let side = curb::road_side(x);
+                    let half = bay::PITCH * 0.5;
+                    floor.paint(p, Vec2::splat(half), Surface::Paving);
+                    if grid.get_content(x - side as i32, y) == OfficeBackdrop {
+                        floor.block(p - Vec2::X * side * 0.65, vec2(1.35, half));
+                    }
+                    match tile.content {
+                        StreetTree => floor.block(
+                            p + Vec2::X * side * curb::PLANTER_X,
+                            vec2(0.84, 1.66) + Vec2::splat(PAD),
+                        ),
+                        LightPole => {
+                            floor.block(p + curb::LAMP * vec2(side, 1.), Vec2::splat(0.25 + PAD))
+                        }
+                        _ if y == 1 || y == grid.entry_pos.1 - 1 => {
+                            for dz in [-1., 1.] {
+                                floor.block(
+                                    p + curb::POST * vec2(side, dz),
+                                    Vec2::splat(0.12 + PAD),
+                                );
+                            }
+                        }
+                        _ => {}
+                    }
+                    continue;
+                }
                 Grass | Empty => {
                     // The quarry shoulder and the resort's packed snow sit
                     // flush with the road. Other maps render a raised verge.
@@ -346,7 +391,7 @@ impl Footpaths {
             .min(self.size - IVec2::ONE);
         for y in lo.y..=hi.y {
             for x in lo.x..=hi.x {
-                // Tile iteration is unordered. Painting the lawn must never
+                // Tile iteration is unordered. Painting a surface must never
                 // clear the safety margin of an adjacent structure.
                 let cell = &mut self.surface[(y * self.size.x + x) as usize];
                 if *cell != Surface::Blocked {
@@ -376,11 +421,10 @@ impl Footpaths {
         if !self.quarry && at.x < self.west && (at.y - self.entry + 2.).abs() > 4. {
             return PAVEMENT;
         }
-        if self
-            .id(self.cell(at))
-            .is_some_and(|i| self.surface[i] == Surface::Lawn)
-        {
-            return LAWN_TOP;
+        match self.id(self.cell(at)).map(|i| self.surface[i]) {
+            Some(Surface::Lawn) => return LAWN_TOP,
+            Some(Surface::Paving) => return curb::TOP,
+            _ => {}
         }
         for b in &self.pads {
             let p = b.rotation.inverse() * (vec3(at.x, 0., at.y) - b.translation);

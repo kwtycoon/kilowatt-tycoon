@@ -1557,9 +1557,10 @@ mod tests {
         assert!(forward.distance(-Vec2::Y * RUN_SPEED * 0.1) < 1e-5);
     }
 
-    fn authored_site(name: &str) -> SiteState {
+    fn authored_site(kind: SiteArchetype) -> SiteState {
         let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join(format!("assets/maps/{name}.tmx"));
+            .join("assets")
+            .join(kind.map_path());
         let map = tiled::Loader::new().load_tmx_map(source).unwrap();
         let template = extract_template_from_map(&map).unwrap();
         let layout = template.initial_layout.unwrap();
@@ -1588,7 +1589,7 @@ mod tests {
 
     #[test]
     fn the_fleet_fence_opens_at_the_pedestrian_gate() {
-        let site = authored_site("03_central_fleet_plaza");
+        let site = authored_site(SiteArchetype::FleetDepot);
         let scene = scene_for(&site);
         let start = super::super::entrance(&scene, &site).xz();
         let floor = Floor::new(&scene, &site);
@@ -1601,7 +1602,7 @@ mod tests {
 
     #[test]
     fn frostpeak_walkers_use_the_ploughed_crossing_and_an_open_meeting_point() {
-        let mut site = authored_site("07_frostpeak_resort");
+        let mut site = authored_site(SiteArchetype::Frostpeak);
         let scene = scene_for(&site);
         let floor = Floor::new(&scene, &site);
         let start = super::super::entrance(&scene, &site).xz();
@@ -1682,21 +1683,48 @@ mod tests {
     }
 
     #[test]
+    fn canal_street_crossings_and_shop_fronts_leave_a_walkable_curb() {
+        use kilowatt_tycoon::helpers::footpaths::curb;
+        let site = authored_site(SiteArchetype::Curbside);
+        let scene = scene_for(&site);
+        let floor = Floor::new(&scene, &site);
+        let center = |x, y| {
+            scene
+                .map(site.world_offset() + SiteGrid::grid_to_world(x, y))
+                .xz()
+        };
+        let entrance = super::super::entrance(&scene, &site).xz();
+        for y in [1, site.grid.entry_pos.1 - 1] {
+            // Cross between the bollards, a metre in from each curb.
+            assert!(
+                floor.clear(center(5, y) + Vec2::X, center(10, y) - Vec2::X),
+                "crossing at y={y}"
+            );
+            for (x, side) in [(5, 1.), (10, -1.)] {
+                let start = center(x, y) + Vec2::X * side;
+                assert_eq!(floor.height(start), curb::TOP);
+                assert!(floor.reachable(entrance, start));
+                let at = |p| floor.clear(p, p);
+                assert!(!at(center(x, y) + curb::POST * vec2(side, 1.)));
+                assert!(!at(center(x, 6) + Vec2::X * side * curb::PLANTER_X));
+                assert!(!at(center(x, 4) + curb::LAMP * vec2(side, 1.)));
+                assert!(!at(center(x, 5) - Vec2::X * side));
+                let walk = center(x, 5) + Vec2::X * side;
+                assert!(floor.path(start, walk).is_some());
+                assert_eq!(floor.height(walk), curb::TOP);
+            }
+        }
+    }
+
+    #[test]
     fn from_the_sidewalk_to_all_cabinets_with_dry_feet() {
         use kilowatt_tycoon::resources::TileContent;
         let mut count = 0;
         let mut covered = [0; 2];
         let mut layouts = Vec::new();
-        for name in [
-            "01_first_street",
-            "02_quick_charge_express",
-            "03_central_fleet_plaza",
-            "04_scooter_alley",
-            "05_breakwater_marina",
-            "06_dirtworks_depot",
-            "07_frostpeak_resort",
-        ] {
-            let mut site = authored_site(name);
+        for &kind in SiteArchetype::all_variants() {
+            let name = kind.display_name();
+            let mut site = authored_site(kind);
             for (x, y) in site.grid.get_parking_bays() {
                 let unit = if site.archetype == SiteArchetype::Dirtworks {
                     ChargerPadType::DCFC350
@@ -1952,7 +1980,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(count, 98);
-        assert_eq!(covered, [14, 62], "exercise both PV row orientations");
+        assert_eq!(count, 102);
+        assert_eq!(covered, [16, 64], "exercise both PV row orientations");
     }
 }

@@ -135,6 +135,7 @@ pub(super) fn spawn_upgrades_panel(parent: &mut ChildSpawnerCommands, art: &Imag
 }
 
 pub fn handle_upgrade_purchases(
+    mut feedback: Option<ResMut<crate::ui::ControlFeedback>>,
     #[cfg(feature = "v2")] mut station_input: crate::ui::StationInput,
     mut game_state: ResMut<GameState>,
     mut multi_site: ResMut<MultiSiteManager>,
@@ -162,9 +163,18 @@ pub fn handle_upgrade_purchases(
         }
         let upgrades = &mut site_state.site_upgrades;
         let previous_tier = upgrades.oem_tier;
-        let Ok(cost) = upgrades.try_purchase(id, &mut game_state) else {
-            continue;
-        };
+        let purchase = upgrades.try_purchase(id, &mut game_state);
+        if let Some(feedback) = &mut feedback {
+            feedback.report(
+                site_id,
+                id.display_name(),
+                purchase
+                    .as_ref()
+                    .map(|_| ())
+                    .map_err(|_| "Upgrade unavailable"),
+            );
+        }
+        let Ok(cost) = purchase else { continue };
 
         if previous_tier != upgrades.oem_tier {
             oem_events.write(crate::events::OemUpgradeEvent {

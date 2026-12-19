@@ -104,7 +104,7 @@ fn paths(kind: SiteArchetype) -> [&'static [(u8, f32)]; 2] {
     match kind {
         Dirtworks | Frostpeak => [&[], &[]],
         Marina => [&[], &[(10, 0.22), (13, -0.35), (15, 0.73), (8, -0.84)]],
-        ParkingLot => [
+        ParkingLot | Curbside => [
             &[(20, 0.18), (9, 0.22), (2, -0.31), (GUITAR, -0.73)],
             &[(14, 0.56), (SKATER, -0.67)],
         ],

@@ -4,12 +4,11 @@ import asyncio
 import json
 import sys
 import tempfile
-import time
 import uuid
 from pathlib import Path
 
 from aiohttp import ClientSession, web
-from runtime import PADS, Runner, configs, stamp
+from runtime import PADS, Runner, stamp
 from stations import Station
 
 
@@ -197,7 +196,7 @@ async def main(binary, protocol):
         runner = Runner(binary, path, "hybrid", url)
         tasks = []
         try:
-            await runner.start(configs("hybrid", int(time.time())))
+            await runner.start(traffic_profile="accelerated")
             await runner.step()
             stations = {name: Station(runner, name, protocol) for name in PADS}
             tasks = [asyncio.create_task(runner.drive())]

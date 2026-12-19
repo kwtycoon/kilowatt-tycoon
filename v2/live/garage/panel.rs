@@ -424,6 +424,7 @@ mod tests {
             (Marina, 12),
             (Dirtworks, 6),
             (Frostpeak, 10),
+            (Curbside, 4),
         ]
         .into_iter()
         .flat_map(|(site, n)| {

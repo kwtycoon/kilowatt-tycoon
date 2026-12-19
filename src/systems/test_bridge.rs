@@ -50,6 +50,9 @@ struct BridgeSnapshot {
     speed: crate::resources::GameSpeed,
     station_open: bool,
     traffic: Option<crate::resources::TrafficLevel>,
+    feedback: Option<String>,
+    unread: usize,
+    notices: Vec<String>,
     drive_bys: usize,
     drivers: usize,
     active_sessions: usize,
@@ -243,6 +246,10 @@ pub(crate) fn install(app: &mut App) {
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn update_test_bridge(
     app_state: Res<State<AppState>>,
+    (feedback, history): (
+        Option<Res<crate::ui::ControlFeedback>>,
+        Query<&crate::ui::NoticeHistory>,
+    ),
     (sound, music, units): (
         Res<crate::audio::SoundEnabled>,
         Res<crate::audio::MusicVolume>,
@@ -271,7 +278,13 @@ pub fn update_test_bridge(
         .iter()
         .filter(|d| d.state == crate::components::DriverState::Charging)
         .fold((0, 0.), |(n, kwh), d| (n + 1, kwh + d.charge_received_kwh));
+    let history = history.single().ok();
     let mut snapshot = BridgeSnapshot {
+        feedback: feedback.and_then(|f| f.text()),
+        unread: history.map_or(0, |h| h.unread()),
+        notices: history.map_or_else(Vec::new, |h| {
+            h.recent().iter().take(8).map(|n| n.title.clone()).collect()
+        }),
         app_state: format!("{:?}", *app_state.get()),
         perspective: view.as_ref().is_some_and(|view| view.site.is_some()),
         // The browser's protocol tab must leave the service controls clear.

@@ -54,6 +54,18 @@ fn station(archetype: SiteArchetype) -> Station {
     use ChargerPadType::*;
     use SiteArchetype::*;
     match archetype {
+        Curbside => Station {
+            name: "Canal Street",
+            title: "Café regulars",
+            operator: Raccoon,
+            description: "Four curbside bays share 50 kVA. Add a Level 2 post on days two and three. Departures at 9 AM, 3 PM and 9 PM.",
+            budget: 10_000,
+            kva: 50.,
+            transformer: None,
+            pads: &[(6, 5), (9, 3)],
+            model: L2,
+            daily: [2, 3, 4],
+        },
         Frostpeak => Station {
             name: "Frostpeak Resort",
             title: "First chair",
@@ -246,6 +258,7 @@ impl Challenge {
             SiteArchetype::ScooterHub,
             SiteArchetype::Dirtworks,
             SiteArchetype::Frostpeak,
+            SiteArchetype::Curbside,
         ];
         // Keep pre-launch practice weeks on their original five-map calendar.
         let period = if index < 0 { 5 } else { rotation.len() as i64 };
@@ -341,6 +354,10 @@ impl Challenge {
         let count = station(self.archetype).daily[day as usize - 1];
         let lead_hours = if waves(self.archetype).len() == 2 {
             8.5
+        } else if self.archetype == SiteArchetype::Curbside && count == 4 {
+            // The far curb clears last. Give the full street an extra
+            // half hour to park and connect before the departure deadline.
+            6.5
         } else if self.archetype == SiteArchetype::ScooterHub && count == 6 {
             // On a full row the last motorcycle waits for the five
             // riders ahead to park and plug in. Start the convoy earlier
@@ -374,6 +391,7 @@ impl Challenge {
                     slot + 1
                 };
                 schedule.drivers.push(DriverData {
+                    max_charge_kw: None,
                     inlet: None,
                     id,
                     evcc_id: Some(format!("02{:06X}{day:02X}{number:02X}", self.seed())),
@@ -406,6 +424,10 @@ impl Challenge {
             },
             Marina if even => (Speedboat, "Skerry 22", 48. + variation * 2.),
             Marina => (CamperVan, "Boreal Tourer", 36. + variation * 2.),
+            // Café regulars top up between errands, leaving time to unplug
+            // and clear the narrow street before the next group pulls in.
+            Curbside if even => (Compact, "Nissan Leaf", 8. + variation),
+            Curbside => (Sedan, "Hyundai Ioniq 6", 10. + variation),
             ParkingLot if even => (Compact, "Mini Cooper SE", 14. + variation),
             ParkingLot => (Sedan, "Hyundai Ioniq 6", 18. + variation),
             GasStation if even => (Suv, "Kia EV9", 67. + variation * 3.),

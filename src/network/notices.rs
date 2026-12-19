@@ -1,0 +1,450 @@
+//! Turn company facts into the existing game cards and local bell history.
+//! The same log entry can survive a refit. Its live action never does.
+use super::{
+    Cabinet, NetworkId, Session, Site, Snapshot, Transition,
+    company::{Activity, Fact, HISTORY},
+};
+use crate::{
+    events::DemandBurdenEvent,
+    resources::*,
+    ui::{
+        AchievementModalState, NoticeHistory, NoticeKind, RecordsPage, ToastContainer,
+        ToastNotification, demand_toasts, fire_toasts,
+        toast::{self, NoticeAction},
+    },
+};
+use bevy::prelude::*;
+use kwt_server::{ChargerId, operations::Status};
+
+pub(super) fn validate(frame: &Snapshot) -> Result<(), String> {
+    let Some(company) = &frame.company else {
+        return Ok(());
+    };
+    let mut last = (0, 0);
+    if company.activity.len() > HISTORY {
+        return Err("too much station history".into());
+    }
+    for item in &company.activity {
+        let valid = match &item.event {
+            Fact::Station(e) => e.charger().is_none_or(|c| Some(c.location.0) == item.site),
+            Fact::Service { charger, .. } | Fact::IdleFee { charger, .. } => {
+                Some(charger.location.0) == item.site
+            }
+            Fact::Achievement(_) => item.site.is_none(),
+            _ => item.site.is_some(),
+        };
+        if !valid
+            || item.seconds >= 86400
+            || item.day == 0
+            || item.day > company.day
+            || item.sequence <= last.0
+            || item.tick < last.1
+            || item.tick > frame.tick
+            || item
+                .site
+                .is_some_and(|id| !frame.sites.iter().any(|s| s.id == id))
+        {
+            return Err("invalid station history".into());
+        }
+        last = (item.sequence, item.tick);
+    }
+    Ok(())
+}
+
+fn station_label(id: ChargerId, site: &Site) -> String {
+    let index = site.outlets.iter().position(|o| o.charger_id == id);
+    index
+        .and_then(|i| site.property.as_ref()?.cabinets.get(i))
+        .map(|c| c.name.clone())
+        .unwrap_or_else(|| format!("Charger {}", id.serial))
+}
+
+fn limit(kw: Option<f32>) -> String {
+    kw.map_or_else(|| "Limit cleared".into(), |v| format!("{v:.0} kW ceiling"))
+}
+
+fn station_notice(
+    event: &Transition,
+    site: &Site,
+    cabinets: &Query<(Entity, &Cabinet)>,
+) -> Option<(ToastNotification, bool)> {
+    use Transition::*;
+    let label = event
+        .charger()
+        .map_or_else(|| site.name.clone(), |id| station_label(id, site));
+    let detail = match event {
+        ChargerInstalled(_) => "Installed".into(),
+        ChargerRemoved { .. } => "Removed".into(),
+        VehicleConnected { .. } => "Vehicle plugged in".into(),
+        VehicleDisconnected(_) => "Vehicle unplugged".into(),
+        AuthorizationRequested { attempt, .. } => {
+            let mut msg =
+                ToastNotification::new(NoticeKind::Activity, label, "Waiting for admission");
+            if let Some(i) = site.outlets.iter().position(|o| {
+                o.awaiting_admission && o.contact.as_ref().is_some_and(|c| c.attempt == *attempt)
+            }) && let Some((entity, _)) = cabinets.iter().find(|(_, c)| c.0 == i)
+            {
+                msg = msg.with(NoticeAction::Admission(entity, *attempt));
+                return Some((msg, true));
+            }
+            // Admission was already handled between two observations.
+            return Some((msg, false));
+        }
+        AuthorizationDecided { allow, .. } => if *allow {
+            "Visit admitted"
+        } else {
+            "Visit declined"
+        }
+        .into(),
+        ChargingStarted { .. } => "Charging started".into(),
+        ChargingSuspended { .. } => "Power suspended".into(),
+        ChargingResumed { .. } => "Power resumed".into(),
+        ChargingStopped {
+            reading,
+            interrupted,
+            revenue,
+            ..
+        } => {
+            let end = if *interrupted {
+                "Interrupted"
+            } else {
+                "Charge complete"
+            };
+            let value = revenue.map_or_else(String::new, |amount| format!("   ·   ${amount:.2}"));
+            format!("{end}   ·   {:.2} kWh{value}", reading.energy_wh / 1000.)
+        }
+        FaultDetected { charger, fault } => {
+            let mut msg = ToastNotification::new(
+                NoticeKind::Fault,
+                format!("{label} offline"),
+                fault.display_name(),
+            );
+            if let Some(i) = site.outlets.iter().position(|o| {
+                o.charger_id == *charger && o.fault_reported && o.active_fault == Some(*fault)
+            }) && let Some((entity, _)) = cabinets.iter().find(|(_, c)| c.0 == i)
+            {
+                msg = msg.with(NoticeAction::Inspect(entity));
+            }
+            return Some((msg, true));
+        }
+        FaultCleared {
+            reported: true,
+            fault,
+            ..
+        } => {
+            return Some((
+                ToastNotification::new(
+                    NoticeKind::Fault,
+                    format!("{label} fault cleared"),
+                    fault.display_name(),
+                ),
+                true,
+            ));
+        }
+        LimitChanged { kw, .. } | ImportLimitChanged { kw, .. } => limit(*kw),
+        AvailabilityChanged { enabled, .. } => if *enabled {
+            "Available"
+        } else {
+            "Withdrawn from service"
+        }
+        .into(),
+        ChargerReset { .. } => "Rebooted".into(),
+        ReservationCreated { .. } => "Reserved".into(),
+        ReservationEnded { .. } => "Reservation ended".into(),
+        TariffChanged(p) => format!("Pricing updated   ·   {}", p.mode.display_name()),
+        // These are telemetry or undetected faults, never operator alerts.
+        MeterUpdated(_)
+        | FaultRaised { .. }
+        | FaultCleared {
+            reported: false, ..
+        }
+        | ChargerStatusChanged { .. } => return None,
+    };
+    Some((
+        ToastNotification::new(NoticeKind::Activity, label, detail),
+        false,
+    ))
+}
+
+fn format_notice(
+    item: &Activity,
+    site: Option<&Site>,
+    cabinets: &Query<(Entity, &Cabinet)>,
+) -> Option<(ToastNotification, bool)> {
+    let activity = |name: &str, detail: &str| {
+        (
+            ToastNotification::new(NoticeKind::Activity, name, detail),
+            false,
+        )
+    };
+    Some(match &item.event {
+        Fact::Station(event) => station_notice(event, site?, cabinets)?,
+        Fact::Achievement(kind) => (
+            ToastNotification::new(NoticeKind::Badge(*kind), kind.name(), kind.earned()),
+            true,
+        ),
+        Fact::Grid { event, active } => {
+            let site = site?;
+            let p = site.property.as_ref()?;
+            if *active {
+                let live = p.grid_events.active_event == Some(*event);
+                (
+                    toast::grid_notice(
+                        *event,
+                        WeatherType::Sunny,
+                        SiteId(site.id),
+                        live && p.upgrades.has_power_management(),
+                    ),
+                    live,
+                )
+            } else {
+                (
+                    ToastNotification::new(
+                        NoticeKind::Grid,
+                        format!("{} ended", event.name()),
+                        "Standard rates restored",
+                    ),
+                    false,
+                )
+            }
+        }
+        Fact::Overload { active } => {
+            let site = site?;
+            let p = site.property.as_ref()?;
+            if *active {
+                (
+                    fire_toasts::overload_notice(
+                        SiteId(site.id),
+                        false,
+                        p.upgrades.has_power_management(),
+                        p.strategy.target_power_density,
+                    ),
+                    p.transformers
+                        .iter()
+                        .any(|t| t.is_critical() && !t.on_fire && !t.destroyed),
+                )
+            } else {
+                (
+                    ToastNotification::new(
+                        NoticeKind::Overload,
+                        "Transformer cooling",
+                        "Temperature below the critical threshold",
+                    ),
+                    false,
+                )
+            }
+        }
+        Fact::ContractEnded {
+            company,
+            breaches,
+            fine,
+        } => (
+            toast::contract_ended_notice(company, *breaches, *fine),
+            true,
+        ),
+        Fact::Demand { cost, peak } => {
+            let s = site?;
+            let p = s.property.as_ref()?;
+            (
+                demand_toasts::demand_notice(
+                    &DemandBurdenEvent {
+                        site_id: SiteId(s.id),
+                        demand_charge: *cost,
+                        peak_kw: *peak,
+                    },
+                    p.upgrades.has_power_management()
+                        && p.strategy.target_power_density > demand_toasts::LIMIT,
+                    p.tariff.demand_window_seconds,
+                ),
+                true,
+            )
+        }
+        Fact::Service { charger, status } => {
+            let detail = match status {
+                Status::Requested => "Service requested",
+                Status::Approved => "Service booked",
+                Status::Travelling => "Technician on the way",
+                Status::OnSite => "Technician on site",
+                Status::Resolved => "Repair complete",
+                Status::NeedsRetry => "Repair failed. Book another visit.",
+                Status::Cancelled => "Job cancelled",
+                Status::Reschedule => "Choose another service time",
+            };
+            let site = site?;
+            let alert = matches!(
+                status,
+                Status::NeedsRetry | Status::Cancelled | Status::Reschedule
+            );
+            let mut msg =
+                ToastNotification::new(NoticeKind::Fault, station_label(*charger, site), detail);
+            if alert
+                && let Some(i) = site
+                    .outlets
+                    .iter()
+                    .position(|o| o.charger_id == *charger && o.fault_reported)
+                && let Some((entity, _)) = cabinets.iter().find(|(_, c)| c.0 == i)
+            {
+                msg = msg.with(NoticeAction::Inspect(entity));
+            }
+            (msg, alert)
+        }
+        Fact::PowerApplied { offer, .. } => (
+            ToastNotification::new(NoticeKind::Confirmed, offer.confirmation(), ""),
+            false,
+        ),
+        Fact::Setting(c) => activity(c.label(), "Setting updated"),
+        Fact::Upgrade(id) => activity(id.display_name(), "Upgrade installed"),
+        Fact::Traffic(level) => activity("Traffic", &format!("{level:?}")),
+        Fact::IdleFee { charger, fee } => activity(
+            &station_label(*charger, site?),
+            &format!("Post-charge idle fee   ·   ${fee:.2}"),
+        ),
+    })
+}
+
+#[derive(Component, Clone, Copy, Eq, PartialEq)]
+pub(super) enum Alert {
+    Grid,
+    Overload,
+    Demand,
+}
+
+impl Alert {
+    fn for_event(event: &Fact) -> Option<Self> {
+        match event {
+            Fact::Grid { .. } => Some(Self::Grid),
+            Fact::Overload { .. } => Some(Self::Overload),
+            Fact::Demand { .. } => Some(Self::Demand),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Cursor {
+    generation: u64,
+    network: Option<NetworkId>,
+    sequence: u64,
+}
+
+pub(super) fn post_activity(
+    mut commands: Commands,
+    session: Res<Session>,
+    mut cursor: Local<Cursor>,
+    mut container: Single<(Entity, &mut NoticeHistory), With<ToastContainer>>,
+    cabinets: Query<(Entity, &Cabinet)>,
+    existing: Query<(Entity, &ToastNotification, Option<&Alert>)>,
+    mut tips: Option<ResMut<crate::systems::gameplay_tips::GameplayTipsState>>,
+    modal: Option<Res<AchievementModalState>>,
+) {
+    let Some(frame) = session.displayed_frame() else {
+        return;
+    };
+    let (root, history) = &mut *container;
+    let mut unread = std::collections::BTreeSet::new();
+    let joining = cursor.generation != session.generation();
+    if joining {
+        if cursor.network.as_ref() == Some(&frame.network_id) {
+            unread.extend(
+                history
+                    .recent()
+                    .iter()
+                    .filter(|r| r.unread)
+                    .filter_map(|r| r.sequence),
+            );
+        }
+        for (e, msg, _) in &existing {
+            if msg.recorded.is_some() {
+                commands.entity(e).try_despawn();
+            }
+        }
+        history.reset_shared();
+        *cursor = Cursor {
+            generation: session.generation(),
+            network: Some(frame.network_id.clone()),
+            sequence: 0,
+        };
+    }
+    let Some(company) = &frame.company else {
+        return;
+    };
+    if company
+        .activity
+        .last()
+        .is_none_or(|e| e.sequence <= cursor.sequence)
+    {
+        return;
+    }
+    let reading = modal.is_some_and(|m| m.is_open && m.page == RecordsPage::Notifications);
+    for item in &company.activity {
+        if item.sequence <= cursor.sequence {
+            continue;
+        }
+        cursor.sequence = item.sequence;
+        let site = item
+            .site
+            .and_then(|id| frame.sites.iter().find(|s| s.id == id));
+        let Some((mut msg, alert)) = format_notice(item, site, &cabinets) else {
+            continue;
+        };
+        if let Some(s) = site {
+            msg = msg.at(SiteId(s.id));
+        }
+        let mut at = GameClock::default();
+        at.day = item.day;
+        at.game_time = item.seconds as f32;
+        let baseline = item.sequence <= session.joined_through;
+        let current = item.site.is_none() || item.site == session.viewed;
+        let family = Alert::for_event(&item.event);
+        let replaced = family.is_some()
+            && company.activity.iter().any(|later| {
+                later.sequence > item.sequence
+                    && later.site == item.site
+                    && Alert::for_event(&later.event) == family
+            });
+        if !baseline
+            && current
+            && !replaced
+            && let Some(kind) = family
+        {
+            for (e, _, tag) in &existing {
+                if tag == Some(&kind) {
+                    commands.entity(e).try_despawn();
+                }
+            }
+        }
+        if !baseline && let Some(state) = tips.as_deref_mut() {
+            match item.event {
+                Fact::Station(Transition::ChargerReset { .. }) => {
+                    state.manual_reboots = state.manual_reboots.saturating_add(1)
+                }
+                Fact::Service {
+                    status: Status::Approved,
+                    ..
+                } => state.manual_dispatches = state.manual_dispatches.saturating_add(1),
+                _ => {}
+            }
+        }
+        let read =
+            reading || ((!alert || baseline || replaced) && !unread.contains(&item.sequence));
+        let name = site.map(|s| format!("{} #{}", s.name, s.id));
+        let id = history.record_shared(item.sequence, &msg, &at, name, read);
+        if !baseline && alert && current && !replaced {
+            msg.recorded = Some(id);
+            let e = msg.post(&mut commands, *root);
+            if let Some(kind) = family {
+                commands.entity(e).insert(kind);
+                if let Some(s) = site
+                    && s.property
+                        .as_ref()
+                        .is_some_and(|p| !p.upgrades.has_power_management())
+                {
+                    commands.entity(e).insert(toast::UpgradeHint {
+                        site: SiteId(s.id),
+                        upgrade: UpgradeId::AdvancedPowerManagement,
+                    });
+                }
+            }
+        }
+    }
+}

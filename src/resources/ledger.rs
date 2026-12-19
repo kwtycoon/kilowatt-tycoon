@@ -315,6 +315,10 @@ pub struct Ledger {
     #[serde(with = "journal")]
     pub journal: Vec<Transaction>,
     pub current_date: NaiveDate,
+    /// The connected Company journals real UTC dates. Solo play maps
+    /// its twelve 30-day months to consecutive storage dates.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) utc_dates: bool,
 
     // Cached running totals (updated on every record_* call)
     cache_cash: Decimal,
@@ -329,6 +333,7 @@ impl Default for Ledger {
         Self {
             journal: Vec::new(),
             current_date: super::game_clock::LEDGER_EPOCH,
+            utc_dates: false,
             cache_cash: Decimal::ZERO,
             cache_gross_revenue: Decimal::ZERO,
             cache_total_expenses: Decimal::ZERO,
@@ -339,6 +344,14 @@ impl Default for Ledger {
 }
 
 impl Ledger {
+    pub fn date_label(&self, date: NaiveDate) -> String {
+        if self.utc_dates {
+            date.format("%m/%d").to_string()
+        } else {
+            kwt_engine::clock::GameClock::<()>::ledger_date_label(date)
+        }
+    }
+
     /// Create a new ledger with an opening balance transaction.
     pub fn with_opening_balance(starting_cash: f32) -> Self {
         let mut ledger = Self::default();

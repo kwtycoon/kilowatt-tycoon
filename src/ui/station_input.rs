@@ -93,7 +93,21 @@ impl StationInput<'_> {
     }
 
     pub fn act(&mut self, site: SiteId, action: Action) -> Result<(), &'static str> {
+        let label = action.label();
+        let result = self.submit(site, action);
+        if let Err(reason) = result
+            && let Some(session) = self.session.as_deref_mut()
+        {
+            session.feedback.failed(site.0, label, reason);
+        }
+        result
+    }
+
+    fn submit(&mut self, site: SiteId, action: Action) -> Result<(), &'static str> {
         let session = self.session.as_deref_mut().ok_or("No shared game")?;
+        if let Some(reason) = station_restriction(Some(session)) {
+            return Err(reason);
+        }
         let target = self
             .last
             .as_ref()
@@ -153,8 +167,8 @@ mod tests {
     #[test]
     fn station_clicks_follow_the_displayed_grant_and_equipment_across_ticks() {
         let mut company = Company::new(vec![
-            Config::new(1, Layout::Express),
-            Config::new(2, Layout::FirstStreet),
+            Config::accelerated(1, Layout::Express),
+            Config::accelerated(2, Layout::FirstStreet),
         ])
         .unwrap();
         company.step();

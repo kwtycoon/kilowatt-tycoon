@@ -1,7 +1,7 @@
 //! Supply booked rates and authorize a local dispatch after network travel.
 use super::*;
 use kwt_engine::{
-    headless::{AgreedRate, StationPhase},
+    headless::{AgreedRate, LabourPercent, StationPhase},
     technician::{RepairRequest, Technician},
 };
 use std::collections::BTreeMap;
@@ -42,6 +42,7 @@ impl Station {
             .arrivals
             .drivers
             .push(DriverData {
+                max_charge_kw: None,
                 evcc_id: Some(format!("ABCD{:08X}", crc32fast::hash(id.as_bytes()))),
                 id,
                 vehicle: VehicleType::Sedan,
@@ -55,11 +56,9 @@ impl Station {
             });
     }
 
-    fn active_request(&self, id: Entity) -> Option<&RepairRequest> {
+    fn active_request(&self, id: Entity) -> Option<&RepairRequest<LabourPercent>> {
         let w = self.engine.world();
-        let request = w
-            .resource::<RepairRequestRegistry>()
-            .active_for_charger(id)?;
+        let request = w.resource::<StationRepairs>().active_for_charger(id)?;
         request
             .matches_charger(w.get::<Charger>(id)?, self.site().id)
             .then_some(request)

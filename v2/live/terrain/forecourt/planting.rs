@@ -296,7 +296,9 @@ pub(in crate::live::terrain) fn turf(
         SiteArchetype::Frostpeak => (15, RUSH, 0.7),
         SiteArchetype::ScooterHub => (25, JADE, 1.06),
         SiteArchetype::GasStation => (22, RUSH, 0.86),
-        SiteArchetype::Marina | SiteArchetype::ParkingLot => (24, MEADOW, 0.77),
+        SiteArchetype::Marina | SiteArchetype::ParkingLot | SiteArchetype::Curbside => {
+            (24, MEADOW, 0.77)
+        }
     };
     let mut patch = Vec3::ZERO;
     let mut tone = 0_usize;

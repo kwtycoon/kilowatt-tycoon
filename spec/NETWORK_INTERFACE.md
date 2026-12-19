@@ -79,9 +79,11 @@ Transitions include equipment installation and removal, status, physical contact
 
 ## Restore and verify
 
-Checkpoint the owner between completed ticks. Restore with the matching `Network::restore` or `Company::restore`. Persist the checkpoint and the host's corresponding consumer state together. The checkpoint includes the namespace, installation and session counters, active attempts and permits, meter registers, holds, ordered history and cursor. Restore validates the saved layout revision, equipment, occupants and history before returning the replacement world. It emits no synthetic installation, admission or sale.
+Every full or filtered frame carries the same [UTC clock](PROTOCOL_INTEGRATION.md#follow-utc-or-replay-the-same-run). Use `Network::with_epoch` or `Company::with_epoch` for explicit origins. Derive the next wake from `clock().next_tick_ms` and service `ticks_due(unix_ms)` in bounded batches. Each site exposes `utc_offset_seconds` and `local_seconds`. Client frame validation rejects inconsistent local time, a mismatched UTC day or an epoch change without resync. New networks use [realistic demand](PROTOCOL_INTEGRATION.md#configure-demand). Use `Config::accelerated` for the short test waves.
 
-Network checkpoint format **2** rejects version 1. Earlier checkpoints cannot establish which retired equipment IDs or event sequences have already been used. Keep the original build to finish those runs. A game checkpoint also requires its company owner.
+Checkpoint the owner between completed ticks. Restore with the matching `Network::restore` or `Company::restore`. Persist the checkpoint and the host's corresponding consumer state together. The network-level `delivered_wh` field always sums the lifetime meter readings of every installation, including retired equipment and sites outside the current view. The checkpoint includes the namespace, installation and session counters, active attempts and permits, meter registers, holds, ordered history and cursor. Restore validates the saved layout revision, equipment, occupants and history before returning the replacement world. It emits no synthetic installation, admission or sale.
+
+Network checkpoint format **3** preserves tick zero in UTC, each site's offset, traffic profile and demand settings. Format 2 migrates to the deterministic 2026 origin and retains its accelerated waves. Version 1 is rejected. Earlier checkpoints cannot establish which retired equipment IDs or event sequences have already been used. Keep the original build to finish those runs. A game checkpoint also requires its company owner.
 
 Run these from the workspace root with the [matching Wasm tools](../tools/network/README.md#run-the-network-without-a-filesystem).
 
@@ -102,10 +104,10 @@ Given the initialized `GameCompany` binding, this example checkpoints immediatel
 
 ```js
 const sites = [{
-  site: 1, layout: "Express", seed: 42, start: 0,
-  supervised: false, random_faults: false, arrivals_until: 30
+  site: 1, layout: "Express", seed: 42, utc_offset_seconds: 0,
+  supervised: false, random_faults: false
 }]
-const company = GameCompany.with_id("fleet-west", JSON.stringify(sites))
+const company = GameCompany.live("fleet-west", Date.now(), JSON.stringify(sites))
 const before = JSON.parse(company.advance(1))
 const charger = before.sites[0].outlets[0].charger_id
 const result = JSON.parse(company.operate(JSON.stringify({

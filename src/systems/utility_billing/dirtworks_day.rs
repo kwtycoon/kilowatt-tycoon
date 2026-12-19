@@ -49,6 +49,7 @@ fn station() -> App {
     {
         let (vehicle, charge_needed_kwh) = trucks[i % 4];
         site.driver_schedule.drivers.push(DriverData {
+            max_charge_kw: None,
             id: format!("pit-{i:02}"),
             evcc_id: Some(format!("{:012X}", i + 1)),
             inlet: Some(ConnectorStandard::Mcs),

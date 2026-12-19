@@ -35,7 +35,7 @@ pub fn vehicle_lane_preferences(
     lanes.apply(|id| {
         let site = sites.get_site(id)?;
         let layout = match site.archetype {
-            SiteArchetype::ParkingLot => RoadLayout::ParkingLot,
+            SiteArchetype::ParkingLot | SiteArchetype::Curbside => RoadLayout::ParkingLot,
             SiteArchetype::GasStation => RoadLayout::GasStation,
             SiteArchetype::FleetDepot => RoadLayout::FleetDepot,
             SiteArchetype::ScooterHub => RoadLayout::ScooterHub,

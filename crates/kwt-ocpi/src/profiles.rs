@@ -4,15 +4,15 @@ use super::*;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(super) struct Schedule {
-    start: u64,
+    start: i64,
     duration: Option<u64>,
     periods: Vec<(u64, f32)>,
 }
 impl Schedule {
     fn parse(body: &Value, clock: &Timeline, voltage: u16) -> Option<Self> {
         let start = match body.get("start_date_time") {
-            Some(v) => clock.tick_at(serde_json::from_value(v.clone()).ok()?),
-            None => clock.tick,
+            Some(v) => clock.signed_tick_at(serde_json::from_value(v.clone()).ok()?),
+            None => i64::try_from(clock.tick).ok()?,
         };
         let duration = match body.get("duration") {
             Some(v) => Some(v.as_u64().filter(|d| *d > 0)?),
@@ -45,7 +45,8 @@ impl Schedule {
         })
     }
     fn limit(&self, tick: u64) -> Option<f32> {
-        let t = tick.checked_sub(self.start)? / HZ;
+        let elapsed = i64::try_from(tick).ok()?.checked_sub(self.start)?;
+        let t = u64::try_from(elapsed).ok()? / HZ;
         if self.duration.is_some_and(|d| t >= d) {
             return None;
         }

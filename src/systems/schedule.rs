@@ -174,6 +174,7 @@ fn field_actors(app: &mut App) {
 }
 
 fn charging(app: &mut App) {
+    app.add_systems(Last, super::driver::settle_idle_fees.run_if(is_playing));
     use GameSystemSet::*;
     app.add_systems(
         Update,

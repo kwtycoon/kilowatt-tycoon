@@ -1,18 +1,13 @@
 """Partner repair and dispatch timeline. Entries commit with the network tick."""
 
 import json
-from datetime import UTC, datetime
-from math import ceil, floor
+from datetime import datetime
 
-from runtime import HZ, encode, stamp
+from runtime import encode
 
 
 def instant(runner, tick):
-    return (
-        datetime.fromtimestamp(runner.epoch + tick / HZ, UTC)
-        .isoformat()
-        .replace("+00:00", "Z")
-    )
+    return runner.timestamp(tick)
 
 
 def normalize(runner, command):
@@ -26,8 +21,8 @@ def normalize(runner, command):
     if not start.tzinfo or not end.tzinfo or start > end:
         raise ValueError("expected ordered arrival instants with explicit zones")
     data["window"] = [
-        max(0, ceil((start.timestamp() - runner.epoch) * HZ)),
-        floor((end.timestamp() - runner.epoch) * HZ),
+        runner.tick_at(start.timestamp()),
+        runner.tick_at(end.timestamp(), inclusive_end=True),
     ]
     if data["window"][1] < 0:
         raise ValueError("window ends before the network epoch")
@@ -46,7 +41,7 @@ def project(r):
         seq = r.get("work/sequence", 0) + 1
         event = {
             "sequence": seq,
-            "utc": stamp(),
+            "utc": r.utc,
             "tick": r.tick,
             "order": order,
             "phase": phase,

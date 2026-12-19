@@ -12,6 +12,10 @@ use std::io::{self, BufRead};
 struct Batch {
     #[serde(default)]
     checkpoint: bool,
+    /// A host journaling transitions at their UTC instant supplies them
+    /// with the interval ending there, before the snapshot is taken.
+    #[serde(default)]
+    zones_at_end: bool,
     watch: Option<BTreeSet<u32>>,
     from: u64,
     to: u64,
@@ -28,7 +32,8 @@ enum Start {
     All(Vec<Config>),
     Selected {
         sites: Vec<Config>,
-        watch: BTreeSet<u32>,
+        epoch: Option<chrono::DateTime<chrono::Utc>>,
+        watch: Option<BTreeSet<u32>>,
     },
     Scale {
         eight_bay_sites: u32,
@@ -77,7 +82,17 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let (mut network, mut watch) = match start {
         Start::Restore { restore } => (Network::restore(&restore)?, None),
         Start::All(sites) => (Network::new(sites)?, None),
-        Start::Selected { sites, watch } => (Network::new(sites)?, Some(watch)),
+        Start::Selected {
+            sites,
+            watch,
+            epoch,
+        } => {
+            let network = match epoch {
+                Some(utc) => Network::with_epoch(NetworkId::default(), utc, sites)?,
+                None => Network::new(sites)?,
+            };
+            (network, watch)
+        }
         Start::Scale {
             eight_bay_sites,
             watch,
@@ -87,7 +102,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         ),
     };
 
-    let mut meta = json!({"version":4,"hz":HZ,"maps":maps(&network,watch.as_ref())?});
+    let mut meta =
+        json!({"version":4,"hz":HZ,"clock":network.clock(),"maps":maps(&network,watch.as_ref())?});
     if let Some(ids) = &watch {
         meta["watch"] = json!(ids);
     }
@@ -107,15 +123,27 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         } else {
             None
         };
-        let mut results = vec![];
-        for value in batch.commands {
-            let result = serde_json::from_value::<Command>(value)
-                .map_err(|_| "invalid command")
-                .and_then(|cmd| network.apply(&cmd));
-            results.push(result.err());
+        let mut results = vec![None; batch.commands.len()];
+        let mut transitions = vec![];
+        for (index, value) in batch.commands.into_iter().enumerate() {
+            match serde_json::from_value::<Command>(value) {
+                Ok(
+                    cmd @ Command::Site {
+                        input: Input::ZoneChange { .. },
+                        ..
+                    },
+                ) if batch.zones_at_end => {
+                    transitions.push((index, cmd));
+                }
+                Ok(cmd) => results[index] = network.apply(&cmd).err(),
+                Err(_) => results[index] = Some("invalid command"),
+            }
         }
         while network.tick < batch.to {
             network.step();
+        }
+        for (index, cmd) in transitions {
+            results[index] = network.apply(&cmd).err();
         }
         let snapshot =
             network.snapshot_for(|id| watch.as_ref().is_none_or(|ids| ids.contains(&id)));

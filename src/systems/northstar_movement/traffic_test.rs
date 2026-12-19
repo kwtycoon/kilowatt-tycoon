@@ -29,6 +29,12 @@ fn every_bay_clears_in_multiple_orders_at_both_clock_speeds() {
             &[Semi, Bus, Tractor, Firetruck],
             2150,
         ),
+        (
+            "08_canal_street",
+            Curbside,
+            &[Compact, Sedan, Crossover],
+            2150,
+        ),
         ("04_scooter_alley", ScooterHub, &[Scooter, Motorcycle], 1410),
         (
             "05_breakwater_marina",

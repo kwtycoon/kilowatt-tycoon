@@ -400,8 +400,16 @@ fn mount(
                     });
                     service.spawn(row()).with_children(|r| {
                         for action in [Action::Reboot, Action::Dispatch] {
-                            r.spawn((button(true, 38.), RadialMenuButton { action }))
-                                .with_child(label(font, "", 14., PAPER));
+                            r.spawn((
+                                button(true, 38.),
+                                RadialMenuButton { action },
+                                Name::new(if action == Action::Reboot {
+                                    "Reboot charger"
+                                } else {
+                                    "Dispatch technician"
+                                }),
+                            ))
+                            .with_child(label(font, "", 14., PAPER));
                         }
                     });
                     service.spawn(row()).with_children(|r| {
@@ -410,6 +418,7 @@ fn mount(
                             RadialMenuButton {
                                 action: Action::UpgradeAntiTheft,
                             },
+                            Name::new("Cable protection"),
                         ))
                         .with_child(label(font, "", 15., PAPER));
                     });
@@ -915,6 +924,13 @@ fn refresh(
                 }),
                 MINT,
             ),
+            Field::Rate if let Some(idle) = c.idle.filter(|i| i.end.is_none()) => {
+                let total = idle.amount(f64::from(clock.total_game_time));
+                (
+                    format!("Idle fee  ·  ${:.2}/min  ·  ${total:.2}", idle.per_minute),
+                    GOLD,
+                )
+            }
             Field::Rate => {
                 let rate = sites
                     .get_site(belongs.site_id)

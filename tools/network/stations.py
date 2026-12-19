@@ -12,7 +12,7 @@ from ocpp.routing import on
 from ocpp.v16 import ChargePoint, call, call_result
 from ocpp.v16.enums import Action
 from ocpp201 import Client201
-from runtime import HZ, PADS, stamp
+from runtime import HZ, PADS
 
 
 def ceiling(profile, connector, now):
@@ -182,7 +182,7 @@ class Client(ChargePoint):
                 lead,
                 "OtherError" if self.link.unit["fault"] else "NoError",
                 status,
-                timestamp=stamp(),
+                timestamp=self.link.runner.utc,
             ),
             suppress=False,
         )
@@ -193,7 +193,7 @@ class Client(ChargePoint):
 
     async def begin(self, tx):
         accepted = await self.call(
-            call.StartTransaction(tx["lead"], tx["token"], tx["opening"], stamp()),
+            call.StartTransaction(tx["lead"], tx["token"], tx["opening"], self.link.runner.utc),
             unique_id=tx["start_call"],
             suppress=False,
         )
@@ -222,7 +222,7 @@ class Client(ChargePoint):
     async def profile(self, connector_id, cs_charging_profiles, call_unique_id):
         s = self.link
         try:
-            kw, expiry = ceiling(cs_charging_profiles, connector_id, time.time())
+            kw, expiry = ceiling(cs_charging_profiles, connector_id, self.link.runner.instant)
             ok = await s.limit(
                 call_unique_id, kw, expiry, cs_charging_profiles["charging_profile_id"]
             )
@@ -309,27 +309,7 @@ class Station:
         if self.tx.get("state") == "starting":
             self.tx["state"] = "uncertain"
             self.save()
-        self.recovered = runner.get("limit/" + name)
-        runner.before.append(self.expire)
         runner.listeners.append(self.observe)
-
-    def expire(self, runner):
-        limit = self.recovered
-        self.recovered = None
-        if limit and limit["expiry"] is not None:
-            # Downtime consumes wall-clock validity even while Bevy is stopped.
-            remaining = limit["expiry"] - time.time()
-            self.submit(
-                f"resume-{runner.tick}",
-                kind="limit",
-                kw=limit["kw"] if remaining > 0 else None,
-                until=runner.tick + math.ceil(remaining * HZ)
-                if remaining > 0
-                else None,
-                on_accept=lambda: runner.put(
-                    "limit/" + self.name, limit if remaining > 0 else None
-                ),
-            )
 
     def reconcile(self, start_call, transaction):
         """Resolve a lost response only after an operator checked the peer."""
@@ -352,7 +332,7 @@ class Station:
                 transaction=transaction,
                 reason="DeAuthorized",
                 final=tx["opening"],
-                ended=stamp(),
+                ended=self.runner.utc,
             )
         self.save()
         self.runner.event(
@@ -377,7 +357,7 @@ class Station:
             and self.tx.get("state") == "waiting"
             and not self.tx.get("remote_requested")
             and self.contact() == self.tx["visit"]
-            and time.time() < self.tx["deadline"]
+            and self.runner.instant < self.tx["deadline"]
         )
 
     def contact(self):
@@ -425,11 +405,7 @@ class Station:
         return not result["reason"]
 
     async def limit(self, op, kw, expiry, identifier):
-        until = (
-            None
-            if expiry is None
-            else self.runner.tick + math.ceil((expiry - time.time()) * HZ)
-        )
+        until = None if expiry is None else self.runner.tick_at(expiry)
         profile = (
             None
             if kw is None
@@ -460,7 +436,7 @@ class Station:
                 "lead": unit["engaged"] + 1,
                 "token": "VID:" + self.location["driver_tokens"][visit],
                 "samples": [],
-                "deadline": time.time() + 30,
+                "deadline": self.runner.instant + 30,
                 "opening": round(unit["opening_wh"]),
             }
             changed = True
@@ -469,7 +445,7 @@ class Station:
         if (
             visit
             and (pending or blocked)
-            and (state == "denied" or time.time() >= tx["deadline"])
+            and (state == "denied" or self.runner.instant >= tx["deadline"])
         ):
             self.submit(
                 f"deny-{unit['attempt']}",
@@ -482,12 +458,12 @@ class Station:
             if visit == tx["visit"] and unit["attempt"] == tx["attempt"]:
                 if unit["charging"]:
                     tx.update(state="active", next_sample=runner.tick)
-                elif time.time() >= tx["deadline"] or unit["fault"] or unit["disabled"]:
+                elif self.runner.instant >= tx["deadline"] or unit["fault"] or unit["disabled"]:
                     tx.update(
                         state="stopping",
                         reason="DeAuthorized",
                         final=tx["opening"],
-                        ended=stamp(),
+                        ended=self.runner.utc,
                     )
                     self.submit(
                         f"deny-{tx['attempt']}",
@@ -505,11 +481,11 @@ class Station:
                         allow=True,
                     )
             else:
-                tx.update(state="stopping", final=round(unit["wh"]), ended=stamp())
+                tx.update(state="stopping", final=round(unit["wh"]), ended=self.runner.utc)
             changed = True
         if state == "active":
             if not unit["charging"] or tx["attempt"] != unit["attempt"]:
-                tx.update(state="stopping", final=round(unit["wh"]), ended=stamp())
+                tx.update(state="stopping", final=round(unit["wh"]), ended=self.runner.utc)
                 changed = True
             elif runner.tick >= tx["next_sample"]:
                 tx["next_sample"] += 15 * HZ
@@ -525,7 +501,7 @@ class Station:
                     tx["gaps"] = tx.get("gaps", 0) + 1
                 tx["samples"].append(
                     {
-                        "timestamp": stamp(),
+                        "timestamp": self.runner.utc,
                         "sampled_value": [
                             {
                                 "value": str(round(unit["wh"])),
@@ -555,7 +531,7 @@ class Station:
         if (
             state in ("waiting", "authorizing")
             and self.contact() == tx["visit"]
-            and time.time() < tx["deadline"]
+            and self.runner.instant < tx["deadline"]
         ):
             if self.runner.mode == "managed":
                 tx.update(state="authorizing")
@@ -567,14 +543,14 @@ class Station:
                     tx["state"] = "denied"
                     self.save()
                     return
-            if self.contact() != tx["visit"] or time.time() >= tx["deadline"]:
+            if self.contact() != tx["visit"] or self.runner.instant >= tx["deadline"]:
                 return
             tx.update(state="starting", start_call=str(uuid.uuid4()))
             self.save()
             accepted, transaction = await cp.begin(tx)
             if (
                 accepted
-                and time.time() < tx["deadline"]
+                and self.runner.instant < tx["deadline"]
                 and self.contact() == tx["visit"]
             ):
                 tx.update(state="confirmed", transaction=transaction)
@@ -584,7 +560,7 @@ class Station:
                     transaction=transaction,
                     reason="DeAuthorized",
                     final=tx["opening"],
-                    ended=stamp(),
+                    ended=self.runner.utc,
                 )
                 self.submit(
                     f"deny-{tx['attempt']}",

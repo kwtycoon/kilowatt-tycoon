@@ -18,7 +18,7 @@ fn week(offset: u64) -> NaiveDate {
 #[test]
 fn practice_replays_the_original_manifest_across_new_year() {
     let mut stations = HashSet::new();
-    for i in 0..=u64::from(Weekly::PRACTICE_WEEKS) {
+    for i in 0..SiteArchetype::all_variants().len() as u64 {
         let current = Challenge::for_date(week(i), WeeklyChoice::Current);
         let sunday = Challenge::for_date(week(i) + Days::new(6), WeeklyChoice::Current);
         assert_eq!(sunday, current);
@@ -176,6 +176,8 @@ fn expand(world: &mut World, kind: SiteArchetype, day: u32) {
         ),
         (Marina, 2) => (BuildTool::ChargerDCFC50, ChargerPadType::DCFC50, &[(4, 13)]),
         (Marina, 3) => (BuildTool::ChargerDCFC50, ChargerPadType::DCFC50, &[(8, 8)]),
+        (Curbside, 2) => (BuildTool::ChargerL2, ChargerPadType::L2, &[(6, 9)]),
+        (Curbside, 3) => (BuildTool::ChargerL2, ChargerPadType::L2, &[(9, 7)]),
         (ParkingLot, 2) => (BuildTool::ChargerL2, ChargerPadType::L2, &[(6, 5)]),
         (ParkingLot, 3) => (BuildTool::ChargerL2, ChargerPadType::L2, &[(10, 9)]),
         (GasStation, 2) => (BuildTool::ChargerDCFC50, ChargerPadType::DCFC50, &[(4, 1)]),
@@ -312,7 +314,7 @@ fn weekly_slow_frames() {
         .into_iter()
         .flat_map(|fps| [false, true].map(|physical| (GameSpeed::Fast, fps, physical)))
         .collect::<Vec<_>>();
-    play_at_rates(5, &rates);
+    play_at_rates(SiteArchetype::all_variants().len() as u64, &rates);
 }
 
 fn play_at_rates(weeks: u64, rates: &[(GameSpeed, usize, bool)]) {
@@ -418,8 +420,17 @@ fn play_at_rates(weeks: u64, rates: &[(GameSpeed, usize, bool)]) {
             report.run(world);
             let weekly = world.resource::<Weekly>();
             if weekly.score().served != expected {
+                let late: Vec<_> = weekly
+                    .0
+                    .as_ref()
+                    .unwrap()
+                    .departures
+                    .iter()
+                    .filter(|v| v.pending())
+                    .map(|v| &v.id)
+                    .collect();
                 missed.push(format!(
-                    "{kind:?} week {i} at {fps} fps (handling {physical}) day {day}, {} of {expected}",
+                    "{kind:?} week {i} at {fps} fps (handling {physical}) day {day}, {} of {expected}, missed {late:?}",
                     weekly.score().served
                 ));
             }

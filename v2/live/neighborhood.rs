@@ -14,6 +14,7 @@ pub(super) fn views(kind: SiteArchetype, fit: f32) -> [Orbit; 3] {
     };
     use SiteArchetype::*;
     match kind {
+        Curbside => canal(vec2(32., 28.), fit),
         ParkingLot => [
             frame(-1., -7., -0.45, 0.37, 66.),
             frame(8., -24., 0.59, 0.093, 22.),

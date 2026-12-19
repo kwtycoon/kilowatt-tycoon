@@ -86,6 +86,7 @@ The **Menu** pauses the game. Drag or zoom the selected operator just as in the 
 | [Breakwater Marina](MARINA.md) | 12 | Six water slips for speedboats and six pull-through RV pads | Kingston waterfront, finger piers and a marked channel |
 | [Dirtworks Depot](DIRTWORKS.md) | 6 | Pull-through charging for quarry machinery | Aggregate plant, excavation terraces and haul roads |
 | [Frostpeak Resort](FROSTPEAK.md) | 10 | Six car bays and four dedicated snowmobile lanes | Laurentian ski lodge, chairlift, ski slopes and a banked forest circuit |
+| [Canal Street](../assets/maps/08_canal_street.tmx) | 4 | Parallel curbside parking on a 100 kVA connection | Ottawa canal, bridges and cafés |
 
 Fleet offers appear at qualifying locations at 80 reputation or higher. Review the scheduled vehicles, fixed price, retainer and penalties, then accept or decline for the day. See [fleet contract rules](../spec/FLEET.md).
 
@@ -260,6 +261,7 @@ Each charger comes with its own numbered breaker. The game sizes the hardware au
 | Breakwater Marina | 12 | 01–04, 05–08, 09–12 | 2,000 A |
 | Dirtworks Depot | 6 | 01–04, 05–06 | 4,000 A |
 | Frostpeak Resort | 10 | 01–04, 05–08, 09–10 | 1,600 A |
+| Canal Street | 4 | 01–02, 03–04 | 175 A |
 
 The breaker and charger both show the bay number, amps, voltage and pole count. Look for **DP-01** at the service pad. Level 2 has a narrow teal handle. DC cabinets use progressively larger cases, and each megawatt charger gets a dedicated compartment. Breakwater labels identify shore and pier ground-fault protection. See the [game’s electrical schedule](../spec/BREAKER_PANELS.md) for the simulated ratings.
 
@@ -384,7 +386,7 @@ KW_VERIFY_DIR="$PWD/target/preflight" v2/tools/verify-live.sh --quick --logs-onl
 | onboarding, guided, menus | Profile input, tutorial, placement, first customer, repairs, shortcuts, pricing, records, settings, pause, restart and a simulated game-over transition |
 | return | Two separate launches in a disposable save folder. Review the day-two offer, cancel replacement, resume an interrupted trial, earn a taxi stand, leave a challenge, complete a three-day event and verify the saved company and weekly result. |
 | smoke, traffic, management | Projected input, 2D switching, two routed customers, service actions, storage, tariffs, metering and ledger settlement |
-| panels | Builds all seven sites using the six charger sizes, including the 1 MW cabinets. Exercises 98 bay breakers, 18 occupied row feeds and seven mains. Verifies outages, lock and tag placement, signatures, live-feed rejection, AC and DC meter readings, restoration, travel, meter and lamp behaviour, label selection and lever pulls. Set `KW_PANEL_TOUCH=portrait` or `KW_PANEL_TOUCH=landscape` for a phone. |
+| panels | Builds all eight sites using the six charger sizes, including the 1 MW cabinets. Exercises 102 bay breakers, 20 occupied row feeds and eight mains. Verifies outages, lock and tag placement, signatures, live-feed rejection, AC and DC meter readings, restoration, travel, meter and lamp behaviour, label selection and lever pulls. Set `KW_PANEL_TOUCH=portrait` or `KW_PANEL_TOUCH=landscape` for a phone. |
 | parts-cart | Drag a cart to a charger on the live map. Check free parking, field approval, kit consumption and a drag back to the locker. |
 | garage-cart | Complete two cable jobs at different bays. Bring the empty cart to the second job, fetch a spare at the locker and return for handback. |
 | garage-50, garage-100, garage-150, garage-350, garage-350-touch | Model-specific front and rear hardware, filter taps, reversible slides, module controls and a metered customer after handback. The 50 kW run uses taps alone. The 100 kW run also tests the paid alternative. |
@@ -400,7 +402,7 @@ KW_VERIFY_DIR="$PWD/target/preflight" v2/tools/verify-live.sh --quick --logs-onl
 | garage-fit, garage-rework, garage-live, garage-fatal | Incomplete fit, over-tightening, reversible movement, loose guides, rework, exposure and incident recovery |
 | wear, service | 42 inspection views, three cable and inlet pairings, projected contact selection, clearance wells, unmated pins, mating order, spring motion, sample wear, lead replacement, the last paid session, interrupted release, technician repair and journal reconciliation |
 | jam, jam-tech, jam-guard, jam-close, jam-overview | Worn insertion, latch check, stuck lock, calls to a walking hero or technician, posted guard, closing response, overhead progress, one payment, stowing and departure |
-| connectors | Follow visits through all 16 regular stages on seven sites, checking the physical connection, bay reservation, metered kWh and wear on the correct lead |
+| connectors | Follow visits through all 16 regular stages on eight sites, checking the physical connection, bay reservation, metered kWh and wear on the correct lead |
 | marina | In-water charging, a camper visit, cable alignment, paused inspection, wave wear and payment |
 | marina-rescue | Release a stuck plug on a moving speedboat and then on a camper, checking alignment, contact, wear, departure and payment |
 | navigation | Cursor-anchored pan and zoom, orbit, Home, hero selection, walking, held running, reversal, stopping on release, map return, orders and a full orbit past a guarded charger. Use `KW_HERO=ant` or `KW_HERO=mallard` to change the operator |
@@ -408,8 +410,8 @@ KW_VERIFY_DIR="$PWD/target/preflight" v2/tools/verify-live.sh --quick --logs-onl
 | people | Six groups of four at the station, with hand and shoe close-ups covering all 20 character models |
 | lighting, cast, incidents | Weather, time of day, all eleven road vehicle classes, people, staged theft, hacking, transformer ignition, the fine and notification, fire suppression, the truck’s return, site blackout and power restoration |
 | frostpeak, frostpeak-film, frostpeak-takeoff | Four paid visits, both vehicle routes, connector contacts, the full rehearsal, Mallard’s getaway and return to normal play |
-| sites, open-days | Seven days with scheduled customers, vehicle, driver and row cameras, 21 neighborhood views and a separate seven-day run with procedural demand |
-| fleet, bays | Qualifying reputation for both fleet contracts and a separate high-budget fixture serving every one of the 98 charger bays |
+| sites, open-days | Eight days with scheduled customers, vehicle, driver and row cameras, 24 neighborhood views and a separate eight-day run with procedural demand |
+| fleet, bays | Qualifying reputation for both fleet contracts and a separate high-budget fixture serving every one of the 102 charger bays |
 
 The separate `kilowatt-tycoon-video` repository holds the finished films, scripts, camera takes and offline edits. Open its `index.html` to watch the films or `CLIPS.md` to rebuild them. Doc interrupts a theft at bay 03 in `projects/work-order` (*Bon de travail*). The AI calls Doc back to bay 04 in `projects/service-shift` (*My Replacement*).
 

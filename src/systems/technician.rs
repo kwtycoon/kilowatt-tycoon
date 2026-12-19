@@ -57,7 +57,7 @@ fn get_failure_message() -> String {
 type Service<'w, 's> = FieldService<'w, 's, CharacterKind, TechnicianRate>;
 
 mod service;
-use service::policy;
+pub(crate) use service::policy;
 pub use service::repair_duration;
 pub(crate) use service::work_duration;
 

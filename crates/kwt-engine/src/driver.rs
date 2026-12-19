@@ -231,6 +231,33 @@ impl DriverMood {
     }
 }
 
+/// Cumulative arrivals by inlet. Count an incompatible arrival once, even
+/// when it never spawns a driver entity. Queued customers are compatible.
+#[derive(Default, Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ConnectorDemand {
+    pub arrivals: [u32; 4],
+    pub missed: [u32; 4],
+}
+
+impl ConnectorDemand {
+    pub const ORDER: [crate::connector::ConnectorStandard; 4] = {
+        use crate::connector::ConnectorStandard::*;
+        [J1772, Ccs1, Nacs, Mcs]
+    };
+
+    pub fn empty(&self) -> bool {
+        *self == Self::default()
+    }
+
+    pub fn record(&mut self, port: VehiclePort, matched: bool) {
+        let i = Self::ORDER.iter().position(|&s| s == port.inlet).unwrap();
+        self.arrivals[i] = self.arrivals[i].saturating_add(1);
+        if !matched {
+            self.missed[i] = self.missed[i].saturating_add(1);
+        }
+    }
+}
+
 /// One physical car has one inlet across waiting, reroutes and departure.
 /// These acceptance limits are game balance values for our vehicle variants.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -349,6 +376,9 @@ pub struct Driver {
     /// Present only when this visit started before the simulation.
     pub opening_reading: Option<BatteryReading>,
     pub charge_needed_kwh: f32,
+    /// The EV's requested ceiling, independent of operator and grid limits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_charge_kw: Option<f32>,
     /// Fraction smaller than one f32 step during real-time service.
     pub charge_carry_kwh: f64,
     pub retail: RetailMeter,
@@ -385,6 +415,7 @@ impl Default for Driver {
             patience: 75.0,
             opening_reading: None,
             charge_needed_kwh: 30.0,
+            max_charge_kw: None,
             charge_received_kwh: 0.0,
             charge_carry_kwh: 0.0,
             retail: Default::default(),
@@ -417,6 +448,7 @@ impl Driver {
         let available = unit
             .available_for(port)
             .map_or(0., |(mode, kw)| port.max_kw(mode).min(kw));
+        let available = self.max_charge_kw.map_or(available, |kw| kw.min(available));
         self.opening_reading
             .and_then(|r| r.limit_kw)
             .map_or(available, |kw| kw.min(available))

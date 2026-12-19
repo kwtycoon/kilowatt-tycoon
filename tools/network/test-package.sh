@@ -16,15 +16,17 @@ import { initSync, GameCompany, OcppStation, OcpiCpo, release_manifest } from '@
 import module from '@kwt/host/module.wasm'
 initSync({ module })
 export function start(configs: string) {
-  const epoch = '2026-01-01T00:00:00Z'
-  const company = GameCompany.with_id('trial', configs)
+  const company = GameCompany.live('trial', Date.now(), configs)
+  const clock: string = company.clock()
+  const due: bigint = company.ticks_due(Date.now())
+  company.set_utc_offset(1, 0)
   const charger = JSON.parse(company.equipment())[0].id
-  const station = new OcppStation(company, JSON.stringify(charger), 'ocpp2.0.1', epoch)
-  const cpo = new OcpiCpo(company, '{}', epoch)
+  const station = new OcppStation(company, JSON.stringify(charger), 'ocpp2.0.1')
+  const cpo = new OcpiCpo(company, '{}')
   const first: string = company.snapshot_since(0n)
   const report: string = company.business_report()
   const manifest: string = release_manifest()
-  return { company, station, cpo, first, report, manifest }
+  return { company, station, cpo, clock, due, first, report, manifest }
 }
 TS
 "$compiler" --target es2022 --lib ES2022,WebWorker --module nodenext --strict --noEmit consumer.ts

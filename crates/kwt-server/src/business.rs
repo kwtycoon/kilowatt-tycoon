@@ -270,6 +270,18 @@ impl Totals {
 }
 
 impl Network {
+    /// Lifetime readings of all physical installations, including retired
+    /// cabinets. Local day rollovers and viewer subscriptions do not reset it.
+    pub fn delivered_wh(&self) -> f64 {
+        self.journal
+            .totals
+            .locations
+            .values()
+            .flat_map(|site| site.units.values())
+            .map(|unit| unit.wh)
+            .sum()
+    }
+
     /// Net physical earnings include utility costs accrued through this tick.
     /// A campaign adds the game ledger's operating expenses and credits.
     pub fn business_report(&self) -> BusinessReport {

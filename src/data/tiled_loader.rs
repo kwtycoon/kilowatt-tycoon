@@ -13,6 +13,7 @@ pub fn parse_archetype(s: &str) -> Option<SiteArchetype> {
         "marina" => Some(SiteArchetype::Marina),
         "dirtworks" => Some(SiteArchetype::Dirtworks),
         "frostpeak" => Some(SiteArchetype::Frostpeak),
+        "curbside" => Some(SiteArchetype::Curbside),
         "scooter_hub" | "scooterhub" | "scooter_alley" | "scooteralley" => {
             Some(SiteArchetype::ScooterHub)
         }

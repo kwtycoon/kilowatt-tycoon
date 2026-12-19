@@ -1,5 +1,7 @@
 //! Windowless stations with a host-supplied clock. No renderer, window,
 //! audio, asset server or wall-time plugin is installed.
+mod demand;
+pub use demand::{TrafficProfile, TrafficSettings};
 mod layout;
 mod passenger;
 pub use layout::*;
@@ -39,4 +41,7 @@ where
 }
 
 mod station;
-pub use station::{AgreedRate, FaultRolls, Station, StationCheckpoint, StationPhase, StationSite};
+pub use station::{
+    AgreedRate, FaultRolls, LabourPercent, OperatingPolicy, RepairBill, Station, StationCheckpoint,
+    StationPhase, StationRepairs, StationSite,
+};

@@ -150,6 +150,11 @@ for (const [i,[name,letters,colour]] of sites.entries()) {
   await text('STATION SERVICES    /    POWER DISTRIBUTION','#afd1d2',181,120+top,732,22,'fill')
 }
 
+// A curbside nameplate fits in the remaining strip under the quarry.
+plate(0,1984,1024,64,ink,'<path d="M8 4h140v56H8z" fill="#16745f"/>')
+await text('CS',white,25,1997,106,38,'fill')
+await text('CANAL STREET',white,179,1995,775,42,'fill')
+
 // The trail sign uses the shorter strip directly below the number set.
 plate(1024,2176,1024,96,ink,`
   <path d="M8 6h140v84H8z" fill="#137fac"/>

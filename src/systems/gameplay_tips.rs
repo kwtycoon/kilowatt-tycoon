@@ -45,7 +45,8 @@ pub fn check_gameplay_tips(
     game_clock: Res<GameClock>,
     game_state: Res<GameState>,
     multi_site: Res<MultiSiteManager>,
-    chargers: Query<&Charger>,
+    chargers: Query<(&Charger, Option<&crate::components::BelongsToSite>)>,
+    #[cfg(feature = "v2")] session: Option<Res<crate::network::Session>>,
     mut tips_state: ResMut<GameplayTipsState>,
     existing_tips: Query<Entity, With<TipToast>>,
     container: Single<Entity, With<ToastContainer>>,
@@ -54,11 +55,19 @@ pub fn check_gameplay_tips(
         return;
     }
 
-    let elapsed = game_clock.game_time - tips_state.last_check_game_time;
-    if elapsed < CHECK_INTERVAL_GAME_SECS {
+    #[cfg(feature = "v2")]
+    if session
+        .is_some_and(|s| !s.connected() || s.displayed_frame().is_none_or(|f| f.company.is_none()))
+    {
         return;
     }
-    tips_state.last_check_game_time = game_clock.game_time;
+    // Station-local wall time wraps at midnight and changes when switching sites.
+    let now = game_clock.total_game_time;
+    let elapsed = now - tips_state.last_check_game_time;
+    if (0. ..CHECK_INTERVAL_GAME_SECS).contains(&elapsed) {
+        return;
+    }
+    tips_state.last_check_game_time = now;
 
     let Some(site) = multi_site.active_site() else {
         return;
@@ -71,7 +80,13 @@ pub fn check_gameplay_tips(
     let dispatches_today = game_state.daily_history.current_day.dispatches;
     let sessions_today = game_state.daily_history.current_day.sessions;
     let charging_revenue = today_financials.charging_revenue;
-    let energy_cost = today_financials.energy_cost;
+    // Today's energy can still be in the meter waiting for period close.
+    let open_energy: f32 = multi_site
+        .owned_sites
+        .values()
+        .map(|s| s.utility_meter.total_energy_cost)
+        .sum();
+    let energy_cost = today_financials.energy_cost.max(open_energy);
     let repair_parts = today_financials.repair_parts;
     let repair_labor = today_financials.repair_labor;
     let repair_total = repair_parts + repair_labor;
@@ -83,7 +98,11 @@ pub fn check_gameplay_tips(
 
     let faulted_count = chargers
         .iter()
-        .filter(|c| c.current_fault.is_some())
+        .filter(|(c, owner)| {
+            owner.is_none_or(|o| o.site_id == site.id)
+                && c.current_fault.is_some()
+                && c.fault_discovered
+        })
         .count();
 
     let candidate = evaluate_tips(

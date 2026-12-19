@@ -74,7 +74,7 @@ pub(super) fn install(app: &mut App) {
 }
 
 struct District {
-    dimensions: (i32, i32, i32, SiteArchetype, bool),
+    dimensions: (i32, i32, i32, SiteArchetype),
     root: Entity,
     next: DistrictPass,
 }
@@ -160,15 +160,8 @@ pub(super) fn draw(
     let w = grid.width as f32 * 2.;
     let d = grid.height as f32 * 2.;
     let road = center(0, grid.entry_pos.1).z - 2.;
-    // Canal Street shares the parking lot rules, but has a different district.
-    let curbside = grid.count_content(Sidewalk) != 0;
-    let dimensions = (
-        grid.width,
-        grid.height,
-        grid.entry_pos.1,
-        site.archetype,
-        curbside,
-    );
+    let curbside = site.archetype == SiteArchetype::Curbside;
+    let dimensions = (grid.width, grid.height, grid.entry_pos.1, site.archetype);
     if cache
         .district
         .as_ref()
@@ -212,15 +205,8 @@ pub(super) fn draw(
             Street => {
                 let mut district = Block::default();
                 let mut lamps = Vec::new();
-                let mut trees = streets::layout(
-                    &mut district,
-                    &mut lamps,
-                    w,
-                    d,
-                    road,
-                    site.archetype,
-                    curbside,
-                );
+                let mut trees =
+                    streets::layout(&mut district, &mut lamps, w, d, road, site.archetype);
                 commands.entity(job.root).with_children(|parent| {
                     // The channel runs out to the same valley as Mill River.
                     let landscape = if curbside {

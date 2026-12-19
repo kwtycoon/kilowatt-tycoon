@@ -6,7 +6,7 @@ use crate::{
     systems::technician::hero::work,
 };
 use bevy::prelude::*;
-use kwt_engine::{handling::ConnectorOperation, technician::RepairRequestRegistry};
+use kwt_engine::{handling::ConnectorOperation, headless::StationRepairs};
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
@@ -64,6 +64,9 @@ pub struct Hero {
     pub assignment: HeroAssignment,
     pub pad: Option<(i32, i32)>,
     pub charger_id: Option<ChargerId>,
+    /// Work belongs to a physical serial, even after a bay is refitted.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub(crate) serviced: std::collections::BTreeSet<u64>,
     pub destination: Option<Vec2>,
     pub running: bool,
     pub pushing: bool,
@@ -119,6 +122,7 @@ impl Hero {
             assignment: default(),
             pad: None,
             charger_id: None,
+            serviced: default(),
             destination: None,
             running: false,
             pushing: false,
@@ -287,6 +291,13 @@ impl Hero {
     }
 
     pub(super) fn check_target(&mut self, station: &Station) {
+        self.serviced.retain(|serial| {
+            station
+                .observations()
+                .outlets
+                .iter()
+                .any(|o| o.charger_id.serial == *serial)
+        });
         if self
             .charger_id
             .is_some_and(|id| station.outlet_index(id).is_err())
@@ -438,7 +449,7 @@ impl Hero {
             .find(|(_, op)| op.charger == id)
             .map(|(e, op)| (e, op.phase));
         let mut repaired = None;
-        w.resource_scope(|w, mut requests: Mut<RepairRequestRegistry>| {
+        w.resource_scope(|w, mut requests: Mut<StationRepairs>| {
             w.resource_scope(|w, tech: Mut<TechnicianState>| {
                 let Some(mut c) = w.get_mut::<Charger>(id) else {
                     self.stop();
@@ -476,6 +487,9 @@ impl Hero {
                 }
             });
         });
+        if let Some(charger) = repaired {
+            self.serviced.insert(charger.serial);
+        }
         repaired
     }
 }

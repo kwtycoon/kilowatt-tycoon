@@ -10,7 +10,7 @@
 use bevy::prelude::*;
 
 use crate::resources::{
-    CharacterKind, CharacterPerk, EnvironmentState, GameClock, MultiSiteManager, PlayerProfile,
+    CharacterKind, EnvironmentState, GameClock, MultiSiteManager, PlayerProfile,
 };
 use kwt_engine::metering::{OperatingCosts, StationBilling};
 
@@ -118,12 +118,9 @@ pub fn utility_billing_system(
     // Only a new dispatch may incur costs. An idle, paused or newly loaded
     // site can still show an earlier reading, but there is no energy to post.
     // Update demand charge based on current peak
-    let demand_perk_multiplier = match profile.active_perk() {
-        Some(CharacterPerk::UtilityInsider {
-            demand_charge_multiplier,
-        }) => demand_charge_multiplier,
-        _ => 1.0,
-    };
+    let demand_perk_multiplier = profile
+        .character
+        .map_or(1., CharacterKind::demand_charge_multiplier);
     let Some(sample) = billing.bill(
         viewed_id,
         meter,
@@ -140,6 +137,9 @@ pub fn utility_billing_system(
         return;
     };
 
+    site_state
+        .power_history
+        .record(sample.end, meter.current_avg_kw);
     let strategy = &site_state.service_strategy;
     OperatingCosts {
         maintenance: &mut site_state.pending_maintenance,

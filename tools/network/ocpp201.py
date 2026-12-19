@@ -1,11 +1,8 @@
 """OCPP 2.0.1. Each cabinet has EVSE 1 and its installed connector numbers."""
 
-import time
-
 from ocpp.routing import on
 from ocpp.v201 import ChargePoint, call, call_result
 from ocpp.v201.enums import Action
-from runtime import stamp
 
 
 class Client201(ChargePoint):
@@ -32,7 +29,7 @@ class Client201(ChargePoint):
         if value in ("Preparing", "Finishing", "Charging", "SuspendedEVSE"):
             value = "Occupied"
         await self.call(
-            call.StatusNotification(stamp(), value, 1, lead), suppress=False
+            call.StatusNotification(self.link.runner.utc, value, 1, lead), suppress=False
         )
 
     async def authorize(self, tx):
@@ -85,7 +82,7 @@ class Client201(ChargePoint):
         tx.update(transaction=tx["start_call"], sequence=0)
         self.link.save()
         sample = {
-            "timestamp": stamp(),
+            "timestamp": self.link.runner.utc,
             "sampled_value": [
                 {
                     "value": tx["opening"],
@@ -136,7 +133,7 @@ class Client201(ChargePoint):
                 charging_profile_purpose="ChargePointMaxProfile",
                 charging_schedule=charging_profile["charging_schedule"][0],
             )
-            kw, expiry = ceiling(profile, 0, time.time())
+            kw, expiry = ceiling(profile, 0, self.link.runner.instant)
             ok = await self.link.limit(
                 call_unique_id, kw, expiry, charging_profile["id"]
             )

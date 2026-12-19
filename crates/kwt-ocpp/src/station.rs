@@ -116,7 +116,7 @@ impl Station {
         }
         Ok(Self {
             version,
-            clock: Timeline::new(network, epoch),
+            clock: Timeline::new(network, epoch)?,
             equipment: outlet.equipment(),
             retired: false,
             status: outlet.status,

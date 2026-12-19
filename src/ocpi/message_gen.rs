@@ -184,7 +184,9 @@ pub fn ocpi_location_system(
             time_zone: match kind {
                 SiteArchetype::GasStation => "America/New_York",
                 SiteArchetype::FleetDepot => "America/Phoenix",
-                SiteArchetype::Frostpeak | SiteArchetype::Marina => "America/Toronto",
+                SiteArchetype::Frostpeak | SiteArchetype::Marina | SiteArchetype::Curbside => {
+                    "America/Toronto"
+                }
                 SiteArchetype::ScooterHub => "Asia/Ho_Chi_Minh",
                 SiteArchetype::ParkingLot | SiteArchetype::Dirtworks => "America/Los_Angeles",
             }

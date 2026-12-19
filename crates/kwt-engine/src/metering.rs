@@ -161,6 +161,19 @@ impl Default for UtilityMeter {
 }
 
 impl UtilityMeter {
+    /// Current readings for a read-only consumer. A checkpoint always keeps
+    /// the complete meter, including the private rolling demand window.
+    pub fn readings(&self) -> Self {
+        Self {
+            demand_samples: default(),
+            window: default(),
+            carry: default(),
+            cost_carry: default(),
+            pending: None,
+            ..*self
+        }
+    }
+
     pub fn stage(&mut self, sample: EnergyInterval) {
         self.pending = Some(sample);
     }

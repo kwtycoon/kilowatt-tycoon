@@ -16,20 +16,18 @@ use kwt_engine::{
     charger::Charger,
     driver::{Driver, DriverState},
     handling::{ConnectorOperation, Handoff, PlugPhase},
-    headless::{Binding, Station as EngineStation, StationSite},
+    headless::{Binding, Station as EngineStation, StationRepairs, StationSite},
     lifecycle::{ChargerIndex, DriverData},
     period::DAY,
     schedule::GameSystemSet,
     site::SiteId,
-    technician::{
-        BASE_TRAVEL_TIME, RepairRequestId, RepairRequestRegistry, RepairRequestStatus,
-        TechnicianState,
-    },
+    technician::{BASE_TRAVEL_TIME, RepairRequestId, RepairRequestStatus, TechnicianState},
 };
 pub use kwt_engine::{
     charger::{ChargerType, ConnectorStandard, FaultType},
     driver::{PatienceLevel, VehicleType},
-    headless::Layout,
+    headless::{Layout, TrafficProfile, TrafficSettings},
+    lifecycle::TrafficLevel,
     period::HZ,
     pricing::{DynamicPricingConfig, PricingMode},
 };
@@ -37,6 +35,8 @@ pub use network::{Command, Network};
 pub use observe::*;
 use serde::{Deserialize, Serialize};
 mod checkpoint;
+mod clock;
+pub use clock::NetworkClock;
 mod contracts;
 mod control;
 mod installation;
@@ -54,21 +54,40 @@ mod tests;
 pub type FleetContractDef = kwt_engine::fleet::FleetContractDef<String>;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Config {
     pub site: u32,
     pub layout: Layout,
     /// Seconds since local midnight at tick zero.
+    #[serde(default)]
     pub start: u32,
     #[serde(default)]
     pub utc_start: u32,
+    /// Signed seconds east of UTC. When supplied, local start can be omitted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub utc_offset_seconds: Option<i32>,
+    #[serde(default = "default_seed")]
     pub seed: u64,
     /// Scripted runs only receive explicit faults by default. Enable this
     /// to sample wear and connector incidents on a separate seeded stream.
     #[serde(default)]
     pub random_faults: bool,
+    #[serde(default)]
     pub supervised: bool,
-    /// Stop the script after this many ticks. Open visits still run.
+    #[serde(default)]
+    pub traffic_profile: TrafficProfile,
+    #[serde(default)]
+    pub traffic_level: TrafficLevel,
+    /// Exclusive tick cutoff for generated demand. Open visits still run.
+    #[serde(default = "continuous")]
     pub arrivals_until: u64,
+}
+
+fn default_seed() -> u64 {
+    42
+}
+fn continuous() -> u64 {
+    u64::MAX
 }
 
 impl Config {
@@ -78,14 +97,26 @@ impl Config {
             layout,
             start: 0,
             utc_start: 0,
-            seed: 42,
+            utc_offset_seconds: None,
+            seed: default_seed(),
             random_faults: false,
             supervised: false,
+            traffic_profile: TrafficProfile::Realistic,
+            traffic_level: TrafficLevel::High,
+            arrivals_until: continuous(),
+        }
+    }
+
+    /// One accelerated wave by default. Set arrivals_until for longer runs.
+    pub fn accelerated(site: u32, layout: Layout) -> Self {
+        Self {
+            traffic_profile: TrafficProfile::Accelerated,
             arrivals_until: if layout == Layout::EightBay {
                 20 * HZ
             } else {
                 4 * HZ
             },
+            ..Self::new(site, layout)
         }
     }
 }
@@ -111,7 +142,9 @@ fn maps() -> std::path::PathBuf {
 }
 
 impl Station {
-    pub fn new(config: Config) -> Result<Self, String> {
+    pub fn new(mut config: Config) -> Result<Self, String> {
+        config.initialize_clock()?;
+        config.traffic_profile.validate(config.layout)?;
         let mut engine = EngineStation::new(
             maps(),
             SiteId(config.site),
@@ -205,7 +238,11 @@ impl Station {
             });
         }
         if self.tick() < self.config.arrivals_until {
-            self.engine.script();
+            self.engine.generate_traffic(
+                &self.config.traffic_profile,
+                self.config.seed,
+                self.config.traffic_level,
+            );
         }
         self.engine.step();
     }

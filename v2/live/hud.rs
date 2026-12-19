@@ -677,7 +677,8 @@ pub(super) fn controls(
             Has<ui::SpeedButton>,
             Has<ui::AchievementBadgeButton>,
             Has<ui::BuildToolButton>,
-            Has<StrategyControl>,
+            Option<&StrategyControl>,
+            Has<ui::MinusButton>,
             Option<&ui::SiteTab>,
             Option<&ui::StartDayPulseTimer>,
         ),
@@ -701,6 +702,7 @@ pub(super) fn controls(
         badge,
         tool,
         adjustment,
+        decrease,
         site,
         start,
     ) in &mut buttons
@@ -751,9 +753,13 @@ pub(super) fn controls(
                 stroke = GOLD;
                 tint = INK;
             }
-        } else if adjustment {
+        } else if let Some(setting) = adjustment {
             // Keep the reading and its help text at full contrast.
-            if restricted {
+            if restricted
+                || sites
+                    .active_site()
+                    .is_none_or(|s| setting.check(s, decrease).is_err())
+            {
                 muted = true;
                 tint = MUTED;
             }

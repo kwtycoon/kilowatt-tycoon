@@ -185,6 +185,8 @@ async def run(args):
                 directory,
                 "--mode",
                 "managed",
+                "--traffic-profile",
+                "accelerated",
                 env=env,
                 stdout=asyncio.subprocess.PIPE,
             )

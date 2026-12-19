@@ -9,7 +9,7 @@ fn network(supervised: bool) -> Network {
         vec![Config {
             arrivals_until: 1,
             supervised,
-            ..Config::new(1, Layout::Express)
+            ..Config::accelerated(1, Layout::Express)
         }],
     )
     .unwrap();
@@ -51,7 +51,7 @@ fn seeded_wear_targets_the_same_physical_chargers_after_restore() {
     let mut live = Network::new(vec![Config {
         random_faults: true,
         arrivals_until: 0,
-        ..Config::new(4, Layout::EightBay)
+        ..Config::accelerated(4, Layout::EightBay)
     }])
     .unwrap();
     live.step();
@@ -90,7 +90,7 @@ fn seeded_wear_targets_the_same_physical_chargers_after_restore() {
 
 #[test]
 fn mixed_cabinet_limits_reproduce_exact_grid_and_phase_totals_after_restore() {
-    let mut live = Network::new(vec![Config::new(4, Layout::EightBay)]).unwrap();
+    let mut live = Network::new(vec![Config::accelerated(4, Layout::EightBay)]).unwrap();
     live.step();
     let chargers: Vec<_> = live.equipment().map(|unit| unit.id).collect();
     // Unequal loads expose changes in the order of floating-point additions
@@ -134,7 +134,7 @@ fn mixed_cabinet_limits_reproduce_exact_grid_and_phase_totals_after_restore() {
 fn stable_identity_survives_compaction_but_not_reinstallation() {
     let mut n = Network::new(vec![Config {
         arrivals_until: 0,
-        ..Config::new(1, Layout::Express)
+        ..Config::accelerated(1, Layout::Express)
     }])
     .unwrap();
     n.step();
@@ -327,7 +327,7 @@ fn reservation_changes_real_bay_selection_and_survives_restore() {
     for (visit, expected) in [("fleet-booking", 0), ("someone-else", 1)] {
         let mut n = Network::new(vec![Config {
             arrivals_until: 0,
-            ..Config::new(1, Layout::Express)
+            ..Config::accelerated(1, Layout::Express)
         }])
         .unwrap();
         n.step();
@@ -405,7 +405,7 @@ fn journal_is_ordered_filtered_and_bounded_across_restore() {
         Layout::ALL
             .iter()
             .enumerate()
-            .map(|(i, &layout)| Config::new(i as u32 + 1, layout))
+            .map(|(i, &layout)| Config::accelerated(i as u32 + 1, layout))
             .collect(),
     )
     .unwrap();
@@ -587,7 +587,7 @@ fn tariffs_are_validated_before_commit_and_survive_restore() {
 fn reservation_expiry_and_retries_have_one_effect() {
     let mut n = Network::new(vec![Config {
         arrivals_until: 0,
-        ..Config::new(1, Layout::Express)
+        ..Config::accelerated(1, Layout::Express)
     }])
     .unwrap();
     n.step();
@@ -803,4 +803,37 @@ fn an_expired_secondary_cap_disappears_while_the_primary_remains_active() {
     let n = Network::restore(&n.checkpoint().unwrap()).unwrap();
     assert_eq!(first(&n).limit, Some(40.));
     assert!(!first(&n).constraints.contains_key("ocpi"));
+}
+
+#[test]
+fn subscriptions_and_replacement_never_erase_lifetime_meter_readings() {
+    let mut n = Network::new(vec![Config {
+        arrivals_until: 1,
+        ..Config::accelerated(1, Layout::Express)
+    }])
+    .unwrap();
+    for _ in 0..120 * HZ {
+        n.step();
+    }
+    let charger = n.equipment().next().unwrap();
+    let wh = n.outlet(charger.id).unwrap().wh;
+    assert!((wh - 350.).abs() < 0.01);
+    assert_eq!(wh, n.delivered_wh());
+    assert_eq!(n.snapshot_for(|_| false)["delivered_wh"].as_f64(), Some(wh));
+    let mut grid = n.sites[&1].site().grid.clone();
+    grid.remove_equipment(charger.pad.0, charger.pad.1).unwrap();
+    n.refit(1, grid).unwrap();
+    let mut n = Network::restore(&n.checkpoint().unwrap()).unwrap();
+    let mut grid = n.sites[&1].site().grid.clone();
+    grid.install_at_pad(charger.pad, kwt_engine::grid::ChargerPadType::DCFC50)
+        .unwrap();
+    n.refit(1, grid).unwrap();
+    assert_eq!(n.delivered_wh(), wh);
+    assert!(
+        n.sites[&1]
+            .observations()
+            .outlets
+            .iter()
+            .all(|o| o.wh == 0.)
+    );
 }

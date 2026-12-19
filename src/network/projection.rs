@@ -53,7 +53,8 @@ pub(super) fn validate(s: &Site, plan: &Plan) -> Result<(), &'static str> {
                 .map(|o| o.pad)
                 .eq(plan.units.iter().map(|u| u.0)))
         || s.property.as_ref().is_some_and(|p| {
-            !p.hero.position.is_finite()
+            !p.power_history.valid()
+                || !p.hero.position.is_finite()
                 || !p.hero.yaw.is_finite()
                 || !p.hero.metres.is_finite()
                 || (s.tick > 0 && p.cabinets.len() != s.outlets.len())
@@ -118,6 +119,9 @@ pub(super) fn validate(s: &Site, plan: &Plan) -> Result<(), &'static str> {
         .values()
         .any(|p| !p.position.is_finite() || !p.heading.is_finite() || !p.metres.is_finite())
         || s.technician.position.is_some_and(|p| !p.is_finite())
+        || s.technician
+            .remaining
+            .is_some_and(|t| !t.is_finite() || t < 0.)
     {
         return Err("invalid actor or outlet");
     }
@@ -136,6 +140,13 @@ fn read_outlet(c: &mut Charger, s: &Site, index: usize) {
     c.flow.output_kw = o.kw;
     c.profile_kw = o.limit;
     c.total_revenue = o.revenue;
+    if let Some(p) = &s.property {
+        c.last_hero_service = p
+            .hero
+            .serviced
+            .contains(&o.charger_id.serial)
+            .then_some(p.hero.kind);
+    }
     c.current_fault = o.active_fault;
     c.fault_discovered = o.fault_reported;
     c.fault_is_detected = o.fault_reported;
@@ -305,12 +316,13 @@ pub(super) fn sync(
     mut hero: Option<ResMut<HeroAssignment>>,
     mut profile: Option<ResMut<PlayerProfile>>,
     mut achievements: Option<ResMut<AchievementState>>,
+    mut crew: Option<ResMut<TechnicianState>>,
 ) {
     if !session.dirty {
         return;
     }
     session.dirty = false;
-    let Some(s) = session.sample() else {
+    let (Some(s), Some(frame)) = (session.sample(), session.displayed_frame()) else {
         return;
     };
     let site = if let Some((installed, layout)) = projection.installation
@@ -340,34 +352,36 @@ pub(super) fn sync(
         };
         projection.generation = session.generation();
         let installed = projection.enter(&mut commands, &mut sites, plan, &s);
-        if let Some(frame) = session.displayed_frame() {
-            sites.owned_sites.retain(|id, _| id.0 == s.id);
-            for other in frame.sites.iter().filter(|other| other.id != s.id) {
-                if let Some((_, source)) = session
-                    .plans
-                    .iter()
-                    .find(|(layout, _)| *layout == other.layout)
-                {
-                    sites
-                        .owned_sites
-                        .insert(SiteId(other.id), Projection::lot(source, other));
-                }
+        sites.owned_sites.retain(|id, _| id.0 == s.id);
+        for other in frame.sites.iter().filter(|other| other.id != s.id) {
+            if let Some((_, source)) = session
+                .plans
+                .iter()
+                .find(|(layout, _)| *layout == other.layout)
+            {
+                sites
+                    .owned_sites
+                    .insert(SiteId(other.id), Projection::lot(source, other));
             }
         }
         selected.0 = None;
         installed
     };
-    if let Some(frame) = session.displayed_frame()
-        && let Some(company) = &frame.company
-    {
+    if let Some(tech) = crew.as_deref_mut() {
+        project_service(tech, frame, s.id, &projection.chargers);
+    }
+    // The reporting day advances at UTC midnight, including while viewing
+    // a site on another date. The clock face always shows that site's time.
+    clock.set_reporting_day(
+        frame.clock.utc_day.try_into().unwrap_or(u32::MAX),
+        frame.clock.utc.date_naive(),
+    );
+    if let Some(company) = &frame.company {
         game.clone_from(&company.game);
         if let Some(awards) = achievements.as_mut() {
             awards.clone_from(&company.achievements);
         }
-        let calendar = super::company::calendar(company.day);
-        (clock.day, clock.month, clock.year) = (calendar.day, calendar.month, calendar.year);
-    } else if let Some(frame) = session.displayed_frame() {
-        clock.day = s.period.saturating_add(1);
+    } else {
         game.cash = frame.cash_cents as f32 / 100.;
         game.sessions_completed = frame
             .sites
@@ -375,8 +389,7 @@ pub(super) fn sync(
             .map(|s| s.sessions)
             .sum::<u64>()
             .min(i32::MAX as u64) as i32;
-        game.total_energy_delivered_kwh =
-            frame.sites.iter().map(|s| s.energy.vehicle).sum::<f64>() as f32;
+        game.total_energy_delivered_kwh = (frame.delivered_wh / 1000.) as f32;
     }
     build.is_open = true;
     // No time system is installed in connected mode. This speed only
@@ -387,24 +400,19 @@ pub(super) fn sync(
         GameSpeed::Paused
     };
     clock.game_time = s.local_seconds;
-    clock.total_real_time = s.tick as f32 / kwt_server::HZ as f32;
+    clock.real_time = s.local_seconds;
+    clock.total_real_time = (s.tick as f64 / kwt_server::HZ as f64) as f32;
     clock.total_game_time = clock.total_real_time;
+    // Portfolio totals and readings must stay live even on a different lot.
+    // Only the selected site gets local actor and equipment entities.
+    for other in frame.sites.iter().filter(|other| other.id != s.id) {
+        if let Some(lot) = sites.get_site_mut(SiteId(other.id)) {
+            project_readings(lot, other);
+        }
+    }
     if let Some(current) = sites.owned_sites.get_mut(&site.site_id) {
+        project_readings(current, &s);
         if let Some(p) = &s.property {
-            current.site_upgrades.clone_from(&p.upgrades);
-            current.service_strategy.clone_from(&p.strategy);
-            current.demand_state.traffic = p.traffic;
-            current.solar_state.clone_from(&p.solar);
-            current.bess_state.clone_from(&p.battery);
-            current.utility_meter.clone_from(&p.meter);
-            current.total_revenue = p.revenue;
-            current.sessions_today = p.sessions_today;
-            current.parts_cart = p.cart;
-            [
-                current.pending_maintenance,
-                current.pending_amenity,
-                current.pending_warranty,
-            ] = p.costs;
             if let Some(profile) = profile.as_mut() {
                 profile.character = Some(p.hero.kind);
                 profile.name = p.hero.kind.display_name().to_owned();
@@ -414,18 +422,10 @@ pub(super) fn sync(
                 if assignment.activity != HeroActivity::Idle
                     && let Some(i) = s.outlets.iter().position(|o| Some(o.pad) == p.hero.pad)
                 {
-                    assignment.reattach(current.id, projection.chargers[i]);
+                    assignment.reattach(site.site_id, projection.chargers[i]);
                 }
             }
         }
-        current.driver_count = s.visits.len();
-        current.service_strategy.pricing.flat.price_kwh = s.price;
-        current.grid_import = s.grid;
-        current.phase_loads = s.phases.clone();
-        current.voltage_state = s.voltage.clone();
-        current.total_sessions = s.sessions.min(i32::MAX as u64) as i32;
-        current.energy_delivered_kwh_today = s.energy.vehicle as f32;
-        current.utility_meter.energy = s.energy;
     }
     projection.drivers.retain(|key, entity| {
         if s.visits.contains_key(key) {
@@ -438,4 +438,133 @@ pub(super) fn sync(
         projection.vehicle(&mut commands, site, name, v, &s);
     }
     commands.insert_resource(Displayed(s));
+}
+
+fn project_readings(current: &mut SiteState, s: &Site) {
+    current.charger_count = s.outlets.len();
+    if let Some(p) = &s.property {
+        current.site_upgrades.clone_from(&p.upgrades);
+        current.service_strategy.clone_from(&p.strategy);
+        current.demand_state.traffic = p.traffic;
+        current
+            .demand_state
+            .connectors
+            .clone_from(&p.connector_demand);
+        current.rf_environment.clone_from(&p.radio);
+        current.solar_state.clone_from(&p.solar);
+        current.bess_state.clone_from(&p.battery);
+        current.utility_meter.clone_from(&p.meter);
+        current.power_history.clone_from(&p.power_history);
+        current.grid_events.clone_from(&p.grid_events);
+        current.site_energy_config.clone_from(&p.tariff);
+        current.charger_utilization = p.utilization;
+        current.total_revenue = p.revenue;
+        current.sessions_today = p.sessions_today;
+        current.parts_cart = p.cart;
+        [
+            current.pending_maintenance,
+            current.pending_amenity,
+            current.pending_warranty,
+        ] = p.costs;
+    }
+    current.driver_count = s.visits.len();
+    current.service_strategy.pricing.flat.price_kwh = s.price;
+    current.grid_import = s.grid;
+    current.phase_loads = s.phases.clone();
+    current.voltage_state = s.voltage.clone();
+    current.total_sessions = s.sessions.min(i32::MAX as u64) as i32;
+    current.energy_delivered_kwh_today = s.energy.vehicle as f32;
+    current.utility_meter.energy = s.energy;
+}
+
+/// The regular Operations panel, inspector, hero and bay markers all read
+/// TechnicianState. Only the viewed installation has local entity handles.
+fn project_service(
+    tech: &mut TechnicianState,
+    frame: &super::Snapshot,
+    viewed: u32,
+    cabinets: &[Entity],
+) {
+    use kwt_server::{HZ, operations::Status};
+    let seconds = |ticks: u64| ticks as f32 / HZ as f32;
+    let calendar = &frame.calendar;
+    tech.mode = TechnicianMode::Idle;
+    tech.current_site_id = calendar.location.map(SiteId);
+    tech.manual = None;
+    tech.dispatch_queue.clear();
+    for job in calendar.orders.values() {
+        if !matches!(
+            job.status,
+            Status::Approved | Status::Travelling | Status::OnSite
+        ) {
+            continue;
+        }
+        let Some(s) = frame.sites.iter().find(|s| s.id == job.site) else {
+            continue;
+        };
+        let Some(outlet) = s.outlets.get(job.outlet) else {
+            continue;
+        };
+        let request_id = RepairRequestId(job.incident);
+        let site_id = SiteId(job.site);
+        let charger_entity = if viewed == job.site {
+            cabinets
+                .get(job.outlet)
+                .copied()
+                .unwrap_or(Entity::PLACEHOLDER)
+        } else {
+            Entity::PLACEHOLDER
+        };
+        if job.status == Status::Approved {
+            tech.dispatch_queue.push_back(QueuedDispatch {
+                request_id,
+                site_id,
+                charger_entity,
+                charger_id: s
+                    .property
+                    .as_ref()
+                    .and_then(|p| p.cabinets.get(job.outlet))
+                    .map_or_else(|| outlet.charger_id.serial.to_string(), |c| c.id.clone()),
+            });
+            continue;
+        }
+        if calendar.active.as_ref() != Some(&job.id) {
+            continue;
+        }
+        if job.status == Status::Travelling {
+            let eta = job.eta.unwrap_or(frame.tick);
+            tech.mode = TechnicianMode::EnRoute {
+                request_id,
+                site_id,
+                charger_entity,
+                travel_remaining: seconds(eta.saturating_sub(frame.tick)),
+                travel_total: seconds(eta.saturating_sub(job.filed)),
+                repair_remaining: seconds(job.work),
+            };
+            continue;
+        }
+        tech.current_site_id = Some(site_id);
+        let repair_remaining = s.technician.remaining.unwrap_or_else(|| seconds(job.work));
+        tech.mode = match s.technician.state {
+            TechStatus::LeavingSite => TechnicianMode::LeavingSite { site_id },
+            TechStatus::Repairing => TechnicianMode::Repairing {
+                request_id,
+                site_id,
+                charger_entity,
+                repair_remaining,
+            },
+            TechStatus::WalkingOnSite => TechnicianMode::WalkingOnSite {
+                request_id,
+                site_id,
+                charger_entity,
+                repair_remaining,
+            },
+            _ => TechnicianMode::WaitingAtSite {
+                request_id,
+                site_id,
+                charger_entity,
+                repair_remaining,
+            },
+        };
+    }
 }

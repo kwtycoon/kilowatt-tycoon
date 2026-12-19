@@ -4,10 +4,6 @@ use SiteArchetype::*;
 #[cfg(not(target_arch = "wasm32"))]
 use std::collections::HashSet;
 
-const SITES: [SiteArchetype; 7] = [
-    ParkingLot, GasStation, FleetDepot, ScooterHub, Marina, Dirtworks, Frostpeak,
-];
-
 #[test]
 fn only_the_viewed_station_drives_the_score() {
     use crate::resources::SiteState;
@@ -25,7 +21,7 @@ fn only_the_viewed_station_drives_the_score() {
     assert_eq!(read(&mut world), Program::loading(1.));
     world.insert_resource(State::new(AppState::Playing));
     assert_eq!(read(&mut world).path, MENU);
-    for (index, site) in SITES.into_iter().enumerate() {
+    for (index, site) in SiteArchetype::all_variants().iter().copied().enumerate() {
         let id = SiteId(index as u32 + 1);
         let mut sites = world.resource_mut::<MultiSiteManager>();
         sites.owned_sites.insert(
@@ -118,10 +114,12 @@ fn every_screen_and_speed_has_its_own_stereo_vorbis_performance() {
     use bevy::audio::Source;
     let mut names = HashSet::new();
     let mut recordings = HashSet::new();
-    for path in [LOADING, MENU, REPAIR]
-        .into_iter()
-        .chain(SITES.into_iter().flat_map(station))
-    {
+    for path in [LOADING, MENU, REPAIR].into_iter().chain(
+        SiteArchetype::all_variants()
+            .iter()
+            .copied()
+            .flat_map(station),
+    ) {
         assert!(names.insert(path), "duplicate mapping {path}");
         let bytes = std::fs::read(format!("assets/{path}")).unwrap();
         assert!(recordings.insert(crc32fast::hash(&bytes)));
@@ -136,5 +134,5 @@ fn every_screen_and_speed_has_its_own_stereo_vorbis_performance() {
         let frames = u64::from_le_bytes(audio.bytes[end + 6..end + 14].try_into().unwrap());
         assert_eq!(decoder.count() as u64 / 2, frames, "{path}");
     }
-    assert_eq!(names.len(), 3 + SITES.len() * 2);
+    assert_eq!(names.len(), 3 + SiteArchetype::all_variants().len() * 2);
 }

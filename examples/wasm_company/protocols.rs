@@ -3,6 +3,16 @@
 use super::*;
 use kwt_ocpp::{Admission, CommandSource, Frame, Station, Version};
 
+fn origin(
+    company: &GameCompany,
+    epoch: Option<String>,
+) -> Result<chrono::DateTime<chrono::Utc>, String> {
+    match epoch {
+        Some(s) => s.parse().map_err(|_| "invalid epoch".into()),
+        None => Ok(company.0.network().epoch()),
+    }
+}
+
 fn encode(value: &impl serde::Serialize) -> Result<String, String> {
     serde_json::to_string(value).map_err(|e| e.to_string())
 }
@@ -47,13 +57,13 @@ adapter!(OcppStation, Station);
 
 #[wasm_bindgen]
 impl OcppStation {
-    /// Pass a JSON ChargerId, ocpp1.6 or ocpp2.0.1, and the UTC origin of tick zero.
+    /// Pass a JSON ChargerId, ocpp1.6 or ocpp2.0.1, and optionally assert the company epoch.
     #[wasm_bindgen(constructor)]
     pub fn new(
         company: &GameCompany,
         charger: &str,
         version: &str,
-        epoch: &str,
+        epoch: Option<String>,
     ) -> Result<Self, String> {
         let version = match version {
             "ocpp1.6" => Version::V16,
@@ -64,7 +74,7 @@ impl OcppStation {
             company.0.network(),
             decode(charger)?,
             version,
-            epoch.parse().map_err(|_| "invalid epoch")?,
+            origin(company, epoch)?,
         )
         .map(Self)
     }
@@ -132,13 +142,13 @@ adapter!(OcpiCpo, Cpo);
 
 #[wasm_bindgen]
 impl OcpiCpo {
-    /// One CPO per network. Pass OCPI metadata as JSON and UTC tick zero.
+    /// One CPO per network. Pass OCPI metadata as JSON. Uses the company clock.
     #[wasm_bindgen(constructor)]
-    pub fn new(company: &GameCompany, config: &str, epoch: &str) -> Result<Self, String> {
+    pub fn new(company: &GameCompany, config: &str, epoch: Option<String>) -> Result<Self, String> {
         Cpo::new(
             company.0.network(),
             decode(config)?,
-            epoch.parse().map_err(|_| "invalid epoch")?,
+            origin(company, epoch)?,
         )
         .map(Self)
     }

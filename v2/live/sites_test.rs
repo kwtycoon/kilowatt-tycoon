@@ -1,8 +1,8 @@
-//! Native seven-day campaign smoke test. Time, arrivals and opening capital
-//! are scripted. The full-lot pass buys all 98 chargers and requests a
+//! Native eight-day campaign smoke test. Time, arrivals and opening capital
+//! are scripted. The full-lot pass buys all 102 chargers and requests a
 //! distinct installed ID for every visit.
 //! The loaded game owns site rental, construction, day transitions, routing,
-//! charging, utility settlement, and the same account across all seven sites.
+//! charging, utility settlement, and the same account across all eight sites.
 use super::super::{
     Orbit, Scene, ViewMode,
     deck::Action,
@@ -48,7 +48,7 @@ struct Campaign {
     request_help: bool,
     every_bay: bool,
     // In the panel run the player changes properties without opening for
-    // traffic. The normal seven-day test has no service fixture installed.
+    // traffic. The normal campaign test has no service fixture installed.
     panels: Option<usize>,
     study: bool,
     watched: usize,
@@ -145,7 +145,7 @@ struct Stop {
     visitors: &'static [VehicleType],
 }
 
-const ROUTE: [Stop; 7] = {
+const ROUTE: [Stop; 8] = {
     use BuildTool::*;
     use SiteArchetype::*;
     use VehicleType::*;
@@ -227,6 +227,17 @@ const ROUTE: [Stop; 7] = {
             pads: &[(7, 7), (9, 12)],
             visitors: &[Suv, Snowmobile],
         },
+        Stop {
+            kind: Curbside,
+            main_amps: 175,
+            panel_hour: 11.5,
+            connector_hour: 14.8,
+            tour_hour: 16.1,
+            bays: 4,
+            transformer: None,
+            pads: &[(6, 5), (9, 3)],
+            visitors: &[Compact, Sedan],
+        },
     ]
 };
 
@@ -234,13 +245,17 @@ impl Stop {
     fn request_kwh(&self) -> f32 {
         match self.kind {
             SiteArchetype::ScooterHub => 3.,
+            SiteArchetype::Curbside => 8.,
             SiteArchetype::Frostpeak => 14.,
             _ => 44.,
         }
     }
 
     fn tool(&self) -> BuildTool {
-        if self.kind == SiteArchetype::ScooterHub {
+        if matches!(
+            self.kind,
+            SiteArchetype::ScooterHub | SiteArchetype::Curbside
+        ) {
             BuildTool::ChargerL2
         } else {
             BuildTool::ChargerDCFC150
@@ -281,6 +296,7 @@ pub(super) fn install(app: &mut App, every_bay: bool) {
         only: std::env::args().find_map(|s| match s.as_str() {
             "--yard-only" if every_bay && !panels => Some(SiteArchetype::Dirtworks),
             "--resort-only" if every_bay && !panels => Some(SiteArchetype::Frostpeak),
+            "--canal-only" if every_bay && !panels => Some(SiteArchetype::Curbside),
             _ => None,
         }),
         every_bay,
@@ -596,7 +612,7 @@ fn drive(
         test.day = stop_number;
         test.frame = 0;
         if test.day == 1 {
-            // The seven scripted openings exceed one large lot's budget.
+            // The scripted openings exceed one large lot's budget.
             // Use a single funded ledger for the entire campaign.
             let hardware: i32 = ROUTE
                 .iter()
@@ -651,15 +667,13 @@ fn drive(
     assert!(mode.compact && !mode.flat);
     let view = projection.active().unwrap();
     if test.day > 1 || test.marina || test.only.is_some() {
+        let show_menu = test.panels.is_none()
+            && (test.day == 3 || test.marina || test.only == Some(SiteArchetype::Curbside));
         match frame {
             8 => click(Click::Sites),
             11 | 15 => click(Click::Switch(stop.kind)),
-            10 if test.panels.is_none() && (test.day == 3 || test.marina) => {
-                snap(&mut commands, &mut test, "locations")
-            }
-            14 if test.panels.is_none() && (test.day == 3 || test.marina) => {
-                snap(&mut commands, &mut test, "stations")
-            }
+            10 if show_menu => snap(&mut commands, &mut test, "locations"),
+            14 if show_menu => snap(&mut commands, &mut test, "stations"),
             _ => {}
         }
     }
@@ -1058,6 +1072,7 @@ fn drive(
                                 .clone()
                         });
                         DriverData {
+                            max_charge_kw: None,
                             inlet: None,
                             id: format!("Visit-{}-{i}", test.day),
                             evcc_id: Some(format!("AC{:010}", test.day * 100 + i)),
@@ -1385,7 +1400,21 @@ fn observe(
         let sessions = test.served.len();
         let requested = stop.request_kwh();
         assert_eq!(kwh, requested * sessions as f32);
-        assert!((site.total_revenue - kwh * cost_per_kwh).abs() < 0.03);
+        // This tour sends one driver to each installed pad. The meter closes
+        // before the cable comes out, so account for the two charges separately.
+        let idle_fees: f32 = chargers
+            .iter()
+            .filter(|(_, owner)| owner.site_id == site.id)
+            .filter_map(|(unit, _)| unit.idle)
+            .map(|idle| idle.amount(idle.end.expect("driver left with an open idle fee")))
+            .sum();
+        let energy_bill = kwh * cost_per_kwh;
+        assert!(
+            (site.total_revenue - energy_bill - idle_fees).abs() < 0.03,
+            "{} collected {} for {energy_bill} of energy and {idle_fees} in idle fees",
+            site.name,
+            site.total_revenue
+        );
         assert!(game.ledger.is_balanced());
         game.ledger.verify_cash(game.cash).unwrap();
         // A window can deliver another frame after AppExit. Publish settlement

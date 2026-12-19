@@ -52,7 +52,7 @@ impl Sky {
         // A little more moisture and a lower cloud base by the river and
         // in the tropics. Hot inland air leaves the desert sky mostly clear.
         let (cover, moisture) = match kind {
-            SiteArchetype::ParkingLot => (0.27, 0.48),
+            SiteArchetype::ParkingLot | SiteArchetype::Curbside => (0.27, 0.48),
             SiteArchetype::GasStation => (0.35, 0.71),
             SiteArchetype::Marina => (0.24, 0.62),
             SiteArchetype::Frostpeak => (0.07, 0.22),

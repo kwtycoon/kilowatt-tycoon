@@ -20,6 +20,7 @@ pub fn base_demand_for_archetype(archetype: crate::resources::SiteArchetype) -> 
     use crate::resources::SiteArchetype;
     match archetype {
         SiteArchetype::ParkingLot => 3.0,
+        SiteArchetype::Curbside => 2.0,
         SiteArchetype::GasStation => 6.0,
         SiteArchetype::FleetDepot => 4.0,
         SiteArchetype::ScooterHub => 18.0,
@@ -45,38 +46,13 @@ pub fn initial_spawn_delay_for_archetype(archetype: crate::resources::SiteArchet
     use crate::resources::SiteArchetype;
     match archetype {
         SiteArchetype::ScooterHub => 60.0,
-        SiteArchetype::Marina | SiteArchetype::Frostpeak => 120.0,
+        SiteArchetype::Marina | SiteArchetype::Frostpeak | SiteArchetype::Curbside => 120.0,
         SiteArchetype::Dirtworks => 60.0,
         _ => 600.0,
     }
 }
 
-/// Cumulative arrivals by inlet. Count an incompatible arrival once, even
-/// when it never spawns a driver entity. Queued customers are compatible.
-#[derive(Default, Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct ConnectorDemand {
-    pub arrivals: [u32; 4],
-    pub missed: [u32; 4],
-}
-
-impl ConnectorDemand {
-    pub const ORDER: [crate::components::ConnectorStandard; 4] = {
-        use crate::components::ConnectorStandard::*;
-        [J1772, Ccs1, Nacs, Mcs]
-    };
-
-    fn empty(&self) -> bool {
-        *self == Self::default()
-    }
-
-    pub fn record(&mut self, port: crate::components::VehiclePort, matched: bool) {
-        let i = Self::ORDER.iter().position(|&s| s == port.inlet).unwrap();
-        self.arrivals[i] = self.arrivals[i].saturating_add(1);
-        if !matched {
-            self.missed[i] = self.missed[i].saturating_add(1);
-        }
-    }
-}
+pub use kwt_engine::driver::ConnectorDemand;
 
 #[test]
 fn inlet_demand_counts_unmatched_visits_even_without_a_compatible_bay() {
@@ -98,37 +74,7 @@ fn inlet_demand_counts_unmatched_visits_even_without_a_compatible_bay() {
     );
 }
 
-/// Frequency of unscheduled arrivals. Never changes driving speed, a
-/// visitor's charge rate or the timetable for an explicit booking.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum TrafficLevel {
-    Off,
-    Low,
-    Medium,
-    #[default]
-    High,
-}
-
-impl TrafficLevel {
-    pub fn factor(self) -> f32 {
-        match self {
-            Self::Off => 0.,
-            Self::Low => 0.05,
-            Self::Medium => 0.25,
-            Self::High => 1.,
-        }
-    }
-
-    pub fn next(self) -> Self {
-        match self {
-            Self::Off => Self::Low,
-            Self::Low => Self::Medium,
-            Self::Medium => Self::High,
-            Self::High => Self::Off,
-        }
-    }
-}
+pub use kwt_engine::lifecycle::TrafficLevel;
 
 #[test]
 fn traffic_changes_arrival_frequency_without_replacing_or_accumulating_demand() {
@@ -375,6 +321,7 @@ pub fn generate_procedural_driver(rng: &mut impl Rng, id_counter: u32) -> Driver
     let vehicle = random_vehicle_type(rng);
 
     DriverData {
+        max_charge_kw: None,
         inlet: Some(crate::components::VehiclePort::variant(vehicle, id_counter).inlet),
         id: format!("proc_{id_counter}"),
         evcc_id: Some(generate_evcc_mac(rng)),
@@ -410,6 +357,7 @@ pub fn generate_procedural_driver_for_site(
     };
 
     DriverData {
+        max_charge_kw: None,
         inlet: Some(crate::components::VehiclePort::variant(vehicle, id_counter).inlet),
         id: format!("proc_{id_counter}"),
         evcc_id: Some(generate_evcc_mac(rng)),
@@ -487,6 +435,11 @@ fn random_vehicle_type_for_site(
             x if x < 0.76 => VehicleType::Suv,
             x if x < 0.91 => VehicleType::Crossover,
             _ => VehicleType::Sedan,
+        },
+        SiteArchetype::Curbside => match roll {
+            x if x < 0.42 => VehicleType::Compact,
+            x if x < 0.82 => VehicleType::Sedan,
+            _ => VehicleType::Crossover,
         },
         SiteArchetype::Marina if roll < 0.53 => VehicleType::Speedboat,
         SiteArchetype::Marina => VehicleType::CamperVan,

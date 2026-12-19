@@ -169,6 +169,7 @@ fn get_archetype_color(archetype: SiteArchetype) -> Color {
         SiteArchetype::ParkingLot => Color::srgb(0.3, 0.5, 0.7), // Blue
         SiteArchetype::GasStation => Color::srgb(0.8, 0.5, 0.2), // Orange
         SiteArchetype::FleetDepot => Color::srgb(0.4, 0.4, 0.4), // Dark gray (industrial)
+        SiteArchetype::Curbside => Color::srgb(0.13, 0.65, 0.53),
         SiteArchetype::Marina => Color::srgb(0.14, 0.58, 0.66),
         SiteArchetype::Frostpeak => Color::srgb(0.23, 0.68, 0.88),
         SiteArchetype::Dirtworks => Color::srgb(0.86, 0.48, 0.12),

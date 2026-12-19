@@ -2,13 +2,13 @@
 
 [Inventory](README.md) · [Object rules](objects.md) · [Code references](sources.md)
 
-This is the fictional game’s [Garage](../../v2/live/garage.rs), with its [work state](../../src/systems/garage.rs), [quotes and settlement](../../src/systems/garage/settlement.rs) and [existing prompts](../../v2/live/garage/controls.rs). The current connected setup gates the main Garage controller to solo. Its shared scene assets and entries do not provide a working connected service session. These rows define the parity target. The service job owns committed work, while each tab owns its lens, hover, hints and unfinished gesture.
+This is the fictional game’s [Garage](../../v2/live/garage.rs), with its [work state](../../src/systems/garage.rs), [quotes and settlement](../../src/systems/garage/settlement.rs) and [existing prompts](../../v2/live/garage/controls.rs). In connected play, Manage → Garage opens the [service queue and equipment list](../../src/ui/sidebar/operations_panel.rs). Both roles can inspect equipment and the controller can assign a hero or technician. The hands-on workshop stays solo. Its rows below describe the additional work for a shared workshop. The service job owns committed work, while each tab owns its lens, hover, hints and unfinished gesture.
 
 ## Choose and authorize the job
 
 | Control | Object | Access | Today | Context and expected outcome | Source |
 | --- | --- | --- | --- | --- | --- |
-| Open Garage, J | Service | Read | Gap | Start with the selected cabinet or next eligible job. The shared menu explains the solo restriction and the inspector omits the inactive J shortcut. Shared work orders still need the same quote, hardware and job view. | Deck.Garage, Detail.Garage, Booking.Job, [Fn.control](../../v2/live/garage.rs), [Fn.paint](../../v2/live/garage/overlay.rs) |
+| Open Garage, J | Service | Read | Partial | Manage → Garage opens the station’s crew, service queue and charger list in a shared game. Select a unit for the usual inspector, hero and dispatch controls. J and the hands-on workshop remain solo. | Deck.Garage, Detail.Garage, Booking.Job, [Fn.control](../../v2/live/garage.rs), [Fn.paint](../../v2/live/garage/overlay.rs), Tab.Garage |
 | Open a specific service call | Service | Read | Gap | Resolve the cabinet and optional lead from a notice or workshop. Check the target is still installed before showing the quote. | Job.Open, Booking.Cable |
 | Next job | Service | Local | Gap | Move from a receipt to the next eligible task. Re-evaluate its identity and availability without accepting it automatically. | Job.Next |
 | Later | Service | Local | Gap | Defer the local prompt. Do not dismiss the fault or clear another operator’s booking. | Job.Later |

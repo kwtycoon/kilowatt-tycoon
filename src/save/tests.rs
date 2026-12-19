@@ -111,7 +111,7 @@ fn add_sites(world: &mut World, kinds: &[SiteArchetype]) {
             .rent_site(&listing, &default(), &default(), &default())
             .unwrap();
         site.id = id;
-        let model = if kind == SiteArchetype::ScooterHub {
+        let model = if matches!(kind, SiteArchetype::ScooterHub | SiteArchetype::Curbside) {
             ChargerPadType::L2
         } else {
             ChargerPadType::DCFC150
@@ -578,7 +578,7 @@ fn real_map_company_restores_hardware_and_site_scoped_dispatches() {
     let size = paths
         .map(|f| f.unwrap().metadata().unwrap().len())
         .sum::<u64>();
-    assert!(size < 128 * 1024, "A five-map save used {size} bytes");
+    assert!(size < 128 * 1024, "A full campaign save used {size} bytes");
     drop(app);
 
     let mut app = boot(&folder, Launch::Continue);
@@ -638,7 +638,7 @@ fn real_map_company_restores_hardware_and_site_scoped_dispatches() {
     );
     assert_eq!(
         sites.active_site().unwrap().archetype,
-        SiteArchetype::Frostpeak
+        SiteArchetype::Curbside
     );
     for (id, site) in sites.owned_sites_list() {
         assert_eq!(site.bess_state.soc_kwh, 129.);

@@ -11,6 +11,19 @@ pub(super) struct Agreements {
 }
 
 impl Network {
+    /// Accepted terms and their assigned station, including terminated agreements.
+    /// This is a read-only view of the same contracts that drive the fleet.
+    pub fn fleet_contracts(
+        &self,
+    ) -> impl Iterator<Item = (u32, &kwt_engine::fleet::ActiveFleetContract<String>)> {
+        self.agreements.active.iter().filter_map(|c| {
+            self.agreements
+                .terms
+                .get(&c.def.id)
+                .map(|&(site, _)| (site, c))
+        })
+    }
+
     pub(super) fn subscribe(
         &mut self,
         def: &FleetContractDef,
@@ -64,7 +77,7 @@ impl Network {
             return Err("duplicate contract");
         }
         self.agreements.terms.insert(def.id.clone(), (site, kwh));
-        let period = (self.reporting_start + self.tick) / DAY;
+        let period = self.utc_ticks() / DAY;
         self.agreements
             .active
             .push(kwt_engine::fleet::ActiveFleetContract::new(
@@ -78,7 +91,7 @@ impl Network {
         if !self.tick.is_multiple_of(HZ) {
             return;
         }
-        let now = self.reporting_start + self.tick;
+        let now = self.utc_ticks();
         let day = now / DAY;
         let active = &mut self.agreements.active;
         if self.tick > 0 && now.is_multiple_of(DAY) {

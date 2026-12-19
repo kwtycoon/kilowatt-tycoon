@@ -4,6 +4,8 @@ use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 mod connector;
+mod idle;
+pub use idle::IdleCharge;
 mod power_rack;
 mod standard;
 pub use connector::{
@@ -304,6 +306,9 @@ pub struct Charger<O = ()> {
     /// Live transaction edges survive settlement until each feed has read them.
     #[serde(skip)]
     pub receipt: Option<OutletReceipt>,
+    /// An additional line on the same visit, settled once on release.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub idle: Option<IdleCharge>,
     #[serde(skip)]
     pub opened_at: Option<f32>,
     /// Standalone outlet ceiling enforced by the electrical path this tick.
@@ -400,6 +405,7 @@ impl<O> Default for Charger<O> {
             rack: Default::default(),
             flow: Default::default(),
             receipt: None,
+            idle: None,
             opened_at: None,
             profile_kw: None,
             pulse: Default::default(),

@@ -21,6 +21,7 @@ The game’s [catalog](../../src/ui/sidebar/mod.rs) has six charger models and 1
 | Breakwater Marina | Sites | Read | Gap | Retain dock positions, water access, boats and moorings. | Map.Marina |
 | Dirtworks Depot | Sites | Read | Gap | Retain quarry activity, heavy vehicle routing, MCS positions and site-specific supply. | Map.Dirtworks |
 | Frostpeak Resort | Sites | Read | Gap | Retain resort layout, snow, weather, arrival types and scene-specific activity. | Map.Frostpeak |
+| Canal Street | Sites | Read | Gap | Preserve the curbside layout, street access and the mix of vehicles on the lot when this location becomes available to a shared company. | Map.Curbside |
 
 ## Build and placement
 

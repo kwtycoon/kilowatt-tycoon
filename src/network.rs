@@ -11,6 +11,9 @@ use std::collections::{BTreeMap, VecDeque};
 
 mod company;
 pub use company::{Action, Company, CompanyFrame, GameCommand, Hero, Order, Property};
+mod feedback;
+mod notices;
+pub use feedback::Batch;
 mod projection;
 pub use projection::{Cabinet, Displayed, NetworkVehicle};
 #[cfg(test)]
@@ -23,12 +26,14 @@ pub struct Snapshot {
     #[serde(default)]
     pub interface_version: Option<u32>,
     pub network_id: NetworkId,
+    pub clock: kwt_server::NetworkClock,
     pub event_cursor: u64,
     #[serde(default)]
     pub transitions: Option<EventBatch>,
     pub tick: u64,
     pub sites: Vec<Site>,
     pub cash_cents: i64,
+    pub delivered_wh: f64,
     pub calendar: Calendar,
     #[serde(default)]
     pub company: Option<CompanyFrame>,
@@ -47,6 +52,7 @@ pub struct Site {
     #[serde(default)]
     pub property: Option<Property>,
     pub tick: u64,
+    pub utc_offset_seconds: i32,
     pub local_seconds: f32,
     #[serde(default)]
     pub period: u32,
@@ -72,7 +78,8 @@ pub struct Site {
 #[derive(Clone, Deserialize)]
 pub struct Technician {
     pub position: Option<Vec2>,
-    pub state: String,
+    pub state: kwt_engine::technician::TechStatus,
+    pub remaining: Option<f32>,
 }
 
 #[derive(Clone, Deserialize)]
@@ -123,11 +130,13 @@ pub struct Session {
     viewed: Option<u32>,
     plans: Vec<(Layout, Plan)>,
     control: Option<Control>,
-    pending: Vec<Intent>,
+    pending: Vec<(Intent, feedback::Request)>,
+    pub(crate) feedback: feedback::Tracker,
     notices: VecDeque<NetworkEvent>,
     dirty: bool,
     connected: bool,
     generation: u64,
+    joined_through: u64,
 }
 
 impl Session {
@@ -168,6 +177,7 @@ impl Session {
             }
         }
         self.pending.clear();
+        self.feedback.clear();
         self.control = Some(next);
         Ok(())
     }
@@ -234,7 +244,11 @@ impl Session {
         if self.pending.len() >= 32 {
             return Err("waiting for host");
         }
-        self.pending.push(intent);
+        let request = feedback::Request::new(
+            &intent,
+            self.displayed_frame().ok_or("no network snapshot")?,
+        );
+        self.pending.push((intent, request));
         Ok(())
     }
 
@@ -244,7 +258,7 @@ impl Session {
         }
         Some((
             self.control.as_ref()?.revision,
-            std::mem::take(&mut self.pending),
+            self.pending.drain(..).map(|(intent, _)| intent).collect(),
         ))
     }
 
@@ -253,6 +267,7 @@ impl Session {
         self.control = None;
         self.connected = false;
         self.pending.clear();
+        self.feedback.clear();
         self.notices.clear();
         self.previous = None;
         self.dirty = true;
@@ -265,6 +280,11 @@ impl Session {
         self.disconnect();
         // The joining snapshot is a baseline, never a notification replay.
         frame.transitions = None;
+        self.joined_through = frame
+            .company
+            .as_ref()
+            .and_then(|c| c.activity.last())
+            .map_or(0, |a| a.sequence);
         self.connected = true;
         self.generation = self.generation.wrapping_add(1);
         self.viewed = frame
@@ -285,7 +305,10 @@ impl Session {
             return Err("resync required".into());
         }
         let old = self.latest.as_ref().ok_or("resync required")?;
-        if frame.network_id != old.network_id || frame.event_cursor < old.event_cursor {
+        if frame.network_id != old.network_id
+            || frame.clock.epoch != old.clock.epoch
+            || frame.event_cursor < old.event_cursor
+        {
             return Err("changed network or event history requires resync".into());
         }
         if frame.tick <= old.tick {
@@ -339,11 +362,14 @@ impl Session {
         if let Some(batch) = frame.transitions.take() {
             // Do not retain a copy of every meter interval in each view.
             for e in batch.events {
-                if matches!(
-                    e.event,
-                    Transition::FaultDetected { .. }
-                        | Transition::FaultCleared { reported: true, .. }
-                ) {
+                self.feedback.observe(e.sequence, &e.event);
+                if frame.company.as_ref().is_none_or(|c| c.activity.is_empty())
+                    && matches!(
+                        e.event,
+                        Transition::FaultDetected { .. }
+                            | Transition::FaultCleared { reported: true, .. }
+                    )
+                {
                     if self.notices.len() == 48 {
                         self.notices.pop_front();
                     }
@@ -351,6 +377,7 @@ impl Session {
                 }
             }
         }
+        self.feedback.frame(&frame);
         self.previous = self.latest.replace(frame);
         self.fraction = 1.;
         self.dirty = true;
@@ -441,14 +468,23 @@ impl Session {
         if frame.sites.is_empty() {
             return Err("no sites in snapshot".into());
         }
+        if !frame.clock.is_valid_at(frame.tick) {
+            return Err("inconsistent network clock".into());
+        }
         if let Some(company) = &frame.company
-            && (company.day == 0
-                || u64::from(company.day) > frame.tick / kwt_engine::period::DAY + 2)
+            && (u64::from(company.day) != frame.clock.utc_day
+                || company.game.ledger.current_date != frame.clock.utc.date_naive())
         {
             return Err("invalid company day".into());
         }
+        notices::validate(frame)?;
         let mut ids = std::collections::BTreeSet::new();
         for s in &frame.sites {
+            if !(-86_400..86_400).contains(&s.utc_offset_seconds)
+                || s.local_seconds != frame.clock.local_seconds(s.utc_offset_seconds) as f32
+            {
+                return Err("inconsistent local time".into());
+            }
             if s.tick != frame.tick
                 || s.id == 0
                 || !ids.insert(s.id)
@@ -528,7 +564,7 @@ pub(crate) fn install(app: &mut App) {
         .add_systems(Startup, crate::systems::setup_camera)
         .add_systems(
             Update,
-            (projection::sync, post_notices)
+            (projection::sync, post_notices, notices::post_activity)
                 .chain()
                 .before(crate::systems::GameSystemSet::Input)
                 .before(crate::systems::GameSystemSet::BuildInput)

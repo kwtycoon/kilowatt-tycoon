@@ -27,7 +27,7 @@ pub struct ServiceStrategy {
     pub ad_space_price_per_hour: f32,
 
     // === Quality (The "Lemons") ===
-    /// Target power delivery multiplier (0.5 - 1.5)
+    /// Target power delivery multiplier (0.5 - 2.0)
     /// Higher = faster charging but more heat/stress on equipment
     pub target_power_density: f32,
 
@@ -144,7 +144,7 @@ impl ServiceStrategy {
     /// Validate and clamp strategy values
     pub fn clamp(&mut self) {
         self.pricing.clamp();
-        self.idle_fee_min = self.idle_fee_min.clamp(0.0, 5.0);
+        self.idle_fee_min = self.idle_fee_min.clamp(0.0, 2.0);
         self.ad_space_price_per_hour = self.ad_space_price_per_hour.clamp(0.50, 10.0);
         self.target_power_density = self.target_power_density.clamp(0.5, 2.0);
         self.maintenance_investment = self.maintenance_investment.clamp(0.0, 50.0);
@@ -159,6 +159,23 @@ impl ServiceStrategy {
         let price = self.ad_space_price_per_hour.clamp(0.50, 10.0);
         let prob = 0.95 + (price - 0.50) * (0.01 - 0.95) / (10.0 - 0.50);
         prob.clamp(0.01, 0.95)
+    }
+
+    /// Advertising accrues only on a powered interval. Both game schedules
+    /// flush the accumulated amount at the energy receipt.
+    pub fn accrue_ads<O>(
+        &self,
+        charger: &mut kwt_engine::charger::Charger<O>,
+        seconds: f32,
+        kw: f32,
+    ) -> f32 {
+        if !charger.video_ad_enabled || kw <= 0. || seconds <= 0. {
+            return 0.;
+        }
+        let earned = self.ad_space_price_per_hour / 3600. * seconds;
+        charger.total_ad_revenue += earned;
+        charger.pending_ad_revenue += earned;
+        earned
     }
 
     /// Sync amenity counts from placed amenity buildings on the grid
@@ -414,177 +431,44 @@ pub enum StrategyControl {
     PeakShaveThreshold,
 }
 
-impl StrategyControl {
-    pub fn adjust(
-        self,
-        site_state: &mut super::SiteState,
-        decrease: bool,
-    ) -> Result<(), &'static str> {
-        let control = self;
-        // Cache upgrade status for gating
-        let has_power_management = site_state.site_upgrades.has_power_management();
+mod controls;
+pub use controls::PowerOffer;
 
-        let price_hacked = site_state
-            .service_strategy
-            .pricing
-            .hacker_price_override
-            .is_some();
-        let power_hacked = site_state.hacker_overload_remaining_secs > 0.0;
+/// The same peak, share and cooldown gates apply to each station owner.
+const MIN_DAILY_COST: f32 = 500.;
+const MIN_SHARE: f32 = 0.15;
+const COOLDOWN_SECONDS: f64 = 60.;
+const MIN_INCREASE: f32 = 0.10;
 
-        let delta = if decrease { -0.05 } else { 0.05 };
+#[derive(Default, Resource, serde::Serialize, serde::Deserialize)]
+pub struct DemandWarnings {
+    day: u32,
+    last: std::collections::BTreeMap<super::SiteId, (f32, f64)>,
+}
 
-        match control {
-            StrategyControl::EnergyPrice => {
-                if price_hacked {
-                    return Err("setting unavailable");
-                }
-                site_state.service_strategy.pricing.flat.price_kwh =
-                    (site_state.service_strategy.pricing.flat.price_kwh + delta).clamp(0.10, 2.00);
-            }
-            StrategyControl::IdleFee => {
-                site_state.service_strategy.idle_fee_min =
-                    (site_state.service_strategy.idle_fee_min + delta).clamp(0.0, 2.0);
-            }
-            StrategyControl::VideoAdPrice => {
-                // Delta is 0.05 by default, but we want $0.50 increments for ad price
-                let ad_delta = if decrease { -0.50 } else { 0.50 };
-                site_state.service_strategy.ad_space_price_per_hour =
-                    (site_state.service_strategy.ad_space_price_per_hour + ad_delta)
-                        .clamp(0.50, 10.0);
-            }
-            StrategyControl::PowerDensity => {
-                if !has_power_management || power_hacked {
-                    return Err("setting unavailable");
-                }
-                site_state.service_strategy.target_power_density =
-                    (site_state.service_strategy.target_power_density + delta).clamp(0.5, 2.0);
-            }
-            StrategyControl::Maintenance => {
-                let maint_delta = if decrease { -5.0 } else { 5.0 };
-                site_state.service_strategy.maintenance_investment =
-                    (site_state.service_strategy.maintenance_investment + maint_delta)
-                        .clamp(0.0, 50.0);
-            }
-            StrategyControl::WarrantyTier => {
-                site_state.service_strategy.warranty_tier = if decrease {
-                    site_state.service_strategy.warranty_tier.prev()
-                } else {
-                    site_state.service_strategy.warranty_tier.next()
-                };
-            }
-            StrategyControl::BessMode => {
-                if !has_power_management || power_hacked {
-                    return Err("setting unavailable");
-                }
-                site_state.bess_state.mode = if decrease {
-                    site_state.bess_state.mode.prev()
-                } else {
-                    site_state.bess_state.mode.next()
-                };
-            }
-            StrategyControl::PeakShaveThreshold => {
-                if !has_power_management || power_hacked {
-                    return Err("setting unavailable");
-                }
-                site_state.bess_state.peak_shave_threshold =
-                    (site_state.bess_state.peak_shave_threshold + delta).clamp(0.40, 0.90);
-            }
-            StrategyControl::SolarExportPolicy => {
-                if !has_power_management || power_hacked {
-                    return Err("setting unavailable");
-                }
-                site_state.service_strategy.solar_export_policy = if decrease {
-                    site_state.service_strategy.solar_export_policy.prev()
-                } else {
-                    site_state.service_strategy.solar_export_policy.next()
-                };
-            }
-            StrategyControl::PricingMode => {
-                if !site_state.site_upgrades.has_dynamic_pricing() || price_hacked {
-                    return Err("setting unavailable");
-                }
-                site_state.service_strategy.pricing.mode = if decrease {
-                    site_state.service_strategy.pricing.mode.prev()
-                } else {
-                    site_state.service_strategy.pricing.mode.next()
-                };
-            }
-            StrategyControl::TouOffPeakPrice => {
-                if !site_state.site_upgrades.has_dynamic_pricing() || price_hacked {
-                    return Err("setting unavailable");
-                }
-                site_state.service_strategy.pricing.tou.off_peak_price =
-                    (site_state.service_strategy.pricing.tou.off_peak_price + delta)
-                        .clamp(0.10, 2.00);
-            }
-            StrategyControl::TouOnPeakPrice => {
-                if !site_state.site_upgrades.has_dynamic_pricing() || price_hacked {
-                    return Err("setting unavailable");
-                }
-                site_state.service_strategy.pricing.tou.on_peak_price =
-                    (site_state.service_strategy.pricing.tou.on_peak_price + delta)
-                        .clamp(0.10, 2.00);
-            }
-            StrategyControl::CostPlusMarkup => {
-                if !site_state.site_upgrades.has_dynamic_pricing() || price_hacked {
-                    return Err("setting unavailable");
-                }
-                let markup_delta = if decrease { -25.0 } else { 25.0 };
-                site_state.service_strategy.pricing.cost_plus.markup_pct =
-                    (site_state.service_strategy.pricing.cost_plus.markup_pct + markup_delta)
-                        .clamp(50.0, 2000.0);
-            }
-            StrategyControl::CostPlusFloor => {
-                if !site_state.site_upgrades.has_dynamic_pricing() || price_hacked {
-                    return Err("setting unavailable");
-                }
-                let bounds = &mut site_state.service_strategy.pricing.cost_plus;
-                // Compare in cents. Repeated $0.05 and $0.10 steps must meet
-                // exactly, and the price calculation requires floor <= ceiling.
-                let next = ((bounds.floor + delta).clamp(0.10, 1.00) * 100.0).round() / 100.0;
-                if next > bounds.ceiling {
-                    return Err("minimum price exceeds maximum");
-                }
-                bounds.floor = next;
-            }
-            StrategyControl::CostPlusCeiling => {
-                if !site_state.site_upgrades.has_dynamic_pricing() || price_hacked {
-                    return Err("setting unavailable");
-                }
-                let ceil_delta = if decrease { -0.10 } else { 0.10 };
-                let bounds = &mut site_state.service_strategy.pricing.cost_plus;
-                let next =
-                    ((bounds.ceiling + ceil_delta).clamp(0.30, 3.00) * 100.0).round() / 100.0;
-                if next < bounds.floor {
-                    return Err("maximum price below minimum");
-                }
-                bounds.ceiling = next;
-            }
-            StrategyControl::SurgeBasePrice => {
-                if !site_state.site_upgrades.has_dynamic_pricing() || price_hacked {
-                    return Err("setting unavailable");
-                }
-                site_state.service_strategy.pricing.surge.base_price =
-                    (site_state.service_strategy.pricing.surge.base_price + delta)
-                        .clamp(0.10, 1.50);
-            }
-            StrategyControl::SurgeMultiplier => {
-                if !site_state.site_upgrades.has_dynamic_pricing() || price_hacked {
-                    return Err("setting unavailable");
-                }
-                let mult_delta = if decrease { -0.1 } else { 0.1 };
-                site_state.service_strategy.pricing.surge.multiplier =
-                    (site_state.service_strategy.pricing.surge.multiplier + mult_delta)
-                        .clamp(1.0, 3.0);
-            }
-            StrategyControl::SurgeThreshold => {
-                if !site_state.site_upgrades.has_dynamic_pricing() || price_hacked {
-                    return Err("setting unavailable");
-                }
-                site_state.service_strategy.pricing.surge.threshold =
-                    (site_state.service_strategy.pricing.surge.threshold + delta).clamp(0.50, 0.90);
-            }
+impl DemandWarnings {
+    pub(crate) fn due(
+        &mut self,
+        day: u32,
+        site: super::SiteId,
+        cost: f32,
+        revenue: f32,
+        now: f64,
+    ) -> bool {
+        if day != self.day {
+            self.day = day;
+            self.last.clear();
         }
-        Ok(())
+        // No denominator or fabricated revenue before the first sale.
+        if cost < MIN_DAILY_COST || cost < revenue * MIN_SHARE || !cost.is_finite() {
+            return false;
+        }
+        if let Some(&(previous, when)) = self.last.get(&site)
+            && (now - when < COOLDOWN_SECONDS || cost < previous * (1. + MIN_INCREASE))
+        {
+            return false;
+        }
+        self.last.insert(site, (cost, now));
+        true
     }
 }

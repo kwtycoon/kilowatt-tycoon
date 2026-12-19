@@ -11,7 +11,7 @@ pub fn sites(count: u32) -> Result<Vec<Config>, &'static str> {
     }
     Ok((1..=count)
         .map(|id| {
-            let mut config = Config::new(id, Layout::EightBay);
+            let mut config = Config::accelerated(id, Layout::EightBay);
             config.arrivals_until = u64::MAX;
             config
         })

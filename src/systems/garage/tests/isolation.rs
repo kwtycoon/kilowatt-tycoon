@@ -1,4 +1,4 @@
-//! The actual seven maps, both lock owners, every handle. Exercise the desk,
+//! All campaign maps, both lock owners, every handle. Exercise the desk,
 //! not a duplicate model of the switch logic.
 use super::*;
 use crate::{
@@ -121,7 +121,7 @@ fn both_workers_test_every_disconnect_and_wrong_feed_on_all_properties() {
                 }
             }
         }
-        assert_eq!((verified, wrong), (123, 116));
+        assert_eq!((verified, wrong), (130, 122));
     }
 }
 

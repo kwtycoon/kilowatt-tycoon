@@ -133,6 +133,7 @@ mod tests {
             ("05_breakwater_marina.tmx", 2, 12, [47, 40, 15, 8, 4, 4]),
             ("06_dirtworks_depot.tmx", 3, 6, [79, 70, 40, 5, 0, 0]),
             ("07_frostpeak_resort.tmx", 2, 10, [92, 76, 20, 1, 0, 0]),
+            ("08_canal_street.tmx", 12, 4, [16, 12, 6, 0, 0, 36]),
         ] {
             let map = tiled::Loader::new().load_tmx_map(root.join(file)).unwrap();
             let grid = build_site_grid_from_map(&map, (0, road), (map.width as i32 - 1, road));

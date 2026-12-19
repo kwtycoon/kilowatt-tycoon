@@ -11,6 +11,26 @@ use crate::{
 use bevy::prelude::*;
 use rand::Rng;
 
+/// The host selects the labour rate at booking. Keep only the percentage in
+/// a headless request, so service can use the standard quote and warranty
+/// logic without depending on character or presentation types.
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
+pub struct LabourPercent(pub u16);
+
+impl Default for LabourPercent {
+    fn default() -> Self {
+        Self(100)
+    }
+}
+
+impl LabourRate for LabourPercent {
+    fn multiplier(self) -> f32 {
+        f32::from(self.0) / 100.
+    }
+}
+
+pub type StationRepairs = RepairRequestRegistry<LabourPercent>;
+
 impl ServiceSites for StationSite {
     fn viewed(&self) -> Option<SiteId> {
         Some(self.id)
@@ -32,7 +52,7 @@ impl ServiceSites for StationSite {
             } else {
                 repair_failure_chance(self.maintenance)
             },
-            ..default()
+            ..self.policy.repair
         }
     }
     fn between(&self, _: SiteId, _: SiteId) -> f32 {
@@ -40,16 +60,28 @@ impl ServiceSites for StationSite {
     }
 }
 
-// Each unit already records repair costs. Hosts settle those readings themselves.
-struct UnitAccounting;
-impl RepairLedger for UnitAccounting {
+/// The station has one field worker. Keep the gross expenses and warranty
+/// credits for their current visit until the network settles the attempt.
+/// This includes parts bought before a checkpoint and labour paid after it.
+#[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
+pub struct RepairBill(Vec<(Expense, f32, f32)>);
+
+impl RepairLedger for RepairBill {
     fn dispatched(&mut self) {}
-    fn expense(&mut self, _: Expense, _: f32, _: f32) {}
+    fn expense(&mut self, kind: Expense, gross: f32, recovery: f32) {
+        self.0.push((kind, gross, recovery));
+    }
+}
+
+impl RepairBill {
+    pub fn expenses(&self) -> &[(Expense, f32, f32)] {
+        &self.0
+    }
 }
 
 pub(super) fn install(app: &mut App) {
     schedule::crew(app, sync, walk, arrive);
-    app.init_resource::<RepairRequestRegistry>()
+    app.init_resource::<StationRepairs>()
         .init_resource::<TechnicianApproach>()
         .add_message::<TechnicianDispatchEvent>()
         .add_systems(
@@ -60,7 +92,7 @@ pub(super) fn install(app: &mut App) {
         );
 }
 fn reconcile(
-    mut registry: ResMut<RepairRequestRegistry>,
+    mut registry: ResMut<StationRepairs>,
     clock: Res<GameClock>,
     mut units: Query<(Entity, &mut Charger, &BelongsToSite)>,
 ) {
@@ -73,8 +105,8 @@ fn reconcile(
 fn work(
     mut commands: Commands,
     mut jobs: MessageReader<TechnicianDispatchEvent>,
-    mut service: FieldService<()>,
-    site: Res<StationSite>,
+    mut service: FieldService<(), LabourPercent>,
+    mut site: ResMut<StationSite>,
     clock: Res<GameClock>,
     time: Res<Time>,
     access: ServiceAccess,
@@ -86,11 +118,13 @@ fn work(
         seconds: time.delta_secs(),
         hands_on_seconds: time.delta_secs(),
     };
+    let mut bill = std::mem::take(&mut site.repair_bill);
     for event in jobs.read() {
-        service.admit(event, tick.now, |_, _| ());
+        bill.0.clear();
+        service.admit(event, tick.now, |_, _| LabourPercent::default());
     }
-    service.dispatch(&*site, &mut UnitAccounting, tick.now);
-    if let Some(dest) = service.travel(&*site, &mut UnitAccounting, &access, tick) {
+    service.dispatch(&*site, &mut bill, tick.now);
+    if let Some(dest) = service.travel(&*site, &mut bill, &access, tick) {
         dest.spawn(&mut commands, access.on_foot());
     }
     // Keep scripted work on the fixed-step grid. Repeated f32 subtraction
@@ -109,7 +143,7 @@ fn work(
     }
     if let Some((outcome, next)) = service.repair(
         &*site,
-        &mut UnitAccounting,
+        &mut bill,
         &access,
         tick,
         |a| crew.ready(a),
@@ -117,10 +151,11 @@ fn work(
     ) {
         crew.redirect(&mut commands, outcome.assignment, next, access.on_foot());
     }
+    site.repair_bill = bill;
 }
 fn sync(
     mut commands: Commands,
-    mut service: FieldService<()>,
+    mut service: FieldService<(), LabourPercent>,
     site: Res<StationSite>,
     workers: Query<Entity, With<Technician>>,
     access: ServiceAccess,
@@ -143,7 +178,7 @@ fn arrive(
     mut commands: Commands,
     mut tech: ResMut<TechnicianState>,
     site: Res<StationSite>,
-    mut registry: ResMut<RepairRequestRegistry>,
+    mut registry: ResMut<StationRepairs>,
     mut arrivals: Arrivals,
 ) {
     arrivals.update(

@@ -23,7 +23,15 @@ impl TechnicianRate {
         operator: Option<CharacterKind>,
         at_charger: bool,
     ) -> Self {
-        if let Some(hero) = charger.last_hero_service {
+        Self::for_service(charger.last_hero_service, operator, at_charger)
+    }
+
+    pub fn for_service(
+        prior: Option<CharacterKind>,
+        operator: Option<CharacterKind>,
+        at_charger: bool,
+    ) -> Self {
+        if let Some(hero) = prior {
             Self::PriorWork(hero)
         } else if let Some(hero) = operator.filter(|_| at_charger) {
             Self::Watching(hero)

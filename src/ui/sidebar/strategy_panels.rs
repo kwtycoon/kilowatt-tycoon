@@ -328,7 +328,7 @@ fn spawn_price_panel(parent: &mut ChildSpawnerCommands, image_assets: &ImageAsse
             spawn_slider_control(panel, "Video ad rate", "$2.00/hr", StrategyControl::VideoAdPrice, VideoAdPriceLabel, image_assets, None);
 
             panel.spawn((
-                Text::new("Higher rates can turn drivers away. The percentage beside the ad rate is the chance of finding an advertiser."),
+                Text::new("Idle fees run from charge completion to unplug, at the rate when charging finished. The ad percentage is the chance of finding an advertiser."),
                 TextFont { font_size: 11.0, ..default() },
                 TextColor(colors::TEXT_SECONDARY),
             ));
@@ -815,6 +815,7 @@ pub fn update_dynamic_pricing_labels(
 }
 
 pub fn handle_strategy_panel_buttons(
+    mut feedback: Option<ResMut<crate::ui::ControlFeedback>>,
     #[cfg(feature = "v2")] mut station_input: crate::ui::StationInput,
     mut multi_site: ResMut<MultiSiteManager>,
     mut interaction_query: Query<
@@ -832,18 +833,31 @@ pub fn handle_strategy_panel_buttons(
             continue;
         }
 
+        let decrease = is_minus.is_some();
         #[cfg(feature = "v2")]
         if station_input.shared() {
-            let _ = station_input.act(
-                site_state.id,
-                crate::network::Action::Strategy {
-                    control: *control,
-                    decrease: is_minus.is_some(),
-                },
-            );
+            match control.check(site_state, decrease) {
+                Ok(()) => {
+                    let _ = station_input.act(
+                        site_state.id,
+                        crate::network::Action::Strategy {
+                            control: *control,
+                            decrease,
+                        },
+                    );
+                }
+                Err(reason) => {
+                    if let Some(feedback) = &mut feedback {
+                        feedback.report(site_state.id, control.label(), Err(reason));
+                    }
+                }
+            }
             continue;
         }
-        let _ = control.adjust(site_state, is_minus.is_some());
+        let result = control.adjust(site_state, decrease);
+        if let Some(feedback) = &mut feedback {
+            feedback.report(site_state.id, control.label(), result);
+        }
     }
 }
 
@@ -858,118 +872,7 @@ pub fn update_slider_fill_widths(
     };
 
     for (slider_fill, mut node) in &mut slider_query {
-        let percentage = match slider_fill.0 {
-            StrategyControl::EnergyPrice => {
-                // Range: 0.10 - 2.00
-                let normalized =
-                    (site_state.service_strategy.pricing.flat.price_kwh - 0.10) / (2.00 - 0.10);
-                (normalized * 100.0).clamp(0.0, 100.0)
-            }
-            StrategyControl::IdleFee => {
-                // Range: 0.0 - 2.0
-                let normalized = site_state.service_strategy.idle_fee_min / 2.0;
-                (normalized * 100.0).clamp(0.0, 100.0)
-            }
-            StrategyControl::VideoAdPrice => {
-                // Range: 0.50 - 10.0
-                let normalized =
-                    (site_state.service_strategy.ad_space_price_per_hour - 0.50) / (10.0 - 0.50);
-                (normalized * 100.0).clamp(0.0, 100.0)
-            }
-            StrategyControl::PowerDensity => {
-                // Range: 0.5 - 2.0
-                let normalized =
-                    (site_state.service_strategy.target_power_density - 0.5) / (2.0 - 0.5);
-                (normalized * 100.0).clamp(0.0, 100.0)
-            }
-            StrategyControl::Maintenance => {
-                // Range: 0.0 - 50.0
-                let normalized = site_state.service_strategy.maintenance_investment / 50.0;
-                (normalized * 100.0).clamp(0.0, 100.0)
-            }
-            StrategyControl::PricingMode => {
-                use crate::resources::PricingMode;
-                match site_state.service_strategy.pricing.mode {
-                    PricingMode::Flat => 0.0,
-                    PricingMode::TouLinked => 33.0,
-                    PricingMode::CostPlus => 66.0,
-                    PricingMode::DemandResponsive => 100.0,
-                }
-            }
-            StrategyControl::TouOffPeakPrice => {
-                let normalized =
-                    (site_state.service_strategy.pricing.tou.off_peak_price - 0.10) / (2.00 - 0.10);
-                (normalized * 100.0).clamp(0.0, 100.0)
-            }
-            StrategyControl::TouOnPeakPrice => {
-                let normalized =
-                    (site_state.service_strategy.pricing.tou.on_peak_price - 0.10) / (2.00 - 0.10);
-                (normalized * 100.0).clamp(0.0, 100.0)
-            }
-            StrategyControl::CostPlusMarkup => {
-                let normalized = (site_state.service_strategy.pricing.cost_plus.markup_pct - 50.0)
-                    / (2000.0 - 50.0);
-                (normalized * 100.0).clamp(0.0, 100.0)
-            }
-            StrategyControl::CostPlusFloor => {
-                let normalized =
-                    (site_state.service_strategy.pricing.cost_plus.floor - 0.10) / (1.00 - 0.10);
-                (normalized * 100.0).clamp(0.0, 100.0)
-            }
-            StrategyControl::CostPlusCeiling => {
-                let normalized =
-                    (site_state.service_strategy.pricing.cost_plus.ceiling - 0.30) / (3.00 - 0.30);
-                (normalized * 100.0).clamp(0.0, 100.0)
-            }
-            StrategyControl::SurgeBasePrice => {
-                let normalized =
-                    (site_state.service_strategy.pricing.surge.base_price - 0.10) / (1.50 - 0.10);
-                (normalized * 100.0).clamp(0.0, 100.0)
-            }
-            StrategyControl::SurgeMultiplier => {
-                let normalized =
-                    (site_state.service_strategy.pricing.surge.multiplier - 1.0) / (3.0 - 1.0);
-                (normalized * 100.0).clamp(0.0, 100.0)
-            }
-            StrategyControl::SurgeThreshold => {
-                let normalized =
-                    (site_state.service_strategy.pricing.surge.threshold - 0.50) / (0.90 - 0.50);
-                (normalized * 100.0).clamp(0.0, 100.0)
-            }
-            StrategyControl::SolarExportPolicy => {
-                use crate::resources::SolarExportPolicy;
-                match site_state.service_strategy.solar_export_policy {
-                    SolarExportPolicy::Never => 0.0,
-                    SolarExportPolicy::ExcessOnly => 50.0,
-                    SolarExportPolicy::MaxExport => 100.0,
-                }
-            }
-            StrategyControl::WarrantyTier => {
-                use crate::resources::WarrantyTier;
-                match site_state.service_strategy.warranty_tier {
-                    WarrantyTier::None => 0.0,
-                    WarrantyTier::Standard => 33.0,
-                    WarrantyTier::Comprehensive => 66.0,
-                    WarrantyTier::Premium => 100.0,
-                }
-            }
-            StrategyControl::BessMode => {
-                use crate::resources::site_energy::BessMode;
-                match site_state.bess_state.mode {
-                    BessMode::PeakShaving => 0.0,
-                    BessMode::TouArbitrage => 25.0,
-                    BessMode::GridExport => 50.0,
-                    BessMode::Backup => 75.0,
-                    BessMode::Manual => 100.0,
-                }
-            }
-            StrategyControl::PeakShaveThreshold => {
-                let normalized =
-                    (site_state.bess_state.peak_shave_threshold - 0.40) / (0.90 - 0.40);
-                (normalized * 100.0).clamp(0.0, 100.0)
-            }
-        };
-
+        let percentage = slider_fill.0.fill_percent(site_state);
         node.width = Val::Percent(percentage);
     }
 }
@@ -1290,31 +1193,9 @@ pub fn update_dynamic_pricing_visibility(
         return;
     };
     let has_upgrade = site.site_upgrades.has_dynamic_pricing();
-    let mode = site.service_strategy.pricing.mode;
-
-    let should_show = |control: &StrategyControl| -> bool {
-        use crate::resources::PricingMode;
-        match control {
-            StrategyControl::PricingMode => has_upgrade,
-            StrategyControl::TouOffPeakPrice | StrategyControl::TouOnPeakPrice => {
-                has_upgrade && mode == PricingMode::TouLinked
-            }
-            StrategyControl::CostPlusMarkup
-            | StrategyControl::CostPlusFloor
-            | StrategyControl::CostPlusCeiling => has_upgrade && mode == PricingMode::CostPlus,
-            StrategyControl::SurgeBasePrice
-            | StrategyControl::SurgeMultiplier
-            | StrategyControl::SurgeThreshold => {
-                has_upgrade && mode == PricingMode::DemandResponsive
-            }
-            StrategyControl::EnergyPrice => !has_upgrade || mode == PricingMode::Flat,
-            _ => true,
-        }
-    };
-
     for (container, mut node) in &mut containers {
-        if is_dynamic_pricing_control(&container.0) {
-            node.display = if should_show(&container.0) {
+        if container.0.is_tariff() {
+            node.display = if container.0.visible(site) {
                 Display::Flex
             } else {
                 Display::None
@@ -1329,22 +1210,6 @@ pub fn update_dynamic_pricing_visibility(
             Display::None
         };
     }
-}
-
-fn is_dynamic_pricing_control(control: &StrategyControl) -> bool {
-    matches!(
-        control,
-        StrategyControl::PricingMode
-            | StrategyControl::TouOffPeakPrice
-            | StrategyControl::TouOnPeakPrice
-            | StrategyControl::CostPlusMarkup
-            | StrategyControl::CostPlusFloor
-            | StrategyControl::CostPlusCeiling
-            | StrategyControl::SurgeBasePrice
-            | StrategyControl::SurgeMultiplier
-            | StrategyControl::SurgeThreshold
-            | StrategyControl::EnergyPrice
-    )
 }
 
 // ============ Hack Overlay Systems ============

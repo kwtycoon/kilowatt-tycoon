@@ -52,6 +52,7 @@ pub(super) fn first_lift(start: f32) -> DriverSchedule {
     .into_iter()
     .enumerate()
     .map(|(i, (vehicle, name, pad, kwh, delay))| DriverData {
+        max_charge_kw: None,
         vehicle,
         vehicle_name: name.into(),
         inlet: Some(kilowatt_tycoon::components::ConnectorStandard::Ccs1),

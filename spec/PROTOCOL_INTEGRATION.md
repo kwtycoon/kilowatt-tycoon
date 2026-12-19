@@ -22,22 +22,65 @@ import { initSync, GameCompany, OcppStation, OcpiCpo } from '@kwt/host'
 import module from '@kwt/host/module.wasm'
 initSync({ module })
 
-const epoch = '2026-01-01T00:00:00Z'
 const sites = [{
-  site: 1, layout: 'Express', seed: 42, start: 43200,
-  supervised: true, random_faults: false, arrivals_until: 30
+  site: 1, layout: 'Express', seed: 42, utc_offset_seconds: 0,
+  supervised: true, random_faults: false
 }]
-const company = GameCompany.with_id('trial', JSON.stringify(sites))
-const cpo = new OcpiCpo(company, '{}', epoch)
+const company = GameCompany.live('trial', Date.now(), JSON.stringify(sites))
+const cpo = new OcpiCpo(company, '{}')
 const equipment = JSON.parse(company.equipment())
 const stations = equipment.map(cabinet =>
-  new OcppStation(company, JSON.stringify(cabinet.id), 'ocpp2.0.1', epoch)
+  new OcppStation(company, JSON.stringify(cabinet.id), 'ocpp2.0.1')
 )
 ```
 
 Use `supervised: true` when the central system must approve contact before the vehicle gets power. Set `station.external_admission(true)` before arrival for remote-only admission through another channel. Use `supervised: false` to report locally admitted sessions.
 
-A host tick is 1/30 second. Call `company.step(1)`, synchronize adapters, route their commands, then publish as often as needed. The host may advance faster than real time in a test. A single `step` or `advance` accepts at most 30 ticks. Step once per tick when a schedule boundary or command timing matters. The company is the only clock.
+## Follow UTC or replay the same run
+
+`GameCompany.live(id, unixMs, sitesJson)` anchors tick zero at the beginning of the supplied UTC second. Pass integer Unix milliseconds. For a repeatable run, use `GameCompany.with_epoch(id, '2027-03-14T06:59:59Z', sitesJson)`. Both use a whole-second origin so local midnight, tariff periods and external schedules can all fall on exact ticks. The older `with_id` starts on 2026-01-01 at `utc_start` and accepts a legacy local `start` in seconds after midnight. All three constructors accept the same site offsets. Omit `start` when using `utc_offset_seconds`.
+
+The host supplies every wake and handles I/O. Service incoming requests at the current boundary, then advance in bounded batches. In this example `serviceAll` synchronizes each adapter, authorizes its requests as described below and drains the resulting work. Apply any site offset changes due at a boundary before publishing that frame or starting another step.
+
+```js
+function wake(company, nowMs, serviceAll, applyOffsets) {
+  serviceAll()
+  for (let budget = 30; budget > 0 && company.ticks_due(nowMs) > 0n; budget--) {
+    company.step(1)
+    const clock = JSON.parse(company.clock())
+    if (clock.tick % clock.hz === 0) applyOffsets(company, clock.utc)
+    serviceAll()
+  }
+  return JSON.parse(company.clock()).next_tick_ms
+}
+```
+
+Use `wake(company, Date.now(), serviceAll, applyOffsets)` and schedule the next wake at the returned Unix millisecond. If it is already due, yield to the host and continue catching up. An early wake or a backward clock correction returns zero due ticks. Repeated calls never rewind. After restore use the **saved** Company and call the same function. A gap of ten seconds creates 300 steps of work. Never replace the epoch or skip simulation steps to catch up. For offline replay, call `step` directly. Each call to `step` or `advance` accepts at most 30 ticks. Sync adapters on every tick for precise schedules, including when disconnected.
+
+`clock()` and every snapshot expose `tick`, `hz` (30), `epoch`, `utc`, `elapsed_ms`, `utc_day` (starting at 1) and `next_tick_ms`. UTC timestamps are calculated from total completed ticks, truncated to milliseconds. Wake deadlines round up. Tick 1 is stamped 33 ms and becomes due at 34 ms. Tick 30 is exactly one second. Both OCPP versions and OCPI inherit the Company's epoch. Passing an explicit adapter epoch asserts equality. A different date fails even when the time of day matches.
+
+For each site set `utc_offset_seconds` east of UTC, using negative values west of UTC. It defaults to zero. The host owns timezone rules. At a one-hour daylight-saving change call `company.set_utc_offset(site, newOffsetSeconds)` on the whole-second boundary, and save the change for replay. Repeating the current value is harmless. Each site exposes `local_seconds` and its current offset. Demand, prices and local utility periods follow that time. Skipping a local midnight closes the old period once. Repeating midnight keeps the same meter open.
+
+The Company ledger, daily reports, contracts and technician shifts use UTC. The connected game shows the site's local time and the Company's continuous reporting day. Day 31 stays day 31 across all stations. A clock change leaves charging, elapsed work and the operator's deadlines intact.
+
+## Configure demand
+
+New sites default to `traffic_profile: 'realistic'`. Requests target 20–60 kWh over 10–45 minutes on DC and 10–50 kWh over 1–8 hours on AC. The generator considers installed equipment and samples feasible targets where possible. Available power, a vehicle's requested rate, faults and external limits determine actual duration. A cap can extend a session.
+
+Each local second has a seeded chance of an arrival. Defaults average 40 arrivals per day on Express and Edison, 12 on First Street and 96 on Eight Bay. These are illustrative rates with morning and evening peaks and overnight lulls. Long gaps are expected. For immediate test visits use `traffic_profile: 'accelerated'`. Set `arrivals_until` only to stop new traffic at an exclusive elapsed **tick**, for example `1` for a single Express arrival. Omitting it permits ongoing demand.
+
+```js
+const traffic_profile = { custom: {
+  arrivals_per_day: 48,
+  hourly_weights: [1,1,1,1,2,4,8,12,14,8,6,6,8,8,6,6,10,14,12,7,5,4,3,2],
+  dc_kwh: [20, 60], dc_minutes: [10, 45],
+  ac_kwh: [10, 50], ac_minutes: [60, 480]
+} }
+```
+
+Put `traffic_profile` on the site. Omitted custom fields inherit defaults. The 24 relative weights begin at local midnight. The maximum is one arrival per second per site. The game's `traffic_level` scales future realistic or custom arrivals by 100% (`high`, default), 25% (`medium`), 5% (`low`) or zero (`off`). Fixed accelerated waves, scenario bookings and fleet schedules retain their own timing. Restoring retains the seed, profile, level, cutoff and elapsed time.
+
+## Connect game clients
 
 For browser integration, open the same game with `?network`. Use `company.advance(0)` for the initial JSON, then `company.snapshot_since(BigInt(cursor))` for the next observation with ordered transitions. Keep each recipient's cursor independently. A cursor gap requires full resync. The [game callbacks](CONNECTED_PLAY.md#page-integration) show how to apply state and control grants. Verify the network-wide controller revision before passing a player's game command to `company.execute`. Never accept a player's raw `operate` payload.
 
@@ -76,6 +119,8 @@ function service(company, adapter, authorize) {
 Repeat until drained before the next simulation step. `applied` means committed. `pending` means accepted for execution. The later physical transition determines the result of admission, delivery or release. A power limit may coexist with a stricter one from another source. A user clearing an operator limit leaves protocol limits in force.
 
 ## Save and resume
+
+The first checkpoint is available after tick 1. Until then, retain the original site configuration and UTC epoch so a restart can recreate tick zero with `with_epoch`. Wait for the first deadline when following wall time.
 
 Pause stepping and command execution for the duration of the save. Synchronize every adapter against the same company, drain host requests into the host's own protected store, and atomically persist the company, adapter checkpoints and any host-owned outstanding request IDs. Use the same binary for restoration.
 
@@ -116,5 +161,7 @@ const active = request(cpo, 'sessions').body.data.filter(s => s.status === 'ACTI
 * Operator, local device and protocol limits compose by minimum. Charging profiles change with simulation time. Synchronize the owning adapter every tick for exact boundaries, including while disconnected. No host should silently drop a batch or jump an adapter over a journal gap. Recover the matching saved group and replay the outstanding inputs.
 
 The host can register adapters before the first tick. Hardware controls require installation on the first step. `equipment()` returns a cabinet ID, pad, rating, EVSE and `[connectorId, standard]` pairs. Key durable mappings by network and installation. Upgrades retain those IDs. A replacement gets a new serial, even at the same tile. A retired station reports `is_retired()` and the OCPI location keeps the removed EVSE. Close its connection and create a new station for the new ID.
+
+Game interface 2 uses network checkpoint 3 and Company checkpoint 2. Network v2 saves retain their original accelerated waves and deterministic 2026 UTC origin. Company v1 saves can import known first-day or UTC-aligned energy. For older mixed-zone runs, a partially observed day may lack pre-upgrade energy. An adapter using a separate historical epoch cannot be resumed on a different timeline.
 
 Persist the release manifest with each saved group. Matching version numbers identify supported formats, while artifact hashes identify the exact build. Retain the original build for deterministic replay. Test a restored copy before switching releases. Layout mismatches and incompatible checkpoints return errors. The browser rejects an incompatible declared game interface. There is no deployment, connection or storage service in either artifact.

@@ -20,7 +20,7 @@ impl Trial {
                 random_faults: false,
                 supervised: layout == Layout::Express,
                 arrivals_until: HZ,
-                ..Config::new(i as u32 + 1, layout)
+                ..Config::accelerated(i as u32 + 1, layout)
             })
             .collect();
         Network::new(sites).map(Self)

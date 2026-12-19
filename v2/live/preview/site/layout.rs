@@ -32,7 +32,7 @@ impl Layout {
             .map(|slot| {
                 use SiteArchetype::*;
                 let kw = match self.map {
-                    ParkingLot if self.id != "curbside" && slot % 2 == 0 => 50.,
+                    ParkingLot if slot % 2 == 0 => 50.,
                     GasStation if slot % 2 == 0 => 350.,
                     GasStation | FleetDepot => 150.,
                     Dirtworks => 1000.,

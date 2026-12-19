@@ -406,7 +406,7 @@ fn build_journal_view(commands: &mut Commands, container: Entity, game_state: &G
         }
         running_balance += cash_delta;
         rows.push(TxnRow {
-            date: crate::resources::GameClock::ledger_date_label(txn.date),
+            date: ledger.date_label(txn.date),
             narration: txn.narration.as_str().to_string(),
             cash_amount: cash_delta,
             balance_after: running_balance,

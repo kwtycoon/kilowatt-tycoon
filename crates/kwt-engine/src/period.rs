@@ -14,6 +14,18 @@ use std::{collections::BTreeMap, time::Duration};
 pub const HZ: u64 = 30;
 pub const DAY: u64 = DAY_LENGTH_SECONDS as u64 * HZ;
 
+/// Civil time at a tick boundary. The offset can change independently of
+/// elapsed time, including when a local hour repeats.
+pub fn local_ticks(tick: u64, start: u32) -> u64 {
+    (tick % DAY + u64::from(start) * HZ) % DAY
+}
+
+/// Bevy stores nanoseconds. Subtract absolute boundaries to distribute the
+/// fractional nanoseconds over ticks instead of accumulating clock skew.
+pub fn elapsed(tick: u64) -> Duration {
+    Duration::new(tick / HZ, (tick % HZ * 1_000_000_000 / HZ) as u32)
+}
+
 /// The host owns the site and decides how to report its daily counters.
 /// One elapsed time source drives all systems, including movement.
 pub trait LocalSite: Resource {
@@ -24,12 +36,63 @@ pub trait LocalSite: Resource {
     fn reset_daily(&mut self) {}
 }
 
+/// Split a visit across any reporting boundaries without counting its
+/// final receipt twice. Local utility days and UTC reports use separate
+/// instances because their boundaries can fall hours apart.
+#[derive(serde::Serialize, serde::Deserialize, Clone, Default)]
+#[serde(transparent)]
+pub struct EnergyCarry(BTreeMap<String, Vec<(usize, f64)>>);
+
+impl EnergyCarry {
+    pub fn valid_for(&self, periods: usize) -> bool {
+        self.0
+            .values()
+            .flatten()
+            .all(|&(i, amount)| i < periods && amount.is_finite() && amount >= 0.)
+    }
+
+    pub fn close(&mut self, world: &mut World, period: usize) -> f64 {
+        let mut open = 0.;
+        for d in world.query::<&Driver>().iter(world) {
+            if d.charge_received_kwh > 0.
+                && !matches!(
+                    d.state,
+                    DriverState::Complete | DriverState::Leaving | DriverState::LeftAngry
+                )
+            {
+                let carry = self.0.entry(d.evcc_id.clone()).or_default();
+                let old: f64 = carry.iter().map(|(_, k)| k).sum();
+                let amount = (f64::from(d.charge_received_kwh) - old).max(0.);
+                open += amount;
+                carry.push((period, amount));
+            }
+        }
+        open
+    }
+
+    /// Apply the part of a new receipt delivered in earlier periods.
+    pub fn settle(&mut self, id: &str, mut apply: impl FnMut(usize, f64)) -> f64 {
+        let mut settled = 0.;
+        if let Some(rows) = self.0.remove(id) {
+            for (index, kwh) in rows {
+                apply(index, kwh);
+                settled += kwh;
+            }
+        }
+        settled
+    }
+}
+
 #[derive(serde::Serialize, serde::Deserialize, Clone, Default)]
 pub struct Periods {
     pub(crate) closed: Vec<UtilityMeter>,
     skipped_midnight: bool,
+    // Some zones turn 01:00 back to 00:00. The meter for this local
+    // date is already open, including when restored during the fold.
+    #[serde(default)]
+    repeated_midnight: bool,
     // Energy already attributed to earlier periods, per open customer.
-    carry: BTreeMap<String, Vec<(usize, f64)>>,
+    carry: EnergyCarry,
     // A returning customer can still have an old receipt on another outlet.
     #[serde(skip)]
     pub(crate) previous: BTreeMap<Entity, u64>,
@@ -43,13 +106,39 @@ impl std::ops::Deref for Periods {
 }
 
 impl Periods {
+    fn closes_at(&self, tick: u64, local: u64) -> bool {
+        self.skipped_midnight || (tick != 0 && local == 0 && !self.repeated_midnight)
+    }
+
+    #[cfg(feature = "northstar")]
+    pub(crate) fn valid_carry(&self) -> bool {
+        self.carry.valid_for(self.closed.len())
+    }
+
+    /// Project a committed boundary identically at creation, midnight,
+    /// a timezone transition and restore. The last energy sample still
+    /// belongs to the closing local day until the next interval opens.
+    pub(crate) fn sync_clock<L>(&self, clock: &mut GameClock<L>, tick: u64, start: u32) {
+        let local = local_ticks(tick, start);
+        let closing = self.closes_at(tick, local);
+        clock.day = self.closed.len() as u32 + 1 + u32::from(closing);
+        clock.game_time = local as f32 / HZ as f32;
+        clock.real_time = clock.game_time;
+        clock.total_game_time = (tick as f64 / HZ as f64) as f32;
+        clock.total_real_time = clock.total_game_time;
+    }
+
     /// The caller supplies local seconds at tick zero. Derive time from the
     /// integer tick so float rounding cannot skip a midnight or repeat one.
     pub fn advance<S: LocalSite>(&mut self, app: &mut App, tick: &mut u64, start: u32) {
-        let local = (*tick % DAY + u64::from(start) * HZ) % DAY;
+        let local = local_ticks(*tick, start);
         let world = app.world_mut();
-        if std::mem::take(&mut self.skipped_midnight) || (local == 0 && *tick > 0) {
+        if self.closes_at(*tick, local) {
             self.midnight::<S>(world);
+        }
+        self.skipped_midnight = false;
+        if local == 0 {
+            self.repeated_midnight = false;
         }
         if let Some(mut limit) = world.get_resource_mut::<ImportLimit>()
             && limit.until.is_some_and(|end| *tick >= end)
@@ -59,7 +148,7 @@ impl Periods {
         *tick += 1;
         world
             .resource_mut::<Time>()
-            .advance_by(Duration::from_secs_f64(1. / HZ as f64));
+            .advance_by(elapsed(*tick) - elapsed(*tick - 1));
         let mut clock = world.resource_mut::<GameClock<S::Lake>>();
         clock.game_time = (local + 1) as f32 / HZ as f32;
         clock.real_time = clock.game_time;
@@ -68,6 +157,17 @@ impl Periods {
         clock.day = self.closed.len() as u32 + 1;
 
         app.update();
+        // The interval ending at midnight belongs to the closing tariff.
+        // Readers at the committed boundary see 00:00 on the new day.
+        if local + 1 == DAY {
+            if self.repeated_midnight {
+                // The clock wrapped, but there will be no meter closure
+                // to rebase the original session starts on the next tick.
+                rebase_starts::<S::Operator>(app.world_mut(), -DAY_LENGTH_SECONDS);
+            }
+            let mut clock = app.world_mut().resource_mut::<GameClock<S::Lake>>();
+            self.sync_clock(&mut clock, *tick, start);
+        }
         self.reconcile::<S>(app.world_mut());
         if tick.is_multiple_of(HZ) {
             let mut site = app.world_mut().resource_mut::<S>();
@@ -84,20 +184,9 @@ impl Periods {
         let mut site = world.resource_mut::<S>();
         self.closed.push(std::mem::take(site.meter()));
         site.reset_daily();
-        for d in world.query::<&Driver>().iter(world) {
-            if d.charge_received_kwh > 0.
-                && !matches!(
-                    d.state,
-                    DriverState::Complete | DriverState::Leaving | DriverState::LeftAngry
-                )
-            {
-                let carry = self.carry.entry(d.evcc_id.clone()).or_default();
-                let old: f64 = carry.iter().map(|(_, k)| k).sum();
-                carry.push((period, f64::from(d.charge_received_kwh) - old));
-            }
-        }
+        self.carry.close(world, period);
         self.previous.clear();
-        if !self.carry.is_empty() {
+        if !self.carry.0.is_empty() {
             for (id, c) in world.query::<(Entity, &Charger<S::Operator>)>().iter(world) {
                 if let Some(r) = &c.receipt {
                     self.previous.insert(id, r.serial);
@@ -108,7 +197,7 @@ impl Periods {
     }
 
     fn reconcile<S: LocalSite>(&mut self, world: &mut World) {
-        if self.carry.is_empty() {
+        if self.carry.0.is_empty() {
             return;
         }
         let mut settled = 0.;
@@ -117,14 +206,11 @@ impl Periods {
             if self.previous.get(&id) == Some(&r.serial) {
                 continue;
             }
-            if let Some(rows) = self.carry.remove(&r.evcc_id) {
-                for (index, kwh) in rows {
-                    let e = &mut self.closed[index].energy;
-                    e.open = (e.open - kwh).max(0.);
-                    e.settled += kwh;
-                    settled += kwh;
-                }
-            }
+            settled += self.carry.settle(&r.evcc_id, |index, kwh| {
+                let e = &mut self.closed[index].energy;
+                e.open = (e.open - kwh).max(0.);
+                e.settled += kwh;
+            });
         }
         let mut site = world.resource_mut::<S>();
         let e = &mut site.meter().energy;
@@ -146,12 +232,27 @@ impl Periods {
         }
         // Keep period closure in advance() so the network sees (and posts)
         // exactly one utility bill even if an offset change skips 00:00.
-        let local = (tick % DAY + u64::from(*start) * HZ) % DAY;
-        if tick > 0 && seconds > 0 && (local == 0 || local + seconds as u64 * HZ >= DAY) {
+        let local = local_ticks(tick, *start);
+        let hour = 3600 * HZ;
+        let mut change = seconds as f32;
+        if seconds < 0 && self.skipped_midnight {
+            // Reversing an offset at the same boundary cancels the jump.
+            self.skipped_midnight = false;
+        } else if tick > 0 && seconds < 0 && (1..=hour).contains(&local) {
+            self.repeated_midnight = true;
+            if local < hour {
+                change += DAY_LENGTH_SECONDS;
+            }
+        } else if seconds > 0 && self.repeated_midnight {
+            if local > 0 {
+                change -= DAY_LENGTH_SECONDS;
+            }
+            self.repeated_midnight = local + hour == DAY;
+        } else if tick > 0 && seconds > 0 && (local == 0 || local + hour >= DAY) {
             self.skipped_midnight = true;
         }
         *start = (*start as i64 + i64::from(seconds)).rem_euclid(DAY_LENGTH_SECONDS as i64) as u32;
-        rebase_starts::<O>(world, seconds as f32);
+        rebase_starts::<O>(world, change);
         Ok(())
     }
 }

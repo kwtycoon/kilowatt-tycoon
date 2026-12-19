@@ -4,6 +4,39 @@ use crate::{
 };
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
+
+/// Frequency of unscheduled arrivals. Never changes driving speed, a
+/// visitor's charge rate or the timetable for an explicit booking.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TrafficLevel {
+    Off,
+    Low,
+    Medium,
+    #[default]
+    High,
+}
+
+impl TrafficLevel {
+    pub fn factor(self) -> f32 {
+        match self {
+            Self::Off => 0.,
+            Self::Low => 0.05,
+            Self::Medium => 0.25,
+            Self::High => 1.,
+        }
+    }
+
+    pub fn next(self) -> Self {
+        match self {
+            Self::Off => Self::Low,
+            Self::Low => Self::Medium,
+            Self::Medium => Self::High,
+            Self::High => Self::Off,
+        }
+    }
+}
+
 /// Driver schedule loaded from JSON
 #[derive(Resource, Debug, Clone, Default, Serialize, Deserialize)]
 pub struct DriverSchedule {
@@ -45,6 +78,9 @@ pub struct DriverData {
     pub patience: PatienceLevel,
     #[serde(default = "default_charge_needed")]
     pub charge_needed_kwh: f32,
+    /// Optional vehicle-side request. Limits the session even after a reroute.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_charge_kw: Option<f32>,
     #[serde(default)]
     pub notes: String,
 }

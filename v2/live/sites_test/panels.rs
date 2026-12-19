@@ -1,4 +1,4 @@
-//! Exercise the physical controls at all seven fully built sites. Deliberately
+//! Exercise the physical controls at all eight fully built sites. Deliberately
 //! use the real pointer projection, the live service clock and the live desk.
 use super::*;
 use crate::live::{
@@ -14,7 +14,7 @@ use std::collections::VecDeque;
 
 const CAPTURE_WAIT: usize = 12;
 
-/// Seven full properties exercise every cabinet frame, both single-phase
+/// Eight full properties exercise every cabinet frame, both single-phase
 /// supplies and the dedicated shore / pier protection in the same company.
 pub(super) fn fixture(
     site: SiteArchetype,
@@ -26,7 +26,7 @@ pub(super) fn fixture(
     use SiteArchetype::*;
     match site {
         ParkingLot if i < 4 => ChargerDCFC50,
-        ParkingLot | ScooterHub => ChargerL2,
+        ParkingLot | ScooterHub | Curbside => ChargerL2,
         GasStation if i == 0 => ChargerDCFC350,
         GasStation => ChargerDCFC50,
         Frostpeak if grid.get_content(x + 1, y) == TileContent::SledBay => ChargerDCFC50,
@@ -558,10 +558,8 @@ fn inspect(
     if test.panels == Some(sites_to_test) {
         if test.shots == test.written && !run.reported {
             run.reported = true;
-            // Independently count the physical controls. Dirtworks adds
-            // six branches, two rows and one main. Frostpeak has
-            // ten branches, three rows and a main.
-            assert_eq!(run.tested, if test.marina { 16 } else { 123 });
+            // 102 branches, 20 row switches and eight mains.
+            assert_eq!(run.tested, if test.marina { 16 } else { 130 });
             assert_eq!(run.fitted, run.tested);
             assert_eq!(run.rejected, sites_to_test);
             println!(

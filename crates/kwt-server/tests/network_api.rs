@@ -10,7 +10,7 @@ fn previous_session_commands_cannot_affect_a_later_customer_after_restore() {
         network_id.clone(),
         vec![Config {
             arrivals_until: 91 * HZ,
-            ..Config::new(7, Layout::Express)
+            ..Config::accelerated(7, Layout::Express)
         }],
     )
     .unwrap();

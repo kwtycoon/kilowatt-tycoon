@@ -24,25 +24,15 @@ pub(super) struct Art {
 }
 
 pub(super) fn load(mut commands: Commands, server: Res<AssetServer>) {
-    use SiteArchetype::*;
-    // The previews are cropped from the game's native campaign views.
-    let photos = [
-        (ParkingLot, "first-street"),
-        (GasStation, "quickcharge"),
-        (FleetDepot, "fleet"),
-        (ScooterHub, "scooter"),
-        (Marina, "marina"),
-        (Dirtworks, "dirtworks"),
-        (Frostpeak, "frostpeak"),
-    ]
-    .into_iter()
-    .map(|(kind, file)| {
-        (
-            kind,
-            server.load(format!("kw://v2/live/locations/{file}.jpg")),
-        )
-    })
-    .collect();
+    let photos = crate::live::preview::site::catalog()
+        .iter()
+        .map(|layout| {
+            (
+                layout.map,
+                server.load(format!("kw://v2/live/locations/{}.jpg", layout.photo)),
+            )
+        })
+        .collect();
     commands.insert_resource(Art {
         font: server.load("kw://v2/art/Lato-Bold.ttf"),
         pin: server.load("kw://v2/art/icons/pin.png"),
@@ -67,7 +57,7 @@ impl Art {
         )
     }
     fn photo(&self, kind: SiteArchetype, large: bool) -> impl Bundle {
-        let (width, height) = if large { (348., 174.) } else { (87., 58.) };
+        let (width, height) = if large { (348., 174.) } else { (82., 50.) };
         (
             ImageNode::new(self.photos[&kind].clone()),
             PhotoCrop::new(width / height, 0.5),
@@ -83,7 +73,13 @@ impl Art {
     }
     fn specs(&self, parent: &mut ChildSpawnerCommands, entry: &Listing) {
         parent
-            .spawn((row(18., 5.), Pickable::IGNORE))
+            .spawn((
+                Node {
+                    width: Val::Auto,
+                    ..row(18., 5.)
+                },
+                Pickable::IGNORE,
+            ))
             .with_children(|r| {
                 r.spawn(icon(&self.zap, GOLD, 15.));
                 r.spawn(self.label(format!("{:.0} kVA", entry.capacity), 14., GOLD));
@@ -147,11 +143,13 @@ pub(super) fn spawn(commands: &mut Commands, art: &Art, choices: &Choices) {
                 top: px(84),
                 left: px(16),
                 bottom: px(84),
-                width: px(380),
+                width: px(if review.is_some() { 380 } else { 488 }),
                 max_height: px(732),
                 padding: UiRect::all(px(15)),
                 border: UiRect::all(px(1)),
-                ..column(8.)
+                // At 900 logical pixels the list has room for eight 64 px
+                // cards, both section labels, the header and the balance.
+                ..column(if review.is_some() { 8. } else { 5. })
             },
             BackgroundColor(PANEL),
             BorderColor::all(LINE),
@@ -279,12 +277,14 @@ fn card(p: &mut ChildSpawnerCommands, art: &Art, e: &Listing, choices: &Choices)
     let mut tile = p.spawn((
         Node {
             width: percent(100),
-            height: px(100),
+            height: px(64),
             flex_grow: 1.,
-            padding: UiRect::axes(px(10), px(6)),
+            flex_shrink: 0.,
+            padding: UiRect::axes(px(8), px(6)),
             border: UiRect::all(px(1)),
-            justify_content: JustifyContent::SpaceBetween,
-            ..column(3.)
+            align_items: AlignItems::Center,
+            column_gap: px(12),
+            ..default()
         },
         BackgroundColor(if current { CURRENT } else { TILE }),
         BorderColor::all(if current { MINT.with_alpha(0.78) } else { LINE }),
@@ -309,74 +309,82 @@ fn card(p: &mut ChildSpawnerCommands, art: &Art, e: &Listing, choices: &Choices)
         ));
     }
     tile.with_children(|t| {
-        t.spawn((row(58., 12.), Pickable::IGNORE))
-            .with_children(|r| {
-                r.spawn(art.photo(e.kind, false));
-                r.spawn((column(3.), Pickable::IGNORE))
-                    .with_children(|detail| {
-                        detail.spawn(art.label(&e.name, 18., PAPER));
-                        detail.spawn(art.label(audience(e.kind), 14., SUB));
-                        art.specs(detail, e);
-                    });
-            });
-        t.spawn((spread(25.), Pickable::IGNORE)).with_children(|f| {
-            let action = match e.site {
-                Some(id) => {
+        t.spawn(art.photo(e.kind, false));
+        t.spawn((
+            Node {
+                flex_grow: 1.,
+                ..column(3.)
+            },
+            Pickable::IGNORE,
+        ))
+        .with_children(|details| {
+            details
+                .spawn((spread(22.), Pickable::IGNORE))
+                .with_children(|line| {
+                    line.spawn(art.label(&e.name, 18., PAPER));
+                    art.specs(line, e);
+                });
+            details
+                .spawn((spread(25.), Pickable::IGNORE))
+                .with_children(|f| {
+                    let action = match e.site {
+                        Some(id) => {
+                            f.spawn((
+                                art.label("", 14., SUB),
+                                Reading::Station(id),
+                                Node {
+                                    max_width: px(234),
+                                    ..default()
+                                },
+                            ));
+                            match (current, choices.running) {
+                                (true, true) => "Open",
+                                (true, false) => "Current",
+                                (false, true) => "Owned",
+                                (false, false) => "Visit  ›",
+                            }
+                        }
+                        None => {
+                            f.spawn((art.label("", 14., PAPER), Reading::Rent(e.rent)));
+                            if e.affordable {
+                                "Review  ›"
+                            } else {
+                                "Details  ›"
+                            }
+                        }
+                    };
+                    let enabled = !current && (e.site.is_none() || !choices.running);
+                    let primary = e.site.is_none() && e.affordable;
                     f.spawn((
-                        art.label("", 14., SUB),
-                        Reading::Station(id),
                         Node {
-                            max_width: px(234),
+                            height: px(25),
+                            min_width: px(80),
+                            align_items: AlignItems::Center,
+                            justify_content: JustifyContent::Center,
                             ..default()
                         },
+                        BackgroundColor(if primary {
+                            MINT
+                        } else if enabled {
+                            Color::srgb_u8(40, 65, 87)
+                        } else {
+                            Color::NONE
+                        }),
+                        BorderRadius::all(px(7)),
+                        Pickable::IGNORE,
+                    ))
+                    .with_child(art.label(
+                        action,
+                        15.,
+                        if primary {
+                            INK
+                        } else if current || enabled {
+                            MINT
+                        } else {
+                            SUB
+                        },
                     ));
-                    match (current, choices.running) {
-                        (true, true) => "Open",
-                        (true, false) => "Current",
-                        (false, true) => "Owned",
-                        (false, false) => "Visit  ›",
-                    }
-                }
-                None => {
-                    f.spawn((art.label("", 14., PAPER), Reading::Rent(e.rent)));
-                    if e.affordable {
-                        "Rent  ›"
-                    } else {
-                        "Details  ›"
-                    }
-                }
-            };
-            let enabled = !current && (e.site.is_none() || !choices.running);
-            let primary = e.site.is_none() && e.affordable;
-            f.spawn((
-                Node {
-                    height: px(25),
-                    min_width: px(80),
-                    align_items: AlignItems::Center,
-                    justify_content: JustifyContent::Center,
-                    ..default()
-                },
-                BackgroundColor(if primary {
-                    MINT
-                } else if enabled {
-                    Color::srgb_u8(40, 65, 87)
-                } else {
-                    Color::NONE
-                }),
-                BorderRadius::all(px(7)),
-                Pickable::IGNORE,
-            ))
-            .with_child(art.label(
-                action,
-                15.,
-                if primary {
-                    INK
-                } else if current || enabled {
-                    MINT
-                } else {
-                    SUB
-                },
-            ));
+                });
         });
     });
 }
@@ -387,6 +395,7 @@ fn audience(kind: SiteArchetype) -> &'static str {
         SiteArchetype::GasStation => "Highway stop · Cars & pickups",
         SiteArchetype::FleetDepot => "Fleet depot · Heavy trucks",
         SiteArchetype::Marina => "Speedboats & camper vans",
+        SiteArchetype::Curbside => "Curbside · City cars",
         SiteArchetype::Frostpeak => "Ski resort · Cars & snowmobiles",
         SiteArchetype::Dirtworks => "Quarry · Heavy equipment",
         SiteArchetype::ScooterHub => "Scooters & motorcycles · L2",
@@ -403,6 +412,9 @@ fn quote(p: &mut ChildSpawnerCommands, art: &Art, e: &Listing, running: bool) {
         }
         SiteArchetype::FleetDepot => {
             "Buses and heavy trucks need DC fast charging. Start with a transformer and a DC charger."
+        }
+        SiteArchetype::Curbside => {
+            "Ottawa, Ontario. Four parallel bays share 100 kVA. Start with a Level 2 post on either curb."
         }
         SiteArchetype::Frostpeak => {
             "Equip a car bay by the lodge and a snowmobile lane on the trail. Sleds take Level 2 or CCS1 up to 40 kW."
@@ -429,11 +441,12 @@ fn quote(p: &mut ChildSpawnerCommands, art: &Art, e: &Listing, running: bool) {
         q.spawn(art.photo(e.kind, true));
         q.spawn((column(6.), Pickable::IGNORE)).with_children(|d| {
             d.spawn(art.label(&e.name, 23., PAPER));
+            d.spawn(art.label(audience(e.kind), 14., SUB));
             art.specs(d, e);
             d.spawn(art.label(hint, 16., SUB));
         });
         let (equipment, cost) = match e.kind {
-            SiteArchetype::ParkingLot | SiteArchetype::ScooterHub => {
+            SiteArchetype::ParkingLot | SiteArchetype::ScooterHub | SiteArchetype::Curbside => {
                 ("One 11.5 kW Level 2 charger", BuildTool::ChargerL2.cost())
             }
             SiteArchetype::Marina | SiteArchetype::Frostpeak => (

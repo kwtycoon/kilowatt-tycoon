@@ -21,6 +21,11 @@ fn first_street_clears() {
 }
 
 #[test]
+fn canal_street_clears() {
+    check(SiteArchetype::Curbside, &[(6, 5), (9, 3), (6, 9), (9, 7)]);
+}
+
+#[test]
 fn quick_charge_express_clears() {
     check(SiteArchetype::GasStation, &[(2, 1), (4, 1)]);
 }
@@ -127,7 +132,7 @@ fn check(kind: SiteArchetype, pads: &[(i32, i32)]) {
 }
 
 fn default_model(kind: SiteArchetype) -> ChargerPadType {
-    if kind == SiteArchetype::ScooterHub {
+    if matches!(kind, SiteArchetype::ScooterHub | SiteArchetype::Curbside) {
         ChargerPadType::L2
     } else {
         ChargerPadType::DCFC150

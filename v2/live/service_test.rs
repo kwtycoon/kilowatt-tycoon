@@ -296,6 +296,7 @@ fn check(
         site.service_strategy.pricing.flat.price_kwh = PRICE;
         site.driver_schedule = DriverSchedule {
             drivers: vec![DriverData {
+                max_charge_kw: None,
                 inlet: mixed().then_some(workshop::Family::Nacs),
                 id: "Last session".into(),
                 vehicle: VehicleType::Compact,

@@ -182,3 +182,52 @@ fn checkpoint_restores_routes_queue_handoffs_and_meter_carries() {
     );
     assert_eq!(reference.periods[0].energy, resumed.periods[0].energy);
 }
+
+#[test]
+fn realistic_demand_obeys_the_installed_hardware_seed_and_local_hour() {
+    use kwt_engine::{headless::TrafficProfile, lifecycle::TrafficLevel};
+    // Inspect demand in isolation. Service speed and outages must not move
+    // a later arrival or change the random draws made for that driver.
+    let sample = |layout, id, seed, start| {
+        let mut s = station(id, layout, start);
+        let mut requests = Vec::new();
+        for second in 0..86400 {
+            s.tick = second * HZ;
+            s.generate_traffic(&TrafficProfile::Realistic, seed, TrafficLevel::High);
+            if let Some(d) = s.site_mut().arrivals.drivers.pop() {
+                let kwh = d.charge_needed_kwh;
+                let minutes = 60. * kwh / d.max_charge_kw.unwrap();
+                let (energy, duration) = if layout == Layout::FirstStreet {
+                    (10.0..=50.0, 59.999..=480.001)
+                } else {
+                    (20.0..=60.0, 9.999..=45.001)
+                };
+                assert!(
+                    energy.contains(&kwh) && duration.contains(&minutes),
+                    "{layout:?}: {kwh} in {minutes}"
+                );
+                requests.push((second, kwh, minutes));
+            }
+        }
+        requests
+    };
+    let mut peak = 0;
+    let mut overnight = 0;
+    for &layout in Layout::ALL {
+        let requests = sample(layout, 1, 42, 0);
+        assert!(!requests.is_empty());
+        assert_eq!(requests, sample(layout, 1, 42, 0));
+        for (second, _, _) in requests {
+            match second / 3600 {
+                0..=3 => overnight += 1,
+                7..=8 | 17..=18 => peak += 1,
+                _ => (),
+            }
+        }
+    }
+    assert!(peak > 3 * overnight, "peak={peak}, overnight={overnight}");
+    let base = sample(Layout::Express, 1, 42, 0);
+    assert_ne!(base, sample(Layout::Express, 1, 43, 0));
+    assert_ne!(base, sample(Layout::Express, 2, 42, 0));
+    assert_ne!(base, sample(Layout::Express, 1, 42, 12 * 3600));
+}

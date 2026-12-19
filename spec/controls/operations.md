@@ -9,17 +9,17 @@ The same charger can be reached from the scene, a fault row, a live notification
 | Control | Object | Access | Today | Context and expected outcome | Source |
 | --- | --- | --- | --- | --- | --- |
 | Open station activity | View | Local | View | Manage → Operations and the bay status open the same panel. On an empty site the status can lead to Build. | Deck.Activity, Gauge.Bays, Tab.StatsOperations, [Ui.OperationsPanel](../../src/ui/sidebar/operations_panel.rs), Panel.Operations |
-| Fault and degraded rack list | Incident | Read | Partial | Show local faults first, then other sites, severity, degraded modules and source site. Only the displayed site currently has projected cabinet entities. | [Fn.update_operations_panel](../../src/ui/sidebar/operations_panel.rs) |
-| Inspect fault | Incident | Local | Partial | Navigate to the affected site and current cabinet. Re-resolve a cross-site link after a refit. Never dispatch merely by opening it. | [Ui.FaultRow](../../src/ui/sidebar/operations_panel.rs), [Fn.handle_fault_row_clicks](../../src/ui/sidebar/operations_panel.rs) |
-| Technician status | Incident | Read | Partial | Read availability, assigned site, pending jobs, ETA or remaining repair time and progress. A live technician pose alone does not populate the game’s queue. | [Fn.spawn_technician_section](../../src/ui/sidebar/operations_panel.rs) |
-| Walk-in demand by connector | Demand | Read | Partial | Read visits and no matches separately for J1772, CCS1, NACS and MCS. Include missed demand counters in site state. | [Ui.OperationsContent](../../src/ui/sidebar/operations_panel.rs) |
-| Station equipment | Cabinet | Read | Partial | Count chargers, average health, PV-covered units, reduction in random faults and current automation tier. Verify per-site aggregation when another lot changes. | [Fn.spawn_equipment_section](../../src/ui/sidebar/operations_panel.rs), Automation.None, Automation.Detect, Automation.Optimize |
-| Radio and weak link | Cabinet | Read | Partial | Inspect weakest cabinet or lot centre, received signal, noise and interference, SINR, roof loss where relevant, fault risk, coverage above target and booster count. Supply the measured RF map. | [Fn.spawn_rf_stats_section](../../src/ui/sidebar/operations_panel.rs) |
-| Cycle traffic | Demand | Write | Partial | Affects only the selected site. The connected setting changes but scripted waves do not yet use the regular traffic generator. | Deck.Traffic, Gauge.Traffic, Game.Traffic |
-| Off | Demand | Write | Partial | Stop new walk-ins. Keep admitted sessions and other scheduled commitments. | Usage.Off |
-| Low | Demand | Write | Partial | Use 5% of regular walk-in intensity. Confirm on the next eligible arrival. | Usage.Low |
-| Medium | Demand | Write | Partial | Use 25% of regular intensity. Keep the current traffic setting on reconnect. | Usage.Medium |
-| High | Demand | Write | Partial | Use the full regular walk-in intensity. Apply demand upgrades and site conditions once. | Usage.High |
+| Fault and degraded rack list | Incident | Read | Routed | Show reported faults and degraded racks on the current site first. Other subscribed stations use their cabinet readings and station identifiers, including when two lots share a name. | [Fn.update_operations_panel](../../src/ui/sidebar/operations_panel.rs) |
+| Inspect fault | Incident | Local | View | Open the same inspector after checking the site, equipment, incident and installation. Switching the viewed site is local to a tab. An open solo shift stays on its operating lot. | [Ui.FaultRow](../../src/ui/sidebar/operations_panel.rs), [Fn.handle_fault_row_clicks](../../src/ui/sidebar/operations_panel.rs), [Fn.follow](../../src/ui/sidebar/operations_panel/shared.rs) |
+| Technician status | Incident | Read | Routed | Read availability, assigned station, queue and travel or repair time. Mark the active charger only after resolving the correct site’s cabinet. | [Fn.spawn_technician_section](../../src/ui/sidebar/operations_panel.rs) |
+| Walk-in demand by connector | Demand | Read | Routed | Read visits and no matches separately for J1772, CCS1, NACS and MCS. Late joins and restores use the station’s counters. | [Ui.OperationsContent](../../src/ui/sidebar/operations_panel.rs) |
+| Station equipment | Cabinet | Read | Routed | Count the chargers and their average health for this lot. Show covered equipment, canopy benefits and automation tier. | [Fn.spawn_equipment_section](../../src/ui/sidebar/operations_panel.rs), Automation.None, Automation.Detect, Automation.Optimize |
+| Radio and weak link | Cabinet | Read | Routed | Inspect measured signal, noise and interference, SINR, coverage, fault risk and booster count by station. Use lot centre when there are no pads. | [Fn.spawn_rf_stats_section](../../src/ui/sidebar/operations_panel.rs) |
+| Cycle traffic | Demand | Write | Routed | At the selected site, Off, Low, Medium and High scale future realistic and custom arrivals. Accelerated waves, scheduled visits and fleet bookings keep their explicit timetables. | Deck.Traffic, Gauge.Traffic, Game.Traffic |
+| Off | Demand | Write | Routed | Stop new unscheduled walk-ins. Keep active visits and explicit schedules. | Usage.Off |
+| Low | Demand | Write | Routed | Use 5% of regular walk-in intensity. Confirm on the next eligible arrival. | Usage.Low |
+| Medium | Demand | Write | Routed | Use 25% of regular intensity. Keep the current traffic setting on reconnect. | Usage.Medium |
+| High | Demand | Write | Routed | Use the full regular walk-in intensity. Apply demand upgrades and site conditions once. | Usage.High |
 
 ## Select a charger
 

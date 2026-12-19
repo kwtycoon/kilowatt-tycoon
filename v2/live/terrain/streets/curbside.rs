@@ -6,6 +6,7 @@ pub(in super::super) use ground::Gardens;
 mod shops;
 use super::*;
 pub(in super::super) use bank::canal_bank;
+use kilowatt_tycoon::helpers::footpaths::curb;
 
 pub(in super::super) fn curbside(
     b: &mut Block,
@@ -38,13 +39,13 @@ pub(in super::super) fn curbside(
             );
         }
         Sidewalk | LightPole | StreetTree => {
-            let side = if i % 8 == 5 { 1. } else { -1. };
+            let side = curb::road_side(i);
             sidewalk(b, x, z, side);
             if grid.get_content(i, j) == StreetTree {
                 planter(b, x, z, side, j);
             } else if j == 1 || j == grid.entry_pos.1 - 1 {
-                for dz in [-1.61, 1.61] {
-                    let u = x + side * 1.36;
+                for dz in [-curb::POST.y, curb::POST.y] {
+                    let u = x + side * curb::POST.x;
                     b.fixtures.post(u, z + dz, 0.11, 0.93, 0.109, LAMP);
                     b.fixtures.post(u, z + dz, 0.75, 0.83, 0.118, 0xf2d69a);
                 }
@@ -85,9 +86,9 @@ pub(in super::super) fn curbside(
 }
 
 pub(in super::super) fn lantern(b: &mut Block, i: i32, p: Vec3) -> Vec3 {
-    let side = if i % 8 == 5 { 1. } else { -1. };
-    let x = p.x + side * 1.26;
-    let z = p.z - 1.45;
+    let side = curb::road_side(i);
+    let x = p.x + side * curb::LAMP.x;
+    let z = p.z + curb::LAMP.y;
     let brass = 0xdaa35d;
     for (y, top, r, color) in [
         (0.11, 0.27, 0.25, LAMP),
@@ -139,26 +140,30 @@ pub(in super::super) fn lantern(b: &mut Block, i: i32, p: Vec3) -> Vec3 {
 
 fn sidewalk(b: &mut Block, x: f32, z: f32, side: f32) {
     // Blue-grey flags with a narrow band of brick setts and a granite curb.
+    let paving_y = curb::TOP - 0.055 / 2.;
     b.stone.block([x, 0.036, z], [4., 0.079, 4.], 0x756c61);
     for k in 0..4 {
         let v = z + k as f32 - 1.5;
         for col in 0..3 {
             let color = [0xb8b6ac, 0xa3aba7, 0xada99e, 0xa4a2a1][(k + 3 * col) % 4];
             b.stone.block(
-                [x + side * (col as f32 * 1.08 - 1.46), 0.091, v],
+                [x + side * (col as f32 * 1.08 - 1.46), paving_y, v],
                 [1.057, 0.055, 0.98],
                 color,
             );
         }
-        b.brick
-            .block([x + side * 1.52, 0.091, v], [0.55, 0.055, 0.994], 0xd9c6a7);
+        b.brick.block(
+            [x + side * 1.52, paving_y, v],
+            [0.55, 0.055, 0.994],
+            0xd9c6a7,
+        );
         b.stone
             .block([x + side * 1.901, 0.076, v], [0.2, 0.16, 0.99], 0xe3dbcf);
     }
 }
 
 fn planter(b: &mut Block, x: f32, z: f32, side: f32, j: i32) {
-    let u = x + side * 0.37;
+    let u = x + side * curb::PLANTER_X;
     b.stone.block([u, 0.24, z], [1.64, 0.29, 3.24], 0x67625a);
     b.mulch.block([u, 0.398, z], [1.51, 0.066, 3.05], 0xa88966);
     for s in [-1., 1.] {

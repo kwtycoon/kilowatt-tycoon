@@ -2,6 +2,7 @@
 //! deltas, commitments and observations cross the world boundary.
 use super::*;
 use crate::operations::{Accounts, Booking, Calendar, Order, Status};
+use chrono::{DateTime, Timelike, Utc};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
@@ -52,7 +53,7 @@ pub struct Network {
     pub fleet: BTreeMap<String, Booking>,
     pub draining: bool,
     pub(super) agreements: contracts::Agreements,
-    pub(super) reporting_start: u64,
+    pub(super) epoch: DateTime<Utc>,
     pub(super) scenario: Option<Scenario>,
 }
 
@@ -66,8 +67,32 @@ impl Network {
     }
 
     pub fn with_id(id: NetworkId, configs: Vec<Config>) -> Result<Self, String> {
+        let start = configs.first().ok_or("empty network")?.utc_start;
+        Self::build(id, clock::default_epoch(start), configs)
+    }
+
+    /// Tick zero has a single UTC date and time. Site offsets determine
+    /// local time, defaulting to UTC. Legacy local starts use with_id.
+    pub fn with_epoch(
+        id: NetworkId,
+        epoch: DateTime<Utc>,
+        mut configs: Vec<Config>,
+    ) -> Result<Self, String> {
+        if epoch.nanosecond() != 0 {
+            return Err("tick zero must be a whole UTC second".into());
+        }
+        for config in &mut configs {
+            config.set_epoch(epoch)?;
+        }
+        Self::build(id, epoch, configs)
+    }
+
+    fn build(id: NetworkId, epoch: DateTime<Utc>, configs: Vec<Config>) -> Result<Self, String> {
         let mut sites = BTreeMap::new();
-        let utc_start = configs.first().ok_or("empty network")?.utc_start;
+        let utc_start = epoch.num_seconds_from_midnight();
+        if configs.is_empty() {
+            return Err("empty network".into());
+        }
         for config in configs {
             if config.utc_start != utc_start || utc_start >= 86400 {
                 return Err("inconsistent UTC anchor".into());
@@ -99,7 +124,7 @@ impl Network {
             fleet: default(),
             draining: false,
             agreements: default(),
-            reporting_start: u64::from(utc_start) * HZ,
+            epoch,
             scenario: None,
         })
     }
@@ -161,7 +186,14 @@ impl Network {
                         .site()
                         .fixed_repair_ticks
                         .map(u64::from)
-                        .unwrap_or_else(|| HZ * fault.repair_duration_secs() as u64),
+                        .unwrap_or_else(|| {
+                            let seconds = s
+                                .site()
+                                .policy
+                                .repair
+                                .duration(fault.repair_duration_secs());
+                            (seconds * HZ as f32).ceil() as u64
+                        }),
                 })
             }
             Command::Dispatch {
@@ -262,7 +294,7 @@ impl Network {
             }
         };
         let valid = |o: &Order| sites[&o.site].incident(o.outlet) == Some(o.incident);
-        let shift_end = ((self.tick + self.reporting_start) / DAY + 1) * DAY - self.reporting_start;
+        let shift_end = self.tick + (DAY - self.utc_ticks() % DAY);
         let shift_end = if let Some(plan) = plan {
             if self.calendar.active.is_none()
                 && !(plan.available_from..plan.available_until).contains(&self.tick)
@@ -365,7 +397,7 @@ impl Network {
                 let request = s
                     .engine
                     .world()
-                    .resource::<RepairRequestRegistry>()
+                    .resource::<StationRepairs>()
                     .get(RepairRequestId(o.incident));
                 let result = match request.map(|r| r.status) {
                     Some(RepairRequestStatus::Resolved) => Status::Resolved,
@@ -425,6 +457,7 @@ impl Network {
     /// Filter presentation only. Every site has already advanced at 30 Hz,
     /// including those with no active subscription.
     pub fn snapshot_for(&mut self, include: impl Fn(u32) -> bool) -> Value {
+        let clock = self.clock();
         let mut sites = vec![];
         for (&id, s) in &mut self.sites {
             if !include(id) {
@@ -441,18 +474,18 @@ impl Network {
             let incidents: Vec<_> = (0..o.outlets.len()).map(|i| s.incident(i)).collect();
             let state = s.site();
             sites.push(json!({"id":id,"name":state.name,"tick":s.tick(),"outlets":o.outlets,"incidents":incidents,
-                "installation":state.installation,"layout":s.config.layout,"layout_revision":s.engine.layout_revision(),"local_seconds":s.engine.world().resource::<kwt_engine::clock::GameClock>().game_time,
+                "installation":state.installation,"layout":s.config.layout,"layout_revision":s.engine.layout_revision(),"utc_offset_seconds":s.config.offset_seconds(),"local_seconds":clock.local_seconds(s.config.offset_seconds()),
                 "visits":o.active,"driver_tokens":tokens,"events":o.trace,"arrivals":o.arrivals,"exits":o.exits,"sessions":state.sessions,
                 "price":state.pricing.flat.price_kwh,"tariff":state.pricing,
                 "import_limit_kw":s.engine.world().get_resource::<kwt_engine::control::ImportLimit>().and_then(|l|l.kw),
                 "grid":state.grid_import,"phases":state.phases,"voltage":state.voltage,"limit":state.capacity,"energy":state.meter.energy,
                 "period":s.engine.periods.len(),"utility":state.meter.net_bill(),
-                "technician":{"position":worker,"state":format!("{:?}",s.technician().status()),"remaining":s.technician().repair_remaining()}}));
+                "technician":{"position":worker,"state":s.technician().status(),"remaining":s.technician().repair_remaining()}}));
             if state.installation > 0 {
                 sites.last_mut().unwrap()["lot"] = json!(state.grid);
             }
         }
-        json!({"network_id":self.id,"event_cursor":self.event_cursor(),"tick":self.tick,"sites":sites,"cash_cents":self.accounts.cash_cents,"postings":self.accounts.postings.len(),
+        json!({"network_id":self.id,"event_cursor":self.event_cursor(),"tick":self.tick,"clock":clock,"sites":sites,"delivered_wh":self.delivered_wh(),"cash_cents":self.accounts.cash_cents,"postings":self.accounts.postings.len(),
             "fleet":self.fleet,"contracts":self.agreements.active,"calendar":self.calendar,"draining":self.draining})
     }
 }

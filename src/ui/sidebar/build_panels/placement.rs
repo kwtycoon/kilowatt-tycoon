@@ -414,6 +414,7 @@ mod tests {
             ("05_breakwater_marina.tmx", Marina, 12, 47, true, true),
             ("06_dirtworks_depot.tmx", Dirtworks, 6, 79, true, false),
             ("07_frostpeak_resort.tmx", Frostpeak, 10, 92, true, false),
+            ("08_canal_street.tmx", Curbside, 4, 16, true, true),
         ] {
             let site = authored_site(file, kind);
             let tool = if kind == Dirtworks {

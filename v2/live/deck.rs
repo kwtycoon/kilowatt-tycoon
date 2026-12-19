@@ -404,14 +404,13 @@ fn spawn(mut commands: Commands, assets: Res<AssetServer>, mode: Res<ViewMode>) 
                         ));
                         for (choice, title, detail, glyph) in entries {
                             let garage = choice == Action::Garage;
-                            let unavailable = garage && mode.connected;
-                            let (detail, tint) = if unavailable {
+                            let (choice, detail) = if garage && mode.connected {
                                 (
-                                    "Hands-on service is available in solo play",
-                                    Color::srgb_u8(150, 164, 184),
+                                    Action::Open(Tab::Garage),
+                                    "Inspect chargers and coordinate repairs",
                                 )
                             } else {
-                                (detail, tint)
+                                (choice, detail)
                             };
                             let mut item = menu.spawn((
                                 Name::new(title),
@@ -425,11 +424,9 @@ fn spawn(mut commands: Commands, assets: Res<AssetServer>, mode: Res<ViewMode>) 
                                 },
                                 BorderRadius::all(px(9)),
                             ));
-                            if !unavailable {
-                                item.insert((Button, choice));
-                                if garage {
-                                    item.insert(super::garage::Open);
-                                }
+                            item.insert((Button, choice));
+                            if garage && !mode.connected {
+                                item.insert(super::garage::Open);
                             }
                             item.with_children(|entry| {
                                 entry.spawn(icon(glyph, tint));
@@ -452,7 +449,7 @@ fn spawn(mut commands: Commands, assets: Res<AssetServer>, mode: Res<ViewMode>) 
                                             })
                                             .with_children(|line| {
                                                 line.spawn(text(title, 17.5, PAPER));
-                                                if garage && !unavailable {
+                                                if garage && !mode.connected {
                                                     line.spawn((
                                                         text("J", 13., tint),
                                                         Node {
@@ -471,9 +468,7 @@ fn spawn(mut commands: Commands, assets: Res<AssetServer>, mode: Res<ViewMode>) 
                                             Color::srgb_u8(179, 199, 218),
                                         ));
                                     });
-                                if !unavailable {
-                                    entry.spawn(icon("next", PAPER));
-                                }
+                                entry.spawn(icon("next", PAPER));
                             });
                         }
                     }
@@ -514,7 +509,7 @@ pub(super) fn cancel_tool(build: &mut BuildState) {
 
 #[allow(clippy::type_complexity)]
 fn navigate(
-    mut station_input: ui::StationInput,
+    (mut feedback, mut station_input): (Option<ResMut<ui::ControlFeedback>>, ui::StationInput),
     mut review: MessageReader<ui::ReviewPower>,
     (mut mode, mut nav, mut energy): (
         ResMut<ViewMode>,
@@ -618,6 +613,9 @@ fn navigate(
                             station_input.act(site.id, kilowatt_tycoon::network::Action::Traffic);
                     } else {
                         site.demand_state.traffic = site.demand_state.traffic.next();
+                        if let Some(feedback) = &mut feedback {
+                            feedback.report(site.id, "Traffic", Ok(()));
+                        }
                     }
                 }
             }
@@ -1005,6 +1003,7 @@ fn readings(
                 | Action::Open(
                     Tab::StatsSummary
                         | Tab::StatsOperations
+                        | Tab::Garage
                         | Tab::StrategyPricing
                         | Tab::StrategyPower
                         | Tab::StrategyOpex

@@ -18,11 +18,12 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 mod accounts;
+mod activity;
+pub use activity::{Activity, Fact, HISTORY};
+mod hero;
+mod service;
 #[cfg(all(test, feature = "v2"))]
 mod tests;
-#[cfg(feature = "v2")]
-pub(super) use accounts::calendar;
-mod hero;
 pub use self::hero::{Hero, Order};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -50,6 +51,9 @@ pub enum Action {
     Strategy {
         control: StrategyControl,
         decrease: bool,
+    },
+    PowerOffer {
+        sequence: u64,
     },
     Traffic,
     Hero {
@@ -121,6 +125,8 @@ impl Action {
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct CompanyFrame {
+    #[serde(default)]
+    pub activity: Vec<Activity>,
     pub game: GameState,
     pub achievements: AchievementState,
     pub day: u32,
@@ -133,12 +139,24 @@ pub struct Property<O = CharacterKind> {
     pub upgrades: SiteUpgrades,
     pub strategy: ServiceStrategy,
     pub traffic: TrafficLevel,
+    #[serde(default)]
+    pub connector_demand: ConnectorDemand,
+    #[serde(default)]
+    pub radio: RfEnvironment,
     pub hero: Hero,
     pub cart: PartsCart,
     pub transformers: Vec<Transformer>,
     pub solar: SolarState,
     pub battery: BessState,
     pub meter: UtilityMeter,
+    #[serde(default)]
+    pub power_history: PowerHistory,
+    #[serde(default)]
+    pub grid_events: GridEventState,
+    #[serde(default)]
+    pub tariff: SiteEnergyConfig,
+    #[serde(default)]
+    pub utilization: f32,
     pub revenue: f32,
     pub sessions_today: i32,
     pub costs: [f32; 3],
@@ -146,15 +164,17 @@ pub struct Property<O = CharacterKind> {
 
 #[derive(Serialize, Deserialize)]
 struct Campaign {
+    #[serde(default)]
+    activity: activity::ActivityLog,
     version: u32,
     game: GameState,
     achievements: AchievementState,
     sites: MultiSiteManager,
     heroes: BTreeMap<u32, Hero>,
     day: u32,
+    #[serde(default)]
+    reporting: BTreeMap<u32, accounts::ReportingMeter>,
     journal: u64,
-    /// Clock for company reports. Each property closes its own utility day.
-    utc_start: u32,
 }
 
 pub struct Company {
@@ -163,20 +183,35 @@ pub struct Company {
 }
 
 impl Company {
-    pub const CHECKPOINT_VERSION: u32 = 1;
+    pub const CHECKPOINT_VERSION: u32 = 2;
     /// The browser and host must use compatible snapshots and game commands.
-    pub const INTERFACE_VERSION: u32 = 1;
+    pub const INTERFACE_VERSION: u32 = 2;
 
     pub fn new(configs: Vec<Config>) -> Result<Self, String> {
         Self::with_id(NetworkId::default(), configs)
     }
 
     pub fn with_id(network_id: NetworkId, configs: Vec<Config>) -> Result<Self, String> {
-        let utc_start = configs.first().ok_or("empty network")?.utc_start;
-        let mut network = Network::with_id(network_id, configs)?;
+        Self::from_network(Network::with_id(network_id, configs)?)
+    }
+
+    /// Anchor the shared network to the host's Unix millisecond clock.
+    pub fn live(network_id: NetworkId, now_ms: i64, configs: Vec<Config>) -> Result<Self, String> {
+        Self::from_network(Network::live(network_id, now_ms, configs)?)
+    }
+
+    pub fn with_epoch(
+        network_id: NetworkId,
+        epoch: chrono::DateTime<chrono::Utc>,
+        configs: Vec<Config>,
+    ) -> Result<Self, String> {
+        Self::from_network(Network::with_epoch(network_id, epoch, configs)?)
+    }
+
+    fn from_network(mut network: Network) -> Result<Self, String> {
         let mut sites = MultiSiteManager::default();
         let mut heroes = BTreeMap::new();
-        for (&id, station) in &network.sites {
+        for (&id, station) in &mut network.sites {
             let source = station.site();
             let kind = if station.config.layout.parking_lot() {
                 SiteArchetype::ParkingLot
@@ -194,28 +229,42 @@ impl Company {
             );
             site.grid = source.grid.clone();
             site.charger_count = source.pads.len();
+            site.site_energy_config.clone_from(&source.tariff);
+            site.grid_events.last_event_roll_time = station.config.start as f32;
             site.supply = SiteSupply::AcAndDc;
             site.service_strategy.pricing = source.pricing.clone();
             site.service_strategy.maintenance_investment = source.maintenance;
             site.service_strategy.sync_from_grid(&site.grid);
             let character = CharacterKind::all()[(id as usize - 1) % CharacterKind::all().len()];
+            apply_strategy(station, &site, character);
             heroes.insert(id, Hero::new(character, &site));
-            sites.owned_sites.insert(source.id, site);
+            sites.owned_sites.insert(site.id, site);
         }
         let mut game = GameState::default();
+        game.ledger.utc_dates = true;
+        game.ledger.current_date = network.epoch().date_naive();
+        for opening in &mut game.ledger.journal {
+            opening.date = game.ledger.current_date;
+        }
         game.daily_history.current_day.starting_reputation = game.reputation;
         network.accounts = kwt_server::operations::Accounts::new(accounts::balance(&game));
+        let reporting = network
+            .sites
+            .keys()
+            .map(|&id| (id, accounts::ReportingMeter::default()))
+            .collect();
         Ok(Self {
             network,
             campaign: Campaign {
+                activity: Default::default(),
                 version: Self::CHECKPOINT_VERSION,
                 sites,
                 heroes,
                 game,
                 achievements: AchievementState::default(),
                 day: 1,
+                reporting,
                 journal: 0,
-                utc_start,
             },
         })
     }
@@ -226,6 +275,19 @@ impl Company {
 
     pub fn network(&self) -> &Network {
         &self.network
+    }
+
+    pub fn clock(&self) -> kwt_server::NetworkClock {
+        self.network.clock()
+    }
+
+    pub fn ticks_due(&self, now_ms: i64) -> u64 {
+        self.network.ticks_due(now_ms)
+    }
+
+    /// Only the host owns timezone rules. The game cannot change the clock.
+    pub fn set_utc_offset(&mut self, site: u32, offset_seconds: i32) -> Result<(), String> {
+        self.network.set_utc_offset(site, offset_seconds)
     }
 
     /// Trusted operational commands use the same network as player actions.
@@ -240,6 +302,16 @@ impl Company {
 
     fn apply_checked(&mut self, command: &Command) -> Result<CommandStatus, &'static str> {
         let result = self.network.apply_checked(command)?;
+        if let Command::Dispatch {
+            id,
+            window: Some(_),
+            ..
+        } = command
+            && let Some(job) = self.network.calendar.orders.get(id)
+        {
+            self.quote_repair(job.site, job.incident);
+        }
+        self.capture_activity();
         let location = match command {
             Command::Site {
                 site,
@@ -274,11 +346,16 @@ impl Company {
 
     pub fn execute_game(&mut self, command: &GameCommand) -> CommandOutcome {
         let result = self.play_checked(command);
+        if result.is_ok() {
+            self.capture_activity();
+        }
         self.network.outcome(result)
     }
 
     pub fn play(&mut self, command: &GameCommand) -> Result<(), &'static str> {
-        self.play_checked(command).map(|_| ())
+        self.play_checked(command)?;
+        self.capture_activity();
+        Ok(())
     }
 
     fn play_checked(&mut self, command: &GameCommand) -> Result<CommandStatus, &'static str> {
@@ -332,12 +409,22 @@ impl Company {
                         .position(|p| *p == purchase.pad)
                         .ok_or("missing purchased pad")?;
                     let entity = station.entity(i)?;
+                    let advertising = lot.pending_video_ad_chargers.remove(&purchase.pad) && {
+                        use rand::{Rng, SeedableRng};
+                        // Each installation gets one reproducible fill decision.
+                        let seed = station.config.seed
+                            ^ (u64::from(id) << 32)
+                            ^ station.site().installation;
+                        rand::rngs::StdRng::seed_from_u64(seed).random::<f32>()
+                            < lot.service_strategy.advertiser_interest_probability()
+                    };
                     let charger = station.observations().outlets[i].charger_id;
                     {
                         let mut unit = station
                             .world_mut()
                             .get_mut::<Charger>(entity)
                             .ok_or("missing purchased charger")?;
+                        unit.video_ad_enabled = advertising;
                         purchase.kit.install(&mut unit);
                     }
                     // A join or checkpoint may follow this command immediately.
@@ -370,8 +457,27 @@ impl Company {
                     }
                 }
             }
+            Action::PowerOffer { sequence } => {
+                let offer = state.activity.offer(*sequence, station)?;
+                offer.apply(site)?;
+                state.activity.record(
+                    &self.network,
+                    Some(id),
+                    state.day,
+                    Fact::PowerApplied {
+                        sequence: *sequence,
+                        offer,
+                    },
+                );
+            }
             Action::Traffic => {
-                site.demand_state.traffic = site.demand_state.traffic.next();
+                let level = station.config.traffic_level.next();
+                self.network
+                    .sites
+                    .get_mut(&id)
+                    .unwrap()
+                    .config
+                    .traffic_level = level;
             }
             Action::Hero { order } => hero.order(station, site, order)?,
             Action::Operate { input } => {
@@ -428,7 +534,16 @@ impl Company {
             }
         }
         let station = self.network.sites.get_mut(&id).unwrap();
-        apply_strategy(station, site);
+        apply_strategy(station, site, hero.kind);
+        if matches!(
+            command.action,
+            Action::Upgrade {
+                id: UpgradeId::OemDetect | UpgradeId::OemOptimize
+            }
+        ) {
+            self.inspect_upgrade(id);
+        }
+        self.record_setting(command);
         self.account();
         self.unlock();
         Ok(CommandStatus::Applied)
@@ -445,6 +560,9 @@ impl Company {
         priority: u8,
     ) -> CommandOutcome {
         let result = self.dispatch_checked(charger, incident, priority);
+        if result.is_ok() {
+            self.capture_activity();
+        }
         self.network.outcome(result)
     }
 
@@ -455,6 +573,7 @@ impl Company {
         priority: u8,
     ) -> Result<CommandStatus, &'static str> {
         let status = self.network.dispatch_repair(charger, incident, priority)?;
+        self.quote_repair(charger.location.0, incident);
         self.campaign.game.record_dispatch();
         self.account();
         self.unlock();
@@ -462,6 +581,7 @@ impl Company {
     }
 
     pub fn step(&mut self) {
+        self.prepare_power();
         self.network.step();
         let state = &mut self.campaign;
         for (&id, hero) in &mut state.heroes {
@@ -478,7 +598,10 @@ impl Company {
             }
             site.site_upgrades.tick_demand_boost(1. / HZ as f32);
         }
+        self.automatic_service();
         self.settle();
+        self.record_demand();
+        self.capture_activity();
     }
 
     pub fn snapshot_for(&mut self, include: impl Fn(u32) -> bool) -> Value {
@@ -498,9 +621,27 @@ impl Company {
     fn with_company(&self, mut snapshot: Value) -> Value {
         let state = &self.campaign;
         snapshot["interface_version"] = json!(Self::INTERFACE_VERSION);
+        // A site-filtered view must not disclose another site's work orders.
+        let visible = |id: u32| {
+            snapshot["sites"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|s| s["id"].as_u64() == Some(id.into()))
+        };
+        if snapshot["sites"].as_array().unwrap().len() != self.network.sites.len() {
+            let mut calendar = self.network.calendar.clone();
+            calendar.orders.retain(|_, job| visible(job.site));
+            calendar.active = calendar
+                .active
+                .filter(|id| calendar.orders.contains_key(id));
+            calendar.location = calendar.location.filter(|&id| visible(id));
+            snapshot["calendar"] = json!(calendar);
+        }
         snapshot["company"] = json!({
             "game": state.game,
             "achievements": state.achievements,
+            "activity": state.activity.visible(snapshot["sites"].as_array().unwrap()).collect::<Vec<_>>(),
             "day": state.day,
         });
         for entry in snapshot["sites"].as_array_mut().unwrap() {
@@ -526,13 +667,19 @@ impl Company {
                 cabinets,
                 upgrades: site.site_upgrades.clone(),
                 strategy: site.service_strategy.clone(),
-                traffic: site.demand_state.traffic,
+                traffic: station.config.traffic_level,
+                connector_demand: physical.connector_demand.clone(),
+                radio: physical.radio.clone(),
                 hero: state.heroes[&id].clone(),
                 cart: site.parts_cart,
                 transformers,
                 solar: physical.solar.clone(),
                 battery: physical.battery.clone(),
-                meter: physical.meter.clone(),
+                meter: physical.meter.readings(),
+                power_history: site.power_history.clone(),
+                grid_events: site.grid_events.clone(),
+                tariff: physical.tariff.clone(),
+                utilization: physical.utilization,
                 revenue: site.total_revenue,
                 sessions_today: site.sessions_today,
                 costs: [
@@ -554,10 +701,12 @@ impl Company {
         let (network, data) = Network::restore_with(checkpoint)?;
         let mut campaign: Campaign = serde_json::from_value(data.ok_or("missing game company")?)
             .map_err(|e| format!("invalid company: {e}"))?;
-        if campaign.version != Self::CHECKPOINT_VERSION
+        let legacy = campaign.version == 1;
+        if (campaign.version != Self::CHECKPOINT_VERSION && !legacy)
             || campaign.sites.owned_sites.len() != network.sites.len()
             || !campaign.heroes.keys().eq(network.sites.keys())
             || accounts::balance(&campaign.game) != network.accounts.cash_cents
+            || !campaign.activity.valid(&network)
             || !campaign.game.ledger.is_balanced()
         {
             return Err("incompatible game company".into());
@@ -569,6 +718,7 @@ impl Company {
                 .ok_or("missing station")?;
             if site.id.0 != id
                 || site.grid.revision != station.site().grid.revision
+                || !site.power_history.valid()
                 || site.service_strategy.pricing != station.site().pricing
             {
                 return Err("incompatible company lot".into());
@@ -576,13 +726,32 @@ impl Company {
             site.grid = station.site().grid.clone();
             campaign.heroes.get_mut(&id).unwrap().restore(station)?;
         }
-        Ok(Self { network, campaign })
+        let mut company = Self { network, campaign };
+        if legacy {
+            company.migrate_reporting();
+            company.campaign.activity.baseline(&company.network);
+        }
+        company.validate_reporting()?;
+        Ok(company)
     }
 }
 
-fn apply_strategy(station: &mut Station, lot: &SiteState) {
+fn repair_policy(lot: &SiteState, operator: CharacterKind) -> kwt_engine::technician::RepairPolicy {
+    crate::systems::technician::policy(
+        Some(lot),
+        &PlayerProfile {
+            character: Some(operator),
+            ..Default::default()
+        },
+    )
+}
+
+fn apply_strategy(station: &mut Station, lot: &SiteState, operator: CharacterKind) {
     let mut site = station.world_mut().resource_mut::<StationSite>();
     let strategy = &lot.service_strategy;
+    site.policy.repair = repair_policy(lot, operator);
+    site.policy.demand_charge_multiplier = operator.demand_charge_multiplier();
+    site.policy.power_density = strategy.target_power_density;
     site.maintenance = strategy.maintenance_investment;
     site.battery.mode = lot.bess_state.mode;
     site.battery.peak_shave_threshold = lot.bess_state.peak_shave_threshold;

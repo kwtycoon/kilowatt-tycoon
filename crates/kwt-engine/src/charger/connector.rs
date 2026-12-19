@@ -152,6 +152,7 @@ impl<O> Charger<O> {
         let care = 1.20 - 0.02 * maintenance.clamp(0., 30.);
         self.connectors.load_factor = quality * care;
         self.connectors.last = head;
+        self.idle = None;
         self.connectors.engaged = Some(head);
         self.connectors.jammed = false;
         let old_latch = self.connectors.heads[head].latch;

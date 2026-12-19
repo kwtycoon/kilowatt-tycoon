@@ -1,5 +1,5 @@
 //! cargo v2 --verify-3d --verify-open-days
-//! Seven consecutive midnight-to-midnight openings on one ordinary account.
+//! Eight consecutive midnight-to-midnight openings on one ordinary account.
 //! Only input timing is fixed. The game supplies all customers, drive-bys,
 //! diversion rolls, weather, prices, pathfinding and power allocation.
 
@@ -35,7 +35,7 @@ impl Station {
     fn tool(&self) -> BuildTool {
         match self.kind {
             SiteArchetype::FleetDepot | SiteArchetype::Dirtworks => BuildTool::ChargerDCFC350,
-            SiteArchetype::ScooterHub => BuildTool::ChargerL2,
+            SiteArchetype::ScooterHub | SiteArchetype::Curbside => BuildTool::ChargerL2,
             _ => BuildTool::ChargerDCFC50,
         }
     }
@@ -53,7 +53,7 @@ impl Station {
     }
 }
 
-const STATIONS: [Station; 7] = [
+const STATIONS: [Station; 8] = [
     Station {
         kind: SiteArchetype::ParkingLot,
         transformer: Some((13, 1)),
@@ -88,6 +88,11 @@ const STATIONS: [Station; 7] = [
         kind: SiteArchetype::Frostpeak,
         transformer: Some((1, 7)),
         pads: &[(7, 7), (9, 12)],
+    },
+    Station {
+        kind: SiteArchetype::Curbside,
+        transformer: None,
+        pads: &[(6, 5), (9, 3)],
     },
 ];
 
@@ -369,7 +374,7 @@ fn observe(
                 .all(|s| s.sessions_today == 0 && s.total_sessions > 0)
         );
         println!(
-            "Verified seven full open days with default demand, {} settled sessions and ${:.2} in charging revenue",
+            "Verified eight full open days with default demand, {} settled sessions and ${:.2} in charging revenue",
             game.sessions_completed,
             sites.total_revenue_all_sites()
         );

@@ -1,5 +1,5 @@
 //! The meter dashboard is a view into the same dispatch as the 3D lines.
-//! It keeps sampling the active site when closed, including in the 2D view.
+//! Time-series readings belong to the station and survive a view change.
 use super::management::{EnergyButton, EnergyView, PowerControls};
 use bevy::{
     prelude::*,
@@ -12,7 +12,7 @@ use kilowatt_tycoon::{
 
 mod layout;
 mod model;
-use model::{COLUMNS, History, Readings};
+use model::{COLUMNS, Readings};
 
 const INK: Color = Color::srgb_u8(13, 22, 34);
 const PANEL: Color = Color::srgb_u8(19, 31, 47);
@@ -442,7 +442,6 @@ fn refresh(
     clock: Res<GameClock>,
     build: Res<BuildState>,
     sites: Res<MultiSiteManager>,
-    mut history: Local<History>,
     mut root: Single<(&mut Node, &EnergyPanel)>,
     mut labels: Query<(&Field, &mut Text, &mut TextColor)>,
     mut marks: Query<
@@ -465,13 +464,7 @@ fn refresh(
     if root.0.display != visibility {
         root.0.display = visibility;
     }
-    if !matches!(state.get(), AppState::Playing | AppState::Paused) {
-        *history = History::default();
-    }
     let Some(site) = site else { return };
-    if playing && build.is_open && !clock.is_paused() {
-        history.record(&clock, site);
-    }
     if !visible {
         return;
     }
@@ -489,7 +482,7 @@ fn refresh(
     let meter = &site.utility_meter;
     let battery = &site.bess_state;
     let tariff = &site.site_energy_config;
-    let chart = history.chart(site.id);
+    let chart = model::chart(&site.power_history);
     // Warm-up averages can exceed every complete demand window.
     let high = chart
         .kw

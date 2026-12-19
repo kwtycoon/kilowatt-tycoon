@@ -42,7 +42,7 @@ For a small **public fixture** you can also set `url.hash = new URLSearchParams(
 
 ## Layout and equipment
 
-The [site importer](../v2/live/preview/site.rs) uses the game's [Tiled loader](../crates/kwt-engine/src/grid/map.rs) and [grid](../crates/kwt-engine/src/grid.rs). You can supply a layout or let the launcher choose from the location, vehicle types and connectors. These are the authored maps used by the examples.
+The [site importer](../v2/live/preview/site.rs) uses the game's [Tiled loader](../crates/kwt-engine/src/grid/map.rs) and [grid](../crates/kwt-engine/src/grid.rs). You can supply a layout or let the launcher choose from the location, vehicle types and connectors. The table lists the campaign maps and their fixed capacities.
 
 | Layout | Map | Authored bays |
 | --- | --- | ---: |
@@ -53,8 +53,9 @@ The [site importer](../v2/live/preview/site.rs) uses the game's [Tiled loader](.
 | `marina` | [Breakwater Marina](../assets/maps/05_breakwater_marina.tmx) | 12 |
 | `dirtworks` | [Dirtworks Depot](../assets/maps/06_dirtworks_depot.tmx) | 6 |
 | `frostpeak` | [Frostpeak Resort](../assets/maps/07_frostpeak_resort.tmx) | 10 |
+| `curbside` | [Canal Street](../assets/maps/08_canal_street.tmx) | 4 |
 
-The [layout catalog](../assets/js/site/layouts.json) also includes `curbside` for on-street charging. Adaptive layouts extend the private copy of the grid for additional cabinets.
+The [layout catalog](../assets/js/site/layouts.json) sets the practice charger count separately. Canal Street starts with two posts in Explore. For an imported street, the game lays out opposing curbs to fit the supplied inventory. Extending the street leaves the campaign map unchanged.
 
 * With an explicit layout or `pads`, the importer preserves EVSE order after skipping `REMOVED`. Otherwise it sorts by UID. The grid resolves ordered charger tile coordinates `[x, y]` to parking bays. An invalid pad fails startup.
 * The highest connector rating sets cabinet watts. A matched lead can cap the opening visit at its lower rating. The game selects a compatible AC, DC, NACS, mixed or MCS style. The DC stages size a transformer bank. AC has its own path. Use `transformer_kva` for a specific initial transformer size and `hero` for `Mallard`, `Ant` or `Raccoon`.

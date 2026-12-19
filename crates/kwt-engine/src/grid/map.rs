@@ -35,7 +35,7 @@ pub fn tile_id_to_content(tile_id: u32) -> TileContent {
         15 => TileContent::Canopy,
         16 => TileContent::FuelCap,
         17 => TileContent::CanopyShadow,
-        18 => TileContent::Grass,
+        18 => TileContent::Sidewalk,
         19 => TileContent::Grass,
         20 => TileContent::Road,
         21 => TileContent::Road,
@@ -131,6 +131,7 @@ fn should_tile_be_locked(tile_id: u32, content: &TileContent) -> bool {
             | TileContent::GaragePillar
             | TileContent::MallFacade
             | TileContent::ReservedSpot
+            | TileContent::Sidewalk
             | TileContent::OfficeBackdrop
             | TileContent::LoadingZone
             | TileContent::Concrete
@@ -254,7 +255,7 @@ pub fn parse_tile_content(content_type: &str) -> TileContent {
         "WheelStop" => TileContent::WheelStop,
         "StreetTree" => TileContent::StreetTree,
         "LightPole" => TileContent::LightPole,
-        "Sidewalk" => TileContent::Sidewalk,
+        "Sidewalk" | "BrickSidewalk" => TileContent::Sidewalk,
         // Worn asphalt
         "AsphaltWorn" => TileContent::AsphaltWorn,
         "AsphaltSkid" => TileContent::AsphaltSkid,

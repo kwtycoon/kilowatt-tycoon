@@ -349,6 +349,9 @@ Transformer logic also belongs to the site root. A placement keeps its live enti
 | `assets/maps/03_central_fleet_plaza.tmx` | Level 3 Tiled map |
 | `assets/maps/04_scooter_alley.tmx` | Level 4 Tiled map |
 | `assets/maps/05_breakwater_marina.tmx` | Level 5 Tiled map |
+| `assets/maps/06_dirtworks_depot.tmx` | Level 6 Tiled map |
+| `assets/maps/07_frostpeak_resort.tmx` | Level 7 Tiled map |
+| `assets/maps/08_canal_street.tmx` | Level 8 Tiled map |
 | `assets/data/chargers/mvp_chargers.chargers.json` | Charger definitions |
 | `assets/data/scenarios/mvp_drivers.scenario.json` | Driver schedules |
 

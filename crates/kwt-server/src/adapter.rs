@@ -1,7 +1,7 @@
 //! Shared boundaries for in-process consumers. No transport, host clock,
 //! credentials, protocol state or policy lives in the simulation.
 use crate::{Command, CommandOutcome, EventBatch, HZ, Network, NetworkId, Operation};
-use chrono::{DateTime, TimeDelta, Utc};
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -16,33 +16,40 @@ pub struct Timeline {
 }
 
 impl Timeline {
-    pub fn new(network: &Network, epoch: DateTime<Utc>) -> Self {
-        Self {
+    pub fn new(network: &Network, epoch: DateTime<Utc>) -> Result<Self, String> {
+        if epoch != network.epoch() {
+            return Err("adapter epoch differs from network clock".into());
+        }
+        Ok(Self {
             network_id: network.id().clone(),
             cursor: network.event_cursor(),
             tick: network.tick,
             epoch,
-        }
+        })
     }
 
     pub fn at(&self, tick: u64) -> DateTime<Utc> {
-        let ms = (u128::from(tick) * 1000 / u128::from(HZ)).min(i64::MAX as u128) as i64;
-        self.epoch
-            .checked_add_signed(TimeDelta::milliseconds(ms))
-            .unwrap_or(DateTime::<Utc>::MAX_UTC)
+        crate::clock::at(self.epoch, tick)
     }
     pub fn now(&self) -> DateTime<Utc> {
         self.at(self.tick)
     }
 
+    /// First tick at or after an instant, including starts before epoch.
+    /// Pre-existing recurring schedules must retain their original phase.
+    pub fn signed_tick_at(&self, timestamp: DateTime<Utc>) -> i64 {
+        let whole = (timestamp.timestamp() - self.epoch.timestamp()) * HZ as i64;
+        let fraction = u64::from(timestamp.timestamp_subsec_nanos()) * HZ;
+        whole + fraction.div_ceil(1_000_000_000) as i64
+    }
+
     pub fn tick_at(&self, timestamp: DateTime<Utc>) -> u64 {
-        let ms = (timestamp - self.epoch).num_milliseconds().max(0) as u64;
-        ms.saturating_mul(HZ).div_ceil(1000)
+        self.signed_tick_at(timestamp).max(0) as u64
     }
 
     pub fn read(&self, network: &Network) -> Result<EventBatch, String> {
-        if network.id() != &self.network_id {
-            return Err("wrong network".into());
+        if network.id() != &self.network_id || self.epoch != network.epoch() {
+            return Err("wrong network or epoch".into());
         }
         network.events_since(self.cursor).map_err(|e| e.to_string())
     }
@@ -79,11 +86,12 @@ impl Timeline {
 
     pub fn check(&self, network: &Network) -> Result<(), String> {
         if &self.network_id != network.id()
+            || self.epoch != network.epoch()
             || self.tick != network.tick
             || self.cursor != network.event_cursor()
         {
             return Err(
-                "adapter and simulation must share a network, tick and event cursor".into(),
+                "adapter and simulation must share a network, epoch, tick and event cursor".into(),
             );
         }
         Ok(())

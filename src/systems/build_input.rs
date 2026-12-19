@@ -686,6 +686,7 @@ mod tests {
             ("05_breakwater_marina.tmx", 12),
             ("06_dirtworks_depot.tmx", 6),
             ("07_frostpeak_resort.tmx", 10),
+            ("08_canal_street.tmx", 4),
         ] {
             let map = tiled::Loader::new().load_tmx_map(root.join(file)).unwrap();
             let layout = extract_template_from_map(&map)

@@ -257,15 +257,11 @@ fn station(
     archetype: SiteArchetype,
     operator: CharacterKind,
 ) {
-    let file = match archetype {
-        SiteArchetype::ParkingLot => "first-street",
-        SiteArchetype::GasStation => "quickcharge",
-        SiteArchetype::FleetDepot => "fleet",
-        SiteArchetype::ScooterHub => "scooter",
-        SiteArchetype::Marina => "marina",
-        SiteArchetype::Frostpeak => "frostpeak",
-        SiteArchetype::Dirtworks => "dirtworks",
-    };
+    let file = &catalog()
+        .iter()
+        .find(|layout| layout.map == archetype)
+        .expect("every campaign property has an Explore photo")
+        .photo;
     p.spawn((
         Node {
             width: px(348),

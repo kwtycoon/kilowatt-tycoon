@@ -19,8 +19,7 @@ pub(super) use view::{hover_controls, mount_notices};
 #[require(NoticeHistory)]
 pub struct ToastContainer;
 
-/// A suggestion on a shared site opens the regular controls for inspection.
-/// Only an explicit choice there can request a change from the company.
+/// Observers can open a power recommendation in the regular controls.
 #[derive(Message)]
 pub struct ReviewPower(pub SiteId);
 
@@ -55,6 +54,8 @@ pub enum NoticeKind {
     Contract,
     Save,
     Confirmed,
+    Command,
+    Activity,
 }
 
 impl NoticeKind {
@@ -72,6 +73,8 @@ impl NoticeKind {
             Self::Contract => "Fleet",
             Self::Save => "Company save",
             Self::Confirmed => "Power settings",
+            Self::Command => "Station control",
+            Self::Activity => "Operations",
         }
     }
 
@@ -82,36 +85,39 @@ impl NoticeKind {
             Self::Fault => "wrench",
             Self::Fire => "flame",
             Self::Attack => "shield",
-            Self::Overload | Self::Save => "warning",
+            Self::Overload | Self::Save | Self::Command => "warning",
             Self::Protected => "protected",
             Self::Grid => "zap",
             Self::Tip => "help",
             Self::Scenario => "pin",
             Self::Contract => "bus",
             Self::Confirmed => "check",
+            Self::Activity => "gauge",
         }
     }
 
     pub fn accent(self) -> Color {
         match self {
-            Self::Fire | Self::Overload | Self::Attack | Self::Save => {
+            Self::Fire | Self::Overload | Self::Attack | Self::Save | Self::Command => {
                 Color::srgb_u8(255, 137, 116)
             }
             Self::Protected | Self::Confirmed => Color::srgb_u8(114, 235, 185),
             Self::Demand | Self::Fault | Self::Contract => Color::srgb_u8(255, 191, 95),
             Self::Badge(_) => Color::srgb_u8(255, 210, 100),
-            Self::Grid | Self::Scenario | Self::Tip => Color::srgb_u8(134, 209, 255),
+            Self::Grid | Self::Scenario | Self::Tip | Self::Activity => {
+                Color::srgb_u8(134, 209, 255)
+            }
         }
     }
 
     fn priority(self) -> u8 {
         match self {
             Self::Fire | Self::Overload => 0,
-            Self::Attack | Self::Save | Self::Fault => 1,
+            Self::Attack | Self::Save | Self::Fault | Self::Command => 1,
             Self::Demand | Self::Confirmed | Self::Contract | Self::Grid => 2,
             Self::Badge(_) => 3,
             Self::Scenario | Self::Protected => 4,
-            Self::Tip => 5,
+            Self::Tip | Self::Activity => 5,
         }
     }
 
@@ -125,10 +131,14 @@ impl NoticeKind {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) enum NoticeAction {
+pub(crate) enum NoticeAction {
     Limit(f32),
     Sell(GridEventType),
     Inspect(Entity),
+    #[cfg(feature = "v2")]
+    Admission(Entity, kwt_server::AttemptId),
+    #[cfg(feature = "v2")]
+    Review,
     MuteTips,
 }
 
@@ -140,6 +150,7 @@ pub struct ToastNotification {
     detail: String,
     site: Option<SiteId>,
     action: Option<NoticeAction>,
+    pub(crate) recorded: Option<u64>,
 }
 
 impl ToastNotification {
@@ -163,6 +174,7 @@ impl ToastNotification {
             detail: detail.into(),
             site: None,
             action: None,
+            recorded: None,
         }
     }
 
@@ -171,7 +183,7 @@ impl ToastNotification {
         self
     }
 
-    pub(super) fn with(mut self, action: NoticeAction) -> Self {
+    pub(crate) fn with(mut self, action: NoticeAction) -> Self {
         self.action = Some(action);
         self
     }
@@ -294,20 +306,27 @@ pub fn spawn_repair_failed_toasts(
     }
 }
 
+pub(crate) fn contract_ended_notice(company: &str, breaches: u32, fine: f32) -> ToastNotification {
+    ToastNotification::new(
+        NoticeKind::Contract,
+        format!("{company} ended the contract"),
+        format!(
+            "{breaches} breaches  ·  {} fine",
+            super::whole_dollars(fine)
+        ),
+    )
+}
+
 pub fn spawn_fleet_terminated_toasts(
     mut commands: Commands,
     mut events: MessageReader<FleetContractTerminatedEvent>,
     container: Single<Entity, With<ToastContainer>>,
 ) {
     for event in events.read() {
-        ToastNotification::new(
-            NoticeKind::Contract,
-            format!("{} ended the contract", event.company_name),
-            format!(
-                "{} breaches  ·  {} fine",
-                event.breaches_total,
-                super::whole_dollars(event.termination_fine)
-            ),
+        contract_ended_notice(
+            &event.company_name,
+            event.breaches_total,
+            event.termination_fine,
         )
         .post(&mut commands, *container);
     }
@@ -344,6 +363,16 @@ pub fn spawn_grid_event_toast(
     has_power_management: bool,
 ) {
     dismiss_grid_event_toasts(commands, existing);
+    let entity = grid_notice(event, weather, site, has_power_management).post(commands, container);
+    commands.entity(entity).insert(GridEventToast);
+}
+
+pub(crate) fn grid_notice(
+    event: GridEventType,
+    weather: WeatherType,
+    site: SiteId,
+    has_power_management: bool,
+) -> ToastNotification {
     let mut msg = ToastNotification::new(
         NoticeKind::Grid,
         event.name(),
@@ -358,8 +387,7 @@ pub fn spawn_grid_event_toast(
     if has_power_management {
         msg = msg.with(NoticeAction::Sell(event));
     }
-    let entity = msg.post(commands, container);
-    commands.entity(entity).insert(GridEventToast);
+    msg
 }
 
 pub fn spawn_tip_toast(

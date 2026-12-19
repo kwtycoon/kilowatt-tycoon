@@ -12,7 +12,7 @@ use crate::{
 };
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 mod path;
 
@@ -49,6 +49,16 @@ impl<O: Send + Sync + 'static> RadioSources<'_, '_, O> {
                 rf.charging(unit.grid_position, unit.current_power_kw);
             }
         }
+        // Entity iteration can change after restoring an installation. Fix
+        // the summation order before computing noise and the site jam risk.
+        rf.interference.sort_unstable_by(|a, b| {
+            a.position
+                .x
+                .total_cmp(&b.position.x)
+                .then(a.position.z.total_cmp(&b.position.z))
+                .then(a.position.y.total_cmp(&b.position.y))
+                .then(a.mw_at_one_metre.total_cmp(&b.mw_at_one_metre))
+        });
         for (unit, owner) in &self.chargers {
             if owner.site_id == site
                 && let Some(pad) = unit.grid_position
@@ -83,7 +93,7 @@ fn receiver_noise_mw(ambient_k: f32) -> f32 {
     1.380_649e-23 * (ambient_k + receiver_k) * BANDWIDTH_HZ * 1000.
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct RfReading {
     /// Power of the strongest usable station radio.
     pub signal_dbm: f32,
@@ -122,7 +132,7 @@ impl RfReading {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 struct Source {
     position: Vec3,
     mw_at_one_metre: f32,
@@ -154,18 +164,53 @@ pub struct RfCoverage {
 }
 
 /// Transient RF snapshot shared by both renderers and the simulation.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct RfEnvironment {
     projection: SiteProjection,
     gateway: Source,
     boosters: Vec<Source>,
     interference: Vec<Source>,
+    #[serde(with = "roof_bounds")]
     roofs: Vec<Rect>,
     background_mw: f32,
-    links: HashMap<(i32, i32), RfReading>,
+    #[serde(with = "pad_readings")]
+    links: BTreeMap<(i32, i32), RfReading>,
     pub jam_multiplier: f32,
     pub staff_fault_multiplier: f32,
     pub staff_detection_bonus: bool,
+}
+
+// The renderer-free host uses Bevy without its optional shape codecs.
+// Keep the same pair of opposite corners in native and Wasm snapshots.
+mod roof_bounds {
+    use bevy::prelude::{Rect, Vec2};
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub(super) fn serialize<S: Serializer>(roofs: &[Rect], s: S) -> Result<S::Ok, S::Error> {
+        s.collect_seq(roofs.iter().map(|r| [r.min, r.max]))
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Rect>, D::Error> {
+        Ok(Vec::<[Vec2; 2]>::deserialize(d)?
+            .into_iter()
+            .map(|[min, max]| Rect { min, max })
+            .collect())
+    }
+}
+
+// JSON objects cannot use pad coordinates as keys. A stable order also
+// keeps two observations of the same RF scan byte-for-byte reproducible.
+mod pad_readings {
+    use super::{BTreeMap, RfReading};
+    use serde::{Deserialize, Deserializer, Serializer};
+    type Links = BTreeMap<(i32, i32), RfReading>;
+    pub(super) fn serialize<S: Serializer>(links: &Links, s: S) -> Result<S::Ok, S::Error> {
+        s.collect_seq(links.iter())
+    }
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Links, D::Error> {
+        let rows = Vec::<((i32, i32), RfReading)>::deserialize(d)?;
+        Ok(rows.into_iter().collect())
+    }
 }
 
 impl Default for RfEnvironment {

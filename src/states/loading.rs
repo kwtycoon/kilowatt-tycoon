@@ -343,7 +343,8 @@ pub fn start_asset_loading(
         });
     }
 
-    // Load JSON data assets
+    let image_count = loading.tracked_assets.len();
+
     // Chargers configuration
     let chargers_path = "data/chargers/mvp_chargers.chargers.json";
     let chargers_handle: Handle<ChargersAsset> = asset_server.load(chargers_path);
@@ -366,21 +367,10 @@ pub fn start_asset_loading(
     game_data.driver_schedule = scenario_handle;
 
     // Tiled maps - load TMX files (single source of truth for level data)
-    let tiled_maps: Vec<(SiteArchetype, &str)> = vec![
-        (SiteArchetype::ParkingLot, "maps/01_first_street.tmx"),
-        (
-            SiteArchetype::GasStation,
-            "maps/02_quick_charge_express.tmx",
-        ),
-        (SiteArchetype::FleetDepot, "maps/03_central_fleet_plaza.tmx"),
-        (SiteArchetype::ScooterHub, "maps/04_scooter_alley.tmx"),
-        (SiteArchetype::Marina, "maps/05_breakwater_marina.tmx"),
-        (SiteArchetype::Dirtworks, "maps/06_dirtworks_depot.tmx"),
-        (SiteArchetype::Frostpeak, "maps/07_frostpeak_resort.tmx"),
-    ];
-
+    let json_count = loading.tracked_assets.len() - image_count;
     let mut tiled_handles = HashMap::new();
-    for (archetype, path) in tiled_maps {
+    for &archetype in SiteArchetype::all_variants() {
+        let path = archetype.map_path();
         let handle: Handle<TiledMapAsset> = asset_server.load(path);
         loading.tracked_assets.push(TrackedAsset {
             path: path.to_string(),
@@ -393,9 +383,9 @@ pub fn start_asset_loading(
     info!(
         "Starting to load {} assets ({} images, {} JSON, {} TMX)",
         loading.tracked_assets.len(),
-        loading.tracked_assets.len() - 6, // 2 JSON + 4 TMX
-        2,
-        4
+        image_count,
+        json_count,
+        game_data.tiled_maps.len()
     );
     commands.insert_resource(loading);
 }

@@ -1,6 +1,6 @@
 # Automatic charging panels and lockout/tagout
 
-**Implemented simulation · seven properties**
+**Implemented simulation · eight properties**
 
 The [equipment schedule](../crates/kwt-engine/src/dispatch/panel.rs) supplies the main, row feeders and a dedicated branch for each cabinet. Buying a charger includes its switchgear. Players choose charging equipment, transformer capacity and when to interrupt customers for repairs. The game adds no breaker picker, extra invoice or wiring step.
 
@@ -40,6 +40,7 @@ The charging lineup reserves the [map contract](../assets/maps/). Its main ratin
 | Breakwater Marina | 3 × 4 | 1,200 | 480 V | 1,804.2 A | 2,000 A | Six 100 kW slip chargers and six 150 kW RV chargers request 1,721 kVA |
 | Dirtworks Depot | 4 + 2 | 2,500 | 480 V | 3,758.8 A | 4,000 A | Six MCS cabinets request 6,585 kVA. Two fit at full input together |
 | Frostpeak Resort | 4 + 4 + 2 | 800 | 480 V | 1,202.8 A | 1,600 A | Six car bays and four trail chargers share one import limit |
+| Canal Street | 2 + 2 | 100 | 480 V | 150.4 A | 175 A | Two Level 2 posts per curb. Rows follow charger numbers |
 
 Examples use simultaneous nameplate input before any transformer constraint or vehicle taper. At Dirtworks, two MCS units plus four 50 kW units fit at 2,434 kVA with a 2,500 kVA transformer. Replace those four with 150 kW units and the total rises to 2,883 kVA. Customers share power automatically. The two MCS breakers stay the same.
 
@@ -74,4 +75,4 @@ The DC discharge wait is compressed for play. The clock never establishes isolat
 
 - [Catalogue tests](../src/systems/garage/board/electrical/tests.rs) exercise all 12 equipment variants at permitted positions. [Dispatch tests](../src/systems/power_dispatch/protection_tests.rs) cover input, phase, transformer, thermal and service-load limits.
 - [Lockout tests](../src/systems/garage/tests/isolation.rs) exercise each owner's 123 correct selections and 116 possible switches with a work bay outside their boundary. They also cover a wrong feed combined with a trip, stale hardware, owner recovery, interruption and remote commands.
-- Run `cargo v2-check -- garage:: power_dispatch:: save::tests::shifts`. The [live walkthrough](../v2/live/sites_test/panels.rs) runs with `v2/tools/verify-live.sh --quick panels`. Set `KW_PANEL_TOUCH=portrait` or `KW_PANEL_TOUCH=landscape` for phone layouts. It installs 98 chargers across seven full properties and checks all 98 bay switches, 18 occupied row disconnects and seven mains, including real pointer interaction, signatures, interrupted supplies, an incorrect feed and a complete meter sequence at each property.
+- Run `cargo v2-check -- garage:: power_dispatch:: save::tests::shifts`. The [live walkthrough](../v2/live/sites_test/panels.rs) runs with `v2/tools/verify-live.sh --quick panels`. Set `KW_PANEL_TOUCH=portrait` or `KW_PANEL_TOUCH=landscape` for phone layouts. It installs 102 chargers across eight full properties and checks all 102 bay switches, 20 occupied row disconnects and eight mains, including real pointer interaction, signatures, interrupted supplies, an incorrect feed and a complete meter sequence at each property.

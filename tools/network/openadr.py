@@ -3,11 +3,10 @@
 import asyncio
 import math
 import re
-import time
 from datetime import datetime
 
 from aiohttp import ClientError, ClientSession, ClientTimeout
-from runtime import HZ, stamp
+from runtime import HZ
 
 RESOURCES = ("express", "first-street")
 LIMIT = "IMPORT_CAPACITY_LIMIT"
@@ -218,7 +217,7 @@ class Ven:
             if previous:
                 sample = self.samples.setdefault(
                     resource,
-                    {"start": stamp(), "event": previous["event"], "n": 0, "sum": 0.0},
+                    {"start": r.timestamp(r.tick - 1), "event": previous["event"], "n": 0, "sum": 0.0},
                 )
                 sample["sum"] += site["grid"]["current_kw"]
                 sample["n"] += 1
@@ -226,7 +225,7 @@ class Ven:
                     self.flush(resource)
 
     def prepare(self, r):
-        now = time.time()
+        now = r.instant
         for index, resource in enumerate(RESOURCES):
             previous = self.active.get(resource)
             current = min(
@@ -248,7 +247,7 @@ class Ven:
                 self.active[resource] = current
                 kw = current["kw"] if current else None
                 until = (
-                    r.tick + max(1, math.ceil((current["end"] - now) * HZ))
+                    r.tick_at(current["end"])
                     if current
                     else None
                 )

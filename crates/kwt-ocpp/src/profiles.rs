@@ -16,9 +16,9 @@ struct Profile {
     scope: u32,
     purpose: Purpose,
     level: u32,
-    from: Option<u64>,
-    to: Option<u64>,
-    anchor: Option<u64>,
+    from: Option<i64>,
+    to: Option<i64>,
+    anchor: Option<i64>,
     recurring: Option<u64>,
     duration: Option<u64>,
     steps: Vec<(u64, f32)>,
@@ -29,18 +29,19 @@ struct Profile {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub(super) struct Profiles(Vec<Profile>);
 
-fn timestamp(raw: &Value, key: &str, clock: &Timeline) -> Result<Option<u64>, String> {
+fn timestamp(raw: &Value, key: &str, clock: &Timeline) -> Result<Option<i64>, String> {
     raw.get(key)
         .map(|v| {
             let date: DateTime<Utc> =
                 serde_json::from_value(v.clone()).map_err(|e| format!("{key}: {e}"))?;
-            Ok(clock.tick_at(date))
+            Ok(clock.signed_tick_at(date))
         })
         .transpose()
 }
 
 impl Profile {
     fn value(&self, tick: u64, scope: u32, opened: Option<(u64, u64)>) -> Option<f32> {
+        let tick = i64::try_from(tick).ok()?;
         if (self.scope != 0 && self.scope != scope)
             || self.from.is_some_and(|t| tick < t)
             || self.to.is_some_and(|t| tick >= t)
@@ -48,8 +49,8 @@ impl Profile {
         {
             return None;
         }
-        let start = self.anchor.or_else(|| opened.map(|p| p.1))?;
-        let mut seconds = tick.checked_sub(start)? / HZ;
+        let start = self.anchor.or_else(|| i64::try_from(opened?.1).ok())?;
+        let mut seconds = u64::try_from(tick.checked_sub(start)?).ok()? / HZ;
         if let Some(cycle) = self.recurring {
             seconds %= cycle;
         }
@@ -174,9 +175,10 @@ impl Station {
             }
             None
         };
+        let now = i64::try_from(self.clock.tick).map_err(|_| "invalid clock")?;
         let from = timestamp(body, "validFrom", &self.clock)?;
         let to = timestamp(body, "validTo", &self.clock)?;
-        if to.is_some_and(|end| end <= from.unwrap_or(self.clock.tick) || end <= self.clock.tick) {
+        if to.is_some_and(|end| end <= from.unwrap_or(now) || end <= now) {
             return Err("expired profile".into());
         }
         let raw = &body["chargingSchedule"];
@@ -194,7 +196,7 @@ impl Station {
         };
         let anchor = timestamp(schedule, "startSchedule", &self.clock)?;
         let (anchor, recurring) = match body["chargingProfileKind"].as_str() {
-            Some("Absolute") => (Some(anchor.or(from).unwrap_or(self.clock.tick)), None),
+            Some("Absolute") => (Some(anchor.or(from).unwrap_or(now)), None),
             Some("Recurring") => (
                 Some(anchor.ok_or("missing startSchedule")?),
                 Some(match body["recurrencyKind"].as_str() {

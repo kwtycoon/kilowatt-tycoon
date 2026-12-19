@@ -8,7 +8,7 @@ from urllib.parse import urljoin, urlsplit
 
 import roaming
 from aiohttp import web
-from runtime import PADS, ZONES, Runner, stamp
+from runtime import PADS, ZONES, Runner
 
 RUNNER = web.AppKey("runner", Runner)
 PARTNER = web.AppKey("partner", str)
@@ -28,7 +28,7 @@ def authorization(token):
 def project(runner):
     previous = runner.get("locations", {})
     changed = False
-    now = stamp()
+    now = runner.utc
     for i, site in enumerate(runner.state["sites"]):
         key, city, lat, lon = LOCATIONS[i]
         loc = previous.setdefault(
@@ -119,7 +119,7 @@ def envelope(request, data, **headers):
     for name in ("X-Request-ID", "X-Correlation-ID"):
         headers[name] = request.headers.get(name, str(uuid.uuid4()))
     return web.json_response(
-        {"data": data, "status_code": 1000, "timestamp": stamp()}, headers=headers
+        {"data": data, "status_code": 1000, "timestamp": request.app[RUNNER].utc}, headers=headers
     )
 
 
@@ -309,7 +309,7 @@ async def pull(runner, session, url, token, *, tariffs=False):
     if not pending:
         from yarl import URL
 
-        end = stamp()
+        end = runner.utc
         start = URL(url).update_query(date_to=end)
         if catalog["cursor"]:
             start = start.update_query(date_from=catalog["cursor"])

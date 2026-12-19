@@ -160,7 +160,14 @@ impl Station {
         let tick = self.tick();
         let outlet = match *input {
             ZoneChange { seconds } => {
+                let new_offset = self
+                    .config
+                    .offset_seconds()
+                    .checked_add(seconds)
+                    .filter(|v| (-86_400..86_400).contains(v))
+                    .ok_or("invalid UTC offset change")?;
                 self.config.start = self.engine.change_offset(seconds)?;
+                self.config.utc_offset_seconds = Some(new_offset);
                 return Ok(Applied);
             }
             Price { price } => {

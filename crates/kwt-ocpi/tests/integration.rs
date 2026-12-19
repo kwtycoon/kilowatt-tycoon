@@ -22,11 +22,11 @@ impl Test {
             Config {
                 supervised: true,
                 arrivals_until: u64::from(traffic),
-                ..Config::new(1, Layout::Express)
+                ..Config::accelerated(1, Layout::Express)
             },
             Config {
                 arrivals_until: 0,
-                ..Config::new(2, Layout::FirstStreet)
+                ..Config::accelerated(2, Layout::FirstStreet)
             },
         ])
         .unwrap();
@@ -335,6 +335,27 @@ fn tokens_update_reserve_and_real_time_authorization() {
     t.sync();
     t.until(|t| t.outlet().charging);
     assert_eq!(t.c.sessions().next().unwrap().cdr_token.uid, "TAG");
+}
+
+#[test]
+fn an_absolute_profile_keeps_the_time_elapsed_before_startup() {
+    let mut t = Test::new(true);
+    t.start();
+    let id = t.c.sessions().next().unwrap().id.clone();
+    let mut req = Request::post(
+        &format!("chargingprofiles/{id}"),
+        "prior",
+        json!({"response_url":CALLBACK,"charging_profile":{
+        "start_date_time":"2025-12-31T23:00:00Z","charging_rate_unit":"W","duration":3720,
+        "charging_profile_period":[{"start_period":0,"limit":30000},{"start_period":3600,"limit":20000}]}}),
+    );
+    req.method = Method::Put;
+    assert_eq!(t.c.handle_request(&req).body["data"]["result"], "ACCEPTED");
+    t.sync();
+    t.restore();
+    t.n.step();
+    t.sync();
+    assert_eq!(t.outlet().kw, 20.);
 }
 
 #[test]

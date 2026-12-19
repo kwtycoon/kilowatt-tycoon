@@ -7,7 +7,7 @@ import json
 import sqlite3
 import time
 from collections import deque
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -23,6 +23,10 @@ PADS = {
 }
 
 
+def host_millis():
+    return time.time_ns() // 1_000_000
+
+
 def stamp():
     return datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
@@ -31,20 +35,18 @@ def encode(value):
     return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
 
 
-def configs(mode, epoch):
-    def local(zone):
-        t = datetime.fromtimestamp(epoch, ZoneInfo(zone))
-        return t.hour * 3600 + t.minute * 60 + t.second
+def configs(mode, epoch, traffic_profile="realistic"):
+    def offset(zone):
+        return int(datetime.fromtimestamp(epoch, ZoneInfo(zone)).utcoffset().total_seconds())
 
     return [
         {
             "site": i + 1,
             "layout": layout,
             "seed": 42,
-            "utc_start": int(epoch) % 86400,
-            "start": local(ZONES[i]),
+            "utc_offset_seconds": offset(ZONES[i]),
+            "traffic_profile": traffic_profile,
             "supervised": mode != "local",
-            "arrivals_until": 2**53 - 1,
         }
         for i, layout in enumerate(("Edison", "FirstStreet"))
     ]
@@ -106,7 +108,7 @@ class Runner:
         self.seq += 1
         self.feed.append(
             dict(
-                sequence=self.seq, utc=stamp(), tick=self.tick, source=source, **details
+                sequence=self.seq, utc=self.utc, tick=self.tick, source=source, **details
             )
         )
 
@@ -118,15 +120,41 @@ class Runner:
             raise RuntimeError(f"simulation stopped after tick {self.tick}")
         return json.loads(line)
 
-    async def start(self, initial=None):
+    @property
+    def clock(self):
+        return (self.state if self.state is not None else self.meta)["clock"]
+
+    @property
+    def utc(self):
+        return self.clock["utc"]
+
+    @property
+    def instant(self):
+        return self.epoch + self.tick / HZ
+
+    def timestamp(self, tick):
+        origin = datetime.fromtimestamp(self.epoch, UTC)
+        instant = origin + timedelta(milliseconds=tick * 1000 // HZ)
+        return instant.isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+    def tick_at(self, timestamp, *, inclusive_end=False):
+        # Round a deadline up to its first eligible tick. For an inclusive
+        # window end compare the published millisecond labels, so that an
+        # ETA of 00:00:00.033Z can be booked through tick 1.
+        micros = round(timestamp * 1_000_000) - self.epoch * 1_000_000
+        if inclusive_end:
+            return ((micros // 1000 + 1) * HZ - 1) // 1000
+        return max(0, (micros * HZ + 999_999) // 1_000_000)
+
+    async def start(self, initial=None, *, traffic_profile="realistic", epoch=None):
         saved = self.get("checkpoint")
         if saved and saved["identity"] != self.identity:
             raise RuntimeError("incompatible checkpoint or backend binding")
-        self.epoch = saved["epoch"] if saved else int(time.time())
+        self.epoch = saved["epoch"] if saved else (int(time.time()) if epoch is None else epoch)
         self.config = (
-            saved["config"] if saved else initial or configs(self.mode, self.epoch)
+            saved["config"] if saved else initial or configs(self.mode, self.epoch, traffic_profile)
         )
-        start = self.config
+        start = {"sites": self.config, "epoch": self.timestamp(0)}
         self.anchor = saved.get("anchor") if saved else None
         if self.anchor is not None:
             blob = self.get("native_checkpoint")
@@ -147,6 +175,8 @@ class Runner:
         self.meta = await self.exchange(start)
         if self.meta["version"] != self.identity[0] or self.meta["hz"] != HZ:
             raise RuntimeError("incompatible simulation host")
+        if datetime.fromisoformat(self.meta["clock"]["epoch"]).timestamp() != self.epoch:
+            raise RuntimeError("inconsistent network epoch, database retained")
         if saved:
             if self.anchor is not None:
                 self.state = self.meta.pop("restored")
@@ -179,7 +209,7 @@ class Runner:
         while self.tick < target:
             end = min(target, self.tick + 9000)
             reply = await self.exchange(
-                {"from": self.tick, "to": end, "commands": commands}
+                {"from": self.tick, "to": end, "commands": commands, "zones_at_end": True}
             )
             if any(reply["results"]):
                 raise RuntimeError("replay rejected a recorded input")
@@ -222,9 +252,9 @@ class Runner:
     def transition(self):
         # Use elapsed UTC instants, including both occurrences of a folded
         # local hour. A transition is a journaled command during recovery.
-        if self.tick == 0 or self.tick % HZ:
+        if (self.tick + 1) % HZ:
             return
-        instant = self.epoch + self.tick // HZ
+        instant = self.epoch + (self.tick + 1) // HZ
         for site, zone in enumerate(ZONES[: len(self.config)], 1):
             tz = ZoneInfo(zone)
             delta = (
@@ -261,11 +291,15 @@ class Runner:
                 "to": self.tick + 1,
                 "commands": [json.loads(v[0]) for _, v in batch],
                 "checkpoint": capture,
+                "zones_at_end": True,
             }
         )
         state = result["state"]
-        if state["tick"] != self.tick + 1 or any(
-            s["tick"] != state["tick"] for s in state["sites"]
+        if (
+            state["tick"] != self.tick + 1
+            or state["clock"]["tick"] != state["tick"]
+            or state["clock"]["epoch"] != self.meta["clock"]["epoch"]
+            or any(s["tick"] != state["tick"] for s in state["sites"])
         ):
             raise RuntimeError("incomplete network interval")
         self.tick, self.state = state["tick"], state
@@ -321,19 +355,23 @@ class Runner:
             if not future.done():
                 future.set_result({"op": key[1], "tick": self.tick, "reason": reason})
 
-    async def drive(self, finished=None):
-        base = time.monotonic() - self.tick / HZ
+    async def drive(self, finished=None, *, now_ms=host_millis):
+        """Follow the saved UTC timeline. A test may supply a paced replay clock."""
         while True:
-            await asyncio.sleep(max(0, base + (self.tick + 1) / HZ - time.monotonic()))
+            # Recheck UTC after a wake, including after a backward correction.
+            delay = (self.clock["next_tick_ms"] - now_ms()) / 1000
+            if delay > 0:
+                await asyncio.sleep(min(delay, 1.0))
+                continue
             for _ in range(4):
-                await self.step()
-                self.lag = max(0.0, time.monotonic() - base - (self.tick + 1) / HZ)
-                self.missed += int(self.lag > 0)
-                if not self.lag:
+                if now_ms() < self.clock["next_tick_ms"]:
                     break
+                await self.step()
+                self.lag = max(0.0, (now_ms() - self.clock["next_tick_ms"]) / 1000)
+                self.missed += int(self.lag > 0)
+                if finished and finished():
+                    return
             await asyncio.sleep(0)
-            if finished and finished():
-                return
 
     async def close(self):
         if self.process:

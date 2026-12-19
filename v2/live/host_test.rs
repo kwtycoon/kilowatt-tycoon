@@ -15,7 +15,7 @@ mod mallard;
 
 // Keep both portrait hours with their entrance so a new stop also
 // has a lighting setup. Only the first three stops appear in the reel.
-const STOPS: [(SiteArchetype, CharacterKind, [f32; 2]); 7] = [
+const STOPS: [(SiteArchetype, CharacterKind, [f32; 2]); 8] = [
     (
         SiteArchetype::ParkingLot,
         CharacterKind::Mallard,
@@ -39,6 +39,7 @@ const STOPS: [(SiteArchetype, CharacterKind, [f32; 2]); 7] = [
         CharacterKind::Mallard,
         [8.5, 16.4],
     ),
+    (SiteArchetype::Curbside, CharacterKind::Raccoon, [10., 16.9]),
 ];
 
 #[derive(Resource, Default)]

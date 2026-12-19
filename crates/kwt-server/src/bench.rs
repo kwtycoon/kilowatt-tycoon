@@ -19,7 +19,7 @@ pub fn wait_until(due: Instant, burst: &mut u32) -> bool {
 }
 
 pub fn interval(ticks: u64) -> Duration {
-    Duration::from_secs_f64(ticks as f64 / HZ as f64)
+    kwt_engine::period::elapsed(ticks)
 }
 
 /// Pace whole intervals on absolute deadlines. Never discard the backlog or
@@ -30,7 +30,7 @@ pub fn run(count: u32, warm: u64, seconds: u64, paced: bool) -> Result<Value, St
     let steps = seconds * HZ;
     let mut sites: Vec<_> = (1..=count)
         .map(|id| {
-            let mut config = Config::new(id, Layout::Express);
+            let mut config = Config::accelerated(id, Layout::Express);
             config.arrivals_until = HZ * (warm + seconds);
             Station::new(config)
         })

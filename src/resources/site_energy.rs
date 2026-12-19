@@ -8,6 +8,51 @@ pub use kwt_engine::metering::{
     UtilityMeter,
 };
 
+/// Last reading in each 20-second interval of this local utility day.
+/// Both the in-game and connected owner record once when the bill advances.
+/// Opening the chart or reconnecting never changes a stored reading.
+#[derive(Default, Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PowerHistory(std::collections::VecDeque<(f32, f32)>);
+
+impl PowerHistory {
+    pub const SAMPLES: usize = 48;
+
+    pub fn record(&mut self, at: f32, kw: f32) {
+        if let Some(&(last, _)) = self.0.back() {
+            if at < last {
+                self.0.clear();
+            } else if (at / 20.).floor() == (last / 20.).floor() {
+                self.0.pop_back();
+            }
+        }
+        self.0.push_back((at, kw));
+        if self.0.len() > Self::SAMPLES {
+            self.0.pop_front();
+        }
+    }
+
+    pub fn readings(&self) -> &std::collections::VecDeque<(f32, f32)> {
+        &self.0
+    }
+
+    pub fn valid(&self) -> bool {
+        self.0.len() <= Self::SAMPLES
+            && self
+                .0
+                .iter()
+                .all(|(t, k)| (0.0..=86400.).contains(t) && k.is_finite() && *k >= 0.)
+            && self
+                .0
+                .iter()
+                .zip(self.0.iter().skip(1))
+                .all(|(a, b)| a.0 < b.0)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
 /// Type of grid event that temporarily modifies import and export rates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum GridEventType {

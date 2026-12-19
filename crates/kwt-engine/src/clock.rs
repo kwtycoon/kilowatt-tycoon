@@ -4,7 +4,7 @@
 //! At Fast speed, 1 day takes 30 real seconds.
 
 use bevy::prelude::*;
-use chrono::{Days, NaiveDate};
+use chrono::{Datelike, Days, NaiveDate};
 
 const DAYS_PER_MONTH: u32 = 30;
 const MONTHS_PER_YEAR: u32 = 12;
@@ -118,8 +118,11 @@ pub struct GameClock<L = ()> {
     previous_speed: GameSpeed,
     #[serde(skip)]
     service_carry: ServiceCarry,
-    /// Current day number (1-indexed, resets at 31)
+    /// Solo months contain 30 days. A continuous service counts reporting
+    /// days from its opening instant and supplies the calendar date.
     pub day: u32,
+    #[serde(skip)]
+    reporting_date: Option<NaiveDate>,
     /// Current month number (1-indexed, resets at 13)
     pub month: u32,
     /// Current year number (1-indexed)
@@ -150,6 +153,7 @@ impl<L: Default> Default for GameClock<L> {
             previous_speed: GameSpeed::Fast,
             service_carry: default(),
             day: 1,
+            reporting_date: None,
             month: 1,
             year: 1,
             day_ending: false,
@@ -247,8 +251,19 @@ impl<L: Default> GameClock<L> {
         format!("Day {} - {}", self.day, self.time_of_day())
     }
 
-    /// Get formatted date string "Year X - Month Y - Day Z"
+    /// A continuous service supplies both values at each committed boundary.
+    /// Keep this projection out of saves. Its owner persists the time origin.
+    pub fn set_reporting_day(&mut self, day: u32, date: NaiveDate) {
+        self.day = day;
+        self.month = date.month();
+        self.year = date.year().try_into().unwrap_or_default();
+        self.reporting_date = Some(date);
+    }
+
     pub fn formatted_date(&self) -> String {
+        if let Some(date) = self.reporting_date {
+            return date.to_string();
+        }
         format!(
             "Year {} - Month {} - Day {}",
             self.year, self.month, self.day
@@ -258,6 +273,9 @@ impl<L: Default> GameClock<L> {
     /// The simulation has twelve 30-day months. Use consecutive dates for
     /// ledger keys so even month 2 days 29 and 30 get separate balances.
     pub fn ledger_date(&self) -> NaiveDate {
+        if let Some(date) = self.reporting_date {
+            return date;
+        }
         let elapsed_months = (self.year - 1) * MONTHS_PER_YEAR + self.month - 1;
         let elapsed_days = elapsed_months * DAYS_PER_MONTH + self.day - 1;
         LEDGER_EPOCH + Days::new(u64::from(elapsed_days))
@@ -274,6 +292,9 @@ impl<L: Default> GameClock<L> {
 
     /// Advance time by delta (real seconds)
     pub fn tick(&mut self, delta: f32) {
+        if self.reporting_date.is_some() {
+            return;
+        }
         self.closing_seconds = 0.;
         if self.is_paused() {
             return;
@@ -344,6 +365,9 @@ impl<L: Default> GameClock<L> {
 
     /// Reset for a new day (called when transitioning from DayEnd to Playing)
     pub fn start_new_day(&mut self) {
+        if self.reporting_date.is_some() {
+            return;
+        }
         self.day += 1;
 
         // Check if month should advance (after day 30)
@@ -379,6 +403,7 @@ impl<L: Default> GameClock<L> {
         self.speed = GameSpeed::Fast;
         self.previous_speed = GameSpeed::Fast;
         self.day = 1;
+        self.reporting_date = None;
         self.month = 1;
         self.year = 1;
         self.day_ending = false;

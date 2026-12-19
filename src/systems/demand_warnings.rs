@@ -1,42 +1,12 @@
 //! Demand charges come from the site's highest metered interval. A sale
 //! changes the revenue denominator, but it does not set another peak.
-use std::collections::HashMap;
-
 use bevy::prelude::*;
 
 use crate::events::DemandBurdenEvent;
-use crate::resources::{GameClock, GameState, MultiSiteManager, SiteId};
-
-const MIN_DAILY_COST: f32 = 500.;
-const MIN_SHARE: f32 = 0.15;
-const COOLDOWN_SECONDS: f64 = 60.;
-const MIN_INCREASE: f32 = 0.10;
-
-#[derive(Default, Resource)]
-pub struct DemandWarnings {
-    day: u32,
-    last: HashMap<SiteId, (f32, f64)>,
-}
-
-impl DemandWarnings {
-    fn due(&mut self, day: u32, site: SiteId, cost: f32, revenue: f32, now: f64) -> bool {
-        if day != self.day {
-            self.day = day;
-            self.last.clear();
-        }
-        // No denominator or fabricated revenue before the first sale.
-        if cost < MIN_DAILY_COST || cost < revenue * MIN_SHARE || !cost.is_finite() {
-            return false;
-        }
-        if let Some(&(previous, when)) = self.last.get(&site)
-            && (now - when < COOLDOWN_SECONDS || cost < previous * (1. + MIN_INCREASE))
-        {
-            return false;
-        }
-        self.last.insert(site, (cost, now));
-        true
-    }
-}
+pub use crate::resources::DemandWarnings;
+#[cfg(test)]
+use crate::resources::SiteId;
+use crate::resources::{GameClock, GameState, MultiSiteManager};
 
 pub fn monitor_demand_warnings(
     sites: Res<MultiSiteManager>,

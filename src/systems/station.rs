@@ -16,23 +16,26 @@ use bevy::prelude::*;
 use kwt_engine::headless;
 pub(crate) use kwt_engine::headless::Unit;
 
-pub(crate) fn maps() -> std::path::PathBuf {
+#[cfg(test)]
+fn maps() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/maps")
 }
 
 pub(crate) fn load_site(kind: SiteArchetype) -> SiteState {
     use SiteArchetype::*;
-    let (file, transformer) = match kind {
-        ParkingLot => ("01_first_street", Some((13, 1))),
-        GasStation => ("02_quick_charge_express", Some((14, 1))),
-        FleetDepot => ("03_central_fleet_plaza", Some((4, 6))),
-        ScooterHub => ("04_scooter_alley", None),
-        Marina => ("05_breakwater_marina", Some((2, 9))),
-        Frostpeak => ("07_frostpeak_resort", Some((1, 7))),
-        Dirtworks => ("06_dirtworks_depot", Some((1, 9))),
+    let transformer = match kind {
+        ParkingLot | Curbside => Some((13, 1)),
+        GasStation => Some((14, 1)),
+        FleetDepot => Some((4, 6)),
+        ScooterHub => None,
+        Marina => Some((2, 9)),
+        Frostpeak => Some((1, 7)),
+        Dirtworks => Some((1, 9)),
     };
-    let (template, grid) =
-        headless::load_grid(&maps().join(format!("{file}.tmx")), transformer).unwrap();
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("assets")
+        .join(kind.map_path());
+    let (template, grid) = headless::load_grid(&path, transformer).unwrap();
     from_grid(kind, template, grid)
 }
 
@@ -57,9 +60,20 @@ pub(crate) fn from_grid(
 
 pub(crate) fn station_app(site: SiteState, units: &[Unit], fps: usize, speed: GameSpeed) -> App {
     let mut app = site_app(site, units, speed);
-    app.world_mut()
-        .resource_mut::<Time>()
-        .advance_by(std::time::Duration::from_secs_f64(1. / fps as f64));
+    if fps == kwt_engine::period::HZ as usize
+        && matches!(speed, GameSpeed::Service | GameSpeed::RealTime)
+    {
+        // Drive the campaign schedule with the same nanosecond boundaries
+        // as a fixed-step station, including the extra ns every third tick.
+        app.add_systems(First, |mut time: ResMut<Time>, mut tick: Local<u64>| {
+            *tick += 1;
+            time.advance_to(kwt_engine::period::elapsed(*tick));
+        });
+    } else {
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(std::time::Duration::from_secs_f64(1. / fps as f64));
+    }
     app.add_systems(
         Update,
         (

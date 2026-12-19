@@ -44,6 +44,22 @@ pub enum CharacterKind {
 }
 
 impl CharacterKind {
+    pub fn demand_charge_multiplier(self) -> f32 {
+        match self.perk() {
+            CharacterPerk::UtilityInsider {
+                demand_charge_multiplier,
+            } => demand_charge_multiplier,
+            _ => 1.,
+        }
+    }
+
+    pub fn walk_in_multiplier(self) -> f32 {
+        match self.perk() {
+            CharacterPerk::CustomerMagnet { demand_multiplier } => demand_multiplier,
+            _ => 1.,
+        }
+    }
+
     /// Short name for the station controls, work orders and receipts.
     pub const fn call_sign(self) -> &'static str {
         match self {

@@ -3,7 +3,6 @@
 use super::*;
 use crate::{
     driver::Driver, equipment::InstalledPad, grid::TileContent, navigation::sync_grid_nav,
-    technician::RepairRequestRegistry,
 };
 use bevy::ecs::world::CommandQueue;
 use bevy_northstar::prelude::CardinalGrid;
@@ -82,7 +81,7 @@ impl Station {
                 || c.connectors.service
                 || c.current_fault.is_some()
                 || w.resource::<TechnicianState>().is_charger_queued(id)
-                || w.resource::<RepairRequestRegistry>()
+                || w.resource::<StationRepairs>()
                     .active_for_charger(id)
                     .is_some()
                 || w.query::<&Driver>()

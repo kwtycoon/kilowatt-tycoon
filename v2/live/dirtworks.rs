@@ -66,6 +66,7 @@ pub(super) fn first_shift(start: f32) -> DriverSchedule {
         .zip(["Haul 86", "Loader 42", "Excavator 38", "Dozer 60"])
         .enumerate()
         .map(|(i, (vehicle, name))| DriverData {
+            max_charge_kw: None,
             inlet: (i == 0).then_some(kilowatt_tycoon::components::ConnectorStandard::Mcs),
             vehicle,
             id: format!("PitSix-{i}"),

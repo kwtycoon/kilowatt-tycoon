@@ -208,6 +208,7 @@ fn every_model_installs_sells_and_rebuilds_on_both_sides() {
 
 fn visit(id: &str, vehicle: VehicleType, kwh: f32) -> DriverData {
     DriverData {
+        max_charge_kw: None,
         inlet: None,
         id: id.into(),
         vehicle,

@@ -36,6 +36,61 @@ fn current_writer_round_trips_a_browser_repair_without_silent_schema_changes() {
 }
 
 #[test]
+fn an_older_company_can_rent_canal_street_without_buying_it_on_load() {
+    use crate::data::tiled_loader::parse_archetype;
+    use bevy_ecs_tiled::prelude::tiled;
+
+    let folder = TestFolder::new();
+    std::fs::write(folder.0.join("kwtycoon.company.a"), PRE_GARAGE.trim_end()).unwrap();
+    let company = Slot::company()
+        .read(&folder.device(), Company::prepare)
+        .unwrap()
+        .unwrap();
+
+    // The list of available properties comes from today's maps. The portfolio
+    // and its installed equipment come from the browser's older save.
+    let mut cache = SiteTemplateCache::default();
+    let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
+    for &kind in SiteArchetype::all_variants() {
+        let map = tiled::Loader::new()
+            .load_tmx_map(assets.join(kind.map_path()))
+            .unwrap();
+        let (template, grid) = kwt_engine::grid::map::site_from_map(&map).unwrap();
+        assert_eq!(parse_archetype(&template.archetype), Some(kind));
+        if kind == SiteArchetype::Curbside {
+            assert_eq!(grid.get_parking_bays().len(), 4);
+            assert_eq!(grid.waiting_spaces, [(9, 10), (6, 2)]);
+        }
+        cache.templates.insert(kind, template);
+    }
+    cache.loaded = true;
+    let mut world = World::new();
+    world.init_resource::<PlayerProfile>();
+    world.init_resource::<AchievementState>();
+    world.init_resource::<MultiSiteManager>();
+    world
+        .resource_mut::<MultiSiteManager>()
+        .populate_from_cache(&cache);
+    company.install(&mut world);
+
+    let sites = world.resource::<MultiSiteManager>();
+    assert_eq!(
+        sites.available_sites.len(),
+        SiteArchetype::all_variants().len()
+    );
+    let street = sites
+        .available_sites
+        .iter()
+        .find(|lot| lot.archetype == SiteArchetype::Curbside)
+        .unwrap();
+    assert_eq!(street.name, "Canal Street");
+    assert_eq!((street.rent_cost, street.grid_capacity_kva), (8_000., 100.));
+    assert!(!sites.owns_archetype(SiteArchetype::Curbside));
+    assert_eq!(sites.active_site().unwrap().id, SiteId(1));
+    assert_eq!(world.resource::<GameState>().cash, 997_000.);
+}
+
+#[test]
 fn legacy_browser_company_upgrades_on_first_change_and_keeps_its_backup() {
     let folder = TestFolder::new();
     let a = folder.0.join("kwtycoon.company.a");

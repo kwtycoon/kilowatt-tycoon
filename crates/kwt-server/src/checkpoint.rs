@@ -7,12 +7,14 @@ use crate::{
     service::Contracts,
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
+use chrono::{DateTime, Timelike, Utc};
 use kwt_engine::{control::Register, headless::StationCheckpoint};
 use std::collections::BTreeMap;
 
 // Version 1 lacked physical installation identities and the event cursor.
 // Guessing them for an old, possibly refitted lot could target a successor.
-const VERSION: u32 = 2;
+// Version 2 used fixed test waves and saved a time of day without a date.
+const VERSION: u32 = 3;
 const MAX_BYTES: usize = 128 * 1024 * 1024;
 
 #[derive(Serialize, Deserialize)]
@@ -23,7 +25,10 @@ struct Company {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     scenario: Option<Scenario>,
     tick: u64,
-    reporting_start: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    epoch: Option<DateTime<Utc>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reporting_start: Option<u64>,
     draining: bool,
     accounts: Accounts,
     calendar: Calendar,
@@ -96,7 +101,8 @@ impl Network {
             journal: self.journal.clone(),
             scenario: self.scenario.clone(),
             tick: self.tick,
-            reporting_start: self.reporting_start,
+            epoch: Some(self.epoch),
+            reporting_start: None,
             draining: self.draining,
             accounts: self.accounts.clone(),
             calendar: self.calendar.clone(),
@@ -118,8 +124,18 @@ impl Network {
 
     pub fn restore_with(encoded: &str) -> Result<(Self, Option<serde_json::Value>), String> {
         let mut data = Company::decode(encoded)?;
-        if data.version != VERSION || data.sites.is_empty() || data.reporting_start >= DAY {
-            return Err("incompatible network checkpoint".into());
+        let epoch = match (data.version, data.epoch, data.reporting_start) {
+            (VERSION, Some(epoch), None) if epoch.nanosecond() == 0 => epoch,
+            (2, None, Some(start)) if start < DAY && start.is_multiple_of(HZ) => {
+                for site in &mut data.sites {
+                    site.config.traffic_profile = TrafficProfile::Accelerated;
+                }
+                clock::default_epoch((start / HZ) as u32)
+            }
+            _ => return Err("incompatible network checkpoint".into()),
+        };
+        if data.sites.is_empty() || data.tick > u64::MAX - DAY {
+            return Err("invalid network checkpoint".into());
         }
         let mut sites = BTreeMap::new();
         for property in data.sites {
@@ -136,12 +152,15 @@ impl Network {
                 pending,
             } = property;
             let id = config.site;
+            config.validate_clock()?;
+            config.traffic_profile.validate(config.layout)?;
             if id == 0
                 || sites.contains_key(&id)
                 || station.id() != SiteId(id)
                 || station.layout() != config.layout
                 || station.start() != config.start
-                || u64::from(config.utc_start) * HZ != data.reporting_start
+                || config.utc_start != epoch.num_seconds_from_midnight()
+                || config.start >= 86_400
                 || station.tick() != data.tick
             {
                 return Err("inconsistent site checkpoint".into());
@@ -220,7 +239,7 @@ impl Network {
                 scenario: data.scenario,
                 sites,
                 tick: data.tick,
-                reporting_start: data.reporting_start,
+                epoch,
                 draining: data.draining,
                 accounts: data.accounts,
                 calendar: data.calendar,
@@ -372,7 +391,7 @@ impl Company {
 
 #[test]
 fn damaged_or_incompatible_checkpoint_leaves_running_world_intact() {
-    let mut live = Network::new(vec![Config::new(1, Layout::Express)]).unwrap();
+    let mut live = Network::new(vec![Config::accelerated(1, Layout::Express)]).unwrap();
     assert!(live.checkpoint().is_err());
     live.step();
     let state = live.snapshot();
@@ -392,7 +411,7 @@ fn damaged_or_incompatible_checkpoint_leaves_running_world_intact() {
 fn identities_cannot_be_reassigned_by_a_damaged_checkpoint() {
     let mut n = Network::new(vec![Config {
         arrivals_until: 1,
-        ..Config::new(1, Layout::Express)
+        ..Config::accelerated(1, Layout::Express)
     }])
     .unwrap();
     for _ in 0..720 {
@@ -442,4 +461,37 @@ fn identities_cannot_be_reassigned_by_a_damaged_checkpoint() {
             .contains("incompatible network checkpoint version 1")
     );
     assert_eq!(Network::restore(&blob).unwrap().snapshot(), n.snapshot());
+}
+
+#[test]
+fn old_wave_checkpoints_keep_their_profile_and_invalid_clock_data_is_rejected() {
+    let mut network = Network::new(vec![Config {
+        start: 86398,
+        utc_start: 86398,
+        ..Config::accelerated(1, Layout::Express)
+    }])
+    .unwrap();
+    network.step();
+    let saved = network.checkpoint().unwrap();
+    let mut data = Company::decode(&saved).unwrap();
+    data.version = 2;
+    data.epoch = None;
+    data.reporting_start = Some(86398 * HZ);
+    data.sites[0].config.traffic_profile = TrafficProfile::default();
+    let mut restored = Network::restore(&data.encode().unwrap()).unwrap();
+    assert_eq!(
+        restored.sites[&1].config.traffic_profile,
+        TrafficProfile::Accelerated
+    );
+    for _ in 0..3 * HZ {
+        network.step();
+        restored.step();
+    }
+    assert_eq!(restored.snapshot(), network.snapshot());
+    let mut bad = Company::decode(&saved).unwrap();
+    bad.epoch = None;
+    assert!(Network::restore(&bad.encode().unwrap()).is_err());
+    let mut bad = Company::decode(&saved).unwrap();
+    bad.sites[0].config.utc_offset_seconds = Some(3600);
+    assert!(Network::restore(&bad.encode().unwrap()).is_err());
 }

@@ -1,4 +1,4 @@
-//! Map, installation and fixed arrival waves shared by the network and standalone stations.
+//! Map, installation and accelerated fixture waves for headless stations.
 use crate::{
     charger::ConnectorStandard,
     driver::{PatienceLevel, VehicleType},
@@ -340,6 +340,7 @@ impl Layout {
         })
     }
 
+    /// The accelerated test profile only. Normal service uses generated demand.
     pub fn script(self, site: SiteId, schedule: &mut DriverSchedule, tick: u64) {
         let layout = self;
         // Stagger heavy waves at tick precision across sites, never by skipping
@@ -374,6 +375,7 @@ impl Layout {
             VehicleType::Sedan
         };
         schedule.drivers.push(DriverData {
+            max_charge_kw: None,
             id: format!("visit-{n:05}"),
             // A physical test vehicle can change cabinets. Its token stays
             // stable and cannot collide with another site's concurrent arrival.

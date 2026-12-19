@@ -7,7 +7,7 @@ use std::collections::HashMap;
 pub use super::rf::RfEnvironment;
 use super::site_grid::{EquipmentResale, SiteGrid};
 use super::{
-    BessState, ChargerQueue, DemandState, DriverSchedule, GridEventState, GridImport,
+    BessState, ChargerQueue, DemandState, DriverSchedule, GridEventState, GridImport, PowerHistory,
     ServiceStrategy, SiteEnergyConfig, SiteUpgrades, SolarState, UtilityMeter,
 };
 use crate::components::power::{PhaseLoads, VoltageState};
@@ -40,9 +40,24 @@ pub enum SiteArchetype {
     Marina,
     Dirtworks,
     Frostpeak,
+    Curbside,
 }
 
 impl SiteArchetype {
+    /// Path under assets/. The campaign loader and windowless fixtures use the same maps.
+    pub const fn map_path(self) -> &'static str {
+        match self {
+            Self::ParkingLot => "maps/01_first_street.tmx",
+            Self::GasStation => "maps/02_quick_charge_express.tmx",
+            Self::FleetDepot => "maps/03_central_fleet_plaza.tmx",
+            Self::ScooterHub => "maps/04_scooter_alley.tmx",
+            Self::Marina => "maps/05_breakwater_marina.tmx",
+            Self::Dirtworks => "maps/06_dirtworks_depot.tmx",
+            Self::Frostpeak => "maps/07_frostpeak_resort.tmx",
+            Self::Curbside => "maps/08_canal_street.tmx",
+        }
+    }
+
     /// Get display name for this archetype
     pub fn display_name(&self) -> &'static str {
         match self {
@@ -53,6 +68,7 @@ impl SiteArchetype {
             SiteArchetype::Marina => "Breakwater Marina",
             SiteArchetype::Dirtworks => "Dirtworks Depot",
             SiteArchetype::Frostpeak => "Frostpeak Resort",
+            SiteArchetype::Curbside => "Canal Street",
         }
     }
 
@@ -67,6 +83,9 @@ impl SiteArchetype {
             }
             SiteArchetype::FleetDepot => {
                 "Commercial fleet depot with 24 bays for buses and trucks and a 3,000 kVA connection."
+            }
+            SiteArchetype::Curbside => {
+                "Four parallel bays on an Ottawa shopping street. Start with Level 2 posts and keep the through lanes clear."
             }
             SiteArchetype::Frostpeak => {
                 "Six car bays and four snowmobile lanes share the power at a mountain ski resort."
@@ -93,6 +112,7 @@ impl SiteArchetype {
             SiteArchetype::Marina,
             SiteArchetype::Dirtworks,
             SiteArchetype::Frostpeak,
+            SiteArchetype::Curbside,
         ]
     }
 
@@ -104,6 +124,7 @@ impl SiteArchetype {
             SiteArchetype::ParkingLot => 5.0, // Mild climate, beginner-friendly
             SiteArchetype::GasStation => -35.0, // NJ winter: can dip below 0F during cold snaps
             SiteArchetype::FleetDepot => 15.0, // Industrial area, hot
+            SiteArchetype::Curbside => -12.0, // Canal district in autumn
             SiteArchetype::Frostpeak => -57.0, // High winter in the Laurentians
             SiteArchetype::Dirtworks => 11.0, // Exposed quarry benches
             SiteArchetype::Marina => -5.0,    // Kingston boating season
@@ -187,6 +208,15 @@ impl SiteArchetype {
                 country_code: "US",
                 latitude: "33.4152",
                 longitude: "-112.0071",
+            },
+            SiteArchetype::Curbside => SiteGeo {
+                address: "8 Canal Street",
+                city: "Ottawa",
+                postal_code: "K1N 6N5",
+                country: "CAN",
+                country_code: "CA",
+                latitude: "45.4234",
+                longitude: "-75.6887",
             },
             SiteArchetype::Frostpeak => SiteGeo {
                 address: "7 Chemin des Sommets",
@@ -322,6 +352,8 @@ pub struct SiteState {
     pub bess_state: BessState,
     pub grid_import: GridImport,
     pub utility_meter: UtilityMeter,
+    #[serde(default, skip_serializing_if = "PowerHistory::is_empty")]
+    pub power_history: PowerHistory,
     pub site_energy_config: SiteEnergyConfig,
     pub grid_events: GridEventState,
 
@@ -432,6 +464,7 @@ impl SiteState {
             bess_state: BessState::default(),
             grid_import: GridImport::default(),
             utility_meter: UtilityMeter::default(),
+            power_history: PowerHistory::default(),
             site_energy_config: match archetype {
                 SiteArchetype::ScooterHub => SiteEnergyConfig::scooter_hub(),
                 _ => SiteEnergyConfig::default(),
@@ -443,6 +476,7 @@ impl SiteState {
             charger_utilization: 0.0,
             max_vehicles: match archetype {
                 SiteArchetype::ScooterHub => 50,
+                SiteArchetype::Curbside => 8, // Four bays, two pull-offs and both gates
                 SiteArchetype::Frostpeak => 14, // Ten stalls and four waiting spaces
                 SiteArchetype::Dirtworks => 10, // Six lanes, two pull-offs and the gates
                 _ => 20,
@@ -519,6 +553,7 @@ impl SiteState {
         self.charger_queue.clear();
         self.driver_count = 0;
         self.utility_meter.reset();
+        self.power_history = PowerHistory::default();
         self.grid_events.reset_daily();
         self.driver_schedule.next_driver_index = 0;
         self.driver_schedule.next_event_index = 0;

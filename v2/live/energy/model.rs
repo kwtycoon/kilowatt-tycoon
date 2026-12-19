@@ -1,7 +1,6 @@
 //! Read-only projections of site dispatch and billing. Keep kVA infrastructure
 //! loads separate from the real power that passes through the utility meter.
-use kilowatt_tycoon::resources::{GameClock, SiteId, SiteState};
-use std::collections::{HashMap, VecDeque};
+use kilowatt_tycoon::resources::{PowerHistory, SiteState};
 
 pub(super) struct Readings {
     pub supply: [f32; 3],
@@ -97,59 +96,30 @@ fn distribute<const N: usize>(kw: [f32; N], total: i32) -> [i32; N] {
     displayed
 }
 
-pub(super) const COLUMNS: usize = 48;
+pub(super) const COLUMNS: usize = PowerHistory::SAMPLES;
 
-#[derive(Default)]
-pub(super) struct History {
-    day: (u32, u32, u32),
-    sites: HashMap<SiteId, VecDeque<(f32, f32)>>,
-}
-
-impl History {
-    pub fn record(&mut self, clock: &GameClock, site: &SiteState) {
-        let date = (clock.year, clock.month, clock.day);
-        if self.day != date {
-            self.sites.clear();
-            self.day = date;
-        }
-        let values = self.sites.entry(site.id).or_default();
-        let at = clock.game_time;
-        if let Some(&(last, _)) = values.back() {
-            if at < last {
-                values.clear();
-            } else if (at / 20.).floor() == (last / 20.).floor() {
-                // Preserve the latest actual reading in each 20 s interval.
-                values.pop_back();
-            }
-        }
-        values.push_back((at, site.utility_meter.current_avg_kw));
-        if values.len() > COLUMNS {
-            values.pop_front();
-        }
+pub(super) fn chart(history: &PowerHistory) -> Chart {
+    let mut chart = Chart {
+        times: None,
+        count: 0,
+        kw: [None; COLUMNS],
+    };
+    let values = history.readings();
+    if values.is_empty() || !history.valid() {
+        return chart;
+    };
+    let first = values[0].0;
+    let last = values[values.len() - 1].0;
+    chart.times = Some((first, last));
+    chart.count = values.len();
+    // Position each sample by game time rather than frame number.
+    // Missing readings (e.g. while viewing another site) leave empty bins.
+    for &(time, kw) in values {
+        let fraction = (time - first) / (last - first).max(0.001);
+        let i = (fraction * (chart.count - 1) as f32).round() as usize;
+        chart.kw[i] = Some(kw);
     }
-
-    pub fn chart(&self, id: SiteId) -> Chart {
-        let mut chart = Chart {
-            times: None,
-            count: 0,
-            kw: [None; COLUMNS],
-        };
-        let Some(values) = self.sites.get(&id) else {
-            return chart;
-        };
-        let first = values[0].0;
-        let last = values[values.len() - 1].0;
-        chart.times = Some((first, last));
-        chart.count = values.len();
-        // Position each sample by game time rather than frame number.
-        // Missing readings (e.g. while viewing another site) leave empty bins.
-        for &(time, kw) in values {
-            let fraction = (time - first) / (last - first).max(0.001);
-            let i = (fraction * (chart.count - 1) as f32).round() as usize;
-            chart.kw[i] = Some(kw);
-        }
-        chart
-    }
+    chart
 }
 
 pub(super) struct Chart {
@@ -161,7 +131,7 @@ pub(super) struct Chart {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kilowatt_tycoon::resources::{GridEventType, SiteArchetype, SiteEnergyConfig};
+    use kilowatt_tycoon::resources::{GridEventType, SiteArchetype, SiteEnergyConfig, SiteId};
 
     fn site() -> SiteState {
         SiteState::new(
@@ -272,13 +242,10 @@ mod tests {
 
     #[test]
     fn graph_uses_real_rolling_samples_and_preserves_gaps_and_site_boundaries() {
-        let mut h = History::default();
         let mut s = site();
-        let mut clock = GameClock::default();
         for (t, power) in [(5., 40.), (6., 10.), (26., 100.), (46., 110.)] {
-            clock.game_time = t;
             s.utility_meter.add_sample(t, power, 900.);
-            h.record(&clock, &s);
+            s.power_history.record(t, s.utility_meter.current_avg_kw);
         }
         // A gap resets the meter. Record the latest rolling mean from
         // five consecutive seconds when the player returns to this view.
@@ -289,18 +256,17 @@ mod tests {
             (609., 110.),
             (610., 300.),
         ] {
-            clock.game_time = t;
             s.utility_meter.add_sample(t, power, 900.);
         }
-        h.record(&clock, &s);
-        let chart = h.chart(s.id);
-        assert_eq!(chart.times, Some((6., 610.)));
-        assert_eq!(chart.count, 4);
-        assert_eq!(chart.kw[1], None);
-        assert_eq!(chart.kw[3], Some(112.));
-        assert_eq!(h.chart(SiteId(2)).count, 0);
-        clock.start_new_day();
-        h.record(&clock, &s);
-        assert_eq!(h.chart(s.id).count, 1);
+        s.power_history.record(610., s.utility_meter.current_avg_kw);
+        let graph = chart(&s.power_history);
+        assert_eq!(graph.times, Some((6., 610.)));
+        assert_eq!(graph.count, 4);
+        assert_eq!(graph.kw[1], None);
+        assert_eq!(graph.kw[3], Some(112.));
+        assert_eq!(chart(&site().power_history).count, 0);
+        s.reset_for_new_day();
+        s.power_history.record(10., 0.);
+        assert_eq!(chart(&s.power_history).count, 1);
     }
 }

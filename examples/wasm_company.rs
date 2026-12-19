@@ -25,6 +25,36 @@ impl GameCompany {
         Company::with_id(NetworkId::new(network_id)?, sites).map(Self)
     }
 
+    /// Start on a supplied UTC second, with per-site local offsets.
+    pub fn with_epoch(network_id: &str, epoch: &str, configs: &str) -> Result<Self, String> {
+        let epoch = epoch.parse().map_err(|_| "invalid UTC epoch")?;
+        let sites: Vec<Config> = serde_json::from_str(configs).map_err(|e| e.to_string())?;
+        Company::with_epoch(NetworkId::new(network_id)?, epoch, sites).map(Self)
+    }
+
+    /// Pass Date.now() from the host. Round tick zero down to the whole
+    /// second and use ticks_due to service the initial fractional second.
+    pub fn live(network_id: &str, now_ms: f64, configs: &str) -> Result<Self, String> {
+        let sites: Vec<Config> = serde_json::from_str(configs).map_err(|e| e.to_string())?;
+        Company::live(NetworkId::new(network_id)?, unix_ms(now_ms)?, sites).map(Self)
+    }
+
+    /// Read the network clock without advancing or serializing the sites.
+    pub fn clock(&self) -> Result<String, String> {
+        serde_json::to_string(&self.0.clock()).map_err(|e| e.to_string())
+    }
+
+    /// Remaining fixed steps as of a host Unix timestamp in milliseconds.
+    pub fn ticks_due(&self, now_ms: f64) -> Result<u64, String> {
+        Ok(self.0.ticks_due(unix_ms(now_ms)?))
+    }
+
+    /// Trusted host timezone update, expressed as the new absolute offset.
+    /// Repeating the same offset after a retry is harmless.
+    pub fn set_utc_offset(&mut self, site: u32, offset_seconds: i32) -> Result<(), String> {
+        self.0.set_utc_offset(site, offset_seconds)
+    }
+
     pub fn execute(&mut self, command: &str) -> Result<String, String> {
         serde_json::to_string(&self.0.execute_json(command)?).map_err(|e| e.to_string())
     }
@@ -110,4 +140,11 @@ impl GameCompany {
     pub fn restore(checkpoint: &str) -> Result<Self, String> {
         Company::restore(checkpoint).map(Self)
     }
+}
+
+fn unix_ms(value: f64) -> Result<i64, String> {
+    if value.fract() != 0. || value.abs() > 8_640_000_000_000_000. {
+        return Err("expected a Unix timestamp in integer milliseconds".into());
+    }
+    Ok(value as i64)
 }

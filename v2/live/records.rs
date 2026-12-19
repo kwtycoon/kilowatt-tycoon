@@ -6,7 +6,7 @@ use kilowatt_tycoon::{
     api::SupabaseConfig,
     resources::{
         Account, AchievementContext, AchievementKind, AchievementProgress, AchievementState,
-        AchievementTier, GameClock, GameState, LeaderboardData, Ledger, MultiSiteManager,
+        AchievementTier, GameState, LeaderboardData, Ledger, MultiSiteManager,
     },
     states::{self, AppState},
     systems::GameSystemSet,
@@ -491,7 +491,7 @@ fn entries(ledger: &Ledger, offset: usize) -> impl Iterator<Item = Entry<'_>> {
                 .filter_map(|post| post.amount().map(|v| v.number))
                 .sum();
             let entry = Entry {
-                date: GameClock::ledger_date_label(txn.date),
+                date: ledger.date_label(txn.date),
                 description: txn.narration.as_str(),
                 amount,
                 balance: *balance,

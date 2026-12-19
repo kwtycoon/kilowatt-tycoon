@@ -192,7 +192,7 @@ pub struct StationCheckpoint {
 #[derive(Serialize, Deserialize)]
 struct ServiceState {
     technician: TechnicianState,
-    requests: Vec<RepairRequest>,
+    requests: Vec<RepairRequest<LabourPercent>>,
     worker: Option<Worker>,
     approach: Option<String>,
     manual: Option<String>,
@@ -315,11 +315,7 @@ impl Station {
             None
         };
         let technician = w.resource::<TechnicianState>().clone();
-        let mut requests: Vec<_> = w
-            .resource::<RepairRequestRegistry>()
-            .iter()
-            .cloned()
-            .collect();
+        let mut requests: Vec<_> = w.resource::<StationRepairs>().iter().cloned().collect();
         requests.sort_by_key(|r| r.id.0);
         Ok(StationCheckpoint {
             version: VERSION,
@@ -378,6 +374,7 @@ impl Station {
             || saved.tick == 0
             || saved.start >= 86400
             || saved.closed.len() != saved.periods.len()
+            || !saved.periods.valid_carry()
             || saved.delta > saved.elapsed
             || saved.cursor.0 > saved.site.arrivals.drivers.len()
             || saved.cursor.1 > saved.site.arrivals.scripted_events.len()
@@ -468,6 +465,10 @@ impl Station {
             c.connectors.after_visit = unit.after_visit;
             c.connectors.interrupted = unit.interrupted;
             c.connectors.instant = unit.instant;
+            let now = saved.tick as f64 / crate::period::HZ as f64;
+            if c.idle.is_some_and(|idle| !idle.valid_for(&c, now)) {
+                return Err("incompatible idle charge and meter receipt".into());
+            }
             if let Some(serial) = unit.previous {
                 saved.periods.previous.insert(e, serial);
             }
@@ -542,10 +543,16 @@ impl Station {
         s.solar.generated_carry = saved.generated;
         s.battery.carry = saved.battery;
         w.insert_resource(saved.site);
+        // Reconstruct elapsed time from ticks, including older snapshots that
+        // truncated every 1/30 s interval to a whole number of nanoseconds.
+        saved
+            .periods
+            .sync_clock(&mut saved.clock, saved.tick, saved.start);
         w.insert_resource(saved.clock);
         let mut time = w.resource_mut::<Time>();
-        time.advance_by(saved.elapsed - saved.delta);
-        time.advance_by(saved.delta);
+        let previous = crate::period::elapsed(saved.tick - 1);
+        time.advance_by(previous);
+        time.advance_by(crate::period::elapsed(saved.tick) - previous);
         w.insert_resource(ScriptRandom(saved.scripted.resume()));
         w.insert_resource(FaultRolls(saved.faults.map(Stream::resume)));
         if let Some(limit) = saved.limit {
@@ -640,7 +647,7 @@ impl ServiceState {
         id: SiteId,
         cabinet: impl Fn(&str) -> Result<Entity, &'static str> + Copy,
     ) -> Result<(), String> {
-        let mut registry = RepairRequestRegistry::default();
+        let mut registry = StationRepairs::default();
         for mut request in self.requests {
             request.charger_entity = cabinet(&request.charger_id)?;
             registry.restore(request);

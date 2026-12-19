@@ -6,7 +6,7 @@ import { loadGuest } from './guest.mjs'
 const { bytes, freshGuest } = loadGuest(process.argv[2] ?? 'target/wasm-company', 'wasm_company', 'GameCompany')
 const configs = ['Express', 'Edison', 'FirstStreet', 'EightBay'].map((layout, i) => ({
   layout, site: i + 1, start: 43200, seed: 42, supervised: false,
-  random_faults: false, arrivals_until: i === 0 ? 30 : 0
+  traffic_profile: 'accelerated', random_faults: false, arrivals_until: i === 0 ? 30 : 0
 }))
 const Game = freshGuest()
 let company = Game.with_id('company-test', JSON.stringify(configs))

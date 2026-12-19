@@ -40,7 +40,7 @@ impl Rig {
         let mut network = Network::new(vec![Config {
             arrivals_until,
             supervised: true,
-            ..Config::new(1, Layout::Express)
+            ..Config::accelerated(1, Layout::Express)
         }])
         .unwrap();
         network.step();
@@ -170,6 +170,35 @@ impl Rig {
         } else {
             json!({"connectorId":0,"csChargingProfiles":{"chargingProfileId":3,"stackLevel":1,"chargingProfilePurpose":"TxDefaultProfile","chargingProfileKind":"Relative","chargingSchedule":schedule}})
         }
+    }
+}
+
+#[test]
+fn a_daily_schedule_already_running_at_boot_keeps_its_phase_after_restore() {
+    for version in BOTH {
+        let mut r = Rig::new(version);
+        r.flush();
+        let mut request = r.profile();
+        let profile = if r.modern() {
+            &mut request["chargingProfile"]
+        } else {
+            &mut request["csChargingProfiles"]
+        };
+        profile["chargingProfileKind"] = json!("Recurring");
+        profile["recurrencyKind"] = json!("Daily");
+        let schedule = if r.modern() {
+            &mut profile["chargingSchedule"][0]
+        } else {
+            &mut profile["chargingSchedule"]
+        };
+        schedule["startSchedule"] = json!("2025-12-30T23:59:50Z");
+        assert_eq!(
+            r.ask("daily", "SetChargingProfile", request)["status"],
+            "Accepted"
+        );
+        r.restore();
+        r.until(|o| o.kw > 0.);
+        assert_eq!(r.outlet().kw, 18.);
     }
 }
 

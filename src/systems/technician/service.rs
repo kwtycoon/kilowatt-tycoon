@@ -26,7 +26,7 @@ impl RepairLedger for GameState {
     }
 }
 
-pub(super) fn policy(
+pub(crate) fn policy(
     site: Option<&crate::resources::SiteState>,
     profile: &PlayerProfile,
 ) -> RepairPolicy {

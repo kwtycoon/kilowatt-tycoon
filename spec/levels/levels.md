@@ -1,59 +1,41 @@
-# Levels Overview
+# Campaign maps
 
-Four sites, each with a distinct archetype, escalating difficulty, and unique operational challenges. Screenshots are captured automatically via `cargo run --release -- --screenshot` (see [screenshot.rs](../../src/systems/screenshot.rs)).
+The campaign loads eight [Tiled maps](../../assets/maps) with 102 charging bays. Each file sets the property name, grid limit, rent, entry and exit, equipment areas and bay positions. Start with [First Street](../../v2/README.md#your-first-station) and rent other properties from the station menu. The rent column shows the one-time cost before equipment.
 
----
+| Property | Grid in tiles | Bays | Supply | Rent | Operating challenge |
+| --- | ---: | ---: | ---: | ---: | --- |
+| [First Street Station](../../assets/maps/01_first_street.tmx) | 16 × 13 | 8 | 1,500 kVA | Free | Mix local shoppers and longer stays. |
+| [QuickCharge Express](../../assets/maps/02_quick_charge_express.tmx) | 16 × 13 | 2 | 500 kVA | $5,000 | Keep the roadside queue short with only two pads. |
+| [Central Fleet Plaza](../../assets/maps/03_central_fleet_plaza.tmx) | 30 × 21 | 24 | 3,000 kVA | $35,000 | Schedule buses and trucks around departure times. |
+| [Scooter Alley](../../assets/maps/04_scooter_alley.tmx) | 30 × 21 | 36 | 800 kVA | $28,000 | Handle many short charging sessions at once. |
+| [Breakwater Marina](../../assets/maps/05_breakwater_marina.tmx) | 24 × 22 | 12 | 1,200 kVA | $26,000 | Share the connection between six boat slips and six RV bays. |
+| [Dirtworks Depot](../../assets/maps/06_dirtworks_depot.tmx) | 30 × 21 | 6 | 2,500 kVA | $42,000 | Keep quarry machines moving under a shared power cap. |
+| [Frostpeak Resort](../../assets/maps/07_frostpeak_resort.tmx) | 22 × 18 | 10 | 800 kVA | $30,000 | Serve six road bays and four snowmobile lanes. |
+| [Canal Street](../../assets/maps/08_canal_street.tmx) | 16 × 14 | 4 | 100 kVA | $8,000 | Place posts along two curbs and keep the lane clear. |
 
-## Level 1: First Street Station
+## Canal Street
 
-![Level 1: First Street Station](level_01_first_street.png)
+[![Canal Street in autumn](../../v2/live/locations/curbside.jpg)](../../assets/maps/08_canal_street.tmx)
 
-| Archetype | Grid | Capacity | Rent | Difficulty |
-|-----------|------|----------|------|------------|
-| ParkingLot | 16x12 | 1,500 kVA | Free | Easy |
+Two parallel parking spaces face each way along the street. The posts sit at opposite ends of the bays so that the leads stay on the curb side. Start with one Level 2 post on each side, then build out all four. The [breaker panel](../BREAKER_PANELS.md#property-schedule) has four branch positions, two row feeds at full build and a main. Row numbers follow the installed charger numbers.
 
-The starter site -- a simple open-air parking lot with grass borders and yellow road markings. Power budget is generous and rent is zero, so the focus is on learning the basics: placing L2 chargers, serving customers, and maintaining equipment. Gold challenge asks for $5,000 revenue at 80%+ rating.
+- **Campaign** uses the four-bay map above. Rent and equipment belong to your saved company.
+- **Explore sites** starts a separate two-post practice shift. [Imported sites](../BROWSER_VIEWER.md#layout-and-equipment) can extend the street to fit more chargers.
+- **Café regulars** is a [weekly challenge](../RETURN_VISITS.md) with its own 50 kVA limit and $10,000 budget. Three groups leave each day at 9 AM, 3 PM and 9 PM. Each group grows from two drivers to four over the three days.
 
-[Full design doc](01_first_street.md)
+## Editing and verification
 
----
+Open [kw.tiled-project](../../assets/kw.tiled-project) in Tiled. Use the [map loader](../../crates/kwt-engine/src/grid/map.rs) to check how tile IDs and zones translate to the simulation. [SiteArchetype](../../src/resources/multi_site.rs) maps each saved property type to its file. The [Explore catalog](../../assets/js/site/layouts.json) maps each practice layout to the same property type.
 
-## Level 2: Quick Charge Express
+Run `cargo v2-check -- placement_guide_matches_the_authored_lots actual_map_anchors_and_docking_space every_bay_clears` for the two build views and traffic paths. Run `v2/tools/verify-live.sh --quick --logs-only sites` for a rendered tour. To check all four Canal Street visits and settlement on their own, run `cargo v2-dev --verify-3d --verify-bays --canal-only`.
 
-![Level 2: Quick Charge Express](level_02_quick_charge_express.png)
+## Original level notes
 
-| Archetype | Grid | Capacity | Rent | Difficulty |
-|-----------|------|----------|------|------------|
-| GasStation | 16x12 | 500 kVA | $5,000 | Medium |
+The first four design briefs and overhead screenshots preserve the earlier layouts. Use the maps above for current dimensions and equipment limits.
 
-A converted gas station in the Northeast with a red canopy, convenience store, and disabled fuel pumps. The tight 500 kVA cap forces deliberate charger choices -- one 350 kW DCFC nearly maxes the connection. Cold winters add seasonal pressure. Gold challenge: 50 sessions with zero angry departures.
-
-[Full design doc](02_quick_charge_express.md)
-
----
-
-## Level 3: Central Fleet Plaza
-
-![Level 3: Central Fleet Plaza](level_03_central_fleet_plaza.png)
-
-| Archetype | Grid | Capacity | Rent | Difficulty |
-|-----------|------|----------|------|------------|
-| FleetDepot | 30x20 | 3,000 kVA (3 MW) | $35,000 | Hard |
-
-The largest site in the game -- an industrial fleet depot with concrete yards, loading zones, and warehouse aesthetics. A 3 MW grid connection supports banks of high-power DCFC units, but shift-change demand spikes require battery storage for peak-shaving. Gold challenge: $50,000 revenue at 85%+ rating, the highest target in the game.
-
-[Full design doc](03_central_fleet_plaza.md)
-
----
-
-## Level 4: Scooter Alley
-
-![Level 4: Scooter Alley](level_04_scooter_alley.png)
-
-| Archetype | Grid | Capacity | Rent | Difficulty |
-|-----------|------|----------|------|------------|
-| ScooterHub | 30x20 | 800 kVA | $28,000 | Expert |
-
-A dense urban charging alley inspired by Ho Chi Minh City. Nearly all traffic is scooters and motorcycles with tiny batteries (1.5--3 kWh), so sessions finish in minutes and turnover is relentless. Vietnam-inspired events -- monsoon floods, grid brownouts, a battery-swap competitor, and residential-ban demand surges -- keep pressure constant. The Driver Rest Lounge amenity counters the swap competitor by retaining gig-economy riders. Gold challenge: $15,000 at 85%+ with the lounge built.
-
-[Full design doc](04_scooter_alley.md)
+| Design brief | Overhead screenshot |
+| --- | --- |
+| [First Street Station](01_first_street.md) | [View lot](level_01_first_street.png) |
+| [QuickCharge Express](02_quick_charge_express.md) | [View lot](level_02_quick_charge_express.png) |
+| [Central Fleet Plaza](03_central_fleet_plaza.md) | [View lot](level_03_central_fleet_plaza.png) |
+| [Scooter Alley](04_scooter_alley.md) | [View lot](level_04_scooter_alley.png) |

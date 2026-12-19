@@ -28,7 +28,7 @@ class NativeNetwork(TestCase):
 
     def test_map_loading_and_revision_use_the_same_native_sources(self):
         config = [dict(site=1, layout="Express", seed=42, supervised=False,
-                       start=0, arrivals_until=1)]
+                       start=0, traffic_profile="accelerated", arrivals_until=1)]
         step = {"from": 0, "to": 720, "commands": [], "checkpoint": True}
         _, reply = self.pump([config, step])
         restore = {"restore": reply["checkpoint"]}

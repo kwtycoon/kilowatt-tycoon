@@ -349,6 +349,17 @@ impl GameState {
         self.cash = self.ledger.cash_balance_f32();
     }
 
+    /// A separate line for the original visit. Do not increment session
+    /// counts or credit another kWh when the lead comes out.
+    pub fn record_idle_fee(&mut self, amount: f32) {
+        if amount > 0. {
+            self.daily_history.current_day.charging_revenue += amount;
+            self.ledger
+                .record_revenue(amount, Account::Charging, "Post-charge idle fee");
+            self.cash = self.ledger.cash_balance_f32();
+        }
+    }
+
     /// Add ad revenue (flushed at session end, not per-frame)
     pub fn add_ad_revenue(&mut self, amount: f32) {
         self.daily_history.current_day.ad_revenue += amount;

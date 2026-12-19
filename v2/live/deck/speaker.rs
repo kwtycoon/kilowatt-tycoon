@@ -87,6 +87,7 @@ fn title(site: SiteArchetype, speed: GameSpeed) -> &'static str {
         SiteArchetype::FleetDepot => ["Desert Relay", "Shift Change"],
         SiteArchetype::ScooterHub => ["Café Traffic", "Two-Step Alley"],
         SiteArchetype::Marina => ["Kingston Blue", "Full Wake"],
+        SiteArchetype::Curbside => ["Canal Café", "Bridge Rush"],
         SiteArchetype::Frostpeak => ["First Chair", "Fresh Tracks"],
         SiteArchetype::Dirtworks => ["Bedrock", "Haul Road"],
     };

@@ -4,7 +4,7 @@ use super::{
     view::{Card, Control, Intent},
     *,
 };
-use crate::resources::{GameClock, MultiSiteManager, SolarExportPolicy, site_energy::BessMode};
+use crate::resources::{GameClock, MultiSiteManager, PowerOffer};
 use crate::states::AppState;
 use crate::ui::{AchievementModalState, RecordsPage};
 use bevy::ui::{RelativeCursorPosition, Val2};
@@ -21,6 +21,8 @@ pub struct NoticeRecord {
     pub title: String,
     pub detail: String,
     pub unread: bool,
+    #[cfg(feature = "v2")]
+    pub(crate) sequence: Option<u64>,
 }
 
 /// Attached to the company HUD. Company changes tear it down, but switching
@@ -44,6 +46,26 @@ impl NoticeHistory {
         self.entries.iter().filter(|e| e.unread).count()
     }
 
+    #[cfg(feature = "v2")]
+    pub(crate) fn record_shared(
+        &mut self,
+        sequence: u64,
+        msg: &ToastNotification,
+        clock: &GameClock,
+        station: Option<String>,
+        read: bool,
+    ) -> u64 {
+        let id = self.record(msg, clock, station, read);
+        self.entries.front_mut().unwrap().sequence = Some(sequence);
+        id
+    }
+
+    #[cfg(feature = "v2")]
+    pub(crate) fn reset_shared(&mut self) {
+        self.entries.clear();
+        self.revision += 1;
+    }
+
     pub fn read_all(&mut self) {
         for entry in &mut self.entries {
             entry.unread = false;
@@ -56,7 +78,7 @@ impl NoticeHistory {
         }
     }
 
-    pub(super) fn record(
+    pub(crate) fn record(
         &mut self,
         msg: &ToastNotification,
         clock: &GameClock,
@@ -73,6 +95,8 @@ impl NoticeHistory {
             title: msg.title.clone(),
             detail: msg.detail.clone(),
             unread: !reading,
+            #[cfg(feature = "v2")]
+            sequence: None,
         });
         self.entries.truncate(HISTORY_LIMIT);
         self.revision
@@ -192,32 +216,19 @@ fn change_power(
         return None;
     }
     let site = sites.active_site_mut()?;
-    if !site.site_upgrades.has_power_management() {
-        return None;
-    }
-    match action {
-        NoticeAction::Limit(target) => {
-            if site.hacker_overload_remaining_secs > 0.
-                || site.service_strategy.target_power_density <= target
-            {
-                return None;
-            }
-            site.service_strategy.target_power_density = target;
-            Some(format!("Charging power set to {:.0}%", 100. * target))
-        }
-        NoticeAction::Sell(event) if site.grid_events.active_event == Some(event) => {
-            site.service_strategy.solar_export_policy = SolarExportPolicy::MaxExport;
-            site.bess_state.mode = BessMode::GridExport;
-            Some("Grid export enabled".into())
-        }
-        _ => None,
-    }
+    let recommendation = match action {
+        NoticeAction::Limit(target) => PowerOffer::Reduce(target),
+        NoticeAction::Sell(event) => PowerOffer::Export(event),
+        _ => return None,
+    };
+    recommendation.apply(site).ok()?;
+    Some(recommendation.confirmation())
 }
 
 pub(in crate::ui) fn handle_toast_clicks(
     mut commands: Commands,
-    #[cfg(feature = "v2")] session: Option<Res<crate::network::Session>>,
-    mut review: MessageWriter<ReviewPower>,
+    #[cfg(feature = "v2")] mut station: crate::ui::StationInput,
+    #[cfg(feature = "v2")] mut review: MessageWriter<ReviewPower>,
     mut sites: ResMut<MultiSiteManager>,
     mut tips: ResMut<crate::systems::gameplay_tips::GameplayTipsState>,
     mut modal: ResMut<AchievementModalState>,
@@ -226,10 +237,6 @@ pub(in crate::ui) fn handle_toast_clicks(
     cards: Query<(&Card, &ToastNotification, &Node)>,
     mut root: Single<(Entity, &mut NoticeHistory)>,
 ) {
-    let solo = crate::states::solo_play(
-        #[cfg(feature = "v2")]
-        session,
-    );
     for (state, control) in &hit {
         if *state != Interaction::Pressed {
             continue;
@@ -240,25 +247,45 @@ pub(in crate::ui) fn handle_toast_clicks(
         if node.display == Display::None {
             continue;
         }
+        root.1.read(card.id);
+        commands.entity(control.owner).try_despawn();
         match control.intent {
             Intent::Dismiss => {}
             Intent::Collection(kind) => modal.show(RecordsPage::Badge(kind)),
             Intent::Do(NoticeAction::MuteTips) => tips.dismissed_all = true,
             Intent::Do(NoticeAction::Inspect(_)) => {} // Same checked FaultRow input as Operations.
-            Intent::Do(action) if card.day == clock.day => {
-                if !solo {
-                    if let Some(site) = msg.site.filter(|id| Some(*id) == sites.viewed_site_id) {
-                        review.write(ReviewPower(site));
+            #[cfg(feature = "v2")]
+            Intent::Do(NoticeAction::Admission(..)) => {} // Checked against the live plug below.
+            Intent::Do(action) if card.day == clock.day && msg.site == sites.viewed_site_id => {
+                #[cfg(feature = "v2")]
+                if station.shared() {
+                    if let Some(site) = msg.site {
+                        // A button labelled Review stays local, even if its tab
+                        // is granted control between presentation and the click.
+                        if matches!(action, NoticeAction::Review)
+                            || crate::ui::station_restriction(station.session()).is_some()
+                        {
+                            review.write(ReviewPower(site));
+                        } else if let Some(sequence) = root
+                            .1
+                            .recent()
+                            .iter()
+                            .find(|entry| entry.id == card.id)
+                            .and_then(|entry| entry.sequence)
+                        {
+                            let _ =
+                                station.act(site, crate::network::Action::PowerOffer { sequence });
+                        }
                     }
-                } else if let Some(title) = change_power(msg, action, &mut sites) {
+                    continue;
+                }
+                if let Some(title) = change_power(msg, action, &mut sites) {
                     ToastNotification::new(NoticeKind::Confirmed, title, "")
                         .post(&mut commands, root.0);
                 }
             }
             _ => {}
         }
-        root.1.read(card.id);
-        commands.entity(control.owner).try_despawn();
     }
 }
 
@@ -269,7 +296,7 @@ mod tests {
     #[cfg(feature = "v2")]
     #[test]
     fn power_shortcuts_can_only_edit_a_solo_site() {
-        use crate::resources::{SiteArchetype, SiteState};
+        use crate::resources::{BessMode, SiteArchetype, SiteState, SolarExportPolicy};
         use crate::systems::gameplay_tips::GameplayTipsState;
         let mut app = App::new();
         app.init_resource::<crate::network::Session>()

@@ -11,6 +11,8 @@ pub struct Visit {
     pub vehicle: VehicleType,
     #[serde(default)]
     pub target_kwh: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_charge_kw: Option<f32>,
     #[serde(default)]
     pub inlet: Option<ConnectorStandard>,
     pub speed: f32,
@@ -224,6 +226,7 @@ fn observe(
             heading: motion.target_rotation,
             vehicle: d.vehicle_type,
             target_kwh: d.charge_needed_kwh,
+            max_charge_kw: d.max_charge_kw,
             inlet: d.inlet,
             speed: motion.rolling_speed,
             stage: stage.to_owned(),

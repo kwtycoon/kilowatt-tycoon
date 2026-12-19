@@ -75,6 +75,8 @@ pub enum SecondaryNav {
     StrategyPower,
     StrategyOpex,
     StatsOperations,
+    /// Manage > Garage uses the same service rows as Operations.
+    Garage,
     // Reports
     StatsSummary,
     StatsPower,
@@ -94,7 +96,8 @@ impl SecondaryNav {
             SecondaryNav::StrategyPricing
             | SecondaryNav::StrategyPower
             | SecondaryNav::StrategyOpex
-            | SecondaryNav::StatsOperations => PrimaryNav::Strategy,
+            | SecondaryNav::StatsOperations
+            | SecondaryNav::Garage => PrimaryNav::Strategy,
             SecondaryNav::StatsSummary | SecondaryNav::StatsPower => PrimaryNav::Stats,
             SecondaryNav::RentLocations => PrimaryNav::Rent,
         }
@@ -187,6 +190,7 @@ impl SecondaryNav {
             SecondaryNav::StatsSummary => "Overview",
             SecondaryNav::StatsPower => "Grid & tariffs",
             SecondaryNav::StatsOperations => "Operations",
+            SecondaryNav::Garage => "Garage",
             SecondaryNav::RentLocations => "Locations",
         }
     }
@@ -272,7 +276,7 @@ impl ActivePanel {
             SecondaryNav::StrategyOpex => ActivePanel::Opex,
             SecondaryNav::StatsSummary => ActivePanel::Summary,
             SecondaryNav::StatsPower => ActivePanel::Power,
-            SecondaryNav::StatsOperations => ActivePanel::Operations,
+            SecondaryNav::StatsOperations | SecondaryNav::Garage => ActivePanel::Operations,
             SecondaryNav::RentLocations => ActivePanel::Rent,
         }
     }
@@ -512,6 +516,7 @@ pub struct SidebarPlugin;
 
 impl Plugin for SidebarPlugin {
     fn build(&self, app: &mut App) {
+        operations_panel::install_inspection(app);
         // Initialize resources
         app.init_resource::<NavigationState>();
         app.init_resource::<PlacementGuide>();
@@ -633,6 +638,8 @@ mod navigation_tests {
     fn operations_and_reports_have_distinct_routes_in_both_views() {
         use SecondaryNav::*;
         assert_eq!(StatsOperations.nav_path(), "Manage > Operations");
+        assert_eq!(Garage.nav_path(), "Manage > Garage");
+        assert_eq!(ActivePanel::from_tab(Garage), ActivePanel::Operations);
         assert_eq!(
             SecondaryNav::tabs_for_primary(PrimaryNav::Stats),
             &[StatsSummary, StatsPower]

@@ -5,7 +5,7 @@ use crate::events::DemandBurdenEvent;
 use crate::resources::{MultiSiteManager, UpgradeId};
 use bevy::prelude::*;
 
-const LIMIT: f32 = 0.8;
+pub(crate) const LIMIT: f32 = crate::resources::PowerOffer::LIMITED;
 
 fn window_detail(seconds: f32) -> String {
     let minutes = seconds / 60.;
@@ -14,7 +14,7 @@ fn window_detail(seconds: f32) -> String {
     )
 }
 
-fn demand_notice(
+pub(crate) fn demand_notice(
     event: &DemandBurdenEvent,
     can_reduce: bool,
     window_seconds: f32,

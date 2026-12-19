@@ -265,6 +265,7 @@ impl<O: Send + Sync + 'static> Entrance<'_, '_, O> {
             patience_level: data.patience,
             patience: data.patience.initial_patience(),
             charge_needed_kwh: data.charge_needed_kwh,
+            max_charge_kw: data.max_charge_kw,
             target_charger_id: data.target_charger.clone(),
             assigned_bay: bay,
             waiting_tile: waiting,

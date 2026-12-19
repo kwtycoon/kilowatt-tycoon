@@ -155,7 +155,9 @@ pub(super) fn next_job(
     };
     let limit = limit.min(site.max_vehicles.min(6) as u8);
     let customers: &[Customer] = match site.archetype {
-        SiteArchetype::ParkingLot | SiteArchetype::GasStation => &[Customer::Cabs],
+        SiteArchetype::ParkingLot | SiteArchetype::GasStation | SiteArchetype::Curbside => {
+            &[Customer::Cabs]
+        }
         SiteArchetype::FleetDepot => &[Customer::Crew],
         SiteArchetype::Frostpeak => &[Customer::Patrol, Customer::Cabs],
         SiteArchetype::Dirtworks => &[Customer::Quarry],

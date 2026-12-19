@@ -73,6 +73,7 @@ pub mod systems {
     }
     pub mod technician {
         pub mod service;
+        pub(crate) use service::policy;
         pub(crate) use service as hero;
     }
 }

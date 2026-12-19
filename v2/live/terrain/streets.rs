@@ -211,7 +211,9 @@ impl Trees {
             | SiteArchetype::GasStation
             | SiteArchetype::Dirtworks
             | SiteArchetype::Frostpeak => northeast::site_tree(group, rng, p, h),
-            SiteArchetype::ParkingLot => tree(group, rng, p, h, FALL[index % 3]),
+            SiteArchetype::ParkingLot | SiteArchetype::Curbside => {
+                tree(group, rng, p, h, FALL[index % 3])
+            }
         }
     }
 
@@ -861,8 +863,8 @@ pub(super) fn layout(
     d: f32,
     road: f32,
     kind: SiteArchetype,
-    canal: bool,
 ) -> Trees {
+    let canal = kind == SiteArchetype::Curbside;
     let mut trees = Trees::default();
     let tropical = kind == SiteArchetype::ScooterHub;
     let mut rng = StdRng::seed_from_u64(1966 + kind as u64);
@@ -885,7 +887,7 @@ pub(super) fn layout(
             return trees;
         }
         SiteArchetype::GasStation => waterfront::district(b, lamps, w, d, road),
-        SiteArchetype::ParkingLot if canal => waterfront::channel(b, lamps, w, d),
+        SiteArchetype::Curbside => waterfront::channel(b, lamps, w, d),
         SiteArchetype::ParkingLot => {
             // Preserve the shop rows and clock. Skip the distant city and
             // side parks on WebGL, where this geometry is built in one tick.
@@ -1114,6 +1116,7 @@ pub(super) fn frontage(
         SiteArchetype::ScooterHub => saigon::frontage(back, w, rear, opposite),
         SiteArchetype::Marina | SiteArchetype::Dirtworks | SiteArchetype::Frostpeak => {}
         SiteArchetype::GasStation => retail::frontage(back, w, rear, opposite),
+        SiteArchetype::Curbside => {}
         SiteArchetype::ParkingLot => return shopping_street(back, w, rear, opposite),
     }
     Clock::default()
@@ -1298,7 +1301,7 @@ fn storefronts_leave_two_unbroken_walking_lanes() {
             }
         };
         let mut block = Block::default();
-        let trees = layout(&mut block, &mut Vec::new(), w, d, road, kind, false);
+        let trees = layout(&mut block, &mut Vec::new(), w, d, road, kind);
         for south in [false, true] {
             check(&block, south, false);
             for (_, tree) in &trees.0 {

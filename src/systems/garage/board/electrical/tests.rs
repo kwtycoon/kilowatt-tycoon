@@ -15,6 +15,7 @@ fn real_contracts_and_every_permitted_cabinet_in_every_position() {
         (Marina, 12, 3, 2000),
         (Dirtworks, 6, 2, 4000),
         (Frostpeak, 10, 3, 1600),
+        (Curbside, 4, 2, 175),
     ] {
         let mut site = load_site(kind);
         let board = Board::new(slots, slots, 0);
@@ -128,7 +129,7 @@ fn real_contracts_and_every_permitted_cabinet_in_every_position() {
             }
         }
     }
-    assert_eq!(ways, 123);
+    assert_eq!(ways, 130);
 }
 
 #[test]

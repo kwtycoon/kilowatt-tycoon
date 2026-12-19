@@ -365,18 +365,9 @@ fn imported_depot_main_interrupts_nineteen_visits_and_settles_each_once() {
 fn authored(kind: SiteArchetype) -> SiteState {
     use bevy_ecs_tiled::prelude::tiled;
     use kilowatt_tycoon::data::{build_site_grid_from_map, extract_template_from_map};
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/maps");
-    let file = match kind {
-        SiteArchetype::ParkingLot => "01_first_street",
-        SiteArchetype::GasStation => "02_quick_charge_express",
-        SiteArchetype::FleetDepot => "03_central_fleet_plaza",
-        SiteArchetype::ScooterHub => "04_scooter_alley",
-        SiteArchetype::Marina => "05_breakwater_marina",
-        SiteArchetype::Dirtworks => "06_dirtworks_depot",
-        SiteArchetype::Frostpeak => "07_frostpeak_resort",
-    };
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
     let map = tiled::Loader::new()
-        .load_tmx_map(root.join(format!("{file}.tmx")))
+        .load_tmx_map(root.join(kind.map_path()))
         .unwrap();
     let t = extract_template_from_map(&map).unwrap();
     let layout = t.initial_layout.unwrap();
@@ -397,12 +388,19 @@ fn authored(kind: SiteArchetype) -> SiteState {
 fn explore_all_samples_and_adaptive_layouts_keep_every_charger_reachable() {
     use bevy_northstar::prelude::*;
     let cell = |(x, y): Cell| UVec3::new(x as u32, y as u32, 0);
-    assert_eq!(catalog().len(), 8);
+    assert_eq!(catalog().len(), SiteArchetype::all_variants().len());
+    for kind in SiteArchetype::all_variants() {
+        assert_eq!(
+            catalog().iter().filter(|entry| entry.map == *kind).count(),
+            1,
+            "{kind:?}"
+        );
+    }
     for layout in catalog() {
         let original = authored(layout.map);
         let mut counts = vec![layout.sample];
         if layout.adaptive {
-            counts.extend([1, 2, 5, 9, 24, 26, 32, 33]);
+            counts.extend([1, 2, 4, 5, 9, 24, 26, 32, 33]);
         }
         for n in counts {
             let seed = layout.example(n);
@@ -430,12 +428,13 @@ fn explore_all_samples_and_adaptive_layouts_keep_every_charger_reachable() {
                     assert_eq!(path.path().last(), Some(&end), "{label}");
                 }
             }
-            if layout.id != "curbside" {
-                let before = seed.positions(&original.grid);
-                let after = seed.positions(grid);
-                for (a, b) in before.iter().zip(&after) {
-                    assert_eq!(a.unwrap().pad, b.unwrap().pad, "{label}");
-                }
+            // A smaller practice shift uses a prefix of the campaign bays.
+            // A larger import may extend the street but must keep those anchors.
+            let before = seed.positions(&original.grid);
+            let after = seed.positions(grid);
+            for (a, b) in before.iter().zip(&after) {
+                let (a, b) = (a.unwrap(), b.unwrap());
+                assert_eq!((a.bay, a.pad), (b.bay, b.pad), "{label}");
             }
         }
     }

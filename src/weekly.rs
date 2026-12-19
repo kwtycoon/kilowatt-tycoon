@@ -306,6 +306,9 @@ impl Run {
             SiteArchetype::Marina => {
                 "Try two powered slips and two RV bays by day three. Check lead wear between shifts."
             }
+            SiteArchetype::Curbside => {
+                "Give both curbs two Level 2 posts by day three. All four can share the 50 kVA supply."
+            }
             SiteArchetype::ParkingLot => {
                 "Try four Level 2 plugs by day three. Share the 48 kVA connection across them."
             }

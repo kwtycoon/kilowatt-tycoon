@@ -1,17 +1,17 @@
 # Explore sites · eight locations for Kilowatt Tycoon
 
-**Explore sites has eight playable layouts.** Three familiar sites can grow, Canal Street provides curbside charging and four specialty sites retain their original maps. The campaign still has seven properties.
+**All eight locations have [campaign maps](../levels/levels.md) and practice shifts.** Four everyday layouts can also grow to fit an imported site. The four specialty locations keep their authored bay limits.
 
 ## What goes in the menu
 
-The game shows two rows of four cards. Both rows are visible without unlocking or renting anything. Only [Canal Street](../../v2/live/locations/curbside.jpg) is new.
+The game shows two rows of four cards. Both rows are visible without unlocking or renting anything.
 
 | Everyday charging | What the operator recognizes | What the player does |
 | --- | --- | --- |
 | [First Street Station](../../v2/live/locations/first-street.jpg) · Parking lot | Grocery, hotel, workplace, hospital, commuter or apartment parking. A few posts among ordinary spaces, a pedestrian path and a recognizable entrance. | Balance slower charging over a long stay against short shopping visits. |
 | [QuickCharge Express](../../v2/live/locations/quickcharge.jpg) · Fast charging hub | Convenience store, urban fast hub, highway services or truck stop. Canopy, queue, power equipment and optional long outside lane. | Keep the line moving when cars and trucks share power. |
 | [Central Fleet Plaza](../../v2/live/locations/fleet.jpg) · Fleet depot | Parcel, municipal, rental, transit or freight yard. Gate, numbered rows, loading doors and a departure board. | Prioritize vehicles due out on the next shift. |
-| **Canal Street** · Curbside | Residential block, city centre or taxi rank. Parallel spaces, slim posts, pavements and crossing gaps. | Keep a short frontage available through long stays and peak arrivals. |
+| [Canal Street](../../v2/live/locations/curbside.jpg) · Curbside | Residential block, city centre or taxi rank. Parallel spaces, slim posts, pavements and crossing gaps. | Keep a short frontage available through long stays and peak arrivals. |
 
 | Special sites | Existing scene and vehicles | Why keep it distinct |
 | --- | --- | --- |
@@ -28,7 +28,7 @@ Both entry points use [the layout catalog](../../assets/js/site/layouts.json). E
 
 - **From a network** — The existing [link or iframe](../BROWSER_PLUGIN.md) supplies one location. Set `layout` on the snapshot to pin the map. Otherwise the launcher chooses a layout from the location, active vehicle hints and charging inventory. The game starts directly. An operator's own list may contain many locations with the same layout.
 - **From the game** — Choose **Full menu → Explore sites** on the web, or **Explore sites** on either the first-time or returning company screen. Click a card or press 1–8 to start a practice shift with example chargers and connected vehicles. Use **Menu → Company menu → Leave shift** to return.
-- **Campaign** — Practice suspends the company save, badges and online account. Leaving reloads the company menu. The [rental list](../../v2/live/locations/panel.rs) and authored maps stay unchanged.
+- **Campaign** — Practice suspends the company save, badges and online account. Leaving reloads the company menu. The [station menu](../../v2/live/locations/panel.rs) lets a company rent [Canal Street](../../assets/maps/08_canal_street.tmx) for $8,000. Its campaign map has four parallel bays and a 100 kVA connection. The practice shift starts with two posts.
 
 Both paths use the [same game opening](../../v2/live/preview.rs). After grid sync, the game [resumes the occupied bays](../../v2/live/preview/site/sessions.rs) and controls arrivals, charging, service and departures in real time. Reopening from the host starts a fresh game with a new snapshot.
 

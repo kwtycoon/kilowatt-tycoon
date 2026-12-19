@@ -148,6 +148,9 @@ impl Outlet {
                 enabled: !control.withdraw,
             });
         }
+        // A post-charge fee may be settled when the cable disengages.
+        // Refresh it without taking a second meter reading or creating a sale.
+        self.revenue = c.total_revenue;
         self.disabled = c.is_disabled;
         self.withdrawing = control.withdraw;
         self.jammed = c.connectors.jammed;
@@ -190,7 +193,6 @@ impl Outlet {
         self.wh = self.register.wh;
         self.kw = c.flow.output_kw;
         self.requested_kw = c.requested_power_kw;
-        self.revenue = c.total_revenue;
         let receipt = c.receipt.as_ref().filter(|r| r.serial != self.receipts);
         self.sale = receipt.map(|r| r.revenue);
         self.receipts = c.receipt.as_ref().map_or(0, |r| r.serial);

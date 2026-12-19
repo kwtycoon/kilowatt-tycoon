@@ -50,7 +50,8 @@ Start the game with `?network`. Attach the page integration before launch or use
 | `networkControl(json)` | Supply the current connection's network-wide control state. Send after every join or resync. |
 | `networkSnapshot(json, false)` | Supply a later tick for the same network and ordered site list. Prefer `Company::snapshot_since` for events between updates. Invalid layouts, mismatched site ticks and stale updates leave the prior picture intact. |
 | `networkPresent(tick)` | Optional fractional presentation tick between the last two snapshots. Positions and angles interpolate. Meter readings, attempts and other discrete state change at the confirmed boundary. The default is the latest tick. |
-| `networkTakeIntents()` | Drain a JSON string with `revision` and `intents`, or return `undefined` when empty. Each item carries either the existing `command` or a `control` request. The queue holds at most 32 items. |
+| `networkTakeIntents()` | Drain `{revision, requests, intents}` as a JSON string or return `undefined` when empty. The two arrays have matching indexes. Each of at most 32 intents holds a `command` or a `control` request. |
+| `networkOutcome(request, json)` | Give the originating tab the `CommandOutcome` JSON for this request. Returns false for an unknown, expired or already handled reply. A grant or control update still goes through `networkControl`. |
 | `networkDisconnect()` | Keep the last confirmed scene, clear queued input and revoke local control until a full resync and fresh grant. |
 
 For example, a page can use the following callbacks with its own connection. The callback arguments named `json` are strings. The page should stop forwarding updates from an old connection before rejoining.
@@ -64,6 +65,7 @@ function gameCallbacks(game, submit) {
     },
     update(json) { game.networkSnapshot(json, false) },
     control(json) { game.networkControl(json) },
+    outcome(request, json) { return game.networkOutcome(request, json) },
     draw(tick) { game.networkPresent(tick) },
     flush() {
       const json = game.networkTakeIntents()
@@ -97,11 +99,27 @@ Sam receives the same revision and owner with `yours: false` and `waiting: true`
 3. Check the intended network, connection grant and permitted site. For an authorized game command, call `Company::execute_game` with a typed `GameCommand`, or `Company::execute_json` on the command object serialized as JSON. The game validates the network, site, installation and applicable charger or physical attempt. Keep trusted network operations separate. Distinguish applied, pending and rejected outcomes. Publish confirmed changes to every subscriber. Pending equipment work can take several ticks.
 4. On connection loss, signal disconnect. After reconnect, replace the picture and grant control explicitly. Do not replay old commands.
 
+### Feedback and activity
+
+For each authorized command at index `i`, return the result of `GameCompany.execute(JSON.stringify(batch.intents[i].command))` to that connection with `batch.requests[i]`. Use `networkOutcome(request, json)` on the page. Forward the outcome unchanged, including its tick and event cursor. Supply a display-safe reason for host refusals. Only forward game commands to this entry point. The host handles ownership requests itself and responds with a new grant. A request number only correlates feedback on one connection. It conveys no authority and cannot make a retried command idempotent. Existing integrations can keep forwarding the command objects without the optional replies, at the cost of missing per-command feedback.
+
+Applied and rejected replies settle the request. A pending reply means the physical action still has to finish. For example, accepting a driver can precede both power delivery and the first meter sample. Either the reply or the new observation can arrive first. The HUD matches the exact visit, session or repair attempt and ignores discarded requests after a grant change. High-frequency hero movement uses the observed pose. A changed price, cash balance or charge reading always comes from a confirmed observation.
+
+The company keeps the latest 48 activity records, including changes between snapshots, in its checkpoint. Each snapshot contains only records for its visible sites plus company-wide milestones. A full join fills the regular notification history without replaying cards. Keep the activity sequence and the work calendar when forwarding frames. Each tab owns its unread flags, dismissed cards, navigation and tips. A power shortcut carries the original activity sequence. The company checks the originating lot, period, current event and unlocks before applying it.
+
+### Authoritative time
+
+Start the shared Company with a [UTC epoch and site offsets](PROTOCOL_INTEGRATION.md#follow-utc-or-replay-the-same-run). Every tab receives the same `clock` on a snapshot, even if it views a different station. UTC controls the company reporting day. The selected site's `local_seconds` controls its displayed time, tariff and demand. The host services overdue ticks and records changes to local offsets. Clients interpolate motion between accepted frames, retain the last committed readings during a disconnection and resync on a new timeline. Connected play has no local pause or speed control.
+
+For an external CSMS, create the owner with `GameCompany.live(id, Date.now(), sitesJson)`, then attach an `OcppStation` for each cabinet. Restore the owner and adapters together on restart. The host catches up from the saved epoch with `ticks_due(Date.now())`. The solo game's `OCPP_ENDPOINT` stream follows its own game speed. Connected play leaves external connections with the host.
+
+The native `--network-demo` starts at simulated noon with 24 seconds of accelerated fixture traffic already processed. It uses the same Company deadlines for subsequent frames, so a slow frame delays the next update without dropping any simulation steps.
+
 ### State needed for the scene
 
 The layout revision establishes a compatible base map. Use the company's current lot and equipment for player edits. The installation revision changes with equipment edits. Address an outlet with its stable charger identity, and a physical contact with its attempt, visit and optional session. Use the displayed station and current grant when deciding which action is available.
 
-Visits supply vehicle, inlet, pose, charge target, energy and handoff progress. Outlets supply leads, contact, fault, withdrawal, power and meter readings. Paint and wardrobe derive from visit identity. Technician position comes from the station. The property supplies the site's upgrades, pricing strategy, traffic, hero and cart.
+Visits supply vehicle, inlet, pose, charge target, energy and handoff progress. Outlets supply leads, contact, fault, withdrawal, power and meter readings. Paint and wardrobe derive from visit identity. Technician position comes from the station. The property supplies the site's upgrades, strategy, tariff, grid event, rolling power history, radio readings, connector demand, traffic, hero and cart. The service calendar supplies bookings and travel. Garage uses these readings to launch the regular inspector. The hands-on workshop remains a solo activity.
 
 A host with additional sidewalk pedestrians may include an optional `people` object on each site. Keys are stable local actor IDs. The [interpolation fixture](../src/network/tests.rs) uses positions in site-local game coordinates, heading in radians, distance walked in metres and a wardrobe index. The game draws those actors with its existing rigs. The network does not simulate those extra pedestrians.
 

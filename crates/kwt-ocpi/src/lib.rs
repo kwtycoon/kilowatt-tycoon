@@ -156,7 +156,7 @@ impl Cpo {
         config.validate()?;
         let mut cpo = Self {
             format: CHECKPOINT_VERSION,
-            clock: Timeline::new(network, epoch),
+            clock: Timeline::new(network, epoch)?,
             config,
             locations: BTreeMap::new(),
             ports: BTreeMap::new(),

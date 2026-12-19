@@ -2,7 +2,7 @@
 use super::TILE_SIZE;
 use bevy::prelude::*;
 
-#[derive(Component, Clone, Copy, Debug)]
+#[derive(Component, Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub struct SiteProjection {
     pub center: Vec2,
 }

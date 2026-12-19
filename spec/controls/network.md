@@ -19,7 +19,7 @@ This catalog covers the game boundary. Host equipment and protocol work belongs 
 | Receive ownership | Session | Host | Host | Install a fresh per-connection grant after a full snapshot. Reject a stale revision or ownership with no owner. A changed revision clears queued actions. | [Fn.control](../../v2/live/network/web.rs) |
 | Interpolate | Session | Local | View | Use the last two snapshots for display. No local tick, extra settlement or additional passenger admission follows from a redraw. | [Fn.present](../../v2/live/network/web.rs) |
 | Disconnect | Session | Local | View | Show the last confirmed frame and disable writes. Discard pending input. Rejoin with a full frame and grant before enabling any new writes. | [Fn.disconnect](../../v2/live/network/web.rs) |
-| Send player changes | Session | Host | Host | Drain the bounded queue with its grant revision. Each command binds the displayed site and installation. Host validates identity, grant, scope, ordering and retries before applying the action once. Client holds at most 32 pending intents. | [Fn.take_intents](../../v2/live/network/web.rs), Intent.Game |
+| Send player changes | Session | Host | Host | Drain the bounded queue with its revision. Use corresponding request numbers for tab-specific outcomes. The host checks sender, grant and scope, and applies each command once. | [Fn.take_intents](../../v2/live/network/web.rs), Intent.Game |
 | Raw Rust command path | Integration | Internal | Internal | Legacy Session submission can serialize a different command under the same outer key. The full game consumer decodes GameCommand only. Never turn a parse failure into a raw-command fallback. | Intent.Command |
 
 ## Other entry points into the same simulation
@@ -61,6 +61,6 @@ These are the server's stable operations. The embedding page forwards player com
 
 | Control | Object | Access | Today | Context and expected outcome | Source |
 | --- | --- | --- | --- | --- | --- |
-| Applied | Session | Read | Partial | The authoritative state has changed. Repaint from confirmation. The game bridge has no general per-request confirmation surface yet. | Outcome.Applied |
-| Pending | Session | Read | Partial | Accepted work still needs a physical result. Wait for an event or observation, keeping the object and attempt bound. A common pending indicator is still missing. | Outcome.Pending |
-| Rejected | Session | Read | Partial | Preserve current state. Use the reason to refresh or explain the stale offer. The host can read the reason today. A shared HUD error path is still needed. | Outcome.Rejected |
+| Applied | Session | Read | Routed | Match the tab-local request. Confirm the command, then show values from the company observation. | Outcome.Applied |
+| Pending | Session | Read | Routed | Keep the original contact, session, withdrawal or service attempt bound until its observed physical result or a terminal reply. | Outcome.Pending |
+| Rejected | Session | Read | Routed | Keep the last confirmed state. Show the reason to the originating tab and record the refusal locally. Ignore late results after handoff, resync or disconnection. | Outcome.Rejected |

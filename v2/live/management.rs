@@ -144,7 +144,11 @@ fn commands(
     keys: Res<ButtonInput<KeyCode>>,
     chargers: Query<(Entity, &Charger, &BelongsToSite)>,
     mut lens: Single<(&mut Orbit, &Camera)>,
-    (handling, reels): (Res<super::handling::Handling>, Res<equipment::lead::Leads>),
+    (handling, reels, mut inspections): (
+        Res<super::handling::Handling>,
+        Res<equipment::lead::Leads>,
+        MessageReader<ui::UnitInspected>,
+    ),
     pressed: Query<
         (
             &Interaction,
@@ -153,7 +157,6 @@ fn commands(
             Option<&super::deck::Action>,
             Option<&super::view_bar::Lens>,
             Option<&super::meters::ChargerBadge>,
-            Option<&ui::FaultRow>,
         ),
         Changed<Interaction>,
     >,
@@ -194,18 +197,18 @@ fn commands(
         None
     };
     let mut toggle = keys.just_pressed(KeyCode::KeyP);
-    for (press, cmd, button, metric, lens_button, badge, fault) in &pressed {
+    if inspections.read().any(|e| Some(e.0) == selected.0) {
+        energy.open = false;
+        mode.manage = false;
+        mode.drawer = false;
+        action = Some(Focus);
+    }
+    for (press, cmd, button, metric, lens_button, badge) in &pressed {
         if *press != Interaction::Pressed {
             continue;
         }
         if cmd.is_some() {
             action = cmd.copied();
-        }
-        if fault.is_some_and(|row| Some(row.0) == selected.0) {
-            energy.open = false;
-            mode.manage = false;
-            mode.drawer = false;
-            action = Some(Focus);
         }
         if let Some(badge) = badge
             && energy.open

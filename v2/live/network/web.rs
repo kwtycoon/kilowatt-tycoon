@@ -80,11 +80,18 @@ pub fn disconnect() -> Result<(), JsError> {
 pub fn take_intents() -> Result<Option<String>, JsError> {
     with_session(|session| {
         session
-            .take_intents()
-            .map(|(revision, intents)| {
-                serde_json::to_string(&serde_json::json!({"revision": revision,"intents": intents}))
-                    .map_err(|e| e.to_string())
-            })
+            .take_batch()
+            .map(|batch| serde_json::to_string(&batch).map_err(|e| e.to_string()))
             .transpose()
+    })
+}
+
+/// Return the owning company's result using the id at the same index as
+/// its command in networkTakeIntents(). It never changes company state.
+#[wasm_bindgen(js_name = networkOutcome)]
+pub fn outcome(request: u32, json: &str) -> Result<bool, JsError> {
+    with_session(|session| {
+        let result = serde_json::from_str(json).map_err(|e| e.to_string())?;
+        Ok(session.outcome(request, result))
     })
 }

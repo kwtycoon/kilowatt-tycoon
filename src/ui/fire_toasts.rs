@@ -18,6 +18,30 @@ pub struct FireStartedToast;
 #[derive(Component)]
 pub struct CableCutNotice(pub Entity);
 
+pub(crate) fn overload_notice(
+    site: crate::resources::SiteId,
+    imminent: bool,
+    unlocked: bool,
+    density: f32,
+) -> ToastNotification {
+    use crate::resources::PowerOffer;
+    let title = if imminent {
+        "Fire imminent"
+    } else {
+        "Transformer overheating"
+    };
+    let detail = if unlocked {
+        "Reduce charger power now to cool the transformer."
+    } else {
+        "Add capacity or install power management to reduce the load."
+    };
+    let mut msg = ToastNotification::new(NoticeKind::Overload, title, detail).at(site);
+    if unlocked && density > PowerOffer::OVERLOAD {
+        msg = msg.with(NoticeAction::Limit(PowerOffer::OVERLOAD));
+    }
+    msg
+}
+
 pub fn spawn_overload_warning_toast(
     mut commands: Commands,
     mut events: MessageReader<TransformerOverloadWarningEvent>,
@@ -34,24 +58,14 @@ pub fn spawn_overload_warning_toast(
     for old in &existing {
         commands.entity(old).try_despawn();
     }
-    let title = if event.severity == OverloadSeverity::Critical {
-        "Fire imminent"
-    } else {
-        "Transformer overheating"
-    };
-    let detail = if event.has_power_management {
-        "Reduce charger power now to cool the transformer."
-    } else {
-        "Add capacity or install power management to reduce the load."
-    };
-    let mut msg = ToastNotification::new(NoticeKind::Overload, title, detail).at(event.site_id);
-    if event.has_power_management
-        && sites
+    let msg = overload_notice(
+        event.site_id,
+        event.severity == OverloadSeverity::Critical,
+        event.has_power_management,
+        sites
             .get_site(event.site_id)
-            .is_some_and(|s| s.service_strategy.target_power_density > 0.5)
-    {
-        msg = msg.with(NoticeAction::Limit(0.5));
-    }
+            .map_or(0., |s| s.service_strategy.target_power_density),
+    );
     let id = msg.post(&mut commands, *container);
     commands.entity(id).insert(OverloadWarningToast);
     if !event.has_power_management {

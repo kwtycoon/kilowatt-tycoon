@@ -164,15 +164,15 @@ For edits, validate the expected revision and preview the inventory diff. Apply 
 
 ### One site across midnight
 
-From the E5 real-time proof onward, supply elapsed time and a UTC anchor. Real time means one simulated second per elapsed second. The [game clock](../src/resources/game_clock.rs) labels Normal as 1× while advancing 1,440 game seconds per second. Preserve that behavior for the campaign and Dirtworks regression. In the server use monotonic time for elapsed work, deadlines and queue priority, UTC for external events and site-local time for tariffs and demand.
+The [network clock](../crates/kwt-server/src/clock.rs) derives UTC from a whole-second epoch and the total completed ticks at 30 Hz. [Live pacing](PROTOCOL_INTEGRATION.md#follow-utc-or-replay-the-same-run) uses host-supplied Unix milliseconds. Work and queue deadlines use elapsed ticks. Real time advances one simulated second per wall second. Solo campaign and Dirtworks keep their own time controls.
 
-[Period closure](SIMULATION_ENGINE.md#continuous-time) must leave a vehicle connected. For example, deliver 2 kWh before local midnight and 3 kWh afterwards. Attribute 2 and 3 kWh to the correct utility periods, preserve both price portions and settle one 5 kWh visit. No meter reset may erase unsettled energy. Repeat over a daylight-saving change. When Edison closes a period, Santa Clarita continues untouched. Company reports and fleet contracts use their own configured time zones.
+[Period closure](SIMULATION_ENGINE.md#continuous-time) must leave a vehicle connected. For example, deliver 2 kWh before local midnight and 3 kWh afterwards. Attribute 2 and 3 kWh to the correct utility periods, preserve both price portions and settle one 5 kWh visit. No meter reset may erase unsettled energy. Repeat over a daylight-saving change. When Edison closes a period, Santa Clarita continues untouched. Company reports, technician shifts and fleet contracts share UTC. Local tariff and utility days can close independently.
 
 ### Traffic and transport
 
 The [native station configuration](../crates/kwt-server/src/lib.rs) defaults to scripted incidents. Wear, cooldowns, detection and downtime still advance. Use the `Fault` and `Jam` inputs to reproduce a specific outage or trapped lead. Setting `random_faults` to `true` enables spontaneous failures and jam rolls using a separate stream seeded by the station's `seed`. Leave this off for the scripted benchmark.
 
-Start with scripted inputs and controlled randomness. Later combine [procedural demand](../src/resources/demand.rs) with [scenario events](../src/systems/scenario_events.rs). Give events stable occurrence IDs. A completed script leaves a continuous run active until explicit shutdown. Defer full replay until a concrete test requires it.
+The [traffic generator](../crates/kwt-engine/src/headless/demand.rs) samples realistic requests on the local clock. Arrival probability follows the local hour. Random draws depend on seed, site and elapsed second so a repeated local hour receives fresh arrivals. Use [custom demand or accelerated waves](PROTOCOL_INTEGRATION.md#configure-demand) for experiments. Explicit scenarios and fleet bookings retain their own timing.
 
 In the connected part of E7, have the host read sockets concurrently. Keep deadlines, heartbeat and bounded reconnect retries per station. Measure the [existing thread-per-connection design](../src/ocpp/connection.rs) before changing transport. Earlier work at `3d93ed4` on `jw/ocppclient` offers examples of scripted setup, epoch selection and assertions.
 

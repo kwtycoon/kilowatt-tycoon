@@ -4,7 +4,7 @@ mod checkpoint;
 mod installation;
 pub use checkpoint::StationCheckpoint;
 mod service;
-use super::{Binding, Layout, Passengers, app};
+use super::{Binding, Layout, Passengers, TrafficProfile, app};
 use crate::{
     charger::Charger,
     charging::{DeliverySite, DeliveryTick, StationCharging},
@@ -29,6 +29,7 @@ use crate::{
 };
 use bevy::prelude::*;
 use rand::SeedableRng;
+pub use service::{LabourPercent, RepairBill, StationRepairs};
 use std::path::Path;
 
 /// Extension points for host systems observing arrivals and departures.
@@ -55,8 +56,46 @@ pub struct Station {
     start: u32,
 }
 
+/// The host can change station policy between ticks. Standalone stations
+/// start with standard service, rated power and unmodified utility rates.
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug)]
+#[serde(default)]
+pub struct OperatingPolicy {
+    pub repair: crate::technician::RepairPolicy,
+    pub power_density: f32,
+    pub capacity_reduction: f32,
+    pub import_multiplier: f32,
+    pub export_multiplier: f32,
+    pub traffic_multiplier: f32,
+    pub demand_charge_multiplier: f32,
+}
+
+impl Default for OperatingPolicy {
+    fn default() -> Self {
+        Self {
+            repair: default(),
+            power_density: 1.,
+            capacity_reduction: 0.,
+            import_multiplier: 1.,
+            export_multiplier: 1.,
+            traffic_multiplier: 1.,
+            demand_charge_multiplier: 1.,
+        }
+    }
+}
+
 #[derive(serde::Serialize, serde::Deserialize, Clone, Resource)]
 pub struct StationSite {
+    #[serde(default)]
+    pub policy: OperatingPolicy,
+    #[serde(default)]
+    pub repair_bill: RepairBill,
+    #[serde(default)]
+    pub utilization: f32,
+    #[serde(skip)]
+    pub event_surcharge: f32,
+    #[serde(skip)]
+    pub event_export: f32,
     pub id: SiteId,
     pub name: String,
     #[serde(default)]
@@ -69,8 +108,10 @@ pub struct StationSite {
     pub ambient_c: f32,
     pub shed_load: bool,
     pub monitoring: Monitoring,
-    #[serde(skip)]
+    #[serde(default)]
     pub radio: RfEnvironment,
+    #[serde(default)]
+    pub connector_demand: crate::driver::ConnectorDemand,
     pub grid_import: crate::energy::GridImport,
     pub grid: SiteGrid,
     pub capacity: f32,
@@ -153,10 +194,15 @@ impl Station {
         start: u32,
         seed: u64,
     ) -> Result<Self, String> {
+        if start >= 86_400 {
+            return Err("invalid local clock start".into());
+        }
         let plan = layout
             .installed(maps)
             .map_err(|e| format!("{layout:?}: {e}"))?;
         let mut app = app::<(), ()>(GameSpeed::Service);
+        let periods = Periods::default();
+        periods.sync_clock(&mut app.world_mut().resource_mut::<GameClock>(), 0, start);
         app.insert_resource(StationSite {
             id,
             layout,
@@ -164,11 +210,17 @@ impl Station {
             popularity: plan.template.popularity,
             challenge_level: plan.template.challenge_level,
             pads: plan.units.iter().map(|(pad, _)| *pad).collect(),
+            policy: default(),
+            repair_bill: default(),
+            utilization: 0.,
+            event_surcharge: 0.,
+            event_export: 0.,
             temperature_f: 77.,
             ambient_c: 25.,
             shed_load: true,
             monitoring: default(),
             radio: default(),
+            connector_demand: default(),
             grid_import: default(),
             grid: plan.grid,
             capacity: plan.capacity,
@@ -229,7 +281,7 @@ impl Station {
             layout_revision: plan.revision,
             start,
             tick: 0,
-            periods: default(),
+            periods,
         })
     }
 
@@ -250,6 +302,11 @@ impl Station {
             &mut self.start,
             seconds,
         )?;
+        self.periods.sync_clock(
+            &mut self.app.world_mut().resource_mut::<GameClock>(),
+            self.tick,
+            self.start,
+        );
         Ok(self.start)
     }
     pub fn world(&self) -> &World {
@@ -265,11 +322,18 @@ impl Station {
         self.world_mut().resource_mut::<StationSite>()
     }
 
-    /// Add any due arrivals from the same fixture as the native network.
+    /// Supply this interval's demand before advancing the station. The
+    /// profile never advances the clock or changes an existing visit.
+    pub fn generate_traffic(&mut self, profile: &TrafficProfile, seed: u64, level: TrafficLevel) {
+        let (tick, start) = (self.tick, self.start);
+        let mut site = self.site_mut();
+        let layout = site.layout;
+        profile.generate(&mut site, layout, seed, start, tick, level);
+    }
+
+    /// Explicit accelerated waves for game parity and load fixtures.
     pub fn script(&mut self) {
-        let tick = self.tick;
-        let mut s = self.site_mut();
-        s.layout.script(s.id, &mut s.arrivals, tick);
+        self.generate_traffic(&TrafficProfile::Accelerated, 0, TrafficLevel::High);
     }
     pub fn step(&mut self) {
         self.periods
@@ -323,7 +387,7 @@ fn spawn(
             &mut s.arrivals,
             clock.game_time,
             Some(&mut rng),
-            |_, _| {},
+            |port, matched| s.connector_demand.record(port, matched),
             || (),
         );
     }
@@ -477,18 +541,19 @@ fn dispatch(
             seconds: time.delta_secs(),
             end: clock.game_time,
             timestamp: clock.total_game_time,
-            limit_kva: service.dispatch_limit_kva(0., 0.),
+            limit_kva: service.dispatch_limit_kva(s.policy.capacity_reduction, 0.),
             throttle: s.throttle,
             bypass_throttle: false,
             sunlight: 1.,
-            demand_multiplier: 1.,
+            demand_multiplier: s.policy.power_density,
             solar_policy: s.solar_policy,
-            import_multiplier: 1.,
-            export_multiplier: 1.,
+            import_multiplier: s.policy.import_multiplier,
+            export_multiplier: s.policy.export_multiplier,
         },
         |e| tech.blocks_charger(e),
     ) {
         s.grid_import = result.grid;
+        s.utilization = result.utilization;
     }
 }
 
@@ -594,5 +659,16 @@ fn thermal(
 }
 fn bill(billing: StationBilling<()>, mut site: ResMut<StationSite>) {
     let s = &mut *site;
-    billing.bill(s.id, &mut s.meter, &s.tariff, 1., |_, _| {});
+    s.event_surcharge = 0.;
+    s.event_export = 0.;
+    billing.bill(
+        s.id,
+        &mut s.meter,
+        &s.tariff,
+        s.policy.demand_charge_multiplier,
+        |surcharge, export| {
+            s.event_surcharge = surcharge;
+            s.event_export = export;
+        },
+    );
 }

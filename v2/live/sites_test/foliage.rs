@@ -38,6 +38,7 @@ fn composition(kind: SiteArchetype, index: usize, height: f32, fit: f32) -> Orbi
         // broad tropical understory. Keep the eye above the kerb.
         return match kind {
             // The bed sits behind the 2.28 m reverse-in recess, at 13.1 m.
+            Curbside => frame(vec3(-9.63, 0.55, 2.), vec3(2.4, 0.65, 1.2)),
             ParkingLot => frame(vec3(-5.78, 0.31, 13.1), vec3(1.03, 0.544, -1.88)),
             GasStation => frame(vec3(-11., 0.56, 28.26), vec3(-1.57, 0.63, -2.87)),
             FleetDepot => frame(vec3(9., 0.863, -44.1), vec3(-1.35, 0.67, 3.19)),
@@ -53,6 +54,7 @@ fn composition(kind: SiteArchetype, index: usize, height: f32, fit: f32) -> Orbi
         // to the terminal shoots, with a little space above the silhouette.
         let focus = tree.with_y(height * 0.495 + 0.24);
         let side = match kind {
+            Curbside => vec3(0.71, 0., 0.94),
             ParkingLot => vec3(0.324, 0., 1.),
             GasStation => vec3(0.41, 0., 1.),
             FleetDepot => vec3(-1., 0., 0.357),
@@ -66,6 +68,7 @@ fn composition(kind: SiteArchetype, index: usize, height: f32, fit: f32) -> Orbi
     // Reverse angle into sunlit foliage. Keep enough distance from the
     // paired wood/foliage origin for Bevy to finish the tree fade.
     let (crown, offset) = match kind {
+        Curbside => (0.81, vec3(-5.7, -0.92, 3.7)),
         ParkingLot => (0.813, vec3(-5.46, -0.89, -5.24)),
         GasStation => (0.819, vec3(5.35, -0.772, -5.14)),
         FleetDepot => (0.795, vec3(-6.46, -1.42, -3.87)),
@@ -80,6 +83,7 @@ fn composition(kind: SiteArchetype, index: usize, height: f32, fit: f32) -> Orbi
 // has a tall fan palm here. The northern Vietnamese row carries coconuts.
 fn root(kind: SiteArchetype, index: usize) -> Vec3 {
     match kind {
+        SiteArchetype::Curbside => vec3(if index == 0 { -10. } else { 10. }, 0., 2.),
         SiteArchetype::ParkingLot => vec3(if index == 0 { 5. } else { 13. }, 0., -28.1),
         SiteArchetype::GasStation => vec3(if index == 0 { -11. } else { 5. }, 0.337, -28.1),
         SiteArchetype::FleetDepot => vec3(76., 0., -24.),

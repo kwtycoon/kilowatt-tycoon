@@ -1,0 +1,139 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+     width="960" height="784" viewBox="0 0 960 784" role="img" aria-labelledby="title desc">
+  <title id="title">Kilowatt Tycoon connected play</title>
+  <desc id="desc">One example deployment. A private Worker routes requests from game tabs, a CSMS and a roaming partner. One Durable Object runs the company, network, station worlds and protocol adapters. The host checks permissions and stores a coordinated checkpoint. Blue arrows point down for requests and orange arrows point up for confirmed state.</desc>
+  <style>
+    text { font: 17px Arial, Helvetica, sans-serif; fill: #43536a }
+    .name { font-size: 20px; font-weight: bold; fill: #12273f }
+    .code { font: bold 19px 'Courier New', monospace; fill: #12273f }
+    .small { font-size: 16px }
+    .cap { font-size: 14px; font-weight: bold; letter-spacing: 1.8px; fill: #51637b }
+    .line { fill: none; stroke: #385372; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round }
+    .down, .up { fill: none; stroke-width: 2.5; stroke-linejoin: round; stroke-linecap: round }
+    .down { stroke: #1d64d3 }
+    .up { stroke: #cd500c }
+    .box { fill: #fff; stroke: #acc1d8; stroke-width: 1.5 }
+  </style>
+  <defs>
+    <path id="request" d="M0 0v23m-6-7 6 7 6-7" class="down"/>
+    <path id="reply" d="M0 23V0m-6 7 6-7 6 7" class="up"/>
+    <g id="exchange">
+      <use xlink:href="#request" x="-11"/>
+      <use xlink:href="#reply" x="11"/>
+    </g>
+    <g id="cabinet" class="line">
+      <rect width="22" height="39" rx="3" fill="#fff"/>
+      <path d="M5 9h12v9H5z" fill="#dfefff"/>
+      <path d="M6 5h10" stroke="#1d64d3"/>
+      <path d="M7 31h8m-8 3h8"/>
+      <path d="M22 11q5 1 5 9v9q0 4-5 4"/>
+    </g>
+  </defs>
+
+  <rect width="960" height="784" rx="20" fill="#fff"/>
+  <text x="26" y="31" class="cap">EXAMPLE DEPLOYMENT</text>
+  <use xlink:href="#request" x="612" y="13"/>
+  <text x="628" y="31">Requests</text>
+  <use xlink:href="#reply" x="739" y="13"/>
+  <text x="755" y="31">Confirmed state</text>
+  <path d="M24 49h912" stroke="#d7e2ec"/>
+
+  <!-- Independent clients -->
+  <g class="line" transform="translate(130 65)">
+    <rect x="11" width="70" height="40" rx="4" fill="#f1f6fc"/>
+    <rect y="7" width="71" height="40" rx="4" fill="#fff"/>
+    <path d="M0 17h71M7 12h1m5 0h1m5 0h1M9 24h18m-18 6h14m-14 6h8"/>
+    <path d="M36 38l9-8 8 3 10-10" class="down"/>
+    <path d="M51 40h12" class="up"/>
+  </g>
+  <g class="line" transform="translate(448 64)">
+    <rect width="64" height="14" rx="3" fill="#f1f6fc"/>
+    <rect y="17" width="64" height="14" rx="3" fill="#f1f6fc"/>
+    <rect y="34" width="64" height="14" rx="3" fill="#f1f6fc"/>
+    <path d="M8 7h25M8 24h25M8 41h25"/>
+    <path d="M48 7h1m6 0h1m-8 17h1m6 0h1m-8 17h1m6 0h1" class="up"/>
+  </g>
+  <g class="line" transform="translate(757 63)">
+    <rect x="9" width="62" height="40" rx="5" fill="#f1f6fc"/>
+    <rect y="9" width="62" height="40" rx="5" fill="white"/>
+    <path d="M0 18h62M9 40h19m8 0h10"/>
+    <path d="M10 25h9v7h-9z" fill="#ffdbaf" stroke="#cd500c"/>
+    <path d="M46 25q6 4 0 8m5-11q10 7 0 14" stroke="#1d64d3"/>
+  </g>
+  <g text-anchor="middle">
+    <text class="name" x="170" y="141">Game tabs</text>
+    <text x="170" y="165">One controller and viewers</text>
+    <text class="name" x="480" y="141">External CSMS</text>
+    <text x="480" y="165">Charger management</text>
+    <text class="name" x="790" y="141">Roaming partner</text>
+    <text x="790" y="165">Mobility service provider</text>
+    <use xlink:href="#request" x="98" y="181"/>
+    <text x="170" y="199" class="small">WebSocket</text>
+    <use xlink:href="#reply" x="242" y="181"/>
+    <use xlink:href="#request" x="377" y="181"/>
+    <text x="480" y="199" class="small">OCPP · WebSocket</text>
+    <use xlink:href="#reply" x="583" y="181"/>
+    <use xlink:href="#request" x="704" y="181"/>
+    <text x="790" y="199" class="small">OCPI · HTTPS</text>
+    <use xlink:href="#reply" x="876" y="181"/>
+  </g>
+
+  <!-- A host supplies transport, permissions, scheduling and durable storage. -->
+  <rect x="16" y="215" width="928" height="553" rx="16" class="box"/>
+  <path d="M16 231a16 16 0 0 1 16-16h896a16 16 0 0 1 16 16v35H16z" fill="#132942"/>
+  <text x="53" y="248" class="name" style="fill:#fff">Private Cloudflare Worker</text>
+  <text x="905" y="247" text-anchor="end" style="fill:#dfedff">Authentication · Routing · Connections · Credentials</text>
+  <g text-anchor="middle">
+    <text x="480" y="295" class="name">One Durable Object per network</text>
+    <text x="480" y="318">Rust in WebAssembly · Host clock and storage</text>
+    <use xlink:href="#exchange" x="170" y="326"/>
+    <use xlink:href="#exchange" x="480" y="326"/>
+    <use xlink:href="#exchange" x="790" y="326"/>
+    <rect x="34" y="358" width="272" height="69" rx="10" class="box"/>
+    <rect x="344" y="358" width="272" height="69" rx="10" class="box"/>
+    <rect x="654" y="358" width="272" height="69" rx="10" class="box"/>
+    <text x="170" y="385" class="name">Game session</text>
+    <text x="170" y="411">Intents and snapshots</text>
+    <text x="480" y="385" class="code">kwt-ocpp</text>
+    <text x="480" y="411">One endpoint per cabinet</text>
+    <text x="790" y="385" class="code">kwt-ocpi</text>
+    <text x="790" y="411">One operator per network</text>
+    <use xlink:href="#exchange" x="170" y="435"/>
+    <use xlink:href="#exchange" x="480" y="435"/>
+    <use xlink:href="#exchange" x="790" y="435"/>
+  </g>
+  <path d="M17 466h926v45H17z" fill="#eaf0f6"/>
+  <text x="162" y="495" class="name">Host authority</text>
+  <text x="336" y="494">One controller · Permissions checked for each operation</text>
+  <text x="450" y="538" text-anchor="end">Typed commands</text>
+  <use xlink:href="#exchange" x="480" y="519"/>
+  <text x="510" y="538">Results · Events · Snapshots</text>
+
+  <!-- The same station state feeds the game and both adapters. -->
+  <rect x="34" y="550" width="892" height="144" rx="10" fill="#eff6ff"/>
+  <g transform="translate(60 595)">
+    <use xlink:href="#cabinet" x="0" y="4"/>
+    <use xlink:href="#cabinet" x="37" y="4"/>
+    <use xlink:href="#cabinet" x="74" y="4"/>
+    <path class="line" d="M-5 44h110M0 50h22m15 0h22m15 0h22"/>
+    <path class="down" d="M11 52v9h74v-9m-37 1v16"/>
+  </g>
+  <g class="name">
+    <text x="198" y="581" class="name">Company</text>
+    <text x="198" y="629" class="code">kwt-server</text>
+    <text x="198" y="677" class="code">kwt-engine</text>
+  </g>
+  <path d="M198 598h704M198 646h704" stroke="#cfdeed"/>
+  <text x="367" y="580">Construction, prices, finances and a hero at each site</text>
+  <text x="367" y="628">One network · Shared clock, commands and ordered events</text>
+  <text x="367" y="676">One world per site · Vehicles, repairs, power and meters</text>
+
+  <path d="M17 705h926v47a15 15 0 0 1-15 15H32a15 15 0 0 1-15-15z" fill="#fff4e7"/>
+  <g class="line" transform="translate(80 715)" stroke="#93531f">
+    <path d="M-16 8v24a16 6 0 0 0 32 0V8M-16 20a16 6 0 0 0 32 0" fill="#fff"/>
+    <ellipse cy="8" rx="16" ry="6" fill="#fff"/>
+    <path d="M-9 18l4 1m-4 11 4 1" class="up"/>
+  </g>
+  <text x="130" y="742" class="name">Coordinated checkpoint</text>
+  <text x="396" y="741">Save the company, adapters and pending work at one tick</text>
+</svg>

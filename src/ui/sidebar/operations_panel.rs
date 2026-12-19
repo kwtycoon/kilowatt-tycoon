@@ -22,6 +22,47 @@ pub struct OperationsContent;
 #[derive(Component)]
 pub struct FaultRow(pub Entity);
 
+/// A click has resolved to an installed local unit. Both inspector entry
+/// points can now close the drawer and focus the same selection.
+#[derive(Message)]
+pub struct UnitInspected(pub Entity);
+
+#[cfg(feature = "v2")]
+mod shared;
+#[cfg(feature = "v2")]
+use shared::FaultLink;
+
+#[derive(Clone, Copy)]
+enum Target {
+    Local(Entity),
+    #[cfg(feature = "v2")]
+    Other(FaultLink),
+}
+
+type Fault<'a> = (Target, &'a Charger, Option<&'a str>);
+
+/// Browsing equipment is local and can target a healthy bay. A fault
+/// shortcut must still point to an active issue when it is pressed.
+#[derive(Component)]
+pub struct ServiceUnit;
+
+#[cfg(feature = "v2")]
+#[derive(Component)]
+pub struct InspectContact(pub kwt_server::AttemptId);
+
+pub(super) fn install_inspection(app: &mut App) {
+    app.add_message::<UnitInspected>();
+    #[cfg(feature = "v2")]
+    app.add_systems(
+        Update,
+        shared::follow
+            .in_set(crate::systems::GameSystemSet::UiUpdate)
+            .before(handle_fault_row_clicks)
+            .run_if(resource_exists::<crate::network::Session>)
+            .run_if(crate::states::is_game_visible),
+    );
+}
+
 // ============ Spawn Functions ============
 
 /// Spawn the operations panel
@@ -56,6 +97,7 @@ pub fn spawn_operations_panel(parent: &mut ChildSpawnerCommands, _image_assets: 
 pub fn update_operations_panel(
     mut commands: Commands,
     content_query: Query<Entity, With<OperationsContent>>,
+    #[cfg(feature = "v2")] session: Option<Res<crate::network::Session>>,
     children_query: Query<&Children>,
     chargers: Query<(Entity, &Charger, &BelongsToSite)>,
     tech_state: Res<TechnicianState>,
@@ -63,7 +105,8 @@ pub fn update_operations_panel(
     navigation: Res<super::NavigationState>,
     image_assets: Res<ImageAssets>,
 ) {
-    if navigation.secondary != super::SecondaryNav::StatsOperations {
+    let garage = navigation.secondary == super::SecondaryNav::Garage;
+    if !garage && navigation.secondary != super::SecondaryNav::StatsOperations {
         return;
     }
     let Ok(content_entity) = content_query.single() else {
@@ -79,18 +122,22 @@ pub fn update_operations_panel(
     }
 
     // Collect faulted chargers
-    let mut faulted: Vec<(Entity, &Charger, Option<&str>)> = chargers
+    let mut faulted: Vec<Fault> = chargers
         .iter()
-        .filter(|(_, c, _)| c.current_fault.is_some() || c.rack_degraded())
+        .filter(|(_, c, _)| (c.fault_discovered && c.current_fault.is_some()) || c.rack_degraded())
         .map(|(e, c, owner)| {
             let other = (Some(owner.site_id) != multi_site.viewed_site_id).then(|| {
                 multi_site
                     .get_site(owner.site_id)
                     .map_or("Other site", |s| s.name.as_str())
             });
-            (e, c, other)
+            (Target::Local(e), c, other)
         })
         .collect();
+    #[cfg(feature = "v2")]
+    if !garage && let Some(session) = session.as_deref() {
+        shared::other_faults(session, multi_site.viewed_site_id, &mut faulted);
+    }
 
     // Show local faults first, then the rest of the network.
     faulted.sort_by_key(|(_, c, other)| {
@@ -112,6 +159,22 @@ pub fn update_operations_panel(
         });
 
     commands.entity(content_entity).with_children(|parent| {
+        if garage {
+            spawn_technician_section(parent, &tech_state, &multi_site, &image_assets);
+            let mut bays = chargers
+                .iter()
+                .filter(|(_, _, owner)| Some(owner.site_id) == multi_site.viewed_site_id)
+                .collect::<Vec<_>>();
+            bays.sort_by_key(|(e, c, _)| {
+                (
+                    !tech_state.is_charger_queued(*e),
+                    c.current_fault.is_none() && !c.rack_degraded(),
+                    c.id.as_str(),
+                )
+            });
+            spawn_service_list(parent, &bays, &tech_state, &image_assets);
+            return;
+        }
         spawn_faults_section(parent, &faulted, &tech_state, &image_assets);
         spawn_technician_section(parent, &tech_state, &multi_site, &image_assets);
         if let Some(site) = multi_site.active_site() {
@@ -351,7 +414,7 @@ fn spawn_equipment_section(
 
 fn spawn_faults_section(
     parent: &mut ChildSpawnerCommands,
-    faulted: &[(Entity, &Charger, Option<&str>)],
+    faulted: &[Fault],
     tech_state: &TechnicianState,
     image_assets: &ImageAssets,
 ) {
@@ -412,11 +475,12 @@ fn spawn_faults_section(
 
             // Show compact fault list
             for (charger_entity, charger, other_site) in faulted.iter() {
-                spawn_fault_row(
+                spawn_cabinet_row(
                     section,
                     *charger_entity,
                     charger,
                     *other_site,
+                    false,
                     tech_state,
                     image_assets,
                 );
@@ -577,21 +641,65 @@ fn spawn_progress_bar(parent: &mut ChildSpawnerCommands, progress: f32, fill_col
         });
 }
 
-fn spawn_fault_row(
+fn spawn_service_list(
     parent: &mut ChildSpawnerCommands,
-    charger_entity: Entity,
+    bays: &[(Entity, &Charger, &BelongsToSite)],
+    tech: &TechnicianState,
+    assets: &ImageAssets,
+) {
+    let prompt = if bays.is_empty() {
+        "Install a charger to start service"
+    } else {
+        "Select a charger to inspect it or arrange service"
+    };
+    parent.spawn((
+        Text::new(prompt),
+        TextFont {
+            font_size: 14.,
+            ..default()
+        },
+        TextColor(colors::TEXT_PRIMARY),
+    ));
+    for &(entity, c, _) in bays {
+        spawn_cabinet_row(parent, Target::Local(entity), c, None, true, tech, assets);
+    }
+}
+
+fn spawn_cabinet_row(
+    parent: &mut ChildSpawnerCommands,
+    target: Target,
     charger: &Charger,
     other_site: Option<&str>,
+    service: bool,
     tech_state: &TechnicianState,
     image_assets: &ImageAssets,
 ) {
-    let reason = match charger.current_fault {
+    let reason = match charger.current_fault.filter(|_| charger.fault_discovered) {
         Some(fault) => fault.display_name().to_string(),
         None if charger.rack_degraded() => format!(
             "Power rack · {:.1} kW available",
             charger.conversion().capacity_kw
         ),
-        None => return,
+        None if charger.idle.is_some_and(|i| i.end.is_none()) => "Plugged in after charge".into(),
+        None if charger.connectors.engaged.is_some() && !charger.is_charging => "Plugged in".into(),
+        None => format!(
+            "{} · {:.0}% health",
+            charger.state().display_name(),
+            charger.health * 100.
+        ),
+    };
+    let (queued, is_being_serviced) = match target {
+        Target::Local(e) => (
+            tech_state.is_charger_queued(e),
+            tech_state.active_charger() == Some(e),
+        ),
+        #[cfg(feature = "v2")]
+        Target::Other(link) => (link.queued, link.active),
+    };
+    let reason = if queued {
+        format!("{reason} · Service booked")
+    } else {
+        reason
     };
 
     let status_color = match charger.state() {
@@ -599,8 +707,6 @@ fn spawn_fault_row(
         ChargerState::Warning => Color::srgb(1.0, 0.8, 0.2),
         _ => Color::srgb(0.7, 0.7, 0.7),
     };
-
-    let is_being_serviced = Some(charger_entity) == tech_state.active_charger();
 
     let mut button = parent.spawn((
         Node {
@@ -611,18 +717,53 @@ fn spawn_fault_row(
             align_items: AlignItems::Center,
             ..default()
         },
-        BackgroundColor(Color::srgb(0.18, 0.12, 0.12)),
-        BorderRadius::all(Val::Px(4.0)),
+        BackgroundColor(if service {
+            Color::srgb(0.10, 0.15, 0.2)
+        } else {
+            Color::srgb(0.18, 0.12, 0.12)
+        }),
+        BorderRadius::all(Val::Px(6.0)),
     ));
-    if other_site.is_none() {
-        button.insert((Button, FaultRow(charger_entity)));
-    }
+    // Multiple subscriptions can share a layout and its default name.
+    let station = other_site.map(|name| match target {
+        Target::Local(_) => name.to_owned(),
+        #[cfg(feature = "v2")]
+        Target::Other(link) => format!("{name} #{}", link.id.location.0),
+    });
+    let can_open = match target {
+        Target::Local(e) if other_site.is_none() => {
+            button.insert((
+                Button,
+                FaultRow(e),
+                Name::new(format!("Inspect {}", charger.name)),
+            ));
+            if service {
+                button.insert(ServiceUnit);
+            }
+            true
+        }
+        // A solo player cannot leave the open shift to inspect another lot.
+        Target::Local(_) => false,
+        #[cfg(feature = "v2")]
+        Target::Other(link) => {
+            button.insert((
+                Button,
+                link,
+                Name::new(format!(
+                    "Inspect {} at {}",
+                    charger.name,
+                    station.as_deref().unwrap_or_default()
+                )),
+            ));
+            true
+        }
+    };
     button.with_children(|row| {
         // Charger ID and fault name
         row.spawn((
-            Text::new(match other_site {
+            Text::new(match station {
                 Some(name) => format!("{name} · {} · {reason}", charger.id),
-                None => format!("{} · {reason}", charger.id),
+                None => format!("{} · {reason}", charger.name),
             }),
             TextFont {
                 font_size: 12.0,
@@ -631,7 +772,7 @@ fn spawn_fault_row(
             TextColor(status_color),
         ));
 
-        if other_site.is_none() {
+        if can_open {
             row.spawn((
                 Text::new("Inspect"),
                 TextFont {
@@ -658,17 +799,38 @@ fn spawn_fault_row(
 /// Read before the operations contents are rebuilt for the current frame.
 pub fn handle_fault_row_clicks(
     mut selected: ResMut<SelectedChargerEntity>,
-    rows: Query<(&Interaction, &FaultRow), Changed<Interaction>>,
+    mut inspected: MessageWriter<UnitInspected>,
+    rows: Query<(Entity, &Interaction, &FaultRow, Has<ServiceUnit>), Changed<Interaction>>,
     chargers: Query<(&Charger, &BelongsToSite)>,
+    #[cfg(feature = "v2")] contacts: Query<&InspectContact>,
+    #[cfg(feature = "v2")] display: Option<Res<crate::network::Displayed>>,
     sites: Res<MultiSiteManager>,
 ) {
-    for (interaction, row) in &rows {
+    for (_button, interaction, row, service) in &rows {
+        #[cfg(feature = "v2")]
+        let service = if let Ok(InspectContact(attempt)) = contacts.get(_button) {
+            let current = display.as_ref().is_some_and(|d| {
+                d.0.outlets.iter().any(|o| {
+                    o.awaiting_admission
+                        && o.contact.as_ref().is_some_and(|c| c.attempt == *attempt)
+                })
+            });
+            if !current {
+                continue;
+            }
+            true
+        } else {
+            service
+        };
         if *interaction == Interaction::Pressed
             && let Ok((charger, owner)) = chargers.get(row.0)
             && Some(owner.site_id) == sites.viewed_site_id
-            && (charger.current_fault.is_some() || charger.rack_degraded())
+            && (service
+                || (charger.fault_discovered && charger.current_fault.is_some())
+                || charger.rack_degraded())
         {
             selected.0 = Some(row.0);
+            inspected.write(UnitInspected(row.0));
         }
     }
 }

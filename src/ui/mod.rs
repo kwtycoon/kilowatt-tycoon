@@ -20,6 +20,8 @@
 
 pub mod achievement_modal;
 pub mod demand_toasts;
+pub(crate) mod feedback;
+pub use feedback::ControlFeedback;
 pub mod fire_toasts;
 pub mod hud;
 pub mod leaderboard_modal;
@@ -68,6 +70,7 @@ impl Plugin for UiPlugin {
     fn build(&self, app: &mut App) {
         #[cfg(feature = "v2")]
         station_input::install(app);
+        feedback::install(app);
         // Scale the HUD before input in both modes. Connected play skips
         // the solo camera layout and simulation systems.
         app.add_systems(
@@ -223,8 +226,7 @@ impl Plugin for UiPlugin {
                     spawn_repair_failed_toasts,
                     toast::spawn_achievement_toasts,
                     toast::spawn_fleet_terminated_toasts,
-                    crate::systems::gameplay_tips::check_gameplay_tips
-                        .run_if(crate::states::solo_play),
+                    crate::systems::gameplay_tips::check_gameplay_tips,
                     demand_toasts::spawn_demand_burden_toast,
                     (
                         fire_toasts::spawn_overload_warning_toast,

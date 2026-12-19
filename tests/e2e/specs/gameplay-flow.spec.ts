@@ -296,7 +296,7 @@ test.describe("Full gameplay flow", () => {
     expect(await companyCopies(page)).toEqual([null, null]);
   });
 
-  test("3D station picker rents five properties and revisits all six after a reload", async ({ page }, info) => {
+  test("3D station picker rents seven properties and revisits all eight after a reload", async ({ page }, info) => {
     test.skip(!["iphone-14-landscape", "desktop-chromium"].includes(info.project.name));
     await page.goto("/?mute=1#play", { waitUntil: "domcontentloaded" });
     await startClassicCompany(page);
@@ -312,6 +312,8 @@ test.describe("Full gameplay flow", () => {
       ["Scooter Alley", 28_000],
       ["Breakwater Marina", 26_000],
       ["Dirtworks Depot", 42_000],
+      ["Frostpeak Resort", 30_000],
+      ["Canal Street", 8_000],
     ] as const) {
       const review = "Button_Review " + name;
       await tapElement(page, "Button_Choose station", b => !!b.elements[review]?.width);
@@ -326,7 +328,7 @@ test.describe("Full gameplay flow", () => {
       properties.set(name, rented.viewed_site_id);
     }
 
-    // A fresh world must reconnect all six map roots to the same company.
+    // A fresh world must reconnect all eight map roots to the same company.
     await reloadCompany(page, (await bridge(page))!, 1);
     for (const [name, id] of properties) {
       const visit = "Button_Visit " + name;

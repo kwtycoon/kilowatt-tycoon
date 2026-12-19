@@ -1258,6 +1258,7 @@ mod tests {
         }
         site.demand_state.enabled = false;
         site.driver_schedule.drivers.push(DriverData {
+            max_charge_kw: None,
             inlet: None,
             id: "scheduled".into(),
             vehicle: VehicleType::Sedan,

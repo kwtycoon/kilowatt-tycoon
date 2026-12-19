@@ -109,6 +109,7 @@ pub(in crate::live) fn panel_at(
     use SiteArchetype::*;
     let (x, y, south) = match site.archetype {
         ParkingLot => (7., 3., false),
+        Curbside => (4.5, 1.5, false),
         GasStation => (3., 0., false),
         FleetDepot => (13.5, 16.5, true),
         ScooterHub => (14.5, 11., true),

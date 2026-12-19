@@ -11,7 +11,7 @@ fn fixture() -> Network {
             .iter()
             .copied()
             .enumerate()
-            .map(|(i, layout)| Config::new(i as u32 + 1, layout))
+            .map(|(i, layout)| Config::accelerated(i as u32 + 1, layout))
             .collect(),
     )
     .unwrap()
@@ -21,7 +21,7 @@ fn frame(network: &mut Network) -> Snapshot {
     serde_json::from_value(network.snapshot_for(|_| true)).unwrap()
 }
 
-fn client(initial: Snapshot) -> App {
+pub(super) fn client(initial: Snapshot) -> App {
     let mut session = Session::default();
     session.resync(initial).unwrap();
     let mut app = App::new();
@@ -289,7 +289,7 @@ fn a_transient_fault_reaches_both_activity_logs_once_even_between_frames() {
 
     let mut host = Network::new(vec![Config {
         arrivals_until: 0,
-        ..Config::new(1, Layout::Express)
+        ..Config::accelerated(1, Layout::Express)
     }])
     .unwrap();
     host.step();
@@ -363,4 +363,105 @@ fn the_game_rejects_incompatible_company_interfaces_before_projection() {
     let mut client = Session::default();
     assert!(client.resync(snapshot).is_err());
     assert!(client.latest().is_none());
+}
+
+#[test]
+fn command_results_are_local_correlated_and_invalidated_on_handoff() {
+    use crate::ui::feedback::Phase;
+    use kwt_server::{CommandOutcome, CommandStatus as Status};
+    let mut n = fixture();
+    n.step();
+    let mut s = Session::default();
+    s.resync(frame(&mut n)).unwrap();
+    s.set_control(grant(4, true)).unwrap();
+    s.submit(limit(1, 60.)).unwrap();
+    s.submit(limit(2, 40.)).unwrap();
+    let batch = s.take_batch().unwrap();
+    assert_eq!((batch.revision, batch.requests.len()), (4, 2));
+    assert_ne!(batch.requests[0], batch.requests[1]);
+    assert_eq!(s.feedback.pop().unwrap().phase, Phase::Waiting);
+    s.feedback.pop();
+    let refusal = CommandOutcome {
+        tick: n.tick,
+        event_cursor: n.event_cursor(),
+        status: Status::Rejected,
+        reason: Some("Permission changed".into()),
+    };
+    assert!(s.outcome(batch.requests[1], refusal.clone()));
+    let reply = s.feedback.pop().unwrap();
+    assert_eq!(
+        (reply.site, reply.phase),
+        (Some(SiteId(2)), Phase::Rejected)
+    );
+    assert_eq!(reply.detail, "Permission changed");
+    assert!(!s.outcome(batch.requests[1], refusal.clone()));
+    s.set_control(grant(5, false)).unwrap();
+    assert!(!s.outcome(batch.requests[0], refusal.clone()));
+    assert!(s.feedback.pop().is_none());
+    s.set_control(grant(6, true)).unwrap();
+    s.submit(limit(1, 60.)).unwrap();
+    let id = s.take_batch().unwrap().requests[0];
+    s.resync(frame(&mut n)).unwrap();
+    s.set_control(grant(6, true)).unwrap();
+    assert!(!s.outcome(id, refusal));
+    assert_eq!(s.latest().unwrap().sites[0].outlets[0].limit, None);
+}
+
+#[test]
+fn a_connected_clock_keeps_counting_past_the_solo_month_boundary() {
+    let mut network = Network::with_epoch(
+        kwt_server::NetworkId::default(),
+        "2028-01-30T23:00:00Z".parse().unwrap(),
+        vec![Config {
+            utc_offset_seconds: Some(19800),
+            arrivals_until: 0,
+            ..Config::new(1, Layout::FirstStreet)
+        }],
+    )
+    .unwrap();
+    network.step();
+    let mut view = frame(&mut network);
+    // Project a late join without having to simulate 78 million steps.
+    view.tick += 30 * kwt_engine::period::DAY;
+    view.sites[0].tick = view.tick;
+    view.clock = kwt_server::NetworkClock::at(view.clock.epoch, view.tick);
+    let mut app = client(view);
+    let mut clock = app.world_mut().resource_mut::<GameClock>();
+    assert_eq!(clock.day, 31);
+    assert_eq!(clock.ledger_date().to_string(), "2028-02-29");
+    assert_eq!(clock.formatted_date(), "2028-02-29");
+    assert_eq!(clock.time_of_day(), "04:30");
+    let boundary = (clock.day, clock.game_time, clock.total_game_time);
+    clock.tick(1.);
+    clock.start_new_day();
+    assert_eq!(
+        (clock.day, clock.game_time, clock.total_game_time),
+        boundary
+    );
+    clock.reset();
+    assert_eq!(clock.ledger_date(), kwt_engine::clock::LEDGER_EPOCH);
+}
+
+#[test]
+fn a_client_rejects_skewed_local_time_utc_or_a_different_epoch() {
+    let mut network = fixture();
+    network.step();
+    let initial = frame(&mut network);
+    let mut session = Session::default();
+    session.resync(initial).unwrap();
+    network.step();
+    let current = frame(&mut network);
+    let mut invalid = current.clone();
+    invalid.sites[0].local_seconds += 3600.;
+    assert!(session.push(invalid).is_err());
+    let mut invalid = current.clone();
+    invalid.clock.utc += chrono::TimeDelta::seconds(1);
+    assert!(session.push(invalid).is_err());
+    let mut invalid = current.clone();
+    invalid.clock = kwt_server::NetworkClock::at(
+        invalid.clock.epoch + chrono::TimeDelta::days(1),
+        invalid.tick,
+    );
+    assert!(session.push(invalid).is_err());
+    session.push(current).unwrap();
 }

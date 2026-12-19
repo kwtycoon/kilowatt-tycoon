@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 import inventory
 import work
 from aiohttp import ClientError, ClientSession, ClientTimeout, web
-from runtime import PADS, Runner, stamp
+from runtime import PADS, Runner
 from stations import Station
 
 from openadr import Ven
@@ -134,7 +134,7 @@ async def snapshot(request):
             "protocol": next(
                 (s.protocol for s in request.app[STATIONS].values()), None
             ),
-            "utc": stamp(),
+            "utc": r.utc,
             "sequence": r.seq,
             "epoch": r.epoch,
             "revision": 1,
@@ -337,7 +337,7 @@ async def serve(args):
     runner = Runner(args.binary, args.state, args.mode, json.dumps(identity))
     tasks = []
     try:
-        await runner.start()
+        await runner.start(traffic_profile=args.traffic_profile)
         runner.listeners.append(work.project)
         stations = (
             {n: Station(runner, n, args.protocol, args.remote_start) for n in PADS}
@@ -409,6 +409,10 @@ if __name__ == "__main__":
         "--remote-start",
         action="store_true",
         help="wait for a CSMS start request after fitting",
+    )
+    parser.add_argument(
+        "--traffic-profile", choices=["realistic", "accelerated"], default="realistic",
+        help="arrival profile for a new state directory",
     )
     parser.add_argument("--port", type=int, default=8765)
     with contextlib.suppress(KeyboardInterrupt):

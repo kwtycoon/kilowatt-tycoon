@@ -11,7 +11,7 @@ import { loadGuest } from '../../tools/network/guest.mjs'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
 const assets = resolve(root, process.env.KWT_GAME_DIST ?? 'dist')
-const guest = resolve(root, process.env.CARGO_TARGET_DIR ?? 'target', 'wasm-company')
+const guest = resolve(root, process.env.KWT_COMPANY_DIST ?? resolve(process.env.CARGO_TARGET_DIR ?? root + 'target', 'wasm-company'))
 const url = 'http://game.test'
 const state = page => page.evaluate(() => window.__kwtycoon_bridge)
 const take = page => page.evaluate(() => JSON.parse(wasmBindings.networkTakeIntents() ?? 'null'))
@@ -78,21 +78,41 @@ async function checkPriceSigns(page) {
   }
 }
 
-async function intent(page, name, revision) {
+async function request(page, name, revision) {
   await button(page, name)
   const batch = await take(page)
   assert.equal(batch?.revision, revision, name + ' grant')
   assert.equal(batch.intents.length, 1, name + ' submitted more than once')
-  return batch.intents[0]
+  assert.equal(batch.requests.length, batch.intents.length)
+  assert.ok(Number.isSafeInteger(batch.requests[0]) && batch.requests[0] > 0)
+  return { intent: batch.intents[0], id: batch.requests[0] }
 }
+
+async function intent(page, name, revision) {
+  return (await request(page, name, revision)).intent
+}
+
+async function reply(page, id, outcome, expected = true) {
+  const accepted = await page.evaluate(({ id, outcome }) =>
+    wasmBindings.networkOutcome(id, JSON.stringify(outcome)), { id, outcome })
+  assert.equal(accepted, expected)
+  await paint(page)
+}
+
+const feedback = (page, text) => page.waitForFunction(text =>
+  window.__kwtycoon_bridge?.feedback?.includes(text), text)
 
 async function observe(page, snapshot, index = 0) {
   const site = snapshot.sites[index]
-  await page.waitForFunction(({ id, kw, energy }) => {
+  await page.waitForFunction(({ id, kw, energy, day, seconds }) => {
     const b = window.__kwtycoon_bridge
     return b?.perspective && b.viewed_site_id === id && Math.abs(b.site_kw - kw) < 0.001 &&
-      Math.abs(b.energy_kwh - energy) < 0.00001
-  }, { id: site.id, kw: site.grid.vehicle_kw, energy: snapshot.sites.reduce((n, s) => n + s.energy.vehicle, 0) })
+      Math.abs(b.energy_kwh - energy) < 0.00001 && b.day_number === day &&
+      Math.abs(b.game_time - seconds) < 0.01
+  }, {
+    id: site.id, kw: site.grid.vehicle_kw, energy: snapshot.delivered_wh / 1000,
+    day: snapshot.clock.utc_day, seconds: site.local_seconds
+  })
 }
 
 async function send(page, snapshot, resync = false, tick = snapshot.tick) {
@@ -105,12 +125,21 @@ async function send(page, snapshot, resync = false, tick = snapshot.tick) {
 test('two game tabs share one network through handoff and mid-charge restore', { timeout: 480_000 }, async t => {
   const { freshGuest } = loadGuest(guest, 'wasm_company', 'GameCompany')
   const Trial = freshGuest()
+  // Cross UTC New Year without crossing a local midnight at any site.
+  const origin = Date.parse('2027-12-31T23:59:40Z')
+  const offsets = [-43200, -28800, 19800, 36000]
   const sites = ['Express', 'Edison', 'FirstStreet', 'EightBay'].map((layout, i) => ({
-    layout, site: i + 1, start: 43200, seed: 42, supervised: i === 0,
-    random_faults: false, arrivals_until: i === 0 ? 30 : 0
+    layout, site: i + 1, utc_offset_seconds: offsets[i], seed: 42, supervised: i === 0,
+    traffic_profile: 'accelerated', random_faults: false, arrivals_until: i === 0 ? 30 : 0
   }))
-  let network = new Trial(JSON.stringify(sites))
-  const step = (n = 30) => JSON.parse(network.advance(n))
+  let network = Trial.live('local', origin, JSON.stringify(sites))
+  const step = (n = 30) => {
+    const frame = JSON.parse(network.advance(n))
+    assert.equal(frame.clock.tick, frame.tick)
+    assert.equal(Date.parse(frame.clock.utc), origin + Math.floor(frame.tick * 1000 / frame.clock.hz))
+    return frame
+  }
+  const opening = step(1)
   let contact = step()
   while (!contact.sites[0].outlets[0].awaiting_admission && contact.tick < 1500) contact = step()
   assert.equal(contact.sites[0].visits['visit-00000'].stage, 'seated')
@@ -121,7 +150,6 @@ test('two game tabs share one network through handoff and mid-charge restore', {
       ...(process.platform === 'darwin' ? ['--use-gl=angle', '--use-angle=metal', '--enable-gpu']
         : ['--enable-unsafe-swiftshader'])],
   })
-  t.after(() => browser.close())
   const ctx = await browser.newContext({ viewport: { width: 1600, height: 900 }, hasTouch: true, reducedMotion: 'reduce' })
   await ctx.route('**/*', route => {
     const request = new URL(route.request().url())
@@ -131,6 +159,21 @@ test('two game tabs share one network through handoff and mid-charge restore', {
     return route.fulfill({ path: file })
   })
   const errors = []
+  t.after(async () => {
+    if (!t.passed) {
+      for (const error of errors) t.diagnostic(error)
+      for (const [i, page] of ctx.pages().entries()) {
+        const last = await state(page).catch(() => null)
+        if (last) t.diagnostic(JSON.stringify({ tab: i, state: last.app_state, feedback: last.feedback,
+          notices: last.notices, buttons: Object.entries(last.elements ?? {})
+            .filter(([key, box]) => key.startsWith('Button_') && box.width > 0).map(([key]) => key) }))
+        if (process.env.KWT_HUD_CAPTURES) {
+          await page.screenshot({ path: resolve(process.env.KWT_HUD_CAPTURES, 'failure-' + i + '.png'), timeout: 4000 }).catch(() => {})
+        }
+      }
+    }
+    await browser.close()
+  })
   async function open(yours) {
     const p = await ctx.newPage()
     p.setDefaultTimeout(45_000)
@@ -138,11 +181,11 @@ test('two game tabs share one network through handoff and mid-charge restore', {
     p.on('console', m => { if (/panicked|unreachable/.test(m.text())) errors.push(m.text()) })
     await p.goto(url + '/?network&mute=1', { waitUntil: 'domcontentloaded' })
     await p.waitForFunction(() => !!window.wasmBindings?.networkSnapshot)
-    await send(p, contact, true)
+    await send(p, opening, true)
     await grant(p, 1, 'A', yours)
     await p.waitForFunction(() => window.__kwtycoon_bridge?.app_state === 'Playing' &&
       document.getElementById('game-launch').hidden && performance.getEntriesByName('kw-station-drawn').length)
-    await observe(p, contact)
+    await observe(p, opening)
     return p
   }
   const a = await open(true)
@@ -174,7 +217,7 @@ test('two game tabs share one network through handoff and mid-charge restore', {
     }
   }
   async function submit(p, name, revision, site = 1) {
-    const { command } = await intent(p, name, revision)
+    const { intent: { command }, id } = await request(p, name, revision)
     assert.equal(command.network_id, contact.network_id)
     assert.equal(command.site, site)
     assert.equal(command.installation, 0)
@@ -184,18 +227,53 @@ test('two game tabs share one network through handoff and mid-charge restore', {
     }
     const outcome = JSON.parse(network.execute(JSON.stringify(command)))
     assert.ok(['applied', 'pending'].includes(outcome.status), outcome.reason)
+    await reply(p, id, outcome)
+    if (name === 'Increase EnergyPrice') {
+      await feedback(p, 'Price per kWh')
+      await reply(p, id, outcome, false)
+    }
+    if (name === 'Admit visit') await feedback(p, 'Waiting for charging to start')
     return command.action
   }
+
+  // A transient event only raises the bell once. Reading the history or
+  // following the card to this exact contact is independent in each tab.
+  await sendBoth(updates(opening, contact))
+  for (const p of tabs) await p.waitForFunction(() => window.__kwtycoon_bridge.unread === 1)
+  await button(a, 'Review visit')
+  await shown(a, 'Admit visit')
+  assert.equal((await state(a)).unread, 0)
+  assert.equal((await state(b)).unread, 1)
+  assert.equal(await take(a), null)
+  await button(a, 'Close inspector')
+  await tap(b, 'Notifications')
+  await b.waitForFunction(() => window.__kwtycoon_bridge.unread === 0)
+  await shown(b, 'Achievements')
+  await key(b, 'Escape')
+  assert.equal(await take(b), null)
 
   // Normal game drawers, in both tabs. Opening any of them is local.
   for (const page of tabs) {
     assert.equal((await state(page)).speed, 'RealTime')
     const select = page === b ? tap : button
     await select(page, 'Manage station')
-    await shown(page, 'Garage', false)
-    for (const name of ['Operations', 'Reports', 'Power controls', 'Running costs', 'Pricing']) {
+    await shown(page, 'Garage')
+    for (const name of ['Garage', 'Operations', 'Reports', 'Power controls', 'Running costs', 'Pricing']) {
       await select(page, name)
       await shown(page, 'Back to Manage')
+      await paint(page)
+      if (process.env.KWT_HUD_CAPTURES) {
+        await page.screenshot({ path: resolve(process.env.KWT_HUD_CAPTURES, (page === a ? 'owner-' : 'observer-') + name + '.png') })
+      }
+      if (name === 'Garage') {
+        const label = 'Inspect ' + contact.sites[0].property.cabinets[0].name
+        await select(page, label)
+        await shown(page, 'Close inspector')
+        assert.equal(await take(page), null)
+        await select(page, 'Close inspector')
+        await select(page, 'Manage station')
+        continue
+      }
       if (name !== 'Pricing') await select(page, 'Back to Manage')
     }
     await shown(page, 'Increase EnergyPrice')
@@ -207,11 +285,27 @@ test('two game tabs share one network through handoff and mid-charge restore', {
   await checkPriceSigns(b)
   await tap(b, 'Increase EnergyPrice')
   assert.equal(await take(b), null, 'an observer cannot change a price')
+  await feedback(b, 'View only')
+  const observerNotices = (await state(b)).notices
+  // The host has a newer installation. No rollback or rejection should
+  // affect another tab, or commit a price before a company observation.
+  const stale = await request(a, 'Increase EnergyPrice', 1)
+  const rejection = JSON.parse(network.execute(JSON.stringify({ ...stale.intent.command, installation: 99 })))
+  assert.equal(rejection.status, 'rejected')
+  await reply(a, stale.id, rejection)
+  await feedback(a, rejection.reason)
+  assert.ok((await state(a)).notices.includes('Price per kWh'))
+  assert.deepEqual((await state(b)).notices, observerNotices, 'a rejection stays in the requesting tab')
+  await reply(a, stale.id, rejection, false)
+  const idleChange = await submit(a, 'Increase IdleFee', 1)
+  assert.deepEqual(idleChange, { kind: 'strategy', control: 'IdleFee', decrease: false })
   const price = await submit(a, 'Increase EnergyPrice', 1)
   assert.deepEqual(price, { kind: 'strategy', control: 'EnergyPrice', decrease: false })
   const priced = updates(contact, step(1))
   assert.ok(Math.abs(priced.sites[0].price - contact.sites[0].price - 0.05) < 0.0001)
   assert.equal(priced.sites[1].price, contact.sites[1].price)
+  assert.equal(priced.sites[0].property.strategy.idle_fee_min, 0.55)
+  assert.equal(priced.sites[1].property.strategy.idle_fee_min, 0.50)
   await sendBoth(priced)
   // The same comparison is available to both players. Only the owner
   // gets the purchase action and neither tab can spend locally.
@@ -246,6 +340,7 @@ test('two game tabs share one network through handoff and mid-charge restore', {
   const start = updates(upgraded, step())
   assert.ok(start.sites[0].outlets[0].kw > 60)
   await sendBoth(start)
+  await feedback(a, 'Charging started')
   await shown(a, 'Admit visit', false)
   await shown(b, 'Limit to 60 kW', false)
   const cap = await submit(a, 'Limit to 60 kW', 1)
@@ -342,6 +437,8 @@ test('two game tabs share one network through handoff and mid-charge restore', {
   network.free()
   network = freshGuest().restore(checkpoint)
   const resumed = step()
+  assert.equal(opening.clock.utc_day, 1)
+  assert.equal(resumed.clock.utc_day, 2)
   const outlet = resumed.sites[0].outlets[0]
   assert.equal(outlet.kw, 50)
   assert.equal(outlet.attempt, 1)
@@ -408,6 +505,88 @@ test('two game tabs share one network through handoff and mid-charge restore', {
   assert.equal(complete.company.game.sessions_completed, 1)
   assert.equal(complete.sites[0].outlets[0].receipts, 1)
   await sendBoth(updates(uncapped, complete))
+  const idle = complete.sites[0].property.cabinets[0].idle
+  assert.equal(idle.per_minute, 0.55)
+  assert.equal(idle.end, null, 'the completed visit still occupies the plug')
+  // Save again after the meter has closed. There must be one fee on
+  // unplug, even if no tab controls the network during the handoff.
+  const twin = freshGuest().restore(network.checkpoint())
+  let leftSite = complete
+  while (leftSite.sites[0].property.cabinets[0].idle.end == null && leftSite.tick < complete.tick + 600) {
+    leftSite = step(30)
+    assert.deepEqual(JSON.parse(twin.advance(30)), leftSite)
+  }
+  twin.free()
+  const released = leftSite.sites[0].property.cabinets[0].idle
+  const feeCents = Math.round((released.end - idle.start) * 55 / 60)
+  assert.ok(feeCents > 0)
+  assert.equal(leftSite.cash_cents, complete.cash_cents + feeCents)
+  assert.equal(leftSite.company.game.sessions_completed, 1)
+  assert.equal(leftSite.sites[0].outlets[0].receipts, 1)
+  assert.equal(leftSite.delivered_wh, complete.delivered_wh)
+  await sendBoth(updates(complete, leftSite))
+  const final = step(30)
+  assert.equal(final.cash_cents, leftSite.cash_cents)
+  assert.equal(final.company.activity.filter(a => a.event.IdleFee).length, 1)
+  await sendBoth(updates(leftSite, final))
+  for (const p of tabs) assert.equal(await take(p), null)
+  network.free()
+
+  // A separate saved network has the same template at two sites. There is
+  // no first-site fault and no customer visit to hide an operator action.
+  network = freshGuest().live('service', origin, JSON.stringify(sites.slice(0, 2)))
+  const charger = JSON.parse(network.equipment()).find(c => c.id.location === 2).id
+  network.configure_scenario(JSON.stringify({
+    faults: [{ tick: 1, charger, fault: 'ground_fault' }],
+    technician: { available_from: 1, available_until: 9000, travel_ticks: 90, repair_ticks: 90 },
+  }))
+  const detect = { network_id: 'service', site: 2, installation: 0, action: { kind: 'upgrade', id: 'OemDetect' } }
+  assert.equal(JSON.parse(network.execute(JSON.stringify(detect))).status, 'applied')
+  let incident = step()
+  for (let i = 0; i < 15 && !incident.sites[1].outlets[0].fault_reported; i++) incident = step()
+  const second = incident.sites[1]
+  assert.ok(second.outlets[0].fault_reported)
+  const row = 'Inspect ' + second.property.cabinets[0].name + ' at ' + second.name + ' #' + second.id
+  for (const p of tabs) {
+    await send(p, incident, true)
+    await grant(p, 6, 'A', p === a)
+    await observe(p, incident)
+    await paint(p)
+    assert.equal((await state(p)).unread, 0, 'joining an incident restores history without replay')
+    await button(p, 'Manage station')
+    await button(p, 'Operations')
+    await button(p, row)
+    await observe(p, incident, 1)
+    await shown(p, 'Close inspector')
+    assert.equal(await take(p), null, 'following a cross-station fault is local')
+  }
+  await button(b, 'Dispatch technician')
+  assert.equal(await take(b), null)
+  const repair = await request(a, 'Dispatch technician', 6)
+  assert.deepEqual(repair.intent.command.charger_id, charger)
+  assert.equal(repair.intent.command.action.incident, second.incidents[0])
+  const booked = JSON.parse(network.execute(JSON.stringify(repair.intent.command)))
+  assert.equal(booked.status, 'pending')
+  await reply(a, repair.id, booked)
+  await feedback(a, 'Service requested')
+  const enRoute = updates(incident, step())
+  assert.ok(Object.values(enRoute.calendar.orders).some(job => job.status === 'Travelling'))
+  for (const p of tabs) {
+    await send(p, enRoute)
+    await observe(p, enRoute, 1)
+  }
+  let repaired = enRoute
+  while (repaired.tick < 6000 && !Object.values(repaired.calendar.orders).some(job => job.status === 'Resolved')) {
+    repaired = step()
+  }
+  assert.equal(repaired.sites[1].outlets[0].active_fault, null)
+  assert.equal(Object.keys(repaired.calendar.orders).length, 1)
+  for (const p of tabs) {
+    await send(p, updates(enRoute, repaired))
+    await observe(p, repaired, 1)
+    assert.equal(await take(p), null)
+  }
+  await feedback(a, 'Repair complete')
   assert.deepEqual(errors, [])
   network.free()
 })

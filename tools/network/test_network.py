@@ -38,17 +38,57 @@ class Network(IsolatedAsyncioTestCase):
         if self.r:
             await self.r.close()
 
-    async def boot(self, mode="local", initial=None):
+    async def boot(self, mode="local", initial=None, epoch=None):
         if self.r:
             await self.r.close()
         self.r = Runner(BINARY, self.path, mode)
-        await self.r.start(initial)
+        await self.r.start(initial, traffic_profile="accelerated", epoch=epoch)
         return self.r
 
+    async def test_dispatch_eta_round_trips_at_subsecond_tick_boundaries(self):
+        r = await self.boot()
+        for tick in (0, 1, 2, 3, 29, 30, 31, 86_400 * HZ + 1):
+            eta = work.instant(r, tick)
+            command = work.normalize(r, {"type": "dispatch", "window_utc": [eta, eta]})
+            self.assertEqual(command["window"], [tick, tick])
+        with self.assertRaises(ValueError):
+            before = work.instant(r, -1)
+            work.normalize(r, {"type": "dispatch", "window_utc": [before, before]})
+
+    async def test_live_clock_catchup_and_repeated_local_hour(self):
+        epoch = int(datetime(2026, 11, 1, 5, 59, 59, tzinfo=UTC).timestamp())
+        r = await self.boot(epoch=epoch)
+        self.assertEqual(r.utc, "2026-11-01T05:59:59Z")
+        await r.drive(lambda: r.tick == HZ, now_ms=lambda: (epoch + 1) * 1000)
+        self.assertEqual(r.utc, "2026-11-01T06:00:00Z")
+        self.assertEqual(r.state["sites"][0]["utc_offset_seconds"], -5 * 3600)
+        self.assertEqual(r.state["sites"][0]["local_seconds"], 3600)
+        self.assertEqual(r.feed[-1]["utc"], r.utc)
+        self.assertEqual(r.state["sites"][1]["utc_offset_seconds"], -7 * 3600)
+        r = await self.boot()
+        self.assertEqual(r.epoch, epoch)
+        self.assertEqual(r.tick, HZ)
+        # Move backwards, hold time, then deliver a late wake.
+        times = iter([epoch * 1000, (epoch + 1) * 1000])
+        async def wait(_):
+            self.assertEqual(r.tick, HZ)
+        with patch("runtime.asyncio.sleep", wait):
+            await r.drive(lambda: r.tick == HZ + 1,
+                          now_ms=lambda: next(times, (epoch + 2) * 1000))
+        self.assertEqual(r.utc, "2026-11-01T06:00:00.033Z")
+        east, west = r.state["sites"]
+        self.assertAlmostEqual(east["local_seconds"], 3600 + 1 / HZ)
+        self.assertAlmostEqual(west["local_seconds"], 23 * 3600 + 1 / HZ)
+        self.assertEqual(east["utc_offset_seconds"], -5 * 3600)
+        self.assertEqual(r.clock["next_tick_ms"], (epoch + 1) * 1000 + 67)
+        resumed = await self.boot()
+        self.assertEqual(resumed.state, r.state)
+
     async def test_replay_ownership_and_input_identity(self):
-        conf = configs("local", int(time.time()))
-        conf[0]["start"] = 86400 - 24
-        r = await self.boot(initial=conf)
+        epoch = int(time.time())
+        conf = configs("local", epoch, "accelerated")
+        conf[0]["utc_offset_seconds"] = 86400 - 24 - epoch % 86400
+        r = await self.boot(initial=conf, epoch=epoch)
         with self.assertRaises(RuntimeError):
             Runner(BINARY, self.path)
         cost = action("price", price=0.48)
@@ -79,7 +119,7 @@ class Network(IsolatedAsyncioTestCase):
         self.assertEqual((await self.boot()).state, expected)
 
     async def test_snapshot_then_only_the_committed_tail(self):
-        r = await self.boot(initial=configs("local", 0))
+        r = await self.boot(initial=configs("local", 0, "accelerated"))
         r.submit("operator", "before", action("price", price=0.49))
         await r.step()
         await r.replay(42 * HZ, [])
@@ -106,7 +146,7 @@ class Network(IsolatedAsyncioTestCase):
         self.assertEqual(retry["tick"], 1)
 
     async def test_legacy_journal_upgrades_and_corruption_fails_closed(self):
-        r = await self.boot(initial=configs("local", 0))
+        r = await self.boot(initial=configs("local", 0, "accelerated"))
         r.submit("operator", "one", action("price", price=0.58))
         await r.step()
         expected = r.state
@@ -131,7 +171,7 @@ class Network(IsolatedAsyncioTestCase):
         self.assertEqual((await self.boot()).tick, committed["tick"])
 
     async def test_observers_permissions_and_dispatch(self):
-        r = await self.boot(initial=configs("local", 0))
+        r = await self.boot(initial=configs("local", 0, "accelerated"))
         await r.step()
         keys = credentials(self.path)
         app = application(r, keys, {})
@@ -210,9 +250,12 @@ class Network(IsolatedAsyncioTestCase):
         app.router.add_get("/{name}", peer.handle)
         async with TestServer(app) as backend, ClientSession() as client:
             url = str(backend.make_url("/").with_scheme("ws"))
+            # The test has already replayed 40 seconds. Pace new steps
+            # from the replay boundary without waiting 40 wall seconds.
+            base_ms = r.clock["next_tick_ms"] - time.monotonic_ns() // 1_000_000
             tasks = [
                 asyncio.create_task(s.connect(client, url)),
-                asyncio.create_task(r.drive()),
+                asyncio.create_task(r.drive(now_ms=lambda: base_ms + time.monotonic_ns() // 1_000_000)),
             ]
             try:
                 await until(
@@ -332,10 +375,10 @@ class Network(IsolatedAsyncioTestCase):
         self.assertEqual(s.unit["receipts"], 0)
 
     async def test_technician_travel_repair_and_release_replay(self):
-        config = configs("local", 0)
+        config = configs("local", 0, "accelerated")
         for c in config:
             c["arrivals_until"] = 0
-            c["start"] = 0
+            c["utc_offset_seconds"] = 0
         r = await self.boot(initial=config)
         r.listeners.append(work.project)
         await r.step()
@@ -411,15 +454,19 @@ class Network(IsolatedAsyncioTestCase):
         await r.step()
         s = Station(r, "DC-01")
         s.online = True
-        pending = asyncio.create_task(s.limit("profile", 0, time.time() + 60, 20))
+        pending = asyncio.create_task(s.limit("profile", 0, r.epoch + 2, 20))
         await asyncio.sleep(0)
         await r.step()
         self.assertTrue(await pending)
         self.assertEqual(s.unit["limit"], 0)
         r = await self.boot("hybrid")
         s = Station(r, "DC-01")
-        with patch("stations.time.time", return_value=time.time() + 120):
-            await r.step()
+        self.assertEqual(s.unit["limit_until"], 2 * HZ)
+        # Even after a delayed wake, charge each missing interval against
+        # its original constraint, then expire exactly at the UTC deadline.
+        await r.drive(lambda: r.tick >= 2 * HZ, now_ms=lambda: (r.epoch + 120) * 1000)
+        self.assertEqual(s.unit["limit"], 0)
+        await r.step()
         self.assertIsNone(s.unit["limit"])
         self.assertIsNone(r.get("limit/DC-01"))
 
@@ -525,7 +572,7 @@ class Network(IsolatedAsyncioTestCase):
             async with client.get(url, headers=auth) as response:
                 self.assertEqual(response.headers["X-Total-Count"], "2")
                 self.assertIn("next", response.links)
-            await asyncio.sleep(0.005)
+            await r.step()
             catalog = await inventory.pull(r, client, url, partner)
             self.assertEqual(len(catalog["rows"]), 7)
             self.assertTrue(all(row["model"] for row in catalog["rows"].values()))
@@ -535,7 +582,7 @@ class Network(IsolatedAsyncioTestCase):
             )
             await r.step()
             # date_to is exclusive to the millisecond.
-            await asyncio.sleep(0.005)
+            await r.step()
             catalog = await inventory.pull(r, client, url, partner)
             self.assertEqual(len(catalog["rows"]), 7)
             self.assertEqual(
@@ -646,6 +693,7 @@ class Network(IsolatedAsyncioTestCase):
             )
 
         partner = web.Application()
+        partner[inventory.RUNNER] = r
         partner.router.add_get("/locations", page)
         async with TestServer(partner) as peer, ClientSession() as client:
             url = str(peer.make_url("/locations"))

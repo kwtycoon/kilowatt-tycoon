@@ -121,7 +121,7 @@ fn finish(kind: SiteArchetype, weather: WeatherType) -> Vec4 {
         SiteArchetype::Frostpeak => (0.92, 0.16, 0.),
         SiteArchetype::Marina => (0.85, 0.02, 0.),
         SiteArchetype::GasStation => (1., 0.04, 1.),
-        SiteArchetype::ParkingLot => (0.90, 0.06, 0.),
+        SiteArchetype::ParkingLot | SiteArchetype::Curbside => (0.90, 0.06, 0.),
         SiteArchetype::ScooterHub => (0.67, 0.08, 3.),
         SiteArchetype::FleetDepot => (0.46, 0.26, 2.),
         SiteArchetype::Dirtworks => (0.69, 0.36, 2.),

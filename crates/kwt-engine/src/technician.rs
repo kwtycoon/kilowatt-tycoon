@@ -153,7 +153,9 @@ pub struct QueuedDispatch {
 }
 
 /// Technician status
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize,
+)]
 pub enum TechStatus {
     /// Technician is idle and available for dispatch
     #[default]
