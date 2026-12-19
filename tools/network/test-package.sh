@@ -71,7 +71,7 @@ import { readFileSync } from 'node:fs'
 import { initSync, release_manifest } from '@kwt/host'
 const manifestUrl = new URL(import.meta.resolve('@kwt/host/manifest.json'))
 const { bindings, ...compatibility } = JSON.parse(readFileSync(manifestUrl))
-for (const guide of ['README.md', 'PROTOCOL_SUPPORT.md']) {
+for (const guide of ['README.md', 'PROTOCOL_SUPPORT.md', 'EMBEDDING.md']) {
   const text = readFileSync(new URL(guide, manifestUrl), 'utf8')
   for (const [, link] of text.matchAll(/\]\(([^)]+)\)/g)) {
     if (link.startsWith('https://')) continue
@@ -91,6 +91,19 @@ initSync({ module })
 assert.deepEqual(JSON.parse(release_manifest()), compatibility)
 console.log('Verified all host bindings, digests and compatibility metadata')
 JS
+# Compile the installed guide verbatim. This example must run on Node
+# with no DOM libraries or imports from the application source tree.
+node --input-type=module <<'JS'
+import { readFileSync, writeFileSync } from 'node:fs'
+const guide = readFileSync('node_modules/@kwt/host/EMBEDDING.md', 'utf8')
+const sample = guide.match(/^```ts\n([\s\S]*?)^```$/m)
+if (!sample) throw new Error('Missing embedding guide example')
+writeFileSync('guide.ts', sample[1])
+JS
+"$compiler" --target es2022 --lib ES2022 --module nodenext --strict --outDir compiled \
+  --typeRoots "$(dirname "$compiler")/../@types" --types node guide.ts
+node compiled/guide.js > /dev/null
+echo "Ran the installed TypeScript embedding guide"
 # A Rust backend supplies its own compatibility information. Verify the
 # HTTP entry point can run without importing the company's Wasm guest.
 cp "$checks/test-serve.mjs" .

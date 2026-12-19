@@ -173,7 +173,7 @@ Sam receives the same revision and owner with `yours: false` and `waiting: true`
 
 ### Feedback and activity
 
-For each `{ id, intent }` in `batch.requests`, execute an authorized command with `GameCompany.execute(JSON.stringify(intent.command))` and return the result to that connection using `networkOutcome(id, json)`. Forward the outcome unchanged, including its tick and event cursor. Supply a display-safe reason for host refusals. The host handles `intent.control` and sends the updated grant. Each ID correlates feedback within a connection. The host checks authority and remembers previous outcomes for retries.
+For each `{ id, intent }` in `batch.requests`, let `host.poll` check the current grant and execute the command. With a custom policy, check authorization, call `executeGame(company, intent.command)` and return the result to that connection using `networkOutcome(id, JSON.stringify(outcome))`. Forward the outcome unchanged, including its tick and event cursor. Supply a display-safe reason for host refusals. The host handles `intent.control` and sends the updated grant. Each ID correlates feedback within a connection. The host checks authority and remembers previous outcomes for retries.
 
 For a reboot, bind `fault_revision` to the selected outlet in the displayed frame. Two successive faults may both have no technician ticket. The host checks the current installation, charger and fault revision and chooses a soft reboot for communication or payment issues, or a hard reboot for firmware. The two cooldowns are independent.
 
@@ -187,7 +187,7 @@ The company keeps the latest 48 activity records, including changes between snap
 
 Start the shared Company with a [UTC epoch and site offsets](PROTOCOL_INTEGRATION.md#follow-utc-or-replay-the-same-run). Every tab receives the same `clock` on a snapshot, even if it views a different station. UTC controls the company reporting day. The selected site's `local_seconds` controls its displayed time, tariff and demand. The host services overdue ticks and records changes to local offsets. Clients interpolate motion between accepted frames, retain the last committed readings during a disconnection and resync on a new timeline. Connected play has no local pause or speed control.
 
-For an external CSMS, create the owner with `GameCompany.live(id, Date.now(), sitesJson)`, then attach an `OcppStation` for each cabinet. Restore the owner and adapters together on restart. The host catches up from the saved epoch with `ticks_due(Date.now())`. The solo game's `OCPP_ENDPOINT` stream follows its own game speed. Connected play leaves external connections with the host.
+For an external CSMS, call `createCompany({ networkId, sites })` and [attach the adapters](EMBEDDING.md#attach-charging-protocols-in-node) to that same company. Restore the owner and adapters together on restart. The host catches up from the saved epoch with `ticks_due(Date.now())`. The solo game's `OCPP_ENDPOINT` stream follows its own game speed. Connected play leaves external connections with the host.
 
 The native `--network-demo` starts at simulated noon with 24 seconds of accelerated fixture traffic already processed. It uses the same Company deadlines for subsequent frames, so a slow frame delays the next update without dropping any simulation steps.
 

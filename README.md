@@ -38,7 +38,7 @@ Kilowatt Tycoon is written in Rust with [Bevy](https://bevyengine.org/). The gam
 
 ### Other ways to use the simulation
 
-The [embedding API](spec/EMBEDDING.md) includes runnable Rust and Node examples, the player connection methods and links to the OCPP and OCPI adapters.
+The [embedding API](spec/EMBEDDING.md) includes runnable Rust, Node and TypeScript examples. Use [named values](spec/EMBEDDING.md#named-values-and-message-contracts) for layouts, commands and protocol versions. The [JSON Schema](spec/embedding.schema.json) ships with the host.
 
 | Goal | Try it |
 | --- | --- |
@@ -89,7 +89,7 @@ trunk serve --locked
 
 Open [3D](http://127.0.0.1:8080/?mute=1#play) in a browser with WebGL 2 and hardware acceleration, or [start in 2D](http://127.0.0.1:8080/?view=2d&mute=1#play) to skip the 3D downloads.
 
-Run `make web` to build a matching pair of releases. Use `make web-game` or `make web-host` for just one.
+Run `make web` to build a matching pair of releases. Use `make web-game` or `make web-host` for just one. Both use the pinned tools from `npm ci --prefix v2`. The installed host has no runtime npm dependencies.
 
 | Output | Where it goes |
 | --- | --- |

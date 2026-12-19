@@ -7,10 +7,10 @@
 | One headless station | `kwt_engine::headless::Station` with the `northstar` feature | [Run a shift](../crates/kwt-engine/examples/station.rs) |
 | Multiple stations, commands and event history | `kwt_server::Network` | [Change a limit and restore](../crates/kwt-server/examples/multi_site.rs) |
 | Playable company in Rust | `kwt_company::Company` and `kwt_company::player::PlayerSessions` | [Native browser host](CONNECTED_PLAY.md#connect-to-a-native-rust-company) |
-| Playable company in Node | `GameCompany`, `Host` and `serve` from `@kwt/host/node` | [Attach an existing company](PROTOCOL_INTEGRATION.md#attach-the-game-to-an-existing-company) |
+| Playable company in Node | `Host.live` and `serve` from `@kwt/host/node` | [Attach an existing company](PROTOCOL_INTEGRATION.md#attach-the-game-to-an-existing-company) |
 | An existing backend with its own runtime | `serve` and `PlayerHost` from `@kwt/host/serve` | [Async transport](PROTOCOL_INTEGRATION.md#serve-the-page-with-a-different-backend) |
-| Worker or another Wasm runtime | `initSync` and `GameCompany` from `@kwt/host` | [Initialize the guest](PROTOCOL_INTEGRATION.md#start-a-company) |
-| Charging management and roaming | `kwt_ocpp::Station` and `kwt_ocpi::Cpo` in Rust, `OcppStation` and `OcpiCpo` in Wasm | [Rust](../examples/protocol_host.rs) · [Node](../examples/connected/protocol-host.mjs) · [Supported operations](PROTOCOL_SUPPORT.md) |
+| Worker or another Wasm runtime | `initSync` and `createCompany` from `@kwt/host` | [Initialize the guest](PROTOCOL_INTEGRATION.md#start-a-company) |
+| Charging management and roaming | `kwt_ocpp::Station` and `kwt_ocpi::Cpo` in Rust, `createStation` and `createCpo` in Wasm | [Rust](../examples/protocol_host.rs) · [Node](../examples/connected/protocol-host.mjs) · [Supported operations](PROTOCOL_SUPPORT.md) |
 
 ## Start the regular browser game from Node
 
@@ -23,24 +23,80 @@ npm install --prefix ./target/embed --offline --ignore-scripts --no-audit --no-f
 Save this as `target/embed/main.mjs` and run `node target/embed/main.mjs` from the checkout root.
 
 ```js
-import { GameCompany, Host, serve } from '@kwt/host/node'
+import { Host, Layout, serve, TrafficProfile } from '@kwt/host/node'
 
-const company = GameCompany.live('my-network', Date.now(), JSON.stringify([
-  { site: 23, layout: 'Express', seed: 42, traffic_profile: 'accelerated' },
-  { site: 41, layout: 'Edison',  seed: 37, traffic_profile: 'accelerated' },
-]))
-const host = new Host(company)
+const host = Host.live({
+  networkId: 'my-network',
+  sites: [
+    { site: 23, layout: Layout.Express, seed: 42, traffic_profile: TrafficProfile.Accelerated },
+    { site: 41, layout: Layout.Edison, seed: 37, traffic_profile: TrafficProfile.Accelerated },
+  ],
+})
 const server = await serve('./target/kwt-game-web', { host })
 const timer = setInterval(() => host.wake(Date.now()), 100)
 console.log('http://127.0.0.1:' + server.address().port + '/?network')
 process.once('SIGINT', () => server.close())
 server.once('close', () => {
   clearInterval(timer)
-  company.free()
+  host.company.free()
 })
 ```
 
 Open the printed link twice. The first tab controls the company. The second can inspect any site and request control. If your application already advances the company, omit the timer. This loopback example admits local users and keeps state in memory. Supply authentication and durable storage for deployment.
+
+## Named values and message contracts
+
+Import named values from the same entry point as the functions. Each frozen object also supplies its TypeScript type. A host that only needs the vocabulary can import `@kwt/host/contract` without initializing Wasm or Node. Keep network IDs, visit IDs, configuration values, URLs and display text in application data.
+
+| Choice | Rust | JavaScript and TypeScript | Wire value |
+| --- | --- | --- | --- |
+| Site layout | `Layout::Express` | `Layout.Express` | `"Express"` |
+| Demand | `TrafficProfile::Accelerated` | `TrafficProfile.Accelerated` | `"accelerated"` |
+| Request control | `ControlRequest::Request` | `ControlRequest.Request` | `"request"` |
+| Await physical completion | `CommandStatus::Pending` | `CommandStatus.Pending` | `"pending"` |
+| OCPP subprotocol | `kwt_ocpp::Version::V201` | `OcppVersion.V201` | `"ocpp2.0.1"` |
+| Station boot | `kwt_ocpp::v201::Action::BootNotification` | `OcppAction.BootNotification` | `"BootNotification"` |
+| OCPI inventory | `kwt_ocpi::module::LOCATIONS` | `OcpiModule.Locations` | `"locations"` |
+| Session stop | `kwt_ocpi::CommandKind::StopSession` | `OcpiCommand.StopSession` | `"STOP_SESSION"` |
+| OCPI success | `kwt_ocpi::status::SUCCESS` | `OcpiStatus.Success` | `1000` |
+
+The [JSON Schema](embedding.schema.json) ships as `@kwt/host/schema.json`. Its root is `PollRequest`. Reuse `#/definitions/SiteConfig`, `#/definitions/GameCommand`, `#/definitions/Operation` and `#/definitions/PollResponse` for other messages. The `x-kwt` extension lists the interface, tick rate, batch limit, OCPP actions per version and OCPI endpoints. The schema describes message structure. Rust checks live ownership, installation revisions, increasing request IDs and physical constraints at execution time.
+
+A site needs `site` and `layout`. Omit `arrivals_until` for continuous traffic. Use `TrafficProfile.Realistic` or `TrafficProfile.Accelerated` for presets, or a structured `{ custom: { arrivals_per_day: 120 } }` value. The object API rejects non-finite values and unsafe integers before converting to JSON. A deliberate `kw: null` clears a limit.
+
+## Attach charging protocols in Node
+
+This standalone TypeScript example configures the current cabinets, sets a ceiling before the first tick and reads the OCPI inventory. `ProtocolGroup.attach` creates one station per installed cabinet and one CPO. The embedding application connects peers and drives the [clock and protocol loop](PROTOCOL_INTEGRATION.md#follow-utc-or-replay-the-same-run).
+
+```ts
+import {
+  CommandStatus, createCompany, handleOcpi, Layout, OcpiMethod, OcpiModule, OcpiStatus,
+  OcppVersion, operate, OperationKind, ProtocolGroup, readEquipment, type SiteConfig,
+} from '@kwt/host/node'
+
+const sites: SiteConfig[] = [{ site: 1, layout: Layout.Express }]
+const company = createCompany({ networkId: 'depot', sites })
+const group = ProtocolGroup.attach(company, {
+  ocpp: OcppVersion.V201,
+  ocpi: { network_code: 'DEP' },
+})
+try {
+  const [cabinet] = readEquipment(company)
+  if (!cabinet) throw new Error('No installed cabinet')
+  const limit = operate(company, { kind: OperationKind.Limit, charger: cabinet.id, kw: 17.25 })
+  if (limit.status !== CommandStatus.Applied) throw new Error(limit.reason ?? limit.status)
+  group.sync()
+  const reply = handleOcpi(group.cpo, { method: OcpiMethod.Get, path: OcpiModule.Locations })
+  if (reply.body.status_code !== OcpiStatus.Success) throw new Error(reply.body.status_message)
+  console.log(reply.body.data)
+} finally {
+  group.free()
+}
+```
+
+`operate` is a trusted operator entry point. A player's `host.poll` uses the grant and accepts only a `GameCommand` or `ControlRequest`. A decision can be applied, pending or rejected. For a pending operation, wait for the relevant physical event. A rejection carries a reason for display. Branch on `CommandStatus`, since the wording can change.
+
+To add the game to the same simulation, pass `new Host(group.company)` to `serve`. On successful attachment the group owns the company and adapters. Free the group once after shutting down clients and timers. If attachment throws, the caller still owns the company. For different OCPP versions on one network, use `createStation` for each cabinet and pass the stations and `createCpo(company)` to the group constructor. Reconcile the station list after installation changes.
 
 ## Embed directly in Rust
 
@@ -48,7 +104,7 @@ Use `kwt-company` with its default features. This development revision is availa
 
 ```toml
 [dependencies]
-kwt-company = { git = "https://github.com/kwtycoon/kilowatt-tycoon", rev = "652d5d3ca6feaa1edb3fa0c5884e5b124b136703" }
+kwt-company = { git = "https://github.com/kwtycoon/kilowatt-tycoon", rev = "369b56cb869563339ca6d43631eb09c2d453c7f7" }
 ```
 
 This deterministic example joins one authenticated connection and advances one second. A live server supplies Unix milliseconds and schedules the steps independently of requests.
@@ -81,7 +137,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let update = players.poll(&mut company, token, now, view)?;
     assert_eq!(update.resync, Some(false));
-    assert_eq!(company.tick(), 30);
+    assert_eq!(company.tick(), HZ);
     players.leave(token);
     Ok(())
 }

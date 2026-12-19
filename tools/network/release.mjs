@@ -20,14 +20,14 @@ async function write(path, data) {
   await writeFile(path + '.tmp', JSON.stringify(data, null, 2) + '\n')
   await rename(path + '.tmp', path)
 }
-const bindings = ['kwt_host.js', 'kwt_host_bg.wasm', 'kwt_host.d.ts', 'kwt_host_bg.wasm.d.ts', 'module.d.ts', 'api.d.mts',
+const bindings = ['package.json', 'kwt_host.js', 'kwt_host_bg.wasm', 'kwt_host.d.ts', 'kwt_host_bg.wasm.d.ts', 'module.d.ts', 'api.d.mts',
   'index.mjs', 'index.d.mts', 'contract.mjs', 'contract.d.mts', 'embedding.schema.json',
   'sdk.mjs', 'sdk.d.mts', 'encode.mjs', 'examples/scenario.mjs', 'examples/protocol-host.mjs',
   'examples/node.mjs', 'examples/node.d.mts', 'examples/runtime.mjs', 'examples/wasm-host.mjs',
   'examples/protocol-group.mjs', 'examples/protocol-routes.mjs', 'examples/serve.mjs', 'examples/serve.d.mts',
   'examples/native.mjs', 'examples/connect.js']
 
-// These two guides also live in the source tree. Keep the installed
+// These guides also live in the source tree. Keep the installed
 // guides and examples usable offline, and link source-only files back to
 // the revision that packaged them. Source tarballs may have no .git.
 async function packageGuides() {
@@ -36,12 +36,17 @@ async function packageGuides() {
     ref = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
   } catch {}
   const source = 'https://github.com/kwtycoon/kilowatt-tycoon/blob/' + ref + '/spec/'
-  for (const [from, to] of [['PROTOCOL_INTEGRATION.md', 'README.md'], ['PROTOCOL_SUPPORT.md', 'PROTOCOL_SUPPORT.md']]) {
+  const guides = new Map([
+    ['PROTOCOL_INTEGRATION.md', 'README.md'],
+    ['PROTOCOL_SUPPORT.md', 'PROTOCOL_SUPPORT.md'],
+    ['EMBEDDING.md', 'EMBEDDING.md'],
+  ])
+  for (const [from, to] of guides) {
     const text = await readFile(new URL('../../spec/' + from, import.meta.url), 'utf8')
     const installed = text.replace(/\]\(([^)]+)\)/g, (_, link) => {
       const [name] = link.split('#')
-      if (!name || name === 'PROTOCOL_SUPPORT.md') return '](' + link + ')'
-      if (name === 'PROTOCOL_INTEGRATION.md') return '](' + link.replace(name, 'README.md') + ')'
+      if (!name || name === 'embedding.schema.json') return '](' + link + ')'
+      if (guides.has(name)) return '](' + link.replace(name, guides.get(name)) + ')'
       if (name.startsWith('../examples/connected/')) return '](' + link.replace('../examples/connected/', 'examples/') + ')'
       return '](' + new URL(link, source).href + ')'
     })
@@ -73,12 +78,12 @@ if (mode === 'host') {
   const info = JSON.parse(release_manifest())
   const { buildContract } = await import('./contract.mjs')
   await buildContract(root, info)
-  info.bindings = await Promise.all(bindings.map(file => fingerprint(root, file)))
-  await write(join(root, 'manifest.json'), info)
   const path = join(root, 'package.json')
   const pkg = JSON.parse(await readFile(path))
   pkg.version = info.company
   await write(path, pkg)
+  info.bindings = await Promise.all(bindings.map(file => fingerprint(root, file)))
+  await write(join(root, 'manifest.json'), info)
 } else if (mode === 'pair' || mode === 'verify') {
   const host = join(root, 'kwt-host')
   const info = JSON.parse(await readFile(join(host, 'manifest.json')))

@@ -4,9 +4,26 @@ Run two simulated charging sites in real time. The owner process keeps both site
 
 ## Integrate the game company
 
-For a new integration run `make web-host` at the repository root. The [Company guide](../../spec/PROTOCOL_INTEGRATION.md) covers the private Wasm package, OCPP 1.6J and 2.0.1, OCPI 2.3.0 and recovery of in-flight commands. The Python pilot below remains a local demonstration with its own transport.
+For a new integration run `npm ci --prefix v2` and `make web-host` at the repository root. The [Company guide](../../spec/PROTOCOL_INTEGRATION.md) covers the private Wasm package, OCPP 1.6J and 2.0.1, OCPI 2.3.0 and recovery of in-flight commands. The Python pilot below remains a local demonstration with its own transport.
 
 For a repeatable experiment, run `node target/kwt-host/examples/scenario.mjs > outcomes.json` after `make web-host`. The [two-site scenario](../../spec/PROTOCOL_INTEGRATION.md#compare-repair-decisions) checks a restore and compares two technician dispatch policies with the same traffic and faults.
+
+### Changing the embedding contract
+
+Use [Rust http](https://docs.rs/http/latest/http/method/struct.Method.html) as the model for named protocol values, [AWS SDK v3](https://github.com/aws/aws-sdk-js-v3/blob/main/clients/client-s3/src/models/enums.ts) for a value and a TypeScript type sharing one name, and [Stripe](https://github.com/stripe/openapi) for publishing the machine-readable source used to generate client code.
+
+1. Change the Rust message or action catalogue. Use an enum for a closed choice, a tagged variant for a choice with fields, and data for an application-specific ID, URL, timestamp or explanation. Keep units in names such as `kw`, `energy_wh`, `nowMs` and `repair_cost_cents`. Keep exact spellings in wire fixtures.
+2. Derive `JsonSchema` under the optional `schema` feature. Register independent inputs and outputs in [the contract test](../../tests/host_contract.rs). Inputs follow deserialization defaults. Replies follow serialization, including omitted and nullable fields. Keep operator privileges out of the player types.
+3. Regenerate the [schema](../../spec/embedding.schema.json) and inspect the diff. Follow the [interface and checkpoint rules](../../spec/PROTOCOL_INTEGRATION.md#compatibility-and-upgrades) when changing the wire. The host [packager](contract.mjs) generates frozen constants and declarations from that file. Keep a positive and a misspelled or invalid case in [the installed type check](test-contract.ts) and exercise the [runtime](test-contract.mjs).
+
+```sh
+KWT_WRITE_SCHEMA=1 cargo test --locked --no-default-features --features host-schema --test host_contract
+git diff -- spec/embedding.schema.json
+make web-host
+sh tools/network/test-package.sh
+```
+
+Normal `cargo test --locked --workspace --all-features` checks the schema without updating it. Build and type-check the host after `npm ci --prefix v2`. Consumers need only the archive.
 
 ## Embed the simulation in Rust
 
