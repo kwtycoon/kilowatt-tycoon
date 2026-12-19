@@ -62,6 +62,8 @@ def run_suite(browser, cases, target, url, soak_minutes=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--browser", choices=(*BROWSERS, "both"), default="both")
+    parser.add_argument("--native-host", type=Path, metavar="FILE",
+                        help="also run the loopback test against a compiled Rust game_host")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--smoke", action="store_true", help="only solo and installed two-tab Manage")
     mode.add_argument(
@@ -69,6 +71,12 @@ def main():
         help="sustain repairs and charging for 5 to 120 minutes per browser, default 120",
     )
     args = parser.parse_args()
+    if args.native_host:
+        if args.soak:
+            parser.error("--native-host is for the regular loopback tests")
+        if not args.native_host.is_file() or not os.access(args.native_host, os.X_OK):
+            parser.error("build the game_host executable with cargo build --locked -p kwt-company --example game_host")
+        os.environ["KWT_NATIVE_HOST"] = str(args.native_host.resolve())
     target = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
     if not (target / "kwt-web-release.json").is_file():
         parser.error(f"missing game and host under {target}. Build both with make web")

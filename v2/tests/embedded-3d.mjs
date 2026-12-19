@@ -5,17 +5,24 @@ import { installHost } from './installed-host.mjs'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { button, embeddedTab, feedback, gameContext, mesa, shown, state } from './game-page.mjs'
+import { button, click, embeddedTab, feedback, gameContext, mesa, shown, state } from './game-page.mjs'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
 const game = resolve(root, process.env.KWT_GAME_DIST ?? 'target/kwt-game-web')
 
-test('installed host connects two game tabs and handles a lost response', {
-  timeout: mesa ? 1_200_000 : 360_000,
-}, async t => {
+const options = { timeout: mesa ? 1_200_000 : 360_000 }
+test('installed host connects two game tabs and handles a lost response', options, t => exercise(t))
+if (process.env.KWT_NATIVE_HOST) {
+  test('native Rust company connects two game tabs and handles a lost response', options,
+    t => exercise(t, process.env.KWT_NATIVE_HOST))
+}
+
+async function exercise(t, executable) {
   const host = installHost(t, root)
-  const { serve } = await import(pathToFileURL(join(host, 'examples/serve.mjs')))
-  const server = await serve(game)
+  const load = name => import(pathToFileURL(join(host, 'examples', name + '.mjs')))
+  const server = executable
+    ? await (await load('native')).serveNative(game, executable)
+    : await (await load('serve')).serve(game)
   t.after(() => server.close())
   const url = 'http://127.0.0.1:' + server.address().port
   const errors = []
@@ -45,6 +52,14 @@ test('installed host connects two game tabs and handles a lost response', {
   const b = await embeddedTab(ctx, url, errors)
   await shown(a, 'Release control')
   await shown(b, 'Release control', false)
+  if (executable) {
+    // The native host supplies its own network with nonconsecutive IDs.
+    assert.equal((await state(a)).viewed_site_id, 23)
+    await button(b, 'Choose station')
+    await click(b, 'VisitSite_41')
+    await b.waitForFunction(() => window.__kwtycoon_bridge.viewed_site_id === 41)
+    assert.equal((await state(a)).viewed_site_id, 23)
+  }
   const price = async page => {
     await button(page, 'Manage station')
     await button(page, 'Pricing')
@@ -64,6 +79,11 @@ test('installed host connects two game tabs and handles a lost response', {
   assert.deepEqual(writes[0], writes[1])
   assert.deepEqual(writes[0].replies.map(reply => reply.request), writes[0].batch.requests.map(entry => entry.id))
   assert.equal(writes[0].replies[0].outcome.status, 'applied')
+  if (executable) {
+    const { command } = writes[0].batch.requests[0].intent
+    assert.equal(command.network_id, 'native')
+    assert.equal(command.site, 23)
+  }
   loseReplyOn = undefined
   const before = (await state(a)).game_time
   await button(b, 'Network control')
@@ -82,4 +102,4 @@ test('installed host connects two game tabs and handles a lost response', {
     await shown(tab, 'Network control')
   }
   assert.deepEqual(errors, [])
-})
+}

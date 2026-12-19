@@ -26,6 +26,21 @@ The page polls in order, retries a lost command response once with the same requ
 
 To use your own company, [attach the Node server](PROTOCOL_INTEGRATION.md#attach-the-game-to-an-existing-company) with `serve(directory, { host: new Host(company) })`. Your scheduler retains control of time and your application owns shutdown. You can also use `Host.join`, `Host.poll` and `Host.leave` with your own private transport.
 
+## Connect to a native Rust company
+
+After `make web`, run these commands from the checkout root. On Windows use `game_host.exe`.
+
+```sh
+cargo build --locked -p kwt-company --example game_host
+node target/kwt-host/examples/native.mjs target/kwt-game-web target/debug/examples/game_host
+```
+
+Open the printed URL in two tabs. The [Rust application](../crates/kwt-company/examples/game_host.rs) supplies Express at site 23 and Edison at site 41. Switch the observer to site 41. Keep the controller on site 23 and raise its price in Manage. The observer can inspect either station and request control. The native application owns both sites, advances them even with no open tabs, and limits catch-up to 30 ticks per wake.
+
+The [loopback bridge](../examples/connected/native.mjs) starts the executable as a child process. It serves the same game and [connection script](../examples/connected/connect.js) used by the Wasm demo. It checks the Rust application's compatibility data, assigns tokens and forwards private requests over standard input and output. The browser receives only its own response. On Ctrl+C the server closes the pipe. This demo keeps state in memory.
+
+For your own Rust HTTP service, [handle the player batch](#handle-a-batch-in-rust) directly. You can also supply [asynchronous handlers](PROTOCOL_INTEGRATION.md#serve-the-page-with-a-different-backend) to the Node page server. Keep sign-in, permission checks and persistence in your application. Never expose the pipe or serve the private host archive.
+
 ## One game and one simulation per network
 
 ```mermaid
@@ -194,11 +209,14 @@ npm --prefix v2 exec -- playwright install chromium firefox
 make web
 sh tools/network/test-package.sh
 python3 tools/network/check_game.py --browser chromium --smoke
-# Run the full suite in both browsers
-python3 tools/network/check_game.py
+# Run the full suite with both the Wasm and native loopback hosts
+cargo build --locked -p kwt-company --example game_host
+python3 tools/network/check_game.py --native-host target/debug/examples/game_host
 ```
 
 The smoke run opens Manage in [solo](../v2/tests/solo-3d.mjs) and in [two tabs on the example page](../v2/tests/embedded-3d.mjs). It applies a price, refuses an observer edit, drops a reply, verifies one result on retry and hands off control. The full run adds [Explore](../v2/tests/explore-3d.mjs), [Frostpeak](../v2/tests/frostpeak-3d.mjs) and a [two-tab scenario](../v2/tests/network-3d.mjs) with explicit stepping and mid-charge recovery. The [charging test](../v2/tests/charging-3d.mjs) follows a decline and a different driver's admission, pause, restart, resume and stop. It checks the meter on both tabs and replays the old Stop after the next car arrives.
+
+With `--native-host FILE` the [loopback test](../v2/tests/embedded-3d.mjs) repeats the lost reply, observer refusal, handoff and release on a native Rust company. It also checks site IDs 23 and 41. Omit this option for the installed Wasm host only.
 
 The [pricing test](../v2/tests/pricing-3d.mjs) crosses 09:00 with a car charging. Both tabs reconcile energy, sale and cash while the operator, host and site import limits change. The [service test](../v2/tests/service-3d.mjs) checks soft and hard reboots, cooldowns, stale requests and an observer returning during on-site work.
 

@@ -1,41 +1,18 @@
-import type { Server } from 'node:http'
 import type { GameCompany, OcppStation, OcpiCpo } from '../api.mjs'
 export { GameCompany, OcppStation, OcpiCpo, release_manifest } from '../api.mjs'
 
-export interface Grant {
-  revision: number
-  owner: string | null
-  yours: boolean
-  requested_by: string | null
-  waiting: boolean
-}
-
-export interface PollRequest {
-  tick?: number
-  cursor?: number
-  batch?: {
-    revision: number
-    requests: Array<{
-      id: number
-      intent: { control: 'request' | 'handoff' | 'release' } | { command: object }
-    }>
-  }
-}
-
-export interface PollResponse {
-  control: Grant
-  replies: Array<{ request: number, outcome: unknown }>
-  snapshot?: string
-  resync?: boolean
-}
+import type { Compatibility, PlayerHost, PollRequest, PollResponse } from './serve.mjs'
+export { serve } from './serve.mjs'
+export type { CommandOutcome, Compatibility, Grant, PlayerHost, PollRequest, PollResponse } from './serve.mjs'
 
 /** A player session layer borrowing one company. Player state contains private tokens. */
-export class Host {
+export class Host implements PlayerHost {
   constructor(company: GameCompany, playerState?: string)
   static demo(now: number): Host
   static restore(record: string): Host
   readonly company: GameCompany
   readonly network: string
+  compatibility(): Compatibility
   playerState(): string
   checkpoint(): string
   wake(now: number): void
@@ -43,9 +20,6 @@ export class Host {
   leave(token: string): void
   poll(token: string, now: number, request: PollRequest): PollResponse
 }
-
-/** Local example only. The caller advances and releases any supplied host. */
-export function serve(directory: string, options?: { port?: number, host?: Host }): Promise<Server>
 
 type Adapter = OcppStation | OcpiCpo
 

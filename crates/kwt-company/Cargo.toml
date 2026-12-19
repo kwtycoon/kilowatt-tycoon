@@ -28,3 +28,7 @@ rust_decimal = { version = "1.40", features = ["serde"] }
 [[example]]
 name = "company_host"
 required-features = ["host"]
+
+[[example]]
+name = "game_host"
+required-features = ["host"]

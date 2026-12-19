@@ -234,7 +234,8 @@ impl PlayerSessions {
         if record.version != Self::CHECKPOINT_VERSION {
             return Err(format!(
                 "Incompatible player checkpoint version {} (expected {})",
-                record.version, Self::CHECKPOINT_VERSION
+                record.version,
+                Self::CHECKPOINT_VERSION
             ));
         }
         if &record.network != company.network().id()

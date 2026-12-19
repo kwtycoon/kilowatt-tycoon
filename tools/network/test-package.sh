@@ -40,6 +40,8 @@ TS
 # filesystem, Node types or additional Wasm initialization to load its types.
 cat > node.ts <<'TS'
 import { GameCompany, Host, serve, OcppStation, OcpiCpo, ProtocolGroup, ProtocolRoutes } from '@kwt/host/node'
+import { serve as servePage, type PlayerHost } from '@kwt/host/serve'
+export function external(host: PlayerHost) { return servePage('./game', { host }) }
 export async function embed(configs: string, directory: string) {
   const company = GameCompany.live('test', Date.now(), configs)
   const host = new Host(company)
@@ -87,6 +89,10 @@ initSync({ module })
 assert.deepEqual(JSON.parse(release_manifest()), compatibility)
 console.log('Verified all host bindings, digests and compatibility metadata')
 JS
+# A Rust backend supplies its own compatibility information. Verify the
+# HTTP entry point can run without importing the company's Wasm guest.
+cp "$checks/test-serve.mjs" .
+node --test test-serve.mjs
 node node_modules/@kwt/host/smoke.mjs
 # Run from outside node_modules as a new application using only the public package.
 cp "$checks/test-connected.mjs" "$checks/test-routing.mjs" "$checks/protocol-fixture.mjs" \

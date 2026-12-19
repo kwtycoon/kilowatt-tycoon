@@ -11,6 +11,7 @@ Run `make web` at the repository root after the [web prerequisites](../README.md
 | `manifest.json` | Host compatibility metadata and binding hashes. `JSON.parse(release_manifest())` reads the versions and revisions directly from the loaded Wasm. |
 | `smoke.mjs` | Run with Node 24 in the host directory. Only the test supplies simulated peer replies. |
 | `examples/serve.mjs` | Connect two regular game tabs to an in-memory Node host on loopback. Pass the unpacked public game directory as the first argument. |
+| `examples/native.mjs` | Run the game against a native Rust process. Pass the unpacked game directory and the `game_host` executable. |
 | `examples/scenario.mjs` | Replay a checkpoint and compare two repair schedules with the same traffic. Outputs JSON. |
 | `examples/protocol-host.mjs` | Restart a company with OCPP and OCPI state and handle an outstanding boot reply. Uses local fixtures for both OCPP versions. |
 
@@ -63,6 +64,19 @@ Open the URL twice. Both tabs should show site 23, and only the current controll
 
 When attaching to a [protocol group](#save-and-resume), use `new Host(group.company)`. Keep your adapter synchronization and message delivery loop running. For exact per-tick control, step the company directly and service all adapters at each boundary. Store `group.checkpoint(host.playerState())` atomically. After `ProtocolGroup.restore(record)`, pass the restored company and player string to `new Host(resumed.group.company, resumed.privateState)`. This keeps controller ownership and command retries with the matching company. Free the group once on shutdown. For a company without protocols, use `host.checkpoint()` and `Host.restore(record)`.
 
+### Serve the page with a different backend
+
+Use `import { serve } from '@kwt/host/serve'` for a Node page server that forwards to your application. Pass `await serve('./game', { host: backend })`. The [PlayerHost interface](../examples/connected/serve.d.mts) accepts synchronous results or promises. With a supplied backend the page server loads no simulation. The [native example](../examples/connected/native.mjs) forwards to a [Rust company](CONNECTED_PLAY.md#connect-to-a-native-rust-company) over a process pipe.
+
+| Call | Result |
+| --- | --- |
+| `compatibility()` | Return the backend’s parsed `Company::compatibility()` information. The page checks the game, interface, tick rate and layout revisions before allocating a tab. |
+| `join(now)` | Return a fresh private connection token. The page requests an initial snapshot and releases the token if that first poll fails. |
+| `poll(token, now, request)` | Return the current grant, replies, and optional JSON snapshot and resync flag for that connection. Keep the token separate from the request body. |
+| `leave(token)` | Revoke the connection and its grant. |
+
+The local server binds to `127.0.0.1` and admits local users. It supplies Unix milliseconds for `now`. The backend owns scheduling and orders writes across connections. Use your own authenticated transport for deployment.
+
 ### Player sessions without Node
 
 The same optional [single-controller policy](CONNECTED_PLAY.md#handle-a-batch-in-rust) works in Rust, Node and worker runtimes. A `GameCompany` owns one set of grants. Constructing a second Node wrapper shares that set. Use this policy when **every admitted connection can see every site and is eligible for control**. For restricted audiences, implement the [page callbacks](CONNECTED_PLAY.md#page-integration) with your own filtered observations and permission checks.
@@ -81,7 +95,7 @@ const next = JSON.parse(company.poll_player(token, Date.now(), JSON.stringify(bo
 
 Send `snapshot`, if supplied, to `networkSnapshot` with `resync`. Apply `control` to that tab, then forward each `{request, outcome}` from `replies`. Calls never advance the clock. Reuse the same request IDs, grant and intents on retry. Each connection remembers 64 submissions. Duplicate requests return the saved outcome. A stale journal forces a full snapshot and rejects new commands. A handoff invalidates any later write under the previous revision, even in the same batch.
 
-Call `company.leave_player(token)` on disconnect. Use `company.expire_players(Date.now())` when idle. Limit the service to 16 tabs per company and allow two minutes of inactivity. Persist `company.player_state()` privately alongside `company.checkpoint()` and all adapter state in one transaction. Restore the Company and then call `company.restore_players(savedPlayers)` before accepting connections. This rejects mixed networks, epochs, ticks, cursors and inconsistent grants. Keep authentication and private records on the server.
+Call `company.leave_player(token)` on disconnect. Use `company.expire_players(Date.now())` when idle. The policy allows up to 16 tabs per company and expires a tab after two minutes of inactivity. Persist `company.player_state()` privately alongside `company.checkpoint()` and all adapter state in one transaction. Restore the Company and then call `company.restore_players(savedPlayers)` before accepting connections. This rejects mixed networks, epochs, ticks, cursors and inconsistent grants. Keep authentication and private records on the server.
 
 ## Start a company
 

@@ -16,11 +16,14 @@ Use Rust 1.97.1 or newer. Run the [single-station example](../../crates/kwt-engi
 cargo run --locked -p kwt-engine --features northstar --example station
 cargo run --locked -p kwt-server --example multi_site
 cargo run --locked -p kwt-company --example company_host
+cargo build --locked -p kwt-company --example game_host
 cargo run --locked --no-default-features --features host-protocols --example protocol_host
 python3 tools/network/test_rust_consumers.py
 ```
 
 The last command creates fresh Cargo projects outside the workspace, builds each with its own public dependencies and runs the binaries from a separate directory. Pass `--rev HEAD` to test the current commit or `--tag <local-release-tag>` to test a local release tag with Git dependencies. Both read the examples and all Kilowatt libraries from the same revision. It leaves the workspace lockfile alone.
+
+The [native game host](../../crates/kwt-company/examples/game_host.rs) owns two live sites and a 30 Hz clock. [Start its local bridge](../../spec/CONNECTED_PLAY.md#connect-to-a-native-rust-company) to play from two tabs. The command above only builds this example because it reads private requests from standard input.
 
 For a Rust server connected to the regular browser game, [use `kwt_company::player::PlayerSessions`](../../spec/CONNECTED_PLAY.md#handle-a-batch-in-rust) to supply grants, incremental frames, handoff, retry and restart. The protocol example checks the same request from two connections and restores the controller’s lost reply. The API takes a host-issued connection ID and time and needs no transport or runtime dependency.
 
@@ -37,6 +40,8 @@ kwt-company = { git = "https://github.com/kwtycoon/kilowatt-tycoon", tag = "<tag
 kwt-ocpp = { git = "https://github.com/kwtycoon/kilowatt-tycoon", tag = "<tag>" }
 kwt-ocpi = { git = "https://github.com/kwtycoon/kilowatt-tycoon", tag = "<tag>" }
 serde_json = "1"
+# The game_host example also derives its private message type.
+serde = { version = "1", features = ["derive"] }
 ```
 
 `Maps::Bundled` uses the built-in assets. Pass the same map source to the engine when restoring. A server exposes the equipment directory at tick zero. The first scheduled step installs the hardware and enables physical commands and checkpointing. Switch the observed site by filtering `snapshot_for`. Only the host advances the shared clock. See the [network interface](../../spec/NETWORK_INTERFACE.md) for command outcomes and event cursors.

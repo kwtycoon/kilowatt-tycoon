@@ -22,7 +22,8 @@ async function write(path, data) {
 }
 const bindings = ['kwt_host.js', 'kwt_host_bg.wasm', 'kwt_host.d.ts', 'kwt_host_bg.wasm.d.ts', 'module.d.ts', 'api.d.mts',
   'examples/node.mjs', 'examples/node.d.mts', 'examples/runtime.mjs', 'examples/wasm-host.mjs',
-  'examples/protocol-group.mjs', 'examples/protocol-routes.mjs', 'examples/serve.mjs', 'examples/connect.js']
+  'examples/protocol-group.mjs', 'examples/protocol-routes.mjs', 'examples/serve.mjs', 'examples/serve.d.mts',
+  'examples/native.mjs', 'examples/connect.js']
 
 // These two guides also live in the source tree. Keep the installed
 // guides and examples usable offline, and link source-only files back to

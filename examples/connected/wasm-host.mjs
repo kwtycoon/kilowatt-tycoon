@@ -1,7 +1,7 @@
 // One company, one clock. Each local connection can see and operate the same
 // sites, but only the current controller may issue game commands.
 import { randomUUID } from 'node:crypto'
-import { GameCompany } from './runtime.mjs'
+import { GameCompany, release_manifest } from './runtime.mjs'
 
 const demoSites = ['Express', 'Edison', 'FirstStreet', 'EightBay'].map((layout, i) => ({
   layout, site: i + 1, seed: 42, random_faults: false,
@@ -15,6 +15,10 @@ export class Host {
     if (playerState !== undefined) company.restore_players(playerState)
     this.company = company
     this.network = company.network_id()
+  }
+
+  compatibility() {
+    return JSON.parse(release_manifest())
   }
 
   static demo(now) {

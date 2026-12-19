@@ -305,7 +305,11 @@ jobs:
 
       - name: Exercise all production 3D scenarios in Chromium and Firefox
         if: github.event_name == 'push'
-        run: python3 tools/network/check_game.py
+        env:
+          CARGO_PROFILE_DEV_DEBUG: 0
+        run: |
+          cargo build --locked -p kwt-company --example game_host --config 'profile.dev.package."*".opt-level=0'
+          python3 tools/network/check_game.py --native-host target/debug/examples/game_host
 
       - name: Install mobile Playwright dependencies
         working-directory: tests/e2e
