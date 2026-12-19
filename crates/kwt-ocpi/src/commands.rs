@@ -166,7 +166,7 @@ impl Cpo {
         self.bindings.remove(&token_key(token));
     }
     fn waiting(&self, attempt: AttemptId) -> Option<&Contact> {
-        let port = self.ports.get(&evse_uid(attempt.charger()))?;
+        let port = self.ports.get(&self.config.evse_uid(attempt.charger()))?;
         port.contact
             .as_ref()
             .filter(|c| port.awaiting && c.attempt == attempt)
@@ -208,7 +208,10 @@ impl Cpo {
             token_segment(&token.uid),
             json!(token.token_type).as_str().unwrap()
         );
-        let body = json!({"location_id":location_id(attempt.charger().location),"evse_uids":[evse_uid(attempt.charger())]});
+        let body = json!({
+            "location_id": self.config.location_id(attempt.charger().location),
+            "evse_uids": [self.config.evse_uid(attempt.charger())]
+        });
         self.queue(
             Method::Post,
             path,
@@ -498,7 +501,7 @@ impl Cpo {
         }
     }
     fn granted(&mut self, attempt: AttemptId, grant: Option<Grant>) {
-        if let Some(port) = self.ports.get_mut(&evse_uid(attempt.charger()))
+        if let Some(port) = self.ports.get_mut(&self.config.evse_uid(attempt.charger()))
             && port.contact.as_ref().is_some_and(|c| c.attempt == attempt)
         {
             port.grant = grant;

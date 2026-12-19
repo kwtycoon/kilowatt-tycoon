@@ -148,6 +148,37 @@ One endpoint corresponds to one physical cabinet. Its two possible leads share o
 
 The two versions share a transaction lifecycle and map the same real session onto their respective [1.6J messages](https://ocpp-spec.org/schemas/v1.6/) and [2.0.1 messages](https://ocpp-spec.org/schemas/v2.0.1/). A 1.6 start requires the actual CSMS-assigned transaction number. A 2.0.1 transaction retains its station-issued ID and sequence. No automatic reconnect retry is made for an outstanding financial call. Inspect `in_flight()` and reconcile it with the peer.
 
+## Sharing a backend across companies
+
+Reserve a stable `network_code` of three uppercase ASCII letters or digits per network before publishing anything to a shared partner. Never recycle a code. Keep the mapping in host storage alongside the authenticated peer names, registered stations, allowed callback destinations and checkpoint group. A network with its own exclusive party can omit the code to retain its existing IDs. Adding or changing a code on a live inventory changes the public IDs. Finish outstanding transactions and arrange an explicit migration with the partner first.
+
+The installed [routing example](../examples/connected/protocol-routes.mjs) models two authenticated connections. Authentication itself belongs to the host. Supply the verified network and peer from your connection record, never from a message body. Open a fresh grant on reconnect. The old grant cannot deliver a late reply.
+
+```js
+import { ProtocolRoutes } from './examples/protocol-routes.mjs'
+
+const routes = new ProtocolRoutes([
+  { network: 'east', code: 'E01', csms: 'central', emsp: 'roaming',
+    callbacks: ['https://partner.invalid/east/result'] },
+  { network: 'west', code: 'W01', csms: 'central', emsp: 'roaming',
+    callbacks: ['https://partner.invalid/west/result'] },
+])
+// eastCompany was created with network_id "east".
+const eastCpo = new OcpiCpo(eastCompany, JSON.stringify({ network_code: 'E01' }))
+const grant = routes.open('east', 'roaming', 'OCPI-E01', eastCpo)
+const inventory = routes.receive(grant, grant.endpoint, { method: 'GET', path: 'locations' })
+```
+
+| Boundary | Durable identity |
+| --- | --- |
+| Station | Register `OCPP-<code>-<location>-<serial>` with the shared CSMS. Read the decimal serial as a string from `JSON.parse(station.identity())`. Preserve it on upgrades. Replacements always get new stations. |
+| Lead and transaction | Scope numbered leads, attempts, OCPP calls and transactions to the station and peer. A 1.6J transaction number comes from the CSMS. A 2.0.1 transaction ID comes from the station. Keep sequence numbers with that ID. |
+| Roaming inventory | `OCPI-<code>` identifies the route. The configured country and party can be the same for several networks. [Location, EVSE UID and tariff IDs](../crates/kwt-ocpi/src/identity.rs) include the code. Keep connector numbers within the EVSE. Preserve removed EVSEs. |
+| Billing | The code plus zero-padded base-36 location, installation and session numbers (7, 13 and 13 characters) fits a [Session](https://github.com/ocpi/ocpi/blob/2.3.0/release/core/mod_sessions.asciidoc) and a [normal CDR](https://github.com/ocpi/ocpi/blob/2.3.0/release/core/mod_cdrs.asciidoc). Both records use the same ID. Legacy IDs contain separators and remain distinct. |
+| Delivery | Store the endpoint, peer and local request or delivery ID together. Match the response on that same route before acknowledging. Check the exact callback URL on ingress and before dispatch. Keep redirects disabled. |
+
+Run `sh tools/network/test-package.sh` for the [two-network regression](../tools/network/test-routing.mjs). Both protocol versions use simulated peers. The checks include identical local counters, a wrong grant, crossed saves and replies, restoration with pending commands, a cabinet swap and late Stop requests.
+
 ## Authority and outcomes
 
 Each adapter emits requests scoped to its network. Only the integrating host decides whether the external party can submit that operation. A single operation can be authorized, rejected or left in flight while the host checks policy. The request ID belongs to the adapter. Use the network, endpoint and ID together to correlate it.

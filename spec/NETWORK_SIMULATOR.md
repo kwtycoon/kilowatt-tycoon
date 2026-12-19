@@ -156,6 +156,8 @@ Resolve a site template or explicit layout into [`SiteGrid`](../crates/kwt-engin
 | Outlet transaction | Give each transaction its own ID, installation, lead, opening register and driver energy baseline. Bind the CSMS ID and any OCPI Session and CDR IDs to the appropriate transaction. Scope partner IDs by issuer. |
 | Settlement | Link the final billable outcome to its visit and contributing transactions. Retain measured Wh on unbilled departures. Protocol records cannot create an extra sale. |
 
+For installed hosts, follow the [network and partner mapping](PROTOCOL_INTEGRATION.md#sharing-a-backend-across-companies). Use the assigned code for both the CSMS endpoint and the CPO inventory. The game’s local feed has a separate display namespace.
+
 In v2, [`network_charger_id`](../src/protocol_session.rs) preserves first-site names and prefixes later sites. [PortsRegistry](../src/ocpp/ports_registry.rs) tracks connector commissioning. [OCPI session numbering](../src/ocpi/queue.rs) starts locally. Preserve these conventions for existing game exports. Independent worlds need explicit namespacing to prevent identical local counters or `chg_01` labels from colliding. Never expose a Bevy `Entity` as an external ID.
 
 For edits, validate the expected revision and preview the inventory diff. Apply a valid revision at a tick boundary. A tariff can have an effective time. Drain affected outlet transactions before planned hardware replacement, backend changes or removal. A fault can force an earlier transfer. Close the old transaction and preserve its mapping for late messages and receipts.

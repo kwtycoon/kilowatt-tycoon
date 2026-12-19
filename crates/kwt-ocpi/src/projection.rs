@@ -2,34 +2,6 @@
 //! and the engine's settled meter. A CDR freezes the original site data.
 use super::*;
 
-fn digits(mut n: u64) -> String {
-    let mut value = Vec::new();
-    loop {
-        value.push(
-            char::from_digit((n % 36) as u32, 36)
-                .unwrap()
-                .to_ascii_uppercase(),
-        );
-        n /= 36;
-        if n == 0 {
-            break;
-        }
-    }
-    value.into_iter().rev().collect()
-}
-
-pub fn evse_uid(charger: ChargerId) -> String {
-    format!(
-        "{}-{}",
-        digits(u64::from(charger.location.0)),
-        digits(charger.serial)
-    )
-}
-pub fn session_id(session: SessionId) -> String {
-    // 7 + 1 + 13 + 1 + 13 characters at maximum.
-    format!("{}-{}", evse_uid(session.charger), digits(session.serial))
-}
-
 impl From<ChargerStatus> for EvseStatus {
     fn from(status: ChargerStatus) -> Self {
         match status {
@@ -91,7 +63,7 @@ impl Cpo {
     pub(super) fn install(&mut self, equipment: InstalledCharger, status: ChargerStatus) {
         let id = equipment.id;
         let at = self.time();
-        let uid = evse_uid(id);
+        let uid = self.config.evse_uid(id);
         let tariff = self.rate_ids[&id.location.0].clone();
         let w = (equipment.rating_kw * 1000.).round() as i32;
         let v = i32::from(equipment.nominal_voltage());
@@ -146,7 +118,7 @@ impl Cpo {
         self.push(Method::Put, "locations", &path, json!(location));
     }
     fn update_status(&mut self, charger: ChargerId, status: EvseStatus) {
-        let uid = evse_uid(charger);
+        let uid = self.config.evse_uid(charger);
         let at = self.time();
         let location = self.locations.get_mut(&charger.location.0).unwrap();
         let Some(evse) = location.evses.iter_mut().find(|e| e.uid == uid) else {
@@ -167,7 +139,7 @@ impl Cpo {
         );
     }
     pub(super) fn price(&mut self, site: LocationId, mode: kwt_server::PricingMode, price: f32) {
-        let id = tariff_id(site, mode);
+        let id = self.config.tariff_id(site, mode);
         let price = (f64::from(price) * 1e6).round() / 1e6;
         if self
             .tariffs
@@ -217,8 +189,8 @@ impl Cpo {
         }
     }
     fn open_session(&mut self, session: SessionId, attempt: AttemptId, opening: f64) {
-        let uid = evse_uid(session.charger);
-        let id = session_id(session);
+        let uid = self.config.evse_uid(session.charger);
+        let id = self.config.session_id(session);
         let port = self.ports.get_mut(&uid).unwrap();
         if let Some(contact) = port.contact.as_mut() {
             contact.session = Some(session);
@@ -317,7 +289,7 @@ impl Cpo {
     }
 
     fn read(&mut self, meter: MeterReading, close: Option<Option<f32>>) {
-        let id = session_id(meter.session);
+        let id = self.config.session_id(meter.session);
         let now = self.time();
         let Some(record) = self
             .sessions
@@ -389,7 +361,7 @@ impl Cpo {
         let Some(charger) = event.charger() else {
             return;
         };
-        let uid = evse_uid(charger);
+        let uid = self.config.evse_uid(charger);
         match event {
             ChargerInstalled(equipment) => {
                 self.install(equipment.clone(), ChargerStatus::Available);
@@ -445,7 +417,7 @@ impl Cpo {
                 ..
             } => self.open_session(*session, *attempt, *opening_wh),
             ChargingSuspended { session } => {
-                if let Some(s) = self.sessions.get_mut(&session_id(*session)) {
+                if let Some(s) = self.sessions.get_mut(&self.config.session_id(*session)) {
                     s.meter.power_kw = 0.;
                 }
             }

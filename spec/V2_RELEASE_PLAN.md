@@ -5,13 +5,13 @@ Use this file to claim work, hand it off and decide whether to ship `v2.0.0`. Th
 | Milestone | Target | Original estimate | Tasks done | Exit gate |
 | --- | --- | --- | --- | --- |
 | [M1 Repository cleanup](#m1-repository-cleanup) | `alpha.1` | 1 week | 3 / 5 | A new contributor can build, test and launch from a clean checkout. |
-| [M2 Embeddable engine and server](#m2-embeddable-engine-and-server) | `alpha.2` | 2 weeks | 11 / 16 | External Rust and JS consumers run from tagged source and packages. The installed host passes [runtime](#sdk-005-verify-the-installed-host-in-workerd) and [protocol interoperability](#protocol-interoperability-gate) checks. |
+| [M2 Embeddable engine and server](#m2-embeddable-engine-and-server) | `alpha.2` | 2 weeks | 12 / 16 | External Rust and JS consumers run from tagged source and packages. The installed host passes [runtime](#sdk-005-verify-the-installed-host-in-workerd) and [protocol interoperability](#protocol-interoperability-gate) checks. |
 | [M3 Connected gameplay](#m3-connected-gameplay) | `alpha.3` | 2 weeks | 3 / 11 | Solo, controller and observer use the same game HUD. Two tabs can operate, observe and recover the same company. |
 | [M4 3D verification](#m4-3d-verification) | `beta.1` | 3 weeks | 0 / 7 | The [platform matrix](#platform-matrix), HUD comparisons and performance checks pass. |
 | [M5 Maintenance and CI](#m5-maintenance-and-ci) | `rc.1` | 1 week | 0 / 5 | Contributors and CI can reproduce the release checks, including shared HUD regressions. |
 | [M6 Release and distribution](#m6-release-and-distribution) | `v2.0.0` | 1 week | 1 / 5 | The verified artifacts are published and the live smoke test passes. |
 
-Eighteen of 49 tasks have passed every check. All six milestones remain open. The count includes 48 required tasks and one recommended task, [SDK-006](#sdk-006-publish-deterministic-integration-scenarios). The original ten-week estimate assumed one developer and predates the protocol and shared HUD gates. [Deferred work](#deferred-work) stays outside the counts and gates.
+Nineteen of 49 tasks have passed every check. All six milestones remain open. The count includes 48 required tasks and one recommended task, [SDK-006](#sdk-006-publish-deterministic-integration-scenarios). The original ten-week estimate assumed one developer and predates the protocol and shared HUD gates. [Deferred work](#deferred-work) stays outside the counts and gates.
 
 ## Release assessment
 
@@ -54,7 +54,7 @@ Copy these lines under a task as needed. Keep large logs and captures in linked 
   - Handoff — <agent, branch, UTC date> · <last revision> · <limitation or blocker> · <next step>
 ```
 
-**Parallel work.** Four agents can independently [walk through a clean checkout](#doc-001-verify-the-clean-checkout), [document protocol support](#proto-001-publish-the-protocol-support-matrix), [verify connected charging](#net-004-complete-connected-charging-operations) and [profile startup](#perf-001-resolve-startup-latency-and-meet-frame-budgets). Coordinate changes to Cargo features, Company types, browser bindings and shared CI workflows. Use a separate save directory or browser profile for each run.
+**Parallel work.** Four agents can independently [walk through a clean checkout](#doc-001-verify-the-clean-checkout), [verify independent peers](#proto-002-verify-independent-peers), [verify connected charging](#net-004-complete-connected-charging-operations) and [profile startup](#perf-001-resolve-startup-latency-and-meet-frame-budgets). Coordinate changes to Cargo features, Company types, browser bindings and shared CI workflows. Use a separate save directory or browser profile for each run.
 
 ## Release decisions
 
@@ -236,15 +236,15 @@ For each result, record the revision, host archive digest, peer implementation a
 
 ### PROTO-005 Isolate networks sharing external systems
 
-- [ ] **Open** · Unassigned · Needs SDK-001
-  - [ ] Run two Companies with distinct network IDs but identical local sites, installation serials and request counters against the same CSMS and roaming peer. Define [external identity mappings](NETWORK_SIMULATOR.md#configuration-and-identity) for station, connector, EVSE, transaction, Session and CDR IDs. Include a case where both networks share a charge point operator (CPO) identity.
-  - [ ] Route commands, replies and callbacks by authenticated network, peer and endpoint. Reject misrouted commands, stale grants, crossed adapter checkpoints and unapproved callback destinations. Verify the other Company's events, meters, balances and pending requests stay unchanged.
-  - [ ] Repeat after upgrade, replacement on the same pad and restore. Preserve retained IDs, retire replaced equipment permanently and prove that a delayed Stop cannot affect a replacement or another network.
-  - Handoff — The [OCPI identifiers](../crates/kwt-ocpi/src/projection.rs) use local installation and session counters. Check uniqueness at the partner boundary before sharing a CPO identity.
+- [x] **Done** · Codex · `v2` · 2026-12-19 · Needs SDK-001
+  - [x] Run two Companies with distinct network IDs but identical local sites, installation serials and request counters against the same CSMS and roaming peer. Define [external identity mappings](NETWORK_SIMULATOR.md#configuration-and-identity) for station, connector, EVSE, transaction, Session and CDR IDs. Include a case where both networks share a charge point operator (CPO) identity.
+  - [x] Route commands, replies and callbacks by authenticated network, peer and endpoint. Reject misrouted commands, stale grants, crossed adapter checkpoints and unapproved callback destinations. Verify the other Company's events, meters, balances and pending requests stay unchanged.
+  - [x] Repeat after upgrade, replacement on the same pad and restore. Preserve retained IDs, retire replaced equipment permanently and prove that a delayed Stop cannot affect a replacement or another network.
 
 ## M3 Connected gameplay
 
 Use the [connected play guide](CONNECTED_PLAY.md) for the host boundary, the [control inventory](controls/README.md) for coverage and the [HUD acceptance scenarios](HUD_PARITY.md#acceptance-scenarios) for expected behavior. For each supported company change, verify acceptance, refusal as an observer, a stale action after handoff or target replacement, and the confirmed result after restore. Record evidence once and link it from related tasks.
+  - Evidence — The [host mapping](PROTOCOL_INTEGRATION.md#sharing-a-backend-across-companies), [OCPI tests](../crates/kwt-ocpi/tests/integration.rs) and [installed routing tests](../tools/network/test-routing.mjs) use two networks with the same CPO, cabinet serials, visit counters and transaction IDs. Both OCPP versions rejected crossed routes, expired grants, unapproved callbacks, wrong adapter saves and delayed Stops after refitting the same pad. The second company and its adapters stayed byte-identical. These are simulated authenticated connections. [Independent peers](#proto-002-verify-independent-peers) remain a separate gate.
 
 ### NET-001 Check the browser callback surface
 

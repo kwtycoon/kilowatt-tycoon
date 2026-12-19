@@ -6,7 +6,7 @@ cd "$(dirname "$0")/../.."
 out=${CARGO_TARGET_DIR:-target}
 archive=$(cd "$out" && pwd)/kwt-host.tar.gz
 compiler=${TSC:-"$PWD/v2/node_modules/.bin/tsc"}
-integration="$PWD/tools/network/test-connected.mjs"
+checks="$PWD/tools/network"
 check=$(mktemp -d "${TMPDIR:-/tmp}/kwt-package.XXXXXX")
 trap 'rm -rf "$check"' EXIT
 cd "$check"
@@ -38,6 +38,14 @@ import { readFileSync } from 'node:fs'
 import { initSync, release_manifest } from '@kwt/host'
 const manifestUrl = new URL(import.meta.resolve('@kwt/host/manifest.json'))
 const { bindings, ...compatibility } = JSON.parse(readFileSync(manifestUrl))
+for (const guide of ['README.md', 'PROTOCOL_SUPPORT.md']) {
+  const text = readFileSync(new URL(guide, manifestUrl), 'utf8')
+  for (const [, link] of text.matchAll(/\]\(([^)]+)\)/g)) {
+    if (link.startsWith('https://')) continue
+    assert.ok(!link.startsWith('../'), 'link leaves the installed package: ' + link)
+    readFileSync(new URL(link, manifestUrl))
+  }
+}
 assert.equal(JSON.parse(readFileSync(new URL('package.json', manifestUrl))).version, compatibility.company)
 assert.equal(compatibility.game, compatibility.company)
 for (const { file, sha256, bytes } of bindings) {
@@ -53,7 +61,7 @@ JS
 node node_modules/@kwt/host/smoke.mjs
 # Run from outside node_modules as a new application using only the public package.
 cp -R node_modules/@kwt/host/examples .
-cp "$integration" .
+cp "$checks/test-connected.mjs" "$checks/test-routing.mjs" .
 node examples/protocol-host.mjs
 node examples/scenario.mjs > scenario.json
 node --input-type=module <<'JS'
@@ -64,4 +72,4 @@ assert.equal(run.replay_matched, true)
 assert.notEqual(run.early.events_sha256, run.late.events_sha256)
 console.log('Restored two-site scenario matched all', run.early.event_count, 'events and totals')
 JS
-node --test test-connected.mjs
+node --test test-connected.mjs test-routing.mjs

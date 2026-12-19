@@ -136,6 +136,9 @@ impl Station {
             reservation: outlet.reservation.clone(),
         })
     }
+    pub fn network_id(&self) -> &kwt_server::NetworkId {
+        &self.clock.network_id
+    }
     pub fn charger(&self) -> ChargerId {
         self.equipment.id
     }

@@ -2,6 +2,7 @@
 //! messages, grants authority and supplies UTC for tick zero. The CPO
 //! projects actual station events and requests changes via CommandSource.
 mod commands;
+mod identity;
 mod profiles;
 mod projection;
 pub mod types;
@@ -9,6 +10,7 @@ mod wire;
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use commands::{Authorization, Callback, Effect, Grant};
+pub use identity::{evse_uid, session_id};
 pub use kwt_server::adapter::{CommandRequest, CommandSource};
 use kwt_server::{
     AttemptId, ChargerId, ChargerStatus, CommandOutcome, CommandStatus, Contact, HZ,
@@ -18,7 +20,6 @@ use kwt_server::{
 };
 use profiles::Schedule;
 use projection::{Port, Record};
-pub use projection::{evse_uid, session_id};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, VecDeque};
@@ -61,6 +62,10 @@ impl Default for Address {
 pub struct Config {
     pub country_code: String,
     pub party_id: String,
+    /// Set once per network before sharing a CPO with another network.
+    /// Omit only when the party has an exclusive identifier space.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub network_code: Option<String>,
     pub name: String,
     pub currency: String,
     pub base_url: String,
@@ -74,6 +79,7 @@ impl Default for Config {
         Self {
             country_code: CPO_COUNTRY_CODE.into(),
             party_id: CPO_PARTY_ID.into(),
+            network_code: None,
             name: "Kilowatt Tycoon".into(),
             currency: CURRENCY.into(),
             base_url: "https://example.invalid/ocpi".into(),
@@ -86,6 +92,17 @@ impl Default for Config {
 }
 impl Config {
     fn validate(&self) -> Result<(), String> {
+        if self.network_code.as_ref().is_some_and(|code| {
+            code.len() != 3
+                || !code
+                    .bytes()
+                    .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+        }) {
+            return Err(
+                "OCPI network_code must contain exactly three uppercase ASCII letters or digits"
+                    .into(),
+            );
+        }
         if self.country_code.len() != 2
             || !self.country_code.bytes().all(|b| b.is_ascii_uppercase())
             || self.party_id.len() != 3
@@ -183,7 +200,7 @@ impl Cpo {
             let location = Location {
                 country_code: cpo.config.country_code.clone(),
                 party_id: cpo.config.party_id.clone(),
-                id: location_id(id),
+                id: cpo.config.location_id(id),
                 name: station.name.into(),
                 publish: cpo.config.publish,
                 address: address.address,
@@ -204,7 +221,10 @@ impl Cpo {
                     );
                 }
                 cpo.install(o.equipment(), o.status);
-                let port = cpo.ports.get_mut(&evse_uid(o.charger_id)).unwrap();
+                let port = cpo
+                    .ports
+                    .get_mut(&cpo.config.evse_uid(o.charger_id))
+                    .unwrap();
                 port.reservation = o.reservation.clone();
                 port.other_kw = o.limit;
             }
@@ -216,6 +236,12 @@ impl Cpo {
         self.clock
             .now()
             .to_rfc3339_opts(SecondsFormat::Millis, true)
+    }
+    pub fn network_id(&self) -> &kwt_server::NetworkId {
+        &self.clock.network_id
+    }
+    pub fn config(&self) -> &Config {
+        &self.config
     }
     pub fn cursor(&self) -> u64 {
         self.clock.cursor
@@ -236,7 +262,7 @@ impl Cpo {
         for station in network.locations() {
             self.price(station.id, station.tariff.mode, station.price_per_kwh);
             for outlet in station.outlets {
-                if let Some(port) = self.ports.get_mut(&evse_uid(outlet.charger_id)) {
+                if let Some(port) = self.ports.get_mut(&self.config.evse_uid(outlet.charger_id)) {
                     port.other_kw = outlet
                         .constraints
                         .iter()
@@ -261,12 +287,17 @@ impl Cpo {
         }
         if network.equipment().count() != self.ports.len()
             || !self.locations.keys().eq(network.sites.keys())
+            || self.locations.iter().any(|(&site, location)| {
+                location.id != self.config.location_id(LocationId(site))
+                    || location.country_code != self.config.country_code
+                    || location.party_id != self.config.party_id
+            })
         {
             return Err("incompatible OCPI checkpoint".into());
         }
         for (uid, p) in &self.ports {
             let o = network.outlet(p.equipment.id).ok_or("missing charger")?;
-            if uid != &evse_uid(o.charger_id)
+            if uid != &self.config.evse_uid(o.charger_id)
                 || p.equipment != o.equipment()
                 || p.status != o.status
                 || p.reservation != o.reservation
@@ -280,7 +311,7 @@ impl Cpo {
                     .contact
                     .as_ref()
                     .and_then(|c| c.session)
-                    .and_then(|key| self.sessions.get(&session_id(key)))
+                    .and_then(|key| self.sessions.get(&self.config.session_id(key)))
                     .ok_or("missing OCPI session")?;
                 if record.value.status != SessionStatus::Active || record.meter.meter_wh != o.wh {
                     return Err("OCPI meter mismatch".into());
@@ -288,7 +319,7 @@ impl Cpo {
             }
         }
         for (id, record) in &self.sessions {
-            if *id != session_id(record.key)
+            if *id != self.config.session_id(record.key)
                 || record.value.id != *id
                 || record.value.charging_periods.is_empty()
                 || record.value.charging_periods[0].dimensions.len() < 2

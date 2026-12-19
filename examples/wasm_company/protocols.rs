@@ -78,6 +78,17 @@ impl OcppStation {
         )
         .map(Self)
     }
+    /// Bind sessions and replies to the persisted network and physical endpoint.
+    pub fn identity(&self) -> Result<String, String> {
+        encode(&serde_json::json!({
+            "network_id": self.0.network_id(),
+            "charger": {
+                "location": self.0.charger().location,
+                "serial": self.0.charger().serial.to_string()
+            },
+            "protocol": self.0.version(),
+        }))
+    }
     pub fn connected(&mut self) {
         self.0.connected();
     }
@@ -151,6 +162,17 @@ impl OcpiCpo {
             origin(company, epoch)?,
         )
         .map(Self)
+    }
+    /// The CPO may represent several separately provisioned networks.
+    pub fn identity(&self) -> Result<String, String> {
+        let config = self.0.config();
+        encode(&serde_json::json!({
+            "network_id": self.0.network_id(),
+            "network_code": config.network_code,
+            "country_code": config.country_code,
+            "party_id": config.party_id,
+            "protocol": kwt_ocpi::VERSION,
+        }))
     }
     pub fn handle_request(&mut self, request: &str) -> Result<String, String> {
         encode(&self.0.handle_request(&decode(request)?))

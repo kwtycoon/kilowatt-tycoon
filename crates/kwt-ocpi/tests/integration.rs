@@ -18,20 +18,26 @@ struct Test {
 }
 impl Test {
     fn new(traffic: bool) -> Self {
-        let mut n = Network::new(vec![
-            Config {
-                supervised: true,
-                arrivals_until: u64::from(traffic),
-                ..Config::accelerated(1, Layout::Express)
-            },
-            Config {
-                arrivals_until: 0,
-                ..Config::accelerated(2, Layout::FirstStreet)
-            },
-        ])
+        Self::with_party(traffic, Default::default(), Default::default())
+    }
+    fn with_party(traffic: bool, network: kwt_server::NetworkId, config: kwt_ocpi::Config) -> Self {
+        let mut n = Network::with_id(
+            network,
+            vec![
+                Config {
+                    supervised: true,
+                    arrivals_until: u64::from(traffic),
+                    ..Config::accelerated(1, Layout::Express)
+                },
+                Config {
+                    arrivals_until: 0,
+                    ..Config::accelerated(2, Layout::FirstStreet)
+                },
+            ],
+        )
         .unwrap();
         n.step();
-        let c = Cpo::new(&n, Default::default(), EPOCH.parse().unwrap()).unwrap();
+        let c = Cpo::new(&n, config, EPOCH.parse().unwrap()).unwrap();
         Self { n, c }
     }
     fn restore(&mut self) {
@@ -80,8 +86,9 @@ impl Test {
     }
     fn start(&mut self) {
         self.until(|s| s.outlet().awaiting_admission);
-        let b = json!({"response_url":CALLBACK,"token":token(),"location_id":"LOC-site-1",
-            "evse_uid":evse_uid(self.outlet().charger_id),"authorization_reference":"external"});
+        let location = self.c.location(self.outlet().charger_id.location).unwrap();
+        let b = json!({"response_url":CALLBACK,"token":token(),"location_id":location.id,
+            "evse_uid":location.evses[0].uid,"authorization_reference":"external"});
         assert_eq!(self.command("one", "START_SESSION", b.clone()), "ACCEPTED");
         assert_eq!(self.command("one", "START_SESSION", b), "ACCEPTED");
         self.sync();
@@ -544,4 +551,89 @@ fn authorization_encodes_token_ids_as_one_logical_segment() {
         delivery.path,
         "tokens/TAG%3Ftype%3DOTHER%231/authorize?type=RFID"
     );
+}
+
+#[test]
+fn two_networks_sharing_one_party_keep_sessions_and_settlement_separate() {
+    let start = |network: &str, code: &str| {
+        let cfg = kwt_ocpi::Config {
+            network_code: Some(code.into()),
+            ..Default::default()
+        };
+        let mut t = Test::with_party(
+            true,
+            kwt_server::NetworkId::new(network).unwrap(),
+            cfg.clone(),
+        );
+        t.start();
+        t.restore();
+        let live = t.outlet().contact.as_ref().unwrap().session.unwrap();
+        let id = cfg.session_id(live);
+        let session = t.c.session(&id).unwrap();
+        assert_eq!(session.location_id, cfg.location_id(live.charger.location));
+        assert_eq!(session.evse_uid, cfg.evse_uid(live.charger));
+        let loc = t.c.location(live.charger.location).unwrap();
+        assert_eq!(loc.id, session.location_id);
+        assert_eq!(loc.evses[0].uid, session.evse_uid);
+        (t, id)
+    };
+    let (mut east, a) = start("tenant E", "E01");
+    let (mut west, b) = start("tenant W", "W01");
+    assert_eq!(east.outlet().contact, west.outlet().contact);
+    assert_ne!(a, b);
+    let site = east.outlet().charger_id.location;
+    let x = east.c.location(site).unwrap();
+    let y = west.c.location(site).unwrap();
+    assert_eq!(
+        (&x.country_code, &x.party_id),
+        (&y.country_code, &y.party_id)
+    );
+    assert_ne!(x.id, y.id);
+    assert_ne!(x.evses[0].evse_id, y.evses[0].evse_id);
+    assert_ne!(
+        x.evses[0].connectors[0].tariff_ids,
+        y.evses[0].connectors[0].tariff_ids
+    );
+    let saved = east.c.checkpoint(&east.n).unwrap();
+    assert!(Cpo::restore(&west.n, &saved).is_err());
+    let mut swapped: Value = serde_json::from_str(&saved).unwrap();
+    swapped["config"]["network_code"] = json!("W01");
+    assert!(Cpo::restore(&east.n, &swapped.to_string()).is_err());
+    let stop = json!({"session_id":a,"response_url":CALLBACK});
+    assert_eq!(
+        west.command("crossed", "STOP_SESSION", stop.clone()),
+        "UNKNOWN_SESSION"
+    );
+    assert!(west.c.take_commands().is_empty());
+    assert_eq!(east.command("halt", "STOP_SESSION", stop), "ACCEPTED");
+    let command = east.c.take_commands().pop().unwrap();
+    east.restore();
+    let before = west.n.checkpoint().unwrap();
+    let adapter = west.c.checkpoint(&west.n).unwrap();
+    assert_eq!(
+        west.n.execute(&command.command).reason.as_deref(),
+        Some("wrong network")
+    );
+    east.c
+        .command_result(command.id, east.n.execute(&command.command))
+        .unwrap();
+    east.sync();
+    east.until(|t| t.c.cdrs().count() == 1);
+    east.restore();
+    assert_eq!(
+        east.c.cdr(&a).unwrap().session_id.as_deref(),
+        Some(a.as_str())
+    );
+    assert_eq!(west.n.checkpoint().unwrap(), before);
+    assert_eq!(west.c.checkpoint(&west.n).unwrap(), adapter);
+    assert!(west.c.session(&a).is_none());
+    assert_eq!(west.c.session(&b).unwrap().status, SessionStatus::Active);
+    assert_eq!(west.c.cdrs().count(), 0);
+    let stop = json!({"session_id":b,"response_url":CALLBACK});
+    assert_eq!(west.command("halt", "STOP_SESSION", stop), "ACCEPTED");
+    west.sync();
+    west.until(|t| t.c.cdrs().count() == 1);
+    west.restore();
+    assert!(west.c.cdr(&b).is_some());
+    assert!(west.c.cdr(&a).is_none());
 }
