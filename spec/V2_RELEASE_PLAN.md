@@ -15,12 +15,12 @@ Twenty-eight of 50 tasks have passed every check. All six milestones remain open
 
 ## Release assessment
 
-**2026-12-19 · [`1b4f933`](https://github.com/kwtycoon/kilowatt-tycoon/commit/1b4f933b63c875c939ee0f17dcc0afddc0bb9d29) · Hold the release.** The [solo campaign](levels/levels.md) now has one starter station, seven rentals and 102 bays. [Connected play](CONNECTED_PLAY.md) supports four layouts (Express, Edison, FirstStreet and EightBay). For example, players can rent Canal Street or try it in Explore. A shared Company cannot host it yet.
+**2026-12-19 · [Game and host `158efa0`](https://github.com/kwtycoon/kilowatt-tycoon/commit/158efa000eae60e45c633b1d5fa6a6f16872756f) · Hold the release.** The [solo campaign](levels/levels.md) now has one starter station, seven rentals and 102 bays. [Connected play](CONNECTED_PLAY.md) supports four layouts (Express, Edison, FirstStreet and EightBay). For example, players can rent Canal Street or try it in Explore. A shared Company cannot host it yet.
 
 | Next decision | Evidence and action |
 | --- | --- |
 | Can we close M1? | The [root guide](../README.md) covers players and integrators. The Linux and macOS builds passed. Complete the contributor walkthrough and licensing review. |
-| Can another application run the game? | [Rust embedding examples](../tools/network/README.md#embed-the-simulation-in-rust) run independently. [The installed example](CONNECTED_PLAY.md#try-the-installed-host) served the regular game to two tabs. The [handoff and recovery checks](#net-003-verify-two-tab-control-and-recovery) passed. The [local workerd test](#sdk-005-verify-the-installed-host-in-workerd) restored both adapters mid-charge. Repeat against the candidate tag. |
+| Can another application run the game? | [Rust embedding examples](../tools/network/README.md#embed-the-simulation-in-rust) run independently. [The installed example](CONNECTED_PLAY.md#try-the-installed-host) served the regular game to two tabs. The [handoff and recovery checks](#net-003-verify-two-tab-control-and-recovery) passed. The [local workerd test](#sdk-005-verify-the-installed-host-in-workerd) restored both adapters mid-charge. The [SDK catalog](EMBEDDING.md#campaign-locations-and-installed-layouts) exposes all eight properties and the layouts each can host. [Verify all five Rust examples](#srv-002-exercise-external-rust-consumers) against the candidate tag. |
 | Can an external system operate the network? | The installed host passed [independent tests](../tools/network/interop/README.md#m2-trace) with EVerest for OCPP 1.6J and 2.0.1 and ocpi-kit for OCPI 2.3.0. Repeat the [interoperability gate](#protocol-interoperability-gate) for the candidate. |
 | Is the shared HUD ready? | Both connected roles opened all six Manage entries. [Compare solo and connected play](#hud-001-verify-the-shared-game-hud), verify the effects of each setting and test feedback during recovery. The [visual comparison](#3d-002-verify-rendering-and-interaction) remains open. |
 | Which connected controls still need work? | Of 144 writes, 68 are routed, 30 partial and 46 missing. [Classify release scope](#hud-004-account-for-every-control) before the [packaged host audit](#net-007-audit-connected-controls-and-verify-the-packaged-host). Some of the remainder belongs to NET-008. |
@@ -151,6 +151,7 @@ For each result, record the revision, host archive digest, peer implementation a
   - [x] Run `cargo test --locked -p kwt-server` and `sh tools/network/test-wasm.sh` against the [network interface](NETWORK_INTERFACE.md).
   - [x] Confirm independent sites, ordered observations, rejected invalid targets and recovery of an active session without duplicate metering or settlement. Record the tested layouts.
   - Evidence — `5186dca` · 58 server tests passed, including [ordered events and session recovery](../crates/kwt-server/src/interface_tests.rs), [stale targets](../crates/kwt-server/tests/network_api.rs) and [clock transitions](../crates/kwt-server/tests/clock.rs). The [Wasm scenario](../tools/network/wasm.mjs) ran Express, Edison, FirstStreet and EightBay together. It rejected a wrong network, reduced Express from 138 to 60 kW and recorded 350 Wh and one sale through three restores.
+  - Evidence — `ad2883b` and `4d23aef` · All 23 [pilot](../tools/network/test_network.py) and [scale](../tools/network/test_scale.py) tests passed with debug and optimized servers. A job that would run past midnight UTC required a new dispatch. The [owner](../tools/network/runtime.py) rejected seven incomplete or stale database cases before starting a simulator. A valid 899-tick tail replayed exactly and the next tick rotated the native checkpoint.
 
 ### SRV-002 Exercise external Rust consumers
 
@@ -202,6 +203,7 @@ For each result, record the revision, host archive digest, peer implementation a
   - Evidence — `1b4f933` · [Linux workerd test](../tools/network/workerd/test.py) · 2026-12-17 runtime, V8 16.0.141.12 · archive SHA-256 `99d16c38b4ab368aafbec5cd8559de9cc52a668e532620f2e6d40eac8cde8cda`. Four runs (continuous and replacement for 1.6J and 2.0.1 with OCPI 2.3.0), 180 simulated seconds each. At tick 630 the company, active transaction and outstanding request moved to a fresh process. At UTC midnight the meter read 489 Wh and was still advancing. Each pair matched through tick 5,400, 49,288 events and 11 receipts and CDRs. Worst cold start 478 ms, restore 410 ms, p95 batch 65 ms, mean CPU 51 ms per batch, peak RSS 195 MiB, checkpoint 0.081 MiB. [Reproduce locally](PROTOCOL_INTEGRATION.md#verify-the-installed-host-in-workerd) or run the Wasm CI job. All peers were simulated.
   - Evidence — Clean checkout `3b3bca7` · installed archive SHA-256 `f066f9718382b908961e7be39ce0934e430fe81bdfb0d855e7f273ae822b948a`. The four Linux runs repeated all 49,288 events and 11 receipts. Cold start ranged from 278 to 3,511 ms on a machine also compiling and running browser tests. The worst restore took 507 ms. Maxima across runs were 98 ms at p95, 65 ms mean CPU per batch, 191 MiB peak RSS and 0.081 MiB per checkpoint. All are within the local budgets. Use an idle runner for performance comparisons.
   - Evidence — `652d5d3` · [Installed workerd probe](../tools/network/workerd/probe.mjs) · host `7c96b4c0c99fc2112ccc5371e55fd5983b6c64fa0ca0ed04f3327ce5c601c6aa`. All four runs matched 49,288 events and 11 receipts. The fresh process also restored two players, a completed handoff and the private rejection of a write from the previous controller. Worst cold start 272 ms, restore 275 ms, p95 batch 44 ms, mean CPU 38 ms, peak RSS 191 MiB, saved group 0.083 MiB.
+  - Evidence — [Linux pair `158efa0`](#rel-001-check-the-existing-web-package-manifest) · The continuous and restored runs for both OCPP versions agreed on 49,288 events and 11 receipts each. Cold start took 133–152 ms and restore took 158–161 ms. Across the four runs, p95 stayed under 21 ms per batch, mean CPU under 21 ms per batch, peak memory under 178 MiB and checkpoints under 0.084 MiB.
 
 ### SDK-006 Publish deterministic integration scenarios
 
@@ -219,6 +221,7 @@ For each result, record the revision, host archive digest, peer implementation a
   - [x] Exercise the installed package in Node and worker consumers. Test invalid options, misspelled values and both OCPP versions. Update the [embedding API](EMBEDDING.md) with verified examples.
   - Evidence — `1fafc55`, `94202bf`, `369b56c`, `10e219c` and `57a68b3` · [Generated contract](embedding.schema.json) checked against Rust inputs and replies. The [installed package](../tools/network/test-package.sh) compiled strict Node and worker clients, rejected invalid examples, ran the TypeScript guide and passed the page-only check and 35 Node scenarios. Limits work before tick 1 on all layouts. Mutating a copy of a queued command or result cannot alter recovery. Worker replacement matched 49,288 events and 11 CDRs per OCPP version with OCPI 2.3.0. The [Node and Rust starts](EMBEDDING.md) ran from the archive and a separate Git application.
   - Evidence — `c3c27d5` and `0a894e6` · The [location catalog](EMBEDDING.md#campaign-locations-and-installed-layouts) matched all eight Tiled properties. The engine installed all four advertised presets. TypeScript rejected using a campaign property as a site ID or layout. The installed SDK passed 36 Node scenarios. A separate Rust application fetched the revision from GitHub and used `Layout::Express.location()`. The [packager](../tools/network/release.mjs) at `5c867b1` pins the installed Rust example to the host revision. The package check rejected the earlier pin.
+  - Evidence — `158efa0` and `7a9c917` · [Offline installation](../tools/network/test-package.sh) loaded all eight properties without WebAssembly. The [OCPI check](../tools/network/test-contract.mjs) started all four layouts in one company. First Street Station exposed three cabinets with `FirstStreet` and eight with `EightBay`. QuickCharge Express exposed two cabinets with each preset. The four host-assigned IDs remained distinct in the live inventory.
 
 ### PROTO-001 Publish the protocol support matrix
 
@@ -517,13 +520,14 @@ The [workspace run on `5186dca`](https://github.com/kwtycoon/kilowatt-tycoon/act
   - [x] Recompute sizes and SHA-256 digests for the local pair and all listed browser and host bindings.
   - Evidence — `d66e4c4` · A Linux clone rebuilt the pair with `make web` and verified all eleven entries independently. Its manifest digest was `2b0f9a02b01f8b7136ca52670eaedae8b4437412d01e1d3de0740f1e9d27ed61`. These archives predate the new embedding examples.
   - Evidence — Linux x86_64, `1fa685c` · The clean checkout rebuilt the release pair, passed the installed host tests and stayed clean. Both archives, four browser files and five host bindings matched manifest SHA-256 `16f11996e6dbdf4038124165be3ac247b93a713025f9e383ecfac2942032ce33`.
-  - Evidence — `5186dca` · Rebuilt both archives together with `make web`. All eleven entries in `target/kwt-web-release.json` matched sizes and independent SHA-256 checks using Python `hashlib.file_digest` (two packages, four browser files, five host bindings). These fingerprints identify this local build. Generate new ones for the release candidate.
+  - Evidence — `5186dca` · Rebuilt both archives together with `make web`. All eleven entries in `target/kwt-web-release.json` matched sizes and independent SHA-256 checks using Python `hashlib.file_digest` (two packages, four browser files, five host bindings). The current SDK has additional bindings.
+  - Evidence — Linux x86_64, `158efa0` · Both archives, four browser entry files and 27 host bindings matched independent SHA-256 and byte-count checks. [Archive verification](../tools/network/verify_archives.py) compared all 918 public files and 32 host files. The [peer results](../tools/network/interop/README.md#m2-trace) identify this same pair. Generate new fingerprints for the candidate.
 
-| Local artifact | SHA-256 |
+| Local artifact from `158efa0` | SHA-256 |
 | --- | --- |
-| `kwt-game-web.tar.gz` | `f070a0f219d1e412ba18dd333ae5232dd875f611e410386cc59ef02d1becee5a` |
-| `kwt-host.tar.gz` | `46dc36127d4e7366074eb4cd0dc6937d846195e7e18510f28cedfc7f75a5a7be` |
-| `kwt-web-release.json` | `acf66589fb6d66b138c622acdb0aac2d9d675405c3f892cf84979c3e826d9aa3` |
+| `kwt-game-web.tar.gz` | `35680bb89f1593af6f2b60f85020e965ee95945142993b2957ca59decb3be38c` |
+| `kwt-host.tar.gz` | `73fdfd149242c9ce493cee75ebc28744ea607bf612142155809d2c004a408f8f` |
+| `kwt-web-release.json` | `850b4f0a5fc53e6e365fa96b2b93cf977b4e6c40d0ddfef62a86f7432c188762` |
 
 ### REL-002 Build the release candidate
 
@@ -544,7 +548,7 @@ The [workspace run on `5186dca`](https://github.com/kwtycoon/kilowatt-tycoon/act
   - [ ] M1–M5 are Done. The candidate builds from a clean clone and all required CI jobs pass on the candidate revision.
   - [ ] Pass the [protocol interoperability gate](#protocol-interoperability-gate) on the candidate archive. Verify PROTO-001 through PROTO-005 and SDK-005 against its digest. Require all three independent peer results in the candidate column before shipping.
   - [ ] Repeat the [platform matrix](#platform-matrix), performance profiles and soak on the candidate. Attach results, including the 2D fallback and controller/observer recovery.
-  - [ ] Verify archive checksums, `sh tools/network/test-package.sh`, the three external Rust examples, two installed host examples and embedded page against candidate artifacts.
+  - [ ] Verify archive checksums, `sh tools/network/test-package.sh`, all [five external Rust applications](../tools/network/test_rust_consumers.py), the installed host examples and the embedded game with both Wasm and native hosts against candidate artifacts.
   - [ ] No unresolved critical or high-severity defects, known save corruption, duplicate billing or unauthorized connected actions. Record the issue review and any lower-severity limitations.
   - [ ] Verify release notes, setup instructions, redistribution rights, source, notices and rollback evidence. Record the release decision and tested revision. Recheck affected gates if the candidate changes.
 
