@@ -14,6 +14,7 @@ pub struct IdleCharge {
 impl IdleCharge {
     /// Checkpoint data is tied to one physical meter close. An open timer is
     /// valid only while that same lead is still seated.
+    #[cfg(feature = "northstar")]
     pub(crate) fn valid_for<O>(&self, unit: &Charger<O>, now: f64) -> bool {
         unit.receipt.as_ref().is_some_and(|r| {
             r.serial == self.receipt

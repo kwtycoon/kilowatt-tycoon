@@ -38,7 +38,7 @@ fn current_writer_round_trips_a_browser_repair_without_silent_schema_changes() {
 #[test]
 fn an_older_company_can_rent_canal_street_without_buying_it_on_load() {
     use crate::data::tiled_loader::parse_archetype;
-    use bevy_ecs_tiled::prelude::tiled;
+    use bevy_ecs_tiled::tiled;
 
     let folder = TestFolder::new();
     std::fs::write(folder.0.join("kwtycoon.company.a"), PRE_GARAGE.trim_end()).unwrap();
