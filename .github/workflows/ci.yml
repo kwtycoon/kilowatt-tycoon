@@ -197,6 +197,12 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/compiler" --ignore-scripts --no-fund --no-audit "typescript@$version"
           TSC="$RUNNER_TEMP/compiler/node_modules/.bin/tsc" sh tools/network/test-package.sh
 
+      - name: Replace a workerd isolate mid-charge with the installed host
+        run: |
+          npm install --prefix "$RUNNER_TEMP/runtime" --ignore-scripts --no-fund --no-audit workerd@1.20261217.1
+          export WORKERD="$RUNNER_TEMP/runtime/node_modules/@cloudflare/workerd-linux-64/bin/workerd"
+          python3 tools/network/workerd/test.py
+
       - name: Check the full browser game
         run: cargo check --locked --target wasm32-unknown-unknown --features v2 --bin kilowatt_tycoon
 

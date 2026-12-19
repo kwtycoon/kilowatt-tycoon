@@ -65,6 +65,20 @@ For each site set `utc_offset_seconds` east of UTC, using negative values west o
 
 The Company ledger, daily reports, contracts and technician shifts use UTC. The connected game shows the site's local time and the Company's continuous reporting day. Day 31 stays day 31 across all stations. A clock change leaves charging, elapsed work and the operator's deadlines intact.
 
+## Verify the installed host in workerd
+
+On Linux x86-64 with Python 3.11+ and Node 24, run `make web-host` and then the commands below. Set `WORKERD` to the native executable so the runner can pass an inherited loopback socket. The npm wrapper drops file descriptors.
+
+```sh
+npm install --prefix target/worker-tools --ignore-scripts --no-fund --no-audit workerd@1.20261217.1
+export WORKERD="$PWD/target/worker-tools/node_modules/@cloudflare/workerd-linux-64/bin/workerd"
+python3 tools/network/workerd/test.py
+```
+
+The [runner](../tools/network/workerd/test.py) installs the archive offline and reports its digest. Use `--archive FILE` to check a different build. The [test isolate](../tools/network/workerd/probe.mjs) loads only the ES module and compiled Wasm. Outbound networking is disabled. The local peers answer OCPP and OCPI requests for four layouts over 180 simulated seconds. A replacement process restores the company, both adapters and a pending host request while a charge is in progress. The runner compares each batch and the final receipts and CDRs with continuous operation, including late and backward wakes and a charge crossing midnight.
+
+[SDK-005](V2_RELEASE_PLAN.md#sdk-005-verify-the-installed-host-in-workerd) defines the local budgets. CPU time and peak resident memory cover the Linux process including the runtime. Batch latency includes loopback transport. These results measure local regression risk. Deployment capacity and independent protocol interoperability require separate tests.
+
 ## Configure demand
 
 New sites default to `traffic_profile: 'realistic'`. Requests target 20–60 kWh over 10–45 minutes on DC and 10–50 kWh over 1–8 hours on AC. The generator considers installed equipment and samples feasible targets where possible. Available power, a vehicle's requested rate, faults and external limits determine actual duration. A cap can extend a session.

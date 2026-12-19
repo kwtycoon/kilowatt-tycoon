@@ -1,0 +1,175 @@
+// Test-only entry point. A local runner controls the clock and replaces the
+// process. All adapter messages use simulated peers. No production routes.
+import { initSync, GameCompany, OcppStation, OcpiCpo, release_manifest } from './host.js'
+import binary from './host.wasm'
+
+initSync({ module: binary })
+const parse = JSON.parse
+const encode = JSON.stringify
+const epoch = Date.parse('2027-12-31T23:59:20Z')
+const layouts = ['Express', 'Edison', 'FirstStreet', 'EightBay']
+const config = layouts.map((layout, i) => ({
+  site: 1 + i, layout, random_faults: false, utc_offset_seconds: [-18000, 0, 19800, 36000][i],
+  seed: i ? 42 : 3, supervised: i === 0,
+  arrivals_until: i ? 180 * 30 : 1,
+  traffic_profile: i ? 'accelerated' : { custom: {
+    arrivals_per_day: 86400, hourly_weights: Array(24).fill(1),
+    dc_kwh: [1.5, 1.5], dc_minutes: [1, 1],
+  } },
+}))
+
+function check(ok, message) {
+  if (!ok) throw Error(message)
+}
+
+let company, station, cpo, log
+
+function start(version) {
+  check(typeof window === 'undefined' && typeof document === 'undefined', 'requires an isolate')
+  const manifest = parse(release_manifest())
+  check(manifest.protocols.ocpp.includes(version), 'unsupported version')
+  company = GameCompany.live('probe', epoch, encode(config))
+  company.step(1)
+  const cabinet = parse(company.equipment()).find(c => c.id.location === 1).id
+  station = new OcppStation(company, encode(cabinet), version)
+  station.connected()
+  cpo = new OcpiCpo(company, '{}')
+  log = { version, after: 0, starts: 0, ends: 0, samples: 0, callbacks: 0, pending: null }
+  service()
+  const locations = get('locations')
+  check(locations.length === layouts.length, 'missing location')
+  return { manifest, layouts: Object.fromEntries(parse(company.advance(0)).sites.map(s => [s.layout, s.layout_revision])) }
+}
+
+function get(path) {
+  const { body } = parse(cpo.handle_request(encode({ method: 'GET', path })))
+  check(body.status_code === 1000, 'OCPI ' + path)
+  return body.data
+}
+
+function service() {
+  // Service authorizations at their original tick. No second clock in either adapter.
+  for (let i = 0; i < 64; i++) {
+    station.sync(company)
+    const commands = parse(station.take_commands())
+    const messages = station.take_outbound()
+    if (!commands.length && !messages.length) {
+      cpo.sync(company)
+      for (const message of parse(cpo.take_outbound())) {
+        cpo.receive_response(BigInt(message.id), '{"status_code":1000}')
+      }
+      return
+    }
+    for (const { id, command } of commands) {
+      check(command.network_id === 'probe' && command.operation.kind === 'authorize', 'unexpected command')
+      const outcome = company.operate(encode(command))
+      check(parse(outcome).status !== 'rejected', 'authorization failed')
+      station.command_result(BigInt(id), outcome)
+    }
+    for (const raw of messages) {
+      const [kind, id, action, body] = parse(raw)
+      if (kind === 3 && id === 'hold' && action.status === 'UnknownVendorId') {
+        log.callbacks++
+        continue
+      }
+      check(kind === 2, 'unexpected reply ' + raw)
+      const reply = {}
+      if (action === 'BootNotification' || action === 'Heartbeat') {
+        reply.currentTime = parse(company.clock()).utc
+        if (action === 'BootNotification') Object.assign(reply, { status: 'Accepted', interval: 30 })
+      }
+      if (action === 'Authorize') {
+        reply[log.version === 'ocpp1.6' ? 'idTagInfo' : 'idTokenInfo'] = { status: 'Accepted' }
+      }
+      if (action === 'StartTransaction') Object.assign(reply, { transactionId: 73, idTagInfo: { status: 'Accepted' } })
+      if (action === 'StartTransaction' || body.eventType === 'Started') {
+        log.starts++
+        log.transaction = body.transactionInfo?.transactionId ?? reply.transactionId
+      }
+      if (action === 'MeterValues' || body.triggerReason === 'MeterValuePeriodic') log.samples++
+      if (action === 'StopTransaction' || body.eventType === 'Ended') {
+        check((body.transactionInfo?.transactionId ?? body.transactionId) === log.transaction, 'transaction changed')
+        log.ends++
+      }
+      station.receive(encode([3, id, reply]))
+    }
+  }
+  throw Error('OCPP did not settle')
+}
+
+function wake(ms) {
+  const now = epoch + ms
+  const due = company.ticks_due(now)
+  const budget = Number(due > 30n ? 30n : due)
+  for (let i = 0; i < budget; i++) {
+    company.step(1)
+    service()
+  }
+  const { clock, event_cursor, transitions, sites, delivered_wh, cash_cents } =
+    parse(company.snapshot_since(BigInt(log.after)))
+  check(transitions.after === log.after && transitions.through === event_cursor, 'cursor discontinuity')
+  log.after = event_cursor
+  check(Date.parse(clock.utc) === epoch + Math.floor(clock.tick * 1000 / 30), 'UTC drift')
+  const meter = sites[0].outlets[0]
+  if (clock.tick === 40 * 30) {
+    check(clock.utc_day === 2 && meter.contact != null && meter.kw > 0, 'inactive at UTC midnight')
+    check(log.starts === 1 && log.ends === 0, 'transaction did not cross UTC midnight')
+    log.midnightWh = meter.wh
+  }
+  return {
+    clock, transitions, delivered_wh, cash_cents, meter: {
+      contact: meter.contact, wh: meter.wh, receipts: meter.receipts, kw: meter.kw,
+    }, starts: log.starts, ends: log.ends, transaction: log.transaction,
+  }
+}
+
+function save() {
+  // An operation for the host is pending at the same boundary as the charge.
+  station.receive(encode([2, 'hold', 'DataTransfer', { vendorId: 'Probe' }]))
+  const calls = station.take_host_requests()
+  check(calls.length === 1 && parse(calls[0])[1] === 'hold', 'missing host request')
+  log.pending = calls[0]
+  return {
+    company: company.checkpoint(), ocpp: station.checkpoint(company),
+    ocpi: cpo.checkpoint(company), log,
+  }
+}
+
+function resume(saved) {
+  if (saved) {
+    company = GameCompany.restore(saved.company)
+    station = OcppStation.restore(company, saved.ocpp)
+    cpo = OcpiCpo.restore(company, saved.ocpi)
+    log = saved.log
+  }
+  const [, id, action] = parse(log.pending)
+  check(parse(station.pending_host_requests())[id] === action, 'wrong outstanding request')
+  station.host_reply(id, '{"status":"UnknownVendorId"}')
+  log.pending = null
+  service()
+  check(log.callbacks === 1, 'missing or duplicate host reply')
+  return parse(company.clock())
+}
+
+function finish() {
+  const { clock, cash_cents, delivered_wh, sites } = parse(company.advance(0))
+  const receipts = sites.map(s => s.outlets.reduce((sum, o) => sum + o.receipts, 0))
+  const cdrs = get('cdrs')
+  check(log.midnightWh > 0 && receipts[0] === 1, 'missing midnight charge or settlement')
+  check(log.starts === 1 && log.ends === 1 && log.callbacks === 1, 'unexpected transaction count')
+  check(cdrs.length === receipts.reduce((a, b) => a + b, 0), 'CDR count')
+  return { clock, log, receipts, cash_cents, delivered_wh, cdrs, report: parse(company.business_report()) }
+}
+
+export default {
+  async fetch(request) {
+    try {
+      if (request.method !== 'POST') return new Response(null, { status: 405 })
+      const { op, arg } = await request.json()
+      const result = { start, wake, save, resume, finish }[op](arg)
+      return Response.json(result)
+    } catch (error) {
+      return new Response(String(error) + '\n' + (error.stack ?? ''), { status: 500 })
+    }
+  },
+}

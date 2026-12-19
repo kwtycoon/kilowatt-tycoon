@@ -5,13 +5,13 @@ Use this file to claim work, hand it off and decide whether to ship `v2.0.0`. Th
 | Milestone | Target | Original estimate | Tasks done | Exit gate |
 | --- | --- | --- | --- | --- |
 | [M1 Repository cleanup](#m1-repository-cleanup) | `alpha.1` | 1 week | 3 / 5 | A new contributor can build, test and launch from a clean checkout. |
-| [M2 Embeddable engine and server](#m2-embeddable-engine-and-server) | `alpha.2` | 2 weeks | 7 / 16 | External Rust and JS consumers run from tagged source and packages. The installed host passes [runtime](#sdk-005-verify-the-installed-host-in-workerd) and [protocol interoperability](#protocol-interoperability-gate) checks. |
+| [M2 Embeddable engine and server](#m2-embeddable-engine-and-server) | `alpha.2` | 2 weeks | 8 / 16 | External Rust and JS consumers run from tagged source and packages. The installed host passes [runtime](#sdk-005-verify-the-installed-host-in-workerd) and [protocol interoperability](#protocol-interoperability-gate) checks. |
 | [M3 Connected gameplay](#m3-connected-gameplay) | `alpha.3` | 2 weeks | 3 / 11 | Solo, controller and observer use the same game HUD. Two tabs can operate, observe and recover the same company. |
 | [M4 3D verification](#m4-3d-verification) | `beta.1` | 3 weeks | 0 / 7 | The [platform matrix](#platform-matrix), HUD comparisons and performance checks pass. |
 | [M5 Maintenance and CI](#m5-maintenance-and-ci) | `rc.1` | 1 week | 0 / 5 | Contributors and CI can reproduce the release checks, including shared HUD regressions. |
 | [M6 Release and distribution](#m6-release-and-distribution) | `v2.0.0` | 1 week | 1 / 5 | The verified artifacts are published and the live smoke test passes. |
 
-Fourteen of 49 tasks have passed every check. All six milestones remain open. The count includes 48 required tasks and one recommended task, [SDK-006](#sdk-006-publish-deterministic-integration-scenarios). The original ten-week estimate assumed one developer and predates the protocol and shared HUD gates. [Deferred work](#deferred-work) stays outside the counts and gates.
+Fifteen of 49 tasks have passed every check. All six milestones remain open. The count includes 48 required tasks and one recommended task, [SDK-006](#sdk-006-publish-deterministic-integration-scenarios). The original ten-week estimate assumed one developer and predates the protocol and shared HUD gates. [Deferred work](#deferred-work) stays outside the counts and gates.
 
 ## Release assessment
 
@@ -20,7 +20,7 @@ Fourteen of 49 tasks have passed every check. All six milestones remain open. Th
 | Next decision | Evidence and action |
 | --- | --- |
 | Can we close M1? | The [root guide](../README.md) covers players and integrators. The Linux and macOS builds passed. Complete the contributor walkthrough and licensing review. |
-| Can another application run the game? | [All three Rust examples](../tools/network/README.md#embed-the-simulation-in-rust) run independently. [The installed example](CONNECTED_PLAY.md#try-the-installed-host) served the regular game to two tabs. The [handoff and recovery checks](#net-003-verify-two-tab-control-and-recovery) passed. Verify the [Worker runtime](#sdk-005-verify-the-installed-host-in-workerd) and repeat against the candidate tag. |
+| Can another application run the game? | [All three Rust examples](../tools/network/README.md#embed-the-simulation-in-rust) run independently. [The installed example](CONNECTED_PLAY.md#try-the-installed-host) served the regular game to two tabs. The [handoff and recovery checks](#net-003-verify-two-tab-control-and-recovery) passed. The [local workerd test](#sdk-005-verify-the-installed-host-in-workerd) restored both adapters mid-charge. Repeat against the candidate tag. |
 | Can an external system operate the network? | [SDK-001](#sdk-001-check-the-existing-wasm-host-archive) passed with simulated peers. The [interoperability gate](#protocol-interoperability-gate) remains open for both OCPP versions and OCPI 2.3.0. |
 | Is the shared HUD ready? | Both connected roles opened all six Manage entries. [Compare solo and connected play](#hud-001-verify-the-shared-game-hud), verify the effects of each setting and test feedback during recovery. The [visual comparison](#3d-002-verify-rendering-and-interaction) remains open. |
 | Which connected controls still need work? | Of 142 writes, 62 are routed, 34 partial and 46 missing. [Classify release scope](#hud-004-account-for-every-control) before the [packaged host audit](#net-007-audit-connected-controls-and-verify-the-packaged-host). Some of the remainder belongs to NET-008. |
@@ -188,15 +188,16 @@ For each result, record the revision, host archive digest, peer implementation a
 
 ### SDK-005 Verify the installed host in workerd
 
-- [ ] **In progress** · Codex · `v2` · 2026-12-19 · Needs SDK-001
+- [x] **Done** · Codex · `v2` · 2026-12-19 · Needs SDK-001
   - Test budgets — local Linux `workerd` with four sites for 180 simulated seconds across UTC midnight per OCPP version. Allow 5 seconds each for cold start and restore, 1 second wall time at p95 per 30-tick batch, 500 ms mean CPU per batch, 512 MiB peak process RSS and 16 MiB per saved group. A late wake may advance at most 30 ticks per batch. A backward wake advances none. Compare the resumed run with a continuous control at identical ticks. These are local regression limits. Hosting plans and devices have separate capacity requirements.
-  - [ ] Cold-start the installed `@kwt/host` in a local `workerd` test harness without a DOM, filesystem, rendering dependencies or runtime asset downloads. Exercise all four connected layouts, both OCPP versions and OCPI. Keep the private Worker and Durable Object implementation outside this project.
-  - [ ] Replace the isolate mid-charge. Restore Company, adapters and outstanding host requests together. Exercise late wakes and a backward clock correction using [bounded catch-up](PROTOCOL_INTEGRATION.md#follow-utc-or-replay-the-same-run). Compare ticks, UTC, event sequence, transaction identity, Wh and settlement with an uninterrupted run.
-  - [ ] Run sustained traffic across UTC midnight. Record the runtime version, workload, duration, cold start, CPU per batch, peak memory, checkpoint sizes and restore latency. Set and publish the test budgets before the run. Investigate missed deadlines, unbounded growth and budget overruns.
+  - [x] Cold-start the installed `@kwt/host` in a local `workerd` test harness without a DOM, filesystem, rendering dependencies or runtime asset downloads. Exercise all four connected layouts, both OCPP versions and OCPI. Keep the private Worker and Durable Object implementation outside this project.
+  - [x] Replace the isolate mid-charge. Restore Company, adapters and outstanding host requests together. Exercise late wakes and a backward clock correction using [bounded catch-up](PROTOCOL_INTEGRATION.md#follow-utc-or-replay-the-same-run). Compare ticks, UTC, event sequence, transaction identity, Wh and settlement with an uninterrupted run.
+  - [x] Run sustained traffic across UTC midnight. Record the runtime version, workload, duration, cold start, CPU per batch, peak memory, checkpoint sizes and restore latency. Set and publish the test budgets before the run. Investigate missed deadlines, unbounded growth and budget overruns.
+  - Evidence — `1b4f933` · [Linux workerd test](../tools/network/workerd/test.py) · 2026-12-17 runtime, V8 16.0.141.12 · archive SHA-256 `99d16c38b4ab368aafbec5cd8559de9cc52a668e532620f2e6d40eac8cde8cda`. Four runs (continuous and replacement for 1.6J and 2.0.1 with OCPI 2.3.0), 180 simulated seconds each. At tick 630 the company, active transaction and outstanding request moved to a fresh process. At UTC midnight the meter read 489 Wh and was still advancing. Each pair matched through tick 5,400, 49,288 events and 11 receipts and CDRs. Worst cold start 478 ms, restore 410 ms, p95 batch 65 ms, mean CPU 51 ms per batch, peak RSS 195 MiB, checkpoint 0.081 MiB. [Reproduce locally](PROTOCOL_INTEGRATION.md#verify-the-installed-host-in-workerd) or run the Wasm CI job. All peers were simulated.
 
 ### SDK-006 Publish deterministic integration scenarios
 
-- [ ] **Open** · Unassigned · **Recommended** for v2.0 · Needs SRV-001
+- [ ] **In progress** · Codex · `v2` · 2026-12-19 · **Recommended** for v2.0 · Needs SRV-001
   - [ ] Provide a browser-free fixture using the existing [scenario inputs](../crates/kwt-server/src/scenario.rs). Pin the epoch, seeds, sites, arrival times, energy, patience, scheduled faults, technician availability, travel and repair times.
   - [ ] Fork a checkpoint. Verify that identical inputs and decisions reproduce the same events and totals. Let the host change decisions on one fork while preserving external conditions. Keep the decision policy in the host.
   - [ ] Export [machine-readable outcomes](../crates/kwt-server/src/business.rs) with stable IDs and units. Cover served, retried and abandoned drivers, successful and failed attempts, Wh, charging revenue, downtime, availability, repair costs, technician time and operating profit.
