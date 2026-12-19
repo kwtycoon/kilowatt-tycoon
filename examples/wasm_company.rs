@@ -2,7 +2,7 @@
 //! owns the compiled module, cadence, grants, storage and all connections.
 #![cfg(target_arch = "wasm32")]
 
-use kilowatt_tycoon::network::Company;
+use kwt_company::Company;
 use kwt_server::{Command, Config, HZ, NetworkId};
 use wasm_bindgen::prelude::*;
 

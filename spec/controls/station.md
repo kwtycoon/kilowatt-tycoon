@@ -2,7 +2,7 @@
 
 [Inventory](README.md) · [Object rules](objects.md) · [Code references](sources.md)
 
-The dock and the classic sidebar reach the same strategy handlers. All prices below are in game dollars. Ranges and increments come from [StrategyControl](../../src/resources/strategy.rs). One press adjusts one setting on the displayed site. Recheck mode and unlock on the host, including commands sent from a shortcut after the menu changed.
+The dock and the classic sidebar reach the same strategy handlers. All prices below are in game dollars. Ranges and increments come from [StrategyControl](../../crates/kwt-company/src/resources/strategy.rs). One press adjusts one setting on the displayed site. Recheck mode and unlock on the host, including commands sent from a shortcut after the menu changed.
 
 ## Manage → Pricing
 

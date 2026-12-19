@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[2]
 EXAMPLES = [
     ("single-station", "kwt-engine", "station", ["northstar"]),
     ("multi-site", "kwt-server", "multi_site", []),
+    ("company-host", "kwt-company", "company_host", []),
 ]
 
 

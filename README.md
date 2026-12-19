@@ -42,7 +42,7 @@ Kilowatt Tycoon is written in Rust with [Bevy](https://bevyengine.org/). The gam
 | --- | --- |
 | **Explore a site from a charging station management system (CSMS)** | Add [Play in Kilowatt Tycoon](spec/CSMS_INTEGRATION.md) to a location. A snapshot opens a temporary game with that site's equipment, vehicles and limits. Changes stay in the game. After [web setup](#wasm), run `npm --prefix v2 run viewer:mock` in a second terminal and [pick a site](http://127.0.0.1:8794/). |
 | **Simulate traffic without graphics** | Run `cargo run --locked -p kwt-server -- scale 10 120 --unpaced` for two simulated minutes across ten sites. Track arrivals, power and energy in the JSON output. Use the [network interface](spec/NETWORK_INTERFACE.md) to issue commands and inspect events. |
-| **Embed a station or a network in Rust** | Try the [standalone Rust examples](tools/network/README.md#embed-the-simulation-in-rust). Both include their maps and run without the game, a window or a server process. |
+| **Embed a station, network or company in Rust** | Try the [standalone Rust examples](tools/network/README.md#embed-the-simulation-in-rust). All three include their maps and run without the game, a window or a server process. |
 | **Share a live network** | Try `cargo v2-dev --network-demo` locally. In a [connected game](spec/CONNECTED_PLAY.md), one player controls the network. Other viewers can follow different vehicles, sites or meters at the same time. |
 | **Test a CSMS or roaming integration** | Run a [local pilot](tools/network/README.md) or embed the [private Wasm package](spec/PROTOCOL_INTEGRATION.md). Connect simulated chargers to a CSMS over OCPP and expose locations, tariffs, sessions and receipts to a roaming partner over OCPI. |
 
@@ -54,7 +54,7 @@ In solo play, the game runs the simulation locally. In connected play, an embedd
 
 The diagram shows one way to deploy the host with a Cloudflare Worker and one Durable Object per network. The repository supplies the game, simulation and adapters. You choose the hosting platform and provide transport, authentication, scheduling and storage.
 
-- [**Company**](src/network/company.rs) owns construction, prices, upgrades, finances and a hero at each site. It wraps [**kwt-server**](crates/kwt-server), which advances the network at 30 ticks per second and orders commands and events.
+- [**kwt-company**](crates/kwt-company/src/company.rs) owns construction, prices, upgrades, finances and a hero at each site. It wraps [**kwt-server**](crates/kwt-server), which advances the network at 30 ticks per second and orders commands and events.
 - [**kwt-engine**](crates/kwt-engine) runs one simulation world per site. It moves vehicles, handles connectors and repairs, distributes power and records meter readings. A headless run can use the network directly.
 - [**kwt-ocpp**](crates/kwt-ocpp) represents one charger cabinet per endpoint using OCPP 1.6J or 2.0.1. [**kwt-ocpi**](crates/kwt-ocpi) represents the charge point operator across the network using OCPI 2.3.0. Both adapters use the same company state.
 
@@ -115,7 +115,7 @@ After `make web`, run `node target/kwt-host/examples/serve.mjs` and open the pri
 
 The [Cargo shortcuts](.cargo/config.toml) cover local iteration. `npm run game:bundle --prefix v2` uses the same packaging script as `make web-game`. The host packaging script checks its dependency tree and uses the wasm-bindgen CLI version recorded in Cargo.lock.
 
-- **Test a change.** Run `cargo v2-check` for the game and 3D tests, or `cargo test --locked -p kwt-engine -p kwt-server` for station and network tests. The [developer guide](spec/ARCHITECTURE.md#small-verification-loops) lists smaller checks.
+- **Test a change.** Run `cargo v2-check` for the game and 3D tests, or `cargo test --locked -p kwt-engine -p kwt-server -p kwt-company` for the station, network and campaign tests. The [developer guide](spec/ARCHITECTURE.md#small-verification-loops) lists smaller checks.
 - **Edit a level.** Open [the Tiled project](assets/kw.tiled-project) in [Tiled](https://www.mapeditor.org/) and choose a [campaign map](assets/maps). See [power and billing](spec/SPEC_GRID_POWER.md), [station operations](spec/SPEC_OPERATIONS.md) and [driver behaviour](spec/SPEC_SYSTEMS.md).
 - **Contribute.** Read [CONTRIBUTING.md](CONTRIBUTING.md), the [connected controls inventory](spec/controls/README.md) and the [web performance notes](v2/PERFORMANCE.md).
 

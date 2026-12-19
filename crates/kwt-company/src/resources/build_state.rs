@@ -97,7 +97,7 @@ impl BuildTool {
         }
     }
 
-    pub(crate) fn equipment(&self) -> Option<Equipment> {
+    pub fn equipment(&self) -> Option<Equipment> {
         self.catalog_entry().0
     }
 

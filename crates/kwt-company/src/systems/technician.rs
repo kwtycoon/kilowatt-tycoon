@@ -26,10 +26,7 @@ impl RepairLedger for GameState {
     }
 }
 
-pub(crate) fn policy(
-    site: Option<&crate::resources::SiteState>,
-    profile: &PlayerProfile,
-) -> RepairPolicy {
+pub fn policy(site: Option<&crate::resources::SiteState>, profile: &PlayerProfile) -> RepairPolicy {
     let operator_time = match profile.active_perk() {
         Some(crate::resources::CharacterPerk::EfficiencyFreak {
             downtime_multiplier,
@@ -62,7 +59,7 @@ pub fn repair_duration(
     work_duration(fault_type.repair_duration_secs(), site, profile)
 }
 
-pub(crate) fn work_duration(
+pub fn work_duration(
     base_repair: f32,
     site: Option<&crate::resources::SiteState>,
     profile: &crate::resources::PlayerProfile,
@@ -79,7 +76,7 @@ fn duration(fault: FaultType, site: &SiteState, profile: &crate::resources::Play
 /// Authorize and advance exactly one job against the live repair registry.
 /// The caller owns contact, presentation and the completion notification.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn work<O, R: kwt_engine::technician::LabourRate>(
+pub fn work<O, R: kwt_engine::technician::LabourRate>(
     hero: &mut HeroAssignment,
     site: &SiteState,
     game: &mut GameState,

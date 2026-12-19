@@ -1,36 +1,10 @@
 //! Translate campaign operating conditions into one shared dispatch interval.
 use crate::resources::{
-    CharacterKind, EnvironmentState, GameClock, GameState, MultiSiteManager, SiteState,
-    TechnicianState,
+    CharacterKind, EnvironmentState, GameClock, GameState, MultiSiteManager, TechnicianState,
 };
 use crate::systems::hacker::HACKER_OVERLOAD_POWER_DENSITY;
 use bevy::prelude::*;
-use kwt_engine::dispatch::{DispatchSettings, DispatchSite, Service, StationDispatch};
-
-impl SiteState {
-    pub(crate) fn live_supply(
-        &self,
-        banks: &Query<&crate::components::Transformer>,
-    ) -> crate::resources::SiteSupply {
-        Service::from(self).supply(self.id, banks.iter())
-    }
-
-    fn dispatch_site(&mut self) -> DispatchSite<'_> {
-        DispatchSite {
-            id: self.id,
-            service: Service {
-                grid: &self.grid,
-                kind: self.archetype.into(),
-                grid_capacity_kva: self.grid_capacity_kva,
-            },
-            solar: &mut self.solar_state,
-            battery: &mut self.bess_state,
-            meter: &mut self.utility_meter,
-            tariff: &self.site_energy_config,
-            pricing: &self.service_strategy.pricing,
-        }
-    }
-}
+use kwt_engine::dispatch::{DispatchSettings, StationDispatch};
 
 /// Refresh after construction and after protection operates. Neither depends
 /// on a session, a positive meter reading, or the clock being unpaused.

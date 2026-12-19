@@ -335,7 +335,7 @@ The utility view compares apparent grid import against the site's dispatch limit
 
 - [SiteGrid](../crates/kwt-engine/src/grid.rs) and the TMX maps drive the [terrain](live/terrain.rs). [Projection](../src/helpers/projection.rs) accounts for UI scale, the site offset and four metres per tile.
 - [Vehicles](live/traffic.rs), [people](live/people.rs) and [chargers](live/equipment.rs) follow game entities. Northstar handles paths and [traffic spacing](../src/systems/northstar_movement.rs) in both views. The renderer handles bends, wheels, articulated trailers, driver poses and cable attachment.
-- [Power dispatch](../src/systems/power_dispatch.rs), [charging](../src/systems/driver.rs), [utility billing](../src/systems/utility_billing.rs) and the [ledger](../src/resources/ledger.rs) share one simulation.
+- [Power dispatch](../src/systems/power_dispatch.rs), [charging](../src/systems/driver.rs), [utility billing](../src/systems/utility_billing.rs) and the [ledger](../crates/kwt-company/src/resources/ledger.rs) share one simulation.
 - The [operator models](art/operators/README.md) use articulated glTF meshes in the picker, menus and street scenes. See also [vehicle assets](art/vehicles/README.md) and [lighting maps](art/lighting/README.md).
 - [The cast](art/people/README.md) includes 20 people with articulated hands and fitted footwear. Drivers keep their looks in and out of the vehicle. Local visitors, six riding outfits and a dedicated fire engine driver give each site a different mix.
 - [Sidewalk pedestrians](live/people/sidewalk.rs) walk through the [neighborhoods](art/neighborhood/README.md) outside the lot. They have no effect on charging demand or reservations.

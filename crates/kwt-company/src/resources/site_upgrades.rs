@@ -381,7 +381,7 @@ impl UpgradeId {
         self.info().name
     }
 
-    pub(crate) fn info(self) -> UpgradeInfo {
+    pub fn info(self) -> UpgradeInfo {
         use UpgradeId::*;
         let (name, description, cost, prerequisite) = match self {
             DemandBoost => (

@@ -84,7 +84,7 @@ The game already has a [priority queue and history](../../src/ui/toast/feed.rs),
 
 ## Changes between displayed frames
 
-The [company](../../src/network/company/activity.rs) records [ordered transitions](../NETWORK_INTERFACE.md) between frames. The [game](../../src/network/notices.rs) adds them to recent history and shows cards for events that need attention. Routine meter samples, repeated status changes and undiscovered faults stay out of the bell. The latest snapshot supplies current readings.
+The [company](../../crates/kwt-company/src/company/activity.rs) records [ordered transitions](../NETWORK_INTERFACE.md) between frames. The [game](../../src/network/notices.rs) adds them to recent history and shows cards for events that need attention. Routine meter samples, repeated status changes and undiscovered faults stay out of the bell. The latest snapshot supplies current readings.
 
 | Control | Object | Access | Today | Context and expected outcome | Source |
 | --- | --- | --- | --- | --- | --- |

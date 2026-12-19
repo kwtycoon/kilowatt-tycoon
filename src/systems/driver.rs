@@ -4,54 +4,21 @@ use crate::components::driver::{Driver, DriverState, VehicleType};
 use crate::events::{ChargerFaultEvent, ChargingCompleteEvent, DriverLeftEvent};
 use crate::resources::{
     BuildState, CharacterKind, EnvironmentState, GameClock, GameState, MultiSiteManager,
-    ReputationSource, SiteId, SiteState, TechnicianState, TutorialState, TutorialStep,
+    ReputationSource, SiteState, TechnicianState, TutorialState, TutorialStep,
     generate_procedural_driver_for_site,
 };
 use crate::systems::charger::check_connector_jam;
 use crate::systems::sprite::spawn_floating_money;
 use bevy::prelude::*;
-use kwt_engine::charging::{DeliverySite, DeliveryTick, OutletUpdate, StationCharging};
+use kwt_engine::charging::{DeliveryTick, OutletUpdate, StationCharging};
 use kwt_engine::lifecycle::{
-    Admission, Completion, Entrance, Parking, Patience, VisitSite, VisitSites, Visits,
+    Admission, Completion, Entrance, Parking, Patience, VisitSites, Visits,
 };
 pub use kwt_engine::lifecycle::{
     Connections, MeteredDeparture, PhysicalConnections, ScriptRandom, finish_assisted_departures,
 };
 use kwt_engine::session::Progress;
 pub use kwt_engine::session::ZERO_POWER_TOLERANCE_GAME_SECONDS;
-
-impl DeliverySite for SiteState {
-    fn parking(&self) -> Parking<'_> {
-        self.parking()
-    }
-    fn retail_rate(&self, end: f32, seconds: f32) -> f32 {
-        self.utility_meter
-            .pending()
-            .map_or_else(|| self.interval_price(end, seconds), |s| s.retail_price)
-    }
-}
-
-impl SiteState {
-    pub(crate) fn parking(&self) -> Parking<'_> {
-        Parking {
-            id: self.id,
-            grid: &self.grid,
-        }
-    }
-}
-impl VisitSites for MultiSiteManager {
-    fn visit_site(&mut self, id: SiteId) -> Option<VisitSite<'_>> {
-        let site = self.get_site_mut(id)?;
-        Some(VisitSite {
-            parking: Parking {
-                id,
-                grid: &site.grid,
-            },
-            queue: &mut site.charger_queue,
-            maintenance: site.service_strategy.maintenance_investment,
-        })
-    }
-}
 
 /// Spawn drivers according to schedule (only when station is open)
 ///
@@ -601,7 +568,7 @@ mod idle_tests {
     use super::*;
     use crate::{
         components::BelongsToSite,
-        resources::{GameSpeed, SiteArchetype},
+        resources::{GameSpeed, SiteArchetype, SiteId},
     };
 
     #[test]

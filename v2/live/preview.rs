@@ -151,7 +151,7 @@ fn equip(
         return;
     };
     let mut company = sites.clone();
-    let Ok(id) = company.rent_site(&lot, &cache, &maps, &data) else {
+    let Ok(id) = company.rent_site(&lot, &cache, &*maps, &*data) else {
         return;
     };
     let Some(site) = company.active_site_mut() else {

@@ -26,13 +26,13 @@ pub struct HeroAssignment {
     pub elapsed: f32,
     pub duration: f32,
     pub cost: f32,
-    pub(crate) requested: bool,
-    pub(crate) fault: Option<(FaultType, Option<f32>)>,
-    pub(crate) request: Option<RepairRequestId>,
+    pub requested: bool,
+    pub fault: Option<(FaultType, Option<f32>)>,
+    pub request: Option<RepairRequestId>,
 }
 
 impl HeroAssignment {
-    pub(crate) fn reattach(&mut self, site: SiteId, charger: Entity) {
+    pub fn reattach(&mut self, site: SiteId, charger: Entity) {
         self.target = Some((site, charger));
     }
 
@@ -60,7 +60,7 @@ impl HeroAssignment {
         self.requested = true;
     }
 
-    pub(crate) fn guard_only(&mut self) {
+    pub fn guard_only(&mut self) {
         *self = Self {
             target: self.target,
             activity: HeroActivity::Guarding,

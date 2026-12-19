@@ -1,10 +1,9 @@
 //! ECS Components for ChargeOps Simulator
 
 pub mod charger;
-pub mod driver;
+pub use kwt_company::components::{driver, power};
 pub mod emotion;
 pub mod hacker;
-pub mod power;
 pub mod robber;
 pub mod site;
 pub mod technician;

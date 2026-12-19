@@ -388,7 +388,7 @@ pub struct SiteState {
     /// Already paid for but not spawned yet. The installed charger owns
     /// its finish and guides after the next scene sync.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(crate) pending_charger_kits: Vec<crate::systems::garage::Purchase>,
+    pub pending_charger_kits: Vec<crate::systems::garage::Purchase>,
 
     /// Thermal throttle factor applied to available kVA in dispatch (1.0 = no throttle, 0.25 = severe)
     /// Written by power_system based on hottest transformer temperature, read by power_dispatch_system.
@@ -507,7 +507,6 @@ impl SiteState {
         )
     }
 
-    #[cfg(feature = "graphics")]
     pub(crate) fn interval_price(&self, end: f32, seconds: f32) -> f32 {
         self.service_strategy.pricing.interval_price(
             &self.site_energy_config,
@@ -618,8 +617,7 @@ impl Default for MultiSiteManager {
 }
 
 impl MultiSiteManager {
-    #[cfg(feature = "graphics")]
-    pub(crate) fn valid_site_ids(&self) -> bool {
+    pub fn valid_site_ids(&self) -> bool {
         self.next_site_id > 0
             && self.next_site_id < u32::MAX
             && self
@@ -631,7 +629,6 @@ impl MultiSiteManager {
     /// Populate available sites from the loaded template cache
     ///
     /// This should be called after SiteTemplateCache is fully loaded.
-    #[cfg(feature = "graphics")]
     pub fn populate_from_cache(&mut self, cache: &super::SiteTemplateCache) {
         if !cache.loaded {
             warn!("populate_from_cache called before cache is fully loaded");
@@ -670,13 +667,12 @@ impl MultiSiteManager {
     /// The `tiled_assets` provides direct TMX data for building the grid (preferred).
     /// The `template_cache` provides fallback layout data if TMX is not available.
     /// The `game_data` provides handles to Tiled maps.
-    #[cfg(feature = "graphics")]
-    pub fn rent_site(
+    pub fn rent_site<A>(
         &mut self,
         listing: &SiteListingInfo,
         _template_cache: &super::SiteTemplateCache,
-        tiled_assets: &bevy::asset::Assets<bevy_ecs_tiled::prelude::TiledMapAsset>,
-        game_data: &super::GameDataAssets,
+        tiled_assets: &A,
+        game_data: &impl super::SiteMaps<A>,
     ) -> Result<SiteId, String> {
         let site_id = SiteId(self.next_site_id);
         self.next_site_id += 1;
@@ -691,23 +687,10 @@ impl MultiSiteManager {
             listing.grid_size,
         );
 
-        // Load grid directly from TMX (single source of truth)
-        if let Some(tiled_handle) = game_data.tiled_maps.get(&listing.archetype) {
-            if let Some(tiled_asset) = tiled_assets.get(tiled_handle) {
-                if let Some((_, grid)) = kwt_engine::grid::map::site_from_map(&tiled_asset.map) {
-                    site_state.grid = grid;
-                    info!("Loaded grid from TMX for {}", listing.name);
-                } else {
-                    error!(
-                        "TMX for {} missing entry/exit zones - map will not work properly",
-                        listing.name
-                    );
-                }
-            } else {
-                error!("TMX asset not loaded for {:?}", listing.archetype);
-            }
+        if let Some(grid) = game_data.grid_for(tiled_assets, listing.archetype) {
+            site_state.grid = grid;
         } else {
-            error!("No TMX handle for {:?}", listing.archetype);
+            error!("Missing or invalid TMX map for {:?}", listing.archetype);
         }
 
         self.owned_sites.insert(site_id, site_state);
@@ -826,7 +809,7 @@ impl MultiSiteManager {
         self.sell_site_with_condition(site_id, |_| false)
     }
 
-    pub(crate) fn sell_site_with_condition(
+    pub fn sell_site_with_condition(
         &mut self,
         site_id: SiteId,
         destroyed: impl Fn(Entity) -> bool,

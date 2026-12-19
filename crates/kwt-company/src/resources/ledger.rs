@@ -655,7 +655,7 @@ impl Ledger {
 
 // ============ Helpers ============
 
-pub(crate) use kwt_engine::metering::{posted_amount, to_decimal};
+pub use kwt_engine::metering::{posted_amount, to_decimal};
 
 fn decimal_to_f32(value: Decimal) -> f32 {
     use rust_decimal::prelude::ToPrimitive;

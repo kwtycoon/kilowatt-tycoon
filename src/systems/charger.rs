@@ -108,8 +108,7 @@ pub fn release_connector(charger: &mut Charger, game_time: f32) {
     charger.release_connector(game_time);
 }
 
-mod protection;
-pub(crate) use protection::toggle_cable_protection;
+pub(crate) use kwt_company::systems::charger::toggle_cable_protection;
 
 /// Quote and payment use identical conditions. A service request or customer
 /// still handling a lead blocks preventive work on that dispenser.

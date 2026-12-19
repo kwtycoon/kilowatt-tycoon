@@ -2,7 +2,7 @@
 
 [Inventory](README.md) · [Object rules](objects.md) · [Code references](sources.md)
 
-There is one stationed hero per site. One network controller directs all of them. Each observer can inspect any visible hero, pick a camera and review a quote. The existing [order resolver](../../v2/live/host/orders.rs) decides what H means. The [company](../../src/network/company/hero.rs) must validate that same decision again when it executes.
+There is one stationed hero per site. One network controller directs all of them. Each observer can inspect any visible hero, pick a camera and review a quote. The existing [order resolver](../../v2/live/host/orders.rs) decides what H means. The [company](../../crates/kwt-company/src/company/hero.rs) must validate that same decision again when it executes.
 
 ## Character and assignment
 

@@ -2,7 +2,7 @@
 
 [Inventory](README.md) · [Object rules](objects.md) · [Code references](sources.md)
 
-The game’s [catalog](../../src/ui/sidebar/mod.rs) has six charger models and 13 placeable add-ons. The [transaction](../../src/systems/build_input/transaction.rs) sets the real quote from the tool, kit, cells and canopy span. Prices here are base prices. The new mode should reuse that calculation for previews and purchases. A preview never reserves money or a tile.
+The game’s [catalog](../../src/ui/sidebar/mod.rs) has six charger models and 13 placeable add-ons. The [transaction](../../crates/kwt-company/src/systems/build_input/transaction.rs) sets the real quote from the tool, kit, cells and canopy span. Prices here are base prices. The new mode should reuse that calculation for previews and purchases. A preview never reserves money or a tile.
 
 ## Locations
 

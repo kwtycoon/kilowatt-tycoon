@@ -109,7 +109,7 @@ fn add_sites(world: &mut World, kinds: &[SiteArchetype]) {
         };
         let id = world
             .resource_mut::<MultiSiteManager>()
-            .rent_site(&listing, &default(), &default(), &default())
+            .rent_site(&listing, &default(), &default(), &GameDataAssets::default())
             .unwrap();
         site.id = id;
         let model = if matches!(kind, SiteArchetype::ScooterHub | SiteArchetype::Curbside) {

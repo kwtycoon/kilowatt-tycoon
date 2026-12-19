@@ -28,7 +28,12 @@ pub(crate) fn rent_starter_site(
 
     let starter_listing = available_sites[0].clone();
 
-    match multi_site.rent_site(&starter_listing, &template_cache, &tiled_assets, &game_data) {
+    match multi_site.rent_site(
+        &starter_listing,
+        &template_cache,
+        &*tiled_assets,
+        &*game_data,
+    ) {
         Ok(site_id) => {
             info!(
                 "Rented starter site: {} ({:?})",

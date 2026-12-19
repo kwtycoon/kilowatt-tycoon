@@ -71,7 +71,7 @@ Use this separate functional fixture to catch interference between different sit
 | Quick Charge Express, Edison | 180 kVA utility limit, 500 kVA transformer, `DC-01` with `DCFC150Mixed` and `DC-02` with `DCFC150Nacs` | A CCS1 vehicle on the first cabinet, then a NACS vehicle one second later |
 | First Street, Santa Clarita | 60 kVA utility limit, two `L2` and one `L2Nacs` at 11.5 kW each | Two compatible vehicles drawing 11.5 kW each. Leave `AC-03` idle. |
 
-These are proposed test settings. The site names and [archetype geography](../src/resources/multi_site.rs) are familiar, while the capacities deliberately constrain one site. Use the [installed pad definitions](../crates/kwt-engine/src/grid.rs) for the leads. There are five independently usable outlets and seven physical connectors. Both DC cabinets have two leads and serve one vehicle apiece.
+These are proposed test settings. The site names and [archetype geography](../crates/kwt-company/src/resources/multi_site.rs) are familiar, while the capacities deliberately constrain one site. Use the [installed pad definitions](../crates/kwt-engine/src/grid.rs) for the leads. There are five independently usable outlets and seven physical connectors. Both DC cabinets have two leads and serve one vehicle apiece.
 
 | Step | Exercise | Pass condition |
 | --- | --- | --- |
@@ -108,7 +108,7 @@ Keep socket I/O and subscribers outside the loop. An in-process pilot can stall 
 
 ### Company accounts and fleet contracts
 
-The v2 fixtures can keep their existing [`GameState`](../src/resources/game_state.rs). An independent host reads settlement and cost results from the engine. Compare revenue and expense **changes** through E7. Never add together the fixtures' opening cash. E8 introduces shared workflows one at a time.
+The v2 fixtures can keep their existing [`GameState`](../crates/kwt-company/src/resources/game_state.rs). An independent host reads settlement and cost results from the engine. Compare revenue and expense **changes** through E7. Never add together the fixtures' opening cash. E8 introduces shared workflows one at a time.
 
 - **Company accounts.** Use one opening balance. Switch each covered result to a single [company consumer](SIMULATION_ENGINE.md#visits-and-settlement). Keep site reporting separate. Deduplicate payments by network, site and settlement ID, utility postings by site, period and charge type, and service costs by request or attempt as appropriate. The campaign keeps its [day-end posting rules](../src/states/day_end/report.rs).
 - **Fleet.** Today [`fleet_spawn_system`](../src/systems/fleet.rs) matches the viewed site's archetype. In the runner keep one [contract manager](../src/resources/fleet.rs). Bind a contract to one eligible property before adding a pool. Assign a due vehicle once with a booking ID, earliest service time and agreed price. The site handles queueing and charging. A payment and a contractual outcome are independent. Record each outcome once and each earned retainer once per contract period.

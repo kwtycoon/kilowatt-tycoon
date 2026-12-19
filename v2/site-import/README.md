@@ -11,7 +11,7 @@ Use the [browser plugin spec](../../spec/BROWSER_PLUGIN.md) for a locations list
 | [host](host/) and [adapters](adapters/) | Local trial only. Serve two origins and optionally call a read-only API from Node. |
 | [Game launcher](../../assets/js/launch.js) and [site projection](../../assets/js/site/) | Receive one snapshot, validate it and discard the transient handoff. Shipped as part of the normal game. |
 | [v2 opening](../live/preview/site.rs) and [sessions](../live/preview/site/sessions.rs) | Use the real grid, charger index and Bevy entities. Resume connected drivers once and let the game run. |
-| [Demand](../../src/resources/demand.rs) and [road traffic](../../src/systems/ambient_traffic.rs) | Apply the selected arrival frequency to both customers and drive-bys. |
+| [Demand](../../crates/kwt-company/src/resources/demand.rs) and [road traffic](../../src/systems/ambient_traffic.rs) | Apply the selected arrival frequency to both customers and drive-bys. |
 
 ## Run from the repository root
 

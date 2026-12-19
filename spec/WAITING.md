@@ -56,8 +56,8 @@ Spawn at entry
 
 | File | Change |
 |------|--------|
-| `src/resources/site_grid.rs` | Add `find_waiting_tile` BFS method |
-| `src/components/driver.rs` | Add `waiting_tile` field to `Driver` |
+| `crates/kwt-company/src/resources/site_grid.rs` | Add `find_waiting_tile` BFS method |
+| `crates/kwt-company/src/components/driver.rs` | Add `waiting_tile` field to `Driver` |
 | `src/systems/driver.rs` | Spawn to waiting tile; arrival at waiting tile; queue assignment re-pathfinding |
 | `src/systems/northstar_movement.rs` | Arrival detection for waiting tile |
 
@@ -109,7 +109,7 @@ To fit cleanly with existing movement systems in `src/systems/northstar_movement
 
 ## 1. `SiteGrid::find_waiting_tile`
 
-**File:** `src/resources/site_grid.rs` (add after `get_charger_bays` ~line 1211)
+**File:** `crates/kwt-company/src/resources/site_grid.rs` (add after `get_charger_bays` ~line 1211)
 
 Find the nearest driveable waiting tile close to the charging area in
 general (not tied to a specific charger). Uses a bounded BFS (max 5 tiles)
@@ -167,7 +167,7 @@ tile; actual charger selection still happens later through normal queue logic.
 
 ## 2. `Driver.waiting_tile` field
 
-**File:** `src/components/driver.rs`
+**File:** `crates/kwt-company/src/components/driver.rs`
 
 Add one field to the `Driver` struct (line 166, after `assigned_bay`):
 

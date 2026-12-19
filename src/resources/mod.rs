@@ -1,32 +1,20 @@
 //! Global game resources
 
-pub mod achievements;
+pub use kwt_company::resources::{
+    achievements, build_state, charger_queue, demand, game_state, hero, ledger, multi_site,
+    parts_cart, player_profile, repair_requests, rf, site_config, site_energy, site_grid,
+    site_upgrades, strategy, technician,
+};
+
 pub mod asset_handles;
-pub mod build_state;
-pub mod charger_queue;
-pub mod demand;
 pub mod fleet;
 pub mod game_clock;
 pub mod game_data;
-pub mod game_state;
-pub mod hero;
 pub mod leaderboard;
-pub mod ledger;
 pub mod lot_templates;
 pub mod marina;
-pub mod multi_site;
 pub mod northstar_grid;
-mod parts_cart;
-pub mod player_profile;
-pub mod repair_requests;
-pub mod rf;
-pub mod site_config;
-pub mod site_energy;
-pub mod site_grid;
-pub mod site_upgrades;
 pub mod sprite_metadata;
-pub mod strategy;
-pub mod technician;
 pub mod tiled_bridge;
 pub mod tutorial;
 pub mod unit_system;

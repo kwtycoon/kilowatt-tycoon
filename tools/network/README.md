@@ -8,11 +8,12 @@ For a new integration run `make web-host` at the repository root. The [Company g
 
 ## Embed the simulation in Rust
 
-Use Rust 1.97.1 or newer. Run the [single-station example](../../crates/kwt-engine/examples/station.rs) for fixed stepping and metering or the [two-site example](../../crates/kwt-server/examples/multi_site.rs) for a shared clock, charger commands, subscriptions and mid-charge recovery.
+Use Rust 1.97.1 or newer. Run the [single-station example](../../crates/kwt-engine/examples/station.rs) for fixed stepping and metering or the [two-site example](../../crates/kwt-server/examples/multi_site.rs) for a shared clock, charger commands, subscriptions and mid-charge recovery. The [company host](../../crates/kwt-company/examples/company_host.rs) adds a price change, a repair and an occupied visit across UTC midnight. It compares restored and uninterrupted runs.
 
 ```sh
 cargo run --locked -p kwt-engine --features northstar --example station
 cargo run --locked -p kwt-server --example multi_site
+cargo run --locked -p kwt-company --example company_host
 python3 tools/network/test_rust_consumers.py
 ```
 
@@ -23,11 +24,17 @@ For a new application, copy the example into `src/main.rs` and add the matching 
 ```toml
 [dependencies]
 kwt-engine = { git = "https://github.com/kwtycoon/kilowatt-tycoon", tag = "<tag>", features = ["northstar"] }
-# A network application only needs the server, which already enables northstar.
+# The server enables northstar.
 kwt-server = { git = "https://github.com/kwtycoon/kilowatt-tycoon", tag = "<tag>" }
+# The company host enables the server and re-exports it as kwt_company::server.
+kwt-company = { git = "https://github.com/kwtycoon/kilowatt-tycoon", tag = "<tag>" }
 ```
 
 `Maps::Bundled` uses the built-in assets. Pass the same map source to the engine when restoring. A server exposes the equipment directory at tick zero. The first scheduled step installs the hardware and enables physical commands and checkpointing. Switch the observed site by filtering `snapshot_for`. Only the host advances the shared clock. See the [network interface](../../spec/NETWORK_INTERFACE.md) for command outcomes and event cursors.
+
+Use the default features of [kwt-company](../../crates/kwt-company/src/lib.rs) to run a full campaign. Construct a `Company` with a fixed epoch for repeatable runs or use `Company::live` and `ticks_due` for wall time. Bind a `GameCommand` to the observed installation and cabinet before calling `execute_game`. The host grants permission and deduplicates retries. A pending dispatch completes as the same clock advances. Observe a `Snapshot` or save a private `Company::checkpoint` and resume with `Company::restore`. Keep the checkpoint and adapter state together.
+
+The default `host` feature includes the authority. With default features disabled, a solo client can use the campaign resources and build rules alone. The optional `client` feature adds Bevy colors. Neither enables rendering. The existing `kilowatt_tycoon::network::Company` path re-exports the same type when the root `company` feature is enabled.
 
 ## Run the network without a filesystem
 

@@ -3,7 +3,7 @@
 use super::*;
 use crate::{
     helpers::footpaths::{self, Footpaths},
-    systems::technician::hero::work,
+    systems::technician::work,
 };
 use bevy::prelude::*;
 use kwt_engine::{handling::ConnectorOperation, headless::StationRepairs};
@@ -66,7 +66,7 @@ pub struct Hero {
     pub charger_id: Option<ChargerId>,
     /// Work belongs to a physical serial, even after a bay is refitted.
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
-    pub(crate) serviced: std::collections::BTreeSet<u64>,
+    pub(super) serviced: std::collections::BTreeSet<u64>,
     pub destination: Option<Vec2>,
     pub running: bool,
     pub pushing: bool,
@@ -100,6 +100,11 @@ fn cart_at(site: &SiteState) -> Vec2 {
 }
 
 impl Hero {
+    /// Whether this hero serviced the specified cabinet in this installation.
+    pub fn has_serviced(&self, serial: u64) -> bool {
+        self.serviced.contains(&serial)
+    }
+
     pub fn route(&self) -> &[Vec2] {
         &self.corners
     }

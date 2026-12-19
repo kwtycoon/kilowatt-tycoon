@@ -447,7 +447,7 @@ pub struct DemandWarnings {
 }
 
 impl DemandWarnings {
-    pub(crate) fn due(
+    pub fn due(
         &mut self,
         day: u32,
         site: super::SiteId,

@@ -1,4 +1,4 @@
-//! ChargeOps Simulator Library
+//! Kilowatt Tycoon game client and compatibility exports.
 //!
 //! Core game logic, components, systems, and resources.
 //!
@@ -43,7 +43,7 @@
 #![allow(clippy::too_many_arguments)]
 
 #[cfg(not(feature = "graphics"))]
-include!("portable.rs");
+pub use kwt_company::{components, helpers, resources, systems};
 
 #[cfg(feature = "graphics")]
 pub mod api;
@@ -65,8 +65,8 @@ pub mod hooks;
 pub mod network;
 #[cfg(all(feature = "company", not(feature = "v2")))]
 pub mod network {
-    mod company;
-    pub use company::*;
+    pub use kwt_company::company::*;
+    pub use kwt_company::observation::*;
 }
 #[cfg(feature = "graphics")]
 pub mod observers;

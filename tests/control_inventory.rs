@@ -116,7 +116,7 @@ impl Code {
                 continue;
             }
             let path = file.to_string_lossy().replace('\\', "/");
-            let game = !path.starts_with("crates/");
+            let game = !path.starts_with("crates/") || path.starts_with("crates/kwt-company/");
             if !game && !self.families.keys().any(|(p, _)| *p == path) {
                 continue;
             }
@@ -288,6 +288,7 @@ fn every_control_has_one_reviewed_object_and_access_rule() {
     for dir in [
         "src",
         "v2/live",
+        "crates/kwt-company/src",
         "crates/kwt-server/src",
         "crates/kwt-engine/src",
     ] {

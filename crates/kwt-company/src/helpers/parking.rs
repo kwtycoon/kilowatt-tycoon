@@ -1,12 +1,9 @@
 //! The three-dimensional stall stripes are also construction targets. Keep their
 //! dimensions and hit tests together so the pointer cannot spill into a lane.
-#[cfg(feature = "graphics")]
 use crate::resources::TILE_SIZE;
 use crate::resources::{SiteArchetype, SiteGrid, TileContent::*};
-#[cfg(feature = "graphics")]
 use bevy::prelude::*;
 
-#[cfg(feature = "graphics")]
 use super::SiteProjection;
 
 pub const HALF_WIDTH: f32 = 1.756;
@@ -55,8 +52,7 @@ pub fn stall_extent(grid: &SiteGrid, i: i32, j: i32, kind: SiteArchetype) -> (f3
 /// all miss. Test just this column and the two cells either side of the ray.
 /// A pad shared by two opposing stalls can only be offered to the stall that
 /// construction would actually choose. Never redirect to a neighbouring unit.
-#[cfg(feature = "graphics")]
-pub(crate) fn pad_at(grid: &SiteGrid, kind: SiteArchetype, point: Vec2) -> Option<(i32, i32)> {
+pub fn pad_at(grid: &SiteGrid, kind: SiteArchetype, point: Vec2) -> Option<(i32, i32)> {
     let (x, y) = SiteGrid::world_to_grid(point);
     if !grid.is_valid(x, y) {
         return None;

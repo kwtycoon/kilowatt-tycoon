@@ -3,7 +3,7 @@ use super::{BuildTool, GameState};
 use bevy::prelude::Entity;
 pub use kwt_engine::grid::*;
 
-pub(crate) fn cost_basis(item: SaleTarget, destroyed: impl Fn(Entity) -> bool) -> i32 {
+pub fn cost_basis(item: SaleTarget, destroyed: impl Fn(Entity) -> bool) -> i32 {
     if item.transformer.is_some_and(destroyed) {
         return 0;
     }
@@ -18,7 +18,7 @@ pub(crate) fn cost_basis(item: SaleTarget, destroyed: impl Fn(Entity) -> bool) -
         .map_or(0, BuildTool::cost)
 }
 
-pub(crate) trait EquipmentResale {
+pub trait EquipmentResale {
     fn equipment_resale(&self, destroyed: impl Fn(Entity) -> bool) -> f32;
 }
 

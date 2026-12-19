@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/kwt-engine", "crates/kwt-server", "crates/kwt-ocpp", "crates/kwt-ocpi"]
+members = ["crates/kwt-engine", "crates/kwt-company", "crates/kwt-server", "crates/kwt-ocpp", "crates/kwt-ocpi"]
 default-members = ["."]
 resolver = "3"
 
@@ -26,6 +26,7 @@ required-features = ["graphics"]
 
 [features]
 graphics = [
+    "kwt-company/client",
     "bevy/async_executor", "bevy/ui_picking", "bevy/bevy_gizmos_render",
     "bevy/x11", "bevy/wayland",
     "bevy/bevy_color", "bevy/bevy_asset", "bevy/bevy_state", "bevy/bevy_image",
@@ -41,7 +42,7 @@ graphics = [
     "dep:web-sys", "dep:flate2", "dep:crc32fast",
     "dep:base64", "chrono/clock",
 ]
-company = ["dep:kwt-server"]
+company = ["dep:kwt-server", "kwt-company/host"]
 v2 = [
     "graphics",
     "company",
@@ -64,6 +65,7 @@ openadr = ["graphics", "dep:openleadr-wire"]
 ocpi = ["graphics", "dep:kwt-ocpi"]
 
 [dependencies]
+kwt-company = { path = "crates/kwt-company", default-features = false }
 kwt-engine = { path = "crates/kwt-engine", features = ["northstar"] }
 kwt-server = { path = "crates/kwt-server", optional = true }
 bevy = { workspace = true, features = ["bevy_log"] }
@@ -79,7 +81,6 @@ rand = "0.9"
 image = { version = "0.25", default-features = false, features = ["gif"], optional = true }
 thiserror = "2"
 chrono = { version = "0.4", default-features = false, features = ["std", "serde"] }
-rustledger-core = { version = "0.9", default-features = false }
 rust_decimal = { version = "1.40", features = ["serde"] }
 kwt-ocpp = { path = "crates/kwt-ocpp", optional = true }
 kwt-ocpi = { path = "crates/kwt-ocpi", optional = true }

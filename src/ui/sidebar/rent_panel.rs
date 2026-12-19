@@ -527,7 +527,7 @@ pub fn handle_rent_button(
             }
 
             // Rent the site
-            match multi_site.rent_site(&listing, &template_cache, &tiled_assets, &game_data) {
+            match multi_site.rent_site(&listing, &template_cache, &*tiled_assets, &*game_data) {
                 Ok(site_id) => {
                     game_state.spend_rent(listing.rent_cost);
                     info!(

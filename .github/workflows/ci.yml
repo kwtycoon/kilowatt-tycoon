@@ -107,14 +107,16 @@ jobs:
       - name: Test the simulation independently of game features
         run: cargo test --locked -p kwt-engine
 
-      - name: Check native server independence
+      - name: Check server and company independence
         run: |
-          cargo tree --locked -p kwt-server --prefix none -e normal,build | tee /tmp/kwt-server-deps
-          if grep -Eq '^kilowatt_tycoon ' /tmp/kwt-server-deps; then
-            echo "The server must run without the game package"
-            exit 1
-          fi
-          cargo test --locked -p kwt-server
+          for package in kwt-server kwt-company; do
+            cargo tree --locked -p "$package" --prefix none -e normal,build > "$RUNNER_TEMP/$package-deps"
+            if grep -E '^(kilowatt_tycoon|bevy_(render|gizmos|window|winit|camera|sprite|ui|audio)|wgpu|winit|reqwest) ' "$RUNNER_TEMP/$package-deps"; then
+              echo "$package must run without the game, rendering or transport"
+              exit 1
+            fi
+            cargo test --locked -p "$package"
+          done
 
       - name: Check deterministic multi-site replay
         run: |
@@ -167,7 +169,9 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       
       - name: Check the shared simulation
-        run: cargo check --locked -p kwt-engine --target wasm32-unknown-unknown
+        run: |
+          cargo check --locked -p kwt-engine --target wasm32-unknown-unknown
+          cargo check --locked -p kwt-company --target wasm32-unknown-unknown
 
       - uses: actions/setup-node@v4
         with:

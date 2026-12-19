@@ -25,7 +25,7 @@ Two parallel parking spaces face each way along the street. The posts sit at opp
 
 ## Editing and verification
 
-Open [kw.tiled-project](../../assets/kw.tiled-project) in Tiled. Use the [map loader](../../crates/kwt-engine/src/grid/map.rs) to check how tile IDs and zones translate to the simulation. [SiteArchetype](../../src/resources/multi_site.rs) maps each saved property type to its file. The [Explore catalog](../../assets/js/site/layouts.json) maps each practice layout to the same property type.
+Open [kw.tiled-project](../../assets/kw.tiled-project) in Tiled. Use the [map loader](../../crates/kwt-engine/src/grid/map.rs) to check how tile IDs and zones translate to the simulation. [SiteArchetype](../../crates/kwt-company/src/resources/multi_site.rs) maps each saved property type to its file. The [Explore catalog](../../assets/js/site/layouts.json) maps each practice layout to the same property type.
 
 Run `cargo v2-check -- placement_guide_matches_the_authored_lots actual_map_anchors_and_docking_space every_bay_clears` for the two build views and traffic paths. Run `v2/tools/verify-live.sh --quick --logs-only sites` for a rendered tour. To check all four Canal Street visits and settlement on their own, run `cargo v2-dev --verify-3d --verify-bays --canal-only`.
 

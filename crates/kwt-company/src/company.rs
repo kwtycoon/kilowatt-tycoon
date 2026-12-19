@@ -22,7 +22,7 @@ mod activity;
 pub use activity::{Activity, Fact, HISTORY};
 mod hero;
 mod service;
-#[cfg(all(test, feature = "v2"))]
+#[cfg(test)]
 mod tests;
 pub use self::hero::{Hero, Order};
 
@@ -271,6 +271,11 @@ impl Company {
 
     pub fn tick(&self) -> u64 {
         self.network.tick
+    }
+
+    /// Read the company ledger and campaign totals without mutating the simulation.
+    pub fn game(&self) -> &GameState {
+        &self.campaign.game
     }
 
     pub fn network(&self) -> &Network {

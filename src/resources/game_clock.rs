@@ -1,5 +1,4 @@
 //! The campaign persists the marina's water state alongside its clock.
-pub(crate) use kwt_engine::clock::LEDGER_EPOCH;
 pub use kwt_engine::clock::{DAY_LENGTH_SECONDS, GameSpeed};
 pub type GameClock = kwt_engine::clock::GameClock<super::marina::Lake>;
 

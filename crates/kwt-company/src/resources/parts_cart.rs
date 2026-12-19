@@ -73,7 +73,7 @@ impl Default for PartsCart {
 }
 
 impl PartsCart {
-    pub(crate) fn initial(&self) -> bool {
+    pub fn initial(&self) -> bool {
         *self == Self::default()
     }
 
@@ -99,7 +99,7 @@ impl PartsCart {
         true
     }
 
-    pub(crate) fn consume(&mut self, part: Spare) {
+    pub fn consume(&mut self, part: Spare) {
         debug_assert!(self.has(part));
         self.stock[part as usize] = false;
     }

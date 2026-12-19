@@ -4112,6 +4112,7 @@ dependencies = [
  "futures-util",
  "image",
  "js-sys",
+ "kwt-company",
  "kwt-engine",
  "kwt-ocpi",
  "kwt-ocpp",
@@ -4120,7 +4121,6 @@ dependencies = [
  "rand 0.9.2",
  "reqwest",
  "rust_decimal",
- "rustledger-core",
  "serde",
  "serde_json",
  "syn 2.0.117",
@@ -4141,6 +4141,22 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1d50be8a24c37debdf3170be6ca396d5b5b165f37f94837891adac735ca416b8"
 dependencies = [
  "bitflags 2.11.0",
+]
+
+[[package]]
+name = "kwt-company"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "chrono",
+ "kwt-engine",
+ "kwt-server",
+ "rand 0.9.2",
+ "rust_decimal",
+ "rustledger-core",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

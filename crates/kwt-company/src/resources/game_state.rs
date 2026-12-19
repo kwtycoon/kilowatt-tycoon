@@ -15,7 +15,7 @@ pub const REPUTATION_GREEN_THRESHOLD: i32 = 80;
 pub const REPUTATION_RED_THRESHOLD: i32 = 40;
 
 /// Map an absolute reputation score to a UI color tier.
-#[cfg(feature = "graphics")]
+#[cfg(feature = "client")]
 pub fn reputation_color(rep: i32) -> Color {
     if rep >= REPUTATION_GREEN_THRESHOLD {
         Color::srgb(0.4, 0.9, 0.4)
@@ -342,7 +342,7 @@ impl GameState {
 
     /// Post the metered amount without scoring a completed session.
     /// Supply interruptions still earn the price of energy already delivered.
-    pub(crate) fn record_charging_payment(&mut self, amount: f32) {
+    pub fn record_charging_payment(&mut self, amount: f32) {
         self.daily_history.current_day.charging_revenue += amount;
         self.ledger
             .record_revenue(amount, Account::Charging, "Charging session");
@@ -411,7 +411,7 @@ impl GameState {
         self.record_penalty(amount, "Ticket escalation penalty");
     }
 
-    pub(crate) fn record_penalty(&mut self, amount: f32, reason: &str) {
+    pub fn record_penalty(&mut self, amount: f32, reason: &str) {
         self.ledger
             .record_expense(amount, Account::Penalties, reason);
         self.cash = self.ledger.cash_balance_f32();
@@ -563,7 +563,7 @@ impl GameState {
         }
     }
 
-    pub(crate) fn flush_site(&mut self, site: &mut SiteState) {
+    pub fn flush_site(&mut self, site: &mut SiteState) {
         let meter = &site.utility_meter;
         if meter.total_energy_cost > 0.0 {
             self.ledger.record_expense(

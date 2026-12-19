@@ -1,0 +1,30 @@
+[package]
+name = "kwt-company"
+version = "0.1.0"
+edition = "2024"
+rust-version.workspace = true
+license = "MIT"
+publish = false
+
+[features]
+default = ["host"]
+host = ["dep:kwt-server"]
+# The client can ask for achievement and reputation colors without enabling
+# rendering, windowing or audio in the company library.
+client = ["bevy/bevy_color"]
+
+[dependencies]
+bevy = { workspace = true, features = ["bevy_log"] }
+kwt-engine = { path = "../kwt-engine", features = ["northstar"] }
+kwt-server = { path = "../kwt-server", optional = true }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rand = "0.9"
+thiserror = "2"
+chrono = { version = "0.4", default-features = false, features = ["std", "serde"] }
+rustledger-core = { version = "0.9", default-features = false }
+rust_decimal = { version = "1.40", features = ["serde"] }
+
+[[example]]
+name = "company_host"
+required-features = ["host"]

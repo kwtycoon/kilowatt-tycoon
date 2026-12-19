@@ -15,9 +15,7 @@ pub mod amenity;
 pub mod camera_controller;
 pub mod canopy_layout;
 pub mod debug_overlay;
-#[cfg(feature = "company")]
-pub mod footpaths;
-pub mod parking;
+pub use kwt_company::helpers::{footpaths, parking};
 pub mod pointer;
 pub mod projection;
 pub mod ui_builders;

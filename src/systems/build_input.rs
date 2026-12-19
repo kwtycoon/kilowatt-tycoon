@@ -14,7 +14,7 @@ use crate::ui::input::Interaction;
 use bevy::prelude::*;
 use bevy::sprite::Anchor;
 
-pub(crate) mod transaction;
+pub(crate) use kwt_company::systems::build_input::transaction;
 pub(crate) use transaction::try_place_tile;
 pub use transaction::{buy_opening, validate_placement, validate_placement_with_kit};
 

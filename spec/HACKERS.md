@@ -298,9 +298,9 @@ At the end of each game day (`OnEnter(AppState::DayEnd)`):
 | `src/components/mod.rs` | Add `pub mod hacker` and `pub use hacker::*` |
 | `src/systems/mod.rs` | Register hacker systems in appropriate schedules |
 | `src/events/mod.rs` | Add `HackerAttackEvent`, `HackerDetectedEvent` messages |
-| `src/resources/site_upgrades.rs` | Add `has_cyber_firewall`, `has_agentic_soc`, `UpgradeId::CyberFirewall`, `UpgradeId::AgenticSoc` |
-| `src/resources/strategy.rs` | Add hacker price override check to `effective_price()` |
-| `src/components/power.rs` | Add `HackerOverloadActive` resource |
+| `crates/kwt-company/src/resources/site_upgrades.rs` | Add `has_cyber_firewall`, `has_agentic_soc`, `UpgradeId::CyberFirewall`, `UpgradeId::AgenticSoc` |
+| `crates/kwt-company/src/resources/strategy.rs` | Add hacker price override check to `effective_price()` |
+| `crates/kwt-company/src/components/power.rs` | Add `HackerOverloadActive` resource |
 | `src/systems/power.rs` | Bypass load shedding when `HackerOverloadActive` |
 | `src/systems/power_dispatch.rs` | Force max power allocation when `HackerOverloadActive` |
 | `src/systems/sprite.rs` | Add `HackingGlitchVfx`, `HackerLootBubble` VFX components |

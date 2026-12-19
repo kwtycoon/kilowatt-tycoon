@@ -129,35 +129,33 @@ impl Completion {
     }
 }
 
-impl Action {
-    pub(crate) fn label(&self) -> &'static str {
-        match self {
-            Self::Build { .. } => "Station layout",
-            Self::Upgrade { id } => id.display_name(),
-            Self::Strategy { control, .. } => control.label(),
-            Self::PowerOffer { .. } => "Power controls",
-            Self::Traffic => "Traffic",
-            Self::Hero { order } => match order {
-                Order::Guard { .. } => "Guard charger",
-                Order::Repair { .. } => "Hero repair",
-                Order::Cart { .. } => "Parts cart",
-                Order::Restock => "Restock",
-                Order::Recall => "Recall hero",
-                _ => "Move hero",
-            },
-            Self::Operate { input } => match input {
-                Input::Admission { allow: true, .. } => "Admit visit",
-                Input::Admission { allow: false, .. } => "Decline visit",
-                Input::Stop { .. } => "Stop charging",
-                Input::Limit { .. } => "Charger limit",
-                Input::Import { .. } => "Grid import limit",
-                Input::Availability { .. } => "Availability",
-                _ => "Station",
-            },
-            Self::Dispatch { .. } => "Technician",
-            Self::Reboot { .. } => "Reboot",
-            Self::CableProtection { .. } => "Cable protection",
-        }
+pub(crate) fn action_label(action: &Action) -> &'static str {
+    match action {
+        Action::Build { .. } => "Station layout",
+        Action::Upgrade { id } => id.display_name(),
+        Action::Strategy { control, .. } => control.label(),
+        Action::PowerOffer { .. } => "Power controls",
+        Action::Traffic => "Traffic",
+        Action::Hero { order } => match order {
+            Order::Guard { .. } => "Guard charger",
+            Order::Repair { .. } => "Hero repair",
+            Order::Cart { .. } => "Parts cart",
+            Order::Restock => "Restock",
+            Order::Recall => "Recall hero",
+            _ => "Move hero",
+        },
+        Action::Operate { input } => match input {
+            Input::Admission { allow: true, .. } => "Admit visit",
+            Input::Admission { allow: false, .. } => "Decline visit",
+            Input::Stop { .. } => "Stop charging",
+            Input::Limit { .. } => "Charger limit",
+            Input::Import { .. } => "Grid import limit",
+            Input::Availability { .. } => "Availability",
+            _ => "Station",
+        },
+        Action::Dispatch { .. } => "Technician",
+        Action::Reboot { .. } => "Reboot",
+        Action::CableProtection { .. } => "Cable protection",
     }
 }
 
@@ -230,7 +228,7 @@ impl Request {
                     }
                     _ => Completion::Immediate,
                 };
-                (Some(SiteId(c.site)), c.action.label(), effect)
+                (Some(SiteId(c.site)), action_label(&c.action), effect)
             }
             Intent::Command(Command::Operate { operation, .. }) => (
                 Some(operation.location()),

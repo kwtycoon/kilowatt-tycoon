@@ -1,6 +1,5 @@
 //! Resolve one build action at the point of use. A preview is never permission
 //! to charge later, since another action can change the balance or the grid.
-#[cfg(feature = "graphics")]
 use super::{BuildState, Query, Transformer};
 use super::{BuildTool, GameState, Kit, SiteGrid};
 use crate::{
@@ -129,8 +128,7 @@ pub fn validate_placement_with_kit(
 }
 
 /// Apply exactly one click. Only a successful action consumes a drag tile.
-#[cfg(feature = "graphics")]
-pub(crate) fn try_place_tile(
+pub fn try_place_tile(
     build_state: &mut BuildState,
     game_state: &mut GameState,
     site: &mut SiteState,
@@ -160,7 +158,7 @@ pub(crate) fn try_place_tile(
 
 /// The same atomic build or resale, with equipment condition read from
 /// the world that owns the lot. No UI resources are required by the host.
-pub(crate) fn transact(
+pub fn transact(
     tool: BuildTool,
     game_state: &mut GameState,
     site: &mut SiteState,

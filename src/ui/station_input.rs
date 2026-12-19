@@ -93,7 +93,7 @@ impl StationInput<'_> {
     }
 
     pub fn act(&mut self, site: SiteId, action: Action) -> Result<(), &'static str> {
-        let label = action.label();
+        let label = crate::network::action_label(&action);
         let result = self.submit(site, action);
         if let Err(reason) = result
             && let Some(session) = self.session.as_deref_mut()

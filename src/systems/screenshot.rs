@@ -135,7 +135,7 @@ pub fn screenshot_init_system(
         .cloned();
 
     if let Some(listing) = listing {
-        match multi_site.rent_site(&listing, &template_cache, &tiled_assets, &game_data) {
+        match multi_site.rent_site(&listing, &template_cache, &*tiled_assets, &*game_data) {
             Ok(site_id) => {
                 info!(
                     "Screenshot mode: Rented {} (site {})",
@@ -255,7 +255,7 @@ pub fn screenshot_automation_system(
                 .cloned();
 
             if let Some(listing) = listing {
-                match multi_site.rent_site(&listing, &template_cache, &tiled_assets, &game_data) {
+                match multi_site.rent_site(&listing, &template_cache, &*tiled_assets, &*game_data) {
                     Ok(new_site_id) => {
                         info!(
                             "Screenshot mode: Rented {} (site {})",

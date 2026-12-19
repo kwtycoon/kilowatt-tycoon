@@ -197,14 +197,14 @@ When adding a new level (as was done for Level 4 - Scooter Alley), touch all of 
 - [ ] `assets/data/chargers/*.chargers.json` -- new charger entries if needed
 
 ### Rust Code
-- [ ] `src/resources/multi_site.rs` -- add variant to `SiteArchetype` enum; update `display_name()`, `description()`, `all_variants()`, `temperature_offset_f()`; optionally update `climate_warning()`
+- [ ] `crates/kwt-company/src/resources/multi_site.rs` -- add variant to `SiteArchetype` enum; update `display_name()`, `description()`, `all_variants()`, `temperature_offset_f()`; optionally update `climate_warning()`
 - [ ] `src/data/tiled_loader.rs` -- add string mapping in `parse_archetype()`; add test case
 - [ ] `src/states/loading.rs` -- add `(SiteArchetype::NewVariant, "maps/NN_level_name.tmx")` to `tiled_maps` list; update asset count comment
 - [ ] `src/systems/screenshot.rs` -- add filename mapping in `get_screenshot_filename()`
 - [ ] `src/ui/site_tabs.rs` -- add tab color in `get_archetype_color()`
-- [ ] `src/resources/technician.rs` -- add travel time entries in `calculate_travel_time()` if cross-site distances differ
+- [ ] `crates/kwt-company/src/resources/technician.rs` -- add travel time entries in `calculate_travel_time()` if cross-site distances differ
 - [ ] `src/systems/ambient_traffic.rs` -- add per-archetype vehicle spawn weights if traffic mix differs
-- [ ] `src/resources/demand.rs` -- add per-archetype procedural vehicle distribution in `random_vehicle_type_for_site()` if needed
+- [ ] `crates/kwt-company/src/resources/demand.rs` -- add per-archetype procedural vehicle distribution in `random_vehicle_type_for_site()` if needed
 
 ### Spec Files
 - [ ] `spec/levels/NN_level_name.md` -- design document
@@ -225,15 +225,15 @@ When adding a new level (as was done for Level 4 - Scooter Alley), touch all of 
 | `src/data/tiled_loader.rs` | Campaign archetype recognition |
 | `crates/kwt-engine/src/grid/layout.rs` | Template metadata and legacy layout application |
 | `src/states/loading.rs` | Asset loading, TMX map registration, scenario selection |
-| `src/resources/multi_site.rs` | `SiteArchetype` enum, climate offsets, site state |
+| `crates/kwt-company/src/resources/multi_site.rs` | `SiteArchetype` enum, climate offsets, site state |
 | `crates/kwt-engine/src/grid.rs` | `TileContent` enum, grid placement logic |
-| `src/resources/demand.rs` | Procedural driver generation, per-archetype vehicle mix |
+| `crates/kwt-company/src/resources/demand.rs` | Procedural driver generation, per-archetype vehicle mix |
 | `src/systems/ambient_traffic.rs` | Ambient traffic spawning, per-archetype vehicle weights |
 | `src/systems/driver.rs` | Driver spawn system, scheduled + procedural arrivals |
 | `src/resources/asset_handles.rs` | Image asset loading |
 | `src/ui/site_tabs.rs` | Site tab colors per archetype |
 | `src/systems/screenshot.rs` | Screenshot filename mapping per archetype |
-| `src/resources/technician.rs` | Cross-site travel time calculation |
+| `crates/kwt-company/src/resources/technician.rs` | Cross-site travel time calculation |
 
 ## Visual Design Tips
 

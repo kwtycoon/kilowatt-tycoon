@@ -119,10 +119,10 @@ The [resource installer](../src/resources/mod.rs) and [`Company` save](../src/sa
 
 | Concern and v2 starting point | Shared by the network | Owned by each site |
 | --- | --- | --- |
-| [`MultiSiteManager` and `SiteState`](../src/resources/multi_site.rs), [`BelongsToSite`](../crates/kwt-engine/src/site.rs) | Site directory, durable identities, membership and configuration revisions | Layout, installed equipment, local entities, electrical topology and operating state |
+| [`MultiSiteManager` and `SiteState`](../crates/kwt-company/src/resources/multi_site.rs), [`BelongsToSite`](../crates/kwt-engine/src/site.rs) | Site directory, durable identities, membership and configuration revisions | Layout, installed equipment, local entities, electrical topology and operating state |
 | [`GameClock`](../crates/kwt-engine/src/clock.rs) and [time systems](../src/systems/time.rs) | One simulation timeline, interval boundaries and run policy | Local calendar, opening hours, tariff windows, weather, demand and random streams |
 | [Chargers](../crates/kwt-engine/src/charger.rs) and [drivers](../crates/kwt-engine/src/lifecycle.rs) | Station identity mapping, policy defaults and network reporting | Charger state, arrivals, queue, contact, allocation, energy, customer visits, receipts and satisfaction |
-| [`GameState`](../src/resources/game_state.rs) and [ledger](../src/resources/ledger.rs) | Company ledger, cash balance and company totals | Site counters, meter registers, utility periods, pending costs and amounts earned |
+| [`GameState`](../crates/kwt-company/src/resources/game_state.rs) and [ledger](../crates/kwt-company/src/resources/ledger.rs) | Company ledger, cash balance and company totals | Site counters, meter registers, utility periods, pending costs and amounts earned |
 | [`FleetContractManager`](../src/resources/fleet.rs) and [fleet systems](../src/systems/fleet.rs) | Contract terms, booking windows, assignments, performance, penalties and retainers | Assigned vehicle, agreed rate, physical service and outcome |
 | [`TechnicianState`](../crates/kwt-engine/src/technician.rs) and [repair requests](../crates/kwt-engine/src/technician/requests.rs) | Work orders, dispatch approval, roster, availability, travel and bookings | Fault occurrence, local repair request, bay access, work, parts consumed and release |
 
@@ -184,7 +184,7 @@ Test an older vehicle charging across midnight, a new arrival after midnight and
 
 ### Technician visits
 
-The engine models one technician. [`RepairRequestRegistry`](../crates/kwt-engine/src/technician/requests.rs) matches the site, charger and fault occurrence. The game supplies the [campaign rate card](../src/resources/technician.rs). The [network calendar](NETWORK_SIMULATOR.md#work-orders-and-technician-visits) keeps future bookings outside the local queue and advances travel between sites once. The headless host rechecks the incident and places the technician on the property before local dispatch.
+The engine models one technician. [`RepairRequestRegistry`](../crates/kwt-engine/src/technician/requests.rs) matches the site, charger and fault occurrence. The game supplies the [campaign rate card](../crates/kwt-company/src/resources/technician.rs). The [network calendar](NETWORK_SIMULATOR.md#work-orders-and-technician-visits) keeps future bookings outside the local queue and advances travel between sites once. The headless host rechecks the incident and places the technician on the property before local dispatch.
 
 Both hosts use [`Crew`](../crates/kwt-engine/src/technician/crew.rs) to check the worker's site, cabinet, phase and bay. The headless worker walks from the entrance without a renderer. The engine checks customer access, connector state and service holds before advancing billable time. The 3D host also supplies physical approach and contact information. [Billing](../crates/kwt-engine/src/technician/billing.rs) charges parts once per request and labour per attempt. [Approved service calls](../crates/kwt-engine/src/technician/service.rs) retain the installation details and price cap.
 

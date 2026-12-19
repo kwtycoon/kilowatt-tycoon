@@ -1,6 +1,6 @@
 # Network identity, commands and events
 
-Use one [`Network`](../crates/kwt-server/src/network.rs) per running network. For the full game, create a [`Company`](../src/network/company.rs) instead. It owns that same network plus company accounts, construction rules, pricing controls, upgrades and one Hero per location. Step and checkpoint the owner only. The game and any adapter read from the **same** simulation.
+Use one [`Network`](../crates/kwt-server/src/network.rs) per running network. For the full game, create a [`Company`](../crates/kwt-company/src/company.rs) instead. It owns that same network plus company accounts, construction rules, pricing controls, upgrades and one Hero per location. Step and checkpoint the owner only. The game and any adapter read from the **same** simulation.
 
 The host owns access checks, network-wide control grants, scheduling, persistence, retries and transport. None of the identifiers below confer permission. The [game bridge](CONNECTED_PLAY.md) keeps camera movement, interpolation and local inspection on the client.
 

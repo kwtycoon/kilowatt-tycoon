@@ -26,7 +26,7 @@ Ten of 49 tasks have passed every check. All six milestones remain open. The cou
 | Which connected controls still need work? | Of 142 writes, 62 are routed, 34 partial and 46 missing. [Classify release scope](#hud-004-account-for-every-control) before the [packaged host audit](#net-007-audit-connected-controls-and-verify-the-packaged-host). Some of the remainder belongs to NET-008. |
 | Can we ship the 3D build? | The [solo checks](#qa-001-play-a-solo-company-through-multiple-days) cover all eight properties. The [service-shift recovery test](#qa-002-verify-repairs-and-persistence) now passes. Verify mid-shift view switching, frame budgets, two-hour soak and [platform matrix](#platform-matrix). |
 
-The [Bevy 0.20.1 architecture review](ARCHITECTURE_REVIEW.md) maps the five crates, records the replay and autosave fixes, and gives test cases for host retries, atomic construction and Company extraction.
+The [Bevy 0.20.1 architecture review](ARCHITECTURE_REVIEW.md) covers the original five crates and the new company library, records the replay and autosave fixes, and gives test cases for host retries, atomic construction and Company extraction.
 
 Results below refer to `5186dca` unless a task says otherwise. Keep the platform matrix open until the actual beta and candidate builds have been tested.
 
@@ -59,7 +59,7 @@ Copy these lines under a task as needed. Keep large logs and captures in linked 
 ## Release decisions
 
 - **Game.** The root Bevy game and [live 3D view](../v2/live/mod.rs) are the production path. Reuse the regular HUD for solo, controller and observer play. Launch in 3D by default. Retain explicit 2D launch and F6 switching in the same company.
-- **Rust.** `kwt-engine` owns station rules. `kwt-server` coordinates stations. Extract the [current Company](../src/network/company.rs) into `kwt-company` for finances, progression, player commands and gameplay snapshots. Station observations alone cannot populate the game. Keep rendering and input in the game.
+- **Rust.** `kwt-engine` owns station rules. `kwt-server` coordinates stations. [`kwt-company`](../crates/kwt-company/src/company.rs) owns finances, progression, player commands and gameplay snapshots. Station observations alone cannot populate the game. Keep rendering and input in the game.
 - **Embedding.** Ship Rust dependencies by Git tag and a downloadable private `@kwt/host` package. Keep `kwt-ocpp` and `kwt-ocpi` independent. The host owns credentials, transport, authorization, scheduling and persistence. One Company clock advances the network. Each `?network` tab renders confirmed state and sends player intents through the embedding page.
 - **Support.** Require core operations in connected play. Test the full solo game on desktop and web. Keep the existing native in-process demo. Use `GPL-3.0-only` for first-party code once provenance is verified.
 
@@ -106,7 +106,7 @@ For each result, record the revision, host archive digest, peer implementation a
 - [ ] **Open** · Unassigned
   - [ ] Review provenance and redistribution rights for first-party code, art and audio. Record exceptions and preserve vendor and third-party notices.
   - [ ] Reconcile the MIT declarations in the root and crate manifests with the [GPLv3 license](../LICENSE) and [README](../README.md#license). Verify first-party `GPL-3.0-only` metadata and package notices before distribution.
-  - Release blocker — The root and four workspace crate manifests still declare `MIT`. The repository [license](../LICENSE) and [README](../README.md#license) say GPLv3. Resolve provenance and [music exceptions](../assets/sounds/README.md) before changing package metadata.
+  - Release blocker — The root and five workspace crate manifests still declare `MIT`. The repository [license](../LICENSE) and [README](../README.md#license) say GPLv3. Resolve provenance and [music exceptions](../assets/sounds/README.md) before changing package metadata.
 
 ### DOC-001 Verify the clean checkout
 
@@ -131,9 +131,10 @@ For each result, record the revision, host archive digest, peer implementation a
 ### ARCH-002 Extract the headless company
 
 - [ ] **In progress** · Codex · `v2` · 2026-12-19 · Needs ARCH-001
-  - [ ] Move Company, gameplay commands, observations and checkpoint ownership into `kwt-company`. Preserve old import paths with compatibility re-exports and move existing behavior tests with the code.
+  - [x] Move Company, gameplay commands, observations and checkpoint ownership into `kwt-company`. Preserve old import paths with compatibility re-exports and move existing behavior tests with the code.
   - [ ] Switch the game and Wasm host to that library. Confirm one 30 Hz clock, matching financial and station outcomes, and a renderer-free dependency graph.
-  - Handoff — [Company](../src/network/company.rs) still lives in the root crate. Preserve the [shared clock](../crates/kwt-server/src/clock.rs), site-specific UTC offsets, idle charges and repair invoices covered by the [Company tests](../src/network/company/tests.rs).
+  - Evidence — With the same [two-site price and repair fixture](../crates/kwt-company/examples/company_host.rs) on `1fa685c` and after extraction, both runs reached tick 2700 and cursor 292, delivered 350 Wh, settled one visit and invoiced 20,025 cents for one repair. The [host tests](../crates/kwt-company/src/company/tests.rs) own billing and restore. The [client tests](../src/network/company_tests.rs) own projection and local control.
+  - Handoff — Verify the [shared clock](../crates/kwt-server/src/clock.rs), independent Cargo builds, installed Wasm and both client configurations before closing.
 
 ### ENG-001 Run a single station outside the workspace
 
@@ -152,9 +153,9 @@ For each result, record the revision, host archive digest, peer implementation a
 ### SRV-002 Exercise external Rust consumers
 
 - [ ] **Open** · Unassigned · Needs ARCH-002, ENG-001, SRV-001
-  - [ ] Provide `multi-site` and `company-host` examples covering commands, site switching, saving and restoration. Publish the supported Rust entry points and feature flags.
+  - [x] Provide `multi-site` and `company-host` examples covering commands, site switching, saving and restoration. Publish the supported Rust entry points and feature flags.
   - [ ] Run all three Rust examples from separate Cargo projects pinned to the candidate Git tag. Verify no hidden workspace patches, game dependencies or source edits are required.
-  - Evidence — `d3c5d2c` · `python3 tools/network/test_rust_consumers.py` built a [multi-site host](../crates/kwt-server/examples/multi_site.rs) in a separate Cargo project. After a checkpoint and one simulated second, the two sites reached tick 644 and the active session went from 0.6 Wh to 17.2 Wh. Both existing consumers also passed with `--tag` in a disposable clone. Add the third consumer and repeat with the candidate tag.
+  - Evidence — `d3c5d2c` · `python3 tools/network/test_rust_consumers.py` built a [multi-site host](../crates/kwt-server/examples/multi_site.rs) in a separate Cargo project. After a checkpoint and one simulated second, the two sites reached tick 644 and the active session went from 0.6 Wh to 17.2 Wh. Both existing consumers also passed with `--tag` in a disposable clone. All three [standalone examples](../tools/network/README.md#embed-the-simulation-in-rust) now pass as independent path dependencies. Repeat with the candidate tag.
 
 ### SRV-003 Fix the multi-site replay comparison
 
@@ -173,7 +174,7 @@ For each result, record the revision, host archive digest, peer implementation a
 ### SDK-002 Ship runnable host examples
 
 - [ ] **In progress** · Codex · `v2` · 2026-12-19 · Needs ARCH-002, SDK-001
-  - [ ] Provide `wasm-host` and `protocol-host` examples using only the installed package. Demonstrate advancing, observing, command outcomes and restoring a company with its adapters.
+  - [x] Provide `wasm-host` and `protocol-host` examples using only the installed package. Demonstrate advancing, observing, command outcomes and restoring a company with its adapters.
   - [ ] Verify the [integration guide](PROTOCOL_INTEGRATION.md) in a fresh JS/TypeScript project. Keep credentials and private host files out of the public web root.
 
 ### SDK-003 Define the compatibility contract
@@ -224,7 +225,7 @@ For each result, record the revision, host archive digest, peer implementation a
   - [ ] For both OCPP versions trace the same visit through the physical register, transaction samples, OCPI Session and CDR, receipt and Company ledger. Record units, rounding and permitted tolerances. Reconcile opening and closing Wh, tariff intervals and billed amounts.
   - [ ] Cross a tariff change and midnight with concurrent operator, OCPP and OCPI limits. Clear them in different orders. Verify actual delivery follows the strictest active ceiling. Repeat with suspension, interruption and restore, including an unbilled departure with measured energy.
   - [ ] Decide and document how roaming bills treat post-charge idle fees. Verify the agreed breakdown through unplug and replay, with each amount posted once. Reuse the same expected totals in [NET-005](#net-005-verify-prices-and-power-against-actual-delivery).
-  - Handoff — [OCPI](../crates/kwt-ocpi/src/projection.rs) closes the CDR at charging stop. [Company](../src/network/company/accounts.rs) can post an idle fee later on release.
+  - Handoff — [OCPI](../crates/kwt-ocpi/src/projection.rs) closes the CDR at charging stop. [Company](../crates/kwt-company/src/company/accounts.rs) can post an idle fee later on release.
 
 ### PROTO-005 Isolate networks sharing external systems
 
@@ -248,10 +249,10 @@ Use the [connected play guide](CONNECTED_PLAY.md) for the host boundary, the [co
 ### NET-002 Provide a working embedding page
 
 - [ ] **In progress** · Codex · `v2` · 2026-12-19 · Needs NET-001, SDK-002
-  - [ ] Connect the regular `?network` game to a private host using the packaged `GameCompany`. Show initial snapshot, grant, incremental updates, optional interpolation, intent forwarding and disconnect.
+  - [x] Connect the regular `?network` game to a private host using the packaged `GameCompany`. Show initial snapshot, grant, incremental updates, optional interpolation, intent forwarding and disconnect.
   - [ ] Return command outcomes to the originating tab with `networkOutcome` and the matching request number. Keep [ownership requests](controls/network.md) separate. Verify [feedback and notifications](#hud-003-verify-command-feedback-and-notifications) through the page.
   - [ ] Validate sender, scope and grant revision in the host. Reject raw trusted operations from the player. Demonstrate that opening another tab or a menu never adds ticks or pauses the company clock.
-  - Handoff — The two-tab fixture below loads the test guest directly. Port that flow to an embedding page with the installed `@kwt/host` package. Keep the transport and grant checks on the private side.
+  - Evidence — `1fa685c` · The [installed host](../examples/connected/serve.mjs) ran two regular game tabs on Linux with software WebGL. [The browser test](../v2/tests/embedded-3d.mjs) dropped a POST reply, retried the same request, observed one price change and passed handoff and release. The loopback demo uses in-memory storage. Production deployments supply authentication and durable storage.
 
 ### NET-003 Verify two-tab control and recovery
 
@@ -286,7 +287,7 @@ Use the [connected play guide](CONNECTED_PLAY.md) for the host boundary, the [co
   - [x] Inspect a fault on site two from both tabs. Verify that observer dispatch sends no command and controller dispatch creates one job that travels, resolves and clears the fault.
   - [ ] Exercise both reboot paths in the UI. Verify pending, rejection, cooldown and resumed charging. Test a second dispatch against an already booked job.
   - [ ] Rejoin during repair. Both tabs must show the same job, progress, cost and recovered state with one charge.
-  - Evidence — The [reset test](../crates/kwt-server/src/interface_tests.rs) and [dispatch, coverage and invoice tests](../src/network/company/tests.rs) passed. Verify the player experience while a job is in flight.
+  - Evidence — The [reset test](../crates/kwt-server/src/interface_tests.rs) and [dispatch, coverage and invoice tests](../crates/kwt-company/src/company/tests.rs) passed. Verify the player experience while a job is in flight.
 
 ### HUD-001 Verify the shared game HUD
 
@@ -300,11 +301,11 @@ Use the [connected play guide](CONNECTED_PLAY.md) for the host boundary, the [co
 
 - [ ] **Review** · Unassigned
   - [x] Open Garage, Operations, Reports, Power controls, Running costs and Pricing in both tabs. Follow a Garage unit into the usual inspector and a fault in Operations to the correct station.
-  - [x] Test shared bounds and cycling for all 18 [strategy controls](../src/resources/strategy/controls.rs).
+  - [x] Test shared bounds and cycling for all 18 [strategy controls](../crates/kwt-company/src/resources/strategy/controls.rs).
   - [x] Verify both modes lock the idle fee at charge completion, bill only the remaining plugged-in time and post once on unplug.
   - [ ] Exercise each setting through the HUD in solo and connected play, including locked, mode-specific and out-of-range choices. Check that observers can inspect without changing the company and that another station stays unchanged.
   - [ ] Reconcile [prices, power and running costs](controls/station.md) with actual delivery, storage, exports, ad income, maintenance and warranty. Match Reports and the ledger after restore. Reuse NET-004 through NET-006 for visits, limits and technician work.
-  - Evidence — The [two-tab test](../v2/tests/network-3d.mjs) covered all six entries, a price change, an upgrade, the idle fee and one cross-site dispatch. The [solo billing test](../src/systems/driver.rs) charged $1.13 for 90 seconds at $0.75/min. [Company tests](../src/network/company/tests.rs) cover idle fees, ads and repair invoices across restore.
+  - Evidence — The [two-tab test](../v2/tests/network-3d.mjs) covered all six entries, a price change, an upgrade, the idle fee and one cross-site dispatch. The [solo billing test](../src/systems/driver.rs) charged $1.13 for 90 seconds at $0.75/min. [Company tests](../crates/kwt-company/src/company/tests.rs) cover idle fees, ads and repair invoices across restore.
 
 ### HUD-003 Verify command feedback and notifications
 
@@ -313,7 +314,7 @@ Use the [connected play guide](CONNECTED_PLAY.md) for the host boundary, the [co
   - [x] Test late replies, handoff and resync in Rust. Count detected incidents once between frames, keep unread state per tab and fill a late joiner's history without replaying cards.
   - [ ] In two browser tabs, deliver replies before and after observations. Disconnect or hand off during a pending command. Ensure an old reply cannot confirm work on a new visit, repair or grant.
   - [ ] Dismiss a card in one tab, resync both tabs and verify independent read state and site visibility. Follow [notification shortcuts](controls/notifications.md) after a site change, refit or expired power offer. Prevent stale writes and duplicate cards.
-  - Evidence — [Client tests](../src/network/tests.rs) and [Company tests](../src/network/company/tests.rs) cover correlation, late admission, activity recovery and expired offers. [NET-003](#net-003-verify-two-tab-control-and-recovery) checked independent unread counts, a private price refusal and pending admission and dispatch. Follow the [feedback contract](CONNECTED_PLAY.md#feedback-and-activity) for the embedding page.
+  - Evidence — [Client tests](../src/network/tests.rs) and [Company tests](../crates/kwt-company/src/company/tests.rs) cover correlation, late admission, activity recovery and expired offers. [NET-003](#net-003-verify-two-tab-control-and-recovery) checked independent unread counts, a private price refusal and pending admission and dispatch. Follow the [feedback contract](CONNECTED_PLAY.md#feedback-and-activity) for the embedding page.
 
 ### HUD-004 Account for every control
 

@@ -143,8 +143,7 @@ fn read_outlet(c: &mut Charger, s: &Site, index: usize) {
     if let Some(p) = &s.property {
         c.last_hero_service = p
             .hero
-            .serviced
-            .contains(&o.charger_id.serial)
+            .has_serviced(o.charger_id.serial)
             .then_some(p.hero.kind);
     }
     c.current_fault = o.active_fault;
