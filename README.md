@@ -72,17 +72,17 @@ The game, engine and server share [Bevy 0.20.1](https://github.com/bevyengine/be
 
 ### Native
 
-From the repository root with [stable Rust](https://rustup.rs/) installed, run `cargo v2` for 3D or `cargo run` for the classic overhead game. Use `cargo v2-dev` for a muted development build. To practice a repair in isolation, run `cargo v2 --garage --mute`.
+From the repository root with [stable Rust](https://rustup.rs/) installed, run `cargo run --locked` for 3D or `cargo run --locked -- --2d` for the classic overhead game. The `cargo v2` alias still launches in 3D. Use `cargo v2-dev` for a muted development build. To practice a repair in isolation, run `cargo v2 --garage --mute`.
 
 ### WASM
 
-Use the same Rust toolchain and Node.js 22.12 or newer. Use Node 24 for the host smoke test.
+Use the same Rust toolchain and Node.js 22.12 or newer. CI uses Node 24. Trunk 0.21.14 reads the project's [web configuration](Trunk.toml). Install the JavaScript tools from the committed lockfile.
 
 ```sh
 rustup target add wasm32-unknown-unknown
-cargo install trunk --version 0.21.14 --locked
+cargo install trunk --version "=0.21.14" --locked
 npm ci --prefix v2
-trunk serve
+trunk serve --locked
 ```
 
 Open [3D](http://127.0.0.1:8080/?mute=1#play) in a browser with WebGL 2 and hardware acceleration, or [start in 2D](http://127.0.0.1:8080/?view=2d&mute=1#play) to skip the 3D downloads.
@@ -97,7 +97,21 @@ Run `make web` to build a matching pair of releases. Use `make web-game` or `mak
 
 ## Work on the game
 
-**Working on v2?** Use the [v2 release tracker](spec/V2_RELEASE_PLAN.md) to claim a task, check dependencies and record test results.
+**Working on v2?** Use the [v2 release tracker](spec/V2_RELEASE_PLAN.md) to claim a task, check dependencies and record test results. The [architecture review](spec/ARCHITECTURE_REVIEW.md) explains the current priorities.
+
+| From the repository root | Command |
+| --- | --- |
+| Build the desktop game | `cargo build --locked` |
+| Start a disposable 3D sample | `cargo v2-showcase` |
+| Check all workspace features | `cargo test --locked --workspace --all-features` |
+| Verify headless consumers with their own Cargo projects | `python3 tools/network/test_rust_consumers.py` |
+| Check models and the site import contract | `npm test --prefix v2` |
+| Build the browser game for local testing | `trunk build --locked` |
+| Install the separate Playwright tools | `npm ci --prefix tests/e2e` |
+| Package the matching game and private host | `make web` |
+| Test offline installation of the host archive | `sh tools/network/test-package.sh` |
+
+The [Cargo shortcuts](.cargo/config.toml) cover local iteration. `npm run game:bundle --prefix v2` uses the same packaging script as `make web-game`. The host packaging script checks its dependency tree and uses the wasm-bindgen CLI version recorded in Cargo.lock.
 
 - **Test a change.** Run `cargo v2-check` for the game and 3D tests, or `cargo test --locked -p kwt-engine -p kwt-server` for station and network tests. The [developer guide](spec/ARCHITECTURE.md#small-verification-loops) lists smaller checks.
 - **Edit a level.** Open [the Tiled project](assets/kw.tiled-project) in [Tiled](https://www.mapeditor.org/) and choose a [campaign map](assets/maps). See [power and billing](spec/SPEC_GRID_POWER.md), [station operations](spec/SPEC_OPERATIONS.md) and [driver behaviour](spec/SPEC_SYSTEMS.md).

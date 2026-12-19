@@ -5,7 +5,8 @@
 //!
 //! ## Command-line Options
 //!
-//! - `--3d` with the v2 feature enables the perspective renderer (F6 toggles).
+//! - The game starts in 3D. F6 switches views without leaving the company.
+//! - `--2d` starts the classic client without loading 3D assets.
 //! - `--network-demo` with v2 connects the game to an in-process network.
 //! - `--verify-3d` exercises placement and charging on the original game.
 //! - `--mute` runs without a native audio device. Automatic for tests and captures.
@@ -44,6 +45,14 @@ fn silent_run(args: &[String], env: impl Fn(&str) -> bool) -> bool {
     .any(env)
 }
 
+#[cfg(all(feature = "v2", not(target_arch = "wasm32")))]
+fn native_3d(args: &[String], connected: bool) -> bool {
+    // Network projection and renderer verification both need LivePlugin.
+    // Keep the existing classic map capture unless --3d is requested.
+    let has = |flag: &str| args.iter().any(|arg| arg == flag);
+    connected || has("--verify-3d") || (!has("--2d") && (!has("--screenshot") || has("--3d")))
+}
+
 #[cfg(all(feature = "v2", target_arch = "wasm32"))]
 fn start_in_3d() -> bool {
     // The classic launch skips the 3D asset downloads entirely. F6 in a
@@ -71,7 +80,7 @@ fn main() {
 
     let mut app = App::new();
     #[cfg(all(feature = "v2", not(target_arch = "wasm32")))]
-    let live = connected || args.iter().any(|a| a == "--3d" || a == "--verify-3d");
+    let live = native_3d(&args, connected);
     #[cfg(all(feature = "v2", target_arch = "wasm32"))]
     let live = connected || start_in_3d();
     #[cfg(not(feature = "v2"))]
@@ -177,6 +186,18 @@ fn silent_launch_stays_quiet_when_a_test_toggles_sound_and_raises_an_alarm() {
     assert!(world.resource::<SoundEnabled>().0);
     assert_eq!(world.query::<&AudioPlayer>().iter(world).count(), 0);
     assert_eq!(world.query::<&AudioSink>().iter(world).count(), 0);
+}
+
+#[cfg(all(test, feature = "v2", not(target_arch = "wasm32")))]
+#[test]
+fn native_view_defaults_to_3d_and_preserves_classic_launch_and_captures() {
+    assert!(native_3d(&[], false));
+    assert!(native_3d(&["--mute".into()], false));
+    assert!(!native_3d(&["--2d".into()], false));
+    assert!(!native_3d(&["--screenshot".into()], false));
+    assert!(native_3d(&["--screenshot".into(), "--3d".into()], false));
+    assert!(native_3d(&["--2d".into()], true));
+    assert!(native_3d(&["--verify-3d".into()], false));
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]

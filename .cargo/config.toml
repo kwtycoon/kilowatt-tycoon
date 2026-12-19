@@ -1,6 +1,6 @@
 [alias]
 # Run native build with dynamic linking for faster iteration
-run-native = "run --features native"
+run-native = "run --locked --features native"
 # Two renderers on the original game. F6 switches views during play.
 v2 = "run --locked --features v2 --bin kilowatt_tycoon -- --3d"
 # From the workspace root, share the normal dependency cache for short

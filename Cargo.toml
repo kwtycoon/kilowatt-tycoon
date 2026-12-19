@@ -3,6 +3,9 @@ members = ["crates/kwt-engine", "crates/kwt-server", "crates/kwt-ocpp", "crates/
 default-members = ["."]
 resolver = "3"
 
+[workspace.package]
+rust-version = "1.97.1"
+
 [workspace.dependencies]
 # Keep the engine and host free of windowing and rendering dependencies.
 bevy = { version = "0.20.1", default-features = false, features = ["std"] }
@@ -12,6 +15,7 @@ bevy_northstar = { version = "0.8.0", default-features = false }
 name = "kilowatt_tycoon"
 version = "0.1.0"
 edition = "2024"
+rust-version.workspace = true
 description = "A charging network tycoon game with 2D and 3D views on desktop and WebAssembly"
 license = "MIT"
 
@@ -48,11 +52,11 @@ v2 = [
 ]
 # Bind the in-process company and protocol libraries without solo transports.
 host-protocols = ["company", "dep:kwt-ocpp", "dep:kwt-ocpi"]
-default = ["graphics", "ocpp", "openadr", "ocpi"]
+default = ["v2", "ocpp", "openadr", "ocpi"]
 headless = ["ocpp", "openadr", "ocpi"]
 # Use dynamic linking for faster native compilation (not supported for WASM)
 native = ["graphics", "bevy/dynamic_linking"]
-# OCPP 1.6J WebSocket streaming (disabled by default)
+# OCPP 1.6J WebSocket streaming (requires an endpoint)
 ocpp = ["graphics", "dep:kwt-ocpp", "dep:tokio-tungstenite", "dep:futures-util"]
 # OpenADR 3.0 DER message feed
 openadr = ["graphics", "dep:openleadr-wire"]

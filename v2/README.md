@@ -2,7 +2,7 @@
 
 **Start with an existing site.** After the [WASM setup](../README.md#wasm), run `npm --prefix v2 run viewer:mock` from the repository root and pick a [location](http://127.0.0.1:8794/). Each click starts a temporary company in the regular 3D game, with its own real-time clock and local F2 feed. [Connect a CSMS](../spec/CSMS_INTEGRATION.md) or see the [code map and tests](site-import/README.md).
 
-From the repository root, run `cargo v2` on desktop or [`trunk serve`](../README.md#wasm) for the browser. Both launch the main game with its existing `ChargeOpsPlugin`, [3D renderer](live/mod.rs), TMX maps and company ledger. The browser uses WebGL 2 forward rendering and FXAA. Regular `cargo run` and the browser's **Play in 2D** link start the classic game.
+From the repository root, run `cargo v2` on desktop or [`trunk serve`](../README.md#wasm) for the browser. Both launch the main game with its existing `ChargeOpsPlugin`, [3D renderer](live/mod.rs), TMX maps and company ledger. The browser uses WebGL 2 forward rendering and FXAA. Plain `cargo run` also starts in 3D. Use `cargo run --locked -- --2d` or the browser's **Play in 2D** link for the classic game.
 
 Sound starts off on a new device. Switch it on during loading, tap the speaker beside the notification bell or press **F9**. In the garage, the speaker moves to the bay controls. **Menu → Music** cycles through 100%, 40% and off. You can keep the alerts and mechanical sounds with the music off. Both settings stay with the device, including in practice. Each station has a [distinct score](../assets/sounds/README.md) at 1× and 2×.
 
