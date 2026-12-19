@@ -44,6 +44,12 @@ pub mod tutorial;
 
 use bevy::prelude::*;
 
+// A stall or a backgrounded tab must not consume a whole notification
+// before the player gets a frame to read it.
+fn message_delta(seconds: f32) -> f32 {
+    seconds.min(0.12)
+}
+
 use crate::{
     states::{AppState, is_game_visible},
     systems::{GameSystemSet, update_ui_scale},

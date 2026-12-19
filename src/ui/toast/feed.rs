@@ -185,7 +185,7 @@ pub fn present_notices(
         if node.display == Display::None {
             node.display = Display::Flex;
         } else if !mouse.cursor_over() || card.elapsed < 0.28 {
-            card.elapsed += time.delta_secs().min(0.12);
+            card.elapsed += crate::ui::message_delta(time.delta_secs());
         }
         let remaining = card.duration - card.elapsed;
         if remaining <= 0. {

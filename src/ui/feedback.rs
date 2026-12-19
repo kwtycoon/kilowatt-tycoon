@@ -80,6 +80,15 @@ impl ControlFeedback {
     pub fn text(&self) -> Option<String> {
         self.current.as_ref().map(Response::line)
     }
+
+    fn advance(&mut self, seconds: f32) {
+        if self.current.is_some() {
+            self.seconds -= super::message_delta(seconds);
+            if self.seconds <= 0. {
+                self.current = None;
+            }
+        }
+    }
 }
 
 #[derive(Component)]
@@ -171,12 +180,7 @@ fn display(
             log.record(&msg, &clock, name, true);
         }
     }
-    if feedback.current.is_some() {
-        feedback.seconds -= time.delta_secs();
-        if feedback.seconds <= 0. {
-            feedback.current = None;
-        }
-    }
+    feedback.advance(time.delta_secs());
     let (text, color, node) = &mut *line;
     let Some(message) = feedback
         .current
@@ -196,5 +200,26 @@ fn display(
     }));
     if node.display != Display::Flex {
         node.display = Display::Flex;
+    }
+}
+
+#[test]
+fn command_feedback_survives_slow_frames_and_still_expires() {
+    let mut feedback = ControlFeedback::default();
+    for result in [Ok(()), Err("View only")] {
+        feedback.report(SiteId(1), "Price per kWh", result);
+        for _ in 0..3 {
+            feedback.advance(5.);
+            assert!(
+                feedback
+                    .text()
+                    .unwrap()
+                    .contains(result.err().unwrap_or("Applied"))
+            );
+        }
+        for _ in 0..50 {
+            feedback.advance(0.1);
+        }
+        assert_eq!(feedback.text(), None);
     }
 }
