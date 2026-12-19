@@ -62,6 +62,8 @@ test('installed host connects two game tabs and handles a lost response', {
   }
   await price(b)
   await feedback(b, 'View only')
+  assert.ok((await state(b)).notices.includes('Price per kWh'), 'observer can review the refusal')
+  assert.ok(!(await state(a)).notices.includes('Price per kWh'), 'refusals stay in the originating tab')
   await button(b, 'Close station panel')
 
   const writes = []
@@ -79,6 +81,7 @@ test('installed host connects two game tabs and handles a lost response', {
   await button(a, 'Close station panel')
   assert.equal(writes.length, 2)
   assert.deepEqual(writes[0], writes[1])
+  assert.deepEqual(writes[0].replies.map(reply => reply.request), writes[0].batch.requests)
   assert.equal(writes[0].replies[0].outcome.status, 'applied')
   await a.unroute(url + '/poll')
   const before = (await state(a)).game_time
@@ -92,5 +95,10 @@ test('installed host connects two game tabs and handles a lost response', {
   await button(b, 'Back to station')
   await shown(b, 'Release control')
   assert.notEqual((await state(a)).game_time, before)
+  await button(b, 'Release control')
+  for (const tab of [a, b]) {
+    await shown(tab, 'Release control', false)
+    await shown(tab, 'Network control')
+  }
   assert.deepEqual(errors, [])
 })
