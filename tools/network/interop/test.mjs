@@ -7,7 +7,7 @@ import {
   createCompany, handleOcpi, Host, Layout, OcppVersion, ProtocolGroup, ProtocolRoutes,
   serve, TICK_HZ, TrafficProfile,
 } from '@kwt/host/node'
-import { INITIAL_KW, LIMITED_KW } from './evidence.mjs'
+import { EV9_AC_KW, INITIAL_KW, IONIQ_6_AC_KW, LIMITED_KW } from './evidence.mjs'
 import { Peer } from './peer.mjs'
 import { Link } from './link.mjs'
 import { inventory, power, reconcile } from './reconcile.mjs'
@@ -69,7 +69,11 @@ async function run(t, version) {
     for (const wire of links) await wire.open()
 
     await step(35)
-    power(frame(), INITIAL_KW)
+    const start = frame()
+    const street = start.sites[1]
+    assert.deepEqual(street.outlets.slice(0, 2).map(o => street.visits[o.contact.visit].model),
+      ['Kia EV9', 'Hyundai Ioniq 6'])
+    power(start, INITIAL_KW)
     await step(60)
     const initial = power(frame(), INITIAL_KW)
     if (browser) {
@@ -110,7 +114,7 @@ async function run(t, version) {
     await gameTabs?.inspect(frame())
     await dc.stop()
     await step(1)
-    power(frame(), [0, 138, 11.5, 11.5])
+    power(frame(), [0, 138, EV9_AC_KW, IONIQ_6_AC_KW])
     await gameTabs?.inspect(frame())
     // EVerest accepts online. Test denial using an actual CSMS-issued
     // local authorization list, installed before the next arrival.
@@ -123,7 +127,8 @@ async function run(t, version) {
       assert.equal(reply.result, 'ACCEPTED')
       assert.ok(!(await roaming.call('stored')).results.some(r => r.id === op))
       await step(3)
-      power(frame(), [0, 138, ['set', 'read'].includes(op) ? 3.5 : 11.5, op === 'stop' ? 0 : 11.5])
+      const ev9 = ['set', 'read'].includes(op) ? 3.5 : EV9_AC_KW
+      power(frame(), [0, 138, ev9, op === 'stop' ? 0 : IONIQ_6_AC_KW])
       await gameTabs?.inspect(frame())
     }
     await step(208)

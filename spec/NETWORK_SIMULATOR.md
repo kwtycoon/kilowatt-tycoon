@@ -66,7 +66,7 @@ Use this separate functional fixture to catch interference between different sit
 | Site | Installed hardware | Initial visits |
 | --- | --- | --- |
 | Quick Charge Express, Edison | 180 kVA utility limit, 500 kVA transformer, `DC-01` with `DCFC150Mixed` and `DC-02` with `DCFC150Nacs` | A CCS1 vehicle on the first cabinet, then a NACS vehicle one second later |
-| First Street, Santa Clarita | 60 kVA utility limit, two `L2` and one `L2Nacs` at 11.5 kW each | Two compatible vehicles drawing 10.9 and 11 kW. Leave `AC-03` idle. |
+| First Street, Santa Clarita | 60 kVA utility limit, two `L2` and one `L2Nacs` at 11.5 kW each | The [EV9 and Ioniq 6](../tools/network/interop/README.md#first-street-power-checks) draw 10.9 and 11 kW respectively. Leave `AC-03` idle. |
 
 These are proposed test settings. The site names and [archetype geography](../crates/kwt-company/src/resources/multi_site.rs) are familiar, while the capacities deliberately constrain one site. Use the [installed pad definitions](../crates/kwt-engine/src/grid.rs) for the leads. There are five independently usable outlets and seven physical connectors. Both DC cabinets have two leads and serve one vehicle apiece.
 

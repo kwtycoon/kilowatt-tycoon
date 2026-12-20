@@ -43,7 +43,7 @@ The [17 cases](emsp-test.mjs) run without a CSMS, game or browser. The independe
 
 Tested 2026-12-20 UTC on Linux with Node 22.24.0 and ocpi-kit 0.10.0. The optimized host built from [`d9e6901`](https://github.com/kwtycoon/kilowatt-tycoon/commit/d9e6901858df23683e198435cba10bb2965911c6) had SHA-256 `9f13a26381a4ae2a45a81c2cafc0978013edb5f67d7c2aa91d49acd2caea5d2a`. The same installed archive passed both [combined peer tests](test.mjs) with the pinned EVerest checkout. Each run matched four sales, four CDRs, $3.97 of energy, one refusal, four callbacks and two active schedule updates. The candidate still needs a fresh paired run.
 
-**Peer limitation.** EVerest's OCPP 2.0.1 server accepted `NotifyChargingLimit` at 3,500 W and returned `CALLERROR NotImplemented` for `ClearedChargingLimit`. The [WebSocket check](link.mjs) passes that error to the station and records it separately. [Reconciliation](reconcile.mjs) checks the exact exchange, the return to 11.5 kW and a single settlement. Other call errors fail the test.
+**Peer limitation.** EVerest's OCPP 2.0.1 server accepted `NotifyChargingLimit` at 3,500 W and returned `CALLERROR NotImplemented` for `ClearedChargingLimit`. The [WebSocket check](link.mjs) passes that error to the station and records it separately. [Reconciliation](reconcile.mjs) checks the exact exchange, the restored 11,500 W profile and a single settlement. Other call errors fail the test.
 
 **Related checks.** The [package suite](../test-package.sh) passed 65 tests, including 22 report checks. Both [workerd runs](../workerd/test.py) restored exactly with the optimized host. A separate [Chromium test](../../../v2/tests/pricing-3d.mjs) matched both inspectors, six price periods and the ledger with an existing interface 9 game build. The second tab timed out on the first run and passed on retry with the same timeout.
 
@@ -67,7 +67,15 @@ For an existing pair and report, skip the build and peer run. Set `CARGO_TARGET_
 
 Keep the [full CI jobs](../../../.github/workflows/ci.yml), [platform and hardware checks](../../../spec/V2_RELEASE_PLAN.md#platform-matrix), manual comparisons, extended trial and candidate decision separate. A successful local check covers this pair only.
 
+## First Street power checks
+
+The [accelerated scenario](test.mjs) uses the same two cars as the [server test](../../../crates/kwt-server/src/tests.rs). At First Street each cabinet offers 11.5 kW. The EV9 draws 10.9 kW and the Ioniq 6 draws 11 kW, for a total of 21.9 kW.
+
+Setting a 3,500 W profile reduces the EV9 to 3.5 kW. When the profile clears, OCPI must report 11,500 W available and the EV9 must draw 10.9 kW again. The Ioniq 6 delivers a second check on the meter. Its 93 seconds at 11 kW should yield 284.167 Wh. Charging at the cabinet rating would produce the same 13-cent bill, so the [report verifier](evidence.mjs) checks both energy and price.
+
 ## M2 trace
+
+This earlier run predates the vehicle-specific AC limits. Its First Street readings describe the archived build below.
 
 Tested 2026-12-19 UTC with Linux, Node 22.24.0, Python 3.12, ocpp 2.0.0 and websockets 13.1. The EVerest revision above pins Josev at `6aaaacf690008217bd094447d91c2a723c6261ee`. Chromium 149 and Firefox 151 used Mesa on Linux. Both browsers ran a controller and an observer against the same installed host for each OCPP version. The two `kwt-interop.json` reports matched on every cabinet, reading and receipt.
 

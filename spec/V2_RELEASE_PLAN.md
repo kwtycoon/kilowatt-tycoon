@@ -4,29 +4,29 @@ Use this file to claim work, hand it off and decide whether to ship `v2.0.0`. Th
 
 ## Current priorities
 
-**36 of 50 tasks done · 14 open · Hold the release.** Updated 2026-12-20 at 22:57 UTC.
+**37 of 50 tasks done · 13 open · Hold the release.** Updated 2026-12-20 at 23:30 UTC.
 
-**Verified branch build.** All 16 [CI jobs for `3f79587`](https://github.com/kwtycoon/kilowatt-tycoon/actions/runs/50684937981) passed, including deployment. The [paired game and embedded host](https://github.com/kwtycoon/kilowatt-tycoon/actions/runs/50684937981/artifacts/17390291269) passed archive and file checksums and 71 installed host tests.
+**Verified branch build.** All 16 [CI jobs for `b0180bd`](https://github.com/kwtycoon/kilowatt-tycoon/actions/runs/50691628456) passed, including deployment. The [paired game and embedded host](https://github.com/kwtycoon/kilowatt-tycoon/actions/runs/50691628456/artifacts/17392847437) passed archive and file checksums and 71 installed host tests. The game built in 9m 50s. The longest of six Playwright jobs took 9m 41s.
 
 **Branch builds.** Open the [latest v2 run](https://github.com/kwtycoon/kilowatt-tycoon/actions/workflows/ci.yml?query=branch%3Av2) and download the `kwt-web-integration` artifact for the commit under test. [Check the pair](../tools/network/integration.md) before installing it. Confirm the [deployed version](https://v2.kwtycoon.com/version.txt) separately. CI can upload the pair before the browser tests finish.
 
 **Connected play · 11 of 11 tasks done.** All [four HUD tasks](#hud-001-verify-the-shared-game-hud) and [64 browser cases](#net-007-audit-connected-controls-and-verify-the-packaged-host) passed across the initial runs and targeted retries. The [two-hour soak](evidence/perf-002/README.md) passed. Repeat both browsers on a single candidate in [CI-002](#ci-002-run-production-regression-tests-on-merge).
 
-| Priority | What remains |
-| --- | --- |
-| Solo gameplay · [QA-002](#qa-002-verify-repairs-and-persistence) | Confirm a clean shutdown after the hero repair. [Fleet play](#qa-001-play-a-solo-company-through-multiple-days), the touch repair, first paid visit and save recovery passed through exit. |
-| Rendering · [3D-002](#3d-002-verify-rendering-and-interaction) | Reproduce the flashing grid on the affected tablet, verify truck turns and compare the HUD with approved screenshots. |
-| Hardware · [PERF-001](#perf-001-resolve-startup-latency-and-meet-frame-budgets) and [QA-003](#qa-003-complete-the-platform-matrix) | Measure startup, input response and frame rates on real devices and complete the beta platform matrix. |
-| Setup · [DOC-001](#doc-001-verify-the-clean-checkout) | A fresh Linux checkout built, launched and passed 1,584 tests. Have a new contributor repeat the setup on a clean machine. |
+**Solo gameplay.** [Fleet play](#qa-001-play-a-solo-company-through-multiple-days), [repairs and save recovery](#qa-002-verify-repairs-and-persistence) passed through exit. The hero repair exited normally under GDB. Track the earlier intermittent shutdown failures during the platform checks.
 
-Before shipping, verify the tagged Rust examples, repeat the connected checks on one build, finish the release checks in CI and rehearse packaging, publication and rollback.
+| Open work | What remains |
+| --- | --- |
+| Game and devices · 3 | [Finish 3D](#3d-002-verify-rendering-and-interaction) by checking the tablet grid, equipment, inputs and HUD against approved references. Measure [performance](#perf-001-resolve-startup-latency-and-meet-frame-budgets) on real devices and complete the [beta matrix](#qa-003-complete-the-platform-matrix). |
+| Setup and embedding · 2 | Have a new contributor follow the [setup guide](#doc-001-verify-the-clean-checkout) on a clean machine. Test the [external Rust examples](#srv-002-exercise-external-rust-consumers) against the candidate tag. |
+| Verification and guides · 4 | Run [`make verify-release`](#ci-004-provide-one-local-release-check) from a clean clone. Run the [production browser checks](#ci-002-run-production-regression-tests-on-merge) on one matched pair. Set up [long regression runs](#ci-003-schedule-long-regression-checks) and finish the [release guides](#doc-002-maintain-contributor-and-release-guides). |
+| Release · 4 | [Package the candidate](#rel-002-build-the-release-candidate), [rehearse rollback](#rel-003-rehearse-upgrade-and-rollback), [decide whether to ship](#rel-004-decide-whether-to-ship) and [publish and verify](#rel-005-publish-and-verify-v200). |
 
 | Milestone | Target | Original estimate | Tasks done | Exit gate |
 | --- | --- | --- | --- | --- |
 | [M1 Repository cleanup](#m1-repository-cleanup) | `alpha.1` | 1 week | 4 / 5 | A new contributor can build, test and launch from a clean checkout. |
 | [M2 Embeddable engine and server](#m2-embeddable-engine-and-server) | `alpha.2` | 2 weeks | 16 / 17 | External Rust and JS consumers run from tagged source and packages. The installed host passes [runtime](#sdk-005-verify-the-installed-host-in-workerd) and [protocol interoperability](#protocol-interoperability-gate) checks. |
 | [M3 Connected gameplay](#m3-connected-gameplay) | `alpha.3` | 2 weeks | 11 / 11 | Solo, controller and observer use the same game HUD. Two tabs can operate, observe and recover the same company. |
-| [M4 3D verification](#m4-3d-verification) | `beta.1` | 3 weeks | 3 / 7 | The [platform matrix](#platform-matrix), HUD comparisons and performance checks pass. |
+| [M4 3D verification](#m4-3d-verification) | `beta.1` | 3 weeks | 4 / 7 | The [platform matrix](#platform-matrix), HUD comparisons and performance checks pass. |
 | [M5 Maintenance and CI](#m5-maintenance-and-ci) | `rc.1` | 1 week | 1 / 5 | Contributors and CI can reproduce the release checks, including shared HUD regressions. |
 | [M6 Release and distribution](#m6-release-and-distribution) | `v2.0.0` | 1 week | 1 / 5 | The verified artifacts are published and the live smoke test passes. |
 
@@ -603,10 +603,10 @@ Use the [architecture test guide](ARCHITECTURE.md#small-verification-loops), [na
 
 ### QA-002 Verify repairs and persistence
 
-- [ ] **In progress** · Codex · `v2` · 2026-12-20
+- [x] **Done** · Codex · `v2` · 2026-12-20
   - [x] Resume Ant's authorized Marina repair before opening, pay once and leave a verified bay from the closed panel without a purchase in the [browser flows](../tests/e2e/specs/gameplay-flow.spec.ts).
-  - [ ] Direct the hero, trigger faults, dispatch a technician and complete a Garage repair. Test tools, component replacement, cancellation and recovery with correct parts and cost.
-  - Follow-up — 2026-12-20 · The [hero scenario](../v2/live/hero_test.rs) reached its final check at tick 2,593. The $350 repair, technician dispatch and recall passed. Linux then reported `free(): invalid pointer` at shutdown. Repeat the full process under a debugger, including exit.
+  - [x] Direct the hero, trigger faults, dispatch a technician and complete a Garage repair. Test tools, component replacement, cancellation and recovery with correct parts and cost.
+  - Evidence — 2026-12-20 · Linux Mesa, executable `a5d7749778a35079…`. The [hero scenario](../v2/live/hero_test.rs) reached tick 2,593 under GDB and exited normally after a cut cable, $350 repair, technician dispatch and recall. The first run had reported `free(): invalid pointer` at shutdown. The isolated repeat ran with swap disabled for the process. The cause remains unconfirmed.
   - [x] Load [current company fixtures](../src/save/tests/recovery.rs), recover a damaged head from backup and reject unsupported formats. Confirm a restored company can rent Canal Street without an automatic purchase.
   - [x] On a full browser store, preserve both saves through a failed write, retry and cancelling a new company.
   - [x] Exercise manual save, morning checkpoint, mid-shift restart and next-day Continue using disposable saves. Verify the recovery prompts protect the original data.
@@ -716,6 +716,7 @@ The [workspace run on `5186dca`](https://github.com/kwtycoon/kilowatt-tycoon/act
   - [x] Report the [independent peer results](#protocol-interoperability-gate) separately. Flag missing evidence or a host digest mismatch even when all local fixtures pass.
   - [ ] Demonstrate a clean run from a fresh clone and a failing run for a broken fixture. Confirm the command leaves tracked files unchanged.
   - Evidence — `bca1b02` · [Independent checks](../tools/network/interop/README.md#verify-a-release-pair) recorded both EVerest versions with ocpi-kit and four receipts per run in Chromium. Offline verification rejected missing results, a different host digest, a mismatched source and a changed charge. A disposable checkout with an invalid `Expres` layout failed the installed TypeScript test and retained exactly the same tracked diff.
+  - Evidence — 2026-12-20 · On the `b0180bd` package the old [First Street check](../tools/network/interop/README.md#first-street-power-checks) expected both AC vehicles to draw the full 11.5 kW. The corrected check confirmed 10.9 and 11 kW in both live peer runs, a restored 11,500 W profile and four matching receipts per run. The [offline tests](../tools/network/test-evidence.mjs) reject a false power, profile or energy reading even when the price matches.
   - Handoff — Run `make verify-release` on the [latest contract](EMBEDDING.md) and fresh peer evidence. Check the full clean run, fixture failures and both browsers before closing. Keep the platform matrix, extended run and candidate decision separate.
 
 ### DOC-002 Maintain contributor and release guides

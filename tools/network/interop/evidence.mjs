@@ -2,14 +2,18 @@
 // runner writes the redacted trace after both live protocol tests exit 0.
 import assert from 'node:assert/strict'
 
-export const INITIAL_KW = Object.freeze([138, 19.32, 11.5, 11.5])
-export const LIMITED_KW = Object.freeze([20, 137.32, 11.5, 11.5])
+// The two First Street vehicles draw less than the 11,500 W offered by
+// the station. Check the OCPI profile independently of their AC meters.
+export const EV9_AC_KW = 10.9
+export const IONIQ_6_AC_KW = 11
+export const INITIAL_KW = Object.freeze([138, 19.32, EV9_AC_KW, IONIQ_6_AC_KW])
+export const LIMITED_KW = Object.freeze([20, 137.32, EV9_AC_KW, IONIQ_6_AC_KW])
 
-// Captured in the M2 trace. Keep the cabinet identity in the key because
-// transaction numbers are scoped to one station.
+// Transaction numbers are scoped to one station. AC-02 delivers 11 kW
+// for 93 seconds before the remote stop, or 284.167 Wh to meter precision.
 const receipts = new Map([
   ['E01-1-1', [3034.444, 137]], ['E01-1-2', [5000, 225]],
-  ['E01-2-1', [500, 22]], ['E01-2-2', [297.083, 13]],
+  ['E01-2-1', [500, 22]], ['E01-2-2', [284.167, 13]],
 ])
 
 const revision = /^[0-9a-f]{40}$/
