@@ -115,6 +115,7 @@ For your own Node application, [attach the game to an existing company](spec/PRO
 | Build the browser game for local testing | `trunk build --locked` |
 | Install the separate Playwright tools | `npm ci --prefix tests/e2e` |
 | Package the matching game and private host | `make web` |
+| Run the [phone and tablet projects](spec/MOBILE.md#ci-integration) on the packaged game | `python3 tools/network/check_game.py --mobile` |
 | Test offline installation of the host archive | `sh tools/network/test-package.sh` |
 | Verify a [release pair and peer report](tools/network/interop/README.md#verify-a-release-pair) | `make verify-release` |
 

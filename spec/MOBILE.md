@@ -249,16 +249,16 @@ await page.mouse.up();
 
 ### Device profiles
 
-`tests/e2e/playwright.config.ts` defines six projects:
+The [Playwright configuration](../tests/e2e/playwright.config.ts) includes five mobile projects and one local desktop project.
 
 | Project | Viewport | DPR | Notes |
 |---------|----------|-----|-------|
-| `desktop-chromium` | 1440 x 900 | 1 | Fast iteration baseline |
+| `desktop-chromium` | 1440 x 900 | 1 | Local iteration only |
 | `iphone-14-landscape` | 844 x 390 | 1 | Phone landscape |
 | `pixel-7-landscape` | 915 x 412 | 1 | Phone landscape |
 | `ipad-air-landscape` | 1180 x 820 | 1 | Tablet landscape |
-| `ipad-air-landscape-retina` | 1180 x 820 | 2 | Real iPad DPR; catches coordinate scaling bugs |
-| `iphone-14-portrait` | 390 x 844 | default | Portrait; verifies rotation prompt |
+| `ipad-air-landscape-retina` | 1180 x 820 | 2 | Checks touch coordinates with a 2× backing buffer |
+| `iphone-14-portrait` | 390 x 844 | default | Checks the rotation prompt |
 
 Most landscape projects use `deviceScaleFactor: 1` to keep CI fast --
 SwiftShader (software GPU) frames already exceed 1 s at DPR 1.
@@ -277,23 +277,29 @@ that shows the "Rotate Your Device" prompt.
 
 | Spec file | What it tests |
 |-----------|---------------|
+| `early-launch.spec.ts` | Start and Continue during engine startup, preserve existing companies and recover from damaged saves |
+| `loading-screen.spec.ts` | Try a failed model again and fall back from a damaged engine or map download |
+| `station-entry.spec.ts` | Place equipment during a new or resumed company while models are still downloading |
+| `web-quality.spec.ts` | Check quick and full artwork in Dirtworks |
 | `mobile-viewport.spec.ts` | Both launch options, rotation prompt, WebGL 2 startup errors and the canvas size in CSS and physical pixels |
-| `gameplay-flow.spec.ts` | Launch 3D, build, switch cameras and inspect live protocol messages. Run the classic UI through construction, day-end reporting, day two and a second location. |
+| `gameplay-flow.spec.ts` | Launch 3D, build, switch cameras, inspect live protocol messages and reconcile Garage invoices separately from charging revenue. Run the classic UI through construction, day-end reporting, day two and a second location. |
 | `protocol-feed.spec.ts` | Exercise the nerd curtain with known messages, compare receipts with meter readings, inspect grid reports and verify exported files |
 | `touch-scroll.spec.ts` | Reaches DayEnd on iPad viewport, expands KPI section, performs pointer drag on scroll body, asserts `ScrollPosition.y` increased |
 
 ### CI integration
 
-The `e2e-mobile` job in `.github/workflows/ci.yml`:
+The [production browser job](../.github/workflows/ci.yml) and `make verify-release` use the same packaged game and [loopback runner](../tools/network/check_game.py). To run only the mobile tests from the repository root, build the pair with `make web` and run the following.
 
-1. Builds the WASM bundle via `trunk build`.
-2. Serves the static `dist/` directory on port 8080 with `npx serve`.
-3. Runs all Playwright specs against headless Chromium with SwiftShader
-   WebGL (`--use-gl=angle --use-angle=swiftshader`).
-4. Uploads `test-results/` as an artifact on failure for debugging.
+```sh
+npm ci --prefix tests/e2e
+npm run check --prefix tests/e2e
+(cd tests/e2e && npx playwright install chromium)
+python3 tools/network/check_game.py --mobile
+```
 
-The job runs on every push and PR, using a single worker in CI (`workers: 1`)
-with one retry.
+The runner verifies the release manifest and both archives. It serves `kwt-game-web/` from the build directory on a private loopback port and passes that URL to Playwright. Set `CARGO_TARGET_DIR` to test a pair outside `target/`. An explicit `BASE_URL` disables the development server in Playwright.
+
+Both suites pin the same Playwright version so CI installs Chromium once. The five mobile projects emulate phones and tablets in Chromium with SwiftShader. They run on one worker with one diagnostic retry. A flaky result still fails the check. Each spec selects the projects it exercises. CI uploads `browser-tests/mobile.log` and failure screenshots and traces under `browser-tests/mobile/`. Real-device testing remains in the [platform matrix](V2_RELEASE_PLAN.md#platform-matrix).
 
 ---
 
@@ -307,6 +313,8 @@ with one retry.
 | `tutorial_step` | string or null | Current tutorial step |
 | `day_number` | u32 | `GameClock.day` |
 | `cash` | f32 | `GameState.cash` |
+| `gross_revenue` | f32 | Cumulative income recorded in the ledger |
+| `operating_expenses` | f32 | Net operating costs including repair parts, labor and warranty recoveries |
 | `game_time` | f32 | `GameClock.game_time` |
 | `selected_build_tool` | string or null | Active `BuildTool` (null when Select) |
 | `day_end_scroll_y` | f32 or null | `ScrollPosition.y` of day-end body |

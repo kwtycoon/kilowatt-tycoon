@@ -33,6 +33,7 @@ fi
 echo 'Assets, source and headless integrations'
 python3 tools/validate_manifest.py
 npm test --prefix v2
+npm run check --prefix tests/e2e
 native=${KWT_NATIVE_TARGET_DIR:-$out}
 (
   export CARGO_TARGET_DIR="$native"
@@ -61,6 +62,8 @@ native=${KWT_NATIVE_TARGET_DIR:-$out}
 
 echo 'Production game with installed Wasm and native Rust hosts'
 python3 tools/network/check_game.py --native-host "$native/debug/examples/game_host"
+echo 'Phone and tablet controls on the same release pair'
+python3 tools/network/check_game.py --mobile
 cmp "$work/pair.json" "$out/kwt-web-release.json"
 node tools/network/release.mjs verify-peers "$out"
 echo 'Local release checks passed for this pair.'

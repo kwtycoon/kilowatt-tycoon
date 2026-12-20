@@ -23,6 +23,7 @@ Use a clean checkout of the same revision that built the archives. Follow the [w
 
 ```sh
 python3 -m pip install -r tools/network/requirements.txt
+npm ci --prefix tests/e2e
 make web
 sh tools/network/interop/run.sh --browser chromium
 make verify-release
@@ -30,7 +31,7 @@ make verify-release
 
 For an existing pair and report, skip the build and peer run. Set `CARGO_TARGET_DIR` to their directory. Optionally set `KWT_NATIVE_TARGET_DIR` to a separate Cargo cache for native tests. On Linux use the native `WORKERD` executable. On other platforms the command prints the outstanding Linux check.
 
-[The local check](../verify-release.sh) verifies the report before running any suites. It runs the installed TypeScript and JavaScript examples, workerd recovery on Linux, asset and site checks, formatting, Clippy, workspace tests, multi-site replay, external Rust consumers, network tests and OCPP schema checks. It runs the production game in Chromium and Firefox against both installed Wasm and native Rust hosts, then verifies that the release pair is unchanged. Failure stops the check. Browser artifacts stay under `browser-tests/` in the build directory.
+[The local check](../verify-release.sh) verifies the report before running any suites. It runs the installed TypeScript and JavaScript examples, workerd recovery on Linux, asset and site checks, formatting, Clippy, workspace tests, multi-site replay, external Rust consumers, network tests and OCPP schema checks. It runs the production game in Chromium and Firefox against both installed Wasm and native Rust hosts. It then runs the [phone and tablet suite](../../../spec/MOBILE.md#ci-integration) and verifies that the release pair is unchanged. Failure stops the check. Browser artifacts stay under `browser-tests/` in the build directory.
 
 Keep the [full CI jobs](../../../.github/workflows/ci.yml), [platform and hardware checks](../../../spec/V2_RELEASE_PLAN.md#platform-matrix), manual comparisons, extended trial and candidate decision separate. A successful local check covers this pair only.
 

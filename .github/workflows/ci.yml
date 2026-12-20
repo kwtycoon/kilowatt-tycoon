@@ -310,24 +310,13 @@ jobs:
           cargo build --locked -p kwt-company --example game_host --config 'profile.dev.package."*".opt-level=0'
           python3 tools/network/check_game.py --native-host target/debug/examples/game_host
 
-      - name: Install mobile Playwright dependencies
-        working-directory: tests/e2e
-        run: npx playwright install --with-deps chromium
-
       - name: Run mobile tests on the same game
-        working-directory: tests/e2e
-        run: |
-          npx serve ../../target/kwt-game-web -l 8080 &
-          npx playwright test
-        env:
-          BASE_URL: http://127.0.0.1:8080
+        run: python3 tools/network/check_game.py --mobile
 
       - name: Upload Playwright test results
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: playwright-test-results
-          path: |
-            tests/e2e/test-results/
-            target/browser-tests/
+          path: target/browser-tests/
           retention-days: 14

@@ -111,8 +111,9 @@ export default defineConfig({
     },
   ],
 
-  // Start trunk serve before the tests if no server is already running.
-  webServer: {
+  // A supplied URL selects an existing build. Never fall back to a
+  // development server while testing a release or a live deployment.
+  webServer: process.env.BASE_URL ? undefined : {
     command: "trunk serve --port 8080",
     cwd: "../..",
     url: BASE_URL,

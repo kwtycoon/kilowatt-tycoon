@@ -9,9 +9,8 @@
     "check": "tsc --noEmit && node --test ../../tools/audio/browser.test.mjs"
   },
   "devDependencies": {
-    "@playwright/test": "^1.50.0",
+    "@playwright/test": "1.61.1",
     "@types/node": "24.19.5",
-    "serve": "^14.0.0",
     "typescript": "6.0.3"
   }
 }
