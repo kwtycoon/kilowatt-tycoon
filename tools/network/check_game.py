@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[2]
 BROWSERS = ("chromium", "firefox")
 # Queue the slowest two-tab scenarios first when runners are scarce.
 DESKTOP_GROUPS = {
-    "network": ("network",),
+    "network": ("network", "installed-power"),
     "service": ("service",),
     "pricing": ("pricing",),
     "hosts": ("solo", "embedded"),

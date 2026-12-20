@@ -166,9 +166,10 @@ impl<O: Send + Sync + 'static> Entrance<'_, '_, O> {
             if data.arrival_time > now {
                 break;
             }
-            let result = self.retail(
+            let result = self.admit(
                 lot,
                 data,
+                schedule.plans.get(&data.id).copied(),
                 || {
                     scripted
                         .as_mut()
@@ -180,6 +181,7 @@ impl<O: Send + Sync + 'static> Entrance<'_, '_, O> {
                 return Some(result);
             }
             record(data.port(), result == Admission::Spawned);
+            schedule.plans.remove(&data.id);
             schedule.next_driver_index += 1;
             if result == Admission::Spawned {
                 return Some(result);
@@ -192,6 +194,17 @@ impl<O: Send + Sync + 'static> Entrance<'_, '_, O> {
         &mut self,
         lot: &Lot,
         data: &DriverData,
+        draw: impl FnMut() -> f32,
+        extra: impl Bundle,
+    ) -> Admission {
+        self.admit(lot, data, None, draw, extra)
+    }
+
+    fn admit(
+        &mut self,
+        lot: &Lot,
+        data: &DriverData,
+        plan: Option<crate::driver::ChargePlan>,
         mut draw: impl FnMut() -> f32,
         extra: impl Bundle,
     ) -> Admission {
@@ -266,6 +279,7 @@ impl<O: Send + Sync + 'static> Entrance<'_, '_, O> {
             patience: data.patience.initial_patience(),
             charge_needed_kwh: data.charge_needed_kwh,
             max_charge_kw: data.max_charge_kw,
+            plan,
             target_charger_id: data.target_charger.clone(),
             assigned_bay: bay,
             waiting_tile: waiting,

@@ -1,7 +1,10 @@
 //! Driver component and related types
 
 mod battery;
+mod plan;
 pub use battery::{BatteryReading, VehicleBattery};
+pub(crate) use plan::Verdict;
+pub use plan::{Architecture, ChargePlan};
 
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -266,6 +269,8 @@ impl ConnectorDemand {
 pub struct VehiclePort {
     pub kind: VehicleType,
     pub inlet: crate::connector::ConnectorStandard,
+    /// None keeps the power of the vehicle class alone.
+    pub architecture: Option<Architecture>,
 }
 
 impl From<VehicleType> for VehiclePort {
@@ -285,7 +290,11 @@ impl VehiclePort {
         let inlet = requested
             .filter(|s| kind.inlets().contains(s))
             .unwrap_or(legacy);
-        Self { kind, inlet }
+        Self {
+            kind,
+            inlet,
+            architecture: None,
+        }
     }
 
     /// Roll before looking at installed cables. A lot with no NACS outlets
@@ -338,6 +347,9 @@ impl VehiclePort {
             Snowmobile => 40.,
             _ => 150.,
         };
+        let capacity = self
+            .architecture
+            .map_or(capacity, |a| a.peak_kw(self.kind, self.inlet, capacity));
         if self.inlet == crate::connector::ConnectorStandard::Mcs {
             capacity
         } else {
@@ -381,6 +393,9 @@ pub struct Driver {
     /// The EV's requested ceiling, independent of operator and grid limits.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_charge_kw: Option<f32>,
+    /// The car's voltage and the time its driver will spend charging.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan: Option<ChargePlan>,
     /// Fraction smaller than one f32 step during real-time service.
     pub charge_carry_kwh: f64,
     pub retail: RetailMeter,
@@ -395,7 +410,8 @@ pub struct Driver {
     pub mood: DriverMood,
     /// Whether this driver arrived via an eMSP roaming app (OCPI START_SESSION).
     pub is_roaming: bool,
-    /// Accumulated game-seconds spent receiving zero power while in `Charging` state.
+    /// Accumulated game-seconds spent below
+    /// [`MIN_USEFUL_KW`](crate::session::MIN_USEFUL_KW) while in `Charging` state.
     /// Resets to 0 whenever power delivery resumes. When this exceeds
     /// [`ZERO_POWER_TOLERANCE_GAME_SECONDS`](crate::session::ZERO_POWER_TOLERANCE_GAME_SECONDS)
     /// the driver will try an alternative charger or leave the site.
@@ -418,6 +434,7 @@ impl Default for Driver {
             opening_reading: None,
             charge_needed_kwh: 30.0,
             max_charge_kw: None,
+            plan: None,
             charge_received_kwh: 0.0,
             charge_carry_kwh: 0.0,
             retail: Default::default(),
@@ -442,7 +459,10 @@ pub trait Outlet {
 
 impl Driver {
     pub fn port(&self) -> VehiclePort {
-        VehiclePort::new(self.vehicle_type, self.inlet)
+        VehiclePort {
+            architecture: self.plan.map(|p| p.architecture),
+            ..VehiclePort::new(self.vehicle_type, self.inlet)
+        }
     }
 
     pub fn requested_kw(&self, unit: &impl Outlet) -> f32 {

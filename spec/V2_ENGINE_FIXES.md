@@ -263,11 +263,53 @@ These change how the game plays, so they need your decision.
 
 | Question | What happens now | Suggestion |
 | --- | --- | --- |
-| **Should slow charging annoy drivers?** | The rule exists, but its input is never connected, so it never applies | **Decided: yes, drivers should drive off.** Not built yet. It is written in the spec and matches real life. Compare delivered power with what the battery can accept, or normal tapering would annoy everyone |
+| **Should slow charging annoy drivers?** | The rule exists, but its input is never connected, so it never applies | **Decided: yes, drivers should drive off.** Built for realistic connected traffic, see [driver plans](#driver-plans-and-car-voltage). Solo play is unchanged |
 | **Should a driver move to another charger if theirs can't deliver?** | Not if the charger has no fault but its power modules are offline | **Yes,** if another compatible charger is free |
 | **Should peak shaving remember yesterday?** | It starts from zero each midnight, so the battery can be empty before the evening peak. In one test day it saved nothing | **Yes,** but compare a few rules over several days first. Remembering yesterday's peak helped on some days and cost more on others |
 | **Can power density exceed the car's own requested limit?** | Yes, by design | **No.** In real life the car decides |
 | **Should each site have its own randomness?** | Sites with the same seed share the same fault and traffic sequence | **Yes,** but it changes every seeded run, so do it once, on its own |
+
+## Driver plans and car voltage
+
+Built in [`plan.rs`](../crates/kwt-engine/src/driver/plan.rs), for `realistic` traffic in connected play. Custom, scripted and host-booked visits, and solo play, have no plan and behave as before.
+
+**Voltage.** Each car has a 400 V or 800 V pack. Its fastest DC rate is the smaller of what the pack accepts and voltage × cable current. About 30% of cars in classes sold with both are 800 V.
+
+| Car | 400 V on CCS1 (500 A) | 400 V on NACS (625 A) | 800 V |
+| --- | ---: | ---: | ---: |
+| Sedan | 200 kW | 200 kW | 270 kW |
+| Crossover | 200 kW | 225 kW | 250 kW |
+| SUV | 200 kW | 250 kW | 300 kW |
+| Pickup | 200 kW | 250 kW | 350 kW |
+
+These are illustrative figures, and every DC cabinet is assumed to reach 1000 V. AC charging does not depend on pack voltage.
+
+**Time budget.** A driver arrives with a target charge and a number of minutes.
+
+| What happens | Driver | Bill | Counted as |
+| --- | --- | --- | --- |
+| Target reached | Leaves happy | Full | Sale |
+| Time runs out | Leaves with what they have | Energy received | Sale |
+| Two minutes at under half the charger's usual pace, when that would leave them with under 75% of the energy they could expect | Gives up, angry | Energy received | Interrupted |
+| Two minutes below 0.1 kW, or a fault | Leaves angry | Free | Failed |
+
+Neither normal tapering nor a low-power charger counts as slow.
+
+**Effect over one simulated day,** same cars, against the old fixed pace:
+
+| Site | Cars | Sales | Gave up | Income | Hours charging |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Express | 35 | 31 → 34 | 0 | $584 → $631 | 16.1 → 10.4 |
+| Edison | 35 | 31 → 26 | 8 | $584 → $483 | 16.7 → 8.2 |
+| EightBay | 89 | 89 → 89 | 0 | $1,056 → $1,056 | 60.0 → 53.3 |
+| First Street | 10 | 6 → 9 | 0 | $72 → $101 | 32.2 → 19.7 |
+
+Edison gets the same cars as Express on a 180 kVA supply, which cannot run two 150 kW chargers at once. The first car takes most of it, and the second leaves. A CSMS that shares the power is the way to keep both.
+
+**Not done yet, outside the engine:**
+
+- OCPP limits in amps and the OCPI listing still use a fixed 500 V for DC.
+- Solo play does not use plans.
 
 ## Still open
 

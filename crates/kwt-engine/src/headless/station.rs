@@ -613,6 +613,7 @@ fn charge(
             let d = u.driver;
             let completion = match u.progress {
                 Progress::Interrupted => None,
+                Progress::Delivered(step) if step.gave_up => None,
                 Progress::Delivered(_) if d.state == DriverState::LeftAngry => {
                     left.write(d.departure(u.driver_entity, 0.));
                     return;

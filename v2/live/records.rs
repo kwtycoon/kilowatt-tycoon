@@ -6,8 +6,8 @@ use kilowatt_tycoon::ui::input::{Button, Interaction};
 use kilowatt_tycoon::{
     api::SupabaseConfig,
     resources::{
-        Account, AchievementContext, AchievementKind, AchievementProgress, AchievementState,
-        AchievementTier, GameState, LeaderboardData, Ledger, MultiSiteManager,
+        AchievementContext, AchievementKind, AchievementProgress, AchievementState,
+        AchievementTier, GameState, LeaderboardData, MultiSiteManager,
     },
     states::{self, AppState},
     systems::GameSystemSet,
@@ -17,6 +17,7 @@ use rust_decimal::Decimal;
 use ui::{NoticeHistory, RecordsPage};
 
 mod awards;
+mod ledger;
 pub(super) use awards::bell;
 
 const INK: Color = Color::srgb_u8(10, 22, 36);
@@ -27,7 +28,6 @@ const BODY: Color = Color::srgb_u8(192, 207, 222);
 const MINT: Color = Color::srgb_u8(116, 233, 176);
 const GOLD: Color = Color::srgb_u8(255, 202, 79);
 const RED: Color = Color::srgb_u8(255, 141, 127);
-const PAGE: usize = 12;
 
 pub(super) fn install(app: &mut App) {
     app.insert_resource(ui::CustomRecordsUi)
@@ -91,7 +91,7 @@ fn close(
 
 #[derive(Component, PartialEq, Eq)]
 enum Sheet {
-    Ledger(LedgerTab, usize, usize),
+    Ledger(ledger::Page),
     Badges(RecordsPage, usize, u64),
     Leaders(i64, u32),
 }
@@ -329,7 +329,12 @@ impl Sheet {
                     p.spawn(face.text("Esc", 14., BODY));
                     let close = ButtonKind::Close;
                     match self {
-                        Self::Ledger(..) => face.button(p, close, "×", ui::LedgerCloseButton),
+                        Self::Ledger(..) => face.button(
+                            p,
+                            close,
+                            "×",
+                            (ui::LedgerCloseButton, Name::new("Close ledger")),
+                        ),
                         Self::Badges(..) => face.button(p, close, "×", ui::AchievementCloseButton),
                         Self::Leaders(..) => face.button(p, close, "×", ui::LeaderboardCloseButton),
                     }
@@ -346,6 +351,7 @@ fn render(
     mut commands: Commands,
     server: Res<AssetServer>,
     ledger: Res<ui::LedgerModalState>,
+    session: Option<Res<kilowatt_tycoon::network::Session>>,
     badges: Res<ui::AchievementModalState>,
     leaders: Res<ui::LeaderboardModalState>,
     current: Query<(Entity, &Sheet)>,
@@ -361,28 +367,18 @@ fn render(
     let panel = current.iter().next();
     let previous = panel.map(|(_, state)| state);
     if ledger.is_open {
-        // Offset zero follows the newest activity. Stay anchored on older
-        // transactions even if another payment arrives while reading.
-        let count = game.ledger.transaction_count();
-        let mut offset = match previous {
-            Some(Sheet::Ledger(LedgerTab::Journal, old, start))
-                if ledger.active_tab == LedgerTab::Journal && *start > 0 =>
-            {
-                start.saturating_add(count.saturating_sub(*old))
-            }
-            _ => 0,
-        };
+        let mut page = ledger::Page::new(
+            ledger.active_tab,
+            game.ledger.transaction_count(),
+            session.as_deref().map_or(0, |s| s.generation()),
+            previous,
+        );
         for (interaction, kind) in &buttons {
-            if *interaction != Interaction::Pressed {
-                continue;
-            }
-            match kind {
-                ButtonKind::Newer => offset = offset.saturating_sub(PAGE),
-                ButtonKind::Older if offset + PAGE < count => offset += PAGE,
-                _ => {}
+            if *interaction == Interaction::Pressed {
+                page.navigate(*kind);
             }
         }
-        let view = Sheet::Ledger(ledger.active_tab, count, offset);
+        let view = Sheet::Ledger(page);
         if previous == Some(&view) {
             return;
         }
@@ -390,26 +386,7 @@ fn render(
             commands.entity(entity).try_despawn();
         }
         view.frame(&mut commands, &server, |p, ui| {
-            p.spawn(row(8.)).with_children(|p| {
-                for (tab, title) in [
-                    (LedgerTab::Journal, "Journal"),
-                    (LedgerTab::Balances, "Balances"),
-                ] {
-                    ui.button(
-                        p,
-                        ButtonKind::Tab(ledger.active_tab == tab),
-                        title,
-                        ui::LedgerTabButton { tab },
-                    );
-                }
-                p.spawn(fill());
-                p.spawn(ui.text("Cash on hand", 15., BODY));
-                p.spawn(ui.text(usd(game.ledger.cash_balance()), 21., PAPER));
-            });
-            match ledger.active_tab {
-                LedgerTab::Journal => journal(p, ui, &game.ledger, offset),
-                LedgerTab::Balances => balances(p, ui, &game.ledger),
-            }
+            page.draw(p, ui, &game.ledger)
         });
     } else if badges.is_open {
         let history = history.single().ok();
@@ -468,204 +445,6 @@ fn usd(n: Decimal) -> String {
         out.push(ch);
     }
     out
-}
-
-struct Entry<'a> {
-    date: String,
-    description: &'a str,
-    amount: Decimal,
-    balance: Decimal,
-}
-
-// Work backwards from the cached cash balance, preserving exact cents
-// across page breaks. Opening a long game only spawns one page of rows.
-fn entries(ledger: &Ledger, offset: usize) -> impl Iterator<Item = Entry<'_>> {
-    ledger
-        .journal
-        .iter()
-        .rev()
-        .scan(ledger.cash_balance(), |balance, txn| {
-            let amount: Decimal = txn
-                .postings
-                .iter()
-                .filter(|post| post.account.as_ref() == Account::Cash.beancount_name())
-                .filter_map(|post| post.amount().map(|v| v.number))
-                .sum();
-            let entry = Entry {
-                date: ledger.date_label(txn.date),
-                description: txn.narration.as_str(),
-                amount,
-                balance: *balance,
-            };
-            *balance -= amount;
-            Some(entry)
-        })
-        .skip(offset)
-        .take(PAGE)
-}
-
-fn transaction(
-    p: &mut ChildSpawnerCommands,
-    ui: &Face,
-    row_data: [&str; 4],
-    tint: Color,
-    header: bool,
-) {
-    p.spawn((
-        Node {
-            min_height: px(38),
-            padding: UiRect::axes(px(14), px(8)),
-            border: UiRect::bottom(px(1)),
-            ..row(16.)
-        },
-        BorderColor::all(LINE),
-        BackgroundColor(if header { RAISED } else { INK }),
-    ))
-    .with_children(|p| {
-        for (i, label) in row_data.into_iter().enumerate() {
-            let align = if i > 1 { Justify::Right } else { Justify::Left };
-            let color = if header || i == 0 {
-                BODY
-            } else if i == 2 {
-                tint
-            } else {
-                PAPER
-            };
-            let cell = match i {
-                1 => fill(),
-                _ => Node {
-                    width: px(if i == 0 { 68 } else { 134 }),
-                    flex_shrink: 0.,
-                    ..default()
-                },
-            };
-            p.spawn((
-                ui.text(label, if header { 14. } else { 16. }, color),
-                cell,
-                TextLayout::default().with_justify(align),
-            ));
-        }
-    });
-}
-
-fn journal(p: &mut ChildSpawnerCommands, ui: &Face, ledger: &Ledger, offset: usize) {
-    let count = ledger.transaction_count();
-    p.spawn(col(0.)).with_children(|p| {
-        transaction(
-            p,
-            ui,
-            ["Date", "Description", "Amount", "Balance"],
-            BODY,
-            true,
-        );
-    });
-    scroll(p, 0., |p| {
-        if count == 0 {
-            p.spawn(ui.text("No transactions yet.", 16., BODY));
-        }
-        for item in entries(ledger, offset) {
-            transaction(
-                p,
-                ui,
-                [
-                    &item.date,
-                    item.description,
-                    &usd(item.amount),
-                    &usd(item.balance),
-                ],
-                if item.amount.is_sign_negative() {
-                    RED
-                } else {
-                    MINT
-                },
-                false,
-            );
-        }
-    });
-    if count == 0 {
-        return;
-    }
-    p.spawn(row(10.)).with_children(|p| {
-        let shown = if count == 1 {
-            "1 transaction".to_owned()
-        } else if count <= PAGE {
-            format!("{count} transactions   ·   Newest first")
-        } else {
-            format!(
-                "{}–{} of {count} transactions   ·   Newest first",
-                offset + 1,
-                (offset + PAGE).min(count)
-            )
-        };
-        p.spawn((ui.text(shown, 15., BODY), fill()));
-        if offset > 0 {
-            ui.button(p, ButtonKind::Newer, "Newer", ());
-        }
-        if offset + PAGE < count {
-            ui.button(p, ButtonKind::Older, "Older", ());
-        }
-    });
-}
-
-fn balances(p: &mut ChildSpawnerCommands, ui: &Face, ledger: &Ledger) {
-    scroll(p, 3., |p| {
-        for (section, accounts) in [
-            ("Assets", &[Account::Cash, Account::Equipment][..]),
-            ("Income", Account::ALL_INCOME),
-            ("Expenses", Account::ALL_EXPENSES),
-        ] {
-            p.spawn((
-                ui.text(section, 18., GOLD),
-                Node {
-                    margin: UiRect::vertical(px(6)),
-                    ..default()
-                },
-            ));
-            let mut any = false;
-            for &account in accounts {
-                let value = ledger.account_balance(account);
-                let expense = account.expense_category().is_some();
-                if (account.is_income() || expense) && value.is_zero() {
-                    continue;
-                }
-                let signed = if account.is_income() || expense {
-                    -value
-                } else {
-                    value
-                };
-                let tone = if signed.is_sign_negative() {
-                    RED
-                } else if account.is_income() || account.is_contra() {
-                    MINT
-                } else {
-                    PAPER
-                };
-                p.spawn((
-                    Node {
-                        border_radius: BorderRadius::all(px(6)),
-                        justify_content: JustifyContent::SpaceBetween,
-                        padding: UiRect::axes(px(14), px(7)),
-                        ..row(10.)
-                    },
-                    BackgroundColor(RAISED),
-                ))
-                .with_children(|p| {
-                    p.spawn(ui.text(account.display_label(), 16., BODY));
-                    p.spawn(ui.text(usd(signed), 16., tone));
-                });
-                any = true;
-            }
-            if !any {
-                p.spawn(ui.text("No activity yet.", 15., BODY));
-            }
-        }
-    });
-    let (message, tint) = if ledger.is_balanced() {
-        ("Balanced   ·   Debits equal credits", MINT)
-    } else {
-        ("Debits and credits do not match", RED)
-    };
-    p.spawn(ui.text(message, 16., tint));
 }
 
 fn ranking(
@@ -762,25 +541,6 @@ fn ranking(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn previous_page_retains_cents_and_running_cash() {
-        let mut ledger = Ledger::with_opening_balance(1234.);
-        ledger.record_expense(0.21, Account::Energy, "Meter");
-        for _ in 0..PAGE {
-            ledger.record_revenue(0.09, Account::Charging, "Session");
-        }
-        let latest = entries(&ledger, 0).collect::<Vec<_>>();
-        assert_eq!(latest.len(), PAGE);
-        assert_eq!(usd(latest[0].balance), "$1,234.87");
-        let older = entries(&ledger, PAGE).collect::<Vec<_>>();
-        assert_eq!(older.len(), 2);
-        assert_eq!(older[0].description, "Meter");
-        assert_eq!(usd(older[0].amount), "-$0.21");
-        assert_eq!(usd(older[0].balance), "$1,233.79");
-        assert_eq!(usd(older[1].balance), "$1,234.00");
-        assert!(entries(&ledger, PAGE * 2).next().is_none());
-    }
 
     #[test]
     fn escape_dismisses_an_open_sheet_once_then_reaches_pause() {

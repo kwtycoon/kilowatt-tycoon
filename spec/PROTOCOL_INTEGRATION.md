@@ -173,7 +173,7 @@ The [runner](../tools/network/workerd/test.py) installs the archive offline and 
 
 ## Configure demand
 
-New sites default to `traffic_profile: 'realistic'`. Requests target 20–60 kWh over 10–45 minutes on DC and 10–50 kWh over 1–8 hours on AC. The generator considers installed equipment and samples feasible targets where possible. Available power, a vehicle's requested rate, faults and external limits determine actual duration. A cap can extend a session.
+New sites default to `traffic_profile: 'realistic'`. Requests target 20–60 kWh over 10–45 minutes on DC and 10–50 kWh over 1–8 hours on AC. The generator considers installed equipment and samples feasible targets where possible. On the `realistic` profile each car charges as fast as its 400 V or 800 V pack, connector and cabinet allow, and the minutes are the longest its driver will stay. They pay and leave at the target or when the time is up. If a limit holds the charger below half its usual pace for two minutes, and they would end up with less than 75% of the energy they could expect, they stop early and pay for what they received. A `custom` profile instead fixes the pace, so each charge takes the sampled minutes and a cap can extend it.
 
 Each local second has a seeded chance of an arrival. Defaults average 40 arrivals per day on Express and Edison, 12 on First Street and 96 on Eight Bay. These are illustrative rates with morning and evening peaks and overnight lulls. Long gaps are expected. For immediate test visits use `traffic_profile: 'accelerated'`. Set `arrivals_until` only to stop new traffic at an exclusive elapsed **tick**, for example `1` for a single Express arrival. Omitting it permits ongoing demand.
 

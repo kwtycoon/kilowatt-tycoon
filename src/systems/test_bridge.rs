@@ -57,6 +57,9 @@ struct BridgeSnapshot {
     #[cfg(feature = "v2")]
     inspector: BTreeMap<String, String>,
     #[cfg(feature = "v2")]
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    ledger: BTreeMap<String, String>,
+    #[cfg(feature = "v2")]
     grid_limits: Option<String>,
     unread: usize,
     notices: Vec<String>,
@@ -327,23 +330,35 @@ pub fn update_test_bridge(
         .filter(|d| d.state == crate::components::DriverState::Charging)
         .fold((0, 0.), |(n, kwh), d| (n + 1, kwh + d.charge_received_kwh));
     let history = history.single().ok();
+    // Inspect the text in the rendered panels. A host snapshot can be newer
+    // than the visit, balance or grid limit currently painted for the player.
+    #[cfg(feature = "v2")]
+    let (inspector, ledger, grid_limits) = {
+        let mut inspector = BTreeMap::new();
+        let mut ledger = BTreeMap::new();
+        let mut grid_limits = None;
+        for (name, text, visible, node) in &ui.named_text {
+            if !visible.get() || node.is_empty() {
+                continue;
+            }
+            if let Some(key) = name.strip_prefix("Inspector/") {
+                inspector.insert(key.to_owned(), text.0.clone());
+            } else if let Some(key) = name.strip_prefix("Ledger/") {
+                ledger.insert(key.to_owned(), text.0.clone());
+            } else if name.as_str() == "Grid import limits" {
+                grid_limits = Some(text.0.clone());
+            }
+        }
+        (inspector, ledger, grid_limits)
+    };
     let mut snapshot = BridgeSnapshot {
         feedback: feedback.and_then(|f| f.text()),
         #[cfg(feature = "v2")]
-        // Capture the fields the player can actually read. The simulation
-        // may already have a newer visit than a stale UI label.
-        inspector: ui
-            .named_text
-            .iter()
-            .filter(|(_, _, visible, node)| visible.get() && !node.is_empty())
-            .filter_map(|(name, text, _, _)| {
-                Some((name.strip_prefix("Inspector/")?.to_owned(), text.0.clone()))
-            })
-            .collect(),
+        inspector,
         #[cfg(feature = "v2")]
-        grid_limits: ui.named_text.iter()
-            .find(|(name, _, visible, node)| name.as_str() == "Grid import limits" && visible.get() && !node.is_empty())
-            .map(|(_, text, _, _)| text.0.clone()),
+        ledger,
+        #[cfg(feature = "v2")]
+        grid_limits,
         unread: history.map_or(0, |h| h.unread()),
         notices: history.map_or_else(Vec::new, |h| {
             h.recent().iter().take(8).map(|n| n.title.clone()).collect()
@@ -374,12 +389,20 @@ pub fn update_test_bridge(
             .active_site()
             .map_or(0., |site| site.grid_import.vehicle_kw),
         weather: environment.weather,
-        weather_details: ui.weather_details.iter()
+        weather_details: ui
+            .weather_details
+            .iter()
             .find(|(_, visible, node)| visible.get() && !node.is_empty())
             .map(|(text, _, _)| text.0.clone()),
-        solar_kw: multi_site.active_site().map_or(0., |site| site.solar_state.current_generation_kw),
-        battery_kwh: multi_site.active_site().map_or(0., |site| site.bess_state.stored_kwh()),
-        export_kw: multi_site.active_site().map_or(0., |site| site.grid_import.export_kw),
+        solar_kw: multi_site
+            .active_site()
+            .map_or(0., |site| site.solar_state.current_generation_kw),
+        battery_kwh: multi_site
+            .active_site()
+            .map_or(0., |site| site.bess_state.stored_kwh()),
+        export_kw: multi_site
+            .active_site()
+            .map_or(0., |site| site.grid_import.export_kw),
         sessions_completed: game_state.sessions_completed,
         energy_kwh: game_state.total_energy_delivered_kwh,
         selected_build_tool: if build_state.selected_tool != BuildTool::Select {

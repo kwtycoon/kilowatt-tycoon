@@ -11,6 +11,8 @@ use kwt_ocpi::{
 use kwt_ocpp::{CommandSource, Frame, Station, Version, v201::Action as OcppAction};
 use serde_json::json;
 
+const OPERATOR_LIMIT_KW: f32 = 17.25;
+
 // Replace this exchange with a WebSocket negotiated as ocpp2.0.1.
 // The peer remembers its transaction while the station restarts.
 fn exchange(
@@ -41,6 +43,17 @@ fn exchange(
                 OcppAction::Heartbeat => json!({"currentTime": company.clock().utc}),
                 OcppAction::Authorize => json!({"idTokenInfo": {"status": "Accepted"}}),
                 OcppAction::StatusNotification => json!({}),
+                OcppAction::NotifyChargingLimit => {
+                    // The player applied the cap. The CSMS sees it in watts.
+                    let schedule = &payload["chargingSchedule"][0];
+                    assert_eq!(payload["chargingLimit"]["chargingLimitSource"], "Other");
+                    assert_eq!(schedule["chargingRateUnit"], "W");
+                    assert_eq!(
+                        schedule["chargingSchedulePeriod"][0]["limit"],
+                        json!(OPERATOR_LIMIT_KW * 1000.)
+                    );
+                    json!({})
+                }
                 OcppAction::TransactionEvent => {
                     let id = payload["transactionInfo"]["transactionId"]
                         .as_str()
@@ -122,7 +135,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     action: Action::Operate {
                         input: Input::Limit {
                             outlet: 0,
-                            kw: Some(17.25),
+                            kw: Some(OPERATOR_LIMIT_KW),
                             until: None,
                         },
                     },
@@ -156,7 +169,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     company.step();
     exchange(&mut company, &mut station, &mut transaction)?;
     cpo.sync(company.network())?;
-    assert_eq!(company.network().outlet(charger).unwrap().kw, 17.25);
+    assert_eq!(
+        company.network().outlet(charger).unwrap().kw,
+        OPERATOR_LIMIT_KW
+    );
 
     // An accepted command still needs an authoritative decision and a
     // physical stop. A real host resolves the URL against its partner list.

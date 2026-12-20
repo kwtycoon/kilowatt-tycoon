@@ -232,9 +232,12 @@ fn realistic_demand_obeys_the_installed_hardware_seed_and_local_hour() {
         for second in 0..86400 {
             s.tick = second * HZ;
             s.generate_traffic(&TrafficProfile::Realistic, seed, TrafficLevel::High);
-            if let Some(d) = s.site_mut().arrivals.drivers.pop() {
+            let arrival = s.site_mut().arrivals.drivers.pop();
+            if let Some(d) = arrival {
                 let kwh = d.charge_needed_kwh;
-                let minutes = 60. * kwh / d.max_charge_kw.unwrap();
+                assert_eq!(d.max_charge_kw, None);
+                let plan = s.site_mut().arrivals.plans.remove(&d.id).unwrap();
+                let minutes = (plan.budget_seconds / 60.) as f32;
                 let (energy, duration) = if layout == Layout::FirstStreet {
                     (10.0..=50.0, 59.999..=480.001)
                 } else {

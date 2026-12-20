@@ -113,6 +113,7 @@ pub fn create_test_driver(id: &str) -> Driver {
         charge_carry_kwh: 0.0,
         opening_reading: None,
         max_charge_kw: None,
+        plan: None,
         retail: Default::default(),
         state: DriverState::Arriving,
         target_charger_id: None,

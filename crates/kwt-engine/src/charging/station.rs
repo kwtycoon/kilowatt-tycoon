@@ -80,9 +80,11 @@ impl<O: Send + Sync + 'static, F: Component> StationCharging<'_, '_, O, F> {
                 driver.lost_outlet();
                 continue;
             };
+            let spec = charger.rack_spec();
             let step = ChargeStep {
                 mode: charger.charger_type,
                 allocated_kw: charger.allocated_power_kw,
+                rated_kw: spec.rated_kw * spec.efficiency,
                 seconds: tick.seconds,
                 interrupted: charger.connectors.interrupted,
                 closed: tick.closed,
@@ -115,7 +117,10 @@ impl<O: Send + Sync + 'static, F: Component> StationCharging<'_, '_, O, F> {
                             );
                         }
                     }
-                    if driver.state == DriverState::LeftAngry {
+                    if delivery.gave_up {
+                        // Settled by the host as a partial sale.
+                        charger.connectors.interrupted = true;
+                    } else if driver.state == DriverState::LeftAngry {
                         charger.stop_session();
                     }
                 }

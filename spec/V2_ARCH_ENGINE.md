@@ -93,9 +93,9 @@ stateDiagram-v2
     Arriving --> Frustrated: Charger faulty or in repair
     Frustrated --> Charging: Charger recovers
     Frustrated --> Arriving: Moves to another charger
-    Charging --> Complete: Energy delivered
+    Charging --> Complete: Energy delivered, or time budget spent
     Complete --> Leaving: Plug stowed
-    Charging --> LeftAngry: Fault, stop, 2 min without power, or out of patience
+    Charging --> LeftAngry: Fault, stop, 2 min without power or far too slow, or out of patience
     Queued --> LeftAngry: Out of patience
     Frustrated --> LeftAngry: Out of patience
     Leaving --> [*]
@@ -112,13 +112,16 @@ A further state, `WaitingForCharger`, covers drivers parked at a charger that is
 
 **Patience.** A driver waits 75 seconds to 20 minutes, depending on their type. Heat and cold make it shorter. Patience does not fall while a driver waits for authorization, so use the server's admission timeout there.
 
-**Charging speed.** Each car has a battery that accepts full power up to a point, then tapers to 15% when full. The calculation is exact for any step size.
+**Charging speed.** Each car has a battery that accepts full power up to a point, then tapers to 15% when full. The calculation is exact for any step size. Cars in realistic connected traffic are also 400 V or 800 V, which caps their DC power at voltage × cable current.
+
+**Time budget.** Those same drivers have a target charge and a limited number of minutes, kept in a [`ChargePlan`](../crates/kwt-engine/src/driver/plan.rs). They leave at whichever comes first. They give up after two minutes on a charger delivering far below its rating, unless they will still get most of the energy they expected. Custom, scripted and host-booked visits, and solo play, have no plan. See [V2_ENGINE_FIXES.md](V2_ENGINE_FIXES.md#driver-plans-and-car-voltage).
 
 **Who pays when a visit ends early:**
 
 | Ending | Energy already delivered |
 | --- | --- |
-| Finished | Billed |
+| Finished, or time budget spent | Billed |
+| Gave up on slow charging | Billed, but not counted as a completed session |
 | Remote or operator stop | Billed, but not counted as a completed session |
 | Charger fault, out of patience, or 120 seconds at zero power | **Free** |
 
@@ -239,7 +242,7 @@ These were found by reading the source at `6030ac0`. The seven engine fixes in [
 | 3 | **A battery refill can exceed the site's import limit,** while cars get nothing | [`storage.rs`](../crates/kwt-engine/src/dispatch/storage.rs) sees the service limit but not the import limit | Pass the import limit to storage |
 | 4 | **A save may not restore after selling a charger that was once repaired** | The save keeps closed repair requests, and restoring fails if their charger is gone | Drop or detach closed requests |
 | 5 | **Fault and traffic randomness use the same sequence,** and sites sharing a seed repeat each other | Both streams use the same seed without the site ID | Mix in the site ID and a stream number. This changes existing seeded runs |
-| 6 | Drivers never mind slow charging | The power ratio is read from a component nothing creates | Use the dispatch result |
+| 6 | Drivers without a plan, including all solo play, never mind slow charging | The power ratio is read from a component nothing creates | Give them plans too, after rebalancing solo |
 | 7 | Drivers at a charger with all its power modules offline don't move to another | `recover` skips units with no fault that can't deliver | Let them look for an alternative |
 | 8 | Raising power density above 1 can exceed a car's own requested limit | Density is applied after that limit | Apply the car's limit last |
 | 9 | **Selling a just-repaired charger while the technician is walking out can stop every site** | Nothing blocks the sale, and the server then settles the job using the charger's old position | Refuse the sale until the technician leaves |

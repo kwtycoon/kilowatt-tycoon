@@ -1,6 +1,6 @@
 use crate::{
     charger::FaultType,
-    driver::{PatienceLevel, VehiclePort, VehicleType},
+    driver::{ChargePlan, PatienceLevel, VehiclePort, VehicleType},
 };
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -51,6 +51,9 @@ pub struct DriverSchedule {
     pub revenue_target: f32,
     #[serde(default)]
     pub drivers: Vec<DriverData>,
+    /// Plans of pending drivers, by visit. Most authored visits have none.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub plans: std::collections::BTreeMap<String, ChargePlan>,
     #[serde(default)]
     pub scripted_events: Vec<ScriptedEvent>,
     /// Index of next driver to spawn

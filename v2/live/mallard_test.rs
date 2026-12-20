@@ -185,9 +185,10 @@ fn capture(
             .observe(
                 move |shot: On<ScreenshotCaptured>, mut tour: ResMut<Turn>| {
                     let pixels = shot.image.data.as_deref().expect("portrait readback");
+                    let (rgba, remainder) = pixels.as_chunks::<4>();
+                    assert!(remainder.is_empty(), "incomplete pixel at {label}");
                     assert!(
-                        pixels
-                            .chunks_exact(4)
+                        rgba.iter()
                             .step_by(97)
                             .any(|p| p[1].abs_diff(pixels[1]) > 24),
                         "empty Mallard portrait at {label}"

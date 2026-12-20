@@ -57,6 +57,17 @@ pub enum ConnectorStandard {
 }
 
 impl ConnectorStandard {
+    /// Illustrative continuous DC current through a cooled lead. Our NACS
+    /// limit is the 250 kW that 400 V cars reach on that connector.
+    pub const fn dc_amps(self) -> f32 {
+        match self {
+            Self::J1772 => 0.,
+            Self::Ccs1 => 500.,
+            Self::Nacs => 625.,
+            Self::Mcs => 3000.,
+        }
+    }
+
     pub const fn name(self) -> &'static str {
         match self {
             Self::J1772 => "J1772",

@@ -15,7 +15,7 @@ Twenty-nine of 50 tasks have passed every check. All six milestones remain open.
 
 ## Release assessment
 
-**2026-12-19 · [Game and host `158efa0`](https://github.com/kwtycoon/kilowatt-tycoon/commit/158efa000eae60e45c633b1d5fa6a6f16872756f) · Hold the release.** The [solo campaign](levels/levels.md) now has one starter station, seven rentals and 102 bays. [Connected play](CONNECTED_PLAY.md) supports four layouts (Express, Edison, FirstStreet and EightBay). For example, players can rent Canal Street or try it in Explore. A shared Company cannot host it yet.
+**2026-12-20 · [Game and host `7d3d2df`](https://github.com/kwtycoon/kilowatt-tycoon/commit/7d3d2df651b83cbf72d9608f48063a43d0094d2f) · Hold the release.** The [solo campaign](levels/levels.md) now has one starter station, seven rentals and 102 bays. [Connected play](CONNECTED_PLAY.md) supports four layouts (Express, Edison, FirstStreet and EightBay). For example, players can rent Canal Street or try it in Explore. A shared Company cannot host it yet.
 
 | Next decision | Evidence and action |
 | --- | --- |
@@ -416,6 +416,8 @@ For [deferred features](#deferred-work), hide the action or disable it with a re
 
 - [ ] **Open** · Unassigned · Needs NET-002, NET-003, NET-004, NET-005, NET-006, HUD-001, HUD-002, HUD-003, HUD-004
   - [x] Run the existing two-tab scenario with the installed package in place of the test guest.
+  - [x] Use the installed HTTP host for admission, pause, handoff, resume, charger and main breakers. Lose the charger breaker reply, restore the host and retry. Check for one receipt and uninterrupted service at the other site.
+  - Evidence — `7d3d2df` · Chromium 149 passed the [two-tab recovery scenario](../v2/tests/installed-power-3d.mjs) on the installed host. Both tabs saw the interrupted sale once. Cycling the main preserved the open charger breaker. The [pricing and power tests](../v2/tests/pricing-3d.mjs) passed in Chromium and the [charging controls](../v2/tests/charging-3d.mjs) passed in Firefox.
   - [ ] Automate the installed package run through the NET-002 embedding page. Repeat NET-004 through NET-006 and the connected HUD scenarios. Check the results against the [required controls](#hud-004-account-for-every-control).
   - Evidence — A second local run of [the same browser assertions](../v2/tests/network-3d.mjs) passed against the offline-installed archive from [REL-001](#rel-001-check-the-existing-web-package-manifest). Only the fixture loader changed in memory. Each guest used a fresh `initSync` instance of the installed Wasm and its `GameCompany` export. Keep this distinction when adding the repeatable packaged test and the embedding page.
   - Evidence — [Offline package loading](../v2/tests/installed-host.mjs) is now part of the [browser runner](CONNECTED_PLAY.md#verification). Chromium completed the full host-driven test with 12 Manage captures. The example page also runs a smaller clock-driven test in both browsers.

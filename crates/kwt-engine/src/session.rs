@@ -2,7 +2,7 @@
 //! and protocol feeds. The host applies account, service and visual effects.
 use crate::{
     connector::ChargerType,
-    driver::{Driver, DriverState},
+    driver::{Driver, DriverState, Verdict},
 };
 
 /// How long (in game-seconds) a driver tolerates less than [`MIN_USEFUL_KW`] before seeking
@@ -30,6 +30,8 @@ pub struct OutletReceipt {
 pub struct ChargeStep {
     pub mode: ChargerType,
     pub allocated_kw: f32,
+    /// What a healthy cabinet of this model delivers, whatever its condition.
+    pub rated_kw: f32,
     pub seconds: f32,
     pub interrupted: bool,
     pub closed: bool,
@@ -49,7 +51,10 @@ pub struct Delivery {
     pub power_kw: f32,
     pub energy_kwh: f32,
     pub connected_fraction: f32,
+    /// The driver has the energy they wanted, or has no more time to spend.
     pub complete: bool,
+    /// The driver stopped a slow charge, and owes for the energy received.
+    pub gave_up: bool,
 }
 
 /// The outlet owns the opening register and its own sequence of receipts.
@@ -99,7 +104,8 @@ impl Driver {
             self.retail.record(self.charge_received_kwh, rate);
         }
         // A long step averages the last of a charge down to a trickle.
-        let complete = self.is_charging_complete();
+        let mut complete = self.is_charging_complete();
+        let mut gave_up = false;
         if complete || power_kw >= MIN_USEFUL_KW {
             self.zero_power_seconds = 0.;
         } else {
@@ -107,6 +113,17 @@ impl Driver {
             if self.zero_power_seconds >= ZERO_POWER_TOLERANCE_GAME_SECONDS {
                 self.state = DriverState::LeftAngry;
                 self.waiting_tile = None;
+            }
+        }
+        if !complete && self.state == DriverState::Charging {
+            match self.review_plan(&step, power_kw) {
+                Some(Verdict::OutOfTime) => complete = true,
+                Some(Verdict::TooSlow) => {
+                    gave_up = true;
+                    self.state = DriverState::LeftAngry;
+                    self.waiting_tile = None;
+                }
+                None => {}
             }
         }
         Progress::Delivered(Delivery {
@@ -119,6 +136,7 @@ impl Driver {
                 1.
             },
             complete,
+            gave_up,
         })
     }
 
@@ -157,6 +175,7 @@ mod tests {
         ChargeStep {
             mode: ChargerType::DcFast,
             allocated_kw,
+            rated_kw: 150.,
             seconds: 60.,
             interrupted: false,
             closed: false,

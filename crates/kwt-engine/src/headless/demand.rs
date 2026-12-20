@@ -2,7 +2,7 @@
 //! selection. A scenario or a fleet booking can supply its own drivers.
 use super::{Layout, StationSite};
 use crate::{
-    driver::{PatienceLevel, VehicleType},
+    driver::{Architecture, ChargePlan, PatienceLevel, VehicleType},
     lifecycle::{DriverData, TrafficLevel},
     period::{HZ, local_ticks},
 };
@@ -112,7 +112,17 @@ impl TrafficProfile {
         if rng.random::<f64>() >= probability {
             return;
         }
-        if let Some(visit) = settings.visit(site, second, &mut rng) {
+        if let Some((mut visit, minutes)) = settings.visit(site, second, &mut rng) {
+            // A custom profile fixes how long each charge takes. Otherwise the
+            // car charges as fast as it can within the driver's time.
+            if matches!(self, Self::Custom(_)) {
+                visit.max_charge_kw = Some(60. * visit.charge_needed_kwh / minutes);
+            } else {
+                // The last draw of this second, so it moves no earlier one.
+                let architecture = Architecture::sample(visit.vehicle, &mut rng);
+                let plan = ChargePlan::new(architecture, minutes);
+                site.arrivals.plans.insert(visit.id.clone(), plan);
+            }
             site.arrivals.drivers.push(visit);
         }
     }
@@ -130,7 +140,13 @@ impl TrafficSettings {
         f64::from(count) * f64::from(self.hourly_weights[hour]) / (3600. * total)
     }
 
-    fn visit(&self, site: &StationSite, second: u64, rng: &mut ChaCha12Rng) -> Option<DriverData> {
+    /// A visit at the car's own pace, and its minutes on the connector.
+    fn visit(
+        &self,
+        site: &StationSite,
+        second: u64,
+        rng: &mut ChaCha12Rng,
+    ) -> Option<(DriverData, f32)> {
         let vehicle = match rng.random_range(0..3) {
             0 => VehicleType::Sedan,
             1 => VehicleType::Crossover,
@@ -166,7 +182,7 @@ impl TrafficSettings {
         let energy = low + rng.random::<f32>() * (upper - low);
         let earliest = short.max(60. * energy / nominal);
         let minutes = earliest + rng.random::<f32>() * (long - earliest).max(0.);
-        Some(DriverData {
+        let visit = DriverData {
             id: format!("visit-{second:05}"),
             evcc_id: Some(format!("{:04X}{:08X}", site.id.0, second + 1)),
             vehicle,
@@ -180,8 +196,9 @@ impl TrafficSettings {
                 PatienceLevel::Medium
             },
             charge_needed_kwh: energy,
-            max_charge_kw: Some(60. * energy / minutes),
+            max_charge_kw: None,
             notes: String::new(),
-        })
+        };
+        Some((visit, minutes))
     }
 }

@@ -241,10 +241,14 @@ npm --prefix v2 exec -- playwright install chromium firefox
 make web
 sh tools/network/test-package.sh
 python3 tools/network/check_game.py --browser chromium --smoke
+# Exercise two-tab recovery and the installed HTTP host
+python3 tools/network/check_game.py --browser chromium --group network
 # Run the full suite with both the Wasm and native loopback hosts
 cargo build --locked -p kwt-company --example game_host
 python3 tools/network/check_game.py --native-host target/debug/examples/game_host
 ```
+
+The [installed power test](../v2/tests/installed-power-3d.mjs) hands over control during a paused charge. It opens the charger breaker, drops the HTTP reply and restores the host before retrying. Both players must see one interrupted sale. Cycling the station main must preserve the open charger breaker and leave the other site online. The test compares the journal and account balances with the host report.
 
 The smoke run opens Manage in [solo](../v2/tests/solo-3d.mjs) and in [two tabs on the example page](../v2/tests/embedded-3d.mjs). It applies a price, refuses an observer edit, drops a reply, verifies one result on retry and hands off control. The full run adds [Explore](../v2/tests/explore-3d.mjs), [Frostpeak](../v2/tests/frostpeak-3d.mjs) and a [two-tab scenario](../v2/tests/network-3d.mjs) with explicit stepping and mid-charge recovery. The [charging test](../v2/tests/charging-3d.mjs) follows a decline and a different driver's admission, pause, restart, resume and stop. It checks the meter on both tabs and replays the old Stop after the next car arrives.
 
