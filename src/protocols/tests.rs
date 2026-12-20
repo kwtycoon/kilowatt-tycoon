@@ -134,13 +134,14 @@ fn both_protocols_report_the_same_visit() {
     charger(&mut app, unit).total_energy_delivered_kwh = 20.;
     run_to(&mut app, 86_400.);
     let car = arrive(&mut app, unit, "0A0000000001", 1);
-    let battery = |app: &App| app.world().get::<Driver>(car).unwrap().battery().percent();
-    let arrived = battery(&app);
+    let driver = app.world().get::<Driver>(car).unwrap();
+    let arrived = driver.battery().percent();
+    let first_minute = driver.battery_after(1.).percent();
     for minute in 1..=3 {
         charge(&mut app, unit, car, minute as f32);
         run_to(&mut app, 86_400. + 60. * minute as f32);
     }
-    let charged = battery(&app);
+    let charged = app.world().get::<Driver>(car).unwrap().battery().percent();
     assert!(charged > arrived);
     charge(&mut app, unit, car, 3.5);
     leave(&mut app, unit, car, 0.5);
@@ -165,7 +166,7 @@ fn both_protocols_report_the_same_visit() {
     let readings = calls(&app, "chg_01", "MeterValues");
     let percent = |reading: &Value| reading["meterValue"][0]["sampledValue"][2].clone();
     assert_eq!(percent(&readings[0])["measurand"], "SoC");
-    assert_eq!(percent(&readings[0])["value"], arrived.to_string());
+    assert_eq!(percent(&readings[0])["value"], first_minute.to_string());
     let last = percent(readings.last().unwrap());
     assert_eq!(last["value"], charged.to_string());
     let periods = &session["charging_periods"][0]["dimensions"];
@@ -196,9 +197,13 @@ fn a_fast_first_frame_still_opens_with_the_battery_on_arrival() {
     run_to(&mut app, 86_496.);
     let opening = &ocpi(&app, "Session PUT")[0].1["charging_periods"][0]["dimensions"][2];
     assert!(near(&opening["volume"], f64::from(arrived)));
-    let reading = calls(&app, "chg_01", "MeterValues").pop().unwrap();
-    let sample = &reading["meterValue"][0]["sampledValue"][2];
-    assert_eq!(sample["value"], battery(&app).to_string());
+    // The first minute elapsed before the 96-second frame delivered its charge.
+    run_to(&mut app, 86_520.);
+    let readings = calls(&app, "chg_01", "MeterValues");
+    assert_eq!(readings.len(), 2);
+    let sample = |i: usize| &readings[i]["meterValue"][0]["sampledValue"][2]["value"];
+    assert_eq!(sample(0), &arrived.to_string());
+    assert_eq!(sample(1), &battery(&app).to_string());
     assert!(battery(&app) > arrived);
 }
 
