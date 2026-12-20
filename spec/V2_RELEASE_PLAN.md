@@ -4,7 +4,7 @@ Use this file to claim work, hand it off and decide whether to ship `v2.0.0`. Th
 
 ## Current priorities
 
-**35 of 50 tasks done · 15 open · Hold the release.** Updated 2026-12-20 at 17:47 UTC.
+**35 of 50 tasks done · 15 open · Hold the release.** Updated 2026-12-20 at 18:17 UTC.
 
 **Branch builds.** Open the [latest v2 run](https://github.com/kwtycoon/kilowatt-tycoon/actions/workflows/ci.yml?query=branch%3Av2) and download the `kwt-web-integration` artifact for the commit under test. [Check the pair](../tools/network/integration.md) before installing it. Confirm the [deployed version](https://v2.kwtycoon.com/version.txt) separately. CI can upload the pair before the browser tests finish.
 
@@ -13,7 +13,7 @@ Use this file to claim work, hand it off and decide whether to ship `v2.0.0`. Th
 | Priority | What remains |
 | --- | --- |
 | [3D-002](#3d-002-verify-rendering-and-interaction) | Investigate the flashing grid on the affected tablet and compare the HUD with approved screenshots. |
-| [QA-002](#qa-002-verify-repairs-and-persistence) | Finish the cold restart and repair checks. |
+| [QA-002](#qa-002-verify-repairs-and-persistence) | Finish the hero and Garage repair checks. The two-process save and Continue check passed. |
 | [DOC-001](#doc-001-verify-the-clean-checkout) | Build, launch and run the workspace tests from a clean checkout. |
 
 Then verify performance on real hardware, finish CI, check the tagged examples and rehearse packaging, publication and rollback.
@@ -522,6 +522,7 @@ Use the [architecture test guide](ARCHITECTURE.md#small-verification-loops), [na
 
 - [ ] **In progress** · Codex · `v2` · 2026-12-20
   - [ ] Diagnose the flashing grid of squares across the tablet screen on published build `d9e6901`. Compare the picker, gameplay and HUD, record the device and browser and confirm the fix on affected hardware.
+  - [ ] Make the actions in Garage and the charger panel identifiable before hover. Check action, disabled and read-only states on desktop and touch.
   - [x] Keep a toolbar click on its original target when the pointer moves onto the lot before the next frame. Make one purchase, finish the day and scroll the expanded report on an emulated tablet.
   - [x] Verify that the landing page, operator picker and saved company menus in 2D and 3D omit weekly challenges. Keep the calendar and scoring tests.
   - [x] Check walking and service access on every campaign map, including the two Canal Street crossings. Verify the branch, row and main breakers.
@@ -577,7 +578,8 @@ Use the [architecture test guide](ARCHITECTURE.md#small-verification-loops), [na
   - [ ] Direct the hero, trigger faults, dispatch a technician and complete a Garage repair. Test tools, component replacement, cancellation and recovery with correct parts and cost.
   - [x] Load [current company fixtures](../src/save/tests/recovery.rs), recover a damaged head from backup and reject unsupported formats. Confirm a restored company can rent Canal Street without an automatic purchase.
   - [x] On a full browser store, preserve both saves through a failed write, retry and cancelling a new company.
-  - [ ] Exercise manual save, morning checkpoint, mid-shift restart and next-day Continue using disposable saves. Verify the recovery prompts protect the original data.
+  - [x] Exercise manual save, morning checkpoint, mid-shift restart and next-day Continue using disposable saves. Verify the recovery prompts protect the original data.
+  - Evidence — 2026-12-20 · Native Linux, working tree over `d9e6901`, isolated saves. The [two-process return run](../v2/live/return_test.rs) closed day one with 13 sessions and 1,160.27 kWh. A fresh process cancelled replacement, continued day two, accepted Night Owl Cabs and saved manually. Leaving mid-charge and choosing Continue restored the opening clock, company, cash, equipment and accepted booking. Day two closed with 13 sessions, 1,273.04 kWh and a returning customer. The day-three checkpoint was visible in the company menu.
   - [x] Quote stolen cable parts by model in both daily reports. Check the crew invoice separately.
   - [x] Protect both company copies when cancelling a replacement by touch with the mouse over Start new game.
   - [x] Dismiss the work order, settle one technician invoice, resume charging and preserve the company in each practice scenario.

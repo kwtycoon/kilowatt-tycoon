@@ -4,7 +4,7 @@ The 20 December 2026 report concerned build `d9e6901`. A player reported a flash
 
 ## Recheck on the affected tablet
 
-Record the device, OS, browser and the value of `version.txt`. Use a test company. On a build that includes `373f076`, compare the same First Street view at both settings.
+Record the device, OS, browser and the [published version](https://v2.kwtycoon.com/version.txt). Use a test company. Compare the same First Street view at [default resolution](https://v2.kwtycoon.com/#play) and [low resolution](https://v2.kwtycoon.com/?quality=low#play).
 
 | Setting | Solo | Connected | Drawing buffer at 1180 × 820 and 2× |
 | --- | --- | --- | --- |
@@ -23,6 +23,9 @@ Chromium 149 and WebKit 26.5 ran on Linux with software rendering and emulated t
 | --- | --- | --- | --- |
 | Initial local comparison | `303f3265c90cbbc6` | `476e59489e9a18d9` | Both browsers reopened Pricing after a resize at both settings. |
 | Local `3b22bff` with the pointer change | `65a144461c8c5a7b` | `cb31982a8481d0be` | The interface 10 pair passed manifest verification, extraction, offline host installation and loopback startup. |
+| [Published `b3fbf76`](https://github.com/kwtycoon/kilowatt-tycoon/actions/runs/50658869398) | `0a3760ecaf9bc91b` | `f0ca95acca48299d` | All 16 CI jobs passed. The downloaded ZIP matched GitHub’s SHA-256 digest. Both inner archives passed verification and the offline SDK checks passed. |
+
+On 20 December, WebKit loaded the public `b3fbf76` build with `quality=low` at 1180 × 820, resized to 1068 × 724 and reopened Pricing at the original size. The drawing buffer matched the viewport throughout. Chromium opened both saved company menus at the default 2× resolution and cancelled replacement in each. Two Pixel 7 landscape runs against the downloaded game checked the charger purchase, transformer, receipt, day close and second site.
 
 On the updated game, the [Chromium resize test](../../tests/e2e/specs/web-quality.spec.ts) verified a 1× buffer at both 1180 × 820 and 1024 × 720 and entered the tutorial by touch. WebKit restored the original dimensions and reopened Pricing. Two low graphics Chromium tabs exercised the [installed host flow](../../v2/tests/embedded-3d.mjs). The observer saw a private refusal, the controller's price change applied once after a lost reply, and control switched tabs.
 
