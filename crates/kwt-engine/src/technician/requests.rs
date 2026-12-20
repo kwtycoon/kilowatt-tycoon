@@ -42,7 +42,8 @@ pub struct RepairRequest<R = ()> {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub service: Option<ServiceCall<R>>,
     /// Regular dispatch is billed on actual time, unlike a Garage estimate.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Solo saves from before coverage was quoted hold an empty field_rate.
+    #[serde(default, alias = "field_rate", skip_serializing_if = "Option::is_none")]
     pub field_quote: Option<FieldQuote<R>>,
     pub occurred_at: f32,
     pub discovered_at: Option<f32>,

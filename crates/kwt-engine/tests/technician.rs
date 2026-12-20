@@ -269,6 +269,21 @@ fn a_failed_repair_of_a_detected_fault_still_needs_a_retry() {
 }
 
 #[test]
+fn a_dispatch_saved_before_coverage_was_quoted_still_opens() {
+    let mut w = station();
+    let job = order(&mut w, "CHG-1", HERE, FaultType::CableDamage);
+    dispatch(&mut w);
+    let registry = w.resource::<RepairRequestRegistry>();
+    let mut saved = serde_json::to_value(registry.get(job.id).unwrap()).unwrap();
+    let fields = saved.as_object_mut().unwrap();
+    assert!(fields.remove("field_quote").is_some());
+    fields.insert("field_rate".into(), serde_json::Value::Null);
+    let request: RepairRequest = serde_json::from_value(saved).unwrap();
+    assert_eq!(request.id, job.id);
+    assert!(request.field_quote.is_none());
+}
+
+#[test]
 fn replacement_occurrence_cannot_inherit_the_old_approval() {
     let mut w = station();
     let a = order(&mut w, "bay", HERE, FaultType::GroundFault);

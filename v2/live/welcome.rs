@@ -680,7 +680,7 @@ fn navigate(
         {
             // A skip should not also pause the station.
             keys.clear_just_pressed(Escape);
-            for (mut press, _, _, _, skip, _) in &mut controls {
+            for (mut press, _, _, _, skip) in &mut controls {
                 if skip {
                     *press = Interaction::Pressed;
                 }
