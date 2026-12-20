@@ -49,13 +49,27 @@ fn subject(index: usize) -> (&'static str, Product) {
     (build_catalog::key(tool).unwrap(), product)
 }
 
+// The broad enamel roofs catch the studio key. Keep the lettering and
+// roof seams visible without changing the lighting in the playable station.
+pub(super) fn exposure(index: usize) -> f32 {
+    match TOOLS.get(index) {
+        Some(
+            BuildTool::AmenityLoungeSnacks
+            | BuildTool::AmenityRestaurant
+            | BuildTool::AmenityDriverRestLounge,
+        ) => 10.45,
+        Some(BuildTool::RfBooster) => 9.85,
+        _ => 8.95,
+    }
+}
+
 fn orientation(product: Product) -> Transform {
     // Keep physical scale inside each assembly. Frame a rotated bounding
     // box with a little overscan for perspective, overhangs and bolt heads.
     let (span, yaw, pitch) = match product {
         Product::Canopy => (vec3(4., 5., 7.36), -0.715_f32, 0.483_f32),
         Product::Lead => (vec3(0.575, 0.411, 0.28), -0.327, 0.178),
-        Product::Ground(BoosterPad, _) => (vec3(3.6, 6.65, 3.6), -0.608, 0.315),
+        Product::Ground(BoosterPad, _) => (vec3(3.6, 6.65, 3.6), -0.57, 0.435),
         Product::Ground(SecurityPad, _) => (vec3(8., 5.5, 8.), -0.535, 0.363),
         Product::Ground(BatteryPad, _) => (vec3(8., 3.5, 8.), -0.476, 0.369),
         Product::Ground(TransformerPad, _) => (vec3(8., 4.3, 8.), -0.468, 0.351),
@@ -63,7 +77,13 @@ fn orientation(product: Product) -> Transform {
         Product::Ground(SolarPad, _) => (vec3(12., 4., 8.), 0.522, 0.398),
         Product::Ground(tile, _) => {
             let (w, d) = tile.structure_size().unwrap().dimensions();
-            (vec3(4. * w as f32, 6.5, 4. * d as f32), -0.435, 0.36)
+            // See the tables over the café sign and the lettering under the lodge gable.
+            let (height, yaw, pitch) = match tile {
+                AmenityLoungeSnacks => (7., -0.335, 0.49),
+                AmenityDriverRestLounge => (7., -0.35, 0.31),
+                _ => (6.5, -0.435, 0.36),
+            };
+            (vec3(4. * w as f32, height, 4. * d as f32), yaw, pitch)
         }
     };
     let center = if matches!(product, Product::Lead) {
@@ -301,6 +321,52 @@ mod tests {
                     |(x, y, p)| p[3] == 0 || ((32..608).contains(&x) && (24..456).contains(&y))
                 )
             );
+        }
+    }
+
+    #[test]
+    fn amenity_sprites_booster_and_catalog_cutouts_keep_the_ground_visible() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        for (tool, sprite, size) in [
+            (BuildTool::RfBooster, "rf_booster", (256, 256)),
+            (
+                BuildTool::AmenityWifiRestrooms,
+                "amenity_wifi_restrooms",
+                (512, 512),
+            ),
+            (
+                BuildTool::AmenityDriverRestLounge,
+                "amenity_driver_rest_lounge",
+                (512, 512),
+            ),
+            (
+                BuildTool::AmenityLoungeSnacks,
+                "amenity_lounge_snacks",
+                (768, 512),
+            ),
+            (
+                BuildTool::AmenityRestaurant,
+                "amenity_restaurant_premium",
+                (1024, 768),
+            ),
+        ] {
+            let slug = build_catalog::key(tool).unwrap();
+            for (path, dimensions) in [
+                (format!("assets/props/prop_{sprite}.png"), size),
+                (format!("v2/art/addons/{slug}.png"), (WIDTH, HEIGHT)),
+                (
+                    format!("assets/{}", build_catalog::thumbnail(slug)),
+                    (WIDTH / 4, HEIGHT / 4),
+                ),
+            ] {
+                let img = ::image::open(root.join(&path)).unwrap().into_rgba8();
+                assert_eq!(img.dimensions(), dimensions, "{path}");
+                let (w, h) = dimensions;
+                for (x, y) in [(0, 0), (0, h - 1), (w - 1, 0), (w - 1, h - 1)] {
+                    assert_eq!(img.get_pixel(x, y)[3], 0, "{path}");
+                }
+                assert_ne!(img.get_pixel(w / 2, h / 2)[3], 0, "{path}");
+            }
         }
     }
 

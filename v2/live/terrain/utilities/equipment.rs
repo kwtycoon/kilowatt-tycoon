@@ -2,7 +2,7 @@
 //! mechanical details are part of those same batches when viewed up close.
 use super::*;
 
-const TEAL: u32 = 0x08746f;
+use super::brand::TEAL;
 const SHELL: u32 = 0xeeeadd;
 const SLATE: u32 = 0x152d39;
 const ZINC: u32 = 0x99a6a6;
@@ -227,88 +227,4 @@ fn camera(b: &mut Block, p: Vec3, s: f32) {
         rot,
         SHELL,
     );
-}
-
-pub(in super::super) fn booster(b: &mut Block, x: f32, z: f32) {
-    b.stone.block([x, 0.048, z], [3.24, 0.136, 3.24], STONE);
-    // Keep the cabinet in front of the lattice, clear of the cross braces.
-    let cabinet = z + 0.872;
-    let z = z - 0.369;
-    let origin = vec3(x, 0., z);
-    let arm = |i: i32| {
-        let angle = std::f32::consts::TAU * i as f32 / 3.;
-        vec3(angle.sin(), 0., -angle.cos())
-    };
-    // Three tapered truss legs, with each bay's web meeting the next leg.
-    let point =
-        |i, k| origin + Vec3::Y * (0.161 + k as f32 * 0.791) + arm(i) * (1.051 - k as f32 * 0.113);
-    for i in 0..3 {
-        let a = point(i, 0);
-        b.fixtures.post(a.x, a.z, 0.114, 0.265, 0.188, SLATE);
-        b.fixtures.rod(a, point(i, 6), 0.065, ZINC);
-        for k in 0..6 {
-            let t = i32::from(k % 2 == 0);
-            b.fixtures
-                .rod(point(i + t, k), point(i + 1 - t, k + 1), 0.038, STEEL);
-            b.fixtures.rod(
-                point(i, k + 1),
-                point(i + 1, k + 1),
-                0.047,
-                if k == 3 { 0xcc3c22 } else { ZINC },
-            );
-        }
-        let dir = arm(i);
-        let q = Quat::from_rotation_y(dir.x.atan2(dir.z));
-        for level in [4.656, 5.49] {
-            b.fixtures.rod(
-                vec3(x, level, z),
-                vec3(x, level, z) + dir * 0.753,
-                0.067,
-                STEEL,
-            );
-        }
-        let p = vec3(x, 5.042, z) + dir * 0.806;
-        panel(&mut b.fixtures, p, vec3(0.561, 1.891, 0.229), q, SHELL);
-        panel(
-            &mut b.paint,
-            p + dir * 0.121 + Vec3::Y * 0.638,
-            vec3(0.558, 0.201, 0.036),
-            q,
-            0xc44125,
-        );
-        panel(
-            &mut b.fixtures,
-            p - dir * 0.161,
-            vec3(0.31, 1.607, 0.144),
-            q,
-            SLATE,
-        );
-    }
-    b.fixtures.post(x, z, 0.116, 6.294, 0.106, STEEL);
-    b.fixtures
-        .rod(vec3(x, 0.219, z), vec3(x, 0.219, cabinet), 0.061, STEEL);
-    b.lights.post(x, z, 6.274, 6.398, 0.116, 0xffb833);
-    b.fixtures
-        .block([x, 0.733, cabinet], [1.164, 1.235, 0.812], SLATE);
-    for s in [-1., 1.] {
-        let v = cabinet + s * 0.413;
-        b.fixtures
-            .block([x, 0.741, v], [1.102, 1.139, 0.086], 0xe1ded0);
-        b.paint
-            .block([x, 1., v + s * 0.045], [1.086, 0.379, 0.038], NAVY);
-        label(
-            &mut b.windows,
-            "RF",
-            vec3(x, 1., v + s * 0.073),
-            vec2(0.911, 0.259),
-            facing(s),
-        );
-        for k in 0..4 {
-            b.fixtures.block(
-                [x, 0.356 + 0.081 * k as f32, v + s * 0.048],
-                [0.751, 0.041, 0.061],
-                STEEL,
-            );
-        }
-    }
 }

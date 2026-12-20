@@ -22,6 +22,9 @@ const SIDE: u32 = 1024;
 const ICON: u32 = 54 * 4;
 
 #[derive(Component)]
+struct StudioCamera;
+
+#[derive(Component)]
 struct Unit(usize);
 
 #[derive(Resource)]
@@ -65,6 +68,7 @@ fn studio(
     ));
     let aim = Vec3::Y;
     commands.spawn((
+        StudioCamera,
         Camera3d::default(),
         bevy::camera::RenderTarget::from(target.clone()),
         Camera {
@@ -204,7 +208,15 @@ fn isolate(mut commands: Commands, units: Query<Entity, With<Unit>>, children: Q
     }
 }
 
-fn capture(mut commands: Commands, server: Res<AssetServer>, mut shoot: ResMut<Shoot>) {
+fn capture(
+    mut commands: Commands,
+    server: Res<AssetServer>,
+    mut shoot: ResMut<Shoot>,
+    mut camera: Single<&mut Exposure, With<StudioCamera>>,
+) {
+    if shoot.addons && shoot.frames == 0 {
+        camera.ev100 = addons::exposure(shoot.model - 1);
+    }
     if !shoot
         .sources
         .iter()

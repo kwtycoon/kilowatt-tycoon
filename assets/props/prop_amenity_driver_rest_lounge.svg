@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="128" height="128" viewBox="0 0 128 128">
+  <defs>
+    <pattern id="seam" width="128" height="9" patternUnits="userSpaceOnUse">
+      <path d="M5 0H123" stroke="#9bbfe1" stroke-opacity=".4" stroke-width="1.3"/>
+    </pattern>
+    <linearGradient id="glass" x2="1" y2="1">
+      <stop stop-color="#264e6b"/>
+      <stop offset="1" stop-color="#77bec0"/>
+    </linearGradient>
+    <g id="window">
+      <rect width="30" height="26" rx="1" fill="url(#glass)" stroke="#0a1624" stroke-width="2"/>
+      <path d="M0 16L16 0H24L0 24ZM8 26L30 4V7L11 26Z" fill="white" opacity=".35"/>
+      <path d="M15 0V26M0 13H30" stroke="#0a1624" stroke-width="1.5"/>
+    </g>
+    <g id="lantern">
+      <rect x="-2" width="4" height="16" fill="#845137"/>
+      <rect x="-4" y="3" width="8" height="11" rx="2" fill="#142031"/>
+      <rect x="-3" y="5" width="6" height="7" rx="1" fill="#ffda76"/>
+    </g>
+  </defs>
+  <rect x="9" y="10" width="113" height="109" rx="3" fill="#071325" opacity=".3"/>
+  <rect x="10" y="90" width="108" height="25" fill="#784a32"/>
+  <path d="M21 107H107" stroke="#28263e" stroke-width="13" stroke-dasharray="13 2"/>
+  <path d="M54 100H74V116H54Z" fill="url(#glass)" stroke="#0a1624" stroke-width="2"/>
+  <path d="M64 102V116M52 119H76" stroke="#142031" stroke-width="3"/>
+  <path d="M6 6H122V101H6Z" fill="#213454" stroke="#0a1624" stroke-width="2"/>
+  <path d="M64 6H122V101H64Z" fill="#14243b"/>
+  <rect x="6" y="6" width="116" height="94" fill="url(#seam)"/>
+  <path d="M64 5V99M6 5V102M122 5V102" stroke="#da9148" stroke-width="3"/>
+  <use xlink:href="#window" x="20" y="17"/>
+  <use xlink:href="#window" x="78" y="17"/>
+  <circle cx="35" cy="65" r="17" fill="#0a1624" stroke="#ffc442" stroke-width="1.5"/>
+  <path d="M25 60V72M45 63V72M25 69H45" stroke="#fff5df" stroke-width="2.6" stroke-linecap="round"/>
+  <circle cx="30" cy="63" r="2.6" fill="#fff5df"/>
+  <rect x="33" y="61" width="10" height="6" rx="1" fill="#fff5df"/>
+  <path d="M93 51a14 14 0 1 0 13 17A12 12 0 0 1 93 51Z" fill="#ffc442"/>
+  <path d="M103 50l1.5 4 4 1.5-4 1.5-1.5 4-1.5-4-4-1.5 4-1.5Z" fill="#fff5df"/>
+  <path d="M5 101L64 78 123 101Z" fill="#19243d" stroke="#db944d" stroke-width="3" stroke-linejoin="round"/>
+  <use xlink:href="#lantern" x="17" y="100"/>
+  <use xlink:href="#lantern" x="111" y="100"/>
+  <!-- The same four-bolt badge as the 3D entrance. -->
+  <g transform="translate(32 89)">
+    <rect width="64" height="17" rx="8.5" fill="#0a1624"/>
+    <g transform="translate(5 2.5)">
+      <rect width="12" height="12" rx="2" fill="#ffc442"/>
+      <path id="bolt" d="M3.75 1L1 3.75H3.25V6L6 3.25H3.75Z" fill="#0a1624"/>
+      <use xlink:href="#bolt" x="5"/>
+      <use xlink:href="#bolt" y="5"/>
+      <use xlink:href="#bolt" x="5" y="5"/>
+    </g>
+    <path transform="translate(22 4.5)" d="M0 8V0H4A2 2 0 0 1 4 4H0M3 4L6 8M15 0H10V8H15M10 4H14M24 0H21A2 2 0 0 0 21 4H23A2 2 0 0 1 23 8H19M28 0H34M31 0V8" fill="none" stroke="#fff5df" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+</svg>

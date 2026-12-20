@@ -14,12 +14,16 @@ pub(super) fn build(house: &House, b: &mut Block) {
         kind,
         ..
     } = house;
-    let cover = match kind {
-        AmenityRestaurant => 0x675851,
-        AmenityLoungeSnacks => 0x97613b,
-        _ => 0x313c43,
+    if kind == AmenityDriverRestLounge {
+        lodge(house, b);
+        return;
+    }
+    let cover = if kind == AmenityRestaurant {
+        0x435764
+    } else {
+        0x986035
     };
-    b.fixtures.block(
+    b.walls.block(
         [x, DECK - 0.068, z],
         [w + ROOF_OVERHANG_M.x, 0.136, d + ROOF_OVERHANG_M.y],
         cover,
@@ -34,7 +38,6 @@ pub(super) fn build(house: &House, b: &mut Block) {
     match kind {
         AmenityLoungeSnacks => terrace(house, b),
         AmenityRestaurant => diner(house, b),
-        AmenityDriverRestLounge => lodge(house, b),
         _ => unreachable!("non-amenity roof"),
     }
 }
@@ -44,7 +47,13 @@ pub(super) fn medallion(house: &House, b: &mut Block, base: Vec3, q: Quat, scale
     let up = |y| base + q * Vec3::Y * y * scale;
     b.fixtures
         .rod(up(-0.08), up(0.049), 2.2 * scale, house.accent);
-    b.paint.rod(up(0.047), up(0.102), 2.073 * scale, house.trim);
+    // Satin enamel keeps the pictogram readable even on the pitched lodge roof.
+    let enamel = if house.kind == AmenityWifiRestrooms {
+        &mut b.paint
+    } else {
+        &mut b.walls
+    };
+    enamel.rod(up(0.047), up(0.102), 2.073 * scale, house.trim);
     let mut icon = Batch::default();
     emblem(&mut icon, Vec3::ZERO, house.kind);
     if let Some(mesh) = icon.0 {
@@ -96,10 +105,29 @@ fn terrace(house: &House, b: &mut Block) {
         for offset in [-4.7, 0., 4.7] {
             planter(b, x + offset, DECK, z + side * (rz - 0.535));
         }
-        for u in [-3.957, 2.12] {
-            let v = z + side * 2.712;
-            table(b, x + u, DECK, v);
-            parasol(b, x + u, v, if u < 0. { 0xf2b250 } else { trim });
+        let v = z + side * 3.18;
+        table(b, x + 3.79, DECK, v);
+        parasol(b, x + 3.79, v, if side > 0. { trim } else { GOLD });
+        table(b, x - 4.51, DECK, z + side * 1.87);
+    }
+    // Open-sided cedar pergola with a shaded row of seats and glowing festoons.
+    let bay = x - 4.54;
+    for side in [-1., 1.] {
+        let u = bay + side * 1.52;
+        for end in [-1., 1.] {
+            b.fixtures
+                .block([u, DECK + 1.19, z + end * 3.54], [0.151, 2.38, 0.151], NAVY);
+        }
+        b.walls.block([u, DECK + 2.36, z], [0.18, 0.25, 7.71], OAK);
+        planter(b, bay, DECK, z + side * 3.55);
+    }
+    for i in -7..=7 {
+        let v = z + i as f32 * 0.53;
+        b.walls
+            .block([bay, DECK + 2.57, v], [3.81, 0.19, 0.29], CEDAR);
+        if i % 2 == 0 {
+            b.lights
+                .post(bay + 1.52, v, DECK + 2.03, DECK + 2.24, 0.089, GOLD);
         }
     }
     // The rooftop café has an enclosed stair and a lit exit to the deck.
@@ -107,7 +135,17 @@ fn terrace(house: &House, b: &mut Block) {
     b.walls
         .block([u, DECK + 1.07, z], [1.864, 2.14, 3.444], trim);
     b.fixtures
-        .block([u, DECK + 2.15, z], [2.103, 0.14, 3.706], 0xdbc999);
+        .block([u, DECK + 2.15, z], [2.103, 0.14, 3.706], MINT);
+    for s in [-1., 1.] {
+        for k in -3..=3 {
+            b.walls.block(
+                [u + 0.242 * k as f32, DECK + 1.07, z + 1.74 * s],
+                [0.101, 2.08, 0.08],
+                CEDAR,
+            );
+        }
+        planter(b, u, DECK, z + s * 2.32);
+    }
     b.fixtures
         .block([u - 0.944, 5.271, z], [0.068, 2.022, 1.095], IRON);
     b.windows
@@ -117,9 +155,9 @@ fn terrace(house: &House, b: &mut Block) {
     medallion(
         house,
         b,
-        vec3(x - 0.794, DECK + 0.024, z),
+        vec3(x - 0.32, DECK + 0.024, z),
         Quat::IDENTITY,
-        0.908,
+        1.18,
     );
 }
 
@@ -171,8 +209,8 @@ fn diner(house: &House, b: &mut Block) {
             );
         }
         // Paired extract hoods and round duct caps over the kitchens.
-        let v = z + s * 2.303;
-        let u = x + w * 0.313;
+        let v = z + s * 2.15;
+        let u = x + w * 0.355;
         b.fixtures
             .block([u, 4.571, v], [3.243, 0.682, 1.889], 0x98a3a5);
         fan(b, vec3(u - 0.68, 4.923, v), 0.746);
@@ -180,113 +218,183 @@ fn diner(house: &House, b: &mut Block) {
         b.fixtures.post(u + 0.817, v, 5.439, 5.566, 0.534, IRON);
         b.fixtures.post(u + 0.817, v, 5.561, 5.728, 0.573, 0xc6cbc8);
     }
-    medallion(house, b, vec3(x - w * 0.246, DECK, z), Quat::IDENTITY, 1.26);
-    // A two-sided roadside sign. Its bulbs are baked into the lamp batch.
-    let u = x + 0.94;
+    // Wide stainless ribs beside a single screened kitchen plant.
+    for k in -9..=9 {
+        b.fixtures.block(
+            [x + k as f32 * 0.91, DECK + 0.023, z],
+            [0.042, 0.057, d - 0.51],
+            0xb9ccd1,
+        );
+    }
+    let plant = x + w * 0.355;
     for side in [-1., 1.] {
-        b.fixtures
-            .post(u + side * 2.087, z, DECK, 5.458, 0.11, IRON);
-        let q = facing(side);
-        let face = vec3(u, 6.04, z + side * 0.205);
-        panel(&mut b.fixtures, face, vec3(5.951, 1.695, 0.145), q, accent);
+        for (y, height, tint) in [(4.78, 1.04, 0x244254), (5.32, 0.095, PORCELAIN)] {
+            b.fixtures
+                .block([plant + side * 1.86, y, z], [0.13, height, 6.94], tint);
+            b.fixtures
+                .block([plant, y, z + side * 3.44], [3.7, height, 0.13], tint);
+        }
+    }
+    medallion(
+        house,
+        b,
+        vec3(x - w * 0.285, DECK + 0.052, z),
+        Quat::IDENTITY,
+        1.32,
+    );
+
+    // Roadside marquee, with chrome speed lines extending beyond the enamel.
+    let u = x + 0.81;
+    b.fixtures.block([u, 6.02, z], [7.79, 2.08, 0.44], NAVY);
+    for k in 0..3 {
+        b.paint.block(
+            [u, 5.67 + k as f32 * 0.32, z],
+            [8.55 + k as f32 * 0.42, 0.148, 0.214],
+            if k == 1 { PORCELAIN } else { CORAL },
+        );
+    }
+    for s in [-1., 1.] {
+        b.fixtures.post(u + s * 2.67, z, DECK, 5.06, 0.136, STEEL);
+        let q = facing(s);
+        let at = |a, y, f| vec3(u, 6.02, z) + q * vec3(a, y, f);
         panel(
             &mut b.paint,
-            face + side * Vec3::Z * 0.076,
-            vec3(5.759, 1.509, 0.063),
+            at(0., 0., 0.228),
+            vec3(7.58, 1.92, 0.07),
+            q,
+            accent,
+        );
+        panel(
+            &mut b.paint,
+            at(0., 0., 0.27),
+            vec3(7.39, 1.74, 0.06),
             q,
             trim,
         );
         label(
             &mut b.windows,
-            "DINER",
-            face + side * Vec3::Z * 0.121,
-            vec2(5.158, 0.988),
+            "KILOWATT",
+            at(0., 0., 0.318),
+            vec2(6.76, 1.01),
             q,
         );
-        for k in -8..=8 {
+        for k in -10..=10 {
             for t in [-1., 1.] {
-                let p = face + vec3(k as f32 * crate::live::mm(318), t * 0.641, side * 0.115);
-                b.lights.rod(p, p + Vec3::Z * side * 0.062, 0.047, IVORY);
+                let p = at(k as f32 * 0.338, t * 0.716, 0.306);
+                b.lights.rod(p, p + Vec3::Z * s * 0.069, 0.057, IVORY);
             }
         }
     }
-    b.fixtures.block([u, 6.04, z], [5.887, 1.613, 0.383], IRON);
 }
 
 fn lodge(house: &House, b: &mut Block) {
     let &House {
-        x, z, w, d, accent, ..
+        x, z, w, d, trim, ..
     } = house;
-    // Raised glazed dormer with pitched copper-coloured standing seams.
-    let pitch = 0.398_f32;
-    let run = d * 0.5 - 0.162;
-    let rise = run * pitch.tan();
-    let length = run / pitch.cos();
+    let run = w * 0.5 + 0.35;
+    let rise = 2.51_f32;
+    let pitch = rise.atan2(run);
+    let length = run.hypot(rise);
+    let depth = d + 3.16;
+    let ridge = vec3(x, DECK + rise, z);
+    // The ridge runs between the two doors. Carry both slopes past the
+    // walls to shelter the porches and hang the lanterns from exposed beams.
+    b.walls
+        .block([x, DECK - 0.11, z], [w + 0.18, 0.22, depth - 0.16], OAK);
     for s in [-1., 1.] {
-        let q = Quat::from_rotation_x(s * pitch);
-        let at = |u, y, v| vec3(x + u, DECK + rise, z) + q * vec3(0., y, v * s);
+        let q = Quat::from_rotation_z(-s * pitch);
+        let at = |u, y, v| ridge + q * vec3(u * s, y, v);
         panel(
-            &mut b.fixtures,
-            at(0., 0., length * 0.5),
-            vec3(w + 0.137, 0.157, length),
+            &mut b.walls,
+            at(length * 0.5, 0., 0.),
+            vec3(length, 0.19, depth),
             q,
-            0x434c54,
+            trim,
         );
-        for i in -7..=7 {
+        for k in -7..=7 {
             panel(
                 &mut b.fixtures,
-                at(i as f32 * 0.715, 0.097, length * 0.5),
-                vec3(0.039, 0.036, length),
+                at(length * 0.5, 0.108, k as f32 * 0.76),
+                vec3(length, 0.051, 0.048),
                 q,
-                0x839090,
+                0x4e6a83,
             );
         }
-        panel(
-            &mut b.fixtures,
-            at(0., 0., length - 0.028),
-            vec3(w + 0.205, 0.204, 0.147),
-            q,
-            accent,
-        );
-        medallion(
-            house,
-            b,
-            at(-1.928 * s, 0.179, length * 0.5),
-            q * facing(s),
-            0.862,
-        );
-        for i in 0..3 {
-            let u = s * (1.033 + 1.039 * i as f32);
+        for end in [-1., 1.] {
+            panel(
+                &mut b.walls,
+                at(length * 0.5, -0.035, end * depth * 0.5),
+                vec3(length + 0.18, 0.29, 0.19),
+                q,
+                CEDAR,
+            );
+        }
+        medallion(house, b, at(2.97, 0.151, s * 2.27), q * facing(s), 1.016);
+        for k in 0..3 {
+            let v = -s * (1.13 + k as f32 * 1.32);
             panel(
                 &mut b.fixtures,
-                at(u, 0.179, length * 0.5),
-                vec3(0.987, 0.174, 2.129),
+                at(2.98, 0.169, v),
+                vec3(2.93, 0.14, 1.22),
                 q,
-                IRON,
+                NAVY,
             );
-            for j in [-1., 1.] {
+            for delta in [-0.68, 0.68] {
                 panel(
-                    &mut b.windows,
-                    at(u, 0.27, length * 0.5 + j * 0.501),
-                    vec3(0.842, 0.042, 0.944),
+                    &mut b.walls,
+                    at(2.98 + delta, 0.252, v),
+                    vec3(1.28, 0.043, 1.03),
                     q,
-                    0x3a6977,
+                    0x366c89,
                 );
             }
         }
-        let gable = x + s * (w * 0.5 - 0.085);
-        for k in 0..10 {
-            let h = (k as f32 + 0.5) * rise / 10.;
-            b.walls.block(
-                [gable, DECK + h, z],
-                [0.119, rise / 10. + 0.009, (rise - h) * 2. / pitch.tan()],
-                OAK,
+
+        let face = z + s * (depth * 0.5 - 0.16);
+        b.walls.add(
+            Extrusion::new(
+                Triangle2d::new(vec2(-run, 0.), vec2(run, 0.), vec2(0., rise)),
+                0.17,
+            )
+            .into(),
+            vec3(x, DECK, face),
+            Vec3::ONE,
+            Quat::IDENTITY,
+            trim,
+        );
+        // Crescent inset and warm light in each gable.
+        let moon = |u, y, out| vec3(x + s * u, DECK + y, face + s * out);
+        b.windows
+            .rod(moon(0., 1., 0.09), moon(0., 1., 0.137), 0.73, GOLD);
+        b.walls.add(
+            Circle::new(0.651).into(),
+            moon(0.33, 1.24, 0.154),
+            Vec3::ONE,
+            facing(s),
+            trim,
+        );
+        for t in [-1., 1.] {
+            for i in 0..4 {
+                let h = 1.46 - i as f32 * 0.27;
+                b.walls.block(
+                    moon(t * (1.64 + i as f32 * 0.58), h * 0.5, 0.11).to_array(),
+                    [0.12, h, 0.12],
+                    OAK,
+                );
+            }
+            b.lights.post(
+                x + 1.13 * t,
+                face + 0.16 * s,
+                DECK + 0.81,
+                DECK + 1.02,
+                0.076,
+                IVORY,
             );
         }
     }
     b.fixtures.block(
-        [x, DECK + rise + 0.087, z],
-        [w + 0.242, 0.134, 0.226],
-        accent,
+        [x, DECK + rise + 0.081, z],
+        [0.26, 0.16, depth + 0.18],
+        0xc9874a,
     );
 }

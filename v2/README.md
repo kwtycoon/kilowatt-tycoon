@@ -452,6 +452,8 @@ The Mallard portrait is silent. The route recordings include the same mechanical
 
 To regenerate transparent charger icons, run `cargo v2 --verify-3d --catalog-assets`. Run `cargo v2 --verify-3d --catalog-addons` to render the power equipment, amenities, security and RF models. The full images go to [v2/art/addons](art/addons). Both menus use the smaller [catalog images](../assets/ui/catalog).
 
+For amenity changes, keep the [3D entrances and roof emblems](live/terrain/utilities/amenities.rs) consistent with the classic `prop_amenity_*.svg` sprites in [assets/props](../assets/props). The 3D preview and catalog share the placed model. Classic placement uses the transparent PNG exported at four times the SVG dimensions. Run `cargo test --locked --features v2 --bin kilowatt_tycoon amenity_sprites` to check the sprites and both catalog sizes, then `cargo test --locked --features v2 --bin kilowatt_tycoon equipment_and_doors` to check each lot and both entrances.
+
 To capture the four original maps while keeping the existing 2D screenshots intact, use a separate capture directory.
 
 ```sh

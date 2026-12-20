@@ -521,6 +521,7 @@ Use the [architecture test guide](ARCHITECTURE.md#small-verification-loops), [na
 ### 3D-002 Verify rendering and interaction
 
 - [ ] **In progress** · Codex · `v2` · 2026-12-20
+  - [ ] **In progress** · Codex (fleet turns) · `v2` · 2026-12-20 · Correct semitrailer tracking through the entrance turn and verify both game speeds.
   - [ ] Diagnose the flashing grid of squares across the tablet screen on published build `d9e6901`. Compare the picker, gameplay and HUD, record the device and browser and confirm the fix on affected hardware.
   - [x] Keep a toolbar click on its original target when the pointer moves onto the lot before the next frame. Make one purchase, finish the day and scroll the expanded report on an emulated tablet.
   - [x] Verify that the landing page, operator picker and saved company menus in 2D and 3D omit weekly challenges. Keep the calendar and scoring tests.
@@ -528,6 +529,9 @@ Use the [architecture test guide](ARCHITECTURE.md#small-verification-loops), [na
   - [x] Check that the Pricing plus and minus signs remain visible at desktop and compact widths in the connected game.
   - [x] Capture the [shared HUD](#hud-001-verify-the-shared-game-hud) in solo, controller and observer views at both desktop and compact sizes. Match the lot, equipment, hero, time, camera, scale and graphics settings. Include the dock, inspector, six Manage panels, notification history and command feedback.
   - [ ] Compare each capture with its approved baseline. Record expected differences in ownership, time controls and action availability. Flag missing controls, clipping, overlap and unreadable values. Attach the build, inputs, images and diffs to the review.
+  - [x] Refresh [Lounge & Snacks](../v2/art/addons/lounge.png), [Driver Rest](../v2/art/addons/driver-rest.png) and the [Restaurant](../v2/art/addons/restaurant.png) in 3D, classic mode and both build menus.
+    - On `v2` after `d2529d1`, `cargo test --locked --features v2 --bin kilowatt_tycoon` passed 442 tests with one ignored, including sign orientation, entrance clearance, footprints and transparency. Local variants of the native menu check bought each amenity on First Street, verified hourly costs of $15, $10 and $35 respectively and switched to classic mode.
+  - [x] Refresh the [RF booster](../v2/art/addons/rf-booster.png), [classic sprite](../assets/props/prop_rf_booster.png) and [build icon](../assets/ui/catalog/rf-booster.png). Reviewed the native catalog render and both smaller images. All nine catalog, equipment and placement preview tests passed, including the one-tile footprint check.
   - [ ] Exercise every production map, operator and equipment family. Check models, materials, lighting, character motion, cable contact, camera movement, occlusion, clipping and picking. Save comparable captures.
   - [ ] Exercise keyboard, mouse and touch, resize, display scaling, focus, long labels, overlays and hidden HUD. Confirm one action per input and no click through a menu. Start with `v2/tools/verify-live.sh --list`.
   - [x] Switch operator cards by touch, keyboard and mouse. Turn the selected operator automatically, preserve all three portraits while loading and let the player proceed during a download.
