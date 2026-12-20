@@ -119,7 +119,9 @@ fn exercise(
         3 => keys.press(KeyCode::KeyZ),
         4 => keys.release(KeyCode::KeyZ),
         6 => {
-            assert!(has("$101 short") && has("Start day to earn") && has("$225/h"));
+            assert!(has("$101.00 short for parts"));
+            assert!(has("Start day to earn"));
+            assert!(has("$225/h"));
             snap(&mut commands, &mut campaign, "preopen-parts");
             press(false);
         }
