@@ -302,10 +302,10 @@ The host is an example built from the same parts. Copy it when you need your own
 
 ### Quickest route: the live network host
 
-It needs Node and Rust. Register the chargers `SIM-1-1`, `SIM-1-2`, `SIM-2-1`, `SIM-2-2` and `SIM-2-3` at your CSMS. Then:
+Install the [web build tools](../README.md#wasm) and register the chargers `SIM-1-1`, `SIM-1-2`, `SIM-2-1`, `SIM-2-2` and `SIM-2-3` at your CSMS. From the repository root, build the game and host together and start the network.
 
 ```sh
-npm ci --prefix v2 && make web-host && make web
+npm ci --prefix v2 && make web
 export KWT_CSMS_URL=wss://csms.example/ocpp    # ws:// is allowed only on this machine
 export KWT_CSMS_BEARER=…                       # optional, the only sign-in method supported
 node target/kwt-host/examples/online.mjs target/kwt-game-web

@@ -4,7 +4,9 @@ Use this file to claim work, hand it off and decide whether to ship `v2.0.0`. Th
 
 ## Current priorities
 
-**35 of 50 tasks done · 15 open · Hold the release.** Updated 2026-12-20 at 18:49 UTC.
+**35 of 50 tasks done · 15 open · Hold the release.** Updated 2026-12-20 at 20:23 UTC.
+
+**Verified branch build.** All 16 [CI jobs for `0311bc2`](https://github.com/kwtycoon/kilowatt-tycoon/actions/runs/50670849666) passed, including deployment. The [paired game and embedded host](https://github.com/kwtycoon/kilowatt-tycoon/actions/runs/50670849666/artifacts/17383724464) passed archive and file checksums and 71 installed host tests.
 
 **Branch builds.** Open the [latest v2 run](https://github.com/kwtycoon/kilowatt-tycoon/actions/workflows/ci.yml?query=branch%3Av2) and download the `kwt-web-integration` artifact for the commit under test. [Check the pair](../tools/network/integration.md) before installing it. Confirm the [deployed version](https://v2.kwtycoon.com/version.txt) separately. CI can upload the pair before the browser tests finish.
 
@@ -12,11 +14,12 @@ Use this file to claim work, hand it off and decide whether to ship `v2.0.0`. Th
 
 | Priority | What remains |
 | --- | --- |
-| [3D-002](#3d-002-verify-rendering-and-interaction) | Investigate the flashing grid on the affected tablet and compare the HUD with approved screenshots. |
-| [QA-002](#qa-002-verify-repairs-and-persistence) | Finish the hero and Garage repair checks. The two-process save and Continue check passed. |
-| [DOC-001](#doc-001-verify-the-clean-checkout) | Build, launch and run the workspace tests from a clean checkout. |
+| Solo gameplay · [QA-001](#qa-001-play-a-solo-company-through-multiple-days) and [QA-002](#qa-002-verify-repairs-and-persistence) | Repeat the fleet run through process exit and finish the hero and Garage repair checks. The two-process save and Continue check passed. |
+| Rendering · [3D-002](#3d-002-verify-rendering-and-interaction) | Reproduce the flashing grid on the affected tablet, verify truck turns and compare the HUD with approved screenshots. |
+| Hardware · [PERF-001](#perf-001-resolve-startup-latency-and-meet-frame-budgets) and [QA-003](#qa-003-complete-the-platform-matrix) | Measure startup, input response and frame rates on real devices and complete the beta platform matrix. |
+| Setup · [DOC-001](#doc-001-verify-the-clean-checkout) | A fresh Linux checkout built, launched and passed 1,584 tests. Have a new contributor repeat the setup on a clean machine. |
 
-Then verify performance on real hardware, finish CI, check the tagged examples and rehearse packaging, publication and rollback.
+Before shipping, verify the tagged Rust examples, repeat the connected checks on one build, finish the release checks in CI and rehearse packaging, publication and rollback.
 
 | Milestone | Target | Original estimate | Tasks done | Exit gate |
 | --- | --- | --- | --- | --- |
@@ -134,11 +137,12 @@ For each result, record the revision, host archive digest, peer implementation a
 
 - [ ] **In progress** · Codex · `v2` · 2026-12-20 · Needs REPO-001, REPO-002, REPO-003
   - [x] Give players, contributors and embedders clear entry points in the [README](../README.md). Link the campaign, headless simulation, connected play and public and private build outputs.
-  - [ ] Correct any setup issues found in the walkthrough and label production and development tools consistently across the guides.
+  - [x] Correct setup issues found in the walkthrough and label production and development tools consistently across the guides.
   - [x] Use a fresh clone to install the web dependencies, build the pair with `make web`, launch the game and test the offline host package. Check that `git status --porcelain` stays empty.
   - [ ] Have a contributor follow only the setup guide on a clean machine, including native build, tests and launch. Record the commands and check the tree again.
   - [x] Check local links in the release, map, architecture, contributor and embedding guides. Verify the Ubuntu build prerequisites.
-  - Handoff — 2026-12-20 · A temporary RAM-backed checkout contained damaged files, including a 4 KiB zeroed block in `v2/live/hud.rs`. The repository copy matched the original hash. Discard that build result and repeat the native walkthrough from a clean disk checkout.
+  - Evidence — 2026-12-20 · Fresh disk clone of tree `2e66e399` over `d9e6901`, Ubuntu 24.04, Rust 1.100.0, cached registry, empty target directory, debug symbols and incremental compilation disabled. `cargo build --locked` succeeded. `cargo run --locked` reached the 3D operator picker and exited cleanly. `cargo test --locked --workspace --all-features` passed 1,584 tests with 13 ignored. `git status --porcelain` was empty and all 2,167 tracked files matched the checkout. This verified the [native steps](../README.md#native) on the development machine. A separate contributor walkthrough is still open.
+  - Evidence — [Web setup](../README.md#wasm) distinguishes local preview from production packages. The [network setup](../tools/network/README.md#run-a-live-network-on-your-own-servers) and [architecture guide](V2_ARCH.md#quickest-route-the-live-network-host) now build both outputs once. `make -n web` lists one host build, one game build and the pair manifest.
   - Evidence — A local scan found four obsolete concept image paths and a reference to the removed Northstar fork. The [original briefs](levels/levels.md#original-level-notes) now use the existing lot views. The [network notes](NETWORK_BENCHMARK.md) link the current Cargo features. Ubuntu 24.04 had the development packages in the [native setup](../README.md#native). A fresh checkout selected Rust 1.93.1, which Bevy rejected. The guide now checks the toolchain in the new directory. A second scan resolved 2,717 local references in 93 documents, including the [site import kit](../v2/site-import/extension/package.mjs) at its packaged paths.
   - Evidence — Verified the README’s local links and anchors. The [deployment diagram](../artwork/connected-play.svg) shows an example host. The repository provides the game and adapters. The integrator provides the Worker or other hosting environment.
   - Evidence — Linux x86_64, `d66e4c4`, Rust 1.100.0, Trunk 0.21.14 and Node 22.24.0. A fresh clone ran `npm ci --prefix v2`, `npm test --prefix v2`, `make web` and `sh tools/network/test-package.sh` with an empty build directory and cached registry downloads. Both archives passed the [manifest check](#rel-001-check-the-existing-web-package-manifest). The clone remained clean.
@@ -523,10 +527,13 @@ Use the [architecture test guide](ARCHITECTURE.md#small-verification-loops), [na
 - [ ] **In progress** · Codex · `v2` · 2026-12-20
   - [ ] **In progress** · Codex (fleet turns) · `v2` · 2026-12-20 · Correct semitrailer tracking through the entrance turn and verify both game speeds.
   - [ ] Diagnose the flashing grid of squares across the tablet screen on published build `d9e6901`. Compare the picker, gameplay and HUD, record the device and browser and confirm the fix on affected hardware.
-  - [ ] **In progress** · Codex · Put Show hints and Hide hints beside the Garage repair actions. Keep G and check the control on desktop and touch during a job.
-  - [ ] Make the actions in Garage and the charger panel identifiable before hover. Check action, disabled and read-only states on desktop and touch.
+  - [x] Put Show hints and Hide hints beside the Garage repair actions. Keep G and check the control on desktop and touch during a job.
+  - Evidence — 2026-12-20 · `0311bc2` · The [service shift test](../tests/e2e/specs/gameplay-flow.spec.ts) passed at 1440 × 900 and 844 × 390 in Chromium. The quote places Show hints beside Back to station. During a repair the toggle sits above the actions. One tap each showed and hid the hint on an emulated phone. G restored manual play on desktop. The [native Garage check](../v2/live/garage_test.rs) also covers the narrow work card. Mobile web still asks players to rotate to landscape.
+  - [x] Make the actions in Garage and the charger panel identifiable before hover. Check action, disabled and read-only states on desktop and touch.
+  - Evidence — 2026-12-20 · The [control tests](../v2/live/control.rs) checked visible edges, press feedback and disabled states on hover and touch. The [native management run](../v2/live/management_test.rs) verified focus, cable purchase and refund, remote actions, dispatch and meter readings. The [service shift](../tests/e2e/specs/gameplay-flow.spec.ts) showed the quote and parts pages at both landscape sizes.
   - [ ] **In progress** · Codex · Match the installed lead count, plug standard and contact layout on the 3D cabinet, in service and in the inspector. Flag cut, missing and worn leads by letter and severity.
-  - [ ] Keep the connector type and price visible in Build and Garage. Put finish and swivel choices on a separate page. Verify desktop and touch, including returning without a purchase or dispatch.
+  - [x] Keep the connector type and price visible in Build and Garage. Put finish and swivel choices on a separate page. Verify desktop and touch, including returning without a purchase or dispatch.
+  - Evidence — `0311bc2` · The [catalog check](../v2/tests/catalog-3d.mjs) installed all six models and checked the price and lead selection in both tabs. On desktop and an emulated phone, adding the guide changed the Garage quote from $350 to $435. Removing it restored $350. Returning from customization neither spent money nor hired a crew.
   - [x] Keep a toolbar click on its original target when the pointer moves onto the lot before the next frame. Make one purchase, finish the day and scroll the expanded report on an emulated tablet.
   - [x] Verify that the landing page, operator picker and saved company menus in 2D and 3D omit weekly challenges. Keep the calendar and scoring tests.
   - [x] Check walking and service access on every campaign map, including the two Canal Street crossings. Verify the branch, row and main breakers.
@@ -569,6 +576,7 @@ Use the [architecture test guide](ARCHITECTURE.md#small-verification-loops), [na
   - [x] Play all 224 weekly combinations with their own cash and power budgets.
   - [x] Complete one player-led run through operator choice, tutorial, build, rotate, cable, cancel, sell and rebuild. Trace a driver through traffic, parking, charging, release and departure.
   - [ ] Check transformers, phase balance, caps, batteries, solar, utility bills, pricing, expenses and ledger totals. Close the day, expand to another lot and verify bookings, fleet work and challenges.
+  - Follow-up — 2026-12-20 · On Linux, `fleet-fast` settled all 33 visits, verified both reports and restored the company. The process then aborted at shutdown with `double free or corruption (!prev)`. Repeat through a clean process exit and investigate any recurrence.
   - [x] Check the build quote, cancellation, sale and rebuild through the production tutorial.
   - [x] Reconcile charging, idle fees, repairs, maintenance, utility charges, carbon credits and expansion across two closes in one company.
   - [x] Exercise AC phase loads and DC input limits, storage, solar, utility settlement, fleet bookings and all eight sites under slow frames.
@@ -598,7 +606,8 @@ Use the [architecture test guide](ARCHITECTURE.md#small-verification-loops), [na
   - Evidence — `cargo v2-check` passed 474 library and 422 game tests, with three ignored by default. [Save tests](../src/save/tests.rs) include the full portfolio, backup recovery and [repairs in progress](../src/save/tests/shifts.rs).
   - Evidence — 108 save and Garage tests passed on Linux. All 18 closed-station strategy settings trigger an independent save and Continue. The current writer recovered a partially completed repair and rejected previous company formats without automatic replacement. The Company and server suites passed 64 and 48 tests with the migration paths removed.
   - Evidence — `58b0f95` · All 43 save tests passed, including changing only the peak-shaving threshold with the station closed and recovering it with Continue.
-  - [x] Verify the [cold-start service shift](../tests/e2e/specs/gameplay-flow.spec.ts#L662) through cart delivery, isolation, reload and the hired crew invoice.
+  - [x] Verify the [cold-start service shift](../tests/e2e/specs/gameplay-flow.spec.ts#L658) through cart delivery, isolation, reload and the hired crew invoice.
+  - Evidence — `0311bc2` · The [service shift](../tests/e2e/specs/gameplay-flow.spec.ts) passed on desktop and an emulated landscape phone. A $10.20 sale at another bay exposed an incorrect test assumption. While the station trades, the quote and hint checks now reconcile cash with sales and require unchanged operating expenses. The phone run continued through reload, dispatch and payment.
   - Evidence — `a4dab5d` · Chromium with `iphone-14-landscape` against the merged Bevy 0.20.1 build. The test now brings the parts cart to Bay 04 when offered. It passed through the breaker and filter checks, a morning reload, a contractor dispatch and payment without buying the site twice.
   - Evidence — `3be95ea` · A phone trace caught a missed Leave repair press when the panel finished moving. One of three single-press reruns also failed. The [overlay regression](../v2/live/garage/overlay.rs) now holds the same pressed entity through that change. The [browser checks](../tests/e2e/specs/gameplay-flow.spec.ts) read operating expenses separately from charging and idle fees.
   - [x] Manually save two properties, cancel the replacement prompt and Continue at the saved location. Verify the rent posting and balance in the [journal](evidence/first-street.md#day-three-and-recovery).

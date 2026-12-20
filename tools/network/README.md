@@ -96,8 +96,10 @@ For the normal 3D game, see [connected play](../../spec/CONNECTED_PLAY.md) for t
 
 [`online.mjs`](../../examples/connected/online.mjs) keeps two sites running in real time and connects them to your CSMS over OCPP, to a utility over OpenADR and to a roaming partner over OCPI. The game is its console. Everything uses the same Rust adapters as the game.
 
+Install the [web build tools](../../README.md#wasm) first. Run these commands from the repository root. The production build packages the game and private host together.
+
 ```sh
-npm ci --prefix v2 && make web-host && make web
+npm ci --prefix v2 && make web
 export KWT_CSMS_URL=wss://csms.example/ocpp   # ws:// only works on this machine
 export KWT_CSMS_BEARER=…                      # optional
 export KWT_OCPI_TOKEN=…                       # optional, turns on the OCPI endpoint
