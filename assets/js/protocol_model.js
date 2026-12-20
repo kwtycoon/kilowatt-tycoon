@@ -22,7 +22,8 @@ const clock = ms => Number.isFinite(ms) ? new Date(ms).toISOString().slice(11, 1
 const present = value => value != null && value !== "";
 const join = (...values) => values.filter(present).join(" · ");
 const number = value => present(value) && Number.isFinite(Number(value)) ? Number(value) : null;
-const formats = [0, 1, 2, 3].map(maximumFractionDigits => new Intl.NumberFormat("en-US", { maximumFractionDigits }));
+const formats = Array.from({ length: 7 }, (_, maximumFractionDigits) =>
+  new Intl.NumberFormat("en-US", { maximumFractionDigits }));
 export const fmt = (value, decimals = 1) => number(value) == null ? "—" : formats[decimals].format(value);
 const measure = (value, unit, decimals) => number(value) == null ? "" :
   fmt(value, decimals) + (unit === "%" ? "" : " ") + unit;
@@ -374,6 +375,13 @@ export function visitCheck(row, related, ocpp, ocpi, openadr) {
 
   const wh = Math.round((closing - opening) * 1000);
   const difference = wh - Math.round(receipt.energy * 1000);
+  // OCPP 1.6 rounds each cumulative reading to whole Wh. Subtracting
+  // them can move the delta by strictly less than 1 Wh. A zero opening
+  // cannot round up from a negative register. Compare the unrounded CDR
+  // in kWh so an exact 1 Wh discrepancy stays outside both bounds.
+  const rounding = difference !== 0 && start.action === "StartTransaction" && stop.action === "StopTransaction" &&
+    receipt.energy >= 0 && receipt.energy > (wh - 1) / 1000 &&
+    receipt.energy < (wh + (opening === 0 ? 0.5 : 1)) / 1000;
   const period = { start: session.ms, end: receipt.ms, id };
   const site = receipt.site ?? session.site;
   let peak;
@@ -385,8 +393,8 @@ export function visitCheck(row, related, ocpp, ocpi, openadr) {
   }
   const end = parseMessage(stop.entry)?.[3];
   return {
-    difference, metered: measure(wh / 1000, "kWh", 3), reason: end?.transactionInfo?.stoppedReason ?? end?.reason,
-    reported: measure(receipt.energy, "kWh", 3), billed: money(receipt.cost, receipt.currency),
+    difference, rounding, metered: measure(wh / 1000, "kWh", 3), reason: end?.transactionInfo?.stoppedReason ?? end?.reason,
+    reported: measure(receipt.energy, "kWh", rounding ? 6 : 3), billed: money(receipt.cost, receipt.currency),
     peak: peak && measure(peak.power, "kW", 2),
     grid: peak && { scope: site, origin: peak.source, signal: peak.action, period },
   };

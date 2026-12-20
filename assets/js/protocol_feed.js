@@ -478,11 +478,12 @@ function payload(parent, title, row, open = true) {
 
 function visitPanel(check) {
   const box = el("div", "pf-check");
-  const label = el("strong", check.difference ? "pf-mismatch" : "");
-  label.innerHTML = icon(check.difference ? "alert" : "check");
-  label.append(check.difference
+  const mismatch = check.difference && !check.rounding;
+  const label = el("strong", mismatch ? "pf-mismatch" : "");
+  label.innerHTML = icon(mismatch ? "alert" : "check");
+  label.append(mismatch
     ? "Meter and receipt differ by " + fmt(Math.abs(check.difference)) + " Wh"
-    : "Meter and receipt agree");
+    : check.rounding ? "Meter and receipt agree within OCPP rounding" : "Meter and receipt agree");
   box.append(label);
   const line = (key, value, action) => {
     const item = el(action ? "button" : "div", "pf-check-line");

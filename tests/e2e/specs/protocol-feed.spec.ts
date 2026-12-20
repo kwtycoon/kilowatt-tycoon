@@ -364,6 +364,28 @@ test("a charger repaired before opening no longer counts as faulted", async ({ p
   await expect(stats(page).last()).toHaveText("0");
 });
 
+// A second visit took the meter from 101.48263 to 194.15739 kWh. OCPP
+// rounded those registers in opposite directions, leaving a 92,674 Wh delta.
+for (const [energy, rounded] of [
+  [92.67475891113281, "92.674759"], [92.67325, "92.67325"],
+  [92.675, null], [92.673, null],
+] as const) {
+  test(`whole-Wh registers reconcile a ${energy} kWh receipt at meter precision`, async ({ page }) => {
+    const start = frame("chg_01", 1, [2, "id-1", "StartTransaction", { idTag: "VID:car-1", meterStart: 101483 }]);
+    const end = frame("chg_01", 4, [2, "end", "StopTransaction", { transactionId: 73, meterStop: 194157 }]);
+    await send(page, "ocpp", [start, reply, end]);
+    const receipt = ocpi("CDR POST", 4, { ...JSON.parse(visits[4].msg), total_energy: energy });
+    await send(page, "ocpi", [visits[0], receipt]);
+    await rows(page).filter({ hasText: "StopTransaction" }).click();
+    if (rounded) {
+      await expect(page.locator(".pf-check strong")).toHaveText("Meter and receipt agree within OCPP rounding");
+      await expect(page.locator(".pf-check-line")).toContainText(["92.674 kWh", rounded + " kWh"]);
+    } else {
+      await expect(page.locator(".pf-mismatch")).toHaveText("Meter and receipt differ by 1 Wh");
+    }
+  });
+}
+
 test("a disputed receipt shows the meter difference and the site's grid load only during this visit", async ({ page }) => {
   await send(page, "ocpp", [call, reply, meter, stop]);
   await send(page, "openadr", [
