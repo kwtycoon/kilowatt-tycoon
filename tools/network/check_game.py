@@ -7,6 +7,7 @@ import re
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+import socket
 import subprocess
 import sys
 from threading import Thread
@@ -75,6 +76,10 @@ def mobile_tests(listing, group):
 
 
 class GameServer(ThreadingHTTPServer):
+    # Chromium requests many assets together on reload. The default backlog
+    # of five can reset connections before the test server accepts them.
+    request_queue_size = socket.SOMAXCONN
+
     def handle_error(self, request, client_address):
         # Reloads deliberately cancel outstanding model downloads.
         if not isinstance(sys.exc_info()[1], (BrokenPipeError, ConnectionResetError)):
