@@ -5,7 +5,7 @@ use crate::live::{ViewMode, garage::Garage};
 use kilowatt_tycoon::resources::{MultiSiteManager, Spare};
 
 #[derive(Component)]
-struct Cart {
+pub(in crate::live) struct Cart {
     model: usize,
     markings: Entity,
 }
@@ -35,7 +35,7 @@ fn draw(
     server: Res<AssetServer>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    mut carts: Query<(Entity, &mut Cart, &mut Transform), Without<Locker>>,
+    mut carts: Query<(Entity, &mut Cart, &mut Transform, &mut Visibility), Without<Locker>>,
     mut lockers: Query<(Entity, &mut Transform), With<Locker>>,
     mut cases: Query<(&Case, &mut Visibility, &mut Transform), (Without<Cart>, Without<Locker>)>,
 ) {
@@ -55,6 +55,13 @@ fn draw(
     let counter = Stop::locker(&scene, site).counter();
     let dock = garage.active.as_ref().and_then(|s| s.repair_tray());
     let (frame, model) = dock.unwrap_or((stop.cart, 2));
+    // The detail lens sits inside the loaded cart at the entrance. Hide the
+    // whole frame for this shot so the cases retain their individual states.
+    let visibility = if mode.portrait == Some(host::Shot::Detail) {
+        Visibility::Hidden
+    } else {
+        Visibility::Inherited
+    };
     if let Ok((_, mut pose)) = lockers.single_mut() {
         pose.set_if_neq(counter);
     } else {
@@ -78,8 +85,9 @@ fn draw(
             Visibility::Hidden
         }
     };
-    if let Ok((e, mut cart, mut pose)) = carts.single_mut() {
+    if let Ok((e, mut cart, mut pose, mut visible)) = carts.single_mut() {
         pose.set_if_neq(frame);
+        visible.set_if_neq(visibility);
         if cart.model != model {
             cart.model = model;
             let (body, ink) = cabinet::cart_frame(model);
@@ -122,6 +130,7 @@ fn draw(
                 Name::new("Parts cart"),
                 Cart { model, markings },
                 frame,
+                visibility,
                 Mesh3d(meshes.add(body)),
                 MeshMaterial3d(paint.clone()),
                 Pickable::IGNORE,

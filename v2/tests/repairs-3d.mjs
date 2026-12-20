@@ -2,8 +2,52 @@
 // physical serial. Reusing a job or merely watching cannot bill for parts.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { button, capture, key, mesa, shown, state, tap } from './game-page.mjs'
+import { button, capture, key, mesa, paint, readings, shown, state, tap } from './game-page.mjs'
 import { installedCompany } from './installed-company.mjs'
+
+async function checkPhoneRepair(page) {
+  const desktop = page.viewportSize()
+  await page.bringToFront()
+  await page.setViewportSize({ width: 844, height: 390 })
+  await readings(page, { 'Charger/Meter': 'Meter' })
+  await paint(page)
+  const { elements, inspector } = await state(page)
+  assert.equal(inspector.SessionTitle, undefined)
+  assert.equal(inspector.Connector, 'Inspect CCS1 A\nDamaged')
+  const dispatch = elements['Button_Dispatch technician']
+  const bottom = elements.Button_Camera.y
+  assert.ok(dispatch.y + dispatch.height <= bottom, 'Dispatch must fit above the toolbar')
+  await capture(page, 'controller', 'damaged-cable')
+
+  // The scaled panel used to ignore swipes in its visible right padding.
+  const details = elements['Button_Charger details']
+  if (details.y + details.height > bottom) {
+    const close = elements['Button_Close inspector']
+    const x = Math.floor(close.x + close.width + 3)
+    if (page.context().browser().browserType().name() === 'chromium') {
+      const touch = await page.context().newCDPSession(page)
+      for (const [type, y] of [['touchStart', 288], ['touchMove', 240], ['touchMove', 180],
+        ['touchMove', 124], ['touchEnd']]) {
+        await touch.send('Input.dispatchTouchEvent', { type, touchPoints: y ? [{ x, y }] : [] })
+        await paint(page)
+      }
+      await touch.detach()
+    } else {
+      await page.mouse.move(x, 288)
+      await page.mouse.wheel(0, 164)
+    }
+    await page.waitForFunction(bottom => {
+      const box = window.__kwtycoon_bridge.elements['Button_Charger details']
+      return box.y + box.height <= bottom
+    }, bottom)
+  }
+  await tap(page, 'Charger details')
+  await shown(page, 'Dispatch technician', false)
+  await tap(page, 'Charger details')
+  await shown(page, 'Dispatch technician')
+  await page.setViewportSize(desktop)
+  await readings(page, { 'Charger/Meter': 'Meter [M]' })
+}
 
 test('repair a lead with H and quote prior work and a guard at two different cabinets', {
   timeout: mesa ? 900_000 : 300_000,
@@ -44,6 +88,8 @@ test('repair a lead with H and quote prior work and a guard at two different cab
   await capture(b, 'observer', 'damaged-cable')
   await compare('Tech', /Available .*\$150\/h/)
   await compare('Hero', /^Bring cart /)
+  await checkPhoneRepair(a)
+  assert.deepEqual(app.writes, [], 'scrolling and opening details must not order a repair')
   await key(b, 'h')
   assert.deepEqual(app.writes, [])
   // The solo debug chord must never dispatch the controller's cart.

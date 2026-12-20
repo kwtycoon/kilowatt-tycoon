@@ -243,6 +243,7 @@ fn inspect(
     children: Query<&Children>,
     meshes: Query<&ViewVisibility, (With<Mesh3d>, Without<NotShadowCaster>)>,
     (captions, lights): (Query<(), With<Caption>>, Query<(), With<PortraitLight>>),
+    cart: Query<&InheritedVisibility, With<crate::live::cart::Cart>>,
     hud: Single<&Camera, With<IsDefaultUiCamera>>,
     lens: Single<&DepthOfField, With<Orbit>>,
     mut exit: MessageWriter<AppExit>,
@@ -272,6 +273,7 @@ fn inspect(
         61 if tour.detail > 0 => {
             let (shot, label) = SHOTS[(tour.detail - 1) / DETAIL_FRAMES];
             assert_eq!(mode.portrait, Some(shot));
+            assert_eq!(cart.single().unwrap().get(), shot != Shot::Detail);
             assert_eq!(lights.iter().count(), 1);
             assert!(mode.photo.is_some() && !hud.is_active);
             let frame = if tour.site < 3 && kind == CharacterKind::Ant {
@@ -360,6 +362,7 @@ fn inspect(
         64 | 65 | 97 => {
             assert!(mode.photo.is_none() && camera.prior.is_some() && !captions.is_empty());
             assert!(mode.portrait.is_none() && hud.is_active);
+            assert!(cart.single().unwrap().get());
             assert!(lights.is_empty());
         }
         124 => {

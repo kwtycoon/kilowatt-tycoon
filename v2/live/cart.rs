@@ -14,6 +14,8 @@ mod model;
 #[cfg(test)]
 mod tests;
 pub(super) use loading::Transfer;
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) use model::Cart;
 pub(super) use model::install;
 
 const REACH: f32 = 0.745;
