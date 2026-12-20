@@ -13,11 +13,11 @@ use chrono::{DateTime, Duration, Utc};
 use super::types::{Action, ChargePointStatus, serialize_call, serialize_callresult};
 use crate::protocol_session::SessionMeter;
 
-/// Maximum messages buffered before oldest are dropped.
-const MAX_QUEUE_SIZE: usize = 2_000;
-
 /// Maximum log entries retained in memory.
 const MAX_EVENT_LOG: usize = 2_000;
+
+/// Meter readings one charger can store while it is offline.
+const MAX_HELD_READINGS: usize = 120;
 
 // ─────────────────────────────────────────────────────
 //  OCPP event log entry (kwwhat-compatible CSV shape)
@@ -60,6 +60,7 @@ pub struct OcppMessageQueue {
     pub sim_start: DateTime<Utc>,
 
     /// Outbound message buffer: `(charger_id, serialized_json)`.
+    /// Stays empty without an endpoint.
     pub messages: VecDeque<(String, String)>,
 
     /// Per-charger OCPP tracking state, keyed by ECS `Entity`.
@@ -122,6 +123,20 @@ impl OcppMessageQueue {
         self.enabled || self.disk_logging_enabled || self.event_log_enabled
     }
 
+    /// Start over in a new game. Its chargers can have the same IDs as the
+    /// last ones, so nothing about those may remain. Transaction numbers go
+    /// on, because the endpoint and the files on disk stay the same.
+    pub(super) fn restart(&mut self) {
+        *self = Self {
+            endpoint_url: std::mem::take(&mut self.endpoint_url),
+            enabled: self.enabled,
+            next_transaction_id: self.next_transaction_id,
+            disk_logging_enabled: self.disk_logging_enabled,
+            disk_buffer: std::mem::take(&mut self.disk_buffer),
+            ..Self::default()
+        };
+    }
+
     /// Convert a `total_game_time` value to a `DateTime<Utc>` timestamp.
     pub fn game_time_to_utc(&self, total_game_time: f32) -> DateTime<Utc> {
         self.sim_start + Duration::seconds(total_game_time as i64)
@@ -134,18 +149,28 @@ impl OcppMessageQueue {
         id
     }
 
+    /// Whether there is a Central System to send to.
+    pub(super) fn has_endpoint(&self) -> bool {
+        self.enabled && !self.endpoint_url.is_empty()
+    }
+
     /// Push a message onto the outbound queue.
-    /// Drops oldest messages if the queue is full.
     /// Also copies to the disk buffer when disk logging is enabled.
     pub fn push(&mut self, charger_id: String, json: String) {
         if self.disk_logging_enabled {
             self.disk_buffer
                 .push_back((charger_id.clone(), json.clone()));
         }
-        if self.messages.len() >= MAX_QUEUE_SIZE {
-            self.messages.pop_front();
+        if self.has_endpoint() {
+            self.messages.push_back((charger_id, json));
         }
-        self.messages.push_back((charger_id, json));
+    }
+
+    /// The state of an installed charger.
+    pub(super) fn charger(&self, charger_id: &str) -> Option<&OcppChargerState> {
+        self.charger_state
+            .values()
+            .find(|s| s.charger_id == charger_id)
     }
 
     /// Drain all pending messages (used by the connection manager).
@@ -185,27 +210,47 @@ impl OcppMessageQueue {
         self.push_with_log(charger_id, timestamp, "", serialize_callresult(id, payload));
     }
 
-    fn push_with_log(
-        &mut self,
-        charger_id: String,
-        timestamp_iso: String,
-        action: &str,
-        json: String,
-    ) {
-        if self.event_log_enabled {
-            self.event_log.push(OcppLogEntry {
-                timestamp: timestamp_iso,
-                charge_point_id: charger_id.clone(),
-                action: action.to_string(),
-                msg: json.clone(),
-            });
-            if self.event_log.len() > MAX_EVENT_LOG {
-                let excess = self.event_log.len() - MAX_EVENT_LOG;
-                self.event_log.drain(..excess);
-                self.total_drained += excess;
-            }
+    fn push_with_log(&mut self, charger_id: String, timestamp: String, action: &str, msg: String) {
+        let message = OcppLogEntry {
+            timestamp,
+            charge_point_id: charger_id,
+            action: action.to_string(),
+            msg,
+        };
+        let offline = self
+            .charger_state
+            .values_mut()
+            .find(|s| s.offline && s.charger_id == message.charge_point_id);
+        match offline {
+            Some(state) => state.hold(message),
+            None => self.deliver(message),
         }
-        self.push(charger_id, json);
+    }
+
+    fn deliver(&mut self, message: OcppLogEntry) {
+        self.push(message.charge_point_id.clone(), message.msg.clone());
+        if self.event_log_enabled {
+            self.event_log.push(message);
+        }
+    }
+
+    /// Forget the oldest log entries. Once per frame, so the viewer gets to
+    /// read them all when many chargers report an outage at the same time.
+    pub(super) fn trim_log(&mut self) {
+        let excess = self.event_log.len().saturating_sub(MAX_EVENT_LOG);
+        self.event_log.drain(..excess);
+        self.total_drained += excess;
+    }
+
+    /// Send what a charger stored while it was offline. The log dates a
+    /// message when it arrives. The message still says when it happened.
+    pub(super) fn send_stored(&mut self, stored: Vec<OcppLogEntry>, now: DateTime<Utc>) {
+        for message in stored {
+            self.deliver(OcppLogEntry {
+                timestamp: now.to_rfc3339(),
+                ..message
+            });
+        }
     }
 
     /// Get or create the per-charger state for an entity.
@@ -242,6 +287,17 @@ pub struct OcppChargerState {
     /// Whether we have sent a `BootNotification` for this charger.
     pub boot_sent: bool,
 
+    /// No radio link, so no connection to the Central System either.
+    pub offline: bool,
+
+    /// Transaction messages stored while offline, oldest first.
+    held: Vec<OcppLogEntry>,
+    /// Readings taken in this outage, and how often the stored ones were
+    /// thinned out. Each time, half as many of the next ones are kept, so
+    /// that they cover the whole outage evenly.
+    readings: u32,
+    thinned: u32,
+
     /// Driver entity associated with the active transaction (for SoC lookups).
     pub active_driver: Option<Entity>,
 
@@ -264,9 +320,63 @@ impl Default for OcppChargerState {
             last_meter_game_time: 0.0,
             next_heartbeat_second: None,
             boot_sent: false,
+            offline: false,
+            held: Vec::new(),
+            readings: 0,
+            thinned: 0,
             active_driver: None,
             active_id_tag: None,
             charger_id: String::new(),
+        }
+    }
+}
+
+impl OcppChargerState {
+    /// Registered, and connected to the Central System.
+    pub(super) fn online(&self) -> bool {
+        self.boot_sent && !self.offline
+    }
+
+    /// The link is back. Hands over what the charger stored, and has it
+    /// report its current status afterwards.
+    pub(super) fn reconnect(&mut self) -> Vec<OcppLogEntry> {
+        self.last_status = None;
+        self.readings = 0;
+        self.thinned = 0;
+        std::mem::take(&mut self.held)
+    }
+
+    /// Store a transaction message until the link returns. Anything else is
+    /// only worth sending while it is current. Once the memory is full,
+    /// every other meter reading goes, but never a start or stop.
+    fn hold(&mut self, message: OcppLogEntry) {
+        let kept = match message.action.as_str() {
+            "StartTransaction" | "MeterValues" | "StopTransaction" => true,
+            // The answer that assigns the transaction ID.
+            "" => self
+                .held
+                .last()
+                .is_some_and(|m| m.action == "StartTransaction"),
+            _ => false,
+        };
+        if !kept {
+            return;
+        }
+        let reading = |m: &OcppLogEntry| m.action == "MeterValues";
+        if reading(&message) {
+            self.readings += 1;
+            if !self.readings.is_multiple_of(1 << self.thinned) {
+                return;
+            }
+        }
+        self.held.push(message);
+        if self.held.iter().filter(|m| reading(m)).count() >= MAX_HELD_READINGS {
+            let mut n = 0;
+            self.held.retain(|m| {
+                n += usize::from(reading(m));
+                !reading(m) || n % 2 == 0
+            });
+            self.thinned += 1;
         }
     }
 }

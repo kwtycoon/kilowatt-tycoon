@@ -9,6 +9,7 @@
 //! helper in `types.rs`.
 
 use bevy::prelude::*;
+use kwt_engine::rf::LinkState;
 use rust_decimal::Decimal;
 
 use crate::components::charger::{Charger, ChargerState, ChargerType, FaultType, RemoteAction};
@@ -30,9 +31,12 @@ use super::types::*;
 //  1. BootNotification system
 // ─────────────────────────────────────────────────────
 
-/// Send `BootNotification` (+ synthetic CallResult) and an initial
-/// `StatusNotification` for every charger that hasn't been booted yet.
-/// Also registers the charger in the [`PortsRegistry`] for analytics.
+/// Follow each charger's radio link, and boot every charger that hasn't
+/// been booted yet. Also registers it in the [`PortsRegistry`] for analytics.
+///
+/// A charger without a link is disconnected and sends nothing. It stores its
+/// transaction messages, which go out once the link returns or the charger
+/// is sold. It never lost power, so it doesn't boot again.
 pub fn ocpp_boot_system(
     chargers: Query<(Entity, &Charger, Option<&BelongsToSite>)>,
     mut removed: RemovedComponents<Charger>,
@@ -43,41 +47,37 @@ pub fn ocpp_boot_system(
     if !queue.is_active() {
         return;
     }
+    queue.trim_log();
 
+    let timestamp = queue.game_time_to_utc(game_clock.total_game_time);
     for entity in removed.read() {
-        if let Some(state) = queue.charger_state.remove(&entity) {
+        if let Some(mut state) = queue.charger_state.remove(&entity) {
+            // Nobody finds out about its last visits otherwise. One that
+            // never registered can't report any.
+            if state.boot_sent {
+                queue.send_stored(state.reconnect(), timestamp);
+            }
             for port in ports
                 .entries
                 .iter_mut()
                 .filter(|p| p.charge_point_id == state.charger_id && p.decommissioned_ts.is_none())
             {
-                port.decommissioned_ts = Some(
-                    queue
-                        .game_time_to_utc(game_clock.total_game_time)
-                        .to_rfc3339(),
-                );
+                port.decommissioned_ts = Some(timestamp.to_rfc3339());
             }
         }
     }
 
     for (entity, charger, site_tag) in chargers.iter() {
         let state = queue.get_or_create(entity);
-        if state.boot_sent {
-            continue;
-        }
-
-        let first_boot = state.charger_id.is_empty();
-        let charger_id = network_charger_id(charger, site_tag);
-        state.charger_id.clone_from(&charger_id);
-        state.boot_sent = true;
-        state.profile = None;
-        state.next_heartbeat_second = None;
-
-        let timestamp = queue.game_time_to_utc(game_clock.total_game_time);
-        let ts_iso = timestamp.to_rfc3339();
+        let was_offline = state.offline;
+        state.offline = charger.link == LinkState::Offline;
+        let online = !state.offline;
+        let boots = online && !state.boot_sent;
 
         // A remote reboot repeats BootNotification on the same physical port.
-        if first_boot {
+        if state.charger_id.is_empty() {
+            let charger_id = network_charger_id(charger, site_tag);
+            state.charger_id.clone_from(&charger_id);
             let location_id = format!("site-{}", site_tag.map_or(0, |s| s.site_id.0));
             for head in 0..charger.lead_count() {
                 let connector_type = charger.lead_set().standard(head).name();
@@ -87,63 +87,77 @@ pub fn ocpp_boot_system(
                     port_id: "1".to_string(),
                     connector_id: (head + 1).to_string(),
                     connector_type: connector_type.to_string(),
-                    commissioned_ts: Some(ts_iso.clone()),
+                    commissioned_ts: Some(timestamp.to_rfc3339()),
                     decommissioned_ts: None,
                     max_power_kw: charger.rated_power_kw,
                 });
             }
         }
 
-        // Determine model from charger type
-        let model = match charger.charger_type {
-            ChargerType::DcFast
-                if charger.lead_set().a == crate::components::ConnectorStandard::Mcs =>
-            {
-                "MCS-1000kW".into()
-            }
-            ChargerType::DcFast => format!("DCFC-{}kW", charger.rated_power_kw),
-            ChargerType::AcLevel2 => format!("AC-L2-{}kW", charger.rated_power_kw),
-        };
-
-        // BootNotification Call
-        let uid = new_unique_id();
-        let boot = BootNotificationRequest {
-            charge_point_model: model,
-            charge_point_vendor: "KilowattTycoon".to_string(),
-            charge_point_serial_number: Some(charger_id.clone()),
-            firmware_version: Some("1.0.0".to_string()),
-            ..Default::default()
-        };
-        queue.call(
-            charger_id.clone(),
-            ts_iso.clone(),
-            Action::BootNotification,
-            &uid,
-            &boot,
-        );
-
-        // BootNotification CallResult (synthetic)
-        let boot_resp = BootNotificationResponse {
-            status: RegistrationStatus::Accepted,
-            current_time: timestamp,
-            interval: HEARTBEAT_INTERVAL_GAME_SECS,
-        };
-        queue.result(charger_id.clone(), ts_iso.clone(), &uid, &boot_resp);
-
-        // Initial StatusNotification
-        let ocpp_status = charger_state_to_ocpp_status(charger.state());
-        push_charger_status(
-            &mut queue,
-            &charger_id,
-            timestamp,
-            ocpp_status.clone(),
-            charger,
-        );
-
-        // Update tracked status
-        let state = queue.get_or_create(entity);
-        state.last_status = Some(ocpp_status);
+        if boots {
+            send_boot(&mut queue, entity, charger, timestamp);
+        }
+        if online && was_offline {
+            let stored = queue.get_or_create(entity).reconnect();
+            queue.send_stored(stored, timestamp);
+        }
     }
+}
+
+/// `BootNotification` (+ synthetic CallResult) and the first `StatusNotification`.
+fn send_boot(
+    queue: &mut OcppMessageQueue,
+    entity: Entity,
+    charger: &Charger,
+    timestamp: chrono::DateTime<chrono::Utc>,
+) {
+    let ocpp_status = charger_state_to_ocpp_status(charger.state());
+    let state = queue.get_or_create(entity);
+    state.boot_sent = true;
+    state.profile = None;
+    state.next_heartbeat_second = None;
+    state.last_status = Some(ocpp_status.clone());
+    let charger_id = state.charger_id.clone();
+    let ts_iso = timestamp.to_rfc3339();
+
+    // Determine model from charger type
+    let model = match charger.charger_type {
+        ChargerType::DcFast
+            if charger.lead_set().a == crate::components::ConnectorStandard::Mcs =>
+        {
+            "MCS-1000kW".into()
+        }
+        ChargerType::DcFast => format!("DCFC-{}kW", charger.rated_power_kw),
+        ChargerType::AcLevel2 => format!("AC-L2-{}kW", charger.rated_power_kw),
+    };
+
+    // BootNotification Call
+    let uid = new_unique_id();
+    let boot = BootNotificationRequest {
+        charge_point_model: model,
+        charge_point_vendor: "KilowattTycoon".to_string(),
+        charge_point_serial_number: Some(charger_id.clone()),
+        firmware_version: Some("1.0.0".to_string()),
+        ..Default::default()
+    };
+    queue.call(
+        charger_id.clone(),
+        ts_iso.clone(),
+        Action::BootNotification,
+        &uid,
+        &boot,
+    );
+
+    // BootNotification CallResult (synthetic)
+    let boot_resp = BootNotificationResponse {
+        status: RegistrationStatus::Accepted,
+        current_time: timestamp,
+        interval: HEARTBEAT_INTERVAL_GAME_SECS,
+    };
+    queue.result(charger_id.clone(), ts_iso, &uid, &boot_resp);
+
+    // Initial StatusNotification
+    push_charger_status(queue, &charger_id, timestamp, ocpp_status, charger);
 }
 
 // ─────────────────────────────────────────────────────
@@ -289,7 +303,7 @@ pub fn ocpp_start_transaction_system(
         // Check if we already have a transaction for this charger
         let needs_start = {
             let state = queue.get_or_create(entity);
-            if !state.boot_sent {
+            if !state.boot_sent && !state.offline {
                 continue;
             }
             state.transaction_id.is_none()
@@ -790,7 +804,7 @@ pub fn ocpp_heartbeat_system(
     let interval = i64::from(HEARTBEAT_INTERVAL_GAME_SECS);
     for (entity, charger) in chargers.iter() {
         let state = queue.get_or_create(entity);
-        if !state.boot_sent
+        if !state.online()
             || matches!(
                 charger.state(),
                 ChargerState::Offline | ChargerState::Disabled
@@ -961,7 +975,7 @@ pub fn ocpp_charging_profile_system(
             3
         };
         let state = queue.get_or_create(entity);
-        if !state.boot_sent || state.profile == Some((limit_watts, phases)) {
+        if !state.online() || state.profile == Some((limit_watts, phases)) {
             continue;
         }
         state.profile = Some((limit_watts, phases));

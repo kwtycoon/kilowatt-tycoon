@@ -12,13 +12,14 @@ const epoch = '2027-12-31T12:00:00Z'
 const ack = { status_code: 1000 }
 
 class Network {
-  constructor(t, routes, assignment, version, traffic = true) {
+  constructor(t, routes, assignment, version, layout = 'Express') {
     this.assignment = assignment
     this.routes = routes
     this.version = version
+    this.sent = []
     this.company = GameCompany.with_epoch(assignment.network, epoch, JSON.stringify([{
-      site: 1, layout: 'Express', start: 43200, seed: 42, supervised: true,
-      traffic_profile: 'accelerated', random_faults: false, arrivals_until: traffic ? 1 : 0,
+      site: 1, layout, start: 43200, seed: 42, supervised: true,
+      traffic_profile: 'accelerated', random_faults: false, arrivals_until: 1,
     }]))
     this.company.step(1)
     this.cpo = new OcpiCpo(this.company, JSON.stringify({ network_code: assignment.code }))
@@ -40,6 +41,12 @@ class Network {
 
   request(path, options) {
     return this.routes.receive(this.ocpi, this.ocpi.endpoint, { method: 'GET', path, ...options }).body.data
+  }
+
+  act(action, installation = 0) {
+    return this.company.apply(JSON.stringify({
+      network_id: this.assignment.network, site: 1, installation, action,
+    }))
   }
 
   stop(id, callback = this.assignment.callbacks[0], request = 'stop') {
@@ -71,7 +78,7 @@ class Network {
 
   sync() {
     this.station.sync(this.company)
-    for (let n = 0; n < 16; n++) {
+    for (let n = 0; n < 256; n++) {
       const messages = this.station.take_outbound()
       const commands = JSON.parse(this.station.take_commands())
       if (!messages.length && !commands.length) {
@@ -85,6 +92,7 @@ class Network {
       for (const raw of messages) {
         const [kind, id, action, body] = JSON.parse(raw)
         assert.equal(kind, 2)
+        this.sent.push({ action, body })
         const accepted = { status: 'Accepted' }
         const currentTime = JSON.parse(this.company.clock()).utc
         let reply = {}
@@ -118,6 +126,56 @@ class Network {
 
 
 for (const version of ['ocpp1.6', 'ocpp2.0.1']) {
+  test(version + ' an offline charger reports the session over its next connection', t => {
+    const routes = new ProtocolRoutes(assignments)
+    const n = new Network(t, routes, assignments[0], version, 'FirstStreet')
+    const site = () => JSON.parse(n.company.advance(0)).sites[0]
+    const build = (tool, tile) => n.act({ kind: 'build', tool, tile, kit: { finish: 0, swivel: false } }, site().installation)
+    const ended = ({ action, body }) => action === 'StopTransaction' || body.eventType === 'Ended'
+    n.until(() => site().outlets[0].wh > 0)
+
+    // Busy buildings around the lot drown out the first charger's signal.
+    build('AmenityWifiRestrooms', [0, 3])
+    build('AmenityWifiRestrooms', [0, 6])
+    build('AmenityRestaurant', [5, 0])
+    n.until(() => !n.station.reachable())
+    assert.ok(n.station.powered() && site().outlets[0].offline)
+    const lost = n.ocpp
+    routes.close(lost)
+    n.station.disconnected()
+    assert.throws(() => n.open(), /Offline/)
+    const before = n.sent.length
+    assert.ok(!n.sent.some(ended))
+    const wh = site().outlets[0].wh
+    for (let i = 0; i < 65; i++) {
+      n.company.step(30)
+      n.sync()
+    }
+    const { session } = site().outlets[0].contact
+    const { status } = JSON.parse(n.company.operate(JSON.stringify({
+      type: 'operate', network_id: n.assignment.network, operation: { kind: 'stop', session },
+    })))
+    assert.notEqual(status, 'rejected')
+    n.until(() => site().outlets[0].receipts === 1)
+    assert.ok(site().outlets[0].wh > wh)
+    assert.equal(n.sent.length, before)
+
+    build('Sell', [0, 6])
+    n.until(() => n.station.reachable())
+    n.open()
+    assert.throws(() => routes.receive(lost, lost.endpoint, [3, '1', {}]), /Expired/)
+    n.station.connected()
+    n.sync()
+    const late = n.sent.slice(before)
+    const end = late.findIndex(ended)
+    assert.ok(end > 0)
+    const transaction = version === 'ocpp1.6' ? 'MeterValues' : 'TransactionEvent'
+    assert.ok(late.slice(0, end).every(m => m.action === transaction))
+    assert.ok(late.slice(end + 1).every(m => ['StatusNotification', 'Heartbeat'].includes(m.action)))
+    assert.equal(n.sent.filter(m => m.action === 'BootNotification').length, 1)
+    assert.equal(n.sent.filter(ended).length, 1)
+  })
+
   test(version + ' shared peers cannot cross commands, replies or callback grants', t => {
     const routes = new ProtocolRoutes(assignments)
     const [a, b] = assignments.map(row => new Network(t, routes, row, version))
@@ -183,9 +241,7 @@ for (const version of ['ocpp1.6', 'ocpp2.0.1']) {
     // Endpoints survive a software upgrade. Replacing the cabinet, even
     // at the same coordinates, issues a new serial and retires the old route.
     const west = b.save()
-    const action = (change, installation = 0) => a.company.apply(JSON.stringify({
-      network_id: a.assignment.network, site: 1, installation, action: change,
-    }))
+    const action = (change, installation) => a.act(change, installation)
     const installed = a.equipment()
     const [removed, retained] = installed
     const evses = a.request('locations')[0].evses
@@ -199,6 +255,12 @@ for (const version of ['ocpp1.6', 'ocpp2.0.1']) {
     action({ ...build, tool: 'ChargerDCFC50' }, 1)
     a.station.sync(a.company)
     a.cpo.sync(a.company)
+    // The sold charger still says goodbye on its old connection.
+    assert.ok(a.station.is_retired() && a.station.reachable())
+    a.sync()
+    assert.deepEqual(a.sent.slice(-2).map(({ body }) => body.status ?? body.connectorStatus),
+      ['Unavailable', 'Unavailable'])
+    assert.ok(!a.station.reachable())
     const [same, replacement] = a.equipment()
     assert.deepEqual(same, retained)
     assert.deepEqual(replacement.pad, removed.pad)

@@ -29,10 +29,10 @@ The public integration API covers the [standalone Rust entry points](../tools/ne
 | --- | --- |
 | `format` | Release manifest schema, currently 1. Reject unknown formats before interpreting the fields. |
 | `game`, `company` | Software versions. The installed example pairs them exactly before issuing a grant. Two older builds both reported `0.1.0` with different interfaces. Check the remaining fields too. |
-| `interface` | Game commands, outcomes and snapshots evolve together. Revision 9 adds each charger's [link state](RF.md) and replaces the snapshot's radio readings. Revision 7 adds the main and individual breaker positions, effective isolation and restart state. It requires each site’s [weather and independent operator and utility limits](NETWORK_INTERFACE.md#consume-a-consistent-stream). It includes the delivered energy rate and the physical contact tick. It binds each request number to one intent and requires company and property data on every game snapshot. Reboot requires the cabinet’s current `fault_revision` because remote faults can lack a technician ticket. A full Company must declare the current revision. Increment this number on incompatible changes, including changed units or command semantics. Use a standalone Network for station simulations and a Company for the game. |
+| `interface` | Game commands, outcomes and snapshots evolve together. Revision 9 adds each charger's [link state](RF.md), its `offline` flag and the `charger_link_changed` event, and replaces the snapshot's radio readings. Revision 7 adds the main and individual breaker positions, effective isolation and restart state. It requires each site’s [weather and independent operator and utility limits](NETWORK_INTERFACE.md#consume-a-consistent-stream). It includes the delivered energy rate and the physical contact tick. It binds each request number to one intent and requires company and property data on every game snapshot. Reboot requires the cabinet’s current `fault_revision` because remote faults can lack a technician ticket. A full Company must declare the current revision. Increment this number on incompatible changes, including changed units or command semantics. Use a standalone Network for station simulations and a Company for the game. |
 | `tick_hz`, `layout_revisions` | Compare the client's clock rate and embedded map bytes to the host. A revision names one layout. The installation counter identifies purchases and sales inside a running site. |
 | `protocols` | Negotiate the [wire version](PROTOCOL_SUPPORT.md) with each peer independently. A wire version does not identify the adapter's saved state. |
-| `checkpoints` | Current writers emit Company 3, player sessions 1, network 8, station 5, OCPP 2 and OCPI 4. Company checkpoints require the fire response schedule even if it is empty. Read each format only through its matching restore API. |
+| `checkpoints` | Current writers emit Company 3, player sessions 1, network 8, station 5, OCPP 3 and OCPI 4. Company checkpoints require the fire response schedule even if it is empty. Read each format only through its matching restore API. |
 | `packages`, `browser`, `bindings` | Compare each archive and entry point against the sizes and SHA-256 digests in the trusted release manifest. Keep the original artifacts for deterministic replay. |
 
 Before joining, compare `JSON.parse(game.networkCompatibility())` from the loaded browser with `JSON.parse(release_manifest())` from the loaded host. The example checks `game`, `interface`, `tick_hz` and all four `layout_revisions`. A mismatch returns HTTP 409 with the incompatible field before allocating a player or granting control. A compatible client still needs authorization on each write.
@@ -214,16 +214,30 @@ The [support matrix](PROTOCOL_SUPPORT.md) lists each negotiated action, caller, 
 
 One endpoint corresponds to one physical cabinet. Its two possible leads share one EVSE and one meter. Negotiate either `ocpp1.6` or `ocpp2.0.1` on the host's socket and construct the station for that version. Use a separate connection for each station.
 
-1. Call `station.connected()` on open. Forward every string from `station.take_outbound()` without wrapping it in another JSON encoder.
-2. Pass each incoming string to `station.receive(raw)` on its original station. Drain the output after receives, commands and simulation updates. Use `station.disconnected()` when the connection closes.
+1. Open the socket while `station.reachable()` is true and call `station.connected()`. Forward every string from `station.take_outbound()` without wrapping it in another JSON encoder.
+2. Pass each incoming string to `station.receive(raw)` on its original station. Drain the output after receives, commands and simulation updates. Once `station.reachable()` is false, close the socket. Use `station.disconnected()` whenever the connection closes.
 3. Drain `station.take_host_requests()`. Device tasks such as retrieving diagnostics, applying firmware, signing certificates and vendor transfers have no physical implementation inside the guest. The host responds with `station.host_reply(id, JSON.stringify(payload))` or `station.host_unavailable(id)`. Report progress with `station.send(action, jsonPayload)`, and drain `take_host_results()`.
 4. To reserve a bay, associate a known driver visit with its token via `bind_token(token, visit)` before accepting the reservation. Remove old associations with `unbind_token(token)`.
 
-The two versions share a transaction lifecycle and map the same real session onto their respective [1.6J messages](https://ocpp-spec.org/schemas/v1.6/) and [2.0.1 messages](https://ocpp-spec.org/schemas/v2.0.1/). A 1.6 start requires the actual CSMS-assigned transaction number. A 2.0.1 transaction retains its station-issued ID and sequence. No automatic reconnect retry is made for an outstanding financial call. Inspect `in_flight()` and reconcile it with the peer.
+The two versions share a transaction lifecycle and map the same real session onto their respective [1.6J messages](https://ocpp-spec.org/schemas/v1.6/) and [2.0.1 messages](https://ocpp-spec.org/schemas/v2.0.1/). A 1.6 start requires the actual CSMS-assigned transaction number. A 2.0.1 transaction retains its station-issued ID and sequence. After a [lost radio link](#lost-radio-links), a power cut or a reset the station repeats an unanswered call itself. After any other lost connection it doesn't. Inspect `in_flight()` and reconcile it with the peer.
+
+### Lost radio links
+
+A charger can [lose its radio link](RF.md#what-ocpp-sees) while it keeps its power and a car keeps charging. `station.reachable()` covers both power and radio, so one rule is enough. After every `sync`, in this order:
+
+1. Send what `take_outbound()` returns.
+2. If `reachable()` is false, call `station.disconnected()` and close the socket. If you use `ProtocolRoutes`, close the grant too.
+3. If it is true and there is no socket, open a new one with a fresh grant. After a site outage every charger returns at once, so spread the connections with a short random wait.
+
+Keep synchronizing every tick while the socket is closed. The station reads its transactions from the event journal, which a charging car fills in about two minutes.
+
+The station does the rest. It stores starts, stops and readings with the time they happened, repeats an unanswered call with the same ID, and then reports its current status. It doesn't send a new `BootNotification`. Answers owed on the old connection are dropped, because the CSMS no longer waits for them. Until the link returns, `receive()` returns an error, even if the host keeps the old socket open.
+
+`reachable()` also turns false once a sold charger has sent its last message. If it was offline when you sold it, its stored messages are lost and the CSMS may keep a transaction open.
 
 ### Power loss and resets
 
-A [breaker operation](EMBEDDING.md#control-charger-power) in the host or a connected game changes the same physical installation. Synchronize the adapter after commands and every simulation tick, even with the socket closed. Read `station.powered()` after synchronization. Drain the reset reply and any final transaction message before closing a controlled link. On physical loss the station goes silent immediately. Call `station.disconnected()` on close, reconnect once powered and forward the new boot exchange. An ordinary transport reconnect preserves registration.
+A [breaker operation](EMBEDDING.md#control-charger-power) in the host or a connected game changes the same physical installation. Synchronize the adapter after commands and every simulation tick, even with the socket closed. The [same rule](#lost-radio-links) applies. During a controlled reset `reachable()` stays true until the reply has left and any open call is answered, but it always turns false before the charger is back. The stop of a `Soft` or `Immediate` reset goes out first too, unless older messages are still waiting. Otherwise it follows the new boot. On physical loss the station goes silent immediately. When it is reachable again, reconnect and forward the new boot exchange. `station.powered()` tells a power cut from a lost link. An ordinary transport reconnect preserves registration.
 
 | Request | Effect during a visit | Registration |
 | --- | --- | --- |
@@ -234,7 +248,7 @@ A [breaker operation](EMBEDDING.md#control-charger-power) in the host or a conne
 | OCPP 2.0.1 `OnIdle` | Reply `Scheduled` while occupied and wait for physical release. | Reboot once idle. |
 | OCPP 2.0.1 reset with `evseId: 1` | Apply the requested timing to just the EVSE. | Keep the controller registered and the link open. |
 
-A timed cycle lasts `RESTART_TICKS` (one simulated second). A manual breaker takes precedence. Keep in-flight financial calls for reconciliation. One interrupted visit produces a single settlement at the last physical meter reading.
+A timed cycle lasts `RESTART_TICKS` (one simulated second). A manual breaker takes precedence. A call that is still unanswered by then follows the new boot with the same ID. One interrupted visit produces a single settlement at the last physical meter reading.
 
 For dynamic load management, both versions accept integer `stackLevel` values from 0 through `OCPP_MAX_STACK_LEVEL` (200). The separate `OCPP_MAX_PROFILES` limit is 64 installed profiles. Read `ChargeProfileMaxStackLevel` via 1.6J GetConfiguration or `SmartChargingCtrlr.ProfileStackLevel` via 2.0.1 GetVariables. A higher active stack takes priority within its scope and purpose. Clearing or expiring that profile reveals the next applicable one. Operator and utility ceilings remain in force.
 
@@ -327,6 +341,7 @@ The group retains adapter-local request IDs, command bodies and completed outcom
 
 | Interruption | Recovery |
 | --- | --- |
+| Charger out of power or radio range | `reachable()` is false. Close the socket, call `disconnected()` and keep synchronizing. Open a fresh connection when it is true again. There is nothing to reconcile, because the station repeats an unanswered call itself. |
 | Socket lost during admission or settlement | Call `disconnected()` on the restored socket's station. Reopen it on a fresh authenticated connection. Inspect `in_flight()` and reconcile that ID. A queued start with no physical session is dropped on refusal. A start already handed off still needs its original answer, even after departure. |
 | Host received a command | Use the original adapter and request number. Return a saved outcome before advancing. Without a durable decision, reconcile uncertain execution before attempting the command. Expired OCPI requests cannot be executed through the group. |
 | Callback or CDR acknowledgment missing | Inspect `cpo.in_flight()`. Acknowledge confirmed deliveries. Use `retry` with the original ID only if the peer confirms the delivery was missing. |
@@ -367,7 +382,7 @@ Use `ocpiChargingPreferences` for a [driver preference](https://github.com/ocpi/
 
 Use `ocpiChargingProfile` to read, set or clear a [charging profile](https://github.com/ocpi/ocpi/blob/2.3.0/release/core/mod_charging_profiles.asciidoc). Relative periods start at physical charging start. The host sends the asynchronous result by POST and subsequent changes to the effective schedule by PUT to the sender's `chargingprofiles/<session-id>`. A successful set subscribes until the sale ends, including after clear. The separate `session:ocpi` and `session:ocpi-preferences` limits compose with device and operator limits by minimum. The engine removes both at settlement. Sync every tick for exact boundaries. Recover the matching group after a journal gap.
 
-The host can register adapters before the first tick. Hardware controls require installation on the first step. `equipment()` returns a cabinet ID, pad, rating, EVSE and `[connectorId, standard]` pairs. Key durable mappings by network and installation. Upgrades retain those IDs. A replacement gets a new serial, even at the same tile. A retired station reports `is_retired()` and the OCPI location keeps the removed EVSE. Close its connection and create a new station for the new ID.
+The host can register adapters before the first tick. Hardware controls require installation on the first step. `equipment()` returns a cabinet ID, pad, rating, EVSE and `[connectorId, standard]` pairs. Key durable mappings by network and installation. Upgrades retain those IDs. A replacement gets a new serial, even at the same tile. A retired station reports `is_retired()` and the OCPI location keeps the removed EVSE. Close its connection once it is [no longer reachable](#lost-radio-links) and create a new station for the new ID.
 
 ## Test against independent peers
 

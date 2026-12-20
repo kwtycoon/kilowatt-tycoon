@@ -84,6 +84,7 @@ VISIBLE = frozenset(
         "eventType",
         "seqNo",
         "triggerReason",
+        "offline",
         "stoppedReason",
         "remoteStartId",
         "chargingState",
@@ -202,13 +203,15 @@ class Client(ChargePoint):
 
     async def begin(self, tx):
         accepted = await self.call(
-            call.StartTransaction(tx["lead"], tx["token"], tx["opening"], self.link.runner.utc),
+            call.StartTransaction(tx["lead"], tx["token"], tx["opening"], tx["started"]),
             unique_id=tx["start_call"],
             suppress=False,
         )
         return accepted.id_tag_info["status"] == "Accepted", accepted.transaction_id
 
     async def reading(self, tx, sample, uid):
+        # Only 2.0.1 can say that a reading was taken offline.
+        sample = {k: v for k, v in sample.items() if k != "offline"}
         await self.call(
             call.MeterValues(tx["lead"], [sample], tx["transaction"]),
             unique_id=uid,
@@ -317,6 +320,10 @@ class Station:
         self.runner, self.name = runner, name
         self.site, self.index = PADS[name]
         self.online = self.reboot = False
+        # Heartbeat interval from the accepted boot. Without one, the next
+        # connection has to register.
+        self.interval = None
+        self.tasks = []
         self.reboot_after = None
         self.boot_reason = runner.get("boot/" + name) or "PowerUp"
         self.waiting_reset = False
@@ -346,13 +353,7 @@ class Station:
                 tx["sequence"] = 1
             elif type(transaction) is not int:
                 raise ValueError("expected CSMS transaction number")
-            tx.update(
-                state="stopping",
-                transaction=transaction,
-                reason="DeAuthorized",
-                final=tx["opening"],
-                ended=self.runner.utc,
-            )
+            self.finish(tx["opening"], transaction=transaction, reason="DeAuthorized")
         self.save()
         self.runner.event(
             "recovery", station=self.name, action="Reconciled start", call=start_call
@@ -361,6 +362,27 @@ class Station:
     def save(self):
         with self.runner.db:
             self.runner.put("transaction/" + self.name, self.tx)
+
+    def finish(self, final, **fields):
+        """The visit is over. The CSMS hears of it once it is connected."""
+        self.tx.update(
+            state="stopping",
+            final=final,
+            ended=self.runner.utc,
+            offline=not self.online,
+            **fields,
+        )
+
+    def disconnected(self):
+        """OCPP 2.0.1 also marks what still had to go out as offline."""
+        self.online = False
+        events = list(self.tx.get("samples", ()))
+        if self.tx.get("state") in ("starting", "stopping"):
+            events.append(self.tx)
+        for event in events:
+            event["offline"] = True
+        if events:
+            self.save()
 
     @property
     def location(self):
@@ -428,6 +450,9 @@ class Station:
         mode = restart.get("cycling", {}).get("mode", "")
         return self.unit["isolated"] and not mode.startswith("evse_")
 
+    def reachable(self):
+        return not self.power_off() and not self.unit["offline"]
+
     async def reset(self, op, kind, evse=None):
         if self.runner.mode != "managed" or evse not in (None, 1):
             return "Rejected"
@@ -448,6 +473,7 @@ class Station:
                 else:
                     # Send the response on the original connection before restarting.
                     self.reboot_after = op
+                    self.interval = None
                     self.boot_reason = "RemoteReset"
                     self.runner.put("boot/" + self.name, self.boot_reason)
 
@@ -532,6 +558,7 @@ class Station:
                 self.boot_reason = "PowerUp"
                 runner.put("boot/" + self.name, self.boot_reason)
             self.reboot = True
+            self.interval = None
             self.waiting_reset = False
             self.online = False
             if state in ("active", "confirmed"):
@@ -542,8 +569,14 @@ class Station:
             self.boot_reason = "RemoteReset"
             runner.put("boot/" + self.name, self.boot_reason)
             self.reboot = True
+            self.interval = None
         elif (unit["restart"] or {}).get("waiting", {}).get("mode") == "on_idle":
             self.waiting_reset = True
+        if unit["offline"]:
+            # The connection goes down with the radio link. The visit goes on.
+            self.online = False
+            for task in self.tasks:
+                task.cancel()
         if visit and not tx and not unit["isolated"]:
             self.tx = tx = {
                 "state": "waiting",
@@ -575,12 +608,7 @@ class Station:
                 if unit["charging"]:
                     tx.update(state="active", next_sample=runner.tick)
                 elif self.runner.instant >= tx["deadline"] or unit["active_fault"] or unit["disabled"]:
-                    tx.update(
-                        state="stopping",
-                        reason="DeAuthorized",
-                        final=tx["opening"],
-                        ended=self.runner.utc,
-                    )
+                    self.finish(tx["opening"], reason="DeAuthorized")
                     self.submit(
                         f"deny-{tx['attempt']}",
                         kind="admission",
@@ -597,27 +625,35 @@ class Station:
                         allow=True,
                     )
             else:
-                tx.update(state="stopping", final=round(unit["wh"]), ended=self.runner.utc)
+                self.finish(round(unit["wh"]))
             changed = True
         if state == "active":
+            if tx.get("thinned") and not tx["samples"]:
+                # Everything has gone out. Back to the usual interval.
+                tx.update(thinned=0, next_sample=runner.tick)
             if not unit["charging"] or tx["attempt"] != unit["attempt"]:
-                tx.update(state="stopping", final=round(unit["wh"]), ended=self.runner.utc)
+                self.finish(round(unit["wh"]))
                 changed = True
             elif runner.tick >= tx["next_sample"]:
-                tx["next_sample"] += 15 * HZ
                 if len(tx["samples"]) >= 32:
-                    # Preserve the in-flight sample and id for retransmission.
-                    tx["samples"].pop(1 if "meter_call" in tx else 0)
+                    # Drop every other reading and take half as many until
+                    # they have all gone out. A long outage stays evenly
+                    # covered. The first can be in flight and keeps its id.
+                    gap = len(tx["samples"][1::2])
+                    del tx["samples"][1::2]
+                    tx["thinned"] = tx.get("thinned", 0) + 1
                     runner.event(
                         "ocpp",
                         station=self.name,
                         action="Sampling gap",
                         transaction=tx["transaction"],
                     )
-                    tx["gaps"] = tx.get("gaps", 0) + 1
+                    tx["gaps"] = tx.get("gaps", 0) + gap
+                tx["next_sample"] += 15 * HZ << tx.get("thinned", 0)
                 tx["samples"].append(
                     {
                         "timestamp": self.runner.utc,
+                        "offline": not self.online,
                         "sampled_value": [
                             {
                                 "value": str(round(unit["wh"])),
@@ -661,8 +697,15 @@ class Station:
                     return
             if self.contact() != tx["visit"] or self.runner.instant >= tx["deadline"]:
                 return
-            tx.update(state="starting", start_call=str(uuid.uuid4()))
+            tx.update(
+                state="starting",
+                start_call=str(uuid.uuid4()),
+                started=self.runner.utc,
+            )
             self.save()
+        if tx.get("state") == "starting":
+            # Repeated with the same ID and time if the radio link was lost
+            # before the answer arrived.
             accepted, transaction = await cp.begin(tx)
             if (
                 accepted
@@ -671,13 +714,7 @@ class Station:
             ):
                 tx.update(state="confirmed", transaction=transaction)
             elif accepted or self.protocol == "ocpp2.0.1":
-                tx.update(
-                    state="stopping",
-                    transaction=transaction,
-                    reason="DeAuthorized",
-                    final=tx["opening"],
-                    ended=self.runner.utc,
-                )
+                self.finish(tx["opening"], transaction=transaction, reason="DeAuthorized")
                 self.submit(
                     f"deny-{tx['attempt']}",
                     kind="admission",
@@ -713,17 +750,24 @@ class Station:
             self.save()
 
     async def session(self, cp):
-        boot = await cp.boot()
-        if boot.status != "Accepted":
-            raise ConnectionError("registration declined")
+        if self.interval is None:
+            boot = await cp.boot()
+            if boot.status != "Accepted":
+                raise ConnectionError("registration declined")
+            self.interval = max(1, boot.interval)
+            if self.boot_reason != "PowerUp":
+                self.boot_reason = "PowerUp"
+                with self.runner.db:
+                    self.runner.put("boot/" + self.name, None)
         self.online = True
-        if self.boot_reason != "PowerUp":
-            self.boot_reason = "PowerUp"
-            with self.runner.db:
-                self.runner.put("boot/" + self.name, None)
-        interval = max(1, boot.interval)
+        interval = self.interval
         due = time.monotonic() + interval
         prior = {}
+        # What was stored goes first, then the current status.
+        while not self.reboot and (
+            self.tx.get("samples") or self.tx.get("state") in ("starting", "stopping")
+        ):
+            await self.transaction(cp)
         while not self.reboot:
             if self.reboot_after:
                 await asyncio.sleep(0.01)
@@ -756,10 +800,9 @@ class Station:
     async def connect(self, client, base):
         delay = 1
         while True:
-            if self.runner.state is None or self.power_off():
+            if self.runner.state is None or not self.reachable():
                 await asyncio.sleep(0.1)
                 continue
-            tasks = []
             try:
                 self.reboot = False
                 self.reboot_after = None
@@ -770,36 +813,43 @@ class Station:
                 ) as ws:
                     if ws.protocol != self.protocol:
                         raise ConnectionError("unexpected OCPP version")
+                    if not self.reachable():
+                        continue
                     cp = (Client201 if self.protocol == "ocpp2.0.1" else Client)(
                         self, Socket(ws, self)
                     )
-                    tasks = [
+                    self.tasks = [
                         asyncio.create_task(f) for f in (cp.start(), self.session(cp))
                     ]
                     done, _ = await asyncio.wait(
-                        tasks, return_when=asyncio.FIRST_COMPLETED
+                        self.tasks, return_when=asyncio.FIRST_COMPLETED
                     )
                     for completed in done:
-                        if not completed.cancelled() and (
-                            error := completed.exception()
-                        ):
+                        # Only a lost radio link cancels them. The station
+                        # stays registered, reconnects without a boot and
+                        # repeats what got no answer.
+                        if completed.cancelled():
+                            continue
+                        self.interval = None
+                        if self.tx.get("state") == "starting":
+                            self.tx["state"] = "uncertain"
+                            self.save()
+                        if error := completed.exception():
                             self.runner.event(
                                 "connection",
                                 station=self.name,
                                 error=type(error).__name__,
                             )
-                    delay = 1 if self.online else min(30, delay * 2)
+                    delay = 1 if self.online or self.interval else min(30, delay * 2)
             except Exception as exc:  # noqa: BLE001 -- isolate transport failures per station
                 self.runner.event(
                     "connection", station=self.name, error=type(exc).__name__
                 )
             finally:
-                self.online = False
-                for task in tasks:
+                for task in self.tasks:
                     task.cancel()
-                await asyncio.gather(*tasks, return_exceptions=True)
-                if self.tx.get("state") == "starting":
-                    self.tx["state"] = "uncertain"
-                    self.save()
+                await asyncio.gather(*self.tasks, return_exceptions=True)
+                self.tasks = []
+                self.disconnected()
             await asyncio.sleep(delay)
             delay = min(30, delay * 2)

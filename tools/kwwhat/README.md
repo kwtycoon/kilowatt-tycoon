@@ -27,7 +27,7 @@ The adapter maps the game’s `CCS1` and `J1772` connector labels to the upstrea
 
 - The report covers the retained OCPP window through its last simulated UTC message. Charger lifetimes are clipped to this window. A sale ends a port’s contribution and a reboot keeps its original commissioning date.
 - A visit can span attempts on multiple chargers at one site. The final attempt determines success. The upstream threshold is more than 0.1 kWh with a qualifying stop and no following fault. A transaction still charging remains in progress even after its preparation interval ends. The report excludes active visits from completed totals.
-- Uptime divides the sum of available port minutes by the sum of commissioned port minutes. The upstream cleanup hook removes offline gaps starting within faulted periods. Rows split at midnight retain one interruption ID.
+- Uptime divides the sum of available port minutes by the sum of commissioned port minutes. A charger without a radio link sends nothing, so an outage of more than five minutes can count as offline even if a car was charging. The upstream cleanup hook removes offline gaps starting within faulted periods. Rows split at midnight retain one interruption ID.
 - **Capacity used** is a game calculation. It divides energy delivered on completed visits, including partial deliveries, by rated kW times commissioned hours. It includes downtime and uses the recorded port rating, independent of transformer limits.
 - The site selector applies to the overview. Date and outcome filters narrow the visit list. ZIP export always includes the full snapshot. Return from a message to restore filters or select **Resume** for a fresh snapshot.
 

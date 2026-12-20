@@ -146,6 +146,236 @@ mod tests {
         assert_eq!(beats("later"), [710, 1010, 1310, 1610]);
     }
 
+    /// The OCPP side of one site, and the log rows since an index as action,
+    /// time of arrival and payload.
+    fn ocpp_site() -> App {
+        let mut app = App::new();
+        let mut sites = MultiSiteManager::default();
+        sites.viewed_site_id = Some(SiteId(1));
+        app.insert_resource(sites)
+            .init_resource::<GameClock>()
+            .init_resource::<PortsRegistry>()
+            .init_resource::<OcppMessageQueue>()
+            .add_systems(
+                Update,
+                (
+                    ocpp_boot_system,
+                    ocpp_heartbeat_system,
+                    ocpp_start_transaction_system,
+                    ocpp_stop_transaction_system,
+                    ocpp_status_system,
+                    ocpp_meter_values_system,
+                    ocpp_charging_profile_system,
+                )
+                    .chain(),
+            );
+        app
+    }
+    fn seconds(app: &App, at: &str) -> i64 {
+        let at: chrono::DateTime<chrono::Utc> = at.parse().unwrap();
+        (at - app.world().resource::<OcppMessageQueue>().sim_start).num_seconds()
+    }
+    fn ocpp_rows(app: &App, from: usize) -> Vec<(String, i64, Value)> {
+        let log = &app.world().resource::<OcppMessageQueue>().event_log;
+        log[from..]
+            .iter()
+            .map(|row| {
+                let frame: Value = from_str(&row.msg).unwrap();
+                let payload = &frame[if row.action.is_empty() { 2 } else { 3 }];
+                (
+                    row.action.clone(),
+                    seconds(app, &row.timestamp),
+                    payload.clone(),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn an_offline_charger_is_silent_and_reports_its_visits_when_the_link_returns() {
+        use kwt_engine::rf::LinkState::{Offline, Online};
+
+        for built_offline in [false, true] {
+            let mut app = ocpp_site();
+            let charger = Charger {
+                id: "test".into(),
+                link: if built_offline { Offline } else { Online },
+                profile_kw: Some(50.),
+                ..default()
+            };
+            let owner = BelongsToSite::new(SiteId(1));
+            let charger = app.world_mut().spawn((charger, owner)).id();
+            app.world_mut().spawn(Driver {
+                state: DriverState::Charging,
+                assigned_charger: Some(charger),
+                evcc_id: "car".into(),
+                ..default()
+            });
+            let mut sent = 0;
+            for t in (0..1000).step_by(20) {
+                let world = app.world_mut();
+                world.resource_mut::<GameClock>().total_game_time = t as f32;
+                let mut unit = world.get_mut::<Charger>(charger).unwrap();
+                unit.is_charging = matches!(t, 100..400 | 500..700);
+                if t == 200 {
+                    unit.link = Offline;
+                    unit.profile_kw = Some(20.);
+                }
+                app.update();
+                if t == 180 {
+                    sent = ocpp_rows(&app, 0).len();
+                }
+            }
+            assert_eq!(sent == 0, built_offline);
+            assert_eq!(ocpp_rows(&app, 0).len(), sent, "silent while offline");
+            let ports = &app.world().resource::<PortsRegistry>().entries;
+            let leads = app.world().get::<Charger>(charger).unwrap().lead_count();
+            assert_eq!(ports.len(), leads);
+            let built = ports[0].commissioned_ts.as_deref().unwrap();
+            assert_eq!(seconds(&app, built), 0);
+
+            let world = app.world_mut();
+            world.resource_mut::<GameClock>().total_game_time = 1000.;
+            world.get_mut::<Charger>(charger).unwrap().link = Online;
+            app.update();
+            let late = ocpp_rows(&app, sent);
+            assert!(late.iter().all(|(_, at, _)| *at == 1000));
+
+            // It never rebooted, and the transactions follow in order. The
+            // first visit's start and one reading went out before the loss.
+            let names: Vec<_> = late.iter().map(|(name, ..)| name.as_str()).collect();
+            let mut expected = vec![];
+            if built_offline {
+                expected.extend(["BootNotification", "", "StatusNotification"]);
+                expected.extend(["StartTransaction", "", "MeterValues"]);
+            }
+            expected.extend(["MeterValues"; 3]);
+            expected.extend(["StopTransaction", "StartTransaction", ""]);
+            expected.extend(["MeterValues"; 3]);
+            expected.extend(["StopTransaction", "StatusNotification"]);
+            expected.extend(["SetChargingProfile", ""]);
+            assert_eq!(names, expected);
+            let mut transaction = Value::Null;
+            let mut last = if built_offline { 100 } else { 200 };
+            for (name, _, p) in &late {
+                let at = match name.as_str() {
+                    "" if !p["transactionId"].is_null() => {
+                        transaction = p["transactionId"].clone();
+                        continue;
+                    }
+                    "StartTransaction" => &p["timestamp"],
+                    "MeterValues" | "StopTransaction" => {
+                        if !transaction.is_null() {
+                            assert_eq!(p["transactionId"], transaction);
+                        }
+                        p.get("timestamp")
+                            .unwrap_or(&p["meterValue"][0]["timestamp"])
+                    }
+                    _ => continue,
+                };
+                let at = seconds(&app, at.as_str().unwrap());
+                assert!(last <= at && at <= 700, "{name} at {at}");
+                last = at;
+            }
+            let status = &late[names.len() - 3].2;
+            assert_eq!(status["status"], "Available");
+            assert_eq!(seconds(&app, status["timestamp"].as_str().unwrap()), 1000);
+            let limit = &late[names.len() - 2].2["csChargingProfiles"]["chargingSchedule"];
+            assert_eq!(limit["chargingSchedulePeriod"][0]["limit"], 20_000.);
+
+            let at = ocpp_rows(&app, 0).len();
+            app.world_mut().resource_mut::<GameClock>().total_game_time = 1300.;
+            app.update();
+            let next = ocpp_rows(&app, at);
+            assert_eq!((next[0].0.as_str(), next[0].1), ("Heartbeat", 1300));
+        }
+    }
+
+    #[test]
+    fn a_whole_site_reports_a_long_outage_without_losing_a_visit() {
+        use kwt_engine::rf::LinkState::{Offline, Online};
+
+        // Ten visits at each of 20 chargers, over 15 hours.
+        let mut app = ocpp_site();
+        let site: Vec<_> = (0..20)
+            .map(|n| Charger {
+                id: format!("test-{n}"),
+                link: Offline,
+                ..default()
+            })
+            .map(|charger| app.world_mut().spawn(charger).id())
+            .collect();
+        for minute in 0..900 {
+            let world = app.world_mut();
+            world.resource_mut::<GameClock>().total_game_time = minute as f32 * 60.;
+            for &charger in &site {
+                world.get_mut::<Charger>(charger).unwrap().is_charging = minute % 90 < 80;
+            }
+            app.update();
+        }
+        assert!(ocpp_rows(&app, 0).is_empty());
+        for &charger in &site {
+            app.world_mut().get_mut::<Charger>(charger).unwrap().link = Online;
+        }
+        app.update();
+
+        // Each charger kept fewer than 120 readings, spread over all visits.
+        let late = ocpp_rows(&app, 0);
+        assert!(
+            late.len() > 2_000,
+            "more than the log keeps: {}",
+            late.len()
+        );
+        let mut visits = std::collections::BTreeMap::new();
+        for (name, _, p) in &late {
+            if let Some(id) = p["transactionId"].as_i64() {
+                let visit = visits.entry(id).or_insert([0; 3]);
+                visit[match name.as_str() {
+                    "MeterValues" => 1,
+                    "StopTransaction" => 2,
+                    _ => 0,
+                }] += 1;
+            }
+        }
+        assert_eq!(visits.len(), 200);
+        for (id, [starts, readings, stops]) in visits {
+            assert_eq!((starts, stops), (1, 1), "visit {id}");
+            assert!((8..12).contains(&readings), "visit {id} has {readings}");
+        }
+
+        // The log only forgets them after the viewer had a chance to read.
+        app.update();
+        let queue = app.world().resource::<OcppMessageQueue>();
+        assert_eq!(queue.event_log.len(), 2_000);
+        assert_eq!(queue.total_drained, late.len() - 2_000);
+    }
+
+    #[test]
+    fn a_charger_sold_while_offline_reports_its_last_visit_as_it_goes() {
+        let mut app = ocpp_site();
+        let id = "test".into();
+        let charger = app.world_mut().spawn(Charger { id, ..default() }).id();
+        app.update();
+        let booted = ocpp_rows(&app, 0).len();
+        for t in (0..300).step_by(20) {
+            let world = app.world_mut();
+            world.resource_mut::<GameClock>().total_game_time = t as f32;
+            let mut unit = world.get_mut::<Charger>(charger).unwrap();
+            unit.link = kwt_engine::rf::LinkState::Offline;
+            unit.is_charging = matches!(t, 100..200);
+            app.update();
+        }
+        assert_eq!(ocpp_rows(&app, 0).len(), booted);
+        app.world_mut().despawn(charger);
+        app.update();
+        let late = ocpp_rows(&app, booted);
+        let names: Vec<_> = late.iter().map(|(name, ..)| name.as_str()).collect();
+        let expected = ["StartTransaction", "", "MeterValues", "StopTransaction"];
+        assert_eq!(names, expected);
+        let ports = &app.world().resource::<PortsRegistry>().entries;
+        assert!(ports.iter().all(|p| p.decommissioned_ts.is_some()));
+    }
+
     #[test]
     fn closing_reports_faults_until_the_charger_is_repaired() {
         use crate::components::charger::FaultType;

@@ -78,6 +78,7 @@ export interface Delivery {
 /** Bind trusted transport identities to adapters before accepting messages. */
 export class ProtocolRoutes {
   constructor(assignments: Assignment[])
+  /** Throws while a charger has no power or no radio link. */
   open(network: string, peer: string, endpoint: string, adapter: Adapter): Route
   close(route: Route): void
   receive(route: Route, endpoint: string, message: unknown):

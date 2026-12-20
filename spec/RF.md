@@ -1,12 +1,12 @@
 # Radio links and charger connectivity
 
-Every charger is online, weak or offline. An offline charger keeps charging and selling. Until its link returns, it can't report a fault and you can't reboot it remotely.
+Every charger is online, weak or offline. An offline charger keeps charging and selling. Until its link returns, it has no OCPP connection, it can't report a fault and you can't reboot it remotely.
 
 The [engine](../crates/kwt-engine/src/rf.rs) models three links separately:
 
 | Link | Carries | Breaks when | Code |
 | --- | --- | --- | --- |
-| Charger to site | Fault reports and remote commands, over the site's 2.4 GHz Wi-Fi | The signal no longer stands out from the noise | [`rf.rs`](../crates/kwt-engine/src/rf.rs), [`path.rs`](../crates/kwt-engine/src/rf/path.rs) |
+| Charger to site | The OCPP connection, fault reports and remote commands, over the site's 2.4 GHz Wi-Fi | The signal no longer stands out from the noise | [`rf.rs`](../crates/kwt-engine/src/rf.rs), [`path.rs`](../crates/kwt-engine/src/rf/path.rs) |
 | Site to internet | The same traffic for every charger, over mobile data | The mobile connection of every mast is down at once | [`outage.rs`](../crates/kwt-engine/src/rf/outage.rs) |
 | Charger to car | The charging session, over the lead itself | Noise from the charger leaks into a worn lead | [`cable.rs`](../crates/kwt-engine/src/rf/cable.rs) |
 
@@ -16,7 +16,7 @@ The [engine](../crates/kwt-engine/src/rf.rs) models three links separately:
 | --- | --- | --- |
 | Online | Signal more than 10 dB above the noise | Everything works |
 | Weak | 10 dB or less, still connected | Everything works, but the link can drop at any time |
-| Offline | The link has dropped, or the site has no internet | Charging and sales continue. Automatic fault detection, automatic repair and remote reboots stop. A charger repaired by hand can still be switched back on |
+| Offline | The link has dropped, or the site has no internet | Charging and sales continue. The OCPP connection closes. Automatic fault detection, automatic repair and remote reboots stop. A charger repaired by hand can still be switched back on |
 
 - **Faults on an offline charger** are still noticed by restaurant staff and by the next driver. A software fault then waits for the link, because only a reboot clears it. A technician can repair a hardware fault as usual.
 - **Parked vehicles block the signal.** A bus or a semi beside a charger costs up to 20 dB. So do buildings and battery containers. Most transformers are lower and cost less.
@@ -24,7 +24,25 @@ The [engine](../crates/kwt-engine/src/rf.rs) models three links separately:
 - **Random outages** start after the first day in the solo game, so they can't interrupt the tutorial's reboot. A parked truck still can until it leaves. A headless `Station` has them only while `FaultRolls` is set. Without it, only a poor signal takes a charger offline.
 - **Stuck plugs** no longer depend on the radio. They come from heat and wear in the latch. Quiet sites see more of them than before, because good reception used to lower the odds.
 
-The OCPP connection doesn't follow these states yet. A CSMS stays connected to an offline charger, and a reset it sends is rejected. A reset it scheduled earlier, for after a visit, waits until the link returns.
+## What OCPP sees
+
+The charger's WebSocket closes as soon as its link drops, and a new one opens when the link returns. The charger never lost power, so it doesn't register again.
+
+| Message | While offline | When the link returns |
+| --- | --- | --- |
+| Transaction starts, stops and meter readings | Stored with the time they happened | Sent first, in order. OCPP 2.0.1 marks them with `offline: true` |
+| A message still waiting for its answer | Put back at the front | Sent again with the same ID |
+| Status changes | Dropped | The current status follows the stored messages |
+| Heartbeats | Dropped | They resume |
+| Commands from the CSMS | Can't arrive | The CSMS has to send them again |
+
+- **Long outages:** a charger stores up to 120 readings. When they're full, it drops every other one and takes half as many until it has sent them, so the whole outage stays covered. It never drops a start or a stop. OCPP 2.0.1 allows this, and OCPP 1.6 doesn't mention it.
+- **New drivers:** if the CSMS approves every driver (`supervised: true`), a driver at an offline charger waits for the link or leaves when the time limit for approval runs out.
+- **Power cuts** during an outage count as a restart, so the charger registers again.
+- **A reset** scheduled for after a visit waits until the link returns.
+- **Selling an offline charger:** in the solo game it sends its stored messages as it goes, unless it never had a link. In a [connected game](PROTOCOL_INTEGRATION.md#lost-radio-links) they are lost, so wait for the link first.
+
+The solo game's [F2 viewer](PROTOCOL_FEED.md) shows the same behaviour, but it doesn't follow power cuts. OCPI doesn't follow the link yet: it keeps publishing the live status, and its commands still reach an offline charger.
 
 ## Reading the meter
 
@@ -135,7 +153,7 @@ Left out: reflections, antenna patterns, data rates, shared airtime, rain, trees
 
 ## Where it runs
 
-`RadioSources::scan` rebuilds everything before faults are detected, in both the [headless station](../crates/kwt-engine/src/headless/station.rs) and the [solo game](../src/systems/charger.rs). It stores each charger's state in `Charger::link`, which the [fault checks](../crates/kwt-engine/src/faults.rs) and [remote commands](../crates/kwt-engine/src/faults/remote.rs) read. [Operations](../src/ui/sidebar/operations_panel.rs) and [Doc's handheld](../v2/live/operators/meter.rs) use the same readings. Solo saves leave the scan out and rebuild it after loading.
+`RadioSources::scan` rebuilds everything before faults are detected, in both the [headless station](../crates/kwt-engine/src/headless/station.rs) and the [solo game](../src/systems/charger.rs). It stores each charger's state in `Charger::link`, which the [fault checks](../crates/kwt-engine/src/faults.rs) and [remote commands](../crates/kwt-engine/src/faults/remote.rs) read. Connected hosts get it as `offline` on each outlet and as a `charger_link_changed` event, which the [OCPP adapter](PROTOCOL_INTEGRATION.md#lost-radio-links) follows. [Operations](../src/ui/sidebar/operations_panel.rs) and [Doc's handheld](../v2/live/operators/meter.rs) use the same readings. Solo saves leave the scan out and rebuild it after loading.
 
 ## Reference cases
 

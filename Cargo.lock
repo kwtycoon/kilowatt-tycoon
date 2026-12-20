@@ -4200,6 +4200,7 @@ name = "kwt-ocpp"
 version = "2.0.0-alpha.0"
 dependencies = [
  "chrono",
+ "kwt-engine",
  "kwt-server",
  "rust-ocpp",
  "schemars 1.2.1",

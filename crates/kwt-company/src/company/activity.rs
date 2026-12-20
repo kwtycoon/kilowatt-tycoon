@@ -225,6 +225,7 @@ impl Company {
             for item in batch.events {
                 match item.event {
                     MeterUpdated(_)
+                    | ChargerLinkChanged { .. }
                     | ChargerStatusChanged { .. }
                     | FaultRaised { .. }
                     | FaultCleared {

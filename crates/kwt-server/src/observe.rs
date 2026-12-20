@@ -87,6 +87,9 @@ pub struct Outlet {
     pub breaker_open: bool,
     /// Effective loss of supply, including a restart or open main.
     pub isolated: bool,
+    /// No link to the management system, so no OCPP connection either.
+    /// Charging carries on.
+    pub offline: bool,
     pub restart: Option<Restart>,
     #[serde(default)]
     pub withdrawing: bool,

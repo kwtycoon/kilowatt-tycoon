@@ -228,7 +228,7 @@ Staff, maintenance and amenity costs aren't part of a Station. The solo game and
 
 **A repair** goes through travel, walking, work and leaving. Parts are paid for when the technician sets off. Labour is paid for every attempt, and 5–30% of attempts fail depending on maintenance spending. Walking isn't billed. Each repair is tied to one exact fault, so an old approval can't apply to a new one.
 
-**Radio coverage** decides whether a charger is [online, weak or offline](RF.md). An offline charger keeps charging, but a service contract can't see its faults and remote reboots don't reach it. The OCPP connection doesn't follow this state yet.
+**Radio coverage** decides whether a charger is [online, weak or offline](RF.md). An offline charger keeps charging, but a service contract can't see its faults and remote reboots don't reach it. Its [OCPP connection](RF.md#what-ocpp-sees) is closed until the link returns.
 
 **A Station never sends a technician itself.** The host must do it.
 

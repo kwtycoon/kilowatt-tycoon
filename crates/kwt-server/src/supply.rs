@@ -95,7 +95,9 @@ impl Station {
                 o.breaker_open
             };
             let isolated = open || other_open;
-            if o.isolated == isolated && !(open && o.controller_powered()) {
+            // A charger that is restarting loses its supply for real.
+            let restarting = matches!(o.restart, Some(Restart::Cycling { .. }));
+            if o.isolated == isolated && !(open && restarting) {
                 continue;
             }
             let entity = self.entity(i)?;

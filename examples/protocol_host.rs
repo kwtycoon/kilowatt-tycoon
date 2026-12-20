@@ -96,6 +96,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let mut cpo = Cpo::new(network, config, network.epoch())?;
     let mut transaction = None;
+    // A real host opens the charger's WebSocket here, and closes it whenever
+    // reachable() turns false after a sync.
+    assert!(station.reachable());
     station.connected();
 
     // One clock. A poll or a protocol callback never adds simulation time.

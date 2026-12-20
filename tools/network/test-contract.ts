@@ -90,6 +90,7 @@ const update: PollRequest = {
 const maxStack: 200 = OCPP_MAX_STACK_LEVEL
 const restartTicks: number = RESTART_TICKS
 const powered: boolean = station.powered()
+const reachable: boolean = station.reachable()
 operate(company, { kind: OperationKind.Breaker, charger, open: true })
 operate(company, { kind: OperationKind.MainBreaker, location: charger.location, open: false })
 operate(company, { kind: OperationKind.PowerCycle, charger, mode: ResetMode.Immediate })

@@ -50,7 +50,7 @@ async function run(t, version) {
   const step = async seconds => {
     for (let i = 0; i < seconds; i++) {
       company.step(TICK_HZ)
-      await Promise.all(links.map(link => link.socket.readyState === WebSocket.OPEN && link.settle()))
+      await Promise.all(links.map(link => link.follow()))
       await roaming.flush()
       const batch = JSON.parse(company.events_since(BigInt(cursor)))
       cursor = batch.through

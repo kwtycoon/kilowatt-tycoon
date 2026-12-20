@@ -1,7 +1,7 @@
 //! Observe the engine at its transition points, independently of the
 //! presentation cadence. Walk pads in installation order, not ECS order.
 use super::*;
-use kwt_engine::control::OutletControl;
+use kwt_engine::{control::OutletControl, rf::LinkState};
 
 pub(super) fn install(app: &mut App) {
     app.init_resource::<PendingEvents>().add_systems(
@@ -113,6 +113,14 @@ impl Outlet {
         events: &mut Vec<Transition>,
     ) {
         let charger = self.charger_id;
+        let offline = c.link == LinkState::Offline;
+        if self.offline != offline {
+            self.offline = offline;
+            events.push(Transition::ChargerLinkChanged {
+                charger,
+                online: !offline,
+            });
+        }
         if self.active_fault != c.current_fault {
             if let Some(fault) = self.active_fault {
                 events.push(Transition::FaultCleared {

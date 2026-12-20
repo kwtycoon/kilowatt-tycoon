@@ -13,6 +13,13 @@
 //!
 //! Each charger will connect to `{OCPP_ENDPOINT}/{charger_id}`.
 //!
+//! # Offline chargers
+//!
+//! A charger without a radio link has no connection. It stores the messages
+//! of its transactions and sends them once the link returns, followed by its
+//! current status. Heartbeats and status changes aren't kept, and it doesn't
+//! boot again. A charger sold while offline sends what it stored as it goes.
+//!
 //! # Architecture
 //!
 //! ```text
@@ -49,6 +56,7 @@ use bevy::prelude::*;
 use crate::states::AppState;
 use connection::{OcppConnectionManager, WsStatus, ocpp_send_system};
 use message_gen::*;
+use ports_registry::PortsRegistry;
 use queue::OcppMessageQueue;
 
 /// Plugin that wires up OCPP message generation + WebSocket streaming.
@@ -59,7 +67,8 @@ impl Plugin for OcppPlugin {
         // Resources
         app.init_resource::<OcppMessageQueue>()
             .init_resource::<OcppConnectionManager>()
-            .init_resource::<ports_registry::PortsRegistry>();
+            .init_resource::<PortsRegistry>()
+            .add_systems(OnEnter(AppState::Loading), ocpp_new_game_system);
 
         // Native-only: disk writer resource + startup + flush system
         #[cfg(not(target_arch = "wasm32"))]
@@ -101,8 +110,9 @@ impl Plugin for OcppPlugin {
         // Preserve outstanding faults in the final snapshot and heartbeat.
         app.add_systems(OnEnter(AppState::DayEnd), ocpp_day_end_system);
 
-        // Connection send system — always runs (flushes queued messages even during pause)
-        app.add_systems(Update, ocpp_send_system);
+        // Connection send system — always runs (flushes queued messages even during pause).
+        // After the generators, so a lost link closes its socket in the same frame.
+        app.add_systems(Update, ocpp_send_system.after(ocpp_hacker_event_system));
 
         // WASM-only: live feed bridge to JS overlay
         #[cfg(target_arch = "wasm32")]
@@ -118,6 +128,17 @@ impl Plugin for OcppPlugin {
             ocpp_status_log_system.run_if(in_state(AppState::Playing)),
         );
     }
+}
+
+/// Start over in a new game, keeping history across days and pauses.
+fn ocpp_new_game_system(
+    mut queue: ResMut<OcppMessageQueue>,
+    mut ports: ResMut<PortsRegistry>,
+    mut sockets: ResMut<OcppConnectionManager>,
+) {
+    queue.restart();
+    ports.entries.clear();
+    sockets.connections.clear();
 }
 
 // ─────────────────────────────────────────────────────

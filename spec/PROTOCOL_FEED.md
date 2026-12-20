@@ -18,6 +18,8 @@ Press **/** to search decoded fields and raw payloads. Filter by source, message
 
 Each protocol retains a rolling history in this browser tab, roughly 16 MiB per protocol. **Export** saves all retained messages as CSV or the matching rows as CSV or JSONL, including both halves of paired calls. OCPP also offers the port registry. A new game or reload clears the history.
 
+A charger that [loses its radio link](RF.md#what-ocpp-sees) goes silent. Its stored transaction messages arrive together when the link returns. The stream shows when each one arrived, and charts show when it happened.
+
 ## Charging overview with kwwhat
 
 Open **F2 → OCPP → kwwhat** to analyze all retained OCPP messages. The game keeps running. The report holds a snapshot so you can move between the numbers and their source messages. **Resume** returns to live data.

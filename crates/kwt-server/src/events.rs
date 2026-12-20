@@ -130,6 +130,11 @@ pub enum Transition {
     ChargerReset {
         charger: ChargerId,
     },
+    /// The charger lost or regained its link to the management system.
+    ChargerLinkChanged {
+        charger: ChargerId,
+        online: bool,
+    },
     ReservationCreated {
         charger: ChargerId,
         reservation: Reservation,
@@ -157,6 +162,7 @@ impl Transition {
             | AvailabilityChanged { charger, .. }
             | ChargerPowerChanged { charger, .. }
             | ChargerReset { charger }
+            | ChargerLinkChanged { charger, .. }
             | ReservationCreated { charger, .. }
             | ReservationEnded { charger, .. } => *charger,
             VehicleConnected { attempt, .. }

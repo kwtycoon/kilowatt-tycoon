@@ -311,6 +311,59 @@ test("OCPI traces only one visit and opens its OCPP meter and OpenADR site", asy
   await expect(stats(page).first()).toHaveText("13");
 });
 
+test("a charger that was offline reports its visit late, at the times it happened", async ({ page }) => {
+  const late = ({ msg }: { msg: string }, minute: number) => {
+    const wire = JSON.parse(msg);
+    if (wire[2] === "MeterValues") wire[3].meterValue[0].timestamp = stamp(minute);
+    else if (wire[0] === 2) wire[3].timestamp = stamp(minute);
+    return frame("chg_01", 30, wire);
+  };
+  const other = { ...port, charge_point_id: "chg_02" };
+  await page.evaluate(ports => { (window as any).__kwtycoon_ocpp_ports = ports; }, [port, other]);
+  const power = (minute: number, watts: number) => frame("chg_02", minute, [2, "p" + minute, "MeterValues", {
+    meterValue: [{ timestamp: stamp(minute), sampledValue: [{ value: String(watts), unit: "W", measurand: "Power.Active.Import" }] }],
+  }]);
+  await send(page, "ocpi", visits);
+  await send(page, "ocpp", [
+    power(0, 4000), power(20, 5000), late(call, 1), late(reply, 1), late(meter, 2), late(stop, 4),
+    frame("chg_01", 30, [2, "s", "StatusNotification", { status: "Available", timestamp: stamp(30) }]),
+  ]);
+
+  // Both chargers drew power at 10:02, long before this report arrived.
+  await expect(page.locator(".pf-axis")).toContainText("Peak 14.5 kW");
+  await expect(page.locator(".pf-plot")).toHaveAttribute("aria-label", /10:00:00 to 10:30:00 UTC/);
+  await expect(rows(page).filter({ hasText: "MeterValues" }).first()).toContainText("10:30:00");
+  await rows(page).filter({ hasText: "StopTransaction" }).click();
+  await expect(page.locator(".pf-check")).toContainText("Meter and receipt agree");
+  await expect(button(page, "Trace " + session)).toBeVisible();
+});
+
+test("a late report from a sold charger shows its own equipment, not the replacement's", async ({ page }) => {
+  await page.evaluate(ports => { (window as any).__kwtycoon_ocpp_ports = ports; }, [
+    { ...port, commissioned_ts: stamp(0), decommissioned_ts: stamp(30), max_power_kw: 11 },
+    { ...port, commissioned_ts: stamp(30), max_power_kw: 150 },
+  ]);
+  const wire = [2, "end", "StopTransaction", { transactionId: 73, meterStop: 6000, timestamp: stamp(4) }];
+  await send(page, "ocpp", [frame("chg_01", 30, wire)]);
+  await rows(page).filter({ hasText: "StopTransaction" }).click();
+  await expect(page.locator(".pf-detail")).toContainText(/Rated power\s*11\b/);
+  await expect(page.locator(".pf-detail")).toContainText("Retired");
+});
+
+test("a charger repaired before opening no longer counts as faulted", async ({ page }) => {
+  // Closing dates the last status a few seconds ahead of the game clock,
+  // which then stands still until the station opens.
+  const status = (seconds: number, value: string) => {
+    const timestamp = `2026-01-02T00:00:0${seconds}Z`;
+    return { ...frame("chg_01", 0, [2, value, "StatusNotification", { status: value, timestamp }]), timestamp };
+  };
+  await page.evaluate(ports => { (window as any).__kwtycoon_ocpp_ports = ports; }, [port]);
+  await send(page, "ocpp", [status(3, "Faulted")]);
+  await expect(stats(page).last()).toHaveText("1");
+  await send(page, "ocpp", [status(0, "Available")]);
+  await expect(stats(page).last()).toHaveText("0");
+});
+
 test("a disputed receipt shows the meter difference and the site's grid load only during this visit", async ({ page }) => {
   await send(page, "ocpp", [call, reply, meter, stop]);
   await send(page, "openadr", [

@@ -13,7 +13,7 @@ struct Load {
 }
 
 impl Station {
-    pub const CHECKPOINT_VERSION: u32 = 2;
+    pub const CHECKPOINT_VERSION: u32 = 3;
     fn check(&self, network: &Network) -> Result<(), String> {
         self.clock.check(network)?;
         if !self.link.host_requests.is_empty() {
@@ -27,6 +27,7 @@ impl Station {
         if outlet.equipment() != self.equipment
             || outlet.status != self.status
             || outlet.controller_powered() != self.powered()
+            || outlet.offline != self.link.lost
             || !self.powered() && self.link.registration != Registration::Unregistered
             || outlet.active_fault != self.fault
             || outlet.wh != self.meter_wh
@@ -40,7 +41,7 @@ impl Station {
             if tx.attempt.charger() != self.charger()
                 || tx.attempt.number != *n
                 || tx.confirmed && self.version == Version::V16 && tx.central_id.is_none()
-                || tx.ending.is_none()
+                || !tx.ended
                     && !outlet
                         .contact
                         .as_ref()

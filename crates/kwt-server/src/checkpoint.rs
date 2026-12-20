@@ -306,6 +306,7 @@ fn validate_identities(s: &mut Station) -> Result<(), String> {
             || o.withdrawing != control.withdraw
             || o.disabled != c.is_disabled
             || o.isolated != c.isolated
+            || o.offline != (c.link == kwt_engine::rf::LinkState::Offline)
             || !o.valid_supply(obs.main_breaker_open, s.tick())
             || o.wh != o.register.wh
             || o.opening_wh > o.wh

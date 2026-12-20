@@ -388,6 +388,11 @@ impl RfEnvironment {
         })
     }
 
+    /// Forget sold chargers. The next one on a pad starts with its own link.
+    pub(crate) fn retain(&mut self, pads: &[(i32, i32)]) {
+        self.links.retain(|pad, _| pads.contains(pad));
+    }
+
     fn begin(&mut self, grid: &SiteGrid, conditions: &RadioConditions, outages: Option<&Outages>) {
         self.projection.center = SiteGrid::footprint_center(0, 0, grid.width, grid.height);
         self.gateway = self.mast(grid.entry_pos, GATEWAY_EIRP_DBM);

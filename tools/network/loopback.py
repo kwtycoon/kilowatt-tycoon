@@ -24,6 +24,8 @@ class Peer:
         self.tokens = {}
         self.pending = {}
         self.actions = []
+        self.replies = {}
+        self.unanswered = ()
 
     async def exchange(self, station, action, data):
         uid = str(uuid.uuid4())
@@ -47,6 +49,10 @@ class Peer:
                 code, uid = data[:2]
                 if code != 2:
                     self.pending.pop(uid).set_result(data[2])
+                    continue
+                if uid in self.replies:
+                    # Its answer was lost with the connection.
+                    await socket.send_json([3, uid, self.replies[uid]])
                     continue
                 action, payload = data[2:]
                 self.actions.append((name, action))
@@ -106,7 +112,9 @@ class Peer:
                     self.meters[name].append(payload["meterStop"])
                 else:
                     assert action == "StatusNotification", action
-                await socket.send_json([3, uid, reply])
+                self.replies[uid] = reply
+                if action not in self.unanswered:
+                    await socket.send_json([3, uid, reply])
         finally:
             self.connections.pop(name, None)
         return socket

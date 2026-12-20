@@ -1,6 +1,9 @@
 //! Match meter and status serialization to the negotiated protocol.
 use super::*;
 
+/// Periodic readings a station can store until it can send them.
+const MAX_STORED_READINGS: usize = 120;
+
 pub(super) fn register(wh: f64) -> i32 {
     wh.round() as i32
 }
@@ -31,6 +34,13 @@ pub(super) fn sample(
     json!({"timestamp":at,"sampledValue":samples})
 }
 
+impl Call {
+    fn is_reading(&self) -> bool {
+        matches!(&self.frame, Frame::Call { action, payload, .. }
+            if action == "MeterValues" || payload["triggerReason"] == "MeterValuePeriodic")
+    }
+}
+
 impl Transaction {
     pub(super) fn event(&self, phase: &str, trigger: &str, seq: u32, at: &str) -> Value {
         json!({"eventType":phase,"timestamp":at,"triggerReason":trigger,"seqNo":seq,
@@ -44,32 +54,32 @@ impl Station {
         let Some(n) = self.plug.as_ref().map(|p| p.attempt.number) else {
             return;
         };
-        let Some(tx) = self
-            .transactions
-            .get_mut(&n)
-            .filter(|t| t.ending.is_none() && t.confirmed)
-        else {
+        let Some(tx) = self.transactions.get_mut(&n).filter(|tx| tx.running()) else {
             return;
         };
         let mut value = tx.event("Updated", "ChargingStateChanged", tx.sequence, &at);
         tx.sequence += 1;
         value["transactionInfo"]["chargingState"] = json!(state);
-        self.notify("TransactionEvent", value);
+        self.enqueue("TransactionEvent", value, Origin::Update(n));
     }
 
     /// Send the periodic readings due in this span of ticks. They follow the
     /// clock, because a session without power has no meter changes.
     pub(super) fn sample_periodic(&mut self, from: u64, through: u64) {
-        let every = u64::from(self.config.sample) * HZ;
-        if every == 0 {
+        let interval = u64::from(self.config.sample) * HZ;
+        if interval == 0 {
             return;
+        }
+        if !self.link.queue.iter().any(Call::is_reading) {
+            self.link.thinned = 0;
         }
         while let Some(tx) = self
             .plug
             .as_ref()
             .and_then(|p| self.transactions.get_mut(&p.attempt.number))
-            .filter(|tx| tx.ending.is_none() && tx.confirmed)
+            .filter(|tx| tx.running())
         {
+            let every = interval.saturating_mul(2u64.saturating_pow(self.link.thinned));
             let due = tx.last_sample.saturating_add(every).max(from);
             if due > through {
                 return;
@@ -77,7 +87,24 @@ impl Station {
             tx.last_sample = due;
             self.clock.tick = due;
             self.sample("Sample.Periodic", None);
+            self.thin_readings();
         }
+    }
+
+    /// Once the memory is full, every other reading goes and the next ones
+    /// come half as often until the rest are sent. They cover the whole
+    /// outage evenly. Starts and ends are never dropped.
+    fn thin_readings(&mut self) {
+        let queue = &mut self.link.queue;
+        if queue.iter().filter(|c| c.is_reading()).count() < MAX_STORED_READINGS {
+            return;
+        }
+        let mut n = 0;
+        queue.retain(|call| {
+            n += usize::from(call.is_reading());
+            !call.is_reading() || n % 2 == 0
+        });
+        self.link.thinned += 1;
     }
 
     pub(super) fn sample(&mut self, context: &str, lead: Option<u32>) {
@@ -94,10 +121,11 @@ impl Station {
             .as_ref()
             .and_then(|p| self.transactions.get_mut(&p.attempt.number))
             .filter(|tx| {
-                tx.ending.is_none()
-                    && tx.confirmed
-                    && lead.is_none_or(|n| u32::from(tx.attempt.connector.number) == n)
+                tx.running() && lead.is_none_or(|n| u32::from(tx.attempt.connector.number) == n)
             });
+        let origin = tx
+            .as_ref()
+            .map_or(Origin::Notify, |tx| Origin::Update(tx.attempt.number));
         if self.version == Version::V201 && context == "Sample.Periodic" {
             if let Some(tx) = tx {
                 let mut data = tx.event("Updated", "MeterValuePeriodic", tx.sequence, &at);
@@ -108,7 +136,7 @@ impl Station {
                 } else {
                     "SuspendedEVSE"
                 });
-                self.notify("TransactionEvent", data);
+                self.enqueue("TransactionEvent", data, origin);
             }
             return;
         }
@@ -125,10 +153,12 @@ impl Station {
             json!({"evseId":1})
         };
         data["meterValue"] = json!([reading]);
-        self.notify("MeterValues", data);
+        self.enqueue("MeterValues", data, origin);
     }
+    /// Connecting reports every lead as it stands, so nothing is kept for
+    /// later while the station is offline.
     pub(super) fn statuses(&mut self, only: Option<u32>) {
-        if !self.powered() || self.link.registration != Registration::Accepted {
+        if !self.powered() || !self.online() || self.link.registration != Registration::Accepted {
             return;
         }
         for number in 1..=self.equipment.connectors.len() as u32 {

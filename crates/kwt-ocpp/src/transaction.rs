@@ -27,10 +27,15 @@ pub(super) struct Transaction {
     pub remote_stop: bool,
     pub meter: f64,
     pub last_sample: u64,
-    pub ending: Option<(u64, String)>,
+    pub ended: bool,
 }
 
 impl Transaction {
+    /// Its readings count. A charger that admits drivers by itself starts
+    /// before the central system has confirmed the transaction.
+    pub(super) fn running(&self) -> bool {
+        !self.ended && (self.confirmed || self.session.is_some())
+    }
     pub(super) fn matches(&self, id: &Value, version: Version) -> bool {
         match version {
             Version::V16 => self
@@ -250,7 +255,7 @@ impl Station {
             remote_stop: false,
             meter: self.meter_wh,
             last_sample: self.clock.tick,
-            ending: None,
+            ended: false,
         };
         let (action, mut payload) = match self.version {
             Version::V16 => (
@@ -294,6 +299,7 @@ impl Station {
             return;
         };
         let Some(reply) = result else {
+            self.link.queue.retain(|call| !call.follows(n));
             self.transactions.remove(&n);
             self.profiles.retire(n);
             self.decide(n, false);
@@ -303,6 +309,12 @@ impl Station {
             tx.central_id = reply["transactionId"]
                 .as_i64()
                 .and_then(|v| i32::try_from(v).ok());
+            // The rest of the visit may already be waiting for this number.
+            for call in self.link.queue.iter_mut().filter(|c| c.follows(n)) {
+                if let Frame::Call { payload, .. } = &mut call.frame {
+                    payload["transactionId"] = json!(tx.central_id);
+                }
+            }
         }
         tx.confirmed = true;
         let info = reply.get("idTagInfo").or_else(|| reply.get("idTokenInfo"));
@@ -310,8 +322,7 @@ impl Station {
             self.config.cache(&tx.token, info);
         }
         let accepted = info.is_none_or(|i| i["status"] == "Accepted");
-        if tx.ending.is_some() {
-            self.end_message(n);
+        if tx.ended {
             return;
         }
         if let Some(session) = tx.session {
@@ -337,6 +348,7 @@ impl Station {
         self.link
             .queue
             .retain(|c| !matches!(c.origin, Origin::Authorize(a) if a == n));
+        let at = self.time();
         let Some(tx) = self.transactions.get_mut(&n) else {
             return;
         };
@@ -345,29 +357,15 @@ impl Station {
                 .link
                 .queue
                 .iter()
-                .position(|c| matches!(c.origin, Origin::Start(a) if a == n))
+                .position(|c| !c.sent && matches!(c.origin, Origin::Start(a) if a == n))
         {
             self.link.queue.remove(index);
             self.transactions.remove(&n);
             return;
         }
-        if tx.ending.is_some() {
+        if std::mem::replace(&mut tx.ended, true) {
             return;
         }
-        tx.ending = Some((self.clock.tick, reason.into()));
-        if tx.confirmed {
-            self.end_message(n);
-        }
-    }
-    fn end_message(&mut self, n: u64) {
-        let tx = &self.transactions[&n];
-        let Some((tick, reason)) = &tx.ending else {
-            return;
-        };
-        let at = self
-            .clock
-            .at(*tick)
-            .to_rfc3339_opts(SecondsFormat::Millis, true);
         let (action, payload) = match self.version {
             Version::V16 => (
                 "StopTransaction",
@@ -375,7 +373,7 @@ impl Station {
                 "timestamp":at,"reason":reason,"idTag":tx.token["idToken"]}),
             ),
             Version::V201 => {
-                let trigger = match reason.as_str() {
+                let trigger = match reason {
                     "Remote" => "RemoteStop",
                     "ImmediateReset" => "ResetCommand",
                     "PowerLoss" => "AbnormalCondition",
@@ -466,7 +464,7 @@ impl Station {
         let target = self
             .transactions
             .values()
-            .find(|tx| tx.ending.is_none() && tx.matches(&p["transactionId"], self.version));
+            .find(|tx| !tx.ended && tx.matches(&p["transactionId"], self.version));
         if let Some(tx) = target
             && let Some(session) = tx.session
         {

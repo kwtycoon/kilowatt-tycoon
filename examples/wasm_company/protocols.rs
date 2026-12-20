@@ -89,6 +89,11 @@ impl OcppStation {
     pub fn powered(&self) -> bool {
         self.0.powered()
     }
+    /// Whether the charger has the power and radio link to use a connection.
+    /// Close its socket when this turns false. Open a new one when it returns.
+    pub fn reachable(&self) -> bool {
+        self.0.reachable()
+    }
     pub fn connected(&mut self) {
         self.0.connected();
     }

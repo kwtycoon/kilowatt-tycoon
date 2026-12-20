@@ -493,7 +493,7 @@ fn a_late_join_projects_measured_power_demand_and_radio() {
     let mut restored = Company::restore(&host.checkpoint().unwrap()).unwrap();
     let source = host.network().sites[&1].site().clone();
     let mut frame = join(&mut restored).latest().unwrap().clone();
-    // A cabinet's link only travels with the site's radio.
+    // The view takes each cabinet's link from the site's radio.
     frame.sites[0].property.radio.internet_down = true;
     let power_history = frame.sites[0].property.power_history.clone();
     let mut client = crate::network::tests::client(frame);

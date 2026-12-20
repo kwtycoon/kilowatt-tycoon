@@ -7,13 +7,20 @@ import {
 } from './runtime.mjs'
 import { ProtocolGroup } from './protocol-group.mjs'
 
+// A real host opens the charger's WebSocket here. After every sync it sends
+// take_outbound(), and closes the socket once reachable() turns false.
+function connect(station) {
+  assert.ok(station.reachable())
+  station.connected()
+}
+
 for (const version of Object.values(OcppVersion)) {
   const sites = [{ site: 1, layout: Layout.Express, seed: 42, arrivals_until: 0 }]
   const company = createCompany({ networkId: 'demo', sites })
   company.step(1)
   const active = ProtocolGroup.attach(company, { ocpp: version })
   const [station] = active.stations
-  station.connected()
+  connect(station)
   const [[call, id, action]] = takeOcpp(station)
   assert.equal(call, OcppMessageType.Call)
   assert.equal(action, OcppAction.BootNotification)
@@ -26,7 +33,7 @@ for (const version of Object.values(OcppVersion)) {
   const { group, privateState } = ProtocolGroup.restore(saved)
   const [resumed] = group.stations
   resumed.disconnected()
-  resumed.connected()
+  connect(resumed)
   assert.equal(JSON.parse(resumed.in_flight())[1], privateState.boot)
   assert.deepEqual(takeOcpp(resumed), [])
   const { utc } = readClock(group.company)

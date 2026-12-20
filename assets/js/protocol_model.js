@@ -18,6 +18,7 @@ export const protocols = {
 export const portColumns = ["charge_point_id", "location_id", "port_id", "connector_id",
   "connector_type", "commissioned_ts", "decommissioned_ts", "max_power_kw"];
 const list = value => Array.isArray(value) ? value : [];
+const clock = ms => Number.isFinite(ms) ? new Date(ms).toISOString().slice(11, 19) : "—";
 const present = value => value != null && value !== "";
 const join = (...values) => values.filter(present).join(" · ");
 const number = value => present(value) && Number.isFinite(Number(value)) ? Number(value) : null;
@@ -71,6 +72,7 @@ function decodeOcpp(entry, frame) {
   const error = payload.errorCode ?? payload.error_code;
   const row = { action, source: entry.id, charger: entry.id, status, transaction, type,
     pairKey: present(id) ? JSON.stringify([entry.id, id]) : null, group: "Control",
+    at: Date.parse(payload.timestamp ?? list(payload.meterValue)[0]?.timestamp),
     note: join(status, error && error !== "NoError" ? error : "", transaction != null ? "Txn " + transaction : "") };
   if (type === 4) row.note = join(name, description);
   if (type === 3 && !row.note) row.note = payload.currentTime ? "Clock synced" : "Acknowledged";
@@ -265,7 +267,10 @@ export class Feed {
       row.kind = this.kind;
       // Use simulated UTC, including when the player is in a different time zone.
       row.ms = Date.parse(entry.timestamp);
-      row.time = Number.isFinite(row.ms) ? new Date(row.ms).toISOString().slice(11, 19) : "—";
+      row.time = clock(row.ms);
+      // An offline charger sends its transactions later. Charts and visits
+      // use the time inside the message. The stream shows when it arrived.
+      if (!Number.isFinite(row.at)) row.at = row.ms;
       row.size = String(entry.msg || "").length + 128;
       this.bytes += row.size;
       if (this.kind === "ocpp" && row.charger) {
@@ -329,7 +334,7 @@ export function relatedVisit(row, ocpp, ocpi) {
     // The network also supplies a stable physical attempt. A delayed
     // confirmation can be more than a second after the station's start.
     if (a.entry.outlet_session) return a.entry.outlet_session === b.session;
-    if (Math.abs(a.ms - b.ms) > 1000 || !Number.isFinite(a.ms + b.ms)) return false;
+    if (Math.abs(a.at - b.at) > 1000 || !Number.isFinite(a.at + b.at)) return false;
     const token = parseMessage(b.entry)?.cdr_token?.uid;
     return token && token !== "000000000000" && a.tag === "VID:" + token;
   };
@@ -410,10 +415,10 @@ export function csv(columns, records) {
 function sample(series, row, value, seq = row.seq) {
   if (number(value) == null) return;
   const last = series.at(-1);
-  if (last?.ms === row.ms) {
+  if (last?.ms === row.at) {
     last.value = value;
     last.seq = seq;
-  } else series.push({ ms: row.ms, time: row.time, value, seq });
+  } else series.push({ ms: row.at, time: clock(row.at), value, seq });
 }
 
 // The same local number can be commissioned again after equipment is sold.
@@ -469,9 +474,8 @@ function ocppSummary(rows, ports) {
   const all = [...states.values()];
   const charging = all.filter(v => v === "Charging").length;
   if (retired.size) {
-    const ms = Math.max(rows.at(-1)?.ms || 0, ...[...retired.values()].map(Date.parse));
-    if (Number.isFinite(ms)) {
-      const end = { ms, time: new Date(ms).toISOString().slice(11, 19) };
+    const end = { at: Math.max(rows.at(-1)?.at || 0, ...[...retired.values()].map(Date.parse)) };
+    if (Number.isFinite(end.at)) {
       sample(active, end, charging);
       sample(faults, end, all.filter(v => v === "Faulted").length);
       sample(power, end, [...loads.values()].reduce((a, b) => a + b, 0));
@@ -628,11 +632,22 @@ function visitSummary(kind, rows) {
         currency: currency || "USD", series: cost }] };
 }
 
+// Put the rows an offline charger sent late back to when they happened. All
+// others stay in the order they arrived, even where two clocks disagree.
+function chronological(rows) {
+  if (!rows.some(row => row.at < row.ms)) return rows;
+  let latest = 0;
+  const place = new Map(rows.map(row =>
+    [row, row.at < row.ms ? row.at : (latest = Math.max(latest, row.ms || 0))]));
+  return [...rows].sort((a, b) => place.get(a) - place.get(b));
+}
+
 export function summarize(kind, rows, ports = [], filter = {}) {
   const { scope, session, transaction } = filter;
-  const selected = scope || session || transaction != null || filter.period
+  let selected = scope || session || transaction != null || filter.period
     ? rows.filter(row => matchesVisit(row, filter))
     : rows;
+  if (kind === "ocpp") selected = chronological(selected);
   if (kind === "openadr") return filter.signal ? signalSummary(selected, filter) : adrSummary(selected);
   if (transaction != null || session) return visitSummary(kind, selected);
   if (kind === "ocpi") return ocpiSummary(selected);
@@ -732,7 +747,7 @@ export function inspect(row, ports = [], ocpi = []) {
     const frame = list(obj);
     const payload = (frame[0] === 3 ? frame[2] : frame[3]) || {};
     const port = ports.findLast(p => p.charge_point_id === row.charger &&
-      (!p.commissioned_ts || Date.parse(p.commissioned_ts) <= row.ms));
+      (!p.commissioned_ts || Date.parse(p.commissioned_ts) <= row.at));
     site = port?.location_id ?? site;
     field("Charge point", row.charger);
     field("Site", site);

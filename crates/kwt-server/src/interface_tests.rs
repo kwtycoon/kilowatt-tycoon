@@ -799,10 +799,9 @@ fn breaker_holds_override_a_timed_power_cycle_and_other_sites_stay_live() {
     .unwrap();
     let charger = first(&n).charger_id;
     n.step();
-    let cycle = Operation::PowerCycle {
-        charger,
-        mode: ResetMode::Immediate,
-    };
+    let cursor = n.event_cursor();
+    let mode = ResetMode::Immediate;
+    let cycle = Operation::PowerCycle { charger, mode };
     assert_eq!(issue(&mut n, cycle.clone()).status, Applied);
     assert_eq!(issue(&mut n, cycle).status, Rejected);
     assert_eq!(
@@ -822,6 +821,16 @@ fn breaker_holds_override_a_timed_power_cycle_and_other_sites_stay_live() {
     }
     assert!(first(&n).isolated);
     assert!(first(&n).restart.is_none());
+    let events = n.events_since(cursor).unwrap().events;
+    let cuts = events.iter().filter_map(|e| match e.event {
+        Transition::ChargerPowerChanged {
+            charger: c,
+            powered,
+            reset,
+        } if c == charger => Some((powered, reset)),
+        _ => None,
+    });
+    assert!(cuts.eq([(false, Some(mode)), (false, None)]));
     assert!(
         n.sites[&2]
             .observations()
@@ -950,6 +959,74 @@ fn an_offline_charger_rejects_every_reset_until_its_link_returns() {
         mode: OnIdle,
     };
     assert_eq!(issue(&mut n, reset).status, Pending);
+}
+
+/// Take the first charger's signal away, or give it back.
+fn signal(n: &mut Network, clear: bool) {
+    let station = n.sites.get_mut(&1).unwrap();
+    let amenities = &mut station.engine.site_mut().grid.amenities;
+    amenities.clear();
+    if !clear {
+        let lounge = (0, 5, kwt_engine::grid::AmenityType::LoungeSnacks);
+        amenities.extend([lounge; 100]);
+    }
+    n.step();
+    assert_eq!(first(n).offline, !clear);
+}
+
+#[test]
+fn a_new_charger_does_not_inherit_the_link_of_the_one_sold_before_it() {
+    let mut n = Network::new(vec![Config {
+        arrivals_until: 0,
+        ..Config::accelerated(1, Layout::Express)
+    }])
+    .unwrap();
+    n.step();
+    signal(&mut n, false);
+    let sold = first(&n).charger_id;
+    let pad = first(&n).pad;
+    let mut grid = n.sites[&1].site().grid.clone();
+    let model = grid.get_tile(pad.0, pad.1).unwrap().charger_type.unwrap();
+    grid.remove_equipment(pad.0, pad.1).unwrap();
+    n.refit(1, grid.clone()).unwrap();
+    grid.install_at_pad(pad, model).unwrap();
+    n.refit(1, grid).unwrap();
+    // A host can save here, before the radio is measured again.
+    let mut resumed = Network::restore(&n.checkpoint().unwrap()).unwrap();
+    for n in [&mut n, &mut resumed] {
+        let unit = |n: &Network| {
+            let outlets = &n.sites[&1].observations().outlets;
+            outlets.iter().find(|o| o.pad == pad).unwrap().clone()
+        };
+        assert!(unit(n).charger_id != sold && !unit(n).offline);
+        n.step();
+        assert!(unit(n).offline);
+    }
+}
+
+#[test]
+fn a_lost_link_is_an_event_and_outlasts_a_restart() {
+    let mut n = network(false);
+    step_until(&mut n, |n| first(n).kw > 60.);
+    let charger = first(&n).charger_id;
+    let cursor = n.event_cursor();
+    signal(&mut n, false);
+    assert!(first(&n).charging && first(&n).controller_powered());
+    let mut n = Network::restore(&n.checkpoint().unwrap()).unwrap();
+    step_until(&mut n, |n| first(n).contact.is_none());
+    assert_eq!(first(&n).receipts, 1);
+    signal(&mut n, true);
+    let links: Vec<_> = n
+        .events_since(cursor)
+        .unwrap()
+        .events
+        .into_iter()
+        .filter_map(|e| match e.event {
+            Transition::ChargerLinkChanged { charger: c, online } if c == charger => Some(online),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(links, [false, true]);
 }
 
 #[test]

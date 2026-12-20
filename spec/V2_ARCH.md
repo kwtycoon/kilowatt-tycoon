@@ -350,7 +350,6 @@ sequenceDiagram
 This is a minimal Node host for a CSMS on the same machine. It expects each charger at `/ocpp/OCPP-DEM-<site>-<serial>`.
 
 ```js
-import { once } from 'node:events'
 import { createCompany, Layout, ProtocolGroup, TICK_HZ, TrafficProfile } from '@kwt/host/node'
 
 const version = 'ocpp2.0.1' // or 'ocpp1.6'
@@ -364,6 +363,30 @@ const company = createCompany({
 })
 const group = ProtocolGroup.attach(company, { ocpp: version, ocpi: { network_code: 'DEM', push: false } })
 const sockets = new Map()
+
+function connect(station) {
+  const { location, serial } = JSON.parse(station.identity()).charger
+  const socket = new WebSocket(`ws://127.0.0.1:9000/ocpp/OCPP-DEM-${location}-${serial}`, version)
+  const current = () => sockets.get(station) === socket
+  sockets.set(station, socket)
+  socket.onopen = () => {
+    if (!current()) return
+    station.connected()
+    // Repeat a call that lost its answer with the last connection.
+    const call = station.in_flight()
+    if (call) socket.send(call)
+    service()
+  }
+  socket.onmessage = ({ data }) => { if (current()) { station.receive(data); service() } }
+  socket.onclose = () => { if (current()) disconnect(station) }
+}
+
+function disconnect(station) {
+  const socket = sockets.get(station)
+  sockets.delete(station)
+  station.disconnected()
+  socket.close()
+}
 
 function service() {
   for (let round = 0; round < 16; round++) {
@@ -379,6 +402,8 @@ function service() {
     }
     for (const [station, socket] of sockets) {
       for (const text of station.take_outbound()) socket.send(text)
+      // A charger without power or a radio link loses its connection.
+      if (!station.reachable()) disconnect(station)
       // Firmware, certificates and similar requests are yours to answer.
       for (const text of station.take_host_requests()) {
         station.host_unavailable(JSON.parse(text)[1])
@@ -389,17 +414,15 @@ function service() {
   }
 }
 
-for (const station of group.stations) {
-  const { location, serial } = JSON.parse(station.identity()).charger
-  const socket = new WebSocket(`ws://127.0.0.1:9000/ocpp/OCPP-DEM-${location}-${serial}`, version)
-  await once(socket, 'open')
-  socket.onmessage = ({ data }) => { station.receive(data); service() }
-  socket.onclose = () => { sockets.delete(station); station.disconnected() }
-  sockets.set(station, socket)
-  station.connected()
+// Opens the first connections, and replaces lost ones.
+function open() {
+  for (const station of group.stations) {
+    if (station.reachable() && !sockets.has(station)) connect(station)
+  }
 }
 
-service()
+open()
+setInterval(open, 5000)
 setInterval(() => {
   for (let n = TICK_HZ; n > 0 && company.ticks_due(Date.now()) > 0n; n--) {
     company.step(1)
@@ -408,7 +431,7 @@ setInterval(() => {
 }, 33)
 ```
 
-**You still need to write** sign-in and TLS, reconnection, reply timeouts, error handling, a real permission check and [checkpoints](PROTOCOL_INTEGRATION.md#save-and-resume). For OCPI you also need an HTTPS server, the credentials exchange and a delivery loop with retries. The [interoperability tests](../tools/network/interop/README.md) contain working OCPP and OCPI connections to learn from. They are test code, tied to one machine and fixed tokens.
+**You still need to write** sign-in and TLS, reply timeouts, error handling, a real permission check and [checkpoints](PROTOCOL_INTEGRATION.md#save-and-resume). For OCPI you also need an HTTPS server, the credentials exchange and a delivery loop with retries. The [interoperability tests](../tools/network/interop/README.md) contain working OCPP and OCPI connections to learn from. They are test code, tied to one machine and fixed tokens.
 
 **Things that surprise people:**
 
@@ -416,6 +439,7 @@ setInterval(() => {
 - **Driver tokens are generated.** They look like `VID:<vehicle>`. Have the CSMS accept them, or choose the token with `bind_token`.
 - **Attach the adapters before the first vehicle arrives,** or restore them from a checkpoint.
 - **An unanswered message blocks that charger's next one.** There is no built-in timeout.
+- **Chargers go offline.** A charger that [loses its radio link](RF.md#what-ocpp-sees) needs a new connection afterwards. It stores its transactions until then, so keep synchronizing it every tick.
 - **Use live time with a real CSMS.** `createCompany` does this by default. A fixed `epoch` sends messages dated in the past or future.
 - **"Accepted" isn't "done".** A command can be `applied`, `pending` or `rejected`. For `pending`, wait for the matching event.
 

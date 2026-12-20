@@ -52,6 +52,8 @@ pub(super) enum Origin {
     Heartbeat,
     Authorize(u64),
     Start(u64),
+    /// A reading or a change of state between a start and its end.
+    Update(u64),
     End(u64),
     Notify,
     Host,
@@ -60,11 +62,41 @@ pub(super) enum Origin {
 pub(super) struct Call {
     pub frame: Frame,
     pub origin: Origin,
+    /// Already handed to the host once, so the central system may know it.
+    pub sent: bool,
+}
+
+impl Call {
+    /// Only worth sending while it is current. Never kept for later.
+    fn momentary(&self) -> bool {
+        matches!(&self.frame, Frame::Call { action, .. }
+            if action == "Heartbeat" || action == "StatusNotification")
+    }
+    /// Reports what happened after the start of transaction `n`.
+    pub(super) fn follows(&self, n: u64) -> bool {
+        matches!(self.origin, Origin::Update(a) | Origin::End(a) if a == n)
+    }
+    /// OCPP 2.0.1 marks what happened without a connection, and what was
+    /// still waiting when the connection was lost.
+    fn mark_offline(&mut self) {
+        if let Frame::Call {
+            action, payload, ..
+        } = &mut self.frame
+            && action == "TransactionEvent"
+        {
+            payload["offline"] = json!(true);
+        }
+    }
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub(super) struct Link {
+    /// The host's socket is open.
     pub online: bool,
+    /// The charger has no radio link or the site has no internet.
+    pub lost: bool,
+    /// How often the stored readings were thinned out in this outage.
+    pub thinned: u32,
     pub registration: Registration,
     pub due: u64,
     pub sequence: u64,
@@ -78,11 +110,42 @@ pub(super) struct Link {
     pub host_results: Vec<Frame>,
 }
 
+impl Link {
+    /// The charger lost its radio link or its power. No socket survives
+    /// that, whether or not the host has noticed yet, and no answer gets
+    /// through any more, in either direction. The central system has to ask
+    /// again. The station repeats its open call under the same ID, before
+    /// anything newer. Only a registration goes first, because nothing else
+    /// may leave without it.
+    fn cut_off(&mut self) {
+        self.replies.clear();
+        self.inbound.clear();
+        if let Some(call) = self.waiting.take() {
+            let boots = self.queue.iter();
+            let boots = boots.take_while(|c| matches!(c.origin, Origin::Boot));
+            self.queue.insert(boots.count(), call);
+        }
+        self.queue.retain(|call| !call.momentary());
+        self.queue.iter_mut().for_each(Call::mark_offline);
+    }
+    /// A restart registers, authorizes and reports its status afresh.
+    /// Everything else still has to arrive.
+    fn restart(&mut self) {
+        self.registration = Registration::Unregistered;
+        self.queue.retain(|call| {
+            !call.momentary() && !matches!(call.origin, Origin::Boot | Origin::Authorize(_))
+        });
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 enum Supply {
     Live,
     Off,
-    Resetting,
+    /// The controller restarts and isn't back before this tick.
+    Resetting {
+        until: u64,
+    },
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -150,7 +213,10 @@ impl Station {
             fault: outlet.active_fault,
             meter_wh: outlet.wh,
             power_kw: outlet.kw,
-            link: Link::default(),
+            link: Link {
+                lost: outlet.offline,
+                ..Default::default()
+            },
             config: Configuration::default(),
             admission: Admission::Central,
             plug: None,
@@ -177,6 +243,28 @@ impl Station {
     /// Power at the station controller, independent of the transport.
     pub fn powered(&self) -> bool {
         self.supply == Supply::Live
+    }
+    /// Whether the station can use a connection. Keep its socket open exactly
+    /// as long as this holds. It needs power and a link to the internet. A
+    /// controlled reset or a sale still finishes what it can on the open one.
+    pub fn reachable(&self) -> bool {
+        let link = &self.link;
+        let open = !link.replies.is_empty() || link.waiting.is_some() || self.ready();
+        match self.supply {
+            Supply::Live if !self.retired => !link.lost,
+            Supply::Live => self.online() && open,
+            // The host can pass on the result of the reset a little later.
+            // The connection always closes before the charger is back.
+            Supply::Resetting { until } => {
+                let open = open || link.inbound.values().any(|action| action == "Reset");
+                self.online() && open && self.clock.tick + 1 < until
+            }
+            Supply::Off => false,
+        }
+    }
+    /// The socket is open and the charger can use it.
+    pub(super) fn online(&self) -> bool {
+        self.link.online && !self.link.lost
     }
     pub fn registration(&self) -> Registration {
         self.link.registration
@@ -223,15 +311,29 @@ impl Station {
             return;
         }
         self.link.online = true;
-        if self.link.registration == Registration::Accepted {
-            self.statuses(None)
+        // A message ID of 1.6 only counts on one connection. The central
+        // system can number its calls from the start again.
+        if self.version == Version::V16 {
+            self.link.replies.clear();
+            self.link.inbound.clear();
+            self.link.answered.clear();
         }
+        self.statuses(None);
         self.advance();
     }
     pub fn disconnected(&mut self) {
         // No new registration on a simple socket reconnect. An ambiguous
         // in-flight CALL can still be completed by its original message ID.
         self.link.online = false;
+        self.link.queue.iter_mut().for_each(Call::mark_offline);
+    }
+    fn link_changed(&mut self, online: bool) {
+        self.link.lost = !online;
+        if online {
+            self.statuses(None);
+        } else {
+            self.link.cut_off();
+        }
     }
     pub fn sync(&mut self, network: &Network) -> Result<(), String> {
         let batch = self.clock.read(network)?;
@@ -279,6 +381,7 @@ impl Station {
                 }
                 ReservationEnded { id, reason, .. } => self.end_reservation(id, *reason),
                 ChargerPowerChanged { powered, reset, .. } => self.power_changed(*powered, *reset),
+                ChargerLinkChanged { online, .. } => self.link_changed(*online),
                 ChargerReset { .. } => self.reboot(),
                 _ => self.transaction_event(&record.event),
             }
@@ -291,7 +394,7 @@ impl Station {
     fn advance(&mut self) {
         self.refresh_limit();
         self.report_other_limit();
-        if self.retired || !self.powered() || !self.link.online || self.clock.tick < self.link.due {
+        if self.retired || !self.powered() || !self.online() || self.clock.tick < self.link.due {
             return;
         }
         if self.link.registration != Registration::Accepted {
@@ -313,6 +416,9 @@ impl Station {
         let evse_only = reset.is_some_and(ResetMode::evse_only);
         if powered {
             if !evse_only {
+                // A controlled reset closes its connection only now.
+                self.link.cut_off();
+                self.link.restart();
                 self.supply = Supply::Live;
                 self.link.due = self.clock.tick;
                 self.boot(false, reset.is_some());
@@ -332,32 +438,15 @@ impl Station {
         if evse_only {
             return;
         }
-        self.supply = if reset.is_some() {
-            Supply::Resetting
+        if reset.is_some() {
+            // Its reply, the open call and the final meter can still go out.
+            let until = self.clock.tick + RESTART_TICKS;
+            self.supply = Supply::Resetting { until };
         } else {
-            Supply::Off
-        };
-        self.link.registration = Registration::Unregistered;
-        // Drop obsolete liveness and status traffic. Never resend an
-        // ambiguous transaction or host CALL. Its owner must reconcile it.
-        let obsolete = |c: &Call| {
-            matches!(
-                c.origin,
-                Origin::Boot | Origin::Heartbeat | Origin::Authorize(_)
-            ) || matches!(&c.frame, Frame::Call {action, ..} if action == "StatusNotification")
-        };
-        self.link.queue.retain(|call| !obsolete(call));
-        // A notification already handed to the link has no reply payload
-        // to apply. Do not let a lost acknowledgement block the next boot.
-        // Keep unsent readings queued in order, including the final register.
-        if self
-            .link
-            .waiting
-            .as_ref()
-            .is_some_and(|call| obsolete(call) || matches!(call.origin, Origin::Notify))
-        {
-            self.link.waiting = None;
+            self.supply = Supply::Off;
+            self.link.cut_off();
         }
+        self.link.restart();
     }
 
     pub(super) fn reboot(&mut self) {
@@ -387,6 +476,10 @@ impl Station {
             .saturating_add(u64::from(self.config.heartbeat) * HZ);
     }
     fn boot_result(&mut self, payload: Option<&Value>) {
+        // A charger that is restarting registers again afterwards.
+        if !self.powered() {
+            return;
+        }
         let reply = payload.unwrap_or(&Value::Null);
         self.config.heartbeat = reply["interval"]
             .as_u64()
@@ -406,14 +499,18 @@ impl Station {
     pub(super) fn enqueue(&mut self, action: &str, payload: Value, origin: Origin) -> String {
         self.link.sequence += 1;
         let id = self.link.sequence.to_string();
-        let call = Call {
+        let mut call = Call {
             frame: Frame::Call {
                 id: id.clone(),
                 action: action.to_string(),
                 payload,
             },
             origin,
+            sent: false,
         };
+        if !self.online() {
+            call.mark_offline();
+        }
         if matches!(call.origin, Origin::Boot) {
             self.link.queue.push_front(call)
         } else {
@@ -435,25 +532,29 @@ impl Station {
         self.config.track_status(action, &payload);
         Ok(self.enqueue(action, payload, Origin::Host))
     }
-    /// Results can pass an outstanding station CALL. Exactly one station
-    /// CALL may be waiting for its response at a time.
-    pub fn take_outbound(&mut self) -> Vec<Frame> {
-        if !self.link.online || self.supply == Supply::Off {
-            return vec![];
-        }
-        let mut frames = std::mem::take(&mut self.link.replies);
-        if self.link.waiting.is_none()
+    /// Exactly one station CALL may be waiting for its response at a time.
+    fn ready(&self) -> bool {
+        self.link.waiting.is_none()
             && self.link.queue.front().is_some_and(|call| {
                 self.link.registration == Registration::Accepted
                     || matches!(call.origin, Origin::Boot)
                     // A controlled reset acknowledges the request and can
                     // report its final meter before the controller reboots.
-                    || (self.supply == Supply::Resetting && matches!(call.origin, Origin::End(_))
+                    || (matches!(self.supply, Supply::Resetting { .. })
+                        && matches!(call.origin, Origin::End(_))
                         && matches!(&call.frame, Frame::Call { payload, .. }
                             if payload["reason"] == "SoftReset" || payload["transactionInfo"]["stoppedReason"] == "ImmediateReset"))
             })
-        {
-            let call = self.link.queue.pop_front().unwrap();
+    }
+    /// Results can pass an outstanding station CALL.
+    pub fn take_outbound(&mut self) -> Vec<Frame> {
+        if !self.online() || self.supply == Supply::Off {
+            return vec![];
+        }
+        let mut frames = std::mem::take(&mut self.link.replies);
+        if self.ready() {
+            let mut call = self.link.queue.pop_front().unwrap();
+            call.sent = true;
             frames.push(call.frame.clone());
             self.link.waiting = Some(call);
         }
@@ -469,7 +570,7 @@ impl Station {
         self.receive_frame(Frame::parse(raw)?)
     }
     pub fn receive_frame(&mut self, frame: Frame) -> Result<(), String> {
-        if !self.link.online
+        if !self.online()
             || self.supply == Supply::Off
             || (!self.powered() && matches!(frame, Frame::Call { .. }))
         {
@@ -512,7 +613,7 @@ impl Station {
                 self.transactions.remove(&n);
             }
             Origin::Host => self.link.host_results.push(frame),
-            Origin::Notify => {}
+            Origin::Notify | Origin::Update(_) => {}
         }
         Ok(())
     }

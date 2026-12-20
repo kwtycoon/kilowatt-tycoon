@@ -128,9 +128,7 @@ impl Station {
     pub(super) fn operating_point(&self) -> Option<(u64, u64)> {
         let plug = self.plug.as_ref()?;
         let tx = self.transactions.get(&plug.attempt.number)?;
-        tx.ending
-            .is_none()
-            .then_some((plug.attempt.number, tx.opened))
+        (!tx.ended).then_some((plug.attempt.number, tx.opened))
     }
 
     fn profile(&self, body: &Value, scope: u32, remote: bool) -> Result<Profile, String> {
@@ -165,7 +163,7 @@ impl Station {
                 let tx = self
                     .transactions
                     .get(&plug.attempt.number)
-                    .filter(|t| t.ending.is_none())
+                    .filter(|t| !t.ended)
                     .ok_or("no active transaction")?;
                 // 1.6 may leave it out and mean the session on this connector.
                 let implied = self.version == Version::V16 && body.get("transactionId").is_none();
@@ -302,7 +300,7 @@ impl Station {
         if self.version != Version::V201
             || self.retired
             || !self.powered()
-            || !self.link.online
+            || !self.online()
             || self.link.registration != Registration::Accepted
         {
             return;

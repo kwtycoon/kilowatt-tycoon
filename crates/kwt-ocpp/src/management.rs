@@ -106,7 +106,7 @@ impl Station {
             if self
                 .transactions
                 .get(&attempt.number)
-                .is_some_and(|tx| tx.ending.is_none())
+                .is_some_and(|tx| !tx.ended)
             {
                 self.reply_status(
                     id,
@@ -151,17 +151,14 @@ impl Station {
             "MeterValues" => self.sample("Trigger", lead),
             "TransactionEvent" => {
                 let now = self.time();
-                let Some(tx) = self
-                    .transactions
-                    .values_mut()
-                    .find(|t| t.ending.is_none() && t.confirmed)
-                else {
+                let Some(tx) = self.transactions.values_mut().find(|tx| tx.running()) else {
                     self.reply_status(id, "Rejected");
                     return;
                 };
                 let event = tx.event("Updated", "Trigger", tx.sequence, &now);
                 tx.sequence += 1;
-                self.notify(request, event);
+                let origin = Origin::Update(tx.attempt.number);
+                self.enqueue(request, event, origin);
             }
             "FirmwareStatusNotification"
             | "DiagnosticsStatusNotification"
@@ -201,7 +198,7 @@ impl Station {
                     status["ongoingIndicator"] = json!(
                         self.transactions
                             .values()
-                            .any(|t| t.matches(n, self.version) && t.ending.is_none())
+                            .any(|t| t.matches(n, self.version) && !t.ended)
                     );
                 }
                 self.reply(id, status);

@@ -10,18 +10,8 @@ pub struct OcppFeedState {
     last_pushed_index: usize,
 }
 
-/// Start a fresh log on a new game, keeping history across days and pauses.
-pub fn reset(
-    mut queue: ResMut<OcppMessageQueue>,
-    mut ports: ResMut<PortsRegistry>,
-    mut state: ResMut<OcppFeedState>,
-) {
-    let enabled = queue.enabled;
-    let endpoint = std::mem::take(&mut queue.endpoint_url);
-    *queue = default();
-    queue.enabled = enabled;
-    queue.endpoint_url = endpoint;
-    ports.entries.clear();
+/// A new game starts a new log.
+pub fn reset(mut state: ResMut<OcppFeedState>) {
     *state = default();
 }
 

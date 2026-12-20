@@ -48,10 +48,10 @@ The test column names checks in [roundtrip.rs](../crates/kwt-ocpp/tests/roundtri
 | 2.0.1 | GetReport | Central | Simulated | Request ID and component and variable selectors | Only exposed variables, EmptyResultSet for no rows | Config |
 | 2.0.1 | GetTransactionStatus | Central | Simulated | Optional transaction ID, queued messages and ongoing indicator | No ongoing flag without an ID | Visit |
 | 2.0.1 | GetVariables | Central | Simulated | Component, variable and Actual attribute | Per-item errors for unknown names, instances or other attributes | Config |
-| Both | Heartbeat | Station | Simulated | Station clock and negotiated interval | Correlate to outstanding call, reject an unknown response ID | Boot |
+| Both | Heartbeat | Station | Simulated | Station clock and negotiated interval | Correlate to outstanding call, reject an unknown response ID. Never stored while offline | Boot |
 | 2.0.1 | InstallCertificate | Central | Host | Certificate type and certificate | Host reply or NotSupported | Device |
 | 2.0.1 | LogStatusNotification | Station | Host | Log transfer status and request ID, also triggerable | Host sends valid data or the call is rejected | Wire |
-| Both | MeterValues | Station | Simulated | Selected lead or EVSE, energy register and power | Reporting only, no independent meter writes | Visit |
+| Both | MeterValues | Station | Simulated | Selected lead or EVSE, energy register and power | Reporting only, no independent meter writes. [Stored while offline](PROTOCOL_INTEGRATION.md#lost-radio-links), with fewer readings after a long outage | Visit |
 | 2.0.1 | NotifyChargingLimit | Station | Simulated | Source Other and the lowest limit in W set by anyone except the CSMS | Changes while offline are sent once, as the current value. The host may also send valid data | Limit |
 | 2.0.1 | NotifyCustomerInformation | Station | Host | Request ID, timestamp, sequence and data | Host sends valid data or the call is rejected | Wire |
 | 2.0.1 | NotifyDisplayMessages | Station | Host | Request ID and message list | Host sends valid data or the call is rejected | Wire |
@@ -80,10 +80,10 @@ The test column names checks in [roundtrip.rs](../crates/kwt-ocpp/tests/roundtri
 | 2.0.1 | SetVariableMonitoring | Central | Host | Variable targets, monitor types and thresholds | Host reply or NotSupported | Wire |
 | 2.0.1 | SetVariables | Central | Simulated | Component, variable and Actual value, change exposed settings | Per-item errors for unsupported attribute, name or value | Config |
 | 2.0.1 | SignCertificate | Station | Host | Certificate signing request and optional type | Host sends valid data or the call is rejected | Wire |
-| 1.6J | StartTransaction | Station | Simulated | Lead, tag, opening Wh and time, record returned transaction number | Negative reply cannot create a second visit | Start |
-| Both | StatusNotification | Station | Simulated | Status of installed leads, fault code or connector state | Reports observed state only | Visit |
-| 1.6J | StopTransaction | Station | Simulated | Original number, closing Wh, time and reason | Close only the associated transaction | Visit |
-| 2.0.1 | TransactionEvent | Station | Simulated | Station ID for the transaction, sequence, reason, meter and timestamps | Started, Updated and Ended belong to one physical session | Visit |
+| 1.6J | StartTransaction | Station | Simulated | Lead, tag, opening Wh and time, record returned transaction number | Negative reply cannot create a second visit. Stored while offline | Start |
+| Both | StatusNotification | Station | Simulated | Status of installed leads, fault code or connector state | Reports observed state only. After an outage only the current one | Visit |
+| 1.6J | StopTransaction | Station | Simulated | Original number, closing Wh, time and reason | Close only the associated transaction. Stored while offline | Visit |
+| 2.0.1 | TransactionEvent | Station | Simulated | Station ID for the transaction, sequence, reason, meter, timestamps and `offline` | Started, Updated and Ended belong to one physical session. Stored while offline, with fewer Updated events after a long outage | Visit |
 | Both | TriggerMessage | Central | Simulated | Boot, status, heartbeat, meter, supported device status or active transaction event | Reject invalid scope or absent transaction, delegate other triggers | Config |
 | Both | UnlockConnector | Central | Simulated | Known lead, unlock an idle or fitted connector | Active transaction refuses unlock, unknown lead fails | Control |
 | 2.0.1 | UnpublishFirmware | Central | Host | Firmware checksum | Host reply or NotSupported | Wire |

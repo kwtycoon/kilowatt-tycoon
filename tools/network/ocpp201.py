@@ -72,6 +72,7 @@ class Client201(ChargePoint):
             evse={"id": 1, "connector_id": tx["lead"]},
             meter_value=[meter],
             id_token=self.token(tx) if phase == "Started" else None,
+            offline=sample.get("offline") or None,
         )
         response = await self.call(request, unique_id=uid, suppress=False)
         tx["sequence"] += 1
@@ -82,7 +83,8 @@ class Client201(ChargePoint):
         tx.update(transaction=tx["start_call"], sequence=0)
         self.link.save()
         sample = {
-            "timestamp": self.link.runner.utc,
+            "timestamp": tx["started"],
+            "offline": tx.get("offline"),
             "sampled_value": [
                 {
                     "value": tx["opening"],
@@ -103,6 +105,7 @@ class Client201(ChargePoint):
     async def end(self, tx):
         sample = {
             "timestamp": tx["ended"],
+            "offline": tx.get("offline"),
             "sampled_value": [
                 {
                     "value": tx["final"],

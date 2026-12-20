@@ -207,6 +207,7 @@ fn station_notice(event: &Transition, site: &Site) -> Option<(ToastNotification,
         TariffChanged(p) => format!("Pricing updated   ·   {}", p.mode.display_name()),
         // These are telemetry or undetected faults, never operator alerts.
         MeterUpdated(_)
+        | ChargerLinkChanged { .. }
         | FaultRaised { .. }
         | FaultCleared {
             reported: false, ..

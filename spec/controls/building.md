@@ -65,7 +65,7 @@ The game’s [catalog](../../src/ui/sidebar/mod.rs) has six charger models and 1
 | Restaurant | Lot | Write | Routed | Required | $150,000 plus $35/hour. Reduce each waiting driver’s patience loss by 50%. Apply only while installed. | Tool.AmenityRestaurant |
 | Security and radio catalog | View | Local | View | Required | Keep the RF booster available. Connected catalogs omit the site security system and the digital security upgrade group. | Tab.BuildSecurity |
 | Site security system | Lot | Write | Guarded | NET-010 | $80,000 in solo. Omit the connected offer and reject direct build commands before placement or debit. | Tool.SecuritySystem |
-| RF booster | Lot | Write | Routed | Required | $25,000. Recompute coverage after installation or sale. Check the actual weakest receiver against the preview. An [offline cabinet](../RF.md) keeps charging but can’t report faults or be rebooted. | Tool.RfBooster |
+| RF booster | Lot | Write | Routed | Required | $25,000. Recompute coverage after installation or sale. Check the actual weakest receiver against the preview. An [offline cabinet](../RF.md) keeps charging but loses its OCPP connection and can’t report faults or be rebooted. | Tool.RfBooster |
 
 ## Upgrades
 

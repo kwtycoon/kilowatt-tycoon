@@ -10,7 +10,8 @@ fn as_array<T: Serialize>(items: &[T]) -> Option<Array> {
 
 /// Several Bevy updates can run between browser paints. Keep earlier
 /// unread messages until the curtain drains the batch. Bound the backlog
-/// just like the Rust queues if the page has no consumer.
+/// just like the Rust logs if the page has no consumer. The latest messages
+/// always go out, even if a whole site reports an outage at once.
 pub fn publish<T: Serialize>(key: &str, log: &[T], drained: usize, cursor: &mut usize) {
     const MAX_PENDING: u32 = 2_000;
     let end = drained + log.len();
@@ -29,11 +30,9 @@ pub fn publish<T: Serialize>(key: &str, log: &[T], drained: usize, cursor: &mut 
     if let Ok(previous) = Reflect::get(&window, &key)
         && let Some(pending) = previous.dyn_ref::<Array>()
     {
-        batch = pending.concat(&batch);
-        let len = batch.length();
-        if len > MAX_PENDING {
-            batch = batch.slice(len - MAX_PENDING, len);
-        }
+        let unread = pending.length();
+        let excess = (unread + batch.length()).saturating_sub(MAX_PENDING);
+        batch = pending.slice(excess.min(unread), unread).concat(&batch);
     }
     if Reflect::set(&window, &key, &batch) == Ok(true) {
         *cursor = end;

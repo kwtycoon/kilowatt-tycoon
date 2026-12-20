@@ -640,6 +640,100 @@ class Network(IsolatedAsyncioTestCase):
                     task.cancel()
                 await asyncio.gather(*tasks, return_exceptions=True)
 
+    async def check_lost_link(self, protocol):
+        class Unlinked(Station):
+            """The pilot's chargers have a good signal. Cut it here."""
+
+            lost = False
+
+            @property
+            def unit(self):
+                return dict(super().unit, offline=self.lost)
+
+        r = await self.boot("managed", epoch=SHIFT_NOON)
+        await r.replay(40 * HZ, [])
+        s = Unlinked(r, "DC-01", protocol)
+        await r.step()
+        peer = Peer(protocol)
+        peer.unanswered = ("StartTransaction", "TransactionEvent")
+        app = web.Application()
+        app.router.add_get("/{name}", peer.handle)
+        async with TestServer(app) as backend, ClientSession() as client:
+            url = str(backend.make_url("/").with_scheme("ws"))
+            tasks = [
+                asyncio.create_task(s.connect(client, url)),
+                asyncio.create_task(drive_from_current_tick(r)),
+            ]
+            try:
+                # The first cut comes before the start was answered.
+                await until(lambda: s.name in peer.active, 8)
+                s.lost = True
+                await until(lambda: s.name not in peer.connections, 4)
+                self.assertEqual(s.tx["state"], "starting")
+                peer.unanswered = ()
+                s.lost = False
+                await until(lambda: s.online and s.unit["wh"] > 0, 8)
+                s.lost = True
+                await until(lambda: s.name not in peer.connections, 4)
+                before, wh = peer.actions.copy(), s.unit["wh"]
+                attempt, taken = s.tx["attempt"], r.tick
+                # Two readings while nobody can receive them.
+                for _ in range(2):
+                    count = len(s.tx["samples"])
+                    s.tx["next_sample"] = r.tick
+                    await until(lambda: len(s.tx["samples"]) > count, 4)
+                self.assertFalse(s.online)
+                self.assertGreater(s.unit["wh"], wh)
+                self.assertEqual((s.tx["state"], s.tx["attempt"]), ("active", attempt))
+                self.assertNotIn("reason", s.tx)
+                # The visit ends as well before anyone hears of it.
+                reply = await r.submit("operator", "stop-offline", action("stop", outlet=s.index, attempt=attempt))
+                self.assertIsNone(reply["reason"])
+                await until(lambda: s.unit["receipts"] == 1, 4)
+                self.assertEqual(peer.actions, before)
+                s.lost = False
+                status = (s.name, "StatusNotification")
+                await until(lambda: status in peer.actions[len(before):], 8)
+                after = [a for name, a in peer.actions[len(before):]]
+                self.assertNotIn("BootNotification", after)
+                # The stored messages come before the current status.
+                stored = after[:after.index("StatusNotification")]
+                self.assertGreaterEqual(len(stored), 3)
+                self.assertEqual(peer.finished[s.name], round(s.unit["wh"]))
+                self.assertEqual(s.unit["receipts"], 1)
+                frames = [event["payload"] for event in r.feed
+                          if event.get("direction") == "out" and event["payload"][0] == 2]
+                calls = [f[3] for f in frames]
+                starts = [f for f in frames if f[2] == "StartTransaction"
+                          or f[3].get("eventType") == "Started"]
+                self.assertEqual(len(starts), 2)
+                self.assertEqual(starts[0][1], starts[1][1])
+                self.assertEqual(starts[0][3]["timestamp"], starts[1][3]["timestamp"])
+                late = [c["eventType"] for c in calls if c.get("offline")]
+                if protocol == "ocpp2.0.1":
+                    self.assertEqual(set(stored), {"TransactionEvent"})
+                    self.assertEqual((late[0], late[-1]), ("Started", "Ended"))
+                    self.assertEqual(set(late[1:-1]), {"Updated"})
+                    self.assertEqual(len(late), len(stored) + 1)
+                else:
+                    self.assertEqual(set(stored[:-1]), {"MeterValues"})
+                    self.assertEqual(stored[-1], "StopTransaction")
+                    self.assertEqual(late, [])
+                stop = next(c for c in calls if "meterStop" in c or c.get("eventType") == "Ended")
+                reason = stop.get("reason") or stop["transactionInfo"]["stoppedReason"]
+                self.assertEqual(reason, "Local")
+                self.assertGreater(r.tick, taken)
+            finally:
+                for task in tasks:
+                    task.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
+
+    async def test_managed_lost_link(self):
+        await self.check_lost_link("ocpp2.0.1")
+
+    async def test_legacy_lost_link(self):
+        await self.check_lost_link("ocpp1.6")
+
     async def test_managed_power_cycle_and_stack_level(self):
         await self.check_remote_power_cycle("ocpp2.0.1")
 

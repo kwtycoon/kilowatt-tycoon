@@ -22,6 +22,7 @@ export class Link {
     await once(socket, 'open', { signal: AbortSignal.timeout(5000) })
     assert.equal(socket.protocol, this.version)
     this.grant = this.routes.open('interop', 'everest', this.name, this.station)
+    this.lost = false
     socket.onmessage = ({ data }) => {
       const message = JSON.parse(data)
       const waiting = this.station.in_flight()
@@ -46,6 +47,18 @@ export class Link {
     }
     this.station.connected()
     await this.settle()
+  }
+
+  // Keep the socket open exactly as long as the charger can use it. One
+  // that the test closed stays closed until it opens a new one.
+  async follow() {
+    this.station.sync(this.group.company)
+    if (this.lost && this.station.reachable()) await this.open()
+    if (this.socket.readyState === WebSocket.OPEN) await this.settle()
+    if (!this.station.reachable() && this.socket.readyState === WebSocket.OPEN) {
+      await this.close()
+      this.lost = true
+    }
   }
 
   async close() {

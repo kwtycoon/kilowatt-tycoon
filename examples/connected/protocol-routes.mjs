@@ -29,6 +29,7 @@ export class ProtocolRoutes {
 
   // Bind a socket or authenticated HTTP session to a specific adapter.
   // A new connection supersedes the previous grant for this endpoint.
+  // A charger without power or a radio link can't have a connection.
   open(network, peer, endpoint, adapter) {
     const row = this.#networks.get(network)
     const id = JSON.parse(adapter.identity())
@@ -39,6 +40,7 @@ export class ProtocolRoutes {
       : 'OCPI-' + row.code
     if (endpoint !== expected || peer !== (station ? row.csms : row.emsp)) throw new Error('Wrong peer or endpoint')
     if (station ? adapter.is_retired() : id.network_code !== row.code) throw new Error('Inactive endpoint')
+    if (station && !adapter.reachable()) throw new Error('Offline endpoint')
     const grant = Object.freeze({ network, peer, endpoint, protocol: id.protocol })
     this.#current.set(endpoint, { grant, adapter, station, allowed: row.allowed })
     return grant
@@ -50,15 +52,17 @@ export class ProtocolRoutes {
 
   #resolve(grant, endpoint) {
     const route = this.#current.get(endpoint)
-    if (!route || route.grant !== grant || (route.station && route.adapter.is_retired())) {
-      throw new Error('Expired grant or wrong endpoint')
-    }
+    if (!route || route.grant !== grant) throw new Error('Expired grant or wrong endpoint')
     return route
   }
 
   receive(grant, endpoint, message) {
     const { station, adapter, allowed } = this.#resolve(grant, endpoint)
-    if (station) return adapter.receive(encode(message))
+    if (station) {
+      // A sold charger takes no more calls, only answers to its last ones.
+      if (adapter.is_retired() && message[0] === 2) throw new Error('Expired grant or wrong endpoint')
+      return adapter.receive(encode(message))
+    }
     for (const url of [message.body?.response_url, message.query?.response_url]) {
       if (url !== undefined && !allowed.has(url)) throw new Error('Unapproved callback')
     }

@@ -1,5 +1,6 @@
 //! Exercise both negotiated subprotocols against the same physical fixture.
 //! Only the test harness plays the role of a CSMS.
+use kwt_engine::{grid::AmenityType, headless::StationSite};
 use kwt_ocpp::{Admission, CommandSource, Direction, Frame, Registration, Station, Version};
 use kwt_server::{Command, Config, HZ, Layout, Network, Operation, RESTART_TICKS};
 use serde_json::{Value, json};
@@ -85,52 +86,77 @@ impl Rig {
         self.station.sync(&self.network).unwrap();
     }
     fn flush(&mut self) {
-        for _ in 0..64 {
+        assert_eq!(self.exchange(|_, _| false), None);
+    }
+    /// Answer every call up to the first that matches. It stays unanswered.
+    fn exchange(&mut self, matches: impl Fn(&str, &Value) -> bool) -> Option<Frame> {
+        for _ in 0..256 {
             self.sync();
             let frames = self.station.take_outbound();
             if frames.is_empty() {
                 self.sync();
-                return;
+                return None;
             }
             for frame in frames {
                 assert_eq!(Frame::parse(&frame.encode()).unwrap(), frame);
-                match frame {
-                    Frame::Call {
-                        id,
-                        action,
-                        payload,
-                    } => {
-                        record(self.version, &action, &payload, false);
-                        self.messages.push((action.clone(), payload));
-                        let result = match action.as_str() {
-                            "BootNotification" => {
-                                json!({"status":"Accepted","interval":5,"currentTime":NOW})
-                            }
-                            "Heartbeat" => json!({"currentTime":NOW}),
-                            "Authorize" if self.modern() => {
-                                json!({"idTokenInfo":{"status":"Accepted"}})
-                            }
-                            "Authorize" => json!({"idTagInfo":{"status":"Accepted"}}),
-                            "StartTransaction" => {
-                                json!({"transactionId":73,"idTagInfo":{"status":"Accepted"}})
-                            }
-                            "DataTransfer" => json!({"status":"Accepted"}),
-                            _ => json!({}),
-                        };
-                        record(self.version, &action, &result, true);
-                        self.station
-                            .receive(&json!([3, id, result]).to_string())
-                            .unwrap();
-                    }
-                    Frame::Result { id, payload } => {
-                        record(self.version, &self.calls[&id], &payload, true);
-                        self.replies.insert(id, payload);
-                    }
-                    e => panic!("unexpected wire error {e:?}"),
+                if let Frame::Call {
+                    action, payload, ..
+                } = &frame
+                    && matches(action, payload)
+                {
+                    return Some(frame);
                 }
+                self.answer(frame);
             }
         }
         panic!("outbound queue failed to settle");
+    }
+    fn hold(&mut self, matches: fn(&str, &Value) -> bool) -> Frame {
+        for _ in 0..100 * HZ {
+            if let Some(frame) = self.exchange(matches) {
+                return frame;
+            }
+            self.network.step();
+        }
+        panic!("no matching call");
+    }
+    fn answer(&mut self, frame: Frame) {
+        match frame {
+            Frame::Call {
+                id,
+                action,
+                payload,
+            } => {
+                record(self.version, &action, &payload, false);
+                self.messages.push((action.clone(), payload));
+                let result = match action.as_str() {
+                    "BootNotification" => {
+                        json!({"status":"Accepted","interval":5,"currentTime":NOW})
+                    }
+                    "Heartbeat" => json!({"currentTime":NOW}),
+                    "Authorize" if self.modern() => {
+                        json!({"idTokenInfo":{"status":"Accepted"}})
+                    }
+                    "Authorize" => json!({"idTagInfo":{"status":"Accepted"}}),
+                    // 73 for the first one
+                    "StartTransaction" => {
+                        let id = 72 + self.count("StartTransaction");
+                        json!({"transactionId":id,"idTagInfo":{"status":"Accepted"}})
+                    }
+                    "DataTransfer" => json!({"status":"Accepted"}),
+                    _ => json!({}),
+                };
+                record(self.version, &action, &result, true);
+                self.station
+                    .receive(&json!([3, id, result]).to_string())
+                    .unwrap();
+            }
+            Frame::Result { id, payload } => {
+                record(self.version, &self.calls[&id], &payload, true);
+                self.replies.insert(id, payload);
+            }
+            e => panic!("unexpected wire error {e:?}"),
+        }
     }
     fn step(&mut self) {
         self.network.step();
@@ -162,16 +188,39 @@ impl Rig {
             .iter()
             .any(|(a, p)| a == "StopTransaction" || p["eventType"] == "Ended")
     }
-    fn breaker(&mut self, open: bool) {
+    fn operate(&mut self, operation: Operation) {
         self.network
             .apply(&Command::Operate {
                 network_id: self.network.id().clone(),
-                operation: Operation::Breaker {
-                    charger: self.station.charger(),
-                    open,
-                },
+                operation,
             })
             .unwrap();
+    }
+    fn breaker(&mut self, open: bool) {
+        self.operate(Operation::Breaker {
+            charger: self.station.charger(),
+            open,
+        });
+        self.flush();
+    }
+
+    /// A hundred busy lounges between the entrance and the chargers drown out
+    /// the signal. Nothing tells the host's socket.
+    fn radio(&mut self, clear: bool) {
+        let site = self.network.sites.get_mut(&1).unwrap();
+        let mut site = site.world_mut().resource_mut::<StationSite>();
+        site.grid.amenities.clear();
+        if !clear {
+            let lounge = (0, 5, AmenityType::LoungeSnacks);
+            site.grid.amenities.extend([lounge; 100]);
+        }
+        self.network.step();
+        self.sync();
+        assert_eq!(self.outlet().offline, !clear);
+        assert_eq!(self.station.reachable(), clear);
+    }
+    fn signal(&mut self, clear: bool) {
+        self.radio(clear);
         self.flush();
     }
 
@@ -264,6 +313,533 @@ fn breaker_loss_silences_the_endpoint_and_boots_once_before_reporting_the_stop()
     }
 }
 
+/// The time a message says its event happened, as a simulation tick.
+fn event_tick(payload: &Value) -> u64 {
+    let at = payload.get("timestamp");
+    let at = at.unwrap_or(&payload["meterValue"][0]["timestamp"]);
+    let at: chrono::DateTime<chrono::Utc> = at.as_str().unwrap().parse().unwrap();
+    let start: chrono::DateTime<chrono::Utc> = NOW.parse().unwrap();
+    ((at - start).num_milliseconds() as f64 * HZ as f64 / 1000.).round() as u64
+}
+
+#[test]
+fn an_offline_charger_drops_its_connection_and_reports_the_session_afterwards() {
+    for version in BOTH {
+        // The host can notice the dead socket or stay unaware of it.
+        for closes in [true, false] {
+            let mut rig = Rig::new(version);
+            rig.until(|o| o.wh > 10.);
+            assert!(rig.station.reachable());
+            let wh = rig.outlet().wh;
+            // Nobody needs this one any more when the link returns.
+            let beat = json!({"requestedMessage":"Heartbeat"});
+            rig.send("beat", "TriggerMessage", beat);
+            rig.signal(false);
+            if closes {
+                rig.station.disconnected();
+            }
+            let (lost, at) = (rig.network.tick, rig.messages.len());
+            assert!(rig.station.powered());
+            assert_eq!(rig.station.registration(), Registration::Accepted);
+            // A heartbeat falls due in this time, and again after the visit.
+            for _ in 0..6 * HZ {
+                rig.step();
+            }
+            assert!(rig.outlet().charging && rig.outlet().wh > wh);
+            let reset = if rig.modern() { "Immediate" } else { "Hard" };
+            assert!(
+                rig.station
+                    .receive(&json!([2, "off", "Reset", {"type":reset}]).to_string())
+                    .is_err()
+            );
+            rig.restore();
+            rig.until(|o| o.contact.is_none());
+            assert_eq!(rig.outlet().receipts, 1);
+            let wh = rig.outlet().wh;
+            for _ in 0..6 * HZ {
+                rig.step();
+            }
+            assert_eq!(rig.messages.len(), at);
+            rig.restore();
+
+            rig.signal(true);
+            let back = rig.network.tick;
+            if closes {
+                assert_eq!(rig.messages.len(), at);
+                rig.station.connected();
+                rig.flush();
+            }
+            // Only transaction messages kept, in order, from when they
+            // happened. The connector status is current.
+            let late = &rig.messages[at..];
+            let end = late
+                .iter()
+                .position(|(a, p)| a == "StopTransaction" || p["eventType"] == "Ended")
+                .unwrap();
+            assert!(end >= 6);
+            let ticks: Vec<_> = late[..=end].iter().map(|(_, p)| event_tick(p)).collect();
+            assert!(ticks.is_sorted() && ticks[0] >= lost && ticks[end] < back);
+            for (action, p) in &late[..=end] {
+                if version == Version::V201 {
+                    assert_eq!(action, "TransactionEvent");
+                    assert_eq!(p["offline"], true);
+                } else {
+                    assert_eq!(p["transactionId"], 73);
+                }
+            }
+            let leads = rig.outlet().leads.len();
+            let statuses = &late[end + 1..=end + leads];
+            for (n, (action, p)) in statuses.iter().enumerate() {
+                assert_eq!(
+                    (action.as_str(), event_tick(p)),
+                    ("StatusNotification", back)
+                );
+                let status = p.get("status").unwrap_or(&p["connectorStatus"]);
+                assert_eq!(
+                    (status, &p["connectorId"]),
+                    (&json!("Available"), &json!(n + 1))
+                );
+            }
+            let rest: Vec<_> = late[end + leads + 1..].iter().map(|(a, _)| a).collect();
+            assert_eq!(rest, ["Heartbeat"]);
+            assert_eq!(rig.final_reading().1, rig.expected_meter(wh));
+            assert_eq!(rig.count("BootNotification"), 1);
+            assert!(rig.station.in_flight().is_none());
+            if version == Version::V201 {
+                let events = rig.messages.iter().filter(|(a, _)| a == "TransactionEvent");
+                for (n, (_, p)) in events.enumerate() {
+                    assert_eq!(p["seqNo"], n);
+                    assert_eq!(p.get("offline").is_some(), event_tick(p) > lost);
+                }
+            }
+            rig.restore();
+        }
+    }
+}
+
+fn starts(action: &str, p: &Value) -> bool {
+    action == "StartTransaction" || p["eventType"] == "Started"
+}
+
+#[test]
+fn visits_completed_offline_are_reported_in_full_and_in_order() {
+    for version in BOTH {
+        // The link can also drop while the first start waits for its answer.
+        for unanswered in [false, true] {
+            let mut rig = Rig::build(version, 1800);
+            rig.station.set_admission(Admission::External);
+            rig.flush();
+            let admit = |rig: &mut Rig| {
+                if rig.outlet().awaiting_admission {
+                    let contact = rig.outlet().contact.clone().unwrap();
+                    rig.operate(Operation::Authorize {
+                        attempt: contact.attempt,
+                        visit: contact.visit,
+                        allow: true,
+                    });
+                }
+            };
+            while unanswered && rig.exchange(starts).is_none() {
+                admit(&mut rig);
+                rig.network.step();
+            }
+            rig.signal(false);
+            let at = rig.messages.len();
+            while rig.outlet().receipts < 2 || rig.outlet().contact.is_some() {
+                admit(&mut rig);
+                rig.step();
+            }
+            assert_eq!(rig.messages.len(), at);
+            rig.restore();
+            rig.signal(true);
+            let late: Vec<_> = rig.messages[at..]
+                .iter()
+                .filter(|(a, _)| a == "MeterValues" || a.contains("Transaction"))
+                .collect();
+            assert!(late.is_sorted_by_key(|(_, p)| event_tick(p)), "{late:?}");
+            let mut names: Vec<_> = late
+                .iter()
+                .map(|(a, p)| p["eventType"].as_str().unwrap_or(a))
+                .collect();
+            let visit = if rig.modern() {
+                ["Started", "Updated", "Ended"]
+            } else {
+                ["StartTransaction", "MeterValues", "StopTransaction"]
+            };
+            assert!(names.len() > 12, "{names:?}");
+            names.dedup();
+            assert_eq!(names, [visit, visit].concat());
+            // Every message belongs to its own visit.
+            let (mut visits, mut sequence) = (0, 0);
+            for (action, p) in late {
+                if starts(action, p) {
+                    (visits, sequence) = (visits + 1, 0);
+                } else if version == Version::V16 {
+                    assert_eq!(p["transactionId"], 72 + visits);
+                }
+                if version == Version::V201 {
+                    assert_eq!(
+                        (&p["offline"], &p["seqNo"]),
+                        (&json!(true), &json!(sequence))
+                    );
+                    sequence += 1;
+                }
+            }
+            assert_eq!(rig.outlet().receipts, 2);
+            rig.restore();
+        }
+    }
+}
+
+#[test]
+fn after_a_power_cut_the_registration_goes_before_an_unanswered_start() {
+    for version in BOTH {
+        for (outage, reset) in [(false, false), (true, false), (false, true)] {
+            let mut rig = Rig::new(version);
+            let mut start = rig.hold(starts);
+            let at = rig.messages.len();
+            // The station has answered this question, but not sent it yet.
+            rig.send("asked", "GetLocalListVersion", json!({}));
+            let mut reason = "PowerLoss";
+            if reset {
+                let mode;
+                (mode, reason) = if rig.modern() {
+                    ("Immediate", "ImmediateReset")
+                } else {
+                    ("Hard", "HardReset")
+                };
+                rig.send("reset", "Reset", json!({"type":mode}));
+                rig.sync();
+                assert!(!rig.station.powered() && rig.station.reachable());
+            }
+            rig.breaker(true);
+            assert!(!rig.station.reachable());
+            assert_eq!(rig.station.in_flight(), None);
+            rig.station.disconnected();
+            rig.restore();
+            if outage {
+                rig.signal(false);
+            }
+            let charger = rig.station.charger();
+            rig.operate(Operation::Breaker {
+                charger,
+                open: false,
+            });
+            rig.sync();
+            rig.station.connected();
+            if outage {
+                rig.radio(true);
+            }
+            let again = rig.hold(starts);
+            assert_eq!(rig.messages.len(), at + 1);
+            assert_eq!(rig.messages[at].0, "BootNotification");
+            assert!(rig.replies.is_empty());
+            if let Frame::Call { payload, .. } = &mut start
+                && version == Version::V201
+            {
+                payload["offline"] = json!(true);
+            }
+            assert_eq!(again, start);
+            rig.answer(again);
+            rig.flush();
+            let rest: Vec<_> = rig.messages[at + 2..].iter().map(|(a, _)| a).collect();
+            assert_eq!(rest.len(), 1 + rig.outlet().leads.len());
+            assert!(rest[1..].iter().all(|a| *a == "StatusNotification"));
+            assert_eq!(rig.final_reading().0, reason);
+            assert_eq!(rig.station.registration(), Registration::Accepted);
+            rig.restore();
+        }
+    }
+}
+
+#[test]
+fn a_reset_finishes_what_it_can_and_closes_the_connection_before_the_restart() {
+    let reading = |action: &str, p: &Value| {
+        action == "MeterValues" || p["triggerReason"] == "MeterValuePeriodic"
+    };
+    for (version, mode) in [(Version::V16, "Soft"), (Version::V201, "Immediate")] {
+        for answered in [true, false] {
+            let mut rig = Rig::new(version);
+            let mut open = rig.hold(reading);
+            rig.send("reset", "Reset", json!({"type":mode}));
+            // The host stores the result first and passes it on later.
+            let request = rig.station.take_commands().pop().unwrap();
+            let result = rig.network.execute(&request.command);
+            for _ in 0..3 {
+                rig.station.sync(&rig.network).unwrap();
+                assert!(!rig.station.powered() && rig.station.reachable());
+                assert_eq!(rig.station.take_outbound(), []);
+                rig.restore();
+                rig.network.step();
+            }
+            rig.station.command_result(request.id, result).unwrap();
+            rig.flush();
+            assert_eq!(rig.replies.remove("reset").unwrap()["status"], "Accepted");
+            // One call at a time, so the stop waits for the reading.
+            assert!(!rig.end() && rig.station.reachable());
+            let at = rig.messages.len();
+            if answered {
+                rig.answer(open);
+                rig.flush();
+                assert!(rig.end() && !rig.station.reachable());
+                assert_eq!(rig.messages.len(), at + 2);
+                continue;
+            }
+            let mut reachable = true;
+            while !rig.station.powered() {
+                reachable = rig.station.reachable();
+                if !reachable {
+                    rig.station.disconnected();
+                }
+                rig.network.step();
+                rig.sync();
+            }
+            assert!(!reachable && rig.station.reachable());
+            assert_eq!(rig.station.in_flight(), None);
+            rig.station.connected();
+            let again = rig.hold(reading);
+            assert_eq!(rig.messages.len(), at + 1);
+            assert_eq!(rig.messages[at].0, "BootNotification");
+            if let Frame::Call { payload, .. } = &mut open
+                && version == Version::V201
+            {
+                payload["offline"] = json!(true);
+            }
+            assert_eq!(again, open);
+            rig.answer(again);
+            rig.flush();
+            assert!(rig.end());
+            assert_eq!(rig.station.registration(), Registration::Accepted);
+        }
+    }
+}
+
+#[test]
+fn a_registration_answered_during_a_reset_does_not_count() {
+    for version in BOTH {
+        let mut rig = Rig::build(version, 0);
+        rig.flush();
+        let boot = json!({"requestedMessage":"BootNotification"});
+        rig.send("boot", "TriggerMessage", boot);
+        let open = rig.hold(|action, _| action == "BootNotification");
+        let mode = if rig.modern() { "Immediate" } else { "Hard" };
+        rig.send("reset", "Reset", json!({"type":mode}));
+        rig.sync();
+        let at = rig.messages.len();
+        rig.answer(open);
+        rig.flush();
+        assert_eq!(rig.messages.len(), at + 1);
+        assert_eq!(rig.station.registration(), Registration::Unregistered);
+        assert!(!rig.station.reachable());
+        for _ in 0..RESTART_TICKS {
+            rig.step();
+        }
+        assert_eq!(rig.messages[at + 1].0, "BootNotification");
+        assert_eq!(rig.station.registration(), Registration::Accepted);
+    }
+}
+
+#[test]
+fn a_refused_registration_never_blocks_the_queue() {
+    for version in BOTH {
+        let mut rig = Rig::build(version, 0);
+        rig.flush();
+        let transfer = json!({"vendorId":"KWT"});
+        rig.station.send("DataTransfer", transfer).unwrap();
+        let open = rig.hold(|action, _| action == "DataTransfer");
+        for id in ["once", "twice"] {
+            let boot = json!({"requestedMessage":"BootNotification"});
+            rig.send(id, "TriggerMessage", boot);
+        }
+        rig.signal(false);
+        rig.radio(true);
+        let boot = rig.hold(|action, _| action == "BootNotification");
+        let refused = json!({"status":"Rejected","interval":1,"currentTime":NOW});
+        let refused = json!([3, boot.id(), refused]).to_string();
+        rig.station.receive(&refused).unwrap();
+        assert_eq!(rig.hold(|action, _| action == "DataTransfer"), open);
+        assert_eq!(rig.station.registration(), Registration::Accepted);
+    }
+}
+
+#[test]
+fn a_new_connection_can_reuse_message_ids_only_with_1_6() {
+    for version in BOTH {
+        let mut rig = Rig::build(version, 0);
+        rig.flush();
+        for sent in [true, false] {
+            rig.send("1", "GetLocalListVersion", json!({}));
+            if sent {
+                rig.flush();
+            }
+            rig.station.disconnected();
+            rig.station.connected();
+            if version == Version::V16 {
+                let reply = rig.ask("1", "GetConfiguration", json!({}));
+                assert!(reply["configurationKey"].is_array());
+            } else {
+                let reply = rig.ask("1", "GetLocalListVersion", json!({}));
+                assert_eq!(reply["versionNumber"], 0);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_sold_charger_closes_its_connection_after_the_last_message() {
+    for version in BOTH {
+        for offline in [false, true] {
+            let mut rig = Rig::build(version, 0);
+            rig.flush();
+            if offline {
+                rig.signal(false);
+            }
+            let (x, y) = rig.outlet().pad;
+            let mut grid = rig.network.sites[&1].site().grid.clone();
+            grid.remove_equipment(x, y).unwrap();
+            rig.network.refit(1, grid).unwrap();
+            rig.sync();
+            assert!(rig.station.is_retired());
+            assert_eq!(rig.station.reachable(), !offline);
+            rig.flush();
+            assert!(!rig.station.reachable());
+            rig.station.disconnected();
+            assert!(!rig.station.reachable());
+            let (_, last) = rig.messages.last().unwrap();
+            let status = last.get("status").unwrap_or(&last["connectorStatus"]);
+            assert_eq!(status == "Unavailable", !offline);
+        }
+    }
+}
+
+#[test]
+fn a_long_outage_is_covered_evenly_by_a_limited_number_of_readings() {
+    let reads = |action: &str, p: &Value| {
+        action == "MeterValues" || p["triggerReason"] == "MeterValuePeriodic"
+    };
+    for version in BOTH {
+        // The radio is down, or the central system no longer answers.
+        for radio in [true, false] {
+            let mut rig = Rig::new(version);
+            rig.until(|o| o.wh > 10.);
+            let slow = Operation::Limit {
+                charger: rig.station.charger(),
+                kw: Some(3.),
+                until: None,
+            };
+            rig.operate(slow);
+            let open = (!radio).then(|| rig.hold(reads));
+            if radio {
+                rig.signal(false);
+            }
+            let (lost, mut at) = (rig.network.tick, rig.messages.len());
+            for _ in 0..300 * HZ {
+                rig.step();
+            }
+            assert!(rig.outlet().charging);
+            if let Some(open) = open {
+                at += 1;
+                rig.answer(open);
+                rig.flush();
+            } else {
+                rig.signal(true);
+            }
+            let ticks: Vec<_> = rig.messages[at..]
+                .iter()
+                .filter(|(a, p)| reads(a, p))
+                .map(|(_, p)| event_tick(p))
+                .collect();
+            // One reading a second fills the memory twice, which leaves one
+            // every four seconds.
+            assert!(ticks.len() < 120);
+            assert!(ticks.windows(2).all(|t| t[1] - t[0] == 4 * HZ), "{ticks:?}");
+            assert!(ticks[0] <= lost + 4 * HZ);
+            assert!(ticks.last().unwrap() + 4 * HZ >= rig.network.tick);
+            let at = rig.messages.len();
+            for _ in 0..3 * HZ {
+                rig.step();
+            }
+            assert!(rig.messages[at..].len() >= 3, "back to one a second");
+        }
+    }
+}
+
+#[test]
+fn unanswered_calls_go_out_again_with_the_same_id_after_an_outage() {
+    let kinds: [fn(&str, &Value) -> bool; 5] = [
+        |action, _| action == "DataTransfer",
+        |action, _| action == "Authorize",
+        |action, p| action == "StartTransaction" || p["eventType"] == "Started",
+        |action, p| action == "MeterValues" || p["triggerReason"] == "MeterValuePeriodic",
+        |action, p| action == "StopTransaction" || p["eventType"] == "Ended",
+    ];
+    for version in BOTH {
+        let mut rig = Rig::new(version);
+        rig.station
+            .send("DataTransfer", json!({"vendorId":"KWT"}))
+            .unwrap();
+        for kind in kinds {
+            let mut open = rig.hold(kind);
+            assert_eq!(rig.station.in_flight(), Some(&open));
+            // The station has answered this question, but not sent it yet.
+            let id = format!("asked-{}", open.id());
+            rig.send(&id, "GetLocalListVersion", json!({}));
+            rig.signal(false);
+            assert_eq!(rig.station.in_flight(), None);
+            let answer = json!([3, open.id(), {}]).to_string();
+            assert!(rig.station.receive(&answer).is_err());
+            rig.station.disconnected();
+            rig.restore();
+
+            rig.radio(true);
+            rig.station.connected();
+            let again = rig.hold(kind);
+            assert!(!rig.replies.contains_key(&id));
+            if let Frame::Call { payload, .. } = &mut open
+                && payload.get("eventType").is_some()
+            {
+                payload["offline"] = json!(true);
+            }
+            assert_eq!(again, open);
+            // With 1.6 a new connection may use the same ID for something
+            // else. Later versions never do.
+            if version == Version::V16 {
+                let reply = rig.ask(&id, "GetConfiguration", json!({}));
+                assert!(reply["configurationKey"].is_array());
+            } else {
+                rig.ask(&id, "GetLocalListVersion", json!({}));
+            }
+            rig.answer(again);
+        }
+        rig.until(|o| o.contact.is_none());
+        assert_eq!(rig.outlet().receipts, 1);
+        assert_eq!(rig.station.take_host_results().len(), 1);
+        assert_eq!(rig.count("BootNotification"), 1);
+        rig.restore();
+    }
+}
+
+#[test]
+fn a_power_cut_during_an_outage_still_needs_a_new_registration() {
+    for version in BOTH {
+        let mut rig = Rig::new(version);
+        rig.until(|o| o.wh > 10.);
+        rig.signal(false);
+        let at = rig.messages.len();
+        rig.breaker(true);
+        assert!(!rig.station.powered());
+        rig.breaker(false);
+        assert!(rig.station.powered() && !rig.station.reachable());
+        assert_eq!(rig.messages.len(), at);
+        rig.restore();
+        rig.signal(true);
+        assert_eq!(rig.messages[at].0, "BootNotification");
+        assert_eq!(rig.count("BootNotification"), 2);
+        assert_eq!(rig.final_reading().0, "PowerLoss");
+        rig.restore();
+    }
+}
+
 #[test]
 fn remote_resets_during_delivery_honor_timing_final_meter_and_boot_order() {
     for (version, mode, reason) in [
@@ -275,10 +851,13 @@ fn remote_resets_during_delivery_honor_timing_final_meter_and_boot_order() {
         rig.until(|o| o.wh > 10.);
         let wh = rig.outlet().wh;
         let request = json!({"type":mode});
-        assert_eq!(
-            rig.ask("reset", "Reset", request.clone())["status"],
-            "Accepted"
-        );
+        rig.send("reset", "Reset", request.clone());
+        rig.sync();
+        // The socket stays open for the reply and the last message.
+        assert!(!rig.station.powered() && rig.station.reachable());
+        rig.flush();
+        assert!(!rig.station.reachable());
+        assert_eq!(rig.replies.remove("reset").unwrap()["status"], "Accepted");
         assert!(!rig.station.powered());
         assert!(rig.outlet().isolated && rig.outlet().kw == 0.);
         assert_eq!(rig.end(), mode != "Hard");
@@ -290,7 +869,7 @@ fn remote_resets_during_delivery_honor_timing_final_meter_and_boot_order() {
         assert_eq!(rig.count("BootNotification"), 1);
         rig.step();
         assert_eq!(rig.count("BootNotification"), 2);
-        assert!(rig.station.powered());
+        assert!(rig.station.powered() && rig.station.reachable());
         assert!(!rig.outlet().isolated);
         assert_eq!(rig.final_reading(), (reason, rig.expected_meter(wh)));
         assert_eq!(rig.outlet().wh, wh);
@@ -1048,6 +1627,15 @@ fn device_operations_are_owned_by_the_host() {
             .unwrap();
         r.flush();
         assert_eq!(r.station.take_host_results()[0].id(), id);
+        // An answer that comes after an outage has nobody waiting for it.
+        r.send("late", "DataTransfer", json!({"vendorId":"KWT"}));
+        assert_eq!(r.station.take_host_requests().len(), 1);
+        r.signal(false);
+        r.signal(true);
+        let reply = json!({"status":"Accepted"});
+        r.station.host_reply("late", reply).unwrap();
+        r.flush();
+        assert!(!r.replies.contains_key("late"));
     }
 }
 

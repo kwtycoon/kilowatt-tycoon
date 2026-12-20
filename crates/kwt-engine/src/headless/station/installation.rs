@@ -168,6 +168,7 @@ impl Station {
         let mut site = w.resource_mut::<StationSite>();
         site.installation = installation;
         site.grid = grid;
+        site.radio.retain(&ordered);
         site.pads = ordered;
         Ok(())
     }
