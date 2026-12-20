@@ -8,6 +8,10 @@ import { gameContext, mesa, state, paint, button, click, shown } from './game-pa
 import { installedBindings } from './installed-host.mjs'
 import { loadGuest } from '../../tools/network/guest.mjs'
 
+// Small top-ups start just below the 80% target. This bus still accepts
+// 138 kW there, so the cabinet controls the rate for the whole visit.
+export const CCS1_BUS = Object.freeze({ vehicle: 'bus', model: 'BYD K9', inlet: 'Ccs1' })
+
 const root = fileURLToPath(new URL('../../', import.meta.url))
 const assets = resolve(root, process.env.KWT_GAME_DIST ?? 'dist')
 const guest = resolve(root, process.env.KWT_COMPANY_DIST ?? resolve(process.env.CARGO_TARGET_DIR ?? root + 'target', 'wasm-company'))

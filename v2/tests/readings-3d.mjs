@@ -2,6 +2,7 @@
 // the journal. The game never supplies a command in this scenario.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { CCS1_BUS } from './company-page.mjs'
 import { button, click, key, mesa, readings, shown, state, tap } from './game-page.mjs'
 import { installedCompany } from './installed-company.mjs'
 
@@ -18,7 +19,7 @@ test('both tabs reconcile a sale, the closing demand estimate and the next utili
   })
   app.sdk.configureScenario(app.company, { arrivals: [{
     location: 24, tick: 1, visit: 'night', energy_kwh: 2,
-    vehicle: 'sedan', inlet: 'Ccs1', patience: 'high',
+    patience: 'high', ...CCS1_BUS,
   }] })
   app.step()
   const to = tick => app.advance(tick - app.frame.tick)
@@ -36,26 +37,27 @@ test('both tabs reconcile a sale, the closing demand estimate and the next utili
   await click(b, 'SubTab_Grid & tariffs', true)
 
   // 150 kW bought at 0.95 power factor, 138 kW delivered at 92% efficiency.
-  // The average uses elapsed time. The closing estimate spreads the
-  // same energy across a full 900 second utility window.
+  // 1.553 kWh imported in 60 s averages 93.2 kW. The closing estimate
+  // spreads the same energy across a full 900 second utility window.
   const live = (await to(1800)).sites[0]
   assert.equal(live.outlets[1].kw, 138)
-  assert.equal(Math.round(live.outlets[1].wh), 1448)
+  assert.equal(Math.round(live.outlets[1].wh), 1429)
+  assert.equal(Math.round(live.energy.imported * 1000), 1553)
   await readings(a, {
     ...plan, 'Deck/Load': '158 kVA', 'Energy/Load': '158 / 500 kVA', 'Energy/Percent': '32%',
     'Energy/Supply(0)': '150.0', 'Energy/Use(0)': '150.0', 'Energy/Total': '150.0 kW',
     'Energy/Charger(0)': '138.0 kW', 'Energy/Charger(2)': '12.0 kW',
-    'Energy/Average': '15 min avg   94.4 kW', 'Energy/Peak': '6.3 kW est.',
-    'Energy/Time(0)': '23:58', 'Energy/Time(2)': '23:59', 'Energy/Axis(2)': '96',
-    'Energy/DemandCost': '$2.68', 'Energy/EnergyCost': '$0.19',
-    'Energy/ExportCredit': '$0.00', 'Energy/Net': '$2.87',
+    'Energy/Average': '15 min avg   93.2 kW', 'Energy/Peak': '6.2 kW est.',
+    'Energy/Time(0)': '23:58', 'Energy/Time(2)': '23:59', 'Energy/Axis(2)': '94',
+    'Energy/DemandCost': '$2.64', 'Energy/EnergyCost': '$0.19',
+    'Energy/ExportCredit': '$0.00', 'Energy/Net': '$2.83',
   })
   await readings(b, {
     'Grid draw': '158 kVA', 'Station limit': '500 kVA', 'Charger capacity': '300 kW',
     'Solar output': 'Not installed', 'Battery charge': 'Not installed', Transformer: '25 °C',
     'Off-peak': '$0.12/kWh', 'On-peak': '$0.28/kWh', 'Monthly demand': '$15.00/kW',
-    'Demand average': '15-minute average  94.4 kW  ·  First interval',
-    'Peak demand': '6.3 kW est.  ·  $2.68/day', 'Net utility today': '$2.87',
+    'Demand average': '15-minute average  93.2 kW  ·  First interval',
+    'Peak demand': '6.2 kW est.  ·  $2.64/day', 'Net utility today': '$2.83',
   })
   app.restart()
   const sale = (await to(2699)).sites[0].outlets[1]

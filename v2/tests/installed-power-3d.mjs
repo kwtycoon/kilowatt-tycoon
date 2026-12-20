@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { observe } from './company-page.mjs'
+import { CCS1_BUS, observe } from './company-page.mjs'
 import { button, click, embeddedTab, gameContext, key, mesa, shown, state, tap } from './game-page.mjs'
 import { installHost } from './installed-host.mjs'
 
@@ -31,7 +31,7 @@ test('installed page preserves a single interrupted sale across handoff and a lo
     })),
   })
   configureScenario(host.company, { arrivals: [{
-    location: 23, tick: 2, visit: 'tour', energy_kwh: 2, patience: 'high', vehicle: 'sedan', inlet: 'Ccs1',
+    location: 23, tick: 2, visit: 'tour', energy_kwh: 2, patience: 'high', ...CCS1_BUS,
   }] })
   const step = () => JSON.parse(host.company.advance(TICK_HZ))
   let frame = step()

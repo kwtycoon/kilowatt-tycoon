@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { installedCompany } from './installed-company.mjs'
 import { button, capture, click, feedback, key, mesa, paint, shown, state, tap } from './game-page.mjs'
-import { observe } from './company-page.mjs'
+import { CCS1_BUS, observe } from './company-page.mjs'
 
 function serviceHost(t, networkId) {
   return installedCompany(t, {
@@ -31,7 +31,7 @@ test('a trapped driver can be watched and helped across handoff and recovery', {
   app.sdk.configureScenario(app.company, {
     arrivals: [{
       location: 1, tick: 1, visit: 'trapped', energy_kwh: 0.25,
-      patience: 'high', vehicle: 'sedan', inlet: 'Ccs1',
+      patience: 'high', ...CCS1_BUS,
     }],
     faults: [{ tick: 720, charger, fault: 'stuck_connector' }],
     technician: { available_from: 1, available_until: 9000, travel_ticks: 150, repair_ticks: 600 },
