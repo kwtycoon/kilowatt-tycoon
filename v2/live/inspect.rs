@@ -38,6 +38,7 @@ pub(super) const MINT: Color = Color::srgb_u8(108, 227, 178);
 pub(super) const WARNING: Color = Color::srgb_u8(255, 131, 115);
 
 pub(super) const DOCK_WIDTH: f32 = 352.;
+const SHORTCUT_SCALE: f32 = 0.75;
 
 // The HUD shrinks to fit a 1600×900 desktop. Let the inspector and
 // connector dialog use more of a short landscape screen for touch.
@@ -87,6 +88,7 @@ impl Details {
 #[derive(Component)]
 enum Section {
     Live,
+    Session,
     Fault,
     Details,
 }
@@ -214,7 +216,7 @@ fn visibility(
 
 fn sections(
     menu: Query<&RadialMenu, With<DockedInspector>>,
-    chargers: Query<&Charger>,
+    (chargers, drivers): (Query<&Charger>, Query<&Driver>),
     tech: Res<kilowatt_tycoon::resources::TechnicianState>,
     session: Option<Res<kilowatt_tycoon::network::Session>>,
     mut toggle: Query<(&mut Details, Ref<Interaction>, &Children)>,
@@ -250,9 +252,18 @@ fn sections(
     let fault = charger.current_fault.is_some()
         || tech.is_charger_queued(entity)
         || charger.connectors.callout.is_some();
+    // Give repair actions the space used by the empty session. Keep the
+    // visit visible while a driver is present, including a stuck plug.
+    let session = !fault
+        || charger.connectors.jammed
+        || charger.idle.is_some_and(|idle| idle.end.is_none())
+        || drivers
+            .iter()
+            .any(|driver| driver.assigned_charger == Some(entity));
     for (section, mut node) in &mut sections {
         let show = match section {
             Section::Live => !details.open,
+            Section::Session => !details.open && session,
             Section::Fault => !details.open && fault,
             Section::Details => details.open,
         };
@@ -488,14 +499,14 @@ fn mount(
                                     border: ButtonFace::border(),
                                     justify_content: JustifyContent::Center,
                                     align_items: AlignItems::Center,
-                                    column_gap: px(5.),
+                                    column_gap: px(3.),
                                     ..default()
                                 },
                             ))
                             .with_children(|button| {
                                 let plug =
                                     Plug(kilowatt_tycoon::components::ConnectorStandard::J1772);
-                                button.spawn(plug.icon(29.));
+                                button.spawn(plug.icon(27.));
                                 button.spawn((
                                     Name::new(reading),
                                     label(font, "", 13., PAPER),
@@ -531,7 +542,7 @@ fn mount(
                         });
                 }
                 panel
-                    .spawn((Section::Live, column(9.)))
+                    .spawn((Section::Session, column(9.)))
                     .with_children(|session| {
                         session.spawn(row()).with_children(|r| {
                             r.spawn(field(font, Field::SessionTitle, 13.));
@@ -627,6 +638,7 @@ pub(super) fn power(kw: f32) -> String {
 fn connectors(
     menu: Query<&RadialMenu, With<DockedInspector>>,
     chargers: Query<(&Charger, Has<SeveredCable>)>,
+    scale: Res<UiScale>,
     mut buttons: Query<(
         &super::workshop::Open,
         &Interaction,
@@ -672,7 +684,11 @@ fn connectors(
                     } else {
                         ""
                     };
-                    let key = if i == lead(c) { "  [I]" } else { "" };
+                    let key = if scale.0 >= SHORTCUT_SCALE && i == lead(c) {
+                        " [I]"
+                    } else {
+                        ""
+                    };
                     let name = leads.standard(i).name();
                     format!("Inspect {name}{head}{key}\n{}", state.reading())
                 });
@@ -1416,7 +1432,7 @@ fn style_buttons(
         let active = mode
             .detail
             .is_some_and(|d| d.unit == entity && Some(d.view.button()) == command.copied());
-        let view_label = command.and_then(|cmd| cmd.view_label(active, scale.0 < 0.75));
+        let view_label = command.and_then(|cmd| cmd.view_label(active, scale.0 < SHORTCUT_SCALE));
         let mut face = ButtonFace::STANDARD;
         let mut tint = PAPER;
         if restricted && (action.is_some() || order) {
@@ -1574,7 +1590,7 @@ fn the_inspector_unlocks_cable_protection_when_the_price_becomes_affordable() {
     for (section, node) in world.query::<(&Section, &Node)>().iter(world) {
         assert_eq!(
             node.display == Display::Flex,
-            matches!(section, Section::Live)
+            matches!(section, Section::Live | Section::Session)
         );
     }
     *world
@@ -1622,7 +1638,9 @@ fn the_dock_tracks_the_installed_buttons_faults_and_refits_without_reopening() {
     app.add_plugins((MinimalPlugins, AssetPlugin::default()))
         .init_asset::<Image>()
         .init_asset::<Font>()
-        .add_systems(Update, (mount, connectors).chain());
+        .init_resource::<UiScale>()
+        .init_resource::<kilowatt_tycoon::resources::TechnicianState>()
+        .add_systems(Update, (mount, sections, connectors).chain());
     let mut unit = Charger {
         leads: Some(LeadSet::dual(Ccs1, Nacs)),
         current_fault: Some(FaultType::CableDamage),
@@ -1661,10 +1679,30 @@ fn the_dock_tracks_the_installed_buttons_faults_and_refits_without_reopening() {
     assert_eq!(first[0].1, Ccs1);
     assert_eq!(first[0].2, "Inspect CCS1 A\nWorn · 55%");
     assert_eq!(first[1].1, Nacs);
-    assert_eq!(first[1].2, "Inspect NACS B  [I]\nCut");
+    assert_eq!(first[1].2, "Inspect NACS B [I]\nCut");
     assert_eq!(first[1].3, ButtonFace::DANGER.paint(Interaction::None).0);
     assert_ne!(first[0].3, first[1].3);
 
+    let session_visible = |world: &mut World| {
+        world
+            .query::<(&Section, &Node)>()
+            .iter(world)
+            .any(|(s, node)| matches!(s, Section::Session) && node.display != Display::None)
+    };
+    assert!(!session_visible(app.world_mut()));
+    app.world_mut().resource_mut::<UiScale>().0 = 390. / 900.;
+    let driver = app
+        .world_mut()
+        .spawn(Driver {
+            assigned_charger: Some(charger_entity),
+            ..default()
+        })
+        .id();
+    assert_eq!(buttons(&mut app)[1].2, "Inspect NACS B\nCut");
+    assert!(session_visible(app.world_mut()));
+
+    app.world_mut().despawn(driver);
+    app.world_mut().resource_mut::<UiScale>().0 = 1.;
     let mut unit = app.world_mut().get_mut::<Charger>(charger_entity).unwrap();
     unit.leads = Some(LeadSet::single(Nacs));
     unit.current_fault = None;
@@ -1674,8 +1712,9 @@ fn the_dock_tracks_the_installed_buttons_faults_and_refits_without_reopening() {
         .entity_mut(charger_entity)
         .remove::<SeveredCable>();
     let single = buttons(&mut app);
+    assert!(session_visible(app.world_mut()));
     assert_eq!(single.len(), 1);
     assert_eq!(single[0].1, Nacs);
-    assert_eq!(single[0].2, "Inspect NACS  [I]\n0% wear");
+    assert_eq!(single[0].2, "Inspect NACS [I]\n0% wear");
     assert_eq!(single[0].3, ButtonFace::STANDARD.paint(Interaction::None).0);
 }

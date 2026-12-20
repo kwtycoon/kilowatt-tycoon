@@ -4,9 +4,9 @@ Use this file to claim work, hand it off and decide whether to ship `v2.0.0`. Th
 
 ## Current priorities
 
-**35 of 50 tasks done · 15 open · Hold the release.** Updated 2026-12-20 at 21:26 UTC.
+**36 of 50 tasks done · 14 open · Hold the release.** Updated 2026-12-20 at 21:53 UTC.
 
-**Verified branch build.** All 16 [CI jobs for `0662272`](https://github.com/kwtycoon/kilowatt-tycoon/actions/runs/50679403486) passed, including deployment. The [paired game and embedded host](https://github.com/kwtycoon/kilowatt-tycoon/actions/runs/50679403486/artifacts/17388012574) passed archive and file checksums and 71 installed host tests.
+**Verified branch build.** All 16 [CI jobs for `4b61867`](https://github.com/kwtycoon/kilowatt-tycoon/actions/runs/50682439176) passed, including deployment. The [paired game and embedded host](https://github.com/kwtycoon/kilowatt-tycoon/actions/runs/50682439176/artifacts/17389251928) passed archive and file checksums and 71 installed host tests.
 
 **Branch builds.** Open the [latest v2 run](https://github.com/kwtycoon/kilowatt-tycoon/actions/workflows/ci.yml?query=branch%3Av2) and download the `kwt-web-integration` artifact for the commit under test. [Check the pair](../tools/network/integration.md) before installing it. Confirm the [deployed version](https://v2.kwtycoon.com/version.txt) separately. CI can upload the pair before the browser tests finish.
 
@@ -14,7 +14,7 @@ Use this file to claim work, hand it off and decide whether to ship `v2.0.0`. Th
 
 | Priority | What remains |
 | --- | --- |
-| Solo gameplay · [QA-001](#qa-001-play-a-solo-company-through-multiple-days) and [QA-002](#qa-002-verify-repairs-and-persistence) | Confirm a clean shutdown after fleet and hero play. The touch repair, first paid visit and two-process save and Continue checks passed. |
+| Solo gameplay · [QA-002](#qa-002-verify-repairs-and-persistence) | Confirm a clean shutdown after the hero repair. [Fleet play](#qa-001-play-a-solo-company-through-multiple-days), the touch repair, first paid visit and save recovery passed through exit. |
 | Rendering · [3D-002](#3d-002-verify-rendering-and-interaction) | Reproduce the flashing grid on the affected tablet, verify truck turns and compare the HUD with approved screenshots. |
 | Hardware · [PERF-001](#perf-001-resolve-startup-latency-and-meet-frame-budgets) and [QA-003](#qa-003-complete-the-platform-matrix) | Measure startup, input response and frame rates on real devices and complete the beta platform matrix. |
 | Setup · [DOC-001](#doc-001-verify-the-clean-checkout) | A fresh Linux checkout built, launched and passed 1,584 tests. Have a new contributor repeat the setup on a clean machine. |
@@ -26,11 +26,11 @@ Before shipping, verify the tagged Rust examples, repeat the connected checks on
 | [M1 Repository cleanup](#m1-repository-cleanup) | `alpha.1` | 1 week | 4 / 5 | A new contributor can build, test and launch from a clean checkout. |
 | [M2 Embeddable engine and server](#m2-embeddable-engine-and-server) | `alpha.2` | 2 weeks | 16 / 17 | External Rust and JS consumers run from tagged source and packages. The installed host passes [runtime](#sdk-005-verify-the-installed-host-in-workerd) and [protocol interoperability](#protocol-interoperability-gate) checks. |
 | [M3 Connected gameplay](#m3-connected-gameplay) | `alpha.3` | 2 weeks | 11 / 11 | Solo, controller and observer use the same game HUD. Two tabs can operate, observe and recover the same company. |
-| [M4 3D verification](#m4-3d-verification) | `beta.1` | 3 weeks | 2 / 7 | The [platform matrix](#platform-matrix), HUD comparisons and performance checks pass. |
+| [M4 3D verification](#m4-3d-verification) | `beta.1` | 3 weeks | 3 / 7 | The [platform matrix](#platform-matrix), HUD comparisons and performance checks pass. |
 | [M5 Maintenance and CI](#m5-maintenance-and-ci) | `rc.1` | 1 week | 1 / 5 | Contributors and CI can reproduce the release checks, including shared HUD regressions. |
 | [M6 Release and distribution](#m6-release-and-distribution) | `v2.0.0` | 1 week | 1 / 5 | The verified artifacts are published and the live smoke test passes. |
 
-All six milestones remain open. The count includes 49 required tasks and one recommended task, [SDK-006](#sdk-006-publish-deterministic-integration-scenarios). The original ten-week estimate assumed one developer and predates the protocol and shared HUD gates. [Deferred work](#deferred-work) stays outside the counts and gates.
+M3 has passed its gameplay checks. The other five milestones remain open. The count includes 49 required tasks and one recommended task, [SDK-006](#sdk-006-publish-deterministic-integration-scenarios). The original ten-week estimate assumed one developer and predates the protocol and shared HUD gates. [Deferred work](#deferred-work) stays outside the counts and gates.
 
 ## Release assessment
 
@@ -527,8 +527,11 @@ Use the [architecture test guide](ARCHITECTURE.md#small-verification-loops), [na
 ### 3D-002 Verify rendering and interaction
 
 - [ ] **In progress** · Codex · `v2` · 2026-12-20
-  - [ ] **In progress** · Codex · Give Focus, Meter and Cable distinct, readable buttons on the charger panel. Limit connector inspection to Plug & pinout and Fit test. Verify desktop and landscape touch controls, live readings and local-only changes.
-  - Evidence — `0662272` · [Solo inspection](../v2/tests/inspection-3d.mjs) passed in Chromium and Firefox with the installed game. At 844 × 390, changing between J1772 and CCS1 inlets, checking the fit and closing inspection restored the original speed and cash. The Meter shortcut wrapped on the phone. Verify the compact labels and larger touch controls in the next build.
+  - [x] Give Focus, Meter and Cable a dedicated row. Limit connector inspection to Plug & pinout and Fit test. Verify desktop and landscape touch controls, live readings and local-only changes.
+  - Evidence — The [installed inspection cases](../v2/tests/inspection-3d.mjs) passed in Chromium and Firefox on `0662272`. Both tabs inspected different leads without changing the station. At 844 × 390 the Meter shortcut wrapped. With `4b61867` both browsers showed one-line labels, switched between the meter, cable and charger by touch, compared both AC inlet choices and restored solo speed and cash. The charger panel disappears while the two-tab inspector is open.
+  - Evidence — Native Linux Mesa, build `9b3d3dfa8f66d303…`. The [management check](../v2/live/management_test.rs) verified charger navigation, cable purchase and refund, dispatch, meter readings and a clean process exit. The close-up showed 138 kW on both the cabinet and the charger panel. Meter and Cable each changed to Back in their own view.
+  - [ ] **In progress** · Codex · Make all repair actions reachable from the edge of the larger charger panel at 844 × 390. Keep active visits visible when a charger develops a fault.
+  - Reproduction — On `4b61867`, use a connected Express site with cable damage on A. The empty session left Dispatch below the fold. A swipe at x=829 from y=288 to y=124 left Dispatch at y=376. The [pointer regression](../src/states/mod.rs) measured zero movement at the scaled edge. It passes locally after applying the panel transform. Repeat the swipe with the packaged game and open Usage history without issuing a station command.
   - [ ] **In progress** · Codex (fleet turns) · `v2` · 2026-12-20 · Correct semitrailer tracking through the entrance turn and verify both game speeds.
   - [ ] Diagnose the flashing grid of squares across the tablet screen on published build `d9e6901`. Compare the picker, gameplay and HUD, record the device and browser and confirm the fix on affected hardware.
   - [x] Put Show hints and Hide hints beside the Garage repair actions. Keep G and check the control on desktop and touch during a job.
@@ -575,13 +578,13 @@ Use the [architecture test guide](ARCHITECTURE.md#small-verification-loops), [na
 
 ### QA-001 Play a solo company through multiple days
 
-- [ ] **In progress** · Codex · `v2` · 2026-12-20
+- [x] **Done** · Codex · `v2` · 2026-12-20
   - [x] Rent seven properties, reload and revisit all eight in one company. Check site identity, cash and the active view.
   - [x] Run one scripted day per property and a separate tour with ordinary demand. Check paid visits, overnight cleanup and return to First Street.
   - [x] Play all 224 weekly combinations with their own cash and power budgets.
   - [x] Complete one player-led run through operator choice, tutorial, build, rotate, cable, cancel, sell and rebuild. Trace a driver through traffic, parking, charging, release and departure.
-  - [ ] Check transformers, phase balance, caps, batteries, solar, utility bills, pricing, expenses and ledger totals. Close the day, expand to another lot and verify bookings, fleet work and challenges.
-  - Follow-up — 2026-12-20 · On Linux, `fleet-fast` settled all 33 visits, verified both reports and restored the company. The process then aborted at shutdown with `double free or corruption (!prev)`. Repeat through a clean process exit and investigate any recurrence.
+  - [x] Check transformers, phase balance, caps, batteries, solar, utility bills, pricing, expenses and ledger totals. Close the day, expand to another lot and verify bookings, fleet work and challenges.
+  - Evidence — 2026-12-20 · Linux Mesa, `86f3d50`, binary `3bc57d693e670963…`. The [two-day fleet run](../v2/live/fleet_test.rs) delivered 2,320.32 kWh to eight Metro Transit buses and 89.27 kWh to 25 GrabFood vehicles. All 33 paid, none missed their window and neither close left unsettled work. Both reports, scrolling, Continue and process exit passed with swap disabled for the process. An earlier Linux run aborted at shutdown with `double free or corruption (!prev)`. The cause remains unknown.
   - [x] Check the build quote, cancellation, sale and rebuild through the production tutorial.
   - [x] Reconcile charging, idle fees, repairs, maintenance, utility charges, carbon credits and expansion across two closes in one company.
   - [x] Exercise AC phase loads and DC input limits, storage, solar, utility settlement, fleet bookings and all eight sites under slow frames.
@@ -601,7 +604,7 @@ Use the [architecture test guide](ARCHITECTURE.md#small-verification-loops), [na
   - [x] Load [current company fixtures](../src/save/tests/recovery.rs), recover a damaged head from backup and reject unsupported formats. Confirm a restored company can rent Canal Street without an automatic purchase.
   - [x] On a full browser store, preserve both saves through a failed write, retry and cancelling a new company.
   - [x] Exercise manual save, morning checkpoint, mid-shift restart and next-day Continue using disposable saves. Verify the recovery prompts protect the original data.
-  - Evidence — 2026-12-20 · Native Linux, working tree over `d9e6901`, isolated saves. The [two-process return run](../v2/live/return_test.rs) closed day one with 13 sessions and 1,160.27 kWh. A fresh process cancelled replacement, continued day two, accepted Night Owl Cabs and saved manually. Leaving mid-charge and choosing Continue restored the opening clock, company, cash, equipment and accepted booking. Day two closed with 13 sessions, 1,273.04 kWh and a returning customer. The day-three checkpoint was visible in the company menu.
+  - Evidence — 2026-12-20 · Native Linux, working tree over `d9e6901`, isolated saves and swap disabled for the processes. The [two-process return run](../v2/live/return_test.rs) closed day one with 13 sessions and 1,160.27 kWh. A fresh process cancelled replacement, continued day two, accepted Night Owl Cabs and saved manually. Leaving mid-charge and choosing Continue restored the opening clock, company, cash, equipment and accepted booking. Day two closed with 13 sessions, 1,273.04 kWh and a returning customer. The day-three checkpoint appeared in the company menu. The separate weekly fixture recorded a three-day personal best of 12 on-time visits. Both processes exited successfully.
   - [x] Quote stolen cable parts by model in both daily reports. Check the crew invoice separately.
   - [x] Protect both company copies when cancelling a replacement by touch with the mouse over Start new game.
   - [x] Dismiss the work order, settle one technician invoice, resume charging and preserve the company in each practice scenario.

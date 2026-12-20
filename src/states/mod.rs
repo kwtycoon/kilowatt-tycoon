@@ -357,21 +357,17 @@ pub(crate) fn ui_touch_scroll_system(
 
     if pointer.just_pressed {
         let mut best: Option<(Entity, f32)> = None;
-        for (entity, _scroll, node, computed, ugt) in scrollable.iter() {
-            if node.overflow.y != OverflowAxis::Scroll {
+        for (entity, _scroll, node, computed, transform) in scrollable.iter() {
+            // A compact HUD can enlarge just the charger panel. Hit-test
+            // the same transformed surface as its buttons.
+            if node.overflow.y != OverflowAxis::Scroll
+                || !computed.contains_point(*transform, pos * dpr)
+            {
                 continue;
             }
-            let size = computed.size() / dpr;
-            let center = ugt.translation / dpr;
-            let half = size * 0.5;
-            let min = center - half;
-            let max = center + half;
-
-            if pos.x >= min.x && pos.x <= max.x && pos.y >= min.y && pos.y <= max.y {
-                let area = size.x * size.y;
-                if best.is_none_or(|(_, a)| area < a) {
-                    best = Some((entity, area));
-                }
+            let area = computed.size().element_product() * transform.matrix2.determinant().abs();
+            if best.is_none_or(|(_, a)| area < a) {
+                best = Some((entity, area));
             }
         }
 
@@ -420,13 +416,65 @@ pub(crate) fn ui_touch_scroll_system(
     }
     state.scrolling = true;
 
-    if let Ok((_entity, mut scroll_pos, _node, computed, _ugt)) = scrollable.get_mut(target) {
+    if let Ok((_entity, mut scroll_pos, _node, computed, transform)) = scrollable.get_mut(target)
+        && let Some(inverse) = transform.try_inverse()
+    {
         let isf = computed.inverse_scale_factor();
-        let scroll_dy = -raw_dy * dpr * isf;
+        let scroll_dy = inverse.transform_vector2(Vec2::new(0., -raw_dy * dpr)).y * isf;
 
         let content_h = computed.content_size().y;
         let visible_h = computed.size().y;
         let max_scroll = ((content_h - visible_h) * isf).max(0.0);
         scroll_pos.y = (scroll_pos.y + scroll_dy).clamp(0.0, max_scroll);
     }
+}
+
+#[cfg(test)]
+#[test]
+fn a_scaled_dock_scrolls_from_its_visible_edge_at_finger_speed() {
+    use crate::helpers::pointer::GamePointer;
+    use bevy::{math::Affine2, ui::UiGlobalTransform, window::PrimaryWindow};
+
+    let mut app = App::new();
+    app.init_resource::<TouchScrollState>()
+        .add_systems(Update, ui_touch_scroll_system);
+    let mut window = Window::default();
+    window.resolution.set_scale_factor_override(Some(2.));
+    app.world_mut().spawn((window, PrimaryWindow));
+    let dock = app
+        .world_mut()
+        .spawn((
+            Node {
+                overflow: Overflow::scroll_y(),
+                ..default()
+            },
+            ComputedNode {
+                size: vec2(200., 200.),
+                content_size: vec2(200., 400.),
+                inverse_scale_factor: 1.,
+                ..default()
+            },
+            UiGlobalTransform::from(Affine2::from_scale_angle_translation(
+                Vec2::splat(1.25),
+                0.,
+                vec2(400., 300.),
+            )),
+        ))
+        .id();
+    // At 2× the right edge moves from x=250 to x=262.5 on the phone.
+    app.insert_resource(GamePointer {
+        screen_position: Some(vec2(260., 175.)),
+        just_pressed: true,
+        pressed: true,
+        is_touch: true,
+        ..default()
+    });
+    app.update();
+    let mut pointer = app.world_mut().resource_mut::<GamePointer>();
+    pointer.just_pressed = false;
+    pointer.screen_position = Some(vec2(260., 150.));
+    app.update();
+    // 25 logical pixels × 2 device pixels / 1.25 panel scale.
+    let offset = app.world().get::<ScrollPosition>(dock).unwrap().y;
+    assert!((offset - 40.).abs() < 0.001, "scroll offset {offset}");
 }
