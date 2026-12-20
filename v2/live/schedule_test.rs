@@ -80,7 +80,7 @@ fn imported_lot_uses_the_game_plugins_and_temporary_company() {
     assert!(app.is_plugin_added::<kilowatt_tycoon::save::SavePlugin>());
     assert!(
         !app.world()
-            .contains_resource::<kilowatt_tycoon::api::SupabaseConfig>()
+            .contains_resource::<kilowatt_tycoon::api::LeaderboardService>()
     );
     let clock = app
         .world()

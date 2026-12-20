@@ -51,7 +51,7 @@ pub(super) fn install(app: &mut App) {
     }
     kilowatt_tycoon::save::temporary_company(app);
     app.world_mut()
-        .remove_resource::<kilowatt_tycoon::api::SupabaseConfig>();
+        .remove_resource::<kilowatt_tycoon::api::LeaderboardService>();
     app.init_resource::<Practice>()
         .configure_sets(
             Update,

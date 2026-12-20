@@ -86,10 +86,25 @@ The solo game uses the same engine rules and company data types, but runs them i
 | Output | Contents | Where it goes |
 | --- | --- | --- |
 | `target/kwt-game-web.tar.gz` | The browser game, for solo, imported and connected play | Your public web server |
-| `target/kwt-host.tar.gz` | `@kwt/host`: Company, OCPP and OCPI compiled to Wasm, with Node helpers and examples | Your private server. Never serve it publicly |
+| `target/kwt-host.tar.gz` | `@kwt/host`: Company, OCPP and OCPI compiled to Wasm, with Node helpers and examples | Your private server. Never put it in the game's web root |
 | `target/kwt-web-release.json` | Versions and checksums for the pair | Keep it with both archives |
 
 `@kwt/host` is not on npm. Install it from the archive. CI also attaches a tested pair to each non-pull-request run for 14 days.
+
+### The v2 site
+
+Each push to `v2` is published as soon as the game and host are built to [v2.kwtycoon.com](https://v2.kwtycoon.com) and [v2.kilowatttycoon.com](https://v2.kilowatttycoon.com) by the [deploy scripts](../tools/cloudflare/deploy.mjs). The browser tests check the same files alongside and don't hold up the deploy. The site is solo play only, with no host behind it.
+
+| Part | Served from |
+| --- | --- |
+| Game files up to 25 MiB | Static assets of the Cloudflare Worker |
+| Larger game files | R2 bucket `kwt-v2-builds`, through the [Worker](../tools/cloudflare/worker.mjs) |
+| [`/artifacts/`](https://v2.kwtycoon.com/artifacts/) | The game, host SDK, manifest and checksums, from R2. The last 10 builds stay at `/artifacts/COMMIT/FILE` |
+| `/api/leaderboard` | A [SQLite Durable Object](../tools/cloudflare/leaderboard.mjs) in the same Worker, shared by both domains |
+
+The deployed page names its leaderboard in `data-leaderboard`. Any other copy of the build has none and never posts scores. A native build can set `KWT_LEADERBOARD_URL`.
+
+CI needs the secrets `CF_ACCOUNT_ID` and `CF_API_TOKEN`. The token needs edit access to Workers Scripts and Workers R2 Storage.
 
 ## The game clients
 

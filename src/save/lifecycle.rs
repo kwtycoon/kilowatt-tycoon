@@ -20,7 +20,7 @@ struct AccountBeforeWeek(PlayerProfile, AchievementState);
 #[derive(Resource)]
 pub(super) struct BeforeExplore {
     files: Files,
-    api: Option<crate::api::SupabaseConfig>,
+    api: Option<crate::api::LeaderboardService>,
     profile: PlayerProfile,
     badges: AchievementState,
     units: UnitSystem,

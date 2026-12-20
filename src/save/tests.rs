@@ -1450,7 +1450,7 @@ fn a_year_of_metered_sales_and_expenses_keeps_a_compact_balanced_history() {
 
 #[test]
 fn explore_suspends_the_company_and_restores_continue_on_exit() {
-    use crate::api::SupabaseConfig;
+    use crate::api::LeaderboardService;
     let folder = TestFolder::new();
     let mut app = boot_in_view(&folder, Launch::New, true);
     add_sites(app.world_mut(), &[SiteArchetype::ParkingLot]);
@@ -1460,14 +1460,14 @@ fn explore_suspends_the_company_and_restores_continue_on_exit() {
     let mut app = boot_in_view(&folder, Launch::Home, true);
     app.add_systems(Update, lifecycle::reset);
     app.update(); // first boot
-    app.insert_resource(SupabaseConfig::new("test", "test"));
+    app.insert_resource(LeaderboardService::new("test"));
     app.insert_resource(SetupStep::CharacterSelection);
     app.world_mut().write_message(SaveAction::Explore);
     actions(app.world_mut());
     app.update();
     let w = app.world_mut();
     lifecycle::launch(w);
-    assert!(!w.contains_resource::<SupabaseConfig>());
+    assert!(!w.contains_resource::<LeaderboardService>());
     assert_eq!(w.resource::<CompanySaves>().status, SaveStatus::Disabled);
     assert!(w.resource::<CompanySaves>().summary.is_none());
     add_sites(w, &[SiteArchetype::GasStation]);
@@ -1478,7 +1478,7 @@ fn explore_suspends_the_company_and_restores_continue_on_exit() {
     app.update();
     let w = app.world_mut();
     lifecycle::launch(w);
-    assert!(w.contains_resource::<SupabaseConfig>());
+    assert!(w.contains_resource::<LeaderboardService>());
     assert!(w.resource::<CompanySaves>().show_continue);
     assert_eq!(std::fs::read(slot).unwrap(), paid);
     assert!(!folder.0.join("kwtycoon.company.b").exists());

@@ -104,7 +104,7 @@ fn start(app: &mut App, opening: Opening) {
     app.insert_resource(opening);
     kilowatt_tycoon::save::temporary_company(app);
     app.world_mut()
-        .remove_resource::<kilowatt_tycoon::api::SupabaseConfig>();
+        .remove_resource::<kilowatt_tycoon::api::LeaderboardService>();
 }
 
 fn operator(

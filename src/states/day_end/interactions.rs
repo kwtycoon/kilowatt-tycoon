@@ -101,10 +101,10 @@ pub(crate) fn auto_submit_score_on_day_end(
     mut commands: Commands,
     game_state: Res<crate::resources::GameState>,
     player_profile: Res<crate::resources::PlayerProfile>,
-    supabase_config: Option<Res<crate::api::SupabaseConfig>>,
+    leaderboard_service: Option<Res<crate::api::LeaderboardService>>,
     mut leaderboard_data: ResMut<crate::resources::LeaderboardData>,
 ) {
-    if let Some(config) = supabase_config.as_ref() {
+    if let Some(config) = leaderboard_service.as_ref() {
         let cumulative_score = game_state.calculate_cumulative_score();
 
         info!(
@@ -145,7 +145,7 @@ pub(crate) fn auto_submit_score_on_day_end(
 
         leaderboard_data.last_fetched_at_secs = None;
     } else {
-        info!("Supabase not configured, skipping score submission");
+        info!("No leaderboard, skipping score submission");
     }
 }
 

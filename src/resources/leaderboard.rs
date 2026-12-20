@@ -6,18 +6,10 @@ use serde::{Deserialize, Serialize};
 /// A single leaderboard entry
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LeaderboardEntry {
-    /// Unique identifier from Supabase
-    pub id: String,
     /// Player's display name
     pub player_name: String,
     /// Player's score
     pub score: i64,
-    /// ISO 8601 timestamp when first submitted (may be null if not set in DB)
-    #[serde(default)]
-    pub submitted_at: Option<String>,
-    /// ISO 8601 timestamp when last updated (may be null if not set in DB)
-    #[serde(default)]
-    pub updated_at: Option<String>,
 }
 
 /// Resource containing leaderboard data
@@ -119,11 +111,8 @@ mod tests {
 
     fn make_entry(name: &str, score: i64) -> LeaderboardEntry {
         LeaderboardEntry {
-            id: format!("id-{}", name),
             player_name: name.to_string(),
             score,
-            submitted_at: None,
-            updated_at: None,
         }
     }
 

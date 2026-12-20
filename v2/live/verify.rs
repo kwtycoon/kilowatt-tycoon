@@ -141,7 +141,7 @@ pub(super) fn install(app: &mut App) {
     );
     parking_test::trace_if_requested(app);
     app.world_mut()
-        .remove_resource::<kilowatt_tycoon::api::SupabaseConfig>();
+        .remove_resource::<kilowatt_tycoon::api::LeaderboardService>();
     // Supply incidents explicitly. A random cable theft during a route
     // changes the assigned bay and cannot be used to test its clearance.
     app.configure_sets(

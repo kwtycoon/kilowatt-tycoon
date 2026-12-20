@@ -28,6 +28,9 @@ jobs:
       - name: Validate asset manifest
         run: python tools/validate_manifest.py
 
+      - name: Check the Cloudflare deploy scripts
+        run: node --test tools/cloudflare/test.mjs
+
   check-kwwhat:
     if: github.event_name != 'workflow_dispatch'
     name: Check browser analytics
@@ -481,3 +484,47 @@ jobs:
             echo "::error::Playwright exceeded its 20-minute budget, including browser setup and queues."
             exit 1
           fi
+
+  # Fast track: publish the pair as soon as it is built. The browser tests run
+  # on the same files alongside. Add e2e-mobile to needs to wait for them.
+  deploy-v2:
+    name: Deploy v2.kwtycoon.com
+    needs: [production-game, production-host]
+    if: github.ref == 'refs/heads/v2' && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment:
+      name: v2
+      url: https://v2.kwtycoon.com
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: production-*
+          path: target
+          merge-multiple: true
+
+      - name: Verify the release pair and split it for Cloudflare
+        env:
+          GAME_SHA: ${{ needs.production-game.outputs.digest }}
+          HOST_SHA: ${{ needs.production-host.outputs.digest }}
+        run: |
+          echo "$GAME_SHA  target/kwt-game-web.tar.gz" | sha256sum -c -
+          echo "$HOST_SHA  target/kwt-host.tar.gz" | sha256sum -c -
+          mkdir -p target/kwt-game-web
+          tar -xzf target/kwt-game-web.tar.gz -C target/kwt-game-web
+          tar -xzf target/kwt-host.tar.gz -C target
+          node tools/network/release.mjs pair target
+          node tools/cloudflare/build.mjs target "$GITHUB_SHA" "$RUNNER_TEMP/cloudflare"
+
+      - name: Upload to R2, deploy the Worker and check both domains
+        env:
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          CF_WORKER_NAME: ${{ vars.CF_WORKER_NAME }}
+        run: |
+          node tools/cloudflare/deploy.mjs "$RUNNER_TEMP/cloudflare"
+          printf '### [Play v2](https://v2.kwtycoon.com) · [Downloads](https://v2.kwtycoon.com/artifacts/)\n' >> "$GITHUB_STEP_SUMMARY"

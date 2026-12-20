@@ -4,7 +4,7 @@
 use bevy::{ecs::hierarchy::ChildSpawnerCommands, prelude::*, ui::FocusPolicy};
 use kilowatt_tycoon::ui::input::{Button, Interaction};
 use kilowatt_tycoon::{
-    api::SupabaseConfig,
+    api::LeaderboardService,
     resources::{
         AchievementContext, AchievementKind, AchievementProgress, AchievementState,
         AchievementTier, GameState, LeaderboardData, MultiSiteManager,
@@ -361,7 +361,7 @@ fn render(
     sites: Res<MultiSiteManager>,
     history: Query<&NoticeHistory>,
     data: Res<LeaderboardData>,
-    service: Option<Res<SupabaseConfig>>,
+    service: Option<Res<LeaderboardService>>,
     time: Res<Time>,
 ) {
     let panel = current.iter().next();

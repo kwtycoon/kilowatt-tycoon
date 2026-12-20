@@ -1,6 +1,6 @@
 # Kilowatt Tycoon web integration build
 
-This directory contains a matched game, host SDK and release manifest. Keep the directory private. Only serve the unpacked game.
+This directory contains a matched game, host SDK and release manifest. On your own site, serve only the unpacked game, never this directory.
 
 ## Start a local company
 

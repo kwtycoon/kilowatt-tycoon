@@ -36,7 +36,7 @@ struct Shoot {
 pub(super) fn install(app: &mut App) {
     app.insert_resource(super::hud::Photographing);
     app.world_mut()
-        .remove_resource::<kilowatt_tycoon::api::SupabaseConfig>();
+        .remove_resource::<kilowatt_tycoon::api::LeaderboardService>();
     app.add_systems(Startup, (studio, isolate).chain())
         .add_systems(Update, capture);
 }

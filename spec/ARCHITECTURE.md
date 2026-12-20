@@ -213,7 +213,7 @@ Bevy evaluates a shared run condition once for a whole group. If one system remo
 | `GameState` | Economy (cash, revenue), reputation, session stats, daily history |
 | `MultiSiteManager` | Multi-site management (owned sites, viewed site) |
 | `BuildState` | Build mode state (open/closed, placement mode) |
-| `PlayerProfile` | Character selection, player name, Supabase ID |
+| `PlayerProfile` | Character selection, player name, leaderboard ID |
 
 ### Per-Site State (in `SiteState`)
 
@@ -378,8 +378,8 @@ Transformer logic also belongs to the site root. A placement keeps its live enti
 `src/audio/effects.rs` combines `PlaySfx` requests with charging, fault and repair messages. It selects one cue by priority and limits repeats in real time. Desktop and browser players cache the synthesized cues on first use. The [generation tools](../tools/audio/README.md) run separately from the game.
 
 ### API (`src/api/`)
-- `ApiPlugin`: Supabase integration for leaderboards
-- `SupabaseConfig` resource: API configuration
+- `ApiPlugin`: finds the online leaderboard, if the page or `KWT_LEADERBOARD_URL` names one
+- `LeaderboardService` resource: the endpoint. Absent means no online leaderboard
 - `leaderboard.rs`: Fetch and submit scores
 
 ### Protocols

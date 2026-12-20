@@ -3,7 +3,7 @@
 use bevy::prelude::*;
 use bevy::tasks::Task;
 
-use crate::api::{SupabaseConfig, fetch_leaderboard};
+use crate::api::{LeaderboardService, fetch_leaderboard};
 use crate::resources::{LeaderboardData, LeaderboardEntry, PlayerProfile};
 use crate::ui::LeaderboardModalState;
 
@@ -76,7 +76,7 @@ pub fn fetch_leaderboard_on_modal_open(
     mut commands: Commands,
     modal_state: Res<LeaderboardModalState>,
     mut leaderboard_data: ResMut<LeaderboardData>,
-    supabase_config: Option<Res<SupabaseConfig>>,
+    leaderboard_service: Option<Res<LeaderboardService>>,
     existing_tasks: Query<Entity, With<LeaderboardFetchTask>>,
     time: Res<Time>,
 ) {
@@ -92,10 +92,10 @@ pub fn fetch_leaderboard_on_modal_open(
 
     let now = time.elapsed_secs_f64();
 
-    // Check if we have Supabase configured
-    let Some(config) = supabase_config else {
+    // Check if this copy of the game has a leaderboard
+    let Some(config) = leaderboard_service else {
         if leaderboard_data.error.is_none() {
-            leaderboard_data.set_error("Leaderboard service not configured", now);
+            leaderboard_data.set_error("This copy of the game has no online leaderboard", now);
         }
         return;
     };

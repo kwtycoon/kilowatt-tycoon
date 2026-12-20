@@ -54,9 +54,6 @@ jobs:
 
       - name: Build WASM
         run: trunk build --locked --release
-        env:
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
 
       - name: Copy CNAME to dist
         run: cp CNAME dist/

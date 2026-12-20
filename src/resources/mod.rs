@@ -87,7 +87,7 @@ impl Plugin for ResourcesPlugin {
             .init_resource::<TutorialState>()
             // Achievement tracking
             .init_resource::<AchievementState>()
-            // Player profile (character selection, name, and Supabase ID)
+            // Player profile (character selection, name, and leaderboard ID)
             .insert_resource(PlayerProfile::new())
             // Leaderboard data
             .init_resource::<LeaderboardData>()

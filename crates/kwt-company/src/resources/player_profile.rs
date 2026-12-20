@@ -134,7 +134,7 @@ pub struct PlayerProfile {
     pub character: Option<CharacterKind>,
     /// Player's entered name (defaults to "Player" if not set)
     pub name: String,
-    /// UUID from Supabase after first leaderboard submission
+    /// Private ID from the first leaderboard submission. It lets later days raise the score
     pub player_id: Option<String>,
 }
 
