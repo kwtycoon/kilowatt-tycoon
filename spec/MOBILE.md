@@ -299,7 +299,16 @@ python3 tools/network/check_game.py --mobile
 
 The runner verifies the release manifest and both archives. It serves `kwt-game-web/` from the build directory on a private loopback port and passes that URL to Playwright. Set `CARGO_TARGET_DIR` to test a pair outside `target/`. An explicit `BASE_URL` disables the development server in Playwright.
 
-Both suites pin the same Playwright version so CI installs Chromium once. The five mobile projects emulate phones and tablets in Chromium with SwiftShader. They run on one worker with one diagnostic retry. A flaky result still fails the check. Each spec selects the projects it exercises. CI uploads `browser-tests/mobile.log` and failure screenshots and traces under `browser-tests/mobile/`. Real-device testing remains in the [platform matrix](V2_RELEASE_PLAN.md#platform-matrix).
+Both suites pin the same Playwright version. The five mobile projects emulate phones and tablets in Chromium with SwiftShader. Each spec selects the projects it exercises. Each runner uses one worker and one diagnostic retry. A flaky result still fails the check. Real-device testing remains in the [platform matrix](V2_RELEASE_PLAN.md#platform-matrix).
+
+CI builds the game and hosts in parallel. Each browser job checks the archive digests before unpacking them. The [runner](../tools/network/check_game.py) interleaves Playwright’s project-qualified test list across mobile jobs so the longer phone flows run concurrently. Use the group from the failing job to repeat it on a local release pair.
+
+```sh
+python3 tools/network/check_game.py --matrix push
+python3 tools/network/check_game.py --browser chromium --group mobile-1
+```
+
+The job uploads the selected tests, log and failure traces and screenshots under `browser-tests/`. Running `--mobile` locally still runs every mobile project in one invocation.
 
 ---
 

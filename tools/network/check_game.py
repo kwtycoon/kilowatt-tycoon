@@ -1,7 +1,9 @@
 """Run the production game and installed host together on loopback."""
 
 import argparse
+import json
 import os
+import re
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -12,6 +14,35 @@ from threading import Thread
 
 ROOT = Path(__file__).resolve().parents[2]
 BROWSERS = ("chromium", "firefox")
+# Queue the slowest two-tab scenarios first when runners are scarce.
+DESKTOP_GROUPS = {
+    "network": ("network",),
+    "service": ("service",),
+    "pricing": ("pricing",),
+    "hosts": ("solo", "embedded"),
+    "explore": ("explore", "frostpeak"),
+    "charging": ("charging",),
+}
+MOBILE_GROUPS = tuple(f"mobile-{i}" for i in range(1, 8))
+
+
+def ci_matrix(event):
+    desktop = [(browser, group) for group in DESKTOP_GROUPS for browser in reversed(BROWSERS)]
+    if event == "pull_request":
+        desktop = [("chromium", "hosts")]
+    jobs = desktop + [("chromium", group) for group in MOBILE_GROUPS]
+    return {"include": [{"browser": browser, "group": group} for browser, group in jobs]}
+
+
+def mobile_tests(listing, group):
+    # Most long flows run only on the first phone profile. Interleave the
+    # project-qualified Playwright list so contiguous device blocks cannot
+    # put all those flows on a single runner.
+    rows = [line.strip() for line in listing.splitlines() if line.lstrip().startswith("[")]
+    total = re.search(r"^Total: (\d+) tests? in ", listing, re.MULTILINE)
+    if not total or int(total[1]) != len(rows) or len(set(rows)) != len(rows) or len(rows) < len(MOBILE_GROUPS):
+        raise ValueError("Incomplete or duplicate Playwright test list")
+    return rows[MOBILE_GROUPS.index(group)::len(MOBILE_GROUPS)]
 
 
 class GameServer(ThreadingHTTPServer):
@@ -57,18 +88,28 @@ def run_suite(browser, cases, target, url, soak_minutes=None):
     return run_logged(command, ROOT, env, output / ("soak.log" if soak_minutes else "browser.log"))
 
 
-def run_mobile(target, url):
+def run_mobile(target, url, group=None):
     directory = ROOT / "tests/e2e"
     cli = directory / "node_modules/@playwright/test/cli.js"
     if not cli.is_file():
         sys.exit("Install the mobile suite with npm ci --prefix tests/e2e")
     artifacts = target / "browser-tests"
     env = dict(os.environ, CI="true", BASE_URL=url.rstrip("/"), KW_E2E_MODE="swiftshader")
-    command = ["node", str(cli), "test", "--fail-on-flaky-tests", "--output", str(artifacts / "mobile")]
+    name = group or "mobile"
+    command = ["node", str(cli), "test"]
+    if group:
+        listing = subprocess.check_output(
+            [*command, "--list", "--reporter=list"], cwd=directory, env=dict(env, FORCE_COLOR="0"), text=True
+        )
+        selection = artifacts / f"{name}.list"
+        selection.parent.mkdir(parents=True, exist_ok=True)
+        selection.write_text("\n".join(mobile_tests(listing, group)) + "\n", encoding="utf-8")
+        command.extend(["--test-list", str(selection)])
+    command.extend(["--fail-on-flaky-tests", "--output", str(artifacts / name)])
     if not env.get("GITHUB_ACTIONS"):
         command.append("--reporter=list")
     print(f"Running mobile Chromium at {url} with {target}", flush=True)
-    return run_logged(command, directory, env, artifacts / "mobile.log")
+    return run_logged(command, directory, env, artifacts / f"{name}.log")
 
 
 def run_logged(command, directory, env, path):
@@ -90,6 +131,8 @@ def main():
     parser.add_argument("--native-host", type=Path, metavar="FILE",
                         help="also run the loopback test against a compiled Rust game_host")
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--matrix", choices=("push", "pull_request"), help="print the CI job matrix and exit")
+    mode.add_argument("--group", choices=(*DESKTOP_GROUPS, *MOBILE_GROUPS), help="one CI browser group")
     mode.add_argument("--mobile", action="store_true", help="only the CI phone and tablet projects")
     mode.add_argument("--smoke", action="store_true", help="only solo and installed two-tab Manage")
     mode.add_argument(
@@ -97,6 +140,11 @@ def main():
         help="sustain repairs and charging for 5 to 120 minutes per browser, default 120",
     )
     args = parser.parse_args()
+    if args.matrix:
+        print(json.dumps(ci_matrix(args.matrix)))
+        return
+    if args.group in MOBILE_GROUPS and (args.native_host or args.browser != "chromium"):
+        parser.error("mobile groups require --browser chromium without a native host")
     if args.mobile and (args.native_host or args.browser):
         parser.error("--mobile runs its own Chromium projects without a native host")
     if args.native_host:
@@ -109,11 +157,11 @@ def main():
     if not (target / "kwt-web-release.json").is_file():
         parser.error(f"missing game and host under {target}. Build both with make web")
     subprocess.run(["node", "tools/network/release.mjs", "verify", target], cwd=ROOT, check=True)
-    cases = ["solo", "embedded"]
+    cases = [case for group in DESKTOP_GROUPS.values() for case in group]
     if args.soak:
         cases = ["soak"]
-    elif not args.smoke:
-        cases.extend(["charging", "explore", "frostpeak", "network", "pricing", "service"])
+    elif args.smoke or args.group in DESKTOP_GROUPS:
+        cases = DESKTOP_GROUPS[args.group or "hosts"]
     browsers = BROWSERS if args.browser in (None, "both") else (args.browser,)
     handler = partial(GameFiles, directory=target / "kwt-game-web")
     failed = []
@@ -122,8 +170,8 @@ def main():
         thread.start()
         try:
             url = f"http://127.0.0.1:{server.server_port}/"
-            if args.mobile:
-                if run_mobile(target, url):
+            if args.mobile or args.group in MOBILE_GROUPS:
+                if run_mobile(target, url, args.group):
                     failed.append("mobile")
             else:
                 for browser in browsers:

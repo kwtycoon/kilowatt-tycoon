@@ -198,21 +198,6 @@ jobs:
       - name: Run game commands and resume the company in a fresh Wasm guest
         run: sh tools/network/test-company.sh
 
-      - name: Install the pinned schema and TypeScript tools
-        run: npm ci --prefix v2 --ignore-scripts --no-audit --no-fund
-
-      - name: Build the renderer-free company package and exercise OCPP and OCPI
-        run: make web-host
-
-      - name: Check installed host types, manifest and offline imports
-        run: sh tools/network/test-package.sh
-
-      - name: Replace a workerd isolate mid-charge with the installed host
-        run: |
-          npm install --prefix "$RUNNER_TEMP/runtime" --ignore-scripts --no-fund --no-audit workerd@1.20261217.1
-          export WORKERD="$RUNNER_TEMP/runtime/node_modules/@cloudflare/workerd-linux-64/bin/workerd"
-          python3 tools/network/workerd/test.py
-
       - name: Check the full browser game
         run: cargo check --locked --target wasm32-unknown-unknown --features v2 --bin kilowatt_tycoon
 
@@ -246,44 +231,40 @@ jobs:
         run: cargo test --locked --target wasm32-unknown-unknown --profile wasm-dev --test wasm_integration
 
 
-  e2e-mobile:
-    name: Production game and mobile Playwright
-    # The Chromium build in tests/e2e supports Ubuntu 24.04.
+  # Build both archives once for this commit. The browser jobs verify the
+  # producers' digests before unpacking and testing the same release pair.
+  production-game:
+    name: Build production game
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      digest: ${{ steps.game.outputs.digest }}
+      started: ${{ steps.plan.outputs.started }}
     steps:
       - uses: actions/checkout@v7
+      - id: plan
+        run: |
+          echo "started=$(date +%s)" >> "$GITHUB_OUTPUT"
+          echo "matrix=$(python3 tools/network/check_game.py --matrix "$GITHUB_EVENT_NAME")" >> "$GITHUB_OUTPUT"
 
-      - name: Set up Node.js
-        uses: actions/setup-node@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: '24'
           cache: npm
-          cache-dependency-path: |
-            tests/e2e/package-lock.json
-            v2/package-lock.json
-
-      - name: Install web asset tools
-        run: npm ci --prefix v2
+          cache-dependency-path: v2/package-lock.json
+      - run: npm ci --prefix v2 --no-audit --no-fund
 
       - name: Check production models and the site import contract
         run: npm test --prefix v2
 
-      - name: Check browser tests before building WASM
-        working-directory: tests/e2e
-        run: |
-          npm ci
-          npm run check
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-unknown-unknown
 
-      - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: wasm
-          cache-targets: true
+          shared-key: production-game
           save-if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v2') }}
 
       - name: Cache Trunk tools
@@ -300,36 +281,184 @@ jobs:
           tar -xzf trunk.tar.gz -C "$HOME/.cargo/bin" trunk
           trunk --version
 
-      - name: Build and install the matching game and host
+      - name: Package the release game
+        id: game
         run: |
-          make web
+          make web-game
+          echo "digest=$(sha256sum target/kwt-game-web.tar.gz | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: production-game
+          path: target/kwt-game-web.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  production-host:
+    name: Build and test production hosts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+    outputs:
+      digest: ${{ steps.host.outputs.digest }}
+      native: ${{ steps.native.outputs.digest }}
+      started: ${{ steps.start.outputs.started }}
+    steps:
+      - id: start
+        run: echo "started=$(date +%s)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: |
+            tests/e2e/package-lock.json
+            v2/package-lock.json
+      - run: npm ci --prefix v2 --ignore-scripts --no-audit --no-fund
+
+      - name: Check mobile types and audio tests
+        working-directory: tests/e2e
+        run: |
+          npm ci --no-audit --no-fund
+          npm run check
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: production-host
+          save-if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v2') }}
+      - uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/trunk
+          key: trunk-tools-${{ runner.os }}
+
+      - name: Exercise OCPP, OCPI, installed host types and offline imports
+        id: host
+        run: |
+          make web-host
           sh tools/network/test-package.sh
+          echo "digest=$(sha256sum target/kwt-host.tar.gz | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
 
-      - name: Install desktop browsers and software WebGL
-        working-directory: v2
+      - name: Replace a workerd isolate mid-charge with the installed host
         run: |
-          npx playwright install --with-deps chromium firefox
-          sudo apt-get install -y xvfb xauth libgl1-mesa-dri
+          npm install --prefix "$RUNNER_TEMP/runtime" --ignore-scripts --no-fund --no-audit workerd@1.20261217.1
+          export WORKERD="$RUNNER_TEMP/runtime/node_modules/@cloudflare/workerd-linux-64/bin/workerd"
+          python3 tools/network/workerd/test.py
 
-      - name: Check solo and both connected roles on pull requests
-        if: github.event_name == 'pull_request'
-        run: python3 tools/network/check_game.py --browser chromium --smoke
-
-      - name: Exercise all production 3D scenarios in Chromium and Firefox
+      - name: Compile the native Rust host
+        id: native
         if: github.event_name == 'push'
-        env:
-          CARGO_PROFILE_DEV_DEBUG: 0
         run: |
           cargo build --locked -p kwt-company --example game_host --config 'profile.dev.package."*".opt-level=0'
-          python3 tools/network/check_game.py --native-host target/debug/examples/game_host
+          cp target/debug/examples/game_host target/game_host
+          echo "digest=$(sha256sum target/game_host | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
 
-      - name: Run mobile tests on the same game
-        run: python3 tools/network/check_game.py --mobile
+      - uses: actions/upload-artifact@v7
+        with:
+          name: production-host
+          path: |
+            target/kwt-host.tar.gz
+            target/game_host
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
 
-      - name: Upload Playwright test results
+  browser-checks:
+    name: Playwright ${{ matrix.browser }} / ${{ matrix.group }}
+    needs: [production-game, production-host]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.production-game.outputs.matrix) }}
+    env:
+      BROWSER: ${{ matrix.browser }}
+      GROUP: ${{ matrix.group }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: |
+            tests/e2e/package-lock.json
+            v2/package-lock.json
+
+      - name: Install the selected Playwright browser
+        run: |
+          if [[ $GROUP == mobile-* ]]; then
+            cd tests/e2e
+          else
+            cd v2
+          fi
+          npm ci --no-audit --no-fund
+          npx playwright install --with-deps "$BROWSER"
+          if [[ $GROUP != mobile-* ]]; then
+            sudo apt-get install -y xvfb xauth libgl1-mesa-dri
+          fi
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: production-*
+          path: target
+          merge-multiple: true
+
+      - name: Verify and unpack this run's release pair
+        env:
+          GAME_SHA: ${{ needs.production-game.outputs.digest }}
+          HOST_SHA: ${{ needs.production-host.outputs.digest }}
+        run: |
+          echo "$GAME_SHA  target/kwt-game-web.tar.gz" | sha256sum -c -
+          echo "$HOST_SHA  target/kwt-host.tar.gz" | sha256sum -c -
+          mkdir -p target/kwt-game-web
+          tar -xzf target/kwt-game-web.tar.gz -C target/kwt-game-web
+          tar -xzf target/kwt-host.tar.gz -C target
+          test "$(node -p "require('./target/kwt-host/package.json').gitHead")" = "$GITHUB_SHA"
+          node tools/network/release.mjs pair target
+
+      - name: Run production browser tests
+        env:
+          NATIVE_SHA: ${{ needs.production-host.outputs.native }}
+        run: |
+          args=()
+          if [[ $GROUP == hosts && $GITHUB_EVENT_NAME == push ]]; then
+            echo "$NATIVE_SHA  target/game_host" | sha256sum -c -
+            chmod +x target/game_host
+            args+=(--native-host target/game_host)
+          fi
+          python3 tools/network/check_game.py --browser "$BROWSER" --group "$GROUP" "${args[@]}"
+
+      - name: Upload logs, traces and screenshots
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: playwright-test-results
+          name: playwright-${{ matrix.browser }}-${{ matrix.group }}
           path: target/browser-tests/
           retention-days: 14
+
+  # Keep one stable required check. A failed build or skipped group must
+  # never be reported as a successful run of the production suite.
+  e2e-mobile:
+    name: Production game and mobile Playwright
+    needs: [production-game, production-host, browser-checks]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Check both builds and every browser group
+        env:
+          GAME: ${{ needs.production-game.result }}
+          HOST: ${{ needs.production-host.result }}
+          BROWSERS: ${{ needs.browser-checks.result }}
+          GAME_START: ${{ needs.production-game.outputs.started }}
+          HOST_START: ${{ needs.production-host.outputs.started }}
+        run: |
+          echo "Game $GAME, hosts $HOST, browsers $BROWSERS" | tee -a "$GITHUB_STEP_SUMMARY"
+          [[ $GAME == success && $HOST == success && $BROWSERS == success ]]
+          start=$(( GAME_START < HOST_START ? GAME_START : HOST_START ))
+          elapsed=$(( $(date +%s) - start ))
+          printf 'Build and browser wall time %dm %02ds\n' "$((elapsed/60))" "$((elapsed%60))" | tee -a "$GITHUB_STEP_SUMMARY"
